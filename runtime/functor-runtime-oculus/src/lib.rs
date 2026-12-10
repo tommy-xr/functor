@@ -43,6 +43,7 @@ use functor_runtime_common::protocol::GameProducer;
 use functor_runtime_common::reload_indicator::{ReloadIndicator, ReloadIndicatorPainter};
 use functor_runtime_common::runtime_settings::FoveationLevel;
 use functor_runtime_common::haptics::{Hand, HapticPulse};
+use functor_runtime_common::net::ws_host;
 use functor_runtime_common::sim_driver::{FrameRequest, SimDriver, SimSnapshot};
 use functor_runtime_common::{
     rig_reference, Frame, FrameTime, GameClock, InputSnapshot, Key, SceneContext, TrackingPose,
@@ -1947,6 +1948,9 @@ pub fn android_main(app: AndroidApp) {
     // come back over `http_rx`.
     let (http_tx, http_rx) = mpsc::channel();
     let http = functor_runtime_common::net::HttpWorkers::spawn(http_tx);
+    // `Sub.connect` over ws://; socket events come back over `ws_rx`.
+    let (ws_tx, ws_rx) = mpsc::channel();
+    let mut sockets: Sockets = None;
 
     let mut clock = GameClock::new(None);
     let mut last_frame_at: Option<Instant> = None;
@@ -2389,6 +2393,10 @@ pub fn android_main(app: AndroidApp) {
             functor_runtime_common::net::note_inbound_delivered();
             sim.post(move |g| functor_runtime_common::net::http_client::deliver(g, result));
         }
+        while let Ok(event) = ws_rx.try_recv() {
+            functor_runtime_common::net::note_inbound_delivered();
+            sim.post(move |g| ws_host::deliver(g, event));
+        }
         apply_xr_override(&mut debug.input, debug.xr_override.as_ref());
         // The overlay's presses are not the game's.
         if let Some(xr) = &mut debug.input.xr {
@@ -2435,7 +2443,7 @@ pub fn android_main(app: AndroidApp) {
                 http.submit(cmd);
             }
             for cmd in std::mem::take(&mut fresh.conn_commands) {
-                refuse_connection(&mut sim, cmd);
+                dispatch_connection(&mut sockets, &ws_tx, &mut sim, cmd);
             }
             caps = fresh.caps;
             feedback |= !fresh.preload_commands.is_empty() || fresh.terrain_pending;
@@ -2978,16 +2986,41 @@ images cannot be posed"
     log::info!("functor oculus runtime exiting");
 }
 
-/// Connections (`Sub.connect`/`Sub.listen`) have no transport on Quest yet:
-/// each opening fails into the game's decoder as `Net.Error`, rather than
-/// leaving the subscription connecting forever.
-fn refuse_connection(sim: &mut SimDriver, cmd: functor_runtime_common::net::ConnCommand) {
+/// `Sub.connect` sockets: the desktop's ws host on a one-worker tokio
+/// runtime, started at the first connect so a game without connections
+/// pays for no thread.
+type Sockets = Option<(tokio::runtime::Runtime, ws_host::WsManager)>;
+
+/// Perform one connection command. `Sub.listen` fails into the game's
+/// decoder as `Net.Error`: a headset dials out, it does not serve.
+fn dispatch_connection(
+    sockets: &mut Sockets,
+    events: &mpsc::Sender<ws_host::HostNetEvent>,
+    sim: &mut SimDriver,
+    cmd: functor_runtime_common::net::ConnCommand,
+) {
     use functor_runtime_common::net::{warn_once, ConnCommand};
-    let message = "connections (Sub.connect/Sub.listen) are not supported on Quest yet";
-    warn_once("connections", message);
-    if let ConnCommand::Connect { key, .. } | ConnCommand::Listen { key, .. } = cmd {
+    if let ConnCommand::Listen { key, .. } = cmd {
+        let message = "Sub.listen is not supported on Quest: connect out with Sub.connect";
+        warn_once("listen", message);
         sim.post(move |g| g.net_push_conn_error(key, 0, message.to_string()));
+        return;
     }
+    // Nothing is open before the first connect.
+    if sockets.is_none() && !matches!(cmd, ConnCommand::Connect { .. }) {
+        return;
+    }
+    let (_, manager) = sockets.get_or_insert_with(|| {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("functor-ws")
+            .enable_all()
+            .build()
+            .expect("start the socket runtime");
+        let manager = ws_host::WsManager::new(events.clone(), runtime.handle().clone());
+        (runtime, manager)
+    });
+    manager.handle(cmd);
 }
 
 /// An Android system property, e.g. `debug.functor.pipelined`.

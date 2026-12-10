@@ -13,14 +13,13 @@ use crate::Environment;
 
 /// `(built-in, what happens instead)` for each shell. Desktop performs all.
 fn unsupported(environment: &Environment) -> &'static [(&'static str, &'static str)] {
-    const NO_CONNECTIONS: &str = "fails as `Net.Error`: Quest has no connection transport yet";
+    const NO_LISTEN: &str = "fails as `Net.Error`: a headset connects out with `Sub.connect`, it does not serve";
     const NO_AUDIO: &str = "is silent: Quest has no audio host yet";
     const NO_ARGS: &str = "is always empty: this shell takes no --arg";
     match environment {
         Environment::Native => &[],
         Environment::Vr => &[
-            ("Sub.connect", NO_CONNECTIONS),
-            ("Sub.listen", NO_CONNECTIONS),
+            ("Sub.listen", NO_LISTEN),
             ("Effect.play", NO_AUDIO),
             ("Effect.playAt", NO_AUDIO),
             (
@@ -105,30 +104,29 @@ mod tests {
     fn each_shell_flags_only_what_it_cannot_perform() {
         assert_eq!(messages(NET, Environment::Native), Vec::<String>::new());
         let vr = messages(NET, Environment::Vr);
-        assert_eq!(vr.len(), 2, "{vr:?}");
-        assert!(vr[0].starts_with("`Sub.connect` fails as `Net.Error`"), "{vr:?}");
-        assert!(vr[1].starts_with("`Sub.listen`") && vr[1].ends_with("(2 uses)"), "{vr:?}");
+        assert_eq!(vr.len(), 1, "{vr:?}");
+        assert!(vr[0].starts_with("`Sub.listen` fails as `Net.Error`") && vr[0].ends_with("(2 uses)"), "{vr:?}");
         let wasm = messages(NET, Environment::Wasm);
         assert_eq!(wasm.len(), 1, "{wasm:?}");
         assert!(wasm[0].contains("`wasm` cannot perform it (2 uses)"), "{wasm:?}");
     }
 
     /// A sibling counts only through what the entry uses: `Helper`'s
-    /// `Sub.connect` is reached, `server.fun`'s `Sub.listen` is not.
+    /// `Sub.listen` is reached, `server.fun`'s is not.
     #[test]
     fn only_what_the_entry_reaches_counts() {
         let dir = std::env::temp_dir().join(format!("shell-support-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("game.fun"), "let a = Helper.open()\n").unwrap();
-        std::fs::write(dir.join("helper.fun"), "let open = () => Sub.connect(\"ws://h\", (e) => e)\n").unwrap();
+        std::fs::write(dir.join("helper.fun"), "let open = () => Sub.listen(\"0.0.0.0:7\", (e) => e)\n").unwrap();
         std::fs::write(dir.join("server.fun"), "let s = Sub.listen(\"0.0.0.0:9\", (e) => e)\n").unwrap();
         let project = functor_lang::project::load(&dir.join("game.fun"))
             .unwrap_or_else(|e| panic!("load: {}", e.render()));
         let found: Vec<String> = check(&project, &["a"], &Environment::Vr).into_iter().map(|f| f.message).collect();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].starts_with("`Sub.connect`"), "{found:?}");
+        assert!(found[0].starts_with("`Sub.listen`") && !found[0].contains("uses)"), "{found:?}");
     }
 
     /// Through the real prelude, as `build` loads it: its `.funi`

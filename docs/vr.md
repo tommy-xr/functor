@@ -118,10 +118,12 @@ full, proven sequence. The short path is:
    `run vr` uses adb. Installing the APK always needs the cable.
    On the headset `Effect.httpGet`/`httpPost` speak plain `http://` only
    (`https://` fails as `Net.Failure`); `/state`'s `http` counts requests
-   pending, completed, and failed.
+   pending, completed, and failed. `Sub.connect` dials plain `ws://` only
+   (`wss://` fails as `Net.Error`); reach a desktop server at its LAN address
+   or through a `reverse` port.
    `functor build vr` and `run vr` warn, with file and line, at each built-in
-   the headset can't perform: `Sub.connect`/`Sub.listen` (fail as
-   `Net.Error`) and audio (`Effect.play*`, `AudioScene.create`: silent).
+   the headset can't perform: `Sub.listen` (fails as `Net.Error`) and audio
+   (`Effect.play*`, `AudioScene.create`: silent).
    `build wasm`/`run wasm` do the same for the browser.
 3. If Meta Home remains visible, recreate `adb forward` (and any `reverse`), send `prox_close`, and
    restart NativeActivity with `am start -S`. Wait for `/state`'s
