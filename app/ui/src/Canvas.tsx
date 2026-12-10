@@ -39,7 +39,7 @@ import {
   type Shortcut,
 } from "./layout-model";
 import { popOut, showWindow, windowOpen } from "./windows";
-import { headsetChoices } from "./game-view";
+import { headsetChoices, runOnChoices, runOnMessages } from "./game-view";
 import { fileKey, type DiffMsg, type FileMsg, type Notice, type Send } from "./socket";
 
 /** The drag payload of a tab: its view as JSON. */
@@ -1076,6 +1076,7 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
   const { state, online, send, op } = ctx;
   const [picking, setPicking] = useState(false);
   const focused = { kind: "focused" } as const;
+  const runOn = runOnChoices(state);
   return (
     <div className="placeholder empty-canvas">
       <p>Nothing open</p>
@@ -1084,7 +1085,7 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
         {tabbed(ctx.placement) && (
           <button
             type="button"
-            className="button button-primary"
+            className={`button${runOn.length ? "" : " button-primary"}`}
             disabled={!online || !state?.active}
             // In a pane, a starting session opens its Game tab here.
             onClick={() => send({ type: "start_session" })}
@@ -1092,6 +1093,11 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
             Start game
           </button>
         )}
+        {runOn.map(({ device, label }) => (
+          <button key={device} type="button" className="button button-primary" disabled={!online} onClick={() => runOnMessages(device).forEach(send)}>
+            Run on {label}
+          </button>
+        ))}
         <button type="button" className="button" disabled={!online || !state?.files.length} aria-expanded={picking} onClick={() => setPicking((p) => !p)}>
           Open a file
         </button>

@@ -165,6 +165,12 @@ pub struct AppState {
     #[serde(skip)]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub carried: Option<(String, GamePlacement)>,
+    /// The project `functor app` opened on start: its game goes to the first
+    /// headset to link, carried as a switch carries it, unless the user
+    /// places it first.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub headset_on_start: Option<String>,
     /// When (`clock`) the user last asked each task something: a switch is
     /// taken as asked for only soon after (D42).
     #[serde(skip)]
@@ -305,6 +311,7 @@ impl AppState {
             highlight: None,
             agent_switch: None,
             carried: None,
+            headset_on_start: None,
             asked: BTreeMap::new(),
             highlight_seq: 0,
             canvas_stacked: false,
@@ -891,8 +898,9 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             }
             let (changed, link) = on_link(&mut state.devices, event, state.now);
             commands.extend(link.into_iter().map(Command::Link));
+            let carried = carry_onto_linked_headset(&mut state, &mut commands);
             let started = start_headset(&mut state, &mut commands);
-            (changed || started, false)
+            (changed || carried || started, false)
         }
         Event::Client(ClientMsg::AllowPairing { request }) => {
             match devices::allow(&mut state.devices, request, state.now) {
@@ -1539,6 +1547,7 @@ fn opened(
         highlight: _,
         agent_switch: _,
         carried: _,
+        headset_on_start: _,
         asked: _,
         highlight_seq: _,
         canvas_stacked: _,
@@ -1576,6 +1585,7 @@ fn opened(
         // Its task and projects are the old folder's.
         agent_switch: None,
         carried: None,
+        headset_on_start: None,
         asked: BTreeMap::new(),
         ..std::mem::replace(state, AppState::none())
     };
@@ -1880,6 +1890,30 @@ fn carry_headset(state: &mut AppState, headset: Option<String>) {
     }
 }
 
+/// The project opened on start, still active, takes its game to the first
+/// headset that links (restarting it there if live), unless the game is on
+/// a headset already. Only once: later links leave the game where it is.
+fn carry_onto_linked_headset(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+    let Some(linked) = state
+        .devices
+        .list
+        .iter()
+        .find(|d| connected(&state.devices, &d.id))
+        .map(|d| d.id.clone())
+    else {
+        return false;
+    };
+    let Some(project) = state.headset_on_start.take() else {
+        return false;
+    };
+    if state.active.as_ref() != Some(&project) || headset_game(state).is_some() {
+        return false;
+    }
+    carry_headset(state, Some(linked));
+    restart_live(state, commands);
+    true
+}
+
 /// `layout` with its game back in its `own` placement, undoing a carry.
 fn uncarried(mut layout: Layout, own: &GamePlacement) -> Layout {
     let op = match (own.placement, own.headset.clone()) {
@@ -2087,6 +2121,10 @@ pub(crate) fn layout_op(state: &mut AppState, op: LayoutOp, commands: &mut Vec<C
             return reject(commands, "that headset is not connected".to_string())
         }
         _ => {}
+    }
+    // The user placed it: no headset takes it on linking.
+    if matches!(op, LayoutOp::Place { .. } | LayoutOp::PlaceOnHeadset { .. }) {
+        state.headset_on_start = None;
     }
     let restore = op == LayoutOp::Restore;
     let live = state.session.as_ref().is_some_and(|s| s.status.is_live());
@@ -7979,6 +8017,76 @@ pub(crate) mod tests {
             tunnel: tunnel.into(),
             mirror: true,
         }
+    }
+
+    fn links(conn: u64, device: &str) -> Event {
+        Event::Link(crate::devices::LinkEvent::Connected {
+            conn,
+            device: device.into(),
+            name: format!("Quest {device}"),
+            app_version: "0.0.0".into(),
+            link: crate::devices::LinkKind::Wifi,
+        })
+    }
+
+    /// The project opened on start runs on the first headset to link: its
+    /// live game restarts there, carried (its saved layout keeps its own
+    /// placement), and only once.
+    #[test]
+    fn the_project_opened_on_start_runs_on_the_first_headset_to_link() {
+        let mut s = with_headsets(with_session(1, Some(42), running(Some(3))), &["aa"], &[]);
+        s.headset_on_start = Some("examples/a".into());
+        let own = s.layouts.get("examples/a").cloned().unwrap_or_default().game;
+        let (s, commands) = update(s, links(0, "aa"));
+        let game = &s.layouts["examples/a"].game;
+        assert_eq!((game.placement, game.headset.as_deref()), (Placement::Headset, Some("aa")));
+        assert!(commands.contains(&Command::StopSession { id: 1 }));
+        assert!(commands.contains(&start_headset(2, "http://127.0.0.1:6000")));
+        let saves_headset = commands.iter().any(|c| {
+            matches!(c, Command::SaveLayout { layout, .. } if layout.game.placement == Placement::Headset)
+        });
+        assert!(!saves_headset, "its saved layout keeps its own placement");
+        assert_eq!(s.carried, Some(("examples/a".into(), own)));
+        assert_eq!(s.headset_on_start, None);
+
+        // Brought back here, it stays when the headset links again.
+        let pane = client(ClientMsg::Layout {
+            op: LayoutOp::Place {
+                placement: Placement::Pane,
+            },
+        });
+        let (s, _) = update(s, pane);
+        let gone = Event::Link(crate::devices::LinkEvent::Disconnected { conn: 0, lost: None });
+        let (s, _) = update(s, gone);
+        let (s, _) = update(s, links(1, "aa"));
+        assert_eq!(s.layouts["examples/a"].game.placement, Placement::Pane);
+    }
+
+    /// A game the user placed, or another project now open, stays put.
+    #[test]
+    fn a_linking_headset_leaves_a_placed_game_or_another_project() {
+        let start = || {
+            let mut s = with_headsets(with_session(1, Some(42), running(Some(3))), &["aa"], &[]);
+            s.headset_on_start = Some("examples/a".into());
+            s
+        };
+        let mini = client(ClientMsg::Layout {
+            op: LayoutOp::Place {
+                placement: Placement::Mini,
+            },
+        });
+        let (placed, _) = update(start(), mini);
+        let (placed, commands) = update(placed, links(0, "aa"));
+        assert_eq!(placed.layouts["examples/a"].game.placement, Placement::Mini);
+        assert!(!commands.iter().any(|c| matches!(c, Command::StartHeadset { .. })));
+
+        let other = AppState {
+            active: Some("examples/b".into()),
+            ..start()
+        };
+        let (other, _) = update(other, links(0, "aa"));
+        assert_eq!(headset_game(&other), None);
+        assert!(other.layouts.values().all(|l| l.game.placement != Placement::Headset));
     }
 
     /// Headset is a choice only for a connected headset, named; choosing it

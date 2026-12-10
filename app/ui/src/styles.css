@@ -4224,6 +4224,20 @@ blockquote {
   font-size: 12px;
 }
 
+/* Run on <headset>: the action, beside the headset it names. */
+.pill-run {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pill-run:disabled {
+  background: var(--surface-2);
+  color: var(--faint);
+  cursor: default;
+}
+
 /* A pairing request waits behind the pill while the user types. */
 .pill-attention {
   box-shadow: 0 0 0 1px var(--warn);
