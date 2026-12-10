@@ -30,9 +30,10 @@ use functor_runtime_common::FramePacer;
 use functor_runtime_common::frame_telemetry::{us, FrameRecord, FrameTelemetry};
 use functor_runtime_common::reload_indicator::{ReloadIndicator, ReloadIndicatorPainter};
 use functor_runtime_common::sim_driver::{FrameRequest, SimDriver, SimSnapshot};
+use functor_runtime_common::net::ws_host;
 use crate::{
     asset_watch, audio, debug_server, functor_lang_game, mirror_game, net_dispatch, replay_game,
-    ws_host, xreal,
+    xreal,
 };
 
 /// Parse `--xr-eye-height`: a positive, finite number of metres.
@@ -1247,20 +1248,7 @@ fn deliver_net_ws(
     while let Ok(event) = ws_rx.try_recv() {
         delivered = true;
         functor_runtime_common::net::note_inbound_delivered();
-        match event {
-            ws_host::HostNetEvent::Connected { key, id } => {
-                sim.post(move |g| g.net_push_connected(key, id as i32))
-            }
-            ws_host::HostNetEvent::Message { key, id, text } => {
-                sim.post(move |g| g.net_push_conn_message(key, id as i32, text))
-            }
-            ws_host::HostNetEvent::Disconnected { key, id } => {
-                sim.post(move |g| g.net_push_disconnected(key, id as i32))
-            }
-            ws_host::HostNetEvent::Error { key, id, message } => {
-                sim.post(move |g| g.net_push_conn_error(key, id as i32, message))
-            }
-        }
+        sim.post(move |g| ws_host::deliver(g, event));
     }
     delivered
 }
@@ -1964,7 +1952,7 @@ fn run_headless(
     net_dispatch::install_remote_asset_fetcher(http_client.clone());
     let (net_tx, net_rx) = std::sync::mpsc::channel::<net_dispatch::NetResult>();
     let (ws_tx, ws_rx) = std::sync::mpsc::channel::<ws_host::HostNetEvent>();
-    let mut ws_manager = ws_host::WsManager::new(ws_tx);
+    let mut ws_manager = ws_host::WsManager::new(ws_tx, tokio::runtime::Handle::current());
     let mut caps;
 
     // Spikes are judged against a 60 Hz frame unless `--display-hz` says otherwise.
@@ -2674,7 +2662,7 @@ Escape releases while captured"
         // frame and performed by the manager on tokio tasks; socket events return
         // over this channel and are pushed into the game on the main thread.
         let (ws_tx, ws_rx) = std::sync::mpsc::channel::<ws_host::HostNetEvent>();
-        let mut ws_manager = ws_host::WsManager::new(ws_tx);
+        let mut ws_manager = ws_host::WsManager::new(ws_tx, tokio::runtime::Handle::current());
 
         // Audio device, owned by the host (survives hot reload). `None` when no
         // device is available — audio commands are then drained and dropped.
