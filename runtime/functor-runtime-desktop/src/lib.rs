@@ -30,6 +30,7 @@ mod desktop_xr_emulator;
 #[cfg(not(target_arch = "wasm32"))]
 mod mirror_game;
 #[cfg(not(target_arch = "wasm32"))]
+mod mic;
 mod net_dispatch;
 #[cfg(not(target_arch = "wasm32"))]
 mod replay_game;

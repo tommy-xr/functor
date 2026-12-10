@@ -32,7 +32,7 @@ use functor_runtime_common::reload_indicator::{ReloadIndicator, ReloadIndicatorP
 use functor_runtime_common::sim_driver::{FrameRequest, SimDriver, SimSnapshot};
 use functor_runtime_common::net::ws_host;
 use crate::{
-    asset_watch, audio, debug_server, functor_lang_game, mirror_game, net_dispatch, replay_game,
+    asset_watch, audio, debug_server, functor_lang_game, mic, mirror_game, net_dispatch, replay_game,
     xreal,
 };
 
@@ -1953,6 +1953,8 @@ fn run_headless(
     let (net_tx, net_rx) = std::sync::mpsc::channel::<net_dispatch::NetResult>();
     let (ws_tx, ws_rx) = std::sync::mpsc::channel::<ws_host::HostNetEvent>();
     let mut ws_manager = ws_host::WsManager::new(ws_tx, tokio::runtime::Handle::current());
+    // `Sub.microphone` records the fixed fake clip: headless has no device.
+    let mut mic = mic::DesktopMic::new(true);
     let mut caps;
 
     // Spikes are judged against a 60 Hz frame unless `--display-hz` says otherwise.
@@ -1992,6 +1994,7 @@ fn run_headless(
             sim.post(move |g| g.preload_push_settled(token));
         }
         deliver_net_ws(&mut sim, &net_rx, &ws_rx);
+        mic.deliver(&mut sim);
         for sub in &sub_frames {
             if let Some(events) = input_script
                 .as_ref()
@@ -2047,6 +2050,7 @@ fn run_headless(
             .expect("an inline frame always yields a snapshot");
         scene_context.queue_terrain_requests(std::mem::take(&mut snapshot.terrain_requests));
         dispatch_net_ws(&mut snapshot, &net_tx, &http_client, &mut ws_manager);
+        mic.dispatch(&mut snapshot);
         for cmd in &snapshot.audio_commands {
             functor_runtime_common::audio::record_one_shot(cmd, false);
         }
@@ -2663,6 +2667,8 @@ Escape releases while captured"
         // over this channel and are pushed into the game on the main thread.
         let (ws_tx, ws_rx) = std::sync::mpsc::channel::<ws_host::HostNetEvent>();
         let mut ws_manager = ws_host::WsManager::new(ws_tx, tokio::runtime::Handle::current());
+        // `Sub.microphone`: the default input device.
+        let mut mic = mic::DesktopMic::new(false);
 
         // Audio device, owned by the host (survives hot reload). `None` when no
         // device is available — audio commands are then drained and dropped.
@@ -3498,6 +3504,7 @@ Escape again to quit"
             // Deliver async HTTP + WebSocket results into the game's inbox before
             // tick (shared with the headless loop).
             deliver_net_ws(&mut sim, &net_rx, &ws_rx);
+            mic.deliver(&mut sim);
 
             // Deliver any `playThen` completions that finished since last frame,
             // before tick so this frame's executor drain delivers their messages.
@@ -3622,6 +3629,7 @@ Escape again to quit"
                 // Perform the HTTP + WebSocket commands this frame's tick queued
                 // (shared with the headless loop).
                 dispatch_net_ws(&mut fresh, &net_tx, &http_client, &mut ws_manager);
+                mic.dispatch(&mut fresh);
                 audio_commands = std::mem::take(&mut fresh.audio_commands);
                 record_haptics(&fresh);
                 let (sim_ns, wait_ns) = (fresh.sim_ns, sim.take_wait_ns());
@@ -4762,6 +4770,7 @@ Escape again to quit"
                         || window.should_close()
                         || deliver_net_ws(&mut sim, &net_rx, &ws_rx)
                         || deliver_audio_finished(&mut sim, &audio_rx)
+                        || mic.deliver(&mut sim)
                         || paused_revision(&mut sim) != Some(revision)
                     {
                         break false;
