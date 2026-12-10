@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import type { AppState, Direction, GamePlacement, Highlight, Item, LayoutOp, Mini, Node, Pane, Placement, Session, Task, View } from "./generated/protocol";
+import type { AppState, Direction, GamePlacement, Highlight, Item, LayoutOp, Mini, Node, Pane, Placement, Task, View } from "./generated/protocol";
 import { DiffView, type DiffTarget } from "./DiffView";
 import { hasChange } from "./diff-model";
 import { FileView } from "./FileView";
@@ -39,7 +39,7 @@ import {
   type Shortcut,
 } from "./layout-model";
 import { popOut, showWindow, windowOpen } from "./windows";
-import { headsetChoices, runOnChoices, runOnMessages } from "./game-view";
+import { headsetChoices, isLive, runOnChoices, runOnMessages } from "./game-view";
 import { fileKey, type DiffMsg, type FileMsg, type Notice, type Send } from "./socket";
 
 /** The drag payload of a tab: its view as JSON. */
@@ -88,11 +88,6 @@ type Ctx = CanvasProps & {
   /** This page shows one pane in a window of its own. */
   inWindow: boolean;
 };
-
-export function isLive(session: Session | null | undefined): boolean {
-  const kind = session?.status.kind;
-  return kind === "starting" || kind === "running";
-}
 
 /**
  * The canvas: the active project's layout (core state) as panes of tabs.

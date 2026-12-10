@@ -29,6 +29,15 @@ if (!FUNCTOR) {
   process.exit(0);
 }
 
+/** Pairs a stub called `name` to `server`, allowed from `page`'s prompt; it keeps running. */
+async function pair(server, page, name, store) {
+  const quest = stub(server.link, store, name);
+  await quest.line("code ");
+  await page.getByTestId("pair-prompt").getByRole("button", { name: "Allow" }).click();
+  await quest.line("linked ");
+  return quest;
+}
+
 async function headset(browser, width, height) {
   const server = await startServer(0, { dir: tempProject(PROJECT), deviceLink: true });
   const page = await browser.newPage({ viewport: { width, height } });
@@ -40,17 +49,8 @@ async function headset(browser, width, height) {
   const transport = page.getByRole("group", { name: "Transport" });
   const devices = page.getByRole("complementary", { name: "Devices" });
   const card = (name) => devices.getByTestId("device-card").filter({ hasText: name });
-  const prompt = page.getByTestId("pair-prompt");
   const status = () => app.state?.session?.status;
   const game = () => app.state?.layouts[PROJECT]?.game;
-  /** Pairs a stub called `name`, allowed from the prompt; it keeps running. */
-  const pair = async (name, store) => {
-    const quest = stub(server.link, store, name);
-    await quest.line("code ");
-    await prompt.getByRole("button", { name: "Allow" }).click();
-    await quest.line("linked ");
-    return quest;
-  };
   try {
     await page.goto(server.url);
     // Here, paused on frame 0 (D37); no headset, no Headset choice.
@@ -58,7 +58,7 @@ async function headset(browser, width, height) {
     await expect(control.getByRole("button")).toHaveText(["Pane", "Mini", "Own window"]);
 
     const store = tempDir("functor-stub-");
-    let quest = await pair("Quest 3", store);
+    let quest = await pair(server, page, "Quest 3", store);
     await expect(control.getByRole("button", { name: "Headset" })).toBeVisible();
     await shot(page, `headset-offered-${width}`);
 
@@ -132,7 +132,7 @@ async function headset(browser, width, height) {
     expect(app.state.session.id).toBe(session);
 
     // Two connected: each is a choice by name.
-    const pro = await pair("Quest Pro", tempDir("functor-stub-"));
+    const pro = await pair(server, page, "Quest Pro", tempDir("functor-stub-"));
     await expect(control.getByRole("button")).toHaveText(["Pane", "Mini", "Own window", "Quest 3", "Quest Pro"]);
     await expect(control.getByRole("button", { name: "Quest 3" })).toHaveAttribute("aria-pressed", "true");
     await shot(page, `headset-two-${width}`);
@@ -194,10 +194,7 @@ async function runOn(browser, width, height) {
     await page.goto(server.url);
     await expect.poll(() => status()?.kind, { timeout: 60_000 }).toBe("running");
     // Paired now, it does not take the running game; nothing to offer.
-    quest = stub(server.link, store, "Quest 3");
-    await quest.line("code ");
-    await page.getByTestId("pair-prompt").getByRole("button", { name: "Allow" }).click();
-    await quest.line("linked ");
+    quest = await pair(server, page, "Quest 3", store);
     await expect(page.getByTestId("headset-pill")).toHaveText("Headset · Connected");
     await expect(run).toHaveCount(0);
     expect(game().placement).toBe("pane");
@@ -218,6 +215,8 @@ async function runOn(browser, width, height) {
     await page.getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Pane" }).click();
     await expect.poll(() => game()?.placement).toBe("pane");
     await quest.stop();
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(0, { dir, deviceLink: true, home: server.home });
     app.state = null;
@@ -246,9 +245,9 @@ try {
   ]) {
     await headset(browser, w, h);
     console.log(`ok headset at ${w}×${h}`);
+    await runOn(browser, w, h);
+    console.log(`ok run on headset at ${w}×${h}`);
   }
-  await runOn(browser, 1440, 900);
-  console.log("ok run on headset");
 } finally {
   await browser.close();
 }

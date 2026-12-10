@@ -48,10 +48,14 @@ export function headsetChoices(devices: Device[], on: string | null): { device: 
   return shown.map((d) => ({ device: d.id, label: named(d) ? `${d.name} ${d.id.slice(0, 4)}` : d.name }));
 }
 
+export function isLive(session: Session | null | undefined): boolean {
+  const kind = session?.status.kind;
+  return kind === "starting" || kind === "running";
+}
+
 /** "Run on <headset>": each connected headset, while a project is open and no game runs. */
 export function runOnChoices(state: AppState | null): { device: string; label: string }[] {
-  const kind = state?.session?.status.kind;
-  if (!state?.active || kind === "running" || kind === "starting") return [];
+  if (!state?.active || isLive(state.session)) return [];
   return headsetChoices(state.devices.list, null);
 }
 
