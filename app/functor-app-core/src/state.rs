@@ -166,8 +166,8 @@ pub struct AppState {
     #[cfg_attr(feature = "ts", ts(skip))]
     pub carried: Option<(String, GamePlacement)>,
     /// The project `functor app` opened on start: its game goes to the first
-    /// headset to link, carried as a switch carries it, unless the user
-    /// places it first.
+    /// headset to link that was paired before, carried as a switch carries
+    /// it, unless the user places it or pairs a headset first.
     #[serde(skip)]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub headset_on_start: Option<String>,
@@ -888,6 +888,10 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
                 commands.push(Command::Broadcast(ServerMsg::Rejected {
                     reason: reason.clone(),
                 }));
+            }
+            // Only a headset paired before the start takes the game on linking.
+            if matches!(event, LinkEvent::Paired { .. } | LinkEvent::CablePaired { .. }) {
+                state.headset_on_start = None;
             }
             // Its requests not yet in a task cannot go on.
             if let LinkEvent::Disconnected { conn, .. } = &event {
@@ -8062,7 +8066,8 @@ pub(crate) mod tests {
         assert_eq!(s.layouts["examples/a"].game.placement, Placement::Pane);
     }
 
-    /// A game the user placed, or another project now open, stays put.
+    /// A game the user placed, another project now open, or a headset
+    /// paired since the start leaves the game where it is.
     #[test]
     fn a_linking_headset_leaves_a_placed_game_or_another_project() {
         let start = || {
@@ -8087,6 +8092,17 @@ pub(crate) mod tests {
         let (other, _) = update(other, links(0, "aa"));
         assert_eq!(headset_game(&other), None);
         assert!(other.layouts.values().all(|l| l.game.placement != Placement::Headset));
+
+        let new = crate::devices::Paired {
+            id: "cc".into(),
+            name: "Quest cc".into(),
+            first_seen: 1,
+            last_seen: 1,
+        };
+        let pairs = Event::Link(crate::devices::LinkEvent::Paired { request: 1, device: new });
+        let (paired, _) = update(start(), pairs);
+        let (paired, _) = update(paired, links(0, "cc"));
+        assert_eq!(headset_game(&paired), None);
     }
 
     /// Headset is a choice only for a connected headset, named; choosing it
