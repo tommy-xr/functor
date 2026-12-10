@@ -114,9 +114,10 @@ side-effect boundary.
 Native shells (desktop and Quest) share one socket host and dial plain `ws://`
 only; a `wss://` URL fails as `Net.Error`. Quest supports `Sub.connect` but not
 `Sub.listen` (a listen fails as `Net.Error`). A headset reaches a desktop server
-at its LAN address, or over USB through `adb reverse` (a project's
-`"reverse": [port]`). While the XR session sleeps no frames run: sockets stay
-open and their events arrive when it resumes.
+at its LAN address, or over USB through `adb reverse` (an entry role's
+`"reverse": [port]`). While the XR session sleeps, sockets stay open and their
+events still reach `update`; the clock, and so `tick` and retries, waits for it
+to resume.
 
 `Net` is a built-in module, always in scope:
 `type NetEvent = | Connected(id: float) | Message(id: float, text: string) |

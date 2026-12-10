@@ -2163,6 +2163,17 @@ pub fn android_main(app: AndroidApp) {
             }
             _ => {}
         }
+        // Finished requests and socket events reach the game before this
+        // frame's ticks, and while the session dozes too: arrivals go
+        // through `update` with the clock stopped instead of piling up.
+        while let Ok(result) = http_rx.try_recv() {
+            functor_runtime_common::net::note_inbound_delivered();
+            sim.post(move |g| functor_runtime_common::net::http_client::deliver(g, result));
+        }
+        while let Ok(event) = ws_rx.try_recv() {
+            functor_runtime_common::net::note_inbound_delivered();
+            sim.post(move |g| ws_host::deliver(g, event));
+        }
 
         if !session_running {
             if let Some(client) = &debug.link {
@@ -2388,15 +2399,6 @@ pub fn android_main(app: AndroidApp) {
             &scene_context,
             shown.as_ref().is_some_and(|s| s.wants_fused_room),
         );
-        // Finished requests reach the inbox before this frame's ticks.
-        while let Ok(result) = http_rx.try_recv() {
-            functor_runtime_common::net::note_inbound_delivered();
-            sim.post(move |g| functor_runtime_common::net::http_client::deliver(g, result));
-        }
-        while let Ok(event) = ws_rx.try_recv() {
-            functor_runtime_common::net::note_inbound_delivered();
-            sim.post(move |g| ws_host::deliver(g, event));
-        }
         apply_xr_override(&mut debug.input, debug.xr_override.as_ref());
         // The overlay's presses are not the game's.
         if let Some(xr) = &mut debug.input.xr {
@@ -2986,7 +2988,7 @@ images cannot be posed"
     log::info!("functor oculus runtime exiting");
 }
 
-/// `Sub.connect` sockets: the desktop's ws host on a one-worker tokio
+/// `Sub.connect` sockets: the shared ws host on a one-worker tokio
 /// runtime, started at the first connect so a game without connections
 /// pays for no thread.
 type Sockets = Option<(tokio::runtime::Runtime, ws_host::WsManager)>;

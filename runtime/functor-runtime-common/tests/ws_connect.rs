@@ -1,7 +1,7 @@
 //! `Sub.connect` end to end the way the Quest shell drives it: the embedded
 //! producer, its drained connection commands performed by `ws_host` on a
 //! background tokio runtime, and the socket events delivered back — against
-//! a real localhost echo server. Its own test binary, so no other test
+//! a real localhost echo server. Its own test binary, so no unit test
 //! drains the process-wide connection queue.
 
 use std::time::{Duration, Instant};
@@ -51,6 +51,9 @@ fn spawn_echo_server(runtime: &tokio::runtime::Runtime) -> u16 {
 
 /// Step the game like a shell frame loop until its model shows `want`.
 fn run_until(url: &str, want: &str) -> String {
+    // One game at a time: the connection queue is process-wide.
+    static QUEUE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
