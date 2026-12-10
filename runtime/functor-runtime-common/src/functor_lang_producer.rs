@@ -35,12 +35,13 @@ use crate::functor_lang_prelude::{
     asset_progress_value, assets_taggers, config_of, contains_effect, contains_new_effect,
     deliver_physics_events,
     drain_effects, frame_value, http_response_value, job_progress_taggers, needs_update,
-    net_conn_subs, net_event_value,
+    mic_event_value, mic_subs, net_conn_subs, net_event_value,
     perform_deferred_queries, physics_event_taggers, physics_scene_value, settings_of,
     split_model_effect, sub_messages_for_frame, take_ui_handlers, EffectRunner, EffectTree,
     FunctorHost, NetEventKind, PrimingScope, ReplayEffects, UiHandler,
 };
 use crate::input::RecordedInput;
+use crate::microphone::{self, MicCommand};
 use crate::net::{push_conn_command, ConnCommand};
 use crate::physics::{self, PhysicsEvent, SteppedPhysics};
 use crate::runtime_settings::{GameConfig, GameSettings};
@@ -764,6 +765,7 @@ pub enum Provenance {
     PhysicsQuery,
     Collision,
     NetEvent,
+    MicEvent,
     HttpResponse,
     AudioFinished,
     /// A `preloadThen` load settled (loaded or failed) — the shell's preload
@@ -828,6 +830,7 @@ impl Provenance {
             Provenance::PhysicsQuery => format!("physics query: {}", msg()),
             Provenance::Collision => format!("collision: {}", msg()),
             Provenance::NetEvent => format!("net event: {}", msg()),
+            Provenance::MicEvent => format!("mic event: {}", msg()),
             Provenance::HttpResponse => format!("http response: {}", msg()),
             Provenance::AudioFinished => format!("audio finished: {}", msg()),
             Provenance::PreloadSettled => format!("preload settled: {}", msg()),
@@ -1037,6 +1040,8 @@ pub struct FrameCtx<'a> {
     pub pending_events: &'a mut Vec<PhysicsEvent>,
     pub live_conn_keys: &'a mut HashSet<String>,
     pub connect_retries: &'a mut HashMap<String, ConnectRetryState>,
+    /// The url the shell's microphone records for (`Sub.microphone`), if any.
+    pub live_mic: &'a mut Option<String>,
     pub prev_tts: &'a mut Option<f64>,
     /// Δ, the next frame's log under construction (design-systems §2.4): each
     /// shell appends input in `key_event`/`mouse_move`/…, the effect drains
@@ -1384,8 +1389,10 @@ impl FrameCtx<'_> {
 
     fn deliver_unsolicited(&mut self, arrival: &Arrival) {
         // An asset snapshot is read by the frame's subscriptions instead.
-        if let Arrival::Net { key, kind, conn, text } = arrival {
-            self.deliver_net_event(key, *kind, *conn, text);
+        match arrival {
+            Arrival::Net { key, kind, conn, text } => self.deliver_net_event(key, *kind, *conn, text),
+            Arrival::Mic { key, event } => self.deliver_mic_event(key, event),
+            _ => {}
         }
     }
 
@@ -1413,7 +1420,10 @@ impl FrameCtx<'_> {
             },
             Arrival::AudioFinished(_) => (continuation, Provenance::AudioFinished),
             Arrival::PreloadSettled(_) => (continuation, Provenance::PreloadSettled),
-            Arrival::Net { .. } | Arrival::Assets(_) | Arrival::JobProgress { .. } => return,
+            Arrival::Net { .. }
+            | Arrival::Mic { .. }
+            | Arrival::Assets(_)
+            | Arrival::JobProgress { .. } => return,
         };
         self.fold_update(msg, provenance);
     }
@@ -1993,6 +2003,7 @@ to receive their messages; dropping them",
             if !self.live_conn_keys.is_empty() {
                 self.close_all_connections();
             }
+            self.cancel_mic();
             return;
         }
         let subs = match self.session.call(
@@ -2006,6 +2017,7 @@ to receive their messages; dropping them",
         // Reconcile connections EVERY frame — including frame one (before the
         // timer window exists), so a declared connection opens immediately.
         self.reconcile_connections(&subs, tts);
+        self.reconcile_mic(&subs);
         // Asset progress also delivers on frame one: a loading screen wants
         // the initial snapshot, not the first change after it.
         self.deliver_asset_progress(&subs);
@@ -2259,6 +2271,83 @@ LAST stepped world, so a read of a tag this hook has never declared still raises
             push_conn_command(ConnCommand::CloseKey { key });
         }
         self.connect_retries.clear();
+        self.cancel_mic();
+    }
+
+    /// Discard a recording in progress (the sub is gone, or the game quit).
+    fn cancel_mic(&mut self) {
+        if let Some(key) = self.live_mic.take() {
+            microphone::push_command(MicCommand::Cancel { key });
+        }
+    }
+
+    /// Start, send, or discard the shell's recording to match the declared
+    /// `Sub.microphone`: `recording` true starts it, false sends the clip,
+    /// the sub gone discards it. The first declaration wins. Outbound only,
+    /// so a dry run skips it, like connections.
+    fn reconcile_mic(&mut self, subs: &Value) {
+        if self.suppress_outbound {
+            return;
+        }
+        let declared = match mic_subs(subs) {
+            Ok(mics) => mics.into_iter().next(),
+            Err(message) => {
+                return self
+                    .reporter
+                    .report_once(format!("[functor-lang] {message}"))
+            }
+        };
+        let wanted = declared.filter(|mic| mic.recording).map(|mic| mic.key);
+        if *self.live_mic == wanted {
+            return;
+        }
+        if let Some(key) = self.live_mic.take() {
+            let still_declared = mic_subs(subs)
+                .map(|mics| mics.first().is_some_and(|mic| mic.key == key))
+                .unwrap_or(false);
+            microphone::push_command(if still_declared {
+                MicCommand::Stop { key }
+            } else {
+                MicCommand::Cancel { key }
+            });
+        }
+        if let Some(key) = &wanted {
+            microphone::push_command(MicCommand::Start { key: key.clone() });
+        }
+        *self.live_mic = wanted;
+    }
+
+    /// Route a microphone event to the tagger of the `Sub.microphone` keyed
+    /// `key` and fold the message through `update`. Taggers are read fresh;
+    /// an event for a sub no longer declared is dropped.
+    fn deliver_mic_event(&mut self, key: &str, event: &microphone::MicEvent) {
+        if !self.has_subscriptions {
+            return;
+        }
+        let subs = match self.session.call(
+            self.names.subscriptions,
+            vec![self.model.clone()],
+            &mut FunctorHost,
+        ) {
+            Ok(subs) => subs,
+            Err(err) => return self.reporter.frame_error(self.names.subscriptions, &err),
+        };
+        let Some(sub) = mic_subs(&subs)
+            .ok()
+            .and_then(|mics| mics.into_iter().find(|mic| mic.key == key))
+        else {
+            return;
+        };
+        let msg = match self.session.apply(
+            sub.tagger,
+            vec![mic_event_value(event)],
+            "mic event",
+            &mut FunctorHost,
+        ) {
+            Ok(msg) => msg,
+            Err(err) => return self.reporter.frame_error("mic event", &err),
+        };
+        self.fold_update(msg, Provenance::MicEvent);
     }
 
     /// Open connections newly declared this frame and close ones no longer
@@ -2655,6 +2744,7 @@ fn forward_step_scene_with_error(
     let mut pending_events: Vec<PhysicsEvent> = Vec::new();
     let mut live_conn_keys: HashSet<String> = HashSet::new();
     let mut connect_retries: HashMap<String, ConnectRetryState> = HashMap::new();
+    let mut live_mic: Option<String> = None;
     let mut prev_tts = prev_tts;
     // Throwaway Δ: the forward-step replays `inputs` directly and never
     // records it.
@@ -2685,6 +2775,7 @@ fn forward_step_scene_with_error(
             pending_events: &mut pending_events,
             live_conn_keys: &mut live_conn_keys,
             connect_retries: &mut connect_retries,
+            live_mic: &mut live_mic,
             prev_tts: &mut prev_tts,
             next: &mut next,
             has_physics,
@@ -4031,6 +4122,7 @@ let ui = (model) =>
         let mut pending_events: Vec<PhysicsEvent> = Vec::new();
         let mut live_conn_keys: HashSet<String> = HashSet::new();
         let mut connect_retries: HashMap<String, ConnectRetryState> = HashMap::new();
+        let mut live_mic: Option<String> = None;
         let mut prev_tts: Option<f64> = None;
         let mut next: Vec<Entry> = Vec::new();
         let mut delivered_asset_progress: Option<AssetProgress> = None;
@@ -4055,6 +4147,7 @@ let ui = (model) =>
             pending_events: &mut pending_events,
             live_conn_keys: &mut live_conn_keys,
             connect_retries: &mut connect_retries,
+            live_mic: &mut live_mic,
             prev_tts: &mut prev_tts,
             next: &mut next,
             has_physics: false,
@@ -4197,6 +4290,7 @@ let ui = (model) =>
         let mut pending_events: Vec<PhysicsEvent> = Vec::new();
         let mut live_conn_keys: HashSet<String> = HashSet::new();
         let mut connect_retries: HashMap<String, ConnectRetryState> = HashMap::new();
+        let mut live_mic: Option<String> = None;
         // prev_tts just below a period boundary so this frame crosses 1.0s and
         // fires the `Sub.every` timer.
         let mut prev_tts: Option<f64> = Some(0.9);
@@ -4223,6 +4317,7 @@ let ui = (model) =>
             pending_events: &mut pending_events,
             live_conn_keys: &mut live_conn_keys,
             connect_retries: &mut connect_retries,
+            live_mic: &mut live_mic,
             prev_tts: &mut prev_tts,
             next: &mut next,
             has_physics: false,
@@ -4259,6 +4354,7 @@ let ui = (model) =>
         let mut pending_events: Vec<PhysicsEvent> = Vec::new();
         let mut live_conn_keys: HashSet<String> = HashSet::new();
         let mut connect_retries: HashMap<String, ConnectRetryState> = HashMap::new();
+        let mut live_mic: Option<String> = None;
         let mut prev_tts: Option<f64> = None;
         let mut next: Vec<Entry> = Vec::new();
         let mut delivered_asset_progress: Option<AssetProgress> = None;
@@ -4280,6 +4376,7 @@ let ui = (model) =>
             pending_events: &mut pending_events,
             live_conn_keys: &mut live_conn_keys,
             connect_retries: &mut connect_retries,
+            live_mic: &mut live_mic,
             prev_tts: &mut prev_tts,
             next: &mut next,
             has_physics: false,
@@ -4326,6 +4423,7 @@ let ui = (model) =>
         let mut pending_events: Vec<PhysicsEvent> = Vec::new();
         let mut live_conn_keys: HashSet<String> = HashSet::new();
         let mut connect_retries: HashMap<String, ConnectRetryState> = HashMap::new();
+        let mut live_mic: Option<String> = None;
         let mut prev_tts: Option<f64> = Some(tts - 0.1);
         let mut next: Vec<Entry> = Vec::new();
         let mut reporter = Reporter::new(
@@ -4349,6 +4447,7 @@ let ui = (model) =>
             pending_events: &mut pending_events,
             live_conn_keys: &mut live_conn_keys,
             connect_retries: &mut connect_retries,
+            live_mic: &mut live_mic,
             prev_tts: &mut prev_tts,
             next: &mut next,
             has_physics: false,
@@ -4554,6 +4653,7 @@ let ui = (model) =>
         pending_events: Vec<PhysicsEvent>,
         live_conn_keys: HashSet<String>,
         connect_retries: HashMap<String, ConnectRetryState>,
+        live_mic: Option<String>,
         prev_tts: Option<f64>,
         next: Vec<Entry>,
         delivered_asset_progress: Option<AssetProgress>,
@@ -4582,6 +4682,7 @@ let ui = (model) =>
                 pending_events: Vec::new(),
                 live_conn_keys: HashSet::new(),
                 connect_retries: HashMap::new(),
+                live_mic: None,
                 prev_tts: None,
                 next: Vec::new(),
                 delivered_asset_progress: None,
@@ -4610,6 +4711,7 @@ let ui = (model) =>
                 pending_events: &mut self.pending_events,
                 live_conn_keys: &mut self.live_conn_keys,
                 connect_retries: &mut self.connect_retries,
+                live_mic: &mut self.live_mic,
                 prev_tts: &mut self.prev_tts,
                 next: &mut self.next,
                 has_physics: true,

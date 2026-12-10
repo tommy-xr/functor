@@ -98,6 +98,7 @@ pub mod host_registry;
 pub mod functor_lang_producer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod functor_lang_test;
+pub mod microphone;
 pub mod model;
 pub mod nav;
 pub mod part_eval;

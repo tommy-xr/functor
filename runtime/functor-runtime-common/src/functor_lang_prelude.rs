@@ -408,6 +408,15 @@ pub enum SubTree {
         listen: bool,
         tagger: Value,
     },
+    /// The game's microphone (`Sub.microphone`), keyed by the url its clip
+    /// is POSTed to. Like `Connect`, reconciled by the producer: `recording`
+    /// true starts it, false sends the clip, the sub gone discards it. Its
+    /// `Mic.event`s are routed back to this key's tagger.
+    Microphone {
+        key: String,
+        recording: bool,
+        tagger: Value,
+    },
 }
 
 pub struct FunctorLangSub(pub SubTree);
@@ -4910,6 +4919,17 @@ fn register_subs(reg: &mut crate::host_registry::Registry) {
     }
     reg.fn2("Sub.connect", "Sub.connect(endpoint, tagger)", conn(false));
     reg.fn2("Sub.listen", "Sub.listen(endpoint, tagger)", conn(true));
+    reg.fn3(
+        "Sub.microphone",
+        "Sub.microphone(url, recording, tagger)",
+        |key: String, recording: bool, tagger: Tagger| {
+            FunctorLangSub(SubTree::Microphone {
+                key,
+                recording,
+                tagger: tagger.0,
+            })
+        },
+    );
 }
 
 /// The Ui widgets (the optional `ui = (model) => …` hook): text lines,
@@ -6633,8 +6653,9 @@ fn collect_fired(sub: &SubTree, prev_tts: f64, tts: f64, msgs: &mut Vec<Value>) 
         // Event subs fire from the physics step, not the time grid — the
         // drivers collect their taggers via `physics_event_taggers`.
         SubTree::PhysicsEvents { .. } => {}
-        // Connections are reconciled + routed by the producer, not fired.
-        SubTree::Connect { .. } => {}
+        // Connections and the microphone are reconciled + routed by the
+        // producer, not fired.
+        SubTree::Connect { .. } | SubTree::Microphone { .. } => {}
         // Progress subs fire on snapshot changes, not the time grid — the
         // producer collects their taggers via `assets_taggers` and
         // `job_progress_taggers`.
@@ -6700,8 +6721,64 @@ fn collect_conn_subs(sub: &SubTree, out: &mut Vec<NetConnSub>) {
         | SubTree::Every { .. }
         | SubTree::PhysicsEvents { .. }
         | SubTree::Assets { .. }
-        | SubTree::JobProgress { .. } => {}
+        | SubTree::JobProgress { .. }
+        | SubTree::Microphone { .. } => {}
     }
+}
+
+/// One declared `Sub.microphone`: the producer reconciles it into
+/// [`crate::microphone::MicCommand`]s and routes its events to `tagger`.
+pub struct MicSub {
+    pub key: String,
+    pub recording: bool,
+    pub tagger: Value,
+}
+
+/// The `Sub.microphone` declarations in a sub tree, in declaration order.
+/// Same non-Sub error as `sub_messages_for_frame`.
+pub fn mic_subs(subs: &Value) -> Result<Vec<MicSub>, String> {
+    let Some(sub) = sub_of(subs) else {
+        return Err(format!(
+            "subscriptions must return a Sub (Sub.every / Sub.none / Sub.batch), got {}",
+            subs.kind_name()
+        ));
+    };
+    fn collect(sub: &SubTree, out: &mut Vec<MicSub>) {
+        match sub {
+            SubTree::Batch(items) => items.iter().for_each(|item| collect(item, out)),
+            SubTree::Microphone {
+                key,
+                recording,
+                tagger,
+            } => out.push(MicSub {
+                key: key.clone(),
+                recording: *recording,
+                tagger: tagger.clone(),
+            }),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    collect(&sub.0, &mut out);
+    Ok(out)
+}
+
+/// The `Mic.event` value a `Sub.microphone` tagger receives.
+pub fn mic_event_value(event: &crate::microphone::MicEvent) -> Value {
+    use crate::microphone::MicEvent;
+    let ctor = |name: &str, args| EffectValue::Variant(format!("Mic.{name}").into(), args);
+    let variant = match event {
+        MicEvent::Recording => ctor("Recording", vec![]),
+        MicEvent::Sent(result) => ctor("Sent", vec![http_response_effect_value(result)]),
+        MicEvent::TooLong => ctor("TooLong", vec![]),
+        MicEvent::Busy => ctor("Busy", vec![]),
+        MicEvent::Denied => ctor("Denied", vec![]),
+        MicEvent::Unsupported => ctor("Unsupported", vec![]),
+        MicEvent::Failed(message) => ctor("Failed", vec![EffectValue::Text(message.clone())]),
+    };
+    variant
+        .to_functor_lang()
+        .expect("host-built microphone events have no map keys")
 }
 
 /// Build the `Net.NetEvent` value the host hands a connection's tagger. The
@@ -6742,7 +6819,13 @@ pub fn net_event_value(kind: NetEventKind, conn: u64, text: &str) -> EffectValue
 /// `Failure(error)` for a transport error. Canonical ctor names from the
 /// built-in `Net` module (see `functor_lang::project`).
 pub fn http_response_value(result: &crate::net::HttpResult) -> Value {
-    let variant = if result.is_ok() {
+    http_response_effect_value(result)
+        .to_functor_lang()
+        .expect("host-built HTTP responses have no map keys")
+}
+
+fn http_response_effect_value(result: &crate::net::HttpResult) -> EffectValue {
+    if result.is_ok() {
         EffectValue::Variant(
             "Net.Response".into(),
             vec![
@@ -6752,10 +6835,7 @@ pub fn http_response_value(result: &crate::net::HttpResult) -> Value {
         )
     } else {
         EffectValue::Variant("Net.Failure".into(), vec![EffectValue::Text(result.error_text())])
-    };
-    variant
-        .to_functor_lang()
-        .expect("host-built HTTP responses have no map keys")
+    }
 }
 
 /// What an interactive UI widget delivers when the shell reports an
@@ -6838,7 +6918,8 @@ fn collect_event_taggers(sub: &SubTree, taggers: &mut Vec<Value>) {
         | SubTree::Every { .. }
         | SubTree::Connect { .. }
         | SubTree::Assets { .. }
-        | SubTree::JobProgress { .. } => {}
+        | SubTree::JobProgress { .. }
+        | SubTree::Microphone { .. } => {}
         SubTree::Batch(items) => {
             for item in items.iter() {
                 collect_event_taggers(item, taggers);
@@ -6870,7 +6951,8 @@ fn collect_assets_taggers(sub: &SubTree, taggers: &mut Vec<Value>) {
         | SubTree::Every { .. }
         | SubTree::PhysicsEvents { .. }
         | SubTree::Connect { .. }
-        | SubTree::JobProgress { .. } => {}
+        | SubTree::JobProgress { .. }
+        | SubTree::Microphone { .. } => {}
         SubTree::Batch(items) => {
             for item in items.iter() {
                 collect_assets_taggers(item, taggers);

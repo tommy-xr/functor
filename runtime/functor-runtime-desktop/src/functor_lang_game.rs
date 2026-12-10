@@ -200,6 +200,8 @@ pub struct FunctorLangGame {
     /// idempotent).
     live_conn_keys: std::collections::HashSet<String>,
     connect_retries: std::collections::HashMap<String, ConnectRetryState>,
+    /// The url the shell's microphone records for (`Sub.microphone`).
+    live_mic: Option<String>,
     /// The last successfully drawn frame, kept so a bad draw shows the last
     /// good picture instead of a blank.
     last_frame: Frame,
@@ -705,6 +707,7 @@ impl FunctorLangGame {
             next: Vec::new(),
             live_conn_keys: std::collections::HashSet::new(),
             connect_retries: std::collections::HashMap::new(),
+            live_mic: None,
             asset_progress: None,
             delivered_asset_progress: None,
             last_frame: empty_frame(),
@@ -905,6 +908,7 @@ impl FunctorLangGame {
             pending_events: &mut self.pending_events,
             live_conn_keys: &mut self.live_conn_keys,
             connect_retries: &mut self.connect_retries,
+            live_mic: &mut self.live_mic,
             prev_tts: &mut self.prev_tts,
             next: &mut self.next,
             has_physics: self.has_physics,
@@ -2126,6 +2130,9 @@ AudioScene.empty), got {}",
     fn net_push_conn_error(&mut self, key: String, conn: i32, message: String) {
         self.ctx()
             .push_arrival(Arrival::net(key, NetEventKind::Error, conn, message));
+    }
+    fn mic_push_event(&mut self, key: String, event: functor_runtime_common::microphone::MicEvent) {
+        self.ctx().push_arrival(Arrival::Mic { key, event });
     }
     fn audio_push_finished(&mut self, token: i32) {
         self.ctx()

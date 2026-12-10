@@ -82,6 +82,8 @@ pub struct SimSnapshot {
     pub audio_scene: Option<AudioScene>,
     pub net_commands: Vec<NetCommand>,
     pub conn_commands: Vec<ConnCommand>,
+    /// `Sub.microphone` start/stop/cancel, for the shell's [`crate::microphone::MicHost`].
+    pub mic_commands: Vec<crate::microphone::MicCommand>,
     pub preload_commands: Vec<PreloadCommand>,
     /// Heightmaps physics asked for, for the shell's asset driver.
     pub terrain_requests: Vec<TerrainSource>,
@@ -460,6 +462,10 @@ impl SimSnapshot {
             std::mem::take(&mut older.conn_commands),
         );
         prepend(
+            &mut self.mic_commands,
+            std::mem::take(&mut older.mic_commands),
+        );
+        prepend(
             &mut self.preload_commands,
             std::mem::take(&mut older.preload_commands),
         );
@@ -619,6 +625,7 @@ fn snapshot(game: &mut dyn Game, req: FrameRequest, drain_preloads: bool) -> Sim
         } else {
             Vec::new()
         },
+        mic_commands: crate::microphone::drain_commands(),
         preload_commands: if drain_preloads {
             parse_drain(&game.preload_drain_commands(), "preload")
         } else {

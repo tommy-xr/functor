@@ -1,0 +1,14 @@
+//! The game's microphone: record while the game says so, then POST the clip.
+//! Declare it with `Sub.microphone(url, recording, tagger)`; this module holds
+//! what its tagger receives. Audio never enters the model or the replay log:
+//! the game sees only these events, and a replay hands back the recorded ones.
+
+/// What a `Sub.microphone` tagger receives.
+type event =
+  | Recording
+  | Sent(response: Net.HttpResponse)
+  | TooLong
+  | Busy
+  | Denied
+  | Unsupported
+  | Failed(message: string)
