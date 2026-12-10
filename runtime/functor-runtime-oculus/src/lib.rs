@@ -1950,6 +1950,9 @@ pub fn android_main(app: AndroidApp) {
     let http = functor_runtime_common::net::HttpWorkers::spawn(http_tx);
     // `Sub.microphone`: the game's recordings, on push-to-talk's microphone.
     let mut game_mic = functor_runtime_common::microphone::MicHost::default();
+    // While a game recording waits on the permission prompt, when to look
+    // for the answer next.
+    let mut mic_permission_check = Instant::now();
     // `Sub.connect` over ws://; socket events come back over `ws_rx`.
     let (ws_tx, ws_rx) = mpsc::channel();
     let mut sockets: Sockets = None;
@@ -2176,20 +2179,22 @@ pub fn android_main(app: AndroidApp) {
             functor_runtime_common::net::note_inbound_delivered();
             sim.post(move |g| ws_host::deliver(g, event));
         }
-        // The game's microphone. Push-to-talk wins: holding it drops the
-        // game's recording, which hears `Mic.Busy`.
-        if debug.voice.listening() {
-            game_mic.preempt();
+        // The game's microphone: its recording, and the permission prompt's
+        // answer (`Mic.Allowed`).
+        if game_mic.asking() && Instant::now() >= mic_permission_check {
+            mic_permission_check = Instant::now() + std::time::Duration::from_millis(500);
+            if voice::microphone_allowed() {
+                game_mic.allowed();
+            }
         }
-        game_mic.frame();
-        for (key, event) in game_mic.take_events() {
-            sim.post(move |g| g.mic_push_event(key, event));
-        }
+        game_mic.deliver(&mut sim);
 
         if !session_running {
             if let Some(client) = &debug.link {
                 debug.voice.pause(client, Instant::now());
             }
+            // Not recording off-head, where the game can't let go.
+            game_mic.cancel(functor_runtime_common::microphone::MicEvent::Failed("The headset paused".into()));
             std::thread::sleep(std::time::Duration::from_millis(50));
             // A doze is not frame time.
             last_rendered = Instant::now();
@@ -2230,6 +2235,7 @@ pub fn android_main(app: AndroidApp) {
             if let Some(client) = &debug.link {
                 debug.voice.pause(client, Instant::now());
             }
+            game_mic.cancel(functor_runtime_common::microphone::MicEvent::Failed("The headset paused".into()));
             // OpenXR leaves the view poses undefined when either validity bit
             // is absent. Do not read those poses or submit them for compositor
             // reprojection; a mono authored-camera fallback would be actively
@@ -2335,6 +2341,10 @@ pub fn android_main(app: AndroidApp) {
             // Not while the pairing panel hides the toast.
             let armed = client.paired() && pairing.is_none();
             debug.voice.frame(client, &received, sample, armed, capsule, Instant::now());
+            // Push-to-talk wins: it drops the game's recording (`Mic.Busy`).
+            if debug.voice.listening() {
+                game_mic.cancel(functor_runtime_common::microphone::MicEvent::Busy);
+            }
             if pairing.is_some() {
                 debug.panel.nav.close();
             }
@@ -2458,9 +2468,7 @@ pub fn android_main(app: AndroidApp) {
             for cmd in std::mem::take(&mut fresh.conn_commands) {
                 dispatch_connection(&mut sockets, &ws_tx, &mut sim, cmd);
             }
-            for cmd in std::mem::take(&mut fresh.mic_commands) {
-                game_mic.command(cmd, || debug.voice.game_microphone(Instant::now()));
-            }
+            game_mic.dispatch(&mut fresh, || debug.voice.game_microphone(Instant::now()));
             caps = fresh.caps;
             feedback |= !fresh.preload_commands.is_empty() || fresh.terrain_pending;
             preloads.append(&mut fresh.preload_commands);
@@ -2656,7 +2664,11 @@ images cannot be posed"
             lod_projection_scale = fallback_lod_projection.y.y.abs();
         }
         terrain_frame_id = terrain_frame_id.wrapping_add(1);
-        let reload_look = debug.reload.look(Instant::now());
+        // The reload mark, else the game-microphone mark while it records.
+        let reload_look = debug
+            .reload
+            .look(Instant::now())
+            .or_else(|| game_mic.level().map(functor_runtime_common::reload_indicator::mic_look));
         // The pairing card, else the open panel, else the voice toast, else
         // the paused marker: shapes, opacity and placement, worked out once
         // for both eyes.

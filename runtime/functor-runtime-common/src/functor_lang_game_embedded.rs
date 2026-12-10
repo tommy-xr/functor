@@ -1623,7 +1623,9 @@ AudioScene.empty), got {}",
     }
 
     fn quit(&mut self) {
-        self.ctx().close_all_connections();
+        let mut ctx = self.ctx();
+        ctx.close_all_connections();
+        ctx.cancel_mic();
     }
 }
 
@@ -3192,23 +3194,29 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
     /// Hold `Space` to record; the clip's answer lands in the model.
     const MIC_GAME: &str = r#"
 type Msg = | Heard(event: Mic.event)
-let init = { talking: false, status: "idle", reply: "" }
+let init = { talking: false, status: "idle", reply: "", seen: "" }
 let input = (model, key, isDown) =>
   match key with
   | Key.Space => { model with talking: isDown }
   | _ => model
 let subscriptions = (model) => Sub.microphone("URL", model.talking, Heard)
+let tag = (event) =>
+  match event with
+  | Mic.Listening(level, seconds, left) => if seconds == 0.0 then "open" else "level"
+  | Mic.Sending => "sending"
+  | Mic.Sent(response) => "sent"
+  | _ => "other"
 let heard = (model, event) =>
   match event with
-  | Mic.Recording => { model with status: "recording" }
   | Mic.Sent(response) =>
     (match response with
      | Net.Response(status, body) => { model with status: "sent", reply: body }
      | Net.Failure(error) => { model with status: error })
-  | _ => { model with status: "other" }
+  | _ => { model with status: tag(event) }
+let logged = (m, seen) => { m with seen: seen }
 let update = (model, msg) =>
   match msg with
-  | Heard(event) => heard(model, event)
+  | Heard(event) => logged(heard(model, event), $"{model.seen} {tag(event)}")
 let tick = (model, dt, tts) => model
 let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
 "#;
@@ -3249,7 +3257,8 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         play(&mut game, &mut host, 0);
         game.key_event(crate::Key::Space as i32, true);
         play(&mut game, &mut host, 1);
-        assert!(game.state_debug().contains("recording"), "{}", game.state_debug());
+        // The open, then the fake source's second as one meter reading.
+        assert!(game.state_debug().contains("seen: \" open level\""), "{}", game.state_debug());
         game.key_event(crate::Key::Space as i32, false);
         play(&mut game, &mut host, 2);
 
@@ -3278,6 +3287,7 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         play(&mut game, &mut host, 3);
         let model = game.state_debug();
         assert!(model.contains("status: \"sent\"") && model.contains("reply: \"heard\""), "{model}");
+        assert!(model.contains("seen: \" open level sending sent\""), "{model}");
 
         game.seek_scene_to(0).expect("frame zero is seekable");
         let replayed: Vec<String> = game
@@ -3288,6 +3298,31 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
             .collect();
         assert_eq!(replayed, recorded[1..]);
         assert_eq!(microphone::drain_commands(), Vec::<MicCommand>::new(), "a replay records nothing");
+    }
+
+    /// A rewind discards a recording in progress; the next frame starts a
+    /// new one if the restored model still records.
+    #[test]
+    fn a_rewind_cancels_the_recording() {
+        use crate::microphone::{self, MicCommand};
+        let _mic = microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = microphone::drain_commands();
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), MIC_GAME.replace("URL", "http://x/clip"))],
+            Box::new(NativePlatform),
+        )
+        .expect("mic game loads");
+        game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
+        game.key_event(crate::Key::Space as i32, true);
+        game.tick(frame_time(2.0 / 60.0, 1.0 / 60.0));
+        game.rewind_scene_to(0).expect("rewind");
+        game.tick(frame_time(3.0 / 60.0, 1.0 / 60.0));
+        let key = "http://x/clip".to_string();
+        assert_eq!(
+            microphone::drain_commands(),
+            vec![MicCommand::Start { key: key.clone() }, MicCommand::Cancel { key }],
+            "the restored model is not recording: no Stop, nothing sent"
+        );
     }
 
     /// Dropping the sub while recording discards the clip.

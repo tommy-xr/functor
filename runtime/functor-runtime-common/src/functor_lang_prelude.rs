@@ -6767,14 +6767,26 @@ pub fn mic_subs(subs: &Value) -> Result<Vec<MicSub>, String> {
 pub fn mic_event_value(event: &crate::microphone::MicEvent) -> Value {
     use crate::microphone::MicEvent;
     let ctor = |name: &str, args| EffectValue::Variant(format!("Mic.{name}").into(), args);
+    let text = |t: &str| EffectValue::Text(t.to_string());
     let variant = match event {
-        MicEvent::Recording => ctor("Recording", vec![]),
+        MicEvent::Asking => ctor("Asking", vec![]),
+        MicEvent::Allowed => ctor("Allowed", vec![]),
+        MicEvent::Denied(how) => ctor("Denied", vec![text(how)]),
+        MicEvent::Listening { level, seconds, left } => ctor(
+            "Listening",
+            vec![
+                EffectValue::Number(*level as f64),
+                EffectValue::Number(*seconds),
+                EffectValue::Number(*left),
+            ],
+        ),
+        MicEvent::Sending => ctor("Sending", vec![]),
         MicEvent::Sent(result) => ctor("Sent", vec![http_response_effect_value(result)]),
+        MicEvent::TooShort => ctor("TooShort", vec![]),
         MicEvent::TooLong => ctor("TooLong", vec![]),
         MicEvent::Busy => ctor("Busy", vec![]),
-        MicEvent::Denied => ctor("Denied", vec![]),
         MicEvent::Unsupported => ctor("Unsupported", vec![]),
-        MicEvent::Failed(message) => ctor("Failed", vec![EffectValue::Text(message.clone())]),
+        MicEvent::Failed(message) => ctor("Failed", vec![text(message)]),
     };
     variant
         .to_functor_lang()

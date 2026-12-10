@@ -2,13 +2,33 @@
 //! Declare it with `Sub.microphone(url, recording, tagger)`; this module holds
 //! what its tagger receives. Audio never enters the model or the replay log:
 //! the game sees only these events, and a replay hands back the recorded ones.
+//!
+//! Show every stage, so a press never seems to do nothing: on `Listening` a mic
+//! mark and a meter from `level` (plus a short `Effect.haptic` the first time),
+//! on `Sending` a spinner, on `Sent` the answer. The shell also shows its own
+//! small mic mark while the microphone is open, whatever the game draws.
 
-/// What a `Sub.microphone` tagger receives.
+/// What a `Sub.microphone` tagger receives, in order: `Listening` as the
+/// microphone opens (the next frame) and about ten times a second after —
+/// `level` is loudness 0..1, `seconds` recorded, `left` until it is sent
+/// anyway — then `Sending` on release and `Sent` with the server's answer
+/// (`Net.Failure` says why it didn't arrive). `TooShort` instead of `Sending`
+/// for a clip under a quarter second or silent; `TooLong` at 60 s, then
+/// `Sending`. Instead of `Listening`: `Asking` while the permission prompt
+/// shows (then `Allowed` once granted — press again), `Denied(how)` with how
+/// to allow it, `Busy` while the shell's push-to-talk holds the microphone
+/// (pressing push-to-talk mid-recording drops the game's clip with `Busy`),
+/// `Unsupported` on the web, `Failed(message)` if it can't open, read, or the
+/// headset paused.
 type event =
-  | Recording
+  | Asking
+  | Allowed
+  | Denied(how: string)
+  | Listening(level: float, seconds: float, left: float)
+  | Sending
   | Sent(response: Net.HttpResponse)
+  | TooShort
   | TooLong
   | Busy
-  | Denied
   | Unsupported
   | Failed(message: string)

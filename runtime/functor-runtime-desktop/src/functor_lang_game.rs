@@ -2145,7 +2145,9 @@ AudioScene.empty), got {}",
     }
 
     fn quit(&mut self) {
-        self.ctx().close_all_connections();
+        let mut ctx = self.ctx();
+        ctx.close_all_connections();
+        ctx.cancel_mic();
     }
 }
 

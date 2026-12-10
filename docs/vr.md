@@ -831,27 +831,37 @@ any effect; nothing comes back.
 `Sub.microphone(url, model.talking, Heard)` records while its second argument
 is true; when it turns false the clip goes to `url` as a 16 kHz mono 16-bit
 WAV POST (plain `http://`; reach the desktop through `adb reverse` or its LAN
-address) and `Heard(Mic.Sent(response))` arrives with the server's answer.
+address). `examples/voice-note` shows every stage; the `Mic.event` order is
+`Listening(level, seconds, left)` (the next frame after the mic opens, then
+about ten a second), `Sending` on release, `Sent(response)`.
 
 ```functor
 let subscriptions = (model) =>
-  Sub.microphone("http://127.0.0.1:7000/clip", model.talking, Heard)
+  Sub.microphone("http://127.0.0.1:8765/clip", model.talking, Heard)
 ```
 
-- **Quest:** the same AAudio input and `RECORD_AUDIO` flow as push-to-talk.
-  The first recording shows the system prompt and hears `Mic.Denied`; once
-  allowed, the next one records. Push-to-talk (right thumbstick click) wins:
+- **Quest:** the same AAudio input and `RECORD_AUDIO` prompt as
+  push-to-talk. The first recording shows the system prompt and hears
+  `Mic.Asking`; once allowed it hears `Mic.Allowed` (hold again), and a
+  refusal is `Mic.Denied(how)`. Push-to-talk (right thumbstick click) wins:
   pressing it drops the game's recording, which hears `Mic.Busy`, and a game
-  recording asked for while it holds the mic hears `Busy` too. Debug builds
-  with `debug.functor.voice_tone=1` record a 440 Hz tone instead.
-- **Desktop:** the default input device; `--headless` records a fixed 1 s tone.
+  recording asked for while it holds the mic hears `Busy` too. A session
+  that dozes or loses tracking stops the recording (`Mic.Failed`). While the
+  game records, the shell shows a red Functor mark head-locked, swelling with
+  the level, whatever the game draws. Debug builds with
+  `debug.functor.voice_tone=1` record a 440 Hz tone instead.
+- **Desktop:** the default input device, with the same red mark in the
+  corner; `--headless`, `--hidden` and captures record a fixed 1 s tone.
   **Web:** `Mic.Unsupported`.
-- At 60 s the clip is sent (`Mic.TooLong`, then `Sent`); holding on records
+- A clip under a quarter second, or silent, is `Mic.TooShort` and not sent.
+  At 60 s it is sent (`Mic.TooLong`, then `Sending`); holding on records
   nothing more until the game lets go.
 - Keep the sub declared (with `false`) until `Sent` lands: events for a dropped
   sub are dropped, and dropping it mid-recording discards the clip.
 - **Replay:** events are logged arrivals; audio is never logged. A fork or
-  ghost reproduces the model from them without opening the microphone.
+  ghost reproduces the model from them without opening the microphone. A
+  rewind or seek discards a recording in progress, and a `Sent` cut off by a
+  branch never arrives.
 
 ### Pipelined sim thread and XR thread hints
 

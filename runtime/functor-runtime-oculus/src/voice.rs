@@ -195,7 +195,10 @@ impl Voice {
         }
         match Mic::tone().map(Ok).unwrap_or_else(|| self.microphone(now)) {
             Ok(mic) => Ok(Box::new(mic)),
-            Err(VoiceStage::AllowMicrophone | VoiceStage::MicrophoneDenied) => Err(MicEvent::Denied),
+            Err(VoiceStage::AllowMicrophone) => Err(MicEvent::Asking),
+            Err(VoiceStage::MicrophoneDenied) => Err(MicEvent::Denied(
+                "Allow the microphone for Functor in the headset's Settings, then try again".into(),
+            )),
             Err(VoiceStage::NotSent { reason }) => Err(MicEvent::Failed(reason)),
             Err(other) => Err(MicEvent::Failed(format!("{other:?}"))),
         }
@@ -731,6 +734,11 @@ fn check(what: &str, result: ffi::aaudio_result_t) -> Result<(), String> {
     // SAFETY: AAudio returns a static string for any result.
     let name = unsafe { std::ffi::CStr::from_ptr(ffi::AAudio_convertResultToText(result)) };
     Err(format!("{what}: {}", name.to_string_lossy()))
+}
+
+/// Whether the app holds `RECORD_AUDIO` (false if it can't tell).
+pub fn microphone_allowed() -> bool {
+    permission_granted().unwrap_or(false)
 }
 
 /// Whether the app holds `RECORD_AUDIO`.

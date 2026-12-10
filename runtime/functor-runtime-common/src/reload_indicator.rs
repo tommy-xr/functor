@@ -232,6 +232,19 @@ impl ReloadIndicator {
     }
 }
 
+/// The game's microphone is open (`Sub.microphone`): the mark at rest in
+/// the red of a rejected reload, swelling with the input `level` (0..1).
+/// Shells draw it whenever the reload mark is hidden, whatever the game
+/// draws, so recording is never invisible.
+pub fn mic_look(level: f32) -> ReloadLook {
+    ReloadLook {
+        shown: ReloadShown::Failed,
+        spin: 0.0,
+        alpha: 1.0,
+        pulse: level.clamp(0.0, 1.0),
+    }
+}
+
 /// The mark from `docs/media/functor-icon.svg` (viewBox 0..1024, y down) as
 /// triangles: crown, stem, crossbar.
 const MARK_SVG: [[f32; 2]; 24] = [

@@ -2667,8 +2667,9 @@ Escape releases while captured"
         // over this channel and are pushed into the game on the main thread.
         let (ws_tx, ws_rx) = std::sync::mpsc::channel::<ws_host::HostNetEvent>();
         let mut ws_manager = ws_host::WsManager::new(ws_tx, tokio::runtime::Handle::current());
-        // `Sub.microphone`: the default input device.
-        let mut mic = mic::DesktopMic::new(false);
+        // `Sub.microphone`: the default input device; scripted (hidden,
+        // capture) runs record the fixed clip instead of real hardware.
+        let mut mic = mic::DesktopMic::new(args.hidden || args.capture_frame.is_some());
 
         // Audio device, owned by the host (survives hot reload). `None` when no
         // device is available — audio commands are then drained and dropped.
@@ -4443,9 +4444,13 @@ Escape again to quit"
                 None => {}
             }
 
-            // The hot-reload indicator, over everything (and in captures).
-            // Not in side-by-side stereo, where one corner is one eye's.
-            if let Some(look) = reload.look(Instant::now()).filter(|_| !args.stereo_sbs) {
+            // The hot-reload indicator, else the game-microphone mark, over
+            // everything (and in captures). Not in side-by-side stereo, where
+            // one corner is one eye's.
+            let look = reload
+                .look(Instant::now())
+                .or_else(|| mic.host.level().map(functor_runtime_common::reload_indicator::mic_look));
+            if let Some(look) = look.filter(|_| !args.stereo_sbs) {
                 let painter =
                     reload_painter.get_or_insert_with(|| ReloadIndicatorPainter::new(&gl, shader_version));
                 let transform = functor_runtime_common::reload_indicator::corner_transform(

@@ -1314,6 +1314,9 @@ impl FrameCtx<'_> {
             // Input since the last frame is orphaned and must not record into
             // the branch.
             self.next.clear();
+            // A clip recorded for the cut future is not sent from the past;
+            // the next frame restarts it if the restored model records.
+            self.cancel_mic();
         }
         result
     }
@@ -1322,6 +1325,8 @@ impl FrameCtx<'_> {
     /// to `target`; Δ (input since the frame, and the queries it issued) goes.
     pub fn seek_scene_to(&mut self, target: u64) -> Result<String, String> {
         let _replay = frame_telemetry::Suspended::new();
+        // As for a rewind: a recording does not carry into the past.
+        self.cancel_mic();
         let result = self.recorder.seek_scene_to(
             target,
             self.model,
@@ -2271,11 +2276,11 @@ LAST stepped world, so a read of a tag this hook has never declared still raises
             push_conn_command(ConnCommand::CloseKey { key });
         }
         self.connect_retries.clear();
-        self.cancel_mic();
     }
 
-    /// Discard a recording in progress (the sub is gone, or the game quit).
-    fn cancel_mic(&mut self) {
+    /// Discard a recording in progress (the sub is gone, a rewind, or the
+    /// game quit).
+    pub fn cancel_mic(&mut self) {
         if let Some(key) = self.live_mic.take() {
             microphone::push_command(MicCommand::Cancel { key });
         }
@@ -2297,15 +2302,13 @@ LAST stepped world, so a read of a tag this hook has never declared still raises
                     .report_once(format!("[functor-lang] {message}"))
             }
         };
+        let declared_key = declared.as_ref().map(|mic| mic.key.clone());
         let wanted = declared.filter(|mic| mic.recording).map(|mic| mic.key);
         if *self.live_mic == wanted {
             return;
         }
         if let Some(key) = self.live_mic.take() {
-            let still_declared = mic_subs(subs)
-                .map(|mics| mics.first().is_some_and(|mic| mic.key == key))
-                .unwrap_or(false);
-            microphone::push_command(if still_declared {
+            microphone::push_command(if declared_key.as_ref() == Some(&key) {
                 MicCommand::Stop { key }
             } else {
                 MicCommand::Cancel { key }

@@ -704,6 +704,7 @@ mod tests {
     fn pipelined_draws_the_same_interpolated_poses_as_inline() {
         // Its snapshots take the shared haptic queue.
         let _guard = crate::haptics::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _mic = crate::microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let deltas: Vec<f32> = [1.0 / 120.0, 1.0 / 90.0, 1.0 / 30.0]
             .iter()
             .flat_map(|&dt| std::iter::repeat(dt).take(12))

@@ -10,12 +10,22 @@
 
 use std::sync::{mpsc, Mutex};
 
-use crate::net::{HttpMethod, HttpResult, NetCommand, NetInbound};
+use crate::net::{HttpMethod, HttpResult, NetCommand};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sim_driver::{SimDriver, SimSnapshot};
 
-/// The rate a clip is POSTed at.
+/// The rate a clip is POSTed at (the device link's voice rate too).
 pub const SAMPLE_RATE: u32 = 16_000;
-/// A recording stops (and is sent) at this length.
+/// A recording stops (and is sent) at this length (the device link's limit
+/// too).
 pub const MAX_SECONDS: u32 = 60;
+/// Shorter than this, or quieter than [`SILENT`], a clip is `TooShort`.
+const MIN_SECONDS: f64 = 0.25;
+/// Loudness (see [`level`]) under which a whole clip counts as silent:
+/// about −54 dBFS.
+const SILENT: f32 = 0.1;
+/// `Listening` repeats this often (in seconds of audio) for a meter.
+const LISTENING_EVERY: f64 = 0.1;
 
 /// What the game asked of the microphone, keyed by the POST url.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,26 +34,36 @@ pub enum MicCommand {
     Start { key: String },
     /// Stop and POST the clip to `key`.
     Stop { key: String },
-    /// Stop and discard the clip (the sub was dropped).
+    /// Stop and discard the clip (the sub was dropped, or the game rewound).
     Cancel { key: String },
 }
 
 /// What the game hears back: `Mic.event` in Functor Lang.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum MicEvent {
-    /// The microphone opened.
-    Recording,
-    /// The clip was POSTed: the server's answer, or the transport failure.
+    /// The permission prompt is showing; nothing is recorded this time.
+    Asking,
+    /// Permission was granted after `Asking`: the next recording works.
+    Allowed,
+    /// No permission; says how to allow it.
+    Denied(String),
+    /// Recording: once as the microphone opens, then about ten times a
+    /// second. `level` is loudness 0..1, `seconds` recorded so far, `left`
+    /// until the clip is sent anyway.
+    Listening { level: f32, seconds: f64, left: f64 },
+    /// Released: the clip is being POSTed.
+    Sending,
+    /// The server's answer, or the transport failure.
     Sent(HttpResult),
-    /// The recording reached [`MAX_SECONDS`]; it is being sent.
+    /// Under a quarter second, or silent: not sent.
+    TooShort,
+    /// Reached [`MAX_SECONDS`]: it is sent now (`Sending` follows).
     TooLong,
     /// The shell's own push-to-talk holds the microphone.
     Busy,
-    /// No permission to record.
-    Denied,
     /// This shell has no microphone.
     Unsupported,
-    /// The microphone failed to open or read.
+    /// The microphone failed to open or read, or the shell stopped it.
     Failed(String),
 }
 
@@ -59,7 +79,8 @@ pub fn drain_commands() -> Vec<MicCommand> {
     std::mem::take(&mut *COMMANDS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Held by tests that use the process-wide command queue.
+/// Held by tests that use the process-wide command queue (or drain it, as
+/// every [`SimDriver`] snapshot does).
 #[cfg(test)]
 pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -133,8 +154,9 @@ pub fn wav(samples: &[i16], rate: u32) -> Vec<u8> {
     out
 }
 
-/// `samples` from `from` Hz to `to` Hz, linearly interpolated: devices pick
-/// their own rate (48 kHz is common), the clip is always [`SAMPLE_RATE`].
+/// `samples` from `from` Hz to `to` Hz, each output sample the average of
+/// its span of input (48 kHz to 16: every three, so what's above 8 kHz is
+/// damped rather than folded into speech); to a higher rate samples repeat.
 fn resample(samples: &[i16], from: u32, to: u32) -> Vec<i16> {
     if from == to || samples.is_empty() {
         return samples.to_vec();
@@ -143,28 +165,41 @@ fn resample(samples: &[i16], from: u32, to: u32) -> Vec<i16> {
     let step = from as f64 / to as f64;
     (0..len)
         .map(|i| {
-            let at = i as f64 * step;
-            let j = at as usize;
-            let next = samples[(j + 1).min(samples.len() - 1)] as f64;
-            let frac = at - j as f64;
-            (samples[j] as f64 * (1.0 - frac) + next * frac).round() as i16
+            let start = (i as f64 * step) as usize;
+            let end = (((i + 1) as f64 * step) as usize).clamp(start + 1, samples.len());
+            let span = &samples[start..end];
+            (span.iter().map(|&s| s as i64).sum::<i64>() / span.len() as i64) as i16
         })
         .collect()
+}
+
+/// RMS loudness on a −60..0 dBFS scale, as 0..1 (the push-to-talk meter's
+/// scale).
+fn level(samples: &[i16]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mean = samples.iter().map(|&s| (s as f32).powi(2)).sum::<f32>() / samples.len() as f32;
+    let db = 20.0 * (mean.sqrt() / i16::MAX as f32).max(1e-6).log10();
+    ((db + 60.0) / 60.0).clamp(0.0, 1.0)
 }
 
 struct Recording {
     key: String,
     capture: Box<dyn Capture>,
     samples: Vec<i16>,
+    /// Where the samples the next `Listening` measures start.
+    reported: usize,
+    /// The last `Listening`'s level, for the shell's indicator.
+    level: f32,
 }
 
 /// The shell's side of `Sub.microphone`: one recording at a time, its clip
 /// POSTed on a background thread when the game stops it.
 pub struct MicHost {
     recording: Option<Recording>,
-    /// A recording sent at the limit: its `Start` stays answered until the
-    /// game stops it, so holding past the limit records once.
-    finished: Option<String>,
+    /// The key that saw `Asking`, told `Allowed` once permission arrives.
+    asking: Option<String>,
     events: Vec<(String, MicEvent)>,
     sent_tx: mpsc::Sender<(String, MicEvent)>,
     sent_rx: mpsc::Receiver<(String, MicEvent)>,
@@ -175,7 +210,7 @@ impl Default for MicHost {
         let (sent_tx, sent_rx) = mpsc::channel();
         MicHost {
             recording: None,
-            finished: None,
+            asking: None,
             events: Vec::new(),
             sent_tx,
             sent_rx,
@@ -184,50 +219,73 @@ impl Default for MicHost {
 }
 
 impl MicHost {
-    /// Apply one game command. `open` opens the microphone when a recording
-    /// starts; `Err` is the event that says why it can't (`Busy`, `Denied`,
-    /// `Failed`, …).
+    /// Apply this frame's commands. `open` opens the microphone when a
+    /// recording starts; `Err` is the event that says why it can't (`Busy`,
+    /// `Asking`, `Denied`, `Failed`, …).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn dispatch(
+        &mut self,
+        snapshot: &mut SimSnapshot,
+        mut open: impl FnMut() -> Result<Box<dyn Capture>, MicEvent>,
+    ) {
+        for cmd in std::mem::take(&mut snapshot.mic_commands) {
+            self.command(cmd, &mut open);
+        }
+    }
+
+    /// Record, and push what the game hears into it. Whether anything was.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn deliver(&mut self, sim: &mut SimDriver) -> bool {
+        self.frame();
+        let events = self.take_events();
+        let delivered = !events.is_empty();
+        for (key, event) in events {
+            sim.post(move |g| g.mic_push_event(key, event));
+        }
+        delivered
+    }
+
+    /// Apply one game command (see [`Self::dispatch`]).
     pub fn command(
         &mut self,
         cmd: MicCommand,
         open: impl FnOnce() -> Result<Box<dyn Capture>, MicEvent>,
     ) {
         match cmd {
-            MicCommand::Start { key } => {
-                if self.finished.as_ref() == Some(&key)
-                    || self.recording.as_ref().is_some_and(|r| r.key == key)
-                {
-                    return;
+            MicCommand::Start { key } => match open() {
+                Ok(capture) => {
+                    let left = MAX_SECONDS as f64;
+                    let listening = MicEvent::Listening { level: 0.0, seconds: 0.0, left };
+                    self.events.push((key.clone(), listening));
+                    self.recording = Some(Recording {
+                        key,
+                        capture,
+                        samples: Vec::new(),
+                        reported: 0,
+                        level: 0.0,
+                    });
                 }
-                // Another url: the last recording goes where it was meant to.
-                self.send();
-                match open() {
-                    Ok(capture) => {
-                        self.events.push((key.clone(), MicEvent::Recording));
-                        self.recording = Some(Recording {
-                            key,
-                            capture,
-                            samples: Vec::new(),
-                        });
+                Err(event) => {
+                    if event == MicEvent::Asking {
+                        self.asking = Some(key.clone());
                     }
-                    Err(event) => self.events.push((key, event)),
+                    self.events.push((key, event));
                 }
-            }
+            },
             MicCommand::Stop { key } => {
                 if self.recording.as_ref().is_some_and(|r| r.key == key) {
                     self.send();
                 }
-                self.finished.take_if(|k| *k == key);
             }
             MicCommand::Cancel { key } => {
                 self.recording.take_if(|r| r.key == key);
-                self.finished.take_if(|k| *k == key);
             }
         }
     }
 
-    /// Read what the microphone recorded; at [`MAX_SECONDS`] the clip is
-    /// sent (`TooLong`). Call once a frame.
+    /// Read what the microphone recorded: `Listening` with its level every
+    /// [`LISTENING_EVERY`]; at [`MAX_SECONDS`] the clip is sent (`TooLong`).
+    /// Call once a frame.
     pub fn frame(&mut self) {
         while let Ok(event) = self.sent_rx.try_recv() {
             self.events.push(event);
@@ -235,30 +293,57 @@ impl MicHost {
         let Some(recording) = &mut self.recording else {
             return;
         };
-        let limit = MAX_SECONDS as usize * recording.capture.rate() as usize;
+        let rate = recording.capture.rate() as usize;
         if let Err(e) = recording.capture.take(&mut recording.samples) {
             let key = self.recording.take().expect("recording").key;
             return self.events.push((key, MicEvent::Failed(e)));
         }
-        if recording.samples.len() >= limit {
-            recording.samples.truncate(limit);
-            let key = recording.key.clone();
-            self.events.push((key.clone(), MicEvent::TooLong));
-            self.send();
-            self.finished = Some(key);
+        let recorded = recording.samples.len();
+        if recorded >= MAX_SECONDS as usize * rate {
+            self.events.push((recording.key.clone(), MicEvent::TooLong));
+            return self.send();
+        }
+        if (recorded - recording.reported) as f64 >= LISTENING_EVERY * rate as f64 {
+            recording.level = level(&recording.samples[recording.reported..]);
+            recording.reported = recorded;
+            let seconds = recorded as f64 / rate as f64;
+            let listening = MicEvent::Listening {
+                level: recording.level,
+                seconds,
+                left: MAX_SECONDS as f64 - seconds,
+            };
+            self.events.push((recording.key.clone(), listening));
         }
     }
 
-    /// The shell's push-to-talk took the microphone: the recording is
-    /// dropped and the game told `Busy`.
-    pub fn preempt(&mut self) {
+    /// Stop the recording without sending it, telling the game `event`:
+    /// push-to-talk took the microphone (`Busy`), or the headset paused.
+    pub fn cancel(&mut self, event: MicEvent) {
         if let Some(recording) = self.recording.take() {
-            self.events.push((recording.key, MicEvent::Busy));
+            self.events.push((recording.key, event));
+        }
+    }
+
+    /// Whether a key is waiting on the permission prompt.
+    pub fn asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// Permission arrived after `Asking`: that key hears `Allowed`.
+    pub fn allowed(&mut self) {
+        if let Some(key) = self.asking.take() {
+            self.events.push((key, MicEvent::Allowed));
         }
     }
 
     pub fn recording(&self) -> bool {
         self.recording.is_some()
+    }
+
+    /// The recording's last loudness, 0..1, while there is one: the shell
+    /// shows that the microphone is on whatever the game draws.
+    pub fn level(&self) -> Option<f32> {
+        self.recording.as_ref().map(|r| r.level)
     }
 
     /// The events since the last call, in order, for the shell to push to
@@ -267,7 +352,8 @@ impl MicHost {
         std::mem::take(&mut self.events)
     }
 
-    /// Stop the recording and POST its clip off the frame thread.
+    /// Stop the recording and POST its clip off the frame thread, unless
+    /// it's too short or silent.
     fn send(&mut self) {
         let Some(mut recording) = self.recording.take() else {
             return;
@@ -276,7 +362,13 @@ impl MicHost {
         let _ = recording.capture.take(&mut recording.samples);
         let rate = recording.capture.rate();
         drop(recording.capture);
+        recording.samples.truncate(MAX_SECONDS as usize * rate as usize);
         let key = recording.key;
+        let short = (recording.samples.len() as f64) < MIN_SECONDS * rate as f64;
+        if short || level(&recording.samples) < SILENT {
+            return self.events.push((key, MicEvent::TooShort));
+        }
+        self.events.push((key.clone(), MicEvent::Sending));
         let tx = self.sent_tx.clone();
         let body = wav(&resample(&recording.samples, rate, SAMPLE_RATE), SAMPLE_RATE);
         let cmd = NetCommand::HttpRequest {
@@ -289,20 +381,7 @@ impl MicHost {
         std::thread::Builder::new()
             .name("functor-mic-post".to_string())
             .spawn(move || {
-                let result = match crate::net::http_client::perform(cmd) {
-                    NetInbound::HttpResponse { status, body, .. } => HttpResult {
-                        token: 0,
-                        status,
-                        body,
-                        error: None,
-                    },
-                    NetInbound::HttpError { message, .. } => HttpResult {
-                        token: 0,
-                        status: 0,
-                        body: Vec::new(),
-                        error: Some(message),
-                    },
-                };
+                let result = HttpResult::from(crate::net::http_client::perform(cmd));
                 let _ = tx.send((key, MicEvent::Sent(result)));
             })
             .expect("spawn the microphone's POST");
@@ -313,7 +392,7 @@ impl MicHost {
 mod tests {
     use super::*;
 
-    /// A capture that hands back `per_take` samples at `rate` every take.
+    /// A capture that hands back `per_take` loud samples at `rate` each take.
     struct Steady {
         rate: u32,
         per_take: usize,
@@ -324,9 +403,20 @@ mod tests {
             self.rate
         }
         fn take(&mut self, out: &mut Vec<i16>) -> Result<(), String> {
-            out.extend(std::iter::repeat_n(100, self.per_take));
+            out.extend((0..self.per_take).map(|i| if i % 2 == 0 { 8000 } else { -8000 }));
             Ok(())
         }
+    }
+
+    fn steady(rate: u32, per_take: usize) -> impl FnOnce() -> Result<Box<dyn Capture>, MicEvent> {
+        move || Ok(Box::new(Steady { rate, per_take }))
+    }
+
+    fn kinds(events: &[(String, MicEvent)]) -> Vec<String> {
+        events
+            .iter()
+            .map(|(_, e)| format!("{e:?}").split([' ', '(', '{']).next().unwrap().to_string())
+            .collect()
     }
 
     #[test]
@@ -341,8 +431,9 @@ mod tests {
     }
 
     #[test]
-    fn resampling_keeps_the_duration() {
+    fn resampling_keeps_the_duration_and_averages_down() {
         assert_eq!(resample(&[7; 48_000], 48_000, 16_000).len(), 16_000);
+        assert_eq!(resample(&[1, 2, 3, 10, 10, 10], 48_000, 16_000), vec![2, 10]);
         assert_eq!(resample(&[7; 8_000], 8_000, 16_000), vec![7; 16_000]);
     }
 
@@ -352,48 +443,83 @@ mod tests {
     fn a_refused_open_is_answered_and_nothing_is_sent() {
         let mut host = MicHost::default();
         let key = "http://127.0.0.1:1/clip".to_string();
-        host.command(MicCommand::Start { key: key.clone() }, || Err(MicEvent::Denied));
+        host.command(MicCommand::Start { key: key.clone() }, || Err(MicEvent::Busy));
         host.command(MicCommand::Stop { key: key.clone() }, || unreachable!());
         host.frame();
-        assert_eq!(host.take_events(), vec![(key, MicEvent::Denied)]);
+        assert_eq!(host.take_events(), vec![(key, MicEvent::Busy)]);
         assert!(!host.recording());
     }
 
-    /// At the limit the clip is sent once, and the still-declared sub does
-    /// not start another until the game stops it.
+    /// Asking for permission remembers the key; permission arriving tells it.
     #[test]
-    fn the_limit_sends_once_until_stopped() {
+    fn asking_then_allowed() {
+        let mut host = MicHost::default();
+        host.command(MicCommand::Start { key: "k".into() }, || Err(MicEvent::Asking));
+        assert!(host.asking());
+        host.allowed();
+        host.allowed();
+        assert_eq!(
+            host.take_events(),
+            vec![("k".to_string(), MicEvent::Asking), ("k".to_string(), MicEvent::Allowed)]
+        );
+    }
+
+    /// Listening comes at once, then with the meter as audio arrives; the
+    /// release sends.
+    #[test]
+    fn listening_then_sending() {
         let mut host = MicHost::default();
         let key = "http://127.0.0.1:1/clip".to_string();
-        let open = || -> Result<Box<dyn Capture>, MicEvent> {
-            Ok(Box::new(Steady {
-                rate: 1_000,
-                per_take: 40_000,
-            }))
-        };
-        host.command(MicCommand::Start { key: key.clone() }, open);
+        host.command(MicCommand::Start { key: key.clone() }, steady(1_000, 200));
+        assert!(matches!(host.take_events()[..], [(_, MicEvent::Listening { level, seconds, .. })] if level == 0.0 && seconds == 0.0));
+        host.frame();
+        match &host.take_events()[..] {
+            [(_, MicEvent::Listening { level, seconds, left })] => {
+                assert!(*level > 0.5, "{level}");
+                assert_eq!((*seconds, *left), (0.2, 59.8));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(host.level().is_some_and(|l| l > 0.5));
+        host.command(MicCommand::Stop { key }, || unreachable!());
+        assert_eq!(kinds(&host.take_events()), ["Sending"]);
+        assert_eq!(host.level(), None);
+    }
+
+    /// A tap, or silence, is too short to send.
+    #[test]
+    fn a_short_or_silent_clip_is_not_sent() {
+        let mut host = MicHost::default();
+        host.command(MicCommand::Start { key: "k".into() }, steady(1_000, 100));
+        host.command(MicCommand::Stop { key: "k".into() }, || unreachable!());
+        let quiet = || -> Result<Box<dyn Capture>, MicEvent> { Ok(Box::new(Steady { rate: 1_000, per_take: 0 })) };
+        host.command(MicCommand::Start { key: "k".into() }, quiet);
+        if let Some(r) = &mut host.recording {
+            r.samples = vec![0; 5_000];
+        }
+        host.command(MicCommand::Stop { key: "k".into() }, || unreachable!());
+        assert_eq!(kinds(&host.take_events()), ["Listening", "TooShort", "Listening", "TooShort"]);
+    }
+
+    /// At the limit the clip is sent capped at the limit, read included.
+    #[test]
+    fn the_limit_sends_a_capped_clip() {
+        let mut host = MicHost::default();
+        let key = "http://127.0.0.1:1/clip".to_string();
+        host.command(MicCommand::Start { key: key.clone() }, steady(1_000, 40_000));
         host.frame();
         host.frame();
-        let events = host.take_events();
-        assert_eq!(events[..2], [(key.clone(), MicEvent::Recording), (key.clone(), MicEvent::TooLong)]);
+        assert_eq!(kinds(&host.take_events()), ["Listening", "Listening", "TooLong", "Sending"]);
         assert!(!host.recording());
-        host.command(MicCommand::Start { key: key.clone() }, || unreachable!());
-        assert!(!host.recording());
-        host.command(MicCommand::Stop { key: key.clone() }, || unreachable!());
-        host.command(MicCommand::Start { key }, open);
-        assert!(host.recording());
     }
 
     #[test]
-    fn preempting_drops_the_clip_and_says_busy() {
+    fn cancelling_drops_the_clip_and_says_why() {
         let mut host = MicHost::default();
         let key = "k".to_string();
         host.command(MicCommand::Start { key: key.clone() }, || Ok(Box::new(FakeCapture::tone())));
-        host.preempt();
-        assert_eq!(
-            host.take_events(),
-            vec![(key.clone(), MicEvent::Recording), (key, MicEvent::Busy)]
-        );
+        host.cancel(MicEvent::Busy);
+        assert_eq!(kinds(&host.take_events()), ["Listening", "Busy"]);
         assert!(!host.recording());
     }
 }
