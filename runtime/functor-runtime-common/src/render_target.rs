@@ -1,7 +1,13 @@
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
+use crate::frame::Frame;
+use crate::scene3d::{Scene3D, SceneObject};
+
 pub const DEFAULT_RENDER_TARGET_SIZE: u32 = 512;
+
+/// Frames a changed retained pass may be put off before it renders anyway.
+pub const RETAINED_MAX_WAIT: u64 = 2;
 
 /// A named offscreen render target, declared once by the game and used at both
 /// sites: the writer (`Frame::with_render_target`, which renders an inner frame
@@ -54,6 +60,83 @@ pub struct RenderTargetBuffers {
     read_index: usize,
     pub width: u32,
     pub height: u32,
+    /// What the read texture shows, when a pass drawing the same again may be
+    /// skipped (see [`RetainedPass`]). Held here so new buffers start empty.
+    pub retained: Option<RetainedPass>,
+    /// The frame id a changed retained pass was first put off at, to spread
+    /// re-renders over frames (see `SceneContext::target_pass_due`).
+    pub deferred_since: Option<u64>,
+}
+
+/// A target pass whose image can be reused: its scene is one `Scene.memo`
+/// value (compared by identity, so free), and nothing it draws changes unless
+/// the frame does. A frame naming the same scene value, with the same
+/// camera, lights and the rest, while the asset cache's progress stands
+/// still, would draw the same pixels: the pass is skipped and the target keeps
+/// its image. Typically a UI pane that changes a few times a second.
+#[derive(Clone)]
+pub struct RetainedPass {
+    scene: std::sync::Arc<SceneObject>,
+    /// The frame with its scene emptied: everything else the pass reads.
+    rest: Frame,
+    assets: AssetStamp,
+}
+
+/// The asset cache's progress: an asset finishing (or failing) can change
+/// what a scene draws without the scene changing.
+pub type AssetStamp = (usize, usize, usize);
+
+impl RetainedPass {
+    /// The pass `frame` draws, when it may be reused; `None` when it can't —
+    /// its scene isn't one shared value, or it draws something that changes on
+    /// its own: a model (its clip plays on the game clock), terrain, another
+    /// target's texture, or 2D sprite layers.
+    pub fn of(frame: &Frame, assets: AssetStamp) -> Option<RetainedPass> {
+        let SceneObject::Shared(scene) = &frame.scene.obj else {
+            return None;
+        };
+        if !frame.sprite_layers.is_empty() || !draws_only_itself(scene) {
+            return None;
+        }
+        Some(RetainedPass {
+            scene: scene.clone(),
+            rest: without_scene(frame),
+            assets,
+        })
+    }
+
+    /// Whether `frame` would draw what this pass drew.
+    pub fn matches(&self, frame: &Frame, assets: AssetStamp) -> bool {
+        matches!(&frame.scene.obj, SceneObject::Shared(scene) if std::sync::Arc::ptr_eq(scene, &self.scene))
+            && self.assets == assets
+            && self.rest == without_scene(frame)
+    }
+}
+
+fn without_scene(frame: &Frame) -> Frame {
+    let mut rest = frame.clone();
+    rest.scene.obj = SceneObject::Group(vec![]);
+    rest
+}
+
+/// Whether a scene's pixels depend only on the scene: no models, terrain or
+/// render-target textures.
+fn draws_only_itself(obj: &SceneObject) -> bool {
+    use SceneObject::*;
+    let all = |children: &[Scene3D]| children.iter().all(|c| draws_only_itself(&c.obj));
+    match obj.resolved() {
+        Geometry(_) => true,
+        Model(_) | Terrain(_) => false,
+        Material(material, children) => !material.samples_render_target() && all(children),
+        Group(children)
+        | Opacity(_, children)
+        | Cells(_, children)
+        | CastShadows(_, children)
+        | Resident(children)
+        | Facing(children) => all(children),
+        Instanced { template, .. } => draws_only_itself(&template.obj),
+        Shared(_) => unreachable!("resolved"),
+    }
 }
 
 impl RenderTargetBuffers {
@@ -159,6 +242,8 @@ impl RenderTargetBuffers {
                 read_index: 0,
                 width,
                 height,
+                retained: None,
+                deferred_since: None,
             }
         }
     }
@@ -213,6 +298,52 @@ mod tests {
         let rt = RenderTargetDescriptor::new("feed");
         assert_eq!(rt.id, "feed");
         assert_eq!((rt.width, rt.height), (512, 512));
+    }
+
+    fn shared(scene: Scene3D) -> Scene3D {
+        Scene3D {
+            obj: SceneObject::Shared(std::sync::Arc::new(scene.obj)),
+            xform: scene.xform,
+        }
+    }
+
+    fn pane(scene: Scene3D) -> Frame {
+        Frame::new(crate::Camera::default(), scene)
+    }
+
+    #[test]
+    fn an_unchanged_memoized_pass_is_reused() {
+        let frame = pane(shared(Scene3D::cube()));
+        let retained = RetainedPass::of(&frame, (1, 1, 0)).expect("a shared scene is retained");
+        assert!(retained.matches(&frame.clone(), (1, 1, 0)));
+    }
+
+    #[test]
+    fn a_new_scene_value_camera_or_asset_renders_again() {
+        let frame = pane(shared(Scene3D::cube()));
+        let retained = RetainedPass::of(&frame, (1, 1, 0)).unwrap();
+        // Equal but rebuilt: a different value, so it renders (identity is the
+        // free comparison; an equal rebuild is rare and only costs a render).
+        assert!(!retained.matches(&pane(shared(Scene3D::cube())), (1, 1, 0)));
+        let mut moved = frame.clone();
+        moved.camera.eye = [0.0, 0.0, 5.0];
+        assert!(!retained.matches(&moved, (1, 1, 0)));
+        assert!(!retained.matches(&frame, (2, 2, 0)));
+    }
+
+    #[test]
+    fn only_a_self_contained_shared_scene_is_retained() {
+        assert!(RetainedPass::of(&pane(Scene3D::cube()), (0, 0, 0)).is_none());
+        let screen = Scene3D {
+            obj: SceneObject::Material(
+                crate::scene3d::MaterialDescription::Texture(
+                    crate::scene3d::TextureDescription::RenderTarget("other".into()),
+                ),
+                vec![Scene3D::quad()],
+            ),
+            xform: cgmath::Matrix4::from_scale(1.0),
+        };
+        assert!(RetainedPass::of(&pane(shared(screen)), (0, 0, 0)).is_none());
     }
 
     #[test]
