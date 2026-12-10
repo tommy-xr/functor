@@ -10,6 +10,9 @@
 // Pane: the headset is sent back to its boot scene (once it is back, if it
 // is away) and the game is here
 // again, paused on frame 0 (D37). Runs at 1440×900 and 700×900.
+// Then Run on (#1138): with no game running the title bar offers Run on
+// Quest 3, which runs it there; and an app started on the project with
+// that headset paired runs the game on it once it links.
 //
 //   FUNCTOR_BIN=target/debug/functor npm run test:app-ui
 //
@@ -175,6 +178,66 @@ async function headset(browser, width, height) {
   }
 }
 
+async function runOn(browser, width, height) {
+  const dir = tempProject(PROJECT);
+  let server = await startServer(0, { dir, deviceLink: true });
+  const page = await browser.newPage({ viewport: { width, height } });
+  const app = watchState(page);
+  const errors = watchErrors(page);
+  const view = page.getByTestId("game-view");
+  const run = page.getByTestId("run-on-headset");
+  const status = () => app.state?.session?.status;
+  const game = () => app.state?.layouts[PROJECT]?.game;
+  const store = tempDir("functor-stub-");
+  let quest;
+  try {
+    await page.goto(server.url);
+    await expect.poll(() => status()?.kind, { timeout: 60_000 }).toBe("running");
+    // Paired now, it does not take the running game; nothing to offer.
+    quest = stub(server.link, store, "Quest 3");
+    await quest.line("code ");
+    await page.getByTestId("pair-prompt").getByRole("button", { name: "Allow" }).click();
+    await quest.line("linked ");
+    await expect(page.getByTestId("headset-pill")).toHaveText("Headset · Connected");
+    await expect(run).toHaveCount(0);
+    expect(game().placement).toBe("pane");
+
+    // Stopped: the title bar offers it, and it runs there.
+    await page.getByRole("button", { name: "Stop game" }).click();
+    await expect(run).toHaveText("Run on Quest 3");
+    await shot(page, `run-on-offered-${width}`);
+    await run.click();
+    expect(await quest.line("request POST /load-project")).toContain("name=counter");
+    await expect(view).toContainText("Running on Quest 3");
+    await expect(run).toHaveCount(0);
+    expect(game().placement).toBe("headset");
+    await shot(page, `run-on-running-${width}`);
+
+    // Back to a pane, then the app starts again on the project: the paired
+    // headset takes the game when it links.
+    await page.getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Pane" }).click();
+    await expect.poll(() => game()?.placement).toBe("pane");
+    await quest.stop();
+    await stopServer(server);
+    server = await startServer(0, { dir, deviceLink: true, home: server.home });
+    app.state = null;
+    await page.goto(server.url);
+    await expect.poll(() => status()?.kind, { timeout: 60_000 }).toBe("running");
+    expect(game().placement).toBe("pane");
+    quest = stub(server.link, store, "Quest 3");
+    await quest.line("linked ");
+    expect(await quest.line("request POST /load-project")).toContain("name=counter");
+    await expect(view).toContainText("Running on Quest 3");
+    expect(game()).toMatchObject({ placement: "headset", headset: app.state.devices.list[0].id });
+
+    expect(errors, "console errors").toEqual([]);
+    await quest.stop();
+  } finally {
+    await page.close();
+    await stopServer(server);
+  }
+}
+
 const browser = await chromium.launch();
 try {
   for (const [w, h] of [
@@ -184,6 +247,8 @@ try {
     await headset(browser, w, h);
     console.log(`ok headset at ${w}×${h}`);
   }
+  await runOn(browser, 1440, 900);
+  console.log("ok run on headset");
 } finally {
   await browser.close();
 }
