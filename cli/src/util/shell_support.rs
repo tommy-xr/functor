@@ -32,6 +32,7 @@ fn unsupported(environment: &Environment) -> &'static [(&'static str, &'static s
         Environment::Wasm => &[
             ("Sub.listen", "never opens on a top-level page: the browser is a client only"),
             ("Effect.playThen", "plays, but its message never arrives in the browser"),
+            ("Sub.microphone", "never records: it answers `Mic.Unsupported` in the browser"),
             ("Launch.args", NO_ARGS),
         ],
     }

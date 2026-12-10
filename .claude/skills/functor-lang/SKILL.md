@@ -307,7 +307,7 @@ let grab = (s) =>
   builtin/prelude or bundled-core namespace (Net, Key, Mouse, Random, Option, Result,
   List, Map, Loop, Text, Math, Bits, Debug, Scene,
   Sprite, Anim, Asset, Camera3D, Camera2D, Frame, Light, Fog, Color, Vec3, Skybox,
-  Angle, Texture, Time, Input, Sub, Effect, Persistence, Physics, RenderTarget, Ui, Html,
+  Angle, Texture, Time, Input, Sub, Mic, Effect, Persistence, Physics, RenderTarget, Ui, Html,
   Attr, Style, AudioSource, AudioScene, Xr, Source, Config, Settings) is a
   load error — rename the file. (`assets.fun` → `Assets` — the generated
   manifest — is fine; only the exact name collides.)
@@ -338,6 +338,20 @@ let grab = (s) =>
   resets the next delay to 250ms; dropping the subscription cancels the retry.
   Native shells (desktop, Quest) dial plain `ws://` only: a `wss://` URL fails
   as `Net.Error`. Quest has `Sub.connect` but not `Sub.listen` (`Net.Error`).
+- **`Sub.microphone(url, recording, tagger)`** records while `recording` is
+  true; when it turns false the shell POSTs the clip (16 kHz mono 16-bit WAV,
+  `Content-Type: audio/wav`, plain `http://` only) to `url` and the tagger
+  gets `Mic.Sent(Net.HttpResponse)`. Other `Mic.event`s: `Recording` (opened),
+  `TooLong` (sent at 60 s; stays sent until `recording` goes false), `Busy`
+  (Quest's push-to-talk holds the mic — it wins), `Denied` (Quest: first use
+  shows the permission prompt), `Unsupported` (web), `Failed(message)`. Keep
+  the sub DECLARED with `recording: false` until `Sent` lands — events for a
+  dropped sub are dropped, and dropping it mid-recording discards the clip.
+  One mic: only the first declared sub counts. Audio never reaches the model
+  or the replay log; a replay hands back the logged events. Patterns don't
+  nest, so match `Mic.Sent(response)`, then `response` in a parenthesized
+  inner match. Desktop records the default input; `--headless` records a
+  fixed 1 s tone.
 - **`Key` is a built-in module**: `Key.t`, the variant the `input` hook's
   `key` parameter carries — `Key.A`..`Key.Z`, `Key.Up`/`Down`/`Left`/`Right`,
   `Key.Space`/`Enter`/`Escape`, the digit row as `Key.Num0`..`Key.Num9`

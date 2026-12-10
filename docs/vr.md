@@ -826,6 +826,33 @@ any effect; nothing comes back.
 - `GET /state.haptics` is `{sent, dropped, recent}`; `recent` is the last 8
   sent, each `{hand, amplitude, seconds, frame}`.
 
+### Game microphone
+
+`Sub.microphone(url, model.talking, Heard)` records while its second argument
+is true; when it turns false the clip goes to `url` as a 16 kHz mono 16-bit
+WAV POST (plain `http://`; reach the desktop through `adb reverse` or its LAN
+address) and `Heard(Mic.Sent(response))` arrives with the server's answer.
+
+```functor
+let subscriptions = (model) =>
+  Sub.microphone("http://127.0.0.1:7000/clip", model.talking, Heard)
+```
+
+- **Quest:** the same AAudio input and `RECORD_AUDIO` flow as push-to-talk.
+  The first recording shows the system prompt and hears `Mic.Denied`; once
+  allowed, the next one records. Push-to-talk (right thumbstick click) wins:
+  pressing it drops the game's recording, which hears `Mic.Busy`, and a game
+  recording asked for while it holds the mic hears `Busy` too. Debug builds
+  with `debug.functor.voice_tone=1` record a 440 Hz tone instead.
+- **Desktop:** the default input device; `--headless` records a fixed 1 s tone.
+  **Web:** `Mic.Unsupported`.
+- At 60 s the clip is sent (`Mic.TooLong`, then `Sent`); holding on records
+  nothing more until the game lets go.
+- Keep the sub declared (with `false`) until `Sent` lands: events for a dropped
+  sub are dropped, and dropping it mid-recording discards the clip.
+- **Replay:** events are logged arrivals; audio is never logged. A fork or
+  ghost reproduces the model from them without opening the microphone.
+
 ### Pipelined sim thread and XR thread hints
 
 The APK can run the game logic on its own sim thread, like desktop

@@ -1948,6 +1948,8 @@ pub fn android_main(app: AndroidApp) {
     // come back over `http_rx`.
     let (http_tx, http_rx) = mpsc::channel();
     let http = functor_runtime_common::net::HttpWorkers::spawn(http_tx);
+    // `Sub.microphone`: the game's recordings, on push-to-talk's microphone.
+    let mut game_mic = functor_runtime_common::microphone::MicHost::default();
     // `Sub.connect` over ws://; socket events come back over `ws_rx`.
     let (ws_tx, ws_rx) = mpsc::channel();
     let mut sockets: Sockets = None;
@@ -2173,6 +2175,15 @@ pub fn android_main(app: AndroidApp) {
         while let Ok(event) = ws_rx.try_recv() {
             functor_runtime_common::net::note_inbound_delivered();
             sim.post(move |g| ws_host::deliver(g, event));
+        }
+        // The game's microphone. Push-to-talk wins: holding it drops the
+        // game's recording, which hears `Mic.Busy`.
+        if debug.voice.listening() {
+            game_mic.preempt();
+        }
+        game_mic.frame();
+        for (key, event) in game_mic.take_events() {
+            sim.post(move |g| g.mic_push_event(key, event));
         }
 
         if !session_running {
@@ -2446,6 +2457,9 @@ pub fn android_main(app: AndroidApp) {
             }
             for cmd in std::mem::take(&mut fresh.conn_commands) {
                 dispatch_connection(&mut sockets, &ws_tx, &mut sim, cmd);
+            }
+            for cmd in std::mem::take(&mut fresh.mic_commands) {
+                game_mic.command(cmd, || debug.voice.game_microphone(Instant::now()));
             }
             caps = fresh.caps;
             feedback |= !fresh.preload_commands.is_empty() || fresh.terrain_pending;
