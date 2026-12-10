@@ -27,7 +27,7 @@ use crate::{
     math::Angle,
     model::Model,
     render_target::{
-        warn_line, AssetStamp, RenderTargetBuffers, RenderTargetDescriptor, RetainedPass,
+        warn_line, PassStamp, RenderTargetBuffers, RenderTargetDescriptor, RetainedPass,
         RETAINED_MAX_WAIT,
     },
     shader::{Shader, ShaderType},
@@ -2035,7 +2035,7 @@ frame: correct, but each bind re-uploads (atlas {})",
     /// retained pass renders at most one a frame (both eyes of a stereo pair
     /// share a frame id, so they agree); one put off waits at most
     /// [`RETAINED_MAX_WAIT`] frames. Any other pass renders every call.
-    pub fn target_pass_due(&self, id: &str, frame: &Frame, assets: AssetStamp) -> bool {
+    pub fn target_pass_due(&self, id: &str, frame: &Frame, stamp: Option<PassStamp>) -> bool {
         let mut targets = self.render_targets.borrow_mut();
         let Some(buffers) = targets.get_mut(id) else {
             return true;
@@ -2043,7 +2043,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         let Some(retained) = &buffers.retained else {
             return true;
         };
-        if retained.matches(frame, assets) {
+        if retained.matches(frame, stamp) {
             return false;
         }
         let now = self.current_frame.get();
@@ -2059,9 +2059,9 @@ frame: correct, but each bind re-uploads (atlas {})",
     }
 
     /// Note what target `id` now shows, after its pass rendered `frame`.
-    pub fn record_target_pass(&self, id: &str, frame: &Frame, assets: AssetStamp) {
+    pub fn record_target_pass(&self, id: &str, frame: &Frame, stamp: Option<PassStamp>) {
         if let Some(buffers) = self.render_targets.borrow_mut().get_mut(id) {
-            buffers.retained = RetainedPass::of(frame, assets);
+            buffers.retained = RetainedPass::of(frame, stamp);
             buffers.deferred_since = None;
         }
     }

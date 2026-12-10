@@ -79,36 +79,43 @@ pub struct RetainedPass {
     scene: std::sync::Arc<SceneObject>,
     /// The frame with its scene emptied: everything else the pass reads.
     rest: Frame,
-    assets: AssetStamp,
+    stamp: PassStamp,
 }
 
-/// The asset cache's progress: an asset finishing (or failing) can change
-/// what a scene draws without the scene changing.
-pub type AssetStamp = (usize, usize, usize);
+/// What a pass reads besides its frame: the asset cache's
+/// [`settled_revision`](crate::asset::AssetCache::settled_revision) (an asset
+/// loading or reloading changes what a scene draws) and the debug render mode.
+pub type PassStamp = (u64, crate::DebugRenderMode);
 
 impl RetainedPass {
     /// The pass `frame` draws, when it may be reused; `None` when it can't —
-    /// its scene isn't one shared value, or it draws something that changes on
-    /// its own: a model (its clip plays on the game clock), terrain, another
-    /// target's texture, or 2D sprite layers.
-    pub fn of(frame: &Frame, assets: AssetStamp) -> Option<RetainedPass> {
+    /// an asset is still loading (`stamp` is `None`), its scene isn't one
+    /// shared value, or it draws something that changes on its own: a model
+    /// (its clip plays on the game clock), terrain, another target's texture,
+    /// 2D sprite layers, or the passthrough stand-in room.
+    pub fn of(frame: &Frame, stamp: Option<PassStamp>) -> Option<RetainedPass> {
+        let stamp = stamp?;
         let SceneObject::Shared(scene) = &frame.scene.obj else {
             return None;
         };
-        if !frame.sprite_layers.is_empty() || !draws_only_itself(scene) {
+        if !frame.sprite_layers.is_empty()
+            || frame.passthrough
+            || frame.stand_in_room.is_some()
+            || !draws_only_itself(scene)
+        {
             return None;
         }
         Some(RetainedPass {
             scene: scene.clone(),
             rest: without_scene(frame),
-            assets,
+            stamp,
         })
     }
 
     /// Whether `frame` would draw what this pass drew.
-    pub fn matches(&self, frame: &Frame, assets: AssetStamp) -> bool {
+    pub fn matches(&self, frame: &Frame, stamp: Option<PassStamp>) -> bool {
         matches!(&frame.scene.obj, SceneObject::Shared(scene) if std::sync::Arc::ptr_eq(scene, &self.scene))
-            && self.assets == assets
+            && stamp == Some(self.stamp)
             && self.rest == without_scene(frame)
     }
 }
@@ -300,6 +307,8 @@ mod tests {
         assert_eq!((rt.width, rt.height), (512, 512));
     }
 
+    const M: crate::DebugRenderMode = crate::DebugRenderMode::Default;
+
     fn shared(scene: Scene3D) -> Scene3D {
         Scene3D {
             obj: SceneObject::Shared(std::sync::Arc::new(scene.obj)),
@@ -314,26 +323,28 @@ mod tests {
     #[test]
     fn an_unchanged_memoized_pass_is_reused() {
         let frame = pane(shared(Scene3D::cube()));
-        let retained = RetainedPass::of(&frame, (1, 1, 0)).expect("a shared scene is retained");
-        assert!(retained.matches(&frame.clone(), (1, 1, 0)));
+        let retained = RetainedPass::of(&frame, Some((1, M))).expect("a shared scene is retained");
+        assert!(retained.matches(&frame.clone(), Some((1, M))));
     }
 
     #[test]
     fn a_new_scene_value_camera_or_asset_renders_again() {
         let frame = pane(shared(Scene3D::cube()));
-        let retained = RetainedPass::of(&frame, (1, 1, 0)).unwrap();
+        let retained = RetainedPass::of(&frame, Some((1, M))).unwrap();
         // Equal but rebuilt: a different value, so it renders (identity is the
         // free comparison; an equal rebuild is rare and only costs a render).
-        assert!(!retained.matches(&pane(shared(Scene3D::cube())), (1, 1, 0)));
+        assert!(!retained.matches(&pane(shared(Scene3D::cube())), Some((1, M))));
         let mut moved = frame.clone();
         moved.camera.eye = [0.0, 0.0, 5.0];
-        assert!(!retained.matches(&moved, (1, 1, 0)));
-        assert!(!retained.matches(&frame, (2, 2, 0)));
+        assert!(!retained.matches(&moved, Some((1, M))));
+        assert!(!retained.matches(&frame, Some((2, M))));
+        assert!(!retained.matches(&frame, None));
+        assert!(RetainedPass::of(&frame, None).is_none());
     }
 
     #[test]
     fn only_a_self_contained_shared_scene_is_retained() {
-        assert!(RetainedPass::of(&pane(Scene3D::cube()), (0, 0, 0)).is_none());
+        assert!(RetainedPass::of(&pane(Scene3D::cube()), Some((0, M))).is_none());
         let screen = Scene3D {
             obj: SceneObject::Material(
                 crate::scene3d::MaterialDescription::Texture(
@@ -343,7 +354,7 @@ mod tests {
             ),
             xform: cgmath::Matrix4::from_scale(1.0),
         };
-        assert!(RetainedPass::of(&pane(shared(screen)), (0, 0, 0)).is_none());
+        assert!(RetainedPass::of(&pane(shared(screen)), Some((0, M))).is_none());
     }
 
     #[test]

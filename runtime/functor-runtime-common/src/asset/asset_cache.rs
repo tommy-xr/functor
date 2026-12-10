@@ -38,6 +38,9 @@ struct ProgressState {
     /// Counts [`AssetCache::sweep_superseded`] calls: the clock for
     /// [`Version::requested`].
     sweeps: u64,
+    /// Bumped whenever a load starts or settles, or a path's bytes are
+    /// evicted, replaced or forgotten (see [`AssetCache::settled_revision`]).
+    revision: u64,
 }
 
 /// One `?v=` URL locator.
@@ -110,6 +113,15 @@ impl AssetCache {
         }
     }
 
+    /// A stamp of what assets can draw: it changes whenever a load starts or
+    /// settles, or bytes are evicted, replaced or forgotten. `None` while a
+    /// started load has not settled — a pass drawing then may show a fallback
+    /// (and drawing is what polls the load along).
+    pub fn settled_revision(&self) -> Option<u64> {
+        let state = self.progress.lock().unwrap();
+        (state.loaded.len() + state.failed.len() >= state.started.len()).then_some(state.revision)
+    }
+
     /// Every asset path with loaded bytes — the set the asset hot-reload
     /// watcher stats each frame.
     pub fn loaded_paths(&self) -> Vec<String> {
@@ -132,6 +144,7 @@ impl AssetCache {
         let mut progress = self.progress.lock().unwrap();
         progress.loaded.remove(path);
         progress.failed.remove(path);
+        progress.revision += 1;
     }
 
     /// Install bytes uploaded by a remote-development client. Returns whether
@@ -156,6 +169,7 @@ impl AssetCache {
             let mut progress = self.progress.lock().unwrap();
             progress.loaded.remove(path);
             progress.failed.remove(path);
+            progress.revision += 1;
         }
         changed
     }
@@ -185,6 +199,7 @@ impl AssetCache {
         progress.started.remove(path);
         progress.loaded.remove(path);
         progress.failed.remove(path);
+        progress.revision += 1;
     }
 
     /// Note that `path` is in use, if it is a `?v=` URL: a load does, and so
@@ -282,11 +297,12 @@ impl AssetCache {
         let bytes_cache = self.bytes_cache.clone();
 
         let self_arc = Arc::clone(self);
-        self.progress
-            .lock()
-            .unwrap()
-            .started
-            .insert(asset_path_owned.clone());
+        {
+            let mut progress = self.progress.lock().unwrap();
+            if progress.started.insert(asset_path_owned.clone()) {
+                progress.revision += 1;
+            }
+        }
         let progress = self.progress.clone();
 
         // Check cache
@@ -370,6 +386,7 @@ impl AssetCache {
             None => progress.loaded.insert(path.to_string()),
             Some(error) => progress.failed.insert(path.to_string(), error.clone()).is_none(),
         };
+        progress.revision += 1;
     }
 }
 
@@ -813,6 +830,27 @@ mod tests {
             .insert("loaded.png".to_string(), [9u8].as_slice().into());
         assert!(read("loaded.png").is_err());
         assert!(!cache.exists("loaded.png"));
+    }
+
+    #[test]
+    fn settled_revision_moves_with_every_load_and_eviction() {
+        let cache = AssetCache::new();
+        let start = cache.settled_revision().expect("nothing loading");
+        {
+            let mut progress = cache.progress.lock().unwrap();
+            progress.started.insert("a.png".to_string());
+            progress.revision += 1;
+        }
+        assert_eq!(cache.settled_revision(), None, "a started load is unsettled");
+        cache.count_decoded("a.png", None);
+        let loaded = cache.settled_revision().expect("settled");
+        assert_ne!(loaded, start);
+        // An evicted-then-reloaded path settles at a NEW revision, so a pass
+        // drawn before the reload is never mistaken for one drawn after.
+        cache.evict("a.png");
+        assert_eq!(cache.settled_revision(), None);
+        cache.count_decoded("a.png", None);
+        assert!(cache.settled_revision().is_some_and(|r| r > loaded));
     }
 
     #[test]

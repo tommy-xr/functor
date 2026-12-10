@@ -212,10 +212,7 @@ frame — only the first declaration is rendered",
         }
     }
 
-    let assets = {
-        let progress = asset_cache.progress();
-        (progress.loaded, progress.total, progress.failed.len())
-    };
+    let stamp = asset_cache.settled_revision().map(|revision| (revision, debug_render_mode));
     let mut rendered = std::collections::HashSet::new();
     for pass in &frame.render_targets {
         if !rendered.insert(pass.target.id.as_str()) {
@@ -223,7 +220,7 @@ frame — only the first declaration is rendered",
         }
         // A pass that would draw what the target shows is skipped (the
         // other eye of a stereo pair, or an unchanged memoized pane).
-        if !scene_context.target_pass_due(&pass.target.id, &pass.frame, assets) {
+        if !scene_context.target_pass_due(&pass.target.id, &pass.frame, stamp) {
             continue;
         }
         if !pass.frame.render_targets.is_empty() {
@@ -328,7 +325,7 @@ are ignored — declare Frame.withUiTarget on the main frame",
             gl.bind_framebuffer(glow::FRAMEBUFFER, previous_fbo);
         }
         scene_context.finish_render_target_write(&pass.target.id);
-        scene_context.record_target_pass(&pass.target.id, &pass.frame, assets);
+        scene_context.record_target_pass(&pass.target.id, &pass.frame, stamp);
     }
 
     // The light matrix is view-independent, so a stereo pair (one external
