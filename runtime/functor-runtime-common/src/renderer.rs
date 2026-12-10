@@ -35,9 +35,9 @@ const TRANSPARENT_DEBUG_ALPHA: f32 = 0.2;
 /// 4. Sprite passes — ordered orthographic, alpha-blended layers above 3D.
 ///
 /// Known MVP cost: a shell that calls `render_frame` more than once per game
-/// frame (stereo, one call per eye) re-renders the target passes each call —
-/// redundant work, and a *self-sampling* target sees the previous call's image
-/// (the other eye's) rather than the previous game frame's. Correct
+/// frame (stereo, one call per eye) re-renders the non-retained target passes
+/// each call — redundant work, and a *self-sampling* target sees the previous
+/// call's image (the other eye's) rather than the previous game frame's. Correct
 /// output per call; splitting target passes from the per-eye main pass is the
 /// eventual fix.
 pub fn render_frame(

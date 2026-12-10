@@ -31,6 +31,9 @@ struct ProgressState {
     loaded: HashSet<String>,
     /// Byte-load failures, keyed by path (BTreeMap for stable order).
     failed: BTreeMap<String, String>,
+    /// Evicted paths not requested since: pending in `progress()`, but no
+    /// load is in flight, so they don't hold `settled_revision` unsettled.
+    idle: HashSet<String>,
     /// The resident `?v=` URL locators (see [`AssetCache::sweep_superseded`]).
     versions: HashMap<String, Version>,
     /// Counts versioned loads started, to order them.
@@ -116,10 +119,16 @@ impl AssetCache {
     /// A stamp of what assets can draw: it changes whenever a load starts or
     /// settles, or bytes are evicted, replaced or forgotten. `None` while a
     /// started load has not settled — a pass drawing then may show a fallback
-    /// (and drawing is what polls the load along).
+    /// (and drawing is what polls the load along). An evicted path not
+    /// requested again isn't loading, so it doesn't count.
     pub fn settled_revision(&self) -> Option<u64> {
         let state = self.progress.lock().unwrap();
-        (state.loaded.len() + state.failed.len() >= state.started.len()).then_some(state.revision)
+        let settled = |path: &String| {
+            state.loaded.contains(path)
+                || state.failed.contains_key(path)
+                || state.idle.contains(path)
+        };
+        state.started.iter().all(settled).then_some(state.revision)
     }
 
     /// Every asset path with loaded bytes — the set the asset hot-reload
@@ -142,6 +151,7 @@ impl AssetCache {
     pub fn evict(&self, path: &str) {
         self.bytes_cache.lock().unwrap().remove(path);
         let mut progress = self.progress.lock().unwrap();
+        progress.idle.insert(path.to_string());
         progress.loaded.remove(path);
         progress.failed.remove(path);
         progress.revision += 1;
@@ -199,6 +209,7 @@ impl AssetCache {
         progress.started.remove(path);
         progress.loaded.remove(path);
         progress.failed.remove(path);
+        progress.idle.remove(path);
         progress.revision += 1;
     }
 
@@ -297,12 +308,7 @@ impl AssetCache {
         let bytes_cache = self.bytes_cache.clone();
 
         let self_arc = Arc::clone(self);
-        {
-            let mut progress = self.progress.lock().unwrap();
-            if progress.started.insert(asset_path_owned.clone()) {
-                progress.revision += 1;
-            }
-        }
+        self.start_progress(asset_path);
         let progress = self.progress.clone();
 
         // Check cache
@@ -375,6 +381,16 @@ impl AssetCache {
 }
 
 impl AssetCache {
+    /// Note a load of `path` starting: counted in `progress()` from now, and
+    /// in flight for [`AssetCache::settled_revision`] until it settles.
+    fn start_progress(&self, path: &str) {
+        let mut progress = self.progress.lock().unwrap();
+        progress.idle.remove(path);
+        if progress.started.insert(path.to_string()) {
+            progress.revision += 1;
+        }
+    }
+
     /// Count `path`'s finished decode as loaded, or failed with `error`.
     /// Not a path forgotten meanwhile: it would count past the total.
     fn count_decoded(&self, path: &str, error: Option<&String>) {
@@ -412,8 +428,11 @@ async fn decode<T: Send + 'static>(
         let process = || pipeline.process(bytes, &cache, AssetPipelineContext {});
         let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(process))
             .map_err(|_| "the asset's decoder crashed".to_string());
-        cache.count_decoded(&path, decoded.as_ref().err());
+        // Publish before counting: once settled, a poll must see the result,
+        // or a pass drawing the fallback would be retained as settled.
+        let error = decoded.as_ref().err().cloned();
         let _ = done.send(decoded);
+        cache.count_decoded(&path, error.as_ref());
     });
     match decoded.await {
         Ok(decoded) => decoded.map(Arc::new),
@@ -658,6 +677,28 @@ mod tests {
         assert!(matches!(wait(&after), AssetPollState::Loaded(_)));
     }
 
+    /// Once the cache reads settled, a poll sees the decoded value: a pass
+    /// drawing the fallback then would be retained as up to date. A race, so
+    /// it's tried many times.
+    #[test]
+    fn a_settled_background_load_polls_loaded() {
+        let cache = Arc::new(AssetCache::new().decode_in_background());
+        let pipeline = super::super::build_pipeline(Box::new(BytesLen));
+        for i in 0..200 {
+            let path = format!("s{i}.bin");
+            cache.replace_uploaded(&path, b"s".to_vec());
+            let handle = cache.load_asset_with_pipeline(pipeline.clone(), &path);
+            let _ = handle.poll_state(); // starts the decode
+            while cache.settled_revision().is_none() {
+                std::hint::spin_loop();
+            }
+            assert!(
+                matches!(handle.poll_state(), AssetPollState::Loaded(_)),
+                "load {i}"
+            );
+        }
+    }
+
     #[test]
     fn progress_counts_loads_failures_and_evictions() {
         let cache = Arc::new(AssetCache::new());
@@ -836,21 +877,22 @@ mod tests {
     fn settled_revision_moves_with_every_load_and_eviction() {
         let cache = AssetCache::new();
         let start = cache.settled_revision().expect("nothing loading");
-        {
-            let mut progress = cache.progress.lock().unwrap();
-            progress.started.insert("a.png".to_string());
-            progress.revision += 1;
-        }
+        cache.start_progress("a.png");
         assert_eq!(cache.settled_revision(), None, "a started load is unsettled");
         cache.count_decoded("a.png", None);
         let loaded = cache.settled_revision().expect("settled");
         assert_ne!(loaded, start);
-        // An evicted-then-reloaded path settles at a NEW revision, so a pass
-        // drawn before the reload is never mistaken for one drawn after.
+        // Eviction moves the revision; an evicted path no one requests again
+        // (pending in `progress()` until then) doesn't hold it unsettled.
+        // Reloaded, it settles at a NEW revision, so a pass drawn before the
+        // reload is never mistaken for one after.
         cache.evict("a.png");
-        assert_eq!(cache.settled_revision(), None);
+        let evicted = cache.settled_revision().expect("not requested again");
+        assert!(evicted > loaded);
+        cache.start_progress("a.png");
+        assert_eq!(cache.settled_revision(), None, "re-requested: loading");
         cache.count_decoded("a.png", None);
-        assert!(cache.settled_revision().is_some_and(|r| r > loaded));
+        assert!(cache.settled_revision().is_some_and(|r| r > evicted));
     }
 
     #[test]

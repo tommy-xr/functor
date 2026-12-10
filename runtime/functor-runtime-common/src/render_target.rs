@@ -76,9 +76,8 @@ pub struct RenderTargetBuffers {
 /// its image. Typically a UI pane that changes a few times a second.
 #[derive(Clone)]
 pub struct RetainedPass {
-    scene: std::sync::Arc<SceneObject>,
-    /// The frame with its scene emptied: everything else the pass reads.
-    rest: Frame,
+    /// The frame drawn; its scene is a `Shared` value (a cheap clone).
+    frame: Frame,
     stamp: PassStamp,
 }
 
@@ -106,24 +105,59 @@ impl RetainedPass {
             return None;
         }
         Some(RetainedPass {
-            scene: scene.clone(),
-            rest: without_scene(frame),
+            frame: frame.clone(),
             stamp,
         })
     }
 
     /// Whether `frame` would draw what this pass drew.
     pub fn matches(&self, frame: &Frame, stamp: Option<PassStamp>) -> bool {
-        matches!(&frame.scene.obj, SceneObject::Shared(scene) if std::sync::Arc::ptr_eq(scene, &self.scene))
-            && stamp == Some(self.stamp)
-            && self.rest == without_scene(frame)
+        stamp == Some(self.stamp) && same_pass(&self.frame, frame)
     }
 }
 
-fn without_scene(frame: &Frame) -> Frame {
-    let mut rest = frame.clone();
-    rest.scene.obj = SceneObject::Group(vec![]);
-    rest
+/// `a == b`, but the scene objects by identity — no deep walk, no clone.
+/// Destructured so a new `Frame` field fails to compile until compared here.
+fn same_pass(a: &Frame, b: &Frame) -> bool {
+    let Frame {
+        camera,
+        scene,
+        lights,
+        render_targets,
+        ui_targets,
+        fog,
+        skybox,
+        clear_color,
+        sky_zenith,
+        sprite_layers,
+        pure_2d,
+        passthrough,
+        stand_in_room,
+        surface_grid,
+        fused_room,
+        room_occlusion,
+    } = a;
+    let same_scene = match (&scene.obj, &b.scene.obj) {
+        (SceneObject::Shared(x), SceneObject::Shared(y)) => std::sync::Arc::ptr_eq(x, y),
+        _ => false,
+    };
+    same_scene
+        && scene.xform == b.scene.xform
+        && *camera == b.camera
+        && *lights == b.lights
+        && *render_targets == b.render_targets
+        && *ui_targets == b.ui_targets
+        && *fog == b.fog
+        && *skybox == b.skybox
+        && *clear_color == b.clear_color
+        && *sky_zenith == b.sky_zenith
+        && *sprite_layers == b.sprite_layers
+        && *pure_2d == b.pure_2d
+        && *passthrough == b.passthrough
+        && *stand_in_room == b.stand_in_room
+        && *surface_grid == b.surface_grid
+        && *fused_room == b.fused_room
+        && *room_occlusion == b.room_occlusion
 }
 
 /// Whether a scene's pixels depend only on the scene: no models, terrain or
@@ -337,6 +371,9 @@ mod tests {
         let mut moved = frame.clone();
         moved.camera.eye = [0.0, 0.0, 5.0];
         assert!(!retained.matches(&moved, Some((1, M))));
+        let mut placed = frame.clone();
+        placed.scene.xform = cgmath::Matrix4::from_scale(2.0);
+        assert!(!retained.matches(&placed, Some((1, M))));
         assert!(!retained.matches(&frame, Some((2, M))));
         assert!(!retained.matches(&frame, None));
         assert!(RetainedPass::of(&frame, None).is_none());

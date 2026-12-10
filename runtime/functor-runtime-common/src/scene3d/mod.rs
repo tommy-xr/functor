@@ -151,7 +151,8 @@ pub struct SceneContext {
     current_frame: Cell<u64>,
     // Render targets persist across frames/hot reloads, keyed by the target's
     // string id (the cross-frame identity). Buffers for ids a game stops
-    // declaring are kept until exit — TODO: evict.
+    // declaring are kept until exit — TODO: evict (a retained pass also pins
+    // its scene and frame until then).
     render_targets: RefCell<HashMap<String, RenderTargetBuffers>>,
     // Changed retained target passes rendered in a frame id, `(frame, count)`:
     // one a frame, so several panes changing at once spread over frames.
@@ -2044,6 +2045,8 @@ frame: correct, but each bind re-uploads (atlas {})",
             return true;
         };
         if retained.matches(frame, stamp) {
+            // Back to what it shows (e.g. a change undone): no longer waiting.
+            buffers.deferred_since = None;
             return false;
         }
         let now = self.current_frame.get();
