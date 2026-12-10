@@ -31,8 +31,9 @@ struct ProgressState {
     loaded: HashSet<String>,
     /// Byte-load failures, keyed by path (BTreeMap for stable order).
     failed: BTreeMap<String, String>,
-    /// Evicted paths not requested since: pending in `progress()`, but no
-    /// load is in flight, so they don't hold `settled_revision` unsettled.
+    /// Evicted (or re-uploaded) paths not requested since: pending in
+    /// `progress()`, but no load is in flight, so they don't hold
+    /// `settled_revision` unsettled.
     idle: HashSet<String>,
     /// The resident `?v=` URL locators (see [`AssetCache::sweep_superseded`]).
     versions: HashMap<String, Version>,
@@ -177,6 +178,7 @@ impl AssetCache {
         self.uploaded_paths.lock().unwrap().insert(path.to_string());
         if changed {
             let mut progress = self.progress.lock().unwrap();
+            progress.idle.insert(path.to_string());
             progress.loaded.remove(path);
             progress.failed.remove(path);
             progress.revision += 1;
@@ -892,7 +894,11 @@ mod tests {
         cache.start_progress("a.png");
         assert_eq!(cache.settled_revision(), None, "re-requested: loading");
         cache.count_decoded("a.png", None);
-        assert!(cache.settled_revision().is_some_and(|r| r > evicted));
+        let reloaded = cache.settled_revision().unwrap();
+        assert!(reloaded > evicted);
+        // Likewise new uploaded bytes no one draws.
+        assert!(cache.replace_uploaded("a.png", vec![1]));
+        assert!(cache.settled_revision().is_some_and(|r| r > reloaded));
     }
 
     #[test]
