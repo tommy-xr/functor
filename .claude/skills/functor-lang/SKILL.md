@@ -336,6 +336,8 @@ let grab = (s) =>
   `Net.Error`, then retries forever on the deterministic game-time clock after
   250ms, doubling through 500ms, 1s, 2s, 4s, and at most 8s. `Connected`
   resets the next delay to 250ms; dropping the subscription cancels the retry.
+  Native shells (desktop, Quest) dial plain `ws://` only: a `wss://` URL fails
+  as `Net.Error`. Quest has `Sub.connect` but not `Sub.listen` (`Net.Error`).
 - **`Key` is a built-in module**: `Key.t`, the variant the `input` hook's
   `key` parameter carries — `Key.A`..`Key.Z`, `Key.Up`/`Down`/`Left`/`Right`,
   `Key.Space`/`Enter`/`Escape`, the digit row as `Key.Num0`..`Key.Num9`

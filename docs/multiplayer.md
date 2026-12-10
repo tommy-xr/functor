@@ -84,8 +84,7 @@ tagger (keyed by token) and queues a plain-data command for the host to perform;
 when the response lands, the broker applies the tagger and delivers the message.
 `examples/netdemo` is the port. Quest performs requests with a small built-in
 client: `http://` only (an `https://` URL fails as `Net.Failure`), redirects
-are not followed, and a request times out after 60 s. Connections
-(`Sub.connect`/`Sub.listen`) fail there as `Net.Error`.
+are not followed, and a request times out after 60 s.
 
 **Persistent connections — `Sub` (inbound/identity) + `Effect` (send)**
 (WebSockets shipped):
@@ -111,6 +110,14 @@ so fake/replay effect runners cannot perturb it; a live timeline rewind rebases
 the deadline to preserve its remaining delay. Dry counterfactual replay does not
 open, close, or retry real sockets—network commands stay suppressed at that
 side-effect boundary.
+
+Native shells (desktop and Quest) share one socket host and dial plain `ws://`
+only; a `wss://` URL fails as `Net.Error`. Quest supports `Sub.connect` but not
+`Sub.listen` (a listen fails as `Net.Error`). A headset reaches a desktop server
+at its LAN address, or over USB through `adb reverse` (an entry role's
+`"reverse": [port]`). While the XR session sleeps, sockets stay open and their
+events still reach `update`; the clock, and so `tick` and retries, waits for it
+to resume.
 
 `Net` is a built-in module, always in scope:
 `type NetEvent = | Connected(id: float) | Message(id: float, text: string) |

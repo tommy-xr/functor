@@ -16,6 +16,8 @@ pub mod http_client;
 mod inbox;
 mod registry;
 mod virtual_net;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ws_host;
 
 pub use connection::*;
 pub use embedder::*;

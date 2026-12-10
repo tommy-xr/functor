@@ -49,6 +49,8 @@ libc = "0.2"
 # push-to-talk's microphone through AAudio (`audio` links aaudio).
 ndk-sys = { version = "0.6", features = ["media", "audio"] }
 cgmath = "0.18"
+# The runtime `Sub.connect` sockets run on (the shared `net::ws_host`).
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 # cargo-apk packaging metadata (`cargo apk build` from this directory).
 # functor-runner-on-Quest is a tool APK, like functor-runner is a binary: the

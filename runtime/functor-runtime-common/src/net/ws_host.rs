@@ -1,11 +1,12 @@
-//! Native WebSocket host (Phase 2 host side, docs/multiplayer.md).
+//! Native WebSocket host (Phase 2 host side, docs/multiplayer.md), shared by
+//! the desktop and Quest shells.
 //!
 //! The game declares connections via `Sub.connect` / `Sub.listen`; the executor
 //! reconciles them into plain-data [`ConnCommand`]s. Each frame the main loop
 //! drains those and hands them to [`WsManager`], which owns the live
 //! `tokio-tungstenite` sockets (client connections and server-accepted clients
 //! alike). Socket I/O runs on tokio tasks; events come back over a channel and
-//! are pushed into the game on the main thread next frame, mirroring HTTP.
+//! the shell [`deliver`]s them into the game next frame, mirroring HTTP.
 //!
 //! Live connections share one `Arc<Mutex<HashMap<id, ConnEntry>>>` so an accept
 //! task can register a freshly-accepted client that the main thread then sends
@@ -17,8 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use functor_runtime_common::net::ConnCommand;
-use futures_util::{SinkExt, StreamExt};
+use super::ConnCommand;
+use crate::protocol::GameProducer;
+use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -45,6 +47,26 @@ pub enum HostNetEvent {
     },
 }
 
+/// Push one socket event into the game, which routes it to the owning
+/// `Sub.connect`/`Sub.listen` decoder next frame.
+pub fn deliver(game: &mut dyn GameProducer, event: HostNetEvent) {
+    match event {
+        HostNetEvent::Connected { key, id } => game.net_push_connected(key, id as i32),
+        HostNetEvent::Message { key, id, text } => game.net_push_conn_message(key, id as i32, text),
+        HostNetEvent::Disconnected { key, id } => game.net_push_disconnected(key, id as i32),
+        HostNetEvent::Error { key, id, message } => game.net_push_conn_error(key, id as i32, message),
+    }
+}
+
+/// The `Net.Error` a `wss://` connect fails with: the native transport is
+/// built without TLS.
+pub const WSS_UNSUPPORTED: &str =
+    "wss:// (TLS) is not supported by the native runtimes: connect with a plain ws:// URL, e.g. ws://192.168.1.5:9000";
+
+fn is_wss(url: &str) -> bool {
+    url.get(..6).is_some_and(|scheme| scheme.eq_ignore_ascii_case("wss://"))
+}
+
 /// The inbound-event sender every socket task holds — a `Sender<HostNetEvent>`
 /// that also maintains the shell's `pending_net` gauge (`GET /state`,
 /// protocol v10).
@@ -52,14 +74,14 @@ pub enum HostNetEvent {
 /// It is a newtype rather than a bare `Sender` so a socket path added later
 /// cannot forget to count: there is exactly one way to hand an event to the
 /// main loop, and it counts. The count goes UP before the event is queued and
-/// back DOWN either when `deliver_net_ws` hands it to the game, or immediately
+/// back DOWN either when the shell [`deliver`]s it to the game, or immediately
 /// if the main loop is gone and the send fails.
 #[derive(Clone)]
 struct EventTx(Sender<HostNetEvent>);
 
 impl EventTx {
     fn send(&self, event: HostNetEvent) {
-        functor_runtime_common::net::send_inbound(&self.0, event);
+        super::send_inbound(&self.0, event);
     }
 }
 
@@ -87,16 +109,19 @@ pub struct WsManager {
     listeners: HashMap<String, tokio::task::JoinHandle<()>>,
     next_id: Arc<AtomicU64>,
     events: EventTx,
+    /// Where the socket tasks run.
+    runtime: tokio::runtime::Handle,
 }
 
 impl WsManager {
-    pub fn new(events: Sender<HostNetEvent>) -> WsManager {
+    pub fn new(events: Sender<HostNetEvent>, runtime: tokio::runtime::Handle) -> WsManager {
         WsManager {
             conns: Arc::new(Mutex::new(HashMap::new())),
             client_by_key: Arc::new(Mutex::new(HashMap::new())),
             listeners: HashMap::new(),
             next_id: Arc::new(AtomicU64::new(1)),
             events: EventTx(events),
+            runtime,
         }
     }
 
@@ -125,7 +150,7 @@ impl WsManager {
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.client_by_key.lock().unwrap().insert(key.clone(), id);
-        tokio::spawn(run_client(
+        self.runtime.spawn(run_client(
             key,
             id,
             url,
@@ -139,7 +164,7 @@ impl WsManager {
         if self.listeners.contains_key(&key) {
             return;
         }
-        let handle = tokio::spawn(accept_loop(
+        let handle = self.runtime.spawn(accept_loop(
             key.clone(),
             addr,
             self.next_id.clone(),
@@ -176,15 +201,15 @@ async fn run_client(
     conns: SharedConns,
     client_by_key: SharedClientKeys,
 ) {
-    let ws = match tokio_tungstenite::connect_async(&url).await {
+    let opened = match is_wss(&url) {
+        true => Err(WSS_UNSUPPORTED.to_string()),
+        false => tokio_tungstenite::connect_async(&url).await.map_err(|e| e.to_string()),
+    };
+    let ws = match opened {
         Ok((ws, _resp)) => ws,
-        Err(e) => {
+        Err(message) => {
             if client_by_key.lock().unwrap().get(&key) == Some(&id) {
-                events.send(HostNetEvent::Error {
-                    key,
-                    id,
-                    message: e.to_string(),
-                });
+                events.send(HostNetEvent::Error { key, id, message });
             }
             return;
         }
@@ -363,7 +388,7 @@ mod tests {
     async fn client_connect_send_and_echo_back() {
         let port = spawn_echo_server().await;
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut mgr = WsManager::new(tx);
+        let mut mgr = WsManager::new(tx, tokio::runtime::Handle::current());
         let key = format!("ws://127.0.0.1:{port}/");
 
         mgr.handle(ConnCommand::Connect {
@@ -391,10 +416,58 @@ mod tests {
         }
     }
 
+    /// Quest's shape: the manager is driven from a plain (non-tokio) frame
+    /// thread, its sockets running on a runtime it holds only a handle to.
+    #[test]
+    fn a_frame_thread_drives_sockets_on_a_background_runtime() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let port = runtime.block_on(spawn_echo_server());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut mgr = WsManager::new(tx, runtime.handle().clone());
+        let key = format!("ws://127.0.0.1:{port}/");
+        mgr.handle(ConnCommand::Connect {
+            key: key.clone(),
+            url: key.clone(),
+        });
+        let HostNetEvent::Connected { id, .. } = recv(&rx) else {
+            panic!("expected Connected first");
+        };
+        mgr.handle(ConnCommand::Send {
+            conn: id,
+            payload: b"ping".to_vec(),
+        });
+        match recv(&rx) {
+            HostNetEvent::Message { text, .. } => assert_eq!(text, "ping"),
+            other => panic!("expected the echo, got {}", debug(&other)),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn wss_fails_with_a_teaching_error() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut mgr = WsManager::new(tx, tokio::runtime::Handle::current());
+        let key = "WSS://example.invalid/".to_string();
+        mgr.handle(ConnCommand::Connect {
+            key: key.clone(),
+            url: key.clone(),
+        });
+        match recv(&rx) {
+            HostNetEvent::Error { key: k, message, .. } => {
+                assert_eq!(k, key);
+                assert_eq!(message, WSS_UNSUPPORTED);
+            }
+            other => panic!("expected the wss Error, got {}", debug(&other)),
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn connect_to_dead_port_errors() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut mgr = WsManager::new(tx);
+        let mut mgr = WsManager::new(tx, tokio::runtime::Handle::current());
         mgr.handle(ConnCommand::Connect {
             key: "ws://127.0.0.1:1/".into(),
             url: "ws://127.0.0.1:1/".into(),
@@ -419,7 +492,7 @@ mod tests {
         });
 
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut mgr = WsManager::new(tx);
+        let mut mgr = WsManager::new(tx, tokio::runtime::Handle::current());
         let key = format!("ws://127.0.0.1:{port}/");
         mgr.handle(ConnCommand::Connect {
             key: key.clone(),
@@ -442,7 +515,7 @@ mod tests {
         let bind = format!("127.0.0.1:{port}");
         let key = format!("ws://{bind}/");
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut mgr = WsManager::new(tx);
+        let mut mgr = WsManager::new(tx, tokio::runtime::Handle::current());
 
         // Start listening, then connect a real client to it (retry while the
         // accept loop binds).
