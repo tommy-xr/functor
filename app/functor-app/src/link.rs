@@ -482,14 +482,12 @@ impl Hub {
     /// Asks `device` to open its mic for the composer: the ask's number
     /// once its clip starts, or why not.
     pub async fn ask_mic(&self, device: &str) -> Result<u64, String> {
-        let (link, ask) = {
+        let link = (self.mic_of(device))
+            .ok_or("The headset is not worn, or its app cannot listen for this computer")?;
+        let ask = {
             let mut s = self.0.state.lock().unwrap();
-            let link = (s.conns.values())
-                .find(|c| c.linked.as_deref() == Some(device) && c.mic.is_some())
-                .map(|c| c.cmds.clone())
-                .ok_or("The headset is not linked, or its app cannot listen for this computer")?;
             s.next_ask += 1;
-            (link, s.next_ask)
+            s.next_ask
         };
         let (started, rx) = oneshot::channel();
         let _ = link.send(ConnCmd::Listen { ask, started });
@@ -508,13 +506,20 @@ impl Hub {
         let link = self.link_of(device).ok_or(LINK_DROPPED)?;
         let (reply, rx) = oneshot::channel();
         let _ = link.send(ConnCmd::ListenText { ask, reply });
+        // However the wait ends (the page gone drops it), the headset stops
+        // listening: nothing once answered.
+        struct Cancel(UnboundedSender<ConnCmd>, u64);
+        impl Drop for Cancel {
+            fn drop(&mut self) {
+                let (ask, cancel) = (self.1, true);
+                let _ = self.0.send(ConnCmd::ListenEnd { ask, cancel });
+            }
+        }
+        let _cancel = Cancel(link, ask);
         match tokio::time::timeout(LISTEN_TEXT, rx).await {
             Ok(Ok(text)) => text,
             Ok(Err(_)) => Err(LINK_DROPPED.into()),
-            Err(_) => {
-                let _ = link.send(ConnCmd::ListenEnd { ask, cancel: true });
-                Err("The headset's recording never arrived".into())
-            }
+            Err(_) => Err("The headset's recording never arrived".into()),
         }
     }
 
@@ -741,6 +746,16 @@ impl Hub {
             .map(|c| c.cmds.clone())
     }
 
+    /// [`Hub::link_of`], if its headset is worn and listens for this computer.
+    fn mic_of(&self, device: &str) -> Option<UnboundedSender<ConnCmd>> {
+        let s = self.0.state.lock().unwrap();
+        s.conns
+            .values()
+            .find(|c| c.linked.as_deref() == Some(device))
+            .filter(|c| c.mic == Some(true))
+            .map(|c| c.cmds.clone())
+    }
+
     /// Serves one connection until it ends, reporting to the core.
     async fn connection(self, stream: TcpStream, ip: IpAddr) {
         let config = WebSocketConfig::default()
@@ -788,7 +803,6 @@ impl Hub {
             me,
             voice: Assembler::default(),
             ask: None,
-            stray: None,
             outgoing: Vec::new(),
         };
         let end = link.run(ws, rx).await;
@@ -953,8 +967,6 @@ struct Connection {
     voice: Assembler,
     /// The composer's ask of this headset's mic.
     ask: Option<Ask>,
-    /// A clip for an ask no longer in flight: its messages are dropped.
-    stray: Option<u64>,
     /// Frames to send after this step's events (voice status).
     outgoing: Vec<Frame>,
 }
@@ -1196,22 +1208,26 @@ impl Connection {
             } => {
                 // A clip for an ask no longer in flight is dropped whole,
                 // never taken for a spoken request.
-                match voice::Clip::decode(&data) {
-                    Ok(voice::Clip::Start { utterance, capsule }) if !self.asked_clip(utterance, &capsule) => {
-                        self.stray = Some(utterance);
-                        let reason = "This computer stopped listening".to_string();
-                        let failed = voice::Stage::Failed { reason };
-                        self.outgoing.push(voice::Status { utterance: Some(utterance), stage: failed }.frame());
+                if let Ok(voice::Clip::Start { utterance, capsule }) = voice::Clip::decode(&data) {
+                    if !self.asked_clip(utterance, &capsule) {
+                        self.voice.forget(utterance);
                         return Ok(());
                     }
-                    Ok(clip) if self.stray == Some(clip.utterance()) => return Ok(()),
-                    _ => {}
                 }
                 let before = self.voice.arriving();
                 let heard = self.voice.receive(&data, now_ms());
                 self.talking(before);
                 if let Some(utterance) = self.voice.arriving().filter(|u| before != Some(*u)) {
                     self.hearing(utterance, HearingStage::Arriving);
+                }
+                // The composer's clip, once it is being heard: its page
+                // starts recording.
+                let arriving = self.voice.arriving();
+                let started = (self.ask.as_mut())
+                    .filter(|a| arriving.is_some() && a.utterance == arriving)
+                    .and_then(|a| a.started.take());
+                if let Some(started) = started {
+                    let _ = started.send(Ok(()));
                 }
                 if let Some(heard) = heard {
                     self.heard(heard);
@@ -1353,43 +1369,36 @@ impl Connection {
         if !self.voice.transcribed(utterance) {
             return;
         }
-        // The composer's: its words go to the page, and the toast clears
-        // once they have been read.
+        let stage = match &text {
+            Ok(text) if !text.trim().is_empty() => voice::Stage::Transcribed { text: text.clone() },
+            Ok(_) => voice::Stage::Failed {
+                reason: "heard no words".to_string(),
+            },
+            Err(reason) => voice::Stage::Failed {
+                reason: reason.clone(),
+            },
+        };
+        // The composer's: its words go to the page (answered first: the
+        // statuses after are only the toast's), and the toast clears once
+        // they have been read.
+        let heard = matches!(stage, voice::Stage::Transcribed { .. });
         if self.asked(utterance) {
-            let stages = match &text {
-                Ok(text) if !text.trim().is_empty() => vec![
-                    voice::Stage::Transcribed { text: text.clone() },
-                    voice::Stage::Idle,
-                ],
-                Ok(_) => vec![voice::Stage::Failed { reason: "heard no words".into() }],
-                Err(reason) => vec![voice::Stage::Failed { reason: reason.clone() }],
-            };
-            // Answered first: the statuses after are only the toast's.
             self.answer(text);
-            for stage in stages {
-                self.say(utterance, stage);
+            self.say(utterance, stage);
+            if heard {
+                self.say(utterance, voice::Stage::Idle);
             }
             return;
         }
-        match text {
-            Ok(text) if !text.is_empty() => {
-                let stage = voice::Stage::Transcribed { text: text.clone() };
-                self.say(utterance, stage);
-                self.hub.send(LinkEvent::Utterance {
-                    conn: self.id,
-                    utterance,
-                    text,
-                    context: crate::voice::render(capsule),
-                    timing,
-                });
-            }
-            Ok(_) => self.say(
+        self.say(utterance, stage);
+        if let (true, Ok(text)) = (heard, text) {
+            self.hub.send(LinkEvent::Utterance {
+                conn: self.id,
                 utterance,
-                voice::Stage::Failed {
-                    reason: "heard no words".to_string(),
-                },
-            ),
-            Err(reason) => self.say(utterance, voice::Stage::Failed { reason }),
+                text,
+                context: crate::voice::render(capsule),
+                timing,
+            });
         }
     }
 
@@ -1446,7 +1455,8 @@ impl Connection {
         });
     }
 
-    /// Utterance `utterance` is the composer's recording.
+    /// Utterance `utterance` is the composer's recording. (A replaced ask's
+    /// is forgotten: nothing more of it comes.)
     fn asked(&self, utterance: u64) -> bool {
         self.ask.as_ref().is_some_and(|a| a.utterance == Some(utterance))
     }
@@ -1464,15 +1474,12 @@ impl Connection {
             return false;
         };
         ask.utterance = Some(utterance);
-        if let Some(started) = ask.started.take() {
-            let _ = started.send(Ok(()));
-        }
         true
     }
 
     /// The composer asks for the mic as `ask`, in place of any ask before.
     fn listen(&mut self, ask: u64, started: oneshot::Sender<Result<(), String>>) {
-        self.listen_end_current("Replaced by another recording");
+        self.answer(Err("Replaced by another recording".into()));
         self.ask = Some(Ask {
             id: ask,
             utterance: None,
@@ -1508,27 +1515,25 @@ impl Connection {
             return;
         }
         match cancel {
-            true => self.listen_end_current("Cancelled"),
+            true => self.answer(Err("Cancelled".into())),
             false => self.outgoing.push(voice::Listen::Stop { ask }.frame()),
         }
     }
 
-    /// The ask in flight, if unanswered, is dropped in the headset and
-    /// answered with `why`.
-    fn listen_end_current(&mut self, why: &str) {
-        if let Some(a) = self.ask.as_ref().filter(|a| !a.answered) {
-            self.outgoing.push(voice::Listen::Cancel { ask: a.id }.frame());
-            self.answer(Err(why.into()));
-        }
-    }
-
     /// The ask's outcome, to whoever waits for it (else kept for the page);
-    /// once.
+    /// once. One that failed is dropped in the headset and here, so nothing
+    /// more of it is heard: not taken for a spoken request either.
     fn answer(&mut self, outcome: Result<String, String>) {
         let Some(ask) = self.ask.as_mut().filter(|a| !a.answered) else {
             return;
         };
         ask.answered = true;
+        if outcome.is_err() {
+            self.outgoing.push(voice::Listen::Cancel { ask: ask.id }.frame());
+            if let Some(u) = ask.utterance {
+                self.voice.forget(u);
+            }
+        }
         if let Some(started) = ask.started.take() {
             let _ = started.send(outcome.map(|_| ()));
             return;

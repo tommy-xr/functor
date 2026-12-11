@@ -2740,9 +2740,10 @@ const CLIP: &str = concat!(
 /// The composer's mic on a linked headset (#1142), on loopback with stub
 /// headsets and the fake transcriber: one that opens its mic for the
 /// desktop and is worn is the composer's mic; its clip's words answer the
-/// page, start no task and the headset's toast shows them; a cancelled one
-/// answers so; a refusal says why; taken off, this computer's mic again;
-/// an app from before is never asked.
+/// page, start no task and the headset's toast shows them; one replaced
+/// while transcribed starts nothing either; a cancelled one answers so; a
+/// refusal says why; taken off, this computer's mic again; an app from
+/// before is never asked.
 #[tokio::test(flavor = "current_thread")]
 async fn the_composer_records_on_a_worn_headset() {
     let project = tempfile::tempdir().unwrap();
@@ -2753,7 +2754,12 @@ async fn the_composer_records_on_a_worn_headset() {
     .unwrap();
     std::fs::write(project.path().join("game.fun"), "").unwrap();
     let args = ["--device-link", "127.0.0.1:0", "--no-mdns", "--adb", NO_ADB];
-    let envs = [("FUNCTOR_APP_FAKE_TRANSCRIPT", "jump twice as high")];
+    // Slow enough to replace a recording while it is transcribed.
+    const TRANSCRIBING: Duration = Duration::from_millis(800);
+    let envs = [
+        ("FUNCTOR_APP_FAKE_TRANSCRIPT", "jump twice as high"),
+        ("FUNCTOR_APP_FAKE_TRANSCRIPT_MS", "800"),
+    ];
     let mut app = app_env(project.path(), &args, &envs).await;
     let store = tempfile::tempdir().unwrap();
     // Paired by an app from before: linked, never asked.
@@ -2799,6 +2805,16 @@ async fn the_composer_records_on_a_worn_headset() {
     assert_eq!(quest.line("voice 1001 "), "voice 1001 heard");
     assert_eq!(quest.line("voice 1001 "), "voice 1001 transcribed jump twice as high");
     assert_eq!(quest.line("voice 1001 "), "voice 1001 idle");
+    // Replaced while its words are transcribed (the headset ended its clip,
+    // so it drops nothing): they answer nobody, and the new recording waits.
+    assert_eq!(call("/listen", None).0, 200);
+    quest.line("listen start 2");
+    assert_eq!(call("/listen/stop", Some(2)).0, 204);
+    quest.line("listen stop 2");
+    assert_eq!(quest.line("voice 1002 "), "voice 1002 heard");
+    let (status, body) = call("/listen", None);
+    assert_eq!((status, body.as_str()), (409, "still working on the last request"));
+    tokio::time::sleep(TRANSCRIBING * 2).await;
     // The words went to the page only: no task, no request line.
     let state = app.state_where("any state", 5, |_| true).await;
     assert_eq!(state["tasks"], json!([]));
@@ -2806,13 +2822,13 @@ async fn the_composer_records_on_a_worn_headset() {
 
     // Cancelled from the page: dropped in the headset, answered so.
     assert_eq!(call("/listen", None).0, 200);
-    quest.line("listen start 2");
-    assert_eq!(call("/listen/cancel", Some(2)).0, 204);
-    quest.line("listen cancel 2");
-    let (status, body) = call("/listen/text", Some(2));
+    quest.line("listen start 4");
+    assert_eq!(call("/listen/cancel", Some(4)).0, 204);
+    quest.line("listen cancel 4");
+    let (status, body) = call("/listen/text", Some(4));
     assert_eq!((status, body.as_str()), (409, "Cancelled"));
 
-    // Taken off: this computer's mic.
+    // Taken off: this computer's mic, and the headset's is not asked.
     let tunnel = card(&devices, "Test Quest").unwrap()["tunnel"]
         .as_str()
         .unwrap()
@@ -2820,6 +2836,9 @@ async fn the_composer_records_on_a_worn_headset() {
     assert_eq!(post(&tunnel, "/stub-worn", "0").unwrap().0, 200);
     app.devices_where("its mic is not the composer's", |d| d["voice_input"]["kind"] == "mac")
         .await;
+    let (status, body) = call("/listen", None);
+    assert_eq!(status, 409);
+    assert!(body.contains("not worn"), "{body}");
     drop(quest);
     app.devices_where("it is away", |d| state_of(d, "Test Quest") == "away")
         .await;
@@ -2836,7 +2855,7 @@ async fn the_composer_records_on_a_worn_headset() {
         .await;
     let (status, body) = call("/listen", None);
     assert_eq!((status, body.as_str()), (409, "The microphone is not allowed"));
-    refusing.line("listen refused 3");
+    refusing.line("listen refused 5");
 }
 
 /// Voice (plan 4.2–4.4) end to end on loopback, under the fake agent and

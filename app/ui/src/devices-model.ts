@@ -6,12 +6,12 @@ import type { Attached, Device, Devices, Headset, HeadsetPairing, MicSetting, Pa
 
 /** The composer's mic picker: each setting's label names the mic it means now. */
 export function micOptions(devices: Devices): { value: MicSetting; label: string }[] {
-  const now = devices.voice_input;
-  const worn = now.kind === "headset" ? now.name : null;
+  // As `voice_input` picks: the first connected headset that is worn.
+  const worn = devices.list.find((d) => d.state.state === "connected" && d.state.mic === "worn")?.name;
   return [
-    { value: "auto", label: `Auto · ${devices.mic === "auto" && worn ? worn : "This computer"}` },
+    { value: "auto", label: `Auto · ${worn ?? "This computer"}` },
     { value: "mac", label: "This computer" },
-    { value: "headset", label: `Headset · ${devices.mic === "headset" ? (worn ?? "none worn") : "when worn"}` },
+    { value: "headset", label: `Headset · ${worn ?? "none worn"}` },
   ];
 }
 

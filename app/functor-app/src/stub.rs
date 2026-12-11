@@ -165,6 +165,7 @@ pub async fn run(args: StubArgs) -> std::process::ExitCode {
         mirror: None,
         mic: None,
         worn: true,
+        recording: None,
     };
     if let Some(path) = &args.mirror {
         match std::fs::read_to_string(path) {
@@ -257,6 +258,8 @@ struct Runtime {
     /// What its mic hears for the desktop (`--mic`), and whether it is worn.
     mic: Option<Vec<i16>>,
     worn: bool,
+    /// The desktop's ask its mic records for, until stopped.
+    recording: Option<u64>,
 }
 
 /// One connection; `Ok(true)` when it paired.
@@ -380,7 +383,7 @@ async fn session(
                         }],
                         Some(Misbehave::VoiceTooLong) => {
                             let samples = voice::MAX_CLIP / 2 + voice::SAMPLE_RATE as usize;
-                            utterance(&vec![0; samples], runtime, false, 1)
+                            utterance(&vec![0; samples], runtime, false, 1, None)
                         }
                         _ => Vec::new(),
                     };
@@ -421,7 +424,7 @@ async fn session(
                     if let (Some(pcm), false, "/state") =
                         (clip, *said, r.target.split('?').next().unwrap_or(""))
                     {
-                        frames.extend(utterance(pcm, runtime, args.cancel, 1));
+                        frames.extend(utterance(pcm, runtime, args.cancel, 1, None));
                         *said = true;
                     }
                     for frame in frames {
@@ -441,7 +444,7 @@ async fn session(
                         let first_working =
                             status.utterance == Some(1) && status.stage == voice::Stage::Working;
                         if let (true, true, Some(pcm)) = (args.say_again, first_working, clip) {
-                            for frame in utterance(pcm, runtime, false, 2) {
+                            for frame in utterance(pcm, runtime, false, 2, None) {
                                 for msg in machine.send(&frame).map_err(|e| e.to_string())? {
                                     ws.send(Message::Binary(msg.into()))
                                         .await
@@ -467,7 +470,7 @@ async fn session(
                             say(&format!("speech {reply} stopped"));
                         }
                         if let (true, true, Some(pcm)) = (args.barge_in, end, clip) {
-                            for frame in utterance(pcm, runtime, true, 2) {
+                            for frame in utterance(pcm, runtime, true, 2, None) {
                                 for msg in machine.send(&frame).map_err(|e| e.to_string())? {
                                     ws.send(Message::Binary(msg.into()))
                                         .await
@@ -651,11 +654,19 @@ fn canned(
 }
 
 /// `pcm` as utterance 1's frames: a start with a capsule naming the
-/// frame, chunks, then its end (or, with `cancel`, a cancel halfway).
-fn utterance(pcm: &[i16], runtime: &Runtime, cancel: bool, utterance: u64) -> Vec<Frame> {
+/// frame (and the desktop's ask it answers), chunks, then its end (or, with
+/// `cancel`, a cancel halfway).
+fn utterance(
+    pcm: &[i16],
+    runtime: &Runtime,
+    cancel: bool,
+    utterance: u64,
+    asked: Option<u64>,
+) -> Vec<Frame> {
     let capsule = Capsule {
         frame: Some(runtime.frame),
         pointing_at: Some("the stub".to_string()),
+        asked,
         ..Capsule::default()
     };
     let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
@@ -688,9 +699,12 @@ fn utterance(pcm: &[i16], runtime: &Runtime, cancel: bool, utterance: u64) -> Ve
 
 /// The desktop's ask of the stub's mic (`--mic`), printed as `listen start
 /// 1`, `listen stop 1`, `listen cancel 1`: the clip's start and audio at
-/// once, its end on stop. A stub without `--mic` never said it listens.
-fn listened(listen: voice::Listen, runtime: &Runtime, refuse: Option<&str>) -> Vec<Frame> {
-    let utterance = |ask: u64| 1000 + ask;
+/// once, its end on stop; a cancel drops only a clip still recording, as a
+/// headset's would. A stub without `--mic` never said it listens.
+fn listened(listen: voice::Listen, runtime: &mut Runtime, refuse: Option<&str>) -> Vec<Frame> {
+    let id = |ask: u64| 1000 + ask;
+    // The ask it records for until stopped, if any.
+    let recording = runtime.recording.take();
     match (listen, &runtime.mic) {
         (voice::Listen::Start { ask }, Some(_)) if refuse.is_some() => {
             say(&format!("listen refused {ask}"));
@@ -699,33 +713,26 @@ fn listened(listen: voice::Listen, runtime: &Runtime, refuse: Option<&str>) -> V
         }
         (voice::Listen::Start { ask }, Some(pcm)) => {
             say(&format!("listen start {ask}"));
-            let capsule = Capsule {
-                asked: Some(ask),
-                ..Capsule::default()
-            };
-            let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-            let u = utterance(ask);
-            let chunks = bytes.chunks(voice::MAX_CHUNK).enumerate().map(|(seq, data)| Clip::Chunk {
-                utterance: u,
-                seq: seq as u32,
-                data: data.to_vec(),
-            });
-            [Clip::Start { utterance: u, capsule: capsule.to_json() }]
-                .into_iter()
-                .chain(chunks)
-                .map(|c| c.frame().expect("within the limits"))
-                .collect()
+            let mut frames = utterance(pcm, runtime, false, id(ask), Some(ask));
+            frames.pop(); // Its end comes on stop.
+            runtime.recording = Some(ask);
+            frames
         }
-        (voice::Listen::Stop { ask }, Some(_)) => {
+        (voice::Listen::Stop { ask }, Some(_)) if recording == Some(ask) => {
             say(&format!("listen stop {ask}"));
-            vec![Clip::End { utterance: utterance(ask) }.frame().expect("small")]
+            vec![Clip::End { utterance: id(ask) }.frame().expect("small")]
         }
         (voice::Listen::Cancel { ask }, Some(_)) => {
             say(&format!("listen cancel {ask}"));
-            vec![Clip::Cancel { utterance: utterance(ask) }.frame().expect("small")]
+            if recording == Some(ask) {
+                return vec![Clip::Cancel { utterance: id(ask) }.frame().expect("small")];
+            }
+            runtime.recording = recording;
+            Vec::new()
         }
         (other, _) => {
             say(&format!("listen unexpected {other:?}"));
+            runtime.recording = recording;
             Vec::new()
         }
     }

@@ -162,6 +162,16 @@ impl Assembler {
         }
     }
 
+    /// Nobody wants `utterance` now: its clip, or its text once transcribed,
+    /// is dropped, and so are its later messages, quietly.
+    pub fn forget(&mut self, utterance: u64) {
+        if self.arriving() == Some(utterance) {
+            self.clip = None;
+        }
+        self.cancelled |= self.transcribing == Some(utterance);
+        self.refused = Some(utterance);
+    }
+
     /// Utterance `utterance` is transcribed (or failed to be): whether its
     /// text still counts (it was not cancelled meanwhile).
     pub fn transcribed(&mut self, utterance: u64) -> bool {
@@ -517,6 +527,26 @@ mod tests {
         a.receive(&start(2), 100);
         assert_eq!(a.check(100 + CLIP_TIMEOUT_MS - 1), None);
         assert_eq!(failed_with(a.check(100 + CLIP_TIMEOUT_MS)).0, Some(2));
+        assert_eq!(a.receive(&start(3), 0), None);
+    }
+
+    #[test]
+    fn a_forgotten_utterance_is_dropped_quietly() {
+        let mut a = Assembler::default();
+        // Arriving: dropped, and the rest of it too.
+        a.receive(&start(1), 0);
+        a.forget(1);
+        assert_eq!(a.arriving(), None);
+        assert_eq!(a.receive(&chunk(1, 0, vec![1, 0]), 0), None);
+        assert_eq!(a.receive(&bytes(Clip::End { utterance: 1 }), 0), None);
+        // Being transcribed: its text is dropped.
+        a.receive(&start(2), 0);
+        a.receive(&chunk(2, 0, vec![1, 0]), 0);
+        assert!(a.receive(&bytes(Clip::End { utterance: 2 }), 0).is_some());
+        a.forget(2);
+        assert!(!a.transcribed(2));
+        // Not started yet: its start is still heard, as another's would be.
+        a.forget(3);
         assert_eq!(a.receive(&start(3), 0), None);
     }
 
