@@ -210,12 +210,12 @@ impl Voice {
 
     /// Whether it is worn (its session focused), told to each link once and
     /// on change, even while the session dozes: the desktop asks for the
-    /// mic only while it is. Taken off, a recording for the desktop is
-    /// dropped.
+    /// mic only while it is. No longer worn (or the system took focus), a
+    /// recording for the desktop is dropped.
     pub fn worn(&mut self, client: &Client, worn: bool, now: Instant) {
         self.worn = worn;
         if !worn && self.desktop_ask.is_some() {
-            self.cancel(client, "The headset was taken off", now);
+            self.cancel(client, "The headset paused", now);
         }
         let link = client.link();
         if link.map(|l| (l, worn)) != self.ready {
@@ -270,8 +270,9 @@ impl Voice {
         match speech {
             Speech::Start { .. } => {
                 self.quiet();
-                // Sent before the desktop knew the user is talking: not played.
-                if self.gesture.talking() {
+                // Sent before the desktop knew the user is talking (or the
+                // desktop's recording runs): not played.
+                if self.gesture.talking() || self.talk.utterance().is_some() {
                     return;
                 }
                 match Speaker::open(now) {
@@ -334,11 +335,13 @@ impl Voice {
     ) {
         let refused = if !self.worn {
             "The headset is not being worn".to_string()
-        } else if self.talk.utterance().is_some() {
+        } else if self.talk.utterance().is_some() || self.gesture.busy() {
             "The headset is already recording".to_string()
         } else {
             match self.open(client, capsule, now) {
                 Ok(()) => {
+                    // A reply playing now would be recorded: it stops.
+                    self.quiet();
                     self.desktop_ask = Some(ask);
                     return;
                 }
