@@ -225,6 +225,8 @@ pub struct Line {
 pub(crate) const CYAN: [f32; 3] = [65.0 / 255.0, 216.0 / 255.0, 230.0 / 255.0];
 pub(crate) const PINK: [f32; 3] = [1.0, 0.36, 0.72];
 pub(crate) const WHITE: [f32; 3] = [0.95, 0.95, 0.98];
+/// A run that changed nothing: not a failure, not a finish either.
+const AMBER: [f32; 3] = [0.949, 0.69, 0.369];
 const DIM: [f32; 3] = [0.65, 0.65, 0.75];
 const BACKGROUND: [f32; 4] = [0.06, 0.04, 0.12, 0.92];
 /// Text sizes for a card a metre away ([`overlay_font`]'s scale): a
@@ -350,6 +352,17 @@ impl Toast {
         self.advance(now);
     }
 
+    /// What the agent is doing (the panel's progress line, D43): shown under
+    /// `Working`, dropped at any other stage.
+    pub fn doing(&mut self, doing: Option<&str>) {
+        if let Some(shown) = &mut self.shown {
+            let doing = doing.filter(|_| shown.stage == VoiceStage::Working);
+            if shown.doing.as_deref() != doing {
+                shown.doing = doing.map(str::to_string);
+            }
+        }
+    }
+
     /// Shows `stage` from `now`; it arrived at `arrived`.
     fn set(&mut self, stage: VoiceStage, now: Instant, arrived: Instant) {
         self.fade_at = match stage {
@@ -369,6 +382,7 @@ impl Toast {
             stage,
             transcript,
             waiting: None,
+            doing: None,
         });
     }
 
@@ -510,8 +524,15 @@ pub fn toast_lines(toast: &VoiceToast) -> Vec<Line> {
         VoiceStage::Heard => vec![line(&going("HEARD"), HEADING, CYAN)],
         VoiceStage::Working => vec![line(&going("WORKING..."), HEADING, CYAN)],
         VoiceStage::Reloaded => vec![line("RELOADED", HEADING, CYAN)],
+        // The run changed nothing; the line says why.
         VoiceStage::Answered { text } => {
-            let mut lines = vec![line("ANSWERED", HEADING, CYAN)];
+            let mut lines = vec![line("NO CHANGE", HEADING, AMBER)];
+            let wrapped = overlay_font::wrap(text, BODY, WRAP, WRAP_LINES);
+            lines.extend(wrapped.iter().map(|l| line(l, BODY, WHITE)));
+            lines
+        }
+        VoiceStage::Switched { text } => {
+            let mut lines = vec![line("SWITCHED", HEADING, CYAN)];
             let wrapped = overlay_font::wrap(text, BODY, WRAP, WRAP_LINES);
             lines.extend(wrapped.iter().map(|l| line(l, BODY, WHITE)));
             lines
@@ -533,6 +554,43 @@ pub fn toast_lines(toast: &VoiceToast) -> Vec<Line> {
                 .iter()
                 .map(|l| line(l, BODY, WHITE)),
         );
+    }
+    out
+}
+
+/// The menu press that opens the conversation, as the toast hints it.
+pub const CONVERSATION_HINT: &str = "Menu  Conversation";
+
+/// Whether the toast follows a request the desktop has (heard, working, or
+/// its outcome): the menu press then opens its conversation.
+pub fn hints_conversation(stage: &VoiceStage) -> bool {
+    matches!(
+        stage,
+        VoiceStage::Heard
+            | VoiceStage::Working
+            | VoiceStage::Reloaded
+            | VoiceStage::Answered { .. }
+            | VoiceStage::Switched { .. }
+            | VoiceStage::Failed { .. }
+    )
+}
+
+/// The toast on its own, with the panel closed: under `Working`, what the
+/// agent is doing; and, with a `conversation` to open, the hint for it.
+/// (The open panel shows [`toast_lines`] and its own progress line.)
+pub fn toast_card(toast: &VoiceToast, conversation: bool) -> Vec<Line> {
+    let line = |text: &str, color| Line {
+        text: text.to_string(),
+        size: BODY,
+        color,
+    };
+    let mut out = toast_lines(toast);
+    if let Some(doing) = toast.doing.as_ref().filter(|_| toast.stage == VoiceStage::Working) {
+        let wrapped = overlay_font::wrap(doing, BODY, WRAP, 2);
+        out.splice(1..1, wrapped.iter().map(|l| line(l, WHITE)));
+    }
+    if conversation && hints_conversation(&toast.stage) {
+        out.push(line(CONVERSATION_HINT, DIM));
     }
     out
 }
@@ -1183,6 +1241,7 @@ mod tests {
             },
             transcript: None,
             waiting: None,
+            doing: None,
         };
         assert_eq!(toast_lines(&countdown)[2].text, "Sending in 3");
 
@@ -1278,6 +1337,7 @@ mod tests {
                 stage: VoiceStage::Heard,
                 transcript: Some(text),
                 waiting: None,
+                doing: None,
             })
         };
         assert_eq!(toast("make the ball red".into()).len(), 2);
@@ -1290,7 +1350,7 @@ mod tests {
     }
 
     /// The desktop clears the toast before an answer (for a headset that
-    /// cannot read one): the answer still shows, as a success, long enough
+    /// cannot read one): the answer still shows, as no change, long enough
     /// to read.
     #[test]
     fn an_answer_shows_after_the_clear_that_precedes_it() {
@@ -1305,7 +1365,7 @@ mod tests {
         let (shown, alpha) = toast.look(at(9.0)).unwrap();
         assert_eq!((&shown.stage, alpha), (&answer, 1.0));
         let lines = toast_lines(shown);
-        assert_eq!((lines[0].text.as_str(), lines[0].color), ("ANSWERED", CYAN));
+        assert_eq!((lines[0].text.as_str(), lines[0].color), ("NO CHANGE", AMBER));
         assert!(lines.len() > 1 && lines[1].text.starts_with("The ball is red"));
         assert!(lines.iter().all(|l| overlay_font::width(&l.text, l.size) <= WRAP));
         let mut asked = shown.clone();
@@ -1313,6 +1373,39 @@ mod tests {
         assert_eq!(toast_lines(&asked), lines, "without what was asked");
         assert!(toast.look(at(14.0)).is_some());
         assert!(toast.look(at(16.0)).is_none(), "then it fades");
+    }
+
+    /// Closed, the toast names the agent's step under WORKING, drops it at
+    /// the outcome, and hints the menu press once a conversation is there.
+    #[test]
+    fn the_toast_card_shows_the_step_and_how_to_open_the_conversation() {
+        let t = Instant::now();
+        let mut toast = Toast::default();
+        toast.show(VoiceStage::Working, t);
+        toast.doing(Some("reading game.fun"));
+        let texts = |toast: &mut Toast, conversation| {
+            let (shown, _) = toast.look(t).unwrap();
+            toast_card(shown, conversation).into_iter().map(|l| l.text).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&mut toast, true), ["WORKING...", "reading game.fun", CONVERSATION_HINT]);
+        assert_eq!(texts(&mut toast, false), ["WORKING...", "reading game.fun"]);
+        // The open panel has its own progress line: not twice.
+        assert_eq!(toast_lines(toast.look(t).unwrap().0).len(), 1);
+
+        let answer = VoiceStage::Answered {
+            text: "I can only change this game.".into(),
+        };
+        toast.show(answer, t);
+        toast.doing(Some("reading game.fun"));
+        assert_eq!(
+            texts(&mut toast, true),
+            ["NO CHANGE", "I can only change this game.", CONVERSATION_HINT]
+        );
+        toast.show(VoiceStage::Switched { text: "Switched to b".into() }, t);
+        assert_eq!(texts(&mut toast, false), ["SWITCHED", "Switched to b"]);
+        // Its own stages are the headset's: no conversation yet.
+        toast.show(VoiceStage::Sending, t);
+        assert_eq!(texts(&mut toast, true), ["SENDING..."]);
     }
 
     #[test]

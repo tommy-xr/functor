@@ -55,6 +55,8 @@ pub enum Stage {
     Reloaded,
     /// The run answered without changing the game: its answer's first line.
     Answered(String),
+    /// The run switched the project (D42): "Switched to b".
+    Switched(String),
     Failed(String),
 }
 
@@ -139,8 +141,8 @@ pub(crate) fn status(commands: &mut Vec<Command>, device: &str, utterance: u64, 
     }));
 }
 
-/// `task`'s run switched the project (D42): its utterances are answered
-/// `what` now, shown and said, as the game they were said to has gone.
+/// `task`'s run switched the project (D42): its utterances end `Switched`
+/// with `what` now, shown and said, as the game they were said to has gone.
 /// Their requests settle from the run's end, as a typed one's.
 pub(crate) fn switched(state: &mut AppState, task: u64, what: &str, commands: &mut Vec<Command>) {
     let (done, kept) = std::mem::take(&mut state.voice)
@@ -148,7 +150,7 @@ pub(crate) fn switched(state: &mut AppState, task: u64, what: &str, commands: &m
         .partition::<Vec<_>, _>(|job| job.task == task);
     state.voice = kept;
     for job in done {
-        status(commands, &job.device, job.utterance, Stage::Answered(what.to_string()));
+        status(commands, &job.device, job.utterance, Stage::Switched(what.to_string()));
         // Aloud too (D47): what it shows, as the run's reply comes later.
         if state.speak {
             let text = crate::reply::for_the_ear(what);

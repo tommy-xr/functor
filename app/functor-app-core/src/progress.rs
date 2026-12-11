@@ -268,7 +268,8 @@ pub(crate) fn voice_ended(state: &mut AppState, device: &str, utterance: u64, st
     let (now, clock) = (state.now, state.clock);
     if let Some(r) = spoken(state, device, utterance) {
         let outcome = match stage {
-            Stage::Working => return,
+            // A switch's request settles from its run's end ([`voice::switched`]).
+            Stage::Working | Stage::Switched(_) => return,
             Stage::Reloaded => Outcome::Changed {
                 reload: Reload::Reloaded,
             },

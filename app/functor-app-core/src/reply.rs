@@ -49,7 +49,8 @@ pub fn spoken(items: &[Item], run: u64, stage: &Stage, review: bool) -> Option<S
     let line = marked.or(last).map(for_the_ear);
     let line = line.filter(|l| !l.is_empty());
     match stage {
-        Stage::Working => None,
+        // A switch says its own line ([`crate::voice::switched`]).
+        Stage::Working | Stage::Switched(_) => None,
         Stage::Failed(reason) => Some(format!("That did not work: {}", for_the_ear(reason))),
         Stage::Answered(_) => {
             Some(line.unwrap_or_else(|| "I have answered in the conversation.".to_string()))

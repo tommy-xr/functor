@@ -2294,7 +2294,13 @@ pub fn android_main(app: AndroidApp) {
                 log::info!("device link: {gesture:?} pressed");
                 match link::command(gesture) {
                     Some(command) => client.send(command),
-                    None => debug.panel.toggle(),
+                    // Onto the conversation while the toast hints it.
+                    None => {
+                        let hinted = debug.voice.toast(Instant::now()).is_some_and(|(toast, _)| {
+                            functor_runtime_common::link_overlay::hints_conversation(&toast.stage)
+                        });
+                        debug.panel.toggle(hinted)
+                    }
                 }
             }
             shown.map(link::pairing_state)
@@ -2324,6 +2330,8 @@ pub fn android_main(app: AndroidApp) {
             // Not while the pairing panel hides the toast.
             let armed = client.paired() && pairing.is_none();
             debug.voice.frame(client, &received, sample, armed, capsule, Instant::now());
+            // The agent's step (the panel's progress line) under the toast's WORKING.
+            debug.voice.doing(debug.panel.doing());
             if pairing.is_some() {
                 debug.panel.nav.close();
             }
@@ -2647,7 +2655,7 @@ images cannot be posed"
         // the paused marker: shapes, opacity and placement, worked out once
         // for both eyes.
         use functor_runtime_common::link_overlay::{
-            card, paused_lines, paused_marker_transform, toast_lines,
+            card, paused_lines, paused_marker_transform, toast_card,
         };
         use functor_runtime_common::link_panel::{placement, pose_matrix, wrist_shapes};
         let panel = match (&pairing, &debug.link) {
@@ -2667,7 +2675,7 @@ images cannot be posed"
             _ => tracked_center
                 .and_then(|head| {
                     let (toast, alpha) = debug.voice.toast(Instant::now())?;
-                    let shapes = card(&toast_lines(toast));
+                    let shapes = card(&toast_card(toast, debug.panel.conversation().is_some()));
                     let place = debug.voice.follow.transform(head.orientation, real_delta);
                     Some((std::rc::Rc::new(shapes), alpha, Place::Head(place)))
                 })

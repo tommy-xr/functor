@@ -10,7 +10,8 @@
 //! `rejected <why>`, `ended <why>`. With `--say <wav>` it speaks that clip
 //! once a game runs on it, printing each voice status it gets back: `voice 1 heard`,
 //! `voice 1 transcribed <text>`, `voice 1 working`, `voice 1 reloaded`,
-//! `voice 1 failed <why>`, `voice 1 idle`; with `--say-again`, the clip
+//! `voice 1 failed <why>`, `voice 1 idle`, `voice 1 answered <text>`,
+//! `voice 1 switched <text>`; with `--say-again`, the clip
 //! again as utterance 2 once the first is working. It says it plays spoken
 //! replies (unless `--no-speech`, as an app from before them): one it is sent
 //! prints `speech <reply> <samples>` once whole (the samples it would play),
@@ -639,6 +640,7 @@ fn status_line(status: &voice::Status) -> String {
         voice::Stage::Failed { reason } => format!("failed {reason}"),
         voice::Stage::Idle => "idle".to_string(),
         voice::Stage::Answered { text } => format!("answered {text}"),
+        voice::Stage::Switched { text } => format!("switched {text}"),
     };
     format!("voice {u} {stage}")
 }
