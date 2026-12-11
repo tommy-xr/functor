@@ -4,7 +4,8 @@
 //! it by its file and is found by mDNS; held thumbstick presses are injected
 //! (`debug.functor.pair_input`), since nobody wears the headset. A first
 //! pass records a test tone (`debug.functor.voice_tone`), so the stub can
-//! check the audio; a second records the real microphone (room sound),
+//! check the audio, and records again when the stub asks as a desktop's
+//! composer does (D50); a second records the real microphone (room sound),
 //! checked for shape only; a third revokes `RECORD_AUDIO` and walks the
 //! permission prompt. The stub sends statuses the toast must show, then
 //! spoken replies the headset must play, and stop. The headset's pairing
@@ -27,7 +28,8 @@ use std::time::{Duration, Instant};
 use functor_device_link::adb::{self, PACKAGE};
 use functor_device_link::client::Stored;
 use functor_device_link::voice::{
-    Capsule, Clip, Speech, Stage, Status, CLIP_CHANNEL, PLAYS, SAMPLE_RATE, SPEECH_CHANNEL,
+    Capsule, Clip, Listen, Speech, Stage, Status, CLIP_CHANNEL, LISTEN_CHANNEL, PLAYS,
+    SAMPLE_RATE, SPEECH_CHANNEL,
 };
 use functor_device_link::{hex, os_random, Secret, SERVICE};
 use serde_json::{json, Value};
@@ -447,6 +449,32 @@ fn quest_talks_to_a_desktop() {
     // Gone before the next hold, which must not see it.
     until("it fades again", || quest.voice().is_null().then_some(()));
 
+    // The desktop's composer asks for the mic (D50): the tone goes up as an
+    // utterance naming the ask, under the same toast, until it is stopped.
+    let listen = |listen: Listen| stub.send.send(Some(listen.frame())).unwrap();
+    listen(Listen::Start { ask: 7 });
+    until("listening for the desktop", || {
+        (quest.voice()["stage"] == "listening").then_some(())
+    });
+    quest.capture("voice-asked.png");
+    std::thread::sleep(Duration::from_millis(1500));
+    listen(Listen::Stop { ask: 7 });
+    let clips = receive(&stub);
+    let Clip::Start { capsule, .. } = &clips[0] else {
+        panic!("starts with Start: {:?}", clips[0]);
+    };
+    assert_eq!(Capsule::from_json(capsule).unwrap().asked, Some(7), "{capsule}");
+    assert!(matches!(clips.last(), Some(Clip::End { .. })), "{clips:?}");
+    // Cancelled from the desktop: dropped.
+    listen(Listen::Start { ask: 8 });
+    until("listening for the desktop again", || {
+        (quest.voice()["stage"] == "listening").then_some(())
+    });
+    listen(Listen::Cancel { ask: 8 });
+    let clips = receive(&stub);
+    assert!(matches!(clips.last(), Some(Clip::Cancel { .. })), "{clips:?}");
+    until("it fades once more", || quest.voice().is_null().then_some(()));
+
     // The real microphone: the AAudio stream, its reads and the resampler.
     // Room sound, so only its shape is checked.
     quest.shell("setprop debug.functor.voice_tone 0");
@@ -481,16 +509,23 @@ fn quest_talks_to_a_desktop() {
     let (_, pcm) = received_utterance(&stub);
     assert_length(&pcm, held);
 
-    // Each link (one per launch) was told replies play here, once.
+    // Each link (one per launch) was told replies play here, once, and that
+    // the headset is worn.
     let mut plays = HashMap::new();
+    let mut worn = HashMap::new();
     for (link, channel, data) in others.try_iter() {
         let count = plays.entry(link).or_insert(0);
         *count += (channel == SPEECH_CHANNEL && data == PLAYS) as u32;
+        if channel == LISTEN_CHANNEL {
+            let ready = matches!(Listen::decode(&data), Ok(Listen::Ready { worn: true }));
+            *worn.entry(link).or_insert(false) |= ready;
+        }
     }
     assert!(
         plays.len() >= 2 && plays.values().all(|n| *n == 1),
         "{plays:?}"
     );
+    assert!(plays.keys().all(|link| worn.get(link) == Some(&true)), "{worn:?}");
 
     // A 2 s reply: an output stream while it plays, closed once it idles.
     let since = quest.shell("date +%s");

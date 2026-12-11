@@ -2175,6 +2175,10 @@ pub fn android_main(app: AndroidApp) {
             sim.post(move |g| ws_host::deliver(g, event));
         }
 
+        // Worn or not (D50), told to the desktop while the session dozes too.
+        if let Some(client) = &debug.link {
+            debug.voice.worn(client, session_running && session_focused, Instant::now());
+        }
         if !session_running {
             if let Some(client) = &debug.link {
                 debug.voice.pause(client, Instant::now());
@@ -2323,9 +2327,9 @@ pub fn android_main(app: AndroidApp) {
                 }
             }
             let (frame, tts) = (debug.frame_count, clock.current_tts());
-            let capsule = || {
+            let capsule = |asked| {
                 let frame = sim.call(|g| g.state_frame()).unwrap_or(frame);
-                voice::capsule(frame, tts.into(), sample)
+                voice::capsule(frame, tts.into(), sample, asked)
             };
             // Not while the pairing panel hides the toast.
             let armed = client.paired() && pairing.is_none();

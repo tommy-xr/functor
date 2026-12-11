@@ -12,6 +12,10 @@
 //! The desktop's spoken reply (D47) plays here: its audio arrives on the
 //! link ([`functor_device_link::play`]) and is written to an AAudio output
 //! without blocking once a frame. Holding push-to-talk silences it at once.
+//!
+//! While worn, the headset's mic is also the desktop composer's (D50): the
+//! desktop asks on [`LISTEN_CHANNEL`], and the recording goes up as an
+//! utterance whose capsule names the ask, with the same toast.
 
 use std::time::{Duration, Instant};
 
@@ -19,7 +23,8 @@ use functor_device_link::client::Client;
 use functor_device_link::play::Player;
 use functor_device_link::talk::{Stopped, Talk};
 use functor_device_link::voice::{
-    Capsule, Pose, Speech, Stage, Status, MAX_SECONDS, PLAYS, SPEECH_CHANNEL, STATUS_CHANNEL,
+    Capsule, Listen, Pose, Speech, Stage, Status, LISTEN_CHANNEL, MAX_SECONDS, PLAYS,
+    SPEECH_CHANNEL, STATUS_CHANNEL,
 };
 use functor_runtime_common::debug_protocol::{VoiceStage, VoiceToast};
 use functor_runtime_common::link_overlay::{self, Follow, Progress, PushToTalk, Toast};
@@ -65,6 +70,12 @@ pub struct Voice {
     speaker: Option<Speaker>,
     /// The link told this headset plays replies ([`PLAYS`]).
     speech_link: Option<u64>,
+    /// Its session is focused: it may record for the desktop's composer.
+    worn: bool,
+    /// The link last told `worn` ([`Listen::Ready`]), and what it was told.
+    ready: Option<(u64, bool)>,
+    /// The desktop's ask the utterance in progress answers, if it is one.
+    asked: Option<u64>,
 }
 
 impl Default for Voice {
@@ -88,22 +99,25 @@ impl Default for Voice {
             player: Player::default(),
             speaker: None,
             speech_link: None,
+            worn: false,
+            ready: None,
+            asked: None,
         }
     }
 }
 
 impl Voice {
     /// One frame: `received` is the link's channel messages since the last
-    /// (statuses and speech are taken from it), `sample` drives the gesture, `armed`
-    /// while it may talk; `capsule` (JSON) is made only when an utterance
-    /// starts.
+    /// (statuses, speech and the desktop's asks are taken from it), `sample`
+    /// drives the gesture, `armed` while it may talk; `capsule` (JSON, naming
+    /// the desktop's ask if any) is made only when an utterance starts.
     pub fn frame(
         &mut self,
         client: &Client,
         received: &[(u16, Vec<u8>)],
         sample: Option<&XrInputSnapshot>,
         armed: bool,
-        capsule: impl FnOnce() -> String,
+        mut capsule: impl FnMut(Option<u64>) -> String,
         now: Instant,
     ) {
         // A new link, or none: a reply from the last is cut off, and the new
@@ -114,6 +128,7 @@ impl Voice {
                 .link()
                 .filter(|&link| client.send_channel(link, SPEECH_CHANNEL, PLAYS.to_vec(), false));
         }
+        let mut listens = Vec::new();
         for (channel, data) in received {
             if *channel == STATUS_CHANNEL {
                 match Status::decode(data) {
@@ -127,13 +142,38 @@ impl Voice {
                     Err(e) => log::warn!("voice: speech we cannot read: {e}"),
                 }
             }
+            if *channel == LISTEN_CHANNEL {
+                match Listen::decode(data) {
+                    Ok(listen) => listens.push(listen),
+                    Err(e) => log::warn!("voice: a desktop ask we cannot read: {e}"),
+                }
+            }
+        }
+        for (i, listen) in listens.iter().enumerate() {
+            match *listen {
+                // One the desktop gave up on before it was read (it waited
+                // while the session dozed): never opened.
+                Listen::Start { ask }
+                    if listens[i..].contains(&Listen::Cancel { ask }) => {}
+                Listen::Start { ask } => self.start_asked(client, ask, || capsule(Some(ask)), now),
+                Listen::Stop { ask } if self.asked == Some(ask) => self.send(client, now),
+                Listen::Cancel { ask } if self.asked == Some(ask) => {
+                    self.cancel(client, "Cancelled", now)
+                }
+                _ => {}
+            }
         }
         self.permission_answered(now);
         match self.gesture.step(sample, armed, now) {
             Some(link_overlay::Talk::Start) => {
-                // The user is talking: the reply stops at once.
+                // The user is talking: the reply stops at once, and the
+                // desktop's recording gives way.
                 self.quiet();
-                self.start(client, capsule, now)
+                if self.asked.take().is_some() {
+                    self.talk.cancel(&mut (client, self.link));
+                    self.mic = None;
+                }
+                self.start(client, || capsule(None), now)
             }
             Some(link_overlay::Talk::Send) => self.send(client, now),
             Some(link_overlay::Talk::Cancel) => self.cancel(client, "Cancelled", now),
@@ -168,6 +208,24 @@ impl Voice {
         );
     }
 
+    /// Whether it is worn (its session focused), told to each link once and
+    /// on change, even while the session dozes: the desktop asks for the
+    /// mic only while it is. Taken off, a recording for the desktop is
+    /// dropped.
+    pub fn worn(&mut self, client: &Client, worn: bool, now: Instant) {
+        self.worn = worn;
+        if !worn && self.asked.is_some() {
+            self.cancel(client, "The headset was taken off", now);
+        }
+        let link = client.link();
+        if link.map(|l| (l, worn)) != self.ready {
+            let ready = Listen::Ready { worn }.encode();
+            self.ready = link
+                .filter(|&l| client.send_channel(l, LISTEN_CHANNEL, ready, false))
+                .map(|l| (l, worn));
+        }
+    }
+
     /// No frames for a while (the session stopped, tracking lost): an
     /// utterance in progress is cancelled rather than left recording.
     pub fn pause(&mut self, client: &Client, now: Instant) {
@@ -181,9 +239,10 @@ impl Voice {
         self.gesture.busy()
     }
 
-    /// Recording: what is said shows in the panel's Talk section.
+    /// Recording a request: what is said shows in the panel's Talk section
+    /// (the composer's recording goes to the desktop's draft instead).
     pub fn listening(&self) -> bool {
-        self.talk.utterance().is_some()
+        self.talk.utterance().is_some() && self.asked.is_none()
     }
 
     /// The game's view of the right hand while the gesture holds it.
@@ -256,38 +315,72 @@ impl Voice {
         }
     }
 
+    /// Push-to-talk's utterance.
     fn start(&mut self, client: &Client, capsule: impl FnOnce() -> String, now: Instant) {
-        let Some(link) = client.link() else {
+        if let Err(stage) = self.open(client, capsule, now) {
             self.gesture.stop();
-            return self.toast.show(VoiceStage::NotConnected, now);
-        };
-        let mic = match Mic::tone().map(Ok).unwrap_or_else(|| self.microphone(now)) {
-            Ok(mic) => mic,
-            Err(stage) => {
-                self.gesture.stop();
-                return self.toast.show(stage, now);
-            }
-        };
-        match self.talk.start(mic.rate, capsule(), &mut (client, link)) {
-            Some(id) => {
-                log::info!("voice: utterance {id} at {} Hz", mic.rate);
-                self.mic = Some(mic);
-                self.link = link;
-                self.last = Some(id);
-                self.started = now;
-                self.toast.show(
-                    VoiceStage::Listening {
-                        level: 0,
-                        seconds_left: None,
-                    },
-                    now,
-                );
-            }
-            None => {
-                self.gesture.stop();
-                self.toast.show(VoiceStage::NotConnected, now);
-            }
+            self.toast.show(stage, now);
         }
+    }
+
+    /// The desktop composer's utterance for its ask `ask`, or why not: told
+    /// to the desktop, and shown as push-to-talk's would be.
+    fn start_asked(
+        &mut self,
+        client: &Client,
+        ask: u64,
+        capsule: impl FnOnce() -> String,
+        now: Instant,
+    ) {
+        let refused = if !self.worn {
+            "The headset is not being worn".to_string()
+        } else if self.talk.utterance().is_some() {
+            "The headset is already recording".to_string()
+        } else {
+            match self.open(client, capsule, now) {
+                Ok(()) => {
+                    self.asked = Some(ask);
+                    return;
+                }
+                Err(stage) => {
+                    let reason = refusal(&stage);
+                    self.toast.show(stage, now);
+                    reason
+                }
+            }
+        };
+        log::info!("voice: the desktop's ask {ask} refused: {refused}");
+        if let Some(link) = client.link() {
+            let refused = Listen::Refused { ask, reason: refused };
+            client.send_channel(link, LISTEN_CHANNEL, refused.encode(), false);
+        }
+    }
+
+    /// Opens the mic and starts an utterance on the link, with the
+    /// listening toast; or the stage that says why not.
+    fn open(
+        &mut self,
+        client: &Client,
+        capsule: impl FnOnce() -> String,
+        now: Instant,
+    ) -> Result<(), VoiceStage> {
+        let link = client.link().ok_or(VoiceStage::NotConnected)?;
+        let mic = Mic::tone().map(Ok).unwrap_or_else(|| self.microphone(now))?;
+        let id = (self.talk.start(mic.rate, capsule(), &mut (client, link)))
+            .ok_or(VoiceStage::NotConnected)?;
+        log::info!("voice: utterance {id} at {} Hz", mic.rate);
+        self.mic = Some(mic);
+        self.link = link;
+        self.last = Some(id);
+        self.started = now;
+        self.toast.show(
+            VoiceStage::Listening {
+                level: 0,
+                seconds_left: None,
+            },
+            now,
+        );
+        Ok(())
     }
 
     /// The microphone, or the stage that says why not: the system's prompt
@@ -369,6 +462,7 @@ impl Voice {
 
     fn stopped(&mut self, stopped: Option<Stopped>, now: Instant) {
         self.mic = None;
+        self.asked = None;
         self.gesture.stop();
         let reason = |r: &str| VoiceStage::NotSent {
             reason: r.to_string(),
@@ -415,10 +509,22 @@ impl Voice {
     }
 }
 
+/// Why the desktop's ask could not open the mic, as its page says it.
+fn refusal(stage: &VoiceStage) -> String {
+    match stage {
+        VoiceStage::AllowMicrophone => "Allow the microphone in the headset, then try again".into(),
+        VoiceStage::MicrophoneDenied => {
+            "The microphone is off: allow it for Functor in the headset's Settings".into()
+        }
+        VoiceStage::NotSent { reason } => reason.clone(),
+        _ => "The headset could not open its microphone".into(),
+    }
+}
+
 /// What the user was looking at as they started speaking: the frame (as
 /// `/state` numbers it), game time, and head and grip poses (as
-/// `/state.input.xr` reports them).
-pub fn capsule(frame: u64, tts: f64, xr: Option<&XrInputSnapshot>) -> String {
+/// `/state.input.xr` reports them); `asked`, the desktop's ask it answers.
+pub fn capsule(frame: u64, tts: f64, xr: Option<&XrInputSnapshot>, asked: Option<u64>) -> String {
     let pose = |p: Option<TrackingPose>| {
         p.map(|p| Pose {
             position: p.position,
@@ -431,6 +537,7 @@ pub fn capsule(frame: u64, tts: f64, xr: Option<&XrInputSnapshot>) -> String {
         head: pose(xr.and_then(|x| x.head)),
         left: pose(xr.and_then(|x| x.left.grip)),
         right: pose(xr.and_then(|x| x.right.grip)),
+        asked,
         ..Capsule::default()
     }
     .to_json()
