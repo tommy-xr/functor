@@ -115,7 +115,8 @@ const FUNCTOR_COMMANDS: [&str; 2] = ["git", "cargo"];
 /// [`FUNCTOR_COMMANDS`] run.
 pub fn permissions(repo_root: &Path, functor_repo: Option<&Path>) -> Permissions {
     let mut folders = vec![repo_root.to_string_lossy().into_owned()];
-    folders.extend(functor_repo.filter(|f| *f != repo_root).map(|f| f.to_string_lossy().into_owned()));
+    let second = functor_repo.filter(|f| *f != repo_root);
+    folders.extend(second.map(|f| f.to_string_lossy().into_owned()));
     Permissions {
         mode: PermissionMode::Folders,
         folders,
@@ -175,7 +176,13 @@ impl<'a> Game<'a> {
 /// The prompt for `message`: a new agent session gets the [`PREAMBLE`],
 /// with the parts for its `game`, whether it has `views`, and what it may
 /// do about Functor itself (`functor_repo`).
-fn prompt(message: &str, resumed: bool, game: Game, views: bool, functor_repo: Option<&Path>) -> String {
+fn prompt(
+    message: &str,
+    resumed: bool,
+    game: Game,
+    views: bool,
+    functor_repo: Option<&Path>,
+) -> String {
     if resumed {
         return message.to_string();
     }

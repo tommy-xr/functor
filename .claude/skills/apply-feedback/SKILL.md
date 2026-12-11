@@ -46,6 +46,9 @@ working there. Never commit to, push to or merge into `main`.
    git -C <functor_repo> worktree add -b app/feedback-<slug> <functor_repo>/.worktrees/feedback-<slug> origin/main
    ```
 
+   If git cannot write the checkout's `.git` ("Operation not permitted": a
+   Codex run's sandbox keeps it read-only), stop here: say the Functor change
+   needs a Claude task, and what it would be.
 2. Make the change in that worktree, following its `CLAUDE.md`. Add or update
    a test that fails without the change.
 3. Run the narrowest tests that cover it, on the checkout's warm build (a
