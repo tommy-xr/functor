@@ -665,7 +665,7 @@ mod tests {
                 }),
                 progress: Some(Progress {
                     step: Step::Agent,
-                    detail: "working: editing game.fun".into(),
+                    detail: "editing game.fun".into(),
                     failed: false,
                 }),
             }),

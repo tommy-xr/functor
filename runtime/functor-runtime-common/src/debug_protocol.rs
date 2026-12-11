@@ -281,7 +281,10 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 52 adds who paused the clock ([`PausedBy`]): an optional `by` on `POST
 /// /time`, reported back as `clock.paused_by` on `GET /state`. Additive: an
 /// earlier runtime ignores `by` and omits `paused_by`.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 52;
+///
+/// 53 adds the `switched` voice stage, and the toast's `doing`: the agent's
+/// step under `working`.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 53;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -853,6 +856,10 @@ pub struct VoiceToast {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<u32>,
+    /// While `working`, the agent's step: "reading game.fun" (v53).
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -879,6 +886,8 @@ pub enum VoiceStage {
     Reloaded,
     /// The agent answered without changing the game: its answer's first line.
     Answered { text: String },
+    /// The agent switched the project (D42): "Switched to b" (v53).
+    Switched { text: String },
     /// The desktop could not act on it.
     Failed { reason: String },
     /// It never reached the desktop whole: cancelled, or the link failed.

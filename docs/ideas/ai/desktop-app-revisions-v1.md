@@ -640,8 +640,11 @@ panel shows the current task's conversation as a page of its own.
   short step labels the desktop chat already shows.
 - **The user answers by voice** (push-to-talk) from the same page; its stages
   show inline, above the conversation.
-- **With the panel closed,** the status toast also shows the agent's first
-  reply and the final result, so the loop is visible without opening anything.
+- **With the panel closed,** the status toast also shows what the agent is
+  doing (its running call, or its words) and the final result, so the loop
+  is visible without opening anything. A run that changed nothing ends as
+  "No change" with the reason in one line. The toast hints the menu press
+  ("Menu  Conversation"), which then opens straight onto the conversation.
 
 ### D42 — the agent can switch the project when asked
 
@@ -674,8 +677,8 @@ the project is taking the wheel, so it is allowed only when the user asks.
   that task) and a dismiss. Switching again, or the next request (a new
   task, a follow-up or a steer), clears it.
 - **The headset hears it.** The spoken request ends with "Switched to
-  *project*", shown and said aloud (D47), as an Answered status: the
-  headset needs no new one.
+  *project*", shown and said aloud (D47), as a Switched status: not
+  Answered, which the toast shows as "No change".
 
 ### D43 — every request shows where it is
 
