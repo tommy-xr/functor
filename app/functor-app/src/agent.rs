@@ -1367,7 +1367,8 @@ mod tests {
 
     /// The checkout is a second folder with git in it and cargo test, and
     /// the run denies pushing to main (`no_merge`); a project inside it adds
-    /// no folder.
+    /// no folder. Unix paths: a checkout path must be plain (`folders`).
+    #[cfg(unix)]
     #[test]
     fn a_functor_repo_is_a_second_folder_with_its_commands() {
         let (root, functor) = (Path::new("/u/game"), Path::new("/u/functor"));
