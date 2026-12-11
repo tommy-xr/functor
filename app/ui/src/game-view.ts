@@ -2,7 +2,7 @@
 // pointer lands in the game, and the headset placement's choices and note
 // (its input rules are `game-input.ts`).
 
-import type { Device, Mirror, Session, Transport } from "./generated/protocol";
+import type { AppState, ClientMsg, Device, Mirror, Session, Transport } from "./generated/protocol";
 import { fixFor, loading, WORDS } from "./devices-model.ts";
 
 export type Size = { w: number; h: number };
@@ -46,6 +46,22 @@ export function headsetChoices(devices: Device[], on: string | null): { device: 
   const shown = devices.filter((d) => d.paired && (d.state.state === "connected" || d.id === on));
   const named = (d: Device) => shown.filter((o) => o.name === d.name).length > 1;
   return shown.map((d) => ({ device: d.id, label: named(d) ? `${d.name} ${d.id.slice(0, 4)}` : d.name }));
+}
+
+export function isLive(session: Session | null | undefined): boolean {
+  const kind = session?.status.kind;
+  return kind === "starting" || kind === "running";
+}
+
+/** "Run on <headset>": each connected headset, while a project is open and no game runs. */
+export function runOnChoices(state: AppState | null): { device: string; label: string }[] {
+  if (!state?.active || isLive(state.session)) return [];
+  return headsetChoices(state.devices.list, null);
+}
+
+/** Run on `device`: the Headset placement, then Start game. */
+export function runOnMessages(device: string): ClientMsg[] {
+  return [{ type: "layout", op: { type: "place_on_headset", device } }, { type: "start_session" }];
 }
 
 /** The headset placement's note in the game view: where the game is and how it is. */
