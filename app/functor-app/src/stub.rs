@@ -15,7 +15,9 @@
 //! replies (unless `--no-speech`, as an app from before them): one it is sent
 //! prints `speech <reply> <samples>` once whole (the samples it would play),
 //! `speech <reply> stopped` when told to stop; with `--barge-in` it then
-//! starts a clip over it (utterance 2, cancelled). With `--mirror <json>` it answers
+//! starts a clip over it (utterance 2, cancelled). Its panel's progress line
+//! (D43) prints when it changes: `panel progress agent reading game.fun`, or
+//! `panel progress -`. With `--mirror <json>` it answers
 //! `GET /mirror` with that recorded snapshot, for a desktop mirror to draw.
 
 use std::io::Write;
@@ -24,6 +26,7 @@ use std::time::Duration;
 
 use functor_device_link::device::{self, Device, Identity};
 use functor_device_link::file::Stored;
+use functor_device_link::panel;
 use functor_device_link::voice::{self, Capsule, Clip};
 use functor_device_link::wire::{Frame, Hello, Mode, Reply, Response, Status};
 use functor_device_link::{hex, os_random, shared, unhex, End, OsEntropy, Secret, SharedEntropy};
@@ -271,6 +274,7 @@ async fn session(
     let mut silent = false;
     let mut served = 0u64;
     let mut player = functor_device_link::play::Player::default();
+    let mut progress = None;
     loop {
         let out = tokio::select! {
             msg = ws.next() => match msg {
@@ -437,6 +441,18 @@ async fn session(
                     }
                     Err(e) => say(&format!("speech unreadable {e}")),
                 },
+                device::Event::Channel {
+                    channel: panel::UPDATE_CHANNEL,
+                    data,
+                } => {
+                    if let Ok(panel::Update::Panel(p)) = panel::Update::decode(&data) {
+                        let line = progress_line(p.progress.as_ref());
+                        if progress.as_ref() != Some(&line) {
+                            say(&line);
+                            progress = Some(line);
+                        }
+                    }
+                }
                 device::Event::Channel { .. } => {}
                 device::Event::Rejected(reject) => say(&format!("rejected {reject:?}")),
             }
@@ -625,6 +641,17 @@ fn status_line(status: &voice::Status) -> String {
         voice::Stage::Answered { text } => format!("answered {text}"),
     };
     format!("voice {u} {stage}")
+}
+
+/// `panel progress agent reading game.fun`; `panel progress -` with none.
+fn progress_line(progress: Option<&panel::Progress>) -> String {
+    match progress {
+        Some(p) => {
+            let step = format!("{:?}", p.step).to_lowercase();
+            format!("panel progress {step} {}", p.detail)
+        }
+        None => "panel progress -".to_string(),
+    }
 }
 
 /// `%XX` escapes decoded; `None` for a bad one or a name that is not UTF-8.

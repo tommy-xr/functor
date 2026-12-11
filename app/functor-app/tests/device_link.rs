@@ -2911,6 +2911,61 @@ async fn a_spoken_clip_starts_a_task_and_reports_the_reload() {
     assert_eq!(state["tasks"].as_array().unwrap().len(), 1);
 }
 
+/// While a spoken request's agent works, the headset's panel is told its
+/// step (D43): its running call, then its words.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_spoken_request_tells_the_headset_the_agents_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("game");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("functor.json"), r#"{"language": "functor-lang"}"#).unwrap();
+    std::fs::write(project.join("game.fun"), "").unwrap();
+    let functor = voice_functor(dir.path());
+    let fixture = dir.path().join("agent.jsonl");
+    let lines = [
+        r#"{"ms":0,"event":{"type":"started","session":"s1","model":"m"}}"#,
+        r#"{"ms":100,"event":{"type":"tool_use","name":"Read","input":{"file_path":"game.fun"}}}"#,
+        r#"{"ms":1500,"event":{"type":"tool_result","content":"1"}}"#,
+        r#"{"ms":1600,"event":{"type":"text","text":"I can only change this game."}}"#,
+        r#"{"ms":3000,"event":{"type":"finished","ok":true,"summary":"done"}}"#,
+    ];
+    std::fs::write(&fixture, lines.join("\n")).unwrap();
+    let args = [
+        "--device-link",
+        "127.0.0.1:0",
+        "--no-mdns",
+        "--adb",
+        NO_ADB,
+        "--functor",
+        functor.to_str().unwrap(),
+    ];
+    let envs = [
+        ("FUNCTOR_APP_FAKE_AGENT", fixture.to_str().unwrap()),
+        ("FUNCTOR_APP_FAKE_TRANSCRIPT", "open the other folder"),
+    ];
+    let mut app = app_env(&project, &args, &envs).await;
+    let store = tempfile::tempdir().unwrap();
+    drop(pair(&mut app, store.path(), "Test Quest").await);
+    app.devices_where("it is away", |d| state_of(d, "Test Quest") == "away")
+        .await;
+    let quest = stub(&app.link, store.path(), "Test Quest", &["--say", CLIP]);
+    let devices = app
+        .devices_where("it connects", |d| state_of(d, "Test Quest") == "connected")
+        .await;
+    let id = card(&devices, "Test Quest").unwrap()["id"].clone();
+    app.send(json!({"type": "layout", "op": {"type": "place_on_headset", "device": id}}))
+        .await;
+    assert_eq!(
+        quest.line("panel progress agent r"),
+        "panel progress agent reading game.fun"
+    );
+    assert_eq!(
+        quest.line("panel progress agent s"),
+        "panel progress agent says: I can only change this game."
+    );
+}
+
 /// A headset app from before spoken replies never says it plays them: its
 /// reply is said on the desktop, and nothing is sent to it.
 #[cfg(unix)]

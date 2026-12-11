@@ -263,7 +263,8 @@ pub fn panel(state: &AppState, device: &str) -> Panel {
 }
 
 /// This headset's latest spoken request still followed by the app: queued
-/// (processing, where it went), then the agent's stance and doing.
+/// (processing, where it went), then the agent's step: its running call,
+/// else its words while they are the latest, else thinking.
 // Until the app keeps one progress record per request (D43), the voice jobs
 // are what the core knows; the steps before (received, transcribed) and the
 // outcome are the voice status's.
@@ -285,20 +286,37 @@ fn progress(state: &AppState, device: &str) -> Option<Progress> {
             detail: routed(task),
             failed: false,
         },
-        Some(_) => {
+        Some(run) => {
             let activity = state.activity.get(&task.id);
             let stance = activity.map_or(Stance::Thinking, |a| a.stance);
             let doing = activity_line(activity);
             Progress {
                 step: Step::Agent,
                 detail: match (stance, doing.is_empty()) {
-                    (Stance::Thinking, _) | (_, true) => "thinking".to_string(),
-                    (_, false) => format!("working: {doing}"),
+                    (Stance::Thinking, _) | (_, true) => says(&task.transcript, run)
+                        .map_or("thinking".to_string(), |s| format!("says: {s}")),
+                    (_, false) => doing,
                 },
                 failed: false,
             }
         }
     })
+}
+
+/// Run `run`'s latest item when it is the agent's words: their first line,
+/// short ("says: I can only change this game").
+fn says(items: &[Item], run: u64) -> Option<String> {
+    let last = (items.iter().skip(run as usize + 1))
+        .take_while(|i| !matches!(i, Item::User { .. }))
+        .filter(|i| !matches!(i, Item::Usage { .. } | Item::Walkthrough { .. }))
+        .last()?;
+    let Item::Agent { text, .. } = last else {
+        return None;
+    };
+    let text = without_code(text);
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = crate::reply::strip_mark(line).filter(|s| !s.is_empty()).unwrap_or(line);
+    Some(crate::activity::cut(line))
 }
 
 /// `task`'s latest [`SAID`] items. Each run of tool calls is one step line

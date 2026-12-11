@@ -9375,6 +9375,30 @@ pub(crate) mod tests {
         )));
     }
 
+    /// The request in flight's line names the agent's step: its running
+    /// call, else its words while they are the latest, else thinking.
+    #[test]
+    fn the_panel_progress_names_the_agents_step_and_words() {
+        use crate::panel::panel;
+        let (s, _) = update(routing(), said("bigger", 5));
+        let (s, _) = answered(s, 5, Ok(Choice::Steer { task: 3 }));
+        let (s, _) = update(s, agent(3, 2, started("sess-1")));
+        let detail = |s: &AppState| panel(s, "aa").progress.unwrap().detail;
+        assert_eq!(detail(&s), "thinking");
+        let read = AgentEvent::ToolUse {
+            name: "Read".to_string(),
+            input: serde_json::json!({"file_path": "game.fun"}),
+        };
+        let (s, _) = update(s, agent(3, 2, read));
+        assert_eq!(detail(&s), "reading game.fun");
+        let result = AgentEvent::ToolResult { content: "1".into() };
+        let (s, _) = update(s, agent(3, 2, result));
+        assert_eq!(detail(&s), "thinking");
+        let text = "I can only change this project's game, not open another folder.\n\nSpoken: No.";
+        let (s, _) = update(s, agent(3, 2, AgentEvent::Text { text: text.into() }));
+        assert_eq!(detail(&s), "says: I can only change this project's game,…");
+    }
+
     /// The conversation a panel carries: the latest items as text, spoken
     /// lines marked with their route, a run of steps as one line, long text
     /// cut, a question flagged; never a tool's input or a file's contents.
