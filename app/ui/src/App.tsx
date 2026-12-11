@@ -9,7 +9,7 @@ import { NoProject, ProjectPicker, type FolderProps } from "./Folders";
 import { NewProjectModal } from "./NewProject";
 import { Icon } from "./Icon";
 import { focusedPane, isTyping, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows } from "./layout-model";
-import { sessionPill } from "./game-view";
+import { runOnChoices, runOnMessages, sessionPill } from "./game-view";
 import { useWindows } from "./windows";
 import { HAS_TOKEN, useAppSocket, type Conn, type Send } from "./socket";
 import { TasksPane } from "./TasksPane";
@@ -100,7 +100,7 @@ export function App() {
     <TransportContext.Provider value={{ transport, marks }}>
     {/* Behind a modal, nothing takes focus or clicks. */}
     <div className="app" inert={!!state?.new_project || pairing.request !== null}>
-      <TitleBar state={state} conn={conn} deferred={pairing.deferred} onHeadset={showDevices} />
+      <TitleBar state={state} conn={conn} online={online} send={send} deferred={pairing.deferred} onHeadset={showDevices} />
       {state?.cli_problem && <CliBanner problem={state.cli_problem} checking={state.cli_checking} online={online} send={send} />}
       <div className="workspace">
         <Rail view={view} onSelect={setView} waiting={needsYou(state?.tasks ?? [], state?.active ?? null)} />
@@ -305,11 +305,15 @@ function canvasWord(state: AppState | null): string {
 function TitleBar({
   state,
   conn,
+  online,
+  send,
   deferred,
   onHeadset,
 }: {
   state: AppState | null;
   conn: Conn;
+  online: boolean;
+  send: Send;
   /** A pairing request is waiting behind the pill. */
   deferred: boolean;
   onHeadset: () => void;
@@ -351,6 +355,19 @@ function TitleBar({
       </span>
       {/* Dimmed while disconnected: the last state may no longer be true. */}
       <span className={`pill pill-session-${pill.word}${conn === "open" ? "" : " pill-stale"}`}>{pill.text}</span>
+      {runOnChoices(state).map(({ device, label }) => (
+        <button
+          key={device}
+          type="button"
+          className="pill pill-button pill-run"
+          data-testid="run-on-headset"
+          disabled={!online}
+          title={`Start the game on ${label}`}
+          onClick={() => runOnMessages(device).forEach(send)}
+        >
+          Run on {label}
+        </button>
+      ))}
       <button
         type="button"
         className={`pill pill-button pill-hs-${headset}${deferred ? " pill-attention" : ""}${conn === "open" ? "" : " pill-stale"}`}

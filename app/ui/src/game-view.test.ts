@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fitRect, headsetChoices, headsetNote, mirrorCamera, mirrorProblem, mirrorRate, sessionPill, streamUrl, toSurface } from "./game-view.ts";
+import { fitRect, headsetChoices, headsetNote, mirrorCamera, mirrorProblem, mirrorRate, runOnChoices, runOnMessages, sessionPill, streamUrl, toSurface } from "./game-view.ts";
 import type { MirrorStats } from "./game-view.ts";
-import type { Device, Session, Transport } from "./generated/protocol";
+import type { AppState, Device, Session, Transport } from "./generated/protocol";
 
 test("a wider view letterboxes the frame left and right", () => {
   // A 4:3 frame in a 16:9 box, frame larger than the box.
@@ -85,6 +85,26 @@ test("headsets are a placement only while connected, or while the game is on one
     headsetChoices(twins, null).map((c) => c.label),
     ["Quest 3 aa11", "Quest 3 cc33"],
   );
+});
+
+test("Run on is offered per connected headset while a project is open and no game runs", () => {
+  const list = [quest("aa11", "Quest 3", linked), quest("bb22", "Quest Pro", away)];
+  const at = (kind: string | null, active: string | null = "cubes") =>
+    ({
+      active,
+      session: kind ? { id: 1, pid: null, status: { kind } as Session["status"], mirror: null } : null,
+      devices: { list },
+    }) as unknown as AppState;
+  const offer = [{ device: "aa11", label: "Quest 3" }];
+  for (const kind of [null, "stopped", "failed", "exited"]) assert.deepEqual(runOnChoices(at(kind)), offer, `${kind}`);
+  assert.deepEqual(runOnChoices(at("running")), []);
+  assert.deepEqual(runOnChoices(at("starting")), []);
+  assert.deepEqual(runOnChoices(at(null, null)), [], "no project open");
+  // Placed, then started: the order the core takes them in.
+  assert.deepEqual(runOnMessages("aa11"), [
+    { type: "layout", op: { type: "place_on_headset", device: "aa11" } },
+    { type: "start_session" },
+  ]);
 });
 
 test("the session pill takes the headset's word while the game runs on one that is away", () => {

@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import type { AppState, Direction, GamePlacement, Highlight, Item, LayoutOp, Mini, Node, Pane, Placement, Session, Task, View } from "./generated/protocol";
+import type { AppState, Direction, GamePlacement, Highlight, Item, LayoutOp, Mini, Node, Pane, Placement, Task, View } from "./generated/protocol";
 import { DiffView, type DiffTarget } from "./DiffView";
 import { hasChange } from "./diff-model";
 import { FileView } from "./FileView";
@@ -39,7 +39,7 @@ import {
   type Shortcut,
 } from "./layout-model";
 import { popOut, showWindow, windowOpen } from "./windows";
-import { headsetChoices } from "./game-view";
+import { headsetChoices, isLive, runOnChoices, runOnMessages } from "./game-view";
 import { fileKey, type DiffMsg, type FileMsg, type Notice, type Send } from "./socket";
 
 /** The drag payload of a tab: its view as JSON. */
@@ -88,11 +88,6 @@ type Ctx = CanvasProps & {
   /** This page shows one pane in a window of its own. */
   inWindow: boolean;
 };
-
-export function isLive(session: Session | null | undefined): boolean {
-  const kind = session?.status.kind;
-  return kind === "starting" || kind === "running";
-}
 
 /**
  * The canvas: the active project's layout (core state) as panes of tabs.
@@ -1076,6 +1071,7 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
   const { state, online, send, op } = ctx;
   const [picking, setPicking] = useState(false);
   const focused = { kind: "focused" } as const;
+  const runOn = runOnChoices(state);
   return (
     <div className="placeholder empty-canvas">
       <p>Nothing open</p>
@@ -1084,7 +1080,7 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
         {tabbed(ctx.placement) && (
           <button
             type="button"
-            className="button button-primary"
+            className={`button${runOn.length ? "" : " button-primary"}`}
             disabled={!online || !state?.active}
             // In a pane, a starting session opens its Game tab here.
             onClick={() => send({ type: "start_session" })}
@@ -1092,6 +1088,11 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
             Start game
           </button>
         )}
+        {runOn.map(({ device, label }) => (
+          <button key={device} type="button" className="button button-primary" disabled={!online} onClick={() => runOnMessages(device).forEach(send)}>
+            Run on {label}
+          </button>
+        ))}
         <button type="button" className="button" disabled={!online || !state?.files.length} aria-expanded={picking} onClick={() => setPicking((p) => !p)}>
           Open a file
         </button>

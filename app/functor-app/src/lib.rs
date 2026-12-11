@@ -358,6 +358,8 @@ async fn app(
     let interactive = !args.print && args.command.is_none();
     state.start_on_open = interactive;
     state.auto_start = interactive;
+    // A project named on start (`-d`, or the folder run in) runs on a headset that links.
+    let named = dir.is_some() || cwd.is_some();
     let recents = if interactive { &state.recents[..] } else { &[] };
     let (tx, events) = mpsc::unbounded_channel();
     let hub = link::Hub::new(home.clone(), tx.clone())?;
@@ -382,6 +384,9 @@ async fn app(
         }
         let commands;
         (state, commands) = update(state, opened);
+        if interactive && named {
+            state.headset_on_start = state.active.clone();
+        }
         for command in commands {
             // `--print` writes nothing to the store.
             if !(args.print && matches!(command, Command::SaveRecents { .. })) {
