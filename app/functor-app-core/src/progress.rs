@@ -189,6 +189,9 @@ pub(crate) fn stopped(state: &mut AppState, device: &str, utterance: u64, reason
 /// It landed as message `item` of `task`, which `line` says.
 pub(crate) fn placed(state: &mut AppState, device: &str, utterance: u64, task: u64, item: usize, line: &str) {
     let now = state.now;
+    // Its headset's conversation is now its task's: the toast's menu hint
+    // opens that one, not one the panel showed before.
+    state.panel_tasks.insert(device.to_string(), task);
     if let Some(r) = spoken(state, device, utterance) {
         r.task = Some(task);
         r.item = Some(item);

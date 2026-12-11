@@ -368,7 +368,7 @@ impl Toast {
         self.fade_at = match stage {
             VoiceStage::Listening { .. } => None,
             ref s if in_flight(s) => Some(now + STALE),
-            VoiceStage::Answered { .. } => Some(now + ANSWER),
+            VoiceStage::Answered { .. } | VoiceStage::Switched { .. } => Some(now + ANSWER),
             _ => Some(now + OUTCOME),
         };
         self.since = Some(arrived);
@@ -524,16 +524,14 @@ pub fn toast_lines(toast: &VoiceToast) -> Vec<Line> {
         VoiceStage::Heard => vec![line(&going("HEARD"), HEADING, CYAN)],
         VoiceStage::Working => vec![line(&going("WORKING..."), HEADING, CYAN)],
         VoiceStage::Reloaded => vec![line("RELOADED", HEADING, CYAN)],
-        // The run changed nothing; the line says why.
-        VoiceStage::Answered { text } => {
-            let mut lines = vec![line("NO CHANGE", HEADING, AMBER)];
+        // Changed nothing (the line says why), or switched the project.
+        VoiceStage::Answered { text } | VoiceStage::Switched { text } => {
+            let heading = match toast.stage {
+                VoiceStage::Answered { .. } => line("NO CHANGE", HEADING, AMBER),
+                _ => line("SWITCHED", HEADING, CYAN),
+            };
             let wrapped = overlay_font::wrap(text, BODY, WRAP, WRAP_LINES);
-            lines.extend(wrapped.iter().map(|l| line(l, BODY, WHITE)));
-            lines
-        }
-        VoiceStage::Switched { text } => {
-            let mut lines = vec![line("SWITCHED", HEADING, CYAN)];
-            let wrapped = overlay_font::wrap(text, BODY, WRAP, WRAP_LINES);
+            let mut lines = vec![heading];
             lines.extend(wrapped.iter().map(|l| line(l, BODY, WHITE)));
             lines
         }
@@ -544,9 +542,10 @@ pub fn toast_lines(toast: &VoiceToast) -> Vec<Line> {
             vec![line("NOT SENT", HEADING, PINK), line(reason, BODY, WHITE)]
         }
     };
-    // An answer has the toast to itself: the question was just asked.
-    let transcript = (toast.transcript.as_ref())
-        .filter(|_| !matches!(toast.stage, VoiceStage::Answered { .. }));
+    // An answer or a switch has the toast to itself: the request was just made.
+    let transcript = (toast.transcript.as_ref()).filter(|_| {
+        !matches!(toast.stage, VoiceStage::Answered { .. } | VoiceStage::Switched { .. })
+    });
     if let Some(text) = transcript {
         let quoted = format!("\u{201c}{text}\u{201d}");
         out.extend(
@@ -562,7 +561,8 @@ pub fn toast_lines(toast: &VoiceToast) -> Vec<Line> {
 pub const CONVERSATION_HINT: &str = "Menu  Conversation";
 
 /// Whether the toast follows a request the desktop has (heard, working, or
-/// its outcome): the menu press then opens its conversation.
+/// its outcome): the menu press then opens its conversation. Not after a
+/// switch: the panel then shows the other project.
 pub fn hints_conversation(stage: &VoiceStage) -> bool {
     matches!(
         stage,
@@ -570,7 +570,6 @@ pub fn hints_conversation(stage: &VoiceStage) -> bool {
             | VoiceStage::Working
             | VoiceStage::Reloaded
             | VoiceStage::Answered { .. }
-            | VoiceStage::Switched { .. }
             | VoiceStage::Failed { .. }
     )
 }
@@ -585,7 +584,8 @@ pub fn toast_card(toast: &VoiceToast, conversation: bool) -> Vec<Line> {
         color,
     };
     let mut out = toast_lines(toast);
-    if let Some(doing) = toast.doing.as_ref().filter(|_| toast.stage == VoiceStage::Working) {
+    // Set only under `Working` ([`Toast::doing`]).
+    if let Some(doing) = &toast.doing {
         let wrapped = overlay_font::wrap(doing, BODY, WRAP, 2);
         out.splice(1..1, wrapped.iter().map(|l| line(l, WHITE)));
     }
@@ -1401,11 +1401,14 @@ mod tests {
             texts(&mut toast, true),
             ["NO CHANGE", "I can only change this game.", CONVERSATION_HINT]
         );
+        // A switch: no hint (the panel shows the other project), nor what
+        // was said.
+        toast.progress(Progress::Transcript("switch to b".into()), t);
         toast.show(VoiceStage::Switched { text: "Switched to b".into() }, t);
-        assert_eq!(texts(&mut toast, false), ["SWITCHED", "Switched to b"]);
+        assert_eq!(texts(&mut toast, true), ["SWITCHED", "Switched to b"]);
         // Its own stages are the headset's: no conversation yet.
         toast.show(VoiceStage::Sending, t);
-        assert_eq!(texts(&mut toast, true), ["SENDING..."]);
+        assert!(!texts(&mut toast, true).iter().any(|l| l == CONVERSATION_HINT));
     }
 
     #[test]

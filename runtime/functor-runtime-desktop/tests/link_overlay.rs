@@ -160,6 +160,7 @@ fn write_views(gl: &glow::Context, painter: &mut LinkOverlayPainter, dir: &str) 
     save("toast-no-change", &card(&toast_card(&no_change, true)), at(1.0, 0.0), Background::Bright);
     let switched = VoiceToast {
         stage: VoiceStage::Switched { text: "Switched to examples/hello-cubes".into() },
+        transcript: Some("switch to another sample".into()),
         ..no_change.clone()
     };
     save("toast-switched", &card(&toast_card(&switched, true)), at(1.0, 0.0), Background::Bright);
