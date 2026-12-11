@@ -111,7 +111,7 @@ export function cableWords(a: Attached): { line: string; fix: string } {
     case "not_debuggable":
       return {
         line: "Its Functor app is a release build, which cannot pair over a cable.",
-        fix: "Pair over Wi-Fi instead: in the headset, hold the left menu button to show a code.",
+        fix: "Pair over Wi-Fi instead: in the headset, hold the left menu button (☰) for Functor, then choose Pair.",
       };
     case "ready":
       return a.state.paired.with === "other"

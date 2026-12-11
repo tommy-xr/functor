@@ -187,8 +187,8 @@ impl Voice {
     }
 
     /// The game's view of the right hand while the gesture holds it.
-    pub fn game_view(&mut self, xr: &mut XrInputSnapshot, stepping: bool) {
-        self.gesture.game_view(xr, stepping);
+    pub fn game_view(&mut self, xr: &mut XrInputSnapshot, stepping: bool) -> bool {
+        self.gesture.game_view(xr, stepping)
     }
 
     /// What the agent is doing, for the toast while it works.
