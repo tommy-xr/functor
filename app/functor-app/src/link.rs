@@ -245,6 +245,8 @@ enum ConnCmd {
     },
     /// The user is done with ask `ask` (`cancel`: drop it).
     ListenEnd { ask: u64, cancel: bool },
+    /// A wait for ask `ask`'s words ended: if nobody waits now, it is dropped.
+    ListenGone { ask: u64 },
 }
 
 /// The composer's ask of a headset's mic: its clip's words go back to the
@@ -506,17 +508,18 @@ impl Hub {
         let link = self.link_of(device).ok_or(LINK_DROPPED)?;
         let (reply, rx) = oneshot::channel();
         let _ = link.send(ConnCmd::ListenText { ask, reply });
-        // However the wait ends (the page gone drops it), the headset stops
-        // listening: nothing once answered.
-        struct Cancel(UnboundedSender<ConnCmd>, u64);
-        impl Drop for Cancel {
+        // However the wait ends (the page gone drops it), an ask nobody
+        // waits for stops: nothing once answered.
+        struct Gone(UnboundedSender<ConnCmd>, u64);
+        impl Drop for Gone {
             fn drop(&mut self) {
-                let (ask, cancel) = (self.1, true);
-                let _ = self.0.send(ConnCmd::ListenEnd { ask, cancel });
+                let _ = self.0.send(ConnCmd::ListenGone { ask: self.1 });
             }
         }
-        let _cancel = Cancel(link, ask);
-        match tokio::time::timeout(LISTEN_TEXT, rx).await {
+        let _gone = Gone(link, ask);
+        // `rx` is dropped here, before `_gone` says so.
+        let waited = tokio::time::timeout(LISTEN_TEXT, rx).await;
+        match waited {
             Ok(Ok(text)) => text,
             Ok(Err(_)) => Err(LINK_DROPPED.into()),
             Err(_) => Err("The headset's recording never arrived".into()),
@@ -1043,6 +1046,10 @@ impl Connection {
                         self.listen_end(ask, cancel);
                         desktop_output(Vec::new())
                     }
+                    ConnCmd::ListenGone { ask } => {
+                        self.listen_gone(ask);
+                        desktop_output(Vec::new())
+                    }
                     ConnCmd::Request(mut request, reply) => {
                         // Requests whose callers gave up free their slots.
                         self.waiting.retain(|_, r| !r.is_closed());
@@ -1498,6 +1505,10 @@ impl Connection {
                 Some(text) => {
                     let _ = reply.send(text);
                 }
+                // One page waits: another is turned away.
+                None if a.reply.as_ref().is_some_and(|r| !r.is_closed()) => {
+                    let _ = reply.send(Err("Already waiting for that recording".into()));
+                }
                 None if !a.answered => a.reply = Some(reply),
                 None => {
                     let _ = reply.send(Err("That recording was already answered".into()));
@@ -1520,6 +1531,17 @@ impl Connection {
         }
     }
 
+    /// A wait for `ask`'s words ended: dropped if its waiter is gone (the
+    /// page closed, or it waited too long), not when another was turned away.
+    fn listen_gone(&mut self, ask: u64) {
+        let abandoned = self.ask.as_ref().is_some_and(|a| {
+            a.id == ask && a.reply.as_ref().is_some_and(|r| r.is_closed())
+        });
+        if abandoned {
+            self.answer(Err("Nobody waits for the recording".into()));
+        }
+    }
+
     /// The ask's outcome, to whoever waits for it (else kept for the page);
     /// once. One that failed is dropped in the headset and here, so nothing
     /// more of it is heard: not taken for a spoken request either.
@@ -1528,21 +1550,21 @@ impl Connection {
             return;
         };
         ask.answered = true;
-        if outcome.is_err() {
-            self.outgoing.push(voice::Listen::Cancel { ask: ask.id }.frame());
-            if let Some(u) = ask.utterance {
-                self.voice.forget(u);
-            }
-        }
+        let (id, utterance, failed) = (ask.id, ask.utterance, outcome.is_err());
         if let Some(started) = ask.started.take() {
             let _ = started.send(outcome.map(|_| ()));
-            return;
+        } else if let Some(reply) = ask.reply.take() {
+            let _ = reply.send(outcome);
+        } else {
+            ask.text = Some(outcome);
         }
-        match ask.reply.take() {
-            Some(reply) => {
-                let _ = reply.send(outcome);
+        if failed {
+            self.outgoing.push(voice::Listen::Cancel { ask: id }.frame());
+            if let Some(u) = utterance {
+                let before = self.voice.arriving();
+                self.voice.forget(u);
+                self.talking(before);
             }
-            None => ask.text = Some(outcome),
         }
     }
 
