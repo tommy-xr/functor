@@ -2180,8 +2180,7 @@ pub fn android_main(app: AndroidApp) {
             if let Some(client) = &debug.link {
                 debug.voice.pause(client, Instant::now());
             }
-            // No samples while dozing: a hold or a tap not yet handed over is dropped.
-            debug.link_gestures = Default::default();
+            debug.link_gestures.interrupted();
             std::thread::sleep(std::time::Duration::from_millis(50));
             // A doze is not frame time.
             last_rendered = Instant::now();
@@ -2238,8 +2237,7 @@ pub fn android_main(app: AndroidApp) {
                     &[],
                 )
                 .expect("frame end (invalid tracking)");
-            // No samples: a hold or a tap not yet handed over is dropped.
-            debug.link_gestures = Default::default();
+            debug.link_gestures.interrupted();
             last_frame_at = None;
             last_display_ns = None;
             debug.status_hidden();

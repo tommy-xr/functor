@@ -120,7 +120,17 @@ impl Gestures {
             self.tap = true;
             return None;
         }
+        self.tap = false;
         Some(Gesture::Panel)
+    }
+
+    /// No samples for a while (the session dozed, tracking was lost): a
+    /// hold in progress and a tap not yet handed over are dropped. Spent
+    /// holds and A/B stay as they were, so a button still held on return
+    /// is not a fresh press.
+    pub fn interrupted(&mut self) {
+        self.menu_since = None;
+        self.tap = false;
     }
 
     /// How far the menu button's hold is toward [`HOLD`], `0..1`, while
@@ -1174,6 +1184,21 @@ mod tests {
             Some(Gesture::Panel)
         );
         assert!(!game_menu(&mut g, true));
+    }
+
+    #[test]
+    fn an_interruption_drops_the_tap_but_not_what_is_held() {
+        let t = Instant::now();
+        let short = Duration::from_millis(100);
+        let mut g = Gestures::default();
+        g.step(Some(&xr(true, false, false)), false, true, t);
+        g.step(Some(&xr(false, false, false)), false, true, t + short);
+        g.interrupted();
+        assert!(!game_menu(&mut g, true));
+        // A held over the pairing card through it: no new press on return.
+        g.step(Some(&xr(false, true, false)), true, false, t);
+        g.interrupted();
+        assert_eq!(g.step(Some(&xr(false, true, false)), true, false, t + short), None);
     }
 
     #[test]
