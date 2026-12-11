@@ -189,6 +189,9 @@ pub(crate) fn stopped(state: &mut AppState, device: &str, utterance: u64, reason
 /// It landed as message `item` of `task`, which `line` says.
 pub(crate) fn placed(state: &mut AppState, device: &str, utterance: u64, task: u64, item: usize, line: &str) {
     let now = state.now;
+    // Its headset's conversation is now its task's: the toast's menu hint
+    // opens that one, not one the panel showed before.
+    state.panel_tasks.insert(device.to_string(), task);
     if let Some(r) = spoken(state, device, utterance) {
         r.task = Some(task);
         r.item = Some(item);
@@ -268,7 +271,8 @@ pub(crate) fn voice_ended(state: &mut AppState, device: &str, utterance: u64, st
     let (now, clock) = (state.now, state.clock);
     if let Some(r) = spoken(state, device, utterance) {
         let outcome = match stage {
-            Stage::Working => return,
+            // A switch's request settles from its run's end ([`voice::switched`]).
+            Stage::Working | Stage::Switched(_) => return,
             Stage::Reloaded => Outcome::Changed {
                 reload: Reload::Reloaded,
             },

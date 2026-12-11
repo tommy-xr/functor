@@ -285,6 +285,14 @@ impl Panel {
         };
     }
 
+    /// Opens on task `task`'s conversation (the toast's hint), or closes.
+    pub fn toggle_conversation(&mut self, task: u64) {
+        self.toggle();
+        if self.open {
+            self.conversation = Some(task);
+        }
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.latched = true;
@@ -1495,7 +1503,7 @@ mod tests {
             conversation: Some(conversation(1, 4)),
             progress: Some(ProgressLine {
                 step: ProgressStep::Agent,
-                detail: "working: editing game.fun".into(),
+                detail: "editing game.fun".into(),
                 failed: false,
             }),
         }
@@ -1683,6 +1691,23 @@ mod tests {
         assert!(!p.hides_controls());
     }
 
+    /// The menu press while the toast hints it: straight onto the
+    /// conversation, following it; B goes back to the sections; again, closed.
+    #[test]
+    fn the_menu_press_opens_onto_the_conversation() {
+        let mut d = data();
+        d.conversation = Some(conversation(1, 30));
+        let mut p = Panel::default();
+        p.toggle_conversation(1);
+        let state = p.debug(Some(&d), None);
+        assert!(p.is_open());
+        assert_eq!((state.conversation, state.following), (Some(1), true));
+        press(&mut p, &d, P::B);
+        assert!(p.is_open() && p.conversation.is_none());
+        p.toggle_conversation(1);
+        assert!(!p.is_open());
+    }
+
     #[test]
     fn the_conversation_opens_from_now_follows_new_text_and_scrolls() {
         let mut d = data();
@@ -1791,7 +1816,7 @@ mod tests {
         assert!(at("THE AGENT ASKS") < at("AGENT"), "asked first");
         assert!(texts.iter().any(|t| t.starts_with("A  Show all (")), "{texts:?}");
         // The request's step (D43) at the bottom; without one, the work.
-        assert!(texts.contains(&"AGENT  working: editing game.fun"));
+        assert!(texts.contains(&"AGENT  editing game.fun"));
         d.progress = None;
         let shapes = p.shapes(
             Some(&d),
@@ -2083,6 +2108,7 @@ mod tests {
                 stage: crate::debug_protocol::VoiceStage::Heard,
                 transcript: Some("word ".repeat(80)),
                 waiting: None,
+                doing: None,
             },
             VoiceToast {
                 stage: crate::debug_protocol::VoiceStage::Listening {
@@ -2091,6 +2117,7 @@ mod tests {
                 },
                 transcript: None,
                 waiting: None,
+                doing: None,
             },
         ];
         let now = Instant::now();
@@ -2206,6 +2233,7 @@ mod tests {
             stage: crate::debug_protocol::VoiceStage::Heard,
             transcript: Some("make the ball bounce a little higher off the left wall, please".into()),
             waiting: None,
+            doing: None,
         };
         let page = Panel {
             open: true,
@@ -2328,6 +2356,7 @@ mod tests {
             },
             transcript: None,
             waiting: None,
+            doing: None,
         };
         let at = |section, page, focus, confirm| Panel {
             open: true,

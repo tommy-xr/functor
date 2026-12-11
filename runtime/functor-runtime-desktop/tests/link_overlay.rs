@@ -18,7 +18,7 @@ use std::time::Instant;
 use cgmath::{Deg, Matrix4};
 use functor_runtime_common::debug_protocol::{PairingState, TaskStance, VoiceStage, VoiceToast};
 use functor_runtime_common::XrInputSnapshot;
-use functor_runtime_common::link_overlay::{card, lines, mesh, toast_lines, LinkOverlayPainter, Shape};
+use functor_runtime_common::link_overlay::{card, lines, mesh, toast_card, toast_lines, LinkOverlayPainter, Shape};
 use functor_runtime_common::link_panel::{
     Connection, ConversationData, Destination, Panel, PanelData, PanelDecision, PanelRoute,
     PanelTask, Role, SaidLine,
@@ -126,14 +126,44 @@ fn write_views(gl: &glow::Context, painter: &mut LinkOverlayPainter, dir: &str) 
         stage: VoiceStage::Listening { level: 7, seconds_left: None },
         transcript: None,
         waiting: None,
+        doing: None,
     };
     save("toast-listening", &card(&toast_lines(&listening)), at(1.0, 0.0), Background::Bright);
     let heard = VoiceToast {
         stage: VoiceStage::Working,
         transcript: Some(TRANSCRIPT.into()),
         waiting: None,
+        doing: None,
     };
     save("toast-transcript", &card(&toast_lines(&heard)), at(1.0, 0.0), Background::Bright);
+    // Closed panel: the agent's step under WORKING, the outcomes, the menu hint.
+    let working = VoiceToast {
+        stage: VoiceStage::Working,
+        transcript: Some("make the ball red".into()),
+        waiting: Some(6),
+        doing: Some("reading game.fun".into()),
+    };
+    save("toast-working", &card(&toast_card(&working, true)), at(1.0, 0.0), Background::Bright);
+    let says = VoiceToast {
+        doing: Some("says: I can only change this project's game,\u{2026}".into()),
+        ..working.clone()
+    };
+    save("toast-says", &card(&toast_card(&says, true)), at(1.0, 0.0), Background::Bright);
+    let no_change = VoiceToast {
+        stage: VoiceStage::Answered {
+            text: "I can only change this project's game, not open another folder.".into(),
+        },
+        transcript: None,
+        waiting: None,
+        doing: None,
+    };
+    save("toast-no-change", &card(&toast_card(&no_change, true)), at(1.0, 0.0), Background::Bright);
+    let switched = VoiceToast {
+        stage: VoiceStage::Switched { text: "Switched to examples/hello-cubes".into() },
+        transcript: Some("switch to another sample".into()),
+        ..no_change.clone()
+    };
+    save("toast-switched", &card(&toast_card(&switched, true)), at(1.0, 0.0), Background::Bright);
     for view in ["now", "tasks", "decision", "talk", "conversation", "conversation-all", "cannot-reach"] {
         save(&format!("panel-{view}"), &panel_view(view), at(0.9, 0.0), Background::Black);
     }
@@ -184,6 +214,7 @@ fn toast() -> VoiceToast {
         stage: VoiceStage::Listening { level: 7, seconds_left: None },
         transcript: None,
         waiting: None,
+        doing: None,
     }
 }
 

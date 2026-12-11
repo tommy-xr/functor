@@ -56,9 +56,25 @@ impl HeadsetPanel {
         }
     }
 
-    pub fn toggle(&mut self) {
-        self.nav.toggle();
+    /// The menu press: onto the conversation when the toast hints it
+    /// (`conversation`), else the panel as it opens; or closed.
+    pub fn toggle(&mut self, conversation: bool) {
+        match self.conversation().filter(|_| conversation) {
+            Some(task) => self.nav.toggle_conversation(task),
+            None => self.nav.toggle(),
+        }
         self.anchor = None;
+    }
+
+    /// The conversation the desktop sends, its task.
+    pub fn conversation(&self) -> Option<u64> {
+        Some(self.data.as_ref()?.conversation.as_ref()?.task)
+    }
+
+    /// The agent's step for the toast, while the request in flight is at it.
+    pub fn doing(&self) -> Option<&str> {
+        let p = self.data.as_ref()?.progress.as_ref()?;
+        (p.step == ProgressStep::Agent && !p.failed).then_some(p.detail.as_str())
     }
 
     /// One frame's sample, while the link client runs.

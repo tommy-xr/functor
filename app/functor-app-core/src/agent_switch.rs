@@ -380,7 +380,7 @@ mod tests {
             c,
             Command::StartHeadset { dir, tunnel, .. } if dir.ends_with(B) && tunnel == "http://127.0.0.1:6000"
         )));
-        assert_eq!(stages(&commands), [(1, Stage::Answered("Switched to b".into()))]);
+        assert_eq!(stages(&commands), [(1, Stage::Switched("Switched to b".into()))]);
         assert_eq!(aloud(&commands), ["Switched to b"]);
         assert!(!saves(&commands, B), "for the session only");
         let (s, commands) = update(s, agent(4, 0, finished()));

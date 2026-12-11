@@ -191,6 +191,11 @@ impl Voice {
         self.gesture.game_view(xr, stepping);
     }
 
+    /// What the agent is doing, for the toast while it works.
+    pub fn doing(&mut self, doing: Option<&str>) {
+        self.toast.doing(doing);
+    }
+
     pub fn toast(&mut self, now: Instant) -> Option<(&VoiceToast, f32)> {
         let look = self.toast.look(now);
         if look.is_none() {
@@ -404,6 +409,7 @@ impl Voice {
             Stage::Failed { reason } => Progress::Stage(VoiceStage::Failed { reason }),
             Stage::Idle => Progress::Idle,
             Stage::Answered { text } => Progress::Stage(VoiceStage::Answered { text }),
+            Stage::Switched { text } => Progress::Stage(VoiceStage::Switched { text }),
         };
         self.toast.progress(step, now);
     }

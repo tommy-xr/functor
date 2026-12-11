@@ -9639,4 +9639,18 @@ pub(crate) mod tests {
         assert_eq!(panel(&s, "aa").conversation.unwrap().task, other);
         assert_eq!(panel(&s, "bb").conversation.unwrap().task, now);
     }
+
+    /// A spoken request's task becomes its headset's conversation, over the
+    /// one it opened before: the toast's menu hint opens the request's.
+    #[test]
+    fn a_spoken_request_brings_its_conversation() {
+        use crate::panel::panel;
+        let (s, _) = update(routing(), nth_task(4, "older"));
+        let (mut s, _) = update(s, ended(4, 0));
+        s.panel_tasks.insert("aa".into(), 4);
+        assert_eq!(panel(&s, "aa").conversation.unwrap().task, 4);
+        let (s, _) = update(s, said("bigger", 5));
+        let (s, _) = answered(s, 5, Ok(Choice::Steer { task: 3 }));
+        assert_eq!(panel(&s, "aa").conversation.unwrap().task, 3);
+    }
 }
