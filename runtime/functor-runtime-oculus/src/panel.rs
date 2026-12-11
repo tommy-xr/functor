@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use cgmath::Matrix4;
-use functor_device_link::client::{Client, View};
+use functor_device_link::client::{Client, Command, View};
 use functor_device_link::panel::{self as wire, Action, Update, ACTION_CHANNEL};
 use functor_runtime_common::debug_protocol::{PanelState, TaskStance, VoiceToast, WristLight};
 use functor_runtime_common::link_overlay::Shape;
@@ -25,8 +25,6 @@ pub struct HeadsetPanel {
     pub data: Option<PanelData>,
     /// Where it stands (stage space), from the first frame drawn open.
     pub anchor: Option<Matrix4<f32>>,
-    /// Game menu chosen: one menu press for the game's next step.
-    menu_tap: bool,
     /// Counts the desktop's updates, so the drawing knows its data changed.
     generation: u64,
     /// The open panel's shapes and what they were laid out from: laid out
@@ -57,11 +55,12 @@ impl HeadsetPanel {
     }
 
     /// The menu press: onto the conversation when the toast hints it
-    /// (`conversation`), else the panel as it opens; or closed.
-    pub fn toggle(&mut self, conversation: bool) {
+    /// (`conversation`), else the panel as it opens (on Pair when not
+    /// `paired`); or closed.
+    pub fn toggle(&mut self, conversation: bool, paired: bool) {
         match self.conversation().filter(|_| conversation) {
             Some(task) => self.nav.toggle_conversation(task),
-            None => self.nav.toggle(),
+            None => self.nav.toggle(paired),
         }
         self.anchor = None;
     }
@@ -82,7 +81,7 @@ impl HeadsetPanel {
         if !client.linked() && self.data.take().is_some() {
             self.generation += 1;
         }
-        match self.nav.step(sample, self.data.as_ref(), busy) {
+        match self.nav.step(sample, self.data.as_ref(), busy, client.paired()) {
             Some(Out::Action(action)) => {
                 log::info!("panel: {action:?}");
                 let sent = client.link().is_some_and(|link| {
@@ -93,27 +92,21 @@ impl HeadsetPanel {
                         .refused("not connected to the desktop".into(), Instant::now());
                 }
             }
-            Some(Out::GameMenu) => {
+            Some(Out::Pair) => {
                 self.nav.close();
-                self.menu_tap = true;
+                client.send(Command::Pair);
             }
             Some(Out::Close) => self.nav.close(),
             None => {}
         }
     }
 
-    /// What the game sees: with `owns_menu` (the overlay reads the sample
-    /// the game gets) the menu button is the shell's, and a Game menu choice
-    /// hands it one press on a frame that steps; while the panel is open, or
-    /// its controls are still held after, so are they.
-    pub fn game_view(&mut self, xr: &mut XrInputSnapshot, stepping: bool, owns_menu: bool) {
+    /// What the game sees: not the panel's controls while it is open, or
+    /// while they are still held after.
+    pub fn game_view(&self, xr: &mut XrInputSnapshot) {
         if self.nav.hides_controls() {
             link_panel::game_view(xr);
         }
-        if owns_menu {
-            xr.left.menu_pressed = self.menu_tap && stepping;
-        }
-        self.menu_tap &= !stepping;
     }
 
     /// The open panel's shapes, laid out again only when what they show

@@ -15,6 +15,12 @@ type quaternion = { x: float, y: float, z: float, w: float }
 type pose = { position: point3, orientation: quaternion }
 
 /// One XR controller's availability, poses, analog controls, and buttons.
+///
+/// `menuPressed` is the left menu button (☰). On Quest, Functor keeps its
+/// holds (≥0.5 s open Functor's headset panel) and hands the game a short
+/// press as `true` for one fixed step after the release, never while held:
+/// treat it as a tap. Desktop and web have no menu button, so it stays
+/// `false` there unless injected (`POST /input`).
 type controller = {
   active: bool,
   grip: Option.t<pose>,

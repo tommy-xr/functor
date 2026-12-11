@@ -1870,6 +1870,7 @@ pub fn android_main(app: AndroidApp) {
     // The pairing overlay, built the first time it shows.
     let mut link_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
     let mut wrist_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
+    let mut ring_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
     // The wrist light's pulse.
     let pulse_clock = Instant::now();
 
@@ -2179,6 +2180,7 @@ pub fn android_main(app: AndroidApp) {
             if let Some(client) = &debug.link {
                 debug.voice.pause(client, Instant::now());
             }
+            debug.link_gestures.interrupted();
             std::thread::sleep(std::time::Duration::from_millis(50));
             // A doze is not frame time.
             last_rendered = Instant::now();
@@ -2235,6 +2237,7 @@ pub fn android_main(app: AndroidApp) {
                     &[],
                 )
                 .expect("frame end (invalid tracking)");
+            debug.link_gestures.interrupted();
             last_frame_at = None;
             last_display_ns = None;
             debug.status_hidden();
@@ -2290,7 +2293,9 @@ pub fn android_main(app: AndroidApp) {
             } else {
                 debug.input.xr.as_ref()
             };
-            if let Some(gesture) = debug.link_gestures.step(sample, shown.is_some(), Instant::now()) {
+            // A short menu press is the game's while one runs under a closed panel.
+            let game = debug.game && !debug.panel.nav.is_open();
+            if let Some(gesture) = debug.link_gestures.step(sample, shown.is_some(), game, Instant::now()) {
                 log::info!("device link: {gesture:?} pressed");
                 match link::command(gesture) {
                     Some(command) => client.send(command),
@@ -2299,7 +2304,7 @@ pub fn android_main(app: AndroidApp) {
                         let hinted = debug.voice.toast(Instant::now()).is_some_and(|(toast, _)| {
                             functor_runtime_common::link_overlay::hints_conversation(&toast.stage)
                         });
-                        debug.panel.toggle(hinted)
+                        debug.panel.toggle(hinted, client.paired())
                     }
                 }
             }
@@ -2409,14 +2414,17 @@ pub fn android_main(app: AndroidApp) {
         );
         apply_xr_override(&mut debug.input, debug.xr_override.as_ref());
         // The overlay's presses are not the game's.
+        let mut taps = functor_runtime_common::link_overlay::Taps::default();
         if let Some(xr) = &mut debug.input.xr {
             if pairing.is_some() {
                 functor_runtime_common::link_overlay::without_presses(xr);
             }
+            debug.panel.game_view(xr);
             // An injected sample the overlay does not read keeps its menu press.
-            let owns_menu = debug.link.is_some() && (debug.xr_override.is_none() || debug.xr_override_pairs);
-            debug.panel.game_view(xr, !sub_frames.is_empty(), owns_menu);
-            debug.voice.game_view(xr, !sub_frames.is_empty());
+            if debug.link.is_some() && (debug.xr_override.is_none() || debug.xr_override_pairs) {
+                taps.menu = debug.link_gestures.game_view(xr, !sub_frames.is_empty());
+            }
+            taps.click = debug.voice.game_view(xr, !sub_frames.is_empty());
         }
         for sub_frame in &sub_frames {
             if caps.samples_input || sim.is_threaded() {
@@ -2425,6 +2433,10 @@ pub fn android_main(app: AndroidApp) {
             }
             debug.input_edges.clear();
             debug.input.clear_edges();
+            // A short press is the first step's alone.
+            if let Some(xr) = &mut debug.input.xr {
+                taps.spend(xr);
+            }
             sim.tick(*sub_frame);
             debug.frame_count += 1;
         }
@@ -2729,6 +2741,12 @@ images cannot be posed"
                 panel
             }
         };
+        // The hold ring, while the menu button is held toward the panel.
+        let ring = debug
+            .link
+            .as_ref()
+            .and_then(|_| debug.link_gestures.ring(Instant::now()))
+            .map(functor_runtime_common::link_overlay::hold_ring);
         // The wrist light, while the panel is closed.
         let wrist = debug
             .link
@@ -2794,7 +2812,7 @@ images cannot be posed"
             // Head-locked over the game, placed from the head center so both
             // eyes agree on their depth.
             let eye_in_head = tracked_center
-                .filter(|_| reload_look.is_some() || panel.is_some() || wrist.is_some())
+                .filter(|_| reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some())
                 .and_then(|center| tracking_pose_from_view(view).relative_to(center));
             if let Some(eye_in_head) = eye_in_head {
                 let fov = [view.fov.angle_left, view.fov.angle_right, view.fov.angle_down, view.fov.angle_up];
@@ -2825,6 +2843,20 @@ images cannot be posed"
                         shapes,
                         *alpha,
                         transform,
+                        (eye.width, eye.height),
+                        scene_context.output_srgb_encode(),
+                    );
+                }
+                if let Some(shapes) = &ring {
+                    let painter = ring_painter.get_or_insert_with(|| {
+                        functor_runtime_common::link_overlay::LinkOverlayPainter::new(&gl, "#version 300 es")
+                    });
+                    painter.draw(
+                        &gl,
+                        shapes,
+                        1.0,
+                        functor_runtime_common::reload_indicator::head_to_clip(fov, eye_in_head)
+                            * functor_runtime_common::link_overlay::hold_ring_place(),
                         (eye.width, eye.height),
                         scene_context.output_srgb_encode(),
                     );

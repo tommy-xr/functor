@@ -794,7 +794,7 @@ pub struct DeviceLinkState {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PanelState {
     pub open: bool,
-    /// `now`, `talk`, `tasks` or `game_menu`.
+    /// `now`, `talk`, `tasks` or `pair`.
     pub section: String,
     /// The task whose page shows.
     pub page: Option<u64>,

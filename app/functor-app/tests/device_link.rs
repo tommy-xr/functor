@@ -1326,9 +1326,18 @@ async fn quest_pairs_over_wifi_tunnels_and_relinks() {
     assert!(quest.link()["pairing"].is_null(), "{}", quest.link());
     quest.shell("setprop debug.functor.pair_input 1");
 
-    // Hold the menu button: the overlay looks for a desktop and shows a code.
+    // Hold the menu button: the panel opens on Pair, and A there looks for
+    // a desktop and shows a code.
     quest
         .press(&quest.debug, "left", "menu_pressed", 1500)
+        .await;
+    until("the panel opens on Pair", || {
+        let panel = quest.link()["panel"].clone();
+        (panel["open"] == true && panel["section"] == "pair").then_some(())
+    })
+    .await;
+    quest
+        .press(&quest.debug, "right", "primary_pressed", 300)
         .await;
     let code = until("the headset shows a code", || {
         let pairing = quest.link()["pairing"].clone();
@@ -2421,7 +2430,8 @@ async fn quest_panel_keeps_a_change_from_the_headset() {
     let (mut app, _, _) = pair_quest_by_cable(&quest, app).await;
     let panel = |quest: &Quest| quest.link()["panel"].clone();
     let debug = quest.debug.clone();
-    // One sample of the right hand (or the left menu) held for `ms`.
+    // One sample of the right hand (or the left menu) held for `ms`. The
+    // menu is held past its 0.5 s: a short press may be a game's.
     let hold = |hand: &'static str, controls: Value, ms: u64| {
         let debug = debug.clone();
         async move {
@@ -2439,7 +2449,7 @@ async fn quest_panel_keeps_a_change_from_the_headset() {
     };
     let a = || hold("right", json!({"primary_pressed": true}), 150);
     let down = || hold("right", json!({"thumbstick": [0.0, -1.0]}), 150);
-    let menu = || hold("left", json!({"menu_pressed": true}), 200);
+    let menu = || hold("left", json!({"menu_pressed": true}), 700);
 
     until("linked, no task yet", || {
         (panel(&quest)["tasks"] == 0 && quest.link()["linked"] == true).then_some(())
@@ -2566,10 +2576,11 @@ async fn quest_panel_follows_the_conversation() {
     let menu = || {
         let debug = debug.clone();
         async move {
-            for on in [true, false] {
+            // Held past 0.5 s: a short press may be a game's.
+            for (on, ms) in [(true, 700), (false, 200)] {
                 let body = json!({"type": "xr", "left": {"active": true, "menu_pressed": on}});
                 post(&debug, "/input", &body.to_string()).unwrap();
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                tokio::time::sleep(Duration::from_millis(ms)).await;
             }
         }
     };

@@ -143,7 +143,6 @@ pub fn start(
 /// the shell's own.
 pub fn command(gesture: Gesture) -> Option<Command> {
     match gesture {
-        Gesture::Pair => Some(Command::Pair),
         Gesture::Matches => Some(Command::Confirm),
         Gesture::Cancel => Some(Command::Cancel),
         Gesture::Panel => None,
