@@ -5111,8 +5111,6 @@ pub(crate) mod tests {
         assert_eq!(s.context_windows, windows);
     }
 
-    /// D39: the project's level by default, a new task's own when it gives
-    /// one, kept with the task; Codex always reads all of the user's setup.
     #[test]
     fn the_functor_repo_is_checked_by_the_shell_then_reaches_runs() {
         // Blank forgets it; the shell checks and answers before anything changes.
@@ -5137,6 +5135,8 @@ pub(crate) mod tests {
         assert_eq!(spec(&commands).functor_repo, None);
     }
 
+    /// D39: the project's level by default, a new task's own when it gives
+    /// one, kept with the task; Codex always reads all of the user's setup.
     #[test]
     fn a_tasks_scope_is_its_own_else_the_projects_and_never_less_for_codex() {
         let task_with = |harness, scope| Event::NewTask {

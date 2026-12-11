@@ -1046,14 +1046,15 @@ not just 'working'") could only be refused: a run is scoped to the project.
 
 - **The setting:** `functor_repo`, the path to a Functor checkout, app-wide,
   in the composer's setup panel. Refused unless it is a git checkout that
-  carries the skill below.
+  carries the skill below, at a path without spaces (the shell rules name
+  it).
 - **Unset:** the run stays project-only, and a request that needs Functor
   says so plainly ("That needs a Functor change — set functor_repo to let me
   make it") and what the change would be.
 - **Set:** the checkout is a second folder the run may edit, its shell may
-  run `git` and `cargo` (sandboxed to the two folders), pushing to main is
-  denied, and its opening instructions point at the checkout's
-  `apply-feedback` skill, read only when a request may need Functor. The
+  run `git` in the checkout (not the project) and `cargo test`, sandboxed to
+  the two folders, pushing to main is denied, and every turn points at the
+  checkout's `apply-feedback` skill, read only when a request may need Functor. The
   skill decides where the change belongs: the project (as today), Functor (a
   branch in a new worktree under the checkout's `.worktrees/`, the change
   and its tests, never main), or both (a stopgap in the project now, the

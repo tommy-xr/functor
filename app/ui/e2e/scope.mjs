@@ -113,10 +113,14 @@ async function scopeView(browser, width, height) {
     await repoField.fill(`${checkout}/nope`);
     await repoField.press("Enter");
     await expect(reason).toHaveText(`${checkout}/nope: it does not exist`);
+    // Clicking away closes the panel, which saves what was typed.
     await repoField.fill(checkout);
-    await repoField.press("Enter");
-    await expect(reason).toHaveCount(0);
+    await page.getByRole("tab", { name: "Game" }).click();
+    await expect(panel).toBeHidden();
     await expect.poll(() => app.state?.functor_repo, PHASE).toBe(checkout);
+    await toggle.click();
+    await expect(repoField).toHaveValue(checkout);
+    await expect(reason).toHaveCount(0);
     await shot(page, `scope-functor-${width}`);
     await page.keyboard.press("Escape");
     await ask("Can Ui.row wrap?");

@@ -100,9 +100,12 @@ Functor (its engine, runtime, CLI or this app) rather than to this project, firs
     )
 }
 
-/// Shell commands a run with `functor_repo` may run, for the skill's
-/// worktree, tests and commit; pushes to main are denied (`no_merge`).
-const FUNCTOR_COMMANDS: [&str; 2] = ["git", "cargo"];
+/// Shell commands a run with `functor_repo` at `repo` may run: git in the
+/// checkout (`git -C <repo> -C .worktrees/…` for its worktrees), so not in
+/// the project, and tests. Pushes to main are denied (`no_merge`).
+fn functor_commands(repo: &Path) -> Vec<String> {
+    vec![format!("git -C {}", repo.display()), "cargo test".to_string()]
+}
 
 /// What a run may do unattended: folder-scoped on the repo root. Edits
 /// anywhere in the repo are accepted, the game tools are allowed (`mis-agent`
@@ -112,7 +115,7 @@ const FUNCTOR_COMMANDS: [&str; 2] = ["git", "cargo"];
 /// also loads the user's own agent settings, hooks and MCP servers, as in
 /// their terminal (D19), so their allow rules apply too ([`setup`]).
 /// With a `functor_repo`, that checkout is a second folder and
-/// [`FUNCTOR_COMMANDS`] run.
+/// [`functor_commands`] run.
 pub fn permissions(repo_root: &Path, functor_repo: Option<&Path>) -> Permissions {
     let mut folders = vec![repo_root.to_string_lossy().into_owned()];
     let second = functor_repo.filter(|f| *f != repo_root);
@@ -121,10 +124,7 @@ pub fn permissions(repo_root: &Path, functor_repo: Option<&Path>) -> Permissions
         mode: PermissionMode::Folders,
         folders,
         mcp: vec![],
-        commands: match functor_repo {
-            Some(_) => FUNCTOR_COMMANDS.map(String::from).to_vec(),
-            None => vec![],
-        },
+        commands: functor_repo.map(functor_commands).unwrap_or_default(),
     }
 }
 
@@ -174,8 +174,9 @@ impl<'a> Game<'a> {
 }
 
 /// The prompt for `message`: a new agent session gets the [`PREAMBLE`],
-/// with the parts for its `game`, whether it has `views`, and what it may
-/// do about Functor itself (`functor_repo`).
+/// with the parts for its `game` and whether it has `views`. Every turn
+/// says what it may do about Functor itself, as `functor_repo` is now: the
+/// setting may change between a task's turns.
 fn prompt(
     message: &str,
     resumed: bool,
@@ -183,8 +184,9 @@ fn prompt(
     views: bool,
     functor_repo: Option<&Path>,
 ) -> String {
+    let functor = functor_repo.map_or_else(|| FUNCTOR_UNSET.to_string(), functor_set);
     if resumed {
-        return message.to_string();
+        return format!("{functor}\n\n{message}");
     }
     let game = match game {
         Game::None => NO_GAME.to_string(),
@@ -196,7 +198,6 @@ fn prompt(
     } else {
         String::new()
     };
-    let functor = functor_repo.map_or_else(|| FUNCTOR_UNSET.to_string(), functor_set);
     format!("{PREAMBLE} {game}{views} {functor}\n\n{message}")
 }
 
@@ -618,7 +619,7 @@ async fn run(
         fork: Some(false),
         setup: setup(spec.scope),
         permissions: Some(&permissions),
-        // Its `git` may push a Functor branch, never main.
+        // With git allowed, pushing to main is denied.
         no_merge: functor_repo.is_some(),
         ..RunOpts::default()
     };
@@ -1310,7 +1311,10 @@ mod tests {
 
     #[test]
     fn the_preamble_starts_only_new_sessions() {
-        assert_eq!(prompt("And now?", true, Game::Attached, true, None), "And now?");
+        assert_eq!(
+            prompt("And now?", true, Game::Attached, true, None),
+            format!("{FUNCTOR_UNSET}\n\nAnd now?")
+        );
         let first = prompt("What is the count?", false, Game::None, false, None);
         assert!(first.starts_with(PREAMBLE), "{first}");
         assert!(first.ends_with("\n\nWhat is the count?"), "{first}");
@@ -1356,16 +1360,20 @@ mod tests {
         assert!(!set.contains("set functor_repo"), "{set}");
         assert!(set.contains("`/u/functor/.claude/skills/apply-feedback/SKILL.md`"), "{set}");
         assert!(set.ends_with("\n\nhi"), "{set}");
+        // A follow-up hears the setting as it is now, without the preamble.
+        let later = prompt("hi", true, Game::None, false, Some(Path::new("/u/functor")));
+        assert_eq!(later, format!("{}\n\nhi", functor_set(Path::new("/u/functor"))));
     }
 
-    /// The checkout is a second folder with git and cargo, and the run
-    /// denies pushing to main (`no_merge`); a project inside it adds none.
+    /// The checkout is a second folder with git in it and cargo test, and
+    /// the run denies pushing to main (`no_merge`); a project inside it adds
+    /// no folder.
     #[test]
     fn a_functor_repo_is_a_second_folder_with_its_commands() {
         let (root, functor) = (Path::new("/u/game"), Path::new("/u/functor"));
         let p = permissions(root, Some(functor));
         assert_eq!(p.folders, ["/u/game", "/u/functor"]);
-        assert_eq!(p.commands, ["git", "cargo"]);
+        assert_eq!(p.commands, ["git -C /u/functor", "cargo test"]);
         assert_eq!(mis_agent::check(&p), Ok(()));
         assert_eq!(permissions(functor, Some(functor)).folders, ["/u/functor"]);
         let opts = RunOpts {
@@ -1376,7 +1384,8 @@ mod tests {
         let argv = mis_agent::claude::ClaudeAgent::default().argv("hi", &opts);
         let dirs: Vec<_> = argv.windows(2).filter(|w| w[0] == "--add-dir").map(|w| w[1].as_str()).collect();
         assert_eq!(dirs, ["/u/game", "/u/functor"], "{argv:?}");
-        assert!(argv.iter().any(|a| a == "Bash(git *)"), "{argv:?}");
+        assert!(argv.iter().any(|a| a == "Bash(git -C /u/functor *)"), "{argv:?}");
+        assert!(!argv.iter().any(|a| a == "Bash(git *)"), "{argv:?}");
         assert!(argv.iter().any(|a| a == "Bash(*git*push*main)"), "{argv:?}");
     }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Harness, Scope } from "./generated/protocol";
 import { Icon } from "./Icon";
 import { useMenu } from "./menu";
@@ -40,9 +40,21 @@ export function ScopeSettings({
   const { open, setOpen, ref, onKeyDown } = useMenu();
   const allowed = scopesFor(harness);
   const [repo, setRepo] = useState(functorRepo ?? "");
+  const typed = useRef(repo);
+  typed.current = repo;
+  // Sent when changed, or to clear a refused one (a saved checkout gone bad).
+  const saveRepo = () => {
+    const path = typed.current.trim();
+    if (path !== (functorRepo ?? "") || functorRepoError) onFunctorRepo(path || null);
+  };
+  // Closing the panel removes the field without a blur: what was typed is saved.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) saveRepo();
+    wasOpen.current = open;
+  }, [open]);
   // The field follows the saved checkout each time the panel opens, or it is saved.
   useEffect(() => setRepo(functorRepo ?? ""), [open, functorRepo]);
-  const saveRepo = () => repo.trim() !== (functorRepo ?? "") && onFunctorRepo(repo.trim() || null);
   return (
     <div className="review-menu scope-menu" ref={ref} onKeyDown={onKeyDown}>
       <button

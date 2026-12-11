@@ -345,9 +345,9 @@ async fn app(
     state.context_windows = store::load_context_windows(&home);
     // A checkout gone or changed since is not handed to runs; it says why.
     if let Some(saved) = store::load_functor_repo(&home) {
-        match folders::functor_repo(&saved, std::env::home_dir().as_deref()) {
-            Ok(dir) => state.functor_repo = Some(dir.to_string_lossy().into_owned()),
-            Err(why) => state.functor_repo_error = Some(format!("{saved}: {why}")),
+        match folders::functor_repo_setting(&saved) {
+            Ok(dir) => state.functor_repo = Some(dir),
+            Err(why) => state.functor_repo_error = Some(why),
         }
     }
     // Before its first use: a problem starts nothing and is said (D40).

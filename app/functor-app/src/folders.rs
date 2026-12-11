@@ -56,12 +56,22 @@ pub fn resolve(path: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The Functor checkout `path` names ([`resolve`]): a git work tree that
-/// carries the apply-feedback skill a run is pointed at.
+/// The Functor checkout `path` names ([`resolve`]): a git checkout (its
+/// `.git` a folder: a linked worktree's lives elsewhere, which the run
+/// cannot write) that carries the apply-feedback skill a run is pointed at,
+/// at a path the run's shell rules can name.
 pub fn functor_repo(path: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     let dir = resolve(path, home)?;
-    if !dir.join(".git").exists() {
+    let git = dir.join(".git");
+    if git.is_file() {
+        return Err("it is a linked worktree: name its main checkout".to_string());
+    }
+    if !git.is_dir() {
         return Err("it is not a git checkout".to_string());
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./@+".contains(c);
+    if !dir.to_string_lossy().chars().all(plain) {
+        return Err("the agent's shell rules cannot name a path with spaces or symbols".to_string());
     }
     if !dir.join(crate::agent::FEEDBACK_SKILL).is_file() {
         return Err(format!(
@@ -70,6 +80,13 @@ pub fn functor_repo(path: &str, home: Option<&Path>) -> Result<PathBuf, String> 
         ));
     }
     Ok(dir)
+}
+
+/// The `functor_repo` setting for `path`: the checkout, or why not, naming it.
+pub fn functor_repo_setting(path: &str) -> Result<String, String> {
+    functor_repo(path, std::env::home_dir().as_deref())
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .map_err(|why| format!("{path}: {why}"))
 }
 
 /// Up to [`MAX_SUGGESTIONS`] directories completing `path`, sorted: those
@@ -235,19 +252,28 @@ mod tests {
         );
     }
 
-    /// A Functor checkout is a git work tree (a worktree's `.git` is a file)
-    /// that carries the apply-feedback skill.
+    /// A Functor checkout is a main git checkout (a linked worktree's `.git`
+    /// is a file) that carries the apply-feedback skill, at a plain path.
     #[test]
     fn a_functor_repo_is_a_git_checkout_with_the_skill() {
         let skill = crate::agent::FEEDBACK_SKILL;
-        let (_tmp, root) = tree(&["plain/", "bare/.git/", &format!("ok/{skill}"), "ok/.git/"]);
-        std::fs::create_dir_all(root.join("wt").join(skill).parent().unwrap()).unwrap();
-        std::fs::write(root.join("wt").join(skill), "").unwrap();
+        let (_tmp, root) = tree(&[
+            "plain/",
+            "old/.git/",
+            &format!("ok/{skill}"),
+            "ok/.git/",
+            &format!("my repo/{skill}"),
+            "my repo/.git/",
+            &format!("wt/{skill}"),
+        ]);
         std::fs::write(root.join("wt/.git"), "gitdir: /x").unwrap();
         assert_eq!(functor_repo("~/ok", Some(&root)), Ok(root.join("ok")));
-        assert_eq!(functor_repo(&root.join("wt").to_string_lossy(), None), Ok(root.join("wt")));
+        let linked = functor_repo("~/wt", Some(&root));
+        assert_eq!(linked, Err("it is a linked worktree: name its main checkout".into()));
         assert_eq!(functor_repo("~/plain", Some(&root)), Err("it is not a git checkout".into()));
-        let old = functor_repo("~/bare", Some(&root)).unwrap_err();
+        let spaced = functor_repo("~/my repo", Some(&root)).unwrap_err();
+        assert!(spaced.contains("spaces or symbols"), "{spaced}");
+        let old = functor_repo("~/old", Some(&root)).unwrap_err();
         assert!(old.starts_with("it is not a Functor checkout with .claude/"), "{old}");
         assert_eq!(functor_repo("~/nope", Some(&root)), Err("it does not exist".into()));
     }

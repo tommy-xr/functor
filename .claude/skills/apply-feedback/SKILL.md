@@ -28,12 +28,16 @@ change belongs, then make it there.
   stopgap in the project now, and the proper fix in Functor as in step 2.
 
 When unsure, prefer the project. Read Functor's source in `functor_repo`
-freely to decide; reading changes nothing.
+freely to decide; reading changes nothing. A project inside `functor_repo`
+(one of its examples) is still edited in place; only Functor changes go on
+a branch.
 
 ## 2. A Functor change
 
 Never edit `functor_repo`'s own working tree or branch: the user may be
-working there. Never commit to, push to or merge into `main`.
+working there. Never commit to, push to or merge into `main`. Your shell may
+run git only as `git -C <functor_repo> …`; for the worktree add a second
+`-C` (`git -C <functor_repo> -C .worktrees/feedback-<slug> …`).
 
 1. A new branch from `origin/main`, in a new worktree under the checkout's
    `.worktrees/` (`<slug>`: 2–4 words of the request, kebab-case; add `-2` if
@@ -43,16 +47,19 @@ working there. Never commit to, push to or merge into `main`.
 
    ```sh
    git -C <functor_repo> fetch origin main
-   git -C <functor_repo> worktree add -b app/feedback-<slug> <functor_repo>/.worktrees/feedback-<slug> origin/main
+   git -C <functor_repo> worktree add -b app/feedback-<slug> .worktrees/feedback-<slug> origin/main
    ```
 
-   If git cannot write the checkout's `.git` ("Operation not permitted": a
+   If the fetch fails (offline, no `origin`), branch from the newest `main`
+   there is and say so. If git cannot write the checkout's `.git` ("Operation not permitted": a
    Codex run's sandbox keeps it read-only), stop here: say the Functor change
    needs a Claude task, and what it would be.
-2. Make the change in that worktree, following its `CLAUDE.md`. Add or update
-   a test that fails without the change.
+2. Make the change in that worktree (`<worktree>` below:
+   `<functor_repo>/.worktrees/feedback-<slug>`), following its `CLAUDE.md`.
+   Add or update a test that fails without the change.
 3. Run the narrowest tests that cover it, on the checkout's warm build (a
-   cold Functor build takes many minutes; never build the whole workspace):
+   cold Functor build takes many minutes; never build the whole workspace).
+   When `CARGO_TARGET_DIR` is set, leave out `--target-dir`:
 
    ```sh
    cargo test --manifest-path <worktree>/Cargo.toml --target-dir <functor_repo>/target -p <crate> <filter>
@@ -62,8 +69,8 @@ working there. Never commit to, push to or merge into `main`.
 4. Commit on the branch, Conventional Commits style:
 
    ```sh
-   git -C <worktree> add -A
-   git -C <worktree> commit -m "fix(<scope>): <what changed>"
+   git -C <functor_repo> -C .worktrees/feedback-<slug> add -A
+   git -C <functor_repo> -C .worktrees/feedback-<slug> commit -m "fix(<scope>): <what changed>"
    ```
 
 Leave the branch local: do not push it.
