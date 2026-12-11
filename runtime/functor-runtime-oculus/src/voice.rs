@@ -75,7 +75,7 @@ pub struct Voice {
     /// The link last told `worn` ([`Listen::Ready`]), and what it was told.
     ready: Option<(u64, bool)>,
     /// The desktop's ask the utterance in progress answers, if it is one.
-    asked: Option<u64>,
+    desktop_ask: Option<u64>,
 }
 
 impl Default for Voice {
@@ -101,7 +101,7 @@ impl Default for Voice {
             speech_link: None,
             worn: false,
             ready: None,
-            asked: None,
+            desktop_ask: None,
         }
     }
 }
@@ -156,8 +156,8 @@ impl Voice {
                 Listen::Start { ask }
                     if listens[i..].contains(&Listen::Cancel { ask }) => {}
                 Listen::Start { ask } => self.start_asked(client, ask, || capsule(Some(ask)), now),
-                Listen::Stop { ask } if self.asked == Some(ask) => self.send(client, now),
-                Listen::Cancel { ask } if self.asked == Some(ask) => {
+                Listen::Stop { ask } if self.desktop_ask == Some(ask) => self.send(client, now),
+                Listen::Cancel { ask } if self.desktop_ask == Some(ask) => {
                     self.cancel(client, "Cancelled", now)
                 }
                 _ => {}
@@ -169,7 +169,7 @@ impl Voice {
                 // The user is talking: the reply stops at once, and the
                 // desktop's recording gives way.
                 self.quiet();
-                if self.asked.take().is_some() {
+                if self.desktop_ask.take().is_some() {
                     self.talk.cancel(&mut (client, self.link));
                     self.mic = None;
                 }
@@ -214,7 +214,7 @@ impl Voice {
     /// dropped.
     pub fn worn(&mut self, client: &Client, worn: bool, now: Instant) {
         self.worn = worn;
-        if !worn && self.asked.is_some() {
+        if !worn && self.desktop_ask.is_some() {
             self.cancel(client, "The headset was taken off", now);
         }
         let link = client.link();
@@ -242,7 +242,7 @@ impl Voice {
     /// Recording a request: what is said shows in the panel's Talk section
     /// (the composer's recording goes to the desktop's draft instead).
     pub fn listening(&self) -> bool {
-        self.talk.utterance().is_some() && self.asked.is_none()
+        self.talk.utterance().is_some() && self.desktop_ask.is_none()
     }
 
     /// The game's view of the right hand while the gesture holds it.
@@ -339,7 +339,7 @@ impl Voice {
         } else {
             match self.open(client, capsule, now) {
                 Ok(()) => {
-                    self.asked = Some(ask);
+                    self.desktop_ask = Some(ask);
                     return;
                 }
                 Err(stage) => {
@@ -462,7 +462,7 @@ impl Voice {
 
     fn stopped(&mut self, stopped: Option<Stopped>, now: Instant) {
         self.mic = None;
-        self.asked = None;
+        self.desktop_ask = None;
         self.gesture.stop();
         let reason = |r: &str| VoiceStage::NotSent {
             reason: r.to_string(),
