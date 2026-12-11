@@ -1750,6 +1750,12 @@ async fn run_async() -> Result<(), JsValue> {
             // so they don't pile up in the shared queue.
             let _ = functor_runtime_common::haptics::take();
             dispatch_conn_commands(&mut **game, &ws_state);
+            // No game microphone on the web yet: a `Sub.microphone` that
+            // starts hears `Mic.Unsupported`.
+            let mic = functor_runtime_common::microphone::drain_commands();
+            for (key, event) in functor_runtime_common::microphone::unsupported(mic) {
+                game.mic_push_event(key, event);
+            }
 
             let mut frame: Frame = game.render_at(frame_time.clone(), alpha);
             scene_context.set_environment_depth_source(

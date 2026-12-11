@@ -23,6 +23,7 @@ use functor_device_link::voice::{
 };
 use functor_runtime_common::debug_protocol::{VoiceStage, VoiceToast};
 use functor_runtime_common::link_overlay::{self, Follow, Progress, PushToTalk, Toast};
+use functor_runtime_common::microphone::{Capture, MicEvent};
 use functor_runtime_common::{TrackingPose, XrInputSnapshot};
 use jni::objects::JObject;
 use jni::{jni_sig, jni_str, JValue};
@@ -186,6 +187,23 @@ impl Voice {
         self.talk.utterance().is_some()
     }
 
+    /// The microphone for the game's `Sub.microphone`, through the same
+    /// permission prompt as push-to-talk; push-to-talk holding it is `Busy`.
+    pub fn game_microphone(&mut self, now: Instant) -> Result<Box<dyn Capture>, MicEvent> {
+        if self.listening() {
+            return Err(MicEvent::Busy);
+        }
+        match Mic::tone().map(Ok).unwrap_or_else(|| self.microphone(now)) {
+            Ok(mic) => Ok(Box::new(mic)),
+            Err(VoiceStage::AllowMicrophone) => Err(MicEvent::Asking),
+            Err(VoiceStage::MicrophoneDenied) => Err(MicEvent::Denied(
+                "Allow the microphone for Functor in the headset's Settings, then try again".into(),
+            )),
+            Err(VoiceStage::NotSent { reason }) => Err(MicEvent::Failed(reason)),
+            Err(other) => Err(MicEvent::Failed(format!("{other:?}"))),
+        }
+    }
+
     /// The game's view of the right hand while the gesture holds it.
     pub fn game_view(&mut self, xr: &mut XrInputSnapshot, stepping: bool) {
         self.gesture.game_view(xr, stepping);
@@ -331,6 +349,7 @@ impl Voice {
 
     /// What the microphone recorded since the last frame, onto the link.
     fn listen(&mut self, client: &Client, now: Instant) -> Result<(), String> {
+        self.samples.clear();
         if let Some(mic) = &mut self.mic {
             mic.take(&mut self.samples)?;
         }
@@ -487,9 +506,10 @@ impl Mic {
         })
     }
 
-    /// What it recorded since the last call, first channel only, into `out`.
+    /// What it recorded since the last call, first channel only, appended
+    /// to `out`.
     fn take(&mut self, out: &mut Vec<i16>) -> Result<(), String> {
-        out.clear();
+        let start = out.len();
         match &mut self.source {
             Source::Aaudio {
                 input,
@@ -506,7 +526,7 @@ impl Mic {
                     first.get_or_insert_with(|| opened.elapsed());
                 }
                 *frames += read;
-                *peak = out.iter().map(|s| s.unsigned_abs()).fold(*peak, u16::max);
+                *peak = out[start..].iter().map(|s| s.unsigned_abs()).fold(*peak, u16::max);
             }
             Source::Tone { since, taken } => {
                 let due = (since.elapsed().as_secs_f64() * self.rate as f64) as u64;
@@ -518,6 +538,16 @@ impl Mic {
             }
         }
         Ok(())
+    }
+}
+
+impl Capture for Mic {
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    fn take(&mut self, out: &mut Vec<i16>) -> Result<(), String> {
+        Mic::take(self, out)
     }
 }
 
@@ -704,6 +734,11 @@ fn check(what: &str, result: ffi::aaudio_result_t) -> Result<(), String> {
     // SAFETY: AAudio returns a static string for any result.
     let name = unsafe { std::ffi::CStr::from_ptr(ffi::AAudio_convertResultToText(result)) };
     Err(format!("{what}: {}", name.to_string_lossy()))
+}
+
+/// Whether the app holds `RECORD_AUDIO` (false if it can't tell).
+pub fn microphone_allowed() -> bool {
+    permission_granted().unwrap_or(false)
 }
 
 /// Whether the app holds `RECORD_AUDIO`.

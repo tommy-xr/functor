@@ -307,7 +307,7 @@ let grab = (s) =>
   builtin/prelude or bundled-core namespace (Net, Key, Mouse, Random, Option, Result,
   List, Map, Loop, Text, Math, Bits, Debug, Scene,
   Sprite, Anim, Asset, Camera3D, Camera2D, Frame, Light, Fog, Color, Vec3, Skybox,
-  Angle, Texture, Time, Input, Sub, Effect, Persistence, Physics, RenderTarget, Ui, Html,
+  Angle, Texture, Time, Input, Sub, Mic, Effect, Persistence, Physics, RenderTarget, Ui, Html,
   Attr, Style, AudioSource, AudioScene, Xr, Source, Config, Settings) is a
   load error — rename the file. (`assets.fun` → `Assets` — the generated
   manifest — is fine; only the exact name collides.)
@@ -338,6 +338,25 @@ let grab = (s) =>
   resets the next delay to 250ms; dropping the subscription cancels the retry.
   Native shells (desktop, Quest) dial plain `ws://` only: a `wss://` URL fails
   as `Net.Error`. Quest has `Sub.connect` but not `Sub.listen` (`Net.Error`).
+- **`Sub.microphone(url, recording, tagger)`** records while `recording` is
+  true; when it turns false the shell POSTs the clip (16 kHz mono 16-bit WAV,
+  `Content-Type: audio/wav`, plain `http://` only) to `url`. The tagger gets
+  `Mic.event`s, in order: `Listening(level, seconds, left)` as the mic opens
+  (next frame) and ~10×/s after (`level` 0..1 for a meter, `left` until the
+  60 s cap), `Sending` on release, then `Sent(Net.HttpResponse)`. Instead:
+  `TooShort` (under 0.25 s or silent, not sent), `TooLong` (cap hit; `Sending`
+  follows), `Asking` / `Allowed` / `Denied(how)` (Quest permission prompt),
+  `Busy` (Quest push-to-talk holds the mic — it wins), `Unsupported` (web),
+  `Failed(message)`. Keep the sub DECLARED with `recording: false` until
+  `Sent` lands — events for a dropped sub are dropped, dropping it
+  mid-recording discards the clip, and a rewind/seek discards it too. One
+  mic: only the first declared sub counts. Audio never reaches the model or
+  the replay log. The shell draws its own red mic mark while recording.
+  Show every stage: on `Listening` a mark + meter (and an `Effect.haptic`
+  when `seconds == 0.0`), on `Sending` a spinner, on `Sent` the answer —
+  `examples/voice-note`. Patterns don't nest: match `Mic.Sent(response)`,
+  then `response` in a parenthesized inner match. Desktop records the default
+  input; `--headless`/`--hidden`/captures record a fixed 1 s tone.
 - **`Key` is a built-in module**: `Key.t`, the variant the `input` hook's
   `key` parameter carries — `Key.A`..`Key.Z`, `Key.Up`/`Down`/`Left`/`Right`,
   `Key.Space`/`Enter`/`Escape`, the digit row as `Key.Num0`..`Key.Num9`

@@ -27,6 +27,22 @@ let batch : (List<t>) => t
 let connect : (string, (Net.NetEvent) => 'msg) => t
 /// Maintain a server listener and tag its `Net.NetEvent` values as messages.
 let listen : (string, (Net.NetEvent) => 'msg) => t
+/// Record from the microphone while `recording` is true; when it turns
+/// false, POST the clip (16 kHz mono 16-bit WAV, `Content-Type: audio/wav`)
+/// to `url` and deliver `Mic.Sent(response)` — see `Mic.event` for every
+/// status in between. Keep the sub declared until `Sent` lands: events for a
+/// dropped sub are dropped, and dropping it while recording discards the
+/// clip. Hold-to-talk:
+/// `Sub.microphone("http://host:8765/clip", model.talking, Heard)`.
+///
+/// One microphone: a second declared sub is ignored, and changing the url
+/// mid-recording discards the clip. Plain `http://` only. Desktop records
+/// from the default input (`--headless`, `--hidden` and captures use a fixed
+/// 1 s tone); Quest uses push-to-talk's microphone and permission prompt; the
+/// web answers `Mic.Unsupported`. A rewind discards a recording in progress,
+/// and a `Sent` cut off by a rewind or branch never arrives — reset any
+/// "sending" state when you rewind.
+let microphone : (string, bool, (Mic.event) => 'msg) => t
 
 /// One asset byte-load failure.
 ///

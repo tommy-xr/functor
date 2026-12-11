@@ -88,6 +88,7 @@ const PROTECTED_NAMESPACES: &[&str] = &[
     "Time",
     "Input",
     "Sub",
+    "Mic",
     "Effect",
     "Persistence",
     "Physics",
