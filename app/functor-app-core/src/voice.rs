@@ -319,13 +319,11 @@ pub(crate) fn answer(items: &[Item], run: u64) -> String {
         .skip(run as usize + 1)
         .take_while(|i| !matches!(i, Item::User { .. }))
         .filter_map(|i| match i {
-            Item::Agent { text, .. } => text.lines().map(str::trim).find(|l| !l.is_empty()),
+            Item::Agent { text, .. } => crate::reply::headline(text),
             _ => None,
         })
         .last();
-    // The line for the ear (D47) without its mark.
-    let reply = reply.map(|l| crate::reply::strip_mark(l).filter(|s| !s.is_empty()).unwrap_or(l));
-    reply.map_or("Answered: see the conversation".to_string(), crate::activity::cut)
+    reply.unwrap_or_else(|| "Answered: see the conversation".to_string())
 }
 
 /// How run `run` (its user message's index) of a transcript ended.

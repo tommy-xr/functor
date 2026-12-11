@@ -647,7 +647,13 @@ fn status_line(status: &voice::Status) -> String {
 fn progress_line(progress: Option<&panel::Progress>) -> String {
     match progress {
         Some(p) => {
-            let step = format!("{:?}", p.step).to_lowercase();
+            let step = match p.step {
+                panel::Step::Received => "received",
+                panel::Step::Transcribed => "transcribed",
+                panel::Step::Processing => "processing",
+                panel::Step::Agent => "agent",
+                panel::Step::Outcome => "outcome",
+            };
             format!("panel progress {step} {}", p.detail)
         }
         None => "panel progress -".to_string(),

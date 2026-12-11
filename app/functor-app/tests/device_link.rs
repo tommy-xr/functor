@@ -2926,9 +2926,9 @@ async fn a_spoken_request_tells_the_headset_the_agents_step() {
     let lines = [
         r#"{"ms":0,"event":{"type":"started","session":"s1","model":"m"}}"#,
         r#"{"ms":100,"event":{"type":"tool_use","name":"Read","input":{"file_path":"game.fun"}}}"#,
-        r#"{"ms":1500,"event":{"type":"tool_result","content":"1"}}"#,
-        r#"{"ms":1600,"event":{"type":"text","text":"I can only change this game."}}"#,
-        r#"{"ms":3000,"event":{"type":"finished","ok":true,"summary":"done"}}"#,
+        r#"{"ms":2500,"event":{"type":"tool_result","content":"1"}}"#,
+        r#"{"ms":2600,"event":{"type":"text","text":"I can only change this game."}}"#,
+        r#"{"ms":5000,"event":{"type":"finished","ok":true,"summary":"done"}}"#,
     ];
     std::fs::write(&fixture, lines.join("\n")).unwrap();
     let args = [

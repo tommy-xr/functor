@@ -9394,6 +9394,9 @@ pub(crate) mod tests {
         let result = AgentEvent::ToolResult { content: "1".into() };
         let (s, _) = update(s, agent(3, 2, result));
         assert_eq!(detail(&s), "thinking");
+        // Mid-stream words wait until written whole.
+        let (s, _) = update(s, agent(3, 2, AgentEvent::TextDelta { text: "I can".into() }));
+        assert_eq!(detail(&s), "thinking");
         let text = "I can only change this project's game, not open another folder.\n\nSpoken: No.";
         let (s, _) = update(s, agent(3, 2, AgentEvent::Text { text: text.into() }));
         assert_eq!(detail(&s), "says: I can only change this project's game,…");
