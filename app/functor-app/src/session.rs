@@ -346,6 +346,12 @@ impl Driver {
                     eprintln!("functor-app: cannot save the recent projects: {e}");
                 }
             }
+            // In order, so a slower check never lands after a later one. A
+            // few file checks: quick enough not to leave the loop.
+            Command::SetFunctorRepo { path } => {
+                let result = set_functor_repo(&self.home, path.as_deref());
+                let _ = self.events.send(Event::FunctorRepo { result });
+            }
             Command::SaveContextWindows { windows } => {
                 if let Err(e) = crate::store::save_context_windows(&self.home, &windows) {
                     eprintln!("functor-app: cannot save the context windows: {e}");
@@ -767,6 +773,15 @@ async fn unload(tunnel: String) {
             }
         }
     }
+}
+
+/// `Event::FunctorRepo` for `path`: checked and saved as found, or
+/// forgotten when `None`.
+fn set_functor_repo(home: &Path, path: Option<&str>) -> Result<Option<String>, String> {
+    let found = path.map(crate::folders::functor_repo_setting).transpose()?;
+    crate::store::save_functor_repo(home, found.as_deref())
+        .map_err(|e| format!("cannot save it: {e}"))?;
+    Ok(found)
 }
 
 /// `Event::Opened` for request `id`, the folder `path` names, keeping what

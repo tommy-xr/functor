@@ -1,11 +1,14 @@
+import { useEffect, useRef, useState } from "react";
 import type { Harness, Scope } from "./generated/protocol";
 import { Icon } from "./Icon";
 import { useMenu } from "./menu";
-import { CODEX_NOTE, KEPT_NOTE, LIMITS_NOTE, SCOPE_WORDS, SCOPES, scopesFor } from "./scope-model";
+import { CODEX_NOTE, FUNCTOR_REPO_HELP, KEPT_NOTE, LIMITS_NOTE, SCOPE_WORDS, SCOPES, scopesFor } from "./scope-model";
 
 /**
  * Beside the agent picker: how much of the user's own setup a task reads
- * (D39), picked as it starts, and the project's default for new tasks.
+ * (D39), picked as it starts, and the project's default for new tasks; and,
+ * app-wide, the Functor checkout runs may also change (`functor_repo`),
+ * saved when its field loses focus.
  */
 export function ScopeSettings({
   scope,
@@ -16,6 +19,9 @@ export function ScopeSettings({
   disabled,
   onPick,
   onDefault,
+  functorRepo,
+  functorRepoError,
+  onFunctorRepo,
 }: {
   /** What the task reads. */
   scope: Scope;
@@ -27,9 +33,28 @@ export function ScopeSettings({
   disabled: boolean;
   onPick: (scope: Scope) => void;
   onDefault: (scope: Scope) => void;
+  functorRepo: string | null;
+  functorRepoError: string | null;
+  onFunctorRepo: (path: string | null) => void;
 }) {
   const { open, setOpen, ref, onKeyDown } = useMenu();
   const allowed = scopesFor(harness);
+  const [repo, setRepo] = useState(functorRepo ?? "");
+  const typed = useRef(repo);
+  typed.current = repo;
+  // Sent when changed, or to clear a refused one (a saved checkout gone bad).
+  const saveRepo = () => {
+    const path = typed.current.trim();
+    if (path !== (functorRepo ?? "") || functorRepoError) onFunctorRepo(path || null);
+  };
+  // Closing the panel removes the field without a blur: what was typed is saved.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) saveRepo();
+    wasOpen.current = open;
+  }, [open]);
+  // The field follows the saved checkout each time the panel opens, or it is saved.
+  useEffect(() => setRepo(functorRepo ?? ""), [open, functorRepo]);
   return (
     <div className="review-menu scope-menu" ref={ref} onKeyDown={onKeyDown}>
       <button
@@ -85,6 +110,23 @@ export function ScopeSettings({
             </span>
           </label>
           <p className="review-help">{LIMITS_NOTE}</p>
+          <label className="review-field">
+            <span>
+              Functor repo <code>functor_repo</code>
+            </span>
+            <input
+              className="text-input mono"
+              value={repo}
+              placeholder="A Functor checkout, e.g. ~/code/functor"
+              disabled={!online}
+              spellCheck={false}
+              onChange={(e) => setRepo(e.target.value)}
+              onBlur={saveRepo}
+              onKeyDown={(e) => e.key === "Enter" && saveRepo()}
+            />
+          </label>
+          {functorRepoError && <p className="reason">{functorRepoError}</p>}
+          <p className="review-help">{FUNCTOR_REPO_HELP}</p>
         </div>
       )}
     </div>

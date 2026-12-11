@@ -97,6 +97,12 @@ pub enum ClientMsg {
     SetScope {
         scope: Scope,
     },
+    /// The Functor checkout runs may also change (`AppState::functor_repo`),
+    /// app-wide; `None` or blank forgets it. A path that is not one is
+    /// refused (`AppState::functor_repo_error`).
+    SetFunctorRepo {
+        path: Option<String>,
+    },
     /// How the active project's changes are reviewed (D31); remembered.
     SetReview {
         setting: ReviewSetting,
