@@ -88,6 +88,12 @@ const MAX_BODY: usize = MAX_FRAME - 64 * 1024;
 const GET_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pushes are answered when their load lands (the debug runtime's own wait).
 const PUSH_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long a headset has to open its mic for the composer once asked.
+const LISTEN_START: Duration = Duration::from_secs(5);
+/// How long the composer waits for a headset recording's words: the
+/// longest clip, then its transcription waiting its turn.
+const LISTEN_TEXT: Duration = Duration::from_secs(voice::MAX_SECONDS as u64 + 120);
+const LINK_DROPPED: &str = "The headset's link dropped";
 
 /// Where the listener binds and whether it is advertised.
 pub struct Config {
@@ -146,6 +152,8 @@ struct HubState {
     /// Per device, the latest voice status sent while it had no link: sent
     /// when it relinks, so its panel shows where things are.
     unsent: HashMap<String, voice::Status>,
+    /// The composer's last ask of a headset's mic.
+    next_ask: u64,
 }
 
 /// `status` as the frames a headset is sent. One from before `Answered` (or
@@ -200,6 +208,9 @@ struct Conn {
     linked: Option<String>,
     /// Its headset said it plays spoken replies ([`voice::PLAYS`]).
     plays: bool,
+    /// Its headset opens its mic for the composer ([`voice::Listen::Ready`]):
+    /// whether it is worn.
+    mic: Option<bool>,
 }
 
 enum ConnCmd {
@@ -221,6 +232,35 @@ enum ConnCmd {
         capsule: String,
         timing: VoiceTiming,
     },
+    /// The composer asks this headset to open its mic as ask `ask`;
+    /// `started` is told once its clip starts, or why not.
+    Listen {
+        ask: u64,
+        started: oneshot::Sender<Result<(), String>>,
+    },
+    /// The words of ask `ask`, once its clip is transcribed, or why none.
+    ListenText {
+        ask: u64,
+        reply: oneshot::Sender<Result<String, String>>,
+    },
+    /// The user is done with ask `ask` (`cancel`: drop it).
+    ListenEnd { ask: u64, cancel: bool },
+}
+
+/// The composer's ask of a headset's mic: its clip's words go back to the
+/// page that asked, never to a spoken request. Kept until the next ask, so
+/// its clip's late statuses stay off the chat too.
+struct Ask {
+    id: u64,
+    /// The utterance its clip came as, once started.
+    utterance: Option<u64>,
+    started: Option<oneshot::Sender<Result<(), String>>>,
+    /// The page waiting for the words.
+    reply: Option<oneshot::Sender<Result<String, String>>>,
+    /// The words (or why none), arrived before the page asked.
+    text: Option<Result<String, String>>,
+    /// Its outcome is known: later ones are ignored.
+    answered: bool,
 }
 
 impl Hub {
@@ -437,6 +477,53 @@ impl Hub {
     /// Loads the speech model ahead of the first clip ([`Speech::preload`]).
     pub fn preload_speech(&self) {
         self.0.speech.preload();
+    }
+
+    /// Asks `device` to open its mic for the composer: the ask's number
+    /// once its clip starts, or why not.
+    pub async fn ask_mic(&self, device: &str) -> Result<u64, String> {
+        let (link, ask) = {
+            let mut s = self.0.state.lock().unwrap();
+            s.next_ask += 1;
+            let link = (s.conns.values())
+                .find(|c| c.linked.as_deref() == Some(device) && c.mic.is_some())
+                .map(|c| c.cmds.clone());
+            (link, s.next_ask)
+        };
+        let link = link.ok_or("The headset is not linked, or its app cannot listen for this computer")?;
+        let (started, rx) = oneshot::channel();
+        let _ = link.send(ConnCmd::Listen { ask, started });
+        match tokio::time::timeout(LISTEN_START, rx).await {
+            Ok(Ok(started)) => started.map(|()| ask),
+            Ok(Err(_)) => Err(LINK_DROPPED.into()),
+            Err(_) => {
+                let _ = link.send(ConnCmd::ListenEnd { ask, cancel: true });
+                Err("The headset did not answer".into())
+            }
+        }
+    }
+
+    /// Ask `ask`'s words, once its clip has ended and been transcribed.
+    pub async fn mic_text(&self, device: &str, ask: u64) -> Result<String, String> {
+        let link = self.link_of(device).ok_or(LINK_DROPPED)?;
+        let (reply, rx) = oneshot::channel();
+        let _ = link.send(ConnCmd::ListenText { ask, reply });
+        match tokio::time::timeout(LISTEN_TEXT, rx).await {
+            Ok(Ok(text)) => text,
+            Ok(Err(_)) => Err(LINK_DROPPED.into()),
+            Err(_) => {
+                let _ = link.send(ConnCmd::ListenEnd { ask, cancel: true });
+                Err("The headset's recording never arrived".into())
+            }
+        }
+    }
+
+    /// The user is done with ask `ask`: its clip ends (or, with `cancel`,
+    /// is dropped).
+    pub fn mic_end(&self, device: &str, ask: u64, cancel: bool) {
+        if let Some(link) = self.link_of(device) {
+            let _ = link.send(ConnCmd::ListenEnd { ask, cancel });
+        }
     }
 
     fn secret(&self, device: &str) -> Option<Secret> {
@@ -681,6 +768,7 @@ impl Hub {
                     cmds,
                     linked: None,
                     plays: false,
+                    mic: None,
                 },
             );
             id
@@ -699,6 +787,8 @@ impl Hub {
             next_request: 0,
             me,
             voice: Assembler::default(),
+            ask: None,
+            stray: None,
             outgoing: Vec::new(),
         };
         let end = link.run(ws, rx).await;
@@ -861,6 +951,10 @@ struct Connection {
     me: UnboundedSender<ConnCmd>,
     /// The clip being heard on the voice channel.
     voice: Assembler,
+    /// The composer's ask of this headset's mic.
+    ask: Option<Ask>,
+    /// A clip for an ask no longer in flight: its messages are dropped.
+    stray: Option<u64>,
     /// Frames to send after this step's events (voice status).
     outgoing: Vec<Frame>,
 }
@@ -923,6 +1017,18 @@ impl Connection {
                     }
                     ConnCmd::Transcribed { utterance, text, capsule, timing } => {
                         self.transcribed(utterance, text, &capsule, timing);
+                        desktop_output(Vec::new())
+                    }
+                    ConnCmd::Listen { ask, started } => {
+                        self.listen(ask, started);
+                        desktop_output(Vec::new())
+                    }
+                    ConnCmd::ListenText { ask, reply } => {
+                        self.listen_text(ask, reply);
+                        continue;
+                    }
+                    ConnCmd::ListenEnd { ask, cancel } => {
+                        self.listen_end(ask, cancel);
                         desktop_output(Vec::new())
                     }
                     ConnCmd::Request(mut request, reply) => {
@@ -1088,6 +1194,19 @@ impl Connection {
                 channel: voice::CLIP_CHANNEL,
                 data,
             } => {
+                // A clip for an ask no longer in flight is dropped whole,
+                // never taken for a spoken request.
+                match voice::Clip::decode(&data) {
+                    Ok(voice::Clip::Start { utterance, capsule }) if !self.asked_clip(utterance, &capsule) => {
+                        self.stray = Some(utterance);
+                        let reason = "This computer stopped listening".to_string();
+                        let failed = voice::Stage::Failed { reason };
+                        self.outgoing.push(voice::Status { utterance: Some(utterance), stage: failed }.frame());
+                        return Ok(());
+                    }
+                    Ok(clip) if self.stray == Some(clip.utterance()) => return Ok(()),
+                    _ => {}
+                }
                 let before = self.voice.arriving();
                 let heard = self.voice.receive(&data, now_ms());
                 self.talking(before);
@@ -1098,6 +1217,25 @@ impl Connection {
                     self.heard(heard);
                 }
             }
+            desktop::Event::Channel {
+                channel: voice::LISTEN_CHANNEL,
+                data,
+            } => match voice::Listen::decode(&data) {
+                Ok(voice::Listen::Ready { worn }) => {
+                    let changed = (hub.0.state.lock().unwrap().conns.get_mut(&self.id))
+                        .is_some_and(|c| c.mic.replace(worn) != Some(worn));
+                    if changed {
+                        hub.send(LinkEvent::Mic { conn: self.id, worn });
+                    }
+                }
+                Ok(voice::Listen::Refused { ask, reason }) => {
+                    if self.ask.as_ref().is_some_and(|a| a.id == ask) {
+                        self.answer(Err(reason));
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("functor-app: a headset listen message we cannot read: {e}"),
+            },
             desktop::Event::Channel {
                 channel: voice::SPEECH_CHANNEL,
                 data,
@@ -1160,10 +1298,19 @@ impl Connection {
             audio_ms: pcm.len() as u64 * 1000 / u64::from(voice::SAMPLE_RATE),
             ..VoiceTiming::default()
         };
-        let Ok(permit) = self.hub.0.transcribing.clone().try_acquire_owned() else {
-            let _ = self.voice.transcribed(utterance);
-            let reason = "still working on another request".to_string();
-            return self.say(utterance, voice::Stage::Failed { reason });
+        // A request is refused while another transcribes; the composer's
+        // recording waits its turn, as one made here does.
+        let turns = self.hub.0.transcribing.clone();
+        let permit = match self.asked(utterance) {
+            true => None,
+            false => match turns.clone().try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    let _ = self.voice.transcribed(utterance);
+                    let reason = "still working on another request".to_string();
+                    return self.say(utterance, voice::Stage::Failed { reason });
+                }
+            },
         };
         self.say(utterance, voice::Stage::Heard);
         let speech = self.hub.0.speech.clone();
@@ -1171,7 +1318,13 @@ impl Connection {
         let name = format!("{}-{utterance}", self.linked.as_deref().unwrap_or("device"));
         let home = self.hub.0.home.clone();
         tokio::spawn(async move {
-            let _permit = permit;
+            let _permit = match permit {
+                Some(permit) => permit,
+                None => match turns.acquire_owned().await {
+                    Ok(permit) => permit,
+                    Err(_) => return,
+                },
+            };
             crate::voice::keep_audio(&home, &name, &pcm);
             timing.transcribe_start = wall_ms();
             let transcript = speech.transcribe(pcm).await;
@@ -1198,6 +1351,24 @@ impl Connection {
         timing: VoiceTiming,
     ) {
         if !self.voice.transcribed(utterance) {
+            return;
+        }
+        // The composer's: its words go to the page, and the toast clears
+        // once they have been read.
+        if self.asked(utterance) {
+            let stages = match &text {
+                Ok(text) if !text.trim().is_empty() => vec![
+                    voice::Stage::Transcribed { text: text.clone() },
+                    voice::Stage::Idle,
+                ],
+                Ok(_) => vec![voice::Stage::Failed { reason: "heard no words".into() }],
+                Err(reason) => vec![voice::Stage::Failed { reason: reason.clone() }],
+            };
+            // Answered first: the statuses after are only the toast's.
+            self.answer(text);
+            for stage in stages {
+                self.say(utterance, stage);
+            }
             return;
         }
         match text {
@@ -1230,8 +1401,17 @@ impl Connection {
     }
 
     /// `status` to the headset, and to the core while its request has no
-    /// text yet (the chat's line for it).
+    /// text yet (the chat's line for it). The composer's clip failing or
+    /// cancelled answers its page instead.
     fn tell(&mut self, status: voice::Status) {
+        if status.utterance.is_some_and(|u| self.asked(u)) {
+            match &status.stage {
+                voice::Stage::Failed { reason } => self.answer(Err(reason.clone())),
+                voice::Stage::Idle => self.answer(Err("Cancelled in the headset".into())),
+                _ => {}
+            }
+            return self.outgoing.push(status.frame());
+        }
         let stage = match &status.stage {
             voice::Stage::Heard => Some(HearingStage::Transcribing),
             voice::Stage::Idle => Some(HearingStage::Cancelled),
@@ -1256,11 +1436,109 @@ impl Connection {
     }
 
     fn hearing(&self, utterance: u64, stage: HearingStage) {
+        if self.asked(utterance) {
+            return;
+        }
         self.hub.send(LinkEvent::Hearing {
             conn: self.id,
             utterance,
             stage,
         });
+    }
+
+    /// Utterance `utterance` is the composer's recording.
+    fn asked(&self, utterance: u64) -> bool {
+        self.ask.as_ref().is_some_and(|a| a.utterance == Some(utterance))
+    }
+
+    /// A clip starting: the composer's, if its capsule names the ask in
+    /// flight. `false` for one naming any other ask: nobody waits for it.
+    fn asked_clip(&mut self, utterance: u64, capsule: &str) -> bool {
+        let Some(asked) = voice::Capsule::from_json(capsule).and_then(|c| c.asked) else {
+            return true;
+        };
+        let current = (self.ask.as_mut())
+            .filter(|a| a.id == asked && a.utterance.is_none() && !a.answered);
+        let Some(ask) = current else {
+            self.outgoing.push(voice::Listen::Cancel { ask: asked }.frame());
+            return false;
+        };
+        ask.utterance = Some(utterance);
+        if let Some(started) = ask.started.take() {
+            let _ = started.send(Ok(()));
+        }
+        true
+    }
+
+    /// The composer asks for the mic as `ask`, in place of any ask before.
+    fn listen(&mut self, ask: u64, started: oneshot::Sender<Result<(), String>>) {
+        self.listen_end_current("Replaced by another recording");
+        self.ask = Some(Ask {
+            id: ask,
+            utterance: None,
+            started: Some(started),
+            reply: None,
+            text: None,
+            answered: false,
+        });
+        self.outgoing.push(voice::Listen::Start { ask }.frame());
+    }
+
+    /// The page waits for `ask`'s words: now, if they came already.
+    fn listen_text(&mut self, ask: u64, reply: oneshot::Sender<Result<String, String>>) {
+        match self.ask.as_mut().filter(|a| a.id == ask) {
+            Some(a) => match a.text.take() {
+                Some(text) => {
+                    let _ = reply.send(text);
+                }
+                None if !a.answered => a.reply = Some(reply),
+                None => {
+                    let _ = reply.send(Err("That recording was already answered".into()));
+                }
+            },
+            None => {
+                let _ = reply.send(Err("The headset is not listening".into()));
+            }
+        }
+    }
+
+    /// The user is done with `ask`: its clip ends, or is dropped.
+    fn listen_end(&mut self, ask: u64, cancel: bool) {
+        if !self.ask.as_ref().is_some_and(|a| a.id == ask && !a.answered) {
+            return;
+        }
+        match cancel {
+            true => self.listen_end_current("Cancelled"),
+            false => self.outgoing.push(voice::Listen::Stop { ask }.frame()),
+        }
+    }
+
+    /// The ask in flight, if unanswered, is dropped in the headset and
+    /// answered with `why`.
+    fn listen_end_current(&mut self, why: &str) {
+        if let Some(a) = self.ask.as_ref().filter(|a| !a.answered) {
+            self.outgoing.push(voice::Listen::Cancel { ask: a.id }.frame());
+            self.answer(Err(why.into()));
+        }
+    }
+
+    /// The ask's outcome, to whoever waits for it (else kept for the page);
+    /// once.
+    fn answer(&mut self, outcome: Result<String, String>) {
+        let Some(ask) = self.ask.as_mut().filter(|a| !a.answered) else {
+            return;
+        };
+        ask.answered = true;
+        if let Some(started) = ask.started.take() {
+            let _ = started.send(outcome.map(|_| ()));
+            return;
+        }
+        match ask.reply.take() {
+            Some(reply) => {
+                let _ = reply.send(outcome);
+            }
+            None => ask.text = Some(outcome),
+        }
     }
 
     fn unpend(&mut self) {

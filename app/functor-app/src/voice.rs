@@ -242,6 +242,7 @@ pub fn capsule_from_state(state: &serde_json::Value) -> Capsule {
         left: pose(&xr["left"]["grip"]),
         right: pose(&xr["right"]["grip"]),
         pointing_at: None,
+        asked: None,
     }
 }
 

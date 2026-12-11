@@ -343,6 +343,7 @@ async fn app(
     state.native_picker = window.is_some();
     state.recents = store::load_recents(&home);
     state.context_windows = store::load_context_windows(&home);
+    functor_app_core::devices::set_mic(&mut state.devices, store::load_mic(&home));
     // A checkout gone or changed since is not handed to runs; it says why.
     if let Some(saved) = store::load_functor_repo(&home) {
         match folders::functor_repo_setting(&saved) {

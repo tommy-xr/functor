@@ -5,8 +5,9 @@
 //! instruction scope in `scope.json` beside it, where home is
 //! `FUNCTOR_APP_HOME` or `~/.functor/app`; the recent projects, app-wide,
 //! in `<home>/recents.json`, the agents' context windows in
-//! `<home>/context-windows.json`, and the Functor checkout in
-//! `<home>/functor-repo.json`. Never inside the user's repo.
+//! `<home>/context-windows.json`, the Functor checkout in
+//! `<home>/functor-repo.json`, and the composer's mic in `<home>/mic.json`.
+//! Never inside the user's repo.
 //! Task ids are reserved in `<home>/task-ids/`, so app processes sharing a
 //! home never give two tasks one id. All of it is private to the user.
 
@@ -17,6 +18,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use functor_app_core::devices::MicSetting;
 use functor_app_core::projects::project_dir;
 use functor_app_core::tasks::{from_stored, to_stored};
 use functor_app_core::{AppState, Harness, Layout, Recent, ReviewSetting, Scope, Task};
@@ -371,6 +373,21 @@ pub fn load_functor_repo(home: &Path) -> Option<String> {
 
 pub fn save_functor_repo(home: &Path, path: Option<&str>) -> io::Result<()> {
     save_json(&functor_repo_file(home), &path)
+}
+
+fn mic_file(home: &Path) -> PathBuf {
+    home.join("mic.json")
+}
+
+/// Where the composer's mic records, as saved; `Auto` if the file is
+/// missing or unreadable.
+pub fn load_mic(home: &Path) -> MicSetting {
+    let text = std::fs::read_to_string(mic_file(home)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+pub fn save_mic(home: &Path, setting: MicSetting) -> io::Result<()> {
+    save_json(&mic_file(home), &setting)
 }
 
 fn context_windows_file(home: &Path) -> PathBuf {
@@ -853,6 +870,17 @@ mod tests {
         assert_eq!(load_functor_repo(&home).as_deref(), Some("/u/functor"));
         save_functor_repo(&home, None).unwrap();
         assert_eq!(load_functor_repo(&home), None);
+    }
+
+    #[test]
+    fn the_mic_setting_loads_back_and_defaults_to_auto() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        assert_eq!(load_mic(&home), MicSetting::Auto);
+        save_mic(&home, MicSetting::Headset).unwrap();
+        assert_eq!(load_mic(&home), MicSetting::Headset);
+        std::fs::write(mic_file(&home), "\"later\"").unwrap();
+        assert_eq!(load_mic(&home), MicSetting::Auto);
     }
 
     /// One project opened two ways — its own folder outside git, then its

@@ -14,6 +14,12 @@
 //!   of audio as a clip's numbered from 0, then `End`; `Stop` silences it.
 //!   A headset that plays them says so first ([`PLAYS`]); one from before
 //!   this channel never does, and its replies are said on the desktop.
+//! - [`LISTEN_CHANNEL`] carries [`Listen`]: the desktop's composer using the
+//!   headset's microphone. The headset says it can, and whether it is worn
+//!   (`Ready`); the desktop asks it to open the mic (`Start`), then to end
+//!   (`Stop`) or drop (`Cancel`) the clip. The audio is an ordinary clip on
+//!   [`CLIP_CHANNEL`] whose capsule names the ask (`Capsule::asked`). A
+//!   headset from before this channel never says `Ready`, so is never asked.
 //!
 //! Every message starts with [`VERSION`]. `decode` refuses another version
 //! and anything over the per-message limits below; the receiver enforces
@@ -37,6 +43,8 @@ pub const SPEECH_CHANNEL: u16 = 6;
 /// Headset → desktop on [`SPEECH_CHANNEL`], once a link: it plays
 /// [`Speech`].
 pub const PLAYS: [u8; 2] = [VERSION, 0];
+/// Both ways: [`Listen`] messages.
+pub const LISTEN_CHANNEL: u16 = 7;
 
 /// The audio's sample rate: what speech-to-text takes without resampling.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -382,6 +390,81 @@ impl Speech {
     }
 }
 
+/// The desktop's composer and the headset's microphone, on
+/// [`LISTEN_CHANNEL`]. `ask` is the desktop's number for one recording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Listen {
+    /// Headset → desktop, once a link and whenever `worn` changes: it opens
+    /// its mic when asked; `worn` while its session is focused.
+    Ready { worn: bool },
+    /// Desktop → headset: open the mic for ask `ask`.
+    Start { ask: u64 },
+    /// Desktop → headset: the user is done: end the clip.
+    Stop { ask: u64 },
+    /// Desktop → headset: drop the clip.
+    Cancel { ask: u64 },
+    /// Headset → desktop: it could not open the mic for `ask`.
+    Refused { ask: u64, reason: String },
+}
+
+impl Listen {
+    /// The bytes; a reason is cut and cleaned as a status's is.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.u8(VERSION);
+        match self {
+            Listen::Ready { worn } => {
+                w.u8(1);
+                w.u8(u8::from(*worn));
+            }
+            Listen::Start { ask } => {
+                w.u8(2);
+                w.u64(*ask);
+            }
+            Listen::Stop { ask } => {
+                w.u8(3);
+                w.u64(*ask);
+            }
+            Listen::Cancel { ask } => {
+                w.u8(4);
+                w.u64(*ask);
+            }
+            Listen::Refused { ask, reason } => {
+                w.u8(5);
+                w.u64(*ask);
+                w.str16(&tidy(reason, MAX_REASON));
+            }
+        }
+        w.0
+    }
+
+    /// As a frame on [`LISTEN_CHANNEL`].
+    pub fn frame(&self) -> Frame {
+        Frame::Channel {
+            channel: LISTEN_CHANNEL,
+            data: self.encode(),
+        }
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Listen, Error> {
+        let mut r = Reader::new(bytes);
+        version(&mut r)?;
+        let listen = match r.u8()? {
+            1 => Listen::Ready { worn: r.flag()? },
+            2 => Listen::Start { ask: r.u64()? },
+            3 => Listen::Stop { ask: r.u64()? },
+            4 => Listen::Cancel { ask: r.u64()? },
+            5 => Listen::Refused {
+                ask: r.u64()?,
+                reason: r.text16(MAX_REASON)?,
+            },
+            _ => return Err(Error::Malformed("listen message kind")),
+        };
+        r.end()?;
+        Ok(listen)
+    }
+}
+
 /// Another version is `Malformed("voice version")`: this channel's format,
 /// not the link's.
 fn version(r: &mut Reader) -> Result<(), Error> {
@@ -422,6 +505,10 @@ pub struct Capsule {
     /// What the user pointed at, by the game's name for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pointing_at: Option<String>,
+    /// The desktop's ask ([`Listen::Start`]) this clip answers: its text
+    /// goes to the desktop's composer, not to a request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked: Option<u64>,
 }
 
 /// A tracked pose relative to the rig, as `/state`'s xr input reports one
@@ -512,6 +599,20 @@ mod tests {
                 text: "Switched to b".into(),
             },
         ];
+        let listens = [
+            Listen::Ready { worn: true },
+            Listen::Ready { worn: false },
+            Listen::Start { ask: 1 },
+            Listen::Stop { ask: 2 },
+            Listen::Cancel { ask: u64::MAX },
+            Listen::Refused {
+                ask: 3,
+                reason: "The microphone is not allowed".into(),
+            },
+        ];
+        for listen in listens {
+            assert_eq!(Listen::decode(&listen.encode()).unwrap(), listen);
+        }
         for (i, stage) in stages.into_iter().enumerate() {
             let status = Status {
                 utterance: (i % 2 == 0).then_some(i as u64),
@@ -648,6 +749,31 @@ mod tests {
     }
 
     #[test]
+    fn listen_refuses_what_it_cannot_read_and_cleans_its_reason() {
+        assert!(Listen::decode(&[VERSION, 9]).is_err());
+        assert!(Listen::decode(&[VERSION, 1, 2]).is_err(), "a flag is 0 or 1");
+        let mut other = Listen::Start { ask: 1 }.encode();
+        other[0] = 2;
+        assert_eq!(
+            Listen::decode(&other),
+            Err(Error::Malformed("voice version"))
+        );
+        let mut trailing = Listen::Stop { ask: 1 }.encode();
+        trailing.push(0);
+        assert!(Listen::decode(&trailing).is_err());
+        // Speech's word for playing is not a listen message.
+        assert!(Listen::decode(&PLAYS).is_err());
+        let refused = Listen::Refused {
+            ask: 1,
+            reason: format!("no\nmic{}", "x".repeat(MAX_REASON)),
+        };
+        let Listen::Refused { reason, .. } = Listen::decode(&refused.encode()).unwrap() else {
+            panic!("refused");
+        };
+        assert!(reason.starts_with("no mic") && reason.len() <= MAX_REASON);
+    }
+
+    #[test]
     fn status_text_is_cut_and_cleaned_so_it_always_decodes() {
         let status = Status {
             utterance: Some(1),
@@ -673,6 +799,7 @@ mod tests {
                 orientation: [0.0, 0.0, 0.0, 1.0],
             }),
             pointing_at: Some("crate".into()),
+            asked: Some(4),
             ..Capsule::default()
         };
         assert_eq!(Capsule::from_json(&capsule.to_json()), Some(capsule));

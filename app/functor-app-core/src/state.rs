@@ -574,6 +574,8 @@ pub enum Command {
     /// `AppState::functor_repo` (`None` forgets it), answering with
     /// `Event::FunctorRepo`.
     SetFunctorRepo { path: Option<String> },
+    /// Remember where the composer's mic records, app-wide.
+    SaveMic { setting: devices::MicSetting },
     /// Keep the context windows seen (`AppState::context_windows`).
     SaveContextWindows { windows: BTreeMap<String, u64> },
     /// Append a spoken request's stage times to the voice log (one line).
@@ -829,6 +831,11 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
                 Err(reason) => state.functor_repo_error = Some(reason),
             }
             (true, false)
+        }
+        Event::Client(ClientMsg::SetMic { setting }) => {
+            devices::set_mic(&mut state.devices, setting);
+            commands.push(Command::SaveMic { setting });
+            (true, true)
         }
         Event::Client(ClientMsg::SetReview { setting }) => {
             (set_review(&mut state, setting, &mut commands), true)
@@ -5109,6 +5116,16 @@ pub(crate) mod tests {
         let (s, _) = update(s, send(1, "again"));
         assert_eq!(s.activity[&1].context, Some(ContextFill { used: 950, window: 1000 }));
         assert_eq!(s.context_windows, windows);
+    }
+
+    #[test]
+    fn the_mic_setting_is_remembered_and_names_the_mic() {
+        use crate::devices::{MicSetting, VoiceInput};
+        let (s, commands) = update(state(), client(ClientMsg::SetMic { setting: MicSetting::Headset }));
+        assert_eq!(s.devices.mic, MicSetting::Headset);
+        assert_eq!(s.devices.voice_input, VoiceInput::NoHeadset);
+        assert!(commands.contains(&Command::SaveMic { setting: MicSetting::Headset }));
+        assert!(commands.contains(&broadcast(&s)));
     }
 
     #[test]
