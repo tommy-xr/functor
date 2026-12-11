@@ -56,6 +56,22 @@ pub fn resolve(path: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// The Functor checkout `path` names ([`resolve`]): a git work tree that
+/// carries the apply-feedback skill a run is pointed at.
+pub fn functor_repo(path: &str, home: Option<&Path>) -> Result<PathBuf, String> {
+    let dir = resolve(path, home)?;
+    if !dir.join(".git").exists() {
+        return Err("it is not a git checkout".to_string());
+    }
+    if !dir.join(crate::agent::FEEDBACK_SKILL).is_file() {
+        return Err(format!(
+            "it is not a Functor checkout with {} (pull a newer one)",
+            crate::agent::FEEDBACK_SKILL
+        ));
+    }
+    Ok(dir)
+}
+
 /// Up to [`MAX_SUGGESTIONS`] directories completing `path`, sorted: those
 /// in its parent whose names start with its last part (ignoring case), or
 /// all of a directory named with a trailing separator. Hidden ones are left
@@ -217,6 +233,23 @@ mod tests {
             resolve(&s(&root.join("file.txt")), None),
             Err("it is not a folder".to_string())
         );
+    }
+
+    /// A Functor checkout is a git work tree (a worktree's `.git` is a file)
+    /// that carries the apply-feedback skill.
+    #[test]
+    fn a_functor_repo_is_a_git_checkout_with_the_skill() {
+        let skill = crate::agent::FEEDBACK_SKILL;
+        let (_tmp, root) = tree(&["plain/", "bare/.git/", &format!("ok/{skill}"), "ok/.git/"]);
+        std::fs::create_dir_all(root.join("wt").join(skill).parent().unwrap()).unwrap();
+        std::fs::write(root.join("wt").join(skill), "").unwrap();
+        std::fs::write(root.join("wt/.git"), "gitdir: /x").unwrap();
+        assert_eq!(functor_repo("~/ok", Some(&root)), Ok(root.join("ok")));
+        assert_eq!(functor_repo(&root.join("wt").to_string_lossy(), None), Ok(root.join("wt")));
+        assert_eq!(functor_repo("~/plain", Some(&root)), Err("it is not a git checkout".into()));
+        let old = functor_repo("~/bare", Some(&root)).unwrap_err();
+        assert!(old.starts_with("it is not a Functor checkout with .claude/"), "{old}");
+        assert_eq!(functor_repo("~/nope", Some(&root)), Err("it does not exist".into()));
     }
 
     #[test]

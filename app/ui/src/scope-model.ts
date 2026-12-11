@@ -37,6 +37,11 @@ export const LIMITS_NOTE =
   "The app's own limits apply at every level: edits inside the open folder; outside it, only what your settings allow. Allow rules and hooks come " +
   "only with the settings that hold them, so a shell command your settings allow is denied at a level that leaves them out.";
 
+/** What setting `functor_repo` lets an agent do, and what it does unset. */
+export const FUNCTOR_REPO_HELP =
+  "Set, the agent may change Functor itself when a request needs it: on a branch in a new worktree of this checkout, " +
+  "never main. Unset, it says when a request needs a Functor change. For every project.";
+
 /** Codex has no way to leave out the user's own instructions and skills. */
 export const CODEX_NOTE = "Codex always reads your own instructions and skills: it cannot leave them out.";
 

@@ -122,6 +122,12 @@ pub struct AppState {
     pub layouts: BTreeMap<String, Layout>,
     /// Recent projects, most recent first; kept for the app, not the folder.
     pub recents: Vec<Recent>,
+    /// A Functor checkout, app-wide: set, runs may change Functor itself
+    /// there too, as the apply-feedback skill says; unset, they say when a
+    /// request needs that.
+    pub functor_repo: Option<String>,
+    /// Why the last `functor_repo` asked for was not taken; cleared by the next.
+    pub functor_repo_error: Option<String>,
     /// The context window of each harness and model seen (`activity::window_key`),
     /// app-wide: it arrives only as a run ends, so is kept for the next.
     #[serde(skip)]
@@ -297,6 +303,8 @@ impl AppState {
             can_review: false,
             layouts,
             recents: Vec::new(),
+            functor_repo: None,
+            functor_repo_error: None,
             context_windows: BTreeMap::new(),
             native_picker: false,
             open_error: None,
@@ -365,6 +373,11 @@ pub enum Event {
     Picked {
         path: Option<String>,
         parent: bool,
+    },
+    /// The shell's `SetFunctorRepo`: the checkout as remembered (`None`:
+    /// forgotten), or why it was not taken.
+    FunctorRepo {
+        result: Result<Option<String>, String>,
     },
     /// `functor init --list --json`'s templates, or why there are none.
     Templates {
@@ -557,6 +570,10 @@ pub enum Command {
     ListDirs { path: String },
     /// Remember the recent projects, app-wide.
     SaveRecents { recents: Vec<Recent> },
+    /// Check `path` is a Functor checkout and remember it as
+    /// `AppState::functor_repo` (`None` forgets it), answering with
+    /// `Event::FunctorRepo`.
+    SetFunctorRepo { path: Option<String> },
     /// Keep the context windows seen (`AppState::context_windows`).
     SaveContextWindows { windows: BTreeMap<String, u64> },
     /// Append a spoken request's stage times to the voice log (one line).
@@ -657,6 +674,8 @@ pub struct RunSpec {
     pub message: String,
     /// The agent session to continue; `None` starts one.
     pub resume: Option<String>,
+    /// `AppState::functor_repo` as the run starts: also editable.
+    pub functor_repo: Option<PathBuf>,
     /// Snapshot the working tree before the agent starts, as the task's
     /// baseline: changes are tracked and the task has none yet.
     pub snapshot: bool,
@@ -794,6 +813,22 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         },
         Event::Client(ClientMsg::SetScope { scope }) => {
             (set_scope(&mut state, scope, &mut commands), true)
+        }
+        // Answered once the shell has checked it (`Event::FunctorRepo`).
+        Event::Client(ClientMsg::SetFunctorRepo { path }) => {
+            let path = path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+            commands.push(Command::SetFunctorRepo { path });
+            (false, false)
+        }
+        Event::FunctorRepo { result } => {
+            match result {
+                Ok(path) => {
+                    state.functor_repo = path;
+                    state.functor_repo_error = None;
+                }
+                Err(reason) => state.functor_repo_error = Some(reason),
+            }
+            (true, false)
         }
         Event::Client(ClientMsg::SetReview { setting }) => {
             (set_review(&mut state, setting, &mut commands), true)
@@ -1541,6 +1576,8 @@ fn opened(
         harnesses: _,
         can_review: _,
         recents: _,
+        functor_repo: _,
+        functor_repo_error: _,
         context_windows: _,
         native_picker: _,
         open_error: _,
@@ -2725,6 +2762,7 @@ fn start_run(state: &mut AppState, id: u64, commands: &mut Vec<Command>) {
         repo_root: root.clone(),
         message: prompt,
         resume: task.session_id.clone(),
+        functor_repo: state.functor_repo.as_ref().map(PathBuf::from),
         snapshot: tracks && task.baseline.is_none(),
         baseline: task.baseline.clone().filter(|_| tracks),
         attach,
@@ -4962,6 +5000,7 @@ pub(crate) mod tests {
                     repo_root: PathBuf::from("/repo"),
                     message: "  What is the count?\nAnd why?".to_string(),
                     resume: None,
+                    functor_repo: None,
                     snapshot: false,
                     baseline: None,
                     attach: None,
@@ -5074,6 +5113,30 @@ pub(crate) mod tests {
 
     /// D39: the project's level by default, a new task's own when it gives
     /// one, kept with the task; Codex always reads all of the user's setup.
+    #[test]
+    fn the_functor_repo_is_checked_by_the_shell_then_reaches_runs() {
+        // Blank forgets it; the shell checks and answers before anything changes.
+        let (s, commands) = update(state(), client(ClientMsg::SetFunctorRepo { path: Some("  ".into()) }));
+        assert_eq!(commands, vec![Command::SetFunctorRepo { path: None }]);
+        let set = client(ClientMsg::SetFunctorRepo { path: Some(" ~/functor ".into()) });
+        let (s, commands) = update(s, set);
+        assert_eq!(commands, vec![Command::SetFunctorRepo { path: Some("~/functor".into()) }]);
+        assert_eq!(s.functor_repo, None);
+        // Refused: the reason shows, the setting stays as it was.
+        let (s, commands) = update(s, Event::FunctorRepo { result: Err("not a checkout".into()) });
+        assert_eq!((s.functor_repo.as_deref(), s.functor_repo_error.as_deref()), (None, Some("not a checkout")));
+        assert!(commands.contains(&broadcast(&s)));
+        // Taken: new runs get it, and the error clears.
+        let taken = Event::FunctorRepo { result: Ok(Some("/u/functor".into())) };
+        let (s, _) = update(s, taken);
+        assert_eq!((s.functor_repo.as_deref(), s.functor_repo_error.as_deref()), (Some("/u/functor"), None));
+        let (_, commands) = update(s.clone(), new_task("make Ui.row wrap"));
+        assert_eq!(spec(&commands).functor_repo, Some(PathBuf::from("/u/functor")));
+        let (s, _) = update(s, Event::FunctorRepo { result: Ok(None) });
+        let (_, commands) = update(s, new_task("make Ui.row wrap"));
+        assert_eq!(spec(&commands).functor_repo, None);
+    }
+
     #[test]
     fn a_tasks_scope_is_its_own_else_the_projects_and_never_less_for_codex() {
         let task_with = |harness, scope| Event::NewTask {

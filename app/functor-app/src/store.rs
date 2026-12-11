@@ -4,8 +4,9 @@
 //! layout in `layout.json`, its review setting in `review.json` and its
 //! instruction scope in `scope.json` beside it, where home is
 //! `FUNCTOR_APP_HOME` or `~/.functor/app`; the recent projects, app-wide,
-//! in `<home>/recents.json`, and the agents' context windows in
-//! `<home>/context-windows.json`. Never inside the user's repo.
+//! in `<home>/recents.json`, the agents' context windows in
+//! `<home>/context-windows.json`, and the Functor checkout in
+//! `<home>/functor-repo.json`. Never inside the user's repo.
 //! Task ids are reserved in `<home>/task-ids/`, so app processes sharing a
 //! home never give two tasks one id. All of it is private to the user.
 
@@ -356,6 +357,20 @@ pub fn load_recents(home: &Path) -> Vec<Recent> {
 
 pub fn save_recents(home: &Path, recents: &[Recent]) -> io::Result<()> {
     save_json(&recents_file(home), &recents)
+}
+
+fn functor_repo_file(home: &Path) -> PathBuf {
+    home.join("functor-repo.json")
+}
+
+/// The Functor checkout as saved; none if the file is missing or unreadable.
+pub fn load_functor_repo(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(functor_repo_file(home)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+pub fn save_functor_repo(home: &Path, path: Option<&str>) -> io::Result<()> {
+    save_json(&functor_repo_file(home), &path)
 }
 
 fn context_windows_file(home: &Path) -> PathBuf {
@@ -827,6 +842,17 @@ mod tests {
         );
         std::fs::write(recents_file(&home), "{").unwrap();
         assert_eq!(load_recents(&home), vec![]);
+    }
+
+    #[test]
+    fn the_functor_repo_loads_back_and_is_forgotten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        assert_eq!(load_functor_repo(&home), None);
+        save_functor_repo(&home, Some("/u/functor")).unwrap();
+        assert_eq!(load_functor_repo(&home).as_deref(), Some("/u/functor"));
+        save_functor_repo(&home, None).unwrap();
+        assert_eq!(load_functor_repo(&home), None);
     }
 
     /// One project opened two ways — its own folder outside git, then its

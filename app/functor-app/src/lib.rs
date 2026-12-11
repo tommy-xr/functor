@@ -343,6 +343,13 @@ async fn app(
     state.native_picker = window.is_some();
     state.recents = store::load_recents(&home);
     state.context_windows = store::load_context_windows(&home);
+    // A checkout gone or changed since is not handed to runs; it says why.
+    if let Some(saved) = store::load_functor_repo(&home) {
+        match folders::functor_repo(&saved, std::env::home_dir().as_deref()) {
+            Ok(dir) => state.functor_repo = Some(dir.to_string_lossy().into_owned()),
+            Err(why) => state.functor_repo_error = Some(format!("{saved}: {why}")),
+        }
+    }
     // Before its first use: a problem starts nothing and is said (D40).
     let problem = cli.check().await;
     (state, _) = update(state, Event::CliChecked { problem });

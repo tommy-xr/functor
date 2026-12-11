@@ -1,0 +1,86 @@
+---
+name: apply-feedback
+description: >-
+  Decide where a change asked of a Functor app agent run belongs — the user's
+  game project, Functor itself, or both — and make it there: the project in
+  place, Functor on a branch in a new worktree of the checkout, never main.
+  Use only in a run the Functor desktop app started whose prompt names a
+  Functor checkout (`functor_repo`) and points here.
+---
+
+# apply-feedback
+
+The user asked for something while using a game built on Functor, by voice or
+by typing. Your working directory is their game project. `functor_repo` (named
+in your prompt) is a checkout of Functor itself: the engine, runtime, prelude,
+Functor Lang, CLI and the desktop app you are running in. Decide where the
+change belongs, then make it there.
+
+## 1. Where it belongs
+
+- **The project** — the game's `.fun` code, assets or `functor.json` can do
+  it. Most requests. Edit the project as usual; the game reloads by itself.
+- **Functor** — only the engine, prelude, language, CLI or app can do it:
+  a missing or broken API, a rendering or runtime bug, the app's or the
+  headset panel's own behaviour ("show the agent's conversation, not just
+  'working'"). Make it as in step 2.
+- **Both** — the user wants it now and the project can get close: make the
+  stopgap in the project now, and the proper fix in Functor as in step 2.
+
+When unsure, prefer the project. Read Functor's source in `functor_repo`
+freely to decide; reading changes nothing.
+
+## 2. A Functor change
+
+Never edit `functor_repo`'s own working tree or branch: the user may be
+working there. Never commit to, push to or merge into `main`.
+
+1. A new branch from `origin/main`, in a new worktree under the checkout's
+   `.worktrees/` (`<slug>`: 2–4 words of the request, kebab-case; add `-2` if
+   taken). Your sandbox writes only in the project and the checkout, never
+   under a `.claude/` folder: a skill there that should change too, name it
+   in the reply instead.
+
+   ```sh
+   git -C <functor_repo> fetch origin main
+   git -C <functor_repo> worktree add -b app/feedback-<slug> <functor_repo>/.worktrees/feedback-<slug> origin/main
+   ```
+
+2. Make the change in that worktree, following its `CLAUDE.md`. Add or update
+   a test that fails without the change.
+3. Run the narrowest tests that cover it, on the checkout's warm build (a
+   cold Functor build takes many minutes; never build the whole workspace):
+
+   ```sh
+   cargo test --manifest-path <worktree>/Cargo.toml --target-dir <functor_repo>/target -p <crate> <filter>
+   ```
+
+   Name any test you could not run here, and why.
+4. Commit on the branch, Conventional Commits style:
+
+   ```sh
+   git -C <worktree> add -A
+   git -C <worktree> commit -m "fix(<scope>): <what changed>"
+   ```
+
+Leave the branch local: do not push it.
+
+## 3. The reply
+
+Say where the change went.
+
+- **The project:** as usual.
+- **Functor:** what changed, the tests and their results, and the branch and
+  worktree. Say plainly that it does not change the running app, game or
+  headset until Functor is rebuilt or reinstalled, and what to run in the
+  worktree:
+  - engine, runtime, prelude, language or CLI: `npm run build:cli`, then
+    restart the game;
+  - the desktop app: `npm run app`;
+  - the headset: `npm run build:oculus:apk`, then install the APK
+    (the `vr-device-loop` skill).
+- **Both:** the stopgap, live now, then the Functor change as above.
+
+A spoken line, when asked for one, stays short and has no paths or commands:
+"I changed your game for now, and made the real fix in Functor on a branch;
+it takes effect once Functor is rebuilt."

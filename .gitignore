@@ -34,6 +34,8 @@ bin
 obj
 target
 .fastembed_cache/
+# The app agent's Functor branches (apply-feedback skill)
+.worktrees/
 
 # Output
 .ionide

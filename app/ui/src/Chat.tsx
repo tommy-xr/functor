@@ -428,6 +428,9 @@ export function ChatDock({
                 disabled={!state?.active}
                 onPick={setScopePick}
                 onDefault={(s) => send({ type: "set_scope", scope: s })}
+                functorRepo={state?.functor_repo ?? null}
+                functorRepoError={state?.functor_repo_error ?? null}
+                onFunctorRepo={(path) => send({ type: "set_functor_repo", path })}
               />
               <ReviewSettings state={state} online={online} onChange={(setting) => send({ type: "set_review", setting })} />
             </>

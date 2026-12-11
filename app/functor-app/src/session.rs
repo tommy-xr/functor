@@ -346,6 +346,13 @@ impl Driver {
                     eprintln!("functor-app: cannot save the recent projects: {e}");
                 }
             }
+            Command::SetFunctorRepo { path } => {
+                let (home, events) = (self.home.clone(), self.events.clone());
+                tokio::task::spawn_blocking(move || {
+                    let result = set_functor_repo(&home, path.as_deref());
+                    let _ = events.send(Event::FunctorRepo { result });
+                });
+            }
             Command::SaveContextWindows { windows } => {
                 if let Err(e) = crate::store::save_context_windows(&self.home, &windows) {
                     eprintln!("functor-app: cannot save the context windows: {e}");
@@ -767,6 +774,19 @@ async fn unload(tunnel: String) {
             }
         }
     }
+}
+
+/// `Event::FunctorRepo` for `path`: checked ([`crate::folders::functor_repo`])
+/// and saved as found, or forgotten when `None`.
+fn set_functor_repo(home: &Path, path: Option<&str>) -> Result<Option<String>, String> {
+    let found = path
+        .map(|p| crate::folders::functor_repo(p, std::env::home_dir().as_deref()))
+        .transpose()
+        .map_err(|why| format!("{}: {why}", path.unwrap_or_default()))?
+        .map(|dir| dir.to_string_lossy().into_owned());
+    crate::store::save_functor_repo(home, found.as_deref())
+        .map_err(|e| format!("cannot save it: {e}"))?;
+    Ok(found)
 }
 
 /// `Event::Opened` for request `id`, the folder `path` names, keeping what

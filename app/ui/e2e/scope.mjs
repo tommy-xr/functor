@@ -2,25 +2,31 @@
 // composer's control shows the project's level; a new task can read less,
 // and that level reaches the runner; the project's default is kept across a
 // restart; Codex offers only the full level, and says why; the review's
-// panel says it always runs isolated. Runs at 1440×900 and 700×900.
+// panel says it always runs isolated; the Functor checkout (functor_repo) is
+// refused until it is one, then reaches the runner as a second folder and is
+// kept across a restart. Runs at 1440×900 and 700×900.
 //
 //   npm run test:app-ui
 //
 // APP_UI_SHOTS=<dir> saves stills of the composer, the open panel (Claude,
 // Codex, and a task that keeps its level) and the review's panel, at both
 // widths.
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { ROOT, reopen, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors, watchExternal } from "./app.mjs";
+import { ROOT, git, reopen, requireBuilt, shot, startServer, stopServer, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const FIXTURE = `${ROOT}app/ui/e2e/fixtures/scope.jsonl`;
 const PHASE = { timeout: 10_000 };
 
 requireBuilt();
 
-/** The levels the fake agent was run at, as it logs them. Read by whole
- *  lines: stderr is unbuffered, so one logged line can arrive in pieces. */
+/** The levels the fake agent was run at, as it logs them, and its folders
+ *  (`seen.folders`). Read by whole lines: stderr is unbuffered, so one
+ *  logged line can arrive in pieces. */
 function setups(server) {
   const seen = [];
+  seen.folders = [];
   let rest = "";
   server.child.stderr.on("data", (d) => {
     const lines = (rest + d).split("\n");
@@ -28,9 +34,20 @@ function setups(server) {
     for (const line of lines) {
       const m = line.match(/\[fake agent\] setup: (\w+)/);
       if (m) seen.push(m[1]);
+      const f = line.match(/\[fake agent\] folders: (.*)$/);
+      if (f) seen.folders.push(JSON.parse(f[1]));
     }
   });
   return seen;
+}
+
+/** A git checkout carrying the apply-feedback skill, as a Functor one does. */
+function functorCheckout() {
+  const repo = realpathSync(tempDir("functor-app-e2e-functor-"));
+  mkdirSync(join(repo, ".claude/skills/apply-feedback"), { recursive: true });
+  writeFileSync(join(repo, ".claude/skills/apply-feedback/SKILL.md"), "# apply-feedback\n");
+  git(repo, "init", "-q", "-b", "main");
+  return repo;
 }
 
 async function scopeView(browser, width, height) {
@@ -40,6 +57,7 @@ async function scopeView(browser, width, height) {
   const page = await browser.newPage({ viewport: { width, height } });
   const errors = watchErrors(page);
   const external = watchExternal(page);
+  const app = watchState(page);
   const dock = page.locator(".chat");
   const input = dock.getByLabel("Message the agent");
   const toggle = dock.getByRole("button", { name: /^(Setup|Project only|Isolated)$/ });
@@ -86,6 +104,26 @@ async function scopeView(browser, width, height) {
     await newTask();
     await expect(toggle).toHaveText("Setup");
 
+    // The Functor checkout: refused until it is one, then a run's second folder.
+    const checkout = functorCheckout();
+    const repoField = panel.getByLabel(/^Functor repo/);
+    const reason = panel.locator(".reason");
+    await toggle.click();
+    await expect(repoField).toHaveValue("");
+    await repoField.fill(`${checkout}/nope`);
+    await repoField.press("Enter");
+    await expect(reason).toHaveText(`${checkout}/nope: it does not exist`);
+    await repoField.fill(checkout);
+    await repoField.press("Enter");
+    await expect(reason).toHaveCount(0);
+    await expect.poll(() => app.state?.functor_repo, PHASE).toBe(checkout);
+    await shot(page, `scope-functor-${width}`);
+    await page.keyboard.press("Escape");
+    await ask("Can Ui.row wrap?");
+    await expect.poll(() => seen.folders.at(-1)?.at(-1), PHASE).toBe(checkout);
+    await expect.poll(() => seen.folders.at(-1)?.length, PHASE).toBe(2);
+    await newTask();
+
     // The project's default, kept across a restart.
     await toggle.click();
     await panel.getByLabel("Project default").selectOption("project");
@@ -99,6 +137,17 @@ async function scopeView(browser, width, height) {
     await expect(toggle).toHaveText("Project only");
     await ask("And now?");
     await expect.poll(() => seen.at(-1), PHASE).toBe("Project");
+    // The checkout is app-wide and kept too; cleared, runs get one folder.
+    await expect.poll(() => seen.folders.at(-1)?.at(-1), PHASE).toBe(checkout);
+    await toggle.click();
+    await expect(repoField).toHaveValue(checkout);
+    await repoField.fill("");
+    await repoField.press("Enter");
+    await expect.poll(() => app.state?.functor_repo, PHASE).toBeNull();
+    await page.keyboard.press("Escape");
+    await newTask();
+    await ask("And without it?");
+    await expect.poll(() => seen.folders.at(-1)?.length, PHASE).toBe(1);
 
     // Codex: only the full level, and why.
     await newTask();
