@@ -35,9 +35,9 @@ const TRANSPARENT_DEBUG_ALPHA: f32 = 0.2;
 /// 4. Sprite passes — ordered orthographic, alpha-blended layers above 3D.
 ///
 /// Known MVP cost: a shell that calls `render_frame` more than once per game
-/// frame (stereo, one call per eye) re-renders the target passes each call —
-/// redundant work, and a *self-sampling* target sees the previous call's image
-/// (the other eye's) rather than the previous game frame's. Correct
+/// frame (stereo, one call per eye) re-renders the non-retained target passes
+/// each call — redundant work, and a *self-sampling* target sees the previous
+/// call's image (the other eye's) rather than the previous game frame's. Correct
 /// output per call; splitting target passes from the per-eye main pass is the
 /// eventual fix.
 pub fn render_frame(
@@ -212,9 +212,15 @@ frame — only the first declaration is rendered",
         }
     }
 
+    let stamp = asset_cache.settled_revision().map(|revision| (revision, debug_render_mode));
     let mut rendered = std::collections::HashSet::new();
     for pass in &frame.render_targets {
         if !rendered.insert(pass.target.id.as_str()) {
+            continue;
+        }
+        // A pass that would draw what the target shows is skipped (the
+        // other eye of a stereo pair, or an unchanged memoized pane).
+        if !scene_context.target_pass_due(&pass.target.id, &pass.frame, stamp) {
             continue;
         }
         if !pass.frame.render_targets.is_empty() {
@@ -319,6 +325,7 @@ are ignored — declare Frame.withUiTarget on the main frame",
             gl.bind_framebuffer(glow::FRAMEBUFFER, previous_fbo);
         }
         scene_context.finish_render_target_write(&pass.target.id);
+        scene_context.record_target_pass(&pass.target.id, &pass.frame, stamp);
     }
 
     // The light matrix is view-independent, so a stereo pair (one external

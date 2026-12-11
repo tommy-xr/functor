@@ -26,7 +26,10 @@ use crate::{
     },
     math::Angle,
     model::Model,
-    render_target::{warn_line, RenderTargetBuffers, RenderTargetDescriptor},
+    render_target::{
+        warn_line, PassStamp, RenderTargetBuffers, RenderTargetDescriptor, RetainedPass,
+        RETAINED_MAX_WAIT,
+    },
     shader::{Shader, ShaderType},
     shader_program::{ShaderProgram, UniformLocation},
     skybox::{
@@ -35,7 +38,7 @@ use crate::{
     },
     terrain_renderer::TerrainRenderer,
     texture::{RuntimeTexture, Texture2D, TextureData},
-    DebugRenderMode, RenderContext, RenderPass,
+    DebugRenderMode, Frame, RenderContext, RenderPass,
 };
 
 pub(crate) mod cull;
@@ -148,8 +151,12 @@ pub struct SceneContext {
     current_frame: Cell<u64>,
     // Render targets persist across frames/hot reloads, keyed by the target's
     // string id (the cross-frame identity). Buffers for ids a game stops
-    // declaring are kept until exit — TODO: evict.
+    // declaring are kept until exit — TODO: evict (a retained pass also pins
+    // its scene and frame until then).
     render_targets: RefCell<HashMap<String, RenderTargetBuffers>>,
+    // Changed retained target passes rendered in a frame id, `(frame, count)`:
+    // one a frame, so several panes changing at once spread over frames.
+    retained_renders: Cell<(u64, u32)>,
     render_target_warned: RefCell<HashSet<String>>,
     fallback_texture: RefCell<Option<glow::Texture>>,
     // Clamped, unmipmapped sampling for lightmaps, whatever their texture's
@@ -963,6 +970,7 @@ impl SceneContext {
             terrain_materials: RefCell::new(HashMap::new()),
             model_pipeline: asset::build_pipeline(Box::new(ModelPipeline)),
             render_targets: RefCell::new(HashMap::new()),
+            retained_renders: Cell::new((0, 0)),
             render_target_warned: RefCell::new(HashSet::new()),
             fallback_texture: RefCell::new(None),
             lightmap_sampler: Cell::new(None),
@@ -2020,6 +2028,44 @@ frame: correct, but each bind re-uploads (atlas {})",
     pub fn finish_render_target_write(&self, id: &str) {
         if let Some(buffers) = self.render_targets.borrow_mut().get_mut(id) {
             buffers.swap();
+        }
+    }
+
+    /// Whether target `id`'s pass must render `frame` this call. Not when it
+    /// would draw what the target already shows ([`RetainedPass`]). A changed
+    /// retained pass renders at most one a frame (both eyes of a stereo pair
+    /// share a frame id, so they agree); one put off waits at most
+    /// [`RETAINED_MAX_WAIT`] frames. Any other pass renders every call.
+    pub fn target_pass_due(&self, id: &str, frame: &Frame, stamp: Option<PassStamp>) -> bool {
+        let mut targets = self.render_targets.borrow_mut();
+        let Some(buffers) = targets.get_mut(id) else {
+            return true;
+        };
+        let Some(retained) = &buffers.retained else {
+            return true;
+        };
+        if retained.matches(frame, stamp) {
+            // Back to what it shows (e.g. a change undone): no longer waiting.
+            buffers.deferred_since = None;
+            return false;
+        }
+        let now = self.current_frame.get();
+        let (budget_frame, rendered) = self.retained_renders.get();
+        let rendered = if budget_frame == now { rendered } else { 0 };
+        let since = *buffers.deferred_since.get_or_insert(now);
+        if rendered == 0 || now.wrapping_sub(since) >= RETAINED_MAX_WAIT {
+            self.retained_renders.set((now, rendered + 1));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Note what target `id` now shows, after its pass rendered `frame`.
+    pub fn record_target_pass(&self, id: &str, frame: &Frame, stamp: Option<PassStamp>) {
+        if let Some(buffers) = self.render_targets.borrow_mut().get_mut(id) {
+            buffers.retained = RetainedPass::of(frame, stamp);
+            buffers.deferred_since = None;
         }
     }
 

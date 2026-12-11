@@ -101,6 +101,20 @@ pub enum MaterialDescription {
     },
 }
 
+impl MaterialDescription {
+    /// Whether it samples a render target's texture.
+    pub fn samples_render_target(&self) -> bool {
+        use MaterialDescription::*;
+        let target = |t: &TextureDescription| matches!(t, TextureDescription::RenderTarget(_));
+        match self {
+            Color(_) | Additive { .. } => false,
+            Texture(texture) | SpriteTexture { texture, .. } => target(texture),
+            Emissive { texture, .. } | Multiply { texture, .. } => texture.as_ref().is_some_and(target),
+            Lit { texture, normal_map, .. } => texture.iter().chain(normal_map).any(target),
+        }
+    }
+}
+
 /// How a blend material composes onto what is already drawn. Both are
 /// order-independent (`dst × src` and `dst + src` commute), so they need no
 /// sorting: after the opaque scene and the sky, every visible `Multiply`
