@@ -9,6 +9,8 @@ import {
   details,
   fixFor,
   mayOpen,
+  micOptions,
+  micPickable,
   secondsLeft,
   spacedCode,
   TYPING_IDLE_MS,
@@ -109,6 +111,29 @@ const onCable = (serial: string, state: Attached["state"]): Attached => ({
   state,
   pairing: false,
   pairable: state.state === "ready",
+});
+
+test("the mic picker names the mic each setting means now", () => {
+  const devices = (mic: Devices["mic"], voice_input: Devices["voice_input"], list: Device[] = []): Devices => ({
+    listening: null,
+    list,
+    requests: [],
+    headset: "not_paired",
+    adb: false,
+    attached: [],
+    mic,
+    voice_input,
+  });
+  const labels = (d: Devices) => micOptions(d).map((o) => o.label);
+  const quest = { kind: "headset", device: "ab", name: "Quest 3" } as const;
+  assert.deepEqual(labels(devices("auto", { kind: "mac" })), ["Auto · This computer", "This computer", "Headset · when worn"]);
+  assert.deepEqual(labels(devices("auto", quest)), ["Auto · Quest 3", "This computer", "Headset · when worn"]);
+  assert.deepEqual(labels(devices("headset", quest))[2], "Headset · Quest 3");
+  assert.deepEqual(labels(devices("headset", { kind: "no_headset" }))[2], "Headset · none worn");
+  // Nothing to pick until a headset is paired, unless already set.
+  assert.equal(micPickable(devices("auto", { kind: "mac" })), false);
+  assert.equal(micPickable(devices("auto", { kind: "mac" }, [device({ state: "away" })])), true);
+  assert.equal(micPickable(devices("mac", { kind: "mac" })), true);
 });
 
 test("a headset on the cable joins its paired card, or has its own", () => {

@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import type { Activity, AppState, Change, Decision, Destination, Harness, Item, Request, Routed, Scope, Task, Usage } from "./generated/protocol";
+import type { Activity, AppState, Change, Decision, Destination, Harness, Item, Request, Routed, Scope, Task, Usage, VoiceInput } from "./generated/protocol";
 import {
   atBottom,
   clip,
@@ -40,8 +40,7 @@ import { ReviewSettings } from "./ReviewSettings";
 import { ScopeSettings } from "./ScopeSettings";
 import { projectScope, taskScope } from "./scope-model";
 import type { Accepted, Conn, Notice, Send } from "./socket";
-import { transcribe } from "./socket";
-import { record, type Recording } from "./mic";
+import { record, recordOn, type Recording } from "./mic";
 import { Icon } from "./Icon";
 import { useMenu } from "./menu";
 import { destinations } from "./queue-model";
@@ -103,9 +102,16 @@ type MicStage = keyof typeof MIC_LABEL;
 
 /**
  * The composer's mic (D15): a click records, the next one transcribes it on
- * this machine and adds the words to the draft, for the user to send.
+ * this machine and adds the words to the draft, for the user to send. It
+ * records where `input` says: here, or on a worn headset (#1142), whose
+ * recording may also end by itself.
  */
-function useMic(draft: string, onDraft: (d: string) => void, onNotice: (reason: string) => void) {
+function useMic(
+  draft: string,
+  onDraft: (d: string) => void,
+  onNotice: (reason: string) => void,
+  input: VoiceInput | undefined,
+) {
   const [stage, setStage] = useState<MicStage>("idle");
   // The stage as clicks see it: set at once, so a second click cannot start twice.
   const now = useRef<MicStage>("idle");
@@ -114,6 +120,8 @@ function useMic(draft: string, onDraft: (d: string) => void, onNotice: (reason: 
     setStage(s);
   };
   const recording = useRef<Recording | null>(null);
+  // The mic a recording started on: it keeps it, whatever the setting says since.
+  const [using, setUsing] = useState<VoiceInput | undefined>(undefined);
   const mounted = useRef(true);
   // The draft as it is when the words arrive, not when recording began.
   const latest = useRef(draft);
@@ -126,15 +134,33 @@ function useMic(draft: string, onDraft: (d: string) => void, onNotice: (reason: 
     [],
   );
   const failed = (e: unknown) => onNotice(`The mic did not work: ${e instanceof Error ? e.message : String(e)}`);
+  // `r`'s words into the draft, once: stopped by a click or ended by itself.
+  const settle = async (r: Recording, words: () => Promise<string>) => {
+    if (recording.current !== r) return;
+    recording.current = null;
+    go("transcribing");
+    try {
+      const text = (await words()).trim();
+      if (!text) onNotice("Heard no words.");
+      else onDraft(latest.current.trim() ? `${latest.current.trimEnd()} ${text}` : text);
+    } catch (e) {
+      failed(e);
+    }
+    if (mounted.current) go("idle");
+  };
   const toggle = async () => {
     if (now.current === "idle") {
+      if (input?.kind === "no_headset") return;
+      setUsing(input);
       go("starting");
       try {
-        const r = await record();
+        const r = input?.kind === "headset" ? await recordOn(input.device) : await record();
         // Gone while the microphone was being granted: free it.
         if (!mounted.current) return r.cancel();
         recording.current = r;
         go("recording");
+        const ended = r.ended;
+        if (ended) ended.then(() => settle(r, () => ended), () => settle(r, () => ended));
       } catch (e) {
         failed(e);
         go("idle");
@@ -143,18 +169,19 @@ function useMic(draft: string, onDraft: (d: string) => void, onNotice: (reason: 
     }
     if (now.current !== "recording") return;
     const r = recording.current!;
-    recording.current = null;
-    go("transcribing");
-    try {
-      const text = (await transcribe(await r.stop())).trim();
-      if (!text) onNotice("Heard no words.");
-      else onDraft(latest.current.trim() ? `${latest.current.trimEnd()} ${text}` : text);
-    } catch (e) {
-      failed(e);
-    }
-    if (mounted.current) go("idle");
+    void settle(r, () => r.stop());
   };
-  return { stage, toggle };
+  return { stage, toggle, input: stage === "idle" ? input : using };
+}
+
+/** The mic button's words: which mic, while it matters. */
+function micLabel(stage: MicStage, input: VoiceInput | undefined): string {
+  if (input?.kind === "no_headset") return "Put on a linked headset to use its mic";
+  const name = input?.kind === "headset" ? input.name : null;
+  if (!name) return MIC_LABEL[stage];
+  if (stage === "idle") return `Speak a message on ${name}`;
+  if (stage === "starting") return `Asking ${name} to listen…`;
+  return MIC_LABEL[stage];
 }
 
 /**
@@ -1042,7 +1069,8 @@ function Composer({
   placeholder: string;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const mic = useMic(draft, onDraft, onNotice);
+  const mic = useMic(draft, onDraft, onNotice, state?.devices.voice_input);
+  const micText = micLabel(mic.stage, mic.input);
   // Grows with its text up to MAX_INPUT_PX.
   useLayoutEffect(() => {
     const el = input.current;
@@ -1120,13 +1148,14 @@ function Composer({
           <button
             type="button"
             className={`round round-plain${mic.stage === "recording" ? " recording" : ""}`}
-            aria-label={MIC_LABEL[mic.stage]}
-            title={MIC_LABEL[mic.stage]}
+            aria-label={micText}
+            title={micText}
             aria-pressed={mic.stage === "recording"}
-            disabled={mic.stage === "starting" || mic.stage === "transcribing"}
+            disabled={mic.stage === "starting" || mic.stage === "transcribing" || mic.input?.kind === "no_headset"}
             onClick={mic.toggle}
           >
-            <Icon name="mic" />
+            {/* The headset's glyph while its mic is the one. */}
+            <Icon name={mic.input?.kind === "headset" ? "devices" : "mic"} />
           </button>
         )}
         {running && (

@@ -52,6 +52,25 @@ export async function transcribe(pcm: Int16Array): Promise<string> {
   return ((await res.json()) as { text: string }).text;
 }
 
+/**
+ * The headset `device`'s mic for the composer: `start` resolves with the
+ * ask once it records; `text` with its words once its clip ends (by `stop`,
+ * or by itself); `stop`/`cancel` end it.
+ */
+export const headsetMic = {
+  start: async (device: string) => (await listenCall("", device)).ask as number,
+  text: async (device: string, ask: number) => (await listenCall("/text", device, ask)).text as string,
+  stop: (device: string, ask: number) => void listenCall("/stop", device, ask).catch(() => {}),
+  cancel: (device: string, ask: number) => void listenCall("/cancel", device, ask).catch(() => {}),
+};
+
+async function listenCall(path: string, device: string, ask?: number): Promise<Record<string, unknown>> {
+  const q = `token=${encodeURIComponent(TOKEN)}&device=${encodeURIComponent(device)}${ask === undefined ? "" : `&ask=${ask}`}`;
+  const res = await fetch(`/listen${path}?${q}`, { method: "POST" });
+  if (!res.ok) throw new Error((await res.text()) || `the app answered ${res.status}`);
+  return res.status === 204 ? {} : res.json();
+}
+
 function takeToken(): string {
   const injected = (window as { functorToken?: string }).functorToken;
   if (injected) return injected;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { AppState, Attached, Device, PairRequest } from "./generated/protocol";
+import type { AppState, Attached, Device, Devices, MicSetting, PairRequest } from "./generated/protocol";
 import type { Send } from "./socket";
+import { Icon } from "./Icon";
 import {
   CABLE_ROW,
   cableFor,
@@ -9,6 +10,8 @@ import {
   clock,
   details,
   fixFor,
+  micOptions,
+  micPickable,
   pairedWith,
   secondsLeft,
   spacedCode,
@@ -43,8 +46,39 @@ export function DevicesPane({ state, online, send }: { state: AppState | null; o
       {list.length === 0 && requests.length === 0 && loose.length === 0 && (
         <NoDevices listening={devices?.listening ?? null} adb={devices?.adb ?? false} />
       )}
+      {state?.speech && devices && micPickable(devices) && <MicCard devices={devices} online={online} send={send} />}
       {state?.router && state.active && <SpeechCard state={state} online={online} send={send} />}
     </aside>
+  );
+}
+
+/** Which mic the chat's composer records from, app-wide; each choice names the mic it means now. */
+function MicCard({ devices, online, send }: { devices: Devices; online: boolean; send: Send }) {
+  return (
+    <section className="card device-card" data-testid="mic-card" aria-label="Microphone">
+      <div className="device-head">
+        <span className="device-name">Microphone</span>
+      </div>
+      <span className="switcher">
+        <select
+          aria-label="The composer's microphone"
+          value={devices.mic}
+          disabled={!online}
+          onChange={(e) => send({ type: "set_mic", setting: e.target.value as MicSetting })}
+        >
+          {micOptions(devices).map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <Icon name="chevron" />
+      </span>
+      <p className="hint">
+        The chat&apos;s mic records on a linked headset while you wear it, and on this computer otherwise. The headset shows when it
+        listens.
+      </p>
+    </section>
   );
 }
 

@@ -7,7 +7,8 @@
 // a_spoken_clip`). The composer's mic (D15) records (a tone standing in
 // for the microphone), is transcribed by the app (its fake transcriber) and puts
 // the words in the draft, unsent; an app without speech-to-text shows no
-// mic. Runs at 1440×900 and 700×900.
+// mic. With a stub headset worn, the mic records on it (#1142) and says so.
+// Runs at 1440×900 and 700×900.
 //
 //   npm run test:app-ui
 //
@@ -15,9 +16,10 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { ROOT, reopen, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
+import { ROOT, reopen, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
 
 const PROJECT = tempProject("examples/counter");
+const WAV = `${ROOT}app/functor-stt/fixtures/jump-twice-as-high.wav`;
 const FAIL = `${ROOT}app/ui/e2e/fixtures/fail.jsonl`;
 const SAID = "Make the ball red";
 const CONTEXT = 'at frame 1234 (20.5 s in), pointing at "ball"';
@@ -130,12 +132,88 @@ async function mic(browser, width, height) {
   }
 }
 
+/**
+ * The composer's mic on a worn headset (#1142): a stub headset that opens
+ * its mic for the desktop is picked by Auto while worn; the words go into
+ * the draft, not a request; taken off, this computer's mic; Headset with
+ * none worn has no mic to press.
+ */
+async function headsetMic(browser, width, height) {
+  const HEARD = "jump twice as high";
+  process.env.FUNCTOR_APP_FAKE_TRANSCRIPT = HEARD;
+  const server = await startServer(0, { dir: PROJECT, fakeAgent: FAIL, deviceLink: true });
+  delete process.env.FUNCTOR_APP_FAKE_TRANSCRIPT;
+  const page = await browser.newPage({ viewport: { width, height } });
+  const app = watchState(page);
+  const errors = watchErrors(page);
+  const dock = page.locator(".chat");
+  const devices = page.getByRole("complementary", { name: "Devices" });
+  const picker = devices.getByLabel("The composer's microphone");
+  const picked = () => picker.evaluate((s) => s.selectedOptions[0].textContent);
+  try {
+    await page.goto(server.url);
+    const input = dock.getByLabel("Message the agent");
+    await expect(input).toBeEnabled();
+    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Devices" }).click();
+    // Nothing to pick before a headset is paired.
+    await expect(devices).toBeVisible();
+    await expect(picker).toHaveCount(0);
+    const quest = stub(server.link, tempDir("functor-stub-"), "Quest 3", ["--mic", WAV]);
+    await quest.line("code ");
+    await page.getByTestId("pair-prompt").getByRole("button", { name: "Allow" }).click();
+    await quest.line("linked ");
+    // Worn: Auto means its mic, and the composer's mic says so.
+    await expect.poll(picked).toBe("Auto · Quest 3");
+    await shot(page, `voice-headset-setting-${width}`);
+    const speak = dock.getByRole("button", { name: "Speak a message on Quest 3" });
+    await expect(speak).toBeEnabled();
+    await shot(page, `voice-headset-mic-${width}`);
+
+    await input.fill("Then");
+    await speak.click();
+    await quest.line("listen start 1");
+    const done = dock.getByRole("button", { name: "Stop and transcribe" });
+    await expect(done).toHaveAttribute("aria-pressed", "true");
+    await shot(page, `voice-headset-recording-${width}`);
+    await done.click();
+    await quest.line("listen stop 1");
+    // Into the draft, unsent; the headset's toast shows the words, then clears.
+    await expect(input).toHaveValue(`Then ${HEARD}`);
+    await quest.line(`voice 1001 transcribed ${HEARD}`);
+    await quest.line("voice 1001 idle");
+    await expect(dock.locator(".msg-user")).toHaveCount(0);
+    await expect(dock.getByTestId("request")).toHaveCount(0);
+
+    // Taken off: this computer's mic.
+    const tunnel = app.state.devices.list[0].tunnel;
+    await fetch(`${tunnel}/stub-worn`, { method: "POST", body: "0" });
+    await expect.poll(picked).toBe("Auto · This computer");
+    await expect(dock.getByRole("button", { name: "Speak a message", exact: true })).toBeEnabled();
+    // Headset with none worn: no mic to press, and it says why.
+    await picker.selectOption("headset");
+    await expect.poll(picked).toBe("Headset · none worn");
+    const none = dock.getByRole("button", { name: "Put on a linked headset to use its mic" });
+    await expect(none).toBeDisabled();
+    await shot(page, `voice-headset-none-${width}`);
+    await fetch(`${tunnel}/stub-worn`, { method: "POST", body: "1" });
+    await expect.poll(picked).toBe("Headset · Quest 3");
+    await picker.selectOption("auto");
+    await quest.stop();
+    expect(errors).toEqual([]);
+  } finally {
+    await page.close();
+    stopServer(server);
+  }
+}
+
 const browser = await chromium.launch();
 try {
   await spoken(browser, 1440, 900);
   await spoken(browser, 700, 900);
   await mic(browser, 1440, 900);
   await mic(browser, 700, 900);
+  await headsetMic(browser, 1440, 900);
+  await headsetMic(browser, 700, 900);
   console.log("voice: ok");
 } finally {
   await browser.close();

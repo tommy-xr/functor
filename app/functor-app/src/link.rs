@@ -484,13 +484,13 @@ impl Hub {
     pub async fn ask_mic(&self, device: &str) -> Result<u64, String> {
         let (link, ask) = {
             let mut s = self.0.state.lock().unwrap();
-            s.next_ask += 1;
             let link = (s.conns.values())
                 .find(|c| c.linked.as_deref() == Some(device) && c.mic.is_some())
-                .map(|c| c.cmds.clone());
+                .map(|c| c.cmds.clone())
+                .ok_or("The headset is not linked, or its app cannot listen for this computer")?;
+            s.next_ask += 1;
             (link, s.next_ask)
         };
-        let link = link.ok_or("The headset is not linked, or its app cannot listen for this computer")?;
         let (started, rx) = oneshot::channel();
         let _ = link.send(ConnCmd::Listen { ask, started });
         match tokio::time::timeout(LISTEN_START, rx).await {
