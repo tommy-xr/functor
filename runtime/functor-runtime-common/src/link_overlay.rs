@@ -48,6 +48,8 @@ pub struct Gestures {
     menu_spent: bool,
     /// A short press to hand the game on its next step.
     tap: bool,
+    /// This press began as the game's (`game` when it went down).
+    menu_game: bool,
     a: bool,
     b: bool,
 }
@@ -78,8 +80,9 @@ impl Gestures {
         });
         let pressed = |was: &mut bool, is: bool| !std::mem::replace(was, is) && is;
         let (a, b) = (pressed(&mut self.a, a), pressed(&mut self.b, b));
-        if menu {
-            self.menu_since.get_or_insert(now);
+        if menu && self.menu_since.is_none() {
+            self.menu_since = Some(now);
+            self.menu_game = game;
         }
         let held = self
             .menu_since
@@ -100,10 +103,17 @@ impl Gestures {
         }
         if menu && !spent && held >= HOLD {
             self.menu_spent = true;
+            // The panel opens over the game: an earlier tap is not its.
+            self.tap = false;
             return Some(Gesture::Panel);
         }
         // Decided on release: the game never sees the start of a hold.
         if !released || spent {
+            return None;
+        }
+        // Settled when it went down: a press begun over the panel does not
+        // become the game's as B closes it, nor a game's toggle the panel.
+        if game != self.menu_game {
             return None;
         }
         if game && held < HOLD {
@@ -1143,6 +1153,26 @@ mod tests {
         let mut g = Gestures::default();
         tap(&mut g);
         g.step(Some(&xr(false, false, false)), false, false, t + short);
+        assert!(!game_menu(&mut g, true));
+    }
+
+    #[test]
+    fn a_press_keeps_the_owner_it_began_with() {
+        let t = Instant::now();
+        let short = Duration::from_millis(100);
+        let mut g = Gestures::default();
+        // Begun over the open panel, released after B closed it.
+        assert_eq!(g.step(Some(&xr(true, false, false)), false, false, t), None);
+        assert_eq!(g.step(Some(&xr(false, false, false)), false, true, t + short), None);
+        assert!(!game_menu(&mut g, true));
+        // A tap not yet handed over when a hold opens the panel is dropped.
+        g.step(Some(&xr(true, false, false)), false, true, t);
+        g.step(Some(&xr(false, false, false)), false, true, t + short);
+        g.step(Some(&xr(true, false, false)), false, true, t + short);
+        assert_eq!(
+            g.step(Some(&xr(true, false, false)), false, true, t + short + HOLD),
+            Some(Gesture::Panel)
+        );
         assert!(!game_menu(&mut g, true));
     }
 
