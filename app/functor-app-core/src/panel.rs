@@ -263,7 +263,8 @@ pub fn panel(state: &AppState, device: &str) -> Panel {
 }
 
 /// This headset's latest spoken request still followed by the app: queued
-/// (processing, where it went), then the agent's stance and doing.
+/// (processing, where it went), then the agent's step: its running call,
+/// else its words while they are the latest, else thinking.
 // Until the app keeps one progress record per request (D43), the voice jobs
 // are what the core knows; the steps before (received, transcribed) and the
 // outcome are the voice status's.
@@ -285,20 +286,33 @@ fn progress(state: &AppState, device: &str) -> Option<Progress> {
             detail: routed(task),
             failed: false,
         },
-        Some(_) => {
-            let activity = state.activity.get(&task.id);
-            let stance = activity.map_or(Stance::Thinking, |a| a.stance);
-            let doing = activity_line(activity);
+        Some(run) => {
+            // Its running call (or the game it holds paused), else its words.
+            let call = state.activity.get(&task.id).and_then(|a| match a.game_paused {
+                true => Some(GAME_PAUSED.to_string()),
+                false => a.calls.first().map(|c| c.label.clone()),
+            });
+            let says = || says(&task.transcript, run).map(|s| format!("says: {s}"));
             Progress {
                 step: Step::Agent,
-                detail: match (stance, doing.is_empty()) {
-                    (Stance::Thinking, _) | (_, true) => "thinking".to_string(),
-                    (_, false) => format!("working: {doing}"),
-                },
+                detail: call.or_else(says).unwrap_or_else(|| "thinking".to_string()),
                 failed: false,
             }
         }
     })
+}
+
+/// Run `run`'s latest item when it is the agent's words, written whole:
+/// their headline ("I can only change this game").
+fn says(items: &[Item], run: u64) -> Option<String> {
+    let last = (items.iter().skip(run as usize + 1))
+        .take_while(|i| !matches!(i, Item::User { .. }))
+        .filter(|i| !matches!(i, Item::Usage { .. } | Item::Walkthrough { .. }))
+        .last()?;
+    match last {
+        Item::Agent { text, partial: false } => crate::reply::headline(&without_code(text)),
+        _ => None,
+    }
 }
 
 /// `task`'s latest [`SAID`] items. Each run of tool calls is one step line

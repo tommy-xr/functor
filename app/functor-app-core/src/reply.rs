@@ -65,6 +65,14 @@ pub fn spoken(items: &[Item], run: u64, stage: &Stage, review: bool) -> Option<S
     }
 }
 
+/// A reply's headline, as the headset's toast and panel show it: its first
+/// line (the line for the ear without its mark), cut short.
+pub(crate) fn headline(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = strip_mark(line).filter(|s| !s.is_empty()).unwrap_or(line);
+    Some(crate::activity::cut(line))
+}
+
 /// `line` after its `Spoken:` mark, whatever its case or emphasis
 /// (`**Spoken:**`, `**Spoken**:`, `*Spoken:*`).
 pub(crate) fn strip_mark(line: &str) -> Option<&str> {
