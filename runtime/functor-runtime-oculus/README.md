@@ -186,6 +186,11 @@ but not linked, holding shows "Not connected to a desktop".
   toast says so and the next hold talks (no restart). Still not allowed, a
   hold says how to allow it in Settings. A microphone failure names the step
   and AAudio's result (`Microphone read: AAUDIO_ERROR_DISCONNECTED`).
+- While worn (the session focused), the headset is also the desktop chat's
+  microphone (D50): it tells the desktop on the link whenever that changes,
+  and opens the microphone when the composer asks, with the same toast. The
+  words go to the desktop's draft, not to a request. Holding to talk, or
+  taking the headset off, drops the composer's recording.
 - `/state.link.voice` reports the toast. `npm run test:quest-voice` drives it
   on an attached Quest against a stub desktop, with injected presses (under
   `debug.functor.pair_input`): first with a 440 Hz test tone instead of the
