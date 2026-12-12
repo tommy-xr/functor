@@ -1067,6 +1067,27 @@ not just 'working'") could only be refused: a run is scoped to the project.
   app, game or headset until Functor is rebuilt or reinstalled; the reply
   says so, and what to run.
 
+### D50 — the worn headset's mic is the chat's mic
+
+*2026-12-11. Extends D15, D41, D43.*
+
+With a headset on, the user may be across the room from the Mac, so the
+chat's mic records on the headset instead.
+
+- **The setting:** Auto (default), This computer, or Headset, app-wide, in
+  the Devices pane. Auto uses a linked headset's mic while its session is
+  focused (worn), else this computer's. Headset never uses this computer's:
+  with none worn the mic button is off and says why.
+- **Which mic shows:** each choice names the mic it means now ("Auto ·
+  Quest 3"), and the chat's mic button shows the headset's glyph and its
+  name while the headset's mic is the one.
+- **The words go to the composer,** as a recording made here does: added to
+  the draft, unsent. Not a spoken request (D29): the user started it from
+  the composer, to edit and send.
+- **The headset shows its usual listening toast** while it records, then
+  the words as heard.
+- **Out of scope:** the headset as a system audio input for other apps.
+
 ## Open
 
 - In-headset agent presence (the original's open issues) — after M4.

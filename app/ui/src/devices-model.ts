@@ -2,7 +2,23 @@
 // pill and the card say the same), its one fix, the code as people read it,
 // and when the pairing prompt may open.
 
-import type { Attached, Device, Devices, Headset, HeadsetPairing, PairRequest } from "./generated/protocol";
+import type { Attached, Device, Devices, Headset, HeadsetPairing, MicSetting, PairRequest } from "./generated/protocol";
+
+/** The composer's mic picker: each setting's label names the mic it means now. */
+export function micOptions(devices: Devices): { value: MicSetting; label: string }[] {
+  // As `voice_input` picks: the first connected headset that is worn.
+  const worn = devices.list.find((d) => d.state.state === "connected" && d.state.mic === "worn")?.name;
+  return [
+    { value: "auto", label: `Auto · ${worn ?? "This computer"}` },
+    { value: "mac", label: "This computer" },
+    { value: "headset", label: `Headset · ${worn ?? "none worn"}` },
+  ];
+}
+
+/** The picker shows once a headset is paired, or the setting is not the default. */
+export function micPickable(devices: Devices): boolean {
+  return devices.mic !== "auto" || devices.list.some((d) => d.paired);
+}
 
 /** The title pill's and the cards' word for each state. */
 export const WORDS: Record<Headset, string> = {

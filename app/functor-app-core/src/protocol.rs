@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::changes::FileDiff;
 use crate::creation::{NewProjectRequest, Plan};
+use crate::devices::MicSetting;
 use crate::layout::LayoutOp;
 use crate::review::ReviewSetting;
 use crate::tasks::{Harness, Item, Scope};
@@ -102,6 +103,11 @@ pub enum ClientMsg {
     /// refused (`AppState::functor_repo_error`).
     SetFunctorRepo {
         path: Option<String>,
+    },
+    /// Where the composer's mic records (`Devices::mic`), app-wide;
+    /// remembered.
+    SetMic {
+        setting: MicSetting,
     },
     /// How the active project's changes are reviewed (D31); remembered.
     SetReview {

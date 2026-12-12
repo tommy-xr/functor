@@ -36,6 +36,10 @@ pub struct Devices {
     pub adb: bool,
     /// Headsets on a USB cable, as adb lists them.
     pub attached: Vec<Attached>,
+    /// Which microphone the composer records from, app-wide; remembered.
+    pub mic: MicSetting,
+    /// The microphone that setting means now ([`voice_input`]).
+    pub voice_input: VoiceInput,
     /// The link has said what is paired ([`LinkEvent::Started`]).
     #[serde(skip)]
     #[cfg_attr(feature = "ts", ts(skip))]
@@ -156,6 +160,9 @@ pub enum DeviceState {
         loading: Vec<String>,
         /// The last ping's round trip.
         latency_ms: Option<u64>,
+        /// Its microphone for the composer, as its link last said.
+        #[serde(default)]
+        mic: HeadsetMic,
     },
     /// It cannot work with this app until one of them is updated (seen at
     /// `since`).
@@ -175,6 +182,70 @@ pub enum LinkKind {
     Wifi,
     /// Over adb: a second way to link (task 2.4).
     Cable,
+}
+
+/// A linked headset's microphone, for the desktop's composer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum HeadsetMic {
+    /// Its app does not open its mic for the desktop (one from before).
+    #[default]
+    Unavailable,
+    /// It would, but nobody wears it (its session is not focused).
+    NotWorn,
+    Worn,
+}
+
+/// Where the composer's mic records.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MicSetting {
+    /// A linked headset's while it is worn, else this computer's.
+    #[default]
+    Auto,
+    /// This computer's.
+    Mac,
+    /// A worn headset's, never this computer's.
+    Headset,
+}
+
+/// The microphone the composer records from now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VoiceInput {
+    /// This computer's.
+    #[default]
+    Mac,
+    /// `device`'s, asked for over its link.
+    Headset { device: String, name: String },
+    /// The setting asks for a headset and none linked is worn.
+    NoHeadset,
+}
+
+/// What `devices.mic` means now: with `Auto` or `Headset`, the first
+/// linked headset that is worn; else this computer, or none for `Headset`.
+pub fn voice_input(devices: &Devices) -> VoiceInput {
+    let worn = devices.list.iter().find(|d| {
+        matches!(d.state, DeviceState::Connected { mic: HeadsetMic::Worn, .. })
+    });
+    match (devices.mic, worn) {
+        (MicSetting::Mac, _) => VoiceInput::Mac,
+        (_, Some(d)) => VoiceInput::Headset {
+            device: d.id.clone(),
+            name: d.name.clone(),
+        },
+        (MicSetting::Auto, None) => VoiceInput::Mac,
+        (MicSetting::Headset, None) => VoiceInput::NoHeadset,
+    }
+}
+
+/// The composer's mic is now `setting`.
+pub fn set_mic(devices: &mut Devices, setting: MicSetting) {
+    devices.mic = setting;
+    refresh(devices);
 }
 
 /// Which app needs the update.
@@ -259,6 +330,11 @@ pub enum LinkEvent {
     Latency {
         conn: u64,
         ms: u64,
+    },
+    /// `conn`'s headset opens its mic for the composer; `worn` or not.
+    Mic {
+        conn: u64,
+        worn: bool,
     },
     /// `conn` closed: cleanly (`lost: None`) or with why it failed.
     Disconnected {
@@ -571,6 +647,7 @@ pub fn on_link(devices: &mut Devices, event: LinkEvent, now: u64) -> (bool, Vec<
                         project: None,
                         loading: Vec::new(),
                         latency_ms: None,
+                        mic: HeadsetMic::Unavailable,
                     },
                 };
                 d.name = name;
@@ -610,6 +687,14 @@ pub fn on_link(devices: &mut Devices, event: LinkEvent, now: u64) -> (bool, Vec<
                 devices.by_conn(conn).map(|d| &mut d.state)
             {
                 *latency_ms = Some(ms);
+            }
+        }
+        LinkEvent::Mic { conn, worn } => {
+            if let Some(DeviceState::Connected { mic, .. }) = devices.by_conn(conn).map(|d| &mut d.state) {
+                *mic = match worn {
+                    true => HeadsetMic::Worn,
+                    false => HeadsetMic::NotWorn,
+                };
             }
         }
         LinkEvent::Disconnected { conn, lost } => {
@@ -710,9 +795,11 @@ pub fn on_link(devices: &mut Devices, event: LinkEvent, now: u64) -> (bool, Vec<
     (*devices != before, commands)
 }
 
-/// The state derived from the rest: the title word, what can pair by cable.
+/// The state derived from the rest: the title word, the composer's mic,
+/// what can pair by cable.
 fn refresh(devices: &mut Devices) {
     devices.headset = headset(devices);
+    devices.voice_input = voice_input(devices);
     let pairable: Vec<bool> = devices
         .attached
         .iter()
@@ -910,6 +997,48 @@ mod tests {
         ));
     }
 
+    /// Auto: the headset's mic while it is worn, else this computer's;
+    /// Headset: never this computer's; an older headset is never asked.
+    #[test]
+    fn the_composer_records_from_a_worn_headset_as_the_setting_says() {
+        let mic = |d: &mut Devices, conn: u64, worn: bool| on_link(d, LinkEvent::Mic { conn, worn }, 3).0;
+        let headset = VoiceInput::Headset {
+            device: "b".into(),
+            name: "Quest 3".into(),
+        };
+        let mut d = started(&["a", "b"]);
+        assert_eq!(d.voice_input, VoiceInput::Mac);
+        // Linked from an app from before: this computer's.
+        connect(&mut d, 1, "a", "0.1.0", 1);
+        connect(&mut d, 2, "b", "0.1.0", 1);
+        assert_eq!(d.voice_input, VoiceInput::Mac);
+        assert!(mic(&mut d, 2, false));
+        assert!(matches!(state(&d, "b"), DeviceState::Connected { mic: HeadsetMic::NotWorn, .. }));
+        assert_eq!(d.voice_input, VoiceInput::Mac);
+        // Put on: its mic; taken off: this computer's again.
+        mic(&mut d, 2, true);
+        assert_eq!(d.voice_input, headset);
+        mic(&mut d, 2, false);
+        assert_eq!(d.voice_input, VoiceInput::Mac);
+        // Headset: none worn is none, never this computer's.
+        set_mic(&mut d, MicSetting::Headset);
+        assert_eq!(d.voice_input, VoiceInput::NoHeadset);
+        mic(&mut d, 2, true);
+        assert_eq!(d.voice_input, headset);
+        // This computer, worn or not.
+        set_mic(&mut d, MicSetting::Mac);
+        assert_eq!(d.voice_input, VoiceInput::Mac);
+        // Its link drops: gone with it; a new link starts unknown.
+        set_mic(&mut d, MicSetting::Auto);
+        on_link(&mut d, LinkEvent::Disconnected { conn: 2, lost: None }, 4);
+        assert_eq!(d.voice_input, VoiceInput::Mac);
+        connect(&mut d, 3, "b", "0.1.0", 5);
+        assert!(matches!(state(&d, "b"), DeviceState::Connected { mic: HeadsetMic::Unavailable, .. }));
+        // Another connection's word is not its.
+        assert!(!mic(&mut d, 2, true));
+        assert_eq!(d.voice_input, VoiceInput::Mac);
+    }
+
     #[test]
     fn requests_from_one_id_queue_and_never_cancel_each_other() {
         let mut d = started(&[]);
@@ -959,6 +1088,7 @@ mod tests {
                 project: Some("examples/hello".into()),
                 loading: Vec::new(),
                 latency_ms: Some(12),
+                mic: HeadsetMic::Unavailable,
             }
         );
         // Its status card, as it changes; another connection's is not its.

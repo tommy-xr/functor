@@ -297,7 +297,7 @@ result: string, ok: boolean, };
 /**
  * UI → core.
  */
-export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, } | { "type": "send_message", task: number, message: string, } | { "type": "stop_task", task: number, } | { "type": "move_queued", task: number, to: number, } | { "type": "start_queued", task: number, } | { "type": "move_utterance", id: number, to: Destination, } | { "type": "get_transcript", task: number, } | { "type": "set_harness", harness: Harness, } | { "type": "set_model_route", on: boolean, } | { "type": "set_scope", scope: Scope, } | { "type": "set_functor_repo", path: string | null, } | { "type": "set_review", setting: ReviewSetting, } | { "type": "get_diff", task: number, } | { "type": "keep_change", task: number, } | { "type": "revert_change", task: number, tree: string, } | { "type": "layout", op: LayoutOp, } | { "type": "get_file", path: string, } | { "type": "open_folder", path: string, } | { "type": "pick_folder" } | { "type": "show_new_project", here: boolean, } | { "type": "close_new_project" } | { "type": "check_new_project", request: NewProjectRequest, } | { "type": "pick_parent" } | { "type": "create_project", request: NewProjectRequest, harness: Harness, } | { "type": "list_dirs", path: string, } | { "type": "remove_recent", path: string, } | { "type": "undo_switch" } | { "type": "dismiss_switch" } | { "type": "walkthrough_step", task: number, item: number, step: number, } | { "type": "clear_highlight", seq: number, } | { "type": "canvas_stacked", stacked: boolean, } | { "type": "select_task", task: number | null, if_unset: boolean, } | { "type": "rename_task", task: number, title: string, } | { "type": "delete_task", task: number, } | { "type": "allow_pairing", request: number, } | { "type": "deny_pairing", request: number, } | { "type": "forget_device", device: string, } | { "type": "pair_by_cable", serial: string, replace: boolean, };
+export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, } | { "type": "send_message", task: number, message: string, } | { "type": "stop_task", task: number, } | { "type": "move_queued", task: number, to: number, } | { "type": "start_queued", task: number, } | { "type": "move_utterance", id: number, to: Destination, } | { "type": "get_transcript", task: number, } | { "type": "set_harness", harness: Harness, } | { "type": "set_model_route", on: boolean, } | { "type": "set_scope", scope: Scope, } | { "type": "set_functor_repo", path: string | null, } | { "type": "set_mic", setting: MicSetting, } | { "type": "set_review", setting: ReviewSetting, } | { "type": "get_diff", task: number, } | { "type": "keep_change", task: number, } | { "type": "revert_change", task: number, tree: string, } | { "type": "layout", op: LayoutOp, } | { "type": "get_file", path: string, } | { "type": "open_folder", path: string, } | { "type": "pick_folder" } | { "type": "show_new_project", here: boolean, } | { "type": "close_new_project" } | { "type": "check_new_project", request: NewProjectRequest, } | { "type": "pick_parent" } | { "type": "create_project", request: NewProjectRequest, harness: Harness, } | { "type": "list_dirs", path: string, } | { "type": "remove_recent", path: string, } | { "type": "undo_switch" } | { "type": "dismiss_switch" } | { "type": "walkthrough_step", task: number, item: number, step: number, } | { "type": "clear_highlight", seq: number, } | { "type": "canvas_stacked", stacked: boolean, } | { "type": "select_task", task: number | null, if_unset: boolean, } | { "type": "rename_task", task: number, title: string, } | { "type": "delete_task", task: number, } | { "type": "allow_pairing", request: number, } | { "type": "deny_pairing", request: number, } | { "type": "forget_device", device: string, } | { "type": "pair_by_cable", serial: string, replace: boolean, };
 
 /**
  * Tokens of context in use, of the model's `window`.
@@ -372,7 +372,11 @@ loading: Array<string>,
 /**
  * The last ping's round trip.
  */
-latency_ms: number | null, } | { "state": "needs_update", update: Side, reason: string, since: number, } | { "state": "cannot_reach", reason: string, since: number, };
+latency_ms: number | null, 
+/**
+ * Its microphone for the composer, as its link last said.
+ */
+mic: HeadsetMic, } | { "state": "needs_update", update: Side, reason: string, since: number, } | { "state": "cannot_reach", reason: string, since: number, };
 
 export type Devices = { 
 /**
@@ -399,7 +403,15 @@ adb: boolean,
 /**
  * Headsets on a USB cable, as adb lists them.
  */
-attached: Array<Attached>, };
+attached: Array<Attached>, 
+/**
+ * Which microphone the composer records from, app-wide; remembered.
+ */
+mic: MicSetting, 
+/**
+ * The microphone that setting means now ([`voice_input`]).
+ */
+voice_input: VoiceInput, };
 
 export type DiffLine = { kind: LineKind, 
 /**
@@ -499,6 +511,11 @@ export type Harness = "claude" | "codex";
 export type Headset = "not_paired" | "asking_to_pair" | "away" | "connected" | "needs_update" | "cannot_reach";
 
 /**
+ * A linked headset's microphone, for the desktop's composer.
+ */
+export type HeadsetMic = "unavailable" | "not_worn" | "worn";
+
+/**
  * The pairing a headset's app holds, as its file says.
  */
 export type HeadsetPairing = { "with": "nobody" } | { "with": "this" } | { "with": "other", name: string, };
@@ -593,6 +610,11 @@ export type Mark = { id: number, frame: number,
  * `key-down`, `mouse-button-up`, `ui-input`, `reload-ok`, ….
  */
 kind: string, label: string, };
+
+/**
+ * Where the composer's mic records.
+ */
+export type MicSetting = "auto" | "mac" | "headset";
 
 /**
  * The mini view: the canvas corner it sits in and its width in CSS
@@ -1249,6 +1271,11 @@ export type View = { "kind": "game" } | { "kind": "file", path: string, } | { "k
  * (scrolled to `path`), or the game. Paths are relative to the project.
  */
 export type ViewTarget = { "kind": "file", path: string, lines: [number, number] | null, } | { "kind": "changes", path: string | null, } | { "kind": "game" };
+
+/**
+ * The microphone the composer records from now.
+ */
+export type VoiceInput = { "kind": "mac" } | { "kind": "headset", device: string, name: string, } | { "kind": "no_headset" };
 
 /**
  * Stage times: the shell's wall clock, ms since the Unix epoch (`None`:

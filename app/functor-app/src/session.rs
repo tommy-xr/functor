@@ -352,6 +352,11 @@ impl Driver {
                 let result = set_functor_repo(&self.home, path.as_deref());
                 let _ = self.events.send(Event::FunctorRepo { result });
             }
+            Command::SaveMic { setting } => {
+                if let Err(e) = crate::store::save_mic(&self.home, setting) {
+                    eprintln!("functor-app: cannot save the mic setting: {e}");
+                }
+            }
             Command::SaveContextWindows { windows } => {
                 if let Err(e) = crate::store::save_context_windows(&self.home, &windows) {
                     eprintln!("functor-app: cannot save the context windows: {e}");

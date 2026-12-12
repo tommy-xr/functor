@@ -21,6 +21,9 @@ const BIN: &str = env!("CARGO_BIN_EXE_functor-app");
 struct App {
     child: Child,
     link: String,
+    /// The UI server, `http://127.0.0.1:<port>`, and its token.
+    ui: String,
+    token: String,
     socket: Socket,
     home: tempfile::TempDir,
     _project: Option<tempfile::TempDir>,
@@ -89,6 +92,7 @@ async fn spawn_app(project: &Path, args: &[&str], envs: &[(&str, &str)]) -> App 
         .strip_prefix("[functor-app] listening on http://")
         .and_then(|url| url.split_once("/#token="))
         .unwrap_or_else(|| panic!("unexpected first line: {line:?}"));
+    let (addr, token) = (addr.to_string(), token.to_string());
     let ws = format!("ws://{addr}/ws?token={token}");
     line.clear();
     stderr.read_line(&mut line).unwrap();
@@ -108,6 +112,8 @@ async fn spawn_app(project: &Path, args: &[&str], envs: &[(&str, &str)]) -> App 
     App {
         child,
         link,
+        ui: format!("http://{addr}"),
+        token,
         socket,
         home,
         _project: None,
@@ -2730,6 +2736,150 @@ const CLIP: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../functor-stt/fixtures/make-the-ball-red.wav"
 );
+
+/// The composer's mic on a linked headset (#1142), on loopback with stub
+/// headsets and the fake transcriber: one that opens its mic for the
+/// desktop and is worn is the composer's mic; its clip's words answer the
+/// page, start no task and the headset's toast shows them; one replaced
+/// while transcribed starts nothing either; a cancelled one answers so, and
+/// one whose page went away is dropped; a refusal says why; taken off, this computer's mic again; an app from
+/// before is never asked.
+#[tokio::test(flavor = "current_thread")]
+async fn the_composer_records_on_a_worn_headset() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        project.path().join("functor.json"),
+        r#"{"language": "functor-lang"}"#,
+    )
+    .unwrap();
+    std::fs::write(project.path().join("game.fun"), "").unwrap();
+    let args = ["--device-link", "127.0.0.1:0", "--no-mdns", "--adb", NO_ADB];
+    // Slow enough to replace a recording while it is transcribed.
+    const TRANSCRIBING: Duration = Duration::from_millis(800);
+    let envs = [
+        ("FUNCTOR_APP_FAKE_TRANSCRIPT", "jump twice as high"),
+        ("FUNCTOR_APP_FAKE_TRANSCRIPT_MS", "800"),
+    ];
+    let mut app = app_env(project.path(), &args, &envs).await;
+    let store = tempfile::tempdir().unwrap();
+    // Paired by an app from before: linked, never asked.
+    let old = pair(&mut app, store.path(), "Test Quest").await;
+    let devices = app
+        .devices_where("it is linked", |d| state_of(d, "Test Quest") == "connected")
+        .await;
+    assert_eq!(devices["voice_input"]["kind"], "mac");
+    let id = card(&devices, "Test Quest").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (ui, token) = (app.ui.clone(), app.token.clone());
+    // A page that waits for ask `ask`'s words, then goes away.
+    let leave = {
+        let (addr, query) = (ui.replace("http://", ""), format!("token={token}&device={id}"));
+        move |ask: u64| {
+            let mut stream = TcpStream::connect(&addr).unwrap();
+            let target = format!("/listen/text?{query}&ask={ask}");
+            write!(stream, "POST {target} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\n\r\n").unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+    let call = move |path: &str, ask: Option<u64>| {
+        let ask = ask.map_or(String::new(), |a| format!("&ask={a}"));
+        post(&ui, &format!("{path}?token={token}&device={id}{ask}"), "").unwrap()
+    };
+    let (status, body) = call("/listen", None);
+    assert_eq!(status, 409);
+    assert!(body.contains("cannot listen"), "{body}");
+    drop(old);
+    app.devices_where("it is away", |d| state_of(d, "Test Quest") == "away")
+        .await;
+
+    // One that listens, worn: the composer's mic.
+    let quest = stub(&app.link, store.path(), "Test Quest", &["--mic", CLIP]);
+    quest.line("linked ");
+    let devices = app
+        .devices_where("its mic is the composer's", |d| d["voice_input"]["kind"] == "headset")
+        .await;
+    assert_eq!(devices["voice_input"]["name"], "Test Quest");
+    let (status, body) = call("/listen", None);
+    assert_eq!((status, body.as_str()), (200, r#"{"ask":1}"#));
+    quest.line("listen start 1");
+    let text = {
+        let call = call.clone();
+        std::thread::spawn(move || call("/listen/text", Some(1)))
+    };
+    // A second page waiting for it is turned away, and drops nothing.
+    std::thread::sleep(Duration::from_millis(300));
+    let (status, body) = call("/listen/text", Some(1));
+    assert_eq!((status, body.as_str()), (409, "Already waiting for that recording"));
+    assert_eq!(call("/listen/stop", Some(1)).0, 204);
+    quest.line("listen stop 1");
+    let (status, body) = text.join().unwrap();
+    assert_eq!((status, body.as_str()), (200, r#"{"text":"jump twice as high"}"#));
+    assert_eq!(quest.line("voice 1001 "), "voice 1001 heard");
+    assert_eq!(quest.line("voice 1001 "), "voice 1001 transcribed jump twice as high");
+    assert_eq!(quest.line("voice 1001 "), "voice 1001 idle");
+    // Replaced while its words are transcribed (the headset ended its clip,
+    // so it drops nothing): they answer nobody, and the new recording waits.
+    assert_eq!(call("/listen", None).0, 200);
+    quest.line("listen start 2");
+    assert_eq!(call("/listen/stop", Some(2)).0, 204);
+    quest.line("listen stop 2");
+    assert_eq!(quest.line("voice 1002 "), "voice 1002 heard");
+    let (status, body) = call("/listen", None);
+    assert_eq!((status, body.as_str()), (409, "still working on the last request"));
+    tokio::time::sleep(TRANSCRIBING * 2).await;
+    // The words went to the page only: no task, no request line.
+    let state = app.state_where("any state", 5, |_| true).await;
+    assert_eq!(state["tasks"], json!([]));
+    assert_eq!(state["requests"], json!([]));
+
+    // Cancelled from the page: dropped in the headset, answered so.
+    assert_eq!(call("/listen", None).0, 200);
+    quest.line("listen start 4");
+    assert_eq!(call("/listen/cancel", Some(4)).0, 204);
+    quest.line("listen cancel 4");
+    let (status, body) = call("/listen/text", Some(4));
+    assert_eq!((status, body.as_str()), (409, "Cancelled"));
+
+    // The page gone while it waits: dropped in the headset at once, not
+    // when the clip times out.
+    assert_eq!(call("/listen", None).0, 200);
+    quest.line("listen start 5");
+    let left = Instant::now();
+    leave(5);
+    quest.line("listen cancel 5");
+    assert!(left.elapsed() < Duration::from_secs(3), "{:?}", left.elapsed());
+
+    // Taken off: this computer's mic, and the headset's is not asked.
+    let tunnel = card(&devices, "Test Quest").unwrap()["tunnel"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(post(&tunnel, "/stub-worn", "0").unwrap().0, 200);
+    app.devices_where("its mic is not the composer's", |d| d["voice_input"]["kind"] == "mac")
+        .await;
+    let (status, body) = call("/listen", None);
+    assert_eq!(status, 409);
+    assert!(body.contains("not worn"), "{body}");
+    drop(quest);
+    app.devices_where("it is away", |d| state_of(d, "Test Quest") == "away")
+        .await;
+
+    // One that cannot open its mic says why.
+    let refusing = stub(
+        &app.link,
+        store.path(),
+        "Test Quest",
+        &["--mic", CLIP, "--mic-refuse", "The microphone is not allowed"],
+    );
+    refusing.line("linked ");
+    app.devices_where("it listens", |d| d["voice_input"]["kind"] == "headset")
+        .await;
+    let (status, body) = call("/listen", None);
+    assert_eq!((status, body.as_str()), (409, "The microphone is not allowed"));
+    refusing.line("listen refused 6");
+}
 
 /// Voice (plan 4.2–4.4) end to end on loopback, under the fake agent and
 /// transcriber: the game placed on the stub headset, the stub says a clip,

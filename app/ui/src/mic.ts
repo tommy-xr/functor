@@ -1,16 +1,38 @@
 // The composer's microphone (D15): records here, turns the recording into
 // 16 kHz mono 16-bit PCM in the page and hands it to the app, which
-// transcribes it on this machine. The audio never leaves it.
+// transcribes it on this machine. The audio never leaves it. Or records on
+// a worn headset, whose clip comes over the device link and is transcribed
+// the same way.
+
+import { headsetMic, transcribe } from "./socket";
 
 /** Longest recording, as the headset's (the device link's MAX_SECONDS). */
 export const MAX_SECONDS = 60;
 const RATE = 16_000;
 
-/** A recording in progress: `stop()` resolves with its PCM. */
+/** A recording in progress: `stop()` resolves with its words. */
 export interface Recording {
-  stop(): Promise<Int16Array>;
+  stop(): Promise<string>;
   /** Drops the recording. */
   cancel(): void;
+  /** Its words if it ends by itself (the headset's limit or its user), or why not. */
+  ended?: Promise<string>;
+}
+
+/** Records on headset `device`; resolves once its mic is open. */
+export async function recordOn(device: string): Promise<Recording> {
+  const ask = await headsetMic.start(device);
+  const text = headsetMic.text(device, ask);
+  // Whoever awaits it handles a failure: never an unhandled rejection.
+  text.catch(() => {});
+  return {
+    ended: text,
+    stop() {
+      headsetMic.stop(device, ask);
+      return text;
+    },
+    cancel: () => headsetMic.cancel(device, ask),
+  };
 }
 
 /** Starts recording from the default microphone; it stops itself at MAX_SECONDS. */
@@ -37,7 +59,7 @@ export async function record(): Promise<Recording> {
       clearTimeout(limit);
       end();
       await stopped;
-      return pcm(await new Blob(parts, { type: recorder.mimeType }).arrayBuffer());
+      return transcribe(await pcm(await new Blob(parts, { type: recorder.mimeType }).arrayBuffer()));
     },
     cancel() {
       clearTimeout(limit);

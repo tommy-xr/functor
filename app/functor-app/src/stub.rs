@@ -18,7 +18,9 @@
 //! `speech <reply> stopped` when told to stop; with `--barge-in` it then
 //! starts a clip over it (utterance 2, cancelled). Its panel's progress line
 //! (D43) prints when it changes: `panel progress agent reading game.fun`, or
-//! `panel progress -`. With `--mirror <json>` it answers
+//! `panel progress -`. With `--mic <wav>` it opens its "mic" for the
+//! desktop's composer (`listen start 1`, `listen stop 1`, `listen cancel
+//! 1`), worn until `POST /stub-worn` says `0`. With `--mirror <json>` it answers
 //! `GET /mirror` with that recorded snapshot, for a desktop mirror to draw.
 
 use std::io::Write;
@@ -96,6 +98,17 @@ pub struct StubArgs {
     #[arg(long)]
     no_speech: bool,
 
+    /// Open its "mic" for the desktop's composer: say so once linked, as
+    /// worn (`POST /stub-worn` with `0` or `1` changes that), and answer
+    /// each ask with this clip (16 kHz mono 16-bit WAV) as utterance
+    /// 1000 + ask, ended when the desktop says stop.
+    #[arg(long, value_name = "WAV")]
+    mic: Option<PathBuf>,
+
+    /// With --mic: refuse every ask, saying this.
+    #[arg(long, requires = "mic", value_name = "REASON")]
+    mic_refuse: Option<String>,
+
     /// Answer `GET /mirror` with this recorded snapshot (its JSON), so a
     /// desktop mirror draws it; without, `GET /mirror` is a 404.
     #[arg(long, value_name = "JSON")]
@@ -150,6 +163,9 @@ pub async fn run(args: StubArgs) -> std::process::ExitCode {
         rendered: 0,
         revision: 0,
         mirror: None,
+        mic: None,
+        worn: true,
+        recording: None,
     };
     if let Some(path) = &args.mirror {
         match std::fs::read_to_string(path) {
@@ -160,18 +176,26 @@ pub async fn run(args: StubArgs) -> std::process::ExitCode {
             }
         }
     }
-    let clip = match &args.say {
+    let read = |wav: &Option<PathBuf>| match wav {
         Some(wav) => match std::fs::read(wav)
             .map_err(|e| e.to_string())
             .and_then(|b| functor_stt::read_wav(&b))
         {
-            Ok(pcm) => Some(pcm),
+            Ok(pcm) => Ok(Some(pcm)),
             Err(e) => {
                 say(&format!("ended cannot read {}: {e}", wav.display()));
-                return std::process::ExitCode::FAILURE;
+                Err(std::process::ExitCode::FAILURE)
             }
         },
-        None => None,
+        None => Ok(None),
+    };
+    let clip = match read(&args.say) {
+        Ok(clip) => clip,
+        Err(code) => return code,
+    };
+    runtime.mic = match read(&args.mic) {
+        Ok(mic) => mic,
+        Err(code) => return code,
     };
     let mut said = false;
     loop {
@@ -231,6 +255,11 @@ struct Runtime {
     revision: u64,
     /// `GET /mirror`'s answer (`--mirror`).
     mirror: Option<String>,
+    /// What its mic hears for the desktop (`--mic`), and whether it is worn.
+    mic: Option<Vec<i16>>,
+    worn: bool,
+    /// The desktop's ask its mic records for, until stopped.
+    recording: Option<u64>,
 }
 
 /// One connection; `Ok(true)` when it paired.
@@ -344,6 +373,9 @@ async fn session(
                         channel: voice::SPEECH_CHANNEL,
                         data: voice::PLAYS.to_vec(),
                     });
+                    let ready = (runtime.mic.is_some())
+                        .then(|| voice::Listen::Ready { worn: runtime.worn }.frame());
+                    let plays = plays.into_iter().chain(ready);
                     let frames = match args.misbehave {
                         Some(Misbehave::VoiceGarbage) => vec![Frame::Channel {
                             channel: voice::CLIP_CHANNEL,
@@ -351,11 +383,11 @@ async fn session(
                         }],
                         Some(Misbehave::VoiceTooLong) => {
                             let samples = voice::MAX_CLIP / 2 + voice::SAMPLE_RATE as usize;
-                            utterance(&vec![0; samples], runtime, false, 1)
+                            utterance(&vec![0; samples], runtime, false, 1, None)
                         }
                         _ => Vec::new(),
                     };
-                    for frame in plays.into_iter().chain(frames) {
+                    for frame in plays.chain(frames) {
                         for msg in machine.send(&frame).map_err(|e| e.to_string())? {
                             ws.send(Message::Binary(msg.into()))
                                 .await
@@ -381,11 +413,18 @@ async fn session(
                             data: r.body.clone(),
                         });
                     }
+                    // `POST /stub-worn` (`0` or `1`): put on or taken off.
+                    if (r.method.as_str(), r.target.as_str()) == ("POST", "/stub-worn") {
+                        runtime.worn = r.body == b"1";
+                        if runtime.mic.is_some() {
+                            frames.push(voice::Listen::Ready { worn: runtime.worn }.frame());
+                        }
+                    }
                     // Spoken once a game runs here: the desktop polls its state.
                     if let (Some(pcm), false, "/state") =
                         (clip, *said, r.target.split('?').next().unwrap_or(""))
                     {
-                        frames.extend(utterance(pcm, runtime, args.cancel, 1));
+                        frames.extend(utterance(pcm, runtime, args.cancel, 1, None));
                         *said = true;
                     }
                     for frame in frames {
@@ -405,7 +444,7 @@ async fn session(
                         let first_working =
                             status.utterance == Some(1) && status.stage == voice::Stage::Working;
                         if let (true, true, Some(pcm)) = (args.say_again, first_working, clip) {
-                            for frame in utterance(pcm, runtime, false, 2) {
+                            for frame in utterance(pcm, runtime, false, 2, None) {
                                 for msg in machine.send(&frame).map_err(|e| e.to_string())? {
                                     ws.send(Message::Binary(msg.into()))
                                         .await
@@ -431,7 +470,7 @@ async fn session(
                             say(&format!("speech {reply} stopped"));
                         }
                         if let (true, true, Some(pcm)) = (args.barge_in, end, clip) {
-                            for frame in utterance(pcm, runtime, true, 2) {
+                            for frame in utterance(pcm, runtime, true, 2, None) {
                                 for msg in machine.send(&frame).map_err(|e| e.to_string())? {
                                     ws.send(Message::Binary(msg.into()))
                                         .await
@@ -451,6 +490,25 @@ async fn session(
                         if progress.as_ref() != Some(&line) {
                             say(&line);
                             progress = Some(line);
+                        }
+                    }
+                }
+                device::Event::Channel {
+                    channel: voice::LISTEN_CHANNEL,
+                    data,
+                } => {
+                    let frames = match voice::Listen::decode(&data) {
+                        Ok(listen) => listened(listen, runtime, args.mic_refuse.as_deref()),
+                        Err(e) => {
+                            say(&format!("listen unreadable {e}"));
+                            Vec::new()
+                        }
+                    };
+                    for frame in frames {
+                        for msg in machine.send(&frame).map_err(|e| e.to_string())? {
+                            ws.send(Message::Binary(msg.into()))
+                                .await
+                                .map_err(|e| e.to_string())?;
                         }
                     }
                 }
@@ -579,7 +637,9 @@ fn canned(
             runtime.revision += 1;
             (200, "text/plain", "ok".to_string())
         }
-        ("POST", "/reload-asset" | "/sync-assets") => (200, "text/plain", "ok".to_string()),
+        ("POST", "/reload-asset" | "/sync-assets" | "/stub-worn") => {
+            (200, "text/plain", "ok".to_string())
+        }
         ("GET", "/mirror") if runtime.mirror.is_some() => {
             (200, "application/json", runtime.mirror.clone().unwrap())
         }
@@ -594,11 +654,19 @@ fn canned(
 }
 
 /// `pcm` as utterance 1's frames: a start with a capsule naming the
-/// frame, chunks, then its end (or, with `cancel`, a cancel halfway).
-fn utterance(pcm: &[i16], runtime: &Runtime, cancel: bool, utterance: u64) -> Vec<Frame> {
+/// frame (and the desktop's ask it answers), chunks, then its end (or, with
+/// `cancel`, a cancel halfway).
+fn utterance(
+    pcm: &[i16],
+    runtime: &Runtime,
+    cancel: bool,
+    utterance: u64,
+    asked: Option<u64>,
+) -> Vec<Frame> {
     let capsule = Capsule {
         frame: Some(runtime.frame),
         pointing_at: Some("the stub".to_string()),
+        asked,
         ..Capsule::default()
     };
     let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
@@ -627,6 +695,47 @@ fn utterance(pcm: &[i16], runtime: &Runtime, cancel: bool, utterance: u64) -> Ve
         .iter()
         .map(|c| c.frame().expect("within the limits"))
         .collect()
+}
+
+/// The desktop's ask of the stub's mic (`--mic`), printed as `listen start
+/// 1`, `listen stop 1`, `listen cancel 1`: the clip's start and audio at
+/// once, its end on stop; a cancel drops only a clip still recording, as a
+/// headset's would. A stub without `--mic` never said it listens.
+fn listened(listen: voice::Listen, runtime: &mut Runtime, refuse: Option<&str>) -> Vec<Frame> {
+    let id = |ask: u64| 1000 + ask;
+    // The ask it records for until stopped, if any.
+    let recording = runtime.recording.take();
+    match (listen, &runtime.mic) {
+        (voice::Listen::Start { ask }, Some(_)) if refuse.is_some() => {
+            say(&format!("listen refused {ask}"));
+            let reason = refuse.unwrap_or_default().to_string();
+            vec![voice::Listen::Refused { ask, reason }.frame()]
+        }
+        (voice::Listen::Start { ask }, Some(pcm)) => {
+            say(&format!("listen start {ask}"));
+            let mut frames = utterance(pcm, runtime, false, id(ask), Some(ask));
+            frames.pop(); // Its end comes on stop.
+            runtime.recording = Some(ask);
+            frames
+        }
+        (voice::Listen::Stop { ask }, Some(_)) if recording == Some(ask) => {
+            say(&format!("listen stop {ask}"));
+            vec![Clip::End { utterance: id(ask) }.frame().expect("small")]
+        }
+        (voice::Listen::Cancel { ask }, Some(_)) => {
+            say(&format!("listen cancel {ask}"));
+            if recording == Some(ask) {
+                return vec![Clip::Cancel { utterance: id(ask) }.frame().expect("small")];
+            }
+            runtime.recording = recording;
+            Vec::new()
+        }
+        (other, _) => {
+            say(&format!("listen unexpected {other:?}"));
+            runtime.recording = recording;
+            Vec::new()
+        }
+    }
 }
 
 /// `voice 1 transcribed make it red`.

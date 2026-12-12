@@ -15,7 +15,8 @@
 //!
 //! `POST /transcribe` takes the composer's recording (16 kHz mono 16-bit
 //! PCM) with the token and our own `Origin`, as `/ws` does, and answers its
-//! text, transcribed on this machine.
+//! text, transcribed on this machine. `POST /listen…` records it on a
+//! linked headset instead, as the same check allows.
 //!
 //! `POST /agent/view` takes view requests from agent runs' tool servers:
 //! a run's own secret as its bearer token (compared in constant time; it
@@ -219,6 +220,10 @@ pub async fn serve(
             "/transcribe",
             post(transcribe).layer(DefaultBodyLimit::max(functor_device_link::voice::MAX_CLIP)),
         )
+        .route("/listen", post(listen))
+        .route("/listen/text", post(listen))
+        .route("/listen/stop", post(listen))
+        .route("/listen/cancel", post(listen))
         .fallback(get(asset))
         .with_state(ctx);
     tokio::select! {
@@ -695,6 +700,55 @@ async fn transcribe(
             .into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
+}
+
+/// `POST /listen?device=<id>`: asks that headset to open its mic for the
+/// composer; `{"ask": n}` once it records, or why not as plain text.
+/// `POST /listen/text?device=…&ask=n` answers its words (`{"text": …}`)
+/// once the clip ends; `/listen/stop` and `/listen/cancel` end it.
+async fn listen(
+    State(ctx): State<Arc<Ctx>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    if !from_our_page(&ctx, &headers, &uri) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(device) = param(&uri, "device") else {
+        return (StatusCode::BAD_REQUEST, "no device").into_response();
+    };
+    let ask = param(&uri, "ask").and_then(|a| a.parse::<u64>().ok());
+    let text = |result: Result<String, String>| match result {
+        Ok(text) => (
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({ "text": text }).to_string(),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::CONFLICT, e).into_response(),
+    };
+    match (uri.path(), ask) {
+        ("/listen", _) => match ctx.hub.ask_mic(device).await {
+            Ok(ask) => (
+                [(header::CONTENT_TYPE, "application/json")],
+                serde_json::json!({ "ask": ask }).to_string(),
+            )
+                .into_response(),
+            Err(e) => (StatusCode::CONFLICT, e).into_response(),
+        },
+        ("/listen/text", Some(ask)) => text(ctx.hub.mic_text(device, ask).await),
+        ("/listen/stop" | "/listen/cancel", Some(ask)) => {
+            ctx.hub.mic_end(device, ask, uri.path() == "/listen/cancel");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        _ => (StatusCode::BAD_REQUEST, "no ask").into_response(),
+    }
+}
+
+/// Query parameter `name`'s raw value.
+fn param<'a>(uri: &'a Uri, name: &str) -> Option<&'a str> {
+    uri.query()?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 }
 
 async fn asset(State(ctx): State<Arc<Ctx>>, uri: Uri) -> Response {
