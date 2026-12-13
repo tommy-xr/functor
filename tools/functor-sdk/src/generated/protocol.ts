@@ -609,7 +609,7 @@ export type PairingState = { "stage": "searching" } | { "stage": "code", desktop
  */
 export type PanelState = { open: boolean, 
 /**
- * `now`, `talk`, `tasks` or `game_menu`.
+ * `now`, `talk`, `tasks` or `pair`.
  */
 section: string, 
 /**

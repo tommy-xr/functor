@@ -970,7 +970,9 @@ functor -d examples/my-xr-game run native --emulate-xr
 
 The mouse moves the right controller over a rig-local plane; left-click or
 Space drives trigger, Enter drives squeeze, arrows drive the thumbstick, and
-1/2/3 drive primary, secondary, and thumbstick-click. Both controller poses and
+1/2/3 drive primary, secondary, and thumbstick-click. No key drives the menu
+button (desktop and web have none); inject `menu_pressed` through `POST /input`
+to test a game's use of it. Both controller poses and
 the identity head pose appear in `/state.input.xr`, including under
 `--headless`. An `--input-script` can therefore drive the same emulated
 controller levels for deterministic captures without adding a desktop-only

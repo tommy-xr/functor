@@ -124,12 +124,20 @@ maps its rig-local poses through the game's authored `Frame.camera`.
 
 The APK dials the Functor desktop app over Wi-Fi, so the desktop reaches this
 debug runtime with no cable (`functor-device-link`'s `client`). To pair, hold
-the **left menu button** for a second: the headset looks for desktops on the
+the **left menu button** (☰) to open Functor's headset panel, which opens on
+**Pair** while unpaired, and press **A**: the headset looks for desktops on the
 network (mDNS `_functor-link._tcp`) and shows a code over whatever runs. When
 the desktop shows the same code, press **A** (Matches) and click Allow there;
 **B** cancels. From then on the headset finds that desktop by its id and
 relinks by itself, with backoff, after a restart or a dropped network.
 `/state.link` reports the link and any pairing on screen.
+
+The menu button is shared with the game. A press shorter than 0.5 s is the
+game's: `menuPressed` reads true for one fixed step after the release, and
+never while held. A hold opens (or closes) the panel, with a ring filling
+while held, and the game sees none of it. With no game running, or the panel
+open, a short press opens or closes the panel too, so a first pairing needs
+no hold.
 
 - Only the controllers drive the overlay. For automation, an `xr` sample
   injected on port 8123 (over `adb forward`) does too, but only while

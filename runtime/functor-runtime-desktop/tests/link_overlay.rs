@@ -313,7 +313,7 @@ fn conversation() -> ConversationData {
 /// A panel opened and driven to `view` with the right controller.
 fn panel_at(view: &str, data: &PanelData) -> Panel {
     let mut panel = Panel::default();
-    panel.toggle();
+    panel.toggle(true);
     let mut press = |set: fn(&mut XrInputSnapshot)| {
         let mut xr = XrInputSnapshot::default();
         set(&mut xr);

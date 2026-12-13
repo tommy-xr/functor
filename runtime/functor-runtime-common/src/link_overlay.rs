@@ -3,10 +3,12 @@
 //! controller gestures that drive them. Shell-owned: the game sees neither
 //! the panel nor the presses.
 //!
-//! The left menu button is the shell's: a press shorter than [`HOLD`]
-//! opens or closes the headset panel ([`crate::link_panel`]), a hold starts
-//! pairing; while the code shows, A says it matches the desktop's and B
-//! cancels. Once paired, hold
+//! The left menu button (☰) is shared: a press shorter than [`HOLD`] is
+//! the game's ([`Gestures::game_view`]), a hold opens the headset panel
+//! ([`crate::link_panel`]), a ring filling while held ([`hold_ring`]).
+//! With no game running, or the panel open, a short press opens or closes
+//! the panel too, so a first pairing needs no hold. While the pairing code
+//! shows, A says it matches the desktop's and B cancels. Once paired, hold
 //! the right thumbstick click [`TALK_HOLD`] to talk, release to send; B
 //! while talking cancels.
 
@@ -23,33 +25,43 @@ use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
 use crate::TrackingPose;
 
-/// How long the menu button is held to start pairing.
-pub const HOLD: Duration = Duration::from_secs(1);
+/// How long the menu button is held to open the panel.
+pub const HOLD: Duration = Duration::from_millis(500);
+/// The ring shows only after this, so a game's short press never flashes it.
+const RING_AFTER: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gesture {
-    Pair,
     Matches,
     Cancel,
-    /// A short menu press: open or close the panel.
+    /// Open or close the panel.
     Panel,
 }
 
-/// Turns controller samples into [`Gesture`]s, on press edges.
+/// Turns controller samples into [`Gesture`]s, on press edges, and keeps
+/// the menu button from the game until a press proves short.
 #[derive(Default)]
 pub struct Gestures {
     menu_since: Option<Instant>,
-    menu_fired: bool,
+    /// This hold already acted (opened the panel, or began over the pairing
+    /// card): its release is nothing.
+    menu_spent: bool,
+    /// A short press to hand the game on its next step.
+    tap: bool,
+    /// This press began as the game's (`game` when it went down).
+    menu_game: bool,
     a: bool,
     b: bool,
 }
 
 impl Gestures {
-    /// One sample; `open` while the overlay shows.
+    /// One sample; `pairing` while the pairing card shows; `game` when a
+    /// short press is the game's (one runs and the panel is closed).
     pub fn step(
         &mut self,
         xr: Option<&XrInputSnapshot>,
-        open: bool,
+        pairing: bool,
+        game: bool,
         now: Instant,
     ) -> Option<Gesture> {
         // No sample (focus went to the system): a hold in progress is dropped,
@@ -57,6 +69,8 @@ impl Gestures {
         if xr.is_none() {
             self.menu_since = None;
         }
+        // A tap not yet handed over is dropped once the game can't take it.
+        self.tap &= xr.is_some() && game;
         let (menu, a, b) = xr.map_or((false, false, false), |xr| {
             (
                 xr.left.menu_pressed,
@@ -66,34 +80,142 @@ impl Gestures {
         });
         let pressed = |was: &mut bool, is: bool| !std::mem::replace(was, is) && is;
         let (a, b) = (pressed(&mut self.a, a), pressed(&mut self.b, b));
-        if menu {
-            self.menu_since.get_or_insert(now);
+        if menu && self.menu_since.is_none() {
+            self.menu_since = Some(now);
+            self.menu_game = game;
         }
         let held = self
             .menu_since
             .map_or(Duration::ZERO, |since| now.duration_since(since));
         let released = !menu && self.menu_since.take().is_some();
-        // A hold that paired, or began over the pairing panel, is spent.
-        let fired = match menu {
-            true => self.menu_fired,
-            false => std::mem::take(&mut self.menu_fired),
+        let spent = match menu {
+            true => self.menu_spent,
+            false => std::mem::take(&mut self.menu_spent),
         };
-        if open {
-            // A hold that outlasts the overlay must be released first.
-            self.menu_fired |= menu;
+        if pairing {
+            // A hold that outlasts the card must be released first.
+            self.menu_spent |= menu;
             return match (a, b) {
                 (_, true) => Some(Gesture::Cancel),
                 (true, _) => Some(Gesture::Matches),
                 _ => None,
             };
         }
-        if menu && !self.menu_fired && held >= HOLD {
-            self.menu_fired = true;
-            return Some(Gesture::Pair);
+        if menu && !spent && held >= HOLD {
+            self.menu_spent = true;
+            // The panel opens over the game: an earlier tap is not its.
+            self.tap = false;
+            return Some(Gesture::Panel);
         }
-        // Decided on release, so a hold never opens the panel first.
-        (released && !fired && held < HOLD).then_some(Gesture::Panel)
+        // Decided on release: the game never sees the start of a hold.
+        if !released || spent {
+            return None;
+        }
+        // Settled when it went down: a press begun over the panel does not
+        // become the game's as B closes it, nor a game's toggle the panel.
+        if game != self.menu_game {
+            return None;
+        }
+        if game && held < HOLD {
+            self.tap = true;
+            return None;
+        }
+        self.tap = false;
+        Some(Gesture::Panel)
     }
+
+    /// No samples for a while (the session dozed, tracking was lost): a
+    /// hold in progress and a tap not yet handed over are dropped. Spent
+    /// holds and A/B stay as they were, so a button still held on return
+    /// is not a fresh press.
+    pub fn interrupted(&mut self) {
+        self.menu_since = None;
+        self.tap = false;
+    }
+
+    /// How far the menu button's hold is toward [`HOLD`], `0..1`, while
+    /// the ring shows.
+    pub fn ring(&self, now: Instant) -> Option<f32> {
+        let held = now.duration_since(self.menu_since.filter(|_| !self.menu_spent)?);
+        let filling = held.checked_sub(RING_AFTER)?;
+        Some((filling.as_secs_f32() / (HOLD - RING_AFTER).as_secs_f32()).min(1.0))
+    }
+
+    /// What the game sees of the menu button: never a press in progress,
+    /// and a short one once released, on a frame that steps. Whether it
+    /// handed one over ([`Taps`]).
+    pub fn game_view(&mut self, xr: &mut XrInputSnapshot, stepping: bool) -> bool {
+        xr.left.menu_pressed = self.tap && stepping;
+        self.tap &= !stepping;
+        xr.left.menu_pressed
+    }
+}
+
+/// The short presses a frame's sample handed the game: the sample is cloned
+/// into each of the frame's fixed steps, and a tap is one step's.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Taps {
+    /// [`Gestures::game_view`]'s menu press.
+    pub menu: bool,
+    /// [`PushToTalk::game_view`]'s thumbstick click.
+    pub click: bool,
+}
+
+impl Taps {
+    /// After a fixed step took `xr`: the rest of the frame's steps see no tap.
+    pub fn spend(&mut self, xr: &mut XrInputSnapshot) {
+        let taps = std::mem::take(self);
+        xr.left.menu_pressed &= !taps.menu;
+        xr.right.thumbstick_pressed &= !taps.click;
+    }
+}
+
+/// ☰ (the Quest's menu button), which the overlay font lacks: drawn as
+/// [`MENU_BARS`] where the font would draw its missing-glyph box.
+pub const MENU: char = '\u{2630}';
+/// ☰'s three bars, `[x, y, w, h]` in em from the pen on the baseline,
+/// inside the missing-glyph box's advance.
+const MENU_BARS: [[f32; 4]; 3] = [
+    [0.05, 0.04, 0.56, 0.1],
+    [0.05, 0.31, 0.56, 0.1],
+    [0.05, 0.58, 0.56, 0.1],
+];
+
+/// Dots around the hold ring, and its radius, in metres.
+const RING_DOTS: usize = 24;
+const RING_RADIUS: f32 = 0.022;
+const RING_DOT: f32 = 0.0045;
+
+/// The hold ring `filled` of the way round (clockwise from the top), with
+/// "FUNCTOR" under it, centred on the origin.
+pub fn hold_ring(filled: f32) -> Vec<Shape> {
+    let lit = (filled * RING_DOTS as f32).round() as usize;
+    let mut out: Vec<Shape> = (0..RING_DOTS)
+        .map(|i| {
+            let angle = i as f32 / RING_DOTS as f32 * std::f32::consts::TAU;
+            let (x, y) = (RING_RADIUS * angle.sin(), RING_RADIUS * angle.cos());
+            let [r, g, b] = if i < lit { CYAN } else { DIM };
+            let alpha = if i < lit { 1.0 } else { 0.5 };
+            Shape::Rect {
+                rect: [x - RING_DOT / 2.0, y - RING_DOT / 2.0, RING_DOT, RING_DOT],
+                color: [r, g, b, alpha],
+            }
+        })
+        .collect();
+    let size = overlay_font::SMALL * 0.8;
+    out.push(Shape::Text {
+        at: [-overlay_font::width("FUNCTOR", size) / 2.0, -RING_RADIUS - RING_DOT],
+        size,
+        color: WHITE,
+        text: "FUNCTOR".to_string(),
+        style: None,
+    });
+    out
+}
+
+/// Where the hold ring sits in head space: 0.8 m ahead, at the gaze.
+pub fn hold_ring_place() -> Matrix4<f32> {
+    Matrix4::from_translation(cgmath::vec3(0.0, 0.0, -0.8))
 }
 
 /// What the game samples while the overlay shows: poses, no presses.
@@ -199,18 +321,21 @@ impl PushToTalk {
     }
 
     /// What the game sees of the right hand this frame; `stepping` when it
-    /// is sampled (a short click is handed over then).
-    pub fn game_view(&mut self, xr: &mut XrInputSnapshot, stepping: bool) {
+    /// is sampled (a short click is handed over then). Whether it handed
+    /// one over ([`Taps`]).
+    pub fn game_view(&mut self, xr: &mut XrInputSnapshot, stepping: bool) -> bool {
         if self.since.is_some() {
             xr.right.thumbstick_pressed = false;
         }
         if self.talking || self.keep_b {
             xr.right.secondary_pressed = false;
         }
-        if self.tap && stepping {
+        let tap = self.tap && stepping;
+        if tap {
             self.tap = false;
             xr.right.thumbstick_pressed = true;
         }
+        tap
     }
 }
 
@@ -557,8 +682,8 @@ pub fn toast_lines(toast: &VoiceToast) -> Vec<Line> {
     out
 }
 
-/// The menu press that opens the conversation, as the toast hints it.
-pub const CONVERSATION_HINT: &str = "Menu  Conversation";
+/// The menu hold that opens the conversation, as the toast hints it.
+pub const CONVERSATION_HINT: &str = "Hold \u{2630}  Conversation";
 
 /// Whether the toast follows a request the desktop has (heard, working, or
 /// its outcome): the menu press then opens its conversation. Not after a
@@ -731,7 +856,16 @@ pub fn mesh(shapes: &[Shape]) -> Vec<f32> {
                 let [r, g, b] = linear(*color);
                 let em = overlay_font::em(*size);
                 let style = style.unwrap_or_else(|| overlay_font::Style::of(text));
+                // One glyph per char, in order: ☰ is drawn in its missing-glyph box's place.
+                let mut chars = text.chars();
                 overlay_font::place_in(text, *size, style, *at, |glyph, [x, y]| {
+                    if chars.next() == Some(MENU) {
+                        for [bx, by, bw, bh] in MENU_BARS {
+                            let rect = [x + bx * em, y + by * em, bw * em, bh * em];
+                            quad(&mut out, rect, None, [r, g, b, 1.0]);
+                        }
+                        return;
+                    }
                     let [cx, cy, cw, ch] = glyph.cell.map(f32::from);
                     if cw == 0.0 {
                         return;
@@ -981,46 +1115,189 @@ mod tests {
         xr
     }
 
+    /// The game's view of the menu button after `g`'s last step.
+    fn game_menu(g: &mut Gestures, stepping: bool) -> bool {
+        let mut sample = xr(true, false, false);
+        g.game_view(&mut sample, stepping);
+        sample.left.menu_pressed
+    }
+
     #[test]
-    fn holding_menu_starts_pairing_once_per_hold() {
-        let t0 = Instant::now();
+    fn a_short_press_is_the_games_and_the_panel_stays_closed() {
+        let t = Instant::now();
         let mut g = Gestures::default();
-        assert_eq!(g.step(Some(&xr(true, false, false)), false, t0), None);
+        let ms = Duration::from_millis;
+        assert_eq!(g.step(Some(&xr(true, false, false)), false, true, t), None);
+        // Held: not yet the game's, and no ring for a press this short.
+        assert!(!game_menu(&mut g, true));
+        assert_eq!(g.ring(t + ms(100)), None);
+        assert_eq!(g.step(Some(&xr(false, false, false)), false, true, t + ms(150)), None);
+        // Released: one press, on the next frame that steps.
+        assert!(!game_menu(&mut g, false));
+        assert!(game_menu(&mut g, true));
+        assert!(!game_menu(&mut g, true));
+    }
+
+    #[test]
+    fn an_ordinary_tap_shows_no_ring() {
+        let t = Instant::now();
+        let mut g = Gestures::default();
+        g.step(Some(&xr(true, false, false)), false, true, t);
+        assert_eq!(g.ring(t + Duration::from_millis(200)), None);
+    }
+
+    #[test]
+    fn a_pending_tap_is_dropped_once_the_game_cannot_take_it() {
+        let t = Instant::now();
+        let short = Duration::from_millis(100);
+        let tap = |g: &mut Gestures| {
+            g.step(Some(&xr(true, false, false)), false, true, t);
+            g.step(Some(&xr(false, false, false)), false, true, t + short);
+        };
+        // Focus went to the system before a step took it.
+        let mut g = Gestures::default();
+        tap(&mut g);
+        g.step(None, false, true, t + short);
+        assert!(!game_menu(&mut g, true));
+        // The panel opened, or the game stopped.
+        let mut g = Gestures::default();
+        tap(&mut g);
+        g.step(Some(&xr(false, false, false)), false, false, t + short);
+        assert!(!game_menu(&mut g, true));
+    }
+
+    #[test]
+    fn a_press_keeps_the_owner_it_began_with() {
+        let t = Instant::now();
+        let short = Duration::from_millis(100);
+        let mut g = Gestures::default();
+        // Begun over the open panel, released after B closed it.
+        assert_eq!(g.step(Some(&xr(true, false, false)), false, false, t), None);
+        assert_eq!(g.step(Some(&xr(false, false, false)), false, true, t + short), None);
+        assert!(!game_menu(&mut g, true));
+        // A tap not yet handed over when a hold opens the panel is dropped.
+        g.step(Some(&xr(true, false, false)), false, true, t);
+        g.step(Some(&xr(false, false, false)), false, true, t + short);
+        g.step(Some(&xr(true, false, false)), false, true, t + short);
         assert_eq!(
-            g.step(Some(&xr(true, false, false)), false, t0 + HOLD / 2),
-            None
-        );
-        assert_eq!(
-            g.step(Some(&xr(true, false, false)), false, t0 + HOLD),
-            Some(Gesture::Pair)
-        );
-        assert_eq!(
-            g.step(Some(&xr(true, false, false)), false, t0 + HOLD * 3),
-            None
-        );
-        // Released after pairing: nothing more.
-        let t1 = t0 + HOLD * 4;
-        assert_eq!(g.step(Some(&xr(false, false, false)), false, t1), None);
-        // A short press opens the panel, on release.
-        assert_eq!(g.step(Some(&xr(true, false, false)), false, t1), None);
-        assert_eq!(
-            g.step(Some(&xr(false, false, false)), false, t1 + HOLD / 2),
+            g.step(Some(&xr(true, false, false)), false, true, t + short + HOLD),
             Some(Gesture::Panel)
         );
-        assert_eq!(g.step(None, false, t1 + HOLD * 2), None);
+        assert!(!game_menu(&mut g, true));
+    }
+
+    #[test]
+    fn an_interruption_drops_the_tap_but_not_what_is_held() {
+        let t = Instant::now();
+        let short = Duration::from_millis(100);
+        let mut g = Gestures::default();
+        g.step(Some(&xr(true, false, false)), false, true, t);
+        g.step(Some(&xr(false, false, false)), false, true, t + short);
+        g.interrupted();
+        assert!(!game_menu(&mut g, true));
+        // A held over the pairing card through it: no new press on return.
+        g.step(Some(&xr(false, true, false)), true, false, t);
+        g.interrupted();
+        assert_eq!(g.step(Some(&xr(false, true, false)), true, false, t + short), None);
+    }
+
+    #[test]
+    fn a_tap_reaches_one_fixed_step_of_a_frame_that_runs_several() {
+        let t = Instant::now();
+        let short = Duration::from_millis(100);
+        let mut g = Gestures::default();
+        g.step(Some(&xr(true, false, false)), false, true, t);
+        g.step(Some(&xr(false, false, false)), false, true, t + short);
+        let mut ptt = PushToTalk::default();
+        ptt.step(Some(&stick(true, false)), true, t);
+        ptt.step(Some(&stick(false, false)), true, t + short);
+        // As the shell does: hand the frame's taps over once, then each
+        // step takes a clone of the sample.
+        let mut sample = XrInputSnapshot::default();
+        let mut taps = Taps {
+            menu: g.game_view(&mut sample, true),
+            click: ptt.game_view(&mut sample, true),
+        };
+        let steps: Vec<_> = (0..2)
+            .map(|_| {
+                let seen = sample.clone();
+                taps.spend(&mut sample);
+                (seen.left.menu_pressed, seen.right.thumbstick_pressed)
+            })
+            .collect();
+        assert_eq!(steps, [(true, true), (false, false)]);
+    }
+
+    #[test]
+    fn a_hold_opens_the_panel_with_a_ring_and_the_game_sees_nothing() {
+        let t = Instant::now();
+        let mut g = Gestures::default();
+        let held = xr(true, false, false);
+        assert_eq!(g.step(Some(&held), false, true, t), None);
+        assert_eq!(g.ring(t + RING_AFTER / 2), None);
+        let half = g.ring(t + (RING_AFTER + HOLD) / 2).unwrap();
+        assert!((half - 0.5).abs() < 0.01, "{half}");
+        assert_eq!(g.step(Some(&held), false, true, t + HOLD / 2), None);
+        assert!(!game_menu(&mut g, true));
+        assert_eq!(g.step(Some(&held), false, true, t + HOLD), Some(Gesture::Panel));
+        // Once: holding on, then letting go, is nothing more.
+        assert_eq!(g.ring(t + HOLD), None);
+        assert_eq!(g.step(Some(&held), false, false, t + HOLD * 3), None);
+        let up = xr(false, false, false);
+        assert_eq!(g.step(Some(&up), false, false, t + HOLD * 4), None);
+        assert!(!game_menu(&mut g, true));
+        // A hold that the samples skip past still opens it, on release.
+        assert_eq!(g.step(Some(&held), false, true, t), None);
+        assert_eq!(g.step(Some(&up), false, true, t + HOLD * 2), Some(Gesture::Panel));
+        assert!(!game_menu(&mut g, true));
+    }
+
+    #[test]
+    fn with_no_game_or_the_panel_open_a_short_press_toggles_the_panel() {
+        let t = Instant::now();
+        let mut g = Gestures::default();
+        let short = Duration::from_millis(100);
+        assert_eq!(g.step(Some(&xr(true, false, false)), false, false, t), None);
+        assert_eq!(
+            g.step(Some(&xr(false, false, false)), false, false, t + short),
+            Some(Gesture::Panel)
+        );
+        assert!(!game_menu(&mut g, true));
+    }
+
+    #[test]
+    fn a_press_lost_to_focus_or_begun_over_the_pairing_card_is_nothing() {
+        let t = Instant::now();
+        let mut g = Gestures::default();
+        let short = Duration::from_millis(100);
         // Focus lost mid-press: not a release.
-        assert_eq!(g.step(Some(&xr(true, false, false)), false, t1), None);
-        assert_eq!(g.step(None, false, t1), None);
-        assert_eq!(
-            g.step(Some(&xr(false, false, false)), false, t1 + HOLD / 4),
-            None
-        );
-        // A press that began over the pairing panel is not the panel's.
-        assert_eq!(g.step(Some(&xr(true, false, false)), true, t1), None);
-        assert_eq!(
-            g.step(Some(&xr(false, false, false)), false, t1 + HOLD / 4),
-            None
-        );
+        assert_eq!(g.step(Some(&xr(true, false, false)), false, true, t), None);
+        assert_eq!(g.step(None, false, true, t), None);
+        assert_eq!(g.step(Some(&xr(false, false, false)), false, true, t + short), None);
+        assert!(!game_menu(&mut g, true));
+        // Begun over the pairing card: neither the panel's nor the game's.
+        assert_eq!(g.step(Some(&xr(true, false, false)), true, true, t), None);
+        assert_eq!(g.ring(t + HOLD / 2), None);
+        assert_eq!(g.step(Some(&xr(true, false, false)), false, true, t + HOLD), None);
+        assert_eq!(g.step(Some(&xr(false, false, false)), false, true, t + HOLD), None);
+        assert!(!game_menu(&mut g, true));
+    }
+
+    #[test]
+    fn the_ring_fills_clockwise_from_the_top() {
+        let lit = |shapes: &[Shape]| {
+            (shapes.iter())
+                .filter(|s| matches!(s, Shape::Rect { color, .. } if color[3] == 1.0))
+                .count()
+        };
+        assert_eq!(lit(&hold_ring(0.0)), 0);
+        assert_eq!(lit(&hold_ring(0.5)), RING_DOTS / 2);
+        assert_eq!(lit(&hold_ring(1.0)), RING_DOTS);
+        // The first dot is at the top.
+        match &hold_ring(0.1)[0] {
+            Shape::Rect { rect, .. } => assert!(rect[0] < 0.0 && rect[1] > 0.0),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -1028,21 +1305,21 @@ mod tests {
         let t = Instant::now();
         let mut g = Gestures::default();
         // Held before the overlay opened: not a press now.
-        assert_eq!(g.step(Some(&xr(false, true, false)), false, t), None);
-        assert_eq!(g.step(Some(&xr(false, true, false)), true, t), None);
-        assert_eq!(g.step(Some(&xr(false, false, false)), true, t), None);
+        assert_eq!(g.step(Some(&xr(false, true, false)), false, false, t), None);
+        assert_eq!(g.step(Some(&xr(false, true, false)), true, false, t), None);
+        assert_eq!(g.step(Some(&xr(false, false, false)), true, false, t), None);
         assert_eq!(
-            g.step(Some(&xr(false, true, false)), true, t),
+            g.step(Some(&xr(false, true, false)), true, false, t),
             Some(Gesture::Matches)
         );
-        assert_eq!(g.step(Some(&xr(false, true, false)), true, t), None);
+        assert_eq!(g.step(Some(&xr(false, true, false)), true, false, t), None);
         assert_eq!(
-            g.step(Some(&xr(false, true, true)), true, t),
+            g.step(Some(&xr(false, true, true)), true, false, t),
             Some(Gesture::Cancel)
         );
         // Closed, A is the game's.
-        assert_eq!(g.step(Some(&xr(false, false, false)), false, t), None);
-        assert_eq!(g.step(Some(&xr(false, true, false)), false, t), None);
+        assert_eq!(g.step(Some(&xr(false, false, false)), false, false, t), None);
+        assert_eq!(g.step(Some(&xr(false, true, false)), false, false, t), None);
     }
 
     #[test]

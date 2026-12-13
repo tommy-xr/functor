@@ -249,8 +249,10 @@ pub fn kind(step: &Step) -> &'static str {
 pub fn lines(step: &Step) -> Vec<Line> {
     let line = |text: &str, size, color| Line { text: text.to_string(), size, color };
     let card = |heading: &str, body: &str| vec![line(heading, HEADING, CYAN), line(body, BODY, WHITE)];
+    // How to reach the headset panel, where a game may take a short press.
+    let hint = || line("Hold \u{2630} for Functor", BODY, WHITE);
     match step {
-        Step::Waiting => card("WAITING FOR A DESKTOP", "Open Functor on your computer"),
+        Step::Waiting => [card("WAITING FOR A DESKTOP", "Open Functor on your computer"), vec![hint()]].concat(),
         Step::Connected(Some(desktop)) => card("CONNECTED", &format!("to {desktop}. Run a project to see it here")),
         Step::Connected(None) => card("CONNECTED", "Run a project to see it here"),
         Step::Receiving { files, bytes, of } => {
@@ -279,7 +281,7 @@ pub fn lines(step: &Step) -> Vec<Line> {
         }
         Step::Checking => card("STARTING", "Checking code"),
         Step::Assets { settled, total } => card("LOADING ASSETS", &format!("{settled} of {total}")),
-        Step::Running => vec![line("RUNNING", HEADING, CYAN)],
+        Step::Running => vec![line("RUNNING", HEADING, CYAN), hint()],
         Step::Reloading => vec![line("RELOADING...", HEADING, CYAN)],
         Step::Failed(message) => std::iter::once(line("LOAD FAILED", HEADING, PINK))
             .chain(overlay_font::wrap(message, BODY, WRAP, WRAP_LINES).iter().map(|text| line(text, BODY, WHITE)))

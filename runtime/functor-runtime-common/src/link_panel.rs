@@ -1,8 +1,9 @@
 //! The headset panel (D28): the shell draws it over any game, opened and
-//! closed by a short press of the left menu button
+//! closed by holding the left menu button
 //! ([`crate::link_overlay::Gesture::Panel`]). Sections Now, Talk, Tasks and
-//! Game menu, a task's page with its decision (D35), and a task's
-//! conversation (D41): what was said, read without taking the headset off.
+//! Pair (with a desktop), a task's page with its decision (D35), and a
+//! task's conversation (D41): what was said, read without taking the
+//! headset off.
 //!
 //! The right controller drives it: the thumbstick moves a focus ring, A
 //! chooses, B goes back (closes, from the section list). Keep, Revert and
@@ -174,22 +175,22 @@ pub enum Section {
     Now,
     Talk,
     Tasks,
-    GameMenu,
+    Pair,
 }
 
 const SECTIONS: [Section; 4] = [
     Section::Now,
     Section::Talk,
     Section::Tasks,
-    Section::GameMenu,
+    Section::Pair,
 ];
 
 /// What a step asks of the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Out {
     Action(PanelAction),
-    /// Close, and hand the game one menu press.
-    GameMenu,
+    /// Close, and pair with a desktop.
+    Pair,
     Close,
 }
 
@@ -206,6 +207,8 @@ enum Item {
     Stop(u64),
     /// Move route `id`'s utterance to this destination.
     Move(u64, Destination),
+    /// Pair again, dropping the desktop paired now.
+    Pair,
 }
 
 /// How long a refusal from the desktop shows.
@@ -270,13 +273,14 @@ impl Panel {
         self.open
     }
 
-    /// Opens on Now, or closes.
-    pub fn toggle(&mut self) {
+    /// Opens on Now (on Pair when not `paired`), or closes.
+    pub fn toggle(&mut self, paired: bool) {
         if self.open {
             return self.close();
         }
         *self = Panel {
             open: true,
+            section: if paired { Section::Now } else { Section::Pair },
             notice: self.notice.take(),
             stick: self.stick,
             a: self.a,
@@ -287,7 +291,8 @@ impl Panel {
 
     /// Opens on task `task`'s conversation (the toast's hint), or closes.
     pub fn toggle_conversation(&mut self, task: u64) {
-        self.toggle();
+        // A conversation is the paired desktop's.
+        self.toggle(true);
         if self.open {
             self.conversation = Some(task);
         }
@@ -327,12 +332,14 @@ impl Panel {
     }
 
     /// One controller sample. `busy` while push-to-talk holds the right
-    /// hand: the panel takes no input then.
+    /// hand: the panel takes no input then. `paired`: pairing again drops
+    /// that desktop, so it takes a confirm.
     pub fn step(
         &mut self,
         xr: Option<&XrInputSnapshot>,
         data: Option<&PanelData>,
         busy: bool,
+        paired: bool,
     ) -> Option<Out> {
         let (stick, a, b) = xr.map_or(([0.0; 2], false, false), |xr| {
             (
@@ -360,14 +367,15 @@ impl Panel {
             return None;
         }
         if let Some(item) = &self.confirm {
-            let action = match item {
-                Item::Keep(task, _) => PanelAction::Keep { task: *task },
-                Item::Revert(task, tree) => PanelAction::Revert {
+            let out = match item {
+                Item::Keep(task, _) => Out::Action(PanelAction::Keep { task: *task }),
+                Item::Revert(task, tree) => Out::Action(PanelAction::Revert {
                     task: *task,
                     tree: tree.clone(),
-                },
-                Item::Stop(task) => PanelAction::Stop { task: *task },
-                Item::Move(id, to) => PanelAction::Move { id: *id, to: *to },
+                }),
+                Item::Stop(task) => Out::Action(PanelAction::Stop { task: *task }),
+                Item::Move(id, to) => Out::Action(PanelAction::Move { id: *id, to: *to }),
+                Item::Pair => Out::Pair,
                 Item::Page(_) | Item::Conversation(_) => {
                     unreachable!("pages open without a confirm")
                 }
@@ -375,7 +383,7 @@ impl Panel {
             if a || b {
                 self.confirm = None;
             }
-            return a.then_some(Out::Action(action));
+            return a.then_some(out);
         }
         if let Some(id) = self.conversation {
             self.scroll_step(data, id, a, b, y);
@@ -400,8 +408,12 @@ impl Panel {
                 self.section = SECTIONS[i as usize];
                 self.page = None;
             }
-            if a && self.section == Section::GameMenu {
-                return Some(Out::GameMenu);
+            if a && self.section == Section::Pair {
+                if paired {
+                    self.confirm = Some(Item::Pair);
+                    return None;
+                }
+                return Some(Out::Pair);
             }
             if (a || x == 1) && !items.is_empty() {
                 self.focus = Some(0);
@@ -525,7 +537,8 @@ impl Panel {
             Some(i) => Some(i.min(items.len() - 1)),
             None => None,
         };
-        if self.confirm.as_ref().is_some_and(|c| !items.contains(c)) {
+        let gone = |c: &Item| *c != Item::Pair && !items.contains(c);
+        if self.confirm.as_ref().is_some_and(gone) {
             self.confirm = None;
         }
     }
@@ -560,7 +573,7 @@ impl Panel {
                 .iter()
                 .flat_map(|r| r.moves.iter().map(|(_, to)| Item::Move(r.id, *to)))
                 .collect(),
-            Section::GameMenu => vec![],
+            Section::Pair => vec![],
         }
     }
 
@@ -573,7 +586,7 @@ impl Panel {
                 Section::Now => "now",
                 Section::Talk => "talk",
                 Section::Tasks => "tasks",
-                Section::GameMenu => "game_menu",
+                Section::Pair => "pair",
             }
             .to_string(),
             page: self.page,
@@ -586,6 +599,7 @@ impl Panel {
                     Item::Move(..) => "move",
                     Item::Page(_) => "page",
                     Item::Conversation(_) => "conversation",
+                    Item::Pair => "pair",
                 }
                 .to_string()
             }),
@@ -601,13 +615,12 @@ impl Panel {
 }
 
 /// What the game samples while the panel is open: its controls (the right
-/// thumbstick, A, B) and the menu button are the panel's; poses, triggers
-/// and the rest stay the game's.
+/// thumbstick, A, B) are the panel's; poses, triggers and the rest stay the
+/// game's (the menu button is [`crate::link_overlay::Gestures`]').
 pub fn game_view(xr: &mut XrInputSnapshot) {
     xr.right.thumbstick = [0.0; 2];
     xr.right.primary_pressed = false;
     xr.right.secondary_pressed = false;
-    xr.left.menu_pressed = false;
 }
 
 /// How far ahead the panel opens, and how far below the eyes.
@@ -863,7 +876,7 @@ impl Panel {
                 Section::Now => "Now",
                 Section::Talk => "Talk",
                 Section::Tasks => "Tasks",
-                Section::GameMenu => "Game menu",
+                Section::Pair => "Pair",
             };
             let ty = y - (ROW - BODY) / 2.0;
             let color = if section == self.section { TEXT } else { MUTED };
@@ -887,6 +900,13 @@ impl Panel {
             floor: notice_top(bottom),
         };
         let hint = match (connection, data) {
+            _ if self.section == Section::Pair => {
+                let hint = pair(&mut col, connection);
+                match self.confirm {
+                    Some(Item::Pair) => confirm(&mut col, "Pair again? This desktop disconnects.", bottom),
+                    _ => hint,
+                }
+            }
             (Connection::Connected { .. }, Some(data)) => {
                 self.content(&mut col, data, toast, bottom)
             }
@@ -902,7 +922,7 @@ impl Panel {
             }
             (Connection::NotPaired, _) => {
                 col.line("NOT PAIRED", SMALL, FAINT);
-                col.para("Hold the menu button for a second to pair with the Functor app on your computer.", BODY, TEXT, 3);
+                col.para("Choose Pair to pair with the Functor app on your computer.", BODY, TEXT, 3);
                 None
             }
             (Connection::NotConnected { desktop }, _) => {
@@ -1077,17 +1097,8 @@ impl Panel {
                 }
                 None
             }
-            Section::GameMenu => {
-                col.line("GAME MENU", SMALL, FAINT);
-                col.gap(0.004);
-                col.para(
-                    "A closes this panel and opens the game's own menu.",
-                    BODY,
-                    TEXT,
-                    2,
-                );
-                Some("A open the game's menu   B close")
-            }
+            // Drawn by [`pair`], whatever the connection.
+            Section::Pair => None,
         }
     }
 
@@ -1428,6 +1439,22 @@ fn has_more(c: &ConversationData) -> bool {
     c.items.iter().enumerate().any(long_said) || asked_long(c)
 }
 
+/// The Pair section: pairing starts here, paired or not.
+fn pair(col: &mut Col, connection: &Connection) -> Option<&'static str> {
+    col.line("PAIR WITH A DESKTOP", SMALL, FAINT);
+    col.gap(0.004);
+    let body = match connection {
+        Connection::NotPaired => "Open the Functor app on your computer, on the same Wi-Fi as this headset. A looks for it and shows a code to check.".to_string(),
+        Connection::NotConnected { desktop }
+        | Connection::Outdated { desktop }
+        | Connection::Connected { desktop } => {
+            format!("Paired with {desktop}. A pairs with another desktop instead.")
+        }
+    };
+    col.para(&body, BODY, TEXT, 4);
+    Some("A pair with a desktop   B close")
+}
+
 /// "Approve at a glance" or "look into this", and why.
 fn verdict(col: &mut Col, d: &PanelDecision) {
     match d.glance {
@@ -1555,8 +1582,8 @@ mod tests {
             P::A => xr.right.primary_pressed = true,
             P::B => xr.right.secondary_pressed = true,
         }
-        let out = panel.step(Some(&xr), Some(data), false);
-        let rest = panel.step(Some(&XrInputSnapshot::default()), Some(data), false);
+        let out = panel.step(Some(&xr), Some(data), false, true);
+        let rest = panel.step(Some(&XrInputSnapshot::default()), Some(data), false, true);
         assert_eq!(rest, None, "a release does nothing");
         out
     }
@@ -1566,7 +1593,7 @@ mod tests {
         let d = data();
         let mut p = Panel::default();
         assert_eq!(press(&mut p, &d, P::A), None, "closed: nothing");
-        p.toggle();
+        p.toggle(true);
         assert_eq!(p.debug(Some(&d), None).section, "now");
         press(&mut p, &d, P::Down);
         press(&mut p, &d, P::Down);
@@ -1616,10 +1643,10 @@ mod tests {
     }
 
     #[test]
-    fn now_offers_its_decision_or_stop_and_game_menu_hands_over() {
+    fn now_offers_its_decision_or_stop_and_pair_is_last() {
         let mut d = data();
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &d, P::A);
         press(&mut p, &d, P::Down);
         assert_eq!(
@@ -1644,7 +1671,7 @@ mod tests {
         assert_eq!((p.page, p.is_open()), (None, true));
         // Running: Stop, confirmed.
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         d.now = Some(2);
         press(&mut p, &d, P::A);
         press(&mut p, &d, P::Down);
@@ -1653,19 +1680,54 @@ mod tests {
             press(&mut p, &d, P::A),
             Some(Out::Action(PanelAction::Stop { task: 2 }))
         );
-        // The game's menu, from the last section.
+        // Pairing again, from the last section: it drops this desktop, so
+        // it is confirmed; B says no.
         press(&mut p, &d, P::Left);
         for _ in 0..5 {
             press(&mut p, &d, P::Down);
         }
-        assert_eq!(press(&mut p, &d, P::A), Some(Out::GameMenu));
+        assert_eq!(press(&mut p, &d, P::A), None);
+        assert_eq!(p.debug(Some(&d), None).confirm.as_deref(), Some("pair"));
+        assert_eq!(press(&mut p, &d, P::B), None);
+        assert_eq!((p.confirm.clone(), p.is_open()), (None, true));
+        press(&mut p, &d, P::A);
+        assert_eq!(press(&mut p, &d, P::A), Some(Out::Pair));
+    }
+
+    #[test]
+    fn not_paired_it_opens_on_pair() {
+        let d = data();
+        let mut p = Panel::default();
+        p.toggle(false);
+        assert_eq!(p.debug(Some(&d), None).section, "pair");
+        // Unpaired, A pairs at once.
+        let mut a = XrInputSnapshot::default();
+        a.right.primary_pressed = true;
+        assert_eq!(p.step(Some(&a), Some(&d), false, false), Some(Out::Pair));
+        p.step(Some(&XrInputSnapshot::default()), Some(&d), false, false);
+        let words = |shapes: Vec<Shape>| {
+            (shapes.into_iter())
+                .filter_map(|s| match s {
+                    Shape::Text { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let shown = words(p.shapes(None, &Connection::NotPaired, None, Instant::now()));
+        assert!(shown.contains("PAIR WITH A DESKTOP"), "{shown}");
+        assert!(shown.contains("A pair with a desktop"), "{shown}");
+        // Closed and opened again, paired: on Now.
+        p.toggle(true);
+        p.toggle(true);
+        assert_eq!(p.debug(Some(&d), None).section, "now");
     }
 
     #[test]
     fn a_changed_change_cancels_its_keep_and_closing_keeps_the_hand_until_let_go() {
         let mut d = data();
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &d, P::A);
         press(&mut p, &d, P::Down);
         press(&mut p, &d, P::A);
@@ -1682,12 +1744,12 @@ mod tests {
         b.right.secondary_pressed = true;
         p.focus = None;
         p.page = None;
-        assert_eq!(p.step(Some(&b), Some(&d), false), Some(Out::Close));
+        assert_eq!(p.step(Some(&b), Some(&d), false, true), Some(Out::Close));
         p.close();
         assert!(p.hides_controls());
-        p.step(Some(&b), Some(&d), false);
+        p.step(Some(&b), Some(&d), false, true);
         assert!(p.hides_controls(), "still held");
-        p.step(Some(&XrInputSnapshot::default()), Some(&d), false);
+        p.step(Some(&XrInputSnapshot::default()), Some(&d), false, true);
         assert!(!p.hides_controls());
     }
 
@@ -1713,7 +1775,7 @@ mod tests {
         let mut d = data();
         d.conversation = Some(conversation(1, 30));
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &d, P::A);
         assert_eq!(
             press(&mut p, &d, P::A),
@@ -1788,7 +1850,7 @@ mod tests {
             text: "Left or right hip?".into(),
         });
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &d, P::A);
         press(&mut p, &d, P::A);
         assert!(p.debug(Some(&d), None).question);
@@ -1867,7 +1929,7 @@ mod tests {
                 .collect()
         };
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &d, P::A);
         press(&mut p, &d, P::A);
         let shown = texts(&p, &d);
@@ -1896,7 +1958,7 @@ mod tests {
         // Nothing long: A does nothing, and the hint does not offer it.
         let mut short = data();
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &short, P::A);
         press(&mut p, &short, P::A);
         press(&mut p, &short, P::A);
@@ -1926,7 +1988,7 @@ mod tests {
         };
         let draw = |p: &Panel, d: &PanelData| p.shapes(Some(d), &connected, None, Instant::now());
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &d, P::A);
         press(&mut p, &d, P::A);
         // Up until the newer message has not begun in view.
@@ -1964,7 +2026,7 @@ mod tests {
                 .collect()
         };
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &d, P::A);
         press(&mut p, &d, P::A);
         let before = texts(&p, &d);
@@ -1977,7 +2039,7 @@ mod tests {
     fn talk_offers_the_routes_moves_each_with_a_confirm() {
         let d = data();
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         press(&mut p, &d, P::Down);
         assert_eq!(p.section, Section::Talk);
         press(&mut p, &d, P::Right);
@@ -2002,22 +2064,22 @@ mod tests {
     fn talking_holds_the_panel_and_a_held_stick_moves_once() {
         let d = data();
         let mut p = Panel::default();
-        p.toggle();
+        p.toggle(true);
         let mut xr = XrInputSnapshot::default();
         xr.right.secondary_pressed = true;
-        assert_eq!(p.step(Some(&xr), Some(&d), true), None, "B is talk's");
+        assert_eq!(p.step(Some(&xr), Some(&d), true, true), None, "B is talk's");
         assert!(p.is_open());
         let mut down = XrInputSnapshot::default();
         down.right.thumbstick = [0.0, -0.9];
-        p.step(Some(&down), Some(&d), false);
+        p.step(Some(&down), Some(&d), false, true);
         down.right.thumbstick = [0.0, -0.5];
-        p.step(Some(&down), Some(&d), false);
+        p.step(Some(&down), Some(&d), false, true);
         down.right.thumbstick = [0.0, -0.9];
-        p.step(Some(&down), Some(&d), false);
+        p.step(Some(&down), Some(&d), false, true);
         assert_eq!(p.section, Section::Talk, "one move until re-armed");
         p.talk();
         assert_eq!(p.section, Section::Talk);
-        p.toggle();
+        p.toggle(true);
         assert!(!p.is_open());
     }
 
@@ -2195,7 +2257,10 @@ mod tests {
                         )
                     }
                     Shape::Text { at, size, text, .. } => {
-                        assert!(text.chars().all(overlay_font::has_glyph), "{text}");
+                        assert!(
+                            (text.chars()).all(|c| c == crate::link_overlay::MENU || overlay_font::has_glyph(c)),
+                            "{text}"
+                        );
                         let right = at[0] + overlay_font::width(&text, size);
                         assert!(at[0] >= -hw && right <= hw, "{text}: {right}");
                         assert!(at[1] <= hh && at[1] - size >= -hh, "{text}: {}", at[1]);
@@ -2379,6 +2444,8 @@ mod tests {
                 at(Section::Now, None, None, None),
                 &Connection::NotPaired,
             ),
+            ("pair", at(Section::Pair, None, None, None), &Connection::NotPaired),
+            ("pair-again", at(Section::Pair, None, None, None), &mac),
         ];
         for (name, panel, connection) in views {
             let shapes = panel.shapes(Some(&d), connection, Some(&toast), Instant::now());
@@ -2402,6 +2469,17 @@ mod tests {
         };
         for (name, data) in [("conversation", &d), ("question", &asks)] {
             let shapes = page.shapes(Some(data), &mac, Some(&toast), Instant::now());
+            let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+            std::fs::write(path, paint(&shapes)).unwrap();
+        }
+        // The menu button's hold ring, and the card that teaches it.
+        let running = crate::link_overlay::card(&crate::load_status::lines(
+            &crate::load_status::Step::Running,
+        ));
+        for (name, shapes) in [
+            ("hold-ring", crate::link_overlay::hold_ring(0.6)),
+            ("running", running),
+        ] {
             let path = std::path::Path::new(&dir).join(format!("{name}.png"));
             std::fs::write(path, paint(&shapes)).unwrap();
         }
