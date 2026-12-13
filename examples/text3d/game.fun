@@ -3,7 +3,9 @@
 //
 // Every label is `Scene.text`; `Scene.facing` turns it to the camera, so the
 // orbit never shows an edge. The sign is a `Scene.textBlock` wrapped to the
-// panel's width and seen at a glancing angle. All of it is one draw.
+// panel's width and seen at a glancing angle. The terminal is
+// `Scene.textMono`: a grid of cells whose box-drawing strokes join. All of it
+// is one draw.
 //
 //   functor -d examples/text3d run native
 //   functor -d examples/text3d test
@@ -59,6 +61,30 @@ let sign =
   |> Scene.rotateY(Angle.degrees(35.0))
   |> Scene.translate(Vec3.make(-8.0, 8.0, -22.0))
 
+// A terminal: one leaf for the frame, one per coloured run, on the same grid.
+let screen = "╭─ zsh ──────────────────╮\n│                        │\n│                        │\n│                        │\n╰────────────────────────╯"
+
+let run = (row: float, column: float, color, s: string) =>
+  Scene.textMono(s)
+    |> Scene.translate(Vec3.make(0.75 * (column + Text.length(s) / 2.0 - 13.0), 1.45 * (2.0 - row), 0.0))
+    |> Scene.emissive(color)
+
+let terminal =
+  Scene.group([
+    Scene.quad() |> Scene.scaleXYZ(9.0, 3.6, 1.0) |> Scene.emissive(Color.rgb(0.04, 0.05, 0.07)),
+    Scene.group([
+      Scene.textMono(screen) |> Scene.emissive(Color.rgb(0.45, 0.5, 0.6)),
+      run(1.0, 2.0, Color.rgb(0.85, 0.88, 0.95), "$ cargo test"),
+      run(2.0, 2.0, Color.rgb(0.45, 0.9, 0.55), "✓ 14 passed"),
+      run(2.0, 14.0, Color.rgb(0.95, 0.75, 0.3), "█▓▒░ → ●"),
+      run(3.0, 2.0, Color.rgb(0.85, 0.88, 0.95), "iiiiiiii|mmmmmmmm|"),
+    ])
+      |> Scene.scale(0.42)
+      |> Scene.translate(Vec3.make(0.0, 0.0, 0.02)),
+  ])
+  |> Scene.rotateY(Angle.degrees(-35.0))
+  |> Scene.translate(Vec3.make(10.0, 7.0, -20.0))
+
 let init = 0.0
 let tick = (model: float, dt: float, tts: float) => tts
 
@@ -72,6 +98,7 @@ let draw = (model: float, tts: float) =>
       towers,
       labels,
       sign,
+      terminal,
     ]),
     [
       Light.ambient(Color.rgb(0.2, 0.2, 0.26)),

@@ -2872,8 +2872,8 @@ pub enum Shape {
     /// every frame neither copies the triangles nor re-uploads them: the
     /// renderer keeps one GPU mesh per live `Arc`.
     Mesh { mesh: Arc<MeshData> },
-    /// `Scene.text`: `text` set in the Inter MSDF atlas by `layout`, one
-    /// line box tall per line, in the XY plane reading from +Z — or, under
+    /// `Scene.text`: `text` set in the MSDF atlas by `layout` (Inter, or the
+    /// monospace face as a grid of cells), one line box tall per line, in the XY plane reading from +Z — or, under
     /// a [`SceneObject::Facing`], turned to the pass's camera. Drawn after
     /// the opaque scene in one blended batch; it casts no shadow.
     Text {
@@ -3403,7 +3403,7 @@ impl Scene3D {
         }
     }
 
-    /// `Scene.text` / `Scene.textBlock` — see [`Shape::Text`].
+    /// `Scene.text` / `Scene.textBlock` / `Scene.textMono` — see [`Shape::Text`].
     pub fn text(text: impl Into<String>, layout: text_layout::TextLayout) -> Self {
         Scene3D {
             obj: SceneObject::Geometry(Shape::Text {

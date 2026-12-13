@@ -58,6 +58,22 @@ let text : (string) => t
 /// centred on the origin. `width` must be above 0 and `lines` a whole number
 /// of 1 or more.
 let textBlock : (float, float, string) => t
+/// `Scene.text` in the built-in monospace face (DejaVu Sans Mono), as a grid:
+/// every character, a space included, fills one cell 0.75 wide and 1.45
+/// tall, capitals as tall as `Scene.text`'s. `\n` starts a new row; rows
+/// start at the grid's left edge, and the grid is centred on the origin. It
+/// never wraps. Box-drawing and block characters fill their cells, so they
+/// join across columns and rows, also between separate `Scene.textMono`
+/// leaves placed on the same grid (a terminal's coloured runs).
+///
+/// Covers what `Scene.text` does plus arrows, box drawing, blocks, shapes,
+/// technical marks, symbols and dingbats (U+2190–21FF, U+2300–27BF where the
+/// face has them); any other character draws as a box, one cell wide.
+///
+/// ```functor
+/// let row = (k, s) => Scene.textMono(s) |> Scene.translate(Vec3.make(0.0, -1.45 * k, 0.0))
+/// ```
+let textMono : (string) => t
 /// Turn every text leaf in `scene` to face the camera, per eye: its origin
 /// stays where it is placed and its lines lie on the view's right and up,
 /// whatever rotates above it (its scale still applies). Other leaves are
