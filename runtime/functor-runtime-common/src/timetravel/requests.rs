@@ -44,6 +44,12 @@ pub enum Arrival {
         conn: i32,
         text: String,
     },
+    /// A `Sub.microphone` event for the sub keyed `key`: unsolicited, like
+    /// `Net`. Carries the server's answer, never the audio.
+    Mic {
+        key: String,
+        event: crate::microphone::MicEvent,
+    },
     /// A changed `Sub.assets` snapshot. Logged, never mailed: the frame
     /// reads the shell's latest snapshot.
     Assets(AssetProgress),
@@ -90,7 +96,10 @@ impl Arrival {
             Arrival::AudioFinished(token) => Some((Channel::Audio, *token)),
             Arrival::PreloadSettled(token) => Some((Channel::Preload, *token)),
             Arrival::Job { ticket, .. } => Some((Channel::Job, ticket.id)),
-            Arrival::Net { .. } | Arrival::Assets(_) | Arrival::JobProgress { .. } => None,
+            Arrival::Net { .. }
+            | Arrival::Mic { .. }
+            | Arrival::Assets(_)
+            | Arrival::JobProgress { .. } => None,
         }
     }
 
