@@ -1,7 +1,13 @@
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
+use crate::frame::Frame;
+use crate::scene3d::{Scene3D, SceneObject};
+
 pub const DEFAULT_RENDER_TARGET_SIZE: u32 = 512;
+
+/// Frames a changed retained pass may be put off before it renders anyway.
+pub const RETAINED_MAX_WAIT: u64 = 2;
 
 /// A named offscreen render target, declared once by the game and used at both
 /// sites: the writer (`Frame::with_render_target`, which renders an inner frame
@@ -54,6 +60,124 @@ pub struct RenderTargetBuffers {
     read_index: usize,
     pub width: u32,
     pub height: u32,
+    /// What the read texture shows, when a pass drawing the same again may be
+    /// skipped (see [`RetainedPass`]). Held here so new buffers start empty.
+    pub retained: Option<RetainedPass>,
+    /// The frame id a changed retained pass was first put off at, to spread
+    /// re-renders over frames (see `SceneContext::target_pass_due`).
+    pub deferred_since: Option<u64>,
+}
+
+/// A target pass whose image can be reused: its scene is one `Scene.memo`
+/// value (compared by identity, so free), and nothing it draws changes unless
+/// the frame does. A frame naming the same scene value, with the same
+/// camera, lights and the rest, while the asset cache's progress stands
+/// still, would draw the same pixels: the pass is skipped and the target keeps
+/// its image. Typically a UI pane that changes a few times a second.
+#[derive(Clone)]
+pub struct RetainedPass {
+    /// The frame drawn; its scene is a `Shared` value (a cheap clone).
+    frame: Frame,
+    stamp: PassStamp,
+}
+
+/// What a pass reads besides its frame: the asset cache's
+/// [`settled_revision`](crate::asset::AssetCache::settled_revision) (an asset
+/// loading or reloading changes what a scene draws) and the debug render mode.
+pub type PassStamp = (u64, crate::DebugRenderMode);
+
+impl RetainedPass {
+    /// The pass `frame` draws, when it may be reused; `None` when it can't —
+    /// an asset is still loading (`stamp` is `None`), its scene isn't one
+    /// shared value, or it draws something that changes on its own: a model
+    /// (its clip plays on the game clock), terrain, another target's texture,
+    /// 2D sprite layers, or the passthrough stand-in room.
+    pub fn of(frame: &Frame, stamp: Option<PassStamp>) -> Option<RetainedPass> {
+        let stamp = stamp?;
+        let SceneObject::Shared(scene) = &frame.scene.obj else {
+            return None;
+        };
+        if !frame.sprite_layers.is_empty()
+            || frame.passthrough
+            || frame.stand_in_room.is_some()
+            || !draws_only_itself(scene)
+        {
+            return None;
+        }
+        Some(RetainedPass {
+            frame: frame.clone(),
+            stamp,
+        })
+    }
+
+    /// Whether `frame` would draw what this pass drew.
+    pub fn matches(&self, frame: &Frame, stamp: Option<PassStamp>) -> bool {
+        stamp == Some(self.stamp) && same_pass(&self.frame, frame)
+    }
+}
+
+/// `a == b`, but the scene objects by identity — no deep walk, no clone.
+/// Destructured so a new `Frame` field fails to compile until compared here.
+fn same_pass(a: &Frame, b: &Frame) -> bool {
+    let Frame {
+        camera,
+        scene,
+        lights,
+        render_targets,
+        ui_targets,
+        fog,
+        skybox,
+        clear_color,
+        sky_zenith,
+        sprite_layers,
+        pure_2d,
+        passthrough,
+        stand_in_room,
+        surface_grid,
+        fused_room,
+        room_occlusion,
+    } = a;
+    let same_scene = match (&scene.obj, &b.scene.obj) {
+        (SceneObject::Shared(x), SceneObject::Shared(y)) => std::sync::Arc::ptr_eq(x, y),
+        _ => false,
+    };
+    same_scene
+        && scene.xform == b.scene.xform
+        && *camera == b.camera
+        && *lights == b.lights
+        && *render_targets == b.render_targets
+        && *ui_targets == b.ui_targets
+        && *fog == b.fog
+        && *skybox == b.skybox
+        && *clear_color == b.clear_color
+        && *sky_zenith == b.sky_zenith
+        && *sprite_layers == b.sprite_layers
+        && *pure_2d == b.pure_2d
+        && *passthrough == b.passthrough
+        && *stand_in_room == b.stand_in_room
+        && *surface_grid == b.surface_grid
+        && *fused_room == b.fused_room
+        && *room_occlusion == b.room_occlusion
+}
+
+/// Whether a scene's pixels depend only on the scene: no models, terrain or
+/// render-target textures.
+fn draws_only_itself(obj: &SceneObject) -> bool {
+    use SceneObject::*;
+    let all = |children: &[Scene3D]| children.iter().all(|c| draws_only_itself(&c.obj));
+    match obj.resolved() {
+        Geometry(_) => true,
+        Model(_) | Terrain(_) => false,
+        Material(material, children) => !material.samples_render_target() && all(children),
+        Group(children)
+        | Opacity(_, children)
+        | Cells(_, children)
+        | CastShadows(_, children)
+        | Resident(children)
+        | Facing(children) => all(children),
+        Instanced { template, .. } => draws_only_itself(&template.obj),
+        Shared(_) => unreachable!("resolved"),
+    }
 }
 
 impl RenderTargetBuffers {
@@ -159,6 +283,8 @@ impl RenderTargetBuffers {
                 read_index: 0,
                 width,
                 height,
+                retained: None,
+                deferred_since: None,
             }
         }
     }
@@ -213,6 +339,59 @@ mod tests {
         let rt = RenderTargetDescriptor::new("feed");
         assert_eq!(rt.id, "feed");
         assert_eq!((rt.width, rt.height), (512, 512));
+    }
+
+    const M: crate::DebugRenderMode = crate::DebugRenderMode::Default;
+
+    fn shared(scene: Scene3D) -> Scene3D {
+        Scene3D {
+            obj: SceneObject::Shared(std::sync::Arc::new(scene.obj)),
+            xform: scene.xform,
+        }
+    }
+
+    fn pane(scene: Scene3D) -> Frame {
+        Frame::new(crate::Camera::default(), scene)
+    }
+
+    #[test]
+    fn an_unchanged_memoized_pass_is_reused() {
+        let frame = pane(shared(Scene3D::cube()));
+        let retained = RetainedPass::of(&frame, Some((1, M))).expect("a shared scene is retained");
+        assert!(retained.matches(&frame.clone(), Some((1, M))));
+    }
+
+    #[test]
+    fn a_new_scene_value_camera_or_asset_renders_again() {
+        let frame = pane(shared(Scene3D::cube()));
+        let retained = RetainedPass::of(&frame, Some((1, M))).unwrap();
+        // Equal but rebuilt: a different value, so it renders (identity is the
+        // free comparison; an equal rebuild is rare and only costs a render).
+        assert!(!retained.matches(&pane(shared(Scene3D::cube())), Some((1, M))));
+        let mut moved = frame.clone();
+        moved.camera.eye = [0.0, 0.0, 5.0];
+        assert!(!retained.matches(&moved, Some((1, M))));
+        let mut placed = frame.clone();
+        placed.scene.xform = cgmath::Matrix4::from_scale(2.0);
+        assert!(!retained.matches(&placed, Some((1, M))));
+        assert!(!retained.matches(&frame, Some((2, M))));
+        assert!(!retained.matches(&frame, None));
+        assert!(RetainedPass::of(&frame, None).is_none());
+    }
+
+    #[test]
+    fn only_a_self_contained_shared_scene_is_retained() {
+        assert!(RetainedPass::of(&pane(Scene3D::cube()), Some((0, M))).is_none());
+        let screen = Scene3D {
+            obj: SceneObject::Material(
+                crate::scene3d::MaterialDescription::Texture(
+                    crate::scene3d::TextureDescription::RenderTarget("other".into()),
+                ),
+                vec![Scene3D::quad()],
+            ),
+            xform: cgmath::Matrix4::from_scale(1.0),
+        };
+        assert!(RetainedPass::of(&pane(shared(screen)), Some((0, M))).is_none());
     }
 
     #[test]
