@@ -2,6 +2,9 @@
 //! Inter MSDF atlas (`overlay_font`) in the text's own plane, cached by
 //! content so a label that doesn't change is laid out once.
 //!
+//! `Scene.textMono` sets it in the atlas's monospace face instead, as a grid
+//! of cells.
+//!
 //! Units: one line box is 1 tall, so `Scene.scale(s)` makes lines `s` tall.
 //! X runs along the line, Y up; the text reads from +Z.
 
@@ -14,13 +17,17 @@ use crate::overlay_font;
 
 /// How a `Scene.text` leaf is set: a label (`width: None`) centres each
 /// line and breaks only at `\n`; a block wraps to `width`, its lines
-/// left-aligned.
+/// left-aligned. `mono` is a grid of cells instead: it breaks only at `\n`
+/// and every line starts at the block's left edge.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextLayout {
     /// Wrap at this width (line boxes).
     pub width: Option<f32>,
     /// At most this many lines; the last is cut with an ellipsis.
     pub lines: u32,
+    /// Set in the monospace face (`Scene.textMono`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mono: bool,
 }
 
 impl TextLayout {
@@ -28,6 +35,12 @@ impl TextLayout {
     pub const LABEL: TextLayout = TextLayout {
         width: None,
         lines: u32::MAX,
+        mono: false,
+    };
+    /// `Scene.textMono`.
+    pub const MONO: TextLayout = TextLayout {
+        mono: true,
+        ..TextLayout::LABEL
     };
 }
 
@@ -64,7 +77,7 @@ pub fn layout(text: &str, layout: TextLayout) -> LaidText {
         use std::hash::{Hash, Hasher};
         let mut hasher = crate::host_registry::FxHasher::default();
         text.hash(&mut hasher);
-        (layout.width.map(f32::to_bits), layout.lines).hash(&mut hasher);
+        (layout.width.map(f32::to_bits), layout.lines, layout.mono).hash(&mut hasher);
         hasher.finish()
     };
     let hit = MEMO.with_borrow(|memo| {
@@ -128,7 +141,39 @@ fn lines_of(text: &str, layout: TextLayout) -> Vec<String> {
     out
 }
 
+/// `text` as a grid of the monospace face's cells, centred on the origin:
+/// row `r`, column `c` is the cell whose top-left is `c` advances and `r`
+/// pitches from the grid's.
+fn mono_quads(text: &str) -> Arc<[GlyphQuad]> {
+    use overlay_font::mono::{glyph, ADVANCE, BASELINE, EM, PITCH};
+    let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    let columns = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    let (left, top) = (-ADVANCE * columns as f32 / 2.0, PITCH * lines.len() as f32 / 2.0);
+    let (aw, ah) = (overlay_font::ATLAS_WIDTH as f32, overlay_font::ATLAS_HEIGHT as f32);
+    let mut quads = Vec::new();
+    for (row, line) in lines.iter().enumerate() {
+        let baseline = top - PITCH * row as f32 - BASELINE;
+        for (column, c) in line.chars().enumerate() {
+            let g = glyph(c);
+            let [cx, cy, cw, ch] = g.cell.map(f32::from);
+            if cw == 0.0 || ch == 0.0 {
+                continue;
+            }
+            let x = left + ADVANCE * column as f32;
+            let [l, b, r, t] = g.plane;
+            quads.push(GlyphQuad {
+                rect: [x + l * EM, baseline + b * EM, x + r * EM, baseline + t * EM],
+                uv: [cx / aw, cy / ah, (cx + cw) / aw, (cy + ch) / ah],
+            });
+        }
+    }
+    quads.into()
+}
+
 fn layout_uncached(text: &str, layout: TextLayout) -> Arc<[GlyphQuad]> {
+    if layout.mono {
+        return mono_quads(text);
+    }
     let style = overlay_font::Style::REGULAR;
     let lines = lines_of(text, layout);
     let widths: Vec<f32> = lines.iter().map(|l| overlay_font::width_in(l, 1.0, style)).collect();
@@ -200,7 +245,7 @@ mod tests {
     #[test]
     fn a_block_wraps_within_its_width_and_aligns_each_line() {
         let text = "the quick brown fox jumps over the lazy dog";
-        let set = TextLayout { width: Some(6.0), lines: 9 };
+        let set = TextLayout { width: Some(6.0), lines: 9, ..TextLayout::LABEL };
         let left = layout(text, set).quads;
         let [l, b, r, t] = bounds(&left);
         assert!(l >= -3.0 - PAD && r <= 3.0 + PAD, "inside the width: {l} .. {r}");
@@ -222,10 +267,37 @@ mod tests {
         assert_eq!(cut.len(), 2);
         assert!(cut[1].ends_with('\u{2026}'), "{cut:?}");
         // A blank paragraph is a blank line in a block.
-        let block = TextLayout { width: Some(10.0), lines: 9 };
+        let block = TextLayout { width: Some(10.0), lines: 9, ..TextLayout::LABEL };
         assert_eq!(lines_of("a\n\nb", block), ["a", "", "b"]);
         // Windows line endings break the same way.
         assert_eq!(lines_of("a\r\nb", TextLayout::LABEL), ["a", "b"]);
+    }
+
+    #[test]
+    fn mono_text_is_a_grid_of_cells() {
+        use overlay_font::mono::{ADVANCE, PITCH};
+        // Narrow and wide letters sit in the same columns.
+        let laid = layout("iiii\nmmmm", TextLayout::MONO).quads;
+        assert_eq!(laid.len(), 8);
+        let centre = |q: &GlyphQuad| (q.rect[0] + q.rect[2]) / 2.0;
+        for column in 0..4 {
+            let (i, m) = (&laid[column], &laid[4 + column]);
+            assert!((centre(i) - centre(m)).abs() < 0.05, "column {column}");
+            let cell = ADVANCE * (column as f32 - 1.5);
+            assert!((centre(m) - cell).abs() < 0.05, "centred on the origin: {}", centre(m));
+        }
+        // Rows are a pitch apart, about the origin.
+        assert!((laid[0].rect[1] - laid[4].rect[1] - PITCH).abs() < 1e-5);
+        let [_, b, _, t] = bounds(&laid);
+        assert!((t + b).abs() < 0.3 && t - b <= 2.0 * PITCH + 2.0 * PAD, "{b} .. {t}");
+        // Lines start at the block's left edge, and spaces hold their cells.
+        let ragged = layout("\u{2588}\n  \u{2588}", TextLayout::MONO).quads;
+        assert!((ragged[1].rect[0] - ragged[0].rect[0] - 2.0 * ADVANCE).abs() < 1e-5);
+        // A box-drawing stroke reaches into the next cell and the next row.
+        let cross = layout("\u{253C}", TextLayout::MONO).quads[0].rect;
+        assert!(cross[2] - cross[0] >= ADVANCE && cross[3] - cross[1] >= PITCH, "{cross:?}");
+        // The same string set proportionally is another layout.
+        assert_ne!(layout("iiii", TextLayout::MONO).quads[3].rect, layout("iiii", TextLayout::LABEL).quads[3].rect);
     }
 
     #[test]

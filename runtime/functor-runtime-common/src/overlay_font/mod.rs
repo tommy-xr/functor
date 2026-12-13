@@ -13,6 +13,10 @@
 //! character the font lacks draws as a box with its own advance; whitespace
 //! draws as a space.
 //!
+//! The monospace face ([`mono`]) is a third table in the same atlas: one
+//! cell a character, with what a terminal draws (box drawing, blocks,
+//! arrows, symbols).
+//!
 //! `size` is a line's box height in metres, as the callers lay lines out:
 //! capitals fill it from the top; descenders hang below it.
 
@@ -261,6 +265,31 @@ fn layout(text: &str, style: Option<Style>, mut each: impl FnMut(&'static Glyph,
         previous = Some(key);
     }
     pen
+}
+
+/// The monospace face: every character fills one cell, [`mono::ADVANCE`]
+/// wide and [`mono::PITCH`] tall for a line box of 1, so columns line up and
+/// box-drawing strokes meet across cells and rows.
+pub mod mono {
+    use super::metrics::{MONO, MONO_ADVANCE, MONO_ASCENDER};
+    use super::{Glyph, MISSING};
+
+    /// A cell's width and height, in line boxes.
+    pub const ADVANCE: f32 = 0.75;
+    pub const PITCH: f32 = 1.45;
+    /// Em per line box: what makes the face's advance [`ADVANCE`]. Capitals
+    /// come out as tall as the proportional face's.
+    pub const EM: f32 = ADVANCE / MONO_ADVANCE;
+    /// From a cell's top to its baseline, in line boxes.
+    pub const BASELINE: f32 = MONO_ASCENDER * EM;
+
+    /// `c`'s glyph (the missing-glyph box for one the face lacks; whitespace
+    /// is a space). Its `plane` is in em from the pen on the baseline.
+    pub fn glyph(c: char) -> &'static Glyph {
+        let key = if c.is_whitespace() { ' ' as u32 } else { c as u32 };
+        let at = MONO.binary_search_by_key(&key, |g| g.key);
+        &MONO[at.unwrap_or_else(|_| MONO.binary_search_by_key(&MISSING, |g| g.key).unwrap())]
+    }
 }
 
 /// The em of a line `size` tall.
@@ -556,12 +585,34 @@ mod tests {
 
     #[test]
     fn every_cell_lies_inside_the_atlas() {
-        for g in REGULAR.iter().chain(SEMIBOLD.iter()) {
+        for g in REGULAR.iter().chain(SEMIBOLD.iter()).chain(metrics::MONO.iter()) {
             let [x, y, w, h] = g.cell.map(u32::from);
             assert!(x + w <= ATLAS_WIDTH && y + h <= ATLAS_HEIGHT, "U+{:04X}", g.key);
         }
         let atlas = image::load_from_memory(ATLAS_PNG).unwrap();
         assert_eq!((atlas.width(), atlas.height()), (ATLAS_WIDTH, ATLAS_HEIGHT));
+    }
+
+    #[test]
+    fn the_mono_face_is_one_cell_a_character() {
+        use metrics::{MONO, MONO_ADVANCE, MONO_ASCENDER, MONO_DESCENDER};
+        assert!(MONO.iter().all(|g| g.advance == MONO_ADVANCE));
+        // The cell is the face's own line: strokes that fill it meet the next row's.
+        let line = (MONO_ASCENDER - MONO_DESCENDER) * mono::EM;
+        assert!((line - mono::PITCH).abs() < 0.01, "{line}");
+        let tall = |c: char| (mono::glyph(c).plane[3] - mono::glyph(c).plane[1]) * mono::EM;
+        assert!(tall('\u{2502}') >= mono::PITCH && tall('\u{2588}') >= mono::PITCH);
+        let wide = |c: char| (mono::glyph(c).plane[2] - mono::glyph(c).plane[0]) * mono::EM;
+        assert!(wide('\u{2500}') >= mono::ADVANCE);
+        // Capitals as tall as the proportional face's.
+        let cap = mono::glyph('H').plane[3] * mono::EM;
+        assert!((cap - BASELINE).abs() < 0.2, "{cap} vs {BASELINE}");
+        // A terminal's marks are there; anything else is the box, a tab a space.
+        for c in "\u{2500}\u{256D}\u{2588}\u{25CF}\u{2192}\u{2713}\u{273B}".chars() {
+            assert_eq!(mono::glyph(c).key, c as u32);
+        }
+        assert_eq!((mono::glyph('\u{4E2D}').key, mono::glyph('\t').key), (MISSING, ' ' as u32));
+        assert!(mono::glyph('\u{4E2D}').cell[2] > 0, "the box draws");
     }
 
     #[test]

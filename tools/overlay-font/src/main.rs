@@ -1,8 +1,9 @@
 //! Builds the headset overlay's MSDF font: one RGB atlas PNG plus a Rust
-//! table of glyph metrics and pair kerning, from two static TrueType files.
+//! table of glyph metrics and pair kerning, from three static TrueType files:
+//! the proportional face's two weights and the monospace face.
 //! Run through `generate.sh`, which fetches the pinned fonts.
 //!
-//! `overlay-font <regular.ttf> <semibold.ttf> <out-dir>` writes
+//! `overlay-font <regular.ttf> <semibold.ttf> <mono.ttf> <out-dir>` writes
 //! `<out-dir>/atlas.png` and `<out-dir>/metrics.rs`.
 
 use std::fmt::Write as _;
@@ -48,6 +49,21 @@ fn charset() -> Vec<char> {
     out
 }
 
+/// The monospace face's index among the fonts.
+const MONO: usize = 2;
+
+/// The monospace face adds what a terminal draws: arrows, technical marks,
+/// box drawing, blocks, shapes, symbols and dingbats, and a few operators.
+fn mono_charset() -> Vec<char> {
+    let mut out = charset();
+    let blocks = [0x2190u32..=0x21FF, 0x2300..=0x23FF, 0x2500..=0x25FF, 0x2600..=0x26FF, 0x2700..=0x27BF];
+    out.extend(blocks.into_iter().flatten().filter_map(char::from_u32));
+    out.extend(['\u{2202}', '\u{2206}', '\u{2211}', '\u{2219}', '\u{221A}', '\u{221E}', '\u{2248}', '\u{2260}', '\u{2264}', '\u{2265}']);
+    out.sort();
+    out.dedup();
+    out
+}
+
 struct Glyph {
     key: u32,
     weight: usize,
@@ -61,18 +77,30 @@ struct Glyph {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let [_, regular, semibold, out] = &args[..] else {
-        eprintln!("usage: overlay-font <regular.ttf> <semibold.ttf> <out-dir>");
+    let [_, regular, semibold, mono, out] = &args[..] else {
+        eprintln!("usage: overlay-font <regular.ttf> <semibold.ttf> <mono.ttf> <out-dir>");
         std::process::exit(2);
     };
-    let fonts = [std::fs::read(regular).unwrap(), std::fs::read(semibold).unwrap()];
-    let chars = charset();
+    let fonts = [regular, semibold, mono].map(|path| std::fs::read(path).unwrap());
     let mut glyphs = Vec::new();
     let mut kerning: Vec<Vec<(u32, i32)>> = Vec::new();
     let mut metrics = String::new();
     for (weight, data) in fonts.iter().enumerate() {
         let face = rustybuzz::Face::from_slice(data, 0).expect("parse font");
         let upem = face.units_per_em() as f64;
+        let chars = if weight == MONO { mono_charset() } else { charset() };
+        if weight == MONO {
+            // One cell a character: its advance, and the line it fills.
+            write!(
+                metrics,
+                "pub const MONO_ADVANCE: f32 = {:.5};\npub const MONO_ASCENDER: f32 = {:.5};\n\
+                 pub const MONO_DESCENDER: f32 = {:.5};\n",
+                face.glyph_hor_advance(GlyphId(0)).unwrap_or(0) as f64 / upem,
+                face.ascender() as f64 / upem,
+                face.descender() as f64 / upem,
+            )
+            .unwrap();
+        }
         if weight == 0 {
             let em = |v: Option<i16>| v.unwrap_or(0) as f64 / upem;
             write!(
@@ -110,11 +138,27 @@ fn main() {
             let s = shape(&c.to_string(), &base);
             let &[(gid, advance)] = &s[..] else { panic!("{c:?} shaped to {s:?}") };
             if gid == 0 {
-                eprintln!("warning: {c:?} (U+{:04X}) is not in the font; skipped", c as u32);
+                // The terminal blocks are taken whole: the face has most of each.
+                if weight != MONO {
+                    eprintln!("warning: {c:?} (U+{:04X}) is not in the font; skipped", c as u32);
+                }
                 continue;
             }
+            // The face's own advance (shaping gives a soft hyphen none): one cell.
+            let advance = match face.glyph_hor_advance(GlyphId(gid as u16)) {
+                Some(own) if weight == MONO => {
+                    assert_eq!(Some(own), face.glyph_hor_advance(GlyphId(0)), "{c:?} is not one cell wide");
+                    own as i32
+                }
+                _ => advance,
+            };
             nominal.insert(c, advance);
             add(c as u32, gid, advance);
+        }
+        if weight == MONO {
+            // Every advance is one cell: no tabular figures, no kerning.
+            kerning.push(Vec::new());
+            continue;
         }
         for d in 0..10u32 {
             let c = char::from_digit(d, 10).unwrap();
@@ -174,7 +218,7 @@ fn main() {
          pub const EM_PX: f32 = {EM_PX:.1};\npub const RANGE: f32 = {RANGE:.1};\n{metrics}"
     )
     .unwrap();
-    for (weight, name) in ["REGULAR", "SEMIBOLD"].iter().enumerate() {
+    for (weight, name) in ["REGULAR", "SEMIBOLD", "MONO"].iter().enumerate() {
         let mut mine: Vec<&Glyph> = glyphs.iter().filter(|g| g.weight == weight).collect();
         mine.sort_by_key(|g| g.key);
         writeln!(rs, "\n#[rustfmt::skip]\npub static {name}: [Glyph; {}] = [", mine.len()).unwrap();
@@ -189,6 +233,9 @@ fn main() {
             .unwrap();
         }
         writeln!(rs, "];").unwrap();
+        if weight == MONO {
+            continue;
+        }
         let pairs = &kerning[weight];
         writeln!(rs, "\n/// `(left << 16 | right, adjustment in 1/2048 em)`, sorted.\n#[rustfmt::skip]\npub static {name}_KERNING: [(u32, i16); {}] = [", pairs.len()).unwrap();
         for chunk in pairs.chunks(6) {
