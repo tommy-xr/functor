@@ -139,7 +139,7 @@ fn main() {
             let &[(gid, advance)] = &s[..] else { panic!("{c:?} shaped to {s:?}") };
             if gid == 0 {
                 // The terminal blocks are taken whole: the face has most of each.
-                if weight != MONO {
+                if weight != MONO || charset().contains(&c) {
                     eprintln!("warning: {c:?} (U+{:04X}) is not in the font; skipped", c as u32);
                 }
                 continue;

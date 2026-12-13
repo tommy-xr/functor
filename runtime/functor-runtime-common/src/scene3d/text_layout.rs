@@ -17,8 +17,8 @@ use crate::overlay_font;
 
 /// How a `Scene.text` leaf is set: a label (`width: None`) centres each
 /// line and breaks only at `\n`; a block wraps to `width`, its lines
-/// left-aligned. `mono` is a grid of cells instead: it breaks only at `\n`
-/// and every line starts at the block's left edge.
+/// left-aligned. `mono` is a grid of cells instead, from its top-left
+/// corner at the origin: it breaks only at `\n`.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextLayout {
     /// Wrap at this width (line boxes).
@@ -141,30 +141,43 @@ fn lines_of(text: &str, layout: TextLayout) -> Vec<String> {
     out
 }
 
-/// `text` as a grid of the monospace face's cells, centred on the origin:
-/// row `r`, column `c` is the cell whose top-left is `c` advances and `r`
-/// pitches from the grid's.
-fn mono_quads(text: &str) -> Arc<[GlyphQuad]> {
-    use overlay_font::mono::{glyph, ADVANCE, BASELINE, EM, PITCH};
-    let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
-    let columns = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-    let (left, top) = (-ADVANCE * columns as f32 / 2.0, PITCH * lines.len() as f32 / 2.0);
+/// `glyph`'s quad with its pen at `x` on `baseline`, in an em of `em`; none
+/// for an empty cell (a space).
+fn quad(glyph: &overlay_font::Glyph, x: f32, baseline: f32, em: f32) -> Option<GlyphQuad> {
     let (aw, ah) = (overlay_font::ATLAS_WIDTH as f32, overlay_font::ATLAS_HEIGHT as f32);
+    let [cx, cy, cw, ch] = glyph.cell.map(f32::from);
+    let [l, b, r, t] = glyph.plane;
+    (cw > 0.0 && ch > 0.0).then(|| GlyphQuad {
+        rect: [x + l * em, baseline + b * em, x + r * em, baseline + t * em],
+        uv: [cx / aw, cy / ah, (cx + cw) / aw, (cy + ch) / ah],
+    })
+}
+
+/// How much a box-drawing or block glyph grows about its cell's centre.
+const JOIN: f32 = 1.06;
+
+/// `text` as a grid of the monospace face's cells, its top-left corner at
+/// the origin: row `r`, column `c` is the cell from `(c, -r)` advances and
+/// pitches. A zero-width mark takes no cell (and is not drawn).
+fn mono_quads(text: &str) -> Arc<[GlyphQuad]> {
+    use overlay_font::mono::{glyph, zero_width, ADVANCE, BASELINE, EM, PITCH};
     let mut quads = Vec::new();
-    for (row, line) in lines.iter().enumerate() {
-        let baseline = top - PITCH * row as f32 - BASELINE;
-        for (column, c) in line.chars().enumerate() {
-            let g = glyph(c);
-            let [cx, cy, cw, ch] = g.cell.map(f32::from);
-            if cw == 0.0 || ch == 0.0 {
-                continue;
+    for (row, line) in text.split('\n').enumerate() {
+        let baseline = -PITCH * row as f32 - BASELINE;
+        let cells = line.chars().filter(|&c| c != '\r' && !zero_width(c));
+        for (column, c) in cells.enumerate() {
+            let x = ADVANCE * column as f32;
+            let Some(mut quad) = quad(glyph(c), x, baseline, EM) else { continue };
+            // Box drawing and blocks grow a little about the cell's centre, to
+            // overlap the next cell's: two antialiased edges that only meet
+            // leave a seam.
+            if ('\u{2500}'..='\u{259F}').contains(&c) {
+                let [cx, cy] = [x + ADVANCE / 2.0, -PITCH * (row as f32 + 0.5)];
+                let grow = |v: f32, centre: f32| centre + (v - centre) * JOIN;
+                let [l, b, r, t] = quad.rect;
+                quad.rect = [grow(l, cx), grow(b, cy), grow(r, cx), grow(t, cy)];
             }
-            let x = left + ADVANCE * column as f32;
-            let [l, b, r, t] = g.plane;
-            quads.push(GlyphQuad {
-                rect: [x + l * EM, baseline + b * EM, x + r * EM, baseline + t * EM],
-                uv: [cx / aw, cy / ah, (cx + cw) / aw, (cy + ch) / ah],
-            });
+            quads.push(quad);
         }
     }
     quads.into()
@@ -181,7 +194,6 @@ fn layout_uncached(text: &str, layout: TextLayout) -> Arc<[GlyphQuad]> {
         .width
         .unwrap_or_else(|| widths.iter().cloned().fold(0.0, f32::max));
     let height = 1.0 + LINE_PITCH * (lines.len().max(1) - 1) as f32;
-    let (aw, ah) = (overlay_font::ATLAS_WIDTH as f32, overlay_font::ATLAS_HEIGHT as f32);
     let em = overlay_font::em(1.0);
     let mut quads = Vec::new();
     for (row, (line, width)) in lines.iter().zip(&widths).enumerate() {
@@ -191,15 +203,7 @@ fn layout_uncached(text: &str, layout: TextLayout) -> Arc<[GlyphQuad]> {
         };
         let top = height / 2.0 - LINE_PITCH * row as f32;
         overlay_font::place_in(line, 1.0, style, [left, top], |glyph, [x, baseline]| {
-            let [cx, cy, cw, ch] = glyph.cell.map(f32::from);
-            if cw == 0.0 || ch == 0.0 {
-                return;
-            }
-            let [l, b, r, t] = glyph.plane;
-            quads.push(GlyphQuad {
-                rect: [x + l * em, baseline + b * em, x + r * em, baseline + t * em],
-                uv: [cx / aw, cy / ah, (cx + cw) / aw, (cy + ch) / ah],
-            });
+            quads.extend(quad(glyph, x, baseline, em));
         });
     }
     quads.into()
@@ -276,26 +280,32 @@ mod tests {
     #[test]
     fn mono_text_is_a_grid_of_cells() {
         use overlay_font::mono::{ADVANCE, PITCH};
-        // Narrow and wide letters sit in the same columns.
+        // Narrow and wide letters sit in the same columns, from the origin.
         let laid = layout("iiii\nmmmm", TextLayout::MONO).quads;
         assert_eq!(laid.len(), 8);
         let centre = |q: &GlyphQuad| (q.rect[0] + q.rect[2]) / 2.0;
         for column in 0..4 {
             let (i, m) = (&laid[column], &laid[4 + column]);
             assert!((centre(i) - centre(m)).abs() < 0.05, "column {column}");
-            let cell = ADVANCE * (column as f32 - 1.5);
-            assert!((centre(m) - cell).abs() < 0.05, "centred on the origin: {}", centre(m));
+            let cell = ADVANCE * (column as f32 + 0.5);
+            assert!((centre(m) - cell).abs() < 0.05, "in its cell: {}", centre(m));
         }
-        // Rows are a pitch apart, about the origin.
+        // Rows are a pitch apart, going down from the origin.
         assert!((laid[0].rect[1] - laid[4].rect[1] - PITCH).abs() < 1e-5);
         let [_, b, _, t] = bounds(&laid);
-        assert!((t + b).abs() < 0.3 && t - b <= 2.0 * PITCH + 2.0 * PAD, "{b} .. {t}");
-        // Lines start at the block's left edge, and spaces hold their cells.
-        let ragged = layout("\u{2588}\n  \u{2588}", TextLayout::MONO).quads;
-        assert!((ragged[1].rect[0] - ragged[0].rect[0] - 2.0 * ADVANCE).abs() < 1e-5);
-        // A box-drawing stroke reaches into the next cell and the next row.
-        let cross = layout("\u{253C}", TextLayout::MONO).quads[0].rect;
-        assert!(cross[2] - cross[0] >= ADVANCE && cross[3] - cross[1] >= PITCH, "{cross:?}");
+        assert!(t <= PAD && b >= -2.0 * PITCH - PAD, "{b} .. {t}");
+        // Spaces hold their cells; a mark on a character takes none.
+        let spaced = layout("\u{2588}\n  \u{2588}", TextLayout::MONO).quads;
+        assert!((spaced[1].rect[0] - spaced[0].rect[0] - 2.0 * ADVANCE).abs() < 1e-5);
+        let marked = layout("\u{26A0}\u{FE0F}x\r\ne\u{0301}x", TextLayout::MONO).quads;
+        assert_eq!(marked.len(), 4);
+        assert!((marked[1].rect[0] - marked[3].rect[0]).abs() < 1e-5, "both x in column 1");
+        // Box drawing overlaps the next cell's; letters keep their size.
+        let rule = layout("\u{2500}\u{2500}a", TextLayout::MONO).quads;
+        let ink = 0.09375 * overlay_font::mono::EM;
+        assert!(rule[0].rect[2] - ink > rule[1].rect[0] + ink + 0.02, "{rule:?}");
+        let a = layout("a", TextLayout::MONO).quads[0].rect;
+        assert!((rule[2].rect[2] - rule[2].rect[0] - (a[2] - a[0])).abs() < 1e-5);
         // The same string set proportionally is another layout.
         assert_ne!(layout("iiii", TextLayout::MONO).quads[3].rect, layout("iiii", TextLayout::LABEL).quads[3].rect);
     }

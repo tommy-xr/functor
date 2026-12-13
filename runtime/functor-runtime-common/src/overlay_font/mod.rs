@@ -212,10 +212,14 @@ impl Style {
 }
 
 fn glyph(weight: Weight, key: u32) -> &'static Glyph {
-    let table: &'static [Glyph] = match weight {
+    find(match weight {
         Weight::Regular => &REGULAR,
         Weight::Semibold => &SEMIBOLD,
-    };
+    }, key)
+}
+
+/// `key`'s glyph in `table` (sorted by key), else its missing-glyph box.
+fn find(table: &'static [Glyph], key: u32) -> &'static Glyph {
     let at = table.binary_search_by_key(&key, |g| g.key);
     &table[at.unwrap_or_else(|_| table.binary_search_by_key(&MISSING, |g| g.key).unwrap())]
 }
@@ -272,7 +276,7 @@ fn layout(text: &str, style: Option<Style>, mut each: impl FnMut(&'static Glyph,
 /// box-drawing strokes meet across cells and rows.
 pub mod mono {
     use super::metrics::{MONO, MONO_ADVANCE, MONO_ASCENDER};
-    use super::{Glyph, MISSING};
+    use super::Glyph;
 
     /// A cell's width and height, in line boxes.
     pub const ADVANCE: f32 = 0.75;
@@ -286,9 +290,13 @@ pub mod mono {
     /// `c`'s glyph (the missing-glyph box for one the face lacks; whitespace
     /// is a space). Its `plane` is in em from the pen on the baseline.
     pub fn glyph(c: char) -> &'static Glyph {
-        let key = if c.is_whitespace() { ' ' as u32 } else { c as u32 };
-        let at = MONO.binary_search_by_key(&key, |g| g.key);
-        &MONO[at.unwrap_or_else(|_| MONO.binary_search_by_key(&MISSING, |g| g.key).unwrap())]
+        super::find(&MONO, if c.is_whitespace() { ' ' as u32 } else { c as u32 })
+    }
+
+    /// Whether `c` takes no cell: a mark set on the character before it
+    /// (an accent, a variation selector as in "\u{26A0}\u{FE0F}", a joiner).
+    pub fn zero_width(c: char) -> bool {
+        matches!(c as u32, 0x0300..=0x036F | 0x200B..=0x200F | 0x2060 | 0x20D0..=0x20FF | 0xFE00..=0xFE0F | 0xFEFF)
     }
 }
 
@@ -600,13 +608,28 @@ mod tests {
         // The cell is the face's own line: strokes that fill it meet the next row's.
         let line = (MONO_ASCENDER - MONO_DESCENDER) * mono::EM;
         assert!((line - mono::PITCH).abs() < 0.01, "{line}");
-        let tall = |c: char| (mono::glyph(c).plane[3] - mono::glyph(c).plane[1]) * mono::EM;
-        assert!(tall('\u{2502}') >= mono::PITCH && tall('\u{2588}') >= mono::PITCH);
-        let wide = |c: char| (mono::glyph(c).plane[2] - mono::glyph(c).plane[0]) * mono::EM;
-        assert!(wide('\u{2500}') >= mono::ADVANCE);
+        // A glyph's ink: its plane less the field's padding (to within an
+        // atlas pixel, which the generator rounds the plane out to).
+        let pad = (RANGE / 2.0 + 1.0) / metrics::EM_PX;
+        let ink = |c: char| {
+            let [l, b, r, t] = mono::glyph(c).plane;
+            [l + pad, b + pad, r - pad, t - pad].map(|v| v * mono::EM)
+        };
+        let px = mono::EM / metrics::EM_PX;
+        // Strokes that fill the cell reach its edges: the baseline is
+        // `mono::BASELINE` under the cell's top, the pen at its left.
+        for c in ['\u{2502}', '\u{2588}', '\u{253C}'] {
+            let [_, b, _, t] = ink(c);
+            assert!(t >= mono::BASELINE - px && b <= mono::BASELINE - mono::PITCH + px, "{c}: {b} .. {t}");
+        }
+        for c in ['\u{2500}', '\u{2588}', '\u{253C}'] {
+            let [l, _, r, _] = ink(c);
+            assert!(l <= px && r >= mono::ADVANCE - px, "{c}: {l} .. {r}");
+        }
         // Capitals as tall as the proportional face's.
-        let cap = mono::glyph('H').plane[3] * mono::EM;
-        assert!((cap - BASELINE).abs() < 0.2, "{cap} vs {BASELINE}");
+        let cap = ink('H')[3];
+        assert!((cap - BASELINE).abs() < 2.0 * px, "{cap} vs {BASELINE}");
+        assert!(mono::zero_width('\u{FE0F}') && mono::zero_width('\u{0301}') && !mono::zero_width('e'));
         // A terminal's marks are there; anything else is the box, a tab a space.
         for c in "\u{2500}\u{256D}\u{2588}\u{25CF}\u{2192}\u{2713}\u{273B}".chars() {
             assert_eq!(mono::glyph(c).key, c as u32);
