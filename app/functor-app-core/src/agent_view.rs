@@ -1074,6 +1074,47 @@ mod tests {
     }
 
     #[test]
+    fn the_draft_pr_the_shell_opened_is_kept_on_the_runs_task() {
+        let request = |request| Event::AgentView {
+            task: 1,
+            run: 0,
+            review: false,
+            request,
+        };
+        let opened = || {
+            request(ViewRequest::DraftPrOpened {
+                url: "https://github.com/o/functor/pull/7".to_string(),
+                branch: "app/feedback-x".to_string(),
+            })
+        };
+        let (s, commands) = update(running(), opened());
+        let r = reply(&commands);
+        assert!(r.ok && r.message.starts_with("Opened the draft PR https://"), "{r:?}");
+        let t = s.tasks.iter().find(|t| t.id == 1).unwrap();
+        assert_eq!(
+            crate::print_item(t.transcript.last().unwrap()),
+            "draft pr: https://github.com/o/functor/pull/7 (app/feedback-x)"
+        );
+        assert!(commands
+            .iter()
+            .any(|c| matches!(c, Command::SaveTask { .. })));
+        // After the run, it is not kept.
+        let (_, commands) = update(ended(s).0, opened());
+        let r = reply(&commands);
+        assert!(!r.ok && r.message.starts_with("this run has ended"), "{r:?}");
+        // Only the shell says a PR opened; the core opens none.
+        let forged = r#"{"op": "draft_pr_opened", "url": "https://x", "branch": "b"}"#;
+        assert!(serde_json::from_str::<ViewRequest>(forged).is_err());
+        let ask = ViewRequest::DraftPr {
+            worktree: "/w".to_string(),
+            title: "t".to_string(),
+            body: String::new(),
+        };
+        let (_, commands) = update(running(), request(ask));
+        assert!(!reply(&commands).ok);
+    }
+
+    #[test]
     fn a_run_may_make_only_so_many_view_requests() {
         let mut s = running();
         for _ in 0..MAX_VIEW_REQUESTS {

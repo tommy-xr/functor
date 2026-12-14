@@ -9704,6 +9704,21 @@ pub(crate) mod tests {
         assert_eq!(c.items.last().unwrap().text, format!("line {}", SAID - 1));
     }
 
+    /// A draft PR for Functor is an app line with its link.
+    #[test]
+    fn the_panel_shows_a_draft_prs_link() {
+        use crate::panel::{panel, Role};
+        let (mut s, _) = update(state(), new_task("Fix the engine"));
+        s.tasks[0].transcript.push(Item::DraftPr {
+            url: "https://github.com/o/functor/pull/7".to_string(),
+            branch: "app/feedback-x".to_string(),
+        });
+        let c = panel(&s, "aa").conversation.unwrap();
+        let last = c.items.last().unwrap();
+        let link = "Draft PR for Functor: https://github.com/o/functor/pull/7";
+        assert_eq!((last.role, last.text.as_str()), (Role::App, link));
+    }
+
     /// A headset's conversation is the task it opened, else the one in
     /// front; another headset's choice is its own.
     #[test]

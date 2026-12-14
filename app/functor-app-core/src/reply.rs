@@ -51,7 +51,10 @@ pub fn spoken(items: &[Item], run: u64, stage: &Stage, review: bool) -> Option<S
     // The app knows it opened a draft PR; the line may not say so.
     let line = match (line, draft_pr(items, run)) {
         (Some(l), Some(_)) if l.to_lowercase().contains("pull request") => Some(l),
-        (line, Some(_)) => Some(format!("{} {DRAFT_PR}", line.unwrap_or_default()).trim().to_string()),
+        (line, Some(_)) => {
+            let line = format!("{} {DRAFT_PR}", line.unwrap_or_default());
+            Some(line.trim().to_string())
+        }
         (line, None) => line,
     };
     match stage {
@@ -286,6 +289,36 @@ It bounces slower now. A third sentence is not said.";
             spoken(&later, 3, &answered, false).as_deref(),
             Some("I have answered in the conversation.")
         );
+    }
+
+    #[test]
+    fn a_draft_pr_for_functor_is_said_and_shown() {
+        let pr = Item::DraftPr {
+            url: "https://github.com/o/functor/pull/7".to_string(),
+            branch: "app/feedback-x".to_string(),
+        };
+        let mut items = run(&["Spoken: The engine needs a fix."]);
+        items.push(pr.clone());
+        let answered = Stage::Answered(crate::voice::answer(&items, 0));
+        let link = "Draft PR for Functor: github.com/o/functor/pull/7";
+        assert_eq!(answered, Stage::Answered(link.to_string()));
+        assert_eq!(
+            spoken(&items, 0, &answered, false).as_deref(),
+            Some(
+                "The engine needs a fix. I opened a draft pull request for Functor; it takes \
+                 effect once Functor is rebuilt."
+            )
+        );
+        // The agent's own line said it already.
+        let mut said = run(&["Spoken: I opened a pull request for Functor."]);
+        said.push(pr);
+        assert_eq!(
+            spoken(&said, 0, &answered, false).as_deref(),
+            Some("I opened a pull request for Functor.")
+        );
+        // Only this run's.
+        said.extend(run(&["Spoken: Done."]));
+        assert_eq!(crate::voice::answer(&said, 3), "Done.");
     }
 
     #[test]
