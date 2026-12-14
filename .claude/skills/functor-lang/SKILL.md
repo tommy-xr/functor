@@ -1212,10 +1212,14 @@ instanced node instead. `Scene.equals` compares instanced nodes structurally
 **Text in the world is `Scene.text(string)`** — a centred leaf in the XY plane
 reading from +Z, each line one unit tall, lines 1.25 apart; `\n` breaks lines.
 `Scene.textBlock(width, lines, string)` wraps to `width` (in line heights),
-left-aligned, the last kept line cut with `…`. Size with `Scene.scale`,
+left-aligned, the last kept line cut with `…`. `Scene.textMono(string)` is a
+monospace grid (terminals, code, tables): every character a cell 0.75 wide and
+1.45 tall, the grid's TOP-LEFT at the origin (not centred: cell (row, col) is
+at `(0.75 * col, -1.45 * row)`), never wrapped; it adds box drawing, blocks,
+arrows and symbols, which join across cells and across leaves on one grid. Size with `Scene.scale`,
 colour with the enclosing `Scene.color`/`emissive`/`lit` (text is always
 unlit; white with none), and `Scene.facing(scene)` turns every text leaf in a
-subtree to the camera (per eye, whatever rotates above it). Inter from one MSDF atlas: sharp near, far
+subtree to the camera (per eye, whatever rotates above it). Inter (DejaVu Sans Mono for `textMono`) from one MSDF atlas: sharp near, far
 and at glancing angles; Latin-1 plus quotes/dashes/`…`/arrows, anything else a
 box. All text in a pass draws in ONE blended batch after the opaque, blend
 and `Scene.opacity` passes, far labels first: depth-tested, writes no depth,

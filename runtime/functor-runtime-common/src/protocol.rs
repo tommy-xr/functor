@@ -114,7 +114,8 @@
 /// material, both omitted when absent, so other frames keep their shape.
 /// Also: scene text — the `Shape::Text` variant (`Scene.text`,
 /// `Scene.textBlock`) and the `SceneObject::Facing` variant
-/// (`Scene.facing`), emitted only by them.
+/// (`Scene.facing`), emitted only by them; `mono` on its layout
+/// (`Scene.textMono`), omitted when false.
 ///
 /// v23: fused rooms — `Frame.fused_room` (`Frame.withFusedRoom`), defaulted
 /// and omitted when absent, so every other frame keeps its v22 shape.

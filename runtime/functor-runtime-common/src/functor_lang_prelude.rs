@@ -2632,6 +2632,9 @@ fn register_scene(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Scene.text", "Scene.text(string)", |text: String| {
         FunctorLangScene(Scene3D::text(text, crate::scene3d::text_layout::TextLayout::LABEL))
     });
+    reg.fn1("Scene.textMono", "Scene.textMono(string)", |text: String| {
+        FunctorLangScene(Scene3D::text(text, crate::scene3d::text_layout::TextLayout::MONO))
+    });
     reg.fn3(
         "Scene.textBlock",
         "Scene.textBlock(width, lines, string)",
@@ -2645,6 +2648,7 @@ fn register_scene(reg: &mut crate::host_registry::Registry) {
             let layout = crate::scene3d::text_layout::TextLayout {
                 width: Some(width as f32),
                 lines: lines as u32,
+                mono: false,
             };
             Ok(FunctorLangScene(Scene3D::text(text, layout)))
         },
@@ -10951,7 +10955,12 @@ Vec3.make(x, y, z)"
         else {
             panic!("a text leaf");
         };
-        assert_eq!(*layout, TextLayout { width: Some(4.0), lines: 2 });
+        assert_eq!(*layout, TextLayout { width: Some(4.0), lines: 2, mono: false });
+        let mono = eval("let main = () => Scene.textMono(\"a\")");
+        assert!(matches!(
+            &scene_of(&mono).unwrap().obj,
+            SceneObject::Geometry(crate::scene3d::Shape::Text { layout, .. }) if *layout == TextLayout::MONO
+        ));
         for bad in ["0.0, 2.0", "4.0, 0.5"] {
             let source = format!("let main = () => Scene.textBlock({bad}, \"x\")");
             let module = functor_lang::lower(functor_lang::parse(&source).unwrap()).unwrap();
