@@ -307,7 +307,7 @@ fn progress(state: &AppState, device: &str) -> Option<Progress> {
 fn says(items: &[Item], run: u64) -> Option<String> {
     let last = (items.iter().skip(run as usize + 1))
         .take_while(|i| !matches!(i, Item::User { .. }))
-        .filter(|i| !matches!(i, Item::Usage { .. } | Item::Walkthrough { .. }))
+        .filter(|i| !matches!(i, Item::Usage { .. } | Item::Walkthrough { .. } | Item::DraftPr { .. }))
         .last()?;
     match last {
         Item::Agent { text, partial: false } => crate::reply::headline(&without_code(text)),
@@ -395,6 +395,9 @@ fn conversation(state: &AppState, task: &Task) -> Conversation {
             Item::Stopped => push(&mut items, Role::App, false, "Stopped"),
             Item::Kept => push(&mut items, Role::App, false, "Kept the change"),
             Item::Reverted => push(&mut items, Role::App, false, "Reverted the change"),
+            Item::DraftPr { url, .. } => {
+                push(&mut items, Role::App, false, &format!("Draft PR for Functor: {url}"))
+            }
             Item::Usage { .. } | Item::Walkthrough { .. } => {}
         }
     }

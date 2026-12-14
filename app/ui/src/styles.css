@@ -2398,7 +2398,8 @@ blockquote {
   background: none;
 }
 
-.md a {
+.md a,
+.chat-card a {
   color: var(--accent-soft);
 }
 

@@ -326,6 +326,7 @@ pub fn print_item(item: &Item) -> String {
             let titles: Vec<&str> = steps.iter().map(|s| s.title.as_str()).collect();
             format!("walkthrough: {}", titles.join(" → "))
         }
+        Item::DraftPr { url, branch } => format!("draft pr: {url} ({branch})"),
     }
 }
 

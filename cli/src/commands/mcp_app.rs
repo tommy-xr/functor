@@ -20,6 +20,8 @@ pub const APP_TOKEN_ENV: &str = "FUNCTOR_MCP_APP_TOKEN";
 
 /// How long the app gets to answer a view request.
 const APP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the app gets to push a feedback branch and open its draft PR.
+const PR_TIMEOUT: Duration = Duration::from_secs(150);
 /// Most steps one walkthrough may have.
 pub const MAX_STEPS: usize = 8;
 
@@ -150,7 +152,7 @@ impl FunctorMcp {
         if let Err(e) = check_view(&args.view) {
             return tool_error(e);
         }
-        self.forward_view(json!({ "op": "show", "view": args.view }))
+        self.forward_view(json!({ "op": "show", "view": args.view }), APP_TIMEOUT)
             .await
     }
 
@@ -176,13 +178,16 @@ impl FunctorMcp {
                 return tool_error(format!("step {}: {e}", i + 1));
             }
         }
-        self.forward_view(json!({
-            "op": "present",
-            "steps": args.steps,
-            "summary": args.summary,
-            "notes": args.notes,
-            "evidence": args.evidence,
-        }))
+        self.forward_view(
+            json!({
+                "op": "present",
+                "steps": args.steps,
+                "summary": args.summary,
+                "notes": args.notes,
+                "evidence": args.evidence,
+            }),
+            APP_TIMEOUT,
+        )
         .await
     }
 
@@ -190,7 +195,8 @@ impl FunctorMcp {
     /// (the open one marked) and recent ones elsewhere.
     #[tool]
     async fn list_projects(&self) -> Result<CallToolResult, ErrorData> {
-        self.forward_view(json!({ "op": "list_projects" })).await
+        self.forward_view(json!({ "op": "list_projects" }), APP_TIMEOUT)
+            .await
     }
 
     /// Switch the Functor app to another project, only when the user asked
@@ -210,7 +216,8 @@ impl FunctorMcp {
         // this run reaching it.
         let why = "detached by open_project: after a switch the app's game is another project's";
         let urls = self.forget_attached(why).await;
-        match self.ask_app(json!({ "op": "open_project", "path": args.path })).await {
+        let body = json!({ "op": "open_project", "path": args.path });
+        match self.ask_app(body, APP_TIMEOUT).await {
             Ok(Ok(message)) => ok_text(message),
             // Nothing switched: the game is still this run's to reconnect.
             Ok(Err(message)) => {
@@ -222,6 +229,37 @@ impl FunctorMcp {
             Err(message) => tool_error(message),
         }
     }
+
+    /// Only with `functor_repo` set: the app pushes the `app/feedback-*`
+    /// branch committed in `worktree`, a worktree of the Functor checkout,
+    /// and opens it as a draft PR on the checkout's origin. Only its commits
+    /// are pushed; it never pushes another branch, nor over one. The reply
+    /// has the PR's link.
+    #[tool]
+    async fn open_draft_pr(
+        &self,
+        Parameters(args): Parameters<OpenDraftPrArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let body = json!({
+            "op": "draft_pr",
+            "worktree": args.worktree,
+            "title": args.title,
+            "body": args.body,
+        });
+        self.forward_view(body, PR_TIMEOUT).await
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpenDraftPrArgs {
+    /// The worktree's absolute path, e.g. `<functor_repo>/.worktrees/feedback-<slug>`.
+    pub worktree: String,
+    /// A Conventional Commits title, e.g. `fix(voice): …`.
+    pub title: String,
+    /// What the user asked for and what changed, with the tests run.
+    #[serde(default)]
+    pub body: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -280,30 +318,41 @@ impl FunctorMcp {
                 return tool_error(format!("step {}: {e}", i + 1));
             }
         }
-        self.forward_view(json!({
-            "op": "report",
-            "summary": args.summary,
-            "notes": args.notes,
-            "evidence": args.evidence,
-            "steps": args.steps,
-        }))
+        self.forward_view(
+            json!({
+                "op": "report",
+                "summary": args.summary,
+                "notes": args.notes,
+                "evidence": args.evidence,
+                "steps": args.steps,
+            }),
+            APP_TIMEOUT,
+        )
         .await
     }
 }
 
 impl FunctorMcp {
-    /// POSTs `body` to the app; its `message` is the tool's text, an error
-    /// when `ok` is false.
-    async fn forward_view(&self, body: Value) -> Result<CallToolResult, ErrorData> {
-        match self.ask_app(body).await {
+    /// POSTs `body` to the app, which has `timeout` to answer; its `message`
+    /// is the tool's text, an error when `ok` is false.
+    async fn forward_view(
+        &self,
+        body: Value,
+        timeout: Duration,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.ask_app(body, timeout).await {
             Ok(Ok(message)) => ok_text(message),
             Ok(Err(message)) | Err(message) => tool_error(message),
         }
     }
 
-    /// The app's answer to `body`: `Ok(Err)` when it refused, `Err` when it
-    /// gave none.
-    async fn ask_app(&self, body: Value) -> Result<Result<String, String>, String> {
+    /// The app's answer to `body` within `timeout`: `Ok(Err)` when it
+    /// refused, `Err` when it gave none.
+    async fn ask_app(
+        &self,
+        body: Value,
+        timeout: Duration,
+    ) -> Result<Result<String, String>, String> {
         let Some(app) = &self.app else {
             return Err("no app is attached to this server".to_string());
         };
@@ -311,7 +360,7 @@ impl FunctorMcp {
             .http
             .post(&app.url)
             .bearer_auth(&app.token)
-            .timeout(APP_TIMEOUT)
+            .timeout(timeout)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
             .send()
@@ -319,7 +368,7 @@ impl FunctorMcp {
         let response = match sent {
             Ok(response) => response,
             Err(e) if e.is_timeout() => {
-                let secs = APP_TIMEOUT.as_secs();
+                let secs = timeout.as_secs();
                 return Err(format!("the app did not answer within {secs}s"));
             }
             Err(e) => return Err(format!("cannot reach the app: {e}")),

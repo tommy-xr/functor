@@ -313,9 +313,12 @@ fn said(
     crate::reply::spoken(items, run, stage, review)
 }
 
-/// Run `run`'s answer, as a headset's toast says it: its last reply's
-/// first line, or where to read it.
+/// Run `run`'s answer, as a headset's toast says it: the draft PR it
+/// opened for Functor, else its last reply's first line, or where to read it.
 pub(crate) fn answer(items: &[Item], run: u64) -> String {
+    if let Some(url) = crate::reply::draft_pr(items, run) {
+        return format!("Draft PR for Functor: {}", url.trim_start_matches("https://"));
+    }
     let reply = items
         .iter()
         .skip(run as usize + 1)

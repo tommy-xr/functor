@@ -5846,7 +5846,8 @@ mod tests {
         });
         assert!(has(&linked, "show_view") && has(&linked, "present"), "{linked:?}");
         assert!(has(&linked, "list_projects") && has(&linked, "open_project"), "{linked:?}");
-        assert_eq!(linked.len(), stdio.len() + 5);
+        assert!(has(&linked, "open_draft_pr"), "{linked:?}");
+        assert_eq!(linked.len(), stdio.len() + 6);
     }
 
     #[test]

@@ -35,7 +35,7 @@ import { DEPTH_WORDS, kindsLine } from "./decision-model";
 import { Counts, ReviewActions, TaskBadge } from "./DiffView";
 import { PathCard } from "./PathEvidence";
 import { fileFor, hasChange, plural, totals } from "./diff-model";
-import { renderMarkdown } from "./markdown";
+import { openOutside, renderMarkdown } from "./markdown";
 import { ReviewSettings } from "./ReviewSettings";
 import { ScopeSettings } from "./ScopeSettings";
 import { projectScope, taskScope } from "./scope-model";
@@ -802,6 +802,16 @@ const Row = memo(function Row({
       return null;
     case "walkthrough":
       return <WalkthroughCard item={item} index={index} walk={walk} />;
+    case "draft_pr":
+      return (
+        <div className="chat-card" data-testid="draft-pr">
+          <span className="review-card-title">Draft PR for Functor · {item.branch}</span>
+          <a href={item.url} target="_blank" rel="noopener noreferrer" onClick={openOutside}>
+            {item.url}
+          </a>
+          <span className="chat-card-note">It takes effect once Functor is rebuilt.</span>
+        </div>
+      );
     case "finished":
     case "stopped":
     case "kept":

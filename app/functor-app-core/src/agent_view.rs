@@ -88,6 +88,22 @@ pub enum ViewRequest {
     OpenProject {
         path: String,
     },
+    /// Push the feedback branch checked out in `worktree`, a worktree of
+    /// `functor_repo`, and open it as a draft PR (D49). The shell does it;
+    /// the core only records the PR it opened ([`ViewRequest::DraftPrOpened`]).
+    DraftPr {
+        worktree: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+    },
+    /// The shell opened run's draft PR at `url` from `branch`: never from
+    /// a tool server, so never read from one.
+    #[serde(skip_deserializing)]
+    DraftPrOpened {
+        url: String,
+        branch: String,
+    },
 }
 
 /// The answer the agent reads: what happened, or why nothing did.
@@ -305,6 +321,10 @@ pub(crate) fn agent_view(
         (_, ViewRequest::OpenProject { path }) => {
             agent_switch::open(state, task, run, review, &path, commands)
         }
+        (_, ViewRequest::DraftPr { .. }) => Err("the app opens a draft PR itself".to_string()),
+        (false, ViewRequest::DraftPrOpened { url, branch }) => {
+            draft_pr_opened(state, task, url, branch, commands)
+        }
         (true, request) => report(state, task, run, request),
         (false, request) => handle(state, task, run, request, commands),
     };
@@ -314,6 +334,35 @@ pub(crate) fn agent_view(
     };
     commands.push(Command::ViewReply(ViewReply { ok, message }));
     changed
+}
+
+/// A run of task `id` has a draft PR at `url` (the shell opened it):
+/// kept on the task, where the chat and the headset show its link.
+fn draft_pr_opened(
+    state: &mut AppState,
+    id: u64,
+    url: String,
+    branch: String,
+    commands: &mut Vec<Command>,
+) -> Result<(String, bool), String> {
+    let root = Path::new(&state.repo_root).to_path_buf();
+    // Kept even when the run ended while the PR was opened: the PR exists.
+    let task = (state.tasks.iter_mut())
+        .find(|t| t.id == id)
+        .ok_or(format!("the task is gone: the draft PR {url} is open, but not on a task"))?;
+    task.transcript.push(Item::DraftPr {
+        url: url.clone(),
+        branch,
+    });
+    commands.push(save(&root, task));
+    broadcast_items(commands, task, vec![task.transcript.len() - 1]);
+    Ok((
+        format!(
+            "Opened the draft PR {url}. The chat and the headset show its link; give it in your \
+             reply too."
+        ),
+        false,
+    ))
 }
 
 /// A review's `report`, held with the review (a later call replaces it)
@@ -451,6 +500,9 @@ fn handle(
         ViewRequest::Report { .. } => unreachable!("refused above"),
         ViewRequest::ListProjects | ViewRequest::OpenProject { .. } => {
             unreachable!("agent_switch's")
+        }
+        ViewRequest::DraftPr { .. } | ViewRequest::DraftPrOpened { .. } => {
+            unreachable!("answered in agent_view")
         }
         ViewRequest::Show { view } => {
             check_target(state, &project, id, &view)?;
@@ -1019,6 +1071,48 @@ mod tests {
         assert!(reply(&commands)
             .message
             .contains("only in a git repository"));
+    }
+
+    #[test]
+    fn the_draft_pr_the_shell_opened_is_kept_on_the_runs_task() {
+        let request = |request| Event::AgentView {
+            task: 1,
+            run: 0,
+            review: false,
+            request,
+        };
+        let opened = || {
+            request(ViewRequest::DraftPrOpened {
+                url: "https://github.com/o/functor/pull/7".to_string(),
+                branch: "app/feedback-x".to_string(),
+            })
+        };
+        let (s, commands) = update(running(), opened());
+        let r = reply(&commands);
+        assert!(r.ok && r.message.starts_with("Opened the draft PR https://"), "{r:?}");
+        let t = s.tasks.iter().find(|t| t.id == 1).unwrap();
+        assert_eq!(
+            crate::print_item(t.transcript.last().unwrap()),
+            "draft pr: https://github.com/o/functor/pull/7 (app/feedback-x)"
+        );
+        assert!(commands
+            .iter()
+            .any(|c| matches!(c, Command::SaveTask { .. })));
+        // The run ended while the PR opened: kept all the same.
+        let (s, commands) = update(ended(s).0, opened());
+        assert!(reply(&commands).ok);
+        let t = s.tasks.iter().find(|t| t.id == 1).unwrap();
+        assert!(matches!(t.transcript.last(), Some(Item::DraftPr { .. })));
+        // Only the shell says a PR opened; the core opens none.
+        let forged = r#"{"op": "draft_pr_opened", "url": "https://x", "branch": "b"}"#;
+        assert!(serde_json::from_str::<ViewRequest>(forged).is_err());
+        let ask = ViewRequest::DraftPr {
+            worktree: "/w".to_string(),
+            title: "t".to_string(),
+            body: String::new(),
+        };
+        let (_, commands) = update(running(), request(ask));
+        assert!(!reply(&commands).ok);
     }
 
     #[test]

@@ -1059,6 +1059,17 @@ not just 'working'") could only be refused: a run is scoped to the project.
   branch in a new worktree under the checkout's `.worktrees/`, the change
   and its tests, never main), or both (a stopgap in the project now, the
   Functor change for later).
+- **The draft PR:** the run's `open_draft_pr` tool has the app push the
+  branch and open it as a draft PR with the user's own `gh` login (the
+  run's sandbox cannot reach GitHub's API); setting `functor_repo` is the
+  consent. The app pushes only an `app/feedback-*` branch's commits, from
+  a worktree of the checkout (never the checkout itself), never over a
+  branch origin already has at another commit, never forced, and always
+  as a draft on origin's repo. It pushes from a bare repo of its own
+  borrowing the checkout's objects, so the checkout's config and hooks,
+  which the run can write, never run with the user's credentials. The PR's link is kept on the task: a card in
+  the chat, a line in the headset's conversation, the toast's answer, and
+  the spoken reply.
 - **The skill lives in the checkout,** so it improves with Functor; a path
   in the prompt, not the harness's skill loading, so every harness and D39
   level reads it. Codex's sandbox keeps `.git` read-only, so a Codex run

@@ -32,6 +32,8 @@ sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 tokio-tungstenite = "0.29"
 # Task ids for `mis-agent` runs and the tool server's bearer tokens.
 uuid = { version = "1", features = ["v4"] }
+# The scratch repo a draft PR is pushed from (`feedback`).
+tempfile = "3"
 
 [features]
 # Local speech-to-text (whisper.cpp; its model is fetched on first use).
@@ -54,4 +56,3 @@ wry = { version = "0.57", default-features = false }
 functor-device-link = { path = "../../runtime/functor-device-link", features = ["client"] }
 # The debug server's `POST /input` type, for the `GameInput` drift test.
 functor_runtime_common = { path = "../../runtime/functor-runtime-common" }
-tempfile = "3"
