@@ -84,7 +84,7 @@ const CATEGORIES: &[(ApiGroup, &str, &[&str])] = &[
         "Effects & messaging",
         &["Effect", "Sub", "Persistence", "Job"],
     ),
-    (ApiGroup::Engine, "Audio", &["AudioScene", "AudioSource"]),
+    (ApiGroup::Engine, "Audio", &["AudioScene", "AudioSource", "Mic"]),
     (ApiGroup::Engine, "UI", &["Ui", "Html", "Attr", "Style"]),
     (ApiGroup::Engine, "Assets", &["Asset"]),
     (

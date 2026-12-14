@@ -826,6 +826,10 @@ pub trait GameProducer {
     fn net_push_disconnected(&mut self, key: String, conn: i32);
     fn net_push_conn_error(&mut self, key: String, conn: i32, message: String);
 
+    /// Deliver a `Sub.microphone` event for the sub keyed `key` (its url).
+    /// Default: dropped (a producer with no subscriptions to route to).
+    fn mic_push_event(&mut self, _key: String, _event: crate::microphone::MicEvent) {}
+
     /// Report that a `playThen` one-shot (`token`) finished, so the game
     /// delivers its completion message.
     fn audio_push_finished(&mut self, token: i32);

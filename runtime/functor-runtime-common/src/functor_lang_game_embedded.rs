@@ -185,6 +185,8 @@ pub struct FunctorLangEmbeddedGame {
     /// frame — see the desktop producer.
     live_conn_keys: std::collections::HashSet<String>,
     connect_retries: std::collections::HashMap<String, ConnectRetryState>,
+    /// The url the shell's microphone records for (`Sub.microphone`).
+    live_mic: Option<String>,
     /// The last successfully drawn frame, kept so a bad draw shows the last
     /// good picture instead of a blank.
     last_frame: Frame,
@@ -594,6 +596,7 @@ impl FunctorLangEmbeddedGame {
             next: Vec::new(),
             live_conn_keys: std::collections::HashSet::new(),
             connect_retries: std::collections::HashMap::new(),
+            live_mic: None,
             asset_progress: None,
             delivered_asset_progress: None,
             has_physics: loaded.has_physics,
@@ -996,6 +999,7 @@ plays until it lands",
             pending_events: &mut self.pending_events,
             live_conn_keys: &mut self.live_conn_keys,
             connect_retries: &mut self.connect_retries,
+            live_mic: &mut self.live_mic,
             prev_tts: &mut self.prev_tts,
             next: &mut self.next,
             has_physics: self.has_physics,
@@ -1605,6 +1609,9 @@ AudioScene.empty), got {}",
         self.ctx()
             .push_arrival(Arrival::net(key, NetEventKind::Error, conn, message));
     }
+    fn mic_push_event(&mut self, key: String, event: crate::microphone::MicEvent) {
+        self.ctx().push_arrival(Arrival::Mic { key, event });
+    }
     fn audio_push_finished(&mut self, token: i32) {
         self.ctx()
             .push_arrival(Arrival::AudioFinished(token as u64));
@@ -1616,7 +1623,9 @@ AudioScene.empty), got {}",
     }
 
     fn quit(&mut self) {
-        self.ctx().close_all_connections();
+        let mut ctx = self.ctx();
+        ctx.close_all_connections();
+        ctx.cancel_mic();
     }
 }
 
@@ -3180,6 +3189,166 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         assert!(b.state_debug().contains("got: 0"), "{}", b.state_debug());
         a.net_push_http_response(token, 200, String::new());
         assert!(a.state_debug().contains("got: 1"), "{}", a.state_debug());
+    }
+
+    /// Hold `Space` to record; the clip's answer lands in the model.
+    const MIC_GAME: &str = r#"
+type Msg = | Heard(event: Mic.event)
+let init = { talking: false, status: "idle", reply: "", seen: "" }
+let input = (model, key, isDown) =>
+  match key with
+  | Key.Space => { model with talking: isDown }
+  | _ => model
+let subscriptions = (model) => Sub.microphone("URL", model.talking, Heard)
+let tag = (event) =>
+  match event with
+  | Mic.Listening(level, seconds, left) => if seconds == 0.0 then "open" else "level"
+  | Mic.Sending => "sending"
+  | Mic.Sent(response) => "sent"
+  | _ => "other"
+let heard = (model, event) =>
+  match event with
+  | Mic.Sent(response) =>
+    (match response with
+     | Net.Response(status, body) => { model with status: "sent", reply: body }
+     | Net.Failure(error) => { model with status: error })
+  | _ => { model with status: tag(event) }
+let logged = (m, seen) => { m with seen: seen }
+let update = (model, msg) =>
+  match msg with
+  | Heard(event) => logged(heard(model, event), $"{model.seen} {tag(event)}")
+let tick = (model, dt, tts) => model
+let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+
+    /// A held key records (from the fake source), the release POSTs a WAV to
+    /// the url, and the server's answer lands in the model; a replay of the
+    /// session reproduces every model from the logged answers alone — no
+    /// microphone, no request.
+    #[test]
+    fn a_held_microphone_posts_its_clip_and_replays_without_audio() {
+        use crate::microphone::{self, FakeCapture, MicHost, MicCommand};
+        let _mic = microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = microphone::drain_commands();
+        let (got_tx, got_rx) = std::sync::mpsc::channel();
+        let port = crate::net::http_client::tests::serve_once(move |head, body| {
+            got_tx.send((head.to_string(), body.to_vec())).unwrap();
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nheard".to_vec()
+        });
+        let url = format!("http://127.0.0.1:{port}/clip");
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), MIC_GAME.replace("URL", &url))],
+            Box::new(NativePlatform),
+        )
+        .expect("mic game loads");
+        let mut host = MicHost::default();
+        let mut recorded = Vec::new();
+        let mut play = |game: &mut FunctorLangEmbeddedGame, host: &mut MicHost, frame: u32| {
+            game.tick(frame_time((frame + 1) as f32 / 60.0, 1.0 / 60.0));
+            recorded.push(game.state_debug());
+            for cmd in microphone::drain_commands() {
+                host.command(cmd, || Ok(Box::new(FakeCapture::tone())));
+            }
+            host.frame();
+            for (key, event) in host.take_events() {
+                game.mic_push_event(key, event);
+            }
+        };
+        play(&mut game, &mut host, 0);
+        game.key_event(crate::Key::Space as i32, true);
+        play(&mut game, &mut host, 1);
+        // The open, then the fake source's second as one meter reading.
+        assert!(game.state_debug().contains("seen: \" open level\""), "{}", game.state_debug());
+        game.key_event(crate::Key::Space as i32, false);
+        play(&mut game, &mut host, 2);
+
+        let (head, body) = got_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the clip is POSTed");
+        assert!(head.starts_with("POST /clip "), "{head}");
+        assert!(head.contains("Content-Type: audio/wav"), "{head}");
+        assert_eq!(&body[..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(body[24..28].try_into().unwrap()), microphone::SAMPLE_RATE);
+        // The fake source's one second, 16-bit mono.
+        assert_eq!(body.len(), 44 + 2 * microphone::SAMPLE_RATE as usize);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let answer = loop {
+            host.frame();
+            let events = host.take_events();
+            if !events.is_empty() {
+                break events;
+            }
+            assert!(std::time::Instant::now() < deadline, "the answer arrives");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        for (key, event) in answer {
+            game.mic_push_event(key, event);
+        }
+        play(&mut game, &mut host, 3);
+        let model = game.state_debug();
+        assert!(model.contains("status: \"sent\"") && model.contains("reply: \"heard\""), "{model}");
+        assert!(model.contains("seen: \" open level sending sent\""), "{model}");
+
+        game.seek_scene_to(0).expect("frame zero is seekable");
+        let replayed: Vec<String> = game
+            .replay_scene(3)
+            .expect("the session replays")
+            .into_iter()
+            .map(|(model, _)| model)
+            .collect();
+        assert_eq!(replayed, recorded[1..]);
+        assert_eq!(microphone::drain_commands(), Vec::<MicCommand>::new(), "a replay records nothing");
+    }
+
+    /// A rewind discards a recording in progress; the next frame starts a
+    /// new one if the restored model still records.
+    #[test]
+    fn a_rewind_cancels_the_recording() {
+        use crate::microphone::{self, MicCommand};
+        let _mic = microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = microphone::drain_commands();
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), MIC_GAME.replace("URL", "http://x/clip"))],
+            Box::new(NativePlatform),
+        )
+        .expect("mic game loads");
+        game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
+        game.key_event(crate::Key::Space as i32, true);
+        game.tick(frame_time(2.0 / 60.0, 1.0 / 60.0));
+        game.rewind_scene_to(0).expect("rewind");
+        game.tick(frame_time(3.0 / 60.0, 1.0 / 60.0));
+        let key = "http://x/clip".to_string();
+        assert_eq!(
+            microphone::drain_commands(),
+            vec![MicCommand::Start { key: key.clone() }, MicCommand::Cancel { key }],
+            "the restored model is not recording: no Stop, nothing sent"
+        );
+    }
+
+    /// Dropping the sub while recording discards the clip.
+    #[test]
+    fn dropping_the_microphone_sub_cancels_the_recording() {
+        use crate::microphone::{self, MicCommand};
+        let _mic = microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = microphone::drain_commands();
+        let src = MIC_GAME.replace(
+            "Sub.microphone(\"URL\", model.talking, Heard)",
+            "if model.talking then Sub.microphone(\"http://x/clip\", true, Heard) else Sub.none()",
+        );
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), src)],
+            Box::new(NativePlatform),
+        )
+        .expect("mic game loads");
+        game.key_event(crate::Key::Space as i32, true);
+        game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
+        game.key_event(crate::Key::Space as i32, false);
+        game.tick(frame_time(2.0 / 60.0, 1.0 / 60.0));
+        let key = "http://x/clip".to_string();
+        assert_eq!(
+            microphone::drain_commands(),
+            vec![MicCommand::Start { key: key.clone() }, MicCommand::Cancel { key }]
+        );
     }
 
     /// The second tick pulses the left controller once.
