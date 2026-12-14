@@ -3,7 +3,8 @@ name: apply-feedback
 description: >-
   Decide where a change asked of a Functor app agent run belongs — the user's
   game project, Functor itself, or both — and make it there: the project in
-  place, Functor on a branch in a new worktree of the checkout, never main.
+  place, Functor on a branch in a new worktree of the checkout, never main,
+  opened as a draft PR.
   Use only in a run the Functor desktop app started whose prompt names a
   Functor checkout (`functor_repo`) and points here.
 ---
@@ -73,24 +74,30 @@ run git only as `git -C <functor_repo> …`; for the worktree add a second
    git -C <functor_repo> -C .worktrees/feedback-<slug> commit -m "fix(<scope>): <what changed>"
    ```
 
-Leave the branch local: do not push it.
+5. Open it as a draft PR: call `mcp__mis__open_draft_pr` with `worktree`
+   (`<worktree>`, absolute), a `title` in Conventional Commits style and a
+   short `body`: what the user asked, what changed, the tests run. The app
+   pushes the branch and opens the PR; never push it yourself. It refuses a
+   dirty worktree (commit first) and any branch but `app/feedback-*`. If it
+   fails, say why, and that the branch is local.
 
 ## 3. The reply
 
 Say where the change went.
 
 - **The project:** as usual.
-- **Functor:** what changed, the tests and their results, and the branch and
-  worktree. Say plainly that it does not change the running app, game or
-  headset until Functor is rebuilt or reinstalled, and what to run in the
-  worktree:
-  - engine, runtime, prelude, language or CLI: `npm run build:cli`, then
-    restart the game;
-  - the desktop app: `npm run app`;
-  - the headset: `npm run build:oculus:apk`, then install the APK
-    (the `vr-device-loop` skill).
+- **Functor:** what changed, the tests and their results, the draft PR's
+  link (else the branch and worktree). Say plainly that it does not change
+  the running app, game or headset until Functor is rebuilt or reinstalled,
+  and what to run:
+  - once the PR's CI build is done: `npm run pr -- <n>` (`--apk` for the
+    headset) tries it without building;
+  - or in the worktree: engine, runtime, prelude, language or CLI:
+    `npm run build:cli`, then restart the game; the desktop app:
+    `npm run app`; the headset: `npm run build:oculus:apk`, then install
+    the APK (the `vr-device-loop` skill).
 - **Both:** the stopgap, live now, then the Functor change as above.
 
 A spoken line, when asked for one, stays short and has no paths or commands:
-"I changed your game for now, and made the real fix in Functor on a branch;
-it takes effect once Functor is rebuilt."
+"I changed your game for now, and opened a draft pull request for Functor
+with the real fix; it takes effect once Functor is rebuilt."
