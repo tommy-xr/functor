@@ -158,6 +158,12 @@ fn write_views(gl: &glow::Context, painter: &mut LinkOverlayPainter, dir: &str) 
         doing: None,
     };
     save("toast-no-change", &card(&toast_card(&no_change, true)), at(1.0, 0.0), Background::Bright);
+    // A run that opened a draft PR for Functor answers with its link.
+    let draft_pr = VoiceToast {
+        stage: VoiceStage::Answered { text: "Draft PR for Functor: github.com/tommy-xr/functor/pull/1160".into() },
+        ..no_change.clone()
+    };
+    save("toast-draft-pr", &card(&toast_card(&draft_pr, true)), at(1.0, 0.0), Background::Bright);
     let switched = VoiceToast {
         stage: VoiceStage::Switched { text: "Switched to examples/hello-cubes".into() },
         transcript: Some("switch to another sample".into()),
@@ -317,8 +323,8 @@ fn panel_at(view: &str, data: &PanelData) -> Panel {
     let mut press = |set: fn(&mut XrInputSnapshot)| {
         let mut xr = XrInputSnapshot::default();
         set(&mut xr);
-        panel.step(Some(&xr), Some(data), false);
-        panel.step(Some(&XrInputSnapshot::default()), Some(data), false);
+        panel.step(Some(&xr), Some(data), false, true);
+        panel.step(Some(&XrInputSnapshot::default()), Some(data), false, true);
     };
     let down: fn(&mut XrInputSnapshot) = |xr| xr.right.thumbstick = [0.0, -1.0];
     let right: fn(&mut XrInputSnapshot) = |xr| xr.right.thumbstick = [1.0, 0.0];
