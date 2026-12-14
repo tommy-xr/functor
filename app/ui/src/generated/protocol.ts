@@ -557,7 +557,7 @@ parent_id?: string,
 /**
  * Whether the result is an error, when the harness says.
  */
-is_error?: boolean, } | { "kind": "usage", input: number, output: number, detail?: UsageDetail, } | { "kind": "finished", ok: boolean, summary: string | null, } | { "kind": "stopped" } | { "kind": "kept" } | { "kind": "reverted" } | { "kind": "walkthrough", steps: Array<WalkthroughStep>, current: number | null, };
+is_error?: boolean, } | { "kind": "usage", input: number, output: number, detail?: UsageDetail, } | { "kind": "finished", ok: boolean, summary: string | null, } | { "kind": "stopped" } | { "kind": "kept" } | { "kind": "reverted" } | { "kind": "walkthrough", steps: Array<WalkthroughStep>, current: number | null, } | { "kind": "draft_pr", url: string, branch: string, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 

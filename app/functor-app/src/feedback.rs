@@ -60,11 +60,15 @@ async fn open_with(
     }
     let canonical = |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
     let dir = canonical(Path::new(worktree))?;
-    let top = PathBuf::from(git(&dir, &["rev-parse", "--show-toplevel"]).await?);
-    let common = git(&dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?;
-    let of_repo = std::fs::canonicalize(&common).ok().zip(std::fs::canonicalize(repo.join(".git")).ok());
-    let of_repo = of_repo.is_some_and(|(a, b)| a == b);
-    if !of_repo {
+    // One git for all four: its top, its repo's `.git`, HEAD, and HEAD's ref.
+    let args = ["--path-format=absolute", "--show-toplevel", "--git-common-dir", "HEAD"];
+    let found = git(&dir, &[&["rev-parse"], &args[..], &["--symbolic-full-name", "HEAD"]].concat()).await?;
+    let [top, common, head, head_ref] = found.lines().collect::<Vec<_>>()[..] else {
+        return Err(format!("{worktree}: git rev-parse said {found:?}"));
+    };
+    let (top, head) = (PathBuf::from(top), head.to_string());
+    let of_repo = std::fs::canonicalize(common).ok().zip(std::fs::canonicalize(repo.join(".git")).ok());
+    if !of_repo.is_some_and(|(a, b)| a == b) {
         return Err(format!("{worktree} is not a worktree of functor_repo ({})", repo.display()));
     }
     if canonical(&top)? == canonical(repo)? {
@@ -72,8 +76,9 @@ async fn open_with(
             "{worktree} is functor_repo's own checkout: push only from a new worktree of it"
         ));
     }
-    let branch = (git(&top, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await)
-        .map_err(|_| format!("{worktree} has no branch checked out"))?;
+    let branch = (head_ref.strip_prefix("refs/heads/"))
+        .ok_or(format!("{worktree} has no branch checked out"))?
+        .to_string();
     if branch.len() <= BRANCH_PREFIX.len() || !branch.starts_with(BRANCH_PREFIX) {
         return Err(format!("only {BRANCH_PREFIX}* branches are pushed, not {branch}"));
     }
@@ -83,7 +88,6 @@ async fn open_with(
     let url = git(&top, &["config", "--get", "remote.origin.url"]).await
         .map_err(|_| "the checkout has no origin remote".to_string())?;
     let slug = github_repo(&url).ok_or(format!("origin is not a GitHub repository: {url}"))?;
-    let head = git(&top, &["rev-parse", "HEAD"]).await?;
     let ref_name = format!("refs/heads/{branch}");
     let remote = git(&top, &["ls-remote", "--heads", "origin", &ref_name]).await?;
     match remote.split_whitespace().next() {

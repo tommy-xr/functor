@@ -103,6 +103,8 @@ export function stepPhrase(name: string, input: JsonValue, failed = false): Phra
       if (failed) return path ? { text: "Could not switch to", code: path } : { text: "Could not switch the project" };
       return path ? { text: "Switched to", code: path } : { text: "Switched the project" };
     }
+    case "open_draft_pr":
+      return { text: failed ? "Could not open a draft PR for Functor" : "Opened a draft PR for Functor" };
   }
   return { text: GAME_TOOLS.get(bare) ?? bare };
 }

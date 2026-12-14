@@ -229,5 +229,8 @@ test("the agent's project switch reads as where it went and the task that asked"
   assert.equal(phrase("mcp__mis__open_project", { path: "examples/b" }), "Switched to examples/b");
   const refused = phraseText(stepPhrase("mcp__mis__open_project", { path: "examples/b" }, true));
   assert.equal(refused, "Could not switch to examples/b");
+  assert.equal(phrase("mcp__mis__open_draft_pr", { worktree: "/f/.worktrees/feedback-x" }), "Opened a draft PR for Functor");
+  const noPr = phraseText(stepPhrase("mcp__mis__open_draft_pr", {}, true));
+  assert.equal(noPr, "Could not open a draft PR for Functor");
   assert.equal(phrase("mcp__mis__list_projects"), "Listed the projects");
 });

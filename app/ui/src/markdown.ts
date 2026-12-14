@@ -20,7 +20,7 @@ export function safeHref(href: string): string | null {
 }
 
 /** Opens a link in a new browsing context; the app page itself never navigates. */
-function openOutside(e: MouseEvent<HTMLAnchorElement>) {
+export function openOutside(e: MouseEvent<HTMLAnchorElement>) {
   e.preventDefault();
   window.open(e.currentTarget.href, "_blank", "noopener,noreferrer");
 }
