@@ -5,7 +5,8 @@
 //!
 //! Guardrails: only `app/feedback-*` branches, from a worktree of the
 //! checkout (never the checkout itself); never a branch origin already has
-//! at another commit, never forced; always a draft, on origin's repo.
+//! at another commit, never forced; always a draft, on origin's repo; and
+//! never git that runs the checkout's config or hooks, which the run can write.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -34,17 +35,20 @@ pub async fn open(
     title: &str,
     body: &str,
 ) -> Result<DraftPr, String> {
-    static ONE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    let _one = ONE.get_or_init(Default::default).lock().await;
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one =
+        (ONE.try_lock()).map_err(|_| "a draft PR is being opened already: try again once it is")?;
     let gh = std::env::var_os(GH_ENV).map_or_else(|| PathBuf::from("gh"), PathBuf::from);
-    let opened = open_with(&gh, repo, worktree, title, body);
+    let opened = open_with(&gh, &[], repo, worktree, title, body);
     let secs = TIMEOUT.as_secs();
     (tokio::time::timeout(TIMEOUT, opened).await)
         .unwrap_or_else(|_| Err(format!("pushing and opening the PR took over {secs}s")))
 }
 
+/// [`open`] with `gh`, and `env` for the git that pushes (tests: a fake origin).
 async fn open_with(
     gh: &Path,
+    env: &[(String, String)],
     repo: Option<&Path>,
     worktree: &str,
     title: &str,
@@ -58,43 +62,82 @@ async fn open_with(
     if title.is_empty() {
         return Err("give the PR a title".to_string());
     }
-    let canonical = |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
+    let canonical =
+        |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
     let dir = canonical(Path::new(worktree))?;
-    // One git for all four: its top, its repo's `.git`, HEAD, and HEAD's ref.
-    let args = ["--path-format=absolute", "--show-toplevel", "--git-common-dir", "HEAD"];
-    let found = git(&dir, &[&["rev-parse"], &args[..], &["--symbolic-full-name", "HEAD"]].concat()).await?;
-    let [top, common, head, head_ref] = found.lines().collect::<Vec<_>>()[..] else {
+    let dot_git = canonical(&repo.join(".git"))?;
+    // Only reads from here on: the run can write the checkout's config and
+    // hooks, so nothing that runs what they name (status, fetch, push) runs there.
+    let args = ["rev-parse", "--path-format=absolute", "--git-dir", "HEAD"];
+    let found = git(
+        &dir,
+        &[],
+        &[&args[..], &["--symbolic-full-name", "HEAD"]].concat(),
+    )
+    .await?;
+    let [git_dir, head, head_ref] = found.lines().collect::<Vec<_>>()[..] else {
         return Err(format!("{worktree}: git rev-parse said {found:?}"));
     };
-    let (top, head) = (PathBuf::from(top), head.to_string());
-    let of_repo = std::fs::canonicalize(common).ok().zip(std::fs::canonicalize(repo.join(".git")).ok());
-    if !of_repo.is_some_and(|(a, b)| a == b) {
-        return Err(format!("{worktree} is not a worktree of functor_repo ({})", repo.display()));
-    }
-    if canonical(&top)? == canonical(repo)? {
+    // A linked worktree's git dir is `<repo>/.git/worktrees/<name>`.
+    let git_dir = canonical(Path::new(git_dir))?;
+    if git_dir == dot_git {
         return Err(format!(
             "{worktree} is functor_repo's own checkout: push only from a new worktree of it"
+        ));
+    }
+    if git_dir.parent() != Some(dot_git.join("worktrees").as_path()) {
+        return Err(format!(
+            "{worktree} is not a worktree of functor_repo ({})",
+            repo.display()
         ));
     }
     let branch = (head_ref.strip_prefix("refs/heads/"))
         .ok_or(format!("{worktree} has no branch checked out"))?
         .to_string();
     if branch.len() <= BRANCH_PREFIX.len() || !branch.starts_with(BRANCH_PREFIX) {
-        return Err(format!("only {BRANCH_PREFIX}* branches are pushed, not {branch}"));
+        return Err(format!(
+            "only {BRANCH_PREFIX}* branches are pushed, not {branch}"
+        ));
     }
-    if !git(&top, &["status", "--porcelain"]).await?.is_empty() {
-        return Err(format!("{worktree} has uncommitted changes: commit them first"));
-    }
-    let url = git(&top, &["config", "--get", "remote.origin.url"]).await
+    let url = (git(repo, &[], &["config", "--get", "remote.origin.url"]).await)
         .map_err(|_| "the checkout has no origin remote".to_string())?;
     let slug = github_repo(&url).ok_or(format!("origin is not a GitHub repository: {url}"))?;
+    let base = git(
+        repo,
+        &[],
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .await;
+    let base = base
+        .ok()
+        .and_then(|b| b.strip_prefix("origin/").map(str::to_string));
+    let base = base.unwrap_or_else(|| "main".to_string());
+
+    // Pushed from a new bare repo of the app's, borrowing the checkout's
+    // objects: only the user's own config applies, with their credentials.
+    let scratch = Scratch::new()?;
+    let push_repo = scratch.0.join("push.git");
+    git(
+        &scratch.0,
+        env,
+        &["init", "-q", "--bare", &push_repo.to_string_lossy()],
+    )
+    .await?;
+    let alternates = format!("{}\n", dot_git.join("objects").display());
+    std::fs::write(push_repo.join("objects/info/alternates"), alternates)
+        .map_err(|e| format!("cannot set up the push: {e}"))?;
     let ref_name = format!("refs/heads/{branch}");
-    let remote = git(&top, &["ls-remote", "--heads", "origin", &ref_name]).await?;
+    let remote = git(&push_repo, env, &["ls-remote", "--heads", &url, &ref_name]).await?;
     match remote.split_whitespace().next() {
-        // Not there yet: a plain push makes it, which never moves another branch.
+        // Not there yet: a plain push of the commit checked makes it.
         None => {
-            let spec = format!("{ref_name}:{ref_name}");
-            git(&top, &["push", "--set-upstream", "origin", &spec]).await?;
+            let spec = format!("{head}:{ref_name}");
+            git(
+                &push_repo,
+                env,
+                &["push", "--quiet", "--no-verify", &url, &spec],
+            )
+            .await?;
         }
         // Pushed before (a retry after the PR step failed): nothing to push.
         Some(sha) if sha == head => {}
@@ -105,31 +148,40 @@ async fn open_with(
             ))
         }
     }
-    let base = git(&top, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).await;
-    let base = base.ok().and_then(|b| b.strip_prefix("origin/").map(str::to_string));
-    let base = base.unwrap_or_else(|| "main".to_string());
-    let args = ["pr", "create", "--draft", "--repo", &slug, "--base", &base, "--head", &branch];
+    // Outside the checkout: `--repo` and `--head` say all gh needs.
+    let args = [
+        "pr", "create", "--draft", "--repo", &slug, "--base", &base, "--head", &branch,
+    ];
     let out = Command::new(gh)
         .args(args)
         .args(["--title", title, "--body", body])
-        .current_dir(&top)
+        .current_dir(&scratch.0)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output()
         .await
         .map_err(|e| format!("cannot run gh: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let prefix = format!("https://github.com/{slug}/pull/");
-    let pr = stdout.lines().map(str::trim).find(|l| l.starts_with(&prefix));
-    match (out.status.success(), pr) {
-        (true, Some(url)) => Ok(DraftPr {
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    // Also on a failure saying the branch's PR already exists (a retry).
+    let pull = stdout
+        .lines()
+        .chain(stderr.lines())
+        .map(str::trim)
+        .find(|l| pr_url(l));
+    match pull {
+        Some(url) => Ok(DraftPr {
             url: url.to_string(),
             branch,
         }),
-        _ => {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let why = err.lines().chain(stdout.lines()).find(|l| !l.trim().is_empty());
+        None => {
+            let why = stderr
+                .lines()
+                .chain(stdout.lines())
+                .find(|l| !l.trim().is_empty());
             Err(format!(
                 "pushed {branch}, but gh pr create failed: {}",
                 why.unwrap_or("no output")
@@ -138,24 +190,60 @@ async fn open_with(
     }
 }
 
+/// Whether `line` is a GitHub PR's URL, e.g. `https://github.com/o/r/pull/7`.
+fn pr_url(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    matches!(parts[..], [_, _, "pull", n] if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A new directory of the app's, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Self, String> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("functor-app-pr-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("cannot set up the push: {e}"))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// `owner/name` of a GitHub remote URL (https, ssh or scp-like).
 fn github_repo(url: &str) -> Option<String> {
-    let rest = ["https://github.com/", "ssh://git@github.com/", "git@github.com:"]
-        .iter()
-        .find_map(|p| url.strip_prefix(p))?;
+    let rest = [
+        "https://github.com/",
+        "ssh://git@github.com/",
+        "git@github.com:",
+    ]
+    .iter()
+    .find_map(|p| url.strip_prefix(p))?;
     let rest = rest.trim_end_matches('/');
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
     let (owner, name) = rest.split_once('/')?;
     let plain = |s: &str| {
-        !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
     };
     (plain(owner) && plain(name)).then(|| format!("{owner}/{name}"))
 }
 
-/// `git args` in `dir`: its trimmed output, or why it failed.
-async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+/// `git args` in `dir`, with `env`: its trimmed output, or why it failed.
+async fn git(dir: &Path, env: &[(String, String)], args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("git");
     command.arg("-C").arg(dir).args(args);
+    command.envs(env.iter().map(|(k, v)| (k, v)));
     for var in crate::changes::REPO_ENV {
         command.env_remove(var);
     }
@@ -170,7 +258,10 @@ async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
         true => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
         false => {
             let err = String::from_utf8_lossy(&out.stderr);
-            let first = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed");
+            let first = err
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("failed");
             Err(format!("git {}: {first}", args[0]))
         }
     }
@@ -192,23 +283,37 @@ mod tests {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    /// A checkout whose origin claims to be GitHub's `test/functor` but is a
-    /// local bare repo (`insteadOf`, `pushurl`), with a feedback worktree holding one
-    /// commit, and a fake `gh` logging its arguments.
+    fn script(path: &Path, text: &str) {
+        std::fs::write(path, format!("#!/bin/sh\n{text}")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    const FAKE: &str = "https://github.com/test/functor.git";
+    const PR: &str = "https://github.com/test/functor/pull/7";
+
+    /// A checkout whose origin claims to be GitHub's `test/functor`, with a
+    /// feedback worktree holding one commit; the push's git (`env`: no user
+    /// config) reaches a local bare repo instead; a fake `gh` logs its arguments.
     struct Fixture {
         _tmp: tempfile::TempDir,
+        root: PathBuf,
         repo: PathBuf,
         origin: PathBuf,
         wt: PathBuf,
+        env: Vec<(String, String)>,
         gh: PathBuf,
         log: PathBuf,
     }
 
-    fn fixture(gh_exit: u8) -> Fixture {
+    fn fixture() -> Fixture {
         let tmp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let (repo, origin) = (root.join("functor"), root.join("origin.git"));
@@ -218,45 +323,91 @@ mod tests {
         std::fs::write(repo.join("a.txt"), "a").unwrap();
         sh_git(&repo, &["add", "-A"]);
         sh_git(&repo, &["commit", "-qm", "init"]);
-        let fake = "https://github.com/test/functor.git";
-        sh_git(&repo, &["remote", "add", "origin", fake]);
-        let rewrite = format!("url.{}.insteadOf", origin.display());
-        sh_git(&repo, &["config", &rewrite, fake]);
-        // Explicit, so no `pushInsteadOf` of the user's could push to GitHub.
-        sh_git(&repo, &["config", "remote.origin.pushurl", &origin.to_string_lossy()]);
-        sh_git(&repo, &["push", "-q", "origin", "main"]);
+        sh_git(&repo, &["remote", "add", "origin", FAKE]);
+        sh_git(&repo, &["push", "-q", &origin.to_string_lossy(), "main"]);
         let wt = repo.join(".worktrees/feedback-x");
-        sh_git(&repo, &["worktree", "add", "-q", "-b", "app/feedback-x", ".worktrees/feedback-x"]);
+        sh_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "app/feedback-x",
+                ".worktrees/feedback-x",
+            ],
+        );
         std::fs::write(wt.join("b.txt"), "b").unwrap();
         sh_git(&wt, &["add", "-A"]);
         sh_git(&wt, &["commit", "-qm", "fix: b"]);
+        let env = [
+            ("GIT_CONFIG_GLOBAL", "/dev/null".to_string()),
+            ("GIT_CONFIG_NOSYSTEM", "1".to_string()),
+            ("GIT_CONFIG_COUNT", "1".to_string()),
+            (
+                "GIT_CONFIG_KEY_0",
+                format!("url.{}.insteadOf", origin.display()),
+            ),
+            ("GIT_CONFIG_VALUE_0", FAKE.to_string()),
+        ];
+        let env = env.map(|(k, v)| (k.to_string(), v)).to_vec();
         let (gh, log) = (root.join("gh"), root.join("gh.log"));
-        let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho https://github.com/test/functor/pull/7\nexit {gh_exit}\n",
-            log.display()
+        script(
+            &gh,
+            &format!("printf '%s\\n' \"$@\" > '{}'\necho {PR}\n", log.display()),
         );
-        std::fs::write(&gh, script).unwrap();
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Fixture { _tmp: tmp, repo, origin, wt, gh, log }
+        Fixture {
+            _tmp: tmp,
+            root,
+            repo,
+            origin,
+            wt,
+            env,
+            gh,
+            log,
+        }
     }
 
     async fn open_at(f: &Fixture, repo: Option<&Path>, wt: &Path) -> Result<DraftPr, String> {
-        open_with(&f.gh, repo, &wt.to_string_lossy(), "fix: b", "Why.").await
+        open_with(&f.gh, &f.env, repo, &wt.to_string_lossy(), "fix: b", "Why.").await
     }
 
     #[tokio::test]
     async fn a_feedback_branch_is_pushed_and_opened_as_a_draft() {
-        let f = fixture(0);
+        let f = fixture();
         let pr = open_at(&f, Some(&f.repo), &f.wt).await.unwrap();
-        let url = "https://github.com/test/functor/pull/7".to_string();
-        assert_eq!(pr, DraftPr { url, branch: "app/feedback-x".into() });
+        assert_eq!(
+            pr,
+            DraftPr {
+                url: PR.to_string(),
+                branch: "app/feedback-x".into()
+            }
+        );
         let pushed = sh_git(&f.origin, &["rev-parse", "app/feedback-x"]);
         assert_eq!(pushed, sh_git(&f.wt, &["rev-parse", "HEAD"]));
         let args = std::fs::read_to_string(&f.log).unwrap();
         let args: Vec<&str> = args.lines().collect();
-        let want = ["pr", "create", "--draft", "--repo", "test/functor", "--base", "main"];
+        let want = [
+            "pr",
+            "create",
+            "--draft",
+            "--repo",
+            "test/functor",
+            "--base",
+            "main",
+        ];
         assert_eq!(args[..7], want);
-        assert_eq!(args[7..], ["--head", "app/feedback-x", "--title", "fix: b", "--body", "Why."]);
+        assert_eq!(
+            args[7..],
+            [
+                "--head",
+                "app/feedback-x",
+                "--title",
+                "fix: b",
+                "--body",
+                "Why."
+            ]
+        );
         // Again (the PR step failed before): nothing to push, the PR is asked for again.
         assert!(open_at(&f, Some(&f.repo), &f.wt).await.is_ok());
         // Main is as it was.
@@ -265,59 +416,151 @@ mod tests {
 
     #[tokio::test]
     async fn the_guardrails_refuse_before_anything_is_pushed() {
-        let f = fixture(0);
+        let f = fixture();
         let refused = |r: Result<DraftPr, String>| r.unwrap_err();
         let unset = refused(open_at(&f, None, &f.wt).await);
         assert!(unset.starts_with("functor_repo is not set"), "{unset}");
-        // The checkout itself, on main.
+        // The checkout itself, on main, or a folder posing as it.
         let own = refused(open_at(&f, Some(&f.repo), &f.repo).await);
         assert!(own.contains("functor_repo's own checkout"), "{own}");
-        // A repo that is not the checkout's.
-        let other = refused(open_at(&f, Some(&f.origin), &f.wt).await);
-        assert!(other.contains("is not a worktree of functor_repo"), "{other}");
+        let posing = f.root.join("posing");
+        std::fs::create_dir(&posing).unwrap();
+        std::fs::write(
+            posing.join(".git"),
+            format!("gitdir: {}/.git\n", f.repo.display()),
+        )
+        .unwrap();
+        let own = refused(open_at(&f, Some(&f.repo), &posing).await);
+        assert!(own.contains("functor_repo's own checkout"), "{own}");
+        // A worktree of another repo.
+        let other = refused(open_at(&f, Some(&f.wt), &f.wt).await);
+        assert!(
+            other.contains("is not a worktree of functor_repo"),
+            "{other}"
+        );
         // Another branch name.
         let wt2 = f.repo.join(".worktrees/other");
-        sh_git(&f.repo, &["worktree", "add", "-q", "-b", "fix/other", ".worktrees/other"]);
+        sh_git(
+            &f.repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "fix/other",
+                ".worktrees/other",
+            ],
+        );
         let named = refused(open_at(&f, Some(&f.repo), &wt2).await);
-        assert_eq!(named, "only app/feedback-* branches are pushed, not fix/other");
-        // Uncommitted work.
-        std::fs::write(f.wt.join("c.txt"), "c").unwrap();
-        let dirty = refused(open_at(&f, Some(&f.repo), &f.wt).await);
-        assert!(dirty.contains("uncommitted changes"), "{dirty}");
-        std::fs::remove_file(f.wt.join("c.txt")).unwrap();
+        assert_eq!(
+            named,
+            "only app/feedback-* branches are pushed, not fix/other"
+        );
         // Origin has the branch at another commit: never pushed over.
         let elsewhere = f.repo.join(".worktrees/feedback-y");
-        let add = ["worktree", "add", "-q", "-b", "app/feedback-y", ".worktrees/feedback-y"];
+        let add = [
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "app/feedback-y",
+            ".worktrees/feedback-y",
+        ];
         sh_git(&f.repo, &add);
-        sh_git(&elsewhere, &["push", "-q", "origin", "app/feedback-y"]);
-        sh_git(&elsewhere, &["commit", "-q", "--allow-empty", "-m", "later"]);
+        sh_git(
+            &elsewhere,
+            &["push", "-q", &f.origin.to_string_lossy(), "app/feedback-y"],
+        );
+        sh_git(
+            &elsewhere,
+            &["commit", "-q", "--allow-empty", "-m", "later"],
+        );
         let over = refused(open_at(&f, Some(&f.repo), &elsewhere).await);
         assert!(over.contains("never pushed over"), "{over}");
         // None of it pushed anything or ran gh.
         let heads = sh_git(&f.origin, &["for-each-ref", "--format=%(refname:short)"]);
-        assert_eq!(heads.lines().collect::<Vec<_>>(), ["app/feedback-y", "main"]);
+        assert_eq!(
+            heads.lines().collect::<Vec<_>>(),
+            ["app/feedback-y", "main"]
+        );
         assert!(!f.log.exists());
     }
 
+    /// The run can write the checkout's config: hooks, an fsmonitor or a
+    /// push URL there never run or apply with the user's credentials.
     #[tokio::test]
-    async fn a_failed_gh_says_the_branch_was_pushed() {
-        let f = fixture(1);
+    async fn the_checkouts_own_config_never_runs() {
+        let f = fixture();
+        let ran = f.root.join("ran");
+        let hooks = f.root.join("hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        let touch = format!("touch '{}'\n", ran.display());
+        script(&hooks.join("pre-push"), &touch);
+        script(&f.root.join("monitor"), &touch);
+        sh_git(
+            &f.repo,
+            &["config", "core.hooksPath", &hooks.to_string_lossy()],
+        );
+        sh_git(
+            &f.repo,
+            &[
+                "config",
+                "core.fsmonitor",
+                &f.root.join("monitor").to_string_lossy(),
+            ],
+        );
+        sh_git(
+            &f.repo,
+            &["config", "remote.origin.pushurl", "/nowhere.git"],
+        );
+        open_at(&f, Some(&f.repo), &f.wt).await.unwrap();
+        assert!(!ran.exists());
+        sh_git(&f.origin, &["rev-parse", "app/feedback-x"]);
+    }
+
+    #[tokio::test]
+    async fn gh_failing_names_the_pushed_branch_unless_the_pr_exists() {
+        let f = fixture();
+        script(&f.gh, "echo 'HTTP 422: Validation Failed' >&2\nexit 1\n");
         let err = open_at(&f, Some(&f.repo), &f.wt).await.unwrap_err();
-        assert!(err.starts_with("pushed app/feedback-x, but gh pr create failed"), "{err}");
+        assert_eq!(
+            err,
+            "pushed app/feedback-x, but gh pr create failed: HTTP 422: Validation Failed"
+        );
+        // A retry: gh says the branch's PR exists, and where.
+        let exists = format!("echo 'a pull request for branch \"app/feedback-x\" already exists:' >&2\necho {PR} >&2\nexit 1\n");
+        script(&f.gh, &exists);
+        assert_eq!(open_at(&f, Some(&f.repo), &f.wt).await.unwrap().url, PR);
     }
 
     #[test]
-    fn github_remotes_name_their_repo() {
+    fn github_urls_name_their_repo_or_pr() {
         for url in [
             "https://github.com/tommy-xr/functor.git",
             "https://github.com/tommy-xr/functor",
             "git@github.com:tommy-xr/functor.git",
             "ssh://git@github.com/tommy-xr/functor.git",
         ] {
-            assert_eq!(github_repo(url).as_deref(), Some("tommy-xr/functor"), "{url}");
+            assert_eq!(
+                github_repo(url).as_deref(),
+                Some("tommy-xr/functor"),
+                "{url}"
+            );
         }
-        for url in ["/tmp/origin.git", "https://gitlab.com/a/b.git", "https://github.com/a"] {
+        for url in [
+            "/tmp/origin.git",
+            "https://gitlab.com/a/b.git",
+            "https://github.com/a",
+        ] {
             assert_eq!(github_repo(url), None, "{url}");
+        }
+        assert!(pr_url("https://github.com/Tommy-XR/Functor/pull/12"));
+        for line in [
+            "https://github.com/o/r/pull/",
+            "https://github.com/o/r/issues/1",
+            "x https://github.com/o/r/pull/1",
+        ] {
+            assert!(!pr_url(line), "{line}");
         }
     }
 }

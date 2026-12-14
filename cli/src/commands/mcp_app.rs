@@ -152,7 +152,7 @@ impl FunctorMcp {
         if let Err(e) = check_view(&args.view) {
             return tool_error(e);
         }
-        self.forward_view(json!({ "op": "show", "view": args.view }))
+        self.forward_view(json!({ "op": "show", "view": args.view }), APP_TIMEOUT)
             .await
     }
 
@@ -178,13 +178,16 @@ impl FunctorMcp {
                 return tool_error(format!("step {}: {e}", i + 1));
             }
         }
-        self.forward_view(json!({
-            "op": "present",
-            "steps": args.steps,
-            "summary": args.summary,
-            "notes": args.notes,
-            "evidence": args.evidence,
-        }))
+        self.forward_view(
+            json!({
+                "op": "present",
+                "steps": args.steps,
+                "summary": args.summary,
+                "notes": args.notes,
+                "evidence": args.evidence,
+            }),
+            APP_TIMEOUT,
+        )
         .await
     }
 
@@ -192,7 +195,8 @@ impl FunctorMcp {
     /// (the open one marked) and recent ones elsewhere.
     #[tool]
     async fn list_projects(&self) -> Result<CallToolResult, ErrorData> {
-        self.forward_view(json!({ "op": "list_projects" })).await
+        self.forward_view(json!({ "op": "list_projects" }), APP_TIMEOUT)
+            .await
     }
 
     /// Switch the Functor app to another project, only when the user asked
@@ -228,8 +232,9 @@ impl FunctorMcp {
 
     /// Only with `functor_repo` set: the app pushes the `app/feedback-*`
     /// branch committed in `worktree`, a worktree of the Functor checkout,
-    /// and opens it as a draft PR on the checkout's origin. It never pushes
-    /// another branch, nor over one. The reply has the PR's link.
+    /// and opens it as a draft PR on the checkout's origin. Only its commits
+    /// are pushed; it never pushes another branch, nor over one. The reply
+    /// has the PR's link.
     #[tool]
     async fn open_draft_pr(
         &self,
@@ -241,10 +246,7 @@ impl FunctorMcp {
             "title": args.title,
             "body": args.body,
         });
-        match self.ask_app(body, PR_TIMEOUT).await {
-            Ok(Ok(message)) => ok_text(message),
-            Ok(Err(message)) | Err(message) => tool_error(message),
-        }
+        self.forward_view(body, PR_TIMEOUT).await
     }
 }
 
@@ -316,22 +318,29 @@ impl FunctorMcp {
                 return tool_error(format!("step {}: {e}", i + 1));
             }
         }
-        self.forward_view(json!({
-            "op": "report",
-            "summary": args.summary,
-            "notes": args.notes,
-            "evidence": args.evidence,
-            "steps": args.steps,
-        }))
+        self.forward_view(
+            json!({
+                "op": "report",
+                "summary": args.summary,
+                "notes": args.notes,
+                "evidence": args.evidence,
+                "steps": args.steps,
+            }),
+            APP_TIMEOUT,
+        )
         .await
     }
 }
 
 impl FunctorMcp {
-    /// POSTs `body` to the app; its `message` is the tool's text, an error
-    /// when `ok` is false.
-    async fn forward_view(&self, body: Value) -> Result<CallToolResult, ErrorData> {
-        match self.ask_app(body, APP_TIMEOUT).await {
+    /// POSTs `body` to the app, which has `timeout` to answer; its `message`
+    /// is the tool's text, an error when `ok` is false.
+    async fn forward_view(
+        &self,
+        body: Value,
+        timeout: Duration,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.ask_app(body, timeout).await {
             Ok(Ok(message)) => ok_text(message),
             Ok(Err(message)) | Err(message) => tool_error(message),
         }

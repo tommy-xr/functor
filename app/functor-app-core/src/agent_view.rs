@@ -323,7 +323,7 @@ pub(crate) fn agent_view(
         }
         (_, ViewRequest::DraftPr { .. }) => Err("the app opens a draft PR itself".to_string()),
         (false, ViewRequest::DraftPrOpened { url, branch }) => {
-            draft_pr_opened(state, task, run, url, branch, commands)
+            draft_pr_opened(state, task, url, branch, commands)
         }
         (true, request) => report(state, task, run, request),
         (false, request) => handle(state, task, run, request, commands),
@@ -336,20 +336,20 @@ pub(crate) fn agent_view(
     changed
 }
 
-/// Run `run` of task `id` has a draft PR at `url` (the shell opened it):
+/// A run of task `id` has a draft PR at `url` (the shell opened it):
 /// kept on the task, where the chat and the headset show its link.
 fn draft_pr_opened(
     state: &mut AppState,
     id: u64,
-    run: u64,
     url: String,
     branch: String,
     commands: &mut Vec<Command>,
 ) -> Result<(String, bool), String> {
     let root = Path::new(&state.repo_root).to_path_buf();
+    // Kept even when the run ended while the PR was opened: the PR exists.
     let task = (state.tasks.iter_mut())
-        .find(|t| t.id == id && t.run.as_ref().is_some_and(|r| r.id == run))
-        .ok_or(format!("this run has ended: the draft PR {url} is open, but not on the task"))?;
+        .find(|t| t.id == id)
+        .ok_or(format!("the task is gone: the draft PR {url} is open, but not on a task"))?;
     task.transcript.push(Item::DraftPr {
         url: url.clone(),
         branch,
@@ -1098,10 +1098,11 @@ mod tests {
         assert!(commands
             .iter()
             .any(|c| matches!(c, Command::SaveTask { .. })));
-        // After the run, it is not kept.
-        let (_, commands) = update(ended(s).0, opened());
-        let r = reply(&commands);
-        assert!(!r.ok && r.message.starts_with("this run has ended"), "{r:?}");
+        // The run ended while the PR opened: kept all the same.
+        let (s, commands) = update(ended(s).0, opened());
+        assert!(reply(&commands).ok);
+        let t = s.tasks.iter().find(|t| t.id == 1).unwrap();
+        assert!(matches!(t.transcript.last(), Some(Item::DraftPr { .. })));
         // Only the shell says a PR opened; the core opens none.
         let forged = r#"{"op": "draft_pr_opened", "url": "https://x", "branch": "b"}"#;
         assert!(serde_json::from_str::<ViewRequest>(forged).is_err());

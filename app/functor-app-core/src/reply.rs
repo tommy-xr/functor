@@ -50,7 +50,9 @@ pub fn spoken(items: &[Item], run: u64, stage: &Stage, review: bool) -> Option<S
     let line = line.filter(|l| !l.is_empty());
     // The app knows it opened a draft PR; the line may not say so.
     let line = match (line, draft_pr(items, run)) {
-        (Some(l), Some(_)) if l.to_lowercase().contains("pull request") => Some(l),
+        (Some(l), Some(_)) if ["pull request", "draft pr"].iter().any(|s| l.to_lowercase().contains(s)) => {
+            Some(l)
+        }
         (line, Some(_)) => {
             let line = format!("{} {DRAFT_PR}", line.unwrap_or_default());
             Some(line.trim().to_string())

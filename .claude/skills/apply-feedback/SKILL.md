@@ -77,9 +77,9 @@ run git only as `git -C <functor_repo> …`; for the worktree add a second
 5. Open it as a draft PR: call `mcp__mis__open_draft_pr` with `worktree`
    (`<worktree>`, absolute), a `title` in Conventional Commits style and a
    short `body`: what the user asked, what changed, the tests run. The app
-   pushes the branch and opens the PR; never push it yourself. It refuses a
-   dirty worktree (commit first) and any branch but `app/feedback-*`. If it
-   fails, say why, and that the branch is local.
+   pushes the branch's commits and opens the PR; never push it yourself. It
+   refuses any branch but `app/feedback-*`. If it fails, relay its message:
+   it says whether the branch was pushed.
 
 ## 3. The reply
 
