@@ -115,10 +115,11 @@ async fn open_with(
 
     // Pushed from a new bare repo of the app's, borrowing the checkout's
     // objects: only the user's own config applies, with their credentials.
-    let scratch = Scratch::new()?;
-    let push_repo = scratch.0.join("push.git");
+    let scratch = (tempfile::Builder::new().prefix("functor-app-pr-").tempdir())
+        .map_err(|e| format!("cannot set up the push: {e}"))?;
+    let push_repo = scratch.path().join("push.git");
     git(
-        &scratch.0,
+        scratch.path(),
         env,
         &["init", "-q", "--bare", &push_repo.to_string_lossy()],
     )
@@ -152,16 +153,20 @@ async fn open_with(
     let args = [
         "pr", "create", "--draft", "--repo", &slug, "--base", &base, "--head", &branch,
     ];
-    let out = Command::new(gh)
+    let mut command = Command::new(gh);
+    for var in crate::changes::REPO_ENV {
+        command.env_remove(var);
+    }
+    let out = command
         .args(args)
         .args(["--title", title, "--body", body])
-        .current_dir(&scratch.0)
+        .current_dir(scratch.path())
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output()
         .await
-        .map_err(|e| format!("cannot run gh: {e}"))?;
+        .map_err(|e| format!("pushed {branch}, but cannot run gh: {e}"))?;
     let (stdout, stderr) = (
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
@@ -171,7 +176,7 @@ async fn open_with(
         .lines()
         .chain(stderr.lines())
         .map(str::trim)
-        .find(|l| pr_url(l));
+        .find(|l| pr_url(l, &slug));
     match pull {
         Some(url) => Ok(DraftPr {
             url: url.to_string(),
@@ -190,33 +195,14 @@ async fn open_with(
     }
 }
 
-/// Whether `line` is a GitHub PR's URL, e.g. `https://github.com/o/r/pull/7`.
-fn pr_url(line: &str) -> bool {
-    let Some(rest) = line.strip_prefix("https://github.com/") else {
-        return false;
-    };
-    let parts: Vec<&str> = rest.split('/').collect();
-    matches!(parts[..], [_, _, "pull", n] if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// A new directory of the app's, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Self, String> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("functor-app-pr-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("cannot set up the push: {e}"))?;
-        Ok(Self(dir))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// Whether `line` is a PR's URL on GitHub's `slug` (any case: GitHub's own
+/// may differ from the remote's), e.g. `https://github.com/o/r/pull/7`.
+fn pr_url(line: &str, slug: &str) -> bool {
+    let prefix = format!("https://github.com/{slug}/pull/").to_lowercase();
+    let n = line.get(prefix.len()..).unwrap_or("");
+    line.to_lowercase().starts_with(&prefix)
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// `owner/name` of a GitHub remote URL (https, ssh or scp-like).
@@ -554,13 +540,17 @@ mod tests {
         ] {
             assert_eq!(github_repo(url), None, "{url}");
         }
-        assert!(pr_url("https://github.com/Tommy-XR/Functor/pull/12"));
+        assert!(pr_url(
+            "https://github.com/Tommy-XR/Functor/pull/12",
+            "tommy-xr/functor"
+        ));
         for line in [
             "https://github.com/o/r/pull/",
             "https://github.com/o/r/issues/1",
             "x https://github.com/o/r/pull/1",
+            "https://github.com/o/other/pull/1",
         ] {
-            assert!(!pr_url(line), "{line}");
+            assert!(!pr_url(line, "o/r"), "{line}");
         }
     }
 }
