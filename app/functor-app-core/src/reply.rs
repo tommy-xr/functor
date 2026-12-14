@@ -48,6 +48,12 @@ pub fn spoken(items: &[Item], run: u64, stage: &Stage, review: bool) -> Option<S
     });
     let line = marked.or(last).map(for_the_ear);
     let line = line.filter(|l| !l.is_empty());
+    // The app knows it opened a draft PR; the line may not say so.
+    let line = match (line, draft_pr(items, run)) {
+        (Some(l), Some(_)) if l.to_lowercase().contains("pull request") => Some(l),
+        (line, Some(_)) => Some(format!("{} {DRAFT_PR}", line.unwrap_or_default()).trim().to_string()),
+        (line, None) => line,
+    };
     match stage {
         // A switch says its own line ([`crate::voice::switched`]).
         Stage::Working | Stage::Switched(_) => None,
@@ -64,6 +70,22 @@ pub fn spoken(items: &[Item], run: u64, stage: &Stage, review: bool) -> Option<S
             })
         }
     }
+}
+
+/// Said after a run that opened a draft PR for Functor, unless its line
+/// says so already.
+const DRAFT_PR: &str = "I opened a draft pull request for Functor; it takes effect once \
+Functor is rebuilt.";
+
+/// The URL of the draft PR run `run` of `items` opened, if it opened one.
+pub(crate) fn draft_pr(items: &[Item], run: u64) -> Option<&str> {
+    (items.iter().skip(run as usize + 1))
+        .take_while(|i| !matches!(i, Item::User { .. }))
+        .filter_map(|i| match i {
+            Item::DraftPr { url, .. } => Some(url.as_str()),
+            _ => None,
+        })
+        .last()
 }
 
 /// A reply's headline, as the headset's toast and panel show it: its first

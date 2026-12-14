@@ -567,6 +567,34 @@ async fn agent_view(State(ctx): State<Arc<Ctx>>, headers: HeaderMap, body: Bytes
             .into_response();
     }
     let _slot = Slot(&ctx.in_flight);
+    let json = |reply: &ViewReply| {
+        let reply = serde_json::to_string(reply).expect("a reply serializes");
+        ([(header::CONTENT_TYPE, "application/json")], reply).into_response()
+    };
+    // A draft PR: the app pushes and opens it, then the core keeps its link.
+    let request = match request {
+        ViewRequest::DraftPr {
+            worktree,
+            title,
+            body,
+        } => {
+            let opened = match caller.review {
+                true => Err("a review opens no PRs".to_string()),
+                false => {
+                    let repo = caller.functor_repo.as_deref();
+                    crate::feedback::open(repo, &worktree, &title, &body).await
+                }
+            };
+            match opened {
+                Ok(pr) => ViewRequest::DraftPrOpened {
+                    url: pr.url,
+                    branch: pr.branch,
+                },
+                Err(message) => return json(&ViewReply { ok: false, message }),
+            }
+        }
+        request => request,
+    };
     let (reply, answer) = oneshot::channel();
     let input = Input::AgentView {
         caller,
@@ -577,11 +605,7 @@ async fn agent_view(State(ctx): State<Arc<Ctx>>, headers: HeaderMap, body: Bytes
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     match tokio::time::timeout(VIEW_TIMEOUT, answer).await {
-        Ok(Ok(reply)) => (
-            [(header::CONTENT_TYPE, "application/json")],
-            serde_json::to_string(&reply).expect("a reply serializes"),
-        )
-            .into_response(),
+        Ok(Ok(reply)) => json(&reply),
         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }

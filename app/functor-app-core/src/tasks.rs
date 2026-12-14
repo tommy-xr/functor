@@ -329,6 +329,12 @@ pub enum Item {
         steps: Vec<WalkthroughStep>,
         current: Option<usize>,
     },
+    /// A draft PR of the run's change to Functor itself, which the app
+    /// pushed and opened (`functor_repo`, D49).
+    DraftPr {
+        url: String,
+        branch: String,
+    },
 }
 
 /// The app's mirror of `mis-agent`'s `AgentEvent` (which has no TS types),

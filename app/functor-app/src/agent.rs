@@ -317,12 +317,14 @@ struct Live {
     context: watch::Sender<String>,
 }
 
-/// Who a view request comes from: run `run` of task `task`, or its review.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Who a view request comes from: run `run` of task `task`, or its review;
+/// and the Functor checkout the run may open a draft PR from.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller {
     pub task: u64,
     pub run: u64,
     pub review: bool,
+    pub functor_repo: Option<PathBuf>,
 }
 
 /// The app's `POST /agent/view` route: its URL once the server listens
@@ -348,7 +350,7 @@ impl ViewRoute {
         let mut found = None;
         for (secret, caller) in secrets.iter() {
             if crate::server::same(secret.as_bytes(), presented) {
-                found = Some(*caller);
+                found = Some(caller.clone());
             }
         }
         found
@@ -539,6 +541,7 @@ async fn run_task(
         task: spec.task,
         run: spec.run,
         review: false,
+        functor_repo: spec.functor_repo.clone(),
     };
     let secret = views.and_then(|v| v.register(caller));
     let run = run(
@@ -748,6 +751,7 @@ async fn review(
         task: spec.task,
         run: spec.run,
         review: true,
+        functor_repo: None,
     };
     let Some(secret) = views.register(caller) else {
         return Some(Some("the app has no route for the review's report".to_string()));

@@ -88,6 +88,22 @@ pub enum ViewRequest {
     OpenProject {
         path: String,
     },
+    /// Push the feedback branch checked out in `worktree`, a worktree of
+    /// `functor_repo`, and open it as a draft PR (D49). The shell does it;
+    /// the core only records the PR it opened ([`ViewRequest::DraftPrOpened`]).
+    DraftPr {
+        worktree: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+    },
+    /// The shell opened run's draft PR at `url` from `branch`: never from
+    /// a tool server, so never read from one.
+    #[serde(skip_deserializing)]
+    DraftPrOpened {
+        url: String,
+        branch: String,
+    },
 }
 
 /// The answer the agent reads: what happened, or why nothing did.
@@ -305,6 +321,10 @@ pub(crate) fn agent_view(
         (_, ViewRequest::OpenProject { path }) => {
             agent_switch::open(state, task, run, review, &path, commands)
         }
+        (_, ViewRequest::DraftPr { .. }) => Err("the app opens a draft PR itself".to_string()),
+        (false, ViewRequest::DraftPrOpened { url, branch }) => {
+            draft_pr_opened(state, task, run, url, branch, commands)
+        }
         (true, request) => report(state, task, run, request),
         (false, request) => handle(state, task, run, request, commands),
     };
@@ -314,6 +334,35 @@ pub(crate) fn agent_view(
     };
     commands.push(Command::ViewReply(ViewReply { ok, message }));
     changed
+}
+
+/// Run `run` of task `id` has a draft PR at `url` (the shell opened it):
+/// kept on the task, where the chat and the headset show its link.
+fn draft_pr_opened(
+    state: &mut AppState,
+    id: u64,
+    run: u64,
+    url: String,
+    branch: String,
+    commands: &mut Vec<Command>,
+) -> Result<(String, bool), String> {
+    let root = Path::new(&state.repo_root).to_path_buf();
+    let task = (state.tasks.iter_mut())
+        .find(|t| t.id == id && t.run.as_ref().is_some_and(|r| r.id == run))
+        .ok_or(format!("this run has ended: the draft PR {url} is open, but not on the task"))?;
+    task.transcript.push(Item::DraftPr {
+        url: url.clone(),
+        branch,
+    });
+    commands.push(save(&root, task));
+    broadcast_items(commands, task, vec![task.transcript.len() - 1]);
+    Ok((
+        format!(
+            "Opened the draft PR {url}. The chat and the headset show its link; give it in your \
+             reply too."
+        ),
+        false,
+    ))
 }
 
 /// A review's `report`, held with the review (a later call replaces it)
@@ -451,6 +500,9 @@ fn handle(
         ViewRequest::Report { .. } => unreachable!("refused above"),
         ViewRequest::ListProjects | ViewRequest::OpenProject { .. } => {
             unreachable!("agent_switch's")
+        }
+        ViewRequest::DraftPr { .. } | ViewRequest::DraftPrOpened { .. } => {
+            unreachable!("answered in agent_view")
         }
         ViewRequest::Show { view } => {
             check_target(state, &project, id, &view)?;

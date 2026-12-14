@@ -7,6 +7,7 @@ mod changes;
 mod cli;
 mod creation;
 mod evidence;
+mod feedback;
 mod files;
 mod folders;
 mod link;
