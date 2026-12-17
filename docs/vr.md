@@ -87,9 +87,9 @@ magnetometer; the Xreal Eye's 6DoF is not host-accessible).
 Use the **`vr-device-loop` skill** (`.claude/skills/vr-device-loop/`) for the
 full, proven sequence. The short path is:
 
-1. Put the standard Khronos Android OpenXR loader in
-   `runtime/functor-runtime-oculus/lib/arm64-v8a/` (the crate README has the
-   Maven command), then `npm run build:oculus:apk` and `adb install -r …`.
+1. `npm run build:oculus:apk` (it fetches the standard Khronos Android OpenXR
+   loader into `runtime/functor-runtime-oculus/lib/arm64-v8a/` when missing),
+   then `adb install -r …`.
 2. Run `functor -d yourgame run vr`. It uses device-loopback port 8123 through
    adb, loads every `.fun`/`.funi` plus the project's other files (models,
    textures, sounds, and data for `File.bytes`), and re-pushes changed files on

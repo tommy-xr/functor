@@ -259,8 +259,11 @@ adb exec-out screencap -p > /tmp/quest.png   # both rendered eyes, via composito
 
 ```sh
 npm run build:oculus
-# = ANDROID_HOME=… cargo ndk -t arm64-v8a build -p functor_runtime_oculus
+# = ANDROID_HOME=… cargo ndk --platform 29 -t arm64-v8a build …
 ```
+
+`--platform 29` matches the manifest's `min_sdk_version`: cargo-ndk's default
+API level (21) has no `libcamera2ndk` / `libaaudio` to link.
 
 Android builds use `CARGO_TARGET_DIR=target-android` (a cleaner/analyzer race
 on the shared `target/` corrupts cross-compile fingerprints).
@@ -289,21 +292,23 @@ replaces a CI one in place and vice versa: point cargo-apk at that keystore with
 (builds from before the reset were 0.1.0), must be uninstalled first:
 `adb uninstall dev.functor.runner`.
 
-**One manual artifact:** the APK must bundle an OpenXR loader as
+**The OpenXR loader:** the APK must bundle one as
 `lib/arm64-v8a/libopenxr_loader.so` (gitignored; `runtime_libs = "lib"`
 bundles it). Without it the app aborts at startup with a clear message.
-The easy path is the **standard Khronos loader** — Meta endorses it on
+`npm run build:oculus:apk` fetches the **standard Khronos loader** when the
+file is missing (`scripts/fetch-openxr-loader.mjs`: Maven Central, pinned
+version + SHA256) and leaves an existing one alone. Meta endorses it on
 Horizon OS, it needs no developer login, and it's verified working on a
-Quest 3 (OS v205):
+Quest 3 (OS v205). A bare `cargo apk build` / `cargo apk run` skips the fetch,
+so run the script (or the npm build) once first:
 
 ```sh
-curl -sO https://repo1.maven.org/maven2/org/khronos/openxr/openxr_loader_for_android/1.1.61/openxr_loader_for_android-1.1.61.aar
-unzip -j openxr_loader_for_android-1.1.61.aar 'jni/arm64-v8a/libopenxr_loader.so' -d lib/arm64-v8a/
+node scripts/fetch-openxr-loader.mjs
 ```
 
 (Meta's own loader from the
 [Meta OpenXR Mobile SDK](https://developer.oculus.com/downloads/package/oculus-openxr-mobile-sdk/)
-works identically if you have one on hand.)
+works identically if you have one on hand: place it at that path yourself.)
 
 ## Architecture notes
 

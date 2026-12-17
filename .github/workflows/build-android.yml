@@ -38,8 +38,6 @@ jobs:
       HAS_DEV_KEY: ${{ secrets.ANDROID_DEV_KEYSTORE_BASE64 != '' && secrets.ANDROID_DEV_KEYSTORE_PASSWORD != '' }}
       # The NDK the oculus README and `npm run build:oculus:apk` use.
       NDK_VERSION: 24.0.8215888
-      OPENXR_LOADER_VERSION: 1.1.61
-      OPENXR_LOADER_SHA256: 7e37e8e748b8b6cd636bf5464c70332a4390a635909de873d77c854d5a1e95bd
       APK: target-android/release/apk/functor_runtime_oculus.apk
     steps:
       # A debug-signed upstream APK would break in-place replacement of every
@@ -79,17 +77,10 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           echo "BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)" >> "$GITHUB_ENV"
 
-      # The APK bundles the Khronos OpenXR loader (gitignored locally; see the
-      # oculus README).
-      - name: Fetch the OpenXR loader
-        run: |
-          aar="$RUNNER_TEMP/openxr_loader.aar"
-          curl -fsSL -o "$aar" "https://repo1.maven.org/maven2/org/khronos/openxr/openxr_loader_for_android/$OPENXR_LOADER_VERSION/openxr_loader_for_android-$OPENXR_LOADER_VERSION.aar"
-          echo "$OPENXR_LOADER_SHA256  $aar" | sha256sum -c
-          unzip -j "$aar" jni/arm64-v8a/libopenxr_loader.so -d runtime/functor-runtime-oculus/lib/arm64-v8a/
-
       # cargo-apk's release profile insists on a keystore; give it a throwaway
       # debug key so no secret is visible to build scripts.
+      # `build:oculus:apk` first fetches the hash-pinned OpenXR loader
+      # (scripts/fetch-openxr-loader.mjs).
       - name: Build APK
         run: |
           export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/debug.keystore"
