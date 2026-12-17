@@ -38,10 +38,6 @@ type world = host
 /// A stable, branded body identity used throughout the physics API.
 type tag
 
-/// The live world-space position of a body.
-type position = { x: float, y: float, z: float }
-/// The live linear velocity of a body, in world units per second.
-type velocity = { x: float, y: float, z: float }
 /// A raycast result with hit position, normal, distance, and body tag.
 ///
 /// `triangle` is the hit triangle's index in the `Physics.trimesh` data, or
@@ -314,14 +310,14 @@ let memo : (string, 'd, ('d) => List<body>) => body
 /// Answers with the LAST stepped world, so a pre-step caller (`tick`, the
 /// `physics` hook) sees the previous step and `draw` sees this frame's.
 impure[physics]
-let position : (tag) => position
+let position : (tag) => Input.point3
 
 /// Read a body's live, stepped linear velocity.
 ///
 /// The read counterpart of `Physics.setVelocity`. (`Physics.velocity` is the
 /// body-builder attribute that sets an *initial* velocity.)
 impure[physics]
-let linearVelocity : (tag) => velocity
+let linearVelocity : (tag) => Input.point3
 
 /// Read a body's live, stepped pose as data, in `Scene.atPose`'s basis: the
 /// read counterpart of `Physics.atPose`, so `Scene.atPose` draws it where it

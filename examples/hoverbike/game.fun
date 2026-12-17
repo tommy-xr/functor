@@ -100,7 +100,7 @@ type Model = {
   // The pose at the last step. `draw` interpolates from it to the live one.
   prev: Pose,
   // Where the last step started, to see how much of the move went through.
-  last: Physics.position,
+  last: Input.point3,
   // Each probe's distance to what it hit (`probeRange` on a miss).
   probes: List<float>,
   clearance: float,
@@ -121,7 +121,7 @@ type Model = {
   fade: Mount.Fade,
   walker: Walk.State,
   // The walker's position at the last step, for `draw` to interpolate from.
-  footPrev: Physics.position,
+  footPrev: Input.point3,
   wish: Walk.Wish,
   // The mouse's last position, for mouse look.
   mouse: Option.t<Input.point2>,
@@ -138,7 +138,7 @@ type Model = {
   noRoom: bool,
 }
 
-let positionOf = (v: Vec3.t): Physics.position => { x: Vec3.x(v), y: Vec3.y(v), z: Vec3.z(v) }
+let positionOf = (v: Vec3.t): Input.point3 => { x: Vec3.x(v), y: Vec3.y(v), z: Vec3.z(v) }
 let spawnOf = (course: Course) =>
   match course with
   | OnDunes => dunesSpawn
@@ -147,7 +147,7 @@ let footOf = (course: Course) =>
   match course with
   | OnDunes => dunesFoot
   | OnStand => standFoot
-let poseOf = (p: Physics.position, s: Ride.State): Pose =>
+let poseOf = (p: Input.point3, s: Ride.State): Pose =>
   { x: p.x, y: p.y, z: p.z, yaw: s.yaw, roll: s.roll, pitch: s.pitch }
 
 let init: Model = {
@@ -266,7 +266,7 @@ let rigOrigin = (x: float, y: float, z: float) => Vec3.make(x, y - colliderLift,
 // One hover probe, cast straight down from 0.3 m above its emitter (ignoring
 // the bike's own capsule) so a dipped emitter still hits.
 let probeFrom = 0.3
-let probe = (c: Physics.position, yaw: float, e): Ride.Probe =>
+let probe = (c: Input.point3, yaw: float, e): Ride.Probe =>
   let hit = Physics.castExcluding(bikeTag, rigPoint(rigOrigin(c.x, c.y, c.z), yaw, e.x, probeFrom, e.z),
                                   Vec3.make(0.0, -1.0, 0.0), Ride.probeRange + probeFrom) in
   { hit: hit.hit, distance: hit.distance - probeFrom }
@@ -277,7 +277,7 @@ let probe = (c: Physics.position, yaw: float, e): Ride.Probe =>
 // own value, untouched by float noise in the positions, and so does anything
 // faster than commanded (a teleport, a hot-reloaded declaration): a collision
 // only ever shortens a move.
-let collided = (m: Model, c: Physics.position, dt: float): Ride.State =>
+let collided = (m: Model, c: Input.point3, dt: float): Ride.State =>
   let ax = (c.x - m.last.x) / dt in
   let ay = (c.y - m.last.y) / dt in
   let az = (c.z - m.last.z) / dt in
@@ -304,7 +304,7 @@ let startOn = (course: Course, m: Model) =>
 // Unridden, the bike is parked: full brake, so it stays where it stopped, and
 // low (`Mount.height`).
 let parked: Ride.Controls = { throttle: 0.0, brake: 1.0, steer: 0.0 }
-let advance = (m: Model, c: Physics.position, probes: List<Ride.Probe>, dt: float): Model =>
+let advance = (m: Model, c: Input.point3, probes: List<Ride.Probe>, dt: float): Model =>
   let ready = m.ready || Ride.sensed(probes) in
   let snapping = riding(m) && Bars.snapping(m.vr, m.speed) in
   let controls = if not riding(m) then parked else if snapping then { m.controls with steer: 0.0 } else m.controls in
@@ -334,10 +334,10 @@ let advance = (m: Model, c: Physics.position, probes: List<Ride.Probe>, dt: floa
 // ---- On foot, getting on and off ------------------------------------------
 
 let down = Vec3.make(0.0, -1.0, 0.0)
-let vecOf = (p: Physics.position) => Vec3.make(p.x, p.y, p.z)
+let vecOf = (p: Input.point3) => Vec3.make(p.x, p.y, p.z)
 
 // One step on foot: snap turns (headset), then walk, fall and land.
-let walk = (m: Model, w: Physics.position, dt: float): (Model, Effect.t) =>
+let walk = (m: Model, w: Input.point3, dt: float): (Model, Effect.t) =>
   let sensed = Physics.castExcluding(walkerTag, vecOf(w), down, Walk.senseRange).hit in
   let (snap, turned) = Bars.turn(m.vr.present, m.wish.turn, dt, m.vr.snap) in
   let (walker, v) = Walk.step(Physics.grounded(walkerTag), sensed, m.wish, dt, { m.walker with yaw: m.walker.yaw + turned }) in
@@ -346,15 +346,15 @@ let walk = (m: Model, w: Physics.position, dt: float): (Model, Effect.t) =>
 
 // The seat, and a headset hand's distance from its grip (`hand` 1 left, -1
 // right), in the world.
-let seatAt = (c: Physics.position, yaw: float) => rigPoint(rigOrigin(c.x, c.y, c.z), yaw, Mount.seat.x, Mount.seat.y, Mount.seat.z)
-let toGrip = (m: Model, c: Physics.position, w: Physics.position, hand: float) =>
+let seatAt = (c: Input.point3, yaw: float) => rigPoint(rigOrigin(c.x, c.y, c.z), yaw, Mount.seat.x, Mount.seat.y, Mount.seat.z)
+let toGrip = (m: Model, c: Input.point3, w: Input.point3, hand: float) =>
   let h = if hand > 0.0 then m.vr.left else m.vr.right in
   let g = if hand > 0.0 then Bars.leftGrip else Bars.rightGrip in
   rigPoint(vecOf(w), m.walker.yaw, h.at.x, h.at.y, h.at.z)
     |> Vec3.distance(rigPoint(rigOrigin(c.x, c.y, c.z), m.ride.yaw, g.x, g.y, g.z))
 
 // On foot: get on if asked and eligible, else walk.
-let onFoot = (m: Model, c: Physics.position, dt: float): (Model, Effect.t) =>
+let onFoot = (m: Model, c: Input.point3, dt: float): (Model, Effect.t) =>
   let w = Physics.position(walkerTag) in
   let seat = seatAt(c, m.ride.yaw) in
   let near = Mount.near(w.x, w.z, m.walker.yaw + m.wish.heading, Vec3.x(seat), Vec3.z(seat)) in
@@ -381,7 +381,7 @@ let onCourse = (course: Course, x: float, z: float) =>
 // straight below, the capsule clear of everything (props, walls, the bike) as
 // it comes down onto it, and nothing between it and the bike. Answers the
 // capsule centre, 3 cm over the ground.
-let room = (course: Course, c: Physics.position, yaw: float) => (spot: Input.point3): Option.t<Input.point3> =>
+let room = (course: Course, c: Input.point3, yaw: float) => (spot: Input.point3): Option.t<Input.point3> =>
   let p = rigPoint(vecOf(c), yaw, spot.x, 0.0, spot.z) in
   let x = Vec3.x(p) in
   let z = Vec3.z(p) in
@@ -396,7 +396,7 @@ let room = (course: Course, c: Physics.position, yaw: float) => (spot: Input.poi
 
 // Riding: holding to get off, slow enough, starts the fade if `roomAt` finds
 // room (`room` in a frame). Releasing the grips never does (they brake, `bars.fun`).
-let onBike = (m: Model, c: Physics.position, roomAt: (Input.point3) => Option.t<Input.point3>): Model =>
+let onBike = (m: Model, c: Input.point3, roomAt: (Input.point3) => Option.t<Input.point3>): Model =>
   if not Mount.wantsOff(m.off, m.speed) then { m with noRoom: m.noRoom && m.off >= 0.0 }
   else
     match Mount.landing(roomAt) with
@@ -409,7 +409,7 @@ let onBike = (m: Model, c: Physics.position, roomAt: (Input.point3) => Option.t<
 // move; the last pose and position follow it so nothing sweeps or reads it
 // as a collision. Unless every probe sees ground this step there is no
 // height to snap to, and it stays put.
-let arrive = (m: Model, c: Physics.position): (Model, Effect.t) =>
+let arrive = (m: Model, c: Input.point3): (Model, Effect.t) =>
   match m.fade.action with
   | Mount.GetOn(hand) =>
     let on = { m with mode: Riding, near: false, off: -1.0, vr: Bars.mountOn(hand, m.vr) } in
