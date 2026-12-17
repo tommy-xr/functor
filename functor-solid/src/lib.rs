@@ -292,9 +292,9 @@ got {diameter}, {pitch}, {length}, {offset}"
         })
     }
 
-    /// Round or bevel `child`'s outside edge where faces on planes `a` and
-    /// `b` meet (each normal pointing into the solid), along the whole line.
-    pub fn edge(child: Arc<Solid>, a: Plane, b: Plane, cut: EdgeCut) -> Result<Solid, String> {
+    /// The two faces of an edge, each scaled to a unit normal, or an error if
+    /// either plane is degenerate or they are too near parallel to meet in a line.
+    pub fn edge_faces(a: Plane, b: Plane) -> Result<[Plane; 2], String> {
         let a = unit_plane("an edge face's", a.0, a.1)?;
         let b = unit_plane("an edge face's", b.0, b.1)?;
         let sin = Vector3::from(a.0).cross(Vector3::from(b.0)).magnitude();
@@ -305,6 +305,13 @@ got {diameter}, {pitch}, {length}, {offset}"
                 a.0, b.0
             ));
         }
+        Ok([a, b])
+    }
+
+    /// Round or bevel `child`'s outside edge where faces on planes `a` and
+    /// `b` meet (each normal pointing into the solid), along the whole line.
+    pub fn edge(child: Arc<Solid>, a: Plane, b: Plane, cut: EdgeCut) -> Result<Solid, String> {
+        let [a, b] = Solid::edge_faces(a, b)?;
         let (EdgeCut::Round(size) | EdgeCut::Bevel(size)) = cut;
         if !(size.is_finite() && size > 0.0) {
             return Err(format!("an edge's size must be positive, got {size}"));

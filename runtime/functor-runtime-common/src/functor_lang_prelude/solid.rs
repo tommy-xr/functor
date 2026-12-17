@@ -590,14 +590,18 @@ got {b} and {t}"
         "Solid.finishEdge",
         "Solid.finishEdge(edge, faceA, faceB, solid)",
         |e: EdgeShape, a: Plane, b: Plane, s: FunctorLangSolid| {
-            let cut = match e {
-                EdgeShape::Sharp => return Ok(s),
-                EdgeShape::Round(r) => functor_solid::EdgeCut::Round(r),
-                EdgeShape::Bevel(d) => functor_solid::EdgeCut::Bevel(d),
-            };
-            Solid::edge(s.0, (a.normal, a.offset), (b.normal, b.offset), cut)
-                .map(solid)
-                .map_err(|e| format!("Solid.finishEdge: {e}"))
+            let (a, b) = ((a.normal, a.offset), (b.normal, b.offset));
+            match e {
+                // Sharp cuts nothing, but the faces must still name an edge.
+                EdgeShape::Sharp => Solid::edge_faces(a, b).map(|_| s),
+                EdgeShape::Round(r) => {
+                    Solid::edge(s.0, a, b, functor_solid::EdgeCut::Round(r)).map(solid)
+                }
+                EdgeShape::Bevel(d) => {
+                    Solid::edge(s.0, a, b, functor_solid::EdgeCut::Bevel(d)).map(solid)
+                }
+            }
+            .map_err(|e| format!("Solid.finishEdge: {e}"))
         },
     );
     reg.fn1(

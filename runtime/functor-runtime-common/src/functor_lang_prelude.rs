@@ -16540,6 +16540,7 @@ Config.create())",
             ("Solid.place({ origin: v(0.0, 0.0, 0.0), x: v(1.0, 0.0, 0.0), y: v(0.0, -1.0, 0.0), z: v(0.0, 0.0, 1.0) }, cube)", "right-handed"),
             ("Solid.trim(plane(v(0.0, 0.0, 0.0), 1.0), cube)", "Solid.trim: a trim plane needs a non-zero"),
             ("Solid.finishEdge(Solid.Round(1.0), bottom, plane(v(0.0, 0.0, -1.0), -20.0), cube)", "Solid.finishEdge: an edge's two faces must not be parallel"),
+            ("Solid.finishEdge(Solid.Sharp, bottom, plane(v(0.0, 0.0, -1.0), -20.0), cube)", "Solid.finishEdge: an edge's two faces must not be parallel"),
             ("Solid.finishEdge(Solid.Bevel(-1.0), bottom, plane(v(1.0, 0.0, 0.0), 0.0), cube)", "Solid.finishEdge: an edge's size must be positive, got -1"),
             ("Solid.extrude(1.0, Sketch.hull([]))", "Sketch.hull needs at least one sketch"),
         ] {
