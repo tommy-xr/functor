@@ -141,7 +141,7 @@ let sampledInput = (model, snapshot: Input.snapshot) =>
     jumpHeld: jumping,
   }
 
-let zeroVelocity: Physics.velocity = { x: 0.0, y: 0.0, z: 0.0 }
+let zeroVelocity: Input.point3 = { x: 0.0, y: 0.0, z: 0.0 }
 
 // The grounding probe: straight down from the capsule's center, past the feet
 // by `probeSkin`, ignoring the character's own collider. Without the exclusion
