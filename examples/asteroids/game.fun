@@ -463,8 +463,8 @@ let soundScape = (model) =>
     (match model.held.thrust with
      | true => AudioScene.create([
          AudioSource.ambient("thrust", Assets.thrust_loop) |> AudioSource.gain(0.45)])
-     | false => AudioScene.empty())
-  | _ => AudioScene.empty()
+     | false => AudioScene.create([]))
+  | _ => AudioScene.create([])
 
 // ---------- HUD / menus ----------
 let f0 = (n) => Text.fixed(n, 0.0)

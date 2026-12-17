@@ -3,7 +3,5 @@
 /// An opaque audio scene.
 type t = host
 
-/// Create an audio scene from continuous sources.
+/// Create an audio scene from continuous sources; `create([])` is silence.
 let create : (List<AudioSource.t>) => t
-/// Create an audio scene with no sources.
-let empty : () => t

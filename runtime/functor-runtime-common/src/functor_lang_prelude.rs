@@ -1713,7 +1713,7 @@ impl HostData for FunctorLangLight {
 /// value.
 pub struct FunctorLangAudioSource(pub crate::audio::AudioSource);
 
-/// The set of voices a Functor Lang `soundScape` returns (`AudioScene.create`/`empty`)
+/// The set of voices a Functor Lang `soundScape` returns (`AudioScene.create`)
 /// as an opaque Functor Lang value.
 pub struct FunctorLangAudioScene(pub crate::audio::AudioScene);
 
@@ -5336,9 +5336,6 @@ fn register_audio(reg: &mut crate::host_registry::Registry) {
             ))
         },
     );
-    reg.fn0("AudioScene.empty", "AudioScene.empty()", || {
-        FunctorLangAudioScene(crate::audio::AudioScene::default())
-    });
 }
 
 /// Branded values convert through the registry with the same teaching errors
