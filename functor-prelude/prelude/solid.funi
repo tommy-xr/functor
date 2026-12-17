@@ -51,9 +51,10 @@ let sphere : (float) => t
 
 /// Sweep a 2D sketch up from z = 0 to `height` mm into a solid.
 let extrude : (float, Sketch.t) => t
-/// How `extrudeWith` finishes an edge, all round the outline: `Sharp`, a 45°
-/// `Bevel` (chamfer) reaching `size` mm down the wall and in from it, or a
-/// `Round` (fillet) of `radius` mm.
+/// How an edge is finished: `Sharp`, a `Bevel` (chamfer) of `size` mm, or a
+/// `Round` (fillet) of `radius` mm. `extrudeWith` cuts its bevel at 45°, `size`
+/// mm down the wall and in from it, all round the outline; `finishEdge` finishes
+/// one edge.
 type edge = | Sharp | Bevel(size: float) | Round(radius: float)
 /// An extrusion's top and bottom edge finishes.
 type edges = { top: edge, bottom: edge }
@@ -148,9 +149,11 @@ let frame : (Vec3.t, Vec3.t, Vec3.t) => frame
 /// rotations and a move. Build the frame with `frame`.
 let place : (frame, t) => t
 
-/// Round the outside edge where a solid's flat faces on planes `faceA` and
-/// `faceB` meet, to `radius` mm. Give each plane with its normal pointing
-/// into the solid — planes that would `trim` it unchanged; one pointing out
+/// Finish the outside edge where a solid's flat faces on planes `faceA` and
+/// `faceB` meet: `Solid.Round(radius)` rounds it to `radius` mm,
+/// `Solid.Bevel(size)` cuts it back `size` mm along each face, and
+/// `Solid.Sharp` leaves the solid as it is, though its planes must still be
+/// valid and not parallel. Give each plane with its normal pointing into the solid — planes that would `trim` it unchanged; one pointing out
 /// cuts nothing, or a sliver. The whole line where the planes meet is cut,
 /// wherever it runs through the solid. Chain calls for more edges: rounds and
 /// bevels that meet at a corner overlap cleanly at any sizes, equal ones too.
@@ -164,13 +167,9 @@ let place : (frame, t) => t
 /// // bottom-left edge rounded.
 /// let bottom = { normal: Vec3.make(0.0, 0.0, 1.0), offset: -10.0 }
 /// let left = { normal: Vec3.make(1.0, 0.0, 0.0), offset: -20.0 }
-/// let part = Solid.box(40.0, 30.0, 20.0) |> Solid.roundEdge(3.0, bottom, left)
+/// let part = Solid.box(40.0, 30.0, 20.0) |> Solid.finishEdge(Solid.Round(3.0), bottom, left)
 /// ```
-let roundEdge : (float, plane, plane, t) => t
-/// Bevel the outside edge where a solid's flat faces on planes `faceA` and
-/// `faceB` meet, cut back `distance` mm along each face; planes as for
-/// `roundEdge`.
-let bevelEdge : (float, plane, plane, t) => t
+let finishEdge : (edge, plane, plane, t) => t
 
 /// Place solids together as one part (at least one). Pieces are NOT merged —
 /// each stays its own closed shell, which slicers print as a union — so they
