@@ -837,7 +837,12 @@ const VALUE_JSON_MAX_DEPTH: usize = 120;
 /// - tuples: `{"$tuple": [...]}` (so they stay distinct from lists)
 /// - variants: `{"$ctor": "Some", "args": [...]}`
 /// - callables: `{"$fn": "<fn(dt)>"}` — the `Display` form
-/// - host values: `{"$host": "SceneNode"}` — the `type_name`
+/// - host values: `{"$host": "SceneNode"}` — the `type_name`; the
+///   plain-number ones add their numbers beside it (debug protocol v54):
+///   `{"$host": "Vec3", "x": 1.0, "y": 2.0, "z": 3.0}`,
+///   `{"$host": "Color", "r": .., "g": .., "b": ..}`,
+///   `{"$host": "Angle", "radians": ..}`,
+///   `{"$host": "Duration", "seconds": ..}`
 /// - non-finite numbers: `{"$number": "NaN" | "Infinity" | "-Infinity"}`
 ///   (JSON numbers can't carry them; the JS spellings, not Rust's `inf`)
 ///
@@ -847,8 +852,8 @@ pub fn value_to_json(value: &Value) -> serde_json::Value {
 }
 
 /// `depth` is the JSON-container depth this node is emitted at: lists and
-/// records place children one container deeper, tuples and variants two (the
-/// sigil object wrapping the args array).
+/// records place children one container deeper (as a host value does its
+/// numbers), tuples and variants two (the sigil object wrapping the args array).
 fn value_to_json_at(value: &Value, depth: usize) -> serde_json::Value {
     use serde_json::{json, Value as Json};
     if depth > VALUE_JSON_MAX_DEPTH {
@@ -895,7 +900,30 @@ fn value_to_json_at(value: &Value, depth: usize) -> serde_json::Value {
         | Value::Partial(_)
         | Value::Builtin(_)
         | Value::HostFn(_) => json!({ "$fn": value.to_string() }),
-        Value::HostData(host) => json!({ "$host": host.type_name() }),
+        Value::HostData(host) => {
+            // Plain-number host values carry their numbers, so a position or
+            // velocity kept in the model is readable. Each goes through the
+            // number arm (non-finite → `$number`); f32 widens exactly.
+            let any = host.as_any();
+            let fields = if let Some(v) = any.downcast_ref::<FunctorLangVec3>() {
+                vec![("x", v.0 .0 as f64), ("y", v.0 .1 as f64), ("z", v.0 .2 as f64)]
+            } else if let Some(c) = any.downcast_ref::<FunctorLangColor>() {
+                vec![("r", c.0 .0 as f64), ("g", c.0 .1 as f64), ("b", c.0 .2 as f64)]
+            } else if let Some(a) = any.downcast_ref::<FunctorLangAngle>() {
+                vec![("radians", a.0.radians() as f64)]
+            } else if let Some(d) = any.downcast_ref::<FunctorLangDuration>() {
+                vec![("seconds", d.0)]
+            } else {
+                vec![]
+            };
+            let mut object = serde_json::Map::new();
+            object.insert("$host".to_string(), json!(host.type_name()));
+            for (name, n) in fields {
+                let n = value_to_json_at(&Value::Number(n), depth + 1);
+                object.insert(name.to_string(), n);
+            }
+            Json::Object(object)
+        }
     }
 }
 
@@ -14885,6 +14913,51 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
                 "bad": { "$number": "NaN" },
                 "up": { "$number": "Infinity" },
                 "down": { "$number": "-Infinity" },
+            })
+        );
+    }
+
+    /// Plain-number host values keep the `$host` sigil and add their numbers,
+    /// so vectors nested in a model's lists/records are readable; a non-finite
+    /// component takes the `$number` spelling like any other number.
+    #[test]
+    fn value_to_json_exposes_plain_number_host_values() {
+        let vec3 = |x, y, z| Value::HostData(Rc::new(FunctorLangVec3((x, y, z))));
+        let model = Value::Record(Rc::new(vec![
+            (
+                "shots".to_string(),
+                Value::List(Rc::new(vec![Value::Record(Rc::new(vec![(
+                    "pos".to_string(),
+                    vec3(1.0, -2.5, 0.1),
+                )]))])),
+            ),
+            ("bad".to_string(), vec3(f32::NAN, f32::INFINITY, 0.0)),
+            (
+                "tint".to_string(),
+                Value::HostData(Rc::new(FunctorLangColor((1.0, 0.5, 0.25)))),
+            ),
+            (
+                "yaw".to_string(),
+                Value::HostData(Rc::new(FunctorLangAngle(Angle::from_radians(0.5)))),
+            ),
+            (
+                "cooldown".to_string(),
+                Value::HostData(Rc::new(FunctorLangDuration(0.1))),
+            ),
+        ]));
+        assert_eq!(
+            value_to_json(&model),
+            serde_json::json!({
+                "shots": [{ "pos": { "$host": "Vec3", "x": 1.0, "y": -2.5, "z": 0.1f32 as f64 } }],
+                "bad": {
+                    "$host": "Vec3",
+                    "x": { "$number": "NaN" },
+                    "y": { "$number": "Infinity" },
+                    "z": 0.0,
+                },
+                "tint": { "$host": "Color", "r": 1.0, "g": 0.5, "b": 0.25 },
+                "yaw": { "$host": "Angle", "radians": 0.5 },
+                "cooldown": { "$host": "Duration", "seconds": 0.1 },
             })
         );
     }
