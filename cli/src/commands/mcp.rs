@@ -5799,6 +5799,16 @@ mod tests {
             .unwrap()
     }
 
+    // `step` reparses `/state` where `get_state` proxies its text, so a float
+    // must survive parse → print byte-for-byte (#674).
+    #[test]
+    fn state_floats_survive_a_reparse() {
+        for literal in ["15.083333702757955", "0.48333337200000004"] {
+            let value: serde_json::Value = serde_json::from_str(literal).unwrap();
+            assert_eq!(value.to_string(), literal);
+        }
+    }
+
     #[test]
     fn no_tool_uses_a_name_an_embedding_agent_runner_reserves() {
         // An embedding agent runner reserves these for its own tools and hides them.
