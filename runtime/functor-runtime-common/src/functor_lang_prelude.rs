@@ -16475,8 +16475,8 @@ Config.create())",
 
     /// Plane tools: `trim` keeps the normal's side, `mirror` reflects,
     /// `frame` + `place` match the same rotations and move, `Sketch.bounds`
-    /// / `hull` are exact, and `roundEdge` / `bevelEdge` finish a cube's four
-    /// bottom edges to the analytic volume, corners included.
+    /// / `hull` are exact, and `finishEdge` rounds and bevels a cube's four
+    /// bottom edges to the analytic volume, corners included; `Sharp` is a no-op.
     #[test]
     fn planes_frames_and_edges() {
         let prelude = "let pi = 3.14159265358979\n\
@@ -16487,15 +16487,15 @@ Config.create())",
              let cube = Solid.box(20.0, 20.0, 20.0) |> Solid.translate(v(10.0, 10.0, 10.0))\n\
              let bottom = plane(v(0.0, 0.0, 1.0), 0.0)\n\
              let finish = (round: float, bevel: float) => cube\n\
-               |> Solid.roundEdge(round, bottom, plane(v(1.0, 0.0, 0.0), 0.0))\n\
-               |> Solid.roundEdge(round, bottom, plane(v(-1.0, 0.0, 0.0), -20.0))\n\
-               |> Solid.roundEdge(round, bottom, plane(v(0.0, 1.0, 0.0), 0.0))\n\
-               |> Solid.bevelEdge(bevel, bottom, plane(v(0.0, -1.0, 0.0), -20.0))\n\
+               |> Solid.finishEdge(Solid.Round(round), bottom, plane(v(1.0, 0.0, 0.0), 0.0))\n\
+               |> Solid.finishEdge(Solid.Round(round), bottom, plane(v(-1.0, 0.0, 0.0), -20.0))\n\
+               |> Solid.finishEdge(Solid.Round(round), bottom, plane(v(0.0, 1.0, 0.0), 0.0))\n\
+               |> Solid.finishEdge(Solid.Bevel(bevel), bottom, plane(v(0.0, -1.0, 0.0), -20.0))\n\
              let rounded = cube\n\
-               |> Solid.roundEdge(2.0, plane(v(1.0, 0.0, 0.0), 0.0), bottom)\n\
-               |> Solid.roundEdge(2.0, bottom, plane(v(-1.0, 0.0, 0.0), -20.0))\n\
-               |> Solid.roundEdge(2.0, bottom, plane(v(0.0, 1.0, 0.0), 0.0))\n\
-               |> Solid.roundEdge(2.0, bottom, plane(v(0.0, -1.0, 0.0), -20.0))\n\
+               |> Solid.finishEdge(Solid.Round(2.0), plane(v(1.0, 0.0, 0.0), 0.0), bottom)\n\
+               |> Solid.finishEdge(Solid.Round(2.0), bottom, plane(v(-1.0, 0.0, 0.0), -20.0))\n\
+               |> Solid.finishEdge(Solid.Round(2.0), bottom, plane(v(0.0, 1.0, 0.0), 0.0))\n\
+               |> Solid.finishEdge(Solid.Round(2.0), bottom, plane(v(0.0, -1.0, 0.0), -20.0))\n\
              // 4 edges of (1 - π/4)r² × 20 mm, less the corner overlaps (5/3 - π/2)r³.\n\
              let roundedExact = 8000.0 - 80.0 * (1.0 - pi / 4.0) * 4.0 + 4.0 * (5.0 / 3.0 - pi / 2.0) * 8.0\n\
              let block = Solid.box(1.0, 2.0, 3.0) |> Solid.translate(v(1.0, 2.0, 3.0))\n\
@@ -16526,6 +16526,7 @@ Config.create())",
             "near(Solid.volume(rounded), roundedExact) && Solid.check(rounded).ok",
             "Vec3.z(Solid.bounds(rounded).min) == 0.0",
             "Solid.check(finish(3.0, 3.0)).ok && Solid.check(finish(2.0, 3.5)).ok",
+            "Solid.volume(Solid.finishEdge(Solid.Sharp, bottom, plane(v(1.0, 0.0, 0.0), 0.0), cube)) == 8000.0",
         ];
         for check in checks {
             let src = format!("{prelude}let main = {check}\n");
@@ -16541,8 +16542,8 @@ Config.create())",
             ("Solid.place({ origin: v(0.0, 0.0, 0.0), x: v(2.0, 0.0, 0.0), y: v(0.0, 2.0, 0.0), z: v(0.0, 0.0, 2.0) }, cube)", "unit length, perpendicular and right-handed"),
             ("Solid.place({ origin: v(0.0, 0.0, 0.0), x: v(1.0, 0.0, 0.0), y: v(0.0, -1.0, 0.0), z: v(0.0, 0.0, 1.0) }, cube)", "right-handed"),
             ("Solid.trim(plane(v(0.0, 0.0, 0.0), 1.0), cube)", "Solid.trim: a trim plane needs a non-zero"),
-            ("Solid.roundEdge(1.0, bottom, plane(v(0.0, 0.0, -1.0), -20.0), cube)", "Solid.roundEdge: an edge's two faces must not be parallel"),
-            ("Solid.bevelEdge(-1.0, bottom, plane(v(1.0, 0.0, 0.0), 0.0), cube)", "Solid.bevelEdge: an edge's size must be positive, got -1"),
+            ("Solid.finishEdge(Solid.Round(1.0), bottom, plane(v(0.0, 0.0, -1.0), -20.0), cube)", "Solid.finishEdge: an edge's two faces must not be parallel"),
+            ("Solid.finishEdge(Solid.Bevel(-1.0), bottom, plane(v(1.0, 0.0, 0.0), 0.0), cube)", "Solid.finishEdge: an edge's size must be positive, got -1"),
             ("Solid.extrude(1.0, Sketch.hull([]))", "Sketch.hull needs at least one sketch"),
         ] {
             let src = format!("{prelude}let main = Solid.volume({src})\n");
