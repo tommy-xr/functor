@@ -127,7 +127,7 @@ expect [0.0, 0.4, 1.3, 5.7] |> List.all((t) => Parks.jetStepAt(t) == Parks.jetSt
 
 // Colliders only near: none from the middle of the block, the park's from
 // inside it.
-let at = (x: float, z: float): Physics.position => { x: x, y: 1.0, z: z }
+let at = (x: float, z: float): Input.point3 => { x: x, y: 1.0, z: z }
 expect List.length(Parks.bodiesNear(town, at(-12.0, -12.0))) == 0.0
 expect List.length(Parks.bodiesNear(town, at(-100.0, -12.0))) == 1.0
 

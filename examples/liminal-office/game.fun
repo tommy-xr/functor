@@ -354,7 +354,7 @@ let input = (model, key, isDown: bool) =>
 // over the roofs; no interior draws from up there.
 let overlookLift = 20.0
 let overlookPitch = -0.5
-let eyeOf = (model, p: Physics.position): Vec3.t =>
+let eyeOf = (model, p: Input.point3): Vec3.t =>
   v(p.x, p.y + eyeAboveCentre + (if model.overlook then overlookLift else 0.0), p.z)
 let interiorsOf = (model): float => if model.overlook then 0.0 else model.k
 
