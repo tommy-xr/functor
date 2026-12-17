@@ -177,7 +177,10 @@ the sigils as a strong convention rather than a proof):
 {"$tuple": [1.0, 2.0]}                 // tuples, kept distinct from lists
 {"$ctor": "Playing", "args": [7.0]}    // variants: constructor + positional args
 {"$fn": "<fn(dt)>"}                    // closures/callables (their Display form)
-{"$host": "SceneNode"}                 // opaque host values
+{"$host": "SceneNode"}                 // host values: opaque, except…
+{"$host": "Vec3", "x": 1.0, "y": 2.0, "z": 3.0}   // …the plain-number ones,
+{"$host": "Color", "r": 1.0, "g": 0.5, "b": 0.0}  // which add their numbers
+{"$host": "Angle", "radians": 1.57}               // (f32 widened exactly)
 {"$number": "NaN"}                     // NaN/Infinity/-Infinity (JS spellings)
 {"$truncated": "max depth"}            // nesting past the bound (120 emitted
                                        // containers — within what stock JSON
