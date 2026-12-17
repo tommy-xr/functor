@@ -51,9 +51,9 @@ export type MouseButtonName = "left" | "right" | "middle";
  * `{"$map": [[key, value], ...]}`,
  * `{"$tuple": [...]}`,
  * `{"$ctor": "Some", "args": [...]}`, `{"$fn": "<fn(dt)>"}`,
- * `{"$host": "SceneNode"}` (plain-number host values add their numbers:
- * `{"$host": "Vec3", "x": 1, "y": 2, "z": 3}`, `Color` `r`/`g`/`b`,
- * `Angle` `radians`), `{"$number": "NaN"}`, and
+ * `{"$host": "SceneNode"}` (since protocol v54 four host values add their
+ * numbers: `{"$host": "Vec3", "x": 1, "y": 2, "z": 3}`, `Color` `r`/`g`/`b`,
+ * `Angle` `radians`, `Duration` `seconds`), `{"$number": "NaN"}`, and
  * `{"$truncated": "max depth"}` past the nesting bound. */
 export type ModelJson = JsonValue;
 
