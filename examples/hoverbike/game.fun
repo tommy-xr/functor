@@ -636,8 +636,8 @@ let withComfort = (m: Model, frame) =>
     let size = 2.0 * Bars.aperture(closed) / Bars.vignetteInner in
     frame |> Frame.with2D(Camera2D.create(Bars.layerWidth, Bars.layerHeight),
       Sprite.group([
-        if closed < 0.01 then Sprite.blank() else Sprite.image(size, size, vignette) |> Sprite.fade(Bars.opacity(closed)),
-        if fade <= 0.0 then Sprite.blank() else Sprite.rectangle(black, 4.0, 4.0) |> Sprite.fade(fade),
+        if closed < 0.01 then Sprite.blank() else Sprite.image(size, size, vignette) |> Sprite.opacity(Bars.opacity(closed)),
+        if fade <= 0.0 then Sprite.blank() else Sprite.rectangle(black, 4.0, 4.0) |> Sprite.opacity(fade),
       ]))
 
 let lights = [

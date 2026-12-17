@@ -947,7 +947,7 @@ Starts once A2 + B3 exist.
         the sky behind the fogged colonnade.
       - [x] **C4b-6. Plain-data 2D sprites** (done 2026-07-23):
         `Sprite.rectangle`/`square`/`image`/`group` plus pipeable
-        move/rotate/scale/fade/tint transforms form a pure picture algebra.
+        move/rotate/scale/opacity/tint transforms form a pure picture algebra.
         Unlike the opaque 3D engine handles, `Sprite.t` is represented by
         private ordinary Functor variants, lists, numbers, and strings: the
         abstract `.funi` type hides the schema while structural equality,

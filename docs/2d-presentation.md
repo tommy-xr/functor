@@ -112,7 +112,7 @@ implying coverage it does not have. Full text is a font-loading feature.
 
 **Color multiplies from white.** The atlas is white glyphs on transparent black,
 so the author's color is reached exactly, and the existing `Sprite.tint` /
-`Sprite.fade` multiplies compose on top with the semantics they already
+`Sprite.opacity` multiplies compose on top with the semantics they already
 document. This deliberately avoids adding a second coloring mechanism, and it
 avoids the "tint cannot lighten" trap — white is the brightest input a multiply
 can have.
