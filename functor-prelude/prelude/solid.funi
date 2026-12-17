@@ -152,8 +152,8 @@ let place : (frame, t) => t
 /// Finish the outside edge where a solid's flat faces on planes `faceA` and
 /// `faceB` meet: `Solid.Round(radius)` rounds it to `radius` mm,
 /// `Solid.Bevel(size)` cuts it back `size` mm along each face, and
-/// `Solid.Sharp` leaves the solid as it is, but the planes are checked all the
-/// same. Give each plane with its normal pointing into the solid — planes that would `trim` it unchanged; one pointing out
+/// `Solid.Sharp` leaves the solid as it is, though its planes must still be
+/// valid and not parallel. Give each plane with its normal pointing into the solid — planes that would `trim` it unchanged; one pointing out
 /// cuts nothing, or a sliver. The whole line where the planes meet is cut,
 /// wherever it runs through the solid. Chain calls for more edges: rounds and
 /// bevels that meet at a corner overlap cleanly at any sizes, equal ones too.
