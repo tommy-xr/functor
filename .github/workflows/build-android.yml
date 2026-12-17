@@ -113,6 +113,8 @@ jobs:
           grep -F "package: name='dev.functor.runner' versionCode='16777216' versionName='0.0.0'" "$RUNNER_TEMP/badging"
           if grep -F application-debuggable "$RUNNER_TEMP/badging"; then exit 1; fi
           unzip -p "$APK" lib/arm64-v8a/libfunctor_runtime_oculus.so | grep -qaF "pr | ${SHA::7}"
+          # Without the OpenXR loader the app aborts at launch.
+          unzip -l "$APK" | grep -qF lib/arm64-v8a/libopenxr_loader.so
 
       # `npm run pr` finds this by head SHA.
       - uses: actions/upload-artifact@v4
