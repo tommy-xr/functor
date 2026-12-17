@@ -68,7 +68,7 @@
 //! Sprite.group([sprite, …])                                  -> Sprite
 //! Sprite.move(x, y, sprite) / moveX / moveY                  -> Sprite
 //! Sprite.rotate(angle, sprite) / scale / scaleXY             -> Sprite
-//! Sprite.fade(alpha, sprite) / tint(color, sprite)           -> Sprite
+//! Sprite.opacity(alpha, sprite) / tint(color, sprite)        -> Sprite
 //! Sprite.nearest(sprite) / Sprite.linear(sprite)              -> Sprite
 //!   (the abstract Sprite.t is a private PLAIN-DATA picture tree; later
 //!    group items paint above earlier ones; regions are top-left source
@@ -2904,7 +2904,7 @@ row 0 has {cols} heights, row {r} has {}",
     // it returns the scene untouched rather than wrapping it — so a game that
     // never asks for translucency (or asks for none this frame) produces the
     // exact same scene value, and the renderer's transparent pass never arms.
-    // Out of range is an error, matching `Sprite.fade`: silently clamping a
+    // Out of range is an error, matching `Sprite.opacity`: silently clamping a
     // computed fade hides the bug that produced 1.4.
     reg.fn2(
         "Scene.opacity",
@@ -8816,7 +8816,7 @@ world units",
             "let main = () =>\n\
              Sprite.image(2.0, 3.0, Asset.texture(\"hero.png\"))\n\
                |> Sprite.tint(Color.rgb(0.5, 1.0, 0.25))\n\
-               |> Sprite.fade(0.75)\n\
+               |> Sprite.opacity(0.75)\n\
                |> Frame.create2D(\n\
                     Camera2D.create(16.0, 9.0)\n\
                       |> Camera2D.at(2.0, -1.0)\n\
@@ -9396,8 +9396,8 @@ world units",
                 "Sprite.region coordinates and size must be whole source pixels",
             ),
             (
-                "Sprite.square(Color.rgb(1.0, 1.0, 1.0), 2.0) |> Sprite.fade(1.5)",
-                "Sprite.fade alpha must be between 0 and 1",
+                "Sprite.square(Color.rgb(1.0, 1.0, 1.0), 2.0) |> Sprite.opacity(1.5)",
+                "Sprite.opacity alpha must be between 0 and 1",
             ),
             (
                 "Scene.cube() |> Scene.opacity(1.5)",

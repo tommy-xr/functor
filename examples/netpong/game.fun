@@ -27,30 +27,30 @@ let stars = (): List<Sprite.t> =>
     let y = -9.4 + Math.mod(i * 5.31, 18.8) in
     Sprite.circle(if Math.mod(i, 4.0) == 0.0 then pink else cyan,
                   if Math.mod(i, 3.0) == 0.0 then 0.055 else 0.032)
-    |> Sprite.fade(0.2 + Math.mod(i, 5.0) * 0.055)
+    |> Sprite.opacity(0.2 + Math.mod(i, 5.0) * 0.055)
     |> Sprite.move(x, y))
 
 let trailSprites = (trail: List<Protocol.Point>): List<Sprite.t> =>
   trail |> List.indexedMap((i, p) =>
     let size = Math.max(0.035, 0.27 - i * 0.017) in
     Sprite.circle(cyan, size)
-    |> Sprite.fade(Math.max(0.03, 0.34 - i * 0.022))
+    |> Sprite.opacity(Math.max(0.03, 0.34 - i * 0.022))
     |> Sprite.move(p.x, p.y))
 
 let paddle = (x: float, y: float, color: Color.t, pulse: float): Sprite.t =>
   let glow = 0.12 + pulse * 0.22 in
   Sprite.group([
     Sprite.rectangle(color, 0.78 + pulse * 0.18, 3.25 + pulse * 0.3)
-      |> Sprite.fade(glow),
+      |> Sprite.opacity(glow),
     Sprite.rectangle(color, 0.42, 2.9),
-    Sprite.rectangle(white, 0.12, 2.35) |> Sprite.fade(0.72),
+    Sprite.rectangle(white, 0.12, 2.35) |> Sprite.opacity(0.72),
   ]) |> Sprite.move(x, y)
 
 let scanLines = (): List<Sprite.t> =>
   List.range(16.0)
   |> List.map((i) =>
     Sprite.rectangle(violet, 25.8, 0.025)
-    |> Sprite.fade(0.12)
+    |> Sprite.opacity(0.12)
     |> Sprite.moveY(-7.0 + i * 0.9))
 
 let view = (s: Protocol.Snapshot, status: string, seat: float, autopilot: bool): Frame.t =>
@@ -60,11 +60,11 @@ let view = (s: Protocol.Snapshot, status: string, seat: float, autopilot: bool):
     List.range(11.0)
     |> List.map((i) =>
       Sprite.rectangle(muted, 0.08, 0.6)
-      |> Sprite.fade(0.42)
+      |> Sprite.opacity(0.42)
       |> Sprite.moveY(-5.0 + i)) in
   let ball = Sprite.group([
-    Sprite.circle(cyan, 0.92 + pulse * 0.25) |> Sprite.fade(0.055 + pulse * 0.04),
-    Sprite.circle(cyan, 0.55) |> Sprite.fade(0.18),
+    Sprite.circle(cyan, 0.92 + pulse * 0.25) |> Sprite.opacity(0.055 + pulse * 0.04),
+    Sprite.circle(cyan, 0.55) |> Sprite.opacity(0.18),
     Sprite.circle(white, Protocol.ballRadius),
     Sprite.circle(cyan, 0.12) |> Sprite.move(-0.1, 0.12),
   ]) |> Sprite.move(s.ballX, s.ballY) in
@@ -76,7 +76,7 @@ let view = (s: Protocol.Snapshot, status: string, seat: float, autopilot: bool):
   let banner =
     if phaseText == "" then Sprite.blank()
     else Sprite.group([
-      Sprite.rectangle(deep, 11.5, 1.55) |> Sprite.fade(0.94),
+      Sprite.rectangle(deep, 11.5, 1.55) |> Sprite.opacity(0.94),
       Sprite.rectangle(cyan, 11.1, 0.055) |> Sprite.moveY(0.73),
       Sprite.text(white, 0.66, phaseText),
       (match s.phase with
@@ -92,8 +92,8 @@ let view = (s: Protocol.Snapshot, status: string, seat: float, autopilot: bool):
     Sprite.rectangle(deep, 27.1, 15.0),
     Sprite.rectangle(navy, 26.3, 14.2),
     Sprite.group(scanLines()),
-    Sprite.rectangle(cyan, 26.2, 0.08) |> Sprite.fade(0.55) |> Sprite.moveY(7.05),
-    Sprite.rectangle(pink, 26.2, 0.08) |> Sprite.fade(0.55) |> Sprite.moveY(-7.05),
+    Sprite.rectangle(cyan, 26.2, 0.08) |> Sprite.opacity(0.55) |> Sprite.moveY(7.05),
+    Sprite.rectangle(pink, 26.2, 0.08) |> Sprite.opacity(0.55) |> Sprite.moveY(-7.05),
     Sprite.group(centerMarks),
     Sprite.group(trailSprites(s.trail)),
     paddle(0.0 - Protocol.paddleX, s.leftY, cyan, s.hitPulse),
@@ -106,5 +106,5 @@ let view = (s: Protocol.Snapshot, status: string, seat: float, autopilot: bool):
     Sprite.text(muted, 0.25, "SERVER TRUTH  //  CLIENT PREDICTION  //  SNAPSHOT INTERPOLATION")
       |> Sprite.moveY(-9.18),
     Sprite.rectangle(if s.scorePulse > 0.0 then pink else cyan, 31.0, 19.0)
-      |> Sprite.fade(s.scorePulse * 0.09),
+      |> Sprite.opacity(s.scorePulse * 0.09),
   ]))

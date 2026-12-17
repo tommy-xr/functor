@@ -649,7 +649,7 @@ let hud = (m) =>
   Sprite.group([
     // optic + breath, bottom left
     Sprite.group([
-      Sprite.rectangle(panelInk, 230.0, 70.0) |> Sprite.fade(0.85) |> Sprite.move(115.0, 0.0),
+      Sprite.rectangle(panelInk, 230.0, 70.0) |> Sprite.opacity(0.85) |> Sprite.move(115.0, 0.0),
       leftText(dim, 9.0, "OPTIC") |> Sprite.move(14.0, 22.0),
       leftText(cyan, 24.0, fov) |> Sprite.move(14.0, 0.0),
       degreeMark |> Sprite.move(20.0 + Sprite.measure(24.0, fov).width, 8.0),
@@ -663,13 +663,13 @@ let hud = (m) =>
     ]) |> Sprite.move(0.0 - 380.0, 0.0 - 245.0),
     // score, top right
     Sprite.group([
-      Sprite.rectangle(panelInk, 96.0, 52.0) |> Sprite.fade(0.85),
+      Sprite.rectangle(panelInk, 96.0, 52.0) |> Sprite.opacity(0.85),
       leftText(dim, 9.0, "SCORE") |> Sprite.move(0.0 - 38.0, 12.0),
       leftText(pink, 22.0, pad4(m.score)) |> Sprite.move(0.0 - 38.0, 0.0 - 6.0),
     ]) |> Sprite.move(320.0, 250.0),
     // the last shot's callout, fading
     Sprite.text(cyan, 14.0, calloutText(m))
-      |> Sprite.fade(Math.clamp01(m.callout))
+      |> Sprite.opacity(Math.clamp01(m.callout))
       |> Sprite.moveY(0.0 - 150.0),
     // a small hip crosshair that fades out as the rifle comes up
     Sprite.group([
@@ -677,7 +677,7 @@ let hud = (m) =>
       Sprite.rectangle(dim, 10.0, 1.5) |> Sprite.moveX(9.0),
       Sprite.rectangle(dim, 1.5, 10.0) |> Sprite.moveY(9.0),
       Sprite.rectangle(dim, 1.5, 10.0) |> Sprite.moveY(0.0 - 9.0),
-    ]) |> Sprite.fade(1.0 - m.shoulder),
+    ]) |> Sprite.opacity(1.0 - m.shoulder),
   ])
 
 // The range is built once and shared by the main view and the scope.

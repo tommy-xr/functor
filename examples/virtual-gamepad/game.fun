@@ -147,16 +147,16 @@ let stickOverlay = (m: Model, stick: Pad.Stick) =>
   else
     Sprite.group([
       Sprite.circle(Color.rgb(0.5, 0.75, 0.95), stickRadius)
-        |> Sprite.fade(0.18)
+        |> Sprite.opacity(0.18)
         |> Sprite.move(overlayX(m, stick.anchorX), overlayY(m, stick.anchorY)),
       Sprite.circle(Color.rgb(0.75, 0.9, 1.0), stickRadius * 0.35)
-        |> Sprite.fade(0.45)
+        |> Sprite.opacity(0.45)
         |> Sprite.move(overlayX(m, stick.x), overlayY(m, stick.y)),
     ])
 
 let shotSprite = (s: Shot) =>
   Sprite.circle(Color.rgb(1.0, 0.85, 0.4), 0.09)
-    |> Sprite.fade(Math.min(1.0, s.ttl / 0.35))
+    |> Sprite.opacity(Math.min(1.0, s.ttl / 0.35))
     |> Sprite.move(s.x, s.y)
 
 let player = (m: Model) =>
