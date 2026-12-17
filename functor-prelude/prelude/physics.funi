@@ -312,7 +312,7 @@ let memo : (string, 'd, ('d) => List<body>) => body
 impure[physics]
 let position : (tag) => Input.point3
 
-/// Read a body's live, stepped linear velocity.
+/// Read a body's live, stepped linear velocity, in world units per second.
 ///
 /// The read counterpart of `Physics.setVelocity`. (`Physics.velocity` is the
 /// body-builder attribute that sets an *initial* velocity.)
