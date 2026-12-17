@@ -182,14 +182,14 @@ let orbSprite = (o: Orb) =>
   let claimed = o.owner >= 0.0 in
   let c = if claimed then inkFor(o.owner) else orbFree() in
   Sprite.group([
-    Sprite.circle(c, 1.5) |> Sprite.fade(if claimed then 0.3 else 0.16),
-    Sprite.circle(c, 0.6) |> Sprite.fade(if claimed then 1.0 else 0.7),
+    Sprite.circle(c, 1.5) |> Sprite.opacity(if claimed then 0.3 else 0.16),
+    Sprite.circle(c, 0.6) |> Sprite.opacity(if claimed then 1.0 else 0.7),
   ]) |> Sprite.move(o.x, o.y)
 
 let shipSprite = (me: float, s: Ship) =>
   Sprite.polygon(inkFor(s.pid),
                  [{ x: 0.0, y: 1.2 }, { x: -0.8, y: -0.9 }, { x: 0.8, y: -0.9 }])
-    |> Sprite.fade(if s.pid == me then 1.0 else 0.6)   // yours is the bright one
+    |> Sprite.opacity(if s.pid == me then 1.0 else 0.6)   // yours is the bright one
     |> Sprite.rotate(Angle.radians(s.rot))
     |> Sprite.move(s.x, s.y)
 

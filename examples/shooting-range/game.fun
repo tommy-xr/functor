@@ -760,7 +760,7 @@ let crosshair = (m) =>
     Sprite.group([
       Sprite.rectangle(Color.rgb(1.0, 0.85, 0.3), 18.0, 2.5) |> Sprite.rotate(Angle.degrees(45.0)),
       Sprite.rectangle(Color.rgb(1.0, 0.85, 0.3), 18.0, 2.5) |> Sprite.rotate(Angle.degrees(0.0 - 45.0)),
-    ]) |> Sprite.scale(0.7 + 0.6 * (1.0 - mark)) |> Sprite.fade(mark),
+    ]) |> Sprite.scale(0.7 + 0.6 * (1.0 - mark)) |> Sprite.opacity(mark),
   ])
 
 let draw = (model, tts) =>

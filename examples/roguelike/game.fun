@@ -476,13 +476,13 @@ let drawTile = (model: Model, index: float): Sprite.t =>
       Sprite.group([
         Sprite.square(if visible then wallLit else wallDim, tileSize - 0.05),
         Sprite.square(if visible then cyan else muted, tileSize - 0.28)
-          |> Sprite.fade(if visible then 0.24 else 0.08),
+          |> Sprite.opacity(if visible then 0.24 else 0.08),
       ])
     else
       Sprite.group([
         Sprite.square(if visible then floorLit else floorDim, tileSize - 0.05),
         Sprite.square(cyan, 0.05)
-          |> Sprite.fade(if visible then 0.32 else 0.08),
+          |> Sprite.opacity(if visible then 0.32 else 0.08),
       ]) in
   tile |> Sprite.move(cellWorldX(x), cellWorldY(y))
 
@@ -496,7 +496,7 @@ let drawEnemy = (enemy: Enemy): Sprite.t =>
     | Hunting => pink
     | Stunned => white in
   Sprite.group([
-    Sprite.circle(color, 0.34) |> Sprite.fade(0.22),
+    Sprite.circle(color, 0.34) |> Sprite.opacity(0.22),
     Sprite.square(color, 0.48) |> Sprite.rotate(Angle.degrees(45.0)),
     Sprite.square(ink, 0.12),
   ])
@@ -511,7 +511,7 @@ let drawPickup = (pickup: Pickup): Sprite.t =>
     | DataShard => lime
     | Medkit => cyan in
   Sprite.group([
-    Sprite.circle(color, 0.3) |> Sprite.fade(0.16),
+    Sprite.circle(color, 0.3) |> Sprite.opacity(0.16),
     Sprite.square(color, 0.24) |> Sprite.rotate(Angle.degrees(45.0)),
     Sprite.square(white, 0.07),
   ])
@@ -519,7 +519,7 @@ let drawPickup = (pickup: Pickup): Sprite.t =>
 
 let drawPlayer = (player: Player): Sprite.t =>
   Sprite.group([
-    Sprite.circle(cyan, 0.38) |> Sprite.fade(0.2),
+    Sprite.circle(cyan, 0.38) |> Sprite.opacity(0.2),
     Sprite.square(cyan, 0.5) |> Sprite.rotate(Angle.degrees(45.0)),
     Sprite.square(white, 0.2) |> Sprite.rotate(Angle.degrees(45.0)),
   ])

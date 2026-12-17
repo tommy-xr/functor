@@ -1165,7 +1165,7 @@ error, and `Scene.opacity(1.0, s)` is exactly `s` (so it does not perturb
 `Scene.equals`). Translucent subtrees draw after all opaque geometry, sorted
 back-to-front by the average world position of their leaves, with depth writing
 off and no shadow — see the `Scene.opacity` reference for what that granularity
-does and does not fix. The 2D analogue is `Sprite.fade`.
+does and does not fix. The 2D analogue is `Sprite.opacity`.
 
 **Glass is two blend materials, not translucency** — `Scene.multiply(texture)`
 multiplies what is behind by the texture (dirt, smudges, tint: only darkens),

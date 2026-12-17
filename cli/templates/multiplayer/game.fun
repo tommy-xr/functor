@@ -114,7 +114,7 @@ let board = (me: float, status: string, players: List<Player>) =>
               |> Sprite.move(0.0, half + 1.2)]
         |> List.append(players |> List.map((p: Player) =>
              Sprite.rectangle(ink(p.pid), 1.2, 1.2)
-               |> Sprite.fade(if p.pid == me then 1.0 else 0.55)   // yours is bright
+               |> Sprite.opacity(if p.pid == me then 1.0 else 0.55)   // yours is bright
                |> Sprite.move(p.x, p.y)))))
     |> Frame.withClearColor(Color.rgb(0.03, 0.03, 0.08))
 
