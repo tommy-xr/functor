@@ -335,7 +335,8 @@ impl CapturedPointer {
         };
         self.pos = Some(pos);
         self.raw = (x, y);
-        (pos.0 as i32, pos.1 as i32)
+        // Floor, not truncate: the virtual stream can cross zero.
+        (pos.0.floor() as i32, pos.1.floor() as i32)
     }
 }
 
@@ -351,7 +352,10 @@ fn set_cursor_captured(
         window.set_cursor_mode(glfw::CursorMode::Disabled);
         // Disabled mode reports GLFW's freshly seeded virtual cursor, which
         // the next CursorPos is relative to — so the first real move counts.
-        pointer.capture(window.get_cursor_pos());
+        // Already disabled, GLFW does not re-seed and the stream is continuous.
+        if !*cursor_captured {
+            pointer.capture(window.get_cursor_pos());
+        }
     } else {
         window.set_cursor_mode(glfw::CursorMode::Normal);
     }
@@ -3468,6 +3472,11 @@ Escape again to quit"
                     {
                         detached_camera.zoom(y as f32);
                     }
+                    // Motion while input is pinned is not delivered; follow it
+                    // so resuming doesn't deliver it all as one jump.
+                    glfw::WindowEvent::CursorPos(x, y) if cursor_captured && ignore_user_input => {
+                        captured_pointer.capture((x, y));
+                    }
                     _ if ignore_user_input => {}
                     // While a webview field is focused, key presses drive the
                     // WEBVIEW: the editing subset maps to `WebviewKey`s the
@@ -5090,6 +5099,24 @@ mod tests {
         }
         p.capture((10.0, 10.0));
         assert_eq!(p.sample(9.5, 11.5), (4, 6));
+    }
+
+    #[test]
+    fn captured_pointer_floors_across_zero() {
+        let mut p = CapturedPointer::default();
+        p.capture((0.0, 0.0));
+        assert_eq!(p.sample(0.5, 0.5), (0, 0));
+        assert_eq!(p.sample(-0.5, -0.5), (-1, -1));
+    }
+
+    #[test]
+    fn motion_followed_while_pinned_is_not_delivered_on_resume() {
+        let mut p = CapturedPointer::default();
+        p.capture((0.0, 0.0));
+        assert_eq!(p.sample(10.0, 10.0), (10, 10));
+        // Pinned: samples only move the baseline.
+        p.capture((300.0, 10.0));
+        assert_eq!(p.sample(301.0, 10.0), (11, 10));
     }
 
     #[test]
