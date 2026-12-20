@@ -654,6 +654,37 @@ expect (                                      // any expression works — a
   the pipe's argument.
 - Floats compare exactly; for computed floats prefer
   `Math.abs(a - b) < 0.001` over `==`.
+
+### Properties (`expect forall`)
+
+`expect forall (x in src, …) => <bool-expr>` checks a property over many
+inputs. A source is a `List` (EVERY element runs) or a `Gen.t` (edge cases
+first, then seeded samples, up to 100 cases total across the gen binders):
+
+```functor
+let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
+
+expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
+expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
+  clamp(x * scale) <= 10.0
+```
+
+- Generators: `Gen.float(a, b)` and `Gen.int(a, b)` (whole floats; bounds in
+  either order, and an `int` range must contain a whole number) and `Gen.bool`.
+  Edges are both bounds, plus `0.0` inside the range.
+- List binders multiply the cases: each element runs against every gen case
+  (at most 100,000 list combinations — use a `Gen.t` for bigger domains). An
+  EMPTY list means no cases, so the expect passes vacuously.
+- A failure reports the first failing case, in binder order:
+  `counterexample: scale = 0.5, x = 40`. The seed is fixed, so the same red case
+  comes back every run.
+- Sources are evaluated outside the binders, so `y in [x]` can't reference
+  `x`. `forall` is contextual: `expect forall(1.0)` still calls a function
+  named `forall`.
+- After adding a property, break the code on purpose and confirm it goes red.
+  A property that can't fail proves nothing. Never weaken a property to make it pass.
+- Each case costs a step, and one budget covers the whole expect, so expensive
+  bodies (CSG) cost roughly cases × body.
 ### Running them: `functor test` (a GAME) vs `functor-lang test` (pure logic)
 
 ```sh

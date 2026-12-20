@@ -101,7 +101,19 @@ pub struct ModuleDecl {
 /// span (file:line) is their identity.
 #[derive(Debug)]
 pub struct ExpectDecl {
+    /// `expect forall (x in g, …) => body` — the property's binders; empty
+    /// for a plain example `expect`. `expr` is the body either way.
+    pub binders: Vec<ForallBinder>,
     pub expr: Expr,
+    pub span: Span,
+}
+
+/// One `x in source` binder of an `expect forall`: `source` is a `List`
+/// (every element) or a `Gen.t` (edge cases, then seeded samples).
+#[derive(Debug)]
+pub struct ForallBinder {
+    pub name: String,
+    pub source: Expr,
     pub span: Span,
 }
 

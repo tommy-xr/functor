@@ -847,13 +847,15 @@ fn single_file_project_adds_only_the_core_modules() {
         "the built-in Mouse module must be injected: {proj_types:?}"
     );
     assert!(
-        proj_types.contains(&"Option.t") && proj_types.contains(&"Result.t"),
+        proj_types.contains(&"Option.t")
+            && proj_types.contains(&"Result.t")
+            && proj_types.contains(&"Gen.t"),
         "the bundled stdlib modules must be injected: {proj_types:?}"
     );
     assert_eq!(
         proj_types.len(),
-        plain.types.len() + 7,
-        "no types beyond the entry's + Net(2) + Random + Key + Mouse + Option + Result"
+        plain.types.len() + 8,
+        "no types beyond the entry's + Net(2) + Random + Key + Mouse + Option + Result + Gen"
     );
 }
 

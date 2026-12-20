@@ -141,6 +141,9 @@ fn main() {
                     );
                 }
             }
+            if let Some(case) = &report.counterexample {
+                println!("  counterexample: {case}");
+            }
         }
         let passed = reports.len() - failed;
         println!("{} expects: {passed} passed, {failed} failed", reports.len());

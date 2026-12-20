@@ -130,8 +130,20 @@ pub struct UnitOpDef {
 #[derive(Debug)]
 pub struct ExpectDef {
     pub module: String,
+    /// An `expect forall`'s binders, in source order; empty for a plain
+    /// expect. Each source is lowered OUTSIDE the binders' scope; `expr` (the
+    /// body) sees them all.
+    pub binders: Vec<ForallBinder>,
     pub expr: Expr,
     pub span: Span,
+}
+
+/// One lowered `x in source` binder of an `expect forall`.
+#[derive(Debug)]
+pub struct ForallBinder {
+    pub binding: BindingId,
+    pub name: String,
+    pub source: Expr,
 }
 
 /// One `.funi` value signature: a canonical name (`Scene.cube`) and its

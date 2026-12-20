@@ -863,6 +863,9 @@ arrives through `update`",
 
     for expect in &module.expects {
         let mut walk = cx.walker();
+        for binder in &expect.binders {
+            walk.now(&binder.source, false);
+        }
         walk.now(&expect.expr, false);
         for (class, step) in inferred.resolve(&walk.uses) {
             if class == ReadClass::File {
@@ -904,7 +907,9 @@ fn calls_to<'m>(module: &'m Module, paths: &[&str]) -> Vec<(String, &'m [Expr])>
         .defs
         .iter()
         .map(|def| &def.value)
-        .chain(module.expects.iter().map(|expect| &expect.expr))
+        .chain(module.expects.iter().flat_map(|expect| {
+            std::iter::once(&expect.expr).chain(expect.binders.iter().map(|b| &b.source))
+        }))
         .collect();
     while let Some(expr) = work.pop() {
         if let ExprKind::Call { callee, args } = &expr.kind {

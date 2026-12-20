@@ -236,7 +236,7 @@ pub fn expects_project_json(files_json: &str, active: &str, budget: u64) -> Stri
             .map(|report| {
                 // The shared outcome mapping (ExpectOutcome::status — the
                 // LSP paints the same states).
-                let (state, detail) = report.outcome.status();
+                let (state, detail) = report.status();
                 row(report.span, state, detail)
             })
             .collect(),

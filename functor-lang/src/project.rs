@@ -361,6 +361,9 @@ const MOUSE_MODULE_SRC: &str = include_str!("../stdlib/mouse.fun");
 
 const OPTION_MODULE_SRC: &str = include_str!("../stdlib/option.fun");
 const RESULT_MODULE_SRC: &str = include_str!("../stdlib/result.fun");
+/// The built-in `Gen` module: `expect forall` generators (edge cases + a
+/// seeded sampler), plain Functor Lang over `Random`.
+const GEN_MODULE_SRC: &str = include_str!("../stdlib/gen.fun");
 
 /// Documentation-only interfaces for the namespaces the INTERPRETER
 /// implements in Rust ([`crate::eval::Builtin`]) rather than in Functor Lang
@@ -390,6 +393,7 @@ fn core_modules() -> Vec<BundledModule> {
         BundledModule::builtin("Mouse", MOUSE_MODULE_SRC, BundledModuleKind::Implementation),
         BundledModule::implementation("Option", OPTION_MODULE_SRC),
         BundledModule::implementation("Result", RESULT_MODULE_SRC),
+        BundledModule::implementation("Gen", GEN_MODULE_SRC),
     ]
 }
 
@@ -461,6 +465,7 @@ pub fn stdlib_documentation_modules() -> Vec<DocumentationModule> {
         implementation("Result", RESULT_MODULE_SRC),
         implementation("Key", KEY_MODULE_SRC),
         implementation("Mouse", MOUSE_MODULE_SRC),
+        implementation("Gen", GEN_MODULE_SRC),
     ]
 }
 

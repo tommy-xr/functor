@@ -1282,6 +1282,27 @@ suffix of `{name}` shares one implementation"
     for exp in &module.expects {
         checker.annot_vars.clear();
         checker.current_module = exp.module.clone();
+        // `forall (x in src)`: a `List<'a>` ranges over its elements, any
+        // other source must be a `Gen.t<'a>`; either way `x : 'a`.
+        for binder in &exp.binders {
+            let source = checker.infer(&binder.source);
+            let elem = match checker.zonk(&source) {
+                Type::List(elem) => *elem,
+                Type::Unknown => Type::Unknown,
+                other => {
+                    let elem = checker.fresh();
+                    let gen = Type::Variant("Gen.t".to_string(), vec![elem.clone()]);
+                    checker.unify(
+                        &other,
+                        &gen,
+                        binder.source.span,
+                        "a `forall` source (a List or a Gen.t)",
+                    );
+                    elem
+                }
+            };
+            checker.locals.insert(binder.binding.0, elem);
+        }
         checker.expect(&exp.expr, &Type::Bool, "an `expect` test");
         checker.flush_pending_ops();
     }
