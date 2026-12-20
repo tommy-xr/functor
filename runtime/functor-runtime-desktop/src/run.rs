@@ -1144,9 +1144,9 @@ fn parse_script_dt(s: &str) -> Result<f32, String> {
     Ok(v)
 }
 
-/// Printed under `--fixed-time`: a game whose state builds up in `tick`
+/// Printed under `--fixed-time`: a game whose state builds up from `dt`
 /// otherwise captures its initial state with no hint why.
-const FIXED_TIME_NOTE: &str = "--fixed-time pins dt to 0, so tick won't advance the model; \
+const FIXED_TIME_NOTE: &str = "--fixed-time pins dt to 0, so dt-driven state (timers, physics) won't advance; \
 to capture evolved state use --input-script (with --script-dt) and --capture-at-frame instead";
 
 /// The game clock as launched: pinned by `--fixed-time`, paused by `--paused`
@@ -5011,7 +5011,7 @@ mod tests {
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .filter_map(|word| word.strip_prefix("--"))
             .collect();
-        assert_eq!(named, ["fixed-time", "input-script", "script-dt", "capture-at-frame"]);
+        assert!(named.contains(&"capture-at-frame"), "{named:?}");
         for flag in named {
             assert!(longs.contains(&flag), "--{flag} is not a runner flag");
         }

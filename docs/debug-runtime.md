@@ -676,19 +676,20 @@ rebase — can move it. That is what makes golden captures byte-identical, so
 effect. To start pinned *and* step, launch WITHOUT `--fixed-time` and
 `POST {"type":"set","tts":T}` first.
 
-Because `dt` is 0, `tick` never advances the model: a game whose state builds
-up there (a HUD timer, physics) captures its initial state at every `T`. The
-runner prints a note saying so. To capture evolved state, script the run
+Because `dt` is 0, state that `tick` accumulates from `dt` (a HUD timer,
+physics) never advances: such a game captures its initial state at every `T`.
+The runner prints a note saying so. To capture evolved state, script the run
 instead — an input script may hold no events:
 
 ```sh
 printf '# no input\n' > /tmp/none.input
 functor -d examples/physics run native \
-  --input-script /tmp/none.input --script-dt 0.0166667 \
-  --capture-at-frame 120 --capture-frame /tmp/physics-f120.png
+  --input-script /tmp/none.input \
+  --capture-at-frame 119 --capture-frame /tmp/physics-2s.png
 ```
 
-Frame 120 is the same state every run (2 s of 1/60 s steps).
+Frame N is the state after N + 1 steps of `--script-dt` (default 1/60 s), so
+frame 119 is 2 s in, identical every run.
 
 **`--paused` is an initial pause.** The clock starts paused on frame 0 (`init`,
 its zero-time bootstrap step, then `draw`), with no race against the first
