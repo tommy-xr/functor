@@ -1484,8 +1484,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
                 Ok(value) => match audio_scene_of(&value) {
                     Some(scene) => self.last_soundscape_json = crate::audio::scene_to_json(scene),
                     None => self.reporter.report_once(format!(
-                        "[functor-lang] {} must return an AudioScene (AudioScene.create / \
-AudioScene.empty), got {}",
+                        "[functor-lang] {} must return an AudioScene (AudioScene.create), got {}",
                         self.names.sound_scape,
                         value.kind_name()
                     )),
