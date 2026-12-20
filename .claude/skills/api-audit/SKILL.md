@@ -1,6 +1,15 @@
 ---
 name: api-audit
-description: Audit the Functor Lang API surface (the engine prelude `.funi` modules and the standard library) for opportunities to simplify and coalesce — the same concept spelled differently across modules, diverging argument order, suffix variants that could be one function, parallel types, unused surface — and return a ranked list of proposals that each keep every capability. Use when asked to audit, simplify, unify, or review the consistency of the API or prelude, or to check one module against the rest before or after adding to it. Args: optional module names to scope the audit (e.g. `/api-audit Scene Sprite Instance`).
+description: >-
+  Audit the Functor Lang API surface (the engine prelude `.funi` modules and the
+  standard library) for opportunities to simplify and coalesce — the same
+  concept spelled differently across modules, diverging argument order, suffix
+  variants that could be one function, parallel types, unused surface — and
+  return a ranked list of proposals that each keep every capability. Use when
+  asked to audit, simplify, unify, or review the consistency of the API or
+  prelude, or to check one module against the rest before or after adding to it.
+  Args: optional module names to scope the audit (e.g. `/api-audit Scene Sprite
+  Instance`).
 ---
 
 # API surface audit
@@ -30,15 +39,26 @@ cannot drift from what ships. Output is two parts:
 - **Per module**: every public item with its signature, prefixed by a usage
   count across `examples/`, `cli/templates/`, `site/examples/` and
   `functor-prelude/stdlib/`.
-- **Names shared across modules**: each member name that two or more modules
-  define, signatures side by side. `!=` marks names whose signatures differ in
-  shape.
+- **Value names shared across modules**: each function name that two or more
+  modules define, signatures side by side. `!=` marks names whose signatures
+  differ. (Same-named *types*, e.g. `error` in several modules, are not in this
+  table; look for them in the per-module part.)
 
-Two limits to keep in mind. The usage count is a text match on `Module.name`,
-so calls through `open Module` and operator sugar (`45deg * 2.0` calls
-`Angle.scale`) count as zero: **zero means check by hand, never "dead"**. And
-`!=` is a filter, not a finding: `List.length` and `Vec3.length` differ because
-they are different things.
+Three limits to keep in mind:
+
+- **Counts are text references, not proven calls.** `//` comments are skipped,
+  but string literals and doc text inside them are not. Grep before you quote a
+  count in a finding, especially a low one.
+- **Zero means check by hand, never "dead".** Calls through `open Module` and
+  operator sugar (`45deg * 2.0` calls `Angle.scale`) are not counted. Unit
+  declarations print `-`.
+- **`!=` is a filter, not a finding.** `List.length` and `Vec3.length` differ
+  because they are different things.
+
+**Not in the inventory:** the bundled `.fun` library modules in
+`functor-prelude/stdlib/` (`Animator`, `Decode`, `JsonDecode`, `OrbitCamera`,
+`PartViews`, `Plot`, `Thread`, …) and the `Net` module. They are public API
+too. For a full audit, read their top-level definitions directly.
 
 The table only catches divergence that shares a *name*. The more valuable
 findings share a *concept* under different names, and those come from reading
@@ -93,9 +113,12 @@ A candidate becomes a finding only after all four:
   "before" forms are used in the repo. If one use has no "after", the proposal
   either grows to cover it or is dropped.
 - **Count the blast radius.** Call sites from the usage column, plus what the
-  rename touches beyond games: the `.funi` signature, the registration in
-  `functor_lang_prelude.rs` (both producers consume it), the `functor-lang`
-  skill, templates, site docs and examples, and goldens for anything visible.
+  rename touches beyond games: the `.funi` signature; the implementation (for
+  an engine module, its `register_*` in `functor_lang_prelude/` or a legacy
+  `PATHS` arm, shared by every producer; for a stdlib `.funi`, the builtins in
+  `functor-lang/src`; for `Option`/`Result` and the bundled `.fun` modules, the
+  `.fun` itself); tests that embed the spelling; the `functor-lang` skill;
+  templates, site docs and examples; and goldens for anything visible.
 
 Then rate it. **Value** is how much an author stops having to remember: a
 family-wide inconsistency outranks a one-off. **Cost** is the blast radius. A
@@ -109,8 +132,8 @@ ranked by value over cost. Each finding:
 
 ```
 ### <n>. <the concept>, in one line
-Today:    Scene.translate(v, s)   Sprite.move(x, y, s)       (256 / 102 uses)
-Proposed: one offset verb for both modules
+Today:    A.foo(x, s)   B.bar(x, s)        (N / M uses)
+Proposed: B.foo(x, s)
 Keeps:    every current use has a direct equivalent
 Why:      <what an author no longer has to remember>
 Cost:     <call sites> + <.funi / prelude / skill / docs / goldens as applicable>
@@ -130,8 +153,11 @@ Do not start implementing. The report is the deliverable; the user chooses.
 - **Accepted**: one concept per PR, per the repo's small-PR rule. There is no
   deprecation or renamed-name hint in the language, so a rename is a flag day:
   change the `.funi`, the registration, every call site and the `functor-lang`
-  skill together. Old code then fails to check with the generic "module `X` has
-  no `y`", so the PR body states the rewrite (`old(a, b)` → `new(a, b)`).
-  Projects outside this repo break too; name any you know of. `npm run
-  check:docs`, the prelude tests and `functor test` on the touched examples are
-  the gate; visible changes also need `npm run test:golden`.
+  skill together. Old code then fails to check with "module `X` has no `y`"
+  (or, for a stdlib builtin, a "did you mean" that may name the wrong
+  function), so the PR body states the rewrite (`old(a, b)` → `new(a, b)`).
+  Projects outside this repo break too; name any you know of. The gate:
+  `npm run check:docs`, `cargo test -p functor_runtime_common` (it includes
+  the `.funi` ≡ registry drift test), `cargo test -p functor-lang` for stdlib
+  changes, and `functor test` on the touched examples; visible changes also
+  need `npm run test:golden`.
