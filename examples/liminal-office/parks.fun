@@ -555,7 +555,7 @@ let bodiesOf = (p: Placement): List<Physics.body> =>
       |> Physics.rotateY(Angle.degrees(p.yaw)) |> Physics.at(toWorld(p, v(t.x, t.y, t.z))))
 // Parks within this of the player are solid.
 let solidReach = 20.0
-let bodiesNear = (parks: List<Placement>, at: Physics.position): List<Physics.body> =>
+let bodiesNear = (parks: List<Placement>, at: Input.point3): List<Physics.body> =>
   parks |> List.filter((p) => fromPark(p, at.x, at.z) < solidReach) |> List.map((p) => Physics.memo(p.name, p, bodiesOf))
 
 // ---- The park town's views (game.fun) --------------------------------------------------------

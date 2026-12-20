@@ -1316,7 +1316,7 @@ values DO support structural display/equality, snapshots, and hot reload
 (lowering to 3D happens at `Frame.create2D` / `Frame.with2D`).
 
 **`Vec3` in, records out.** Constructors take `Vec3` values, but the live reads
-hand back plain records: `Physics.position`/`linearVelocity` give `{x, y, z}`,
+hand back plain records: `Physics.position`/`linearVelocity` give `Input.point3`,
 `Physics.cast` gives the `rayHit` record, and `Input` carries `point2`/`point3`.
 `Input.point2` is the ONE shared 2D point type — `Sprite.polygon`/`line` take it
 directly, and a second `{x, y}` record type would make every bare point literal
