@@ -150,6 +150,17 @@ let update = (model, msg) => model'                // OPTIONAL; msgs are ADT var
 let subscriptions = (model) => Sub.every(Time.seconds(1.0), Beat)  // OPTIONAL timers
 let physics = (model) => Physics.scene(Vec3.make(0.0, -9.81, 0.0), [body, …]) // OPTIONAL
 let soundScape = (model) => AudioScene.create([source, …])         // OPTIONAL looping audio
+let invariant = (model) => model.health >= 0.0                     // OPTIONAL contract, checked live
+```
+
+Tests sit next to the code: `expect` checks an example, `expect forall` checks a property over
+generated inputs (`Gen.float`, `Gen.int`, `Gen.bool`, or every element of a list) and reports
+the input that broke it. `functor -d my-game test` runs them all headlessly — see
+[Tests and contracts](https://functor.games/manual/#testing) in the manual.
+
+```functor
+expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
+expect invariant(init)
 ```
 
 Because the model is a plain, cheap-to-clone value the host holds between frames,

@@ -22,6 +22,8 @@ const KEYWORDS = new Set([
   "then",
   "else",
   "not",
+  "expect",
+  "forall",
 ]);
 const ATOMS = new Set(["true", "false"]);
 
