@@ -379,8 +379,9 @@ brand in the model and in signatures, and extract at the math boundary —
 `Math.sin(Angle.toRadians(a))`,
 `Time.toSeconds(elapsed) / Time.toSeconds(dayLength)`.
 
-Extraction returns the stored value: angles are 32-bit radians, widened
-exactly, and durations are 64-bit seconds. A round trip therefore carries the
+`toRadians` and `toSeconds` return the stored value (angles are 32-bit
+radians, widened exactly; durations are 64-bit seconds); `toDegrees` converts
+it. A round trip therefore carries the
 storage rounding (`Angle.toDegrees(90deg)` is `90.0000025…`), so compare
 extracted floats within a tolerance, never with exact `==`.
 

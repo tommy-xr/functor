@@ -21,8 +21,7 @@ let radians : (float) => t
 /// `Angle.toRadians(0.1rad)` is `0.10000000149…`. Compare against a
 /// tolerance (`Math.abs(x - y) < 1e-6`), never with exact `==`.
 let toRadians : (t) => float
-/// The angle in degrees: `Angle.toDegrees(90deg)` is 90 to within float
-/// rounding, NOT exactly 90.
+/// The angle in degrees.
 ///
 /// It converts the stored 32-bit radians, so a round trip carries that
 /// rounding (`Angle.toDegrees(90deg)` is `90.0000025…`). Compare against a

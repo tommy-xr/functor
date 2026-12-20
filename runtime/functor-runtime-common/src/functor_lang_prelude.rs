@@ -8270,8 +8270,11 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
     fn angles_extract_to_radians_and_degrees() {
         let quarter = std::f64::consts::FRAC_PI_2;
         assert!((number("Angle.toRadians(Angle.degrees(90.0))") - quarter).abs() < 1e-6);
-        assert!((number("Angle.toDegrees(Angle.degrees(90.0))") - 90.0).abs() < 1e-4);
-        assert!((number("Angle.toDegrees(0.5rad)") - 0.5f64.to_degrees()).abs() < 1e-4);
+        // Degrees convert the widened radians in f64 — pinned exactly.
+        let degrees = number("Angle.toDegrees(90deg)");
+        assert_eq!(degrees, number("Angle.toRadians(90deg)").to_degrees());
+        assert_eq!(degrees, (std::f32::consts::FRAC_PI_2 as f64).to_degrees());
+        assert_eq!(number("Angle.toDegrees(0.5rad)"), 0.5f64.to_degrees());
         // Exactly the stored f32, widened — and checked through the suffix.
         assert_eq!(number("Angle.toRadians(0.1rad)"), 0.1f32 as f64);
         let sin = number("Math.sin(Angle.toRadians(90deg + 45deg))");
@@ -8284,6 +8287,7 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
         assert_eq!(number("Time.toSeconds(Time.seconds(1.5))"), 1.5);
         assert_eq!(number("Time.toSeconds(Time.millis(250.0))"), 0.25);
         assert_eq!(number("Time.toSeconds(2min + 30s)"), 150.0);
+        assert_eq!(number("Time.toSeconds(200ms)"), 0.2);
         assert!((number("Time.toSeconds(1.5s - 200ms)") - 1.3).abs() < 1e-9);
     }
 
