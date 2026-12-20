@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { functorBin } from "./e2e/functor-bin.mjs";
 
 // Headless golden-image test for the wasm runtime, the counterpart to the native
 // `golden.rs`. Both iterate the scenarios in each example's goldens.json.
@@ -49,7 +50,7 @@ export default defineConfig({
     // CLI built with the current web runtime bundle (`npm run build:cli:debug`).
     // `--no-open` keeps the headless run from popping a stray system browser tab
     // (Playwright drives its own browser).
-    command: `./target/debug/functor -d examples/${SAMPLE} run wasm --no-open`,
+    command: `${JSON.stringify(functorBin())} -d examples/${SAMPLE} run wasm --no-open`,
     url: "http://127.0.0.1:8080",
     timeout: 300_000,
     reuseExistingServer: true,
