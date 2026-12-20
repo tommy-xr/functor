@@ -91,6 +91,9 @@ name (contract in the `functor-lang` skill; reference: `examples/hello/game.fun`
   interpolating prev→cur poses; 0 when paused/stepped/scripted/`--fixed-time`)
 - `physics = (model) => Physics.scene(...)`, `soundScape = (model) => AudioScene.create(...)`,
   `ui = (model) => …` — OPTIONAL hooks
+- `invariant = (model) => bool` — OPTIONAL contract, checked on each settled model (after an
+  entry point's effects drain in `absorb`, and after the physics phase folds `update`); a violation
+  reports once on entering the failing state
 
 The model-updating entry points (`tick`, `input`, `sampledInput`, `mouseMove`, `mouseWheel`,
 `mouseButton`, `update`) may return
