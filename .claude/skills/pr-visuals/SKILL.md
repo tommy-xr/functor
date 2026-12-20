@@ -53,8 +53,8 @@ The CLI forwards capture flags to `functor-runner`:
   working dir (`examples/<name>`), so a relative path lands in the wrong place / fails.
 - `--fixed-time T` pins the game clock so the pose is deterministic (byte-identical
   PNGs) — use it for stills and every GIF frame.
-- It also pins `dt` to 0, so a game whose state builds up in `tick` captures
-  frozen; use `--input-script <file> --capture-at-frame N` instead
+- It also pins `dt` to 0, so state built up from `dt` (timers, physics)
+  captures frozen; use `--input-script <file> --capture-at-frame N` instead
   (`docs/debug-runtime.md`, `--fixed-time`).
 - `--capture-time` is wall-clock seconds before the shot; `0.8` is enough for the
   window/GL to initialize.
