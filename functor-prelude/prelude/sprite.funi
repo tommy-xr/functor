@@ -115,7 +115,7 @@ let scale : (float, t) => t
 /// Scale a picture independently along X and Y; the picture is last for piping.
 let scaleXY : (float, float, t) => t
 /// Multiply a picture's opacity by an alpha from 0 to 1.
-let fade : (float, t) => t
+let opacity : (float, t) => t
 /// Multiply a picture's color by a tint; the picture is last for piping.
 let tint : (Color.t, t) => t
 

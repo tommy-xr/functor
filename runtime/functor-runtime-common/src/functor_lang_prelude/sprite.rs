@@ -612,12 +612,12 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
         },
     );
     reg.fn2(
-        "Sprite.fade",
-        "Sprite.fade(alpha, sprite)",
+        "Sprite.opacity",
+        "Sprite.opacity(alpha, sprite)",
         |alpha: f64, sprite: FunctorLangSprite| {
             if !(0.0..=1.0).contains(&alpha) {
                 return Err(format!(
-                    "Sprite.fade alpha must be between 0 and 1, got {alpha}"
+                    "Sprite.opacity alpha must be between 0 and 1, got {alpha}"
                 ));
             }
             Ok(sprite_node("Fade", vec![Value::Number(alpha), sprite.0]))

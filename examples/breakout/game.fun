@@ -275,7 +275,7 @@ let drawBrick = (brick: Brick): Sprite.t =>
     Sprite.rectangle(Color.rgb(0.008, 0.014, 0.04), brickWidth + 0.16, brickHeight + 0.16),
     Sprite.rectangle(brickColor(brick.row), brickWidth, brickHeight),
     Sprite.rectangle(white, brickWidth - 0.25, 0.12)
-      |> Sprite.fade(0.28)
+      |> Sprite.opacity(0.28)
       |> Sprite.moveY(0.3),
   ])
     |> Sprite.move(brick.x, brick.y)
@@ -286,7 +286,7 @@ let drawStars = (): List<Sprite.t> =>
       let x = -14.8 + Math.mod(i * 7.3, 29.6) in
       let y = -8.0 + Math.mod(i * 4.7, 18.0) in
       Sprite.circle(cyan, if Math.mod(i, 3.0) == 0.0 then 0.06 else 0.035)
-        |> Sprite.fade(0.28)
+        |> Sprite.opacity(0.28)
         |> Sprite.move(x, y))
 
 let drawLives = (lives: float): List<Sprite.t> =>
@@ -321,16 +321,16 @@ let draw = (model: Model, tts: float): Frame.t =>
   ]) in
   let paddle = Sprite.group([
     Sprite.rectangle(Color.rgb(0.0, 0.0, 0.02), paddleWidth + 0.35, paddleHeight + 0.3)
-      |> Sprite.fade(0.65)
+      |> Sprite.opacity(0.65)
       |> Sprite.moveY(-0.16),
     Sprite.rectangle(cyan, paddleWidth, paddleHeight),
     Sprite.rectangle(white, paddleWidth - 0.45, 0.12)
-      |> Sprite.fade(0.55)
+      |> Sprite.opacity(0.55)
       |> Sprite.moveY(0.18),
   ])
     |> Sprite.move(model.paddleX, paddleY) in
   let ball = Sprite.group([
-    Sprite.circle(cyan, ballRadius * 1.9) |> Sprite.fade(0.12),
+    Sprite.circle(cyan, ballRadius * 1.9) |> Sprite.opacity(0.12),
     Sprite.circle(cyan, ballRadius),
     Sprite.circle(white, ballRadius * 0.42) |> Sprite.move(-0.1, 0.12),
   ])
@@ -339,7 +339,7 @@ let draw = (model: Model, tts: float): Frame.t =>
     if model.phase == Playing then Sprite.blank()
     else
       Sprite.group([
-        Sprite.rectangle(panel, 23.0, 1.8) |> Sprite.fade(0.96),
+        Sprite.rectangle(panel, 23.0, 1.8) |> Sprite.opacity(0.96),
         Sprite.rectangle(cyan, 22.6, 0.06) |> Sprite.moveY(0.87),
         Sprite.text(white, 0.62, phaseLabel(model.phase)),
       ])
@@ -352,13 +352,13 @@ let draw = (model: Model, tts: float): Frame.t =>
       Sprite.rectangle(navy, 29.8, 20.3),
       Sprite.group(stars),
       Sprite.rectangle(cyan, 0.09, sideWallHeight)
-        |> Sprite.fade(0.55)
+        |> Sprite.opacity(0.55)
         |> Sprite.move(-14.85, sideWallY),
       Sprite.rectangle(pink, 0.09, sideWallHeight)
-        |> Sprite.fade(0.55)
+        |> Sprite.opacity(0.55)
         |> Sprite.move(14.85, sideWallY),
       Sprite.rectangle(cyan, 29.8, 0.09)
-        |> Sprite.fade(0.38)
+        |> Sprite.opacity(0.38)
         |> Sprite.moveY(playfieldTop),
       Sprite.group(bricks),
       paddle,

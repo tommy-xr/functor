@@ -337,10 +337,10 @@ let blockPicture = (kind, clearing) =>
     Sprite.square(Color.rgb(0.015, 0.02, 0.07), 0.94),
     Sprite.square(color, 0.82),
     Sprite.rectangle(white, 0.62, 0.08)
-      |> Sprite.fade(if clearing then 0.9 else 0.28)
+      |> Sprite.opacity(if clearing then 0.9 else 0.28)
       |> Sprite.moveY(0.28),
     Sprite.rectangle(dark, 0.62, 0.07)
-      |> Sprite.fade(0.32)
+      |> Sprite.opacity(0.32)
       |> Sprite.moveY(-0.29)
   ])
 
@@ -355,7 +355,7 @@ let ghostCells = (model) =>
 
 let drawGhost = (model, cell) =>
   Sprite.group([
-    Sprite.square(kindColor(cell.kind), 0.82) |> Sprite.fade(0.22),
+    Sprite.square(kindColor(cell.kind), 0.82) |> Sprite.opacity(0.22),
     Sprite.square(well, 0.62)
   ])
   |> Sprite.move(cellCenterX(cell.x), cellCenterY(cell.y))
@@ -401,13 +401,13 @@ let preview = (kind) =>
 let statusOverlay = (model) =>
   if model.phase == GameOver then
     Sprite.group([
-      Sprite.rectangle(dark, 9.4, 4.4) |> Sprite.fade(0.92) |> Sprite.move(-3.0, 0.0),
+      Sprite.rectangle(dark, 9.4, 4.4) |> Sprite.opacity(0.92) |> Sprite.move(-3.0, 0.0),
       Sprite.text(pink, 0.92, "STACK OVER") |> Sprite.move(-3.0, 0.65),
       Sprite.text(ink, 0.4, "PRESS R TO RESTART") |> Sprite.move(-3.0, -0.65)
     ])
   else if model.phase == Clearing then
     Sprite.text(white, 0.58, "LINE CLEAR")
-    |> Sprite.fade(0.35 + 0.65 * (model.clearTimer / 0.32))
+    |> Sprite.opacity(0.35 + 0.65 * (model.clearTimer / 0.32))
     |> Sprite.move(-3.0, 0.0)
   else Sprite.blank()
 
@@ -455,8 +455,8 @@ let draw = (model, tts) =>
     Camera2D.create(32.0, 24.0),
     Sprite.group([
       Sprite.rectangle(dark, 32.0, 24.0),
-      Sprite.circle(Color.rgb(0.08, 0.2, 0.42), 7.0) |> Sprite.fade(0.18) |> Sprite.move(-11.0, 8.0),
-      Sprite.circle(Color.rgb(0.5, 0.05, 0.3), 6.0) |> Sprite.fade(0.14) |> Sprite.move(12.0, -8.0),
+      Sprite.circle(Color.rgb(0.08, 0.2, 0.42), 7.0) |> Sprite.opacity(0.18) |> Sprite.move(-11.0, 8.0),
+      Sprite.circle(Color.rgb(0.5, 0.05, 0.3), 6.0) |> Sprite.opacity(0.14) |> Sprite.move(12.0, -8.0),
       playfield,
       panel
     ]))
