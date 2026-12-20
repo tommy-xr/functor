@@ -41,10 +41,11 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 import { decodePng } from "../scripts/png.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BIN = `${ROOT}target/debug/functor`;
+const BIN = functorBin();
 const SAMPLE = "examples/hoverbike";
 const GOLDEN = `${ROOT}${SAMPLE}/golden`;
 const DT = 1 / 60;

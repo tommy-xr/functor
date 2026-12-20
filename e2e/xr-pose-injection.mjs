@@ -24,9 +24,10 @@
 //   node e2e/xr-pose-injection.mjs
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BIN = `${ROOT}target/debug/functor`;
+const BIN = functorBin();
 const SAMPLE = "examples/xr-controllers";
 const STEPS = 40;
 

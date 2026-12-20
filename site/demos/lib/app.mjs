@@ -10,11 +10,12 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { GIT_ENV, ROOT, git, setJump, tempDir, tempHome, tempProject } from "../../../app/ui/e2e/app.mjs";
+import { functorBin } from "../../../e2e/functor-bin.mjs";
 
 export { ROOT, setJump, stopServer, watchState } from "../../../app/ui/e2e/app.mjs";
 
 const APP = join(ROOT, "target/release/functor-app");
-const FUNCTOR = join(ROOT, "target/release/functor");
+const FUNCTOR = functorBin("release");
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

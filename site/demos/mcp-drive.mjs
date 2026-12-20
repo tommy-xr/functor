@@ -27,6 +27,7 @@ import { mkdtempSync, mkdirSync, rmSync, copyFileSync, existsSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "../../e2e/functor-bin.mjs";
 import { Buffer } from "node:buffer";
 
 import { chromium } from "@playwright/test";
@@ -52,9 +53,7 @@ const STRIDE = 4; // frames per `step` call — one captured frame per call
 // (examples/platformer/game.fun).
 const JUMP_FROM = -3.6;
 
-const BIN = existsSync(join(ROOT, "target/debug/functor"))
-  ? join(ROOT, "target/debug/functor")
-  : join(ROOT, "target/release/functor");
+const BIN = existsSync(functorBin()) ? functorBin() : functorBin("release");
 if (!existsSync(BIN)) {
   console.error("missing the functor binary — build it:\n  cargo build -p functor-cli --no-default-features");
   process.exit(1);

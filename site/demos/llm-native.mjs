@@ -17,6 +17,7 @@ import { mkdtempSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "../../e2e/functor-bin.mjs";
 import { Buffer } from "node:buffer";
 import { chromium } from "@playwright/test";
 
@@ -30,9 +31,7 @@ const HEIGHT = 620;
 const GIF_WIDTH = 900;
 const FPS = Number(process.env.DEMO_FPS || 14);
 
-const BIN = existsSync(join(ROOT, "target/debug/functor"))
-  ? join(ROOT, "target/debug/functor")
-  : join(ROOT, "target/release/functor");
+const BIN = existsSync(functorBin()) ? functorBin() : functorBin("release");
 if (!existsSync(BIN)) {
   console.error("missing the functor binary — build it:\n  npm run build:cli:debug");
   process.exit(1);

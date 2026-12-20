@@ -30,6 +30,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 import { chromium } from "@playwright/test";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -133,7 +134,7 @@ async function smoke(sample) {
     };
   }
   const server = spawn(
-    "./target/debug/functor",
+    functorBin(),
     ["-d", `examples/${sample}`, "run", "wasm", "--no-open"],
     { cwd: ROOT, stdio: "ignore" },
   );

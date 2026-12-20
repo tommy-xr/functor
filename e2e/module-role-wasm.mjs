@@ -19,6 +19,7 @@ import { createReadStream, statSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 import { chromium } from "@playwright/test";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -26,7 +27,7 @@ const DIR = path.join(ROOT, "e2e", "fixtures", "module-role");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 console.log(
-  execFileSync(path.join(ROOT, "target/debug/functor"), ["-d", DIR, "build", "wasm"], {
+  execFileSync(functorBin(), ["-d", DIR, "build", "wasm"], {
     encoding: "utf8",
   })
 );
