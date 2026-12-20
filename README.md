@@ -142,7 +142,7 @@ defines these top-level Functor Lang bindings:
 
 ```functor
 let init = { … }                        // the initial model (a value)
-let tick = (model, dt, tts) => model'   // per-frame step
+let tick = (model, dt, tts) => model'   // fixed 60 Hz step
 let draw = (model, tts) => Frame.create(camera, scene)
 let input = (model, key, isDown) => model'         // OPTIONAL; key: Key.t (Key.W, Key.Up, …)
 let sampledInput = (model, snapshot: Input.snapshot) => model' // OPTIONAL levels + deterministic edges

@@ -1,4 +1,8 @@
 //! Lights used by `Frame.createLit`.
+//!
+//! A frame is shaded by at most 8 lights: the first 8 of its list, ambient
+//! lights included. Later ones are dropped without a warning, so list the
+//! lights that matter first.
 
 /// An opaque light description.
 type t = host

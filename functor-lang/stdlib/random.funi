@@ -9,6 +9,16 @@
 //! reproducible run, or `Effect.random` / `Effect.now` for a different stream
 //! each session. Distinct seeds produce DECORRELATED streams that share no
 //! prefix, so per-entity streams do not visibly rhyme with each other.
+//!
+//! A seed is also a hash. `Random.seed(x)` depends only on `x`, so a value that
+//! belongs to a PLACE rather than a moment — a tile's variant, a star's
+//! brightness — needs no threaded state: hash the address and draw once.
+//!
+//! ```functor
+//! let cellNoise = (x: float, z: float): float =>
+//!   let (value, _) = Random.seed(x) |> Random.fork(z) |> Random.step in
+//!   value
+//! ```
 
 /// An opaque PRNG seed.
 ///

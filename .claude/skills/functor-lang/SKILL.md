@@ -1772,7 +1772,7 @@ A runner-hosted game (`functor -d <project-dir> run native`, with
 
 ```functor
 let init = { … }                       // the initial model (a value)
-let tick = (model, dt, tts) => model'  // per-frame step
+let tick = (model, dt, tts) => model'  // fixed 60 Hz step
 let draw = (model, tts) => Frame.create(camera, scene)
                                             // or (model, tts, alpha) — see
                                             // "Interpolating between steps"
