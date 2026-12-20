@@ -94,6 +94,10 @@ pub struct EntryNames {
     pub sound_scape: &'static str,
     pub ui: &'static str,
     pub webview: &'static str,
+    /// `invariant(model) => bool`: a contract checked on each settled model —
+    /// after every entry point's result and its effects drain, and after the
+    /// physics phase folds a query answer or collision event.
+    pub invariant: &'static str,
     /// The launch-time `config` value. Unlike the hooks above, a SIBLING
     /// module may supply it (and `settings`) — see [`EntryRole::resolve`].
     pub config: &'static str,
@@ -120,6 +124,7 @@ impl EntryNames {
         sound_scape: "soundScape",
         ui: "ui",
         webview: "webview",
+        invariant: "invariant",
         config: "config",
         settings: "settings",
         loading: "loading",
@@ -127,7 +132,7 @@ impl EntryNames {
 
     /// The bindings the runtime calls with the model, each frame or event
     /// (`settings` too: it's reconciled live).
-    pub fn hooks(&self) -> [&'static str; 14] {
+    pub fn hooks(&self) -> [&'static str; 15] {
         [
             self.tick,
             self.draw,
@@ -142,6 +147,7 @@ impl EntryNames {
             self.sound_scape,
             self.ui,
             self.webview,
+            self.invariant,
             self.settings,
         ]
     }
@@ -178,7 +184,7 @@ impl EntryNames {
     }
 
     /// Build one role's names by mapping each canonical base — the single
-    /// place the 16-entry contract is enumerated.
+    /// place the entry contract is enumerated.
     fn map(n: impl Fn(&'static str) -> &'static str) -> EntryNames {
         let u = EntryNames::UNPREFIXED;
         EntryNames {
@@ -196,6 +202,7 @@ impl EntryNames {
             sound_scape: n(u.sound_scape),
             ui: n(u.ui),
             webview: n(u.webview),
+            invariant: n(u.invariant),
             config: n(u.config),
             settings: n(u.settings),
             loading: n(u.loading),
@@ -494,6 +501,11 @@ return them beside the model as `(model, effect)`",
     let has_webview = session.global(names.webview).is_some();
     if has_webview {
         require_function(path, session, names.webview, 1)?;
+    }
+    // Optional contract: `invariant(model) => bool`, checked after each
+    // model write (see `FrameCtx::check_invariant`).
+    if session.global(names.invariant).is_some() {
+        require_function(path, session, names.invariant, 1)?;
     }
     // Optional launch config: a plain `Config.t` value, like `init`.
     let config = match session.global(names.config) {
@@ -934,6 +946,38 @@ impl SpanSource {
     }
 }
 
+/// The [`Reporter`] channel a violated `invariant` reports on.
+const INVARIANT_CHANNEL: &str = "invariant";
+
+/// How much of a violating model the report prints.
+const INVARIANT_MODEL_CHARS: usize = 400;
+
+/// `value` rendered flat (nested fields kept — one may be what broke) but
+/// stopped after `max` bytes, marked `…`, so a huge model costs no more.
+fn bounded_display(value: &Value, max: usize) -> String {
+    struct Capped(String, usize);
+    impl std::fmt::Write for Capped {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            let room = self.1 - self.0.len();
+            if text.len() <= room {
+                self.0.push_str(text);
+                return Ok(());
+            }
+            let mut end = room;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.0.push_str(&text[..end]);
+            Err(std::fmt::Error)
+        }
+    }
+    let mut out = Capped(String::new(), max);
+    match std::fmt::write(&mut out, format_args!("{value}")) {
+        Ok(()) => out.0,
+        Err(_) => out.0 + "…",
+    }
+}
+
 /// Per-frame error reporting, shared by both producers. Dedupes a persistent
 /// message to one line and renders `RunError` spans to source positions. The
 /// output SINK differs per shell (stderr vs the browser console) — supplied as
@@ -994,6 +1038,19 @@ impl Reporter {
             (self.emit)(&message);
             self.keyed.insert(channel, message);
         }
+    }
+
+    /// Whether `channel` has reported and not been [`Reporter::clear`]ed — for
+    /// a condition whose message changes every frame while it persists (a
+    /// violated invariant names the current model), so the caller reports
+    /// only on entry.
+    pub fn reporting(&self, channel: &'static str) -> bool {
+        self.keyed.contains_key(channel)
+    }
+
+    /// The condition on `channel` has cleared: its next failure reports.
+    pub fn clear(&mut self, channel: &'static str) {
+        self.keyed.remove(channel);
     }
 
     /// Render + report a per-frame `RunError` at its source position (deduped).
@@ -1487,7 +1544,11 @@ impl FrameCtx<'_> {
         // and on a short zero-substep frame — so a raycast fired while paused
         // answers against the frozen world instead of deferring forever.
         let world_ready = physics_steps > 0 || !self.has_physics || *self.physics_frame > 0;
+        // Whether a query answer or collision event folded `update` — the
+        // phase's only model writes, so the invariant re-checks just then.
+        let mut wrote = false;
         if world_ready && !self.deferred_queries.is_empty() {
+            wrote = true;
             let deferred = std::mem::take(self.deferred_queries);
             let mut reports: Vec<String> = Vec::new();
             perform_deferred_queries(
@@ -1517,6 +1578,7 @@ impl FrameCtx<'_> {
             ) {
                 Ok(subs) => match physics_event_taggers(&subs) {
                     Ok(taggers) if !taggers.is_empty() => {
+                        wrote = true;
                         let mut reports: Vec<String> = Vec::new();
                         deliver_physics_events(
                             self.session,
@@ -1544,6 +1606,9 @@ impl FrameCtx<'_> {
         }
         // Query answers and collision events fold `update` outside `absorb`.
         self.warn_on_new_effect(&before);
+        if wrote {
+            self.check_invariant();
+        }
     }
 
     /// Record the settled model of this rendered frame (docs/time-travel.md T1)
@@ -1944,6 +2009,45 @@ impl FrameCtx<'_> {
             self.drain(effects);
             self.warn_on_new_effect(&adopted);
         }
+        self.check_invariant();
+    }
+
+    /// Evaluate the game's optional `invariant(model)` on the model the logic
+    /// just settled (an `update` mid-drain is not observed — only what `draw`
+    /// and the timeline see). A violation reports once when the model ENTERS the failing
+    /// state (with the model that broke it), stays quiet while it remains
+    /// broken, and re-arms once the invariant holds again. Dry-run replays
+    /// (`suppress_outbound`) don't check: their frames aren't the live game.
+    fn check_invariant(&mut self) {
+        if self.suppress_outbound || self.session.global(self.names.invariant).is_none() {
+            return;
+        }
+        let names = self.names;
+        let model = &*self.model;
+        let reporter = &mut *self.reporter;
+        let result = self.session.call(names.invariant, vec![model.clone()], &mut FunctorHost);
+        if matches!(result, Ok(Value::Bool(true))) {
+            reporter.clear(INVARIANT_CHANNEL);
+            return;
+        }
+        // Still failing since it was reported: nothing to render.
+        if reporter.reporting(INVARIANT_CHANNEL) {
+            return;
+        }
+        let message = match result {
+            Ok(Value::Bool(_)) => format!(
+                "[functor-lang] `{}` failed — model: {}",
+                names.invariant,
+                bounded_display(model, INVARIANT_MODEL_CHARS)
+            ),
+            Ok(other) => format!(
+                "[functor-lang] `{}` must return a bool, got {}",
+                names.invariant,
+                other.kind_name()
+            ),
+            Err(err) => reporter.render_frame_error(names.invariant, &err),
+        };
+        reporter.report_keyed(INVARIANT_CHANNEL, message);
     }
 
     /// Effects are commands, not data — one stored in the model would make
@@ -4749,6 +4853,90 @@ let ui = (model) =>
         fn reports() -> Vec<String> {
             PHYSICS_REPORTS.with(|r| r.borrow().clone())
         }
+    }
+
+    /// `invariant` is checked after every model write: it reports once when
+    /// the model enters a failing state (naming that model), stays quiet
+    /// while it stays broken, and re-arms once it holds again.
+    #[test]
+    fn a_broken_invariant_reports_on_entry_and_rearms() {
+        let mut h = PhysicsHarness::new(
+            "let init = { n: 0.0 }\n\
+             let tick = (m, dt, tts) => if m.n >= 5.0 then { n: 0.0 } else { n: m.n + 1.0 }\n\
+             let invariant = (m) => m.n < 3.0\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
+        );
+        let failures = || {
+            PhysicsHarness::reports()
+                .into_iter()
+                .filter(|r| r.contains("`invariant` failed"))
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..3 {
+            h.frame();
+        }
+        // n = 3: entered the failing state.
+        assert_eq!(failures().len(), 1, "{:?}", PhysicsHarness::reports());
+        assert!(failures()[0].contains("n: 3"), "{:?}", failures());
+        h.frame(); // n = 4: still failing, silent
+        h.frame(); // n = 5
+        assert_eq!(failures().len(), 1);
+        h.frame(); // n = 0: holds again, re-armed
+        for _ in 0..3 {
+            h.frame();
+        }
+        assert_eq!(failures().len(), 2, "re-armed after holding: {:?}", failures());
+    }
+
+    /// A non-bool answer or a runtime error in `invariant` is reported once,
+    /// on the same channel, without breaking the frame.
+    #[test]
+    fn a_non_bool_or_erroring_invariant_reports_once() {
+        for (body, expected) in [
+            ("m.n", "must return a bool, got a number"),
+            ("m.missing > 0.0", "invariant error at"),
+        ] {
+            let mut h = PhysicsHarness::new(&format!(
+                "let init = {{ n: 0.0 }}\n\
+                 let tick = (m, dt, tts) => {{ n: m.n + 1.0 }}\n\
+                 let invariant = (m) => {body}\n\
+                 let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+                 Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+            ));
+            for _ in 0..3 {
+                h.frame();
+            }
+            let hits: Vec<String> = PhysicsHarness::reports()
+                .into_iter()
+                .filter(|r| r.contains(expected))
+                .collect();
+            assert_eq!(hits.len(), 1, "{body}: {:?}", PhysicsHarness::reports());
+            assert_eq!(h.model.to_string(), "{ n: 3 }", "the game keeps running");
+        }
+    }
+
+    #[test]
+    fn a_reported_model_is_bounded() {
+        let big = Value::List(std::rc::Rc::new((0..10_000).map(|n| Value::Number(n as f64)).collect()));
+        let text = bounded_display(&big, 50);
+        assert!(text.len() <= 50 + "…".len() && text.ends_with('…'), "{text}");
+        assert_eq!(bounded_display(&Value::Number(1.5), 50), "1.5");
+    }
+
+    #[test]
+    fn invariant_must_take_the_model() {
+        let project = functor_lang::project::load_single_source(
+            "game",
+            &format!("{GAME}let invariant = (m, extra) => true\n"),
+        )
+        .unwrap_or_else(|e| panic!("load: {}", e.render()));
+        let session = Session::load(&project.module, &mut FunctorHost)
+            .unwrap_or_else(|f| panic!("session: {}", f.error.message));
+        let Err(err) = validate_contract("game.fun", &session, &EntryNames::UNPREFIXED) else {
+            panic!("a two-parameter invariant is a contract error");
+        };
+        assert!(err.contains("`invariant` must take 1 parameter"), "{err}");
     }
 
     /// A ball falling in vacuum, plus:

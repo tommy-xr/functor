@@ -1802,6 +1802,11 @@ let ui = (model) => Ui.column([…]) |> Ui.panel(Ui.topLeft())  // OPTIONAL; the
 let soundScape = (model) => AudioScene.create([source, …])  // OPTIONAL; continuous
                                             // looping voices, reconciled by key each
                                             // frame (needs no `update`)
+let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
+                                            // on each settled model (after an entry
+                                            // point's effects drain); a violation
+                                            // is reported once, naming the model.
+                                            // Test it too: `expect invariant(init)`
 let config = Config.create() |> Config.xr(Xr.create() |> Xr.refreshRate(90))
                                             // OPTIONAL; a VALUE read once at load
 let settings = (model) =>                   // OPTIONAL; evaluated every frame,
