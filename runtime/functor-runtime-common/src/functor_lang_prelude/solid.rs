@@ -261,6 +261,30 @@ which won't print as one solid — overlap them or move them apart"
     Ok(())
 }
 
+/// A `Solid.edge` variant: `Solid.Sharp`, `Solid.Bevel(mm)` or `Solid.Round(mm)`.
+fn edge_shape(v: &Value) -> Option<EdgeShape> {
+    match v {
+        Value::Variant { ctor, args } => match (ctor.as_ref(), args.as_slice()) {
+            ("Solid.Sharp", []) => Some(EdgeShape::Sharp),
+            ("Solid.Bevel", [Value::Number(s)]) => Some(EdgeShape::Bevel(*s)),
+            ("Solid.Round", [Value::Number(s)]) => Some(EdgeShape::Round(*s)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl crate::host_registry::FromArg for EdgeShape {
+    fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
+        edge_shape(value).ok_or_else(|| RunError {
+            message: format!(
+                "{path}: expected Solid.Sharp, Solid.Bevel(mm) or Solid.Round(mm), got {value}"
+            ),
+            span,
+        })
+    }
+}
+
 /// `Solid.extrudeWith`'s `{ top, bottom }` edge finishes.
 struct Edges {
     top: EdgeShape,
@@ -273,18 +297,9 @@ impl crate::host_registry::FromArg for Edges {
             Value::Record(fields) => fields.iter().find(|(f, _)| f == name).map(|(_, v)| v),
             _ => None,
         };
-        let shape = |v: &Value| match v {
-            Value::Variant { ctor, args } => match (ctor.as_ref(), args.as_slice()) {
-                ("Solid.Sharp", []) => Some(EdgeShape::Sharp),
-                ("Solid.Bevel", [Value::Number(s)]) => Some(EdgeShape::Bevel(*s)),
-                ("Solid.Round", [Value::Number(s)]) => Some(EdgeShape::Round(*s)),
-                _ => None,
-            },
-            _ => None,
-        };
         match (
-            field("top").and_then(shape),
-            field("bottom").and_then(shape),
+            field("top").and_then(edge_shape),
+            field("bottom").and_then(edge_shape),
         ) {
             (Some(top), Some(bottom)) => Ok(Edges { top, bottom }),
             _ => Err(RunError {
@@ -571,28 +586,24 @@ got {b} and {t}"
         "Solid.place(frame, solid)",
         |f: Frame, s: FunctorLangSolid| solid(s.0.place(f.origin, f.axes)),
     );
-    for (path, sig, cut) in [
-        (
-            "Solid.roundEdge",
-            "Solid.roundEdge(radius, faceA, faceB, solid)",
-            functor_solid::EdgeCut::Round as fn(f64) -> functor_solid::EdgeCut,
-        ),
-        (
-            "Solid.bevelEdge",
-            "Solid.bevelEdge(distance, faceA, faceB, solid)",
-            functor_solid::EdgeCut::Bevel,
-        ),
-    ] {
-        reg.fn4(
-            path,
-            sig,
-            move |size: f64, a: Plane, b: Plane, s: FunctorLangSolid| {
-                Solid::edge(s.0, (a.normal, a.offset), (b.normal, b.offset), cut(size))
-                    .map(solid)
-                    .map_err(|e| format!("{path}: {e}"))
-            },
-        );
-    }
+    reg.fn4(
+        "Solid.finishEdge",
+        "Solid.finishEdge(edge, faceA, faceB, solid)",
+        |e: EdgeShape, a: Plane, b: Plane, s: FunctorLangSolid| {
+            let (a, b) = ((a.normal, a.offset), (b.normal, b.offset));
+            match e {
+                // Sharp cuts nothing, but the faces must still name an edge.
+                EdgeShape::Sharp => Solid::edge_faces(a, b).map(|_| s),
+                EdgeShape::Round(r) => {
+                    Solid::edge(s.0, a, b, functor_solid::EdgeCut::Round(r)).map(solid)
+                }
+                EdgeShape::Bevel(d) => {
+                    Solid::edge(s.0, a, b, functor_solid::EdgeCut::Bevel(d)).map(solid)
+                }
+            }
+            .map_err(|e| format!("Solid.finishEdge: {e}"))
+        },
+    );
     reg.fn1(
         "Solid.hull",
         "Solid.hull([solid, …]) — at least one solid",
