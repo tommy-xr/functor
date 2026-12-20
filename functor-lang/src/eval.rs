@@ -502,6 +502,47 @@ pub fn run_with_host(
 pub struct ExpectReport {
     pub span: Span,
     pub outcome: ExpectOutcome,
+    /// For a red `expect forall`: the binder values of the first failing
+    /// case, rendered `x = 1, s = Modern` in binder order.
+    pub counterexample: Option<String>,
+}
+
+impl ExpectReport {
+    /// [`ExpectOutcome::status`] with any counterexample appended to the
+    /// detail — the one mapping every gutter shares.
+    pub fn status(&self) -> (&'static str, Option<String>) {
+        let (state, detail) = self.outcome.status();
+        match &self.counterexample {
+            Some(case) => (
+                state,
+                Some(match detail {
+                    Some(detail) => format!("{detail} — counterexample: {case}"),
+                    None => format!("counterexample: {case}"),
+                }),
+            ),
+            None => (state, detail),
+        }
+    }
+}
+
+/// Cases an `expect forall` tries over its `Gen.t` binders: the edges
+/// first, then seeded samples up to this total. `List` binders multiply it —
+/// every element runs against every case.
+pub const FORALL_CASES: usize = 100;
+
+/// The most combinations an `expect forall`'s `List` binders may cross to —
+/// they run exhaustively, so a bigger domain belongs in a `Gen.t`.
+pub const MAX_LIST_COMBINATIONS: usize = 100_000;
+
+/// `n` as digits over `lens` (least significant first): one index per list.
+fn mixed_radix(mut n: usize, lens: &[usize]) -> Vec<usize> {
+    lens.iter()
+        .map(|&len| {
+            let digit = n % len;
+            n /= len;
+            digit
+        })
+        .collect()
 }
 
 #[derive(Debug)]
@@ -628,9 +669,11 @@ pub fn run_expects_budgeted(
         .iter()
         .map(|expect| {
             interp.fuel = budget.map(Fuel::new);
+            let (outcome, counterexample) = interp.eval_expect(expect);
             ExpectReport {
                 span: expect.span,
-                outcome: interp.eval_expect(expect),
+                outcome,
+                counterexample,
             }
         })
         .collect())
@@ -1278,9 +1321,152 @@ impl Interp<'_> {
 
     /// Evaluate one `expect`. A top-level comparison is decomposed — the two
     /// sides evaluate separately — so a failure reports both actual values.
-    fn eval_expect(&mut self, expect: &ExpectDef) -> ExpectOutcome {
+    /// One expect's outcome, plus the failing case of a red `forall`.
+    fn eval_expect(&mut self, expect: &ExpectDef) -> (ExpectOutcome, Option<String>) {
+        if expect.binders.is_empty() {
+            return (self.eval_expect_body(&expect.expr, &Env::empty()), None);
+        }
+        match self.eval_forall(expect) {
+            Ok(result) => result,
+            Err(e) => (ExpectOutcome::Error(e), None),
+        }
+    }
+
+    /// Run an `expect forall` body over its cases, stopping at the first that
+    /// isn't a pass. Cases are every combination of the `List` binders'
+    /// elements, crossed with up to [`FORALL_CASES`] picks for the `Gen.t`
+    /// binders: their edges first (all combinations when they fit, otherwise
+    /// enough cases that every edge of every binder appears), then samples
+    /// drawn from one fixed seed threaded binder to binder — so a red run
+    /// reproduces exactly. Each case costs a step; the budget spans the
+    /// whole expect.
+    fn eval_forall(
+        &mut self,
+        expect: &ExpectDef,
+    ) -> Result<(ExpectOutcome, Option<String>), RunError> {
+        // (binder index, elements) and (binder index, edges, sampler).
+        let mut lists: Vec<(usize, Rc<Vec<Value>>)> = Vec::new();
+        let mut gens: Vec<(usize, Rc<Vec<Value>>, Value)> = Vec::new();
+        for (i, binder) in expect.binders.iter().enumerate() {
+            let span = binder.source.span;
+            match self.eval(&binder.source, &Env::empty())? {
+                Value::List(items) => lists.push((i, items)),
+                Value::Variant { ctor, args } if &*ctor == "Gen.Sampled" && args.len() == 2 => {
+                    let Value::List(edges) = &args[0] else {
+                        return Err(RunError {
+                            message: format!("Gen.Sampled's edges must be a List, got {}", args[0]),
+                            span,
+                        });
+                    };
+                    gens.push((i, Rc::clone(edges), args[1].clone()));
+                }
+                other => {
+                    return Err(RunError {
+                        message: format!("a `forall` source must be a List or a Gen.t, got {other}"),
+                        span,
+                    })
+                }
+            }
+        }
+        // An empty list has no cases: the property holds vacuously.
+        if lists.iter().any(|(_, items)| items.is_empty()) {
+            return Ok((ExpectOutcome::Pass, None));
+        }
+        let list_lens: Vec<usize> = lists.iter().map(|(_, items)| items.len()).collect();
+        let combos = list_lens
+            .iter()
+            .try_fold(1usize, |n, &len| n.checked_mul(len))
+            .filter(|&n| n <= MAX_LIST_COMBINATIONS)
+            .ok_or_else(|| RunError {
+                message: format!(
+                    "this `forall`'s lists cross to more than {MAX_LIST_COMBINATIONS} \
+combinations — draw from a Gen.t for the larger domains instead"
+                ),
+                span: expect.span,
+            })?;
+        let gen_cases = if gens.is_empty() { 1 } else { FORALL_CASES };
+        let edge_lens: Vec<usize> = gens.iter().map(|(_, edges, _)| edges.len()).collect();
+        let edge_product = edge_lens.iter().fold(1usize, |n, &len| n.saturating_mul(len));
+        // All edge combinations when they fit; otherwise case k takes edge
+        // k mod len of each binder, so every binder's edges each run once.
+        let full_edges = edge_product <= gen_cases;
+        let edge_cases = if edge_lens.contains(&0) {
+            0
+        } else if full_edges {
+            edge_product
+        } else {
+            edge_lens.iter().copied().max().unwrap_or(0).min(gen_cases)
+        };
+        let mut seed = Value::Number(seed_counter(0.0) as f64);
+        // Placeholders: every slot is assigned before the body sees it.
+        let mut values: Vec<Value> = vec![Value::Bool(false); expect.binders.len()];
+        for case in 0..gen_cases {
+            if case < edge_cases {
+                let picks = if full_edges {
+                    mixed_radix(case, &edge_lens)
+                } else {
+                    edge_lens.iter().map(|&len| case % len).collect()
+                };
+                for ((i, edges, _), pick) in gens.iter().zip(picks) {
+                    values[*i] = edges[pick].clone();
+                }
+            } else {
+                for (i, _, sample) in &gens {
+                    let span = expect.binders[*i].source.span;
+                    let drawn = self.call(sample.clone(), vec![seed], Label::Text("Gen sampler"), span, None)?;
+                    let Value::Tuple(pair) = &drawn else {
+                        return Err(RunError {
+                            message: format!("a Gen sampler must return (value, nextSeed), got {drawn}"),
+                            span,
+                        });
+                    };
+                    let [value, next] = pair.as_slice() else {
+                        return Err(RunError {
+                            message: format!("a Gen sampler must return (value, nextSeed), got {drawn}"),
+                            span,
+                        });
+                    };
+                    values[*i] = value.clone();
+                    seed = next.clone();
+                }
+            }
+            for combo in 0..combos {
+                for ((i, items), pick) in lists.iter().zip(mixed_radix(combo, &list_lens)) {
+                    values[*i] = items[pick].clone();
+                }
+                self.charge(1, expect.span)?;
+                let env = Env::empty().child(
+                    expect.binders.iter().zip(&values).map(|(b, v)| (b.binding, v.clone())).collect(),
+                );
+                let outcome = self.eval_expect_body(&expect.expr, &env);
+                if matches!(outcome, ExpectOutcome::Pass) {
+                    continue;
+                }
+                // Running out of budget isn't the input's fault: no case.
+                if let ExpectOutcome::Error(e) = &outcome {
+                    if self.fuel.is_some_and(|fuel| e.message == step_budget_error(fuel.limit, e.span).message) {
+                        return Ok((outcome, None));
+                    }
+                }
+                let mut case = String::new();
+                for (n, (binder, value)) in expect.binders.iter().zip(&values).enumerate() {
+                    if n > 0 {
+                        case.push_str(", ");
+                    }
+                    case.push_str(&binder.name);
+                    case.push_str(" = ");
+                    self.append_interpolated_value(&mut case, value, expect.span)?;
+                }
+                return Ok((outcome, Some(case)));
+            }
+        }
+        Ok((ExpectOutcome::Pass, None))
+    }
+
+    /// Evaluate an expect's bool body in `env`, decomposing a top-level
+    /// comparison so a failure reports both sides.
+    fn eval_expect_body(&mut self, body: &Expr, env: &Env) -> ExpectOutcome {
         use crate::ast::BinOp;
-        let env = Env::empty();
         if let ExprKind::Binary {
             op:
                 op @ (BinOp::Eq
@@ -1291,17 +1477,17 @@ impl Interp<'_> {
                 | BinOp::Ge),
             lhs,
             rhs,
-        } = &expect.expr.kind
+        } = &body.kind
         {
-            let l = match self.eval(lhs, &env) {
+            let l = match self.eval(lhs, env) {
                 Ok(v) => v,
                 Err(e) => return ExpectOutcome::Error(e),
             };
-            let r = match self.eval(rhs, &env) {
+            let r = match self.eval(rhs, env) {
                 Ok(v) => v,
                 Err(e) => return ExpectOutcome::Error(e),
             };
-            return match self.binary_op(*op, l.clone(), r.clone(), expect.expr.span) {
+            return match self.binary_op(*op, l.clone(), r.clone(), body.span) {
                 Ok(Value::Bool(true)) => ExpectOutcome::Pass,
                 // Comparisons only produce bools, so anything else is false.
                 Ok(_) => ExpectOutcome::Fail(Some(FailedCompare {
@@ -1313,7 +1499,7 @@ impl Interp<'_> {
                 Err(e) => ExpectOutcome::Error(e),
             };
         }
-        match self.eval(&expect.expr, &env) {
+        match self.eval(body, env) {
             Ok(Value::Bool(true)) => ExpectOutcome::Pass,
             Ok(Value::Bool(false)) => ExpectOutcome::Fail(None),
             Ok(other) => ExpectOutcome::Error(RunError {
@@ -1321,7 +1507,7 @@ impl Interp<'_> {
                     "an `expect` must evaluate to a bool, got {other} — write a comparison \
 (`expect actual == expected`)"
                 ),
-                span: expect.expr.span,
+                span: body.span,
             }),
             Err(e) => ExpectOutcome::Error(e),
         }

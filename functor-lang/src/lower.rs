@@ -1065,9 +1065,37 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     .current_path()
                     .map(|path| self.canonical_prefix(&path))
                     .unwrap_or_default();
+                // Sources first, outside the binders' scope: a binder
+                // ranges over a value, it doesn't name a dependency.
+                let mut binders = Vec::new();
+                let mut vars: Vec<(String, BindingId, bool)> = Vec::new();
+                for binder in decl.binders {
+                    if vars.iter().any(|(n, _, _)| *n == binder.name) {
+                        return Err(LowerError {
+                            message: format!("duplicate `forall` binder `{}`", binder.name),
+                            span: binder.span,
+                        });
+                    }
+                    let source = self.expr(binder.source)?;
+                    let binding = BindingId(self.next_binding);
+                    self.next_binding += 1;
+                    vars.push((binder.name.clone(), binding, false));
+                    binders.push(ForallBinder {
+                        binding,
+                        name: binder.name,
+                        source,
+                    });
+                }
+                self.scopes.push(ScopeLevel {
+                    lambda_boundary: false,
+                    vars,
+                });
+                let expr = self.expr(decl.expr);
+                self.scopes.pop();
                 out.expects.push(ExpectDef {
                     module,
-                    expr: self.expr(decl.expr)?,
+                    binders,
+                    expr: expr?,
                     span: decl.span,
                 });
             }

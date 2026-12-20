@@ -178,10 +178,13 @@ pub fn evaluate_rows(
                 // The shared outcome mapping (ExpectOutcome::status — the
                 // web IDE uses the same one); errors upgrade the bare
                 // message to a located rendering.
-                let (state, detail) = report.outcome.status();
+                let (state, detail) = report.status();
                 let detail = match &report.outcome {
                     functor_lang::ExpectOutcome::Error(error) if state == "error" => {
-                        Some(located(error))
+                        Some(match &report.counterexample {
+                            Some(case) => format!("{} — counterexample: {case}", located(error)),
+                            None => located(error),
+                        })
                     }
                     _ => detail,
                 };

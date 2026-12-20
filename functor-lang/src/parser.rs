@@ -478,9 +478,53 @@ in a `.fun` file"
                 span: kw.span,
             });
         }
+        let binders = if self.at_forall() {
+            self.forall_binders()?
+        } else {
+            Vec::new()
+        };
         let expr = self.expr()?;
         let span = kw.span.to(expr.span);
-        Ok(ExpectDecl { expr, span })
+        Ok(ExpectDecl {
+            binders,
+            expr,
+            span,
+        })
+    }
+
+    /// `forall (x in …` right after `expect`. Contextual: `forall` is only a
+    /// keyword followed by a parenthesized `name in`, so `expect forall(x)`
+    /// still calls a function named `forall`.
+    fn at_forall(&self) -> bool {
+        matches!(self.peek_kind(), TokenKind::Ident(word) if word == "forall")
+            && self.nth_kind(1) == &TokenKind::LParen
+            && matches!(self.nth_kind(2), TokenKind::Ident(_))
+            && self.nth_kind(3) == &TokenKind::In
+    }
+
+    /// `forall (x in g, y in h) =>` — consumes through the `=>`.
+    fn forall_binders(&mut self) -> Result<Vec<ForallBinder>, ParseError> {
+        self.bump();
+        self.expect(TokenKind::LParen, "`(`")?;
+        let mut binders: Vec<ForallBinder> = Vec::new();
+        loop {
+            let (name, name_span) = self.expect_ident("a binder name")?;
+            self.expect(TokenKind::In, "`in`")?;
+            let source = self.expr()?;
+            binders.push(ForallBinder {
+                name,
+                span: name_span.to(source.span),
+                source,
+            });
+            if self.peek_kind() == &TokenKind::Comma {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        self.expect(TokenKind::RParen, "`,` or `)`")?;
+        self.expect(TokenKind::FatArrow, "`=>`")?;
+        Ok(binders)
     }
 
     /// An optional `: Type` binding annotation between a `let` binder name and

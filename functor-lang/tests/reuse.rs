@@ -107,15 +107,25 @@ fn load_with(
     assert!(errors.is_empty(), "{:?}", errors);
     let mut types = def_types(&project.module, &types);
     retype(&mut types);
-    Session::load_reusing(&project.module, host, previous, types)
-        .unwrap_or_else(|f| panic!("{}", f.error.message))
+    let (session, stats) = Session::load_reusing(&project.module, host, previous, types)
+        .unwrap_or_else(|f| panic!("{}", f.error.message));
+    (session, own(stats, &project))
+}
+
+/// `stats` over the project's own files — bundled stdlib paths are `<…>` —
+/// as the producer counts them.
+fn own(mut stats: ReuseStats, project: &functor_lang::project::Project) -> ReuseStats {
+    stats
+        .values
+        .retain(|(span, _)| !project.sources.file_at(span.start).path.to_string_lossy().starts_with('<'));
+    stats
 }
 
 fn load(files: &[(&str, &str)], host: &mut TestHost, previous: Option<&Session>) -> (Session, ReuseStats) {
     load_with(files, host, previous, |_| {})
 }
 
-/// `(reused, values)` over every module.
+/// `(reused, values)` over every project module.
 fn all(stats: &ReuseStats) -> (usize, usize) {
     stats.count(|_| true)
 }
@@ -324,7 +334,7 @@ fn a_host_that_records_nothing_reuses_only_values_that_never_called_it() {
     let mut host = NoInputs(TestHost::default());
     let (first, _) = Session::load_reusing(&project.module, &mut host, None, types.clone()).ok().unwrap();
     let (_, stats) = Session::load_reusing(&project.module, &mut host, Some(&first), types).ok().unwrap();
-    assert_eq!(all(&stats), (1, 2));
+    assert_eq!(all(&own(stats, &project)), (1, 2));
     assert_eq!(host.0.slow_calls, 2);
 }
 

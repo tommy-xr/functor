@@ -150,6 +150,11 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
                     project.sources.render(error.span.start, &error.message)
                 )),
             };
+            // A red `forall` names the inputs that broke it.
+            let failure = match (failure, &report.counterexample) {
+                (Some(failure), Some(case)) => Some(format!("{failure}\n  counterexample: {case}")),
+                (failure, _) => failure,
+            };
             ExpectCase {
                 file: file.path.clone(),
                 line,

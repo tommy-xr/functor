@@ -108,6 +108,7 @@ const CATEGORIES: &[(ApiGroup, &str, &[&str])] = &[
     (ApiGroup::Stdlib, "Fallibility", &["Option", "Result"]),
     (ApiGroup::Stdlib, "Input", &["Key", "Mouse"]),
     (ApiGroup::Stdlib, "Diagnostics", &["Debug"]),
+    (ApiGroup::Stdlib, "Testing", &["Gen"]),
 ];
 
 /// Which half of the API a module belongs to. Engine modules exist only under
@@ -736,7 +737,7 @@ mod tests {
             stdlib,
             [
                 "List", "Map", "Loop", "Text", "Math", "Bits", "Random", "Option", "Result", "Key", "Mouse",
-                "Debug"
+                "Debug", "Gen"
             ]
         );
     }
