@@ -53,6 +53,7 @@ png = "0.17"
 serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: `mcp` reparses the runtime's JSON; the default float
 # parser can land one ULP off, so a reprinted model would differ from its source.
+# The runtime declares it too, so every shell parses alike.
 serde_json = { version = "1.0.117", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["full"] }
 warp = "0.3.7"
