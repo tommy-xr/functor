@@ -3,11 +3,20 @@
 /// An opaque camera description.
 type t = host
 
-/// Create a camera from an eye position and target with a fixed 45° field of view.
-let lookAt : (Vec3.t, Vec3.t) => t
-/// Create a first-person camera from position, yaw, pitch, and field of view.
+/// Create a camera from an eye position and target with a fixed 45° vertical
+/// field of view.
 ///
-/// Zero yaw and pitch look down `+Z`.
+/// Up is world `+Y`, and screen-right is `forward × up`: looking down `+Z`,
+/// world `+X` is on the LEFT of the screen; looking down `-Z`, on the right.
+/// Clip planes default to 0.1 / 100; set them with `clip`.
+let lookAt : (Vec3.t, Vec3.t) => t
+/// Create a first-person camera from position, yaw, pitch, and vertical field
+/// of view.
+///
+/// Zero yaw and pitch look down `+Z`. Positive pitch looks up; positive yaw
+/// turns toward `+X` — LEFT on screen, since screen-right is `forward × up`
+/// (world `-X` at zero yaw). Clip planes default to 0.1 / 100; set them with
+/// `clip`.
 ///
 /// On XR this camera is the authored reference center-eye rig: live head and
 /// eye deltas compose in its local basis. Position, orientation, and the near/

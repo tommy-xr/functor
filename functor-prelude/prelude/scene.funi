@@ -98,6 +98,13 @@ let model : (Asset.Model) => t
 /// each independently.
 let modelOf : (Model.t) => t
 /// Create terrain from a rectangular grid of height values.
+///
+/// `rows[r][c]` is the height (`y`) at `x = c / (cols - 1) - 0.5`,
+/// `z = r / (rows - 1) - 0.5`: columns run along `+X`, rows along `+Z`, and
+/// the grid spans the unit square centred on the origin, its first and last
+/// samples exactly on the edges. Size it with `Scene.scaleXYZ` (the `y` scale
+/// multiplies the heights). It takes at least 2 rows of at least 2 heights,
+/// all rows the same length. A texture repeats once per grid cell.
 let heightmap : (List<List<float>>) => t
 /// Create a scene node from an asset-backed terrain descriptor.
 let terrain : (Terrain.t) => t
@@ -295,7 +302,7 @@ let instanced : (List<Instance.t>, t) => t
 ///
 /// ```functor
 /// let lights = (towers, tts) => towers |> List.concatMap((t) => [1.0, 0.8, 0.4, pulse(t, tts)])
-/// let draw = (model, tts) => … Scene.cube() |> Scene.lit(Color.gray(0.5))
+/// let draw = (model, tts) => … Scene.cube() |> Scene.lit(Color.rgb(0.5, 0.5, 0.5))
 ///   |> Scene.instancedPaint(model.spots, Bytes.fromF32le(lights(model.towers, tts))) …
 /// ```
 let instancedPaint : (List<Instance.t>, Bytes.t, t) => t

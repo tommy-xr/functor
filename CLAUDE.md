@@ -83,7 +83,8 @@ name (contract in the `functor-lang` skill; reference: `examples/hello/game.fun`
   `pressedKeys`/`releasedKeys` and `mouse.pressed`/`.released` are de-duplicated edges consumed
   by the next fixed step; `heldKeys` and `mouse.buttons` are levels for continuous behavior.
   Typed device domains (`xr` first; gamepad and mobile touch extend it as siblings) sit beside them.
-- `tick = (model, dt, tts) => model'` — per-frame simulation step
+- `tick = (model, dt, tts) => model'` — fixed-step simulation: 60 Hz with a constant `dt` of 1/60 s,
+  zero or more steps per rendered frame (at most 8)
 - `update = (model, msg) => model'` — OPTIONAL; handles messages (ADT variants) from subscriptions/effects
 - `subscriptions = (model) => Sub.every(...)` — OPTIONAL declarative timers, polled each frame (requires `update`)
 - `draw = (model, tts) => Frame.create(camera, scene)` — pure frame description: a `Camera3D` plus a scene

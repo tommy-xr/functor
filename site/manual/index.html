@@ -37,6 +37,7 @@
         <div class="docs-nav-group" role="group" aria-labelledby="nav-concepts">
           <div class="docs-nav-group-label" id="nav-concepts">Concepts</div>
           <a href="#contract">The game contract</a>
+          <a href="#projects">Projects and files</a>
           <a href="#debug-camera">The debug camera</a>
           <a href="#multiplayer">Multiplayer</a>
           <a href="#language">The language</a>
@@ -45,6 +46,7 @@
         <div class="docs-nav-group" role="group" aria-labelledby="nav-tooling">
           <div class="docs-nav-group-label" id="nav-tooling">Tooling</div>
           <a href="#agents">Driving with agents</a>
+          <a href="#debug-runtime">The debug runtime</a>
           <a class="docs-nav-out" href="app/">The desktop app <span aria-hidden="true">↗</span></a>
         </div>
         <div class="docs-nav-group" role="group" aria-labelledby="nav-reference">
@@ -92,18 +94,24 @@ npm run build:cli                    # builds the functor CLI + runtimes</pre>
           <p>
             Take a <code>game.fun</code> from the <a href="#tutorial">tutorial</a> below — or
             scaffold one with <code>functor -d . init</code>. With a manifest and a game in the
-            directory, these are the four commands you will use all day:
+            directory, these are the five commands you will use all day:
           </p>
           <pre class="shell">functor -d . run native      # desktop window
 functor -d . run wasm        # serves it in the browser
 functor -d . develop         # hot-reload loop: save the file, see it in ~1 frame
-functor -d . build           # typecheck (diagnostics are errors)</pre>
+functor -d . build           # typecheck (diagnostics are errors)
+functor -d . test            # run the inline expect tests, no window</pre>
           <p>
             <strong>Hot reload preserves the model.</strong> Under <code>develop</code> (and in
             the sandbox), saving an edit swaps the program under the <em>running</em> state: a
             bouncing ball keeps bouncing, mid-arc, with your new gravity. A broken edit keeps the
             old program running and shows the error. An edited <code>init</code> takes effect on
             restart, not on reload.
+          </p>
+          <p>
+            <a href="#projects">Projects and files</a> covers splitting a game across files and
+            every <code>functor.json</code> field; <a href="#testing">Tests and contracts</a> covers
+            <code>expect</code>.
           </p>
         </section>
 
@@ -422,8 +430,8 @@ functor -d . run native --entry server  # the same world, seen from the authorit
             <thead><tr><th>binding</th><th>shape</th><th></th></tr></thead>
             <tbody>
               <tr><td><code>init</code></td><td><code>{ … }</code></td><td>the initial model — a <em>value</em>, not a function</td></tr>
-              <tr><td><code>tick</code></td><td><code>(model, dt, tts) => model'</code></td><td>per-frame step; <code>dt</code> seconds since last frame, <code>tts</code> total time</td></tr>
-              <tr><td><code>draw</code></td><td><code>(model, tts) => Frame</code></td><td>pure frame description</td></tr>
+              <tr><td><code>tick</code></td><td><code>(model, dt, tts) => model'</code></td><td>the simulation step, at a <strong>fixed 60&nbsp;Hz</strong>: <code>dt</code> is a constant 1/60&nbsp;s, not the time since the last rendered frame; <code>tts</code> is total game time</td></tr>
+              <tr><td><code>draw</code></td><td><code>(model, tts) => Frame</code></td><td>pure frame description, once per rendered frame; an optional third parameter <code>alpha</code> interpolates between steps</td></tr>
               <tr><td><code>input</code></td><td><code>(model, key, isDown) => model'</code></td><td>optional; <code>key</code> is a <code>Key.t</code> variant such as <code>Key.W</code>, <code>Key.Up</code>, or <code>Key.Space</code> — key <em>repeats</em> arrive as <code>isDown = true</code>, so latch if you need edges</td></tr>
               <tr><td><code>sampledInput</code></td><td><code>(model, snapshot) => model'</code></td><td>optional; held levels plus deterministic pressed/released edges — one <code>Input.snapshot</code> immediately before every fixed step</td></tr>
               <tr><td><code>mouseMove</code></td><td><code>(model, x, y) => model'</code></td><td>optional; window pixels</td></tr>
@@ -454,6 +462,47 @@ functor -d . run native --entry server  # the same world, seen from the authorit
             return a 2-tuple <code>(model', effect)</code> to issue one-shot
             <a href="../docs/#api-effect">effects</a>.
           </p>
+          <h3>The fixed step: <code>tick</code> and <code>draw</code></h3>
+          <p>
+            <code>tick</code> does not run once per frame. The shell banks real time and spends
+            it in whole 1/60&nbsp;s steps, so a rendered frame runs <em>zero or more</em> ticks:
+            none on every other frame of a 120&nbsp;Hz display, two or more when a frame ran long. Every
+            one of them gets the same <code>dt</code>, on every shell. That is what makes a game
+            deterministic without an accumulator of its own — the same inputs replay to the same
+            model, whatever the display did.
+          </p>
+          <p>
+            A frame runs at most 8 steps; after a long stall the remaining backlog is dropped,
+            not replayed as a burst. The cases that hand <code>tick</code> a different
+            <code>dt</code> are all deliberate: the first frame may run one
+            zero-<code>dt</code> step so the model has ticked before the first
+            <code>draw</code>; <code>--fixed-time</code> pins every frame to
+            <code>dt = 0</code>; and a driven clock uses the step it was given — a
+            <a href="#debug-runtime">debug-runtime</a> <code>advance</code> its
+            <code>dts</code>, <code>--input-script</code> playback its
+            <code>--script-dt</code> (1/60&nbsp;s unless set).
+          </p>
+          <p>
+            <code>draw</code> runs once per rendered frame, so on a fast display a pose read
+            straight from the model holds for two frames. Give <code>draw</code> a third
+            parameter and it receives <code>alpha</code> in [0,&nbsp;1) — how far this frame sits
+            between the last step and the next. Keep the previous and current pose in the model
+            and draw between them:
+          </p>
+          <pre class="functor-lang">let tick = (model, dt, tts) =&gt;
+  { model with
+      prev: model.cur,
+      cur: model.cur |&gt; Vec3.add(Vec3.make(model.dx * dt, 0.0, 0.0)) }
+
+let draw = (model, tts, alpha) =&gt;
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 2.0, -6.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.cube() |&gt; Scene.translate(model.prev |&gt; Vec3.lerp(model.cur, alpha)))</pre>
+          <p>
+            <code>alpha</code> is exactly 0 while paused or stepped and under
+            <code>--fixed-time</code>, so captures never depend on the display.
+          </p>
+
           <h3>Sampled levels and edges: <code>sampledInput</code></h3>
           <p>
             <code>input</code> is event-oriented (including native key repeats).
@@ -482,12 +531,123 @@ functor -d . run native --entry server  # the same world, seen from the authorit
             recorded and replayed deterministically.
           </p>
           <p>
+            <strong>Gamepad and touch</strong> are two more fields of the same snapshot, each an
+            <code>Option</code>. <code>gamepad</code> is <code>Some</code> while a pad with
+            the standard mapping is connected (the first one, if several): sticks in −1..1 with up-positive <code>y</code>, triggers in 0..1, and
+            face buttons named by <em>position</em> (<code>south</code> is A on Xbox, Cross on
+            PlayStation). Values are raw — apply your own deadzone — and they are levels only, so
+            detect an edge by comparing against your model. <code>touch</code> is
+            <code>Some</code> wherever a touch surface exists, even while idle: the cue to show
+            touch controls. It carries <code>touches</code> (held contacts) plus one-step
+            <code>pressed</code> / <code>released</code> lists, in the mouse's coordinate space.
+          </p>
+          <pre class="functor-lang">let sampledInput = (model, snapshot: Input.snapshot) =&gt;
+  let model =
+    match snapshot.gamepad with
+    | Option.Some(pad) =&gt; { model with dx: pad.leftStick.x, firing: pad.south }
+    | Option.None =&gt; { model with dx: 0.0, firing: false }
+  in
+  match snapshot.touch with
+  | Option.Some(touch) =&gt; { model with taps: model.taps + List.length(touch.pressed) }
+  | Option.None =&gt; model</pre>
+          <p>
+            A browser hides a pad until one of its buttons is pressed. The web runtime reports
+            real touches; desktop has no touch hardware, so there touch arrives only by
+            <a href="#debug-runtime">injection</a>.
+          </p>
+          <p>
             <strong>Frame order:</strong> <code>sampledInput</code> → subscriptions →
             <code>update</code> → <code>tick</code>
-            → physics (fixed-step 60&nbsp;Hz) → <code>draw</code>. Physics reads in
+            → physics (the same fixed 60&nbsp;Hz step) → <code>draw</code>. Physics reads in
             <code>draw</code> see <em>this</em> frame's stepped world; reads in <code>tick</code>
             see the previous frame's — so on the very first frame declared bodies don't exist
             yet. Keep physics reads in <code>draw</code>.
+          </p>
+        </section>
+
+        <section id="projects">
+          <h2>Projects and files</h2>
+          <p>
+            A project is a directory: a <code>functor.json</code> manifest and the
+            <code>.fun</code> files beside it.
+          </p>
+
+          <h3>One file, one module</h3>
+          <p>
+            Every <code>.fun</code> file next to the entry is a module, named after the file with
+            its first letter capitalized — <code>pilot.fun</code> is <code>Pilot</code>. There is
+            nothing to import: a qualified name just resolves.
+          </p>
+          <pre class="functor-lang">// pilot.fun
+let start = { x: 0.0, fuel: 10.0 }
+let thrust = (dt, pilot) =&gt; { pilot with x: pilot.x + dt, fuel: pilot.fuel - dt }</pre>
+          <pre class="functor-lang">// game.fun — the entry
+let init = { pilot: Pilot.start }
+
+let tick = (model, dt, tts) =&gt;
+  { model with pilot: model.pilot |&gt; Pilot.thrust(dt) }</pre>
+          <p>
+            <code>open Pilot</code> at the top of a file brings its names in unqualified. Types
+            and constructors qualify the same way as values.
+          </p>
+          <ul>
+            <li>
+              <strong>Loading is eager and whole-program.</strong> Every sibling
+              <code>.fun</code> loads, typechecks, and evaluates with the project, referenced or
+              not — so a broken scratch file beside your game fails the build. Keep scratch files
+              in their own directory.
+            </li>
+            <li>
+              <strong>A file name must be an identifier.</strong> <code>my-notes.fun</code> is
+              skipped with a warning rather than loaded; rename it <code>my_notes.fun</code>.
+              A file may not take a built-in module's name (<code>scene.fun</code>,
+              <code>list.fun</code>) — that is a load error.
+            </li>
+            <li>
+              <strong>Files may not depend on each other in a cycle.</strong> The error names the
+              path (<code>Game → Util → Game</code>). Within one file, definitions are still
+              mutually visible.
+            </li>
+          </ul>
+          <p>
+            A file can also hold <em>inline</em> modules — <code>module Server { … }</code> — which
+            is how one file carries several roles: see
+            <a href="#multiplayer">Multiplayer</a>.
+          </p>
+
+          <h3><code>functor.json</code></h3>
+          <table>
+            <thead><tr><th>field</th><th>value</th><th></th></tr></thead>
+            <tbody>
+              <tr><td><code>language</code></td><td><code>"functor-lang"</code></td><td>required</td></tr>
+              <tr><td><code>entry</code></td><td>a <code>.fun</code> path</td><td>the program root; defaults to <code>game.fun</code></td></tr>
+              <tr><td><code>entries</code></td><td><code>{ role: … }</code></td><td>named roles in place of <code>entry</code> (declaring both is an error). <code>--entry</code> picks one by name; with none given it is <code>client</code>, or the only role</td></tr>
+              <tr><td><code>mouseCapture</code></td><td><code>true</code> / <code>false</code></td><td>whether the shell captures the mouse for relative input; defaults to <code>true</code></td></tr>
+              <tr><td><code>cursor</code></td><td><code>"visible"</code></td><td>keep the cursor visible and deliver absolute pointer positions; turns capture off, so it cannot be combined with <code>"mouseCapture": true</code></td></tr>
+            </tbody>
+          </table>
+          <p>
+            Each role in <code>entries</code> is either a path to its own entry file, or an
+            object naming a shared file:
+          </p>
+          <table>
+            <thead><tr><th>role key</th><th>value</th><th></th></tr></thead>
+            <tbody>
+              <tr><td><code>file</code></td><td>a <code>.fun</code> path</td><td>required in the object form</td></tr>
+              <tr><td><code>module</code></td><td>a capitalized name</td><td>the inline module whose members are this role's contract (<code>Server.init</code>, <code>Server.tick</code>, …)</td></tr>
+              <tr><td><code>prefix</code></td><td>an identifier</td><td>the older form: bindings resolve as <code>serverInit</code>, <code>serverTick</code>, …. A role takes <code>module</code> or <code>prefix</code>, not both</td></tr>
+              <tr><td><code>reverse</code></td><td>a list of ports</td><td>host ports <code>run vr</code> bridges to the headset with <code>adb reverse</code>; other shells ignore it</td></tr>
+            </tbody>
+          </table>
+          <pre class="shell">{ "language": "functor-lang",
+  "entries": {
+    "client": "client.fun",
+    "server": { "file": "world.fun", "module": "Server" }
+  },
+  "cursor": "visible" }</pre>
+          <p>
+            The CLI ignores top-level keys it does not know. An unknown key inside a role object
+            is an error.
           </p>
         </section>
 
@@ -869,6 +1029,54 @@ expect forall (x in Gen.float(-5.0, 5.0),
                v in Gen.float(-10.0, 10.0),
                dt in Gen.float(0.0, 0.1)) =>
   invariant(step({ x: x, v: v }, dt))</pre>
+
+          <h3>Running tests</h3>
+          <p>
+            Added to the two files from <a href="#projects">Projects and files</a>; the
+            parenthesized form is a multi-step test, a <code>let … in</code> chain that ends in
+            the assertion:
+          </p>
+          <pre class="functor-lang">// pilot.fun
+expect thrust(0.5, start).fuel == 9.5</pre>
+          <pre class="functor-lang">// game.fun
+expect tick(init, 0.5, 0.5).pilot.x == 0.5
+
+expect (
+  let m = tick(tick(init, 0.5, 0.5), 0.5, 1.0) in
+  Math.abs(m.pilot.fuel - 9.0) &lt; 0.001
+)</pre>
+          <p>Run them all with <code>test</code>:</p>
+          <pre class="shell">functor -d . test
+# 3 expect(s): 3 passed</pre>
+          <p>
+            It typechecks the project first, then evaluates every <code>expect</code> in the
+            entry and its sibling files under the real engine prelude, with no GPU and no game
+            loop. One failure does not stop the rest, and the exit code is non-zero if any
+            failed. A failed comparison reports where it is and both sides:
+          </p>
+          <pre class="shell">error: ./pilot.fun:5:1: expect failed: left == right — left: 9.5, right: 9
+  |
+5 | expect thrust(0.5, start).fuel == 9.0
+  | ^</pre>
+          <ul>
+            <li>
+              Tests are inert in a running game: <code>run</code> and <code>develop</code> never
+              evaluate them.
+            </li>
+            <li>
+              Floats compare exactly. For computed values, assert a tolerance with
+              <code>Math.abs(a - b) &lt; 0.001</code>.
+            </li>
+            <li>
+              A pipeline binds loosest, so parenthesize it before comparing:
+              <code>expect (xs |&gt; List.map(f)) == ys</code>.
+            </li>
+            <li>
+              Engine values such as a scene or a frame do not support <code>==</code>; assert on
+              the numbers and records you derive, or use <code>Scene.equals</code> /
+              <code>Frame.equals</code> over <code>draw</code>.
+            </li>
+          </ul>
         </section>
 
         <section id="agents">
@@ -1078,6 +1286,55 @@ connect_game { "url": "http://127.0.0.1:8123" }</pre>
           </p>
         </section>
 
+        <section id="debug-runtime">
+          <h2>The debug runtime</h2>
+          <p>
+            Underneath the MCP tools is a plain HTTP server inside the game process — usable from
+            <code>curl</code>, a test script, or any agent that can make a request.
+            <code>develop</code> starts it on <code>localhost:8077</code>; <code>run</code> takes
+            <code>--debug-port</code>. Port <code>0</code> asks the OS for a free one, and the
+            <code>[debug-server] listening on http://…</code> line reports the port actually
+            bound.
+          </p>
+          <pre class="shell">functor -d . run native --debug-port 8077 --headless   # no window, no GPU
+functor -d . run native --debug-port 8077 --hidden     # renders unseen, so /capture works</pre>
+          <p>Observe, pin the clock, act, step, read:</p>
+          <pre class="shell">H=localhost:8077
+curl -s $H/                    # the endpoint index
+curl -s $H/state               # frame, tts, input, and the model as JSON
+curl -s $H/scene               # what draw returned: camera, scene, lights
+
+curl -s -X POST $H/time  -d '{"type":"cancel"}'                      # pause here
+curl -s -X POST $H/input -d '{"type":"key","key":"D","down":true}'   # hold D
+curl -s -X POST $H/time  -d '{"type":"advance","dts":0.016667}'      # one step, then hold
+curl -s $H/state                                                     # until pending_steps is 0
+curl -s -X POST $H/time  -d '{"type":"resume"}'                      # follow the wall clock
+
+curl -s -X POST $H/capture -o frame.png                    # the next rendered frame
+curl -s -X POST $H/reload-source --data-binary @game.fun   # hot reload, model preserved</pre>
+          <p>
+            While the clock is pinned nothing advances on its own. <code>advance</code> answers
+            once the step is queued, so wait for <code>/state</code> to report
+            <code>pending_steps</code> 0; what you read then is the effect of that step
+            (<code>resume</code> drops steps still queued). Injected input is level state: a key stays down until you
+            release it. A broken <code>/reload-source</code> answers 400 with the error and
+            keeps the old program running.
+          </p>
+          <p>
+            <strong><code>--headless</code> has no pixels.</strong> <code>/capture</code>
+            answers 503 and <code>/state</code> reports a 0×0 <code>viewport</code> — yet the
+            pointer still has a logical 800×600 surface, reported as
+            <code>input.mouse.surface_width</code> / <code>surface_height</code>. Map injected
+            mouse positions against that surface, never against <code>viewport</code>.
+          </p>
+          <p>
+            The server binds localhost unless <code>--debug-bind</code> widens it, and has no
+            authentication. Every endpoint — rewind
+            and seek, frame telemetry, asset push, the wire format of each input — is in
+            <a href="https://github.com/tommy-xr/functor/blob/main/docs/debug-runtime.md">docs/debug-runtime.md</a>.
+          </p>
+        </section>
+
         <section id="api">
           <h2>Looking things up</h2>
           <p>
@@ -1151,6 +1408,25 @@ functor docs --format json         # the machine-readable shape</pre>
               <code>500ms</code> (the suffix must touch the digits, and
               <code>unit px = Px</code> declares one for your own brand). The same goes for
               render targets and physics tags — declare the value once and use it at every site.
+            </li>
+            <li>
+              <strong>"+X is right" is true of the world, not of the screen.</strong> The world
+              is Y-up and right-handed, so screen-right is <code>forward × up</code>: a camera
+              looking down +Z has world +X on its <em>left</em>, and one looking down −Z has it
+              on its right. <code>Camera3D.firstPerson</code> at yaw 0 looks down +Z, and
+              positive yaw turns left. Check which way the camera faces before laying a scene
+              out by "+X is right".
+            </li>
+            <li>
+              <strong>Cameras clip at 0.1 and 100 unless told otherwise.</strong>
+              <code>Camera3D.lookAt</code> and <code>firstPerson</code> both start with those
+              near and far planes, so a large world vanishes past 100 units. Pipe the camera
+              through <code>Camera3D.clip(near, far)</code>.
+            </li>
+            <li>
+              <strong>A frame is shaded by 8 lights at most.</strong>
+              <code>Frame.createLit</code> uses the first 8 lights of its list, ambient ones
+              included, and drops the rest without a warning. List the lights that matter first.
             </li>
             <li>
               <strong>Engine values are opaque.</strong> <code>&lt;Scene></code>,
