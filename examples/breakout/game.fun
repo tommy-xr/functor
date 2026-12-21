@@ -252,6 +252,17 @@ let tick = (model: Model, dt: float, tts: float): Model =>
           score: nextScore
       }
 
+// The model contract, checked live on every settled model: the paddle stays
+// in range, the ball inside the side walls and under the ceiling (it leaves
+// only through the bottom), and every point is a brick gone (40 × 100).
+let invariant = (model: Model): bool =>
+  Math.abs(model.paddleX) <= paddleLimit
+    && model.ball.x - ballRadius >= 0.0 - courtEdge
+    && model.ball.x + ballRadius <= courtEdge
+    && model.ball.y + ballRadius <= playfieldTop
+    && model.score + List.length(model.bricks) * 100.0 == columns * rows * 100.0
+    && model.lives >= 0.0 && model.lives <= 3.0
+
 let navy = Color.rgb(0.018, 0.025, 0.075)
 let panel = Color.rgb(0.035, 0.055, 0.13)
 let cyan = Color.rgb(0.18, 0.93, 1.0)
@@ -387,13 +398,31 @@ expect (
       { x: 0.0, y: paddleY, vx: 0.0, vy: -4.0 }) in
   bounced.vy == 4.0
 )
-expect (
-  let bounced =
-    stepWalls(
-      { x: courtEdge, y: 0.0, vx: 3.0, vy: 0.0 },
-      0.0) in
-  bounced.vx == -3.0
-)
+// Either side wall turns any ball heading into it back at the same speed.
+expect forall (speed in Gen.float(0.0, 12.0), side in [-1.0, 1.0]) =>
+  stepWalls({ x: side * courtEdge, y: 0.0, vx: side * speed, vy: 0.0 }, 0.0).vx
+    == 0.0 - side * speed
+expect invariant(init)
+// One frame from a sampled in-play ball and paddle keeps the contract.
+expect forall (x in Gen.float(ballRadius - courtEdge, courtEdge - ballRadius),
+               y in Gen.float(playfieldBottom, playfieldTop - ballRadius),
+               vx in Gen.float(-12.0, 12.0),
+               vy in Gen.float(-12.0, 12.0),
+               dt in Gen.float(0.0, 0.1),
+               paddleX in Gen.float(0.0 - paddleLimit, paddleLimit),
+               axis in [-1.0, 0.0, 1.0]) =>
+  invariant(tick({
+    init with
+      phase: Playing,
+      paddleX: paddleX,
+      moveAxis: axis,
+      ball: { x: x, y: y, vx: vx, vy: vy }
+  }, dt, 0.0))
+// So does losing the ball, down to the last life.
+expect forall (lives in [1.0, 2.0, 3.0], x in [-10.0, 0.0, 10.0]) =>
+  invariant(tick({
+    init with phase: Playing, lives: lives, ball: { x: x, y: -13.0, vx: 0.0, vy: -1.0 }
+  }, 1.0 / 60.0, 0.0))
 expect (
   let missed =
     {
