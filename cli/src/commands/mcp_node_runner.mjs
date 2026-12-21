@@ -287,7 +287,15 @@ function createGame() {
           type: "span_begin",
           id: span,
           method: "stepUntil",
-          args: { description: options.description ?? null, maxFrames, dts },
+          args: {
+            // Bounded text: the description is trace metadata, not data.
+            description:
+              options.description === undefined
+                ? null
+                : safeString(options.description, "<unprintable>").slice(0, 1024),
+            maxFrames,
+            dts,
+          },
         });
       }
       const end = (reason, error) => {

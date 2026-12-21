@@ -142,7 +142,7 @@ poll costs one entry rather than 1,201:
 
 ```json
 {
-  "seq": 2,
+  "seq": 5,
   "method": "stepUntil",
   "args": { "description": "the first enemy to spawn", "maxFrames": 120, "dts": 0.016 },
   "ok": true,
@@ -152,7 +152,7 @@ poll costs one entry rather than 1,201:
     "steps": 37,
     "simulated_s": 0.592,
     "calls": 75,
-    "last_seq": 76
+    "last_seq": 79
   },
   "result": {
     "frame": 42,
@@ -166,8 +166,9 @@ poll costs one entry rather than 1,201:
 }
 ```
 
-`seq`/`last_seq` bound the span's calls; `calls_executed` and the 25,000-call
-limit still count all of them. `reason` is `satisfied`, `exhausted`,
+`seq`/`last_seq` bound the span's calls (both `null` if the run ended before
+its first call); `calls_executed` and the 25,000-call limit still count all of
+them. The description is kept to its first 1,024 characters. `reason` is `satisfied`, `exhausted`,
 `predicate_threw`, or `error` (a failed underlying call, or a run that ended
 mid-poll); every reason but `satisfied` sets `ok: false` and an `error`, which
 for a failed call names its method and `seq`. `result` summarizes the last
@@ -212,7 +213,8 @@ observes one fixed frame at a time until the callback returns true. It requires
 a bounded `maxFrames` (default 600, maximum 10,000), uses a fixed `dts`
 (default 1/60 second), and throws a teaching error when exhausted. Its
 `trace` option is `"summary"` (default: one trace entry for the whole poll) or
-`"steps"` (one entry per `state`/`step` call); see below.
+`"steps"` (one entry per `state`/`step` call); see "Result and validation
+trace" above.
 
 Standalone TypeScript exposes the same `stepUntil`, `pressKey`, and `uiClick`
 helpers. Its binary HTTP transport can upload larger assets; the submitted-code

@@ -126,6 +126,8 @@ const MAX_NODE_CODE_BYTES: usize = 64 * 1024;
 /// Maximum one-line message accepted from or sent to the Node child. This is
 /// above an 8 MiB capture after base64 encoding.
 const MAX_NODE_PROTOCOL_LINE_BYTES: usize = 16 * 1024 * 1024;
+/// The SDK's default fixed step, as `game.step()` and `stepUntil` use.
+const DEFAULT_STEP_DTS: f64 = 1.0 / 60.0;
 /// Maximum SDK calls accepted from one submitted program. This is deliberately
 /// above `stepUntil`'s worst-case 20,001 base calls (initial state plus one
 /// step/state pair for each of 10,000 frames).
@@ -451,7 +453,10 @@ impl CodeInputRestore {
 
 impl CodeOutputBudget {
     fn retain_json(&mut self, value: &Value) -> Result<(), String> {
-        let bytes = json_encoded_len(value)?;
+        self.retain_text(json_encoded_len(value)?)
+    }
+
+    fn retain_text(&mut self, bytes: usize) -> Result<(), String> {
         self.retained_text_bytes = checked_output_total(
             self.retained_text_bytes,
             bytes,
@@ -530,6 +535,8 @@ struct PollSpan {
     trace_index: usize,
     method: String,
     args: Value,
+    /// Budget already charged for `args` at `SpanBegin`.
+    args_bytes: usize,
     started: Instant,
     first_seq: Option<usize>,
     last_seq: Option<usize>,
@@ -542,15 +549,39 @@ struct PollSpan {
 }
 
 impl PollSpan {
-    fn record(&mut self, seq: usize, method: &str, args: &[Value], result: Result<&Value, &str>) {
+    fn new(trace_index: usize, method: String, args: Value, args_bytes: usize) -> Self {
+        Self {
+            trace_index,
+            method,
+            args,
+            args_bytes,
+            started: Instant::now(),
+            first_seq: None,
+            last_seq: None,
+            calls: 0,
+            steps: 0,
+            simulated_s: 0.0,
+            terminal_state: Value::Null,
+            call_error: None,
+        }
+    }
+
+    /// Count a call before it runs, so an interrupted call is still counted.
+    fn note_call(&mut self, seq: usize) {
         self.first_seq.get_or_insert(seq);
         self.last_seq = Some(seq);
         self.calls += 1;
+    }
+
+    fn record(&mut self, seq: usize, method: &str, args: &[Value], result: Result<&Value, &str>) {
         match result {
             Ok(trace_result) => match method {
                 "step" => {
                     self.steps += 1;
-                    self.simulated_s += args.first().and_then(Value::as_f64).unwrap_or(1.0 / 60.0);
+                    self.simulated_s += args
+                        .first()
+                        .and_then(Value::as_f64)
+                        .unwrap_or(DEFAULT_STEP_DTS);
                 }
                 "state" => self.terminal_state = trace_result.clone(),
                 _ => {}
@@ -625,9 +656,14 @@ impl NodeCodeOutput {
                 span.method,
                 cause.map(|cause| format!(": {cause}")).unwrap_or_default()
             );
-            // Best effort: the final summary is bounded independently.
+            let args_bytes = span.args_bytes;
             let entry = span.entry(SpanReason::Error, Some(error));
-            let _ = self.output_budget.retain_json(&entry);
+            // Best effort: the run already failed or ended, and the final
+            // summary is serialized under the same bound regardless.
+            let _ = json_encoded_len(&entry).and_then(|bytes| {
+                self.output_budget
+                    .retain_text(bytes.saturating_sub(args_bytes))
+            });
             self.trace[index] = entry;
         }
     }
@@ -3579,21 +3615,12 @@ still be alive; stop an owned session, or restart both an attached runtime and t
                     if id == 0 || !span_ids.insert(id) {
                         return Err(format!("Node child reused invalid span id {id}"));
                     }
+                    // Charge the retained args now, so open spans stay bounded.
+                    let args_bytes = json_encoded_len(&args)?;
+                    output.output_budget.retain_text(args_bytes)?;
                     output.open_spans.insert(
                         id,
-                        PollSpan {
-                            trace_index: output.trace.len(),
-                            method,
-                            args,
-                            started: Instant::now(),
-                            first_seq: None,
-                            last_seq: None,
-                            calls: 0,
-                            steps: 0,
-                            simulated_s: 0.0,
-                            terminal_state: Value::Null,
-                            call_error: None,
-                        },
+                        PollSpan::new(output.trace.len(), method, args, args_bytes),
                     );
                     // Placeholder; `SpanEnd` (or `close_open_spans`) fills it.
                     output.trace.push(Value::Null);
@@ -3603,10 +3630,15 @@ still be alive; stop an owned session, or restart both an attached runtime and t
                         .open_spans
                         .remove(&id)
                         .ok_or_else(|| format!("Node child ended unknown span {id}"))?;
-                    let index = span.trace_index;
+                    let (index, args_bytes) = (span.trace_index, span.args_bytes);
                     let entry = span.entry(reason, error);
-                    output.output_budget.retain_json(&entry)?;
+                    let bytes = json_encoded_len(&entry)?;
+                    // Fill the slot before checking the budget: an over-budget
+                    // run fails visibly rather than leaving a null entry.
                     output.trace[index] = entry;
+                    output
+                        .output_budget
+                        .retain_text(bytes.saturating_sub(args_bytes))?;
                 }
                 NodeMessage::Call {
                     id,
@@ -3637,7 +3669,10 @@ state/step polling may"
                         ));
                     }
                     ensure_operation_active(target, operation_deadline)?;
-                    let trace_args = summarize_sdk_args(&method, &args);
+                    let sequence = output.calls_executed;
+                    if let Some(span) = span.and_then(|span| output.open_spans.get_mut(&span)) {
+                        span.note_call(sequence);
+                    }
                     let started = Instant::now();
                     let result = self
                         .execute_sdk_call(
@@ -3650,65 +3685,50 @@ state/step polling may"
                             &mut output.captures,
                             &mut output.output_budget,
                         )
-                        .await;
+                        .await
+                        .map_err(|error| truncate_chars(error, 16 * 1024));
                     let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-                    let sequence = output.calls_executed;
-                    if let Some(span) = span.and_then(|span| output.open_spans.get_mut(&span)) {
-                        span.record(
-                            sequence,
-                            &method,
-                            &args,
-                            result
-                                .as_ref()
-                                .map(|call| &call.trace_result)
-                                .map_err(String::as_str),
-                        );
-                    }
-                    let (trace, reply) = match result {
-                        Ok(call) => (
-                            serde_json::json!({
-                                "seq": sequence,
-                                "method": method,
-                                "args": trace_args,
-                                "ok": true,
-                                "elapsed_ms": elapsed_ms,
-                                "result": call.trace_result,
-                            }),
-                            serde_json::json!({
-                                "type": "result",
-                                "id": id,
-                                "ok": true,
-                                "value": call.value,
-                            }),
-                        ),
-                        Err(error) => {
-                            let error = truncate_chars(error, 16 * 1024);
-                            (
-                                serde_json::json!({
-                                    "seq": sequence,
-                                    "method": method,
-                                    "args": trace_args,
-                                    "ok": false,
-                                    "elapsed_ms": elapsed_ms,
-                                    "error": error,
-                                }),
-                                serde_json::json!({
-                                    "type": "result",
-                                    "id": id,
-                                    "ok": false,
-                                    "error": {
-                                        "name": "FunctorSdkError",
-                                        "message": error,
-                                    },
-                                }),
-                            )
+                    let outcome = result
+                        .as_ref()
+                        .map(|call| &call.trace_result)
+                        .map_err(String::as_str);
+                    if let Some(span) = span {
+                        // The helper's own polling folds into its span entry.
+                        if let Some(span) = output.open_spans.get_mut(&span) {
+                            span.record(sequence, &method, &args, outcome);
                         }
-                    };
-                    // A span's own calls were folded into it above.
-                    if span.is_none() {
+                    } else {
+                        let mut trace = serde_json::json!({
+                            "seq": sequence,
+                            "method": method,
+                            "args": summarize_sdk_args(&method, &args),
+                            "ok": outcome.is_ok(),
+                            "elapsed_ms": elapsed_ms,
+                        });
+                        match outcome {
+                            Ok(trace_result) => trace["result"] = trace_result.clone(),
+                            Err(error) => trace["error"] = error.into(),
+                        }
                         output.output_budget.retain_json(&trace)?;
                         output.trace.push(trace);
                     }
+                    let reply = match result {
+                        Ok(call) => serde_json::json!({
+                            "type": "result",
+                            "id": id,
+                            "ok": true,
+                            "value": call.value,
+                        }),
+                        Err(error) => serde_json::json!({
+                            "type": "result",
+                            "id": id,
+                            "ok": false,
+                            "error": {
+                                "name": "FunctorSdkError",
+                                "message": error,
+                            },
+                        }),
+                    };
                     write_node_message(stdin, &reply).await?;
                 }
             }
@@ -3803,7 +3823,7 @@ state/step polling may"
                     .first()
                     .map(|_| positive_f64_arg(method, args, 0))
                     .transpose()?
-                    .unwrap_or(1.0 / 60.0);
+                    .unwrap_or(DEFAULT_STEP_DTS);
                 *issued_advance = true;
                 let result = self.advance(target, dts, 1, operation_deadline).await;
                 // `advance` performs its own cleanup on a returned error. If
@@ -3826,7 +3846,7 @@ state/step polling may"
                     .get(1)
                     .map(|_| positive_f64_arg(method, args, 1))
                     .transpose()?
-                    .unwrap_or(1.0 / 60.0);
+                    .unwrap_or(DEFAULT_STEP_DTS);
                 if frames > 0 {
                     *issued_advance = true;
                     let result = self.advance(target, dts, frames, operation_deadline).await;
@@ -7645,6 +7665,10 @@ mod tests {
         assert_eq!(entry["result"]["frame"], 300);
         assert_eq!(entry["result"]["tts"], 150.0);
         assert_eq!(output.calls_executed, 601);
+        // Only the one summary entry (plus the return value) was charged.
+        let charged = super::json_encoded_len(entry).unwrap()
+            + super::json_encoded_len(&output.return_value).unwrap();
+        assert_eq!(output.output_budget.retained_text_bytes, charged);
     }
 
     #[tokio::test]
