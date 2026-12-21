@@ -153,3 +153,8 @@ jobs:
       # matches its snapshots, and MCP `init_game` takes every name.
       - name: Test project templates
         run: cargo test -p functor-cli --bin functor -- commands::init init_game init_dispatches
+
+      # `run_game_code_unsafe`'s stepUntil trace: the real Node runner against a
+      # fake runtime (Node is set up above).
+      - name: Test MCP stepUntil trace
+        run: cargo test -p functor-cli --bin functor -- step_until

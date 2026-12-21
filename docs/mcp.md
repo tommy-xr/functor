@@ -361,17 +361,25 @@ asset reload, rewind, and capture methods are available. Its
 `stepUntil(predicate, options)` helper checks current state, then advances one
 fixed frame at a time until an ordinary sync or async callback returns true. It
 defaults to 600 frames, caps `maxFrames` at 10,000, and throws a teaching error
-on exhaustion. `waitForState` polls a running game without advancing it. The
-child JSON protocol caps one decoded asset at 8 MiB; standalone SDK binary
-uploads may be larger.
+on exhaustion. Its polling is recorded as ONE trace entry (below); pass
+`trace: "steps"` to record each `state`/`step` call instead. `waitForState`
+polls a running game without advancing it. The child JSON protocol caps one
+decoded asset at 8 MiB; standalone SDK binary uploads may be larger.
 
 The child sends each SDK call to the Rust parent over reserved line-delimited
 stdout; ordinary stdout writes become captured logs. The parent performs the
 existing typed debug-runtime requests while holding the session's operation
 gate. The tool returns the function's
-JSON-serializable value, captured console logs, a structured trace of every SDK
-call that actually ran, capture metadata plus PNG image blocks, and either the
-fresh final state or its compact summary. For trusted automation, the trace is
+JSON-serializable value, captured console logs, a structured trace of the SDK
+calls that actually ran, capture metadata plus PNG image blocks, and either the
+fresh final state or its compact summary. A `stepUntil` poll appears as one
+`"method": "stepUntil"` entry, in call order, whose `polling` object gives the
+`reason` (`satisfied`, `exhausted`, `predicate_threw`, or `error`), fixed
+`steps` taken, `simulated_s`, underlying `calls`, and `last_seq`; `result`
+summarizes the last observed state and `error` explains any non-`satisfied`
+end. `calls_executed` still counts every underlying call, and SDK calls the
+predicate itself makes are recorded individually. Clients that parse per-step
+polling entries should pass `trace: "steps"`. For trusted automation, the trace is
 useful validation evidence: loops, branches, and dynamic polling appear as
 their concrete calls without inventing a second serialized plan language. It is
 not an attestation against hostile submitted code, which already has

@@ -242,6 +242,15 @@ try {
       automated.trace.every((entry) => typeof entry.elapsed_ms === "number"),
     "the result carries a structured trace of the SDK calls that actually ran",
   );
+  const polls = automated.trace.filter((entry) => entry.method === "stepUntil");
+  check(
+    polls.length === 1 &&
+      polls[0].ok === true &&
+      polls[0].polling?.reason === "satisfied" &&
+      polls[0].polling.calls === 1 + 2 * polls[0].polling.steps &&
+      typeof polls[0].result?.frame === "number",
+    "stepUntil's polling is one summarized trace entry",
+  );
   check(
     automated.logs?.some((entry) => entry.text === "counter proof 1") &&
       automated.logs?.some(
