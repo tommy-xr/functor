@@ -90,14 +90,12 @@ let cellsFor = (piece) =>
 let occupies = (board, x, y) =>
   board |> List.any((cell) => cell.x == x && cell.y == y)
 
+let inWell = (cell) =>
+  cell.x >= 0.0 && cell.x < boardWidth && cell.y >= 0.0 && cell.y < boardHeight
+
 let validPiece = (board, piece) =>
   cellsFor(piece)
-  |> List.all((cell) =>
-      cell.x >= 0.0 &&
-      cell.x < boardWidth &&
-      cell.y >= 0.0 &&
-      cell.y < boardHeight &&
-      not occupies(board, cell.x, cell.y))
+  |> List.all((cell) => inWell(cell) && not occupies(board, cell.x, cell.y))
 
 // Multiplication by five permutes all seven kinds before repeating. Starting
 // with O gives the opening well an immediately readable two-line solution.
@@ -327,6 +325,31 @@ let tick = (model, dt, tts) =>
     |> List.fold(
         (state, step) => gravityStep(interval, state),
         { model with fallTimer: elapsed })
+
+// The model contract, checked live on every settled model: settled cells stay
+// in the well, and a falling piece never overlaps them. (While clearing, or at
+// game over, `active` is the locked or blocked piece, so it may overlap.)
+let invariant = (model) =>
+  (model.board |> List.all(inWell)) &&
+  (model.phase != Playing || validPiece(model.board, model.active))
+
+expect invariant(init)
+
+// Every action, from every valid placement of every piece in the bottom six
+// rows, where pieces meet the opening stack.
+expect forall (kind in List.range(7.0),
+               rotation in List.range(4.0),
+               x in List.range(boardWidth),
+               y in List.range(6.0),
+               key in [Key.A, Key.D, Key.W, Key.Z, Key.S, Key.Space]) =>
+  let start = { fresh with active: { kind: kind, rotation: rotation, x: x, y: y } } in
+  not invariant(start) || invariant(handlePress(start, key))
+
+// A line clear keeps it too: hard-drop an O (x = 4 clears two rows), then tick
+// on both sides of the 0.32s clear flash.
+expect forall (x in List.range(boardWidth), dt in [0.1, 0.32]) =>
+  let start = { fresh with active: { kind: 1.0, rotation: 0.0, x: x, y: 8.0 } } in
+  not invariant(start) || invariant(tick(tick(hardDrop(start), dt, 0.0), dt, 0.0))
 
 let cellCenterX = (x) => boardLeft + 0.5 + x
 let cellCenterY = (y) => boardBottom + 0.5 + y
