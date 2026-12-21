@@ -284,7 +284,11 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// 53 adds the `switched` voice stage, and the toast's `doing`: the agent's
 /// step under `working`.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 53;
+///
+/// 54 adds the numbers of plain-number host values (`Vec3`, `Color`, `Angle`,
+/// `Duration`) beside their `$host` sigil in `model`. Additive: an earlier
+/// runtime emits the bare sigil.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 54;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
