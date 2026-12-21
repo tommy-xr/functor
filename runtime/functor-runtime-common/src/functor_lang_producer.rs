@@ -1093,6 +1093,14 @@ impl Reporter {
         self.log_repeating(frame_error_line(stage, &at, &err.message));
     }
 
+    /// [`Self::frame_error`] for an input hook, which runs between steps:
+    /// it counts toward the next step, so `failing` still shows it.
+    pub fn input_error(&mut self, stage: &str, err: &RunError) {
+        let at = self.source.position(err.span);
+        self.errors.record_between(stage, &at, &err.message);
+        self.log_repeating(frame_error_line(stage, &at, &err.message));
+    }
+
     /// Record + report an effect drain's report (an effect-result `update` or
     /// a tagger that raised, the drain cap). Its position is lost to the
     /// drain, so `at` is empty.

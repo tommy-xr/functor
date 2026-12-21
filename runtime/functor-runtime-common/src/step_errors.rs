@@ -27,8 +27,8 @@ pub struct StepErrors {
     /// Errors raised since the program loaded, repeats included. A reload or
     /// load starts over.
     pub count: u64,
-    /// The latest step (its draw included) raised one: the game is not
-    /// stepping, whatever `frame` and `stages` say.
+    /// The latest step (its draw included), or an input hook since, raised
+    /// one: the game is not stepping, whatever `frame` and `stages` say.
     pub failing: bool,
     /// The most recently raised distinct errors (at most [`KEPT`]), in the
     /// order first raised.
@@ -61,6 +61,8 @@ pub struct ErrorLog {
     raised: Vec<u64>,
     /// Errors raised since the latest step began (its draw included).
     this_step: u64,
+    /// Errors input hooks raised since then: the next step's.
+    between: u64,
     steps: u64,
     first_step_ok: Option<bool>,
     /// `/state.frame` of the latest step.
@@ -83,18 +85,29 @@ impl ErrorLog {
     pub fn begin_step(&mut self, frame: u64) {
         self.first_step_ok = self.first_step_ok();
         self.steps += 1;
-        if self.this_step == 0 {
+        if !self.failing() {
             // The step before ran clean: the next error begins a new run.
             self.run = None;
         }
-        self.this_step = 0;
+        self.this_step = std::mem::take(&mut self.between);
         self.frame = frame;
     }
 
     pub fn record(&mut self, entry: &str, at: &str, message: &str) {
+        self.this_step += 1;
+        self.keep(entry, at, message);
+    }
+
+    /// [`Self::record`] for an input hook, which runs between steps: it
+    /// counts toward the next step too, so the step after it still fails.
+    pub fn record_between(&mut self, entry: &str, at: &str, message: &str) {
+        self.between += 1;
+        self.keep(entry, at, message);
+    }
+
+    fn keep(&mut self, entry: &str, at: &str, message: &str) {
         let frame = self.frame;
         self.count += 1;
-        self.this_step += 1;
         let same = |e: &StepError| e.entry == entry && e.at == at && e.message == message;
         let i = match self.kept.iter().position(same) {
             Some(i) => {
@@ -126,9 +139,10 @@ impl ErrorLog {
         }
     }
 
-    /// The latest step (its draw included) raised an error.
+    /// The latest step (its draw included), or an input hook since, raised
+    /// an error.
     pub fn failing(&self) -> bool {
-        self.this_step > 0
+        self.this_step > 0 || self.between > 0
     }
 
     /// While failing, the error that began it.
@@ -245,6 +259,19 @@ mod tests {
         let tick = &state.last[0];
         assert_eq!((tick.entry.as_str(), tick.frame, tick.count), ("tick", 2, 2));
         assert_eq!((state.last[1].entry.as_str(), state.last[1].frame), ("draw", 2));
+    }
+
+    #[test]
+    fn an_input_error_between_steps_fails_the_next() {
+        let mut log = ErrorLog::default();
+        log.begin_step(1);
+        log.record_between("input", "game.fun:4:1", "bad key");
+        assert!(log.failing());
+        log.begin_step(2);
+        assert!(log.failing(), "the step it fed");
+        assert_eq!(log.failing_error().unwrap().entry, "input");
+        log.begin_step(3);
+        assert!(!log.failing());
     }
 
     #[test]

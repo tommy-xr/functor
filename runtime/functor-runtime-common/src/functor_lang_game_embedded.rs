@@ -814,8 +814,6 @@ impl FunctorLangEmbeddedGame {
         self.next.clear();
         self.last_frame = empty_frame();
         self.reporter.reset();
-        // A load: no `reload.last` describes it.
-        self.reporter.note_untracked();
         // A reset is a cold start: the model is `init` again and the world was
         // removed, so re-prime it (a hot reload deliberately does NOT — there
         // the world, like the model, survives).
@@ -940,6 +938,8 @@ plays until it lands",
                 self.path = files[0].0.clone();
                 self.sources = files;
                 self.reset_in(loaded);
+                // A load: no `reload.last` describes it.
+                self.reporter.note_untracked();
                 self.loaded_role = self.role.clone();
                 Ok(format!(
                     "loaded {} in {:.0} ms ({:.1} ms on the frame thread; model initialized)",
@@ -1108,6 +1108,8 @@ impl GameProducer for FunctorLangEmbeddedGame {
         self.sources = files.to_vec();
         self.path = files[0].0.clone();
         self.reset_in(loaded);
+        // A load: no `reload.last` describes it.
+        self.reporter.note_untracked();
         self.loaded_role = self.role.clone();
         let status = format!(
             "loaded {} ({} file(s)) from pushed project in {:.2}ms (model initialized)",
@@ -1263,7 +1265,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
         let args = vec![self.model.clone(), key_value, Value::Bool(is_down)];
         match self.session.call(self.names.input, args, &mut FunctorHost) {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.input, &err),
+            Err(err) => self.reporter.input_error(self.names.input, &err),
         }
         // Buffer the raw event for the frame-indexed input log (T6b): flushed
         // into the recorder by `record_frame`, replayed by the forward-step.
@@ -1285,7 +1287,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             .call(self.names.mouse_move, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_move, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_move, &err),
         }
         self.next
             .push(Entry::Input(crate::RecordedInput::MouseMove { x, y }));
@@ -1301,7 +1303,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             .call(self.names.mouse_wheel, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_wheel, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_wheel, &err),
         }
         self.next
             .push(Entry::Input(crate::RecordedInput::MouseWheel { delta }));
@@ -1323,7 +1325,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             .call(self.names.mouse_button, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_button, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_button, &err),
         }
         self.next
             .push(Entry::Input(crate::RecordedInput::MouseButton {
