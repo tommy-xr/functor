@@ -925,6 +925,21 @@ pub fn head_locked_transform(fov: [f32; 4], eye_in_head: TrackingPose) -> Matrix
         * Matrix4::from_translation(cgmath::vec3(0.0, -0.18, -1.0))
 }
 
+/// A [`card`] over a `width`×`height` framebuffer: top centre, a body line
+/// 1.8% of the height tall, narrowed to fit the width.
+pub fn screen_transform(shapes: &[Shape], width: u32, height: u32) -> Matrix4<f32> {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    let (card_w, card_h) = match shapes.first() {
+        Some(Shape::Rect { rect: [_, _, cw, ch], .. }) => (*cw, *ch),
+        _ => (0.0, 0.0),
+    };
+    // Pixels per metre.
+    let px = (0.9 * h).min(0.95 * w / card_w.max(1e-6));
+    let center_y = h - 0.04 * h - card_h * px / 2.0;
+    Matrix4::from_translation(cgmath::vec3(0.0, 2.0 * center_y / h - 1.0, 0.0))
+        * Matrix4::from_nonuniform_scale(2.0 * px / w, 2.0 * px / h, 0.0)
+}
+
 /// The overlay's GL program, font atlas and current mesh.
 pub struct LinkOverlayPainter {
     program: ShaderProgram,
@@ -1106,6 +1121,20 @@ impl LinkOverlayPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_card_sits_top_centre_within_the_width() {
+        let shapes = card(&[Line { text: "GAME ERROR".into(), size: HEADING, color: PINK }]);
+        let Shape::Rect { rect: [x, y, w, h], .. } = shapes[0] else { panic!("a card's ground") };
+        for (width, height) in [(1600, 1200), (300, 1200)] {
+            let t = screen_transform(&shapes, width, height);
+            let at = |px: f32, py: f32| t * cgmath::vec4(px, py, 0.0, 1.0);
+            let (top_left, bottom_right) = (at(x, y + h), at(x + w, y));
+            assert!((top_left.y - 0.92).abs() < 1e-4, "{top_left:?}");
+            assert!((top_left.x + bottom_right.x).abs() < 1e-4, "centred");
+            assert!(bottom_right.x <= 0.95 + 1e-4, "within the width: {bottom_right:?}");
+        }
+    }
 
     fn xr(menu: bool, a: bool, b: bool) -> XrInputSnapshot {
         let mut xr = XrInputSnapshot::default();

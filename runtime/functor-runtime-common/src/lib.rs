@@ -121,6 +121,7 @@ mod shader;
 pub mod shadow;
 pub mod passthrough_room;
 pub mod skybox;
+pub mod step_errors;
 pub mod room_occlusion;
 pub mod surface_grid;
 mod shader_program;

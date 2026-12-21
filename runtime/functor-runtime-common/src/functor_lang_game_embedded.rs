@@ -938,6 +938,8 @@ plays until it lands",
                 self.path = files[0].0.clone();
                 self.sources = files;
                 self.reset_in(loaded);
+                // A load: no `reload.last` describes it.
+                self.reporter.note_untracked();
                 self.loaded_role = self.role.clone();
                 Ok(format!(
                     "loaded {} in {:.0} ms ({:.1} ms on the frame thread; model initialized)",
@@ -1106,6 +1108,8 @@ impl GameProducer for FunctorLangEmbeddedGame {
         self.sources = files.to_vec();
         self.path = files[0].0.clone();
         self.reset_in(loaded);
+        // A load: no `reload.last` describes it.
+        self.reporter.note_untracked();
         self.loaded_role = self.role.clone();
         let status = format!(
             "loaded {} ({} file(s)) from pushed project in {:.2}ms (model initialized)",
@@ -1261,7 +1265,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
         let args = vec![self.model.clone(), key_value, Value::Bool(is_down)];
         match self.session.call(self.names.input, args, &mut FunctorHost) {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.input, &err),
+            Err(err) => self.reporter.input_error(self.names.input, &err),
         }
         // Buffer the raw event for the frame-indexed input log (T6b): flushed
         // into the recorder by `record_frame`, replayed by the forward-step.
@@ -1283,7 +1287,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             .call(self.names.mouse_move, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_move, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_move, &err),
         }
         self.next
             .push(Entry::Input(crate::RecordedInput::MouseMove { x, y }));
@@ -1299,7 +1303,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             .call(self.names.mouse_wheel, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_wheel, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_wheel, &err),
         }
         self.next
             .push(Entry::Input(crate::RecordedInput::MouseWheel { delta }));
@@ -1321,7 +1325,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             .call(self.names.mouse_button, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_button, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_button, &err),
         }
         self.next
             .push(Entry::Input(crate::RecordedInput::MouseButton {
@@ -1401,7 +1405,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             Err(err) => {
                 let rendered = self.reporter.render_frame_error(self.names.draw, &err);
                 self.platform.set_draw_overlay(Some(&rendered));
-                self.reporter.report_once(rendered);
+                self.reporter.frame_error(self.names.draw, &err);
             }
         }
         // One frame of the `Scene.memo` clock: evicts sites `draw` stopped using.
@@ -1528,6 +1532,10 @@ impl GameProducer for FunctorLangEmbeddedGame {
 
     fn model_revision(&self) -> u64 {
         self.model_revision
+    }
+
+    fn step_errors(&self) -> Option<&crate::step_errors::ErrorLog> {
+        Some(self.reporter.errors())
     }
 
     /// The paused-inspector trace (visual-debugger PR2b), same contract and
@@ -2065,6 +2073,85 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         let ft = frame_time(0.1, 0.016);
         game.tick(ft.clone());
         let _ = game.render(ft); // still renders under the old program
+    }
+
+    /// A reload whose code wants a field the kept model lacks fails every
+    /// step: `/state.errors` and the reload's first step say so, and a fix
+    /// clears them.
+    #[test]
+    fn a_reload_that_outgrows_the_kept_model_reports_its_step_errors() {
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), BOOT.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("boot scene loads");
+        let step = |game: &mut FunctorLangEmbeddedGame, i: u32| {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render(ft);
+        };
+        for i in 1..=2 {
+            step(&mut game, i);
+        }
+        let errors = || game.step_errors().unwrap().state();
+        assert_eq!((errors().count, errors().failing), (0, false));
+
+        let grown = BOOT
+            .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 0.0 }")
+            .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
+        game.reload_source(&grown).expect("the push loads");
+        for i in 3..=5 {
+            step(&mut game, i);
+        }
+        let log = game.step_errors().unwrap();
+        let state = log.state();
+        assert!(state.failing, "{state:?}");
+        assert_eq!(state.count, 3, "one a step");
+        let tick = &state.last[0];
+        assert_eq!(tick.entry, "tick");
+        assert!(tick.at.starts_with("game.fun:4:"), "{tick:?}");
+        assert!(tick.message.contains("scroll"), "{tick:?}");
+        assert_eq!((tick.count, tick.frame), (3, game.state_frame().unwrap()));
+        assert_eq!(log.first_step_ok(), Some(false));
+        assert_eq!(log.failing_error().map(|e| e.entry.as_str()), Some("tick"));
+
+        let fixed = grown.replace("scroll: model.scroll", "scroll: 0.0");
+        game.reload_source(&fixed).expect("the fix loads");
+        for i in 6..=7 {
+            step(&mut game, i);
+        }
+        let log = game.step_errors().unwrap();
+        assert_eq!((log.state().count, log.state().failing), (0, false));
+        assert_eq!(log.first_step_ok(), Some(true));
+        assert_eq!(log.failing_error(), None);
+    }
+
+    /// An effect-result `update` that fails every step is a step error too,
+    /// though the drain loses its position.
+    #[test]
+    fn a_failing_effect_result_update_is_a_step_error() {
+        let source = BOOT
+            .replace(
+                "let tick = (model, dt, tts) => { spin: model.spin + dt }",
+                "type Msg =\n  | Got(r: float)\n\
+let tick = (model, dt, tts) => (model, Effect.random(Got))\n\
+let update = (model, msg) =>\n  match msg with\n  | Got(r) => { spin: model.scroll }",
+            );
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), source)],
+            Box::new(NativePlatform),
+        )
+        .expect("loads");
+        for i in 1..=2 {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render(ft);
+        }
+        let state = game.step_errors().unwrap().state();
+        assert!(state.failing, "{state:?}");
+        let error = &state.last[0];
+        assert_eq!((error.entry.as_str(), error.at.as_str()), ("effects", ""), "{error:?}");
+        assert!(error.message.contains("scroll"), "{error:?}");
     }
 
     #[test]

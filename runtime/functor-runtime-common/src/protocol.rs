@@ -760,6 +760,12 @@ pub trait GameProducer {
         0
     }
 
+    /// The program's step errors (`/state.errors`, the shells' error card).
+    /// `None` for producers that don't keep them.
+    fn step_errors(&self) -> Option<&crate::step_errors::ErrorLog> {
+        None
+    }
+
     /// Whether anyone sees the shell's frames: a visible window, a capture
     /// run, or a client streaming a hidden one. A producer that fetches its
     /// frames from elsewhere (the mirror) fetches only while watched.

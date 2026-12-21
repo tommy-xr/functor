@@ -1558,7 +1558,8 @@ fn service_debug_request(
                     model_revision: g.model_revision(),
                     pending_net: functor_runtime_common::net::inbound_pending(),
                     http: functor_runtime_common::net::http_stats(),
-                    reload,
+                    reload: reload.with_first_step(g.step_errors()),
+                    errors: g.step_errors().map(|errors| errors.state()),
                     clock: functor_runtime_common::protocol::clock_state(g, paused, paused_by),
                     viewport: debug_server::RuntimeViewport::new(width, height),
                     views: vec![debug_server::RuntimeView::new("main", width, height)],
@@ -2789,6 +2790,7 @@ Escape releases while captured"
         let mut reload = ReloadIndicator::default();
         // Built on the first reload's frame.
         let mut reload_painter: Option<ReloadIndicatorPainter> = None;
+        let mut error_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
         let mut fused_room_mirror = functor_runtime_common::sim_driver::FusedRoomMirror::default();
         // The request that woke a quiet session (see `quiet`), answered on
         // this frame or, if something changed its picture first, the next.
@@ -4557,6 +4559,24 @@ Escape again to quit"
                     (fb_width as u32, fb_height as u32),
                     scene_context.output_srgb_encode(),
                 );
+            }
+            // While the game's steps fail, the error that began it, over
+            // everything (and in captures): a failing game otherwise keeps
+            // showing its last good frame.
+            if let Some(error) = &snapshot.step_error {
+                use functor_runtime_common::link_overlay::{card, screen_transform, LinkOverlayPainter};
+                let shapes = card(&functor_runtime_common::step_errors::lines(error));
+                let size = (fb_width as u32, fb_height as u32);
+                error_painter
+                    .get_or_insert_with(|| LinkOverlayPainter::new(&gl, shader_version))
+                    .draw(
+                        &gl,
+                        &shapes,
+                        1.0,
+                        screen_transform(&shapes, size.0, size.1),
+                        size,
+                        scene_context.output_srgb_encode(),
+                    );
             }
 
             if let Some(capture_path) = &args.capture_frame {

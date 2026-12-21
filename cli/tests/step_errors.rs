@@ -1,0 +1,163 @@
+//! `GET /state.errors` and `reload.last.first_step_ok` end to end through the
+//! real binary, headless: a push whose `tick` reads a field the kept model
+//! lacks fails every step, and `/state` says so; a fix clears it, and a file
+//! edit's reload or a load is no push's.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const GAME: &str = r#"
+let init = { spin: 0.0 }
+let tick = (model, dt: float, tts: float) => { spin: model.spin + dt }
+let draw = (model, tts: float) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 3.0, -6.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+
+/// The runtime, killed (and its project removed) on drop.
+struct Session(Child, std::path::PathBuf);
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+        let _ = std::fs::remove_dir_all(&self.1);
+    }
+}
+
+/// Start the game headless; its debug port.
+fn launch() -> (Session, u16) {
+    let dir = std::env::temp_dir().join(format!("functor-step-errors-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("functor.json"),
+        r#"{"language":"functor-lang","entry":"game.fun"}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("game.fun"), GAME).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_functor"))
+        .arg("-d")
+        .arg(&dir)
+        .args(["run", "native", "--headless", "--debug-port", "0"])
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut session = Session(child, dir);
+    // Keep draining stderr after the port, or the next log line hits a closed pipe.
+    let mut lines = BufReader::new(session.0.stderr.take().unwrap()).lines();
+    let port = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            let rest = line.split("listening on http://127.0.0.1:").nth(1)?.to_string();
+            rest.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().ok()
+        })
+        .expect("debug server port on stderr");
+    std::thread::spawn(move || lines.for_each(drop));
+    (session, port)
+}
+
+fn http(port: u16, method: &str, path: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.0\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(head.contains(" 200 "), "{method} {path}: {response}");
+    body.to_string()
+}
+
+fn state(port: u16) -> serde_json::Value {
+    serde_json::from_str(&http(port, "GET", "/state?model=0", "")).unwrap()
+}
+
+/// Run `n` paused steps and wait for them.
+fn step(port: u16, n: u32) {
+    http(
+        port,
+        "POST",
+        "/time",
+        &format!(r#"{{"type":"advance","dts":0.016,"frames":{n}}}"#),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while state(port)["pending_steps"].as_u64() != Some(0) {
+        assert!(Instant::now() < deadline, "{n} steps never ran");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn push(port: u16, source: &str) {
+    let body = serde_json::json!([["game.fun", source]]).to_string();
+    http(port, "POST", "/reload-project", &body);
+}
+
+#[test]
+fn state_reports_a_failing_tick_and_the_reload_that_caused_it() {
+    let (session, port) = launch();
+    http(port, "POST", "/time", r#"{"type":"set","tts":0}"#);
+    step(port, 2);
+    let s = state(port);
+    assert_eq!(s["errors"], serde_json::json!({ "count": 0, "failing": false, "last": [] }));
+
+    // The kept model has no `scroll`.
+    let grown = GAME
+        .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 0.0 }")
+        .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
+    push(port, &grown);
+    step(port, 1);
+    let s = state(port);
+    assert_eq!(s["reload"]["last"]["first_step_ok"], false, "one step settles it: {}", s["reload"]);
+    step(port, 2);
+    let s = state(port);
+    let errors = &s["errors"];
+    assert_eq!(errors["failing"], true, "{errors}");
+    assert_eq!(errors["count"], 3, "{errors}");
+    let tick = &errors["last"][0];
+    assert_eq!(tick["entry"], "tick", "{tick}");
+    assert!(tick["at"].as_str().unwrap().contains("game.fun:3:"), "{tick}");
+    assert!(tick["message"].as_str().unwrap().contains("scroll"), "{tick}");
+    assert_eq!(tick["frame"], s["frame"], "raised by the latest step");
+    assert_eq!(s["reload"]["last"]["ok"], true, "the code swapped in");
+    assert_eq!(s["reload"]["last"]["first_step_ok"], false, "{}", s["reload"]);
+
+    let fixed = grown.replace("scroll: model.scroll", "scroll: 0.0");
+    push(port, &fixed);
+    step(port, 1);
+    let s = state(port);
+    assert_eq!(s["errors"], serde_json::json!({ "count": 0, "failing": false, "last": [] }));
+    assert_eq!(s["reload"]["last"]["first_step_ok"], true, "{}", s["reload"]);
+
+    // A file-watch reload replaces the pushed program: no push describes it.
+    let revision = s["clock"]["program_revision"].clone();
+    std::fs::write(session.1.join("game.fun"), GAME.replace("spin + dt", "spin + 2.0 * dt")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while state(port)["clock"]["program_revision"] == revision {
+        assert!(Instant::now() < deadline, "the file edit never reloaded");
+        step(port, 1);
+    }
+    step(port, 2);
+    let s = state(port);
+    assert_eq!(s["errors"]["failing"], false, "{}", s["errors"]);
+    assert_eq!(s["reload"]["last"]["ok"], true, "{}", s["reload"]);
+    assert!(s["reload"]["last"].get("first_step_ok").is_none(), "{}", s["reload"]);
+
+    // So does a load.
+    push(port, &fixed);
+    step(port, 1);
+    assert_eq!(state(port)["reload"]["last"]["first_step_ok"], true);
+    let body = serde_json::json!([["game.fun", GAME]]).to_string();
+    http(port, "POST", "/load-project", &body);
+    step(port, 1);
+    let s = state(port);
+    assert!(s["reload"]["last"].get("first_step_ok").is_none(), "{}", s["reload"]);
+}

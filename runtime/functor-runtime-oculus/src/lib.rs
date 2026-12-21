@@ -1206,7 +1206,8 @@ fn service_debug_request(
                     model_revision: g.model_revision(),
                     pending_net: functor_runtime_common::net::inbound_pending(),
                     http: functor_runtime_common::net::http_stats(),
-                    reload,
+                    reload: reload.with_first_step(g.step_errors()),
+                    errors: g.step_errors().map(|errors| errors.state()),
                     clock: functor_runtime_common::protocol::clock_state(g, paused, paused_by),
                     viewport: RuntimeViewport::new(width, height),
                     views,
@@ -2760,6 +2761,13 @@ images cannot be posed"
         // The desktop hears it too: its kind, then its lines.
         let said = kind.into_iter().map(str::to_string).chain(status_lines.into_iter().flatten()).collect();
         debug.tell_desktop(said, Instant::now());
+        // While the game's steps fail, the error that began it, where the
+        // status card shows (and when it doesn't): the last good frame
+        // otherwise keeps rendering as if the game ran.
+        let status = status.or_else(|| {
+            let error = snapshot.step_error.as_ref()?;
+            Some((functor_runtime_common::step_errors::lines(error), 1.0))
+        });
         let panel = match (panel, status, tracked_center) {
             (None, Some((lines, alpha)), Some(head)) => {
                 let shapes = card(&lines);

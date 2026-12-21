@@ -700,7 +700,14 @@ ms: number,
 /**
  * `/state.rendered_frames` when it settled.
  */
-rendered_frame: number, };
+rendered_frame: number, 
+/**
+ * Whether the running program's first step after the swap (with any
+ * draw before it) raised no error (v55, `/state.errors`). Omitted until
+ * that step has run, for a rejected reload, and once a file-watch reload
+ * or a load replaces the pushed program.
+ */
+first_step_ok?: boolean, };
 
 /**
  * What the indicator draws.
@@ -794,6 +801,12 @@ http: HttpStats,
  * because a pre-v35 runtime omits it.
  */
 reload: ReloadState, 
+/**
+ * The game's step errors (v55): what its entry points raised since the
+ * program loaded, and whether the latest step raised one. Omitted by
+ * producers that don't keep them.
+ */
+errors?: StepErrors, 
 /**
  * The clock and its recorded history (v37). `default` because a pre-v37
  * runtime omits it.
@@ -1041,6 +1054,48 @@ stage: string, stage_us: number,
  * e.g. `POST /capture`.
  */
 during: Array<string>, };
+
+/**
+ * One distinct error in [`StepErrors::last`].
+ */
+export type StepError = { 
+/**
+ * What raised it: an entry point (`tick`, `draw`, `sampledInput`, …), a
+ * handler (`http response`, `ui event tagger`, …) or `effects`.
+ */
+entry: string, 
+/**
+ * `path:line:col`; empty when unknown (an effect drain's report).
+ */
+at: string, message: string, 
+/**
+ * `/state.frame` of the step that last raised it.
+ */
+frame: number, 
+/**
+ * Times raised.
+ */
+count: number, };
+
+/**
+ * `/state.errors` (v55).
+ */
+export type StepErrors = { 
+/**
+ * Errors raised since the program loaded, repeats included. A reload or
+ * load starts over.
+ */
+count: number, 
+/**
+ * The latest step (its draw included), or an input hook since, raised
+ * one: the game is not stepping, whatever `frame` and `stages` say.
+ */
+failing: boolean, 
+/**
+ * The most recently raised distinct errors (at most [`KEPT`]), in the
+ * order first raised.
+ */
+last: Array<StepError>, };
 
 /**
  * An agent's stance (D34), as the desktop reports it.

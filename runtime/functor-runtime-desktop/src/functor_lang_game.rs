@@ -999,6 +999,10 @@ program plays until it lands"
     fn finish_reload(&mut self, result: Result<Loaded, String>, started: Instant) {
         let result = result.map(|loaded| {
             let swapped = self.swap_in_reporting(loaded);
+            // No push waits on it: the file watch's.
+            if self.load_waiters.is_empty() {
+                self.reporter.note_untracked();
+            }
             format!(
                 "reloaded {} off the frame thread in {:.0}ms ({swapped})",
                 self.path,
@@ -1040,6 +1044,7 @@ program plays until it lands"
             Ok(Reloaded::Now(loaded)) => {
                 let (reused, values) = reuse_counts(&loaded.reuse, &loaded.sources);
                 self.swap_in(*loaded);
+                self.reporter.note_untracked();
                 Ok(format!(
                     "data changed: {what} → reloaded in {:.0} ms (reused {reused} of {values})",
                     started.elapsed().as_secs_f64() * 1000.0
@@ -1390,6 +1395,7 @@ impl Game for FunctorLangGame {
             }
             Ok(Reloaded::Now(loaded)) => {
                 let swapped = self.swap_in_reporting(*loaded);
+                self.reporter.note_untracked();
                 events::emit(RuntimeEvent::HotReload {
                     ok: true,
                     message: format!(
@@ -1531,6 +1537,8 @@ impl Game for FunctorLangGame {
         self.pushed_project = Some(files.to_vec());
         self.pushed_entry = None;
         self.reset_in(loaded);
+        // A load: no `reload.last` describes it.
+        self.reporter.note_untracked();
         self.stamp = project_stamp(&self.path);
         let status = format!(
             "loaded {} ({} file(s)) from pushed project in {:.2}ms (model initialized)",
@@ -1736,7 +1744,7 @@ impl Game for FunctorLangGame {
         journal_push(self.names.input, &args, Provenance::Input);
         match self.session.call(self.names.input, args, &mut FunctorHost) {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.input, &err),
+            Err(err) => self.reporter.input_error(self.names.input, &err),
         }
         // Buffer the raw event for the frame-indexed input log (T6b): flushed
         // into the recorder by `record_frame`, replayed by the forward-step.
@@ -1761,7 +1769,7 @@ impl Game for FunctorLangGame {
             .call(self.names.mouse_move, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_move, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_move, &err),
         }
         self.next.push(Entry::Input(
             functor_runtime_common::RecordedInput::MouseMove { x, y },
@@ -1779,7 +1787,7 @@ impl Game for FunctorLangGame {
             .call(self.names.mouse_wheel, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_wheel, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_wheel, &err),
         }
         self.next.push(Entry::Input(
             functor_runtime_common::RecordedInput::MouseWheel { delta },
@@ -1803,7 +1811,7 @@ impl Game for FunctorLangGame {
             .call(self.names.mouse_button, args, &mut FunctorHost)
         {
             Ok(returned) => self.ctx().absorb(returned),
-            Err(err) => self.reporter.frame_error(self.names.mouse_button, &err),
+            Err(err) => self.reporter.input_error(self.names.mouse_button, &err),
         }
         self.next.push(Entry::Input(
             functor_runtime_common::RecordedInput::MouseButton { button, is_down },
@@ -2021,6 +2029,10 @@ impl Game for FunctorLangGame {
 
     fn model_revision(&self) -> u64 {
         self.model_revision
+    }
+
+    fn step_errors(&self) -> Option<&functor_runtime_common::step_errors::ErrorLog> {
+        Some(self.reporter.errors())
     }
 
     /// The paused-inspector trace (visual-debugger PR2). When NOT paused, a
