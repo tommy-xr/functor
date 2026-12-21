@@ -309,6 +309,59 @@ fn route_visible_pointer_position(
     }
 }
 
+/// Captured cursor positions as one continuous virtual stream. GLFW re-seeds
+/// its disabled-mode cursor at the real pointer on every recapture, so raw
+/// positions jump by however far the pointer moved while released; this
+/// carries the delivered position across instead. Identity until a recapture.
+#[derive(Default)]
+struct CapturedPointer {
+    /// Last delivered position; `None` before the first captured sample.
+    pos: Option<(f64, f64)>,
+    /// The raw position `pos` corresponds to (re-seeded at each capture).
+    raw: (f64, f64),
+}
+
+impl CapturedPointer {
+    /// Capture (re)acquired with GLFW's cursor at `raw`.
+    fn capture(&mut self, raw: (f64, f64)) {
+        self.raw = raw;
+    }
+
+    /// Rebase a raw captured sample into the game's position.
+    fn sample(&mut self, x: f64, y: f64) -> (i32, i32) {
+        let pos = match self.pos {
+            Some((px, py)) => (px + x - self.raw.0, py + y - self.raw.1),
+            None => (x, y),
+        };
+        self.pos = Some(pos);
+        self.raw = (x, y);
+        // Floor, not truncate: the virtual stream can cross zero.
+        (pos.0.floor() as i32, pos.1.floor() as i32)
+    }
+}
+
+/// Every capture boundary goes through here so the captured pointer is
+/// re-seeded whenever GLFW's is.
+fn set_cursor_captured(
+    window: &mut glfw::Window,
+    cursor_captured: &mut bool,
+    pointer: &mut CapturedPointer,
+    capture: bool,
+) {
+    if capture {
+        window.set_cursor_mode(glfw::CursorMode::Disabled);
+        // Disabled mode reports GLFW's freshly seeded virtual cursor, which
+        // the next CursorPos is relative to — so the first real move counts.
+        // Already disabled, GLFW does not re-seed and the stream is continuous.
+        if !*cursor_captured {
+            pointer.capture(window.get_cursor_pos());
+        }
+    } else {
+        window.set_cursor_mode(glfw::CursorMode::Normal);
+    }
+    *cursor_captured = capture;
+}
+
 /// The window's overlay pointer, threaded into `POST /input` so injected pointer
 /// input follows the window's routing: a `mouse_move` also moves the pointer the
 /// overlays (game UI, webview, scrubber) see, and a left press an overlay wanted
@@ -2616,6 +2669,7 @@ Escape releases while captured"
         let mut last_detached_cursor: Option<(f64, f64)> = None;
         let mut debug_held_keys = HashSet::new();
         let mut cursor_captured = false;
+        let mut captured_pointer = CapturedPointer::default();
         let mut escape_armed = false;
 
         use glfw::Context;
@@ -2881,8 +2935,12 @@ then restart the runner"
                             touch_levels.as_ref(),
                         );
                     }
-                    window.set_cursor_mode(glfw::CursorMode::Normal);
-                    cursor_captured = false;
+                    set_cursor_captured(
+                        &mut window,
+                        &mut cursor_captured,
+                        &mut captured_pointer,
+                        false,
+                    );
                     last_detached_cursor = None;
                     escape_armed = false;
                     eprintln!("[runner] captured mouse hooks were removed — cursor released");
@@ -3004,8 +3062,12 @@ then restart the runner"
                                     touch_levels.as_ref(),
                                 );
                             }
-                            window.set_cursor_mode(glfw::CursorMode::Normal);
-                            cursor_captured = false;
+                            set_cursor_captured(
+                                &mut window,
+                                &mut cursor_captured,
+                                &mut captured_pointer,
+                                false,
+                            );
                             escape_armed = true;
                             if detached_camera.is_detached() {
                                 eprintln!(
@@ -3058,21 +3120,18 @@ Escape again to quit"
                             );
                         }
                         if !hidden {
-                            if scrubber_visible {
-                                window.set_cursor_mode(glfw::CursorMode::Normal);
-                                cursor_captured = false;
-                            } else if args.emulate_xr {
-                                window.set_cursor_mode(glfw::CursorMode::Normal);
-                                cursor_captured = false;
-                            } else if (game_mouse_capture && caps.uses_captured_mouse_input)
-                                || detached_camera.is_detached()
-                            {
-                                window.set_cursor_mode(glfw::CursorMode::Disabled);
-                                cursor_captured = true;
+                            let capture = !scrubber_visible
+                                && !args.emulate_xr
+                                && ((game_mouse_capture && caps.uses_captured_mouse_input)
+                                    || detached_camera.is_detached());
+                            set_cursor_captured(
+                                &mut window,
+                                &mut cursor_captured,
+                                &mut captured_pointer,
+                                capture,
+                            );
+                            if capture {
                                 last_detached_cursor = None;
-                            } else {
-                                window.set_cursor_mode(glfw::CursorMode::Normal);
-                                cursor_captured = false;
                             }
                         }
                         escape_armed = false;
@@ -3116,8 +3175,12 @@ Escape again to quit"
                                 } else if (game_mouse_capture && caps.uses_captured_mouse_input)
                                     || detached_camera.is_detached()
                                 {
-                                    window.set_cursor_mode(glfw::CursorMode::Disabled);
-                                    cursor_captured = true;
+                                    set_cursor_captured(
+                                        &mut window,
+                                        &mut cursor_captured,
+                                        &mut captured_pointer,
+                                        true,
+                                    );
                                     last_detached_cursor = None;
                                     // Entering free-look: blur any focused
                                     // webview field. The recapturing click
@@ -3364,8 +3427,12 @@ Escape again to quit"
                         // Hand the pointer back when the window loses focus
                         // (cmd-tab to the editor). Captured projects recapture
                         // on a later click; visible projects remain free.
-                        window.set_cursor_mode(glfw::CursorMode::Normal);
-                        cursor_captured = false;
+                        set_cursor_captured(
+                            &mut window,
+                            &mut cursor_captured,
+                            &mut captured_pointer,
+                            false,
+                        );
                         last_detached_cursor = None;
                         debug_held_keys.clear();
                         escape_armed = false;
@@ -3412,6 +3479,11 @@ Escape again to quit"
                         if cursor_captured && detached_camera.is_detached() =>
                     {
                         detached_camera.zoom(y as f32);
+                    }
+                    // Motion while input is pinned is not delivered; follow it
+                    // so resuming doesn't deliver it all as one jump.
+                    glfw::WindowEvent::CursorPos(x, y) if cursor_captured && ignore_user_input => {
+                        captured_pointer.capture((x, y));
                     }
                     _ if ignore_user_input => {}
                     // While a webview field is focused, key presses drive the
@@ -3477,7 +3549,7 @@ Escape again to quit"
                     // not the game).
                     glfw::WindowEvent::CursorPos(x, y) if cursor_captured => {
                         mouse_pos = (x as i32, y as i32);
-                        game_mouse_pos = mouse_pos;
+                        game_mouse_pos = captured_pointer.sample(x, y);
                         sim.mouse_move(game_mouse_pos.0, game_mouse_pos.1)
                     }
                     glfw::WindowEvent::Scroll(_, y)
@@ -3903,8 +3975,12 @@ Escape again to quit"
             if detached_camera.is_detached() && !detached_camera.is_compatible(&frame) {
                 detached_camera.reattach();
                 last_detached_cursor = None;
-                window.set_cursor_mode(glfw::CursorMode::Normal);
-                cursor_captured = false;
+                set_cursor_captured(
+                    &mut window,
+                    &mut cursor_captured,
+                    &mut captured_pointer,
+                    false,
+                );
             }
 
             // The camera actually viewed/heard: a shell-owned debug snapshot
@@ -4329,16 +4405,24 @@ Escape again to quit"
                     if detached_camera.is_detached() {
                         detached_camera.reattach();
                         last_detached_cursor = None;
-                        window.set_cursor_mode(glfw::CursorMode::Normal);
-                        cursor_captured = false;
+                        set_cursor_captured(
+                            &mut window,
+                            &mut cursor_captured,
+                            &mut captured_pointer,
+                            false,
+                        );
                     } else if camera_detachable
                         && clock.pending_frames() == 0
                         && clock.pending_steps() == 0
                     {
                         if detached_camera.detach(&frame) {
                             last_detached_cursor = None;
-                            window.set_cursor_mode(glfw::CursorMode::Disabled);
-                            cursor_captured = true;
+                            set_cursor_captured(
+                                &mut window,
+                                &mut cursor_captured,
+                                &mut captured_pointer,
+                                true,
+                            );
                         } else {
                             eprintln!(
                                 "[runner] debug camera unavailable: the authored camera is invalid"
@@ -4566,8 +4650,12 @@ Escape again to quit"
                                 if !detached_camera.is_detached() {
                                     last_detached_cursor = None;
                                     if cursor_captured {
-                                        window.set_cursor_mode(glfw::CursorMode::Normal);
-                                        cursor_captured = false;
+                                        set_cursor_captured(
+                                            &mut window,
+                                            &mut cursor_captured,
+                                            &mut captured_pointer,
+                                            false,
+                                        );
                                     }
                                 }
                                 break;
@@ -4984,6 +5072,72 @@ mod tests {
             false,
         ));
         assert_eq!(game_mouse_pos, (30, 40));
+    }
+
+    #[test]
+    fn captured_pointer_is_raw_until_a_recapture() {
+        let mut p = CapturedPointer::default();
+        p.capture((400.0, 300.0));
+        assert_eq!(p.sample(400.0, 300.0), (400, 300));
+        assert_eq!(p.sample(410.0, 295.0), (410, 295));
+    }
+
+    #[test]
+    fn recapture_continues_from_the_last_delivered_position() {
+        let mut p = CapturedPointer::default();
+        p.capture((400.0, 300.0));
+        assert_eq!(p.sample(410.0, 300.0), (410, 300));
+        // Released, the pointer travels far; GLFW re-seeds there on recapture.
+        p.capture((1200.0, 50.0));
+        // The first real move after recapture is kept, with no jump.
+        assert_eq!(p.sample(1203.0, 52.0), (413, 302));
+        assert_eq!(p.sample(1203.0, 52.0), (413, 302));
+    }
+
+    #[test]
+    fn repeated_recaptures_stay_continuous() {
+        let mut p = CapturedPointer::default();
+        p.capture((0.0, 0.0));
+        assert_eq!(p.sample(5.0, 5.0), (5, 5));
+        for seed in [(900.0, 900.0), (-40.0, 7.0), (900.0, 900.0)] {
+            p.capture(seed);
+            // A recapture with no motion delivers nothing new.
+            let (x, y) = p.sample(seed.0, seed.1);
+            assert_eq!((x, y), (5, 5));
+        }
+        p.capture((10.0, 10.0));
+        assert_eq!(p.sample(9.5, 11.5), (4, 6));
+    }
+
+    #[test]
+    fn captured_pointer_floors_across_zero() {
+        let mut p = CapturedPointer::default();
+        p.capture((0.0, 0.0));
+        assert_eq!(p.sample(0.5, 0.5), (0, 0));
+        assert_eq!(p.sample(-0.5, -0.5), (-1, -1));
+    }
+
+    #[test]
+    fn motion_followed_while_pinned_is_not_delivered_on_resume() {
+        let mut p = CapturedPointer::default();
+        p.capture((0.0, 0.0));
+        assert_eq!(p.sample(10.0, 10.0), (10, 10));
+        // Pinned: samples only move the baseline.
+        p.capture((300.0, 10.0));
+        assert_eq!(p.sample(301.0, 10.0), (11, 10));
+    }
+
+    #[test]
+    fn visible_pointer_position_stays_absolute() {
+        let mut game_mouse_pos = (0, 0);
+        assert!(route_visible_pointer_position(
+            &mut game_mouse_pos,
+            visible_cursor_position(1200.7, 50.2),
+            true,
+            false,
+            false,
+        ));
+        assert_eq!(game_mouse_pos, (1200, 50));
     }
 
     #[test]
