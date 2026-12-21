@@ -721,9 +721,9 @@ pub fn toast_card(toast: &VoiceToast, conversation: bool) -> Vec<Line> {
 }
 
 /// The paused marker's lines: `PAUSED` while the game clock holds, and why
-/// when an agent's tools hold it. `None` while the clock runs. It stays as
-/// long as the pause does, and gives its place to the pairing card, the open
-/// panel and the toast.
+/// when an agent's tools or a failed `invariant` hold it. `None` while the
+/// clock runs. It stays as long as the pause does, and gives its place to the
+/// pairing card, the open panel and the toast.
 pub fn paused_lines(paused: bool, by: Option<PausedBy>) -> Option<Vec<Line>> {
     let line = |text: &str, size, color| Line {
         text: text.to_string(),
@@ -731,8 +731,10 @@ pub fn paused_lines(paused: bool, by: Option<PausedBy>) -> Option<Vec<Line>> {
         color,
     };
     let mut out = vec![line("PAUSED", HEADING, CYAN)];
-    if by == Some(PausedBy::Agent) {
-        out.push(line("Agent is checking its change", BODY, WHITE));
+    match by {
+        Some(PausedBy::Agent) => out.push(line("Agent is checking its change", BODY, WHITE)),
+        Some(PausedBy::Invariant) => out.push(line("Invariant failed", BODY, WHITE)),
+        _ => {}
     }
     paused.then_some(out)
 }
@@ -1727,6 +1729,10 @@ mod tests {
         assert_eq!(
             texts(true, Some(PausedBy::Agent)),
             Some(vec!["PAUSED".to_string(), "Agent is checking its change".to_string()])
+        );
+        assert_eq!(
+            texts(true, Some(PausedBy::Invariant)),
+            Some(vec!["PAUSED".to_string(), "Invariant failed".to_string()])
         );
         for by in [Some(PausedBy::User), Some(PausedBy::Start), None] {
             assert_eq!(texts(true, by), Some(vec!["PAUSED".to_string()]), "{by:?}");

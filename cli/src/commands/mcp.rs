@@ -2001,7 +2001,9 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// Runtime state JSON: `frame`, `tts`, `pending_steps`, viewports, the
     /// sampled `input`, and the game model — `model` is the structured,
     /// parseable JSON view (the thing to read); `model_debug` is the
-    /// human-facing `Debug` text.
+    /// human-facing `Debug` text. `invariant` (`{frame, message}`) is the
+    /// latest settled `invariant` failure and the frame it was observed in; it
+    /// paused the clock unless the clock was already pinned.
     #[tool]
     async fn get_state(
         &self,

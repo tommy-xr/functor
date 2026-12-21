@@ -776,6 +776,22 @@ pub trait GameProducer {
         None
     }
 
+    /// `/state.invariant`: the game's latest settled `invariant` failure.
+    /// `None` for producers without the hook.
+    fn invariant_violation(&self) -> Option<crate::debug_protocol::InvariantViolation> {
+        None
+    }
+
+    /// Settled `invariant` failures since launch, never reset. A shell pauses
+    /// its clock when this rises ([`crate::GameClock::pause_on_invariant`]).
+    fn invariant_failures(&self) -> u64 {
+        0
+    }
+
+    /// End a frame that rendered nothing: settle a pending `invariant` failure
+    /// as `render_at` would, so the shell can read the count.
+    fn settle_invariant(&mut self) {}
+
     /// The paused-inspector trace (visual-debugger PR2): the wire-contract JSON
     /// for the last real frame's entry-point invocations, replayed on demand
     /// while paused (the debug server's `GET /trace`). `paused` is the shell's

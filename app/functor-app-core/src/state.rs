@@ -1438,7 +1438,10 @@ fn set_playing(state: &mut AppState, playing: Option<u64>) {
 /// plays again, as the agent's `step` left it paused. A pause the runtime
 /// puts down to someone else is theirs, and stays.
 fn play_again(state: &mut AppState, playing: Option<u64>, commands: &mut Vec<Command>) {
-    let theirs = matches!(paused_by(state), Some(PausedBy::User | PausedBy::Start));
+    let theirs = matches!(
+        paused_by(state),
+        Some(PausedBy::User | PausedBy::Start | PausedBy::Invariant)
+    );
     if playing.is_some() && state.session.as_ref().map(|s| s.id) == playing && !theirs {
         transport_call(state, TransportCall::Resume, commands);
     }
@@ -5318,6 +5321,7 @@ pub(crate) mod tests {
             (None, vec![&TransportCall::Resume]),
             (Some(PausedBy::User), vec![]),
             (Some(PausedBy::Start), vec![]),
+            (Some(PausedBy::Invariant), vec![]),
         ] {
             let s = with_session(1, Some(9), running(Some(3)));
             let (s, _) = update(s, new_task("hi"));

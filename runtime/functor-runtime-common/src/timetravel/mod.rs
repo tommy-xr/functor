@@ -568,6 +568,12 @@ impl SceneRecorder {
         self.rendered_frame
     }
 
+    /// The frame shown, numbered as `/state`'s `frame`: 0 before the first
+    /// record.
+    pub fn shown_frame(&self) -> u64 {
+        self.current_scene_frame().map_or(0, |f| f + 1)
+    }
+
     /// Record the settled `model`, the world's current fixed frame, and the
     /// render clock `tts` for this rendered frame. Call at the end of `tick`
     /// only when the sim advanced (`dts > 0`) — a paused frame would pile up

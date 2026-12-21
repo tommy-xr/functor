@@ -501,6 +501,26 @@ touch?: TouchSnapshot, };
  */
 export type InstanceUploads = { count: number, bytes: number, };
 
+/**
+ * `GET /state`'s `invariant` (v56): the latest settled failure of the
+ * game's `invariant` hook.
+ */
+export type InvariantViolation = { 
+/**
+ * The frame the failure was observed in, numbered as `frame` (what
+ * `POST /seek` takes): the recorded step it happened during, or the
+ * frame shown when no step recorded it (a zero-delta bootstrap,
+ * `--fixed-time`, input between steps). A failing `init` names frame
+ * 0, the bootstrap, which `POST /seek` can't reach. That frame's model
+ * may hold again: an input can break the model and the same step's
+ * `tick` repair it.
+ */
+frame: number, 
+/**
+ * The report: the failing model, or the hook's error.
+ */
+message: string, };
+
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
 /**
@@ -670,7 +690,7 @@ camera?: SensorStreamState, };
 /**
  * Who paused the clock (v52).
  */
-export type PausedBy = "agent" | "user" | "start";
+export type PausedBy = "agent" | "user" | "start" | "invariant";
 
 /**
  * `GET /state`'s `pointer` (v45): whether the game takes the mouse captured
@@ -936,7 +956,16 @@ link?: DeviceLinkState,
 /**
  * The session this one mirrors (`--mirror`, v44). Omitted otherwise.
  */
-mirror?: MirrorState, };
+mirror?: MirrorState, 
+/**
+ * The game's latest settled `invariant` failure (v56), not the first.
+ * A hot reload keeps it while the new program still defines `invariant`
+ * and the report was a failing model (an erroring or deleted hook is
+ * forgotten), unless it recomputes a scrubbed history; a project load
+ * clears it; a branch or rewind before its frame drops it and re-arms.
+ * Omitted without one.
+ */
+invariant?: InvariantViolation, };
 
 /**
  * One rendered view. Desktop reports one `main` view; stereo XR reports one

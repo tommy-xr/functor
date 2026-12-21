@@ -642,6 +642,7 @@ impl FunctorLangEmbeddedGame {
     /// stored closures rebound, for the status line.
     fn swap_in(&mut self, loaded: Loaded) -> (usize, Option<(usize, f64)>) {
         let retry_tts_before_reload = self.prev_tts;
+        let generation = self.recorder.generation();
         let (live_model_was_safe, delta_dropped) = self.recorder.prepare_reload(
             &mut self.model,
             &mut self.physics_rt,
@@ -649,6 +650,8 @@ impl FunctorLangEmbeddedGame {
             self.has_physics,
             &mut self.prev_tts,
         );
+        // Reloading while scrubbed may branch from the scrubbed frame.
+        let branched = self.recorder.generation() != generation;
         if delta_dropped {
             self.next.clear();
             self.deferred_queries.clear();
@@ -755,6 +758,8 @@ impl FunctorLangEmbeddedGame {
         self.options
             .reload(loaded.config, loaded.settings, &mut self.reporter);
         self.reporter.reset();
+        self.ctx()
+            .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
         // The shell may have hidden the draw-error overlay out-of-band during
         // the reload; reset the platform's dedupe shadow so the reloaded
         // program's first draw re-shows it if that program's `draw` still errors.
@@ -814,6 +819,7 @@ impl FunctorLangEmbeddedGame {
         self.next.clear();
         self.last_frame = empty_frame();
         self.reporter.reset();
+        self.reporter.forget_invariant();
         // A reset is a cold start: the model is `init` again and the world was
         // removed, so re-prime it (a hot reload deliberately does NOT — there
         // the world, like the model, survives).
@@ -1150,7 +1156,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
     }
 
     fn state_frame(&self) -> Option<u64> {
-        Some(self.recorder.current_scene_frame().map_or(0, |f| f + 1))
+        Some(self.recorder.shown_frame())
     }
 
     fn scene_frame_range(&self) -> Option<(u64, u64)> {
@@ -1365,6 +1371,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
     }
 
     fn render_at(&mut self, frame_time: FrameTime, alpha: f32) -> Frame {
+        self.settle_invariant();
         if let Some(Loading { job, screen: Some(screen), .. }) = &mut self.loading {
             screen.advance(job.progress());
             return screen.frame(frame_time.tts as f64);
@@ -1536,6 +1543,18 @@ impl GameProducer for FunctorLangEmbeddedGame {
 
     fn step_errors(&self) -> Option<&crate::step_errors::ErrorLog> {
         Some(self.reporter.errors())
+    }
+
+    fn invariant_violation(&self) -> Option<crate::debug_protocol::InvariantViolation> {
+        self.reporter.invariant().cloned()
+    }
+
+    fn invariant_failures(&self) -> u64 {
+        self.reporter.invariant_failures()
+    }
+
+    fn settle_invariant(&mut self) {
+        self.reporter.settle_invariant_shown(&self.recorder);
     }
 
     /// The paused-inspector trace (visual-debugger PR2b), same contract and
@@ -2028,6 +2047,130 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         game.reload_project(&files(2.0)).expect("reloads");
         assert!(!same(&data, &global(&game, "Level.data")), "the file it read changed");
         assert!(matches!(global(&game, "size"), Value::Number(n) if n == 4.0), "and its readers");
+    }
+
+    /// A hot reload keeps the recorded `invariant` failure (the model
+    /// survives it, so it is the same failure); a project load drops it.
+    #[test]
+    fn a_hot_reload_keeps_the_invariant_failure_and_a_project_load_drops_it() {
+        let broken = format!("{BOOT}\nlet invariant = (model) => false\n");
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), broken.clone())],
+            Box::new(NativePlatform),
+        )
+        .expect("loads");
+        let step = |game: &mut FunctorLangEmbeddedGame| game.tick(frame_time(0.016, 0.016));
+        step(&mut game);
+        let failure = game.invariant_violation().expect("recorded");
+        assert_eq!(failure.frame, 1);
+        assert_eq!(game.invariant_failures(), 1);
+        game.reload_source(&broken.replace("model.spin + dt", "model.spin + dt + dt"))
+            .expect("reloads");
+        assert_eq!(game.invariant_violation(), Some(failure.clone()), "a hot reload keeps it");
+        step(&mut game);
+        assert_eq!(game.invariant_failures(), 1, "still broken: no new failure to pause on");
+        game.load_project(&[("game.fun".to_string(), broken)]).expect("loads");
+        assert_eq!(game.invariant_violation(), None, "a project load drops it");
+        step(&mut game);
+        assert_eq!(game.invariant_failures(), 2, "the new program's failure counts");
+    }
+
+    fn embedded(source: &str) -> FunctorLangEmbeddedGame {
+        FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), source.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("loads")
+    }
+
+    /// A reload drops a failure the edit may have fixed: one reported by an
+    /// erroring hook (so the fixed hook's verdict reports), or by a hook the
+    /// edit deleted.
+    #[test]
+    fn a_reload_forgets_an_erroring_or_deleted_invariant() {
+        let erroring = format!("{BOOT}\nlet invariant = (model) => model.missing > 0.0\n");
+        let mut game = embedded(&erroring);
+        game.tick(frame_time(0.016, 0.016));
+        assert_eq!(game.invariant_failures(), 1);
+        let fixed = format!("{BOOT}\nlet invariant = (model) => false\n");
+        game.reload_source(&fixed).expect("reloads");
+        assert_eq!(game.invariant_violation(), None);
+        game.tick(frame_time(0.032, 0.016));
+        assert_eq!(game.invariant_failures(), 2, "the fixed hook's failure reports");
+        assert!(game.invariant_violation().unwrap().message.contains("failed"));
+        game.reload_source(BOOT).expect("reloads");
+        assert_eq!(game.invariant_violation(), None, "no hook, no failure");
+    }
+
+    /// A reload while scrubbed over a history it can't keep (a closure in the
+    /// model) branches from the scrubbed frame: before the failure it drops
+    /// and re-arms it; at or after it, it keeps it.
+    #[test]
+    fn a_reload_while_scrubbed_branches_the_invariant_failure_with_the_history() {
+        let source = "let init = { n: 0.0, f: (x) => x }\n\
+            let tick = (model, dt, tts) => { model with n: model.n + 1.0 }\n\
+            let invariant = (model) => model.n < 3.0\n\
+            let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        for (seek, failures, kept) in [(0, 2, false), (3, 1, true)] {
+            let mut game = embedded(source);
+            for i in 1..=4 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016)); // fails at 3
+            }
+            game.seek_scene_to(seek).expect("seeks");
+            let generation = game.scene_timeline_generation();
+            game.reload_source(&format!("{source}// edited\n")).expect("reloads");
+            assert_ne!(game.scene_timeline_generation(), generation, "the reload branched");
+            assert_eq!(game.invariant_violation().is_some(), kept, "seek {seek}");
+            for i in 5..=6 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+            }
+            assert_eq!(game.invariant_failures(), failures, "seek {seek}");
+            assert_eq!(game.invariant_violation().map(|v| v.frame), Some(3), "seek {seek}");
+        }
+    }
+
+    /// A reload while scrubbed over plain data replays the history under the
+    /// edit: the old failure is forgotten, and the replayed model decides
+    /// whether resuming reports one.
+    #[test]
+    fn a_counterfactual_reload_forgets_the_invariant_failure() {
+        let source = "let init = { n: 0.0 }\n\
+            let tick = (model, dt, tts) => { model with n: model.n + 1.0 }\n\
+            let invariant = (model) => model.n < 3.0\n\
+            let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        for (seek, failures) in [(1, 2), (2, 1)] {
+            let mut game = embedded(source);
+            for i in 1..=4 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016)); // fails at 3
+            }
+            game.seek_scene_to(seek).expect("seeks");
+            let status = game.reload_source(&format!("{source}// edited\n")).expect("reloads");
+            assert!(status.contains("history recomputed"), "a counterfactual replay: {status}");
+            assert_eq!(game.invariant_violation(), None, "seek {seek}");
+            for i in 5..=6 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+            }
+            // Before the failure, resuming enters it again; at it, it is held.
+            assert_eq!(game.invariant_failures(), failures, "seek {seek}");
+        }
+    }
+
+    /// A failure reported by an erroring hook that later held is still the
+    /// error's record, so a reload drops it.
+    #[test]
+    fn a_reload_drops_an_error_record_once_the_hook_held() {
+        let source = format!(
+            "{BOOT}\nlet invariant = (model) => if model.spin > 0.02 then true else model.missing > 0.0\n"
+        );
+        let mut game = embedded(&source);
+        game.tick(frame_time(0.016, 0.016)); // errors
+        game.tick(frame_time(0.032, 0.016)); // holds
+        assert_eq!(game.invariant_failures(), 1);
+        assert!(game.invariant_violation().is_some());
+        game.reload_source(&format!("{source}// edited\n")).expect("reloads");
+        assert_eq!(game.invariant_violation(), None);
     }
 
     #[test]

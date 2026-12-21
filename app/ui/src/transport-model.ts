@@ -67,6 +67,8 @@ export function pausedLabel(transport: Transport): string | null {
       return "Paused by the agent";
     case "start":
       return "Paused at start";
+    case "invariant":
+      return "Paused: invariant failed";
     default:
       return "Paused";
   }

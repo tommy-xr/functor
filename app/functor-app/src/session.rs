@@ -1068,6 +1068,7 @@ fn parse_state(body: &str) -> Result<Polled, String> {
                 Some("agent") => Some(PausedBy::Agent),
                 Some("user") => Some(PausedBy::User),
                 Some("start") => Some(PausedBy::Start),
+                Some("invariant") => Some(PausedBy::Invariant),
                 _ => None,
             },
             recorded: recorded["oldest"]

@@ -1608,6 +1608,7 @@ fn service_debug_request(
                     frame_stats,
                     link: None,
                     mirror: g.mirror_state(),
+                    invariant: g.invariant_violation(),
                 });
             });
         }
@@ -1671,6 +1672,7 @@ fn service_debug_request(
             sim.queue_terrain_requests(scene_context);
             if result.is_ok() {
                 clock.restart();
+                clock.seen_invariant_failures(sim.call(|g| g.invariant_failures()));
                 *frame_count = 0;
             }
             let _ = resp.send(result);
@@ -2107,6 +2109,7 @@ fn run_headless(
                 false,
             )
             .expect("an inline frame always yields a snapshot");
+        clock.pause_on_invariant(snapshot.invariant_failures);
         scene_context.queue_terrain_requests(std::mem::take(&mut snapshot.terrain_requests));
         dispatch_net_ws(&mut snapshot, &net_tx, &http_client, &mut ws_manager);
         mic.dispatch(&mut snapshot);
@@ -3706,6 +3709,7 @@ Escape again to quit"
             };
             if let Some(mut fresh) = fresh {
                 caps = fresh.caps;
+                clock.pause_on_invariant(fresh.invariant_failures);
                 feedback |= !fresh.preload_commands.is_empty() || fresh.terrain_pending;
                 preloads.append(&mut fresh.preload_commands);
                 scene_context.queue_terrain_requests(std::mem::take(&mut fresh.terrain_requests));

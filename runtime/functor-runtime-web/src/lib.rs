@@ -1758,6 +1758,8 @@ async fn run_async() -> Result<(), JsValue> {
             }
 
             let mut frame: Frame = game.render_at(frame_time.clone(), alpha);
+            // After render: it settles any failure no recorded step took.
+            clock.pause_on_invariant(game.invariant_failures());
             scene_context.set_environment_depth_source(
                 functor_runtime_common::environment_depth::EnvironmentDepthSource::stand_in(
                     game.config(),
