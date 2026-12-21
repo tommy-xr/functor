@@ -7807,10 +7807,11 @@ mod tests {
     #[tokio::test]
     async fn an_unfinished_step_until_span_is_closed_as_an_error() {
         // Not awaited: the program completes while the span is still open.
-        let (result, output) =
+        // The child may exit before the parent answers its in-flight call, so
+        // the driver can end Ok or with a closed pipe; the span closes either way.
+        let (_, output) =
             run_code_against_fake_runtime("async (game) => { game.stepUntil(() => false); }", None)
                 .await;
-        result.unwrap();
         assert_eq!(output.trace.len(), 1, "{:?}", output.trace);
         let entry = &output.trace[0];
         assert_eq!(entry["ok"], false);
