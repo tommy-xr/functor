@@ -123,6 +123,8 @@ mod tests {
                 r#"Result.isError(Json.parse("")) && Result.isError(Json.parse("1 2"))"#,
                 r#"Json.stringify(Json.Object(Map.fromList([("b", Json.Array([Json.Number(1.0), Json.Number(0.5), Json.Null])), ("a", Json.String("x\"y"))]))) == "{\"a\":\"x\\\"y\",\"b\":[1,0.5,null]}""#,
                 r#"(Json.parse("{\"a\":[1,2.5,true,null,\"s\"]}") |> Result.map(Json.stringify)) == Result.Ok("{\"a\":[1,2.5,true,null,\"s\"]}")"#,
+                // Exact float parsing: the default parser lands this one ULP off (…956).
+                r#"(Json.parse("15.083333702757955") |> Result.map(Json.stringify)) == Result.Ok("15.083333702757955")"#,
             ],
         );
         let failure = |main: &str| eval_with_prelude(&format!("let main = {main}\n")).err().unwrap_or_default();
