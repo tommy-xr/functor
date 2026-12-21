@@ -69,6 +69,9 @@ pub struct ErrorLog {
     frame: u64,
     /// The error that began the current failing run: what the card shows.
     run: Option<StepError>,
+    /// The step before the latest raised one, so the latest's errors carry
+    /// its run on.
+    prev_failed: bool,
     /// The program came from a file watch or a load, which no pushed
     /// reload's outcome describes.
     untracked: bool,
@@ -85,27 +88,27 @@ impl ErrorLog {
     pub fn begin_step(&mut self, frame: u64) {
         self.first_step_ok = self.first_step_ok();
         self.steps += 1;
-        if !self.failing() {
-            // The step before ran clean: the next error begins a new run.
-            self.run = None;
-        }
+        self.prev_failed = self.failing();
         self.this_step = std::mem::take(&mut self.between);
         self.frame = frame;
     }
 
     pub fn record(&mut self, entry: &str, at: &str, message: &str) {
+        let starts_run = self.this_step == 0 && !self.prev_failed;
         self.this_step += 1;
-        self.keep(entry, at, message);
+        self.keep(entry, at, message, starts_run);
     }
 
     /// [`Self::record`] for an input hook, which runs between steps: it
     /// counts toward the next step too, so the step after it still fails.
     pub fn record_between(&mut self, entry: &str, at: &str, message: &str) {
+        // The latest step has run by now: clean, this begins a run.
+        let starts_run = !self.failing();
         self.between += 1;
-        self.keep(entry, at, message);
+        self.keep(entry, at, message, starts_run);
     }
 
-    fn keep(&mut self, entry: &str, at: &str, message: &str) {
+    fn keep(&mut self, entry: &str, at: &str, message: &str, starts_run: bool) {
         let frame = self.frame;
         self.count += 1;
         let same = |e: &StepError| e.entry == entry && e.at == at && e.message == message;
@@ -134,7 +137,7 @@ impl ErrorLog {
             }
         };
         self.raised[i] = self.count;
-        if self.run.is_none() {
+        if starts_run || self.run.is_none() {
             self.run = Some(self.kept[i].clone());
         }
     }
@@ -153,7 +156,8 @@ impl ErrorLog {
     /// Whether the program's first step (with any draw before or after it)
     /// ran without an error; `None` until it has run.
     pub fn first_step_ok(&self) -> Option<bool> {
-        self.first_step_ok.or_else(|| (self.steps == 1).then_some(self.count == 0))
+        // An input error since is the next step's.
+        self.first_step_ok.or_else(|| (self.steps == 1).then_some(self.count == self.between))
     }
 
     /// The running program came from a file watch or a load, not a push.
@@ -272,6 +276,20 @@ mod tests {
         assert_eq!(log.failing_error().unwrap().entry, "input");
         log.begin_step(3);
         assert!(!log.failing());
+
+        // After a failing step and a clean one, an input error begins its own run.
+        log.record("tick", "game.fun:2:1", "old");
+        log.begin_step(4);
+        log.record_between("input", "game.fun:4:1", "bad key");
+        assert_eq!(log.failing_error().unwrap().entry, "input");
+
+        // One between the first step and the second is the second's.
+        log.reset();
+        log.begin_step(5);
+        log.record_between("input", "game.fun:4:1", "bad key");
+        assert_eq!(log.first_step_ok(), Some(true));
+        log.begin_step(6);
+        assert_eq!(log.first_step_ok(), Some(true));
     }
 
     #[test]
