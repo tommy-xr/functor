@@ -43,11 +43,12 @@ import { mkdtempSync, mkdirSync, rmSync, statSync, existsSync, readFileSync } fr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "../../e2e/functor-bin.mjs";
 import { GALLERY } from "../src/examples.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const OUT_DIR = resolve(process.env.BOXART_OUT || join(ROOT, "site/media/box-art"));
-const FUNCTOR = join(ROOT, "target/release/functor");
+const FUNCTOR = functorBin("release");
 /** The served site's origin — an OS-assigned port, filled in by `withSite`. */
 let base = null;
 // Playback rate. A card must play at the rate it was SAMPLED at or the game runs

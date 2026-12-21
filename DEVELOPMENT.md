@@ -143,7 +143,10 @@ By hand: `wasm-pack build runtime/functor-runtime-web --target=web`, then
 **Prefer release builds for interactive use** — the debug build's CPU-bound
 paths (the webview overlay's software raster, rapier physics) are far slower
 live. Debug compiles faster, so it suits quick headless checks, frame captures
-and the e2e scripts.
+and the e2e scripts. The e2e and demo scripts (`e2e/`, `site/demos/`) run this
+checkout's `target/debug/functor` (a few default to release);
+`FUNCTOR_BIN=<path>` runs another build instead, e.g. one in a shared
+`CARGO_TARGET_DIR`.
 
 Every build produces a single `functor` binary (the CLI, with the desktop
 runtime linked in as a library and run in-process — there is no separate

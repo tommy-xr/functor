@@ -17,6 +17,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { functorBin } from "../e2e/functor-bin.mjs";
 
 const CONFIGS = [
   { name: "inline", env: {}, args: [] },
@@ -26,7 +27,7 @@ const CONFIGS = [
 
 function parseArgs(argv) {
   const options = {
-    functor: "target/release/functor",
+    functor: functorBin("release"),
     samples: ["synthwave", "terrain"],
     rounds: 3,
     seconds: 12,

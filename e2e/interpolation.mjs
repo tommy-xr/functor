@@ -15,9 +15,10 @@
 //   node e2e/interpolation.mjs
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const BIN = `${ROOT}target/debug/functor`;
+const BIN = functorBin();
 const SAMPLE = "examples/interpolation";
 const SAMPLES = 24;
 const K = 30;

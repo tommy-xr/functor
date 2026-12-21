@@ -20,6 +20,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
+import { functorBin } from "../e2e/functor-bin.mjs";
 
 const CONFIGS = [
   { name: "inline, untagged", pipelined: "0", tags: "0" },
@@ -31,7 +32,7 @@ const STATE = "http://127.0.0.1:8123/state";
 
 function parseArgs(argv) {
   const options = {
-    functor: "target/release/functor",
+    functor: functorBin("release"),
     dir: "examples/terrain",
     rates: [90, 120],
     modes: ["inline", "pipelined"],

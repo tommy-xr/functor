@@ -62,10 +62,11 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 import { chromium } from "@playwright/test";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const FUNCTOR = join(ROOT, "target", "debug", "functor");
+const FUNCTOR = functorBin();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The smallest valid .glb: a 12-byte header + a JSON chunk declaring an empty

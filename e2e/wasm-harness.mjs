@@ -8,6 +8,7 @@ import { createReadStream, statSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 import { chromium } from "@playwright/test";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -24,7 +25,7 @@ const TYPES = {
  * port. Returns `{ server, port }`; `server.close()` when done. */
 export async function serveExportedBundle(dir) {
   console.log(
-    execFileSync(path.join(ROOT, "target/debug/functor"), ["-d", dir, "build", "wasm"], {
+    execFileSync(functorBin(), ["-d", dir, "build", "wasm"], {
       encoding: "utf8",
     }),
   );

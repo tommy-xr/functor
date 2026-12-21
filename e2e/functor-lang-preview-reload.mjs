@@ -23,6 +23,7 @@
 //   node e2e/functor-lang-preview-reload.mjs
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 import { chromium } from "@playwright/test";
 
 const BASE = "http://127.0.0.1:8080";
@@ -70,7 +71,7 @@ const check = (name, ok, detail = "") => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const server = spawn("./target/debug/functor", ["-d", "examples/hello-cubes", "run", "wasm", "--no-open"], {
+const server = spawn(functorBin(), ["-d", "examples/hello-cubes", "run", "wasm", "--no-open"], {
   cwd: ROOT,
   stdio: "ignore",
 });

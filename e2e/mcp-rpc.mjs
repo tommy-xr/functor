@@ -9,9 +9,10 @@
 import { connect } from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { functorBin } from "./functor-bin.mjs";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
-export const BIN = process.env.FUNCTOR_BIN ?? `${ROOT}target/debug/functor`;
+export const BIN = functorBin();
 
 /** A line-delimited JSON-RPC client over a child's stdio. */
 export class Rpc {
