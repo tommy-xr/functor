@@ -473,12 +473,14 @@ functor -d . run native --entry server  # the same world, seen from the authorit
           </p>
           <p>
             A frame runs at most 8 steps; after a long stall the remaining backlog is dropped,
-            not replayed as a burst. Three cases hand <code>tick</code> a different
-            <code>dt</code>, all deliberate: the first frame may run one zero-<code>dt</code>
-            step so the model has ticked before the first <code>draw</code>;
-            <code>--fixed-time</code> pins every frame to <code>dt = 0</code>; and a
-            <a href="#debug-runtime">debug-runtime</a> step uses the <code>dts</code> it was
-            asked for.
+            not replayed as a burst. The cases that hand <code>tick</code> a different
+            <code>dt</code> are all deliberate: the first frame may run one
+            zero-<code>dt</code> step so the model has ticked before the first
+            <code>draw</code>; <code>--fixed-time</code> pins every frame to
+            <code>dt = 0</code>; and a driven clock uses the step it was given — a
+            <a href="#debug-runtime">debug-runtime</a> <code>advance</code> its
+            <code>dts</code>, <code>--input-script</code> playback its
+            <code>--script-dt</code> (1/60&nbsp;s unless set).
           </p>
           <p>
             <code>draw</code> runs once per rendered frame, so on a fast display a pose read
@@ -530,8 +532,8 @@ let draw = (model, tts, alpha) =&gt;
           </p>
           <p>
             <strong>Gamepad and touch</strong> are two more fields of the same snapshot, each an
-            <code>Option</code>. <code>gamepad</code> is <code>Some</code> while a pad is
-            connected: sticks in −1..1 with up-positive <code>y</code>, triggers in 0..1, and
+            <code>Option</code>. <code>gamepad</code> is <code>Some</code> while a pad with
+            the standard mapping is connected (the first one, if several): sticks in −1..1 with up-positive <code>y</code>, triggers in 0..1, and
             face buttons named by <em>position</em> (<code>south</code> is A on Xbox, Cross on
             PlayStation). Values are raw — apply your own deadzone — and they are levels only, so
             detect an edge by comparing against your model. <code>touch</code> is
@@ -543,7 +545,7 @@ let draw = (model, tts, alpha) =&gt;
   let model =
     match snapshot.gamepad with
     | Option.Some(pad) =&gt; { model with dx: pad.leftStick.x, firing: pad.south }
-    | Option.None =&gt; model
+    | Option.None =&gt; { model with dx: 0.0, firing: false }
   in
   match snapshot.touch with
   | Option.Some(touch) =&gt; { model with taps: model.taps + List.length(touch.pressed) }
@@ -619,7 +621,7 @@ let tick = (model, dt, tts) =&gt;
             <tbody>
               <tr><td><code>language</code></td><td><code>"functor-lang"</code></td><td>required</td></tr>
               <tr><td><code>entry</code></td><td>a <code>.fun</code> path</td><td>the program root; defaults to <code>game.fun</code></td></tr>
-              <tr><td><code>entries</code></td><td><code>{ role: … }</code></td><td>named roles in place of <code>entry</code> (declaring both is an error). <code>--entry &lt;name&gt;</code> picks one; with none given it is <code>client</code>, or the only role</td></tr>
+              <tr><td><code>entries</code></td><td><code>{ role: … }</code></td><td>named roles in place of <code>entry</code> (declaring both is an error). <code>--entry</code> picks one by name; with none given it is <code>client</code>, or the only role</td></tr>
               <tr><td><code>mouseCapture</code></td><td><code>true</code> / <code>false</code></td><td>whether the shell captures the mouse for relative input; defaults to <code>true</code></td></tr>
               <tr><td><code>cursor</code></td><td><code>"visible"</code></td><td>keep the cursor visible and deliver absolute pointer positions; turns capture off, so it cannot be combined with <code>"mouseCapture": true</code></td></tr>
             </tbody>
@@ -1030,9 +1032,12 @@ expect forall (x in Gen.float(-5.0, 5.0),
 
           <h3>Running tests</h3>
           <p>
-            A multi-step test is a parenthesized <code>let … in</code> chain that ends in the
-            assertion:
+            Added to the two files from <a href="#projects">Projects and files</a>; the
+            parenthesized form is a multi-step test, a <code>let … in</code> chain that ends in
+            the assertion:
           </p>
+          <pre class="functor-lang">// pilot.fun
+expect thrust(0.5, start).fuel == 9.5</pre>
           <pre class="functor-lang">// game.fun
 expect tick(init, 0.5, 0.5).pilot.x == 0.5
 
@@ -1042,7 +1047,6 @@ expect (
 )</pre>
           <p>Run them all with <code>test</code>:</p>
           <pre class="shell">functor -d . test
-# ✓ checked game.fun (+70 modules)
 # 3 expect(s): 3 passed</pre>
           <p>
             It typechecks the project first, then evaluates every <code>expect</code> in the
@@ -1050,9 +1054,9 @@ expect (
             loop. One failure does not stop the rest, and the exit code is non-zero if any
             failed. A failed comparison reports where it is and both sides:
           </p>
-          <pre class="shell">error: ./game.fun:5:1: expect failed: left == right — left: 2, right: 3
+          <pre class="shell">error: ./pilot.fun:5:1: expect failed: left == right — left: 9.5, right: 9
   |
-5 | expect init.n + 1.0 == 3.0
+5 | expect thrust(0.5, start).fuel == 9.0
   | ^</pre>
           <ul>
             <li>
@@ -1303,6 +1307,7 @@ curl -s $H/scene               # what draw returned: camera, scene, lights
 curl -s -X POST $H/time  -d '{"type":"cancel"}'                      # pause here
 curl -s -X POST $H/input -d '{"type":"key","key":"D","down":true}'   # hold D
 curl -s -X POST $H/time  -d '{"type":"advance","dts":0.016667}'      # one step, then hold
+curl -s $H/state                                                     # until pending_steps is 0
 curl -s -X POST $H/time  -d '{"type":"resume"}'                      # follow the wall clock
 
 curl -s -X POST $H/capture -o frame.png                    # the next rendered frame
@@ -1310,8 +1315,8 @@ curl -s -X POST $H/reload-source --data-binary @game.fun   # hot reload, model p
           <p>
             While the clock is pinned nothing advances on its own. <code>advance</code> answers
             once the step is queued, so wait for <code>/state</code> to report
-            <code>pending_steps</code> 0; what you read then is the effect of that step.
-            Injected input is level state: a key stays down until you
+            <code>pending_steps</code> 0; what you read then is the effect of that step
+            (<code>resume</code> drops steps still queued). Injected input is level state: a key stays down until you
             release it. A broken <code>/reload-source</code> answers 400 with the error and
             keeps the old program running.
           </p>
@@ -1409,8 +1414,8 @@ functor docs --format json         # the machine-readable shape</pre>
               is Y-up and right-handed, so screen-right is <code>forward × up</code>: a camera
               looking down +Z has world +X on its <em>left</em>, and one looking down −Z has it
               on its right. <code>Camera3D.firstPerson</code> at yaw 0 looks down +Z, and
-              positive yaw turns left. If a scene comes out mirrored, the camera is on the other
-              side of it.
+              positive yaw turns left. Check which way the camera faces before laying a scene
+              out by "+X is right".
             </li>
             <li>
               <strong>Cameras clip at 0.1 and 100 unless told otherwise.</strong>
