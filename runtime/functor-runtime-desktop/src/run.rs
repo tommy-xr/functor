@@ -1144,6 +1144,11 @@ fn parse_script_dt(s: &str) -> Result<f32, String> {
     Ok(v)
 }
 
+/// Printed under `--fixed-time`: a game whose state builds up from `dt`
+/// otherwise captures its initial state with no hint why.
+const FIXED_TIME_NOTE: &str = "--fixed-time pins dt to 0, so dt-driven state (timers, physics) won't advance; \
+to capture evolved state use --input-script (with --script-dt) and --capture-at-frame instead";
+
 /// The game clock as launched: pinned by `--fixed-time`, paused by `--paused`
 /// (and `--replay-input`, which then steps it).
 fn launch_clock(args: &Args) -> GameClock {
@@ -2270,6 +2275,9 @@ then restart the runner"
     if args.capture_at_frame.is_some() && input_script.is_none() {
         eprintln!("error: --capture-at-frame requires --input-script (its frame index is only deterministic under scripted fixed-dt playback)");
         std::process::exit(1);
+    }
+    if args.fixed_time.is_some() {
+        eprintln!("[runner] note: {FIXED_TIME_NOTE}");
     }
 
     // The game loaded and validated (incl. any scripted-input parse); the runtime
@@ -4991,6 +4999,22 @@ mod tests {
             Args::try_parse_from(["functor", "--game-path", "g.fun", "--paused", "--fixed-time", "1"])
                 .is_err()
         );
+    }
+
+    /// A renamed flag must not leave the `--fixed-time` note pointing at nothing.
+    #[test]
+    fn fixed_time_note_names_real_flags() {
+        use clap::CommandFactory;
+        let command = Args::command();
+        let longs: Vec<&str> = command.get_arguments().filter_map(|a| a.get_long()).collect();
+        let named: Vec<&str> = FIXED_TIME_NOTE
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter_map(|word| word.strip_prefix("--"))
+            .collect();
+        assert!(named.contains(&"capture-at-frame"), "{named:?}");
+        for flag in named {
+            assert!(longs.contains(&flag), "--{flag} is not a runner flag");
+        }
     }
 
     #[test]
