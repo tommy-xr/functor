@@ -814,6 +814,8 @@ impl FunctorLangEmbeddedGame {
         self.next.clear();
         self.last_frame = empty_frame();
         self.reporter.reset();
+        // A load: no `reload.last` describes it.
+        self.reporter.note_untracked();
         // A reset is a cold start: the model is `init` again and the world was
         // removed, so re-prime it (a hot reload deliberately does NOT — there
         // the world, like the model, survives).
@@ -2120,6 +2122,34 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         assert_eq!((log.state().count, log.state().failing), (0, false));
         assert_eq!(log.first_step_ok(), Some(true));
         assert_eq!(log.failing_error(), None);
+    }
+
+    /// An effect-result `update` that fails every step is a step error too,
+    /// though the drain loses its position.
+    #[test]
+    fn a_failing_effect_result_update_is_a_step_error() {
+        let source = BOOT
+            .replace(
+                "let tick = (model, dt, tts) => { spin: model.spin + dt }",
+                "type Msg =\n  | Got(r: float)\n\
+let tick = (model, dt, tts) => (model, Effect.random(Got))\n\
+let update = (model, msg) =>\n  match msg with\n  | Got(r) => { spin: model.scroll }",
+            );
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), source)],
+            Box::new(NativePlatform),
+        )
+        .expect("loads");
+        for i in 1..=2 {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render(ft);
+        }
+        let state = game.step_errors().unwrap().state();
+        assert!(state.failing, "{state:?}");
+        let error = &state.last[0];
+        assert_eq!((error.entry.as_str(), error.at.as_str()), ("effects", ""), "{error:?}");
+        assert!(error.message.contains("scroll"), "{error:?}");
     }
 
     #[test]

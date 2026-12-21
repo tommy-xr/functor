@@ -1,7 +1,7 @@
 //! `GET /state.errors` and `reload.last.first_step_ok` end to end through the
 //! real binary, headless: a push whose `tick` reads a field the kept model
 //! lacks fails every step, and `/state` says so; a fix clears it, and a file
-//! edit's reload is no push's.
+//! edit's reload or a load is no push's.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -114,7 +114,10 @@ fn state_reports_a_failing_tick_and_the_reload_that_caused_it() {
         .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 0.0 }")
         .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
     push(port, &grown);
-    step(port, 3);
+    step(port, 1);
+    let s = state(port);
+    assert_eq!(s["reload"]["last"]["first_step_ok"], false, "one step settles it: {}", s["reload"]);
+    step(port, 2);
     let s = state(port);
     let errors = &s["errors"];
     assert_eq!(errors["failing"], true, "{errors}");
@@ -127,8 +130,9 @@ fn state_reports_a_failing_tick_and_the_reload_that_caused_it() {
     assert_eq!(s["reload"]["last"]["ok"], true, "the code swapped in");
     assert_eq!(s["reload"]["last"]["first_step_ok"], false, "{}", s["reload"]);
 
-    push(port, &grown.replace("scroll: model.scroll", "scroll: 0.0"));
-    step(port, 2);
+    let fixed = grown.replace("scroll: model.scroll", "scroll: 0.0");
+    push(port, &fixed);
+    step(port, 1);
     let s = state(port);
     assert_eq!(s["errors"], serde_json::json!({ "count": 0, "failing": false, "last": [] }));
     assert_eq!(s["reload"]["last"]["first_step_ok"], true, "{}", s["reload"]);
@@ -145,5 +149,15 @@ fn state_reports_a_failing_tick_and_the_reload_that_caused_it() {
     let s = state(port);
     assert_eq!(s["errors"]["failing"], false, "{}", s["errors"]);
     assert_eq!(s["reload"]["last"]["ok"], true, "{}", s["reload"]);
+    assert!(s["reload"]["last"].get("first_step_ok").is_none(), "{}", s["reload"]);
+
+    // So does a load.
+    push(port, &fixed);
+    step(port, 1);
+    assert_eq!(state(port)["reload"]["last"]["first_step_ok"], true);
+    let body = serde_json::json!([["game.fun", GAME]]).to_string();
+    http(port, "POST", "/load-project", &body);
+    step(port, 1);
+    let s = state(port);
     assert!(s["reload"]["last"].get("first_step_ok").is_none(), "{}", s["reload"]);
 }

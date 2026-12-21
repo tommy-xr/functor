@@ -936,10 +936,6 @@ pub enum SpanSource {
 }
 
 impl SpanSource {
-    fn render(&self, span: Span, message: &str) -> String {
-        format!("{}: {message}", self.position(span))
-    }
-
     /// `path:line:col`.
     fn position(&self, span: Span) -> String {
         match self {
@@ -1043,10 +1039,10 @@ impl Reporter {
         &self.errors
     }
 
-    /// The program just swapped in came from a file watch, not a push
-    /// ([`crate::step_errors::ErrorLog::note_file_reload`]).
-    pub fn note_file_reload(&mut self) {
-        self.errors.note_file_reload();
+    /// The program just swapped in came from a file watch or a load, not a push
+    /// ([`crate::step_errors::ErrorLog::note_untracked`]).
+    pub fn note_untracked(&mut self) {
+        self.errors.note_untracked();
     }
 
     fn last_error(&self) -> Option<String> {
@@ -1094,7 +1090,20 @@ impl Reporter {
     /// [`crate::step_errors::LOG_EVERY_MS`], with its count.
     pub fn frame_error(&mut self, stage: &str, err: &RunError) {
         let at = self.record_error(stage, err);
-        let line = format!("[functor-lang] {stage} error at {at}: {}", err.message);
+        self.log_repeating(frame_error_line(stage, &at, &err.message));
+    }
+
+    /// Record + report an effect drain's report (an effect-result `update` or
+    /// a tagger that raised, the drain cap). Its position is lost to the
+    /// drain, so `at` is empty.
+    pub fn effect_report(&mut self, message: String) {
+        let text = message.strip_prefix("[functor-lang] ").unwrap_or(&message);
+        self.errors.record("effects", "", text);
+        self.log_repeating(message);
+    }
+
+    /// Emit `line` through the rate-limiting gate.
+    fn log_repeating(&mut self, line: String) {
         if let Some(out) = self.gate.admit(&line, crate::functor_lang_prelude::now_ms()) {
             (self.emit)(&out);
         }
@@ -1114,11 +1123,13 @@ impl Reporter {
     /// error overlay) that also surfaces the text elsewhere, so it can report
     /// once and display the same string without re-deriving the position.
     pub fn render_frame_error(&self, stage: &str, err: &RunError) -> String {
-        format!(
-            "[functor-lang] {stage} error at {}",
-            self.source.render(err.span, &err.message)
-        )
+        frame_error_line(stage, &self.source.position(err.span), &err.message)
     }
+}
+
+/// `[functor-lang] {stage} error at path:line:col: message`.
+fn frame_error_line(stage: &str, at: &str, message: &str) -> String {
+    format!("[functor-lang] {stage} error at {at}: {message}")
 }
 
 /// A transient bundle of `&mut` borrows of a producer's per-frame state. The
@@ -1321,9 +1332,6 @@ impl FrameCtx<'_> {
         frame_time: FrameTime,
         sampled_input: Option<&crate::InputSnapshot>,
     ) -> bool {
-        // A step begins, numbered as `/state.frame` will number it once recorded.
-        let frame = self.recorder.current_scene_frame().map_or(0, |f| f + 1) + 1;
-        self.reporter.begin_step(frame);
         // Committing a scrub (docs/time-travel.md T3): if play resumes (dts > 0)
         // while the draggable bar is parked on an earlier frame, branch the
         // timeline from there BEFORE this frame advances — and drop any in-flight
@@ -1362,6 +1370,10 @@ impl FrameCtx<'_> {
                 }
             }
         }
+        // A step begins, numbered as `/state.frame` will number it: a
+        // zero-dt step records no frame.
+        let recorded = self.recorder.current_scene_frame().map_or(0, |f| f + 1);
+        self.reporter.begin_step(recorded + u64::from(frame_time.dts > 0.0));
         let update = frame_telemetry::span(SimStage::Update);
         self.deliver_parked();
         self.deliver_job_results();
@@ -1615,7 +1627,7 @@ impl FrameCtx<'_> {
                 self.suppress_outbound,
             );
             for message in reports {
-                self.reporter.report_once(message);
+                self.reporter.effect_report(message);
             }
         }
         // Collision events (docs/physics.md Phase 5): this frame's contact
@@ -1645,7 +1657,7 @@ impl FrameCtx<'_> {
                             self.suppress_outbound,
                         );
                         for message in reports {
-                            self.reporter.report_once(message);
+                            self.reporter.effect_report(message);
                         }
                     }
                     Ok(_) => {}
@@ -2145,7 +2157,7 @@ to receive their messages; dropping them",
         // their taggers answer against THIS frame's stepped world.
         self.deferred_queries.extend(deferred);
         for message in reports {
-            self.reporter.report_once(message);
+            self.reporter.effect_report(message);
         }
     }
 

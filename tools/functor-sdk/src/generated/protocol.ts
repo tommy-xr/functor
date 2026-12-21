@@ -705,7 +705,7 @@ rendered_frame: number,
  * Whether the running program's first step after the swap (with any
  * draw before it) raised no error (v55, `/state.errors`). Omitted until
  * that step has run, for a rejected reload, and once a file-watch reload
- * replaces the pushed program.
+ * or a load replaces the pushed program.
  */
 first_step_ok?: boolean, };
 
@@ -1060,12 +1060,12 @@ during: Array<string>, };
  */
 export type StepError = { 
 /**
- * What raised it: an entry point (`tick`, `draw`, `sampledInput`, …) or
- * a handler (`http response`, `ui event tagger`, …).
+ * What raised it: an entry point (`tick`, `draw`, `sampledInput`, …), a
+ * handler (`http response`, `ui event tagger`, …) or `effects`.
  */
 entry: string, 
 /**
- * `path:line:col`.
+ * `path:line:col`; empty when unknown (an effect drain's report).
  */
 at: string, message: string, 
 /**
@@ -1087,7 +1087,7 @@ export type StepErrors = {
  */
 count: number, 
 /**
- * The latest step, or the one running, raised one: the game is not
+ * The latest step (its draw included) raised one: the game is not
  * stepping, whatever `frame` and `stages` say.
  */
 failing: boolean, 

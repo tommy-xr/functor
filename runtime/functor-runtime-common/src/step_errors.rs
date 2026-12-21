@@ -27,7 +27,7 @@ pub struct StepErrors {
     /// Errors raised since the program loaded, repeats included. A reload or
     /// load starts over.
     pub count: u64,
-    /// The latest step, or the one running, raised one: the game is not
+    /// The latest step (its draw included) raised one: the game is not
     /// stepping, whatever `frame` and `stages` say.
     pub failing: bool,
     /// The most recently raised distinct errors (at most [`KEPT`]), in the
@@ -39,10 +39,10 @@ pub struct StepErrors {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StepError {
-    /// What raised it: an entry point (`tick`, `draw`, `sampledInput`, …) or
-    /// a handler (`http response`, `ui event tagger`, …).
+    /// What raised it: an entry point (`tick`, `draw`, `sampledInput`, …), a
+    /// handler (`http response`, `ui event tagger`, …) or `effects`.
     pub entry: String,
-    /// `path:line:col`.
+    /// `path:line:col`; empty when unknown (an effect drain's report).
     pub at: String,
     pub message: String,
     /// `/state.frame` of the step that last raised it.
@@ -56,18 +56,20 @@ pub struct StepError {
 pub struct ErrorLog {
     count: u64,
     kept: Vec<StepError>,
-    /// Errors raised in the step running, and whether the one before raised any.
+    /// When each of `kept` was last raised, as a `count`: recency that a
+    /// rewind's smaller frames can't reorder.
+    raised: Vec<u64>,
+    /// Errors raised since the latest step began (its draw included).
     this_step: u64,
-    last_step_failed: bool,
     steps: u64,
     first_step_ok: Option<bool>,
-    /// `/state.frame` of the step running.
+    /// `/state.frame` of the latest step.
     frame: u64,
     /// The error that began the current failing run: what the card shows.
     run: Option<StepError>,
-    /// The program came from the shell's own file watch, so no pushed
-    /// reload's outcome describes it.
-    file_reload: bool,
+    /// The program came from a file watch or a load, which no pushed
+    /// reload's outcome describes.
+    untracked: bool,
 }
 
 impl ErrorLog {
@@ -79,22 +81,18 @@ impl ErrorLog {
     /// A step begins; it will be `/state.frame` `frame`. Everything raised
     /// until the next is this step's (its draw included).
     pub fn begin_step(&mut self, frame: u64) {
-        // The first step closes: it, and any draw before it, ran clean?
-        if self.steps == 1 {
-            self.first_step_ok = Some(self.count == 0);
-        }
+        self.first_step_ok = self.first_step_ok();
         self.steps += 1;
-        self.last_step_failed = self.this_step > 0;
-        self.this_step = 0;
-        if !self.failing() {
+        if self.this_step == 0 {
+            // The step before ran clean: the next error begins a new run.
             self.run = None;
         }
+        self.this_step = 0;
         self.frame = frame;
     }
 
     pub fn record(&mut self, entry: &str, at: &str, message: &str) {
         let frame = self.frame;
-        let starts_run = !self.failing();
         self.count += 1;
         self.this_step += 1;
         let same = |e: &StepError| e.entry == entry && e.at == at && e.message == message;
@@ -107,8 +105,9 @@ impl ErrorLog {
             None => {
                 if self.kept.len() == KEPT {
                     // Evict the least recently raised.
-                    let stalest = (0..KEPT).min_by_key(|&i| self.kept[i].frame).unwrap_or(0);
+                    let stalest = (0..KEPT).min_by_key(|&i| self.raised[i]).unwrap_or(0);
                     self.kept.remove(stalest);
+                    self.raised.remove(stalest);
                 }
                 self.kept.push(StepError {
                     entry: entry.to_string(),
@@ -117,16 +116,19 @@ impl ErrorLog {
                     frame,
                     count: 1,
                 });
+                self.raised.push(0);
                 self.kept.len() - 1
             }
         };
-        if starts_run {
+        self.raised[i] = self.count;
+        if self.run.is_none() {
             self.run = Some(self.kept[i].clone());
         }
     }
 
+    /// The latest step (its draw included) raised an error.
     pub fn failing(&self) -> bool {
-        self.last_step_failed || self.this_step > 0
+        self.this_step > 0
     }
 
     /// While failing, the error that began it.
@@ -134,22 +136,22 @@ impl ErrorLog {
         self.run.as_ref().filter(|_| self.failing())
     }
 
-    /// Whether the program's first step (with any draw before it) ran
-    /// without an error; `None` until it has run.
+    /// Whether the program's first step (with any draw before or after it)
+    /// ran without an error; `None` until it has run.
     pub fn first_step_ok(&self) -> Option<bool> {
-        self.first_step_ok
+        self.first_step_ok.or_else(|| (self.steps == 1).then_some(self.count == 0))
     }
 
-    /// The running program came from a file watch, not a push.
-    pub fn note_file_reload(&mut self) {
-        self.file_reload = true;
+    /// The running program came from a file watch or a load, not a push.
+    pub fn note_untracked(&mut self) {
+        self.untracked = true;
     }
 
     /// [`Self::first_step_ok`] for a program a push installed: `None` once a
-    /// file watch has replaced it, so `reload.last` never claims another
-    /// program's first step.
+    /// file watch or a load has replaced it, so `reload.last` never claims
+    /// another program's first step.
     pub fn pushed_first_step_ok(&self) -> Option<bool> {
-        self.first_step_ok.filter(|_| !self.file_reload)
+        self.first_step_ok().filter(|_| !self.untracked)
     }
 
     pub fn state(&self) -> StepErrors {
@@ -209,8 +211,12 @@ pub fn lines(error: &StepError) -> Vec<Line> {
             .map(|text| Line { text, size: BODY, color: WHITE })
             .collect::<Vec<_>>()
     };
+    let place = match error.at.as_str() {
+        "" => error.entry.clone(),
+        at => format!("{} at {at}", error.entry),
+    };
     std::iter::once(Line { text: "GAME ERROR".to_string(), size: HEADING, color: PINK })
-        .chain(body(&format!("{} at {}", error.entry, error.at), 2))
+        .chain(body(&place, 2))
         .chain(body(&error.message, WRAP_LINES))
         .collect()
 }
@@ -225,14 +231,13 @@ mod tests {
         log.begin_step(1);
         assert!(!log.failing());
         log.record("tick", "game.fun:3:5", "record has no field `scroll`");
-        assert!(log.failing(), "the step running raised one");
+        assert!(log.failing(), "the latest step raised one");
         log.begin_step(2);
-        assert!(log.failing(), "the step before raised one");
         log.record("tick", "game.fun:3:5", "record has no field `scroll`");
         log.record("draw", "game.fun:9:1", "record has no field `scroll`");
+        assert!(log.failing());
         log.begin_step(3);
-        log.begin_step(4);
-        assert!(!log.failing(), "a clean step");
+        assert!(!log.failing(), "one clean step clears it");
         assert_eq!(log.failing_error(), None);
 
         let state = log.state();
@@ -268,6 +273,13 @@ mod tests {
         }
         let messages: Vec<_> = log.state().last.into_iter().map(|e| e.message).collect();
         assert_eq!(messages, ["e0", "e2", "e3", "e4", "e5"]);
+
+        // Rewound to an earlier frame: e6 is the newest, whatever its frame.
+        log.begin_step(1);
+        log.record("tick", "game.fun:1:1", "e6");
+        log.record("tick", "game.fun:1:1", "e7");
+        let messages: Vec<_> = log.state().last.into_iter().map(|e| e.message).collect();
+        assert_eq!(messages, ["e0", "e4", "e5", "e6", "e7"]);
     }
 
     #[test]
@@ -280,9 +292,15 @@ mod tests {
         assert_eq!(log.first_step_ok(), None, "no step yet");
         log.record("draw", "game.fun:1:1", "before the first step");
         log.begin_step(8);
-        assert_eq!(log.first_step_ok(), None, "running");
+        assert_eq!(log.first_step_ok(), Some(false), "known once one step has run");
         log.begin_step(9);
         assert_eq!(log.first_step_ok(), Some(false));
+
+        log.reset();
+        log.begin_step(10);
+        assert_eq!(log.first_step_ok(), Some(true));
+        log.record("draw", "game.fun:1:1", "its draw");
+        assert_eq!(log.first_step_ok(), Some(false), "the step's draw counts");
 
         log.reset();
         log.begin_step(10);
@@ -293,11 +311,11 @@ mod tests {
         assert_eq!(log.pushed_first_step_ok(), Some(true));
 
         log.reset();
-        log.note_file_reload();
+        log.note_untracked();
         log.begin_step(13);
         log.begin_step(14);
         assert_eq!(log.first_step_ok(), Some(true));
-        assert_eq!(log.pushed_first_step_ok(), None, "a file reload is no push's");
+        assert_eq!(log.pushed_first_step_ok(), None, "a file reload or load is no push's");
         log.reset();
         log.begin_step(15);
         log.begin_step(16);
@@ -332,5 +350,7 @@ mod tests {
         };
         let texts: Vec<_> = lines(&error).into_iter().map(|l| l.text).collect();
         assert_eq!(texts, ["GAME ERROR", "tick at console.fun:722:13", "record has no field `stream`"]);
+        let unplaced = StepError { entry: "effects".into(), at: String::new(), ..error };
+        assert_eq!(lines(&unplaced)[1].text, "effects");
     }
 }

@@ -1001,7 +1001,7 @@ program plays until it lands"
             let swapped = self.swap_in_reporting(loaded);
             // No push waits on it: the file watch's.
             if self.load_waiters.is_empty() {
-                self.reporter.note_file_reload();
+                self.reporter.note_untracked();
             }
             format!(
                 "reloaded {} off the frame thread in {:.0}ms ({swapped})",
@@ -1044,7 +1044,7 @@ program plays until it lands"
             Ok(Reloaded::Now(loaded)) => {
                 let (reused, values) = reuse_counts(&loaded.reuse, &loaded.sources);
                 self.swap_in(*loaded);
-                self.reporter.note_file_reload();
+                self.reporter.note_untracked();
                 Ok(format!(
                     "data changed: {what} → reloaded in {:.0} ms (reused {reused} of {values})",
                     started.elapsed().as_secs_f64() * 1000.0
@@ -1277,6 +1277,8 @@ program plays until it lands"
         self.next.clear();
         self.last_frame = empty_frame();
         self.reporter.reset();
+        // A load: no `reload.last` describes it.
+        self.reporter.note_untracked();
         self.frames = 0;
         self.drawn = 0;
         self.tick_ns = 0;
@@ -1395,7 +1397,7 @@ impl Game for FunctorLangGame {
             }
             Ok(Reloaded::Now(loaded)) => {
                 let swapped = self.swap_in_reporting(*loaded);
-                self.reporter.note_file_reload();
+                self.reporter.note_untracked();
                 events::emit(RuntimeEvent::HotReload {
                     ok: true,
                     message: format!(

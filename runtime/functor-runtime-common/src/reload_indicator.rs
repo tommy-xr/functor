@@ -66,7 +66,7 @@ pub struct ReloadOutcome {
     /// Whether the running program's first step after the swap (with any
     /// draw before it) raised no error (v55, `/state.errors`). Omitted until
     /// that step has run, for a rejected reload, and once a file-watch reload
-    /// replaces the pushed program.
+    /// or a load replaces the pushed program.
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_step_ok: Option<bool>,
