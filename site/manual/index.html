@@ -40,6 +40,7 @@
           <a href="#debug-camera">The debug camera</a>
           <a href="#multiplayer">Multiplayer</a>
           <a href="#language">The language</a>
+          <a href="#testing">Tests and contracts</a>
         </div>
         <div class="docs-nav-group" role="group" aria-labelledby="nav-tooling">
           <div class="docs-nav-group-label" id="nav-tooling">Tooling</div>
@@ -433,6 +434,7 @@ functor -d . run native --entry server  # the same world, seen from the authorit
               <tr><td><code>physics</code></td><td><code>(model) => Physics.scene(…)</code></td><td>optional; declarative bodies, reconciled each frame</td></tr>
               <tr><td><code>ui</code></td><td><code>(model) => Ui.view</code></td><td>optional; a screen-space HUD drawn over the frame — see <a href="../docs/#api-ui"><code>Ui</code></a></td></tr>
               <tr><td><code>soundScape</code></td><td><code>(model) => AudioScene.create(…)</code></td><td>optional; declarative positional audio, reconciled like physics</td></tr>
+              <tr><td><code>invariant</code></td><td><code>(model) => bool</code></td><td>optional; a contract checked on every settled model — see <a href="#testing">Tests and contracts</a></td></tr>
             </tbody>
           </table>
           <p>
@@ -800,6 +802,73 @@ let changed = (a: float, b: float): bool =&gt; a != b</pre>
             <code>inf</code>); the engine boundary rejects non-finite numbers. There are no
             loops — iteration is <code>List.map/filter/fold</code>.
           </p>
+        </section>
+
+        <section id="testing">
+          <h2>Tests and contracts</h2>
+          <p>
+            Tests live next to the code they check. <code>expect</code> is a top-level item: a
+            <code>bool</code> expression that only the test runner evaluates — the game loop never
+            does. <code>functor -d my-game test</code> runs every <code>expect</code> in the project
+            headlessly, under the real engine, and prints each failure with both sides of the
+            comparison. Editors show each one as a pass/fail mark in the gutter as you type.
+          </p>
+          <pre class="functor-lang">let area = (w: float, h: float): float => w * h
+
+expect area(3.0, 4.0) == 12.0</pre>
+
+          <h3>Properties: <code>expect forall</code></h3>
+          <p>
+            An example checks one input; a property checks many. Each binder draws from a
+            <code>List</code> (every element runs) or a <code>Gen</code> generator, which tries its
+            edge cases first — both bounds, and <code>0.0</code> when the range spans it — then
+            seeded samples, up to 100 cases. The seed is fixed, so a failure comes back the same
+            way every run, with the inputs that broke it:
+          </p>
+          <pre class="functor-lang">let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
+
+expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
+expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
+  x * scale &lt;= 10.0</pre>
+          <pre>game.fun:4: FAILED: left &lt;= right — left: 20, right: 10
+  counterexample: scale = 0.5, x = 40</pre>
+          <p>
+            <code>Gen.float(a, b)</code>, <code>Gen.int(a, b)</code> and <code>Gen.bool</code> are
+            the generators. Properties suit geometry especially well — "this part slides on
+            without touching the shell at any distance" is one <code>forall</code> over the
+            distance, not three hand-picked samples.
+          </p>
+
+          <h3>Contracts: <code>invariant</code></h3>
+          <p>
+            An optional <code>invariant</code> hook states what must always be true of the model.
+            The runtime checks it on every settled model — after each entry point and the effects
+            it triggered — on desktop, web and Quest. A violation is reported once, naming the
+            model that broke it, and the game keeps running; it reports again only after the
+            invariant has held in between. Check it in tests too, so a broken
+            <code>init</code> or step is caught before you play:
+          </p>
+          <pre class="functor-lang runnable">let init = { x: 0.0, v: 4.0 }
+
+// Bounce between walls at ±5.
+let step = (m, dt: float) =>
+  let x = m.x + m.v * dt in
+  if x > 5.0 || x &lt; -5.0 then { x: m.x, v: -m.v } else { x: x, v: m.v }
+
+let tick = (m, dt: float, tts: float) => step(m, dt)
+
+let invariant = (m) => m.x >= -5.0 &amp;&amp; m.x &lt;= 5.0
+
+let draw = (m, tts: float) =>
+  Frame.create2D(
+    Camera2D.create(20.0, 12.0),
+    Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0) |> Sprite.move(m.x, 0.0))
+
+expect invariant(init)
+expect forall (x in Gen.float(-5.0, 5.0),
+               v in Gen.float(-10.0, 10.0),
+               dt in Gen.float(0.0, 0.1)) =>
+  invariant(step({ x: x, v: v }, dt))</pre>
         </section>
 
         <section id="agents">
