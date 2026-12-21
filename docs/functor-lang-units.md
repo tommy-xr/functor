@@ -368,9 +368,22 @@ their units in `angle.funi` / `time.funi`. Both are public API in the
 generated reference, and both document the sharp edge honestly: **`==` on an
 angle or a duration is float equality underneath.** `90deg == 90deg` is true
 because both sides build the same number, but an angle accumulated through
-arithmetic may miss an exact literal by a rounding step, and there is no way
-back out of the brand to compare with a tolerance — so keep the plain float
-where that matters.
+arithmetic may miss an exact literal by a rounding step — so where that
+matters, extract the float (below) and compare within a tolerance.
+
+## Extraction: back to a float
+
+`Angle.toRadians` / `Angle.toDegrees` and `Time.toSeconds` return the plain
+number, named by its unit so the call site says which one it means. Keep the
+brand in the model and in signatures, and extract at the math boundary —
+`Math.sin(Angle.toRadians(a))`,
+`Time.toSeconds(elapsed) / Time.toSeconds(dayLength)`.
+
+`toRadians` and `toSeconds` return the stored value (angles are 32-bit
+radians, widened exactly; durations are 64-bit seconds); `toDegrees` converts
+it. A round trip therefore carries the
+storage rounding (`Angle.toDegrees(90deg)` is `90.0000025…`), so compare
+extracted floats within a tolerance, never with exact `==`.
 
 ## Engine values refuse `==` at CHECK time
 

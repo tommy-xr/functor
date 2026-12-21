@@ -1944,6 +1944,18 @@ fn register_branded_constructors(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Angle.radians", "Angle.radians(n)", |n: f64| {
         FunctorLangAngle(Angle::from_radians(n as f32))
     });
+    // Extraction at the math boundary: the stored f32 radians widened
+    // exactly; degrees convert from that in f64.
+    reg.fn1(
+        "Angle.toRadians",
+        "Angle.toRadians(angle)",
+        |a: FunctorLangAngle| Value::Number(a.0.radians() as f64),
+    );
+    reg.fn1(
+        "Angle.toDegrees",
+        "Angle.toDegrees(angle)",
+        |a: FunctorLangAngle| Value::Number((a.0.radians() as f64).to_degrees()),
+    );
     // Angle arithmetic — what `unit deg (+)` / `(-)` / `(*)` in `angle.funi`
     // resolve to, so `90deg + 45deg` is exactly `Angle.add(90deg, 45deg)`.
     reg.fn2(
@@ -1982,6 +1994,11 @@ fn register_branded_constructors(reg: &mut crate::host_registry::Registry) {
         |a: FunctorLangAngle, b: FunctorLangAngle| Value::Bool(a.0.radians() < b.0.radians()),
     );
     reg.fn1("Time.seconds", "Time.seconds(n)", FunctorLangDuration);
+    reg.fn1(
+        "Time.toSeconds",
+        "Time.toSeconds(duration)",
+        |d: FunctorLangDuration| Value::Number(d.0),
+    );
     // Duration comparison — `unit s (==)` / `(<)` in `time.funi`. Durations
     // are stored in seconds, so every suffix compares against every other.
     reg.fn2(
@@ -8266,6 +8283,40 @@ in this file (they quote `90deg` / `1.5rad` / `0.5s` / `500ms`) and this list to
             (radians(&difference) - (std::f32::consts::FRAC_PI_2 - 1.5)).abs() < 1e-6,
             "mixed suffixes share one brand, so they subtract"
         );
+    }
+
+    fn number(src: &str) -> f64 {
+        match eval_with_prelude(&format!("let main = () => {src}\n")).expect("runs") {
+            Value::Number(n) => n,
+            other => panic!("expected a number, got {other}"),
+        }
+    }
+
+    /// Brands extract back to plain floats at the math boundary, to within
+    /// the f32 storage rounding (90deg's radians widen to 1.5707963705…).
+    #[test]
+    fn angles_extract_to_radians_and_degrees() {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        assert!((number("Angle.toRadians(Angle.degrees(90.0))") - quarter).abs() < 1e-6);
+        // Degrees convert the widened radians in f64 — pinned exactly.
+        let degrees = number("Angle.toDegrees(90deg)");
+        assert_eq!(degrees, number("Angle.toRadians(90deg)").to_degrees());
+        assert_eq!(degrees, (std::f32::consts::FRAC_PI_2 as f64).to_degrees());
+        assert_eq!(number("Angle.toDegrees(0.5rad)"), 0.5f64.to_degrees());
+        // Exactly the stored f32, widened — and checked through the suffix.
+        assert_eq!(number("Angle.toRadians(0.1rad)"), 0.1f32 as f64);
+        let sin = number("Math.sin(Angle.toRadians(90deg + 45deg))");
+        assert!((sin - (3.0 * quarter / 2.0).sin()).abs() < 1e-6);
+    }
+
+    /// Durations are stored as f64 seconds; extraction returns that number.
+    #[test]
+    fn durations_extract_to_seconds() {
+        assert_eq!(number("Time.toSeconds(Time.seconds(1.5))"), 1.5);
+        assert_eq!(number("Time.toSeconds(Time.millis(250.0))"), 0.25);
+        assert_eq!(number("Time.toSeconds(2min + 30s)"), 150.0);
+        assert_eq!(number("Time.toSeconds(200ms)"), 0.2);
+        assert!((number("Time.toSeconds(1.5s - 200ms)") - 1.3).abs() < 1e-9);
     }
 
     /// Every suffix of one brand shares the operator: seconds and

@@ -2,7 +2,8 @@
 //!
 //! Angle-taking APIs require an `Angle.t`, preventing radians and degrees from
 //! being mixed accidentally. Construct one with `Angle.degrees` or
-//! `Angle.radians`.
+//! `Angle.radians`; extract a plain number at the math boundary with
+//! `Angle.toRadians` or `Angle.toDegrees`, e.g. `Math.sin(Angle.toRadians(a))`.
 
 /// An opaque angle value.
 type t = host
@@ -11,6 +12,21 @@ type t = host
 let degrees : (float) => t
 /// Construct an angle from radians.
 let radians : (float) => t
+
+/// The angle in radians, for math that takes plain floats:
+/// `Math.sin(Angle.toRadians(a))`.
+///
+/// Angles are stored as 32-bit radians and this widens that stored value
+/// exactly, so it is not always the float you built it from:
+/// `Angle.toRadians(0.1rad)` is `0.10000000149…`. Compare against a
+/// tolerance (`Math.abs(x - y) < 1e-6`), never with exact `==`.
+let toRadians : (t) => float
+/// The angle in degrees.
+///
+/// It converts the stored 32-bit radians, so a round trip carries that
+/// rounding (`Angle.toDegrees(90deg)` is `90.0000025…`). Compare against a
+/// tolerance, never with exact `==`.
+let toDegrees : (t) => float
 
 /// Add two angles. This is what `90deg + 45deg` calls.
 let add : (t, t) => t
@@ -26,9 +42,9 @@ let scale : (t, float) => t
 /// It is float equality on the underlying radians, with every consequence
 /// that implies: `90deg == 90deg` is true because both sides build the same
 /// number, but `90deg == 1.5708rad` is false, and an angle accumulated
-/// through arithmetic may miss an exact literal by a rounding step. An angle
-/// is one-way (there is no way back to a number), so where a tolerance
-/// matters, keep the plain float you built it from and compare THAT.
+/// through arithmetic may miss an exact literal by a rounding step. Where a
+/// tolerance matters, extract with `Angle.toRadians` and compare the floats
+/// within one.
 let equals : (t, t) => bool
 /// Is the first angle smaller than the second? This is what `45deg < 90deg`
 /// calls, and — swapped or negated — `>`, `<=`, and `>=` too.

@@ -832,8 +832,14 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   `45deg < 90deg`, `1.5s < 2000ms`, and `2min > 90s` all work — but note that
   `==` on an angle or duration is **float equality** on the underlying
   radians/seconds, so an accumulated value may miss an exact literal by a
-  rounding step (and there is no way back out of the brand to compare with a
-  tolerance — keep the plain float where that matters).
+  rounding step — extract and compare within a tolerance where that matters.
+- **Extract at the math boundary**: `Angle.toRadians` / `Angle.toDegrees` and
+  `Time.toSeconds` turn a brand back into a `float` — keep the brand in the
+  model and in signatures, and unwrap only where plain-float math needs it:
+  `Math.sin(Angle.toRadians(a))`, `Time.toSeconds(elapsed) / Time.toSeconds(dayLength)`.
+  Angles are stored as f32 radians (widened exactly on the way out), so
+  `Angle.toDegrees(90deg)` is `90.0000025…`, not `90.0`; never assert an
+  exact float round trip — compare with a tolerance.
 
 ## Semantics rules that WILL bite you
 
@@ -1093,8 +1099,8 @@ The generated modules:
 | `Skybox` | six-face cubemaps |
 | `Color` | `Color.rgb` — the ONE color type across 3D, lighting, fog, and UI |
 | `Vec3` | branded 3D vectors and their arithmetic |
-| `Angle` | branded angles (`degrees` / `radians`; suffixes `deg` / `rad`) |
-| `Time` | branded durations (`seconds` / `millis` / `micros` / `minutes` / `hours`; suffixes `s` / `ms` / `us` / `min` / `hr`) |
+| `Angle` | branded angles (`degrees` / `radians`; suffixes `deg` / `rad`; back out with `toRadians` / `toDegrees`) |
+| `Time` | branded durations (`seconds` / `millis` / `micros` / `minutes` / `hours`; suffixes `s` / `ms` / `us` / `min` / `hr`; back out with `toSeconds`) |
 | `Texture` | `Texture.file` — a texture value from a path (a plain string, not an asset locator); `Texture.fromPixels` — one from decoded pixels (`Rgba8`/`Rgb8`/`Rgb555le`, `Srgb` colour or `Linear` data such as lightmaps); `Texture.atlas` — pack pixel images (each with optional switchable layers) into one padded texture, returning UV rects; `Texture.withLayers` — an atlas with its layers mixed in at given intensities |
 | `RenderTarget` | named offscreen targets for render-to-texture |
 | `Asset` | branded model / texture / sound locators, and `whilePending` placeholders |
