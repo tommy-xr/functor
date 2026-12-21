@@ -16,6 +16,7 @@ import readline from "node:readline";
 const rawWrite = process.stdout.write.bind(process.stdout);
 const pending = new Map();
 let nextCallId = 1;
+let nextSpanId = 1;
 let started = false;
 let finished = false;
 
@@ -126,9 +127,11 @@ function revive(value) {
   return value;
 }
 
-function call(method, args = []) {
+// `span` marks a polling helper's own call; the parent folds it into that
+// span's single trace entry.
+function call(method, args = [], span = undefined) {
   const id = nextCallId++;
-  write({ type: "call", id, method, args });
+  write({ type: "call", id, method, args, span });
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
   });
@@ -268,18 +271,70 @@ function createGame() {
           `stepUntil dts must be a finite positive number, got ${dts}`,
         );
       }
+      const traceMode = options.trace ?? "summary";
+      if (traceMode !== "summary" && traceMode !== "steps") {
+        throw new TypeError(
+          `stepUntil trace must be "summary" or "steps", got ${safeString(traceMode, "<unprintable>")}`,
+        );
+      }
 
-      let state = await game.state();
-      if (await predicate(state)) return state;
+      // "summary" records this whole poll as one trace entry; "steps" records
+      // every state/step call. Calls the predicate makes are recorded either way.
+      let span;
+      if (traceMode === "summary") {
+        span = nextSpanId++;
+        write({
+          type: "span_begin",
+          id: span,
+          method: "stepUntil",
+          args: { description: options.description ?? null, maxFrames, dts },
+        });
+      }
+      const end = (reason, error) => {
+        if (span === undefined) return;
+        write({
+          type: "span_end",
+          id: span,
+          reason,
+          error: error === undefined ? undefined : errorRecord(error).message,
+        });
+      };
+      const poll = async (method, args) => {
+        try {
+          return await call(method, args, span);
+        } catch (error) {
+          end("error", error);
+          throw error;
+        }
+      };
+      const satisfied = async (state) => {
+        try {
+          return await predicate(state);
+        } catch (error) {
+          end("predicate_threw", error);
+          throw error;
+        }
+      };
+
+      let state = await poll("state");
+      if (await satisfied(state)) {
+        end("satisfied");
+        return state;
+      }
       for (let frame = 0; frame < maxFrames; frame++) {
-        await game.step(dts);
-        state = await game.state();
-        if (await predicate(state)) return state;
+        await poll("step", [dts]);
+        state = await poll("state");
+        if (await satisfied(state)) {
+          end("satisfied");
+          return state;
+        }
       }
       const what = options.description
         ? ` waiting for ${options.description}`
         : "";
-      throw new Error(`stepUntil exhausted ${maxFrames} frames${what}`);
+      const exhausted = new Error(`stepUntil exhausted ${maxFrames} frames${what}`);
+      end("exhausted", exhausted);
+      throw exhausted;
     },
   };
   return Object.freeze(game);

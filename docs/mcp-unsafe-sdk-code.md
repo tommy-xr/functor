@@ -135,6 +135,46 @@ actually happened:
 }
 ```
 
+A `stepUntil` poll is one entry, whatever its length. The child marks the
+helper's own `state`/`step` calls as belonging to a polling span, and the parent
+folds them into that span's entry instead of retaining each one, so a 600-frame
+poll costs one entry rather than 1,201:
+
+```json
+{
+  "seq": 2,
+  "method": "stepUntil",
+  "args": { "description": "the first enemy to spawn", "maxFrames": 120, "dts": 0.016 },
+  "ok": true,
+  "elapsed_ms": 41,
+  "polling": {
+    "reason": "satisfied",
+    "steps": 37,
+    "simulated_s": 0.592,
+    "calls": 75,
+    "last_seq": 76
+  },
+  "result": {
+    "frame": 42,
+    "tts": 0.7,
+    "pending_steps": 0,
+    "model_revision": 42,
+    "pending_net": 0,
+    "held_keys": [],
+    "model_bytes": 2048
+  }
+}
+```
+
+`seq`/`last_seq` bound the span's calls; `calls_executed` and the 25,000-call
+limit still count all of them. `reason` is `satisfied`, `exhausted`,
+`predicate_threw`, or `error` (a failed underlying call, or a run that ended
+mid-poll); every reason but `satisfied` sets `ok: false` and an `error`, which
+for a failed call names its method and `seq`. `result` summarizes the last
+observed state. Calls the predicate itself makes are not folded: they appear as
+ordinary entries after the span's. `trace: "steps"` restores per-call entries
+for debugging a poll.
+
 The trace is an execution record, not a static plan. It naturally represents
 branches and polling because it records only SDK RPC that the parent received.
 Large results such as state and scene data are summarized in trace entries; the
@@ -170,7 +210,9 @@ method surface within the runner's byte and call bounds:
 `stepUntil(predicate, options)` checks current state first, then advances and
 observes one fixed frame at a time until the callback returns true. It requires
 a bounded `maxFrames` (default 600, maximum 10,000), uses a fixed `dts`
-(default 1/60 second), and throws a teaching error when exhausted.
+(default 1/60 second), and throws a teaching error when exhausted. Its
+`trace` option is `"summary"` (default: one trace entry for the whole poll) or
+`"steps"` (one entry per `state`/`step` call); see below.
 
 Standalone TypeScript exposes the same `stepUntil`, `pressKey`, and `uiClick`
 helpers. Its binary HTTP transport can upload larger assets; the submitted-code

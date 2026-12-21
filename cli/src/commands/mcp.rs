@@ -483,6 +483,23 @@ enum NodeMessage {
         method: String,
         #[serde(default)]
         args: Vec<Value>,
+        /// Set on a polling helper's own calls: they fold into that span's
+        /// one trace entry instead of being recorded individually.
+        #[serde(default)]
+        span: Option<u64>,
+    },
+    /// A polling helper (`stepUntil`) started; its trace entry takes this
+    /// slot so it reads in call order.
+    SpanBegin {
+        id: u64,
+        method: String,
+        #[serde(default)]
+        args: Value,
+    },
+    SpanEnd {
+        id: u64,
+        reason: SpanReason,
+        error: Option<String>,
     },
     Log {
         level: String,
@@ -499,6 +516,81 @@ enum NodeMessage {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SpanReason {
+    Satisfied,
+    Exhausted,
+    PredicateThrew,
+    Error,
+}
+
+/// One open polling span: aggregates of the helper's own step/state calls.
+struct PollSpan {
+    trace_index: usize,
+    method: String,
+    args: Value,
+    started: Instant,
+    first_seq: Option<usize>,
+    last_seq: Option<usize>,
+    calls: usize,
+    steps: u64,
+    simulated_s: f64,
+    terminal_state: Value,
+    /// The first failed underlying call, surfaced in the entry's `error`.
+    call_error: Option<String>,
+}
+
+impl PollSpan {
+    fn record(&mut self, seq: usize, method: &str, args: &[Value], result: Result<&Value, &str>) {
+        self.first_seq.get_or_insert(seq);
+        self.last_seq = Some(seq);
+        self.calls += 1;
+        match result {
+            Ok(trace_result) => match method {
+                "step" => {
+                    self.steps += 1;
+                    self.simulated_s += args.first().and_then(Value::as_f64).unwrap_or(1.0 / 60.0);
+                }
+                "state" => self.terminal_state = trace_result.clone(),
+                _ => {}
+            },
+            Err(error) => {
+                if self.call_error.is_none() {
+                    self.call_error = Some(format!("{method} (seq {seq}) failed: {error}"));
+                }
+            }
+        }
+    }
+
+    fn entry(self, reason: SpanReason, error: Option<String>) -> Value {
+        let ok = reason == SpanReason::Satisfied;
+        let mut entry = serde_json::json!({
+            "seq": self.first_seq,
+            "method": self.method,
+            "args": self.args,
+            "ok": ok,
+            "elapsed_ms": self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+            "polling": {
+                "reason": reason,
+                "steps": self.steps,
+                "simulated_s": self.simulated_s,
+                "calls": self.calls,
+                "last_seq": self.last_seq,
+            },
+            "result": self.terminal_state,
+        });
+        if !ok {
+            let error = self
+                .call_error
+                .or(error)
+                .unwrap_or_else(|| "stepUntil did not finish".into());
+            entry["error"] = Value::String(truncate_chars(error, 16 * 1024));
+        }
+        entry
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 struct NodeCodeError {
     name: String,
@@ -513,12 +605,32 @@ struct NodeCodeOutput {
     code_error: Option<NodeCodeError>,
     failure: Option<String>,
     trace: Vec<Value>,
+    open_spans: BTreeMap<u64, PollSpan>,
     logs: Vec<Value>,
     captures: Vec<Vec<u8>>,
     calls_executed: usize,
     final_state: Option<Value>,
     final_state_summary: Option<Value>,
     output_budget: CodeOutputBudget,
+}
+
+impl NodeCodeOutput {
+    /// Close any span the run left open (child crash, timeout, un-awaited
+    /// `stepUntil`) as an `error` entry, so its slot never stays empty.
+    fn close_open_spans(&mut self, cause: Option<&str>) {
+        for (_, span) in std::mem::take(&mut self.open_spans) {
+            let index = span.trace_index;
+            let error = format!(
+                "the run ended before {} finished{}",
+                span.method,
+                cause.map(|cause| format!(": {cause}")).unwrap_or_default()
+            );
+            // Best effort: the final summary is bounded independently.
+            let entry = span.entry(SpanReason::Error, Some(error));
+            let _ = self.output_budget.retain_json(&entry);
+            self.trace[index] = entry;
+        }
+    }
 }
 
 struct SdkCallOutput {
@@ -3242,6 +3354,7 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
             code_error: None,
             failure: None,
             trace: Vec::new(),
+            open_spans: Default::default(),
             logs: Vec::new(),
             captures: Vec::new(),
             calls_executed: 0,
@@ -3268,6 +3381,7 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
             ),
         )
         .await;
+        output.close_open_spans(result.as_ref().err().map(String::as_str));
 
         // The submitted function has reported completion (or the driver
         // stopped waiting). Nothing useful remains in this one-shot child, so
@@ -3422,6 +3536,7 @@ still be alive; stop an owned session, or restart both an attached runtime and t
         write_node_message(stdin, &serde_json::json!({ "type": "run", "code": code })).await?;
 
         let mut call_ids = BTreeSet::new();
+        let mut span_ids = BTreeSet::new();
         let mut retained_log_bytes = 0usize;
         loop {
             let message = read_node_message(stdout).await?.ok_or_else(|| {
@@ -3460,9 +3575,60 @@ still be alive; stop an owned session, or restart both an attached runtime and t
                     }
                     return Ok(());
                 }
-                NodeMessage::Call { id, method, args } => {
+                NodeMessage::SpanBegin { id, method, args } => {
+                    if id == 0 || !span_ids.insert(id) {
+                        return Err(format!("Node child reused invalid span id {id}"));
+                    }
+                    output.open_spans.insert(
+                        id,
+                        PollSpan {
+                            trace_index: output.trace.len(),
+                            method,
+                            args,
+                            started: Instant::now(),
+                            first_seq: None,
+                            last_seq: None,
+                            calls: 0,
+                            steps: 0,
+                            simulated_s: 0.0,
+                            terminal_state: Value::Null,
+                            call_error: None,
+                        },
+                    );
+                    // Placeholder; `SpanEnd` (or `close_open_spans`) fills it.
+                    output.trace.push(Value::Null);
+                }
+                NodeMessage::SpanEnd { id, reason, error } => {
+                    let span = output
+                        .open_spans
+                        .remove(&id)
+                        .ok_or_else(|| format!("Node child ended unknown span {id}"))?;
+                    let index = span.trace_index;
+                    let entry = span.entry(reason, error);
+                    output.output_budget.retain_json(&entry)?;
+                    output.trace[index] = entry;
+                }
+                NodeMessage::Call {
+                    id,
+                    method,
+                    args,
+                    span,
+                } => {
                     if id == 0 || !call_ids.insert(id) {
                         return Err(format!("Node child reused invalid call id {id}"));
+                    }
+                    if let Some(span) = span {
+                        if !output.open_spans.contains_key(&span) {
+                            return Err(format!("Node child call {id} names unknown span {span}"));
+                        }
+                        // Only the helper's own polling folds; anything else
+                        // must stay individually visible.
+                        if method != "state" && method != "step" {
+                            return Err(format!(
+                                "Node child call {id} folds {method:?} into span {span}; only \
+state/step polling may"
+                            ));
+                        }
                     }
                     output.calls_executed += 1;
                     if output.calls_executed > MAX_NODE_CALLS {
@@ -3487,44 +3653,46 @@ still be alive; stop an owned session, or restart both an attached runtime and t
                         .await;
                     let elapsed_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
                     let sequence = output.calls_executed;
-                    match result {
-                        Ok(call) => {
-                            let trace = serde_json::json!({
+                    if let Some(span) = span.and_then(|span| output.open_spans.get_mut(&span)) {
+                        span.record(
+                            sequence,
+                            &method,
+                            &args,
+                            result
+                                .as_ref()
+                                .map(|call| &call.trace_result)
+                                .map_err(String::as_str),
+                        );
+                    }
+                    let (trace, reply) = match result {
+                        Ok(call) => (
+                            serde_json::json!({
                                 "seq": sequence,
                                 "method": method,
                                 "args": trace_args,
                                 "ok": true,
                                 "elapsed_ms": elapsed_ms,
                                 "result": call.trace_result,
-                            });
-                            output.output_budget.retain_json(&trace)?;
-                            output.trace.push(trace);
-                            write_node_message(
-                                stdin,
-                                &serde_json::json!({
-                                    "type": "result",
-                                    "id": id,
-                                    "ok": true,
-                                    "value": call.value,
-                                }),
-                            )
-                            .await?;
-                        }
+                            }),
+                            serde_json::json!({
+                                "type": "result",
+                                "id": id,
+                                "ok": true,
+                                "value": call.value,
+                            }),
+                        ),
                         Err(error) => {
                             let error = truncate_chars(error, 16 * 1024);
-                            let trace = serde_json::json!({
-                                "seq": sequence,
-                                "method": method,
-                                "args": trace_args,
-                                "ok": false,
-                                "elapsed_ms": elapsed_ms,
-                                "error": error,
-                            });
-                            output.output_budget.retain_json(&trace)?;
-                            output.trace.push(trace);
-                            write_node_message(
-                                stdin,
-                                &serde_json::json!({
+                            (
+                                serde_json::json!({
+                                    "seq": sequence,
+                                    "method": method,
+                                    "args": trace_args,
+                                    "ok": false,
+                                    "elapsed_ms": elapsed_ms,
+                                    "error": error,
+                                }),
+                                serde_json::json!({
                                     "type": "result",
                                     "id": id,
                                     "ok": false,
@@ -3534,9 +3702,14 @@ still be alive; stop an owned session, or restart both an attached runtime and t
                                     },
                                 }),
                             )
-                            .await?;
                         }
+                    };
+                    // A span's own calls were folded into it above.
+                    if span.is_none() {
+                        output.output_budget.retain_json(&trace)?;
+                        output.trace.push(trace);
                     }
+                    write_node_message(stdin, &reply).await?;
                 }
             }
         }
@@ -4439,6 +4612,8 @@ fn node_message_kind(message: &NodeMessage) -> &'static str {
     match message {
         NodeMessage::Ready { .. } => "ready",
         NodeMessage::Call { .. } => "call",
+        NodeMessage::SpanBegin { .. } => "span_begin",
+        NodeMessage::SpanEnd { .. } => "span_end",
         NodeMessage::Log { .. } => "log",
         NodeMessage::Complete { .. } => "complete",
         NodeMessage::Fatal { .. } => "fatal",
@@ -5730,10 +5905,12 @@ mod tests {
         acquire_target_operation, base64_encoded_len, checked_output_total, declared_entries,
         deliverable_prefix, encoded_capture_total, group_labels, group_roles, MAX_DELIVERY_BYTES,
         ensure_operation_active, extend_bounded, find_guide_section, guide_sections,
-        json_encoded_len, node_code_call_result, node_code_summary, read_body,
+        json_encoded_len, node_code_call_result, node_code_summary, node_executable,
+        read_body,
         read_bounded_response, render_api_hits, render_guide_contents, render_guide_section,
         retain_final_snapshot, search_api, serialize_json_bounded, spawn_node_child,
-        strip_front_matter, truncate_code_error, CodeInputRestore, CodeOutputBudget, FunctorMcp,
+        strip_front_matter, terminate_node_child, truncate_code_error, CodeInputRestore,
+        CodeOutputBudget, FunctorMcp,
         NodeCodeOutput, Registry, RunGameCodeUnsafeArgs, SessionTarget, WireFilter,
         ALWAYS_LOADED, LANGUAGE_GUIDE,
         MAX_CODE_CAPTURE_BYTES, MAX_CODE_TEXT_BYTES, QUICK_FACTS_SLUG,
@@ -5757,6 +5934,7 @@ mod tests {
             code_error: None,
             failure: None,
             trace: Vec::new(),
+            open_spans: Default::default(),
             logs: Vec::new(),
             captures: Vec::new(),
             calls_executed: 0,
@@ -6161,6 +6339,7 @@ mod tests {
             code_error: None,
             failure: None,
             trace: Vec::new(),
+            open_spans: Default::default(),
             logs: Vec::new(),
             captures: vec![vec![1, 2, 3], vec![4]],
             calls_executed: 0,
@@ -7307,5 +7486,314 @@ mod tests {
             text: "x".repeat(MAX_DELIVERY_BYTES * 2),
         }];
         assert_eq!(deliverable_prefix(&huge), 1);
+    }
+
+    /// A stateful fake runtime: `/state` reports `frame` (= `model.count`),
+    /// `POST /time` advances it, refusing with 409 once `frame` reaches
+    /// `refuse_at`. Every connection is answered and closed.
+    async fn fake_stepping_runtime(refuse_at: Option<u64>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let clock = Arc::new(std::sync::Mutex::new((0u64, 0.0f64)));
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let clock = clock.clone();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let (head, body) = loop {
+                        let read = socket.read(&mut chunk).await.unwrap();
+                        assert!(read > 0, "fake runtime: request closed early");
+                        request.extend_from_slice(&chunk[..read]);
+                        let text = String::from_utf8_lossy(&request).to_string();
+                        if let Some(split) = text.find("\r\n\r\n") {
+                            let head = text[..split].to_ascii_lowercase();
+                            let length = head
+                                .lines()
+                                .find_map(|line| line.strip_prefix("content-length:"))
+                                .map(|value| value.trim().parse::<usize>().unwrap())
+                                .unwrap_or(0);
+                            if text.len() >= split + 4 + length {
+                                break (head, text[split + 4..split + 4 + length].to_string());
+                            }
+                        }
+                    };
+                    let (status, reply) = {
+                        let mut clock = clock.lock().unwrap();
+                        if head.starts_with("get /state") {
+                            let state = serde_json::json!({
+                                "frame": clock.0,
+                                "tts": clock.1,
+                                "pending_steps": 0,
+                                "input": { "held_keys": [], "mouse": { "buttons": {} } },
+                                "model": { "count": clock.0 },
+                            });
+                            ("200 OK", state.to_string())
+                        } else if head.starts_with("post /time") {
+                            let command: serde_json::Value = serde_json::from_str(&body).unwrap();
+                            if command["type"] == "advance" {
+                                if refuse_at == Some(clock.0) {
+                                    ("409 Conflict", "stepping refused".to_string())
+                                } else {
+                                    let frames = command["frames"].as_u64().unwrap();
+                                    clock.0 += frames;
+                                    clock.1 += command["dts"].as_f64().unwrap() * frames as f64;
+                                    ("200 OK", "ok".to_string())
+                                }
+                            } else {
+                                ("200 OK", "ok".to_string())
+                            }
+                        } else {
+                            ("200 OK", "{}".to_string())
+                        }
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    );
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        format!("http://{address}")
+    }
+
+    /// Run `code` in the real Node runner against [`fake_stepping_runtime`],
+    /// through the same protocol driver `run_game_code_unsafe` uses.
+    async fn run_code_against_fake_runtime(
+        code: &str,
+        refuse_at: Option<u64>,
+    ) -> (Result<(), String>, NodeCodeOutput) {
+        let server = FunctorMcp::new();
+        let target = SessionTarget {
+            url: fake_stepping_runtime(refuse_at).await,
+            operation_gate: Arc::new(tokio::sync::Mutex::new(())),
+            quarantined: Arc::new(AtomicBool::new(false)),
+            closing: Arc::new(AtomicBool::new(false)),
+        };
+        let mut child = spawn_node_child(node_executable()).expect("Node.js is installed");
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
+        let mut output = empty_node_code_output();
+        let result = server
+            .drive_node_protocol(
+                &target,
+                code,
+                Instant::now() + Duration::from_secs(60),
+                &mut stdin,
+                &mut stdout,
+                &mut CodeInputRestore::default(),
+                &mut false,
+                &mut output,
+            )
+            .await;
+        output.close_open_spans(result.as_ref().err().map(String::as_str));
+        terminate_node_child(&mut child).await.unwrap();
+        (result, output)
+    }
+
+    fn polling(entry: &serde_json::Value) -> &serde_json::Value {
+        assert_eq!(entry["method"], "stepUntil", "{entry}");
+        &entry["polling"]
+    }
+
+    #[tokio::test]
+    async fn step_until_satisfied_immediately_is_one_entry() {
+        let (result, output) = run_code_against_fake_runtime(
+            "async (game) => (await game.stepUntil((s) => s.model.count === 0)).frame",
+            None,
+        )
+        .await;
+        result.unwrap();
+        assert!(output.code_error.is_none(), "{:?}", output.code_error);
+        assert_eq!(output.trace.len(), 1, "{:?}", output.trace);
+        let entry = &output.trace[0];
+        assert_eq!(entry["ok"], true);
+        assert_eq!(entry["seq"], 1);
+        assert_eq!(entry["args"]["maxFrames"], 600);
+        let polling = polling(entry);
+        assert_eq!(polling["reason"], "satisfied");
+        assert_eq!(polling["steps"], 0);
+        assert_eq!(polling["calls"], 1);
+        assert_eq!(entry["result"]["frame"], 0);
+        assert_eq!(output.calls_executed, 1);
+        assert_eq!(output.return_value, 0);
+    }
+
+    #[tokio::test]
+    async fn long_step_until_polling_records_one_entry_but_counts_every_call() {
+        let (result, output) = run_code_against_fake_runtime(
+            r#"async (game) => (await game.stepUntil((s) => s.model.count === 300, {
+                maxFrames: 1000, dts: 0.5, description: "frame 300",
+            })).frame"#,
+            None,
+        )
+        .await;
+        result.unwrap();
+        assert_eq!(output.trace.len(), 1, "{:?}", output.trace);
+        let entry = &output.trace[0];
+        assert_eq!(entry["ok"], true);
+        assert_eq!(entry["args"]["description"], "frame 300");
+        let polling = polling(entry);
+        assert_eq!(polling["reason"], "satisfied");
+        assert_eq!(polling["steps"], 300);
+        assert_eq!(polling["simulated_s"], 150.0);
+        assert_eq!(polling["calls"], 601);
+        assert_eq!(polling["last_seq"], 601);
+        assert_eq!(entry["result"]["frame"], 300);
+        assert_eq!(entry["result"]["tts"], 150.0);
+        assert_eq!(output.calls_executed, 601);
+    }
+
+    #[tokio::test]
+    async fn exhausted_step_until_is_a_failed_entry_with_its_teaching_error() {
+        let (result, output) = run_code_against_fake_runtime(
+            r#"async (game) => game.stepUntil(() => false, { maxFrames: 5, description: "never" })"#,
+            None,
+        )
+        .await;
+        result.unwrap();
+        let thrown = output.code_error.as_ref().expect("stepUntil throws");
+        assert!(thrown
+            .message
+            .contains("exhausted 5 frames waiting for never"));
+        assert_eq!(output.trace.len(), 1, "{:?}", output.trace);
+        let entry = &output.trace[0];
+        assert_eq!(entry["ok"], false);
+        assert_eq!(polling(entry)["reason"], "exhausted");
+        assert_eq!(polling(entry)["steps"], 5);
+        assert_eq!(entry["result"]["frame"], 5);
+        assert!(entry["error"]
+            .as_str()
+            .unwrap()
+            .contains("exhausted 5 frames"));
+        assert_eq!(output.calls_executed, 11);
+    }
+
+    #[tokio::test]
+    async fn a_throwing_step_until_predicate_is_reported() {
+        let (result, output) = run_code_against_fake_runtime(
+            r#"async (game) => game.stepUntil((s) => {
+                if (s.model.count === 2) throw new Error("bad predicate");
+                return false;
+            })"#,
+            None,
+        )
+        .await;
+        result.unwrap();
+        assert!(output.code_error.unwrap().message.contains("bad predicate"));
+        assert_eq!(output.trace.len(), 1, "{:?}", output.trace);
+        let entry = &output.trace[0];
+        assert_eq!(entry["ok"], false);
+        assert_eq!(polling(entry)["reason"], "predicate_threw");
+        assert_eq!(polling(entry)["steps"], 2);
+        assert_eq!(entry["error"], "bad predicate");
+    }
+
+    #[tokio::test]
+    async fn a_failed_step_inside_step_until_surfaces_its_error() {
+        let (result, output) =
+            run_code_against_fake_runtime("async (game) => game.stepUntil(() => false)", Some(3))
+                .await;
+        result.unwrap();
+        assert!(output
+            .code_error
+            .unwrap()
+            .message
+            .contains("stepping refused"));
+        assert_eq!(output.trace.len(), 1, "{:?}", output.trace);
+        let entry = &output.trace[0];
+        assert_eq!(entry["ok"], false);
+        assert_eq!(polling(entry)["reason"], "error");
+        assert_eq!(polling(entry)["steps"], 3);
+        let error = entry["error"].as_str().unwrap();
+        assert!(error.contains("step (seq 8) failed"), "{error}");
+        assert!(error.contains("stepping refused"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn sdk_calls_inside_a_step_until_predicate_stay_in_the_trace() {
+        let (result, output) = run_code_against_fake_runtime(
+            r#"async (game) => (await game.stepUntil(async (s) => {
+                await game.isKeyDown("w");
+                return s.model.count === 2;
+            })).frame"#,
+            None,
+        )
+        .await;
+        result.unwrap();
+        // The span keeps its call-order slot; three predicate calls follow it.
+        assert_eq!(output.trace.len(), 4, "{:?}", output.trace);
+        assert_eq!(polling(&output.trace[0])["calls"], 5);
+        assert_eq!(polling(&output.trace[0])["last_seq"], 7);
+        let user: Vec<_> = output.trace[1..]
+            .iter()
+            .map(|entry| {
+                (
+                    entry["method"].as_str().unwrap(),
+                    entry["seq"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(user, [("state", 2), ("state", 5), ("state", 8)]);
+        assert_eq!(output.calls_executed, 8);
+    }
+
+    #[tokio::test]
+    async fn step_until_trace_steps_records_every_polling_call() {
+        let (result, output) = run_code_against_fake_runtime(
+            r#"async (game) => (await game.stepUntil((s) => s.model.count === 3, {
+                trace: "steps",
+            })).frame"#,
+            None,
+        )
+        .await;
+        result.unwrap();
+        let methods: Vec<_> = output
+            .trace
+            .iter()
+            .map(|entry| entry["method"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            methods,
+            ["state", "step", "state", "step", "state", "step", "state"]
+        );
+        assert_eq!(output.calls_executed, 7);
+    }
+
+    #[tokio::test]
+    async fn step_until_rejects_an_unknown_trace_mode() {
+        let (result, output) = run_code_against_fake_runtime(
+            r#"async (game) => game.stepUntil(() => true, { trace: "all" })"#,
+            None,
+        )
+        .await;
+        result.unwrap();
+        assert!(output
+            .code_error
+            .unwrap()
+            .message
+            .contains(r#"trace must be "summary" or "steps""#));
+        assert!(output.trace.is_empty());
+        assert_eq!(output.calls_executed, 0);
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_step_until_span_is_closed_as_an_error() {
+        // Not awaited: the program completes while the span is still open.
+        let (result, output) =
+            run_code_against_fake_runtime("async (game) => { game.stepUntil(() => false); }", None)
+                .await;
+        result.unwrap();
+        assert_eq!(output.trace.len(), 1, "{:?}", output.trace);
+        let entry = &output.trace[0];
+        assert_eq!(entry["ok"], false);
+        assert_eq!(polling(entry)["reason"], "error");
+        assert!(entry["error"]
+            .as_str()
+            .unwrap()
+            .contains("ended before stepUntil finished"));
     }
 }
