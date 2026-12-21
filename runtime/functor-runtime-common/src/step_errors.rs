@@ -1,0 +1,336 @@
+//! A program's step errors: the runtime errors its entry points raise as it
+//! steps, kept for `GET /state.errors`, `reload.last.first_step_ok` and the
+//! shells' error card, plus the gate that keeps a repeating error from
+//! flooding the log. Pure: the producer's [`crate::functor_lang_producer::Reporter`]
+//! feeds it, and the caller supplies the clock.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::link_overlay::{Line, BODY, HEADING, PINK, WHITE};
+use crate::overlay_font;
+
+/// Distinct errors `/state.errors.last` keeps.
+pub const KEPT: usize = 5;
+
+/// A repeating log line prints once, then its count at most this often.
+pub const LOG_EVERY_MS: f64 = 10_000.0;
+
+/// Distinct lines the log gate remembers before starting over.
+const GATE_LINES: usize = 64;
+
+/// `/state.errors` (v55).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct StepErrors {
+    /// Errors raised since the program loaded, repeats included. A reload or
+    /// load starts over.
+    pub count: u64,
+    /// The latest step, or the one running, raised one: the game is not
+    /// stepping, whatever `frame` and `stages` say.
+    pub failing: bool,
+    /// The most recently raised distinct errors (at most [`KEPT`]), in the
+    /// order first raised.
+    pub last: Vec<StepError>,
+}
+
+/// One distinct error in [`StepErrors::last`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct StepError {
+    /// What raised it: an entry point (`tick`, `draw`, `sampledInput`, …) or
+    /// a handler (`http response`, `ui event tagger`, …).
+    pub entry: String,
+    /// `path:line:col`.
+    pub at: String,
+    pub message: String,
+    /// `/state.frame` of the step that last raised it.
+    pub frame: u64,
+    /// Times raised.
+    pub count: u64,
+}
+
+/// The running program's step errors.
+#[derive(Default)]
+pub struct ErrorLog {
+    count: u64,
+    kept: Vec<StepError>,
+    /// Errors raised in the step running, and whether the one before raised any.
+    this_step: u64,
+    last_step_failed: bool,
+    steps: u64,
+    first_step_ok: Option<bool>,
+    /// `/state.frame` of the step running.
+    frame: u64,
+    /// The error that began the current failing run: what the card shows.
+    run: Option<StepError>,
+    /// The program came from the shell's own file watch, so no pushed
+    /// reload's outcome describes it.
+    file_reload: bool,
+}
+
+impl ErrorLog {
+    /// A new program: nothing raised, no step run. The frame stamp carries on.
+    pub fn reset(&mut self) {
+        *self = ErrorLog { frame: self.frame, ..ErrorLog::default() };
+    }
+
+    /// A step begins; it will be `/state.frame` `frame`. Everything raised
+    /// until the next is this step's (its draw included).
+    pub fn begin_step(&mut self, frame: u64) {
+        // The first step closes: it, and any draw before it, ran clean?
+        if self.steps == 1 {
+            self.first_step_ok = Some(self.count == 0);
+        }
+        self.steps += 1;
+        self.last_step_failed = self.this_step > 0;
+        self.this_step = 0;
+        if !self.failing() {
+            self.run = None;
+        }
+        self.frame = frame;
+    }
+
+    pub fn record(&mut self, entry: &str, at: &str, message: &str) {
+        let frame = self.frame;
+        let starts_run = !self.failing();
+        self.count += 1;
+        self.this_step += 1;
+        let same = |e: &StepError| e.entry == entry && e.at == at && e.message == message;
+        let i = match self.kept.iter().position(same) {
+            Some(i) => {
+                self.kept[i].frame = frame;
+                self.kept[i].count += 1;
+                i
+            }
+            None => {
+                if self.kept.len() == KEPT {
+                    // Evict the least recently raised.
+                    let stalest = (0..KEPT).min_by_key(|&i| self.kept[i].frame).unwrap_or(0);
+                    self.kept.remove(stalest);
+                }
+                self.kept.push(StepError {
+                    entry: entry.to_string(),
+                    at: at.to_string(),
+                    message: message.to_string(),
+                    frame,
+                    count: 1,
+                });
+                self.kept.len() - 1
+            }
+        };
+        if starts_run {
+            self.run = Some(self.kept[i].clone());
+        }
+    }
+
+    pub fn failing(&self) -> bool {
+        self.last_step_failed || self.this_step > 0
+    }
+
+    /// While failing, the error that began it.
+    pub fn failing_error(&self) -> Option<&StepError> {
+        self.run.as_ref().filter(|_| self.failing())
+    }
+
+    /// Whether the program's first step (with any draw before it) ran
+    /// without an error; `None` until it has run.
+    pub fn first_step_ok(&self) -> Option<bool> {
+        self.first_step_ok
+    }
+
+    /// The running program came from a file watch, not a push.
+    pub fn note_file_reload(&mut self) {
+        self.file_reload = true;
+    }
+
+    /// [`Self::first_step_ok`] for a program a push installed: `None` once a
+    /// file watch has replaced it, so `reload.last` never claims another
+    /// program's first step.
+    pub fn pushed_first_step_ok(&self) -> Option<bool> {
+        self.first_step_ok.filter(|_| !self.file_reload)
+    }
+
+    pub fn state(&self) -> StepErrors {
+        StepErrors { count: self.count, failing: self.failing(), last: self.kept.clone() }
+    }
+}
+
+/// Rate-limits repeating log lines: a line prints the first time, then at
+/// most once per [`LOG_EVERY_MS`] with how often it repeated meanwhile.
+#[derive(Default)]
+pub struct LogGate {
+    seen: HashMap<String, Seen>,
+}
+
+struct Seen {
+    since_ms: f64,
+    repeats: u64,
+}
+
+impl LogGate {
+    pub fn reset(&mut self) {
+        self.seen.clear();
+    }
+
+    /// What to print for `line` at `now_ms`, if anything.
+    pub fn admit(&mut self, line: &str, now_ms: f64) -> Option<String> {
+        let Some(seen) = self.seen.get_mut(line) else {
+            if self.seen.len() >= GATE_LINES {
+                self.seen.clear();
+            }
+            self.seen.insert(line.to_string(), Seen { since_ms: now_ms, repeats: 0 });
+            return Some(line.to_string());
+        };
+        let elapsed = now_ms - seen.since_ms;
+        if elapsed < LOG_EVERY_MS {
+            seen.repeats += 1;
+            return None;
+        }
+        let out = match seen.repeats {
+            0 => line.to_string(),
+            n => format!("{line} ({n} more in {:.0} s)", elapsed / 1000.0),
+        };
+        *seen = Seen { since_ms: now_ms, repeats: 0 };
+        Some(out)
+    }
+}
+
+/// A line's width in metres on the error card, and the message's most lines.
+const WRAP: f32 = 0.5;
+const WRAP_LINES: usize = 4;
+
+/// The error card's lines: `GAME ERROR`, where, and the message.
+pub fn lines(error: &StepError) -> Vec<Line> {
+    let body = |text: &str, lines| {
+        overlay_font::wrap(text, BODY, WRAP, lines)
+            .into_iter()
+            .map(|text| Line { text, size: BODY, color: WHITE })
+            .collect::<Vec<_>>()
+    };
+    std::iter::once(Line { text: "GAME ERROR".to_string(), size: HEADING, color: PINK })
+        .chain(body(&format!("{} at {}", error.entry, error.at), 2))
+        .chain(body(&error.message, WRAP_LINES))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failing_follows_the_latest_step() {
+        let mut log = ErrorLog::default();
+        log.begin_step(1);
+        assert!(!log.failing());
+        log.record("tick", "game.fun:3:5", "record has no field `scroll`");
+        assert!(log.failing(), "the step running raised one");
+        log.begin_step(2);
+        assert!(log.failing(), "the step before raised one");
+        log.record("tick", "game.fun:3:5", "record has no field `scroll`");
+        log.record("draw", "game.fun:9:1", "record has no field `scroll`");
+        log.begin_step(3);
+        log.begin_step(4);
+        assert!(!log.failing(), "a clean step");
+        assert_eq!(log.failing_error(), None);
+
+        let state = log.state();
+        assert_eq!(state.count, 3);
+        let tick = &state.last[0];
+        assert_eq!((tick.entry.as_str(), tick.frame, tick.count), ("tick", 2, 2));
+        assert_eq!((state.last[1].entry.as_str(), state.last[1].frame), ("draw", 2));
+    }
+
+    #[test]
+    fn the_card_shows_what_began_the_run() {
+        let mut log = ErrorLog::default();
+        log.begin_step(1);
+        log.record("sampledInput", "game.fun:1:1", "a");
+        log.record("tick", "game.fun:2:1", "b");
+        log.begin_step(2);
+        log.record("tick", "game.fun:2:1", "b");
+        assert_eq!(log.failing_error().unwrap().entry, "sampledInput");
+        log.begin_step(3);
+        log.begin_step(4);
+        log.record("draw", "game.fun:3:1", "c");
+        assert_eq!(log.failing_error().unwrap().entry, "draw", "a new run");
+    }
+
+    #[test]
+    fn keeps_the_most_recently_raised() {
+        let mut log = ErrorLog::default();
+        for i in 0..=KEPT as u64 {
+            log.begin_step(i);
+            log.record("tick", "game.fun:1:1", &format!("e{i}"));
+            // e0 keeps being raised; e1 is the stalest when the sixth arrives.
+            log.record("tick", "game.fun:1:1", "e0");
+        }
+        let messages: Vec<_> = log.state().last.into_iter().map(|e| e.message).collect();
+        assert_eq!(messages, ["e0", "e2", "e3", "e4", "e5"]);
+    }
+
+    #[test]
+    fn first_step_ok_covers_the_first_step_after_a_reset() {
+        let mut log = ErrorLog::default();
+        log.begin_step(7);
+        log.record("tick", "game.fun:1:1", "old");
+        log.reset();
+        assert!(!log.failing() && log.state().count == 0, "a reload starts over");
+        assert_eq!(log.first_step_ok(), None, "no step yet");
+        log.record("draw", "game.fun:1:1", "before the first step");
+        log.begin_step(8);
+        assert_eq!(log.first_step_ok(), None, "running");
+        log.begin_step(9);
+        assert_eq!(log.first_step_ok(), Some(false));
+
+        log.reset();
+        log.begin_step(10);
+        log.begin_step(11);
+        log.record("tick", "game.fun:1:1", "later");
+        log.begin_step(12);
+        assert_eq!(log.first_step_ok(), Some(true), "the first step ran clean");
+        assert_eq!(log.pushed_first_step_ok(), Some(true));
+
+        log.reset();
+        log.note_file_reload();
+        log.begin_step(13);
+        log.begin_step(14);
+        assert_eq!(log.first_step_ok(), Some(true));
+        assert_eq!(log.pushed_first_step_ok(), None, "a file reload is no push's");
+        log.reset();
+        log.begin_step(15);
+        log.begin_step(16);
+        assert_eq!(log.pushed_first_step_ok(), Some(true), "the next push's again");
+    }
+
+    #[test]
+    fn a_repeating_line_logs_once_then_a_count() {
+        let mut gate = LogGate::default();
+        assert_eq!(gate.admit("a", 0.0).as_deref(), Some("a"));
+        assert_eq!(gate.admit("b", 1.0).as_deref(), Some("b"), "lines alternate");
+        for ms in 2..100 {
+            assert_eq!(gate.admit("a", ms as f64), None);
+            assert_eq!(gate.admit("b", ms as f64), None);
+        }
+        assert_eq!(gate.admit("a", 10_000.0).as_deref(), Some("a (98 more in 10 s)"));
+        assert_eq!(gate.admit("a", 10_001.0), None);
+        assert_eq!(gate.admit("a", 30_000.0).as_deref(), Some("a (1 more in 20 s)"));
+        assert_eq!(gate.admit("a", 60_000.0).as_deref(), Some("a"), "back after a quiet spell");
+        gate.reset();
+        assert_eq!(gate.admit("b", 60_001.0).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn the_card_names_entry_place_and_message() {
+        let error = StepError {
+            entry: "tick".into(),
+            at: "console.fun:722:13".into(),
+            message: "record has no field `stream`".into(),
+            frame: 1,
+            count: 1,
+        };
+        let texts: Vec<_> = lines(&error).into_iter().map(|l| l.text).collect();
+        assert_eq!(texts, ["GAME ERROR", "tick at console.fun:722:13", "record has no field `stream`"]);
+    }
+}

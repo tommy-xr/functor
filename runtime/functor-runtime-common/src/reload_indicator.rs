@@ -63,6 +63,13 @@ pub struct ReloadOutcome {
     pub ms: f64,
     /// `/state.rendered_frames` when it settled.
     pub rendered_frame: u64,
+    /// Whether the running program's first step after the swap (with any
+    /// draw before it) raised no error (v55, `/state.errors`). Omitted until
+    /// that step has run, for a rejected reload, and once a file-watch reload
+    /// replaces the pushed program.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_step_ok: Option<bool>,
 }
 
 /// `/state.reload`.
@@ -161,6 +168,7 @@ impl ReloadIndicator {
                 ok: matches!(answer, Some(Ok(_))),
                 ms: (now - push.started).as_secs_f64() * 1000.0,
                 rendered_frame: rendered_frames,
+                first_step_ok: None,
             };
             last = Some((outcome, now));
             settled = true;
@@ -229,6 +237,17 @@ impl ReloadIndicator {
             shown: self.look(now).map(|look| look.shown),
             last: self.last.map(|(outcome, _)| outcome),
         }
+    }
+}
+
+impl ReloadState {
+    /// `last.first_step_ok` from the program's step errors, for a reload
+    /// that swapped in.
+    pub fn with_first_step(mut self, errors: Option<&crate::step_errors::ErrorLog>) -> Self {
+        if let Some(last) = self.last.as_mut().filter(|last| last.ok) {
+            last.first_step_ok = errors.and_then(|errors| errors.pushed_first_step_ok());
+        }
+        self
     }
 }
 

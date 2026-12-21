@@ -122,6 +122,16 @@ fn write_views(gl: &glow::Context, painter: &mut LinkOverlayPainter, dir: &str) 
         std::fs::write(format!("{dir}/{name}.png"), png).unwrap();
     };
     save("pairing", &card(&lines(&pairing())), at(1.0, 0.0), Background::Black);
+    // The card a failing game's steps show, where the load status card sits.
+    let error = functor_runtime_common::step_errors::StepError {
+        entry: "tick".into(),
+        at: "console.fun:722:13".into(),
+        message: "record has no field `stream`".into(),
+        frame: 1,
+        count: 1,
+    };
+    let error_card = card(&functor_runtime_common::step_errors::lines(&error));
+    save("step-error", &error_card, at(1.0, 0.0), Background::Bright);
     let listening = VoiceToast {
         stage: VoiceStage::Listening { level: 7, seconds_left: None },
         transcript: None,

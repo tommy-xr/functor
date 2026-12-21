@@ -1401,7 +1401,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             Err(err) => {
                 let rendered = self.reporter.render_frame_error(self.names.draw, &err);
                 self.platform.set_draw_overlay(Some(&rendered));
-                self.reporter.report_once(rendered);
+                self.reporter.frame_error(self.names.draw, &err);
             }
         }
         // One frame of the `Scene.memo` clock: evicts sites `draw` stopped using.
@@ -1528,6 +1528,10 @@ impl GameProducer for FunctorLangEmbeddedGame {
 
     fn model_revision(&self) -> u64 {
         self.model_revision
+    }
+
+    fn step_errors(&self) -> Option<&crate::step_errors::ErrorLog> {
+        Some(self.reporter.errors())
     }
 
     /// The paused-inspector trace (visual-debugger PR2b), same contract and
@@ -2065,6 +2069,57 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         let ft = frame_time(0.1, 0.016);
         game.tick(ft.clone());
         let _ = game.render(ft); // still renders under the old program
+    }
+
+    /// A reload whose code wants a field the kept model lacks fails every
+    /// step: `/state.errors` and the reload's first step say so, and a fix
+    /// clears them.
+    #[test]
+    fn a_reload_that_outgrows_the_kept_model_reports_its_step_errors() {
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), BOOT.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("boot scene loads");
+        let step = |game: &mut FunctorLangEmbeddedGame, i: u32| {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render(ft);
+        };
+        for i in 1..=2 {
+            step(&mut game, i);
+        }
+        let errors = || game.step_errors().unwrap().state();
+        assert_eq!((errors().count, errors().failing), (0, false));
+
+        let grown = BOOT
+            .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 0.0 }")
+            .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
+        game.reload_source(&grown).expect("the push loads");
+        for i in 3..=5 {
+            step(&mut game, i);
+        }
+        let log = game.step_errors().unwrap();
+        let state = log.state();
+        assert!(state.failing, "{state:?}");
+        assert_eq!(state.count, 3, "one a step");
+        let tick = &state.last[0];
+        assert_eq!(tick.entry, "tick");
+        assert!(tick.at.starts_with("game.fun:4:"), "{tick:?}");
+        assert!(tick.message.contains("scroll"), "{tick:?}");
+        assert_eq!((tick.count, tick.frame), (3, game.state_frame().unwrap()));
+        assert_eq!(log.first_step_ok(), Some(false));
+        assert_eq!(log.failing_error().map(|e| e.entry.as_str()), Some("tick"));
+
+        let fixed = grown.replace("scroll: model.scroll", "scroll: 0.0");
+        game.reload_source(&fixed).expect("the fix loads");
+        for i in 6..=7 {
+            step(&mut game, i);
+        }
+        let log = game.step_errors().unwrap();
+        assert_eq!((log.state().count, log.state().failing), (0, false));
+        assert_eq!(log.first_step_ok(), Some(true));
+        assert_eq!(log.failing_error(), None);
     }
 
     #[test]

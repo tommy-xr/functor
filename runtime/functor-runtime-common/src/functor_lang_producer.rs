@@ -655,6 +655,7 @@ its launch config)"
                 ),
             },
             Err(err) => {
+                reporter.record_error(names.settings, &err);
                 let message = reporter.render_frame_error(names.settings, &err);
                 reporter.report_keyed("settings", message);
             }
@@ -936,11 +937,19 @@ pub enum SpanSource {
 
 impl SpanSource {
     fn render(&self, span: Span, message: &str) -> String {
+        format!("{}: {message}", self.position(span))
+    }
+
+    /// `path:line:col`.
+    fn position(&self, span: Span) -> String {
         match self {
-            SpanSource::Project(map) => map.render(span.start, message),
+            SpanSource::Project(map) => {
+                let (file, line, col) = map.resolve(span.start);
+                format!("{}:{line}:{col}", file.path.display())
+            }
             SpanSource::Single { src, path } => {
                 let (line, col) = line_col(src, span.start);
-                format!("{path}:{line}:{col}: {message}")
+                format!("{path}:{line}:{col}")
             }
         }
     }
@@ -990,6 +999,11 @@ pub struct Reporter {
     /// slot only suppresses a repeat of the message that printed LAST, so two
     /// persistent messages alternating would both re-emit every frame.
     keyed: HashMap<&'static str, String>,
+    /// Per-frame errors for `/state.errors` and the shells' error card.
+    errors: crate::step_errors::ErrorLog,
+    /// Rate-limits per-frame error lines, which alternate when several entry
+    /// points fail each frame.
+    gate: crate::step_errors::LogGate,
     source: SpanSource,
     emit: fn(&str),
 }
@@ -999,6 +1013,8 @@ impl Reporter {
         Reporter {
             last_error: None,
             keyed: HashMap::new(),
+            errors: Default::default(),
+            gate: Default::default(),
             source,
             emit,
         }
@@ -1013,6 +1029,24 @@ impl Reporter {
     pub fn reset(&mut self) {
         self.last_error = None;
         self.keyed.clear();
+        self.errors.reset();
+        self.gate.reset();
+    }
+
+    /// A step begins ([`crate::step_errors::ErrorLog::begin_step`]).
+    pub fn begin_step(&mut self, frame: u64) {
+        self.errors.begin_step(frame);
+    }
+
+    /// The program's per-frame errors.
+    pub fn errors(&self) -> &crate::step_errors::ErrorLog {
+        &self.errors
+    }
+
+    /// The program just swapped in came from a file watch, not a push
+    /// ([`crate::step_errors::ErrorLog::note_file_reload`]).
+    pub fn note_file_reload(&mut self) {
+        self.errors.note_file_reload();
     }
 
     fn last_error(&self) -> Option<String> {
@@ -1053,11 +1087,26 @@ impl Reporter {
         self.keyed.remove(channel);
     }
 
-    /// Render + report a per-frame `RunError` at its source position (deduped).
-    /// The span identifies the file too (project-wide spans), so an error in a
-    /// sibling module names that module's file.
+    /// Render + report a per-frame `RunError` at its source position, and
+    /// record it in [`Self::errors`]. The span identifies the file too
+    /// (project-wide spans), so an error in a sibling module names that
+    /// module's file. A repeat logs at most every
+    /// [`crate::step_errors::LOG_EVERY_MS`], with its count.
     pub fn frame_error(&mut self, stage: &str, err: &RunError) {
-        self.report_once(self.render_frame_error(stage, err));
+        let at = self.record_error(stage, err);
+        let line = format!("[functor-lang] {stage} error at {at}: {}", err.message);
+        if let Some(out) = self.gate.admit(&line, crate::functor_lang_prelude::now_ms()) {
+            (self.emit)(&out);
+        }
+        self.last_error = Some(line);
+    }
+
+    /// Record a per-frame `RunError` in [`Self::errors`] without logging it,
+    /// for a caller that logs it on its own channel. Its `path:line:col`.
+    pub fn record_error(&mut self, stage: &str, err: &RunError) -> String {
+        let at = self.source.position(err.span);
+        self.errors.record(stage, &at, &err.message);
+        at
     }
 
     /// Render a per-frame `RunError` to its `[functor-lang] {stage} error at
@@ -1272,6 +1321,9 @@ impl FrameCtx<'_> {
         frame_time: FrameTime,
         sampled_input: Option<&crate::InputSnapshot>,
     ) -> bool {
+        // A step begins, numbered as `/state.frame` will number it once recorded.
+        let frame = self.recorder.current_scene_frame().map_or(0, |f| f + 1) + 1;
+        self.reporter.begin_step(frame);
         // Committing a scrub (docs/time-travel.md T3): if play resumes (dts > 0)
         // while the draggable bar is parked on an earlier frame, branch the
         // timeline from there BEFORE this frame advances — and drop any in-flight
@@ -2318,7 +2370,10 @@ LAST stepped world, so a read of a tag this hook has never declared still raises
                     value.kind_name()
                 )),
             },
-            Err(err) => Some(self.reporter.render_frame_error(self.names.physics, &err)),
+            Err(err) => {
+                self.reporter.record_error(self.names.physics, &err);
+                Some(self.reporter.render_frame_error(self.names.physics, &err))
+            }
         }
     }
 

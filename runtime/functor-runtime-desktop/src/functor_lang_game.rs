@@ -999,6 +999,10 @@ program plays until it lands"
     fn finish_reload(&mut self, result: Result<Loaded, String>, started: Instant) {
         let result = result.map(|loaded| {
             let swapped = self.swap_in_reporting(loaded);
+            // No push waits on it: the file watch's.
+            if self.load_waiters.is_empty() {
+                self.reporter.note_file_reload();
+            }
             format!(
                 "reloaded {} off the frame thread in {:.0}ms ({swapped})",
                 self.path,
@@ -1040,6 +1044,7 @@ program plays until it lands"
             Ok(Reloaded::Now(loaded)) => {
                 let (reused, values) = reuse_counts(&loaded.reuse, &loaded.sources);
                 self.swap_in(*loaded);
+                self.reporter.note_file_reload();
                 Ok(format!(
                     "data changed: {what} → reloaded in {:.0} ms (reused {reused} of {values})",
                     started.elapsed().as_secs_f64() * 1000.0
@@ -1390,6 +1395,7 @@ impl Game for FunctorLangGame {
             }
             Ok(Reloaded::Now(loaded)) => {
                 let swapped = self.swap_in_reporting(*loaded);
+                self.reporter.note_file_reload();
                 events::emit(RuntimeEvent::HotReload {
                     ok: true,
                     message: format!(
@@ -2021,6 +2027,10 @@ impl Game for FunctorLangGame {
 
     fn model_revision(&self) -> u64 {
         self.model_revision
+    }
+
+    fn step_errors(&self) -> Option<&functor_runtime_common::step_errors::ErrorLog> {
+        Some(self.reporter.errors())
     }
 
     /// The paused-inspector trace (visual-debugger PR2). When NOT paused, a

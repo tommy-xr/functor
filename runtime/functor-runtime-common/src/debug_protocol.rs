@@ -288,7 +288,11 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 54 adds the numbers of plain-number host values (`Vec3`, `Color`, `Angle`,
 /// `Duration`) beside their `$host` sigil in `model`. Additive: an earlier
 /// runtime emits the bare sigil.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 54;
+///
+/// 55 adds `errors` on `GET /state` ([`crate::step_errors::StepErrors`]:
+/// the game's step errors and whether the latest step raised one) and
+/// `reload.last.first_step_ok`. Additive: an earlier runtime omits both.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 55;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -606,6 +610,12 @@ pub struct RuntimeState {
     /// because a pre-v35 runtime omits it.
     #[serde(default)]
     pub reload: crate::reload_indicator::ReloadState,
+    /// The game's step errors (v55): what its entry points raised since the
+    /// program loaded, and whether the latest step raised one. Omitted by
+    /// producers that don't keep them.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errors: Option<crate::step_errors::StepErrors>,
     /// The clock and its recorded history (v37). `default` because a pre-v37
     /// runtime omits it.
     #[serde(default)]
@@ -2018,6 +2028,7 @@ mod tests {
             pending_net: 2,
             http: Default::default(),
             reload: Default::default(),
+            errors: None,
             clock: ClockState {
                 paused: true,
                 paused_by: Some(PausedBy::Agent),
