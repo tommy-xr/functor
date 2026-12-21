@@ -643,6 +643,18 @@ mod tests {
         panic!("asset did not settle");
     }
 
+    /// Wait until `progress()` satisfies `done`. A worker publishes its result
+    /// before counting it, so a settled poll can run ahead of the count.
+    fn wait_progress(cache: &AssetCache, done: impl Fn(&AssetProgress) -> bool) {
+        for _ in 0..2000 {
+            if done(&cache.progress()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("progress never settled: {:?}", cache.progress());
+    }
+
     #[test]
     fn a_background_cache_decodes_off_the_polling_thread() {
         let pipeline = super::super::build_pipeline(Box::new(DecodedOn));
@@ -658,22 +670,16 @@ mod tests {
         let pipeline = super::super::build_pipeline(Box::new(DecodedOn));
         let handle = background.load_asset_with_pipeline(pipeline.clone(), "b.bin");
         assert!(matches!(wait(&handle), AssetPollState::Loaded(on) if on.is_some_and(|on| on != here)));
-        assert_eq!(background.progress().loaded, 1);
+        wait_progress(&background, |p| p.loaded == 1);
         // An asset no longer drawn (its handle never polled again) settles too.
         background.replace_uploaded("e.bin", b"e".to_vec());
         // Polled once (the decode starts), then never again.
         let _ = background.load_asset_with_pipeline(pipeline.clone(), "e.bin").poll_state();
-        for _ in 0..2000 {
-            if background.progress().loaded == 2 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert_eq!(background.progress().loaded, 2);
+        wait_progress(&background, |p| p.loaded == 2);
         // A decoder that panics fails its load; the workers carry on.
         let crashed = background.load_asset_with_pipeline(pipeline.clone(), "c.bin");
         assert!(matches!(wait(&crashed), AssetPollState::Failed));
-        assert_eq!(background.progress().failed.len(), 1);
+        wait_progress(&background, |p| p.failed.len() == 1);
         background.replace_uploaded("d.bin", b"d".to_vec());
         let after = background.load_asset_with_pipeline(pipeline, "d.bin");
         assert!(matches!(wait(&after), AssetPollState::Loaded(_)));
