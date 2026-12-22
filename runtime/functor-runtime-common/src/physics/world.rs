@@ -1031,7 +1031,7 @@ impl World {
         })
     }
 
-    /// Sweep `shape` (a box, sphere or capsule, unrotated) from `origin` along
+    /// Sweep `shape` (a box, sphere, capsule or cylinder, unrotated) from `origin` along
     /// `dir` for up to `max_dist`: the first body it touches, ignoring
     /// `exclude`'s. `distance` is how far the shape travelled, `position` the
     /// contact point, `normal` the hit surface's outward normal. A shape that
@@ -1080,7 +1080,7 @@ impl World {
         })
     }
 
-    /// Sweep `shape` (a box, sphere or capsule) from pose `from` to pose `to`,
+    /// Sweep `shape` (a box, sphere, capsule or cylinder) from pose `from` to pose `to`,
     /// rotating about its centre as it moves: the first `filter` body it
     /// touches, or `None` if the motion is clear. Sensors are never hit.
     ///
@@ -2242,7 +2242,10 @@ fn fusable(body: &Body) -> bool {
         && body.character.is_none()
         && matches!(
             body.shape,
-            Shape::Cuboid { .. } | Shape::Sphere { .. } | Shape::Capsule { .. }
+            Shape::Cuboid { .. }
+                | Shape::Sphere { .. }
+                | Shape::Capsule { .. }
+                | Shape::Cylinder { .. }
         )
 }
 
@@ -2672,6 +2675,10 @@ fn collider_of(shape: &Shape) -> Option<ColliderBuilder> {
             half_height,
             radius,
         } => Some(ColliderBuilder::capsule_y(*half_height, *radius)),
+        Shape::Cylinder {
+            half_height,
+            radius,
+        } => Some(ColliderBuilder::cylinder(*half_height, *radius)),
         Shape::TriMesh { mesh } => Some(trimesh_collider(mesh.shape())),
         Shape::Heightfield { geometry, data } => data
             .as_deref()
@@ -4249,6 +4256,14 @@ mod tests {
     /// Bodies fused into compounds.
     fn fused_bodies(w: &World) -> usize {
         w.fused.iter().map(|f| f.tags.len()).sum()
+    }
+
+    #[test]
+    fn a_fixed_cylinder_is_fused() {
+        let post = Shape::Cylinder { half_height: 0.5, radius: 1.0 };
+        let mut w = World::new([0.0, -9.81, 0.0]);
+        w.reconcile(&PhysicsScene::create([0.0, -9.81, 0.0], vec![Body::fixed("post".into(), post)]));
+        assert_eq!((w.tags.len(), fused_bodies(&w)), (0, 1));
     }
 
     #[test]

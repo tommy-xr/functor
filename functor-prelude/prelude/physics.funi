@@ -70,6 +70,14 @@ let box : (float, float, float) => shape
 let sphere : (float) => shape
 /// Create a capsule shape from half-height and radius.
 let capsule : (float, float) => shape
+/// Create a flat-capped cylinder shape from half-height and radius, along the
+/// local Y axis.
+///
+/// `Physics.cylinder(h, r)` covers the same volume as
+/// `Scene.cylinder() |> Scene.scaleXYZ(2.0 * r, 2.0 * h, 2.0 * r)`: the unit
+/// `Scene.cylinder` is 1 tall with radius 0.5. Rotate the body to lay it on
+/// its side, as a wheel or a log. Both dimensions must be positive.
+let cylinder : (float, float) => shape
 
 /// Triangle-mesh data for `Physics.trimesh`, in `Model.skinned`'s layout:
 /// `positions` is little-endian f32 `x, y, z` per vertex (Y up, metres) and
@@ -349,7 +357,7 @@ let cast : (Vec3.t, Vec3.t, float) => rayHit
 impure[physics]
 let castExcluding : (tag, Vec3.t, Vec3.t, float) => rayHit
 
-/// Sweep a box, sphere or capsule and get the first body it touches.
+/// Sweep a box, sphere, capsule or cylinder and get the first body it touches.
 ///
 /// The shape moves unrotated from `origin` along `dir`, up to `maxDist`.
 /// `distance` is how far it travelled, `x, y, z` the contact point and
@@ -384,7 +392,7 @@ type sweepHit = {
   tag: tag
 }
 
-/// Sweep a box, sphere or capsule from one pose to another, turning as it
+/// Sweep a box, sphere, capsule or cylinder from one pose to another, turning as it
 /// moves, and get the first body it touches: `Option.None` when the way is
 /// clear.
 ///

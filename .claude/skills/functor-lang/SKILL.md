@@ -1525,6 +1525,14 @@ bodies blow further; seeded `turbulence` gusts; in-volume `drag`). The tag
 seeds the gusts and is not a body (reads/commands never see it). See
 `examples/blast`.
 
+**Shapes.** `Physics.box(w, h, d)` takes full extents (`Scene.cube() |>
+Scene.scaleXYZ(w, h, d)`), `Physics.sphere(r)` a radius, and
+`Physics.capsule(h, r)` / `Physics.cylinder(h, r)` a half-height along the
+local Y axis plus a radius. The cylinder is flat-capped, the same volume as
+`Scene.cylinder() |> Scene.scaleXYZ(2.0 * r, 2.0 * h, 2.0 * r)` (the unit
+`Scene.cylinder` is 1 tall, radius 0.5). Lay a cylinder on its side with
+`Physics.rotateX/Z`.
+
 **Level geometry is `Physics.trimesh`.** `Physics.fixed(tag,
 Physics.trimesh({ positions, triangles }))` collides with a triangle mesh
 (`Model.skinned`'s byte layout: f32 `x, y, z` per vertex, u32 index triples).
@@ -1535,11 +1543,11 @@ kinematic only (`Physics.dynamic` is an error). Bodies collide with a face's
 front (counter-clockwise winding) and pass through its back; rays hit both
 sides. A small, fast body can also pass through a face in a single step.
 `rayHit.triangle` is the hit's index into `triangles` (-1 off a trimesh), and
-`Physics.shapeCast(shape, origin, dir, maxDist)` sweeps a box, sphere or
-capsule into the same `rayHit` record (two-sided, like rays).
+`Physics.shapeCast(shape, origin, dir, maxDist)` sweeps a box, sphere,
+capsule or cylinder into the same `rayHit` record (two-sided, like rays).
 
 **A held prop that turns is `Physics.sweep`.** `Physics.sweep(shape,
-fromPose, toPose, filter)` moves a box, sphere or capsule from one
+fromPose, toPose, filter)` moves a box, sphere, capsule or cylinder from one
 `Camera3D.mappedPose` to another (the poses `Scene.atPose` draws, same basis),
 turning about its centre on the way, so a rifle swung into a wall stops even
 when its centre barely moves. It returns `Option.t<Physics.sweepHit>`

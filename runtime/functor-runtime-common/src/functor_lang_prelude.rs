@@ -146,7 +146,7 @@
 //!    `update`, draining to a fixed point. Taggers run same-frame, so no
 //!    closure ever outlives its session.)
 //!
-//! Physics.box(w, h, d) / sphere(r) / capsule(hh, r)         -> Shape
+//! Physics.box(w, h, d) / sphere(r) / capsule(hh, r) / cylinder(hh, r) -> Shape
 //! Physics.dynamic/kinematic/fixed(tag, shape)               -> Body
 //! Physics.at/velocity(v, body)                        -> Body
 //! Physics.rotateX/rotateY/rotateZ(angle, body)              -> Body
@@ -3651,6 +3651,16 @@ fn register_physics(reg: &mut crate::host_registry::Registry) {
             }))
         },
     );
+    reg.fn2(
+        "Physics.cylinder",
+        "Physics.cylinder(halfHeight, radius)",
+        |half_height: f64, r: f64| {
+            Ok(FunctorLangShape(physics::Shape::Cylinder {
+                half_height: positive(half_height, "Physics.cylinder halfHeight")? as f32,
+                radius: positive(r, "Physics.cylinder radius")? as f32,
+            }))
+        },
+    );
     // `Model.skinned`'s byte layout. Each call copies and validates the data,
     // so games build it once (a top-level `let`) and re-declare the value.
     reg.fn1(
@@ -4071,8 +4081,9 @@ up must not be parallel to forward",
         match shape.0 {
             physics::Shape::Cuboid { .. }
             | physics::Shape::Sphere { .. }
-            | physics::Shape::Capsule { .. } => Ok(()),
-            _ => Err(format!("{what}: sweep a box, sphere or capsule")),
+            | physics::Shape::Capsule { .. }
+            | physics::Shape::Cylinder { .. } => Ok(()),
+            _ => Err(format!("{what}: sweep a box, sphere, capsule or cylinder")),
         }
     }
     reg.fn4(
@@ -13649,6 +13660,24 @@ Physics.fusedRoom(tag) without moving or rotating it";
         assert!(matches!(field(&unknown, "tag"), Value::String(s) if &*s == "ball"));
 
         crate::physics::remove_world(crate::physics::DEFAULT_WORLD);
+    }
+
+    // `Physics.cylinder(halfHeight, radius)`, like `capsule`; both positive.
+    #[test]
+    fn physics_cylinder_builds_a_cylinder_and_refuses_bad_dimensions() {
+        let value = eval(
+            "let main = () => Physics.scene(Vec3.make(0.0, 0.0, 0.0), \
+             [Physics.fixed(Physics.tag(\"post\"), Physics.cylinder(0.5, 0.25))])",
+        );
+        let body = &physics_scene_value(&value).expect("a scene").bodies[0];
+        assert_eq!(body.shape, physics::Shape::Cylinder { half_height: 0.5, radius: 0.25 });
+
+        let fails = |args: &str| fail_message(&format!("let main = () => Physics.cylinder({args})"));
+        assert_eq!(fails("0.0, 1.0"), "Physics.cylinder halfHeight must be positive, got 0");
+        assert_eq!(fails("1.0, -2.0"), "Physics.cylinder radius must be positive, got -2");
+        // Non-finite numbers are refused at the float conversion.
+        assert!(fails("0.0 / 0.0, 1.0").contains("expected a finite number"));
+        assert!(fails("1.0, 1.0 / 0.0").contains("expected a finite number"));
     }
 
     #[test]
