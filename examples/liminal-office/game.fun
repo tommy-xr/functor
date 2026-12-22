@@ -532,6 +532,7 @@ let draw = (model, tts: float) =>
   // ground (roads.fun).
   let scene = if model.island
     then Scene.group([Roads.paintAt(model.town), buildings, parkScene, Scene.memo("island-props", model.props, Island.propsScene),
+                      Sky.scene(eye, far, tts),
                       Scene.memo("island-ground", { biome: model.biome, night: 1.0 - daylight }, Island.ground), Archetypes.resident, Glass.resident])
     else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, Archetypes.resident, Glass.resident]) in
   // On XR the beam follows the right controller, mapped through the camera.
