@@ -96,6 +96,12 @@ jobs:
         run: cargo build
         working-directory: cli
 
+      # The manual's `runnable` and `checked` Functor Lang snippets typecheck
+      # and pass their expects against this build.
+      - name: Check manual snippets
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run check:manual
+
       # The app's session test, its agent test's tool-server case, its
       # new-project test and its runs against an away headset drive a real
       # `functor` (skipped in "Run tests", which runs before the CLI exists).
