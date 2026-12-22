@@ -8,6 +8,7 @@ pub mod init;
 pub mod inspect;
 pub mod mcp;
 pub mod mcp_app;
+mod mcp_failure_gif;
 pub mod mcp_http;
 pub mod mcp_net;
 pub mod model_export;

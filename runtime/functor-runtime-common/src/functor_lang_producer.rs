@@ -1116,9 +1116,13 @@ impl Reporter {
     /// Give a pending failure the frame a recorded step stores it as, as
     /// `/state` numbers it, and count it.
     pub fn settle_invariant(&mut self, frame: u64) {
-        self.invariant_unrecorded = false;
+        self.settle_invariant_as(frame, true);
+    }
+
+    fn settle_invariant_as(&mut self, frame: u64, recorded: bool) {
+        self.invariant_unrecorded = !recorded;
         if let Some(report) = self.invariant_pending.take() {
-            let violation = InvariantViolation { frame, message: report.message };
+            let violation = InvariantViolation { frame, recorded, message: report.message };
             self.invariant = Some((violation, report.broken_model));
             self.invariant_failures += 1;
         }
@@ -1130,8 +1134,7 @@ impl Reporter {
         if recorder.is_scrubbed() || self.invariant_pending.is_none() {
             return;
         }
-        self.settle_invariant(recorder.shown_frame());
-        self.invariant_unrecorded = true;
+        self.settle_invariant_as(recorder.shown_frame(), false);
     }
 
     /// Whether a failure observed on the live model awaits its frame.
@@ -5429,7 +5432,7 @@ let ui = (model) =>
         let model = h.session.global("broken").expect("broken");
         h.ctx().absorb(model);
         h.render(); // paused at the newest frame: settles at frame 3
-        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        assert_eq!(h.reporter.invariant().map(|v| (v.frame, v.recorded)), Some((3, false)));
         h.ctx().seek_scene_to(1).expect("seeks");
         assert_eq!(h.reporter.invariant(), None);
         assert_eq!(h.reporter.invariant_failures(), 1, "the count never falls");

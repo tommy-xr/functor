@@ -38,6 +38,7 @@ use tokio::io::{
 };
 use tokio::process::{Child, Command};
 
+use super::mcp_failure_gif;
 use super::mcp_net::NetCoordinator;
 
 /// Tools an HTTP client loads up front (see `router`): look, run, poke,
@@ -1185,6 +1186,14 @@ pub struct FunctorMcp {
     pub(super) review: Option<PathBuf>,
 }
 
+/// What `capture_failure` writes and returns.
+struct RecordedFailure {
+    frame: u64,
+    message: Value,
+    gif: Vec<u8>,
+    png: Vec<u8>,
+}
+
 pub(super) fn ok_text(text: impl Into<String>) -> Result<CallToolResult, ErrorData> {
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
@@ -1329,6 +1338,14 @@ pub struct FramesArgs {
     pub session: String,
     /// How many of the newest frames to return (default: the whole ring, 600).
     pub last: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct CaptureFailureArgs {
+    pub session: String,
+    /// Directory to write into, created if missing. Defaults to one under the
+    /// system temp directory.
+    pub dir: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2001,7 +2018,7 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// Runtime state JSON: `frame`, `tts`, `pending_steps`, viewports, the
     /// sampled `input`, and the game model — `model` is the structured,
     /// parseable JSON view (the thing to read); `model_debug` is the
-    /// human-facing `Debug` text. `invariant` (`{frame, message}`) is the
+    /// human-facing `Debug` text. `invariant` (`{frame, recorded, message}`) is the
     /// latest settled `invariant` failure and the frame it was observed in; it
     /// paused the clock unless the clock was already pinned.
     #[tool]
@@ -2076,6 +2093,54 @@ MCP server before reconnecting or reusing that runtime URL.",
             base64::engine::general_purpose::STANDARD.encode(&body),
             "image/png",
         )]))
+    }
+
+    /// Show how the game's `invariant` failed: write a looping GIF of the last
+    /// 120 recorded steps (two seconds at 60 Hz) up to the failure
+    /// (`/state.invariant`), held and outlined in red, and a full-size PNG of the failing frame.
+    /// Returns `{gif, png, frame, message}` with absolute paths, and the PNG.
+    /// Only recorded frames are redrawn (with the current code); nothing is
+    /// simulated or branched. The session is left paused on the frame it
+    /// showed before, without any input sent since that frame. Needs pixels: `hidden` mode, not `headless`.
+    #[tool]
+    async fn capture_failure(
+        &self,
+        Parameters(args): Parameters<CaptureFailureArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let target = resolve!(self.target(&args.session).await);
+        let _operation = resolve!(self.acquire_operation(&target, &context).await);
+        let failure = resolve!(self.record_failure(&target).await);
+        // The pid keeps two servers' sessions of one name apart.
+        let dir = args.dir.map(PathBuf::from).unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("functor-failures")
+                .join(format!("{}-{}", std::process::id(), args.session))
+        });
+        let write = |extension: &str, bytes: &[u8]| {
+            let path = dir.join(format!("invariant-{}.{extension}", failure.frame));
+            std::fs::create_dir_all(&dir)
+                .and_then(|()| std::fs::write(&path, bytes))
+                .map(|()| absolute(&path))
+                .map_err(|error| format!("could not write {}: {error}", path.display()))
+        };
+        let gif = resolve!(write("gif", &failure.gif));
+        let png = resolve!(write("png", &failure.png));
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(
+                serde_json::json!({
+                    "gif": gif,
+                    "png": png,
+                    "frame": failure.frame,
+                    "message": failure.message,
+                })
+                .to_string(),
+            ),
+            ContentBlock::image(
+                base64::engine::general_purpose::STANDARD.encode(&failure.png),
+                "image/png",
+            ),
+        ]))
     }
 
     /// Inject one input event. `command` is the `POST /input` body verbatim,
@@ -3299,6 +3364,58 @@ runtime, restart both the runtime and this MCP server before reconnecting."
                 )
             }
         }
+    }
+
+    /// Redraw the recorded frames up to the latest `invariant` failure, then
+    /// show the frame shown before.
+    async fn record_failure(&self, target: &SessionTarget) -> Result<RecordedFailure, String> {
+        let url = &target.url;
+        let mut state = self.state(url).await?;
+        // Before pinning: a refusal leaves the game running.
+        let (mut failing, mut oldest) = failure_to_redraw(&state)?;
+        if state["clock"]["paused"] != true {
+            // A running clock would record past the frame to return to.
+            self.pin(url, None).await?;
+            state = self.state(url).await?;
+            (failing, oldest) = failure_to_redraw(&state)?;
+        }
+        let deadline = Instant::now() + OPERATION_TOTAL_TIMEOUT;
+        let seek = |frame: u64| {
+            self.post(url, "/seek", serde_json::json!({ "frame": frame }).to_string())
+        };
+        let capture = async {
+            let mut images = Vec::new();
+            let mut png = Vec::new();
+            for frame in mcp_failure_gif::frames_shown(failing, oldest) {
+                ensure_operation_active(target, deadline)?;
+                seek(frame).await?;
+                png = self.capture_png(url).await?;
+                let full = png.clone();
+                images.push(blocking(move || mcp_failure_gif::shrink(&full)).await?);
+            }
+            Ok::<_, String>((images, png))
+        };
+        let captured = capture.await;
+        // Return even when a capture failed.
+        let returned = match state["frame"].as_u64() {
+            Some(shown) => seek(shown).await.map(|_| ()),
+            None => Ok(()),
+        };
+        let (images, png) = match (captured, returned) {
+            (Ok(captured), Ok(())) => captured,
+            (Err(error), Ok(())) => return Err(error),
+            (Ok(_), Err(stuck)) => return Err(format!("could not return to the shown frame: {stuck}")),
+            (Err(error), Err(stuck)) => {
+                return Err(format!("{error}; and could not return to the shown frame: {stuck}"))
+            }
+        };
+        let gif = blocking(move || mcp_failure_gif::encode(images)).await?;
+        Ok(RecordedFailure {
+            frame: failing,
+            message: state["invariant"]["message"].clone(),
+            gif,
+            png,
+        })
     }
 
     async fn capture_png(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -4928,6 +5045,39 @@ fn truncate_chars(mut text: String, limit: usize) -> String {
     text.truncate(boundary);
     text.push('…');
     text
+}
+
+/// Run image work off the async executor.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| format!("image work failed: {error}"))?
+}
+
+/// The latest `invariant` failure's frame and the oldest recorded frame, if
+/// seeking can show that failure.
+fn failure_to_redraw(state: &Value) -> Result<(u64, u64), String> {
+    let failure = &state["invariant"];
+    let Some(failing) = failure["frame"].as_u64() else {
+        return Err("no `invariant` failure: `/state` has no `invariant` field".to_string());
+    };
+    if failure["recorded"] != true {
+        return Err(format!(
+            "no recorded step holds this failure (input while paused, or a failing `init`): \
+frame {failing} is only the frame that was shown. If it is still on screen, `capture_frame` shows it"
+        ));
+    }
+    let recorded = &state["clock"]["recorded"];
+    match (recorded["oldest"].as_u64(), recorded["newest"].as_u64()) {
+        (Some(oldest), Some(newest)) if (oldest..=newest).contains(&failing) => {
+            Ok((failing, oldest))
+        }
+        _ => Err(format!(
+            "the invariant failed at frame {failing}, outside the recorded window {recorded}"
+        )),
+    }
 }
 
 fn ensure_operation_active(
@@ -7514,13 +7664,51 @@ mod tests {
     /// `POST /time` advances it, refusing with 409 once `frame` reaches
     /// `refuse_at`. Every connection is answered and closed.
     async fn fake_stepping_runtime(refuse_at: Option<u64>) -> String {
+        let clock = std::sync::Mutex::new((0u64, 0.0f64));
+        fake_runtime(move |head, body| {
+            let mut clock = clock.lock().unwrap();
+            let (status, reply) = if head.starts_with("get /state") {
+                let state = serde_json::json!({
+                    "frame": clock.0,
+                    "tts": clock.1,
+                    "pending_steps": 0,
+                    "input": { "held_keys": [], "mouse": { "buttons": {} } },
+                    "model": { "count": clock.0 },
+                });
+                ("200 OK", state.to_string())
+            } else if head.starts_with("post /time") {
+                let command: serde_json::Value = serde_json::from_str(body).unwrap();
+                if command["type"] == "advance" {
+                    if refuse_at == Some(clock.0) {
+                        ("409 Conflict", "stepping refused".to_string())
+                    } else {
+                        let frames = command["frames"].as_u64().unwrap();
+                        clock.0 += frames;
+                        clock.1 += command["dts"].as_f64().unwrap() * frames as f64;
+                        ("200 OK", "ok".to_string())
+                    }
+                } else {
+                    ("200 OK", "ok".to_string())
+                }
+            } else {
+                ("200 OK", "{}".to_string())
+            };
+            (status, reply.into_bytes())
+        })
+        .await
+    }
+
+    /// Serve `answer(lowercased head, body) -> (status, reply)` over HTTP.
+    async fn fake_runtime(
+        answer: impl Fn(&str, &str) -> (&'static str, Vec<u8>) + Send + Sync + 'static,
+    ) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let clock = Arc::new(std::sync::Mutex::new((0u64, 0.0f64)));
+        let answer = Arc::new(answer);
         tokio::spawn(async move {
             loop {
                 let (mut socket, _) = listener.accept().await.unwrap();
-                let clock = clock.clone();
+                let answer = answer.clone();
                 tokio::spawn(async move {
                     let mut request = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -7541,45 +7729,94 @@ mod tests {
                             }
                         }
                     };
-                    let (status, reply) = {
-                        let mut clock = clock.lock().unwrap();
-                        if head.starts_with("get /state") {
-                            let state = serde_json::json!({
-                                "frame": clock.0,
-                                "tts": clock.1,
-                                "pending_steps": 0,
-                                "input": { "held_keys": [], "mouse": { "buttons": {} } },
-                                "model": { "count": clock.0 },
-                            });
-                            ("200 OK", state.to_string())
-                        } else if head.starts_with("post /time") {
-                            let command: serde_json::Value = serde_json::from_str(&body).unwrap();
-                            if command["type"] == "advance" {
-                                if refuse_at == Some(clock.0) {
-                                    ("409 Conflict", "stepping refused".to_string())
-                                } else {
-                                    let frames = command["frames"].as_u64().unwrap();
-                                    clock.0 += frames;
-                                    clock.1 += command["dts"].as_f64().unwrap() * frames as f64;
-                                    ("200 OK", "ok".to_string())
-                                }
-                            } else {
-                                ("200 OK", "ok".to_string())
-                            }
-                        } else {
-                            ("200 OK", "{}".to_string())
-                        }
-                    };
+                    let (status, reply) = answer(&head, &body);
                     let response = format!(
-                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         reply.len()
                     );
                     socket.write_all(response.as_bytes()).await.unwrap();
+                    socket.write_all(&reply).await.unwrap();
                     let _ = socket.shutdown().await;
                 });
             }
         });
         format!("http://{address}")
+    }
+
+    /// A paused runtime showing frame 9 of a recorded 1..=9 whose invariant
+    /// failed at `failing`; captures fail on frame `broken`. Its seeks land
+    /// in the returned log.
+    async fn fake_failed_runtime(
+        failing: u64,
+        recorded: bool,
+        broken: Option<u64>,
+    ) -> (SessionTarget, Arc<std::sync::Mutex<Vec<u64>>>) {
+        let seeks = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seeks.clone();
+        let png =
+            functor_runtime_common::frame_capture::encode_rgba_png(16, 16, &[0; 16 * 16 * 4]).unwrap();
+        let url = fake_runtime(move |head, body| {
+            let mut log = log.lock().unwrap();
+            if head.starts_with("get /state") {
+                let state = serde_json::json!({
+                    "frame": 9,
+                    "tts": 0.15,
+                    "clock": { "paused": true, "recorded": { "oldest": 1, "newest": 9 } },
+                    "invariant": { "frame": failing, "recorded": recorded, "message": "broke" },
+                });
+                ("200 OK", state.to_string().into_bytes())
+            } else if head.starts_with("post /seek") {
+                let command: serde_json::Value = serde_json::from_str(body).unwrap();
+                log.push(command["frame"].as_u64().unwrap());
+                ("200 OK", b"ok".to_vec())
+            } else if log.last().copied() == broken {
+                ("500 Internal Server Error", b"no pixels".to_vec())
+            } else {
+                ("200 OK", png.clone())
+            }
+        })
+        .await;
+        (fake_target(url), seeks)
+    }
+
+    fn fake_target(url: String) -> SessionTarget {
+        SessionTarget {
+            url,
+            operation_gate: Arc::new(tokio::sync::Mutex::new(())),
+            quarantined: Arc::new(AtomicBool::new(false)),
+            closing: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_captured_frame_by_frame_then_the_shown_frame_returns() {
+        let (target, seeks) = fake_failed_runtime(8, true, None).await;
+        let failure = FunctorMcp::new().record_failure(&target).await.unwrap();
+        assert_eq!((failure.frame, &failure.message), (8, &serde_json::Value::from("broke")));
+        assert!(failure.gif.starts_with(b"GIF89a"));
+        assert_eq!(*seeks.lock().unwrap(), [2, 5, 8, 9]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_capture_still_returns_to_the_shown_frame() {
+        let (target, seeks) = fake_failed_runtime(8, true, Some(5)).await;
+        let error = FunctorMcp::new().record_failure(&target).await.err().unwrap();
+        assert!(error.contains("no pixels"), "{error}");
+        assert_eq!(*seeks.lock().unwrap(), [2, 5, 9]);
+    }
+
+    /// Refused before any seek: one would drop an unrecorded failing model.
+    #[tokio::test]
+    async fn a_failure_no_seek_can_show_is_refused() {
+        for (failing, recorded, expected) in [
+            (9, false, "no recorded step holds this failure"),
+            (12, true, "outside the recorded window"),
+        ] {
+            let (target, seeks) = fake_failed_runtime(failing, recorded, None).await;
+            let error = FunctorMcp::new().record_failure(&target).await.err().unwrap();
+            assert!(error.contains(expected), "{error}");
+            assert!(seeks.lock().unwrap().is_empty());
+        }
     }
 
     /// Run `code` in the real Node runner against [`fake_stepping_runtime`],
@@ -7589,12 +7826,7 @@ mod tests {
         refuse_at: Option<u64>,
     ) -> (Result<(), String>, NodeCodeOutput) {
         let server = FunctorMcp::new();
-        let target = SessionTarget {
-            url: fake_stepping_runtime(refuse_at).await,
-            operation_gate: Arc::new(tokio::sync::Mutex::new(())),
-            quarantined: Arc::new(AtomicBool::new(false)),
-            closing: Arc::new(AtomicBool::new(false)),
-        };
+        let target = fake_target(fake_stepping_runtime(refuse_at).await);
         let mut child = spawn_node_child(node_executable()).expect("Node.js is installed");
         let mut stdin = child.stdin.take().unwrap();
         let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
