@@ -431,6 +431,17 @@ that far into them. It paints the parks' lawns (`lawn` in each biome: snowed
 over, watered in the desert) and the plaza's ground into the albedo, and the
 parks' lamps into the night map; outside them the maps are unchanged.
 
+### The sky
+
+Pyramids hang upside down over the island (`sky.fun`): eight over the town,
+their tips 34 m or more above the ground, and 18 larger ones over the rest of
+the land. `island.mjs` places them last, each clear of the highest ground
+under it, so nothing else moves. Each turns and bobs on its own clock, a pure
+function of `tts`. They are a backdrop: no colliders.
+
+They are one mesh (stone and its unlit light, under 5,000 triangles), instanced:
+two draws however many show. Those past the fog aren't drawn.
+
 ## The house
 
 A second archetype, in the same kit: `houseLayout.fun`, 10 × 12 m, two
