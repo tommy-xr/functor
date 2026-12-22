@@ -721,7 +721,9 @@ let islandMidnight = Hours.islandOutdoorAt(0.0)
 expect islandNoon.ambient == IslandLayout.light.day.ambient && islandNoon.sun == IslandLayout.light.day.sun && islandNoon.sunIntensity == IslandLayout.light.day.intensity
 expect islandMidnight.ambient == IslandLayout.light.night.ambient && islandMidnight.sun == IslandLayout.light.night.sun
   && islandMidnight.sunIntensity == IslandLayout.light.night.intensity
-// Every biome's detail tiles at 2–3 m and fades out by 80 m.
+// A splat map has four channels: every biome fills them all.
+expect Island.biomes |> List.all((b) => List.length(Island.layersOf(b)) == 4.0)
+// Every biome's own ground tiles at 2–3 m, and all materials fade out by 80 m.
 expect (Island.biomes |> List.all((b) => b.tile >= 2.0 && b.tile <= 3.0)) && Island.detailFade <= 80.0
 // The flashlight takes a point light's slot: with or without it the frame
 // holds 8 lights (the lit shader's cap) among the block's 12 point lights.
