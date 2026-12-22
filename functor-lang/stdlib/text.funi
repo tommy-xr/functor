@@ -75,7 +75,7 @@ let replace : (string, string, string) => string
 /// The string repeated `count` times: `"=" |> Text.repeat(3.0)` is `"==="`.
 /// The count follows `List.range`: zero or negative gives `""`, a fractional
 /// count truncates toward zero, and a count that is not finite, or above one
-/// million, is an error.
+/// million, is an error — as is a result over four million bytes.
 let repeat : (float, string) => string
 
 /// The string padded on the LEFT with `fill` until it is `width` Unicode

@@ -8,8 +8,8 @@
 //! Every function takes its list LAST, so it threads through the thread-last
 //! pipeline operator: `xs |> List.map(f)` is exactly `List.map(f, xs)`.
 //!
-//! The partial accessors — `nth`, `head`, `last`, `find` — answer with
-//! `Option.t`, never a sentinel, so the absent case has to be handled.
+//! The partial accessors — `nth`, `head`, `last`, `find`, `minBy` — answer
+//! with `Option.t`, never a sentinel, so the absent case has to be handled.
 
 /// Apply `fn` to every element, preserving order and length.
 let map : (('a) => 'b, List<'a>) => List<'b>

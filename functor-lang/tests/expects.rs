@@ -867,6 +867,11 @@ fn new_list_and_text_builtins_reject_caller_bugs() {
         ("expect List.set(1.0 / 0.0, 1.0, [1.0]) == [1.0]", "List.set needs a whole, finite index"),
         ("expect Text.repeat(0.0 / 0.0, \"x\") == \"\"", "Text.repeat needs a finite count up to 1000000"),
         ("expect Text.repeat(2000000.0, \"x\") == \"\"", "Text.repeat needs a finite count up to 1000000"),
+        // No fuel here (as in a game tick): the result cap is what refuses.
+        (
+            "expect Text.repeat(1000000.0, Text.repeat(1000.0, \"x\")) == \"\"",
+            "Text.repeat result would be 1000000000 bytes, over the 4000000-byte limit",
+        ),
         ("expect Text.padLeft(3.0, \"\", \"a\") == \"a\"", "Text.padLeft needs a non-empty fill string"),
         ("expect Text.padLeft(1.0 / 0.0, \" \", \"a\") == \"a\"", "Text.padLeft needs a finite width up to 1000000"),
     ] {
@@ -881,8 +886,19 @@ fn new_growth_builtins_charge_their_output() {
     // Text.repeat / padLeft pay per output byte / padding scalar.
     let repeat = |n: u64| op_cost(defs, "\"ab\"", &format!("Text.repeat({n}.0)"));
     assert_eq!(repeat(1000) - repeat(10), 2 * 990);
-    let pad = |n: u64| op_cost(defs, "\"ab\"", &format!("Text.padLeft({n}.0, \"-\")"));
-    assert_eq!(pad(1000) - pad(10), 990);
+    let pad = |n: u64, fill: &str| {
+        op_cost(defs, "\"ab\"", &format!("Text.padLeft({n}.0, \"{fill}\")"))
+    };
+    assert_eq!(pad(1000, "-") - pad(10, "-"), 990);
+    // A multi-byte fill pays its bytes: "·é" is 4 bytes per 2 scalars.
+    assert_eq!(pad(1002, "·é") - pad(10, "·é"), 2 * 992);
+    assert_eq!(pad(1003, "·é") - pad(1002, "·é"), 2);
+    // Map.map pays per entry even when its callback is under-applied (a
+    // partial costs nothing to make).
+    let mapped = |n: u64, f: &str| {
+        op_cost(defs, &format!("Map.fromList(xs({n}.0) |> List.map((i) => (i, i)))"), &format!("Map.map({f})"))
+    };
+    assert!(mapped(300, "(a, b, c) => a") - mapped(16, "(a, b, c) => a") >= 284);
     // cons and an in-range set copy the list: cost grows by one per element.
     let cons = |n: u64| op_cost(defs, &format!("xs({n}.0)"), "List.cons(0.0)");
     assert_eq!(cons(1000) - cons(10), 990);

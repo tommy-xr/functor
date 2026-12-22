@@ -3717,6 +3717,9 @@ most 1000000 cells"
             // bulk build with no re-sort and no intermediate pair list.
             Builtin::MapMap => match args.as_slice() {
                 [f, Value::Map(entries)] => {
+                    // Charge the entries up front: an under-applied callback
+                    // returns a partial without spending fuel.
+                    self.charge(entries.len() as u64, span)?;
                     let mut out = Vec::with_capacity(entries.len());
                     for (i, (key, value)) in entries.iter().enumerate() {
                         let mapped = self.call(
@@ -3951,12 +3954,22 @@ most 1000000 cells"
             // Subject-LAST — `"=" |> Text.repeat(3.0)` is `"==="`. The count
             // follows `List.range`: non-positive gives `""`, a fraction
             // truncates, and a count not finite or above one million errors.
+            // The RESULT is capped too: fuel is off in a game tick, so an
+            // uncapped `repeat` of a repeat would abort the process (or
+            // overflow capacity on wasm32) rather than fail the frame.
             Builtin::TextRepeat => match args.as_slice() {
                 [Value::Number(n), Value::String(s)] if n.is_finite() && *n <= 1_000_000.0 => {
                     let count = n.max(0.0) as usize;
+                    let bytes = s.len().saturating_mul(count);
+                    if bytes > TEXT_REPEAT_MAX_BYTES {
+                        return err(format!(
+                            "Text.repeat result would be {bytes} bytes, over the \
+{TEXT_REPEAT_MAX_BYTES}-byte limit"
+                        ));
+                    }
                     // Growth builtin: charge the output bytes BEFORE building
                     // it (the Text.replace rule).
-                    self.charge((s.len() as u64).saturating_mul(count as u64), span)?;
+                    self.charge(bytes as u64, span)?;
                     Ok(Value::String(Rc::from(s.repeat(count))))
                 }
                 [Value::Number(n), Value::String(_)] => err(format!(
@@ -3982,8 +3995,14 @@ most 1000000 cells"
                     if missing == 0 {
                         return Ok(Value::String(s.clone()));
                     }
-                    // Growth: charge the padding before building it.
-                    self.charge(missing as u64, span)?;
+                    // Growth: charge the padding's exact bytes before building
+                    // it — whole copies of `fill`, then a prefix of it.
+                    let fill_chars = fill.chars().count();
+                    let prefix = fill
+                        .char_indices()
+                        .nth(missing % fill_chars)
+                        .map_or(fill.len(), |(at, _)| at);
+                    self.charge(((missing / fill_chars) * fill.len() + prefix) as u64, span)?;
                     let mut out: String = fill.chars().cycle().take(missing).collect();
                     out.push_str(s);
                     Ok(Value::String(Rc::from(out)))
@@ -5127,6 +5146,10 @@ pub const BUILTIN_NAMESPACES: &[&str] = &[
 /// cap): a game tick has no step budget, so a loop that never finishes would
 /// otherwise hang the frame.
 const LOOP_UNTIL_MAX_STEPS: usize = 1_000_000;
+
+/// The largest string `Text.repeat` builds (4 MB) — the bound its count cap
+/// alone can't give, since the repeated string can be long.
+const TEXT_REPEAT_MAX_BYTES: usize = 4_000_000;
 
 /// The complete builtin registry as a list. Hand-listed because [`Builtin`] is
 /// not iterable — keep in sync with the enum (`builtins_list_is_exhaustive`
