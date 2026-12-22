@@ -80,7 +80,7 @@ let bool : t<bool> =
 /// Lists of up to `maxLength` values drawn from `item`. Edges: the empty
 /// list, each of `item`'s edges alone, and its first edge `maxLength` times.
 /// Shrinks to fewer values, then simpler ones: all in step, so equal values
-/// stay equal, then one by one.
+/// stay equal, then one by one (up to 64 values).
 let list = (maxLength: float, item: t<'value>): t<List<'value>> =>
   let most = Math.max(0.0, Math.floor(maxLength)) in
   match item with
@@ -120,9 +120,10 @@ let list = (maxLength: float, item: t<'value>): t<List<'value>> =>
           |> List.map((pair) =>
             let (value, less) = pair in
             List.nth(n, less) |> Option.defaultValue(value))) in
-      // Each candidate copies the list, so not for a long one.
+      // One value is in step already; and each candidate copies the list, so
+      // not for a long one.
       let alone =
-        if length > 64.0 then []
+        if length < 2.0 || length > 64.0 then []
         else
           List.indexedMap((at, less) => List.map((value) => List.set(at, value, items), less), simpler)
           |> List.flatten in
