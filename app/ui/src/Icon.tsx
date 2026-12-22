@@ -5,6 +5,12 @@ const ICONS: Record<string, ReactNode> = {
   tasks: <path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" />,
   devices: <path d="M4 9a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v6a2 2 0 0 1-2 2h-3l-2-3h-2l-2 3H6a2 2 0 0 1-2-2z" />,
   chevron: <path d="M6 9l6 6 6-6" />,
+  point: (
+    <>
+      <circle cx="12" cy="12" r="6" />
+      <path d="M12 2v6M12 16v6M2 12h6M16 12h6" />
+    </>
+  ),
   plus: <path d="M12 5v14M5 12h14" />,
   mic: (
     <>

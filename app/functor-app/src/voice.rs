@@ -197,12 +197,11 @@ impl Assembler {
 }
 
 /// The capsule as a phrase for the agent: "at frame 1234 (20.5 s in), head
-/// at (0.00, 1.60, 0.00) looking along (0.00, 0.00, -1.00), pointing at
+/// at (0.000, 1.600, 0.000) looking along (0.000, 0.000, -1.000), pointing at
 /// \"crate\"". `None` when it is empty or unreadable.
 pub fn render(json: &str) -> Option<String> {
     let c = Capsule::from_json(json)?;
-    // `+ 0.0` turns -0.0 into 0.0, which prints without a sign.
-    let at = |p: &[f32; 3]| format!("({:.2}, {:.2}, {:.2})", p[0] + 0.0, p[1] + 0.0, p[2] + 0.0);
+    let at = functor_app_core::tasks::coordinates;
     let mut parts = Vec::new();
     match (c.frame, c.tts) {
         (Some(f), Some(t)) => parts.push(format!("at frame {f} ({t:.1} s in)")),
@@ -595,8 +594,8 @@ mod tests {
         assert_eq!(
             render(json).as_deref(),
             Some(
-                "at frame 1234 (20.5 s in), head at (0.00, 1.60, 0.00) looking along \
-(0.00, 0.00, -1.00), right hand at (0.20, 1.10, -0.30), pointing at \"crate\""
+                "at frame 1234 (20.5 s in), head at (0.000, 1.600, 0.000) looking along \
+(0.000, 0.000, -1.000), right hand at (0.200, 1.100, -0.300), pointing at \"crate\""
             )
         );
         assert_eq!(render(""), None);

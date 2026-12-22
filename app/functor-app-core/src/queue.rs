@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::tasks::{has_change, Item, Spoken, Task};
+use crate::tasks::{has_change, pointing, Item, Task};
 use crate::voice;
 
 /// Why a project's next task cannot start now.
@@ -186,13 +186,10 @@ from an earlier one, the later one wins; if one drops the request, change nothin
 /// those after its last run (a run cut before its agent started leaves no
 /// `Stopped`, so its messages are sent again).
 pub fn prompt(task: &Task, speak: bool) -> String {
-    fn user(i: &Item) -> Option<(&String, &Option<Spoken>)> {
-        match i {
-            Item::User { text, spoken } => Some((text, spoken)),
-            _ => None,
-        }
+    fn user(i: &Item) -> Option<&Item> {
+        matches!(i, Item::User { .. }).then_some(i)
     }
-    let messages: Vec<(&String, &Option<Spoken>)> = match task.session_id {
+    let messages: Vec<&Item> = match task.session_id {
         None => task.transcript.iter().filter_map(user).collect(),
         Some(_) => {
             let mut trailing: Vec<_> = task.transcript.iter().rev().map_while(user).collect();
@@ -200,9 +197,18 @@ pub fn prompt(task: &Task, speak: bool) -> String {
             trailing
         }
     };
-    let said = |(text, spoken): &(&String, &Option<Spoken>)| match spoken {
-        Some(s) => voice::prompt(text, s),
-        None => text.to_string(),
+    let said = |item: &&Item| {
+        let Item::User { text, spoken, points } = item else {
+            return String::new();
+        };
+        let text = match spoken {
+            Some(s) => voice::prompt(text, s),
+            None => text.to_string(),
+        };
+        match &points[..] {
+            [] => text,
+            points => format!("{}\n\n{text}", pointing(points)),
+        }
     };
     let prompt = match &messages[..] {
         [] => String::new(),
@@ -213,7 +219,7 @@ pub fn prompt(task: &Task, speak: bool) -> String {
         }
     };
     // Its reply is said aloud (D47): ask for the line to say.
-    match speak && messages.last().is_some_and(|(_, spoken)| spoken.is_some()) {
+    match speak && matches!(messages.last(), Some(Item::User { spoken: Some(_), .. })) {
         true => format!("{prompt}\n\n{}", crate::reply::ASK),
         false => prompt,
     }
@@ -223,7 +229,7 @@ pub fn prompt(task: &Task, speak: bool) -> String {
 mod tests {
     use super::*;
     use crate::changes::{Change, FileChange};
-    use crate::tasks::{Harness, Run, TaskStatus};
+    use crate::tasks::{Harness, PointedAt, Run, Spoken, TaskStatus};
 
     fn task(id: u64, project: &str) -> Task {
         Task {
@@ -283,6 +289,7 @@ mod tests {
         Item::User {
             text: text.to_string(),
             spoken: None,
+            points: Vec::new(),
         }
     }
 
@@ -380,6 +387,7 @@ mod tests {
                 context: None,
                 route: None,
             }),
+            points: Vec::new(),
         });
         let sent = prompt(&t, false);
         assert!(
@@ -395,5 +403,32 @@ mod tests {
         // With a session to resume: only what came after its last run.
         t.session_id = Some("s".to_string());
         assert_eq!(prompt(&t, false), "two");
+    }
+
+    #[test]
+    fn a_message_says_where_it_points_before_its_text() {
+        let mut t = queued(1, "a", 1);
+        let point = |position, normal| PointedAt {
+            position,
+            normal,
+            frame: 212,
+        };
+        t.transcript = vec![Item::User {
+            text: "move this there".to_string(),
+            spoken: None,
+            points: vec![
+                point([1.0, -0.0, 2.5], Some([0.0, 1.0, 0.0])),
+                point([0.0, 3.0, 0.0], None),
+            ],
+        }];
+        let sent = prompt(&t, false);
+        assert!(
+            sent.starts_with(
+                "(Pointing at the running game, in world coordinates: [1] (1.000, 0.000, 2.500), on a \
+surface facing (0.000, 1.000, 0.000), at frame 212; [2] (0.000, 3.000, 0.000), at frame 212."
+            ),
+            "{sent}"
+        );
+        assert!(sent.ends_with(")\n\nmove this there"), "{sent}");
     }
 }

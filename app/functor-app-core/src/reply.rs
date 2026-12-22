@@ -224,6 +224,7 @@ mod tests {
         let mut items = vec![Item::User {
             text: "make it red".to_string(),
             spoken: None,
+            points: Vec::new(),
         }];
         items.extend(replies.iter().map(|r| agent(r)));
         items

@@ -25,7 +25,9 @@ import {
   type Rect,
   type Size,
 } from "./game-view";
+import { Icon } from "./Icon";
 import { placementOf } from "./layout-model";
+import { pick, usePointingAt, type Pointing } from "./pointing";
 import type { Send } from "./socket";
 import { TransportBar, useTransport } from "./TransportBar";
 
@@ -325,6 +327,8 @@ function LiveGame({
     if (!visible || !online || paused) release();
   }, [visible, online, paused, release]);
 
+  const pointing = usePointingAt();
+
   return (
     <div className="game-stack">
     <div
@@ -351,7 +355,10 @@ function LiveGame({
           setFrame((f) => (f?.w === w && f.h === h ? f : { w, h }));
         }}
       />
-      <span className="game-banner" role="status">
+      {pointing && rect && url && transport?.clock && (
+        <PointLayer pointing={pointing} debugUrl={debugUrl} rect={rect} frame={paused ? transport.frame : null} online={online} />
+      )}
+      <span className="game-banner" role="status" hidden={pointing?.picking}>
         {paused ? "Paused" : capture.captured ? `${RELEASE_KEYS} to release` : "Click to play"}
       </span>
     </div>
@@ -366,6 +373,93 @@ function LiveGame({
       />
     )}
     </div>
+  );
+}
+
+/**
+ * Pointing, over the picture: the button that starts it, the layer that takes
+ * the click, and the pins. A pin shows only on the frame it was placed in
+ * (`frame`, null while the game plays), where it is still on its spot.
+ */
+function PointLayer({
+  pointing,
+  debugUrl,
+  rect,
+  frame,
+  online,
+}: {
+  pointing: Pointing;
+  debugUrl: string;
+  rect: Rect;
+  frame: number | null;
+  online: boolean;
+}) {
+  const { pins, picking, start, cancel, add } = pointing;
+  const [problem, setProblem] = useState<string | null>(null);
+  // Out of view, nothing here could end it.
+  useEffect(() => cancel, [cancel]);
+  useEffect(() => {
+    setProblem(null);
+    if (!picking) return;
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && cancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picking, cancel]);
+  // The one pick being answered; cancelling drops it.
+  const asked = useRef<object | null>(null);
+  useEffect(() => () => void (asked.current = null), [picking]);
+  const onClick = async (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (asked.current) return;
+    const ask = (asked.current = {});
+    const box = e.currentTarget.getBoundingClientRect();
+    const got = await pick(debugUrl, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
+    if (asked.current !== ask) return;
+    asked.current = null;
+    if (typeof got === "string") setProblem(got);
+    else add(got);
+  };
+  // The view under these starts play on a press.
+  const own = (e: ReactMouseEvent) => e.stopPropagation();
+  return (
+    <>
+      <div className="point-pins" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}>
+        {pins.map(
+          (pin, i) =>
+            pin.at.frame === frame && (
+              <span key={i} className="point-pin" data-testid="point-pin" style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }}>
+                {i + 1}
+              </span>
+            ),
+        )}
+      </div>
+      {/* Only once the game holds still, so a pin marks the frame clicked. */}
+      {picking && frame !== null && (
+        <div
+          className="point-layer"
+          data-testid="point-layer"
+          style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
+          onMouseDown={own}
+          onClick={(e) => void onClick(e)}
+        />
+      )}
+      {picking && (
+        <span className="game-banner point-banner" role="status">
+          {problem ?? "Click what you mean. Esc to cancel"}
+        </span>
+      )}
+      <button
+        type="button"
+        className="button button-compact point-button"
+        aria-pressed={picking}
+        disabled={!online}
+        title="Point at something in the game for your next message"
+        onMouseDown={own}
+        onClick={picking ? cancel : start}
+      >
+        <Icon name="point" />
+        Point
+      </button>
+    </>
   );
 }
 

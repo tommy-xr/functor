@@ -508,6 +508,7 @@ mod tests {
             transcript: vec![Item::User {
                 text: "hi".into(),
                 spoken: None,
+                points: Vec::new(),
             }],
             scope: Default::default(),
         };
@@ -559,6 +560,7 @@ mod tests {
             transcript: vec![Item::User {
                 text: "hi".into(),
                 spoken: None,
+                points: Vec::new(),
             }],
             scope: Default::default(),
         }
