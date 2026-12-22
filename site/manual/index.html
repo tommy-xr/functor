@@ -909,7 +909,7 @@ let shapes = [c, Rect(3.0, 4.0), Point]
 let area = (s: Shape): float =>
   match s with
   | Circle(r) => 3.14 * r * r // ctor patterns bind positionally
-  | Rect(w, _) => w * w       // sub-patterns: names, _, literals (no nesting)
+  | Rect(w, h) => w * h       // sub-patterns: names, _, literals (no nesting)
   | Point => 0.0</pre>
           <p>
             Constructors resolve <em>bare</em> and live in the value namespace
@@ -970,7 +970,8 @@ expect (3.0 |> double) == 6.0                      // double(3.0)
 expect (3.0 |> clampTo(0.0, 2.0)) == 2.0           // clampTo(0.0, 2.0, 3.0)
 expect ([[1.0], [2.0, 3.0]] |> List.flatten) == [1.0, 2.0, 3.0]
 expect (4.0 |> double |> clampTo(0.0, 5.0)) == 5.0 // clampTo(0.0, 5.0, double(4.0))
-expect (3.0 |> ((x) => x + 1.0)) == 4.0            // a lambda stage: parenthesize it</pre>
+// Parenthesize a lambda stage: unparenthesized, its body swallows later stages.
+expect (3.0 |> ((x) => x + 1.0)) == 4.0</pre>
           <p>
             An empty call is the same stage — <code>xs |> List.flatten()</code> is
             <code>List.flatten(xs)</code> — but the bare name is the convention.
@@ -1056,7 +1057,7 @@ expect area(3.0, 4.0) == 12.0</pre>
             seeded samples, up to 100 cases. The seed is fixed, so a failure comes back the same
             way every run, with the inputs that broke it:
           </p>
-          <pre class="functor-lang checked">let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
+          <pre class="functor-lang">let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
 
 expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
 expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>

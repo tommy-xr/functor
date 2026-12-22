@@ -2,6 +2,7 @@
 // `<pre class="functor-lang …">` marked `runnable` (a full program) or `checked`
 // (a self-contained fragment) runs through `functor test` in its own scratch
 // project — the build gate plus any `expect`s it carries, under the engine prelude.
+// Leave a block unmarked when it is not self-contained or fails on purpose.
 //
 //   npm run check:manual    # FUNCTOR_BIN overrides target/debug/functor
 import { execFileSync } from "node:child_process";
@@ -18,9 +19,18 @@ const bin = functorBin();
 const ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', "#39": "'", nbsp: " " };
 const decode = (s) => s.replace(/&(lt|gt|amp|quot|#39|nbsp);/g, (_, e) => ENTITIES[e]);
 
-const blocks = [...html.matchAll(/<pre class="functor-lang([^"]*)">([\s\S]*?)<\/pre>/g)]
-  .filter(([, cls]) => /\b(runnable|checked)\b/.test(cls))
+// Class tokens in any order, other attributes allowed: `<pre id="x" class="checked functor-lang">`.
+const blocks = [...html.matchAll(/<pre\b[^>]*\bclass="([^"]*)"[^>]*>([\s\S]*?)<\/pre>/g)]
+  .filter(([, cls]) => {
+    const tokens = cls.split(/\s+/);
+    return tokens.includes("functor-lang") && (tokens.includes("runnable") || tokens.includes("checked"));
+  })
   .map((m) => ({ line: html.slice(0, m.index).split("\n").length, source: decode(m[2]) }));
+// A markup change that matches nothing must not pass as "0/0".
+if (!blocks.length) {
+  console.error("no runnable/checked functor-lang snippets found in site/manual/index.html");
+  process.exit(1);
+}
 
 const dir = mkdtempSync(join(tmpdir(), "manual-snippet-"));
 writeFileSync(join(dir, "functor.json"), '{"language": "functor-lang", "entry": "game.fun"}');
@@ -32,7 +42,8 @@ try {
       execFileSync(bin, ["--quiet", "--no-color", "-d", dir, "test"], { stdio: "pipe" });
     } catch (e) {
       failed++;
-      console.error(`✗ site/manual/index.html:${line}\n${e.stdout}${e.stderr}`);
+      // No output means it never ran (e.g. ENOENT: the CLI isn't built).
+      console.error(`✗ site/manual/index.html:${line}\n${e.stdout ?? ""}${e.stderr ?? e.message}`);
     }
   }
 } finally {
