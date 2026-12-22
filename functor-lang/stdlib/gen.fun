@@ -76,3 +76,49 @@ let bool : t<bool> =
       let (v, next) = Random.step(seed) in
       (v < 0.5, next),
     (b) => if b then [false] else [])
+
+/// Lists of up to `maxLength` values drawn from `item`. Edges: the empty
+/// list, each of `item`'s edges alone, and its first edge `maxLength` times.
+/// Shrinks to fewer values, then to simpler ones; equal values also shrink
+/// together, so a list that must repeat one still can.
+let list = (maxLength: float, item: t<'value>): t<List<'value>> =>
+  let most = Math.max(0.0, Math.floor(maxLength)) in
+  match item with
+  | Sampled(itemEdges, itemSample, itemShrink) =>
+    let full =
+      List.concatMap((edge) => [List.map((_) => edge, List.range(most))], List.take(1.0, itemEdges)) in
+    let edges =
+      List.flatten([[[]], List.map((edge) => [edge], itemEdges), full])
+      |> List.filter((items) => List.length(items) <= most) in
+    let sample = (seed) =>
+      let (length, next) = Random.range(0.0, most + 1.0, seed) in
+      List.fold(
+        (state, _) =>
+          let (items, seed) = state in
+          let (value, next) = itemSample(seed) in
+          (List.cons(value, items), next),
+        ([], next),
+        List.range(Math.min(Math.floor(length), most))) in
+    let shrink = (items) =>
+      let length = List.length(items) in
+      // Without each run of all, then half, a quarter, ... down to one value.
+      let fewer =
+        List.range(Math.ceil(Math.log(length + 1.0) / Math.log(2.0)))
+        |> List.map((n) => Math.floor(length / Math.pow(2.0, n)))
+        |> List.filter((size) => size >= 1.0)
+        |> List.concatMap((size) =>
+          List.range(Math.ceil(length / size))
+          |> List.map((n) => List.append(List.take(n * size, items), List.drop((n + 1.0) * size, items)))) in
+      let simpler =
+        List.indexedMap((at, value) => (at, value), items)
+        |> List.concatMap((entry) =>
+          let (at, value) = entry in
+          let repeats = List.length(List.filter((other) => other == value, items)) > 1.0 in
+          itemShrink(value)
+          |> List.concatMap((less) =>
+            let alone = List.set(at, less, items) in
+            if repeats
+            then [List.map((other) => if other == value then less else other, items), alone]
+            else [alone])) in
+      List.append(fewer, simpler) in
+    Sampled(edges, sample, shrink)
