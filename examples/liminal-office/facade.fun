@@ -19,7 +19,7 @@ let trimmed = (s: Exterior.Street, t: Trim): Exterior.Street =>
   let streetBoxes = List.flatten([s.streetBoxes, t.plain, t.fine]) in
   let skinned = List.flatten([s.skinned, t.skinned]) in
   { s with streetBoxes: streetBoxes, skinned: skinned, extraBoxes: List.flatten([s.extraBoxes, t.plain]),
-           extraSkinned: List.flatten([s.extraSkinned, t.skinned]), streetSide: Exterior.sideOf(streetBoxes, skinned) }
+           extraSkinned: List.flatten([s.extraSkinned, t.skinned]), streetSide: Exterior.slopedSideOf(streetBoxes, skinned, s.slopes) }
 
 // ---- On a facade -----------------------------------------------------------------
 
