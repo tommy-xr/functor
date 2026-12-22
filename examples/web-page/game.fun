@@ -27,6 +27,8 @@ let sampledInput = (m, snapshot: Input.snapshot) =>
     let at = xr.right.aim |> Option.bind((aim) => hit(Camera3D.mapTrackedPose(eye, aim))) in
     { m with at: at, touch: if xr.right.trigger > 0.5 then at else Option.None }
 
+let tick = (m, dt, tts) => m
+
 let panel = Scene.quad() |> Scene.rotateY(Angle.degrees(180.0)) |> Scene.scaleXYZ(wide, high, 1.0)
 
 let cursor = (at) =>
