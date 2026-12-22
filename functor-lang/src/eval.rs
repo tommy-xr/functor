@@ -525,14 +525,14 @@ impl ExpectReport {
     }
 }
 
-/// Cases an `expect forall` tries over its `Gen.t` binders: the edges
-/// first, then seeded samples up to this total. `List` binders multiply it —
-/// every element runs against every case.
+/// Cases an `expect forall` tries over its `Gen.t` binders unless it says
+/// (`forall 20 (…)`): the edges first, then seeded samples up to this total.
+/// `List` binders multiply it — every element runs against every case.
 pub const FORALL_CASES: usize = 100;
 
-/// Simpler cases a red `expect forall` tries, so shrinking costs a slow body
-/// at most twice what a green run does.
-const SHRINK_CASES: usize = 2 * FORALL_CASES;
+fn case_count(expect: &ExpectDef) -> usize {
+    expect.cases.map_or(FORALL_CASES, |(count, _)| count)
+}
 
 /// The most combinations an `expect forall`'s `List` binders may cross to —
 /// they run exhaustively, so a bigger domain belongs in a `Gen.t`.
@@ -1364,7 +1364,7 @@ impl Interp<'_> {
 
     /// Run an `expect forall` body over its cases, stopping at the first that
     /// isn't a pass. Cases are every combination of the `List` binders'
-    /// elements, crossed with up to [`FORALL_CASES`] picks for the `Gen.t`
+    /// elements, crossed with up to `cases` ([`FORALL_CASES`]) picks for the `Gen.t`
     /// binders: their edges first (all combinations when they fit, otherwise
     /// enough cases that every edge of every binder appears), then samples
     /// drawn from one fixed seed threaded binder to binder — so a red run
@@ -1417,7 +1417,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                 ),
                 span: expect.span,
             })?;
-        let gen_cases = if gens.is_empty() { 1 } else { FORALL_CASES };
+        let gen_cases = if gens.is_empty() { 1 } else { case_count(expect) };
         let edge_lens: Vec<usize> = gens.iter().map(|(_, edges, _)| edges.len()).collect();
         let edge_product = edge_lens.iter().fold(1usize, |n, &len| n.saturating_mul(len));
         // All edge combinations when they fit; otherwise case k takes edge
@@ -1514,7 +1514,8 @@ combinations — draw from a Gen.t for the larger domains instead"
                         });
                     };
                     for value in simpler.iter() {
-                        if cases == SHRINK_CASES {
+                        // At most twice what the generated cases cost.
+                        if cases / 2 == case_count(expect) {
                             return Ok(());
                         }
                         cases += 1;

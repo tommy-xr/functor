@@ -364,3 +364,34 @@ fn long_lists_pass_within_an_editors_budget() {
     );
     assert!(matches!(out.outcome, ExpectOutcome::Pass), "{:?}", out.outcome);
 }
+
+// ------------------------------------------------- case counts
+
+#[test]
+fn a_case_count_bounds_the_cases_and_the_shrinking() {
+    // One step a case, plus the source and sampler calls: 1000 needs far more.
+    let steps = |count: &str| {
+        let src = format!("let f = (x: float): bool => true\nexpect forall {count}(x in Gen.float(0.0, 1.0)) => f(x)\n");
+        (0..).map(|n| 50 << n).find(|budget| matches!(budgeted(&src, *budget).outcome, ExpectOutcome::Pass)).unwrap()
+    };
+    assert!(steps("5 ") < steps("") && steps("") < steps("1000 "));
+    // Edges first, so even two cases reach both bounds.
+    assert_eq!(case("expect forall 2 (x in Gen.int(3.0, 9.0)) => x < 9.0\n"), "x = 9");
+    // More cases find what the default misses.
+    let rare = |count: &str| reports(&format!("expect forall {count}(n in Gen.int(1.0, 5000.0)) => n != 777.0\n")).remove(0);
+    assert!(matches!(rare("").outcome, ExpectOutcome::Pass));
+    assert_eq!(rare("50000 ").counterexample.as_deref(), Some("n = 777"));
+    // One case shrinks twice at most: to 0 passes, then 50 fails.
+    assert_eq!(case("expect forall 1 (n in Gen.int(-100.0, 0.0)) => n > -10.0\n"), "n = -50");
+}
+
+#[test]
+fn a_bad_case_count_is_refused() {
+    for count in ["0", "2.5"] {
+        let err = functor_lang::parse(&format!("expect forall {count} (x in Gen.bool) => x\n")).expect_err(count);
+        assert!(err.message.contains("whole number"), "{}", err.message);
+    }
+    let errors = check_errors("expect forall 5 (x in [1.0, 2.0]) => x > 0.0\n");
+    assert!(errors.iter().any(|m| m.contains("takes no case count")), "{errors:?}");
+    assert!(check_errors("expect forall 5 (s in [1.0], x in Gen.float(0.0, 1.0)) => x * s >= 0.0\n").is_empty());
+}

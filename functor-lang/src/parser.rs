@@ -478,33 +478,50 @@ in a `.fun` file"
                 span: kw.span,
             });
         }
-        let binders = if self.at_forall() {
-            self.forall_binders()?
+        let (cases, binders) = if self.at_forall() {
+            self.bump();
+            (self.opt_case_count()?, self.forall_binders()?)
         } else {
-            Vec::new()
+            (None, Vec::new())
         };
         let expr = self.expr()?;
         let span = kw.span.to(expr.span);
         Ok(ExpectDecl {
             binders,
+            cases,
             expr,
             span,
         })
     }
 
-    /// `forall (x in …` right after `expect`. Contextual: `forall` is only a
-    /// keyword followed by a parenthesized `name in`, so `expect forall(x)`
-    /// still calls a function named `forall`.
+    /// `forall (x in …` or `forall 20 …` right after `expect`. Contextual:
+    /// `forall` is only a keyword followed by a number or a parenthesized
+    /// `name in`, so `expect forall(x)` still calls a function named `forall`.
     fn at_forall(&self) -> bool {
         matches!(self.peek_kind(), TokenKind::Ident(word) if word == "forall")
-            && self.nth_kind(1) == &TokenKind::LParen
-            && matches!(self.nth_kind(2), TokenKind::Ident(_))
-            && self.nth_kind(3) == &TokenKind::In
+            && (matches!(self.nth_kind(1), TokenKind::Number(_))
+                || self.nth_kind(1) == &TokenKind::LParen
+                    && matches!(self.nth_kind(2), TokenKind::Ident(_))
+                    && self.nth_kind(3) == &TokenKind::In)
     }
 
-    /// `forall (x in g, y in h) =>` — consumes through the `=>`.
+    /// The `20` of `forall 20 (x in g) =>`.
+    fn opt_case_count(&mut self) -> Result<Option<(usize, Span)>, ParseError> {
+        let TokenKind::Number(count) = *self.peek_kind() else {
+            return Ok(None);
+        };
+        let span = self.bump().span;
+        if count < 1.0 || count.fract() != 0.0 {
+            return Err(ParseError {
+                message: format!("a `forall` case count must be a whole number, 1 or more, got {count}"),
+                span,
+            });
+        }
+        Ok(Some((count as usize, span)))
+    }
+
+    /// `(x in g, y in h) =>` — consumes through the `=>`.
     fn forall_binders(&mut self) -> Result<Vec<ForallBinder>, ParseError> {
-        self.bump();
         self.expect(TokenKind::LParen, "`(`")?;
         let mut binders: Vec<ForallBinder> = Vec::new();
         loop {
