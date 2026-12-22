@@ -31,8 +31,8 @@ let turnedFace = (k: float, f: Face): Face =>
 // A south-facing rect at `z`, [x0, x1] × [y0, y1].
 let front = (tone: float, z: float, x0: float, x1: float, y0: float, y1: float): Face =>
   { a: v(x1, y0, z), b: v(x0, y0, z), c: v(x0, y1, z), d: v(x1, y1, z), n: v(0.0, 0.0, -1.0), tone: tone }
-// A block standing `deep` proud of the wall at `z`: all but its back, and its
-// top (only ever seen from below).
+// A block standing `deep` proud of the wall at `z`: all but its back and top
+// (from the ground it is only seen from below).
 let block = (tone: float, z: float, deep: float, x0: float, x1: float, y0: float, y1: float): List<Face> =>
   let f = z - deep in [
     front(tone, f, x0, x1, y0, y1),
@@ -54,12 +54,11 @@ let baseOf = (k: float): float => tipHeight + rise * k + (if k >= parting then g
 let width = widthOf(steps - 1.0)
 let height = baseOf(steps - 1.0) + rise
 
-// Step `k`'s wall on side `side`, and the ledge under it out to the wall.
+// Step `k`'s wall on one side, and that side's quarter of its underside.
 let wallOf = (k: float): List<Face> =>
   let h = widthOf(k) / 2.0 in
   let y = baseOf(k) in [
     front(1.0, 0.0 - h, 0.0 - h, h, y, y + rise),
-    // A quarter of the underside: a triangle to the middle.
     { a: v(0.0, y, 0.0), b: v(0.0 - h, y, 0.0 - h), c: v(h, y, 0.0 - h), d: v(0.0, y, 0.0), n: v(0.0, -1.0, 0.0), tone: 0.0 },
   ]
 // Plates in seeded sizes, snapped to a grid so they read as built.
@@ -100,7 +99,12 @@ let writingOn = (side: float, k: float): List<Face> =>
 // The last wall under the tip, a slope; and the lit tip, a spike.
 let slope = (tone: float, h: float, y0: float, y1: float): Face =>
   { a: v(0.0, y0, 0.0), b: v(0.0 - h, y1, 0.0 - h), c: v(h, y1, 0.0 - h), d: v(0.0, y0, 0.0), n: Vec3.normalize(v(0.0, 0.0 - h, 0.0 - (y1 - y0))), tone: tone }
+// A quarter of the flat top, for whoever looks down from a mountain.
+let top: Face =
+  let h = width / 2.0 in
+  { a: v(0.0, height, 0.0), b: v(h, height, 0.0 - h), c: v(0.0 - h, height, 0.0 - h), d: v(0.0, height, 0.0), n: v(0.0, 1.0, 0.0), tone: 1.0 }
 let stoneOf = (side: float): List<Face> => List.flatten([
+  [top],
   [slope(0.0, widthOf(0.0) / 2.0, 0.0, tipHeight)],
   List.range(steps) |> List.concatMap((k) => List.append(platesOn(side, k), wallOf(k))),
   rodsOn(side)])
@@ -135,9 +139,12 @@ let tipOf = (p: Hung, tts: float): Vec3.t =>
   v(p.x, p.y + Vec3.y(Island.offset) + bob * Math.sin(bobRate * tts + p.phase), p.z)
 let at = (p: Hung, tts: float): Instance.t =>
   Instance.at(tipOf(p, tts)) |> Instance.scale(p.size) |> Instance.rotateY(Angle.degrees(p.yaw + p.spin * tts))
-// Those that reach inside the fog's end, `far`.
+// Those that reach inside the fog's end, `far`: a sphere round each, a metre
+// over for its plates and bob.
+let bound = Math.hypot(height / 2.0, width * Math.sqrt(0.5))
 let shown = (eye: Vec3.t, far: float): List<Hung> => IslandLayout.sky |> List.filter((p) =>
-  Island.within(Vec3.x(eye), Vec3.z(eye), far + p.size * width, p))
+  let middle = v(p.x, p.y + Vec3.y(Island.offset) + p.size * height / 2.0, p.z) in
+  Vec3.length(middle |> Vec3.sub(eye)) < far + p.size * bound + 1.0)
 let scene = (eye: Vec3.t, far: float, tts: float): Scene.t =>
   pyramid |> Scene.instanced(shown(eye, far) |> List.map((p) => at(p, tts)))
 
@@ -146,6 +153,6 @@ let scene = (eye: Vec3.t, far: float, tts: float): Scene.t =>
 // The mesh stays small: every pyramid within the fog draws all of it.
 expect 2.0 * List.length(faces) < 5000.0
 // Far enough over the town's ground to clear its roofs.
-expect IslandLayout.sky |> List.all((p) => p.y + Vec3.y(Island.offset) - bob > Island.groundY + 30.0)
+expect IslandLayout.sky |> List.all((p) => p.y + Vec3.y(Island.offset) - 0.7 * p.size - bob >= Island.groundY + 34.0)
 // From the middle of town several show, even by night.
 expect List.length(shown(v(-12.0, 1.7, -12.0), Island.reach.night)) >= 5.0
