@@ -3334,10 +3334,12 @@ fn register_light(reg: &mut crate::host_registry::Registry) {
     );
 }
 
-/// `Frame.withWebPage`'s `{url, touch}`.
+/// `Frame.withWebPage`'s `{url, pointer, pressed, scroll}`.
 struct WebPageArg {
     url: String,
-    touch: Option<[f32; 2]>,
+    pointer: Option<[f32; 2]>,
+    pressed: bool,
+    scroll: f32,
 }
 
 impl crate::host_registry::FromArg for WebPageArg {
@@ -3349,25 +3351,40 @@ impl crate::host_registry::FromArg for WebPageArg {
             }
         }
         let fail = |message: String| Err(RunError { message, span });
-        let (Some(Value::String(url)), Some(Value::Variant { ctor, args })) =
-            (field(value, "url"), field(value, "touch"))
+        let (
+            Some(Value::String(url)),
+            Some(Value::Variant { ctor, args }),
+            Some(Value::Bool(pressed)),
+            Some(Value::Number(scroll)),
+        ) = (
+            field(value, "url"),
+            field(value, "pointer"),
+            field(value, "pressed"),
+            field(value, "scroll"),
+        )
         else {
             return fail(format!(
-                "{path}: expected {{url: string, touch: Option<{{x, y}}>}}, got {value}"
+                "{path}: expected {{url: string, pointer: Option<{{x, y}}>, pressed: bool, \
+scroll: float}}, got {value}"
             ));
         };
         // Pages come from the network: no file:, javascript: or intent: URLs.
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return fail(format!("{path}: the url must be http:// or https://, got {url}"));
         }
-        let touch = match (ctor.as_ref(), args.first()) {
+        let pointer = match (ctor.as_ref(), args.first()) {
             ("Option.Some", Some(at)) => match (field(at, "x"), field(at, "y")) {
                 (Some(Value::Number(x)), Some(Value::Number(y))) => Some([*x as f32, *y as f32]),
-                _ => return fail(format!("{path}: touch must hold {{x, y}}, got {at}")),
+                _ => return fail(format!("{path}: pointer must hold {{x, y}}, got {at}")),
             },
             _ => None,
         };
-        Ok(WebPageArg { url: url.to_string(), touch })
+        Ok(WebPageArg {
+            url: url.to_string(),
+            pointer,
+            pressed: *pressed,
+            scroll: *scroll as f32,
+        })
     }
 }
 
@@ -3442,12 +3459,18 @@ interactive widgets render but their handlers are inert",
     );
     reg.fn3(
         "Frame.withWebPage",
-        "Frame.withWebPage(target, {url, touch}, frame) — touch is \
-Option.Some({x, y}), 0..1 from the page's top left, while a finger is on it",
+        "Frame.withWebPage(target, {url, pointer, pressed, scroll}, frame) — \
+pointer is Option.Some({x, y}), 0..1 from the page's top left, while something points at it",
         |target: FunctorLangRenderTarget, page: WebPageArg, frame: FunctorLangFrame| {
             FunctorLangFrame(Frame::with_web_page(
                 frame.0,
-                crate::frame::WebPagePass { target: target.0, url: page.url, touch: page.touch },
+                crate::frame::WebPagePass {
+                    target: target.0,
+                    url: page.url,
+                    pointer: page.pointer,
+                    pressed: page.pressed,
+                    scroll: page.scroll,
+                },
             ))
         },
     );
@@ -12880,10 +12903,10 @@ Scene.cube() |> Scene.rotateY(Angle.radians(1.5707964)))",
                  |> Frame.withWebPage(t, {page})"
             )
         };
-        let frame = eval_with_prelude(&main("{ url: \"http://mac:1/a\", touch: Option.Some({ x: 0.25, y: 0.5 }) }")).unwrap();
+        let frame = eval_with_prelude(&main("{ url: \"http://mac:1/a\", pointer: Option.Some({ x: 0.25, y: 0.5 }), pressed: true, scroll: 0.0 }")).unwrap();
         let pages = &frame_value(&frame).expect("a Frame").web_pages;
-        assert_eq!((pages[0].url.as_str(), pages[0].touch), ("http://mac:1/a", Some([0.25, 0.5])));
-        let error = eval_with_prelude(&main("{ url: \"file:///etc/hosts\", touch: Option.None }")).err().expect("refused");
+        assert_eq!((pages[0].url.as_str(), pages[0].pointer, pages[0].pressed), ("http://mac:1/a", Some([0.25, 0.5]), true));
+        let error = eval_with_prelude(&main("{ url: \"file:///etc/hosts\", pointer: Option.None, pressed: false, scroll: 0.0 }")).err().expect("refused");
         assert!(error.contains("must be http"), "{error}");
     }
 

@@ -2145,6 +2145,9 @@ pub fn android_main(app: AndroidApp) {
         // Service debug requests before the XR session gate. Source reload,
         // state, trace, input, and time control remain useful while the headset
         // dozes; capture reports an honest 503 until rendering resumes.
+        if let Some(pages) = web_pages.as_mut().filter(|_| !session_running) {
+            pages.pause(true);
+        }
         if !session_running || !session_focused {
             debug.input.xr = None;
         }
@@ -2413,6 +2416,9 @@ pub fn android_main(app: AndroidApp) {
         }
 
         if !xr_frame_state.should_render {
+            if let Some(pages) = &mut web_pages {
+                pages.pause(true);
+            }
             // `should_render` controls layer submission, not tracking
             // validity. Keep the freshly sampled input visible to `/state`
             // while honestly declining a framebuffer capture.
@@ -2685,7 +2691,8 @@ images cannot be posed"
             };
         }
         if let Some(pages) = &mut web_pages {
-            pages.render(&scene_context, &frame.web_pages);
+            let hz = debug.display_refresh_rate.as_ref().map_or(72.0, |display| display.current);
+            pages.render(&scene_context, &frame.web_pages, hz);
         }
         // No audio host on device yet: its commands were drained into the
         // snapshot and are dropped with it, so the queue doesn't grow.

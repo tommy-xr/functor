@@ -32,11 +32,17 @@ source = open("game.fun").read()
 if len(sys.argv) > 1: source = source.replace("http://127.0.0.1:8777/", sys.argv[1])
 print(json.dumps([["game.fun", source]]))' "$@" | curl -s -m 30 -X POST --data-binary @- "$api/load-project?name=web-page"; echo
 sleep 10
-hold() { curl -s -X POST -d "{\"type\":\"xr\",\"right\":{\"active\":true,\"trigger\":$1,\"aim\":{\"position\":[-0.665,0.3,0.0],\"orientation\":[0,0,0,1]}}}" "$api/input"; echo; }
-hold 0.0; sleep 0.3; hold 1.0; sleep 0.2; hold 0.0; sleep 2
-curl -s -X POST -d '{"type":"xr_clear"}' "$api/input"; echo
+# hand x y trigger stick: the right controller, square to the page.
+hand() { curl -s -o /dev/null -X POST -d "{\"type\":\"xr\",\"right\":{\"active\":true,\"trigger\":$3,\"thumbstick\":[0,$4],\"aim\":{\"position\":[$1,$2,0.0],\"orientation\":[0,0,0,1]}}}" "$api/input"; }
+hand -0.665 0.3 0.0 0; sleep 1                                  # hover the button
+hand -0.665 0.3 1.0 0; sleep 0.2; hand -0.665 0.3 0.0 0; sleep 2 # tap it
 curl -s -m 20 -X POST "$api/capture" -o /tmp/web-page.png -w "capture %{http_code}: /tmp/web-page.png\n"
+hand 0.0 -0.1 0.0 -1; sleep 0.5; hand 0.0 -0.1 0.0 0; sleep 2   # the stick, down
+hand 0.0 -0.2 1.0 0                                             # drag up
+for y in -0.15 -0.1 -0.05 0.0 0.05 0.1; do hand 0.0 $y 1.0 0; sleep 0.03; done
+hand 0.0 0.1 0.0 0; sleep 2
+curl -s -X POST -d '{"type":"xr_clear"}' "$api/input"; echo
 adb logcat -d -s functor | grep -E "web page|error|stages" | tail -12
-tail -2 /tmp/web-page-beats.log
-echo "Now by hand: right trigger taps, drag scrolls. Ctrl-C to end."
+cut -c1-90 /tmp/web-page-beats.log | uniq
+echo "Now by hand: right trigger taps, a drag or the thumbstick scrolls. Ctrl-C to end."
 wait $server

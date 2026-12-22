@@ -1,11 +1,12 @@
 // A live web page on a panel (`Frame.withWebPage`; Quest only). Point the right
-// controller at it: the trigger is a finger, so a pull taps and a drag scrolls.
+// controller at it: the trigger is a finger (a pull taps, a drag scrolls), the
+// thumbstick scrolls.
 let pageUrl = "http://127.0.0.1:8777/"
 let wide = 1.6
 let high = 1.0
 let away = 1.5
 
-let init = { touch: Option.None, at: Option.None }
+let init = { at: Option.None, pressed: false, scroll: 0.0 }
 
 let eye = Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0), Vec3.make(0.0, 0.0, away))
 let page = RenderTarget.named("page") |> RenderTarget.sized(1600.0, 1000.0)
@@ -25,7 +26,7 @@ let sampledInput = (m, snapshot: Input.snapshot) =>
   | Option.None => m
   | Option.Some(xr) =>
     let at = xr.right.aim |> Option.bind((aim) => hit(Camera3D.mapTrackedPose(eye, aim))) in
-    { m with at: at, touch: if xr.right.trigger > 0.5 then at else Option.None }
+    { m with at: at, pressed: xr.right.trigger > 0.5, scroll: 0.0 - xr.right.thumbstick.y * 2000.0 }
 
 let tick = (m, dt, tts) => m
 
@@ -42,4 +43,4 @@ let draw = (m, tts) =>
     [panel |> Scene.screen(page) |> Scene.translate(Vec3.make(0.0, 0.0, away))]
       |> List.append(m.at |> Option.map((at) => [cursor(at)]) |> Option.defaultValue([]))))
     |> Frame.withRenderTarget(page, standIn)
-    |> Frame.withWebPage(page, { url: pageUrl, touch: m.touch })
+    |> Frame.withWebPage(page, { url: pageUrl, pointer: m.at, pressed: m.pressed, scroll: m.scroll })

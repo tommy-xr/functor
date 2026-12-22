@@ -30,13 +30,18 @@ pub struct UiTargetPass {
 }
 
 /// A live web page shown on `target` (`Frame.withWebPage`), on a shell with a
-/// browser (Quest). `touch` is a finger on the page, 0..1 from its top left.
+/// browser (Quest). `pointer` is what points at the page, 0..1 from its top
+/// left; `pressed`, whether it is down; `scroll`, page pixels a second (+ down).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct WebPagePass {
     pub target: RenderTargetDescriptor,
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub touch: Option<[f32; 2]>,
+    pub pointer: Option<[f32; 2]>,
+    #[serde(default)]
+    pub pressed: bool,
+    #[serde(default)]
+    pub scroll: f32,
 }
 
 /// What a game's `draw` returns each frame: a 3D pass plus any ordered 2D

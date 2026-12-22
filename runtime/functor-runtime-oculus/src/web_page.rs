@@ -34,6 +34,8 @@ struct View {
     web: Object,
     presentation: Object,
     display: Object,
+    /// When the finger went down (its events all carry it).
+    down: i64,
 }
 
 struct Page {
@@ -43,7 +45,9 @@ struct Page {
     surface_texture: Object,
     surface: Object,
     view: Arc<Mutex<Option<View>>>,
-    touch: Option<[f32; 2]>,
+    /// The finger on the page, and the mouse over it.
+    finger: Option<[f32; 2]>,
+    mouse: Option<[f32; 2]>,
     /// The newest frame's timestamp; 0 before the first.
     painted: i64,
     /// Whether the target holds the newest frame.
@@ -69,6 +73,9 @@ pub struct WebPages {
     pages: HashMap<String, Page>,
     /// Pages that could not open: (target, url), not tried again.
     failed: HashSet<(String, String)>,
+    /// The last frame drawn, and whether the pages are paused.
+    last: Option<Instant>,
+    paused: bool,
     stats: Stats,
 }
 
@@ -119,6 +126,8 @@ impl WebPages {
                 vao,
                 pages: HashMap::new(),
                 failed: HashSet::new(),
+                last: None,
+                paused: false,
                 stats: Stats::default(),
             })
         }
@@ -126,8 +135,12 @@ impl WebPages {
 
     /// Bring the open pages to what the frame declares, and each new paint
     /// into its target. Once a frame, before the eyes, on the XR thread.
-    pub fn render(&mut self, scene: &SceneContext, declared: &[WebPagePass]) {
+    pub fn render(&mut self, scene: &SceneContext, declared: &[WebPagePass], hz: f32) {
         let started = Instant::now();
+        self.pause(false);
+        // At most a tenth of a second: a stall is not a long scroll.
+        let elapsed = self.last.map_or(Duration::ZERO, |last| started - last).min(Duration::from_millis(100));
+        self.last = Some(started);
         let mut live = HashSet::new();
         for pass in declared {
             let id = &pass.target.id;
@@ -140,7 +153,7 @@ impl WebPages {
                 if self.pages.len() >= MOST || self.failed.contains(&key) {
                     continue;
                 }
-                match self.open(&pass.url, size) {
+                match self.open(&pass.url, size, hz) {
                     Ok(page) => {
                         log::info!("web page: opening on {id} at {}x{}", size.0, size.1);
                         self.pages.insert(id.clone(), page);
@@ -154,7 +167,7 @@ impl WebPages {
             }
             let page = self.pages.get_mut(id).expect("just opened");
             page.declared = started;
-            touch(&self.app, page, pass.touch);
+            point(&self.app, page, pass, elapsed);
             match latest(page) {
                 Ok(Some(transform)) => {
                     self.stats.painted += 1;
@@ -185,7 +198,26 @@ impl WebPages {
         self.measure(started);
     }
 
-    fn open(&self, url: &str, (width, height): (u32, u32)) -> Result<Page, String> {
+    /// Stop the pages' animations, video and scripts while nobody sees them
+    /// (the headset off or asleep); [`render`](Self::render) resumes them.
+    pub fn pause(&mut self, paused: bool) {
+        if std::mem::replace(&mut self.paused, paused) == paused {
+            return;
+        }
+        self.last = None;
+        for page in self.pages.values() {
+            let view = page.view.clone();
+            on_main(&self.app, "pause", move |env, _| {
+                if let Some(view) = view.lock().unwrap().as_ref() {
+                    let method = if paused { jni_str!("onPause") } else { jni_str!("onResume") };
+                    env.call_method(&view.web, method, jni_sig!("()V"), &[])?;
+                }
+                Ok(())
+            });
+        }
+    }
+
+    fn open(&self, url: &str, (width, height): (u32, u32), hz: f32) -> Result<Page, String> {
         let (vm, _) = app_context().ok_or("no application context")?;
         let texture = unsafe { self.gl.create_texture()? };
         let made = vm.attach_current_thread(|env| -> jni::errors::Result<_> {
@@ -224,7 +256,7 @@ impl WebPages {
         let view = Arc::new(Mutex::new(None));
         let (slot, address) = (view.clone(), url.to_string());
         on_main(&self.app, "open", move |env, context| {
-            let view = show(env, context, &for_view, &address, (width as i32, height as i32))?;
+            let view = show(env, context, &for_view, &address, (width as i32, height as i32), hz)?;
             *slot.lock().unwrap() = Some(view);
             Ok(())
         });
@@ -235,7 +267,8 @@ impl WebPages {
             surface_texture,
             surface,
             view,
-            touch: None,
+            finger: None,
+            mouse: None,
             painted: 0,
             shown: false,
             declared: Instant::now(),
@@ -308,6 +341,7 @@ fn show(
     surface: &JObject,
     url: &str,
     (width, height): (i32, i32),
+    hz: f32,
 ) -> jni::errors::Result<View> {
     let service = env.new_string("display")?;
     let manager = env
@@ -320,19 +354,29 @@ fn show(
         .l()?;
     let name = env.new_string("functor-web-page")?;
     // PRESENTATION | OWN_CONTENT_ONLY: private to this app, no permission needed.
+    let flags = 2 | 8;
+    // Asked for the headset's rate (Android 14's config), or it is 60 Hz.
+    let builder = env.new_object(
+        jni_str!("android/hardware/display/VirtualDisplayConfig$Builder"),
+        jni_sig!("(Ljava/lang/String;III)V"),
+        &[JValue::Object(&name), JValue::Int(width), JValue::Int(height), JValue::Int(DENSITY_DPI)],
+    )?;
+    for (method, sig, value) in [
+        (jni_str!("setFlags"), jni_sig!("(I)Landroid/hardware/display/VirtualDisplayConfig$Builder;"), JValue::Int(flags)),
+        (jni_str!("setSurface"), jni_sig!("(Landroid/view/Surface;)Landroid/hardware/display/VirtualDisplayConfig$Builder;"), JValue::Object(surface)),
+        (jni_str!("setRequestedRefreshRate"), jni_sig!("(F)Landroid/hardware/display/VirtualDisplayConfig$Builder;"), JValue::Float(hz)),
+    ] {
+        env.call_method(&builder, method, sig, &[value])?;
+    }
+    let config = env
+        .call_method(&builder, jni_str!("build"), jni_sig!("()Landroid/hardware/display/VirtualDisplayConfig;"), &[])?
+        .l()?;
     let display = env
         .call_method(
             &manager,
             jni_str!("createVirtualDisplay"),
-            jni_sig!("(Ljava/lang/String;IIILandroid/view/Surface;I)Landroid/hardware/display/VirtualDisplay;"),
-            &[
-                JValue::Object(&name),
-                JValue::Int(width),
-                JValue::Int(height),
-                JValue::Int(DENSITY_DPI),
-                JValue::Object(surface),
-                JValue::Int(2 | 8),
-            ],
+            jni_sig!("(Landroid/hardware/display/VirtualDisplayConfig;)Landroid/hardware/display/VirtualDisplay;"),
+            &[JValue::Object(&config)],
         )?
         .l()?;
     let screen =
@@ -379,56 +423,110 @@ fn show(
         web: env.new_global_ref(web)?,
         presentation: env.new_global_ref(presentation)?,
         display: env.new_global_ref(display)?,
+        down: 0,
     })
 }
 
-/// Pass on a finger that came, moved or went since last frame.
-fn touch(app: &AndroidApp, page: &mut Page, now: Option<[f32; 2]>) {
-    let before = std::mem::replace(&mut page.touch, now);
-    // MotionEvent.ACTION_DOWN, ACTION_MOVE, ACTION_UP.
-    let (action, at) = match (before, now) {
-        (None, Some(at)) => (0, at),
-        (Some(old), Some(at)) if old != at => (2, at),
-        (Some(old), None) => (1, old),
-        _ => return,
-    };
-    let (x, y) = (at[0] * page.size.0 as f32, at[1] * page.size.1 as f32);
-    let view = page.view.clone();
-    on_main(app, "touch", move |env, _| {
-        let view = view.lock().unwrap();
-        let Some(view) = view.as_ref() else { return Ok(()) };
-        let now = env
-            .call_static_method(
-                jni_str!("android/os/SystemClock"),
-                jni_str!("uptimeMillis"),
-                jni_sig!("()J"),
-                &[],
-            )?
-            .j()?;
-        let event = env
-            .call_static_method(
-                jni_str!("android/view/MotionEvent"),
-                jni_str!("obtain"),
-                jni_sig!("(JJIFFI)Landroid/view/MotionEvent;"),
-                &[
-                    JValue::Long(now),
-                    JValue::Long(now),
-                    JValue::Int(action),
-                    JValue::Float(x),
-                    JValue::Float(y),
-                    JValue::Int(0),
-                ],
-            )?
-            .l()?;
-        env.call_method(
-            &view.web,
-            jni_str!("dispatchTouchEvent"),
-            jni_sig!("(Landroid/view/MotionEvent;)Z"),
-            &[JValue::Object(&event)],
-        )?;
-        env.call_method(&event, jni_str!("recycle"), jni_sig!("()V"), &[])?;
+// MotionEvent's actions, and InputDevice's sources for them.
+const DOWN: i32 = 0;
+const UP: i32 = 1;
+const MOVE: i32 = 2;
+const HOVER_MOVE: i32 = 7;
+const SCROLL: i32 = 8;
+const HOVER_ENTER: i32 = 9;
+const HOVER_EXIT: i32 = 10;
+const TOUCHSCREEN: i32 = 0x1002;
+const MOUSE: i32 = 0x2002;
+/// Page pixels a wheel notch scrolls (64 dp, Android's default).
+const NOTCH: f32 = 64.0 * DENSITY_DPI as f32 / 160.0;
+
+/// Pass on what the pointer did since last frame: a finger while pressed,
+/// else a mouse over the page; the wheel either way.
+fn point(app: &AndroidApp, page: &mut Page, pass: &WebPagePass, elapsed: Duration) {
+    let (finger, mouse) = if pass.pressed { (pass.pointer, None) } else { (None, pass.pointer) };
+    let mut events = Vec::new();
+    match (std::mem::replace(&mut page.mouse, mouse), mouse) {
+        (None, Some(at)) => events.push((HOVER_ENTER, at, 0.0)),
+        (Some(old), Some(at)) if old != at => events.push((HOVER_MOVE, at, 0.0)),
+        (Some(old), None) => events.push((HOVER_EXIT, old, 0.0)),
+        _ => {}
+    }
+    match (std::mem::replace(&mut page.finger, finger), finger) {
+        (None, Some(at)) => events.push((DOWN, at, 0.0)),
+        (Some(old), Some(at)) if old != at => events.push((MOVE, at, 0.0)),
+        (Some(old), None) => events.push((UP, old, 0.0)),
+        _ => {}
+    }
+    if let Some(at) = pass.pointer.filter(|_| pass.scroll != 0.0) {
+        // A wheel turned away from the user (+) scrolls up.
+        events.push((SCROLL, at, -pass.scroll * elapsed.as_secs_f32() / NOTCH));
+    }
+    if events.is_empty() {
+        return;
+    }
+    let (view, (width, height)) = (page.view.clone(), page.size);
+    on_main(app, "input", move |env, _| {
+        let mut view = view.lock().unwrap();
+        let Some(view) = view.as_mut() else { return Ok(()) };
+        for (action, [x, y], wheel) in events {
+            send(env, view, action, (x * width as f32, y * height as f32), wheel)?;
+        }
         Ok(())
     });
+}
+
+/// One MotionEvent to the page.
+fn send(env: &mut Env, view: &mut View, action: i32, (x, y): (f32, f32), wheel: f32) -> jni::errors::Result<()> {
+    let now = env
+        .call_static_method(jni_str!("android/os/SystemClock"), jni_str!("uptimeMillis"), jni_sig!("()J"), &[])?
+        .j()?;
+    let touch = matches!(action, DOWN | MOVE | UP);
+    if action == DOWN {
+        view.down = now;
+    }
+    let properties = env.new_object(
+        jni_str!("android/view/MotionEvent$PointerProperties"),
+        jni_sig!("()V"),
+        &[],
+    )?;
+    // TOOL_TYPE_FINGER, TOOL_TYPE_MOUSE.
+    env.set_field(&properties, jni_str!("toolType"), jni_sig!("I"), JValue::Int(if touch { 1 } else { 3 }))?;
+    let at = env.new_object(jni_str!("android/view/MotionEvent$PointerCoords"), jni_sig!("()V"), &[])?;
+    env.set_field(&at, jni_str!("x"), jni_sig!("F"), JValue::Float(x))?;
+    env.set_field(&at, jni_str!("y"), jni_sig!("F"), JValue::Float(y))?;
+    env.set_field(&at, jni_str!("pressure"), jni_sig!("F"), JValue::Float(if touch { 1.0 } else { 0.0 }))?;
+    // AXIS_VSCROLL.
+    env.call_method(&at, jni_str!("setAxisValue"), jni_sig!("(IF)V"), &[JValue::Int(9), JValue::Float(wheel)])?;
+    let properties =
+        env.new_object_array(1, jni_str!("android/view/MotionEvent$PointerProperties"), &properties)?;
+    let coords = env.new_object_array(1, jni_str!("android/view/MotionEvent$PointerCoords"), &at)?;
+    let event = env
+        .call_static_method(
+            jni_str!("android/view/MotionEvent"),
+            jni_str!("obtain"),
+            jni_sig!("(JJII[Landroid/view/MotionEvent$PointerProperties;[Landroid/view/MotionEvent$PointerCoords;IIFFIIII)Landroid/view/MotionEvent;"),
+            &[
+                JValue::Long(if touch { view.down } else { now }),
+                JValue::Long(now),
+                JValue::Int(action),
+                JValue::Int(1),
+                JValue::Object(&properties),
+                JValue::Object(&coords),
+                JValue::Int(0),
+                JValue::Int(0),
+                JValue::Float(1.0),
+                JValue::Float(1.0),
+                JValue::Int(0),
+                JValue::Int(0),
+                JValue::Int(if touch { TOUCHSCREEN } else { MOUSE }),
+                JValue::Int(0),
+            ],
+        )?
+        .l()?;
+    let method = if touch { jni_str!("dispatchTouchEvent") } else { jni_str!("dispatchGenericMotionEvent") };
+    env.call_method(&view.web, method, jni_sig!("(Landroid/view/MotionEvent;)Z"), &[JValue::Object(&event)])?;
+    env.call_method(&event, jni_str!("recycle"), jni_sig!("()V"), &[])?;
+    Ok(())
 }
 
 /// Take the page's newest frame into its texture: its transform when there is
