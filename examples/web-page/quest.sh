@@ -1,7 +1,8 @@
 #!/bin/sh
 # Try Frame.withWebPage on a worn, awake Quest: serve the probe page from this
 # machine, start the runner, hover, tap, scroll and drag the page by an injected
-# controller, and print what happened.
+# controller, and print what happened. Real controllers do nothing until it
+# says "Now by hand": the injected one replaces them.
 # Usage: quest.sh [url]     Ctrl-C ends it.
 set -eu
 app=${APP:-dev.functor.runner} port=${PORT:-8123}
