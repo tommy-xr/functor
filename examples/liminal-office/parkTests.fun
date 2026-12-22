@@ -101,8 +101,10 @@ expect Parks.all |> List.all((p) => Parks.contentAt(p).paved |> List.all((e) => 
 // On the island every upright box on the ground reaches `sink` below it;
 // on the flat ground nothing is sunk.
 let bottomOf = (t: Parks.Turned): float => t.y - t.h / 2.0
-expect island |> List.all((p) => Parks.contentAt(p).lit |> List.all((e) =>
-  let (t, _) = e in t.tilt != 0.0 || bottomOf(t) > 0.0001 || bottomOf(t) <= 0.0001 - p.sink))
+expect island |> List.all((p) =>
+  let c = Parks.contentAt(p) in
+  List.append(c.paved |> List.map((e) => let (t, _) = e in t), c.lit |> List.map((e) => let (t, _) = e in t))
+    |> List.all((t) => t.tilt != 0.0 || bottomOf(t) > 0.0001 || bottomOf(t) <= 0.0001 - p.sink))
 expect town |> List.all((p) => p.sink == 0.0)
 
 // The octagon's strips cover it: a point just inside each face and corner

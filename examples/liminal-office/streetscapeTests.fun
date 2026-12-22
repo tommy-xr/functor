@@ -67,7 +67,7 @@ expect Math.abs(Streetscape.walk - Streetscape.road - 0.15) < 0.0001
 let finished = (f: Finishes.Finish): List<Exterior.Box> =>
   officeProps.skinned |> List.filter((e) => let (_, s) = e in s.finish.name == f.name) |> List.map((e) => let (b, _) = e in b)
 expect finished(Finishes.paving) |> List.all((b) => b.y0 == Streetscape.road && b.y1 == Streetscape.walk)
-// Leaves stand above the walk, and no two crowns match.
+// Leaves stand above the walk, and a crown varies with its seed.
 expect finished(Finishes.foliage) |> List.all((b) => b.y0 >= Streetscape.walk)
 let crown = (seed: float) => Streetscape.tree({ side: Layout.South, x: 0.0, z: 0.0 }, 0.0, 0.0, 0.0, seed).skinned |> List.map((e) => let (b, _) = e in b)
 expect crown(1.0) != crown(2.0)

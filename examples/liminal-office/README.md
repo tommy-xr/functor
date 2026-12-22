@@ -121,7 +121,7 @@ ramp per corner (a tactile pad), where the towns' crosswalks land; the
 road gets dashed centre lines. The ground, the suburb's road and the lots
 are worn asphalt (hairline cracks, some tarred over), lawns are turf, and
 trees and hedges a leaf finish: a tree is a core box with six smaller ones
-pushed out round it by its seed, so no two crowns match. Along the walk:
+pushed out round it by its seed, so a street's crowns differ. Along the walk:
 street trees in grates, hedges
 clear of every door and window, planters, benches, bins, bollards, bike
 racks, a payphone, a vending machine whose front glows at night, a tenant
@@ -135,7 +135,7 @@ random heights, vertical blinds, a taped sheet or FOR LEASE by day, and by
 night stay dark but for a few late offices (the office's shells light the
 same bands). Placement is fixed per archetype; boxes ride the street
 side's draws, the decals one static model (two draws), the road paint one
-draw per town. What you'd bump into has a collider, kept off the e2e's
+draw per town (the suburb's frontage three). What you'd bump into has a collider, kept off the e2e's
 walks (`functor test` checks); the sidewalk has none, so the feet sink
 13 cm into it.
 
