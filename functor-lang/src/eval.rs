@@ -503,7 +503,7 @@ pub struct ExpectReport {
     pub span: Span,
     pub outcome: ExpectOutcome,
     /// For a red `expect forall`: the binder values of the first failing
-    /// case, rendered `x = 1, s = Modern` in binder order.
+    /// case, shrunk, rendered `x = 1, s = Modern` in binder order.
     pub counterexample: Option<String>,
 }
 
@@ -530,6 +530,10 @@ impl ExpectReport {
 /// every element runs against every case.
 pub const FORALL_CASES: usize = 100;
 
+/// Simpler cases a red `expect forall` tries, so shrinking costs a slow body
+/// at most twice what a green run does.
+const SHRINK_CASES: usize = 2 * FORALL_CASES;
+
 /// The most combinations an `expect forall`'s `List` binders may cross to —
 /// they run exhaustively, so a bigger domain belongs in a `Gen.t`.
 pub const MAX_LIST_COMBINATIONS: usize = 100_000;
@@ -543,6 +547,16 @@ fn mixed_radix(mut n: usize, lens: &[usize]) -> Vec<usize> {
             digit
         })
         .collect()
+}
+
+/// Whether a simpler case likely shows the same bug: both false, or both
+/// errors at the same place (their messages name the values).
+fn fails_alike(a: &ExpectOutcome, b: &ExpectOutcome) -> bool {
+    match (a, b) {
+        (ExpectOutcome::Fail(_), ExpectOutcome::Fail(_)) => true,
+        (ExpectOutcome::Error(a), ExpectOutcome::Error(b)) => a.span == b.span,
+        _ => false,
+    }
 }
 
 #[derive(Debug)]
@@ -1354,20 +1368,22 @@ impl Interp<'_> {
     /// binders: their edges first (all combinations when they fit, otherwise
     /// enough cases that every edge of every binder appears), then samples
     /// drawn from one fixed seed threaded binder to binder — so a red run
-    /// reproduces exactly. Each case costs a step; the budget spans the
-    /// whole expect.
+    /// reproduces exactly. The failing case is then shrunk ([`Self::shrink`]).
+    /// Each case costs a step; the budget spans the whole expect.
     fn eval_forall(
         &mut self,
         expect: &ExpectDef,
     ) -> Result<(ExpectOutcome, Option<String>), RunError> {
-        // (binder index, elements) and (binder index, edges, sampler).
+        // (binder index, elements) and (binder index, edges, sampler); and
+        // (binder index, simpler values).
         let mut lists: Vec<(usize, Rc<Vec<Value>>)> = Vec::new();
         let mut gens: Vec<(usize, Rc<Vec<Value>>, Value)> = Vec::new();
+        let mut shrinkers: Vec<(usize, Value)> = Vec::new();
         for (i, binder) in expect.binders.iter().enumerate() {
             let span = binder.source.span;
             match self.eval(&binder.source, &Env::empty())? {
                 Value::List(items) => lists.push((i, items)),
-                Value::Variant { ctor, args } if &*ctor == "Gen.Sampled" && args.len() == 2 => {
+                Value::Variant { ctor, args } if &*ctor == "Gen.Sampled" && args.len() == 3 => {
                     let Value::List(edges) = &args[0] else {
                         return Err(RunError {
                             message: format!("Gen.Sampled's edges must be a List, got {}", args[0]),
@@ -1375,6 +1391,7 @@ impl Interp<'_> {
                         });
                     };
                     gens.push((i, Rc::clone(edges), args[1].clone()));
+                    shrinkers.push((i, args[2].clone()));
                 }
                 other => {
                     return Err(RunError {
@@ -1450,33 +1467,109 @@ combinations — draw from a Gen.t for the larger domains instead"
                 for ((i, items), pick) in lists.iter().zip(mixed_radix(combo, &list_lens)) {
                     values[*i] = items[pick].clone();
                 }
-                self.charge(1, expect.span)?;
-                let env = Env::empty().child(
-                    expect.binders.iter().zip(&values).map(|(b, v)| (b.binding, v.clone())).collect(),
-                );
-                let outcome = self.eval_expect_body(&expect.expr, &env);
+                let outcome = self.eval_forall_case(expect, &values)?;
                 if matches!(outcome, ExpectOutcome::Pass) {
                     continue;
                 }
                 // Running out of budget isn't the input's fault: no case.
-                if let ExpectOutcome::Error(e) = &outcome {
-                    if self.fuel.is_some_and(|fuel| e.message == step_budget_error(fuel.limit, e.span).message) {
-                        return Ok((outcome, None));
-                    }
+                if matches!(&outcome, ExpectOutcome::Error(e) if self.out_of_budget(e)) {
+                    return Ok((outcome, None));
                 }
-                let mut case = String::new();
-                for (n, (binder, value)) in expect.binders.iter().zip(&values).enumerate() {
-                    if n > 0 {
-                        case.push_str(", ");
+                let mut red = (outcome, self.render_case(expect, &values)?);
+                match self.shrink(expect, &shrinkers, values, &mut red) {
+                    // The failure found still stands; a bug in `shrink` is said too.
+                    Err(e) if !self.out_of_budget(&e) => {
+                        red.1.push_str(&format!(" (shrinking stopped: {})", e.message));
                     }
-                    case.push_str(&binder.name);
-                    case.push_str(" = ");
-                    self.append_interpolated_value(&mut case, value, expect.span)?;
+                    _ => {}
                 }
-                return Ok((outcome, Some(case)));
+                return Ok((red.0, Some(red.1)));
             }
         }
         Ok((ExpectOutcome::Pass, None))
+    }
+
+    /// Replace the failing case `values` (reported as `red`) by a simpler one
+    /// that fails the same way, until no binder has one. `List` binders keep
+    /// their element.
+    fn shrink(
+        &mut self,
+        expect: &ExpectDef,
+        shrinkers: &[(usize, Value)],
+        mut values: Vec<Value>,
+        red: &mut (ExpectOutcome, String),
+    ) -> Result<(), RunError> {
+        let mut cases = 0;
+        loop {
+            let mut shrunk = false;
+            for (i, shrink) in shrinkers {
+                let span = expect.binders[*i].source.span;
+                'simpler: loop {
+                    let label = Label::Text("Gen shrink");
+                    let args = vec![values[*i].clone()];
+                    let Value::List(simpler) = self.call(shrink.clone(), args, label, span, None)? else {
+                        return Err(RunError {
+                            message: "a Gen's shrink must return a List".to_string(),
+                            span,
+                        });
+                    };
+                    for value in simpler.iter() {
+                        if cases == SHRINK_CASES {
+                            return Ok(());
+                        }
+                        cases += 1;
+                        let failing = std::mem::replace(&mut values[*i], value.clone());
+                        let outcome = self.eval_forall_case(expect, &values)?;
+                        // Not this value's fault, as above.
+                        if matches!(&outcome, ExpectOutcome::Error(e) if self.out_of_budget(e)) {
+                            return Ok(());
+                        }
+                        if fails_alike(&outcome, &red.0) {
+                            *red = (outcome, self.render_case(expect, &values)?);
+                            shrunk = true;
+                            continue 'simpler;
+                        }
+                        values[*i] = failing;
+                    }
+                    break;
+                }
+            }
+            // A simpler value of one binder may let another shrink further.
+            if !shrunk {
+                return Ok(());
+            }
+        }
+    }
+
+    fn eval_forall_case(
+        &mut self,
+        expect: &ExpectDef,
+        values: &[Value],
+    ) -> Result<ExpectOutcome, RunError> {
+        self.charge(1, expect.span)?;
+        let env = Env::empty().child(
+            expect.binders.iter().zip(values).map(|(b, v)| (b.binding, v.clone())).collect(),
+        );
+        Ok(self.eval_expect_body(&expect.expr, &env))
+    }
+
+    /// `x = 1, s = Modern`, in binder order.
+    fn render_case(&mut self, expect: &ExpectDef, values: &[Value]) -> Result<String, RunError> {
+        let mut case = String::new();
+        for (n, (binder, value)) in expect.binders.iter().zip(values).enumerate() {
+            if n > 0 {
+                case.push_str(", ");
+            }
+            case.push_str(&binder.name);
+            case.push_str(" = ");
+            self.append_interpolated_value(&mut case, value, expect.span)?;
+        }
+        Ok(case)
+    }
+
+    fn out_of_budget(&self, error: &RunError) -> bool {
+        self.fuel
+            .is_some_and(|fuel| error.message == step_budget_error(fuel.limit, error.span).message)
     }
 
     /// Evaluate an expect's bool body in `env`, decomposing a top-level
