@@ -434,7 +434,7 @@ parks' lamps into the night map; outside them the maps are unchanged.
 ### The sky
 
 Pyramids hang upside down over the island (`sky.fun`): eight over the town,
-their tips 34 m or more above the ground, and 18 larger ones over the rest of
+34 m or more above the ground, and 18 larger ones over the rest of
 the land. `island.mjs` places them last, each clear of the highest ground
 under it, so nothing else moves. Each turns and bobs on its own clock, a pure
 function of `tts`. They are a backdrop: no colliders.

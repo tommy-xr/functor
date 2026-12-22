@@ -550,13 +550,15 @@ const placeParks = (props, spec) => {
   return { parks: placed, lamps };
 };
 // Pyramids hung upside down in the sky (sky.fun): a flock over the town, well
-// above its roofs, and larger ones over the rest of the land. Each tip
-// clears the ground under the whole pyramid, its bob included. Placed last,
+// above its roofs, and larger ones over the rest of the land. Each hangs
+// `lift` clear of the highest ground under it, at the bottom of its bob. Placed last,
 // so nothing else moves.
 const SKY_TOWN = { count: 8, ring: { from: 35, to: 150 }, apart: 62, size: [0.8, 1.7], lift: [34, 66] };
 const SKY_WILD = { count: 18, ring: null, apart: 190, size: [1.0, 2.8], lift: [30, 90] };
-// sky.fun's half-diagonal at size 1.
+// sky.fun's half-diagonal and the spike under its tip, at size 1; its bob.
 const SKY_RADIUS = 16.5;
+const SKY_SPIKE = 0.7;
+const SKY_BOB = 0.8;
 const placeSky = () => {
   const placed = [];
   for (const kind of [SKY_TOWN, SKY_WILD]) {
@@ -568,7 +570,7 @@ const placeSky = () => {
       const r = SKY_RADIUS * size;
       if (inland(x, z) < 40 || !apart(placed, x, z, kind.apart)) continue;
       const under = siteSamples({ x, z, yaw: 0, w: 2 * r, d: 2 * r }, 0).map(([sx, sz]) => ground(sx, sz));
-      const y = Math.max(PAD_Y, ...under) + lerp(...kind.lift, rand(id, 3));
+      const y = Math.max(PAD_Y, ...under) + SKY_SPIKE * size + SKY_BOB + lerp(...kind.lift, rand(id, 3));
       placed.push({ x, y, z, size, yaw: 360 * rand(id, 4), spin: (rand(id, 5) < 0.5 ? -1 : 1) * lerp(1.2, 2.6, rand(id, 6)), phase: 2 * Math.PI * rand(id, 7) });
     }
     if (placed.length !== want) throw new Error(`placed ${placed.length} of ${want} sky pyramids: loosen the ring or the spacing`);
