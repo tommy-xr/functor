@@ -1417,8 +1417,12 @@ combinations — draw from a Gen.t for the larger domains instead"
                 ),
                 span: expect.span,
             })?;
-        let gen_cases = if gens.is_empty() { 1 } else { case_count(expect) };
         let edge_lens: Vec<usize> = gens.iter().map(|(_, edges, _)| edges.len()).collect();
+        // However few cases it asks for, every edge runs.
+        let gen_cases = match edge_lens.iter().max() {
+            Some(&most) => case_count(expect).max(most),
+            None => 1,
+        };
         let edge_product = edge_lens.iter().fold(1usize, |n, &len| n.saturating_mul(len));
         // All edge combinations when they fit; otherwise case k takes edge
         // k mod len of each binder, so every binder's edges each run once.
@@ -1428,7 +1432,7 @@ combinations — draw from a Gen.t for the larger domains instead"
         } else if full_edges {
             edge_product
         } else {
-            edge_lens.iter().copied().max().unwrap_or(0).min(gen_cases)
+            edge_lens.iter().copied().max().unwrap_or(0)
         };
         let mut seed = Value::Number(seed_counter(0.0) as f64);
         // Placeholders: every slot is assigned before the body sees it.
@@ -1499,12 +1503,16 @@ combinations — draw from a Gen.t for the larger domains instead"
         mut values: Vec<Value>,
         red: &mut (ExpectOutcome, String),
     ) -> Result<(), RunError> {
-        let mut cases = 0;
+        let (mut cases, most) = (0, 2 * case_count(expect));
         loop {
             let mut shrunk = false;
             for (i, shrink) in shrinkers {
                 let span = expect.binders[*i].source.span;
                 'simpler: loop {
+                    // At most twice what the generated cases cost.
+                    if cases >= most {
+                        return Ok(());
+                    }
                     let label = Label::Text("Gen shrink");
                     let args = vec![values[*i].clone()];
                     let Value::List(simpler) = self.call(shrink.clone(), args, label, span, None)? else {
@@ -1514,8 +1522,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                         });
                     };
                     for value in simpler.iter() {
-                        // At most twice what the generated cases cost.
-                        if cases / 2 == case_count(expect) {
+                        if cases == most {
                             return Ok(());
                         }
                         cases += 1;

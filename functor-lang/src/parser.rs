@@ -511,9 +511,9 @@ in a `.fun` file"
             return Ok(None);
         };
         let span = self.bump().span;
-        if count < 1.0 || count.fract() != 0.0 {
+        if !(1.0..=1_000_000.0).contains(&count) || count.fract() != 0.0 {
             return Err(ParseError {
-                message: format!("a `forall` case count must be a whole number, 1 or more, got {count}"),
+                message: format!("a `forall` case count must be a whole number from 1 to 1000000, got {count}"),
                 span,
             });
         }

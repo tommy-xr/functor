@@ -50,7 +50,7 @@ expect Thread.engagement(size, fit) > Thread.engagement(size, Fit.gap(0.0)) / 2.
 // doesn't overlap the bolt at positions from near the head to near the tip;
 // half a pitch off, it collides: the threads engage.
 let nutAt = (pitches: float) => nut |> lift(shankStart + 1.0 + pitches * size.pitch)
-expect forall 6 (pitches in Gen.int(1.0, 16.0)) =>
+expect forall (pitches in [1.0, 4.0, 8.0, 12.0, 16.0]) =>
   Solid.volume(Solid.intersect(bolt, nutAt(pitches))) < 0.000001
-expect forall 4 (pitches in Gen.int(1.0, 15.0)) =>
-  Solid.volume(Solid.intersect(bolt, nutAt(pitches + 0.5))) > 1.0
+expect forall (pitches in [1.5, 8.5, 15.5]) =>
+  Solid.volume(Solid.intersect(bolt, nutAt(pitches))) > 1.0

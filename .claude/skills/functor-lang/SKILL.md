@@ -702,8 +702,8 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
   A property that can't fail proves nothing. Never weaken a property to make it pass.
 - Each case costs a step, and one budget covers the whole expect, so expensive
   bodies (CSG) cost roughly cases × body: give those a low count
-  (`expect forall 10 (…)`). Edges run first, so keep it above the edge count (3
-  for a range spanning 0). A count needs a `Gen.t`; Lists always run in full.
+  (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
+  count. A count needs a `Gen.t`; Lists always run in full.
 ### Running them: `functor test` (a GAME) vs `functor-lang test` (pure logic)
 
 ```sh
