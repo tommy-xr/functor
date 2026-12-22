@@ -15,19 +15,18 @@ type Rgb = { r: float, g: float, b: float }
 let mix = (a: Rgb, b: Rgb, t: float): Rgb =>
   { r: a.r |> Math.lerp(b.r, t), g: a.g |> Math.lerp(b.g, t), b: a.b |> Math.lerp(b.b, t) }
 let color = (c: Rgb): Color.t => Color.rgb(c.r, c.g, c.b)
+// Night to dusk over the first half of `d` = daylight, dusk to day over the second.
+let throughDusk = (night: Rgb, dusk: Rgb, day: Rgb, d: float): Rgb =>
+  if d < 0.5 then mix(night, dusk, 2.0 * d) else mix(dusk, day, 2.0 * d - 1.0)
 
 // The sky at the horizon (the fog's colour too): night → dusk mauve → day haze.
 let nightSky = { r: 40.0 / 255.0, g: 25.0 / 255.0, b: 66.0 / 255.0 }
 let duskSky = { r: 118.0 / 255.0, g: 94.0 / 255.0, b: 126.0 / 255.0 }
 let daySky = { r: 178.0 / 255.0, g: 192.0 / 255.0, b: 204.0 / 255.0 }
-let skyAt = (d: float): Rgb =>
-  if d < 0.5 then mix(nightSky, duskSky, 2.0 * d) else mix(duskSky, daySky, 2.0 * d - 1.0)
 // Straight up: near black → violet → a pale overcast blue.
 let nightZenith = { r: 4.0 / 255.0, g: 4.0 / 255.0, b: 12.0 / 255.0 }
 let duskZenith = { r: 44.0 / 255.0, g: 36.0 / 255.0, b: 84.0 / 255.0 }
 let dayZenith = { r: 112.0 / 255.0, g: 140.0 / 255.0, b: 176.0 / 255.0 }
-let zenithAt = (d: float): Rgb =>
-  if d < 0.5 then mix(nightZenith, duskZenith, 2.0 * d) else mix(duskZenith, dayZenith, 2.0 * d - 1.0)
 
 // The moon's direction, and the sun's (travelling east, down and north; 33°
 // up), which by day lights only the outdoors: the interior's day bake is
@@ -41,8 +40,8 @@ let sunDirection = Vec3.make(0.7, -0.55, 0.45)
 // lamps glow (1 at night).
 type Outdoor = { sky: Rgb, zenith: Rgb, mist: float, fogNear: float, ambient: Rgb, sun: Rgb, sunIntensity: float, sunDirection: Vec3.t, neon: float, lamps: float }
 let outdoorAt = (d: float): Outdoor => {
-  sky: skyAt(d),
-  zenith: zenithAt(d),
+  sky: throughDusk(nightSky, duskSky, daySky, d),
+  zenith: throughDusk(nightZenith, duskZenith, dayZenith, d),
   mist: 0.006 |> Math.lerp(0.0025, d),
   fogNear: 35.0 |> Math.lerp(70.0, d),
   ambient: mix({ r: 0.09, g: 0.08, b: 0.14 }, { r: 1.1, g: 1.12, b: 1.16 }, d),

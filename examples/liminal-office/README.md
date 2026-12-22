@@ -457,8 +457,8 @@ by day; dawn 5–8 h, dusk 17–20 h):
   draws either: the day set is the night set under `Scene.withLightmap(day)`,
   built once. One vertex upload, two resident lightmaps.
 - **Outdoors lerps**: sky (the horizon, which is the fog's colour, night →
-  dusk mauve → haze, and a darker zenith), the mist's density, the fog's near end, ambient, moon → sun (colour, intensity, direction), neon
-  and lamp glow. The frame's sun and ambient are `Light.baked` at every hour.
+  dusk mauve → haze, and a darker zenith), the mist's density, the fog's near
+  end, ambient, moon → sun (colour, intensity, direction), neon and lamp glow. The frame's sun and ambient are `Light.baked` at every hour.
 
 The day bake is the night bake plus overcast daylight through the facade's
 openings (the windows of 103 and 203, and the entrance); the panels stay on.
