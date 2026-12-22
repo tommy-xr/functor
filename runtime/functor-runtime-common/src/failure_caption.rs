@@ -245,7 +245,7 @@ mod tests {
             ["hp[30]: 42.500 → 41.500", "phase.Some[0][0]: changed", "phase.Some[0][1]: 1 → 2"]
         );
         assert_eq!(
-            changed_fields(&value("Map.fromList([(1.0, 1.0)])"), &value("Map.empty"), ""),
+            changed_fields(&value("Map.fromList([(1.0, 1.0)])"), &value("Map.fromList([])"), ""),
             ["model: 1 → 0 entries"]
         );
     }
