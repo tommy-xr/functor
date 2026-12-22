@@ -1459,6 +1459,10 @@ they are driven headlessly through the debug server —
 `Attr.onClick`/`onInput` via `{"type":"webview_event","slot":0,…}` numbered
 across the whole webview tree. All of them require an `update` hook, and — like
 `Sub.every`'s message — the msg↔`update` type link is a runtime check.
+`view |> Ui.disabled(cond)` greys out a subtree's widgets and REFUSES their
+events (clicks, injected `ui_event`s, replays) while `cond` holds, so `update`
+needs no guard; `Ui.progress(fraction)` is a meter, the fraction clamped to
+`[0, 1]`.
 
 **Worked references:** `examples/hello` (models, camera, lights) ·
 `examples/counter` (Ui + update) · `examples/ui` (every widget) ·

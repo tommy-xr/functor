@@ -105,6 +105,13 @@ pub enum View {
     /// live editing buffer (see `TextBuffer`) — egui owns cursor/selection
     /// state, the model owns the canonical text.
     TextInput { slot: u32, value: String },
+    /// A subtree whose widgets render greyed out and take no input
+    /// (`Ui.disabled(true, view)`). Rendering is only half of it: the
+    /// constructor also marks the subtree's handler slots disabled, so an
+    /// injected or replayed `UiEvent` for them is refused at dispatch.
+    Disabled(Box<View>),
+    /// A horizontal meter, `fraction` in `[0, 1]` (clamped at construction).
+    Progress { fraction: f64 },
 }
 
 /// 0..1 float components -> 8-bit color, clamped. Shared by the F#-facing
@@ -120,6 +127,20 @@ impl View {
     /// `Row`, `Panel`) are constructed directly by the Functor Lang `Ui.*` prelude.
     pub fn empty() -> View {
         View::Empty
+    }
+
+    /// Call `f` with every widget handler slot in this subtree.
+    pub fn for_each_slot(&self, f: &mut impl FnMut(u32)) {
+        match self {
+            View::Button { slot, .. } | View::Slider { slot, .. } | View::TextInput { slot, .. } => {
+                f(*slot)
+            }
+            View::Column(items) | View::Row(items) => {
+                items.iter().for_each(|item| item.for_each_slot(f))
+            }
+            View::Panel { child, .. } | View::Disabled(child) => child.for_each_slot(f),
+            View::Empty | View::Text { .. } | View::Progress { .. } => {}
+        }
     }
 }
 
@@ -149,6 +170,9 @@ pub enum UiEventKind {
 
 /// Point size of the overlay's monospace text.
 const UI_FONT_SIZE: f32 = 14.0;
+/// Width of a `Ui.progress` meter, in points. Fixed: filling the available
+/// width would span the whole screen inside an auto-sized panel.
+const PROGRESS_WIDTH: f32 = 160.0;
 /// Inset of an anchored panel from the screen edge, in points.
 const MARGIN: f32 = 10.0;
 
@@ -157,9 +181,11 @@ const MARGIN: f32 = 10.0;
 /// through (a click over it still recaptures the cursor for free-look).
 fn contains_interactive(view: &View) -> bool {
     match view {
-        View::Empty | View::Text { .. } => false,
+        View::Empty | View::Text { .. } | View::Progress { .. } => false,
         View::Column(items) | View::Row(items) => items.iter().any(contains_interactive),
-        View::Panel { child, .. } => contains_interactive(child),
+        // A disabled widget still absorbs its clicks, so a click on greyed
+        // "Buy" doesn't fall through to a free-look recapture.
+        View::Panel { child, .. } | View::Disabled(child) => contains_interactive(child),
         View::Button { .. } | View::Slider { .. } | View::TextInput { .. } => true,
     }
 }
@@ -270,6 +296,10 @@ struct UiFrameState<'a> {
     /// render target — never share retained Area state (egui remembers an
     /// Area's size, which right/bottom/center anchoring reads back).
     salt: egui::Id,
+    /// Inside a `View::Disabled` subtree. Carried explicitly because a nested
+    /// `Panel` opens a fresh `Area`, which does not inherit the parent `Ui`'s
+    /// disabled state.
+    disabled: bool,
 }
 
 /// Render a declarative [`View`] into `ui` using egui's own layout (vertical /
@@ -314,7 +344,32 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
             egui::Area::new(state.salt.with(("functor_ui_panel", anchor_id(*anchor))))
                 .anchor(align, offset)
                 .interactable(contains_interactive(child))
-                .show(&ctx, |ui| render_view(ui, child, state));
+                .show(&ctx, |ui| {
+                    if state.disabled {
+                        ui.disable();
+                    }
+                    render_view(ui, child, state)
+                });
+        }
+        View::Disabled(child) => {
+            let outer = std::mem::replace(&mut state.disabled, true);
+            ui.add_enabled_ui(false, |ui| render_view(ui, child, state));
+            state.disabled = outer;
+        }
+        View::Progress { fraction } => {
+            // Painted rather than `egui::ProgressBar`, whose fill is never
+            // narrower than its height — an empty meter would read as a sliver.
+            let height = ui.spacing().interact_size.y;
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(PROGRESS_WIDTH, height), egui::Sense::hover());
+            let track = rect.shrink2(egui::vec2(0.0, height * 0.2));
+            let fill = egui::Rect::from_min_size(
+                track.min,
+                egui::vec2(track.width() * *fraction as f32, track.height()),
+            );
+            let visuals = ui.visuals();
+            ui.painter().rect_filled(track, 2.0, visuals.extreme_bg_color);
+            ui.painter().rect_filled(fill, 2.0, visuals.selection.bg_fill);
         }
         View::Button { slot, label } => {
             let clicked = ui
@@ -614,6 +669,7 @@ impl TextOverlay {
                 texts: &mut texts,
                 seen_texts: &mut seen_texts,
                 salt: egui::Id::new("functor_overlay"),
+                disabled: false,
             };
             render_root(ui, view, &mut state, true);
         });
@@ -931,6 +987,7 @@ in this frame; only the first declaration is rendered"
                     texts: &mut texts,
                     seen_texts: &mut seen_texts,
                     salt: egui::Id::new(("functor_ui_target", &pass.target.id)),
+                    disabled: false,
                 };
                 render_root(ui, &pass.view, &mut state, false);
             },
@@ -1686,6 +1743,7 @@ mod tests {
                 texts,
                 seen_texts: &mut seen_texts,
                 salt: egui::Id::new("test"),
+                disabled: false,
             };
             render_view(ui, view, &mut state);
         });
@@ -1759,6 +1817,62 @@ mod tests {
         assert!(run_widget_frame(&ctx, Vec::new(), &mut texts, &view("reset")).is_empty());
         assert_eq!(texts.get(&0).unwrap().live, "reset");
         assert_eq!(texts.get(&0).unwrap().last_emitted, "reset");
+    }
+
+    /// Click at `pos` after two warmup frames (a new `Area` spends its first
+    /// frame on a sizing pass; hit-testing uses the previous frame's rects),
+    /// returning every frame's events.
+    fn click_frames(ctx: &egui::Context, pos: egui::Pos2, view: &View) -> Vec<UiEvent> {
+        let mut texts = std::collections::HashMap::new();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let mut events = run_widget_frame(ctx, Vec::new(), &mut texts, view);
+        events.extend(run_widget_frame(ctx, Vec::new(), &mut texts, view));
+        events.extend(run_widget_frame(
+            ctx,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+            &mut texts,
+            view,
+        ));
+        events.extend(run_widget_frame(ctx, vec![button(false)], &mut texts, view));
+        events
+    }
+
+    /// A disabled button emits no click — directly, and through a nested
+    /// Panel, whose fresh Area must inherit the disabled state.
+    #[test]
+    fn disabled_buttons_emit_no_clicks() {
+        let button = View::Button {
+            slot: 0,
+            label: "Buy".to_string(),
+        };
+        let panel = |child| View::Panel {
+            anchor: Anchor::TopLeft,
+            child: Box::new(child),
+        };
+        // Top-left: the root Ui's origin, and the TopLeft panel's margin inset.
+        let at = egui::pos2(MARGIN + 8.0, MARGIN + 6.0);
+        let clicked = vec![UiEvent {
+            slot: 0,
+            kind: UiEventKind::Clicked,
+        }];
+        assert_eq!(click_frames(&egui::Context::default(), at, &panel(button.clone())), clicked);
+        assert!(click_frames(
+            &egui::Context::default(),
+            at,
+            &View::Disabled(Box::new(panel(button.clone())))
+        )
+        .is_empty());
+        assert!(click_frames(
+            &egui::Context::default(),
+            egui::pos2(8.0, 6.0),
+            &View::Disabled(Box::new(button))
+        )
+        .is_empty());
     }
 
     /// Backspace through the synthesized edit-key pair deletes in a focused

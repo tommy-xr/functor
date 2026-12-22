@@ -119,6 +119,23 @@ game's perspective this is fully Elm-controlled.
   and assert on `/state` without pixels. Unit tests drive the same seam with
   `FakeEffects`: evaluate `ui(model)`, inject an event, assert `update` ran.
 
+- **Disabled is a dispatch fact, not just a look.**
+  `Ui.disabled(isDisabled, view)` (view last, so
+  `Ui.button("Buy", Buy) |> Ui.disabled(model.gold < price)` pipes) greys
+  out every widget in the subtree — egui's `add_enabled_ui`, carried into
+  nested panels — AND replaces each of its slots' handlers in the frame's
+  table with `Disabled`. An event for a disabled slot is refused with a
+  one-time `[functor-lang] … refused: the widget is disabled` line, whatever
+  its source: a click, `POST /input`/`uiClick`, or a replay (which rebuilds
+  the table from the same `ui(model)`). So `update` needs no affordability
+  guard. The next frame's `ui(model)` re-enables by not wrapping;
+  `Ui.disabled(false, v)` is `v` itself. Named for the deviation, like the
+  HTML attribute: the condition at a call site is usually the blocking one.
+
+- **`Ui.progress(fraction)` is a display-only meter**: a fixed 160pt-wide
+  bar, the fraction clamped to `[0, 1]` at construction (so the View holds
+  what renders); NaN/infinity are refused like every numeric argument.
+
 - **Typechecking caveat, accepted.** Like `Sub.t`/`Effect.t`, the `Ui.t`
   interface erases `'msg`, so widget-msg ↔ `update` agreement is a runtime
   check. Consistent with every existing seam; typed msg contracts are a
@@ -153,3 +170,7 @@ game's perspective this is fully Elm-controlled.
       every interactive widget plus the display vocabulary, each wired to
       model state echoed back as text — the full UI → msg → model → view
       loop, no 3D scene or scrubber involvement.
+- [x] **U6 — `Ui.disabled` + `Ui.progress`** (#559/#679 first slice). The
+      showcase's "Buy" is disabled until affordable, beside a meter.
+      Follow-ups: gap/padding, text size, panel background/border, and
+      check-time button-message typing.

@@ -1955,6 +1955,53 @@ let ui = (model) => Ui.button("hud", FromHud)
         assert!(matches!(game.ui(), View::Button { slot: 0, .. }));
     }
 
+    // Ui.disabled is enforced at dispatch: a click on a disabled button's
+    // slot (as `POST /input` injects it) delivers nothing, and the same click
+    // delivers once the view re-enables it.
+    #[test]
+    fn a_disabled_button_refuses_clicks_until_reenabled() {
+        const SRC: &str = r#"
+type Msg = | Buy | Unlock
+let init = { locked: true, bought: 0.0 }
+let tick = (model, dt, tts) => model
+let update = (model, msg) =>
+  match msg with
+  | Buy => { model with bought: model.bought + 1.0 }
+  | Unlock => { model with locked: false }
+let draw = (model, tts) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.group([]))
+let ui = (model) =>
+  Ui.row([Ui.button("Buy", Buy) |> Ui.disabled(model.locked), Ui.button("Unlock", Unlock)])
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), SRC.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("loads");
+        let mut frame = |game: &mut FunctorLangEmbeddedGame, i: u32| {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            game.render(ft);
+        };
+        let click = |slot| crate::ui::UiEvent {
+            slot,
+            kind: crate::ui::UiEventKind::Clicked,
+        };
+        frame(&mut game, 1);
+        assert!(matches!(game.ui(), View::Row(items) if matches!(items[0], View::Disabled(_))));
+
+        game.ui_event(click(0));
+        frame(&mut game, 2);
+        assert_eq!(game.state_json()["bought"], 0.0, "a disabled click is refused");
+
+        game.ui_event(click(1));
+        frame(&mut game, 3);
+        assert!(matches!(game.ui(), View::Row(items) if matches!(items[0], View::Button { slot: 0, .. })));
+        game.ui_event(click(0));
+        frame(&mut game, 4);
+        assert_eq!(game.state_json()["bought"], 1.0, "re-enabled, the click delivers");
+    }
+
     /// A sibling `adapter.fun` supplies both options for an unmodified game;
     /// `settings` follows the model frame by frame, and a reload keeps the
     /// launch `config` while a fresh load adopts the new one.

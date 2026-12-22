@@ -55,3 +55,14 @@ let slider : (float, float, float, 'tagger) => view
 /// resets the caret to the end.
 impure[ui]
 let textInput : (string, 'tagger) => view
+/// Disable a view's widgets when the flag is true; the view is last for piping.
+///
+/// `Ui.button("Buy", Buy) |> Ui.disabled(model.gold < price)` greys the
+/// button out AND refuses its events: a disabled widget delivers no message,
+/// whether clicked, injected with `POST /input`, or replayed. It covers the
+/// whole subtree (a row, a panel); `false` returns the view unchanged.
+let disabled : (bool, view) => view
+/// Create a horizontal progress meter (160pt wide) filled to `fraction`.
+///
+/// The fraction is clamped to `[0, 1]`; NaN or infinity is a runtime error.
+let progress : (float) => view

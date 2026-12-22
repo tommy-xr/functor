@@ -2864,6 +2864,12 @@ LAST stepped world, so a read of a tag this hook has never declared still raises
             ));
         };
         let msg = match (handler, &event.kind) {
+            (UiHandler::Disabled, _) => {
+                return self.reporter.report_once(format!(
+                    "[functor-lang] ui event for slot {} refused: the widget is disabled",
+                    event.slot
+                ));
+            }
             (UiHandler::Msg(msg), _) => msg.clone(),
             (UiHandler::Tagger(tagger), UiEventKind::SliderChanged(value)) => {
                 match self.session.apply(
@@ -4596,6 +4602,20 @@ let ui = (model) =>
                 kind: UiEventKind::Clicked,
             },
         );
+        assert_model(&session, &model, "init"); // unchanged
+    }
+
+    #[test]
+    fn ui_events_on_a_disabled_slot_are_refused() {
+        let (session, mut model) = load_session();
+        let handlers = vec![UiHandler::Disabled];
+        for kind in [
+            UiEventKind::Clicked,
+            UiEventKind::SliderChanged(0.7),
+            UiEventKind::TextChanged("hi".to_string()),
+        ] {
+            deliver(&session, &mut model, &handlers, &UiEvent { slot: 0, kind });
+        }
         assert_model(&session, &model, "init"); // unchanged
     }
 

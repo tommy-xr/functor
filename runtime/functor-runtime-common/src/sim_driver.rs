@@ -489,8 +489,9 @@ pub fn has_widgets(view: &View) -> bool {
     match view {
         View::Button { .. } | View::Slider { .. } | View::TextInput { .. } => true,
         View::Column(children) | View::Row(children) => children.iter().any(has_widgets),
-        View::Panel { child, .. } => has_widgets(child),
-        View::Empty | View::Text { .. } => false,
+        // Disabled widgets still resolve by slot (dispatch refuses them).
+        View::Panel { child, .. } | View::Disabled(child) => has_widgets(child),
+        View::Empty | View::Text { .. } | View::Progress { .. } => false,
     }
 }
 

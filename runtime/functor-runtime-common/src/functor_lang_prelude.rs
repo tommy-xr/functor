@@ -5067,6 +5067,28 @@ fn register_ui_widgets(reg: &mut crate::host_registry::Registry) {
             FunctorLangView(View::TextInput { slot, value })
         },
     );
+    // View LAST, so it pipes: `Ui.button("Buy", Buy) |> Ui.disabled(cant)`.
+    // The subtree's widgets pushed their handlers when built (arguments
+    // evaluate first), so disabling marks those slots in the table — a
+    // refused click is then a dispatch fact, not just a greyed render.
+    reg.fn2(
+        "Ui.disabled",
+        "Ui.disabled(isDisabled, view)",
+        |disabled: bool, view: FunctorLangView| {
+            if !disabled {
+                return view;
+            }
+            view.0.for_each_slot(&mut disable_ui_handler);
+            FunctorLangView(View::Disabled(Box::new(view.0)))
+        },
+    );
+    // Clamped here so the View carries what renders. Non-finite fractions
+    // never arrive: the registry's numeric conversion refuses them.
+    reg.fn1("Ui.progress", "Ui.progress(fraction)", |fraction: f64| {
+        FunctorLangView(View::Progress {
+            fraction: fraction.clamp(0.0, 1.0),
+        })
+    });
 }
 
 /// A simple identifier-ish name: letters, then letters/digits/dashes — the
@@ -6904,6 +6926,9 @@ fn http_response_effect_value(result: &crate::net::HttpResult) -> EffectValue {
 pub enum UiHandler {
     Msg(Value),
     Tagger(Value),
+    /// The widget sits under `Ui.disabled(true, …)`: an event for it is
+    /// refused, whatever its source (a click, `POST /input`, a replay).
+    Disabled,
 }
 
 thread_local! {
@@ -6929,6 +6954,17 @@ pub fn push_ui_handler(handler: UiHandler) -> u32 {
         let mut handlers = h.borrow_mut();
         handlers.push(handler);
         (handlers.len() - 1) as u32
+    })
+}
+
+/// Mark `slot` disabled in the evaluation in progress (see
+/// [`UiHandler::Disabled`]). A slot outside the table — a view built in an
+/// earlier evaluation — is ignored.
+fn disable_ui_handler(slot: u32) {
+    UI_HANDLERS.with(|h| {
+        if let Some(handler) = h.borrow_mut().get_mut(slot as usize) {
+            *handler = UiHandler::Disabled;
+        }
     })
 }
 
@@ -15835,6 +15871,55 @@ the game dir"
             "Ui.textInput: the tagger must be a function of the result record, got a number"
         );
         let _ = take_ui_handlers();
+    }
+
+    // Ui.disabled: `true` wraps the subtree and marks its slots disabled in
+    // the handler table (dispatch refuses them); `false` is the view itself,
+    // handlers untouched. Widgets outside the subtree keep their handlers.
+    #[test]
+    fn ui_disabled_wraps_the_view_and_marks_its_slots() {
+        let _ = take_ui_handlers();
+        let value = eval(
+            "type Msg = | Buy | Sell | SetN(n: Float)\n\
+             let main = () => Ui.row([\n\
+               Ui.button(\"Buy\", Buy) |> Ui.disabled(true),\n\
+               Ui.button(\"Sell\", Sell) |> Ui.disabled(false),\n\
+               Ui.column([Ui.slider(0.0, 1.0, 0.5, SetN)]) |> Ui.disabled(1.0 > 0.0),\n\
+             ])",
+        );
+        let view = view_value(&value).expect("main should return a View");
+        let json = serde_json::to_string(view).unwrap();
+        assert_eq!(
+            json,
+            r#"{"Row":[{"Disabled":{"Button":{"slot":0,"label":"Buy"}}},{"Button":{"slot":1,"label":"Sell"}},{"Disabled":{"Column":[{"Slider":{"slot":2,"min":0.0,"max":1.0,"value":0.5}}]}}]}"#
+        );
+        let back: View = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(&back, view);
+        let handlers = take_ui_handlers();
+        assert_eq!(handlers.len(), 3);
+        assert!(matches!(&handlers[0], UiHandler::Disabled));
+        assert!(matches!(&handlers[1], UiHandler::Msg(m) if m.to_string() == "Sell"));
+        assert!(matches!(&handlers[2], UiHandler::Disabled));
+    }
+
+    // Ui.progress clamps to [0, 1] at construction; a non-finite fraction
+    // is the registry's teaching error, so the View is always finite.
+    #[test]
+    fn ui_progress_clamps_its_fraction() {
+        for (src, expected) in [("0.25", 0.25), ("-3.0", 0.0), ("7.0", 1.0)] {
+            let value = eval(&format!("let main = () => Ui.progress({src})"));
+            let view = view_value(&value).expect("main should return a View");
+            assert_eq!(view, &View::Progress { fraction: expected }, "Ui.progress({src})");
+        }
+        let value = eval("let main = () => Ui.progress(0.5)");
+        assert_eq!(
+            serde_json::to_string(view_value(&value).unwrap()).unwrap(),
+            r#"{"Progress":{"fraction":0.5}}"#
+        );
+        assert_eq!(
+            run_fail("let main = () => Ui.progress(0.0 / 0.0)"),
+            "expected a finite number, got NaN"
+        );
     }
 
     // Html/Attr (the `webview` hook): the Elm-style HTML tree. Attrs fold
