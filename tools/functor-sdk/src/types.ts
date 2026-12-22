@@ -166,8 +166,8 @@ export interface LaunchOptions {
    * zero-time bootstrap step run, then nothing advances until a step or
    * resume — no race against the first ticks. Default false. */
   paused?: boolean;
-  /** Pin the paused clock to this game time (seconds) before `launch`
-   * resolves, so the first step runs from it. Implies `paused`; `paused:
-   * false` with it throws. The bootstrap step still runs at 0. */
+  /** Pin the paused clock to this game time (seconds, 0 or more) before
+   * `launch` resolves, so the first step runs from it. Implies `paused`;
+   * `paused: false` with it throws. The bootstrap step still runs at 0. */
   tts?: number;
 }

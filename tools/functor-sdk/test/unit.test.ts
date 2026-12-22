@@ -12,10 +12,10 @@ import {
   FunctorClient,
   HttpClient,
   resolveEntryArgs,
-  runtimeFlags,
   stepAll,
   waitFor,
 } from "../src/index.js";
+import { runtimeFlags } from "../src/server.js";
 
 // Pure unit tests — no runtime required, always run.
 
@@ -642,4 +642,7 @@ test("runtimeFlags: hidden by default, paused on request, tts implies paused", (
   assert.deepEqual(runtimeFlags({ tts: 2.5 }), ["--hidden", "--paused"]);
   assert.throws(() => runtimeFlags({ tts: 2.5, paused: false }), /needs paused: true/);
   assert.throws(() => runtimeFlags({ headless: true, visible: true }), /mutually exclusive/);
+  for (const tts of [-1, 1e40]) {
+    assert.throws(() => runtimeFlags({ tts }), /0 or more/);
+  }
 });

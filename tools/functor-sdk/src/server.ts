@@ -184,6 +184,10 @@ export function runtimeFlags(
   if (options.headless && options.visible) {
     throw new Error("headless and visible are mutually exclusive");
   }
+  // The runtime's clock is an f32: 1e40 would pin it to infinity.
+  if (options.tts !== undefined && !(options.tts >= 0 && Number.isFinite(Math.fround(options.tts)))) {
+    throw new Error(`tts must be a game time in seconds, 0 or more (got ${options.tts})`);
+  }
   if (options.tts !== undefined && options.paused === false) {
     throw new Error("tts pins a paused clock, so it needs paused: true (or paused omitted)");
   }

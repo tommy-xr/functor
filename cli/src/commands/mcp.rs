@@ -1249,9 +1249,9 @@ pub struct LaunchArgs {
     /// `resume`, so repeated launches show the same first model.
     pub paused: Option<bool>,
     /// Pin the paused clock to this game time (seconds) before launch
-    /// returns, so the first `step` and `draw` run from it. Implies `paused`
-    /// (a running clock would tick before the pin); `paused: false` with it
-    /// is an error. `init`'s bootstrap step still runs at 0.
+    /// returns, so the first `step` runs from it. Implies `paused` (a running
+    /// clock would tick before the pin); `paused: false` with it is an error.
+    /// `init`'s bootstrap step, and any draw before the pin, run at 0.
     pub tts: Option<f64>,
 }
 
@@ -1751,6 +1751,7 @@ may still be running, and this server no longer tracks them.",
                 "group": group_id,
                 "dir": absolute(&dir),
                 "mode": mode,
+                "paused": clock.paused,
                 "transport": "embedder (this process is the network; no sockets)",
                 "sessions": members
                     .iter()
@@ -2853,13 +2854,9 @@ impl FunctorMcp {
             // step, so the bootstrap has run at 0 and the next step runs from
             // `tts`, however soon this lands.
             if let Some(tts) = clock.tts {
-                self.post(
-                    &url,
-                    "/time",
-                    pinning(serde_json::json!({ "type": "set", "tts": tts })),
-                )
-                .await
-                .map_err(|error| format!("could not pin the launch clock to tts {tts}: {error}"))?;
+                self.pin(&url, Some(tts))
+                    .await
+                    .map_err(|error| format!("could not pin the launch clock to tts {tts}: {error}"))?;
             }
             Ok::<_, String>(discovery)
         };
@@ -5814,6 +5811,10 @@ struct LaunchClock {
 /// game would tick on wall-clock time before the pin landed, so which state
 /// the pin froze would be a race.
 fn launch_clock(paused: Option<bool>, tts: Option<f64>) -> Result<LaunchClock, String> {
+    // The runtime's clock is an f32: `1e40` would pin it to infinity.
+    if let Some(tts) = tts.filter(|&tts| !(tts >= 0.0 && (tts as f32).is_finite())) {
+        return Err(format!("tts must be a game time in seconds, 0 or more (got {tts})"));
+    }
     if tts.is_some() && paused == Some(false) {
         return Err(
             "tts pins a paused clock, so it needs paused: true (or paused omitted): a running \
@@ -8160,6 +8161,10 @@ mod tests {
         assert_eq!(launch_clock(Some(true), Some(2.5)), Ok(pinned));
         let refused = launch_clock(Some(false), Some(2.5)).unwrap_err();
         assert!(refused.contains("paused: true"), "{refused}");
+        for bad in [-1.0, 1e40] {
+            let refused = launch_clock(None, Some(bad)).unwrap_err();
+            assert!(refused.contains("0 or more"), "{refused}");
+        }
     }
 
     #[test]

@@ -506,8 +506,9 @@ launch_game { "dir": "examples/counter", "mode": "headless", "tts": 2.5 }
 get_state   { "session": "s1" }   // → {"frame":0,"tts":2.5,"clock":{"paused":true,"paused_by":"start",…},…}
 ```
 
-`tts` pins that paused clock to a game time before the launch returns, so the
-first `step` and `draw` run from it; the bootstrap step still runs at 0. It
+`tts` pins that paused clock to a game time (seconds, 0 or more) before the
+launch returns, so the first `step` and every later draw run from it; the
+bootstrap step, and any frame drawn before the pin, ran at 0. It
 implies `paused` (a running clock would tick before the pin landed), and
 `paused: false` with it is an error. `launch_session_group` takes both, for
 every role.
