@@ -71,3 +71,17 @@ let contains : (string, string) => bool
 /// Replace EVERY occurrence of `from` with `to`, never re-scanning what was
 /// just written. An empty `from` is an error.
 let replace : (string, string, string) => string
+
+/// The string repeated `count` times: `"=" |> Text.repeat(3.0)` is `"==="`.
+/// The count follows `List.range`: zero or negative gives `""`, a fractional
+/// count truncates toward zero, and a count that is not finite, or above one
+/// million, is an error — as is a result over four million bytes.
+let repeat : (float, string) => string
+
+/// The string padded on the LEFT with `fill` until it is `width` Unicode
+/// scalar values long: `"7" |> Text.padLeft(3.0, "0")` is `"007"`. A
+/// multi-character fill repeats and is cut to fit, so
+/// `"abc" |> Text.padLeft(6.0, "xy")` is `"xyxabc"`. It never truncates: a
+/// string already `width` long or longer comes back unchanged. `width`
+/// follows `Text.repeat`'s count rule, and an empty fill is an error.
+let padLeft : (float, string, string) => string

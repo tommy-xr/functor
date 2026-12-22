@@ -754,3 +754,154 @@ fn failed_condition_finds_the_false_operand() {
     assert_eq!(ask("either", "{ a: 1.0, b: 1.0 }"), found("m.a > 100.0 || m.b == 9.0", None));
     assert_eq!(ask("simple", "{ b: 1.0 }"), None, "an error names no condition");
 }
+
+/// Every expect in `src` passes (loaded as a project, so `Option` exists).
+fn assert_all_pass(src: &str, count: usize) {
+    let out = project_reports(src);
+    assert_eq!(out.len(), count);
+    for (i, report) in out.iter().enumerate() {
+        assert!(
+            matches!(report.outcome, ExpectOutcome::Pass),
+            "expect {i}: {:?}",
+            report.outcome
+        );
+    }
+}
+
+/// The message of the runtime error the single expect in `src` raises.
+fn expect_error(src: &str) -> String {
+    let out = project_reports(src);
+    match &out[0].outcome {
+        ExpectOutcome::Error(err) => err.message.clone(),
+        other => panic!("expected a runtime error for {src}, got {other:?}"),
+    }
+}
+
+#[test]
+fn list_min_by_partition_cons_and_set() {
+    let src = r#"
+let xs = [3.0, 1.0, 2.0, 1.0]
+let pts = [{ id: "a", d: 2.0 }, { id: "b", d: 1.0 }, { id: "c", d: 1.0 }]
+let nan = 0.0 / 0.0
+// minBy: empty is None, ties go to the first, NaN keys lose to numbers
+expect List.minBy((p) => p.d, []) == Option.None
+expect (pts |> List.minBy((p) => p.d) |> Option.map((p) => p.id)) == Option.Some("b")
+expect (xs |> List.minBy((x) => 0.0 - x)) == Option.Some(3.0)
+expect ([1.0, 2.0] |> List.minBy((x) => if x == 1.0 then nan else x)) == Option.Some(2.0)
+expect ([1.0, 2.0] |> List.minBy((x) => nan)) == Option.Some(1.0)
+// ... so it is exactly sortBy |> head
+expect (pts |> List.minBy((p) => p.d)) == (pts |> List.sortBy((p) => p.d) |> List.head)
+// partition: (accepted, rejected), both in order
+expect (xs |> List.partition((x) => x < 2.0)) == ([1.0, 1.0], [3.0, 2.0])
+expect List.partition((x) => x > 0.0, []) == ([], [])
+expect (xs |> List.partition((x) => true)) == (xs, [])
+// cons prepends
+expect (xs |> List.cons(9.0)) == [9.0, 3.0, 1.0, 2.0, 1.0]
+expect List.cons("a", []) == ["a"]
+// set replaces in place; out of range (either side) is unchanged
+expect (xs |> List.set(1.0, 7.0)) == [3.0, 7.0, 2.0, 1.0]
+expect (xs |> List.set(0.0, 7.0) |> List.set(3.0, 8.0)) == [7.0, 1.0, 2.0, 8.0]
+expect (xs |> List.set(4.0, 7.0)) == xs
+expect (xs |> List.set(-1.0, 7.0)) == xs
+expect List.set(0.0, 1.0, []) == []
+// the input list is not mutated
+expect (let ys = List.set(0.0, 5.0, xs) in xs) == [3.0, 1.0, 2.0, 1.0]
+"#;
+    assert_all_pass(src, 17);
+}
+
+#[test]
+fn map_map_text_repeat_pad_left_and_math() {
+    let src = r#"
+let m = Map.fromList([("b", 2.0), ("a", 1.0)])
+// Map.map: fn(key, value), keys kept, value type may change
+expect (m |> Map.map((k, v) => v * 10.0)) == Map.fromList([("a", 10.0), ("b", 20.0)])
+expect (m |> Map.map((k, v) => Text.concat(k, Text.fromFloat(v))) |> Map.values) == ["a1", "b2"]
+expect Map.size(Map.map((k, v) => v, Map.empty())) == 0.0
+let big = List.range(300.0) |> List.map((i) => (i, i)) |> Map.fromList
+expect (big |> Map.map((k, v) => v + 1.0)) == (List.range(300.0) |> List.map((i) => (i, i + 1.0)) |> Map.fromList)
+// Text.repeat: count <= 0 is "", fractions truncate
+expect ("ab" |> Text.repeat(3.0)) == "ababab"
+expect Text.repeat(0.0, "x") == ""
+expect Text.repeat(-2.0, "x") == ""
+expect Text.repeat(2.9, "x") == "xx"
+expect Text.repeat(5.0, "") == ""
+// Text.padLeft: cycles a multi-char fill, never truncates, counts scalars
+expect ("7" |> Text.padLeft(3.0, "0")) == "007"
+expect ("abc" |> Text.padLeft(6.0, "xy")) == "xyxabc"
+expect ("abcdef" |> Text.padLeft(3.0, " ")) == "abcdef"
+expect ("abc" |> Text.padLeft(3.0, " ")) == "abc"
+expect ("abc" |> Text.padLeft(-1.0, " ")) == "abc"
+expect ("é" |> Text.padLeft(3.0, "·")) == "··é"
+expect ("" |> Text.padLeft(2.5, "-")) == "--"
+// Math.hypot / Math.log10
+expect Math.hypot(3.0, 4.0) == 5.0
+expect Math.hypot(-3.0, 4.0) == 5.0
+expect Math.hypot(1.0 / 0.0, 0.0 / 0.0) == 1.0 / 0.0
+expect Math.log10(1000.0) == 3.0
+expect Math.log10(1.0) == 0.0
+expect Math.log10(0.001) == -3.0
+expect Math.log10(0.0) == -1.0 / 0.0
+expect (let n = Math.log10(-1.0) in n != n)
+"#;
+    assert_all_pass(src, 24);
+}
+
+#[test]
+fn math_hypot_does_not_overflow_in_the_middle() {
+    // 1e200 has no literal form; build it. A result past f64::MAX is still inf.
+    let src = "let big = Math.pow(10.0, 200.0)\n\
+               expect Math.abs(Math.hypot(big, big) / big - Math.sqrt(2.0)) < 0.0000001\n\
+               expect Math.sqrt(big * big + big * big) == 1.0 / 0.0\n\
+               let huge = Math.pow(10.0, 308.0) * 1.5\n\
+               expect Math.hypot(huge, huge) == 1.0 / 0.0\n";
+    assert_all_pass(src, 3);
+}
+
+#[test]
+fn new_list_and_text_builtins_reject_caller_bugs() {
+    for (src, needle) in [
+        ("expect List.minBy((x) => \"k\", [1.0]) == Option.None", "List.minBy key must return a number"),
+        ("expect List.partition((x) => 1.0, [1.0]) == ([], [])", "List.partition predicate must return a bool"),
+        ("expect List.set(0.5, 1.0, [1.0]) == [1.0]", "List.set needs a whole, finite index"),
+        ("expect List.set(1.0 / 0.0, 1.0, [1.0]) == [1.0]", "List.set needs a whole, finite index"),
+        ("expect Text.repeat(0.0 / 0.0, \"x\") == \"\"", "Text.repeat needs a finite count up to 1000000"),
+        ("expect Text.repeat(2000000.0, \"x\") == \"\"", "Text.repeat needs a finite count up to 1000000"),
+        // No fuel here (as in a game tick): the result cap is what refuses.
+        (
+            "expect Text.repeat(1000000.0, Text.repeat(1000.0, \"x\")) == \"\"",
+            "Text.repeat result would be 1000000000 bytes, over the 4000000-byte limit",
+        ),
+        ("expect Text.padLeft(3.0, \"\", \"a\") == \"a\"", "Text.padLeft needs a non-empty fill string"),
+        ("expect Text.padLeft(1.0 / 0.0, \" \", \"a\") == \"a\"", "Text.padLeft needs a finite width up to 1000000"),
+    ] {
+        let message = expect_error(src);
+        assert!(message.contains(needle), "for {src}: {message}");
+    }
+}
+
+#[test]
+fn new_growth_builtins_charge_their_output() {
+    let defs = "let xs = (n) => List.range(n)";
+    // Text.repeat / padLeft pay per output byte / padding scalar.
+    let repeat = |n: u64| op_cost(defs, "\"ab\"", &format!("Text.repeat({n}.0)"));
+    assert_eq!(repeat(1000) - repeat(10), 2 * 990);
+    let pad = |n: u64, fill: &str| {
+        op_cost(defs, "\"ab\"", &format!("Text.padLeft({n}.0, \"{fill}\")"))
+    };
+    assert_eq!(pad(1000, "-") - pad(10, "-"), 990);
+    // A multi-byte fill pays its bytes: "·é" is 4 bytes per 2 scalars.
+    assert_eq!(pad(1002, "·é") - pad(10, "·é"), 2 * 992);
+    assert_eq!(pad(1003, "·é") - pad(1002, "·é"), 2);
+    // Map.map pays per entry even when its callback is under-applied (a
+    // partial costs nothing to make).
+    let mapped = |n: u64, f: &str| {
+        op_cost(defs, &format!("Map.fromList(xs({n}.0) |> List.map((i) => (i, i)))"), &format!("Map.map({f})"))
+    };
+    assert!(mapped(300, "(a, b, c) => a") - mapped(16, "(a, b, c) => a") >= 284);
+    // cons and an in-range set copy the list: cost grows by one per element.
+    let cons = |n: u64| op_cost(defs, &format!("xs({n}.0)"), "List.cons(0.0)");
+    assert_eq!(cons(1000) - cons(10), 990);
+    let set = |n: u64| op_cost(defs, &format!("xs({n}.0)"), "List.set(0.0, 1.0)");
+    assert_eq!(set(1000) - set(10), 990);
+}

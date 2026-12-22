@@ -8,8 +8,8 @@
 //! Every function takes its list LAST, so it threads through the thread-last
 //! pipeline operator: `xs |> List.map(f)` is exactly `List.map(f, xs)`.
 //!
-//! The partial accessors — `nth`, `head`, `last`, `find` — answer with
-//! `Option.t`, never a sentinel, so the absent case has to be handled.
+//! The partial accessors — `nth`, `head`, `last`, `find`, `minBy` — answer
+//! with `Option.t`, never a sentinel, so the absent case has to be handled.
 
 /// Apply `fn` to every element, preserving order and length.
 let map : (('a) => 'b, List<'a>) => List<'b>
@@ -72,6 +72,11 @@ let reverse : (List<'a>) => List<'a>
 /// `ys`.
 let append : (List<'a>, List<'a>) => List<'a>
 
+/// `element` followed by the list: `xs |> List.cons(x)` puts `x` first. Lists
+/// are arrays, so this copies the list — fine per step, but build a long list
+/// with `map` or `fold` rather than a chain of `cons`.
+let cons : ('a, List<'a>) => List<'a>
+
 /// Concatenate a list of lists, one level deep.
 let flatten : (List<List<'a>>) => List<'a>
 
@@ -85,6 +90,17 @@ let zip : (List<'b>, List<'a>) => List<('a, 'b)>
 /// regardless of sign, so the order is identical on every platform; `-0.0` and
 /// `0.0` tie.
 let sortBy : (('a) => float, List<'a>) => List<'a>
+
+/// The element with the smallest number `fn` returns, or `Option.None` for an
+/// empty list. Ties go to the FIRST such element, and keys order exactly as in
+/// `sortBy` (NaN keys lose to every number), so it equals
+/// `xs |> List.sortBy(fn) |> List.head` — with one `fn` call per element and
+/// no sort.
+let minBy : (('a) => float, List<'a>) => Option.t<'a>
+
+/// Split the list by the predicate into `(accepted, rejected)`, both in their
+/// original order — one pass instead of two `List.filter`s.
+let partition : (('a) => bool, List<'a>) => (List<'a>, List<'a>)
 
 /// The first `count` elements, saturating: past the end gives the whole list,
 /// and a negative count behaves as `0`. A fractional count truncates toward
@@ -109,6 +125,13 @@ let all : (('a) => bool, List<'a>) => bool
 /// range. An index that is not a whole, finite number is an ERROR rather than
 /// an absence — that is a caller bug, not a missing element.
 let nth : (float, List<'a>) => Option.t<'a>
+
+/// The list with the element at a 0-based `index` replaced by `value`:
+/// `xs |> List.set(1.0, v)`. It is TOTAL — an out-of-range index (negative or
+/// past the end) returns the list unchanged, where `nth` answers
+/// `Option.None`. An index that is not a whole, finite number is an error, as
+/// in `nth`.
+let set : (float, 'a, List<'a>) => List<'a>
 
 /// The first element, or `Option.None` for an empty list.
 let head : (List<'a>) => Option.t<'a>

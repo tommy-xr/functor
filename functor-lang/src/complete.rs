@@ -1009,8 +1009,8 @@ mod tests {
         assert_eq!(
             labels(&maps),
             vec![
-                "empty", "fold", "fromList", "get", "insert", "keys", "member", "remove", "size",
-                "toList", "update", "values"
+                "empty", "fold", "fromList", "get", "insert", "keys", "map", "member", "remove",
+                "size", "toList", "update", "values"
             ]
         );
         assert_eq!(

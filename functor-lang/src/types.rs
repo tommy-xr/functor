@@ -607,6 +607,27 @@ pub fn builtin_signature(b: Builtin) -> Type {
             vec![func(vec![Var(0)], Float), List(Box::new(Var(0)))],
             List(Box::new(Var(0))),
         ),
+        // Subject-LAST. List.minBy : (('a) => Float, List<'a>) => Option.t<'a>
+        Builtin::ListMinBy => func(
+            vec![func(vec![Var(0)], Float), List(Box::new(Var(0)))],
+            option(Var(0)),
+        ),
+        // Subject-LAST. List.partition :
+        //   (('a) => Bool, List<'a>) => (List<'a>, List<'a>) — (accepted, rejected)
+        Builtin::ListPartition => func(
+            vec![func(vec![Var(0)], Bool), List(Box::new(Var(0)))],
+            Tuple(vec![List(Box::new(Var(0))), List(Box::new(Var(0)))]),
+        ),
+        // Subject-LAST. List.cons : ('a, List<'a>) => List<'a>
+        Builtin::ListCons => func(
+            vec![Var(0), List(Box::new(Var(0)))],
+            List(Box::new(Var(0))),
+        ),
+        // Subject-LAST. List.set : (Float, 'a, List<'a>) => List<'a> — (index, value, list)
+        Builtin::ListSet => func(
+            vec![Float, Var(0), List(Box::new(Var(0)))],
+            List(Box::new(Var(0))),
+        ),
         // Subject-LAST. List.zip : (List<'b>, List<'a>) => List<('a, 'b)> —
         // (other, list); the PIPED list is the first slot of each pair.
         Builtin::ListZip => func(
@@ -692,6 +713,15 @@ pub fn builtin_signature(b: Builtin) -> Type {
             ],
             Var(2),
         ),
+        // Subject-LAST. Map.map :
+        //   (('key, 'value) => 'out, Map<'key, 'value>) => Map<'key, 'out>
+        Builtin::MapMap => func(
+            vec![
+                func(vec![Var(0), Var(1)], Var(2)),
+                Map(Box::new(Var(0)), Box::new(Var(1))),
+            ],
+            Map(Box::new(Var(0)), Box::new(Var(2))),
+        ),
         // Text.concat : (String, String) => String
         Builtin::TextConcat => func(vec![String, String], String),
         // Text.fromFloat : (Float) => String
@@ -718,8 +748,12 @@ pub fn builtin_signature(b: Builtin) -> Type {
         Builtin::TextContains => func(vec![String, String], Bool),
         // Subject-LAST. Text.replace : (String, String, String) => String — (from, to, s)
         Builtin::TextReplace => func(vec![String, String, String], String),
+        // Subject-LAST. Text.repeat : (Float, String) => String — (count, s)
+        Builtin::TextRepeat => func(vec![Float, String], String),
+        // Subject-LAST. Text.padLeft : (Float, String, String) => String — (width, fill, s)
+        Builtin::TextPadLeft => func(vec![Float, String, String], String),
         // Math.clamp01 / sin / cos / sqrt / abs / floor / tan / asin / acos /
-        // atan / round / ceil / log / exp / sign : (Float) => Float
+        // atan / round / ceil / log / log10 / exp / sign : (Float) => Float
         Builtin::MathClamp01
         | Builtin::MathSin
         | Builtin::MathCos
@@ -733,10 +767,12 @@ pub fn builtin_signature(b: Builtin) -> Type {
         | Builtin::MathRound
         | Builtin::MathCeil
         | Builtin::MathLog
+        | Builtin::MathLog10
         | Builtin::MathExp
         | Builtin::MathSign => func(vec![Float], Float),
-        // Math.atan2 / mod / min / max / pow : (Float, Float) => Float
+        // Math.atan2 / hypot / mod / min / max / pow : (Float, Float) => Float
         Builtin::MathAtan2
+        | Builtin::MathHypot
         | Builtin::MathMod
         | Builtin::MathMin
         | Builtin::MathMax

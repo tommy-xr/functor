@@ -2058,15 +2058,15 @@ fn unknown_builtin_member_is_a_check_error() {
         (
             "let a = List.tail([1.0])",
             "`List` has no builtin `tail` — `List` has: all, any, append, concatMap, \
-             drop, filter, find, flatten, fold, grid, head, indexedMap, isEmpty, last, \
-             length, map, maximum, minimum, nth, range, reverse, sortBy, sum, take, \
-             tryMapAccum, zip",
+             cons, drop, filter, find, flatten, fold, grid, head, indexedMap, isEmpty, \
+             last, length, map, maximum, minBy, minimum, nth, partition, range, reverse, \
+             set, sortBy, sum, take, tryMapAccum, zip",
         ),
         (
-            "let a = Text.padLeft(\"hi\")",
-            "`Text` has no builtin `padLeft` — `Text` has: chars, concat, contains, \
-             fixed, fromFloat, join, length, parseFloat, replace, split, toBullets, \
-             toLower, toUpper, trim",
+            "let a = Text.padRight(\"hi\")",
+            "`Text` has no builtin `padRight` — `Text` has: chars, concat, contains, \
+             fixed, fromFloat, join, length, padLeft, parseFloat, repeat, replace, split, \
+             toBullets, toLower, toUpper, trim",
         ),
         (
             "let a = Debug.logg(1.0)",
@@ -2078,7 +2078,7 @@ fn unknown_builtin_member_is_a_check_error() {
     }
 
     // Still-absent members are flagged, and name what the user typed.
-    for member in ["partition", "unzip", "mapMaybe", "chunk"] {
+    for member in ["unzip", "mapMaybe", "chunk"] {
         let src = format!("let a = List.{member}([1.0])");
         let (message, _, _) = single_diag(&src);
         assert!(
@@ -2133,6 +2133,31 @@ fn the_jam_reached_for_builtins_exist() {
          let e = List.minimum([3.0, 1.0])\n\
          let f = [3.0, 1.0] |> List.minimum",
     );
+    // The fourth cluster (#685), piped subject-last with annotated results so
+    // the inferred shapes are pinned, not just accepted.
+    assert_clean(
+        "let xs = [3.0, 1.0, 2.0]\n\
+         let a = xs |> List.minBy((x) => x)\n\
+         let b : (List<float>, List<float>) = xs |> List.partition((x) => x > 1.0)\n\
+         let c : List<float> = xs |> List.cons(0.0)\n\
+         let d : List<float> = xs |> List.set(1.0, 9.0)\n\
+         let e : Map<string, string> = Map.fromList([(\"a\", 1.0)]) |> Map.map((k, v) => k)\n\
+         let f : string = \"=\" |> Text.repeat(3.0)\n\
+         let g : string = \"7\" |> Text.padLeft(3.0, \"0\")\n\
+         let h : float = Math.hypot(3.0, 4.0) + Math.log10(100.0)",
+    );
+    // And their argument types have teeth.
+    for (src, needle) in [
+        ("let a = [1.0] |> List.minBy((x) => \"k\")", "string"),
+        ("let a = [1.0] |> List.partition((x) => x)", "bool"),
+        ("let a = [1.0] |> List.cons(\"a\")", "string"),
+        ("let a = [1.0] |> List.set(0.0, \"a\")", "string"),
+        ("let a = Text.repeat(\"3\", \"x\")", "string"),
+        ("let a = Text.padLeft(3.0, 0.0, \"x\")", "float"),
+    ] {
+        let (message, _, _) = single_diag(src);
+        assert!(message.contains(needle), "for {src}: {message}");
+    }
 }
 
 /// `Loop.until`: the state threads through both callbacks, pipes

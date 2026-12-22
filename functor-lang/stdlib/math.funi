@@ -10,8 +10,8 @@
 //! ZERO (not banker's rounding).
 //!
 //! Unlike the collections, most of `Math` reads as ordinary notation rather
-//! than as a pipeline: `pow`, `atan2`, `mod`, `min`, and `max` take their
-//! NUMBER FIRST, so for the order-sensitive ones (`pow`, `atan2`, `mod`)
+//! than as a pipeline: `pow`, `atan2`, `hypot`, `mod`, `min`, and `max` take
+//! their NUMBER FIRST, so for the order-sensitive ones (`pow`, `atan2`, `mod`)
 //! piping feeds the wrong slot. `clamp`, `clamp01`, `lerp`, and `smoothstep`
 //! are the deliberate subject-last exceptions — their bounds and parameters
 //! are configuration and their number is the subject, so they pipe:
@@ -45,6 +45,11 @@ let atan : (float) => float
 /// the standard mathematical argument order with `y` FIRST.
 let atan2 : (float, float) => float
 
+/// The length of the vector `(x, y)`, `Math.sqrt(x * x + y * y)` without the
+/// intermediate overflow: two sides of 10^200 give about 1.414 × 10^200, not
+/// infinity. An infinite side gives infinity even when the other is NaN.
+let hypot : (float, float) => float
+
 /// The non-negative square root.
 let sqrt : (float) => float
 
@@ -53,6 +58,11 @@ let pow : (float, float) => float
 
 /// The natural logarithm, base e — the inverse of `Math.exp`.
 let log : (float) => float
+
+/// The base-10 logarithm, with `Math.log`'s IEEE edges: `-inf` at 0, NaN
+/// below 0. Exact powers of ten give whole numbers (`Math.log10(1000.0)` is
+/// `3.0`), which dividing `Math.log`s does not guarantee.
+let log10 : (float) => float
 
 /// e raised to the given power.
 let exp : (float) => float

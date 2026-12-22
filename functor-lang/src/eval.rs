@@ -3182,6 +3182,44 @@ most 1000000 cells"
                 )),
                 _ => err("List.nth(index, list) expects a number and a list".to_string()),
             },
+            // Subject-LAST — `xs |> List.set(i, v)`, the total write beside
+            // `nth`'s partial read: an out-of-range index leaves the list
+            // unchanged (`nth`'s absence), while a non-whole or non-finite
+            // index is a caller bug and errors, exactly as in `nth`.
+            Builtin::ListSet => match <[Value; 3]>::try_from(args) {
+                Ok([Value::Number(i), value, Value::List(mut items)])
+                    if i.is_finite() && i.fract() == 0.0 =>
+                {
+                    if i >= 0.0 && i < items.len() as f64 {
+                        // A whole-list copy unless this is the only
+                        // reference; charged either way so fuel doesn't
+                        // depend on sharing.
+                        self.charge(items.len() as u64, span)?;
+                        Rc::make_mut(&mut items)[i as usize] = value;
+                    }
+                    Ok(Value::List(items))
+                }
+                Ok([Value::Number(i), _, Value::List(_)]) => {
+                    err(format!("List.set needs a whole, finite index, got {i}"))
+                }
+                _ => err(
+                    "List.set(index, value, list) expects a number, a value, and a list"
+                        .to_string(),
+                ),
+            },
+            // Subject-LAST — `xs |> List.cons(x)` is `x` followed by `xs`.
+            // Lists are arrays, so this copies (O(n)), like `List.append`.
+            Builtin::ListCons => match args.as_slice() {
+                [head, Value::List(items)] => {
+                    // Growth builtin: charge the output (the List.append rule).
+                    self.charge(items.len() as u64 + 1, span)?;
+                    let mut out = Vec::with_capacity(items.len() + 1);
+                    out.push(head.clone());
+                    out.extend(items.iter().cloned());
+                    Ok(Value::List(Rc::new(out)))
+                }
+                _ => err("List.cons(element, list) expects a value and a list".to_string()),
+            },
             Builtin::ListHead => match args.as_slice() {
                 [Value::List(items)] => Ok(option_value(items.first().cloned())),
                 _ => err("List.head(list) expects one list".to_string()),
@@ -3289,6 +3327,71 @@ most 1000000 cells"
                     )))
                 }
                 _ => err("List.sortBy(fn, list) expects a function and a list".to_string()),
+            },
+            // Subject-LAST — `xs |> List.minBy(key)`. The element with the
+            // smallest key, `Option.None` for an empty list. Keys compare by
+            // [`sort_key_cmp`] and the FIRST minimum wins, so this is exactly
+            // `xs |> List.sortBy(key) |> List.head` (NaN keys lose to every
+            // number) without the sort: one key call per element.
+            Builtin::ListMinBy => match args.as_slice() {
+                [f, Value::List(items)] => {
+                    let mut best: Option<(f64, &Value)> = None;
+                    for (i, item) in items.iter().enumerate() {
+                        let key = match self.call(
+                            f.clone(),
+                            vec![item.clone()],
+                            Label::Element(builtin_name(b), i),
+                            span,
+                            Some(builtin_name(b)),
+                        )? {
+                            Value::Number(n) => n,
+                            other => {
+                                return err(format!(
+                                    "List.minBy key must return a number, got {}",
+                                    other.kind_name()
+                                ))
+                            }
+                        };
+                        if best.is_none_or(|(low, _)| {
+                            sort_key_cmp(key, low) == std::cmp::Ordering::Less
+                        }) {
+                            best = Some((key, item));
+                        }
+                    }
+                    Ok(option_value(best.map(|(_, item)| item.clone())))
+                }
+                _ => err("List.minBy(fn, list) expects a function and a list".to_string()),
+            },
+            // Subject-LAST — `xs |> List.partition(pred)` is the tuple
+            // `(accepted, rejected)`, each in the original order: one pass
+            // where two `List.filter`s would call the predicate twice.
+            Builtin::ListPartition => match args.as_slice() {
+                [f, Value::List(items)] => {
+                    let (mut accepted, mut rejected) = (Vec::new(), Vec::new());
+                    for (i, item) in items.iter().enumerate() {
+                        match self.call(
+                            f.clone(),
+                            vec![item.clone()],
+                            Label::Element(builtin_name(b), i),
+                            span,
+                            Some(builtin_name(b)),
+                        )? {
+                            Value::Bool(true) => accepted.push(item.clone()),
+                            Value::Bool(false) => rejected.push(item.clone()),
+                            other => {
+                                return err(format!(
+                                    "List.partition predicate must return a bool, got {}",
+                                    other.kind_name()
+                                ))
+                            }
+                        }
+                    }
+                    Ok(Value::Tuple(Rc::new(vec![
+                        Value::List(Rc::new(accepted)),
+                        Value::List(Rc::new(rejected)),
+                    ])))
+                }
+                _ => err("List.partition(fn, list) expects a function and a list".to_string()),
             },
             // Subject-LAST — `xs |> List.zip(ys)` is `List.zip(ys, xs)` and
             // pairs them as `(x, y)`: the PIPED list stays the first tuple
@@ -3609,6 +3712,33 @@ most 1000000 cells"
                         .to_string(),
                 ),
             },
+            // Subject-LAST like List.map: `fn(key, value)` in key order, every
+            // key kept. The keys are already canonical, so the result is a
+            // bulk build with no re-sort and no intermediate pair list.
+            Builtin::MapMap => match args.as_slice() {
+                [f, Value::Map(entries)] => {
+                    // Charge the entries up front: an under-applied callback
+                    // returns a partial without spending fuel.
+                    self.charge(entries.len() as u64, span)?;
+                    let mut out = Vec::with_capacity(entries.len());
+                    for (i, (key, value)) in entries.iter().enumerate() {
+                        let mapped = self.call(
+                            f.clone(),
+                            vec![key.to_value(), value.clone()],
+                            Label::Element(builtin_name(b), i),
+                            span,
+                            Some(builtin_name(b)),
+                        )?;
+                        out.push((key.clone(), mapped));
+                    }
+                    // The Map.fromList bulk-build charge: internal nodes only.
+                    self.preflight_charge(out.len() as u64 / 4, span)?;
+                    let (map, units) = PMap::from_sorted(out);
+                    self.charge(units, span)?;
+                    Ok(Value::Map(map))
+                }
+                _ => err("Map.map(fn, map) expects a function and a map".to_string()),
+            },
             Builtin::TextConcat => match args.as_slice() {
                 [Value::String(a), Value::String(b)] => {
                     // Growth builtin: charge output BYTES (the List.append
@@ -3821,6 +3951,67 @@ most 1000000 cells"
                 }
                 _ => err("Text.replace(from, to, s) expects three strings".to_string()),
             },
+            // Subject-LAST — `"=" |> Text.repeat(3.0)` is `"==="`. The count
+            // follows `List.range`: non-positive gives `""`, a fraction
+            // truncates, and a count not finite or above one million errors.
+            // The RESULT is capped too: fuel is off in a game tick, so an
+            // uncapped `repeat` of a repeat would abort the process (or
+            // overflow capacity on wasm32) rather than fail the frame.
+            Builtin::TextRepeat => match args.as_slice() {
+                [Value::Number(n), Value::String(s)] if n.is_finite() && *n <= 1_000_000.0 => {
+                    let count = n.max(0.0) as usize;
+                    let bytes = s.len().saturating_mul(count);
+                    if bytes > TEXT_REPEAT_MAX_BYTES {
+                        return err(format!(
+                            "Text.repeat result would be {bytes} bytes, over the \
+{TEXT_REPEAT_MAX_BYTES}-byte limit"
+                        ));
+                    }
+                    // Growth builtin: charge the output bytes BEFORE building
+                    // it (the Text.replace rule).
+                    self.charge(bytes as u64, span)?;
+                    Ok(Value::String(Rc::from(s.repeat(count))))
+                }
+                [Value::Number(n), Value::String(_)] => err(format!(
+                    "Text.repeat needs a finite count up to 1000000, got {n}"
+                )),
+                _ => err("Text.repeat(count, s) expects a number and a string".to_string()),
+            },
+            // Subject-LAST — `s |> Text.padLeft(width, fill)` prepends `fill`,
+            // cycled and cut to fit, until `s` is `width` scalar values long
+            // (JS `padStart`): `"abc" |> Text.padLeft(6.0, "xy")` is
+            // `"xyxabc"`. It never truncates. `width` follows `Text.repeat`'s
+            // count rule; an empty fill errors (it could never reach `width`).
+            Builtin::TextPadLeft => match args.as_slice() {
+                [Value::Number(w), Value::String(fill), Value::String(s)]
+                    if w.is_finite() && *w <= 1_000_000.0 =>
+                {
+                    if fill.is_empty() {
+                        return err("Text.padLeft needs a non-empty fill string".to_string());
+                    }
+                    // O(input) length scan (the Text.length rule).
+                    self.charge(s.len() as u64, span)?;
+                    let missing = (w.max(0.0) as usize).saturating_sub(s.chars().count());
+                    if missing == 0 {
+                        return Ok(Value::String(s.clone()));
+                    }
+                    // Growth: charge the padding's exact bytes before building
+                    // it — whole copies of `fill`, then a prefix of it.
+                    let fill_chars = fill.chars().count();
+                    let prefix = fill
+                        .char_indices()
+                        .nth(missing % fill_chars)
+                        .map_or(fill.len(), |(at, _)| at);
+                    self.charge(((missing / fill_chars) * fill.len() + prefix) as u64, span)?;
+                    let mut out: String = fill.chars().cycle().take(missing).collect();
+                    out.push_str(s);
+                    Ok(Value::String(Rc::from(out)))
+                }
+                [Value::Number(w), Value::String(_), Value::String(_)] => err(format!(
+                    "Text.padLeft needs a finite width up to 1000000, got {w}"
+                )),
+                _ => err("Text.padLeft(width, fill, s) expects a number and two strings".to_string()),
+            },
             // Strip leading and trailing WHITESPACE (Unicode's definition —
             // spaces, tabs, newlines), the same trim `Text.parseFloat` does.
             Builtin::TextTrim => match args.as_slice() {
@@ -3936,13 +4127,15 @@ got edge0 {edge0} and edge1 {edge1}"
             // `dot |> Math.clamp(-1.0, 1.0) |> Math.acos`.
             //
             // `Math.log` is the NATURAL logarithm (base e), the inverse of
-            // `Math.exp`; it is NaN below 0 and -inf at 0.
+            // `Math.exp`; it is NaN below 0 and -inf at 0. `Math.log10` is
+            // base 10 with the same IEEE edges.
             Builtin::MathTan
             | Builtin::MathAsin
             | Builtin::MathAcos
             | Builtin::MathAtan
             | Builtin::MathCeil
             | Builtin::MathLog
+            | Builtin::MathLog10
             | Builtin::MathExp => match args.as_slice() {
                 [Value::Number(n)] => Ok(Value::Number(match b {
                     Builtin::MathTan => n.tan(),
@@ -3951,6 +4144,7 @@ got edge0 {edge0} and edge1 {edge1}"
                     Builtin::MathAtan => n.atan(),
                     Builtin::MathCeil => n.ceil(),
                     Builtin::MathLog => n.ln(),
+                    Builtin::MathLog10 => n.log10(),
                     _ => n.exp(),
                 })),
                 _ => err(format!("{}(n) expects one number", builtin_name(b))),
@@ -3980,6 +4174,13 @@ got edge0 {edge0} and edge1 {edge1}"
             Builtin::MathAtan2 => match args.as_slice() {
                 [Value::Number(y), Value::Number(x)] => Ok(Value::Number(y.atan2(*x))),
                 _ => err("Math.atan2(y, x) expects two numbers".to_string()),
+            },
+            // sqrt(x² + y²) without the intermediate overflow/underflow:
+            // `Math.hypot(1e200, 1e200)` is ~1.414e200, not inf. IEEE: an
+            // infinite side wins even over NaN.
+            Builtin::MathHypot => match args.as_slice() {
+                [Value::Number(x), Value::Number(y)] => Ok(Value::Number(x.hypot(*y))),
+                _ => err("Math.hypot(x, y) expects two numbers".to_string()),
             },
             // Euclidean remainder: the result is always NON-NEGATIVE (in
             // `[0, abs(b))`), so negative inputs wrap positively
@@ -4646,7 +4847,9 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::BitsExtract
         | Builtin::MapInsert
         | Builtin::MapUpdate
-        | Builtin::MapFold => 3,
+        | Builtin::MapFold
+        | Builtin::ListSet
+        | Builtin::TextPadLeft => 3,
         Builtin::ListMap
         | Builtin::ListFilter
         | Builtin::ListAppend
@@ -4680,7 +4883,13 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::BitsXor
         | Builtin::BitsShl
         | Builtin::BitsShr
-        | Builtin::BitsTestBit => 2,
+        | Builtin::BitsTestBit
+        | Builtin::ListMinBy
+        | Builtin::ListPartition
+        | Builtin::ListCons
+        | Builtin::MapMap
+        | Builtin::TextRepeat
+        | Builtin::MathHypot => 2,
         Builtin::ListRange
         | Builtin::ListMaximum
         | Builtin::ListMinimum
@@ -4718,7 +4927,8 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::MapToList
         | Builtin::MapFromList
         | Builtin::MapKeys
-        | Builtin::MapSize => 1,
+        | Builtin::MapSize
+        | Builtin::MathLog10 => 1,
         // `Math.pi` resolves straight to a number in `eval` (it's a constant,
         // never a callable value), so this arity is never consulted.
         Builtin::MathPi | Builtin::MapEmpty => 0,
@@ -4822,6 +5032,15 @@ pub enum Builtin {
     BitsPopcount,
     BitsTestBit,
     BitsExtract,
+    ListMinBy,
+    ListPartition,
+    ListCons,
+    ListSet,
+    MapMap,
+    TextRepeat,
+    TextPadLeft,
+    MathHypot,
+    MathLog10,
 }
 
 /// Pure seeded PRNG — the splitmix64 finalizer over a 52-bit Weyl counter.
@@ -4928,6 +5147,10 @@ pub const BUILTIN_NAMESPACES: &[&str] = &[
 /// otherwise hang the frame.
 const LOOP_UNTIL_MAX_STEPS: usize = 1_000_000;
 
+/// The largest string `Text.repeat` builds (4 MB) — the bound its count cap
+/// alone can't give, since the repeated string can be long.
+const TEXT_REPEAT_MAX_BYTES: usize = 4_000_000;
+
 /// The complete builtin registry as a list. Hand-listed because [`Builtin`] is
 /// not iterable — keep in sync with the enum (`builtins_list_is_exhaustive`
 /// fails to COMPILE otherwise, and `all_builtins_round_trip_through_dispatch`
@@ -4935,7 +5158,7 @@ const LOOP_UNTIL_MAX_STEPS: usize = 1_000_000;
 /// [`builtin`] so the members the CHECKER knows about (for its
 /// unknown-member diagnostic and its suggestions) and the ones the
 /// interpreter DISPATCHES come from one place.
-pub const ALL_BUILTINS: [Builtin; 91] = [
+pub const ALL_BUILTINS: [Builtin; 100] = [
     Builtin::ListMap,
     Builtin::ListFilter,
     Builtin::ListFold,
@@ -5027,6 +5250,15 @@ pub const ALL_BUILTINS: [Builtin; 91] = [
     Builtin::BitsPopcount,
     Builtin::BitsTestBit,
     Builtin::BitsExtract,
+    Builtin::ListMinBy,
+    Builtin::ListPartition,
+    Builtin::ListCons,
+    Builtin::ListSet,
+    Builtin::MapMap,
+    Builtin::TextRepeat,
+    Builtin::TextPadLeft,
+    Builtin::MathHypot,
+    Builtin::MathLog10,
 ];
 
 /// The member names a builtin namespace owns (`List` → `map`, `filter`, …),
@@ -5116,6 +5348,15 @@ pub fn builtin(path: &[String]) -> Option<Builtin> {
         "Math.abs" => Builtin::MathAbs,
         "Math.floor" => Builtin::MathFloor,
         "Math.atan2" => Builtin::MathAtan2,
+        "List.minBy" => Builtin::ListMinBy,
+        "List.partition" => Builtin::ListPartition,
+        "List.cons" => Builtin::ListCons,
+        "List.set" => Builtin::ListSet,
+        "Map.map" => Builtin::MapMap,
+        "Text.repeat" => Builtin::TextRepeat,
+        "Text.padLeft" => Builtin::TextPadLeft,
+        "Math.hypot" => Builtin::MathHypot,
+        "Math.log10" => Builtin::MathLog10,
         "Math.mod" => Builtin::MathMod,
         "Math.min" => Builtin::MathMin,
         "Math.max" => Builtin::MathMax,
@@ -5214,6 +5455,15 @@ pub fn builtin_name(b: Builtin) -> &'static str {
         Builtin::MathAbs => "Math.abs",
         Builtin::MathFloor => "Math.floor",
         Builtin::MathAtan2 => "Math.atan2",
+        Builtin::ListMinBy => "List.minBy",
+        Builtin::ListPartition => "List.partition",
+        Builtin::ListCons => "List.cons",
+        Builtin::ListSet => "List.set",
+        Builtin::MapMap => "Map.map",
+        Builtin::TextRepeat => "Text.repeat",
+        Builtin::TextPadLeft => "Text.padLeft",
+        Builtin::MathHypot => "Math.hypot",
+        Builtin::MathLog10 => "Math.log10",
         Builtin::MathMod => "Math.mod",
         Builtin::MathMin => "Math.min",
         Builtin::MathMax => "Math.max",
@@ -5464,12 +5714,21 @@ mod builtin_registry_tests {
                 | Builtin::BitsShr
                 | Builtin::BitsPopcount
                 | Builtin::BitsTestBit
-                | Builtin::BitsExtract => {}
+                | Builtin::BitsExtract
+                | Builtin::ListMinBy
+                | Builtin::ListPartition
+                | Builtin::ListCons
+                | Builtin::ListSet
+                | Builtin::MapMap
+                | Builtin::TextRepeat
+                | Builtin::TextPadLeft
+                | Builtin::MathHypot
+                | Builtin::MathLog10 => {}
             }
         }
         assert_eq!(
             ALL_BUILTINS.len(),
-            91,
+            100,
             "ALL_BUILTINS must list every Builtin"
         );
 
