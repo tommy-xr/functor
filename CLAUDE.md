@@ -94,7 +94,13 @@ name (contract in the `functor-lang` skill; reference: `examples/hello/game.fun`
   `ui = (model) => …` — OPTIONAL hooks
 - `invariant = (model) => bool` — OPTIONAL contract, checked on each settled model (after an
   entry point's effects drain in `absorb`, and after the physics phase folds `update`); a violation
-  reports once on entering the failing state
+  reports once on entering the failing state and pauses the dev clock there (`PausedBy::Invariant`);
+  a clock already pinned (paused, stepping, `--fixed-time`) records it without changing `paused_by`.
+  `/state.invariant` is the latest settled failure and the frame it was observed in. Resuming
+  continues; it pauses again only after the invariant held in between. A hot reload keeps it while
+  the new program still has `invariant` and the report was a failing model (an erroring or deleted
+  hook is forgotten); a project load clears it; a branch or rewind before its frame drops and
+  re-arms it (a rewind out of the pause leaves `paused_by: invariant` with no `/state.invariant`)
 
 The model-updating entry points (`tick`, `input`, `sampledInput`, `mouseMove`, `mouseWheel`,
 `mouseButton`, `update`) may return

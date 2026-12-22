@@ -30,6 +30,7 @@ use std::collections::{HashMap, HashSet};
 use functor_lang::{line_col, project::SourceMap, RunError, Session, Span, Value};
 
 use crate::asset::AssetProgress;
+use crate::debug_protocol::InvariantViolation;
 use crate::frame_telemetry::{self, SimStage};
 use crate::functor_lang_prelude::{
     asset_progress_value, assets_taggers, config_of, contains_effect, contains_new_effect,
@@ -1002,6 +1003,27 @@ pub struct Reporter {
     gate: crate::step_errors::LogGate,
     source: SpanSource,
     emit: fn(&str),
+    /// An `invariant` failure observed on the live model and not yet given a
+    /// frame: the step that records it, or the frame's end, settles it.
+    invariant_pending: Option<InvariantReport>,
+    /// The latest settled failure (`/state.invariant`), and its kind.
+    invariant: Option<(InvariantViolation, bool)>,
+    /// The settled failure was given the frame shown at a frame's end, and
+    /// no step has recorded since: a seek drops it with the input behind it.
+    invariant_unrecorded: bool,
+    /// Settled failures since construction, never reset: a shell pauses when
+    /// it rises ([`crate::GameClock::pause_on_invariant`]).
+    invariant_failures: u64,
+    /// While [`INVARIANT_CHANNEL`] is held: whether by a broken model
+    /// (`false`), not an erroring or non-bool hook.
+    invariant_held_broken: bool,
+}
+
+/// An observed `invariant` failure: its report, and whether the model failed
+/// it (`false`) rather than the hook erroring or returning a non-bool.
+struct InvariantReport {
+    message: String,
+    broken_model: bool,
 }
 
 impl Reporter {
@@ -1013,6 +1035,11 @@ impl Reporter {
             gate: Default::default(),
             source,
             emit,
+            invariant_pending: None,
+            invariant: None,
+            invariant_unrecorded: false,
+            invariant_failures: 0,
+            invariant_held_broken: false,
         }
     }
 
@@ -1021,10 +1048,12 @@ impl Reporter {
         self.source = source;
     }
 
-    /// Clear the dedupe slots: a reload starts a fresh error stream.
+    /// Clear the dedupe slots: a reload starts a fresh error stream. The
+    /// invariant's stays, with its record: the model survives a hot reload, so
+    /// a still-broken one is the same failure, not a new one to pause on.
     pub fn reset(&mut self) {
         self.last_error = None;
-        self.keyed.clear();
+        self.keyed.retain(|channel, _| *channel == INVARIANT_CHANNEL);
         self.errors.reset();
         self.gate.reset();
     }
@@ -1043,6 +1072,99 @@ impl Reporter {
     /// ([`crate::step_errors::ErrorLog::note_untracked`]).
     pub fn note_untracked(&mut self) {
         self.errors.note_untracked();
+    }
+
+    /// A new program (a project load): its invariant starts unreported.
+    pub fn forget_invariant(&mut self) {
+        self.keyed.remove(INVARIANT_CHANNEL);
+        self.invariant_pending = None;
+        self.invariant = None;
+        self.invariant_unrecorded = false;
+    }
+
+    /// A hot reload kept the model. A still-broken one is the same failure
+    /// only if the new program still has the hook and the model failed it:
+    /// a report of an erroring hook, which the edit may have fixed, goes, and
+    /// a deleted hook reports nothing.
+    pub fn invariant_reloaded(&mut self, has_invariant: bool) {
+        if !has_invariant {
+            return self.forget_invariant();
+        }
+        if self.invariant_pending.as_ref().is_some_and(|r| !r.broken_model) {
+            self.invariant_pending = None;
+        }
+        if self.invariant.as_ref().is_some_and(|(_, broken)| !broken) {
+            self.invariant = None;
+        }
+        if self.reporting(INVARIANT_CHANNEL) && !self.invariant_held_broken {
+            self.keyed.remove(INVARIANT_CHANNEL);
+        }
+    }
+
+    /// Hold [`INVARIANT_CHANNEL`] (`Some(broken_model)`) or release it, without
+    /// reporting: the verdict on a model the channel never checked.
+    fn hold_invariant(&mut self, held: Option<bool>) {
+        match held {
+            Some(broken) => {
+                self.keyed.entry(INVARIANT_CHANNEL).or_default();
+                self.invariant_held_broken = broken;
+            }
+            None => self.clear(INVARIANT_CHANNEL),
+        }
+    }
+
+    /// Give a pending failure the frame a recorded step stores it as, as
+    /// `/state` numbers it, and count it.
+    pub fn settle_invariant(&mut self, frame: u64) {
+        self.invariant_unrecorded = false;
+        if let Some(report) = self.invariant_pending.take() {
+            let violation = InvariantViolation { frame, message: report.message };
+            self.invariant = Some((violation, report.broken_model));
+            self.invariant_failures += 1;
+        }
+    }
+
+    /// A frame's end: a pending failure no step recorded names the frame
+    /// shown. Not while scrubbed: a seek discards it, a resume records it.
+    pub fn settle_invariant_shown(&mut self, recorder: &SceneRecorder) {
+        if recorder.is_scrubbed() || self.invariant_pending.is_none() {
+            return;
+        }
+        self.settle_invariant(recorder.shown_frame());
+        self.invariant_unrecorded = true;
+    }
+
+    /// Whether a failure observed on the live model awaits its frame.
+    pub fn invariant_pending(&self) -> bool {
+        self.invariant_pending.is_some()
+    }
+
+    /// The live model was replaced (a seek, a rewind, a reload back at the
+    /// newest frame): a failure observed on it and not yet recorded never
+    /// happened. The caller resyncs the channel.
+    pub fn discard_invariant(&mut self) {
+        self.invariant_pending = None;
+        if std::mem::take(&mut self.invariant_unrecorded) {
+            self.invariant = None;
+        }
+    }
+
+    /// A timeline branch kept the recorded frames up to state frame `newest`:
+    /// a settled failure past it is in the discarded future.
+    pub fn invariant_branched(&mut self, newest: u64) {
+        if self.invariant.as_ref().is_some_and(|(v, _)| v.frame > newest) {
+            self.invariant = None;
+        }
+    }
+
+    /// The latest settled `invariant` failure.
+    pub fn invariant(&self) -> Option<&InvariantViolation> {
+        self.invariant.as_ref().map(|(violation, _)| violation)
+    }
+
+    /// How many `invariant` failures have settled, reloads included.
+    pub fn invariant_failures(&self) -> u64 {
+        self.invariant_failures
     }
 
     fn last_error(&self) -> Option<String> {
@@ -1364,6 +1486,12 @@ impl FrameCtx<'_> {
                         retry_tts_before_scrub,
                         *self.prev_tts,
                     );
+                    // Resume keeps the live model, and so its pending failure;
+                    // without one, the scrubbed model is unchecked.
+                    self.reporter.invariant_branched(self.recorder.shown_frame());
+                    if !self.reporter.invariant_pending() {
+                        self.resync_invariant();
+                    }
                     self.pending_events.clear();
                     // The scrubbed model predates the current loading
                     // snapshot, so "what the game last saw" no longer holds —
@@ -1435,6 +1563,9 @@ impl FrameCtx<'_> {
                 retry_tts_before_rewind,
                 *self.prev_tts,
             );
+            self.reporter.discard_invariant();
+            self.reporter.invariant_branched(self.recorder.shown_frame());
+            self.resync_invariant();
             self.deferred_queries.clear();
             self.pending_events.clear();
             // The restored model predates the current loading snapshot —
@@ -1466,6 +1597,8 @@ impl FrameCtx<'_> {
         if result.is_ok() {
             self.next.clear();
             self.deferred_queries.clear();
+            self.reporter.discard_invariant();
+            self.resync_invariant();
         }
         result
     }
@@ -1694,6 +1827,8 @@ impl FrameCtx<'_> {
     /// carries `dts > 0`).
     pub fn record_frame(&mut self, frame_time: FrameTime) {
         if frame_time.dts > 0.0 {
+            // A failure seen this step lands in the frame recorded below.
+            self.reporter.settle_invariant(self.recorder.next_frame() + 1);
             // Record this frame's inputs FIRST (keyed at the recorder's current
             // `rendered_frame`), then the model — `record` advances the clock, so
             // both must land on the same frame (docs/time-travel.md T6b).
@@ -2084,11 +2219,54 @@ impl FrameCtx<'_> {
         self.check_invariant();
     }
 
+    /// Hold [`INVARIANT_CHANNEL`] iff the live model fails `invariant`,
+    /// silently: after a seek, rewind or resume put a model on screen the
+    /// channel never checked, so neither a still-broken one re-reports nor a
+    /// healthy one hides the next failure.
+    fn resync_invariant(&mut self) {
+        if self.suppress_outbound {
+            return;
+        }
+        // Observation only: a `Debug.log` in the hook already printed live.
+        let _mute = functor_lang::suppress_trace();
+        let held = self.session.global(self.names.invariant).map(|_| {
+            let model = vec![self.model.clone()];
+            self.session.call(self.names.invariant, model, &mut FunctorHost)
+        });
+        self.reporter.hold_invariant(match held {
+            None | Some(Ok(Value::Bool(true))) => None,
+            Some(Ok(Value::Bool(false))) => Some(true),
+            Some(_) => Some(false),
+        });
+    }
+
+    /// A hot reload swapped in the new program. `branched`: it committed a
+    /// scrub (keeping the live model); `delta_dropped`: it went back to the
+    /// newest frame instead; `replayed`: a counterfactual replay rewrote the
+    /// history and the live model.
+    pub fn invariant_reloaded(&mut self, branched: bool, delta_dropped: bool, replayed: bool) {
+        if delta_dropped {
+            self.reporter.discard_invariant();
+        }
+        if branched {
+            self.reporter.invariant_branched(self.recorder.shown_frame());
+        }
+        if replayed {
+            self.reporter.forget_invariant();
+        }
+        let has_invariant = self.session.global(self.names.invariant).is_some();
+        self.reporter.invariant_reloaded(has_invariant);
+        if delta_dropped || replayed || (branched && !self.reporter.invariant_pending()) {
+            self.resync_invariant();
+        }
+    }
+
     /// Evaluate the game's optional `invariant(model)` on the model the logic
     /// just settled (an `update` mid-drain is not observed — only what `draw`
     /// and the timeline see). A violation reports once when the model ENTERS the failing
-    /// state (with the model that broke it), stays quiet while it remains
-    /// broken, and re-arms once the invariant holds again. Dry-run replays
+    /// state (with the model that broke it) and is left pending, for the
+    /// recorded step or the frame's end to settle; it stays quiet while the
+    /// model remains broken, and re-arms once the invariant holds. Dry-run replays
     /// (`suppress_outbound`) don't check: their frames aren't the live game.
     fn check_invariant(&mut self) {
         if self.suppress_outbound || self.session.global(self.names.invariant).is_none() {
@@ -2106,6 +2284,7 @@ impl FrameCtx<'_> {
         if reporter.reporting(INVARIANT_CHANNEL) {
             return;
         }
+        let model_failure = matches!(result, Ok(Value::Bool(false)));
         let message = match result {
             Ok(Value::Bool(_)) => format!(
                 "[functor-lang] `{}` failed — model: {}",
@@ -2119,7 +2298,9 @@ impl FrameCtx<'_> {
             ),
             Err(err) => reporter.render_frame_error(names.invariant, &err),
         };
-        reporter.report_keyed(INVARIANT_CHANNEL, message);
+        reporter.invariant_held_broken = model_failure;
+        reporter.report_keyed(INVARIANT_CHANNEL, message.clone());
+        reporter.invariant_pending = Some(InvariantReport { message, broken_model: model_failure });
     }
 
     /// Effects are commands, not data — one stored in the model would make
@@ -4915,6 +5096,12 @@ let ui = (model) =>
             self.tts += dt;
             let frame_time = FrameTime { dts: dt, tts: self.tts };
             self.ctx().run_frame(frame_time, snapshot);
+            self.render();
+        }
+
+        /// The producers' frame end (`render_at`).
+        fn render(&mut self) {
+            self.reporter.settle_invariant_shown(&self.recorder);
         }
 
         /// A body's live world-space height, `None` when no such body exists.
@@ -4962,6 +5149,290 @@ let ui = (model) =>
             h.frame();
         }
         assert_eq!(failures().len(), 2, "re-armed after holding: {:?}", failures());
+    }
+
+    /// Each report records `{frame, message}` once, numbered as `/state`'s
+    /// `frame`: the recorded frame holding the failing model.
+    #[test]
+    fn a_broken_invariant_records_the_frame_it_entered_on() {
+        let mut h = PhysicsHarness::new(
+            "let init = { n: 0.0 }\n\
+             let tick = (m, dt, tts) => if m.n >= 5.0 then { n: 0.0 } else { n: m.n + 1.0 }\n\
+             let invariant = (m) => m.n < 3.0\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
+        );
+        for _ in 0..2 {
+            h.frame();
+        }
+        assert!(h.reporter.invariant().is_none());
+        h.frame(); // n = 3
+        let first = h.reporter.invariant().cloned().expect("recorded");
+        assert_eq!(first.frame, h.recorder.current_scene_frame().unwrap() + 1);
+        assert_eq!(h.recorder.recorded_frame(first.frame - 1).unwrap().0.to_string(), "{ n: 3 }");
+        assert!(first.message.contains("`invariant` failed") && first.message.contains("n: 3"));
+        assert_eq!(h.reporter.invariant_failures(), 1);
+        h.frame(); // n = 4: still failing, not re-recorded
+        h.frame();
+        assert_eq!(h.reporter.invariant(), Some(&first));
+        assert_eq!(h.reporter.invariant_failures(), 1);
+        h.frame(); // n = 0: re-armed
+        for _ in 0..3 {
+            h.frame();
+        }
+        let second = h.reporter.invariant().cloned().expect("recorded again");
+        assert_eq!(second.frame, first.frame + 6);
+        assert_eq!(h.reporter.invariant_failures(), 2);
+        // A hot reload keeps the failure (the model survives it), and the
+        // count a shell pauses on never resets.
+        h.reporter.reset();
+        assert_eq!(h.reporter.invariant(), Some(&second));
+        h.frame(); // n = 4: still failing, still one report
+        assert_eq!(h.reporter.invariant_failures(), 2);
+        h.reporter.forget_invariant();
+        assert!(h.reporter.invariant().is_none());
+        assert_eq!(h.reporter.invariant_failures(), 2);
+    }
+
+    /// A game counting up from `init` whose invariant is `n < limit`.
+    fn counting_harness(init: f64, limit: f64) -> PhysicsHarness {
+        invariant_harness(init, "{ n: m.n + 1.0 }", limit)
+    }
+
+    /// `tick` returns `step` (over `m`); `broken` is a model past any limit.
+    fn invariant_harness(init: f64, step: &str, limit: f64) -> PhysicsHarness {
+        invariant_game(init, step, &format!("m.n < {limit:?}"))
+    }
+
+    /// `tick` returns `step` and `invariant` is `holds` (both over `m`);
+    /// `broken` fails any limit used here and `harmless` (n = 1) none.
+    fn invariant_game(init: f64, step: &str, holds: &str) -> PhysicsHarness {
+        PhysicsHarness::new(&format!(
+            "let init = {{ n: {init:?} }}\n\
+             let broken = {{ n: 50.0 }}\n\
+             let harmless = {{ n: 1.0 }}\n\
+             let tick = (m, dt, tts) => {step}\n\
+             let invariant = (m) => {holds}\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+        ))
+    }
+
+    /// Rewinding to a healthy frame re-arms: replaying into the failure
+    /// reports (and so pauses) again, and the cut future's record is dropped.
+    #[test]
+    fn a_rewind_before_the_failure_rearms_it() {
+        let mut h = counting_harness(0.0, 3.0);
+        for _ in 0..3 {
+            h.frame(); // n = 1, 2, 3: fails at frame 3
+        }
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        h.ctx().rewind_scene_to(1).expect("rewinds"); // state frame 2, n = 2
+        assert_eq!(h.reporter.invariant(), None, "frame 3 was discarded");
+        h.frame(); // n = 3 again
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        assert_eq!(h.reporter.invariant_failures(), 2);
+    }
+
+    /// A failing `init` is seen on the zero-delta bootstrap, which records
+    /// nothing: the frame is the one shown, 0.
+    #[test]
+    fn a_failure_on_an_unrecorded_step_names_the_frame_shown() {
+        let mut h = counting_harness(5.0, 3.0);
+        h.frame_at(0.0, None);
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(0));
+        assert_eq!(h.recorder.current_scene_frame(), None);
+        h.frame(); // still failing: unchanged
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(0));
+        assert_eq!(h.reporter.invariant_failures(), 1);
+    }
+
+    fn failure_reports() -> usize {
+        PhysicsHarness::reports()
+            .iter()
+            .filter(|r| r.contains("`invariant` failed"))
+            .count()
+    }
+
+    /// Seeking before the failure, then resuming, branches it away: replaying
+    /// into it settles (and so pauses) again.
+    #[test]
+    fn resuming_from_a_scrub_before_the_failure_counts_it_again() {
+        let mut h = counting_harness(0.0, 3.0);
+        for _ in 0..3 {
+            h.frame();
+        }
+        h.ctx().seek_scene_to(1).expect("seeks"); // state frame 2
+        h.frame();
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        assert_eq!(h.reporter.invariant_failures(), 2);
+    }
+
+    /// Resuming from a scrub that keeps the failing frame keeps the failure:
+    /// a model still broken doesn't count (or pause) again.
+    #[test]
+    fn resuming_from_a_scrub_after_the_failure_keeps_it() {
+        let mut h = counting_harness(0.0, 3.0);
+        for _ in 0..4 {
+            h.frame(); // fails at 3
+        }
+        h.ctx().seek_scene_to(3).expect("seeks"); // the newest, state frame 4
+        h.frame();
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        assert_eq!(h.reporter.invariant_failures(), 1);
+        assert_eq!(failure_reports(), 1);
+    }
+
+    /// Input injected while parked on a scrubbed frame is one failure, with
+    /// its own message, whether the resumed `tick` keeps the model broken or
+    /// repairs it.
+    #[test]
+    fn a_failure_injected_while_scrubbed_settles_once() {
+        for (step, after) in [("{ n: m.n + 1.0 }", "{ n: 51 }"), ("if m.n >= 10.0 then { n: 0.0 } else { n: m.n + 1.0 }", "{ n: 0 }")] {
+            let mut h = invariant_harness(0.0, step, 10.0);
+            for _ in 0..5 {
+                h.frame();
+            }
+            h.ctx().seek_scene_to(1).expect("seeks"); // state frame 2
+            let broken = h.session.global("broken").expect("broken");
+            h.ctx().absorb(broken);
+            h.render(); // scrubbed: doesn't settle
+            assert_eq!(h.reporter.invariant_failures(), 0, "observed, not settled");
+            h.frame(); // resume: branch at 1, then tick
+            assert_eq!(h.recorder.recorded_frame(2).unwrap().0.to_string(), after);
+            let failure = h.reporter.invariant().cloned().expect("settled");
+            assert_eq!(failure.frame, 3, "{step}");
+            assert!(failure.message.contains("n: 50"), "{}", failure.message);
+            assert_eq!(h.reporter.invariant_failures(), 1, "{step}");
+            h.frame();
+            assert_eq!(h.reporter.invariant_failures(), 1, "{step}");
+            assert_eq!(failure_reports(), 1, "{step}");
+        }
+    }
+
+    /// A failure no fixed step recorded settles at the frame's end, at the
+    /// frame shown; only then does the count a shell pauses on move.
+    #[test]
+    fn a_failure_between_steps_settles_at_the_frame_shown() {
+        let mut h = counting_harness(0.0, 10.0);
+        for _ in 0..3 {
+            h.frame();
+        }
+        let broken = h.session.global("broken").expect("broken");
+        h.ctx().absorb(broken);
+        assert_eq!((h.reporter.invariant_failures(), h.reporter.invariant()), (0, None));
+        h.render();
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        assert_eq!(h.reporter.invariant_failures(), 1);
+    }
+
+    /// Seeking away from a model broken by injected input discards the
+    /// failure: it never settles, and the channel re-arms.
+    #[test]
+    fn seeking_away_discards_a_pending_failure() {
+        let mut h = counting_harness(0.0, 10.0);
+        for _ in 0..5 {
+            h.frame();
+        }
+        let broken = h.session.global("broken").expect("broken");
+        h.ctx().seek_scene_to(1).expect("seeks");
+        h.ctx().absorb(broken.clone());
+        h.render(); // as the shell does between requests
+        h.ctx().seek_scene_to(4).expect("seeks");
+        h.render();
+        h.frame(); // resume from frame 5: healthy
+        assert_eq!((h.reporter.invariant_failures(), h.reporter.invariant()), (0, None));
+        h.ctx().absorb(broken);
+        assert_eq!(failure_reports(), 2, "re-armed");
+    }
+
+    /// Paused on a failing newest frame: an input injected on an earlier,
+    /// healthy frame and seeked away from neither counts nor re-arms.
+    #[test]
+    fn a_harmless_input_on_a_scrubbed_frame_leaves_the_failure_alone() {
+        let mut h = counting_harness(0.0, 3.0);
+        for _ in 0..5 {
+            h.frame(); // fails at 3
+        }
+        h.ctx().seek_scene_to(1).expect("seeks"); // healthy
+        let model = h.session.global("harmless").expect("harmless");
+        h.ctx().absorb(model);
+        h.render();
+        h.ctx().seek_scene_to(4).expect("seeks"); // newest, still failing
+        h.render();
+        h.frame(); // resume
+        assert_eq!(h.reporter.invariant_failures(), 1);
+        assert_eq!(failure_reports(), 1);
+    }
+
+    /// The silent re-check after a seek doesn't re-print the hook's logs.
+    #[test]
+    fn a_resync_prints_no_debug_log() {
+        let label = "resync-trace-probe";
+        let mut h = invariant_game(
+            0.0,
+            "{ n: m.n + 1.0 }",
+            &format!("Debug.log(\"{label}\", m.n) < 3.0"),
+        );
+        for _ in 0..5 {
+            h.frame();
+        }
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = captured.clone();
+        functor_lang::set_trace_sink(Box::new(move |line| sink.lock().unwrap().push(line)));
+        h.ctx().seek_scene_to(1).expect("seeks");
+        let printed = captured.lock().unwrap().iter().filter(|l| l.contains(label)).count();
+        assert_eq!(printed, 0);
+    }
+
+    /// Resuming from a failing frame inside an earlier failure, after the
+    /// model healed at the head, continues the failure: no new report.
+    #[test]
+    fn resuming_inside_an_earlier_failure_does_not_report_it_again() {
+        let mut h = invariant_game(0.0, "{ n: m.n + 1.0 }", "m.n < 5.0 || m.n > 7.0");
+        for _ in 0..10 {
+            h.frame(); // fails at 5, holds again from 8
+        }
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(5));
+        h.ctx().seek_scene_to(4).expect("seeks"); // state frame 5, failing
+        h.render();
+        h.frame();
+        assert_eq!(h.reporter.invariant_failures(), 1);
+        assert_eq!(failure_reports(), 1);
+    }
+
+    /// A failing input injected before a later failure, resumed into a
+    /// `tick` that repairs it, still counts: the later record was cut away.
+    #[test]
+    fn an_injected_failure_before_a_later_one_counts() {
+        let mut h = invariant_harness(0.0, "if m.n >= 50.0 then { n: 0.0 } else { n: m.n + 1.0 }", 10.0);
+        for _ in 0..10 {
+            h.frame(); // fails at 10
+        }
+        h.ctx().seek_scene_to(4).expect("seeks"); // state frame 5
+        let model = h.session.global("broken").expect("broken");
+        h.ctx().absorb(model);
+        h.render();
+        h.frame(); // resume: the tick repairs it
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(6));
+        assert_eq!(h.reporter.invariant_failures(), 2);
+    }
+
+    /// A failure settled at the frame's end, with no step recorded since, is
+    /// dropped by a seek: the input that caused it goes with it.
+    #[test]
+    fn seeking_away_drops_an_unrecorded_failure() {
+        let mut h = counting_harness(0.0, 10.0);
+        for _ in 0..3 {
+            h.frame();
+        }
+        let model = h.session.global("broken").expect("broken");
+        h.ctx().absorb(model);
+        h.render(); // paused at the newest frame: settles at frame 3
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        h.ctx().seek_scene_to(1).expect("seeks");
+        assert_eq!(h.reporter.invariant(), None);
+        assert_eq!(h.reporter.invariant_failures(), 1, "the count never falls");
     }
 
     /// A non-bool answer or a runtime error in `invariant` is reported once,

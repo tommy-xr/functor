@@ -292,7 +292,12 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 55 adds `errors` on `GET /state` ([`crate::step_errors::StepErrors`]:
 /// the game's step errors and whether the latest step raised one) and
 /// `reload.last.first_step_ok`. Additive: an earlier runtime omits both.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 55;
+///
+/// 56 adds `invariant` on `GET /state` ([`InvariantViolation`]): the game's
+/// latest settled `invariant` failure and the frame it was observed in, and
+/// the `invariant` cause in `clock.paused_by`: the dev clock pauses there.
+/// Additive: an earlier runtime omits both.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 56;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -351,7 +356,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/state",
-        description: "runtime state JSON: frame, rendered_frames (frames rendered and submitted; advances while paused, except in a paused hidden session with nothing to change its picture), tts, pending_steps (queued clock steps not yet run), clock (paused, paused_by — agent | user | start, omitted when nobody was named — the recorded window {oldest, newest} numbered as frame, its generation, program_revision), model_revision (model replacements so far — the version label for a networked model, since pause freezes the clock and not the network), pending_net (inbound network events accepted but not yet delivered to the game), viewport, views, input snapshot (held_keys + mouse position/logical surface/buttons + optional xr/gamepad/touch), model (structured lossy JSON view of the model), model_debug (Rust Debug text); ?model=0 leaves model null and model_debug empty, for a cheap poll",
+        description: "runtime state JSON: frame, rendered_frames (frames rendered and submitted; advances while paused, except in a paused hidden session with nothing to change its picture), tts, pending_steps (queued clock steps not yet run), clock (paused, paused_by — agent | user | start | invariant, omitted when nobody was named — the recorded window {oldest, newest} numbered as frame, its generation, program_revision), model_revision (model replacements so far — the version label for a networked model, since pause freezes the clock and not the network), pending_net (inbound network events accepted but not yet delivered to the game), viewport, views, input snapshot (held_keys + mouse position/logical surface/buttons + optional xr/gamepad/touch), model (structured lossy JSON view of the model), model_debug (Rust Debug text), invariant ({frame, message}: the latest settled invariant failure and the frame it was observed in; it paused the clock unless already pinned; omitted without one); ?model=0 leaves model null and model_debug empty, for a cheap poll",
     },
     DebugRoute {
         method: "GET",
@@ -741,6 +746,32 @@ pub struct RuntimeState {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<MirrorState>,
+    /// The game's latest settled `invariant` failure (v56), not the first.
+    /// A hot reload keeps it while the new program still defines `invariant`
+    /// and the report was a failing model (an erroring or deleted hook is
+    /// forgotten), unless it recomputes a scrubbed history; a project load
+    /// clears it; a branch or rewind before its frame drops it and re-arms.
+    /// Omitted without one.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invariant: Option<InvariantViolation>,
+}
+
+/// `GET /state`'s `invariant` (v56): the latest settled failure of the
+/// game's `invariant` hook.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct InvariantViolation {
+    /// The frame the failure was observed in, numbered as `frame` (what
+    /// `POST /seek` takes): the recorded step it happened during, or the
+    /// frame shown when no step recorded it (a zero-delta bootstrap,
+    /// `--fixed-time`, input between steps). A failing `init` names frame
+    /// 0, the bootstrap, which `POST /seek` can't reach. That frame's model
+    /// may hold again: an input can break the model and the same step's
+    /// `tick` repair it.
+    pub frame: u64,
+    /// The report: the failing model, or the hook's error.
+    pub message: String,
 }
 
 /// `GET /mirror`: the frame on screen and the view it was drawn from.
@@ -966,6 +997,9 @@ pub enum PausedBy {
     User,
     /// The game opened paused (`--paused`).
     Start,
+    /// The game's `invariant` began failing on a running clock (v56):
+    /// `/state.invariant` names the frame. A pinned clock keeps its cause.
+    Invariant,
 }
 
 /// The oldest and newest frames of a recorded window, inclusive.
@@ -2144,6 +2178,10 @@ mod tests {
             frame_stats: None,
             link: None,
             mirror: None,
+            invariant: Some(InvariantViolation {
+                frame: 40,
+                message: "`invariant` failed — model: { hp: -1 }".into(),
+            }),
         };
 
         let actual: Value = serde_json::from_str(&state.to_json()).unwrap();
@@ -2210,7 +2248,8 @@ mod tests {
                 "haptics": {
                     "sent": 1, "dropped": 0,
                     "recent": [{ "hand": "right", "amplitude": 0.5, "seconds": 0.25, "frame": 9 }]
-                }
+                },
+                "invariant": { "frame": 40, "message": "`invariant` failed — model: { hp: -1 }" }
             })
         );
         assert_eq!(actual["input"]["mouse"]["surface_width"], 960);

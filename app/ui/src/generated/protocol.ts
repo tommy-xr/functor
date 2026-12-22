@@ -725,7 +725,7 @@ active: number, };
 /**
  * Who paused the clock, as the request that paused it said.
  */
-export type PausedBy = "agent" | "user" | "start";
+export type PausedBy = "agent" | "user" | "start" | "invariant";
 
 /**
  * Where the project's one game view shows (D21).

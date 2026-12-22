@@ -97,6 +97,9 @@ pub struct GameClock {
     /// (the physics driver has the same first-frame guarantee, but only once
     /// `advance` is actually called — which needs a sub-frame here).
     started: bool,
+    /// The producer's `invariant` failure count last seen by
+    /// [`Self::pause_on_invariant`].
+    invariant_failures: u64,
 }
 
 impl GameClock {
@@ -111,6 +114,7 @@ impl GameClock {
             pending_frames: 0,
             fixed_time,
             started: false,
+            invariant_failures: 0,
         }
     }
 
@@ -284,10 +288,32 @@ impl GameClock {
         self.paused_by.filter(|_| self.paused)
     }
 
+    /// A project installed: failures counted before it (a pipelined snapshot
+    /// may still carry one) were the old game's.
+    pub fn seen_invariant_failures(&mut self, failures: u64) {
+        self.invariant_failures = self.invariant_failures.max(failures);
+    }
+
     /// Pause as the game opens (`--paused`).
     pub fn pause_at_start(&mut self) {
         self.pause();
         self.paused_by = Some(PausedBy::Start);
+    }
+
+    /// Pause on a new `invariant` failure: `failures` is the producer's count
+    /// ([`crate::protocol::GameProducer::invariant_failures`]), so a model
+    /// that stays broken after a resume doesn't pause again. A clock already
+    /// pinned (paused, stepping, `--fixed-time`) is left as it is. The count
+    /// only rises, so an older snapshot's can't pause.
+    pub fn pause_on_invariant(&mut self, failures: u64) {
+        if failures <= self.invariant_failures {
+            return;
+        }
+        self.invariant_failures = failures;
+        if !self.is_pinned() {
+            self.pause();
+            self.paused_by = Some(PausedBy::Invariant);
+        }
     }
 
     /// Whether time is pinned by the deterministic `--fixed-time` mode rather
@@ -467,10 +493,10 @@ past the {MAX_QUEUED_STEPS} step cap. Advance in smaller batches, or POST \
         }
         // The user's own pause is theirs. An agent's (its `step` on a game
         // already paused) or an unnamed one keeps the cause it found. No
-        // request is the start: that names nobody.
+        // request is the start or a failed invariant: those name nobody.
         self.paused_by = match by {
             Some(PausedBy::User) => by,
-            Some(PausedBy::Start) => self.paused_by,
+            Some(PausedBy::Start | PausedBy::Invariant) => self.paused_by,
             _ => self.paused_by.or(by),
         };
         Ok(())
@@ -548,6 +574,42 @@ mod tests {
         let f = clock.frame(0.5);
         assert_eq!(f.tts, 2.0);
         assert_eq!(f.dts, 0.0);
+    }
+
+    #[test]
+    fn a_new_invariant_failure_pauses_once() {
+        use crate::debug_protocol::TimeCommand;
+        let mut clock = GameClock::new(None);
+        clock.pause_on_invariant(0);
+        assert!(!clock.is_paused(), "no failure yet");
+        clock.pause_on_invariant(1);
+        assert_eq!((clock.is_paused(), clock.paused_by()), (true, Some(PausedBy::Invariant)));
+        clock.apply(TimeCommand::Resume, None).unwrap();
+        // The same failure, seen again on every later snapshot: still running.
+        clock.pause_on_invariant(1);
+        assert!(!clock.is_paused());
+        clock.pause_on_invariant(2);
+        assert_eq!(clock.paused_by(), Some(PausedBy::Invariant));
+        // Already pinned: a failure while stepping changes nothing.
+        let mut stepping = GameClock::new(None);
+        stepping.apply(TimeCommand::Advance { dts: FIXED_DT, frames: 3 }, Some(PausedBy::Agent))
+            .unwrap();
+        stepping.pause_on_invariant(1);
+        assert_eq!(stepping.pending_steps(), 3);
+        assert_eq!(stepping.paused_by(), Some(PausedBy::Agent));
+        let mut pinned = GameClock::new(Some(1.0));
+        pinned.pause_on_invariant(1);
+        assert!(!pinned.is_paused());
+        // A project load sees the old game's count: its last snapshot can't
+        // pause the new game.
+        let mut loaded = GameClock::new(None);
+        loaded.seen_invariant_failures(3);
+        loaded.restart();
+        loaded.pause_on_invariant(3);
+        loaded.pause_on_invariant(2);
+        assert!(!loaded.is_paused());
+        loaded.pause_on_invariant(4);
+        assert_eq!(loaded.paused_by(), Some(PausedBy::Invariant));
     }
 
     #[test]
@@ -1032,9 +1094,9 @@ mod tests {
         clock.apply(TimeCommand::Cancel, None).unwrap();
         assert_eq!((clock.is_paused(), clock.paused_by()), (true, Some(PausedBy::User)));
         clock.resume();
-        // Without `by` from running, or claiming to be the start: paused,
-        // no cause.
-        for by in [None, Some(PausedBy::Start)] {
+        // Without `by` from running, or claiming to be the start or a failed
+        // invariant: paused, no cause.
+        for by in [None, Some(PausedBy::Start), Some(PausedBy::Invariant)] {
             clock.apply(advance, by).unwrap();
             assert_eq!((clock.is_paused(), clock.paused_by()), (true, None));
             clock.resume();

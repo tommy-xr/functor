@@ -50,6 +50,8 @@ pub enum PausedBy {
     User,
     /// The game opened paused (D37).
     Start,
+    /// The game's `invariant` failed on this frame.
+    Invariant,
 }
 
 /// An event on the timeline: an input edge or a hot reload, with the kind

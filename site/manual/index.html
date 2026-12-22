@@ -1004,8 +1004,13 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
             An optional <code>invariant</code> hook states what must always be true of the model.
             The runtime checks it on every settled model — after each entry point and the effects
             it triggered — on desktop, web and Quest. A violation is reported once, naming the
-            model that broke it, and the game keeps running; it reports again only after the
-            invariant has held in between. Check it in tests too, so a broken
+            model that broke it, and the dev clock pauses on that frame, so you can inspect it or
+            scrub back to see how it happened. The debug runtime's <code>/state</code> shows the
+            latest failure as <code>invariant</code>, with the frame it was observed in. Resuming
+            continues; it pauses again only after the invariant has held in between. Saving an
+            edit keeps a still-broken model from pausing again; rewinding to before the failure
+            re-arms it.
+            Check it in tests too, so a broken
             <code>init</code> or step is caught before you play:
           </p>
           <pre class="functor-lang runnable">let init = { x: 0.0, v: 4.0 }

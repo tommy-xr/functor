@@ -106,6 +106,10 @@ test("a paused bar says who paused it", () => {
   assert.equal(pausedLabel(at(5)), null);
   assert.equal(pausedLabel(at(5, { paused: true, paused_by: "agent" })), "Paused by the agent");
   assert.equal(pausedLabel(at(5, { paused: true, paused_by: "start" })), "Paused at start");
+  assert.equal(
+    pausedLabel(at(5, { paused: true, paused_by: "invariant" })),
+    "Paused: invariant failed",
+  );
   assert.equal(pausedLabel(at(5, { paused: true, paused_by: "user" })), "Paused");
   // A runtime that names nobody.
   assert.equal(pausedLabel(at(5, { paused: true })), "Paused");

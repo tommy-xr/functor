@@ -218,7 +218,7 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 
 | Tool | What it does |
 | --- | --- |
-| `get_state` | `frame`, `tts`, `pending_steps`, `model_revision`, `pending_net`, viewports, sampled `input`, and the model — the structured JSON view (the default read; `model_debug` is the Debug text). |
+| `get_state` | `frame`, `tts`, `pending_steps`, `model_revision`, `pending_net`, viewports, sampled `input`, and the model — the structured JSON view (the default read; `model_debug` is the Debug text). `invariant` (`{frame, message}`) is the latest settled failure of the game's `invariant` and the frame it was observed in; it paused the clock (`clock.paused_by: "invariant"`) unless the clock was already pinned. See [`/state`](debug-runtime.md) for when it is kept, cleared or dropped. |
 | `get_scene` | The camera, scene graph, and lights `draw` produced. Pure data, so it works headlessly. |
 | `get_trace` | The paused inspector trace: every entry point's binder and variable values for the last real frame. Pause first. |
 | `get_frames` | The last `last` frames' stage times (µs) and counters (`GET /frames`), plus p50/p99/max per stage. |

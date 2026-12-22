@@ -1074,6 +1074,7 @@ fn launch(
     sim.queue_terrain_requests(scene_context);
     if result.is_ok() {
         clock.restart();
+        clock.seen_invariant_failures(sim.call(|g| g.invariant_failures()));
         debug.frame_count = 0;
         let config = sim.call(|g| g.config());
         debug.config = config;
@@ -1093,6 +1094,15 @@ fn launch(
         }
     }
     result
+}
+
+/// A frame that renders nothing (a doze, a declined or untracked frame) still
+/// ends: a failure from input or the network settles and can pause the clock.
+fn settle_unrendered(sim: &mut SimDriver, clock: &mut GameClock) {
+    clock.pause_on_invariant(sim.call(|g| {
+        g.settle_invariant();
+        g.invariant_failures()
+    }));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1247,6 +1257,7 @@ fn service_debug_request(
                     frame_stats,
                     link,
                     mirror: None,
+                    invariant: g.invariant_violation(),
                 });
             });
         }
@@ -2208,6 +2219,7 @@ pub fn android_main(app: AndroidApp) {
             last_display_ns = None;
             debug.status_hidden();
             debug.telemetry.idle();
+            settle_unrendered(&mut sim, &mut clock);
             continue;
         }
 
@@ -2265,6 +2277,7 @@ pub fn android_main(app: AndroidApp) {
             debug.status_hidden();
             debug.telemetry.idle();
             last_rendered = Instant::now();
+            settle_unrendered(&mut sim, &mut clock);
             continue;
         }
         let center_pose = views.first().and_then(|left| {
@@ -2396,6 +2409,7 @@ pub fn android_main(app: AndroidApp) {
             last_display_ns = None;
             debug.status_hidden();
             debug.telemetry.idle();
+            settle_unrendered(&mut sim, &mut clock);
             continue;
         }
 
@@ -2488,6 +2502,7 @@ pub fn android_main(app: AndroidApp) {
             ..FrameRecord::default()
         };
         if let Some(mut fresh) = fresh {
+            clock.pause_on_invariant(fresh.invariant_failures);
             for cmd in std::mem::take(&mut fresh.net_commands) {
                 http.submit(cmd);
             }

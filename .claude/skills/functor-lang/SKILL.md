@@ -1811,7 +1811,17 @@ let soundScape = (model) => AudioScene.create([source, …])  // OPTIONAL; conti
 let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
                                             // on each settled model (after an entry
                                             // point's effects drain); a violation
-                                            // is reported once, naming the model.
+                                            // is reported once, naming the model,
+                                            // and pauses the dev clock on that
+                                            // frame (unless already pinned).
+                                            // `/state.invariant`: the latest
+                                            // settled failure and the frame it
+                                            // was observed in. Resuming continues.
+                                            // A hot reload keeps it (a still-
+                                            // broken model doesn't pause again)
+                                            // unless the hook errored or is gone;
+                                            // a project load clears it; a branch
+                                            // before its frame drops + re-arms it.
                                             // Test it too: `expect invariant(init)`
 let config = Config.create() |> Config.xr(Xr.create() |> Xr.refreshRate(90))
                                             // OPTIONAL; a VALUE read once at load

@@ -1101,6 +1101,7 @@ program plays until it lands"
         self.data_watch
             .watch(std::mem::take(&mut loaded.file_reads));
         let retry_tts_before_reload = self.prev_tts;
+        let generation = self.recorder.generation();
         let (live_model_was_safe, delta_dropped) = self.recorder.prepare_reload(
             &mut self.model,
             &mut self.physics_rt,
@@ -1108,6 +1109,8 @@ program plays until it lands"
             self.has_physics,
             &mut self.prev_tts,
         );
+        // Reloading while scrubbed may branch from the scrubbed frame.
+        let branched = self.recorder.generation() != generation;
         if delta_dropped {
             self.next.clear();
             self.deferred_queries.clear();
@@ -1220,6 +1223,8 @@ program plays until it lands"
                     None
                 }
             };
+        self.ctx()
+            .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
         (report.rebound, history_replay)
     }
 
@@ -1277,6 +1282,7 @@ program plays until it lands"
         self.next.clear();
         self.last_frame = empty_frame();
         self.reporter.reset();
+        self.reporter.forget_invariant();
         self.frames = 0;
         self.drawn = 0;
         self.tick_ns = 0;
@@ -1573,7 +1579,7 @@ impl Game for FunctorLangGame {
     }
 
     fn state_frame(&self) -> Option<u64> {
-        Some(self.recorder.current_scene_frame().map_or(0, |f| f + 1))
+        Some(self.recorder.shown_frame())
     }
 
     fn scene_frame_range(&self) -> Option<(u64, u64)> {
@@ -1852,6 +1858,7 @@ impl Game for FunctorLangGame {
     }
 
     fn render_at(&mut self, frame_time: FrameTime, alpha: f32) -> Frame {
+        self.settle_invariant();
         self.poll_boot();
         if let Some(boot) = &mut self.boot {
             return boot.screen.frame(frame_time.tts as f64);
@@ -2033,6 +2040,18 @@ impl Game for FunctorLangGame {
 
     fn step_errors(&self) -> Option<&functor_runtime_common::step_errors::ErrorLog> {
         Some(self.reporter.errors())
+    }
+
+    fn invariant_violation(&self) -> Option<functor_runtime_common::debug_protocol::InvariantViolation> {
+        self.reporter.invariant().cloned()
+    }
+
+    fn invariant_failures(&self) -> u64 {
+        self.reporter.invariant_failures()
+    }
+
+    fn settle_invariant(&mut self) {
+        self.reporter.settle_invariant_shown(&self.recorder);
     }
 
     /// The paused-inspector trace (visual-debugger PR2). When NOT paused, a

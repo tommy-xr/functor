@@ -105,6 +105,8 @@ pub struct SimSnapshot {
     /// While the game's steps fail, the error that began it: the shell's
     /// error card ([`crate::step_errors::lines`]).
     pub step_error: Option<crate::step_errors::StepError>,
+    /// [`Game::invariant_failures`], for the shell's pause.
+    pub invariant_failures: u64,
 }
 
 /// The producer, run either on the calling thread or on its own sim thread.
@@ -654,6 +656,7 @@ fn snapshot(game: &mut dyn Game, req: FrameRequest, drain_preloads: bool) -> Sim
         settings: game.settings(),
         config: game.config(),
         step_error: game.step_errors().and_then(|errors| errors.failing_error().cloned()),
+        invariant_failures: game.invariant_failures(),
         stages: crate::frame_telemetry::take_sim(),
     }
 }
