@@ -2,7 +2,7 @@
 // m. Downstairs a porch, a hall with a straight stair along its south wall,
 // a living room, dining room, kitchen (back door) and den; upstairs the
 // stair's landing, a corridor and three bedrooms. Its palettes are in
-// housePalettes.fun, its street side (porch, gable, fence) in
+// housePalettes.fun, its street side (porch, roof, fence) in
 // houseExterior.fun. Editing this file makes both house bakes stale:
 // rebake (README).
 
@@ -17,8 +17,7 @@ let storey = 2.85
 let levels = 2.0
 let partition = 0.15
 let facade = 0.2
-// The eaves: the facade rises past the top storey's slab to meet the gable,
-// whose lower half sinks into it above the bedroom ceilings
+// The facade rises past the top storey's slab, to under the eaves of the roof
 // (houseExterior.fun).
 let facadeHeight = 7.0
 

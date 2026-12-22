@@ -1,4 +1,4 @@
-layout=3367370614
+layout=3040991241
 sources=layout.fun houseLayout.fun building.fun furniture.fun housePalettes.fun
 bakes=night day
 bakeVersion=2

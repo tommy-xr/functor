@@ -1,7 +1,12 @@
-// Rebake every bake's night and day lightmaps and record their provenance.
+// Rebake the bakes whose geometry or lights changed (night and day lightmaps)
+// and record their provenance.
 //
-//   node examples/liminal-office/bake.mjs           # bake, copy into baked/<archetype>/, write its provenance.txt
-//   node examples/liminal-office/bake.mjs --check   # bake into a temp dir; fail unless byte-identical to baked/
+//   node examples/liminal-office/bake.mjs                       # bake into baked/<bake>/, write its provenance.txt
+//   node examples/liminal-office/bake.mjs house-ochre [--draft] # only these; coarse and quick, not for committing
+//   node examples/liminal-office/bake.mjs --check               # bake all afresh; fail unless byte-identical to baked/
+//
+// `functor bake` skips a job whose files already hold its bake, so an edit
+// that moves nothing (a comment) only refreshes the hashes.
 //
 // The CLI is $FUNCTOR_BIN, else target/release/functor, else target/debug/functor.
 // One `functor bake` makes every bake's `<bake>-<hour>` jobs (an archetype's
@@ -28,10 +33,11 @@ const SETTINGS = {
   seed: 0,
   "max-size": 2048,
 };
+const DRAFT = { ...SETTINGS, "texels-per-meter": 6, bounces: 1, "gi-samples": 8, "ao-samples": 16 };
 // Each bake's sources: must match archetypes.fun's `bakeOf` calls.
 const TOWER = ["layout.fun", "towerLayout.fun", "building.fun", "furniture.fun"];
 const HOUSE = ["layout.fun", "houseLayout.fun", "building.fun", "furniture.fun", "housePalettes.fun"];
-const ARCHETYPES = {
+const ALL = {
   office: ["layout.fun", "officeLayout.fun", "building.fun", "furniture.fun"],
   "tower-typical": TOWER,
   "tower-ends": TOWER,
@@ -41,6 +47,14 @@ const ARCHETYPES = {
   "house-ochre": HOUSE,
   "house-magenta": HOUSE,
 };
+const args = process.argv.slice(2);
+const names = args.filter((a) => !a.startsWith("--"));
+const wrong = args.find((a) => (a.startsWith("--") ? !["--check", "--draft"].includes(a) : !Object.hasOwn(ALL, a)));
+if (wrong !== undefined) {
+  console.error(`${wrong}: expected --check, --draft or a bake: ${Object.keys(ALL).join(", ")}`);
+  process.exit(1);
+}
+const ARCHETYPES = names.length ? Object.fromEntries(names.map((n) => [n, ALL[n]])) : ALL;
 const BAKES = ["night", "day"];
 const ARTIFACTS = [...BAKES.map((b) => `${b}.png`), "night.mesh.bin"];
 
@@ -84,9 +98,13 @@ function pngText(path) {
 // check its bakes share one mesh and keep only night.mesh.bin. Throws on any
 // failure.
 function bake(output) {
-  const flags = Object.entries(SETTINGS).flatMap(([k, v]) => [`--${k}`, String(v)]);
+  const flags = Object.entries(args.includes("--draft") ? DRAFT : SETTINGS).flatMap(([k, v]) => [`--${k}`, String(v)]);
+  // By name, so a job the game no longer lists is an error, not a seeded file
+  // left as it was. A full --check names none, to find jobs ALL lacks.
+  const all = args.includes("--check") && !names.length;
+  const jobs = all ? [] : Object.keys(ARCHETYPES).flatMap((a) => BAKES.map((b) => `${a}-${b}`));
   const start = Date.now();
-  const run = spawnSync(bin, ["-d", DIR, "bake", "--output", output, ...flags], { stdio: "inherit" });
+  const run = spawnSync(bin, ["-d", DIR, "bake", ...jobs, "--output", output, ...flags], { stdio: "inherit" });
   if (run.status !== 0) throw new Error(`functor bake exited with ${run.status}`);
   const seconds = (Date.now() - start) / 1000;
   for (const a of Object.keys(ARCHETYPES)) {
@@ -103,9 +121,9 @@ function bake(output) {
       rmSync(join(output, a, `${b}.mesh.bin`));
     }
   }
-  // A job left over belongs to an archetype missing from ARCHETYPES.
+  // A job left over belongs to an archetype missing from ALL.
   const left = readdirSync(output).filter((f) => f.endsWith(".png") || f.endsWith(".mesh.bin"));
-  if (left.length) throw new Error(`bakes of no archetype in ARCHETYPES: ${left.join(", ")}`);
+  if (left.length) throw new Error(`bakes of no archetype in ALL: ${left.join(", ")}`);
   return seconds;
 }
 
@@ -113,7 +131,7 @@ function bake(output) {
 const baked = join(DIR, "baked");
 const temp = mkdtempSync(join(tmpdir(), "liminal-office-bake-"));
 try {
-  if (process.argv.includes("--check")) {
+  if (args.includes("--check")) {
     const seconds = bake(temp);
     console.log(`rebaked in ${seconds.toFixed(1)} s`);
     const files = Object.keys(ARCHETYPES).flatMap((a) => ARTIFACTS.map((f) => join(a, f)));
@@ -121,6 +139,13 @@ try {
     if (differ.length) throw new Error(`not byte-identical to baked/: ${differ.join(", ")}`);
     console.log(`byte-identical to baked/: ${files.join(", ")}`);
   } else {
+    // The current bakes, for `functor bake` to skip.
+    for (const a of Object.keys(ARCHETYPES).filter((a) => existsSync(join(baked, a, "night.mesh.bin")))) {
+      for (const b of BAKES.filter((b) => existsSync(join(baked, a, `${b}.png`)))) {
+        copyFileSync(join(baked, a, `${b}.png`), join(temp, `${a}-${b}.png`));
+        copyFileSync(join(baked, a, "night.mesh.bin"), join(temp, `${a}-${b}.mesh.bin`));
+      }
+    }
     // Hash before and after: an edit during the bake would otherwise certify
     // the old bake against the new layout.
     const hashes = Object.values(ARCHETYPES).map(layoutHash);
@@ -149,6 +174,8 @@ try {
     });
     for (const [a, record] of records) {
       mkdirSync(join(baked, a), { recursive: true });
+      // First, so a copy cut short reads as stale.
+      rmSync(join(baked, a, "provenance.txt"), { force: true });
       for (const f of ARTIFACTS) copyFileSync(join(temp, a, f), join(baked, a, f));
       writeFileSync(join(baked, a, "provenance.txt"), record);
     }

@@ -679,9 +679,14 @@ and `mallInterior.fun`; the house's `housePalettes.fun`) makes its
 committed bakes stale:
 
 ```sh
-node examples/liminal-office/bake.mjs           # bake, then write baked/<archetype>/provenance.txt
-node examples/liminal-office/bake.mjs --check   # rebake to a temp dir; fail unless byte-identical
+node examples/liminal-office/bake.mjs                       # bake what changed, then write each provenance.txt
+node examples/liminal-office/bake.mjs house-ochre --draft   # only this one, coarse and quick
+node examples/liminal-office/bake.mjs --check               # bake all afresh; fail unless byte-identical
 ```
+
+A bake whose mesh, lights and settings are unchanged is skipped, so after a
+comment-only edit this just refreshes the hashes. Rebake a draft in full
+before committing it: `functor test` fails on one.
 
 `baked/office/provenance.txt` records a hash of those three files, the bakes, the
 baker's version and its settings; `bake.mjs` refuses to record it if they

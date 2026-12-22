@@ -52,12 +52,13 @@ let lightPathOf = (s: Spec, name: string) => Path.of(s.dir) |> Path.join($"{name
 let meshPathOf = (s: Spec) => Path.of(s.dir) |> Path.join("night.mesh.bin")
 let recordPathOf = (s: Spec) => Path.of(s.dir) |> Path.join("provenance.txt")
 
+let recordOf = (s: Spec): string =>
+  let bytes = File.bytes(recordPathOf(s)) in Bytes.utf8(0.0, Bytes.length(bytes), bytes) |> Binary.require
 let statusOf = (s: Spec): Status =>
   if not (File.exists(meshPathOf(s)) && List.all((name) => File.exists(lightPathOf(s, name)), s.bakes)) then Missing
   else if not File.exists(recordPathOf(s)) then Stale("no provenance.txt")
   else
-    let bytes = File.bytes(recordPathOf(s)) in
-    check(s, Bytes.utf8(0.0, Bytes.length(bytes), bytes) |> Binary.require, layoutHash(s))
+    check(s, recordOf(s), layoutHash(s))
 
 // A bake's cell models (building.fun's cut of its mesh) under its night
 // lightmap, and its day lightmap; flat-lit without a current bake.

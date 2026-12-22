@@ -140,3 +140,6 @@ expect (bakes |> List.map((b) => b.name)) == ["office-night", "office-day", "tow
   "house-ochre-night", "house-ochre-day", "house-magenta-night", "house-magenta-day"]
 // The committed bakes match their layouts: rebake after editing (README).
 expect all |> List.all((a) => a.status == Provenance.Current)
+// None is a draft (bake.mjs --draft).
+expect [officeBake, typicalBake, endsBake, cinemaBake, mallBake, ochreBake, magentaBake] |> List.all((b) =>
+  Provenance.recordOf(b) |> Text.contains("texelsPerMeter=12 "))
