@@ -321,7 +321,7 @@ let draw = (model, tts: float) =>
             <a href="https://github.com/tommy-xr/functor/tree/main/examples/orbs"><code>examples/orbs</code></a>
             is a client and an authoritative server actually talking over it.
           </p>
-          <pre class="functor-lang">// ===== PROTOCOL — what both roles agree on =====
+          <pre class="functor-lang checked">// ===== PROTOCOL — what both roles agree on =====
 type Ship = { pid: float, x: float, dx: float }
 type Wire = | Steer(dx: float)
 
@@ -462,6 +462,42 @@ functor -d . run native --entry server  # the same world, seen from the authorit
             return a 2-tuple <code>(model', effect)</code> to issue one-shot
             <a href="../docs/#api-effect">effects</a>.
           </p>
+
+          <h3 id="engine-messages">Engine events as messages</h3>
+          <p>
+            A subscription or effect that delivers a value takes a <em>tagger</em>: a function
+            from the engine's event to your message. An unapplied constructor is one, so
+            <code>Sub.assets(Loading)</code> delivers <code>Loading(progress)</code>. Give the
+            constructor a field of the engine's own type — <code>Sub.AssetProgress</code>,
+            <code>Net.HttpResponse</code>, <code>Net.NetEvent</code>, <code>Mic.event</code> —
+            and match on it in <code>update</code>:
+          </p>
+          <pre class="functor-lang checked">type Msg =
+  | Loading(progress: Sub.AssetProgress)   // an engine record, carried whole
+  | Fetched(response: Net.HttpResponse)    // an engine variant
+  | Refresh
+
+let init = { settled: false, scores: "" }
+
+let subscriptions = (model) =>
+  Sub.batch([Sub.assets(Loading), Sub.every(5s, Refresh)])
+
+let update = (model, msg: Msg) =>
+  match msg with
+  | Loading(p) =>
+    { model with settled: p.total > 0.0 &amp;&amp; p.loaded + List.length(p.failed) == p.total }
+  | Refresh => (model, Effect.httpGet("https://example.com/scores", Fetched))
+  | Fetched(response) =>
+    (match response with
+     | Net.Response(status, body) => { model with scores: body }
+     | Net.Failure(error) => { model with scores: error })</pre>
+          <p>
+            Timers and completions with nothing to report — <code>Sub.every</code>,
+            <code>Effect.playThen</code>, <code>Effect.preloadThen</code> — take the finished
+            message instead. A tagger can be any function of the event, so a networked game
+            passes <code>Sub.connect</code> a decoder from <code>Net.NetEvent</code> to its own
+            messages (see <a href="#multiplayer">Multiplayer</a>).
+          </p>
           <h3>The fixed step: <code>tick</code> and <code>draw</code></h3>
           <p>
             <code>tick</code> does not run once per frame. The shell banks real time and spends
@@ -489,7 +525,7 @@ functor -d . run native --entry server  # the same world, seen from the authorit
             between the last step and the next. Keep the previous and current pose in the model
             and draw between them:
           </p>
-          <pre class="functor-lang">let tick = (model, dt, tts) =&gt;
+          <pre class="functor-lang checked">let tick = (model, dt, tts) =&gt;
   { model with
       prev: model.cur,
       cur: model.cur |&gt; Vec3.add(Vec3.make(model.dx * dt, 0.0, 0.0)) }
@@ -510,7 +546,7 @@ let draw = (model, tts, alpha) =&gt;
             de-duplicated transitions since the previous fixed step. Continuous movement and
             one-shot actions therefore need no model-resident input latch.
           </p>
-          <pre class="functor-lang">let sampledInput = (model, snapshot: Input.snapshot) =>
+          <pre class="functor-lang checked">let sampledInput = (model, snapshot: Input.snapshot) =>
   let held = (k) => snapshot.heldKeys |> List.any((key) => key == k) in
   let pressed = (k) => snapshot.pressedKeys |> List.any((key) => key == k) in
   { model with
@@ -541,7 +577,7 @@ let draw = (model, tts, alpha) =&gt;
             touch controls. It carries <code>touches</code> (held contacts) plus one-step
             <code>pressed</code> / <code>released</code> lists, in the mouse's coordinate space.
           </p>
-          <pre class="functor-lang">let sampledInput = (model, snapshot: Input.snapshot) =&gt;
+          <pre class="functor-lang checked">let sampledInput = (model, snapshot: Input.snapshot) =&gt;
   let model =
     match snapshot.gamepad with
     | Option.Some(pad) =&gt; { model with dx: pad.leftStick.x, firing: pad.south }
@@ -690,7 +726,7 @@ let tick = (model, dt, tts) =&gt;
             <a href="https://github.com/tommy-xr/functor/tree/main/examples/orbs"><code>examples/orbs</code></a>
             is the reference. Its one buffer declares the wire exactly once, above both roles:
           </p>
-          <pre class="functor-lang">type Ship = { pid: float, x: float, y: float, rot: float }
+          <pre class="functor-lang checked">type Ship = { pid: float, x: float, y: float, rot: float }
 type Orb = { id: float, x: float, y: float, owner: float }
 type Intent = { turn: float, thrust: bool, claim: bool }
 
@@ -809,7 +845,7 @@ type Wire =
           <h2>The language</h2>
 
           <h3>Values and bindings</h3>
-          <pre class="functor-lang">let threshold = 10          // every number is a float (f64)
+          <pre class="functor-lang checked">let threshold = 10          // every number is a float (f64)
 let name = "neon\n"         // strings: \" \\ \n \t
 let on = true
 let origin = { x: 0.0, y: 0.0 }
@@ -821,7 +857,7 @@ let scores = [1.0, 2.0, 3.0]</pre>
           </p>
 
           <h3>Functions</h3>
-          <pre class="functor-lang">let area = (w: float, h: float): float => w * h   // annotations optional
+          <pre class="functor-lang checked">let area = (w: float, h: float): float => w * h   // annotations optional
 let describe = (score) => Text.concat("score: ", Text.fromFloat(score))</pre>
           <p>
             Typing uses Hindley–Milner inference with let-polymorphism: unannotated code still
@@ -839,13 +875,30 @@ let describe = (score) => Text.concat("score: ", Text.fromFloat(score))</pre>
           </p>
 
           <h3>Records</h3>
-          <pre class="functor-lang">type Position = { x: float, y: float }        // nominal in annotations
+          <pre class="functor-lang checked">type Position = { x: float, y: float }        // nominal in annotations
 
 let p = { x: 0.0, y: 1.0 }
 let nudged = { p with x: p.x + 1.0 }          // update: fields must exist</pre>
+          <p>
+            Updating a nested field means updating each record on the way down: there is no
+            path syntax, so <code>{ m with pilot.fuel: 9.0 }</code> is a parse error. Nest the
+            updates, or bind the inner record with <code>let … in</code> first:
+          </p>
+          <pre class="functor-lang checked">let start = { pilot: { x: 0.0, fuel: 10.0 }, score: 0.0 }
+
+let burn = (m) =>
+  { m with pilot: { m.pilot with fuel: m.pilot.fuel - 1.0 } }
+
+let drift = (m, dx: float) =>
+  let pilot = m.pilot in
+  { m with pilot: { pilot with x: pilot.x + dx } }
+
+expect burn(start).pilot.fuel == 9.0
+expect drift(start, 2.0).pilot.x == 2.0
+expect burn(start).score == 0.0              // untouched fields carry over</pre>
 
           <h3>Variants and match</h3>
-          <pre class="functor-lang">type Shape =
+          <pre class="functor-lang checked">type Shape =
   | Circle(radius: float)     // leading | required — first alternative too
   | Rect(w: float, h: float)
   | Point                     // nullary: no parens, ever
@@ -856,7 +909,7 @@ let shapes = [c, Rect(3.0, 4.0), Point]
 let area = (s: Shape): float =>
   match s with
   | Circle(r) => 3.14 * r * r // ctor patterns bind positionally
-  | Rect(w, _) => w * w       // sub-patterns: names or _ only (no nesting)
+  | Rect(w, h) => w * h       // sub-patterns: names, _, literals (no nesting)
   | Point => 0.0</pre>
           <p>
             Constructors resolve <em>bare</em> and live in the value namespace
@@ -885,7 +938,7 @@ let area = (s: Shape): float =>
             <code>else if</code>; there is no <code>elif</code> keyword. A bool-literal
             <code>match</code> is equally valid.
           </p>
-          <pre class="functor-lang">let sizeOf = (n: float): string =>
+          <pre class="functor-lang checked">let sizeOf = (n: float): string =>
   if n > 100.0 then "huge"
   else if n > 10.0 then "big"
   else "small"</pre>
@@ -896,7 +949,7 @@ let area = (s: Shape): float =>
             <code>x |> f(a)</code> is <code>f(a, x)</code>. Every prelude function therefore
             takes its subject (list, scene, body) last (thread-last, F#/Elm-style).
           </p>
-          <pre class="functor-lang">let isHigh = (score) => score > 10.0
+          <pre class="functor-lang checked">let isHigh = (score) => score > 10.0
 let describe = (score) => Text.concat("score: ", Text.fromFloat(score))
 
 let report = (scores) =>
@@ -904,9 +957,28 @@ let report = (scores) =>
     |> List.filter(isHigh)
     |> List.map(describe)
     |> Text.toBullets</pre>
+          <p>
+            The piped value becomes the stage call's <em>last</em> argument. A one-parameter
+            function is written bare; a longer one lists its other arguments in order, leaving
+            the last for the pipe. A function of no parameters can't be a stage —
+            there is no slot for the value.
+          </p>
+          <pre class="functor-lang checked">let double = (x: float): float => x * 2.0
+let clampTo = (lo: float, hi: float, x: float): float => Math.max(lo, Math.min(hi, x))
+
+expect (3.0 |> double) == 6.0                      // double(3.0)
+expect (3.0 |> clampTo(0.0, 2.0)) == 2.0           // clampTo(0.0, 2.0, 3.0)
+expect ([[1.0], [2.0, 3.0]] |> List.flatten) == [1.0, 2.0, 3.0]
+expect (4.0 |> double |> clampTo(0.0, 5.0)) == 5.0 // clampTo(0.0, 5.0, double(4.0))
+// Parenthesize a lambda stage: unparenthesized, its body swallows later stages.
+expect (3.0 |> ((x) => x + 1.0)) == 4.0</pre>
+          <p>
+            An empty call is the same stage — <code>xs |> List.flatten()</code> is
+            <code>List.flatten(xs)</code> — but the bare name is the convention.
+          </p>
 
           <h3>Tuples</h3>
-          <pre class="functor-lang">let minMax = (a: float, b: float): float * float =>
+          <pre class="functor-lang checked">let minMax = (a: float, b: float): (float, float) =>
   match a &lt; b with
   | true => (a, b)            // (e) is grouping, not a 1-tuple
   | false => (b, a)
@@ -920,7 +992,7 @@ let span = (a, b) =>
           </p>
 
           <h3>Local mutation</h3>
-          <pre class="functor-lang">let sum3 = (a, b, c) =>
+          <pre class="functor-lang checked">let sum3 = (a: float, b: float, c: float): float =>
   let mut acc = a in          // a rebindable slot; expression let-in
   acc := acc + b;             // assignment is := and carries a continuation
   acc := acc + c;
@@ -947,7 +1019,7 @@ let span = (a, b) =>
             <code>&lt;></code> is not an alias, and prefix negation stays <code>not</code>
             (bare <code>!</code> is not an operator).
           </p>
-          <pre class="functor-lang">let inRange = (n: float): bool =&gt; n &gt;= 0.0 &amp;&amp; n &lt;= 1.0
+          <pre class="functor-lang checked">let inRange = (n: float): bool =&gt; n &gt;= 0.0 &amp;&amp; n &lt;= 1.0
 let changed = (a: float, b: float): bool =&gt; a != b</pre>
           <p>
             <code>&lt;=</code> and <code>>=</code> are valid wherever <code>&lt;</code> and
@@ -973,7 +1045,7 @@ let changed = (a: float, b: float): bool =&gt; a != b</pre>
             headlessly, under the real engine, and prints each failure with both sides of the
             comparison. Editors show each one as a pass/fail mark in the gutter as you type.
           </p>
-          <pre class="functor-lang">let area = (w: float, h: float): float => w * h
+          <pre class="functor-lang checked">let area = (w: float, h: float): float => w * h
 
 expect area(3.0, 4.0) == 12.0</pre>
 
