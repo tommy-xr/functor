@@ -847,8 +847,8 @@ expect Archetypes.all |> List.all(clearOfOpenings)
 // A street side draws its lit boxes once and once per finish it uses (its
 // shells, once per finish across the town): its walls' and roof's, the
 // sidewalk's paving, the trees' foliage and a lot's asphalt; and a house's
-// clapboard, paving, foliage and turf (its gable's shingles draw with the gables;
-// the suburb's sidewalk draws with its road paint).
+// clapboard, paving, foliage, turf, block and painted trim (the
+// suburb's sidewalk draws with its road paint).
 let finishesOf = (a: Archetypes.Archetype): float =>
   List.length(Finishes.all |> List.filter((f) => a.street.skinned |> List.any((e) => let (_, s) = e in s.finish.name == f.name)))
-expect (Archetypes.all |> List.map(finishesOf)) == [5.0, 5.0, 5.0, 5.0, 6.0, 6.0, 4.0, 4.0]
+expect (Archetypes.all |> List.map(finishesOf)) == [5.0, 5.0, 5.0, 5.0, 6.0, 6.0, 6.0, 6.0]
