@@ -367,6 +367,16 @@ impl GameClock {
         self.started = false;
     }
 
+    /// [`Self::restart`] for the same game started over (`POST /reset`): a
+    /// paused clock stays paused, by whoever paused it, so the game waits for
+    /// the agent's next step (after the first frame's zero-dt bootstrap).
+    pub fn reset(&mut self) {
+        let (paused, paused_by) = (self.paused, self.paused_by);
+        self.restart();
+        self.paused = paused;
+        self.paused_by = paused_by;
+    }
+
     /// Pause and queue a one-frame step of `dt` seconds (Step / debug Advance).
     pub fn step(&mut self, dt: f32) {
         self.step_n(dt, 1);
@@ -548,6 +558,27 @@ mod tests {
         assert_eq!(pinned.len(), 1);
         assert_eq!(pinned[0].dts, 0.0);
         assert_eq!(pinned[0].tts, 3.0);
+    }
+
+    #[test]
+    fn reset_starts_over_but_keeps_the_pause() {
+        let mut clock = GameClock::new(None);
+        let _ = clock.fixed_frames(0.0);
+        clock
+            .apply(crate::debug_protocol::TimeCommand::Advance { dts: 0.5, frames: 3 }, Some(PausedBy::Agent))
+            .unwrap();
+        let _ = clock.fixed_frames(0.0);
+        assert!(clock.current_tts() > 0.0);
+        clock.reset();
+        assert_eq!(clock.current_tts(), 0.0);
+        assert_eq!(clock.paused_by(), Some(PausedBy::Agent));
+        // Paused, it runs only the first frame's zero-dt bootstrap.
+        assert_eq!(clock.fixed_frames(1.0).iter().map(|f| f.dts).collect::<Vec<_>>(), vec![0.0]);
+        assert!(clock.fixed_frames(1.0).is_empty());
+
+        let mut live = GameClock::new(None);
+        live.reset();
+        assert!(!live.is_paused());
     }
 
     #[test]

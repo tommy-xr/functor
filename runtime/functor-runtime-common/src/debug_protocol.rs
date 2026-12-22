@@ -300,7 +300,11 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// 57 adds `invariant.recorded`: whether seeking to `invariant.frame` shows
 /// the failing step. Additive: an earlier runtime omits it.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 57;
+///
+/// 58 adds `POST /reset`: the running program starts over from its `init`,
+/// as a `/load-project` of the same files would. A pre-v58 runtime answers
+/// 404.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 58;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -410,6 +414,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "POST",
         path: "/load-project",
         description: "load a new whole project from a JSON array of [path, source] pairs (entry first), model initialized from init — 400 with the load error on a broken push; ?module=Server / ?prefix=server declares the same-file entry role; &session=N&dir=src lets the device ask this host for files it lacks (GET /project-files), resolved from the entry's folder; &name= names the project (a headset reports it over its device link); on a headset, an empty array returns to the boot scene and drops the uploads",
+    },
+    DebugRoute {
+        method: "POST",
+        path: "/reset",
+        description: "start the running program over, keeping its code: the model is init again, with a fresh physics world, effects, connections and step errors, as /load-project gives; tts and frame restart at 0 and the recorded history is a new clock.generation (nothing before the reset can be rewound to or sought); a paused clock stays paused — 400 with the error if the program no longer loads, or while a load is in flight",
     },
     DebugRoute {
         method: "GET",
@@ -1818,6 +1827,8 @@ pub enum DebugRequest {
         LoadHost,
         Sender<Result<String, String>>,
     ),
+    /// `POST /reset`: start the running program over from its `init`.
+    Reset(Sender<Result<String, String>>),
     /// `Err` (409) on runtimes that read the project from disk.
     ProjectFileRequests(Sender<Result<ProjectFileRequests, String>>),
     /// `Err` (409) for a stale session or an unrequested path.
@@ -1868,6 +1879,7 @@ impl DebugRequest {
             DebugRequest::ReloadSource(..) => "POST /reload-source",
             DebugRequest::ReloadProject(..) => "POST /reload-project",
             DebugRequest::LoadProject(..) => "POST /load-project",
+            DebugRequest::Reset(..) => "POST /reset",
             DebugRequest::ProjectFileRequests(..) => "GET /project-files",
             DebugRequest::ProjectFileReply(..) => "POST /project-files",
             DebugRequest::ReloadAsset(..) => "POST /reload-asset",
@@ -2659,6 +2671,7 @@ mod tests {
             "POST /reload-source",
             "POST /reload-project",
             "POST /load-project",
+            "POST /reset",
             "POST /reload-asset",
             "GET /project-files",
             "POST /project-files",

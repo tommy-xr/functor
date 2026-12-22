@@ -773,7 +773,10 @@ impl FunctorLangEmbeddedGame {
     /// model or runtime history.
     fn reset_in(&mut self, loaded: Loaded) {
         self.supersede_load();
-        self.ctx().close_all_connections();
+        let mut ctx = self.ctx();
+        ctx.close_all_connections();
+        // The old game's clip is not sent.
+        ctx.cancel_mic();
         physics::remove_world(physics::DEFAULT_WORLD);
         let job_program = crate::jobs::JobProgram::new(&loaded.module, &loaded.sources);
 
@@ -1123,6 +1126,19 @@ impl GameProducer for FunctorLangEmbeddedGame {
             files.len(),
             now_ms() - started
         );
+        log::info!("[functor-lang] {status}");
+        Ok(status)
+    }
+
+    fn reset(&mut self) -> Result<String, String> {
+        if self.loading.is_some() {
+            return Err("a load is in flight; reset once it lands".to_string());
+        }
+        let started = now_ms();
+        let loaded = load_source(&self.sources, &self.role, Some(&self.session), &mut self.costs)?;
+        self.reset_in(loaded);
+        self.reporter.note_untracked();
+        let status = format!("reset {} in {:.2}ms (model initialized)", self.path, now_ms() - started);
         log::info!("[functor-lang] {status}");
         Ok(status)
     }
@@ -2267,6 +2283,53 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         assert_eq!((log.state().count, log.state().failing), (0, false));
         assert_eq!(log.first_step_ok(), Some(true));
         assert_eq!(log.failing_error(), None);
+    }
+
+    /// A reset starts the running program over: its `init`, no step errors,
+    /// and a new history generation that pre-reset frames are not part of.
+    #[test]
+    fn a_reset_starts_the_running_program_over_from_init() {
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), BOOT.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("boot scene loads");
+        let step = |game: &mut FunctorLangEmbeddedGame, i: u32| {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render(ft);
+        };
+        for i in 1..=3 {
+            step(&mut game, i);
+        }
+        let grown = BOOT
+            .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 2.0 }")
+            .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
+        game.reload_source(&grown).expect("the push loads");
+        for i in 4..=5 {
+            step(&mut game, i);
+        }
+        assert!(game.step_errors().unwrap().failing());
+        let generation = game.scene_timeline_generation();
+        let before = game.state_frame().unwrap();
+        assert!(before >= 5, "{before}");
+
+        let status = game.reset().expect("the reset loads");
+        assert!(status.contains("model initialized"), "{status}");
+        assert_eq!(game.state_json(), serde_json::json!({ "spin": 0.0, "scroll": 2.0 }));
+        let log = game.step_errors().unwrap();
+        assert_eq!((log.state().count, log.failing()), (0, false));
+        assert_eq!(log.pushed_first_step_ok(), None, "no push describes a reset");
+        assert_ne!(game.scene_timeline_generation(), generation);
+        assert_eq!(game.project_sources().unwrap()[0].1, grown, "the code is kept");
+
+        step(&mut game, 1);
+        assert!(!game.step_errors().unwrap().failing());
+        assert!(game.state_frame().unwrap() < before, "frames number from the reset");
+        // Rewinding as far as the old numbering went lands in the new history:
+        // every pre-reset model lacked `scroll`.
+        crate::protocol::rewind_to_state_frame(&mut game, before).expect("clamped");
+        assert_eq!(game.state_json()["scroll"], 2.0);
     }
 
     /// An effect-result `update` that fails every step is a step error too,
@@ -3449,6 +3512,26 @@ let update = (model, msg) =>
 let tick = (model, dt, tts) => model
 let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
 "#;
+
+    /// A reset mid-recording discards the clip: `init` stops recording, and
+    /// the old game's audio is not sent.
+    #[test]
+    fn a_reset_cancels_a_recording() {
+        use crate::microphone::{self, MicCommand};
+        let _mic = microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = microphone::drain_commands();
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), MIC_GAME.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("mic game loads");
+        game.key_event(crate::Key::Space as i32, true);
+        game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
+        assert_eq!(microphone::drain_commands(), vec![MicCommand::Start { key: "URL".into() }]);
+        game.reset().expect("the reset loads");
+        game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
+        assert_eq!(microphone::drain_commands(), vec![MicCommand::Cancel { key: "URL".into() }]);
+    }
 
     /// A held key records (from the fake source), the release POSTs a WAV to
     /// the url, and the server's answer lands in the model; a replay of the

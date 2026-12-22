@@ -427,6 +427,16 @@ pub trait GameProducer {
         Err("this producer does not support project loading (not an .fun game)".to_string())
     }
 
+    /// Start the running program over (`POST /reset`): the model is its
+    /// `init` again, with the fresh runtime state of
+    /// [`Self::load_project`] (physics world, effects, connections, a new
+    /// history generation, the step errors). The code is kept; unchanged
+    /// top-level values are reused as on a hot reload. Refused while a load
+    /// is in flight.
+    fn reset(&mut self) -> Result<String, String> {
+        Err("this producer does not support reset (not an .fun game)".to_string())
+    }
+
     /// [`Self::load_project`] off the frame thread where the producer can:
     /// a loading screen draws (and the running program pauses) until the
     /// new one is ready ([`Self::when_loaded`]). A link error returns at

@@ -2461,6 +2461,19 @@ in the list have already advanced; the group is no longer in lockstep."
         ok_text(resolve!(self.state(&target.url).await).to_string())
     }
 
+    /// Start the game over from its `init`, keeping the code: for a model a
+    /// reload left without a field its code now reads. Physics, effects and
+    /// history start fresh; a paused clock stays paused.
+    #[tool]
+    async fn reset(
+        &self,
+        Parameters(args): Parameters<SessionArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.proxy_mutating_post(&args.session, "/reset", String::new(), &context)
+            .await
+    }
+
     /// Hot-reload the entry module from new source, preserving the live model.
     /// A source error is returned verbatim (the runtime keeps running the old
     /// program). Use `reload_project` when sibling modules changed too.
