@@ -549,8 +549,8 @@ fn mixed_radix(mut n: usize, lens: &[usize]) -> Vec<usize> {
         .collect()
 }
 
-/// Whether a shrunk case shows the same bug: both false, or both errors at
-/// the same place.
+/// Whether a simpler case likely shows the same bug: both false, or both
+/// errors at the same place (their messages name the values).
 fn fails_alike(a: &ExpectOutcome, b: &ExpectOutcome) -> bool {
     match (a, b) {
         (ExpectOutcome::Fail(_), ExpectOutcome::Fail(_)) => true,
@@ -1477,10 +1477,13 @@ combinations — draw from a Gen.t for the larger domains instead"
                 }
                 let mut red = (outcome, self.render_case(expect, &values)?);
                 match self.shrink(expect, &shrinkers, values, &mut red) {
-                    // Out of budget: the simplest so far.
-                    Err(e) if !self.out_of_budget(&e) => return Err(e),
-                    _ => return Ok((red.0, Some(red.1))),
+                    // The failure found still stands; a bug in `shrink` is said too.
+                    Err(e) if !self.out_of_budget(&e) => {
+                        red.1.push_str(&format!(" (shrinking stopped: {})", e.message));
+                    }
+                    _ => {}
                 }
+                return Ok((red.0, Some(red.1)));
             }
         }
         Ok((ExpectOutcome::Pass, None))
@@ -1517,6 +1520,10 @@ combinations — draw from a Gen.t for the larger domains instead"
                         cases += 1;
                         let failing = std::mem::replace(&mut values[*i], value.clone());
                         let outcome = self.eval_forall_case(expect, &values)?;
+                        // Not this value's fault, as above.
+                        if matches!(&outcome, ExpectOutcome::Error(e) if self.out_of_budget(e)) {
+                            return Ok(());
+                        }
                         if fails_alike(&outcome, &red.0) {
                             *red = (outcome, self.render_case(expect, &values)?);
                             shrunk = true;

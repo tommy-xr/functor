@@ -1055,8 +1055,8 @@ expect area(3.0, 4.0) == 12.0</pre>
             <code>List</code> (every element runs) or a <code>Gen</code> generator, which tries its
             edge cases first — both bounds, and <code>0.0</code> when the range spans it — then
             seeded samples, up to 100 cases. A failing case is then shrunk: its generated numbers
-            move toward zero for as long as it still fails, so you see the simplest inputs that
-            break it. The seed is fixed, so a failure comes back the same way every run:
+            move toward zero and fewer decimals while it still fails, so you see simple inputs
+            that break it. The seed is fixed, so a failure comes back the same way every run:
           </p>
           <pre class="functor-lang">let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
 

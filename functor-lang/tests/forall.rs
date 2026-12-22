@@ -150,17 +150,22 @@ fn every_binder_sees_its_edges_when_the_product_is_too_big() {
     assert!(matches!(out[0].outcome, ExpectOutcome::Fail(_)), "{:?}", out[0].outcome);
 }
 
+fn budgeted(src: &str, budget: u64) -> ExpectReport {
+    functor_lang::run_expects_budgeted(&project(src).module, &mut NoHost, Some(budget))
+        .unwrap_or_else(|failure| panic!("defs should load: {}", failure.error.message))
+        .remove(0)
+}
+
 #[test]
 fn cases_are_charged_against_the_budget() {
     // A free body still costs a step per case, so the editor's budget bounds it.
     let src = "let xs = List.range(100.0)\nexpect forall (a in xs, b in xs) => true\n";
-    let out = functor_lang::run_expects_budgeted(&project(src).module, &mut NoHost, Some(1_000))
-        .unwrap_or_else(|failure| panic!("defs should load: {}", failure.error.message));
-    let ExpectOutcome::Error(err) = &out[0].outcome else {
-        panic!("expected a budget error, got {:?}", out[0].outcome);
+    let out = budgeted(src, 1_000);
+    let ExpectOutcome::Error(err) = &out.outcome else {
+        panic!("expected a budget error, got {:?}", out.outcome);
     };
     assert!(err.message.contains("step budget"), "{}", err.message);
-    assert!(out[0].counterexample.is_none(), "running out of budget isn't a counterexample");
+    assert!(out.counterexample.is_none(), "running out of budget isn't a counterexample");
 }
 
 #[test]
@@ -190,7 +195,7 @@ fn case(src: &str) -> String {
 }
 
 #[test]
-fn a_failure_shrinks_to_the_simplest_case() {
+fn a_failure_shrinks_to_a_simpler_case() {
     for (property, simplest) in [
         ("x in Gen.float(0.0, 1000.0)) => x <= 57.25", "x = 58"),
         ("x in Gen.float(0.0, 10.0)) => not(x > 4.0 && x < 4.5)", "x = 4.1"),
@@ -199,6 +204,11 @@ fn a_failure_shrinks_to_the_simplest_case() {
         // A range without 0 shrinks to the bound nearest it.
         ("x in Gen.float(2.5, 90.0)) => false", "x = 2.5"),
         ("n in Gen.int(-90.0, -3.0)) => false", "n = -3"),
+        // Narrow ranges keep their own few decimals.
+        ("x in Gen.float(0.0, 0.0005)) => x < 0.00013", "x = 0.0002"),
+        ("x in Gen.float(2.0, 2.0)) => false", "x = 2"),
+        // Fewer decimals win over nearer zero.
+        ("x in Gen.float(0.0, 1.0)) => x < 0.2", "x = 1"),
         ("a in Gen.bool, n in Gen.int(0.0, 50.0)) => n < 20.0", "a = false, n = 20"),
         // `a` can only shrink once `b` has.
         ("a in Gen.int(0.0, 99.0), b in Gen.int(0.0, 99.0)) => b < 10.0 || a < b", "a = 10, b = 10"),
@@ -244,6 +254,11 @@ fn a_generator_can_name_its_own_simpler_values() {
     };
     assert_eq!(case(&gen("(p) => []")), "p = (8, 9)");
     assert_eq!(case(&gen("(p) => if p == (1.0, 2.0) then [] else [(2.0, 1.0), (1.0, 2.0)]")), "p = (1, 2)");
+    // A broken one doesn't hide the failure.
+    assert_eq!(
+        unchecked(&gen("(p) => 3.0"))[0].counterexample.as_deref(),
+        Some("p = (8, 9) (shrinking stopped: a Gen's shrink must return a List)")
+    );
     // One that never settles still ends.
     assert_eq!(case(&gen("(p) => [p]")), "p = (8, 9)");
 }
@@ -251,14 +266,19 @@ fn a_generator_can_name_its_own_simpler_values() {
 #[test]
 fn running_out_of_budget_keeps_the_simplest_case_so_far() {
     let src = "expect forall (n in Gen.int(0.0, 1000000.0)) => n < 777.0\n";
-    let run = |budget| {
-        functor_lang::run_expects_budgeted(&project(src).module, &mut NoHost, Some(budget))
-            .unwrap_or_else(|failure| panic!("defs should load: {}", failure.error.message))
-            .remove(0)
-    };
-    let full = run(1_000_000);
+    let full = budgeted(src, 1_000_000);
     assert_eq!(full.counterexample.as_deref(), Some("n = 777"));
-    let cut = run(150);
+    let cut = budgeted(src, 150);
     assert!(matches!(cut.outcome, ExpectOutcome::Fail(_)), "{:?}", cut.outcome);
     assert!(cut.counterexample.is_some_and(|case| case != "n = 777"));
+}
+
+#[test]
+fn a_simpler_case_that_exhausts_the_budget_is_not_the_failure() {
+    let src = "expect forall (n in Gen.int(0.0, 100000000.0)) => List.length(List.range(n)) >= 0.0\n";
+    let out = budgeted(src, 1_000_000);
+    let ExpectOutcome::Error(err) = &out.outcome else {
+        panic!("expected List.range's error, got {:?}", out.outcome);
+    };
+    assert!(err.message.contains("finite count"), "{}", err.message);
 }

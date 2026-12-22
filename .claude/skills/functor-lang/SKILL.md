@@ -681,12 +681,13 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
   (at most 100,000 list combinations — use a `Gen.t` for bigger domains). An
   EMPTY list means no cases, so the expect passes vacuously.
 - A failure is SHRUNK: its generated values move toward `0.0` (or the bound
-  nearest it, `false` for a bool), to the simplest case that still fails the
-  same way, in at most 200 more cases. List binders keep their element. The
+  nearest it, `false` for a bool) and fewer decimals (`1` beats `0.2`) while it
+  still fails the same way, in at most 200 more cases. The search is greedy:
+  simpler, not always the simplest. List binders keep their element. The
   report is in binder order: `counterexample: scale = 0.5, x = 21`. The seed is
   fixed, so the same red case comes back every run.
 - A generator of your own is `Gen.Sampled(edges, sample, shrink)`. `shrink(v)`
-  lists values simpler than `v`, simplest first; `(v) => []` turns it off.
+  lists values simpler than `v`, best first; `(v) => []` turns it off.
   `Gen.towards(target, scales, x)` builds that list for a number.
 - Sources are evaluated outside the binders, so `y in [x]` can't reference
   `x`. `forall` is contextual: `expect forall(1.0)` still calls a function
