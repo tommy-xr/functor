@@ -1612,7 +1612,7 @@ fn service_debug_request(
                     frame_stats,
                     link: None,
                     mirror: g.mirror_state(),
-                    invariant: annotate(g.invariant_violation()),
+                    invariant: annotate(g.invariant_failures(), g.invariant_violation()),
                 });
             });
         }
@@ -2712,6 +2712,10 @@ Escape releases while captured"
         // functor_runtime_common::color_space), so a driver that reports the
         // backbuffer sRGB-capable (macOS) never hardware-encodes it.
         scene_context.set_output_colorspace(functor_runtime_common::OutputColorspace::NonSrgb);
+        // The failure recorder's own, made on the first failure: past frames
+        // must not reach the live picture's render targets, retained buffers
+        // or fused room.
+        let mut past_context: Option<SceneContext> = None;
         // Physics primed at load; its heightmap requests drive the first frame.
         sim.queue_terrain_requests(&scene_context);
 
@@ -4015,12 +4019,10 @@ Escape again to quit"
             // The camera actually viewed/heard: a shell-owned debug snapshot
             // when detached, otherwise the game's authored camera. Tracking
             // composes last so a debug view never freezes the user's head.
-            let authored_view_camera = match &xreal_tracker {
-                Some(tracker) => {
-                    xreal::apply_head_rotation(&frame.camera, tracker.orientation())
-                }
+            let view_from_head = |camera: &_| match &xreal_tracker {
+                Some(tracker) => xreal::apply_head_rotation(camera, tracker.orientation()),
                 None => crate::desktop_xr_emulator::view_camera(
-                    &frame.camera,
+                    camera,
                     caps.xr_floor_locked,
                     match &xr_override {
                         Some(injected) => injected.head,
@@ -4028,6 +4030,7 @@ Escape again to quit"
                     },
                 ),
             };
+            let authored_view_camera = view_from_head(&frame.camera);
             let view_camera = if detached_camera.is_detached() {
                 match &xreal_tracker {
                     Some(tracker) => xreal::apply_head_rotation(
@@ -4092,20 +4095,28 @@ Escape again to quit"
 
             // A failure's recorded frames, one per pass; this pass's own
             // picture then replaces it.
+            let redraw_started = Instant::now();
             if let Some((past, time)) =
-                failure_recorder.next_frame((fb_width as u32, fb_height as u32))
+                failure_recorder.next_frame((fb_width as u32, fb_height as u32), &mut sim)
             {
+                let context = past_context.get_or_insert_with(|| {
+                    let context = SceneContext::new();
+                    context.set_output_colorspace(
+                        functor_runtime_common::OutputColorspace::NonSrgb,
+                    );
+                    context
+                });
                 if !past.ui_targets.is_empty() {
-                    ui_target_renderer.render(&scene_context, &past);
+                    ui_target_renderer.render(context, &past);
                 }
                 functor_runtime_common::render_frame_with_view(
                     &gl,
                     shader_version,
                     asset_cache.clone(),
-                    &scene_context,
+                    context,
                     &shadow_map,
                     &past,
-                    &past.camera,
+                    &view_from_head(&past.camera),
                     None,
                     time,
                     viewport,
@@ -4113,6 +4124,7 @@ Escape again to quit"
                 );
                 failure_recorder.read_back(&gl);
             }
+            let redraw_time = redraw_started.elapsed();
 
             // `Frame.withUiTarget` passes go first, so the passes below —
             // including each eye of a stereo pair — sample this frame's image.
@@ -4979,7 +4991,9 @@ Escape again to quit"
             let swap_ns = swap_started.elapsed().as_nanos() as u64;
             rendered_frames += 1;
             record.present_us = us(swap_ns);
-            record.frame_us = us((iteration_started.elapsed() - slept).as_nanos() as u64);
+            // Nor is redrawing a failure's past.
+            record.frame_us =
+                us((iteration_started.elapsed() - slept - redraw_time).as_nanos() as u64);
             record.frame = frame_count;
             record.rendered_frame = rendered_frames;
             telemetry.record_gpu(&mut record);

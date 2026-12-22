@@ -2121,15 +2121,10 @@ MCP server before reconnecting or reusing that runtime URL.",
             .dir
             .map(PathBuf::from)
             .unwrap_or_else(|| failure_gif::default_dir(&args.session));
-        let write = |extension: &str, bytes: &[u8]| {
-            let path = dir.join(format!("invariant-{}.{extension}", failure.frame));
-            std::fs::create_dir_all(&dir)
-                .and_then(|()| std::fs::write(&path, bytes))
-                .map(|()| absolute(&path))
-                .map_err(|error| format!("could not write {}: {error}", path.display()))
-        };
-        let gif = resolve!(write("gif", &failure.gif));
-        let png = resolve!(write("png", &failure.png));
+        let name = format!("invariant-{}", failure.frame);
+        let gif = resolve!(failure_gif::save(&dir, &name, &failure.gif, &failure.png));
+        let png = absolute(&gif.with_extension("png"));
+        let gif = absolute(&gif);
         Ok(CallToolResult::success(vec![
             ContentBlock::text(
                 serde_json::json!({
