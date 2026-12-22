@@ -88,13 +88,23 @@ pub fn changed_fields(before: &Value, after: &Value, condition: &str) -> Vec<Str
     found.sort_by_key(|(path, _)| {
         if !names(path).any(|name| words.contains(&name)) {
             2
-        } else if !condition.contains(&format!(".{path}")) {
+        } else if !reads(condition, path) {
             1
         } else {
             0
         }
     });
     found.into_iter().map(|(path, change)| format!("{path}: {change}")).collect()
+}
+
+/// Whether `condition` reads `path` off a variable: `m.piece.y` reads
+/// `piece.y`, not `y`.
+fn reads(condition: &str, path: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    condition.match_indices(&format!(".{path}")).any(|(at, found)| {
+        !condition[..at].trim_end_matches(word).ends_with('.')
+            && !condition[at + found.len()..].starts_with(word)
+    })
 }
 
 fn names(text: &str) -> impl Iterator<Item = &str> {
@@ -110,7 +120,7 @@ fn differences(before: &Value, after: &Value) -> Vec<(String, String)> {
         let Some((path, before, after)) = pending.pop() else { break };
         let mut inner = Vec::new();
         let mut pair = |before, after, name: &dyn Fn() -> String| {
-            if !same(before, after) {
+            if inner.len() < COMPARED && !same(before, after) {
                 inner.push((name(), before, after));
             }
         };
@@ -172,6 +182,9 @@ fn same(before: &Value, after: &Value) -> bool {
         (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => Rc::ptr_eq(a, b),
         (Value::Record(a), Value::Record(b)) => Rc::ptr_eq(a, b),
         (Value::Map(a), Value::Map(b)) => a.root_ptr() == b.root_ptr(),
+        (Value::Variant { ctor, args: a }, Value::Variant { ctor: other, args: b }) => {
+            ctor == other && (Rc::ptr_eq(a, b) || (a.is_empty() && b.is_empty()))
+        }
         _ => false,
     }
 }
@@ -252,11 +265,18 @@ mod tests {
 
     #[test]
     fn the_field_the_condition_reads_comes_before_its_namesakes() {
-        let model = |y: f64| value(&format!("{{ enemies: [{{ y: {y:?} }}], other: {y:?}, player: {{ y: {y:?} }} }}"));
+        let model = |y: f64| value(&format!("{{ enemies: [{{ y: {y:?} }}], other: {y:?}, y: {y:?}, player: {{ y: {y:?} }} }}"));
         assert_eq!(
             changed_fields(&model(1.0), &model(0.0), "m.player.y > 0.0"),
-            ["player.y: 1 → 0", "enemies[0].y: 1 → 0", "other: 1 → 0"]
+            ["player.y: 1 → 0", "enemies[0].y: 1 → 0", "y: 1 → 0", "other: 1 → 0"]
         );
+    }
+
+    #[test]
+    fn unchanged_variants_leave_room_for_what_changed() {
+        let none = vec!["Option.None"; 20_001].join(", ");
+        let model = |hp: f64| value(&format!("{{ slots: [{none}], hp: {hp:?} }}"));
+        assert_eq!(changed_fields(&model(2.0), &model(1.0), ""), ["hp: 2 → 1"]);
     }
 
     #[test]
