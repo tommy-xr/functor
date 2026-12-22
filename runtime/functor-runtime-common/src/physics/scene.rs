@@ -29,6 +29,11 @@ pub enum Shape {
         half_height: f32,
         radius: f32,
     },
+    /// Flat-capped cylinder along the local Y axis, `2 * half_height` tall.
+    Cylinder {
+        half_height: f32,
+        radius: f32,
+    },
     /// Triangle-mesh surfaces (`Physics.trimesh`), for fixed or kinematic
     /// bodies only. Shared, so re-declaring it is a pointer compare.
     TriMesh { mesh: Arc<super::TriMeshData> },

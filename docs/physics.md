@@ -150,7 +150,11 @@ Body transforms are subject-last. `body |> Physics.rotateX(x) |>
 Physics.rotateY(y)` stores `qY * qX`: the outer pipe applies last in world
 space, matching the `Scene.rotate*` rule. Rotation is around the body's center
 and boxes use their local axes, so fixed ramps and rotating kinematic obstacles
-need no special shape. Angles are branded values—bare numbers are rejected.
+need no special shape. `Physics.cylinder(halfHeight, radius)` is a flat-capped
+cylinder along the body's local Y axis, parameterised like `Physics.capsule`;
+it covers the volume of `Scene.cylinder() |> Scene.scaleXYZ(2r, 2h, 2r)` (the
+unit `Scene.cylinder` is 1 tall, radius 0.5). Rotate the body to lay it on its
+side as a wheel or log. Angles are branded values—bare numbers are rejected.
 `Physics.heightfield` remains translation-only because `Scene.terrain`
 rendering cannot rotate; applying any `Physics.rotate*` modifier to one is a
 teaching error. `Physics.fusedRoom(tag)` — the mixed-reality room fused from
@@ -212,9 +216,9 @@ runtime-owned cache, rebuilt once after a hot reload). The group is one
 the bodies; a seek can't leave a stale fast path. A changed group diffs its
 bodies by tag; a rebuilt-but-equal one (after a reload) does no rapier work.
 
-**Fusing:** still, solid, convex fixed bodies (box, sphere or capsule; no
-velocity, not a sensor), flat or in a group, become parts of one compound
-collider per material and 16 m grid cell (of the declared position) instead of
+**Fusing:** still, solid, convex fixed bodies (box, sphere, capsule or
+cylinder; no velocity, not a sensor), flat or in a group, become parts of one
+compound collider per material and 16 m grid cell (of the declared position) instead of
 a rigid body each. Fixed–fixed pairs then never reach rapier's broad phase,
 which otherwise re-checks every overlapping pair each step, and they add no
 per-body rapier state to keyframes. Reads, raycasts, shape casts (`exclude`
@@ -326,15 +330,15 @@ a teaching error. Rays and contacts report the body's tag.
   `triangles` data (dropped degenerate triangles don't shift it), or -1 off a
   trimesh, so a game can look up per-triangle data such as a material.
 - **`Physics.shapeCast(shape, origin, dir, maxDist)`** sweeps an unrotated box,
-  sphere or capsule and answers with the same `rayHit`: `distance` is how far
+  sphere, capsule or cylinder and answers with the same `rayHit`: `distance` is how far
   the shape travelled, the point and normal are on the surface it touched. Like
   rays, shape casts hit both sides of a face; only contacts are one-sided. For
   a trimesh, `triangle` is the face under the contact point (on a shared edge,
   either neighbour). A sweep that starts overlapping something hits it at
   distance 0 unless it moves out of it. `Physics.shapeCastExcluding(tag, …)`
   ignores one body, for sweeps from a character's own position.
-- **`Physics.sweep(shape, fromPose, toPose, filter)`** sweeps a box, sphere or
-  capsule between two `Camera3D.mappedPose`s (the basis `Scene.atPose` draws
+- **`Physics.sweep(shape, fromPose, toPose, filter)`** sweeps a box, sphere,
+  capsule or cylinder between two `Camera3D.mappedPose`s (the basis `Scene.atPose` draws
   with), turning at a steady rate about its centre on the way: rapier's
   nonlinear shape cast over the step. It answers `Option.t<sweepHit>`, the
   `fraction` of the motion at the first touch plus point, normal and tag.

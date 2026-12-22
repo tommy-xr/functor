@@ -30,6 +30,8 @@ mod world;
 #[cfg(test)]
 mod character_tests;
 #[cfg(test)]
+mod cylinder_tests;
+#[cfg(test)]
 mod forces_tests;
 #[cfg(test)]
 mod pose_tests;
