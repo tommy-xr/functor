@@ -1054,16 +1054,17 @@ expect area(3.0, 4.0) == 12.0</pre>
             An example checks one input; a property checks many. Each binder draws from a
             <code>List</code> (every element runs) or a <code>Gen</code> generator, which tries its
             edge cases first — both bounds, and <code>0.0</code> when the range spans it — then
-            seeded samples, up to 100 cases. The seed is fixed, so a failure comes back the same
-            way every run, with the inputs that broke it:
+            seeded samples, up to 100 cases. A failing case is then shrunk: its generated numbers
+            move toward zero for as long as it still fails, so you see the simplest inputs that
+            break it. The seed is fixed, so a failure comes back the same way every run:
           </p>
           <pre class="functor-lang">let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
 
 expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
 expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
   x * scale &lt;= 10.0</pre>
-          <pre>game.fun:4: FAILED: left &lt;= right — left: 20, right: 10
-  counterexample: scale = 0.5, x = 40</pre>
+          <pre>game.fun:4: FAILED: left &lt;= right — left: 10.5, right: 10
+  counterexample: scale = 0.5, x = 21</pre>
           <p>
             <code>Gen.float(a, b)</code>, <code>Gen.int(a, b)</code> and <code>Gen.bool</code> are
             the generators. Properties suit geometry especially well — "this part slides on

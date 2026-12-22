@@ -132,7 +132,7 @@ fn unchecked(src: &str) -> Vec<ExpectReport> {
 
 #[test]
 fn a_malformed_gen_is_an_error_not_a_panic() {
-    let out = unchecked("expect forall (x in Gen.Sampled(3.0, (s) => (1.0, s))) => true\n");
+    let out = unchecked("expect forall (x in Gen.Sampled(3.0, (s) => (1.0, s), (x) => [])) => true\n");
     let ExpectOutcome::Error(err) = &out[0].outcome else {
         panic!("expected an error, got {:?}", out[0].outcome);
     };
@@ -181,4 +181,84 @@ fn reversed_bounds_stay_in_range() {
     for report in &out {
         assert!(matches!(report.outcome, ExpectOutcome::Pass), "{:?} {:?}", report.outcome, report.counterexample);
     }
+}
+
+// ------------------------------------------------- shrinking
+
+fn case(src: &str) -> String {
+    reports(src)[0].counterexample.clone().expect("a counterexample")
+}
+
+#[test]
+fn a_failure_shrinks_to_the_simplest_case() {
+    for (property, simplest) in [
+        ("x in Gen.float(0.0, 1000.0)) => x <= 57.25", "x = 58"),
+        ("x in Gen.float(0.0, 10.0)) => not(x > 4.0 && x < 4.5)", "x = 4.1"),
+        ("x in Gen.float(-100.0, 100.0)) => x > -7.5", "x = -8"),
+        ("n in Gen.int(-1000.0, 1000.0)) => n < 123.0", "n = 123"),
+        // A range without 0 shrinks to the bound nearest it.
+        ("x in Gen.float(2.5, 90.0)) => false", "x = 2.5"),
+        ("n in Gen.int(-90.0, -3.0)) => false", "n = -3"),
+        ("a in Gen.bool, n in Gen.int(0.0, 50.0)) => n < 20.0", "a = false, n = 20"),
+        // `a` can only shrink once `b` has.
+        ("a in Gen.int(0.0, 99.0), b in Gen.int(0.0, 99.0)) => b < 10.0 || a < b", "a = 10, b = 10"),
+        // A list element stays; the generated value shrinks around it.
+        ("scale in [0.5, 1.0], x in Gen.float(0.0, 40.0)) => x * scale <= 10.0", "scale = 0.5, x = 21"),
+    ] {
+        assert_eq!(case(&format!("expect forall ({property}\n")), simplest, "{property}");
+    }
+}
+
+#[test]
+fn the_report_is_the_shrunk_case() {
+    let out = reports("expect forall (x in Gen.float(0.0, 1000.0)) => x * 2.0 <= 100.0\n");
+    let ExpectOutcome::Fail(Some(cmp)) = &out[0].outcome else {
+        panic!("expected a comparison, got {:?}", out[0].outcome);
+    };
+    assert_eq!((cmp.lhs.as_str(), out[0].counterexample.as_deref()), ("102", Some("x = 51")));
+}
+
+#[test]
+fn shrinking_stays_on_the_same_failure() {
+    // 0 also goes red, but by an error: another bug.
+    let out = unchecked(
+        "expect forall (n in Gen.int(-1.0, 90.0)) => (if n == 0.0 then n > \"a\" else n < 5.0)\n",
+    );
+    assert!(matches!(out[0].outcome, ExpectOutcome::Fail(_)), "{:?}", out[0].outcome);
+    assert_eq!(out[0].counterexample.as_deref(), Some("n = 5"));
+    // An error shrinks to where the same error starts.
+    let out = unchecked(
+        "expect forall (n in Gen.int(-1.0, 90.0)) => (if n >= 5.0 then n > \"a\" else n != 0.0)\n",
+    );
+    assert!(matches!(out[0].outcome, ExpectOutcome::Error(_)), "{:?}", out[0].outcome);
+    assert_eq!(out[0].counterexample.as_deref(), Some("n = 5"));
+}
+
+#[test]
+fn a_generator_can_name_its_own_simpler_values() {
+    let gen = |shrink: &str| {
+        format!(
+            "let pair = Gen.Sampled([(8.0, 9.0)], (s) => ((8.0, 9.0), s), {shrink})\n\
+             expect forall (p in pair) => (let (a, b) = p in a > b)\n"
+        )
+    };
+    assert_eq!(case(&gen("(p) => []")), "p = (8, 9)");
+    assert_eq!(case(&gen("(p) => if p == (1.0, 2.0) then [] else [(2.0, 1.0), (1.0, 2.0)]")), "p = (1, 2)");
+    // One that never settles still ends.
+    assert_eq!(case(&gen("(p) => [p]")), "p = (8, 9)");
+}
+
+#[test]
+fn running_out_of_budget_keeps_the_simplest_case_so_far() {
+    let src = "expect forall (n in Gen.int(0.0, 1000000.0)) => n < 777.0\n";
+    let run = |budget| {
+        functor_lang::run_expects_budgeted(&project(src).module, &mut NoHost, Some(budget))
+            .unwrap_or_else(|failure| panic!("defs should load: {}", failure.error.message))
+            .remove(0)
+    };
+    let full = run(1_000_000);
+    assert_eq!(full.counterexample.as_deref(), Some("n = 777"));
+    let cut = run(150);
+    assert!(matches!(cut.outcome, ExpectOutcome::Fail(_)), "{:?}", cut.outcome);
+    assert!(cut.counterexample.is_some_and(|case| case != "n = 777"));
 }
