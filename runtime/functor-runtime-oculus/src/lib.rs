@@ -1218,6 +1218,8 @@ fn service_debug_request(
             let load_status = debug.status_lines.clone();
             // Replies from the sim side, after every call queued before it.
             sim.post(move |g| {
+                // Before `errors`, which a failing hook adds to.
+                let pointing_at = if with_model { g.pointing_at() } else { None };
                 let _ = response.send(RuntimeState {
                     // Recorded steps (what `/rewind` takes) where the game
                     // records history; else the shell's tick count.
@@ -1270,6 +1272,7 @@ fn service_debug_request(
                     link,
                     mirror: None,
                     invariant: g.invariant_violation(),
+                    pointing_at,
                 });
             });
         }
@@ -2380,9 +2383,11 @@ pub fn android_main(app: AndroidApp) {
                 }
             }
             let (frame, tts) = (debug.frame_count, clock.current_tts());
+            // The frame and the game's target from one sim call: the model
+            // `pointingAt` reads is the one `frame` names.
             let capsule = |asked| {
-                let frame = sim.call(|g| g.state_frame()).unwrap_or(frame);
-                voice::capsule(frame, tts.into(), sample, asked)
+                let (state_frame, pointing_at) = sim.call(|g| (g.state_frame(), g.pointing_at()));
+                voice::capsule(state_frame.unwrap_or(frame), tts.into(), sample, pointing_at, asked)
             };
             // Not while the pairing panel hides the toast.
             let armed = client.paired() && pairing.is_none();

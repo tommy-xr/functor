@@ -199,6 +199,11 @@ but not linked, holding shows "Not connected to a desktop".
   and opens the microphone when the composer asks, with the same toast. The
   words go to the desktop's draft, not to a request. Holding to talk, or
   taking the headset off, drops the composer's recording.
+- Each clip carries a capsule: the frame, game time, head and grip poses,
+  and, when the game defines `pointingAt(model) => Option.t<string>`, its
+  answer (`"panel:tasks"`, cut to 256 bytes), read from the same sim call as
+  the frame when the hold starts. A failing hook sends none; its error is
+  in `/state.errors`.
 - `/state.link.voice` reports the toast. `npm run test:quest-voice` drives it
   on an attached Quest against a stub desktop, with injected presses (under
   `debug.functor.pair_input`): first with a 440 Hz test tone instead of the

@@ -549,9 +549,16 @@ fn refusal(stage: &VoiceStage) -> String {
 }
 
 /// What the user was looking at as they started speaking: the frame (as
-/// `/state` numbers it), game time, and head and grip poses (as
-/// `/state.input.xr` reports them); `asked`, the desktop's ask it answers.
-pub fn capsule(frame: u64, tts: f64, xr: Option<&XrInputSnapshot>, asked: Option<u64>) -> String {
+/// `/state` numbers it), game time, head and grip poses (as
+/// `/state.input.xr` reports them), and the game's `pointingAt` answer;
+/// `asked`, the desktop's ask it answers.
+pub fn capsule(
+    frame: u64,
+    tts: f64,
+    xr: Option<&XrInputSnapshot>,
+    pointing_at: Option<String>,
+    asked: Option<u64>,
+) -> String {
     let pose = |p: Option<TrackingPose>| {
         p.map(|p| Pose {
             position: p.position,
@@ -564,8 +571,8 @@ pub fn capsule(frame: u64, tts: f64, xr: Option<&XrInputSnapshot>, asked: Option
         head: pose(xr.and_then(|x| x.head)),
         left: pose(xr.and_then(|x| x.left.grip)),
         right: pose(xr.and_then(|x| x.right.grip)),
+        pointing_at,
         asked,
-        ..Capsule::default()
     }
     .to_json()
 }

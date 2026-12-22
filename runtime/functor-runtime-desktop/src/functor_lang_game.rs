@@ -2071,6 +2071,17 @@ impl Game for FunctorLangGame {
         functor_runtime_common::functor_lang_prelude::value_to_json(&self.model)
     }
 
+    fn pointing_at(&mut self) -> Option<String> {
+        let frame = self.recorder.shown_frame();
+        functor_runtime_common::functor_lang_producer::pointing_at(
+            &self.session,
+            &self.names,
+            &self.model,
+            frame,
+            &mut self.reporter,
+        )
+    }
+
     fn model_revision(&self) -> u64 {
         self.model_revision
     }

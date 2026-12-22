@@ -977,7 +977,14 @@ mirror?: MirrorState,
  * clears it; a branch or rewind before its frame drops it and re-arms.
  * Omitted without one.
  */
-invariant?: InvariantViolation, };
+invariant?: InvariantViolation, 
+/**
+ * The game's `pointingAt(model)` answer for the model shown (v60): what
+ * the user points at, by the game's name for it, at most
+ * [`crate::functor_lang_producer::MAX_POINTING_AT`] bytes. Omitted
+ * without the hook, when it answers `None`, and under `?model=0`.
+ */
+pointing_at?: string, };
 
 /**
  * One rendered view. Desktop reports one `main` view; stereo XR reports one

@@ -701,7 +701,9 @@ value `config` doesn't use"
             config: names.config,
             loading: names.loading,
         };
-        Ok(functor_lang::reads::phase_errors(&project.module, &types, &entry))
+        let mut errors = functor_lang::reads::phase_errors(&project.module, &types, &entry);
+        errors.extend(pointing_at_error(project, &types, names.pointing_at));
+        Ok(errors)
     }
 
     /// The successful-build tail: report what loaded.
@@ -3087,6 +3089,27 @@ pub fn warn_unsupported(
     }
 }
 
+/// A `pointingAt` hook whose inferred type is not `(model) => Option.t<string>`.
+/// The runtime checks only `init`'s answer, so this catches what inference
+/// knows; an answer read off the unannotated model is a type variable here.
+fn pointing_at_error(
+    project: &functor_lang::project::Project,
+    types: &functor_lang::ExprTypes,
+    name: &str,
+) -> Option<functor_lang::CheckError> {
+    use functor_lang::types::{compatible, Type};
+    let def = project.module.defs.iter().find(|def| def.name == name)?;
+    let found = types.expr(def.value.id)?;
+    let hook = Type::Fn(
+        vec![Type::Unknown],
+        Box::new(Type::Variant("Option.t".to_string(), vec![Type::String])),
+    );
+    (!compatible(found, &hook)).then(|| functor_lang::CheckError {
+        message: format!("`{name}` must be (model) => Option.t<string>, is {found}"),
+        span: def.span,
+    })
+}
+
 /// Emit a diagnostic at a project-wide offset, with its source line for the
 /// caret (already in memory: no extra IO).
 fn emit_at(project: &functor_lang::project::Project, offset: usize, severity: Severity, message: String) {
@@ -4033,6 +4056,49 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
             .unwrap_err()
             .to_string();
         assert!(err.contains("Server.tick"), "{err}");
+    }
+
+    /// `build`'s typecheck refuses a `pointingAt` that can't be
+    /// `(model) => Option.t<string>`, at the top level or in a module role.
+    #[test]
+    fn pointing_at_must_answer_an_optional_string() {
+        let single = FunctorLangConfig {
+            entries: FunctorLangEntries::Single("game.fun".to_string()),
+            mouse_capture: Ok(None),
+            cursor: None,
+        }
+        .select(None)
+        .unwrap();
+        let errors = |hook: &str| {
+            let src = format!("{}let pointingAt = {hook}\n", MODULE_ROLE_SRC);
+            let (_, project) = loaded_project("pointing-at", &src);
+            single
+                .check(&project)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.message)
+                .collect::<Vec<_>>()
+        };
+        assert!(errors("(m) => Option.Some(\"panel:tasks\")").is_empty());
+        assert!(errors("(m) => Option.None").is_empty());
+        // Read off the model, the answer's type is unknown until load.
+        assert!(errors("(m) => Option.Some(m.n)").is_empty());
+        let wrong = errors("(m) => Option.Some(1.0)");
+        assert_eq!(
+            wrong,
+            ["`pointingAt` must be (model) => Option.t<string>, is ('k) => Option.t<float>"],
+        );
+        assert_eq!(errors("(m) => \"crate\"").len(), 1);
+        assert_eq!(errors("(m, x) => Option.None").len(), 1);
+        assert_eq!(errors("42.0").len(), 1);
+        // A module role's hook is its block's member.
+        let src = MODULE_ROLE_SRC.replace(
+            "let init = { n: 1.0 }\n",
+            "let init = { n: 1.0 }\nlet pointingAt = (m) => Option.Some(1.0)\n",
+        );
+        let (_, project) = loaded_project("pointing-at-module", &src);
+        let errors = module_role("Server").check(&project).unwrap();
+        assert!(errors[0].message.contains("`Server.pointingAt` must be"), "{:?}", errors[0].message);
     }
 
     /// An unknown block name names the role and lists what the file declares.

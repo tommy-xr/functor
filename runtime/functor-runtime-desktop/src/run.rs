@@ -1552,6 +1552,8 @@ fn service_debug_request(
             let reload = reload.state(Instant::now());
             let annotate = failure_recorder.annotate();
             sim.post(move |g| {
+                // Before `errors`, which a failing hook adds to.
+                let pointing_at = if with_model { g.pointing_at() } else { None };
                 let _ = resp.send(debug_server::RuntimeState {
                     // Recorded steps (what `/rewind` takes) where the game
                     // records history; else the shell's tick count.
@@ -1613,6 +1615,7 @@ fn service_debug_request(
                     link: None,
                     mirror: g.mirror_state(),
                     invariant: annotate(g.invariant_failures(), g.invariant_violation()),
+                    pointing_at,
                 });
             });
         }

@@ -2,7 +2,8 @@
 //! real binary, headless: a push whose `tick` reads a field the kept model
 //! lacks fails every step, and `/state` says so; a fix clears it, and a file
 //! edit's reload or a load is no push's. `POST /reset` recovers such a game
-//! from its new `init`.
+//! from its new `init`. `/state.pointing_at` carries the game's `pointingAt`
+//! answer, and a failing hook is a step error that fails no step.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -203,4 +204,35 @@ fn reset_recovers_a_model_a_reload_outgrew() {
     let s = full_state(port);
     assert_eq!(s["errors"]["failing"], false, "{}", s["errors"]);
     assert_eq!(s["model"]["scroll"], 2.0, "{}", s["model"]);
+}
+
+#[test]
+fn state_reports_what_the_game_points_at() {
+    let (_session, port) = launch("pointing-at");
+    http(port, "POST", "/time", r#"{"type":"set","tts":0}"#);
+    step(port, 1);
+    assert!(full_state(port).get("pointing_at").is_none(), "no hook");
+
+    let pointing = format!(
+        "{GAME}let pointingAt = (model) => if model.spin > 0.0 then Option.Some(\"panel:tasks\") \
+else Option.None\n"
+    );
+    push(port, &pointing);
+    step(port, 1);
+    assert_eq!(full_state(port)["pointing_at"], "panel:tasks");
+    assert!(state(port).get("pointing_at").is_none(), "?model=0 skips it");
+
+    // The kept model has no `name`: the hook fails, and says so.
+    let failing = GAME
+        .replace("{ spin: 0.0 }", "{ spin: 0.0, name: \"panel:tasks\" }")
+        .replace("{ spin: model.spin + dt }", "{ model with spin: model.spin + dt }")
+        + "let pointingAt = (model) => Option.Some(model.name)\n";
+    push(port, &failing);
+    step(port, 1);
+    let s = full_state(port);
+    assert!(s.get("pointing_at").is_none(), "{s}");
+    assert_eq!(s["errors"]["failing"], false, "reading fails no step: {}", s["errors"]);
+    let error = &s["errors"]["last"][0];
+    assert_eq!(error["entry"], "pointingAt", "{}", s["errors"]);
+    assert!(error["message"].as_str().unwrap().contains("name"), "{error}");
 }
