@@ -34,8 +34,11 @@ let update = (m: Model, msg: Msg) =>
   | Reset => init
   | SetSpeed(v) => { m with speed: v }
   | SetName(s) => { m with name: s }
-  // No affordability guard needed: a disabled button's clicks never arrive.
-  | Buy => { m with count: m.count - price, owned: m.owned + 1.0 }
+  // Still guarded: two clicks before the next frame both pass the view that
+  // showed Buy enabled.
+  | Buy =>
+    if m.count >= price then { m with count: m.count - price, owned: m.owned + 1.0 }
+    else m
 
 let tick = (m: Model, dt, tts) => m
 

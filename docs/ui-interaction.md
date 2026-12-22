@@ -127,8 +127,13 @@ game's perspective this is fully Elm-controlled.
   table with `Disabled`. An event for a disabled slot is refused with a
   one-time `[functor-lang] … refused: the widget is disabled` line, whatever
   its source: a click, `POST /input`/`uiClick`, or a replay (which rebuilds
-  the table from the same `ui(model)`). So `update` needs no affordability
-  guard. The next frame's `ui(model)` re-enables by not wrapping;
+  the table from the same `ui(model)`). The check is against the view the
+  event addressed — the last one rendered — so it is a UI rule, not a model
+  invariant: two clicks before the next frame both pass, and `update` should
+  still enforce its own rules (the showcase's `Buy` re-checks the price).
+  The table is per slot, so disabling one use of a widget value built once
+  and placed twice refuses both; build widgets inside `ui`.
+  The next frame's `ui(model)` re-enables by not wrapping;
   `Ui.disabled(false, v)` is `v` itself. Named for the deviation, like the
   HTML attribute: the condition at a call site is usually the blocking one.
 

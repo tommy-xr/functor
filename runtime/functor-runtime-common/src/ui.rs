@@ -142,6 +142,17 @@ impl View {
             View::Empty | View::Text { .. } | View::Progress { .. } => {}
         }
     }
+
+    /// Whether the subtree holds any widget — disabled ones included: their
+    /// events still resolve by slot (dispatch refuses them), and they still
+    /// absorb clicks. The shells run lockstep while one shows, and a Panel's
+    /// egui `Area` is interactable only then, so a pure-text HUD keeps
+    /// letting clicks through (to a free-look recapture).
+    pub fn has_widgets(&self) -> bool {
+        let mut any = false;
+        self.for_each_slot(&mut |_| any = true);
+        any
+    }
 }
 
 /// An interaction the shell detected on an interactive [`View`] widget,
@@ -175,20 +186,6 @@ const UI_FONT_SIZE: f32 = 14.0;
 const PROGRESS_WIDTH: f32 = 160.0;
 /// Inset of an anchored panel from the screen edge, in points.
 const MARGIN: f32 = 10.0;
-
-/// Whether the subtree holds any interactive widget — a Panel's egui `Area`
-/// is interactable only then, so a pure-text HUD keeps letting clicks
-/// through (a click over it still recaptures the cursor for free-look).
-fn contains_interactive(view: &View) -> bool {
-    match view {
-        View::Empty | View::Text { .. } | View::Progress { .. } => false,
-        View::Column(items) | View::Row(items) => items.iter().any(contains_interactive),
-        // A disabled widget still absorbs its clicks, so a click on greyed
-        // "Buy" doesn't fall through to a free-look recapture.
-        View::Panel { child, .. } | View::Disabled(child) => contains_interactive(child),
-        View::Button { .. } | View::Slider { .. } | View::TextInput { .. } => true,
-    }
-}
 
 /// A keyboard event for the game-UI pass, in shell-neutral vocabulary — the
 /// shells collect these while egui wants the keyboard (a text input is
@@ -343,7 +340,7 @@ fn render_view(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState) {
             let ctx = ui.ctx().clone();
             egui::Area::new(state.salt.with(("functor_ui_panel", anchor_id(*anchor))))
                 .anchor(align, offset)
-                .interactable(contains_interactive(child))
+                .interactable(child.has_widgets())
                 .show(&ctx, |ui| {
                     if state.disabled {
                         ui.disable();
@@ -450,7 +447,7 @@ fn render_root(ui: &mut egui::Ui, view: &View, state: &mut UiFrameState, allow_i
             let ctx = ui.ctx().clone();
             egui::Area::new(state.salt.with("functor_ui_root"))
                 .anchor(egui::Align2::LEFT_TOP, egui::vec2(MARGIN, MARGIN))
-                .interactable(allow_interaction && contains_interactive(other))
+                .interactable(allow_interaction && other.has_widgets())
                 .show(&ctx, |ui| render_view(ui, other, state));
         }
     }

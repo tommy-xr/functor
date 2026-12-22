@@ -60,7 +60,9 @@ let textInput : (string, 'tagger) => view
 /// `Ui.button("Buy", Buy) |> Ui.disabled(model.gold < price)` greys the
 /// button out AND refuses its events: a disabled widget delivers no message,
 /// whether clicked, injected with `POST /input`, or replayed. It covers the
-/// whole subtree (a row, a panel); `false` returns the view unchanged.
+/// whole subtree (a row, a panel); `false` returns the view unchanged. Events
+/// are checked against the last rendered view, so `update` should still
+/// guard: two clicks before the next frame both pass.
 let disabled : (bool, view) => view
 /// Create a horizontal progress meter (160pt wide) filled to `fraction`.
 ///

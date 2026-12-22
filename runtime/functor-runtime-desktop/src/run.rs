@@ -4636,7 +4636,7 @@ Escape again to quit"
             let mut primary_edged = false;
             let overlay_shown = scrubber_visible
                 || snapshot.webview_html.is_some()
-                || functor_runtime_common::sim_driver::has_widgets(&snapshot.ui);
+                || snapshot.ui.has_widgets();
             // Whether `/stream` has this frame.
             let mut streamed = false;
             // When this frame began waiting below.
@@ -4952,7 +4952,7 @@ Escape again to quit"
                         && scene_context.fusion_inline())
                     // Widget events must resolve against the view shown.
                     || snapshot.webview_html.is_some()
-                    || functor_runtime_common::sim_driver::has_widgets(&snapshot.ui)
+                    || snapshot.ui.has_widgets()
                     // A debug driver reading /state then /scene or /capture
                     // must see the same frame.
                     || debug_active
