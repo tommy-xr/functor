@@ -330,7 +330,7 @@ let planter = (fr: Frame, u: float, d: float, y: float, len: float, seed: float)
     skinned: [(p(0.05 - h, h - 0.05, 0.5, 0.82, 0.05, 0.55), leafy(g)), (p(0.15 - h, h - 0.15, 0.82, 0.9, 0.12, 0.48), leafy(g))],
     solid: [p(0.0 - h, h, 0.0, 0.9, 0.0, 0.6)] }
 // A street tree in a grate: a trunk and a crown of leafy boxes, a core with
-// smaller ones pushed out of its sides and top by `seed`, so no two match.
+// smaller ones pushed out of its sides and top by `seed`.
 let tree = (fr: Frame, u: float, d: float, y: float, seed: float): Props =>
   let p = partIn(fr, u, d, y) in
   let g = pick(noise(seed), leafGreens) in

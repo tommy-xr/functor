@@ -1,8 +1,8 @@
 // The towns' road paint, drawn with the ground (game.fun): a zebra
 // crosswalk over each arm of every crossroads, landing on the corners' kerb
 // ramps (streetscape.fun), and a dashed centre line down each street; the
-// suburb's frontage. A lit instanced cube per town (and the suburb's
-// paving): a draw or two.
+// suburb's frontage. A lit instanced cube, one draw, per town (and the
+// suburb's turf and paving: three).
 
 let box = Exterior.box
 let paintWhite = Building.rgb(196.0, 196.0, 186.0)
