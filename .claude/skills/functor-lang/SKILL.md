@@ -679,7 +679,7 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
   Edges are both bounds, plus `0.0` inside the range.
   `Gen.list(maxLength, item)` draws lists from any generator, nested ones
   included: `Gen.int(0.0, 9.0) |> Gen.list(8.0)`. Edges are `[]`, each item edge
-  alone, and one repeated to full length.
+  alone, and the first repeated to full length.
 - List binders multiply the cases: each element runs against every gen case
   (at most 100,000 list combinations — use a `Gen.t` for bigger domains). An
   EMPTY list means no cases, so the expect passes vacuously.
