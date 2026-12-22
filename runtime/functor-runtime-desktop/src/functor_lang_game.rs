@@ -1698,6 +1698,17 @@ impl Game for FunctorLangGame {
         )
     }
 
+    fn recorded_frames(&self, picks: &[u64]) -> Vec<(u64, Frame, FrameTime)> {
+        functor_runtime_common::functor_lang_producer::recorded_frames(
+            &self.session,
+            &self.names,
+            &self.recorder,
+            &self.physics_rt,
+            self.has_physics,
+            picks,
+        )
+    }
+
     /// Non-destructive scrub — the shared [`FrameCtx::seek_scene_to`]
     /// (docs/time-travel.md T3): restore model + world for display without
     /// truncating, so the draggable bar can seek back and forth.
@@ -4646,6 +4657,11 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
             game.tick(FrameTime { tts, dts: SUB_DT });
             game.render(FrameTime { tts, dts: SUB_DT });
         }
+
+        // Exact picks keep their numbers; one past the recording is left out.
+        let numbers: Vec<u64> =
+            game.recorded_frames(&[1_000, 2, 1]).iter().map(|(frame, ..)| *frame).collect();
+        assert_eq!(numbers, [2, 1]);
 
         let past = game.history_frames(3, 2.0 / 60.0);
         assert_eq!(past.len(), 3, "the prefixed role's past must reconstruct");

@@ -304,7 +304,10 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 58 adds `POST /reset`: the running program starts over from its `init`,
 /// as a `/load-project` of the same files would. A pre-v58 runtime answers
 /// 404.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 58;
+///
+/// 59 adds `invariant.gif`: the GIF of the steps up to the failure.
+/// Additive: an earlier runtime omits it.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 59;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -363,7 +366,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/state",
-        description: "runtime state JSON: frame, rendered_frames (frames rendered and submitted; advances while paused, except in a paused hidden session with nothing to change its picture), tts, pending_steps (queued clock steps not yet run), clock (paused, paused_by — agent | user | start | invariant, omitted when nobody was named — the recorded window {oldest, newest} numbered as frame, its generation, program_revision), model_revision (model replacements so far — the version label for a networked model, since pause freezes the clock and not the network), pending_net (inbound network events accepted but not yet delivered to the game), viewport, views, input snapshot (held_keys + mouse position/logical surface/buttons + optional xr/gamepad/touch), model (structured lossy JSON view of the model), model_debug (Rust Debug text), invariant ({frame, recorded, message}: the latest settled invariant failure and the frame it was observed in; it paused the clock unless already pinned; omitted without one); ?model=0 leaves model null and model_debug empty, for a cheap poll",
+        description: "runtime state JSON: frame, rendered_frames (frames rendered and submitted; advances while paused, except in a paused hidden session with nothing to change its picture), tts, pending_steps (queued clock steps not yet run), clock (paused, paused_by — agent | user | start | invariant, omitted when nobody was named — the recorded window {oldest, newest} numbered as frame, its generation, program_revision), model_revision (model replacements so far — the version label for a networked model, since pause freezes the clock and not the network), pending_net (inbound network events accepted but not yet delivered to the game), viewport, views, input snapshot (held_keys + mouse position/logical surface/buttons + optional xr/gamepad/touch), model (structured lossy JSON view of the model), model_debug (Rust Debug text), invariant ({frame, recorded, message, gif?}: the latest settled invariant failure and the frame it was observed in; it paused the clock unless already pinned; omitted without one); ?model=0 leaves model null and model_debug empty, for a cheap poll",
     },
     DebugRoute {
         method: "GET",
@@ -789,6 +792,12 @@ pub struct InvariantViolation {
     pub recorded: bool,
     /// The report: the failing model, or the hook's error.
     pub message: String,
+    /// The GIF of the steps up to the failure, once written (v58): a path on
+    /// the runtime's machine, its PNG of the failing frame beside it.
+    /// Desktop, with a window (`--hidden` counts), when `recorded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub gif: Option<String>,
 }
 
 /// `GET /mirror`: the frame on screen and the view it was drawn from.
@@ -2202,6 +2211,7 @@ mod tests {
                 frame: 40,
                 recorded: true,
                 message: "`invariant` failed — model: { hp: -1 }".into(),
+                gif: None,
             }),
         };
 

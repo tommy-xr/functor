@@ -619,6 +619,13 @@ pub trait GameProducer {
         Vec::new()
     }
 
+    /// Redraw exactly the recorded scene frames `picks`, newest first, as
+    /// [`Self::history_frames`] does, each with its number. Frames that can't
+    /// be redrawn are left out.
+    fn recorded_frames(&self, _picks: &[u64]) -> Vec<(u64, crate::Frame, crate::FrameTime)> {
+        Vec::new()
+    }
+
     /// Seek the whole scene to a rendered frame for DISPLAY, WITHOUT branching
     /// (docs/time-travel.md T3, the draggable scrubber): restore model + world
     /// so the user can scrub back and forth freely while paused. The future is
