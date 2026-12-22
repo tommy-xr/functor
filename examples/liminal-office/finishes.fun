@@ -34,8 +34,14 @@ let shingles = finishOf("shingles", 1.12)
 
 // Sidewalks: 1.5 m concrete slabs in sawn joints (streetscape.fun).
 let paving = finishOf("paving", 3.0)
+// Roads and parking lots: worn, cracked asphalt.
+let asphalt = finishOf("asphalt", 7.0)
+// Trees' and hedges' leaves.
+let foliage = finishOf("foliage", 1.6)
+// Lawns.
+let turf = finishOf("turf", 3.0)
 
-let all = [precast, curtain, stucco, tiles, roofing, splitface, fascia, clapboard, shingles, paving]
+let all = [precast, curtain, stucco, tiles, roofing, splitface, fascia, clapboard, shingles, paving, asphalt, foliage, turf]
 
 let on = (f: Finish, tint: Color.t): Surface => { finish: f, tint: tint }
 

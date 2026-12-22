@@ -89,11 +89,9 @@ let frontage: (List<(Exterior.Box, Color.t)>, List<(Exterior.Box, Finishes.Surfa
     (List.nth(2.0 * k, runs) |> Option.defaultValue(0.0), List.nth(2.0 * k + 1.0, runs) |> Option.defaultValue(0.0))) in
   let layer = (d0: float, d1: float, y1: float): List<Exterior.Box> =>
     Suburb.outward |> List.concatMap((u) => spans |> List.map((e) => let (a0, a1) = e in boxOn(u, a0, a1, d0, d1, Streetscape.road, y1))) in
-  (List.flatten([
-     layer(r, r + Streetscape.curb, Exterior.street + 0.12) |> List.map((b) => (b, Streetscape.curbGrey)),
-     layer(r + Streetscape.curb, r + 1.4, Exterior.street) |> List.map((b) => (b, HouseExterior.lawn)),
-   ]),
-   layer(r + 1.4, fence - 0.3, walkTop) |> List.map((b) => (b, Streetscape.paving)))
+  (layer(r, r + Streetscape.curb, Exterior.street + 0.12) |> List.map((b) => (b, Streetscape.curbGrey)),
+   List.append(layer(r + Streetscape.curb, r + 1.4, Exterior.street) |> List.map((b) => (b, HouseExterior.lawn)),
+     layer(r + 1.4, fence - 0.3, walkTop) |> List.map((b) => (b, Streetscape.paving))))
 
 let paintOf = (boxes: List<(Exterior.Box, Color.t)>): Scene.t => Exterior.instancedOf(boxes)
 let suburbPaint: Scene.t =

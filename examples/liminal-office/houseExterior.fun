@@ -13,7 +13,7 @@ type Look = { siding: Color.t, trim: Color.t, roof: Color.t }
 let ochre = { siding: rgb(124.0, 108.0, 76.0), trim: rgb(190.0, 186.0, 176.0), roof: rgb(70.0, 54.0, 48.0) }
 let magenta = { siding: rgb(132.0, 96.0, 110.0), trim: rgb(196.0, 190.0, 186.0), roof: rgb(60.0, 54.0, 70.0) }
 
-let lawn = rgb(72.0, 96.0, 54.0)
+let lawn = Finishes.on(Finishes.turf, rgb(86.0, 114.0, 64.0))
 let paving = rgb(132.0, 126.0, 118.0)
 let chairWood = rgb(70.0, 50.0, 36.0)
 
@@ -129,18 +129,18 @@ let streetOf = (l: Layout, look: Look): Exterior.Street =>
   let posts = postsOf(l) in
   let chairs = chairsOf(l) in
   let extra = List.flatten([
-    lawnsOf(l) |> List.map((b) => (b, lawn)),
     [(pathOf(l), paving)],
     picketsOf(l) |> List.map((b) => (b, look.trim)),
     posts |> List.map((b) => (b, look.trim)),
     chairs |> List.concatMap((c) => let (x, cz) = c in chairAt(x, cz)) |> List.map((b) => (b, chairWood)),
   ]) in
   let lit = List.flatten([
-    [(porchRoof, look.siding), (base.apronBox, Exterior.apronGrey)],
+    [(porchRoof, look.siding)],
     base.postBoxes |> List.map((b) => (b, Exterior.postGrey)),
     extra,
   ]) in
-  let skinned = base.facadeBoxes |> List.map((b) => (b, wall)) in
+  let lawns = lawnsOf(l) |> List.map((b) => (b, lawn)) in
+  let skinned = List.append(List.append([(base.apronBox, Exterior.apronPaving)], lawns), base.facadeBoxes |> List.map((b) => (b, wall))) in
   let gables = [(gableBoxOf(l), Finishes.on(Finishes.shingles, look.roof))] in
   let shades = List.append(base.shadeBoxes, porchLightsOf(l)) in
   { base with
@@ -154,4 +154,5 @@ let streetOf = (l: Layout, look: Look): Exterior.Street =>
     lampShades: shades |> List.map(Exterior.slabOf) |> Scene.group,
     siding: look.siding,
     extraBoxes: extra,
+    extraSkinned: lawns,
     gables: gables }
