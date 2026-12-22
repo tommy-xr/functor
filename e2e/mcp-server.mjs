@@ -148,6 +148,10 @@ try {
     typeof launched.protocol_version === "number",
     `the child answered discovery, reporting protocol v${launched.protocol_version}`,
   );
+  check(
+    launched.port > 0 && launched.url === `http://127.0.0.1:${launched.port}`,
+    `the session is on the port the child reported binding with --debug-port 0 (${launched.url})`,
+  );
   check(launched.discovery === undefined, "the ~2 KB endpoint index is not repeated on every launch (pass discovery: true for it)");
   check(launched.owned === true, "the session is owned (this server spawned it)");
 
