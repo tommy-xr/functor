@@ -8,7 +8,8 @@ type t = host
 ///
 /// Up is world `+Y`, and screen-right is `forward × up`: looking down `+Z`,
 /// world `+X` is on the LEFT of the screen; looking down `-Z`, on the right.
-/// Clip planes default to 0.1 / 100; set them with `clip`.
+/// Clip planes default to 0.1 / 100; set them with `clip`. For another field
+/// of view or up, aim `fromPose` at the target instead.
 let lookAt : (Vec3.t, Vec3.t) => t
 /// Create a first-person camera from position, yaw, pitch, and vertical field
 /// of view.
@@ -52,6 +53,16 @@ let mapTrackedPose : (t, Input.pose) => mappedPose
 ///
 /// ```functor
 /// let scope = Camera3D.fromPose(aim, Angle.degrees(6.0)) |> Camera3D.clip(1.0, 700.0)
+/// ```
+///
+/// It is also the target camera with its own field of view and up: aim
+/// `forward` from the eye at the target, and roll by turning `up` about it.
+/// An orientation kept as a `Quat` gives its pose with `Quat.toMappedPose`.
+///
+/// ```functor
+/// let aim = { x: target.x - eye.x, y: target.y - eye.y, z: target.z - eye.z }
+/// let up = Quat.rotate(Quat.axisAngle(aim, roll), { x: 0.0, y: 1.0, z: 0.0 })
+/// let shot = Camera3D.fromPose({ position: eye, forward: aim, up: up }, Angle.degrees(30.0))
 /// ```
 let fromPose : (mappedPose, Angle.t) => t
 

@@ -10,11 +10,11 @@ let rest = Game.rest
 // A standing head (`Hips.headAt`): the pelvis is under the neck, at
 // (0, 1.49 × 0.62, 0.09), and the slots at their offsets from it.
 let root = Hips.rootOf(Hips.headAt(0.0, 0.0))
-let slotAt = (s: Slots.Slot): Input.point3 => Quat.add(root, s.offset.position)
+let slotAt = (s: Slots.Slot): Input.point3 => Point.add(root, s.offset.position)
 let rightHolster = slotAt(Slots.rightHolster)
 let leftHolster = slotAt(Slots.leftHolster)
 let pouch = slotAt(Slots.pouch)
-let off = (p: Input.point3, x: float, y: float, z: float) => Quat.add(p, Quat.v3(x, y, z))
+let off = (p: Input.point3, x: float, y: float, z: float) => Point.add(p, Point.v3(x, y, z))
 
 /// One step's input: the head turned `turn` degrees, and both hands.
 type Step = { turn: float, l: Input.controller, r: Input.controller }
@@ -66,8 +66,8 @@ let tour = play(start, List.flatten([
   takeBrick,
   [hands(away, closedAt(rightHolster)),
    hands(away, openAt(rightHolster)),                                  // 4: stored
-   hands(openAt(off(rightHolster, -0.02, 0.0, 0.0)), openAt(Quat.v3(0.3, 1.0, -0.3))),
-   hands(closedAt(off(rightHolster, -0.02, 0.0, 0.0)), openAt(Quat.v3(0.3, 1.0, -0.3))),   // 6: retrieved
+   hands(openAt(off(rightHolster, -0.02, 0.0, 0.0)), openAt(Point.v3(0.3, 1.0, -0.3))),
+   hands(closedAt(off(rightHolster, -0.02, 0.0, 0.0)), openAt(Point.v3(0.3, 1.0, -0.3))),   // 6: retrieved
    hands(closedAt(off(rightHolster, -0.02, 0.0, 0.0)), openAt(rightHolster)),
    hands(closedAt(off(rightHolster, -0.02, 0.0, 0.0)), closedAt(rightHolster)),            // 8: handed off
    hands(openAt(off(rightHolster, -0.02, 0.0, 0.0)), closedAt(leftHolster)),
@@ -127,7 +127,7 @@ expect (
   let m = last(play(start, List.flatten([
     takeBoth,
     [hands(closedAt(bottleBase), closedAt(rightHolster)), hands(closedAt(bottleBase), openAt(rightHolster)),
-     hands(closedAt(rightHolster), openAt(Quat.v3(0.3, 1.0, -0.3))), hands(openAt(rightHolster), openAt(Quat.v3(0.3, 1.0, -0.3)))],
+     hands(closedAt(rightHolster), openAt(Point.v3(0.3, 1.0, -0.3))), hands(openAt(rightHolster), openAt(Point.v3(0.3, 1.0, -0.3)))],
   ]))) in
   slotOf(m, Props.Brick) == Option.Some(Slots.rightHolster.id) && slotOf(m, Props.Bottle) == Option.None
     && Game.releaseOf(m, Props.Bottle, Game.Drop) && conserved(m)
@@ -161,7 +161,7 @@ expect (
     takeBrick,
     [hands(openAt(off(rightHolster, -0.03, 0.0, 0.0)), closedAt(rightHolster)),
      hands(closedAt(off(rightHolster, -0.03, 0.0, 0.0)), openAt(rightHolster)),
-     hands(closedAt(off(rightHolster, -0.03, 0.0, 0.0)), openAt(Quat.v3(0.3, 1.0, -0.3)))],
+     hands(closedAt(off(rightHolster, -0.03, 0.0, 0.0)), openAt(Point.v3(0.3, 1.0, -0.3)))],
   ])) in
   slotOf(last(ms), Props.Brick) == Option.Some(Slots.rightHolster.id) && Option.isNone(holder(last(ms), Props.Brick))
     && (ms |> List.all(conserved))
@@ -199,7 +199,7 @@ expect (
 // time (again as the holsters come back round them): turned a quarter turn,
 // they come round with the body.
 expect (
-  let hanging = (turn: float) => { turn: turn, l: openAt(Quat.v3(-0.25, 0.78, 0.08)), r: openAt(Quat.v3(0.25, 0.78, 0.08)) } in
+  let hanging = (turn: float) => { turn: turn, l: openAt(Point.v3(-0.25, 0.78, 0.08)), r: openAt(Point.v3(0.25, 0.78, 0.08)) } in
   let m = last(play(start, List.flatten([
     List.range(30.0) |> List.map((i) => hanging(3.0 * (i + 1.0))),
     List.range(330.0) |> List.map((i) => hanging(90.0)),
@@ -214,7 +214,7 @@ expect (
     List.range(150.0) |> List.map((i) => { turn: Math.min(90.0, 3.0 * (i + 1.0)), l: away, r: away }),
   ])) in
   let m = last(ms) in
-  let turned = Quat.add(Hips.rootOf(Hips.headAt(90.0, 0.0)), Quat.rotate(Quat.yaw(m.hips.yaw), Slots.rightHolster.offset.position)) in
+  let turned = Point.add(Hips.rootOf(Hips.headAt(90.0, 0.0)), Quat.rotate(Turn.yaw(m.hips.yaw), Slots.rightHolster.offset.position)) in
   Math.abs(m.hips.yaw - Math.pi / 2.0) < 0.05 && Hold.near3(prop(m, Props.Brick).pose.position, turned)
 )
 

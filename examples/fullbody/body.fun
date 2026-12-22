@@ -50,7 +50,7 @@ let init: State = {
   head: Option.None,
   yaw: 0.0,
   twist: 0.0,
-  root: Quat.v3(0.0, 0.0, 0.0),
+  root: Point.v3(0.0, 0.0, 0.0),
   neckRotation: Quat.identity,
   headRotation: Quat.identity,
   left: restHand,
@@ -78,7 +78,7 @@ let recenterTurn = degrees(45.0)
 
 /// Tracked (rig-local, -Z forward) to the solver's world: a half turn about Y.
 let toWorld = (p: Input.pose): Pose => {
-  position: Quat.v3(0.0 - p.position.x, p.position.y, 0.0 - p.position.z),
+  position: Point.v3(0.0 - p.position.x, p.position.y, 0.0 - p.position.z),
   rotation: { x: 0.0 - p.orientation.x, y: p.orientation.y, z: 0.0 - p.orientation.z, w: p.orientation.w }
 }
 
@@ -101,20 +101,20 @@ let fromXr = (calibrate: bool, xr: Input.xr): Sample => {
 /// The neck's world rotation: `Rig.neckBend` of the way from the chest
 /// (which takes the spine's share of the twist) to the head.
 let neckRotation = (yaw: float, twist: float, head: Input.quaternion): Input.quaternion =>
-  Quat.nlerp(Quat.yaw(yaw + List.sum(Rig.spineTwist) * twist), head, Rig.neckBend)
+  Quat.nlerp(head, Rig.neckBend, Turn.yaw(yaw + List.sum(Rig.spineTwist) * twist))
 
 /// The camera relative to the neck joint, for the head's and neck's world
 /// rotations: the forward kinematics the solver inverts to hang the body.
 let eyeOffset = (scale: float, neck: Input.quaternion, head: Input.quaternion): Input.point3 =>
-  Quat.add(
-    Quat.rotate(neck, Quat.scale(scale, Rig.headInNeck)),
-    Quat.rotate(head, Quat.add(Quat.scale(scale, Rig.eyeInHead), Quat.v3(0.0, 0.0, Rig.faceClearance))))
+  Point.add(
+    Quat.rotate(neck, Point.scale(scale, Rig.headInNeck)),
+    Quat.rotate(head, Point.add(Point.scale(scale, Rig.eyeInHead), Point.v3(0.0, 0.0, Rig.faceClearance))))
 
 /// The headset of a standing person `scale` times the rig's size, chest
 /// facing +Z from the origin, head turned by `head`: the pose the solver
 /// hangs the body from, run forwards (for fixtures and tests).
 let headFor = (scale: float, head: Input.quaternion): Pose => {
-  position: Quat.add(Quat.scale(scale, Rig.neck), eyeOffset(scale, neckRotation(0.0, 0.0, head), head)),
+  position: Point.add(Point.scale(scale, Rig.neck), eyeOffset(scale, neckRotation(0.0, 0.0, head), head)),
   rotation: head
 }
 
@@ -122,42 +122,42 @@ let headFor = (scale: float, head: Input.quaternion): Pose => {
 /// the head's pitch, so looking down calibrates the same as looking ahead.
 let scaleFor = (head: Pose, neck: Input.quaternion): float =>
   let fixed = eyeOffset(0.0, neck, head.rotation) in
-  let perScale = Quat.sub(eyeOffset(1.0, neck, head.rotation), fixed) in
+  let perScale = Point.sub(eyeOffset(1.0, neck, head.rotation), fixed) in
   Math.clamp(0.5, 1.5, (head.position.y - fixed.y) / (Rig.neck.y + perScale.y))
 
 /// The hips' heading chases the head's at `turnRate` once it turns past the
 /// deadzone, drifts after it slowly inside it (so a glance barely moves them
 /// but they realign), and never trails it by more than `maxTwist`.
 let slewYaw = (yaw: float, heading: float, dt: float): float =>
-  let d = Quat.wrap(heading - yaw) in
+  let d = Turn.wrap(heading - yaw) in
   let rate = if Math.abs(d) > deadzone then turnRate else settleRate in
   let chased = yaw + Math.clamp(0.0 - rate * dt, rate * dt, d) in
-  let behind = Quat.wrap(heading - chased) in
-  if Math.abs(behind) > maxTwist then Quat.wrap(heading - Math.sign(behind) * maxTwist)
-  else Quat.wrap(chased)
+  let behind = Turn.wrap(heading - chased) in
+  if Math.abs(behind) > maxTwist then Turn.wrap(heading - Math.sign(behind) * maxTwist)
+  else Turn.wrap(chased)
 
 /// The hips' heading for a new head sample. The first one sets it; a head
 /// that jumps (a recentre moves the whole tracking space) turns the hips by
 /// the same amount, keeping the twist; otherwise they lag (`slewYaw`).
 let nextYaw = (s: State, head: Pose, fresh: bool, dt: float): float =>
-  let heading = Quat.heading(head.rotation) in
+  let heading = Turn.heading(head.rotation) in
   match s.head with
   | Option.None => heading
   | Option.Some(p) =>
-    let turned = Quat.wrap(heading - Quat.heading(p.rotation)) in
-    let jumped = fresh && (Quat.length(Quat.sub(head.position, p.position)) > recenterJump
+    let turned = Turn.wrap(heading - Turn.heading(p.rotation)) in
+    let jumped = fresh && (Point.length(Point.sub(head.position, p.position)) > recenterJump
       || Math.abs(turned) > recenterTurn) in
-    if jumped then Quat.wrap(s.yaw + turned) else slewYaw(s.yaw, heading, dt)
+    if jumped then Turn.wrap(s.yaw + turned) else slewYaw(s.yaw, heading, dt)
 
 let mixPose = (a: Pose, b: Pose, t: float): Pose =>
-  { position: Quat.lerp(a.position, b.position, t), rotation: Quat.nlerp(a.rotation, b.rotation, t) }
+  { position: Point.lerp(a.position, b.position, t), rotation: Quat.nlerp(b.rotation, t, a.rotation) }
 
 let stepHand = (side: Rig.Side, toModel: (Pose) => Pose, scale: float, dt: float, x: HandSample, h: Hand): Hand =>
   match x.grip with
   | Option.Some(g) =>
-    let rotation = Quat.mul(g.rotation, Rig.gripToWrist(side)) in
+    let rotation = Quat.multiply(g.rotation, Rig.gripToWrist(side)) in
     let live = toModel({
-      position: Quat.sub(g.position, Quat.rotate(rotation, Quat.scale(scale, Rig.gripInWrist(side)))),
+      position: Point.sub(g.position, Quat.rotate(rotation, Point.scale(scale, Rig.gripInWrist(side)))),
       rotation: rotation
     }) in
     // A hand seen for the first time is followed at once. A returning one
@@ -183,23 +183,23 @@ let step = (s: State, x: Sample, dt: float): State =>
   match head with
   | Option.None => { s with calibrateHeld: x.calibrate, clock: s.clock + dt }
   | Option.Some(h) =>
-    let heading = Quat.heading(h.rotation) in
+    let heading = Turn.heading(h.rotation) in
     let yaw = nextYaw(s, h, Option.isSome(x.head), dt) in
-    let twist = Quat.wrap(heading - yaw) in
+    let twist = Turn.wrap(heading - yaw) in
     let neck = neckRotation(yaw, twist, h.rotation) in
     // The first head at a standing height calibrates (not one still being
     // put on); a rising edge of `calibrate` always does.
     let standing = h.position.y > 1.0 && h.position.y < 2.3 in
     let calibrate = (x.calibrate && not s.calibrateHeld) || (standing && not s.calibrated) in
     let scale = if calibrate then scaleFor(h, neck) else s.scale in
-    let body = Quat.yaw(yaw) in
-    let unturn = Quat.conj(body) in
+    let body = Turn.yaw(yaw) in
+    let unturn = Quat.conjugate(body) in
     // Hang the body from the neck joint behind the eyes.
-    let neckAt = Quat.sub(h.position, eyeOffset(scale, neck, h.rotation)) in
-    let root = Quat.sub(neckAt, Quat.rotate(body, Quat.scale(scale, Rig.neckUnder(twist)))) in
+    let neckAt = Point.sub(h.position, eyeOffset(scale, neck, h.rotation)) in
+    let root = Point.sub(neckAt, Quat.rotate(body, Point.scale(scale, Rig.neckUnder(twist)))) in
     let toModel = (p: Pose): Pose => {
-      position: Quat.scale(1.0 / scale, Quat.rotate(unturn, Quat.sub(p.position, root))),
-      rotation: Quat.mul(unturn, p.rotation)
+      position: Point.scale(1.0 / scale, Quat.rotate(unturn, Point.sub(p.position, root))),
+      rotation: Quat.multiply(unturn, p.rotation)
     } in
     {
       scale: scale,
@@ -209,8 +209,8 @@ let step = (s: State, x: Sample, dt: float): State =>
       yaw: yaw,
       twist: twist,
       root: root,
-      neckRotation: Quat.mul(unturn, neck),
-      headRotation: Quat.mul(unturn, h.rotation),
+      neckRotation: Quat.multiply(unturn, neck),
+      headRotation: Quat.multiply(unturn, h.rotation),
       left: stepHand(Rig.Left, toModel, scale, dt, x.left, s.left),
       right: stepHand(Rig.Right, toModel, scale, dt, x.right, s.right),
       clock: s.clock + dt
@@ -237,7 +237,7 @@ let reachHand = (side: Rig.Side, h: Hand, anim: Anim.t): Anim.t =>
     let weight = Math.smoothstep(0.0, 1.0, h.blend) in
     let arm = Rig.arm(side) in
     curled
-      |> Anim.reach(arm.shoulder, arm.elbow, arm.wrist, Quat.toVec3(w.position), weight)
+      |> Anim.reach(arm.shoulder, arm.elbow, arm.wrist, Point.toVec3(w.position), weight)
       |> Anim.orient(arm.wrist, w.rotation, weight)
 
 /// The avatar's pose. Pure: the same state always gives the same pose.
@@ -252,11 +252,11 @@ let pose = (s: State): Anim.t =>
 
 /// Model space to the world.
 let toWorldPoint = (s: State, p: Input.point3): Input.point3 =>
-  Quat.add(s.root, Quat.rotate(Quat.yaw(s.yaw), Quat.scale(s.scale, p)))
+  Point.add(s.root, Quat.rotate(Turn.yaw(s.yaw), Point.scale(s.scale, p)))
 
 /// Place a model-space subtree (the avatar) in the world.
 let place = (s: State, scene: Scene.t): Scene.t =>
   scene
     |> Scene.scale(s.scale)
     |> Scene.rotateY(Angle.radians(s.yaw))
-    |> Scene.translate(Quat.toVec3(s.root))
+    |> Scene.translate(Point.toVec3(s.root))

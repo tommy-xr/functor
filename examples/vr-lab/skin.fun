@@ -35,7 +35,7 @@ let nameOf = (j: float): string => List.nth(j, Hand.names) |> Option.defaultValu
 // (The rotations are rounded to six places: normalized here.)
 let bind = (x: float, y: float, z: float, qx: float, qy: float, qz: float, qw: float): Input.pose =>
   let n = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw) in
-  Hold.at(Quat.v3(x, y, z), { x: qx / n, y: qy / n, z: qz / n, w: qw / n })
+  Hold.at(Point.v3(x, y, z), { x: qx / n, y: qy / n, z: qz / n, w: qw / n })
 
 let leftBind: List<Input.pose> = [
   bind(-0.037324, 0.055986, 0.008114, -0.500000, 0.500000, 0.500000, 0.500000),
@@ -102,20 +102,20 @@ let rightBind: List<Input.pose> = [
 /// The joint `j`'s bone leads to.
 let childOf = (j: float): float => if j == Hand.wrist then 11.0 else j + 1.0
 
-let normalize = (v: Input.point3): Input.point3 => Quat.scale(1.0 / Quat.length(v), v)
+let normalize = (v: Input.point3): Input.point3 => Point.scale(1.0 / Point.length(v), v)
 
 /// The bone frame of joint `p`, whose bone ends at `child`.
 let boneFrame = (p: Input.pose, child: Input.point3): Input.quaternion =>
-  let z = normalize(Quat.sub(p.position, child)) in
-  let up = Quat.rotate(p.orientation, Quat.v3(0.0, 1.0, 0.0)) in
-  let y = normalize(Quat.sub(up, Quat.scale(Quat.dot(up, z), z))) in
-  Quat.fromBasis(Quat.cross(y, z), y, z)
+  let z = normalize(Point.sub(p.position, child)) in
+  let up = Quat.rotate(p.orientation, Point.v3(0.0, 1.0, 0.0)) in
+  let y = normalize(Point.sub(up, Point.scale(Point.dot(up, z), z))) in
+  Quat.fromBasis(Point.cross(y, z), y, z)
 
 /// Joint `j`'s frame in its bone frame, its skeleton's joints by `Hand`
 /// index (`at`).
 let offsetOf = (at: (float) => Input.pose, j: float): Input.quaternion =>
   let p = at(j) in
-  Quat.mul(Quat.conj(boneFrame(p, (at(childOf(j))).position)), p.orientation)
+  Quat.multiply(Quat.conjugate(boneFrame(p, (at(childOf(j))).position)), p.orientation)
 
 let bindOf = (side: Hold.Side) => if side == Hold.Left then leftBind else rightBind
 let bindAt = (side: Hold.Side, j: float): Input.pose => List.nth(j - 1.0, bindOf(side)) |> Option.defaultValue(Hold.origin)
@@ -128,7 +128,7 @@ let fkOffset = (side: Hold.Side, j: float) => offsetOf((k) => Hand.jointOf(Hand.
 /// frame in FK's joint frame, once both stand on the same bone. A skinned
 /// joint's frame is FK's turned by it.
 let corrections = (side: Hold.Side): List<Input.quaternion> =>
-  skinned |> List.map((j) => Quat.mul(Quat.conj(fkOffset(side, j)), modelOffset(side, j)))
+  skinned |> List.map((j) => Quat.multiply(Quat.conjugate(fkOffset(side, j)), modelOffset(side, j)))
 let leftCorrections = corrections(Hold.Left)
 let rightCorrections = corrections(Hold.Right)
 
@@ -136,13 +136,13 @@ let rightCorrections = corrections(Hold.Right)
 
 // A model's space is the hand's subtree under `Scene.atPose` at the grip:
 // the grip's frame turned half round +Y (as `Hand.partOf` draws).
-let toModel = Hold.at(Quat.v3(0.0, 0.0, 0.0), Quat.yaw(Math.pi))
+let toModel = Hold.at(Point.v3(0.0, 0.0, 0.0), Turn.yaw(Math.pi))
 
 /// FK's joint `j` (`posed`, in the grip's frame) as the model's: where FK
 /// puts it, turned by its correction `c`.
 let placed = (posed: Hand.Posed, j: float, c: Input.quaternion): (string, Input.pose) =>
   let p = Hand.jointOf(posed, j) in
-  (nameOf(j), Hold.compose(toModel, Hold.at(p.position, Quat.mul(p.orientation, c))))
+  (nameOf(j), Hold.compose(toModel, Hold.at(p.position, Quat.multiply(p.orientation, c))))
 
 let leftCorrected = skinned |> List.zip(leftCorrections)
 let rightCorrected = skinned |> List.zip(rightCorrections)
@@ -202,7 +202,7 @@ let fingerTables = (side: Hold.Side): (List<List<Proximal>>, List<List<List<(str
      let at = Hand.hangFrom(p, first) in
      [first + 2.0, first + 3.0] |> List.map((j) =>
        let q = Hold.relative(at, Hand.jointOf(p, j)) in
-       (nameOf(j), Hold.at(q.position, Quat.mul(q.orientation, correctionOf(side, j))))))),
+       (nameOf(j), Hold.at(q.position, Quat.multiply(q.orientation, correctionOf(side, j))))))),
    posed |> List.map((p) => fingerJoints |> List.map((js) => placements(side, p, js))))
 let leftTables = fingerTables(Hold.Left)
 let rightTables = fingerTables(Hold.Right)
@@ -252,8 +252,8 @@ expect (
     skinned |> List.all((j) =>
       let got = Hold.relative(toModel, poseAt(ps, j)) in
       let want = Hand.jointOf(fk, j) in
-      Quat.length(Quat.sub(got.position, want.position)) < 0.000001
-        && Quat.angle(Quat.mul(got.orientation, Quat.conj(modelOffset(side, j))), Quat.mul(want.orientation, Quat.conj(fkOffset(side, j)))) < 0.00001))
+      Point.length(Point.sub(got.position, want.position)) < 0.000001
+        && Quat.angle(Quat.multiply(got.orientation, Quat.conjugate(modelOffset(side, j))), Quat.multiply(want.orientation, Quat.conjugate(fkOffset(side, j)))) < 0.00001))
 )
 // In any pose, each skinned bone runs at FK's next joint: the model's -Z
 // down each bone (its frame less its offset) points at the joint FK puts
@@ -264,9 +264,9 @@ expect (
     let ps = pose(side, f) in
     skinned |> List.all((j) =>
       let got = Hold.relative(toModel, poseAt(ps, j)) in
-      let down = Quat.rotate(Quat.mul(got.orientation, Quat.conj(modelOffset(side, j))), Quat.v3(0.0, 0.0, -1.0)) in
-      let bone = normalize(Quat.sub((Hand.jointOf(fk, childOf(j))).position, got.position)) in
-      Quat.length(Quat.sub(down, bone)) < 0.00001)))
+      let down = Quat.rotate(Quat.multiply(got.orientation, Quat.conjugate(modelOffset(side, j))), Point.v3(0.0, 0.0, -1.0)) in
+      let bone = normalize(Point.sub((Hand.jointOf(fk, childOf(j))).position, got.position)) in
+      Point.length(Point.sub(down, bone)) < 0.00001)))
 )
 // The left hand is the right's mirror: its placements, posed any way, the
 // right's across the model's YZ plane; and its corrections the right's
@@ -278,9 +278,9 @@ expect (
       let (left, right) = lr in
       let (ln, l) = left in
       let (rn, r) = right in
-      ln == rn && Quat.length(Quat.sub(l.position, Quat.v3(0.0 - r.position.x, r.position.y, r.position.z))) < 0.000001))
+      ln == rn && Point.length(Point.sub(l.position, Point.v3(0.0 - r.position.x, r.position.y, r.position.z))) < 0.000001))
 )
-expect ((leftCorrections |> List.zip(rightCorrections)) |> List.all((lr) => let (l, r) = lr in degrees(Quat.mul(Quat.conj(l), Hand.mirrorTurn(r))) < 5.0))
+expect ((leftCorrections |> List.zip(rightCorrections)) |> List.all((lr) => let (l, r) = lr in degrees(Quat.multiply(Quat.conjugate(l), Hand.mirrorTurn(r))) < 5.0))
 // The drawn tables add up to `pose` at the fingers' drawn levels, each
 // finger's curl and tip apart too.
 expect (

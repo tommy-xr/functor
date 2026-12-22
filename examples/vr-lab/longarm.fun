@@ -22,12 +22,12 @@ let foreFar = 0.4
 // The collider's bounds there: 5 cm wide, from the grip's and magazine's
 // foot 4.5 cm below the fist to 10 cm above it, from the stock's back to the
 // muzzle.
-let size = Quat.v3(0.05, 0.145, stockBack + muzzleAhead)
-let center = Quat.v3(0.0, 0.0275, (stockBack - muzzleAhead) / 2.0)
+let size = Point.v3(0.05, 0.145, stockBack + muzzleAhead)
+let center = Point.v3(0.0, 0.0275, (stockBack - muzzleAhead) / 2.0)
 
 /// The frame the rifle is laid out in (the primary fist's, as below), in its
 /// own (centred on its collider).
-let layout: Input.pose = Hold.at(Quat.scale(0.0 - 1.0, center), Quat.identity)
+let layout: Input.pose = Hold.at(Point.scale(0.0 - 1.0, center), Quat.identity)
 
 /// Where the primary hand's root sits in `layout`: the rifle grip spec's
 /// solved placement (`Fitted`, generated): the bore along the hand's -Z.
@@ -40,17 +40,17 @@ let gripZone = 0.07
 
 // The charging handle: a T at the receiver's top rear, under the rear
 // sight, pulled straight back `handleTravel`.
-let handleAt = Quat.v3(0.0, 0.09, 0.075)
+let handleAt = Point.v3(0.0, 0.09, 0.075)
 let handleTravel = 0.07
 
 // The magazine in the well ahead of the grip; the readout on the receiver's
 // top ahead of the rear sight, tipped back toward the eye; the charging
 // handle (home while the bolt is locked back, 70% back), the port on the right.
 let weapon: Gun.Weapon = Gun.weaponAt(layout, grip, bore, chamberAhead, muzzleAhead, true,
-  { kind: Ammo.RifleMag, at: Quat.sub(Quat.v3(0.0, 0.0, 0.0 - 0.09), center), rake: 0.0, drop: 0.1, guide: Gun.guide },
-  { at: Quat.sub(Quat.v3(0.0, 0.0865, 0.0 - 0.07), center), tilt: 0.0 - Math.pi / 6.0, size: 0.005 },
-  { at: Quat.sub(handleAt, center), radius: 0.04, travel: handleTravel, lockBack: 0.0, boltLock: 0.7 * handleTravel,
-    port: Quat.sub(Quat.v3(0.04, 0.06, 0.0 - 0.03), center), pump: false })
+  { kind: Ammo.RifleMag, at: Point.sub(Point.v3(0.0, 0.0, 0.0 - 0.09), center), rake: 0.0, drop: 0.1, guide: Gun.guide },
+  { at: Point.sub(Point.v3(0.0, 0.0865, 0.0 - 0.07), center), tilt: 0.0 - Math.pi / 6.0, size: 0.005 },
+  { at: Point.sub(handleAt, center), radius: 0.04, travel: handleTravel, lockBack: 0.0, boltLock: 0.7 * handleTravel,
+    port: Point.sub(Point.v3(0.04, 0.06, 0.0 - 0.03), center), pump: false })
 
 expect Gun.clearBelow(weapon, size)
 
@@ -108,25 +108,25 @@ let holds = (f: Fore, a: Along): bool =>
 /// aimed `aim` (the rules above). Ahead by `releaseNear` also keeps the aim's
 /// direction defined.
 let keeps = (f: Fore, l: Input.pose, aim: Input.quaternion, q: Input.point3): bool =>
-  Quat.length(Quat.sub(q, l.position)) <= f.far + releaseSlack
+  Point.length(Point.sub(q, l.position)) <= f.far + releaseSlack
     && (alongOf(l, q)).along >= releaseNear
     && Quat.angle(aim, l.orientation) <= releaseSwing
 
 // The layout's fist level, and the hand that holds it there.
-let level = Hold.at(Quat.v3(0.2, 1.1, -0.3), Quat.identity)
+let level = Hold.at(Point.v3(0.2, 1.1, -0.3), Quat.identity)
 let levelHand = Hold.compose(level, placement)
 // Held level, the bore points along the hand's -Z.
-expect Hold.near3((Gun.boreOf(weapon, Gun.heldAt(weapon, Hold.origin))).dir, Quat.v3(0.0, 0.0, 0.0 - 1.0))
-expect foreGap(fore, 0.0, Gun.heldAt(weapon, levelHand), Quat.v3(0.2, 1.1, -0.55)) < 0.0001
-expect Math.abs(foreGap(fore, 0.0, Gun.heldAt(weapon, levelHand), Quat.v3(0.2, 1.15, -0.5)) - 0.05) < 0.0001
+expect Hold.near3((Gun.boreOf(weapon, Gun.heldAt(weapon, Hold.origin))).dir, Point.v3(0.0, 0.0, 0.0 - 1.0))
+expect foreGap(fore, 0.0, Gun.heldAt(weapon, levelHand), Point.v3(0.2, 1.1, -0.55)) < 0.0001
+expect Math.abs(foreGap(fore, 0.0, Gun.heldAt(weapon, levelHand), Point.v3(0.2, 1.15, -0.5)) - 0.05) < 0.0001
 // Past the near end by 4 cm, on the line: 4 cm away.
-expect Math.abs(foreGap(fore, 0.0, Gun.heldAt(weapon, levelHand), Quat.v3(0.2, 1.1, -0.4)) - 0.04) < 0.0001
+expect Math.abs(foreGap(fore, 0.0, Gun.heldAt(weapon, levelHand), Point.v3(0.2, 1.1, -0.4)) - 0.04) < 0.0001
 // It slides freely along the foregrip, and a little past its ends; off the
 // axis by 11 cm it still holds, by 15 cm it breaks; and past an end by more
 // than `foreSlack`.
-expect [foreNear, 0.25, foreFar, foreNear - 0.07, foreFar + 0.07] |> List.all((d) => holds(fore, alongOf(level, Quat.v3(0.2, 1.1, -0.3 - d))))
-expect holds(fore, alongOf(level, Quat.v3(0.31, 1.1, -0.55))) && not holds(fore, alongOf(level, Quat.v3(0.35, 1.1, -0.55)))
-expect not holds(fore, alongOf(level, Quat.v3(0.2, 1.1, -0.3 - foreNear + 0.09))) && not holds(fore, alongOf(level, Quat.v3(0.2, 1.1, -0.3 - foreFar - 0.09)))
+expect [foreNear, 0.25, foreFar, foreNear - 0.07, foreFar + 0.07] |> List.all((d) => holds(fore, alongOf(level, Point.v3(0.2, 1.1, -0.3 - d))))
+expect holds(fore, alongOf(level, Point.v3(0.31, 1.1, -0.55))) && not holds(fore, alongOf(level, Point.v3(0.35, 1.1, -0.55)))
+expect not holds(fore, alongOf(level, Point.v3(0.2, 1.1, -0.3 - foreNear + 0.09))) && not holds(fore, alongOf(level, Point.v3(0.2, 1.1, -0.3 - foreFar - 0.09)))
 
 // --- the two-hand aim ---
 
@@ -135,59 +135,59 @@ expect not holds(fore, alongOf(level, Quat.v3(0.2, 1.1, -0.3 - foreNear + 0.09))
 /// perpendicular to it, so the roll is the primary hand's. (Its up along the
 /// barrel: its back instead.)
 let aimAt = (primary: Input.pose, at: Input.point3): Input.quaternion =>
-  let toward = Quat.sub(at, primary.position) in
-  let ahead = Quat.scale(1.0 / Quat.length(toward), toward) in
-  let perpendicular = (v: Input.point3) => Quat.sub(v, Quat.scale(Quat.dot(v, ahead), ahead)) in
-  let up = perpendicular(Quat.rotate(primary.orientation, Quat.v3(0.0, 1.0, 0.0))) in
-  let upright = if Quat.length(up) > 0.001 then up else perpendicular(Quat.rotate(primary.orientation, Quat.v3(0.0, 0.0, 1.0))) in
-  let y = Quat.scale(1.0 / Quat.length(upright), upright) in
-  let z = Quat.scale(0.0 - 1.0, ahead) in
-  Quat.fromBasis(Quat.cross(y, z), y, z)
+  let toward = Point.sub(at, primary.position) in
+  let ahead = Point.scale(1.0 / Point.length(toward), toward) in
+  let perpendicular = (v: Input.point3) => Point.sub(v, Point.scale(Point.dot(v, ahead), ahead)) in
+  let up = perpendicular(Quat.rotate(primary.orientation, Point.v3(0.0, 1.0, 0.0))) in
+  let upright = if Point.length(up) > 0.001 then up else perpendicular(Quat.rotate(primary.orientation, Point.v3(0.0, 0.0, 1.0))) in
+  let y = Point.scale(1.0 / Point.length(upright), upright) in
+  let z = Point.scale(0.0 - 1.0, ahead) in
+  Quat.fromBasis(Point.cross(y, z), y, z)
 
-let fwd = (q: Input.quaternion) => Quat.rotate(q, Quat.v3(0.0, 0.0, -1.0))
-let upOf = (q: Input.quaternion) => Quat.rotate(q, Quat.v3(0.0, 1.0, 0.0))
-let unit = (v: Input.point3) => Quat.scale(1.0 / Quat.length(v), v)
+let fwd = (q: Input.quaternion) => Quat.rotate(q, Point.v3(0.0, 0.0, -1.0))
+let upOf = (q: Input.quaternion) => Quat.rotate(q, Point.v3(0.0, 1.0, 0.0))
+let unit = (v: Input.point3) => Point.scale(1.0 / Point.length(v), v)
 // Hands turned every way, the support ahead of the primary along its -Z:
 // the aim is the primary hand's own turn.
 let turns = [
-  Quat.identity, Quat.yaw(0.8), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.5),
-  Quat.axisAngle(Quat.v3(0.0, 0.0, -1.0), 1.2), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 2.8),
-  Quat.mul(Quat.yaw(-2.0), Quat.mul(Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), -0.7), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 0.9))),
+  Quat.identity, Turn.yaw(0.8), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.5)),
+  Quat.axisAngle(Point.v3(0.0, 0.0, -1.0), Angle.radians(1.2)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(2.8)),
+  Quat.multiply(Turn.yaw(-2.0), Quat.multiply(Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(-0.7)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(0.9)))),
 ]
 expect turns |> List.all((q) =>
-  let p = Hold.at(Quat.v3(0.1, 1.2, -0.3), q) in
-  Quat.angle(aimAt(p, Quat.add(p.position, Quat.scale(0.3, fwd(q)))), q) < 0.0001)
+  let p = Hold.at(Point.v3(0.1, 1.2, -0.3), q) in
+  Quat.angle(aimAt(p, Point.add(p.position, Point.scale(0.3, fwd(q)))), q) < 0.0001)
 // The support moved off that line: forward follows support - primary, the
 // up stays perpendicular to it and in the plane of the primary hand's up
 // (the roll is the primary hand's), and the basis is orthonormal.
 expect turns |> List.all((q) =>
-  let p = Hold.at(Quat.v3(0.1, 1.2, -0.3), q) in
-  let s = Quat.add(p.position, Quat.rotate(q, Quat.v3(0.06, -0.04, -0.28))) in
+  let p = Hold.at(Point.v3(0.1, 1.2, -0.3), q) in
+  let s = Point.add(p.position, Quat.rotate(q, Point.v3(0.06, -0.04, -0.28))) in
   let a = aimAt(p, s) in
   let f = fwd(a) in
   let u = upOf(a) in
-  let x = Quat.rotate(a, Quat.v3(1.0, 0.0, 0.0)) in
+  let x = Quat.rotate(a, Point.v3(1.0, 0.0, 0.0)) in
   let primaryUp = upOf(q) in
-  Hold.near3(f, unit(Quat.sub(s, p.position)))
-    && Math.abs(Quat.dot(u, f)) < 0.0001 && Math.abs(Quat.dot(x, f)) < 0.0001 && Math.abs(Quat.dot(x, u)) < 0.0001
-    && Math.abs(Quat.length(u) - 1.0) < 0.0001
-    && Math.abs(Quat.dot(x, primaryUp)) < 0.0001 && Quat.dot(u, primaryUp) > 0.0)
+  Hold.near3(f, unit(Point.sub(s, p.position)))
+    && Math.abs(Point.dot(u, f)) < 0.0001 && Math.abs(Point.dot(x, f)) < 0.0001 && Math.abs(Point.dot(x, u)) < 0.0001
+    && Math.abs(Point.length(u) - 1.0) < 0.0001
+    && Math.abs(Point.dot(x, primaryUp)) < 0.0001 && Point.dot(u, primaryUp) > 0.0)
 // Rolled a quarter turn, aimed 20 degrees left by the support: still rolled
 // a quarter turn about the new forward.
 expect (
-  let rolled = Quat.axisAngle(Quat.v3(0.0, 0.0, -1.0), Math.pi / 2.0) in
-  let p = Hold.at(Quat.v3(0.0, 1.2, 0.0), rolled) in
-  let left = Quat.yaw(20.0 * Math.pi / 180.0) in
-  let a = aimAt(p, Quat.add(p.position, Quat.scale(0.3, fwd(left)))) in
-  Quat.angle(a, Quat.mul(left, rolled)) < 0.0001
+  let rolled = Quat.axisAngle(Point.v3(0.0, 0.0, -1.0), Angle.radians(Math.pi / 2.0)) in
+  let p = Hold.at(Point.v3(0.0, 1.2, 0.0), rolled) in
+  let left = Turn.yaw(20.0 * Math.pi / 180.0) in
+  let a = aimAt(p, Point.add(p.position, Point.scale(0.3, fwd(left)))) in
+  Quat.angle(a, Quat.multiply(left, rolled)) < 0.0001
 )
 // The primary hand's up along the barrel (pointing straight down): its back
 // stands in, and the aim is still a rotation.
 expect (
-  let down = Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.0 - Math.pi / 2.0) in
-  let p = Hold.at(Quat.v3(0.0, 1.2, 0.0), Quat.identity) in
-  let a = aimAt(p, Quat.add(p.position, Quat.scale(0.3, fwd(down)))) in
-  Hold.near3(fwd(a), Quat.v3(0.0, -1.0, 0.0)) && Math.abs(Quat.length(upOf(a)) - 1.0) < 0.0001
+  let down = Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.0 - Math.pi / 2.0)) in
+  let p = Hold.at(Point.v3(0.0, 1.2, 0.0), Quat.identity) in
+  let a = aimAt(p, Point.add(p.position, Point.scale(0.3, fwd(down)))) in
+  Hold.near3(fwd(a), Point.v3(0.0, -1.0, 0.0)) && Math.abs(Point.length(upOf(a)) - 1.0) < 0.0001
 )
 
 // --- the support hand ---
@@ -202,7 +202,7 @@ type Support = { side: Hold.Side, ease: Input.quaternion, aim: Input.quaternion 
 /// the layout frame's turn (`layoutOf`), the bore's.
 let support = (f: Fore, side: Hold.Side, primary: Input.pose, at: Input.point3): Support =>
   let l = layoutOf(f, primary) in
-  { side: side, ease: Quat.mul(l.orientation, Quat.conj(aimAt(l, at))), aim: l.orientation }
+  { side: side, ease: Quat.multiply(l.orientation, Quat.conjugate(aimAt(l, at))), aim: l.orientation }
 
 /// What a support step did: still on the foregrip, let go, or broken off.
 type Grasp = | Supporting(support: Support) | LetGo | Broke
@@ -220,8 +220,8 @@ let grasp = (f: Fore, s: Support, primary: Input.pose, at: Option.t<Input.point3
     else if not squeezed then LetGo
     else
       let left = Quat.angle(s.ease, Quat.identity) in
-      let ease = if left <= Hold.snapTurnStep then Quat.identity else Quat.slerp(s.ease, Quat.identity, Hold.snapTurnStep / left) in
-      Supporting({ s with ease: ease, aim: Quat.mul(ease, aimAt(l, q)) })
+      let ease = if left <= Hold.snapTurnStep then Quat.identity else Quat.slerp(Quat.identity, Hold.snapTurnStep / left, s.ease) in
+      Supporting({ s with ease: ease, aim: Quat.multiply(ease, aimAt(l, q)) })
 
 /// The primary grip a two-hand hold steers the rifle by: the layout's fist
 /// where the primary hand has it, turned to the aim, and the hand on it.
@@ -233,7 +233,7 @@ let steer = (f: Fore, primary: Input.pose, s: Support): Input.pose =>
 let alone = (f: Fore, held: Hold.Held, s: Support, primary: Input.pose): Hold.Held =>
   { held with offset: Hold.compose(Hold.relative(primary, steer(f, primary, s)), held.offset), snapTo: Option.None }
 
-let ahead = (p: Input.pose, d: float) => Quat.add(p.position, Quat.scale(d, fwd(p.orientation)))
+let ahead = (p: Input.pose, d: float) => Point.add(p.position, Point.scale(d, fwd(p.orientation)))
 let grasped = (g: Grasp): Option.t<Support> =>
   match g with
   | Supporting(s) => Option.Some(s)
@@ -242,7 +242,7 @@ let grasped = (g: Grasp): Option.t<Support> =>
 // Taken off the primary's axis: the aim doesn't move on the grab, and eases
 // to aim at the support, at most `Hold.snapTurnStep` a step.
 expect (
-  let hand = Quat.add(ahead(level, 0.25), Quat.v3(0.05, 0.0, 0.0)) in
+  let hand = Point.add(ahead(level, 0.25), Point.v3(0.05, 0.0, 0.0)) in
   let s0 = support(fore, Hold.Left, levelHand, hand) in
   let steps = List.range(6.0) |> List.fold((acc, i) =>
     let s = List.last(acc) |> Option.defaultValue(s0) in
@@ -250,14 +250,14 @@ expect (
   let aims = steps |> List.map((s) => s.aim) in
   Quat.angle(s0.aim, level.orientation) < 0.0001
     && (List.zip(List.drop(1.0, aims), aims) |> List.all((ab) => let (a, b) = ab in Quat.angle(a, b) <= Hold.snapTurnStep + 0.000001))
-    && (List.last(aims) |> Option.map((a) => Hold.near3(fwd(a), unit(Quat.sub(hand, level.position)))) |> Option.defaultValue(false))
+    && (List.last(aims) |> Option.map((a) => Hold.near3(fwd(a), unit(Point.sub(hand, level.position)))) |> Option.defaultValue(false))
 )
 // Opened, it lets go; jerked 15 cm off the aim it holds; dragged 65 cm off
 // it breaks off, opened or not.
 expect (
   let s = support(fore, Hold.Left, levelHand, ahead(level, 0.25)) in
-  let jerk = Quat.add(ahead(level, 0.25), Quat.v3(-0.15, 0.0, 0.0)) in
-  let off = Quat.add(ahead(level, 0.25), Quat.v3(-0.65, 0.0, 0.0)) in
+  let jerk = Point.add(ahead(level, 0.25), Point.v3(-0.15, 0.0, 0.0)) in
+  let off = Point.add(ahead(level, 0.25), Point.v3(-0.65, 0.0, 0.0)) in
   grasp(fore, s, levelHand, Option.Some(ahead(level, 0.25)), false) == LetGo
     && grasp(fore, s, levelHand, Option.Some(jerk), true) != Broke
     && grasp(fore, s, levelHand, Option.Some(off), true) == Broke && grasp(fore, s, levelHand, Option.Some(off), false) == Broke
@@ -272,7 +272,7 @@ expect grasp(fore, support(fore, Hold.Left, levelHand, ahead(level, 0.25)), leve
 // Let go after aiming 20 degrees left: alone, the primary keeps the rifle
 // exactly where the aim had it, then it settles back.
 expect (
-  let left = Quat.yaw(20.0 * Math.pi / 180.0) in
+  let left = Turn.yaw(20.0 * Math.pi / 180.0) in
   let s = { support(fore, Hold.Left, levelHand, ahead(level, 0.25)) with ease: Quat.identity, aim: left } in
   let held = Hold.grab(Hold.Right, levelHand, Gun.heldAt(weapon, levelHand), Option.None) in
   Hold.near(Hold.compose(levelHand, (alone(fore, held, s, levelHand)).offset), Hold.compose(steer(fore, levelHand, s), held.offset))
@@ -280,14 +280,14 @@ expect (
 // The rifle steered by the aim: its barrel along support - the layout's
 // fist, the primary hand on its grip, the support fist on its foregrip line.
 expect (
-  let fist = Hold.at(Quat.v3(0.1, 1.3, -0.3), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 0.6)) in
+  let fist = Hold.at(Point.v3(0.1, 1.3, -0.3), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(0.6))) in
   let primary = Hold.compose(fist, placement) in
-  let hand = Quat.add(fist.position, Quat.v3(-0.08, 0.05, -0.28)) in
+  let hand = Point.add(fist.position, Point.v3(-0.08, 0.05, -0.28)) in
   let s = { support(fore, Hold.Left, primary, hand) with ease: Quat.identity } in
   let aimed = (grasp(fore, s, primary, Option.Some(hand), true) |> grasped |> Option.defaultValue(s)) in
   let rifle = Gun.heldAt(weapon, steer(fore, primary, aimed)) in
   let b = Gun.boreOf(weapon, rifle) in
-  Hold.near3(b.dir, unit(Quat.sub(hand, fist.position)))
+  Hold.near3(b.dir, unit(Point.sub(hand, fist.position)))
     && Hold.near3((Hold.compose(rifle, layout)).position, fist.position) && foreGap(fore, 0.0, rifle, hand) < 0.0001
 )
 
@@ -301,16 +301,16 @@ let supportOn = (f: Fore, pull: float, accepted: Input.pose, wanted: Input.pose,
   let moved = Hold.compose(accepted, Hold.relative(wanted, hand)) in
   let local = (Hold.relative(accepted, moved)).position in
   let z = Math.clamp(f.layout.position.z - f.far + pull, f.layout.position.z - f.near + pull, local.z) in
-  Hold.at(Quat.add(accepted.position, Quat.rotate(accepted.orientation, Quat.v3(f.layout.position.x, f.layout.position.y, z))), moved.orientation)
+  Hold.at(Point.add(accepted.position, Quat.rotate(accepted.orientation, Point.v3(f.layout.position.x, f.layout.position.y, z))), moved.orientation)
 
 // Unblocked, a hand on the line is drawn where it is; stopped 10 cm short,
 // it is drawn 10 cm back with the rifle; past the end, at the end.
 expect (
   let rifle = Gun.heldAt(weapon, levelHand) in
-  let hand = Hold.at(ahead(level, 0.3), Quat.yaw(0.3)) in
-  let back = Hold.at(Quat.add(rifle.position, Quat.v3(0.0, 0.0, 0.1)), rifle.orientation) in
+  let hand = Hold.at(ahead(level, 0.3), Turn.yaw(0.3)) in
+  let back = Hold.at(Point.add(rifle.position, Point.v3(0.0, 0.0, 0.1)), rifle.orientation) in
   Hold.near(supportOn(fore, 0.0, rifle, rifle, hand), hand)
-    && Hold.near(supportOn(fore, 0.0, back, rifle, hand), Hold.at(Quat.add(hand.position, Quat.v3(0.0, 0.0, 0.1)), hand.orientation))
+    && Hold.near(supportOn(fore, 0.0, back, rifle, hand), Hold.at(Point.add(hand.position, Point.v3(0.0, 0.0, 0.1)), hand.orientation))
     && Hold.near3((supportOn(fore, 0.0, rifle, rifle, Hold.at(ahead(level, 0.6), Quat.identity))).position, ahead(level, foreFar))
 )
 

@@ -6,7 +6,7 @@ let start = Game.reset(Game.init, Stations.armory.id)
 let pistolAt = Stations.spawn(Props.Pistol)
 // A level hand on the resting pistol's grip.
 let onGrip = Hold.compose(pistolAt, Gun.grip)
-let moved = (p: Input.pose, x: float, y: float, z: float): Input.pose => Hold.at(Quat.add(p.position, Quat.v3(x, y, z)), p.orientation)
+let moved = (p: Input.pose, x: float, y: float, z: float): Input.pose => Hold.at(Point.add(p.position, Point.v3(x, y, z)), p.orientation)
 
 /// The right hand at `pose`, squeezing `squeeze`, its trigger at `trigger`.
 let hand = (pose: Input.pose, squeeze: float, trigger: float): Input.controller =>
@@ -75,9 +75,9 @@ let wallAt = (k: Props.Kind, from: Input.pose, to: Input.pose): Option.t<Hold.Hi
   let face = 0.0 - 0.3 in
   let d = to.position.x - from.position.x in
   if d >= 0.0 || to.position.x > face then Option.None
-  else Option.Some({ fraction: Math.max(0.0, (face - from.position.x) / d), normal: Quat.v3(1.0, 0.0, 0.0) })
+  else Option.Some({ fraction: Math.max(0.0, (face - from.position.x) / d), normal: Point.v3(1.0, 0.0, 0.0) })
 let struck = (tag: string, target: bool) =>
-  (k: Props.Kind, from: Input.point3, dir: Input.point3) => Option.Some({ point: Quat.add(from, Quat.scale(5.0, dir)), tag: tag, target: target })
+  (k: Props.Kind, from: Input.point3, dir: Input.point3) => Option.Some({ point: Point.add(from, Point.scale(5.0, dir)), tag: tag, target: target })
 let walled = { Game.noWorld with sweep: wallAt, ray: struck("backstop", false) }
 
 // Pushed through the wall with the hand, and fired: the shot leaves from the
@@ -89,15 +89,15 @@ expect (
     let accepted = Gun.boreOf(Gun.pistol, h.accepted) in
     let tracked = Gun.boreOf(Gun.pistol, Gun.heldAt(Gun.pistol, moved(onGrip, -0.5, 0.0, 0.0))) in
     Hold.near3(s.from, accepted.muzzle) && Hold.near3(s.dir, accepted.dir)
-      && Quat.length(Quat.sub(s.from, tracked.muzzle)) > 0.04 && h.accepted.position.x > -0.31))
+      && Point.length(Point.sub(s.from, tracked.muzzle)) > 0.04 && h.accepted.position.x > -0.31))
     |> Option.defaultValue(false)
 )
 // Turned and rolled, settled in the hand: the shot leaves the muzzle of the
 // pistol held there, along its bore (the grip's placement turns the bore 12°
 // off the hand's -Z; `Gun`'s expects pin the bore in the layout's frame).
 expect (
-  let q = Quat.mul(Quat.yaw(0.5), Quat.mul(Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.2), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 0.7))) in
-  let aimed = Hold.at(Quat.v3(0.1, 1.3, -0.4), q) in
+  let q = Quat.multiply(Turn.yaw(0.5), Quat.multiply(Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.2)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(0.7)))) in
+  let aimed = Hold.at(Point.v3(0.1, 1.3, -0.4), q) in
   let m = last(playIn(walled, start, List.flatten([take, times(25.0, hand(aimed, 1.0, 0.0)), [hand(aimed, 1.0, 1.0)]]))) in
   let b = Gun.boreOf(Gun.pistol, Gun.heldAt(Gun.pistol, aimed)) in
   match m.gun.last with
@@ -109,7 +109,7 @@ expect (
 expect (
   let m = last(playIn({ Game.noWorld with ray: struck("target-1", true) }, start, List.flatten([take, [pull]]))) in
   m.score == 1.0 && List.length(m.gun.hits) == 1.0
-    && (m.gun.hits |> List.all((h) => h.tag == "target-1" && Hold.near3(h.point, Quat.add((Gun.boreOf(Gun.pistol, Gun.heldAt(Gun.pistol, onGrip))).muzzle, Quat.v3(0.0, 0.0, -5.0)))))
+    && (m.gun.hits |> List.all((h) => h.tag == "target-1" && Hold.near3(h.point, Point.add((Gun.boreOf(Gun.pistol, Gun.heldAt(Gun.pistol, onGrip))).muzzle, Point.v3(0.0, 0.0, -5.0)))))
 )
 expect (let m = last(playIn(walled, start, List.flatten([take, [pull]]))) in m.score == 0.0 && m.gun.hits == [] && m.gun.fired == 1.0)
 // The muzzle against the level: refused, a click and no shot. Let out and
@@ -134,13 +134,13 @@ let smooth = (ms: List<Game.Model>): bool =>
   let poses = ms |> List.map((m) => Game.poseOf(pistol(m))) in
   List.zip(List.drop(1.0, poses), poses) |> List.all((ab) =>
     let (a, b) = ab in
-    Quat.length(Quat.sub(a.position, b.position)) <= Hold.snapStep + 0.000001
+    Point.length(Point.sub(a.position, b.position)) <= Hold.snapStep + 0.000001
       && Quat.angle(a.orientation, b.orientation) <= Hold.snapTurnStep + 0.000001)
 
 // Taken anywhere in reach of the grip, turned: it never jumps, and settles
 // into the grip.
 expect (
-  let turned = Hold.at(Quat.add(onGrip.position, Quat.v3(0.02, 0.01, 0.03)), Quat.yaw(0.8)) in
+  let turned = Hold.at(Point.add(onGrip.position, Point.v3(0.02, 0.01, 0.03)), Turn.yaw(0.8)) in
   let ms = play(List.flatten([[hand(turned, 0.0, 0.0), hand(turned, 1.0, 0.0)], times(12.0, hand(turned, 1.0, 0.0))])) in
   smooth(ms)
     && (pistol(last(ms)).held |> Option.map((h) => Option.isNone(h.snapTo) && Hold.near(h.accepted, Gun.heldAt(Gun.pistol, turned))) |> Option.defaultValue(false))
@@ -177,7 +177,7 @@ let rifleAccepted = (m: Game.Model): Input.pose => Game.poseOf(rifle(m))
 // a fist along its foregrip line, off it by (x, y).
 let onStock = Hold.compose(rifleAt, Longarm.grip)
 let stockFist = Longarm.layoutOf(Longarm.fore, onStock)
-let foreOf = (fist: Input.pose, d: float, x: float, y: float): Input.pose => Hold.compose(fist, Hold.at(Quat.v3(x, y, 0.0 - d), Quat.identity))
+let foreOf = (fist: Input.pose, d: float, x: float, y: float): Input.pose => Hold.compose(fist, Hold.at(Point.v3(x, y, 0.0 - d), Quat.identity))
 let both = (n: float, l: Input.controller, r: Input.controller) => List.range(n) |> List.map((_) => (l, r))
 let grabbed = (p: Input.pose) => hand(p, 1.0, 0.0)
 let still = grabbed(onStock)
@@ -215,15 +215,15 @@ expect [(0.05, 0.0), (0.0 - 0.04, 0.03), (0.02, 0.0 - 0.05)] |> List.all((d) =>
   let m = last(aimedBy(dx, dy)) in
   let q = (rifleAccepted(m)).orientation in
   let b = Gun.boreOf(Longarm.weapon, rifleAccepted(m)) in
-  let want = Longarm.unit(Quat.sub((foreOf(stockFist, 0.25, dx, dy)).position, stockFist.position)) in
-  Hold.near3(b.dir, want) && Math.abs((Quat.rotate(q, Quat.v3(1.0, 0.0, 0.0))).y) < 0.0001 && (Quat.rotate(q, Quat.v3(0.0, 1.0, 0.0))).y > 0.0
+  let want = Longarm.unit(Point.sub((foreOf(stockFist, 0.25, dx, dy)).position, stockFist.position)) in
+  Hold.near3(b.dir, want) && Math.abs((Quat.rotate(q, Point.v3(1.0, 0.0, 0.0))).y) < 0.0001 && (Quat.rotate(q, Point.v3(0.0, 1.0, 0.0))).y > 0.0
     && Hold.near3((Hold.compose(rifleAccepted(m), Longarm.layout)).position, stockFist.position)
     && (m.rifle.last |> Option.map((s) => Hold.near3(s.from, b.muzzle) && Hold.near3(s.dir, want)) |> Option.defaultValue(false))
     && m.rifle.fired == 1.0)
 // Rolled 30 degrees, the rifle has the right hand's roll whichever way the
 // support aims it.
 expect (
-  let rolled = Hold.at(onStock.position, Quat.axisAngle(Quat.v3(0.0, 0.0, -1.0), Math.pi / 6.0)) in
+  let rolled = Hold.at(onStock.position, Quat.axisAngle(Point.v3(0.0, 0.0, -1.0), Angle.radians(Math.pi / 6.0))) in
   let fist = Longarm.layoutOf(Longarm.fore, rolled) in
   let m = last(play2(ready, both(10.0, grabbed(foreOf(fist, 0.25, 0.05, 0.0)), grabbed(rolled)))) in
   Quat.angle((rifleAccepted(m)).orientation, Longarm.aimAt(fist, (foreOf(fist, 0.25, 0.05, 0.0)).position)) < 0.0001
@@ -292,7 +292,7 @@ expect (
 // Held by the foregrip, the left hand moves it, rigidly.
 expect (
   let m = last(play2(last(handedOver), both(3.0, grabbed(foreOf(stockFist, 0.25, 0.0, 0.1)), Game.away))) in
-  Hold.near3((rifleAccepted(m)).position, Quat.add(rifleAt.position, Quat.v3(0.0, 0.1, 0.0)))
+  Hold.near3((rifleAccepted(m)).position, Point.add(rifleAt.position, Point.v3(0.0, 0.1, 0.0)))
 )
 
 // --- firing the rifle ---
@@ -316,7 +316,7 @@ expect (
 )
 // Pushed through a stand-in wall with both hands, the shot leaves the muzzle
 // of the pose the wall stopped the rifle at, the support still on it.
-let stockAt = (dx: float) => Hold.at(Quat.add(onStock.position, Quat.v3(dx, 0.0, 0.0)), onStock.orientation)
+let stockAt = (dx: float) => Hold.at(Point.add(onStock.position, Point.v3(dx, 0.0, 0.0)), onStock.orientation)
 let rifleWall = { walled with sweep: (k: Props.Kind, from: Input.pose, to: Input.pose) => if k == Props.Rifle then wallAt(k, from, to) else Option.None }
 let rifleThrough = List.range(20.0) |> List.map((i) => (grabbed(foreOf(stockAt(0.0 - 0.05 * (i + 1.0)), 0.25, 0.0, 0.0)), grabbed(stockAt(0.0 - 0.05 * (i + 1.0)))))
 expect (
@@ -369,7 +369,7 @@ expect (
 // 12.5 cm off the new primary's axis: it doesn't stay on as the support (nor
 // buzz a break); the right holds it alone.
 expect (
-  let yawed = Hold.at(onStock.position, Quat.yaw(30.0 * Math.pi / 180.0)) in
+  let yawed = Hold.at(onStock.position, Turn.yaw(30.0 * Math.pi / 180.0)) in
   let ms = play2(last(handedOver), [(fore25, hand(yawed, 0.0, 0.0)), (fore25, grabbed(yawed))]) in
   let m = last(ms) in
   (rifle(m).held |> Option.map((h) => h.side == Hold.Right) |> Option.defaultValue(false)) && Option.isNone(supportSide(m))
@@ -378,7 +378,7 @@ expect (
 // Nor is the foregrip taken while the rifle is still settling into a wrist
 // turned 30 degrees: off the primary's axis, it would break off at once.
 expect (
-  let yawed = Hold.at(onStock.position, Quat.yaw(30.0 * Math.pi / 180.0)) in
+  let yawed = Hold.at(onStock.position, Turn.yaw(30.0 * Math.pi / 180.0)) in
   let m = last(play2(start, [(Game.away, hand(yawed, 0.0, 0.0)), (hand(foreOf(stockFist, 0.25, 0.0, 0.0), 0.0, 0.0), grabbed(yawed)), (fore25, grabbed(yawed))])) in
   Game.isHeld(m, Props.Rifle) && Option.isNone(supportSide(m))
 )
@@ -448,7 +448,7 @@ expect List.length((sampled(start, [Key.M], Game.away, Game.away)).props) == 7.0
 expect (
   let floored = { Game.noWorld with sweep: (k: Props.Kind, a: Input.pose, b: Input.pose) =>
     match k with
-    | Props.Mag(_, _) => Option.Some({ fraction: 0.0, normal: Quat.v3(0.0, 1.0, 0.0) })
+    | Props.Mag(_, _) => Option.Some({ fraction: 0.0, normal: Point.v3(0.0, 1.0, 0.0) })
     | _ => Option.None } in
   let m = sampledIn(floored, fired3, [], Game.away, pressA(ease)) in
   Option.isSome(m.gun.ammo.mag) && List.length(m.props) == 7.0 && m.nextMag == fired3.nextMag && conserved([m])
@@ -512,8 +512,8 @@ let pushUp = (well: (float) => Input.pose, drop: float, other: Input.controller)
   List.range(12.0) |> List.map((i) => (lefty(well(drop * ((i + 1.0) / 10.0 - 1.0)), 1.0), other))
 /// The left hand at `p` (a magazine taken by its centre is where the hand is, turned with it).
 let lefty = (p: Input.pose, squeeze: float): Input.controller => Game.turnedHand(p.position, p.orientation, squeeze)
-let turnedBy = (p: Input.pose, axis: Input.point3, deg: float): Input.pose => Hold.compose(p, Hold.at(Hold.zero, Quat.axisAngle(axis, Hips.degrees(deg))))
-let xAxis = Quat.v3(1.0, 0.0, 0.0)
+let turnedBy = (p: Input.pose, axis: Input.point3, deg: float): Input.pose => Hold.compose(p, Hold.at(Hold.zero, Quat.axisAngle(axis, Angle.radians(Hips.degrees(deg)))))
+let xAxis = Point.v3(1.0, 0.0, 0.0)
 let upPulls = (n: float) => List.range(n) |> List.concatMap((_) => [(Game.away, upPull), (Game.away, upHold)])
 let latchOf = (m: Game.Model, k: Props.Kind) => Game.propOf(m, k).latch
 let present = (m: Game.Model, k: Props.Kind): bool => m.props |> List.any((p) => p.kind == k)
@@ -521,7 +521,7 @@ let spare = Props.Mag(Ammo.PistolMag, 1.0)
 let spareAt = Stations.spawn(spare)
 let rounds = (m: Game.Model): List<Game.Prop> => m.props |> List.filter((p) => Game.isRound(p.kind))
 /// The left hand on the raised pistol's slide, `back` behind home.
-let onSlideUp = (back: float): Input.pose => Hold.compose(gunUp, Hold.at(Quat.add(Gun.pistol.rack.at, Quat.v3(0.0, 0.0, back)), Quat.identity))
+let onSlideUp = (back: float): Input.pose => Hold.compose(gunUp, Hold.at(Point.add(Gun.pistol.rack.at, Point.v3(0.0, 0.0, back)), Quat.identity))
 /// Take the slide where it rests (`rest` back), pull it `to` back, let go.
 let rackUp = (rest: float, to: float) => List.flatten([
   [(lefty(onSlideUp(rest), 0.0), upHold), (lefty(onSlideUp(rest), 1.0), upHold)],
@@ -564,7 +564,7 @@ expect (
 // Guided at the depth the hand pushes it to, on the axis, turned as the well is.
 expect (
   let poses = List.append(pushed |> List.filter((m) => present(m, spare)), aligned) |> List.map((m) => Game.poseOf(Game.propOf(m, spare))) in
-  (List.zip(List.drop(1.0, poses), poses) |> List.all((ab) => let (a, b) = ab in Quat.length(Quat.sub(a.position, b.position)) <= Gun.pistol.well.drop / 10.0 + 0.000001))
+  (List.zip(List.drop(1.0, poses), poses) |> List.all((ab) => let (a, b) = ab in Point.length(Point.sub(a.position, b.position)) <= Gun.pistol.well.drop / 10.0 + 0.000001))
     && (List.nth(4.0, pushed) |> Option.map((m) => Hold.near(Game.poseOf(Game.propOf(m, spare)), wellUp(Gun.pistol.well.drop * (0.4 - 1.0)))) |> Option.defaultValue(false))
 )
 // A dry pull with the slide locked: a click, no shot.
@@ -612,7 +612,7 @@ expect (
   let before = List.nth(4.0, full) |> Option.defaultValue(start) in
   let (_, out) = Game.step({ before with xr: Option.Some({ head: Option.Some(Hips.headAt(0.0, 0.0)), left: lefty(onSlideUp(Gun.slideTravel), 1.0), right: upHold }) }, Stations.armory, Game.noWorld, (p) => p, 0.0, dt) in
   match out with
-  | [r] => r.kind == Game.Eject && r.prop == Props.Round(Ammo.PistolMag, 1.0) && Quat.length(r.velocity) > 1.5
+  | [r] => r.kind == Game.Eject && r.prop == Props.Round(Ammo.PistolMag, 1.0) && Point.length(r.velocity) > 1.5
   | _ => false
 )
 // Racked eight times (back, then home in the hand): eight thrown out, the
@@ -654,7 +654,7 @@ let leftAt = pulledOut |> List.indexedMap((i, m) => (i, m)) |> List.find((im) =>
 expect (
   let magAt = (i: float) => Game.poseOf(Game.propOf(List.nth(i, pulledOut) |> Option.defaultValue(start), spare)) in
   leftAt == 8.0 && Hold.near(magAt(leftAt), magAt(leftAt - 1.0))
-    && (List.range(4.0) |> List.all((i) => Quat.length(Quat.sub((magAt(leftAt + i + 1.0)).position, (magAt(leftAt + i)).position)) <= Hold.snapStep + 0.01 + 0.000001))
+    && (List.range(4.0) |> List.all((i) => Point.length(Point.sub((magAt(leftAt + i + 1.0)).position, (magAt(leftAt + i)).position)) <= Hold.snapStep + 0.01 + 0.000001))
     && Hold.near(magAt(12.0), pullHand(12.0)) && Option.isNone((last(pulledOut)).gun.ammo.mag)
     && (Game.propOf(last(pulledOut), spare).held |> Option.map((h) => h.side == Hold.Left) |> Option.defaultValue(false))
 )
@@ -668,7 +668,7 @@ expect (
 // The bench: the pistol lying on its right side, nobody holding it, its
 // well empty. A spare pushed into it there seats (a pulse in that hand only).
 expect (
-  let lying = Hold.at(Quat.add(pistolAt.position, Quat.v3(0.0, 0.02 - 0.05, 0.0)), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 0.0 - Math.pi / 2.0)) in
+  let lying = Hold.at(Point.add(pistolAt.position, Point.v3(0.0, 0.02 - 0.05, 0.0)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(0.0 - Math.pi / 2.0))) in
   let onBench = { Game.withProp({ pistol(start) with pose: lying, at: lying }, start) with gun: { start.gun with ammo: { start.gun.ammo with mag: Option.None } } } in
   let well = (d: float) => Hold.compose(lying, Gun.wellAt(Gun.pistol, d)) in
   let ms = playBoth(Game.noWorld, onBench, List.flatten([[(lefty(spareAt, 0.0), Game.away), (lefty(spareAt, 1.0), Game.away)],
@@ -688,7 +688,7 @@ expect (
   let out = sampled(held, [Key.M], Game.away, still) in
   let at = Stations.spawn(rifleSpare) in
   let well = (d: float) => Hold.compose(rifleAt, Gun.wellAt(Longarm.weapon, d)) in
-  let handle = (back: float) => Hold.compose(rifleAt, Hold.at(Quat.add(Longarm.weapon.rack.at, Quat.v3(0.0, 0.0, back)), Quat.identity)) in
+  let handle = (back: float) => Hold.compose(rifleAt, Hold.at(Point.add(Longarm.weapon.rack.at, Point.v3(0.0, 0.0, back)), Quat.identity)) in
   let ms = play2(out, List.flatten([
     [(lefty(at, 0.0), still), (lefty(at, 1.0), still), (lefty(well(0.0 - Longarm.weapon.well.drop), 1.0), still)],
     pushUp(well, Longarm.weapon.well.drop, still),
@@ -724,7 +724,7 @@ expect Game.bodiless(Game.propOf(List.nth(leftAt, pulledOut) |> Option.defaultVa
 // One well, one magazine: the pistol on the bench, the left hand's spare
 // latched in it, the right hand's at its mouth too doesn't latch.
 expect (
-  let lying = Hold.at(Quat.add(pistolAt.position, Quat.v3(0.0, 0.02 - 0.05, 0.0)), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 0.0 - Math.pi / 2.0)) in
+  let lying = Hold.at(Point.add(pistolAt.position, Point.v3(0.0, 0.02 - 0.05, 0.0)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(0.0 - Math.pi / 2.0))) in
   let onBench = { Game.withProp({ pistol(start) with pose: lying, at: lying }, start) with gun: { start.gun with ammo: { start.gun.ammo with mag: Option.None } } } in
   let mouth = Hold.compose(lying, Gun.dropOf(Gun.pistol)) in
   let other = Props.Mag(Ammo.PistolMag, 2.0) in
@@ -834,13 +834,13 @@ expect (
     && (Game.inHand(m, Hold.Left) |> Option.map((k) => Game.isRound(k)) |> Option.defaultValue(false)) && conserved(seventh)
 )
 // Reversed (its head forward), or tipped 45° off the bore: never latches.
-expect [Quat.yaw(Math.pi), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), Math.pi / 4.0)] |> List.all((q) =>
+expect [Turn.yaw(Math.pi), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(Math.pi / 4.0))] |> List.all((q) =>
   let ms = play2(sgHeld, loadShell(q, 0.0)) in
   tubeOf(last(ms)) == 0.0 && countOf(Hold.Left, Pulses.Latch, ms) == 0.0 && (ms |> List.all((n) => n.props |> List.all((p) => Option.isNone(p.latch)))))
 // Turned about its own axis it still latches (a shell has no up), eases
 // round onto the port's turn, and goes in.
 expect (
-  let ms = play2(sgHeld, loadShell(Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 2.0), 8.0)) in
+  let ms = play2(sgHeld, loadShell(Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(2.0)), 8.0)) in
   countOf(Hold.Left, Pulses.Latch, ms) == 1.0 && tubeOf(last(ms)) == 1.0
 )
 
@@ -905,7 +905,7 @@ let pulledAgain = sgPlay(last(firedOnce), sgShot)
 expect (
   let m = last(firedOnce) in
   let b = Gun.boreOf(Pump.weapon, Game.poseOf(shotgun(m))) in
-  let offBore = (h: Gun.Impact) => Math.acos(Math.clamp(-1.0, 1.0, Quat.dot(Longarm.unit(Quat.sub(h.point, b.muzzle)), b.dir))) in
+  let offBore = (h: Gun.Impact) => Math.acos(Math.clamp(-1.0, 1.0, Point.dot(Longarm.unit(Point.sub(h.point, b.muzzle)), b.dir))) in
   m.shotgun.fired == 1.0 && List.length(m.shotgun.hits) == 8.0 && m.score == 1.0
     && (List.head(m.shotgun.hits) |> Option.map((h) => offBore(h) < 0.0001) |> Option.defaultValue(false))
     && (List.drop(1.0, m.shotgun.hits) |> List.all((h) => Math.abs(offBore(h) - Pump.weapon.spread) < 0.0001))
@@ -938,7 +938,7 @@ expect (
 // and the shot's impact (the target lit, the tracer's end) is a ring pellet's.
 expect (
   let ring = { Game.noWorld with ray: (k: Props.Kind, from: Input.point3, dir: Input.point3) =>
-    Option.Some({ point: Quat.add(from, Quat.scale(5.0, dir)), tag: if Math.abs(dir.x) + Math.abs(dir.y) > 0.0001 then "target-1" else "backstop",
+    Option.Some({ point: Point.add(from, Point.scale(5.0, dir)), tag: if Math.abs(dir.x) + Math.abs(dir.y) > 0.0001 then "target-1" else "backstop",
                   target: Math.abs(dir.x) + Math.abs(dir.y) > 0.0001 }) } in
   let m = last(playBoth(ring, last(pumped), sgShot)) in
   m.score == 1.0 && List.length(m.shotgun.hits) == 7.0

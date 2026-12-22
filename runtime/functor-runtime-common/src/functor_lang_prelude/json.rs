@@ -153,12 +153,11 @@ mod tests {
     #[test]
     fn json_decoders_compose_and_locate_failures() {
         let prelude = r#"type box = { lo: List<float>, hi: List<float> }
-type pose = { x: float, y: float, z: float }
-type status = { stream: string, frames: float, box: Option.t<box>, poses: List<pose> }
+type status = { stream: string, frames: float, box: Option.t<box>, poses: List<Input.point3> }
 let numbers = JsonDecode.list(JsonDecode.number)
 let box = JsonDecode.map2((lo, hi): box => { lo: lo, hi: hi },
   JsonDecode.field("min", numbers), JsonDecode.field("max", numbers))
-let pose = JsonDecode.map3((x, y, z): pose => { x: x, y: y, z: z },
+let pose = JsonDecode.map3((x, y, z): Input.point3 => { x: x, y: y, z: z },
   JsonDecode.index(0.0, JsonDecode.number), JsonDecode.index(1.0, JsonDecode.number), JsonDecode.index(2.0, JsonDecode.number))
 let status = JsonDecode.map4((stream, frames, box, poses): status => { stream: stream, frames: frames, box: box, poses: poses },
   JsonDecode.field("stream", JsonDecode.string),

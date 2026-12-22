@@ -71,7 +71,7 @@ const CATEGORIES: &[(ApiGroup, &str, &[&str])] = &[
     (
         ApiGroup::Engine,
         "Math & geometry",
-        &["Vec3", "Angle", "Color"],
+        &["Vec3", "Quat", "Angle", "Color"],
     ),
     (
         ApiGroup::Engine,
@@ -236,6 +236,9 @@ pub fn generate() -> Result<ApiReference, GenerateError> {
         .into_iter()
         .map(|(name, source)| extract_module(name, source, ApiGroup::Engine, Parse::Interface))
         .collect::<Result<Vec<_>, _>>()?;
+    for (name, source) in functor_prelude::documented_implementations() {
+        modules.push(extract_module(name, source, ApiGroup::Engine, Parse::Implementation)?);
+    }
     for module in stdlib_documentation_modules() {
         let parse_as = if module.is_interface() {
             Parse::Interface

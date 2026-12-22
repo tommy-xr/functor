@@ -63,7 +63,7 @@ let jumpTurn = 1.0
 let skin = 0.004
 let historyCap = 8.0
 
-let zero = Quat.v3(0.0, 0.0, 0.0)
+let zero = Point.v3(0.0, 0.0, 0.0)
 let origin: Input.pose = { position: zero, orientation: Quat.identity }
 let idle = { tracked: false, squeezed: false, armed: false, hover: Option.None }
 
@@ -132,14 +132,14 @@ expect pick(reacher(Left, true, false, 0.05), reacher(Right, false, true, 0.0)) 
 
 /// `b` placed in `a`'s frame.
 let compose = (a: Input.pose, b: Input.pose): Input.pose => {
-  position: Quat.add(a.position, Quat.rotate(a.orientation, b.position)),
-  orientation: Quat.mul(a.orientation, b.orientation)
+  position: Point.add(a.position, Quat.rotate(a.orientation, b.position)),
+  orientation: Quat.multiply(a.orientation, b.orientation)
 }
 
 /// `b` seen from `a`'s frame: `compose(a, relative(a, b))` is `b`.
 let relative = (a: Input.pose, b: Input.pose): Input.pose => {
-  position: Quat.rotate(Quat.conj(a.orientation), Quat.sub(b.position, a.position)),
-  orientation: Quat.mul(Quat.conj(a.orientation), b.orientation)
+  position: Quat.rotate(Quat.conjugate(a.orientation), Point.sub(b.position, a.position)),
+  orientation: Quat.multiply(Quat.conjugate(a.orientation), b.orientation)
 }
 
 let inverse = (a: Input.pose): Input.pose => relative(a, origin)
@@ -150,17 +150,17 @@ let localPoint = (frame: Input.pose, q: Input.point3): Input.point3 => (relative
 /// Part of the way from `a` to `b` as the sweep moves: steadily, turning at
 /// a constant rate.
 let interpolate = (a: Input.pose, b: Input.pose, t: float): Input.pose => {
-  position: Quat.lerp(a.position, b.position, t),
-  orientation: Quat.slerp(a.orientation, b.orientation, t)
+  position: Point.lerp(a.position, b.position, t),
+  orientation: Quat.slerp(b.orientation, t, a.orientation)
 }
 
 let at = (p: Input.point3, q: Input.quaternion): Input.pose => { position: p, orientation: q }
-let near3 = (a: Input.point3, b: Input.point3): bool => Quat.length(Quat.sub(a, b)) < 0.0001
+let near3 = (a: Input.point3, b: Input.point3): bool => Point.length(Point.sub(a, b)) < 0.0001
 let near = (a: Input.pose, b: Input.pose): bool =>
   near3(a.position, b.position) && Quat.angle(a.orientation, b.orientation) < 0.0001
 
-let tilted = at(Quat.v3(1.0, 2.0, 3.0), Quat.mul(Quat.yaw(0.7), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.4)))
-let elsewhere = at(Quat.v3(-1.0, 0.5, 2.0), Quat.mul(Quat.yaw(-2.2), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 1.1)))
+let tilted = at(Point.v3(1.0, 2.0, 3.0), Quat.multiply(Turn.yaw(0.7), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.4))))
+let elsewhere = at(Point.v3(-1.0, 0.5, 2.0), Quat.multiply(Turn.yaw(-2.2), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(1.1))))
 // An offset composes back to the pose it was taken from, and inverts.
 expect near(compose(tilted, relative(tilted, elsewhere)), elsewhere)
 expect near(compose(inverse(tilted), tilted), origin) && near(compose(tilted, inverse(tilted)), origin)
@@ -174,7 +174,7 @@ type Timed = { t: float, p: Input.point3 }
 let push = (s: Sample, history: List<Sample>): List<Sample> =>
   match List.last(history) with
   | Option.Some(prev) =>
-    if Quat.length(Quat.sub(s.pose.position, prev.pose.position)) > jumpLimit
+    if Point.length(Point.sub(s.pose.position, prev.pose.position)) > jumpLimit
       || Quat.angle(prev.pose.orientation, s.pose.orientation) > jumpTurn then [s]
     else
       let all = history |> List.append([s]) in
@@ -182,8 +182,8 @@ let push = (s: Sample, history: List<Sample>): List<Sample> =>
   | Option.None => [s]
 
 let capped = (cap: float, v: Input.point3): Input.point3 =>
-  let rate = Quat.length(v) in
-  if rate > cap then Quat.scale(cap / rate, v) else v
+  let rate = Point.length(v) in
+  if rate > cap then Point.scale(cap / rate, v) else v
 
 /// The least-squares rate of change of the samples inside the window ending
 /// at the newest. Fewer than two samples estimate zero.
@@ -196,10 +196,10 @@ let slope = (history: List<Timed>): Input.point3 =>
     if n < 2.0 then zero
     else
       let tm = (recent |> List.fold((a, s) => a + s.t, 0.0)) / n in
-      let pm = Quat.scale(1.0 / n, recent |> List.fold((a, s) => Quat.add(a, s.p), zero)) in
+      let pm = Point.scale(1.0 / n, recent |> List.fold((a, s) => Point.add(a, s.p), zero)) in
       let stt = recent |> List.fold((a, s) => a + (s.t - tm) * (s.t - tm), 0.0) in
-      let stp = recent |> List.fold((a, s) => Quat.add(a, Quat.scale(s.t - tm, Quat.sub(s.p, pm))), zero) in
-      if stt <= 0.0 then zero else Quat.scale(1.0 / stt, stp)
+      let stp = recent |> List.fold((a, s) => Point.add(a, Point.scale(s.t - tm, Point.sub(s.p, pm))), zero) in
+      if stt <= 0.0 then zero else Point.scale(1.0 / stt, stp)
 
 /// The throw's velocity: the windowed slope of the prop's centre, capped.
 let velocity = (history: List<Sample>): Input.point3 =>
@@ -212,42 +212,42 @@ let spin = (history: List<Sample>): Input.point3 =>
   | Option.None => zero
   | Option.Some(newest) =>
     capped(maxSpin, slope(history |> List.map((s) =>
-      { t: s.t, p: Quat.log(Quat.mul(s.pose.orientation, Quat.conj(newest.pose.orientation))) })))
+      { t: s.t, p: Turn.log(Quat.multiply(s.pose.orientation, Quat.conjugate(newest.pose.orientation))) })))
 
-let sampleAt = (v: Input.point3, t: float): Sample => { t: t, pose: at(Quat.scale(t, v), Quat.identity) }
+let sampleAt = (v: Input.point3, t: float): Sample => { t: t, pose: at(Point.scale(t, v), Quat.identity) }
 let steady = (v: Input.point3, n: float) =>
   List.range(n) |> List.fold((h, i) => push(sampleAt(v, i / 60.0), h), [])
 
 // A steady hand estimates its velocity exactly.
-expect near3(velocity(steady(Quat.v3(1.0, 2.0, -3.0), 10.0)), Quat.v3(1.0, 2.0, -3.0))
+expect near3(velocity(steady(Point.v3(1.0, 2.0, -3.0), 10.0)), Point.v3(1.0, 2.0, -3.0))
 // Only the window counts: a hand that stopped dead is still.
 expect (
-  let moving = steady(Quat.v3(0.0, 0.0, -4.0), 10.0) in
+  let moving = steady(Point.v3(0.0, 0.0, -4.0), 10.0) in
   let last = List.last(moving) |> Option.map((s) => s.pose) |> Option.defaultValue(origin) in
   let stopped = List.range(4.0) |> List.fold((h, i) => push({ t: (10.0 + i) / 60.0, pose: last }, h), moving) in
   near3(velocity(stopped), zero)
 )
 // Too fast is capped, keeping the direction.
-expect (let v = velocity(steady(Quat.v3(0.0, 0.0, -20.0), 6.0)) in Math.abs(Quat.length(v) - maxSpeed) < 0.0001 && v.z < 0.0)
+expect (let v = velocity(steady(Point.v3(0.0, 0.0, -20.0), 6.0)) in Math.abs(Point.length(v) - maxSpeed) < 0.0001 && v.z < 0.0)
 // A jump or a sharp turn starts the history over: one sample estimates nothing.
 expect (
-  let h = steady(Quat.v3(0.0, 1.0, 0.0), 5.0) |> push(sampleAt(Quat.v3(18.0, 0.0, 0.0), 6.0 / 60.0)) in
+  let h = steady(Point.v3(0.0, 1.0, 0.0), 5.0) |> push(sampleAt(Point.v3(18.0, 0.0, 0.0), 6.0 / 60.0)) in
   List.length(h) == 1.0 && near3(velocity(h), zero)
 )
 expect (
   let a = { t: 0.0, pose: origin } in
-  let b = { t: 1.0 / 60.0, pose: at(zero, Quat.yaw(1.2)) } in
-  List.length(push(b, [a])) == 1.0 && List.length(push(b, [{ a with pose: at(zero, Quat.yaw(0.4)) }])) == 2.0
+  let b = { t: 1.0 / 60.0, pose: at(zero, Turn.yaw(1.2)) } in
+  List.length(push(b, [a])) == 1.0 && List.length(push(b, [{ a with pose: at(zero, Turn.yaw(0.4)) }])) == 2.0
 )
 expect near3(velocity([]), zero) && near3(spin([]), zero)
-expect List.length(steady(Quat.v3(1.0, 0.0, 0.0), 20.0)) == historyCap
+expect List.length(steady(Point.v3(1.0, 0.0, 0.0), 20.0)) == historyCap
 
 // --- moving a held prop ---
 
 // Toward `to`, stopping `skin` short of the first hit at the prop's farthest
 // point (`radius` from its centre); the hit's normal when blocked.
 let clampTo = (cast: (Input.pose, Input.pose) => Option.t<Hit>, radius: float, from: Input.pose, to: Input.pose) =>
-  let travel = Quat.length(Quat.sub(to.position, from.position)) + Quat.angle(from.orientation, to.orientation) * radius in
+  let travel = Point.length(Point.sub(to.position, from.position)) + Quat.angle(from.orientation, to.orientation) * radius in
   if travel < 0.000001 then (to, Option.None)
   else
     match cast(from, to) with
@@ -263,10 +263,10 @@ let move = (cast: (Input.pose, Input.pose) => Option.t<Hit>, radius: float, from
   match blocked with
   | Option.None => stop
   | Option.Some(n) =>
-    let rest = Quat.sub(to.position, stop.position) in
-    let into = Quat.dot(rest, n) in
-    let slide = if into < 0.0 then Quat.sub(rest, Quat.scale(into, n)) else rest in
-    let (slid, _) = clampTo(cast, radius, stop, at(Quat.add(stop.position, slide), to.orientation)) in
+    let rest = Point.sub(to.position, stop.position) in
+    let into = Point.dot(rest, n) in
+    let slide = if into < 0.0 then Point.sub(rest, Point.scale(into, n)) else rest in
+    let (slid, _) = clampTo(cast, radius, stop, at(Point.add(stop.position, slide), to.orientation)) in
     slid
 
 // A test world: a wall filling x >= 1, swept by a ball of radius 0.06.
@@ -274,9 +274,9 @@ let ballCast = (from: Input.pose, to: Input.pose): Option.t<Hit> =>
   let face = 1.0 - 0.06 in
   let d = to.position.x - from.position.x in
   if d <= 0.0 || to.position.x < face then Option.None
-  else Option.Some({ fraction: Math.max(0.0, (face - from.position.x) / d), normal: Quat.v3(-1.0, 0.0, 0.0) })
+  else Option.Some({ fraction: Math.max(0.0, (face - from.position.x) / d), normal: Point.v3(-1.0, 0.0, 0.0) })
 let open3 = (from: Input.pose, to: Input.pose): Option.t<Hit> => Option.None
-let p = (x: float, y: float, z: float): Input.pose => at(Quat.v3(x, y, z), Quat.identity)
+let p = (x: float, y: float, z: float): Input.pose => at(Point.v3(x, y, z), Quat.identity)
 
 expect near(move(open3, 0.06, origin, p(1.0, 1.0, 0.0)), p(1.0, 1.0, 0.0))
 // Into the wall: stops at its face (less the skin), and slides along it.
@@ -291,9 +291,9 @@ expect near(move(ballCast, 0.06, p(0.936, 0.0, 0.0), p(0.5, 0.0, 0.0)), p(0.5, 0
 /// Whether a hand snaps to an authored grip placed at `at`: within
 /// `snapRadius` of it, pointing within `snapTurn` of the way it does.
 let snaps = (hand: Input.pose, at: Input.pose): bool =>
-  let ahead = (q: Input.quaternion) => Quat.rotate(q, Quat.v3(0.0, 0.0, -1.0)) in
-  Quat.length(Quat.sub(hand.position, at.position)) <= snapRadius
-    && Quat.dot(ahead(hand.orientation), ahead(at.orientation)) >= Math.cos(snapTurn)
+  let ahead = (q: Input.quaternion) => Quat.rotate(q, Point.v3(0.0, 0.0, -1.0)) in
+  Point.length(Point.sub(hand.position, at.position)) <= snapRadius
+    && Point.dot(ahead(hand.orientation), ahead(at.orientation)) >= Math.cos(snapTurn)
 
 /// Take a prop at `item` in `grip`: held exactly where it is, unless the hand
 /// `snaps` to the prop's authored grip (the hand's pose in the prop's frame).
@@ -318,7 +318,7 @@ let settleInto = (authored: Input.pose, held: Held): Held => { held with snapTo:
 /// `from` one settling step toward `to`: moved at most `snapStep` and turned
 /// at most `snapTurnStep`; `to` itself once that reaches it.
 let stepToward = (from: Input.pose, to: Input.pose): Input.pose =>
-  let steps = Math.max(Quat.length(Quat.sub(to.position, from.position)) / snapStep, Quat.angle(from.orientation, to.orientation) / snapTurnStep) in
+  let steps = Math.max(Point.length(Point.sub(to.position, from.position)) / snapStep, Quat.angle(from.orientation, to.orientation) / snapTurnStep) in
   if steps <= 1.0 then to else interpolate(from, to, 1.0 / steps)
 
 /// One step of settling: the offset moved toward `snapTo` (`stepToward`),
@@ -352,7 +352,7 @@ let step = (cast: (Input.pose, Input.pose) => Option.t<Hit>, radius: float, held
     let base = if settling && not near(accepted, wanted) then held else eased in
     let history = if settling then [] else push({ t: t, pose: accepted }, held.history) in
     let next = { base with accepted: accepted, history: history } in
-    let off = Quat.length(Quat.sub(g.position, gripOn(next).position)) > breakDistance
+    let off = Point.length(Point.sub(g.position, gripOn(next).position)) > breakDistance
       || Quat.angle(wanted.orientation, accepted.orientation) > breakTurn in
     if off then Broke(held.accepted)
     else if not squeezed then Released(held.accepted, velocity(history), spin(history))
@@ -369,17 +369,17 @@ expect (
 )
 // An authored grip snaps within `snapRadius` of it, and only there.
 // Rolled about the way it points, it still snaps; pointing the other way, not.
-let neck = at(Quat.v3(0.0, 0.1, 0.0), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), Math.pi / 2.0))
-let toNeck = (dy: float, q: Input.quaternion) => at(Quat.v3(0.02, 0.1 + dy, 0.0), q)
-let rolled = Quat.mul(neck.orientation, Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 2.0))
+let neck = at(Point.v3(0.0, 0.1, 0.0), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(Math.pi / 2.0)))
+let toNeck = (dy: float, q: Input.quaternion) => at(Point.v3(0.02, 0.1 + dy, 0.0), q)
+let rolled = Quat.multiply(neck.orientation, Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(2.0)))
 expect (
   near(grab(Right, toNeck(0.0, rolled), origin, Option.Some(neck)).offset, inverse(neck))
     && near(grab(Right, toNeck(snapRadius - 0.025, rolled), origin, Option.Some(neck)).offset, inverse(neck))
     && near(grab(Right, toNeck(snapRadius, rolled), origin, Option.Some(neck)).offset, relative(toNeck(snapRadius, rolled), origin))
 )
 expect (
-  let tipped = (a: float) => Quat.mul(Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), a), neck.orientation) in
-  let down = toNeck(0.0, Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.0 - Math.pi / 2.0)) in
+  let tipped = (a: float) => Quat.multiply(Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(a)), neck.orientation) in
+  let down = toNeck(0.0, Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.0 - Math.pi / 2.0))) in
   near(grab(Right, toNeck(0.0, tipped(0.7)), origin, Option.Some(neck)).offset, inverse(neck))
     && near(grab(Right, toNeck(0.0, tipped(0.9)), origin, Option.Some(neck)).offset, relative(toNeck(0.0, tipped(0.9)), origin))
     && near(grab(Right, down, origin, Option.Some(neck)).offset, relative(down, origin))
@@ -400,12 +400,12 @@ expect (
 // and follows the new hand.
 expect (
   let h = grab(Right, elsewhere, tilted, Option.None) in
-  let lefty = at(Quat.v3(0.3, 2.1, 2.9), Quat.yaw(1.4)) in
+  let lefty = at(Point.v3(0.3, 2.1, 2.9), Turn.yaw(1.4)) in
   let given = handOff(Left, lefty, h) in
   given.side == Left && near(compose(lefty, given.offset), tilted) && given.history == h.history
     && near(gripOn(given), lefty)
-    && (match step(open3, 0.1, given, Option.Some(at(Quat.add(lefty.position, Quat.v3(0.0, 0.1, 0.0)), lefty.orientation)), true, 1.0 / 60.0) with
-        | Holding(next) => near3(next.accepted.position, Quat.add(tilted.position, Quat.v3(0.0, 0.1, 0.0)))
+    && (match step(open3, 0.1, given, Option.Some(at(Point.add(lefty.position, Point.v3(0.0, 0.1, 0.0)), lefty.orientation)), true, 1.0 / 60.0) with
+        | Holding(next) => near3(next.accepted.position, Point.add(tilted.position, Point.v3(0.0, 0.1, 0.0)))
         | _ => false)
 )
 
@@ -413,7 +413,7 @@ expect (
 // prop doesn't move on the grab, then eases into the grip, never more than
 // `snapStep` and `snapTurnStep` a step, and stays there.
 expect (
-  let item = at(Quat.v3(0.0, 0.06, 0.0), Quat.yaw(Math.pi)) in
+  let item = at(Point.v3(0.0, 0.06, 0.0), Turn.yaw(Math.pi)) in
   let h = settleInto(neck, grab(Right, origin, item, Option.None)) in
   let poses = List.range(30.0) |> List.fold((acc, i) =>
     let (held, ps) = acc in
@@ -424,7 +424,7 @@ expect (
   let moves = List.zip(List.drop(1.0, ps), ps) in
   near(compose(origin, h.offset), item)
     && (moves |> List.all((ab) => let (a, b) = ab in
-         Quat.length(Quat.sub(a.position, b.position)) <= snapStep + 0.000001
+         Point.length(Point.sub(a.position, b.position)) <= snapStep + 0.000001
            && Quat.angle(a.orientation, b.orientation) <= snapTurnStep + 0.000001))
     && Option.isNone(settled.snapTo) && near(gripOn(settled), compose(settled.accepted, neck))
     && near(settled.accepted, inverse(neck))
@@ -433,8 +433,8 @@ expect (
 // Held off by the level as it settles, it doesn't settle ahead of itself:
 // the offset waits where the prop is; let go there, it drops.
 expect (
-  let stuck = (a: Input.pose, b: Input.pose): Option.t<Hit> => Option.Some({ fraction: 0.0, normal: Quat.v3(0.0, 1.0, 0.0) }) in
-  let item = at(Quat.v3(0.0, 0.06, 0.0), Quat.yaw(Math.pi)) in
+  let stuck = (a: Input.pose, b: Input.pose): Option.t<Hit> => Option.Some({ fraction: 0.0, normal: Point.v3(0.0, 1.0, 0.0) }) in
+  let item = at(Point.v3(0.0, 0.06, 0.0), Turn.yaw(Math.pi)) in
   let h = settleInto(neck, grab(Right, origin, item, Option.None)) in
   let after = List.range(5.0) |> List.fold((held, i) =>
     (match step(stuck, 0.1, held, Option.Some(origin), true, i / 60.0) with
@@ -450,30 +450,30 @@ expect (
 let swing = (cast, v: Input.point3, n: float, squeezed: bool, grip: Option.t<Input.pose>) =>
   let held = grab(Right, origin, p(0.0, 0.0, -0.05), Option.None) in
   let moved = List.range(n) |> List.fold((h, i) => (
-    match step(cast, 0.06, h, Option.Some(at(Quat.scale((i + 1.0) / 60.0, v), Quat.identity)), true, (i + 1.0) / 60.0) with
+    match step(cast, 0.06, h, Option.Some(at(Point.scale((i + 1.0) / 60.0, v), Quat.identity)), true, (i + 1.0) / 60.0) with
     | Holding(next) => next
     | _ => h), held) in
   step(cast, 0.06, moved, grip, squeezed, (n + 1.0) / 60.0)
 
-let throwAt = (v: Input.point3) => Option.Some(at(Quat.scale(11.0 / 60.0, v), Quat.identity))
+let throwAt = (v: Input.point3) => Option.Some(at(Point.scale(11.0 / 60.0, v), Quat.identity))
 
 // A swing releases at the hand's velocity, from where it was last held.
 expect (
-  match swing(open3, Quat.v3(0.0, 1.0, -3.0), 10.0, false, throwAt(Quat.v3(0.0, 1.0, -3.0))) with
-  | Released(at, v, w) => near3(v, Quat.v3(0.0, 1.0, -3.0)) && near3(at.position, Quat.v3(0.0, 10.0 / 60.0, -0.05 - 0.5)) && near3(w, zero)
+  match swing(open3, Point.v3(0.0, 1.0, -3.0), 10.0, false, throwAt(Point.v3(0.0, 1.0, -3.0))) with
+  | Released(at, v, w) => near3(v, Point.v3(0.0, 1.0, -3.0)) && near3(at.position, Point.v3(0.0, 10.0 / 60.0, -0.05 - 0.5)) && near3(w, zero)
   | _ => false
 )
 // Tracking lost mid-swing never throws: the prop freezes and forgets its history...
 expect (
-  match swing(open3, Quat.v3(0.0, 0.0, -3.0), 10.0, true, Option.None) with
+  match swing(open3, Point.v3(0.0, 0.0, -3.0), 10.0, true, Option.None) with
   | Holding(h) => List.length(h.history) == 0.0
   | _ => false
 )
 // ...so opening the hand on its return drops it.
 expect (
-  match swing(open3, Quat.v3(0.0, 0.0, -3.0), 10.0, true, Option.None) with
+  match swing(open3, Point.v3(0.0, 0.0, -3.0), 10.0, true, Option.None) with
   | Holding(h) =>
-    (match step(open3, 0.06, h, throwAt(Quat.v3(0.0, 0.0, -3.0)), false, 1.0) with
+    (match step(open3, 0.06, h, throwAt(Point.v3(0.0, 0.0, -3.0)), false, 1.0) with
      | Released(_, v, _) => near3(v, zero)
      | _ => false)
   | _ => false
@@ -484,7 +484,7 @@ expect (
   let held = grab(Right, p(0.9, 0.0, 0.0), p(0.9, 0.0, 0.0), Option.None) in
   match step(ballCast, 0.06, held, Option.Some(p(1.1, 0.0, 0.0)), true, 1.0 / 60.0) with
   | Holding(h) =>
-    near3(h.accepted.position, Quat.v3(0.94 - skin, 0.0, 0.0))
+    near3(h.accepted.position, Point.v3(0.94 - skin, 0.0, 0.0))
       && (match step(ballCast, 0.06, h, Option.Some(p(1.3, 0.0, 0.0)), true, 2.0 / 60.0) with
           | Broke(at) => near(at, h.accepted)
           | _ => false)
@@ -504,7 +504,7 @@ expect (
 
 let stickLength = 0.7
 let wallX = 0.0 - 0.6
-let farX = (s: Input.pose) => Quat.add(s.position, Quat.rotate(s.orientation, Quat.v3(0.0, 0.0, 0.0 - stickLength / 2.0))).x
+let farX = (s: Input.pose) => Point.add(s.position, Quat.rotate(s.orientation, Point.v3(0.0, 0.0, 0.0 - stickLength / 2.0))).x
 
 // The first touch of the far end, by bisection (a stand-in for the sweep).
 let stickCast = (from: Input.pose, to: Input.pose): Option.t<Hit> =>
@@ -515,11 +515,11 @@ let stickCast = (from: Input.pose, to: Input.pose): Option.t<Hit> =>
       let (lo, hi) = r in
       let mid = (lo + hi) / 2.0 in
       if into(mid) then (lo, mid) else (mid, hi), (0.0, 1.0)) in
-    Option.Some({ fraction: lo, normal: Quat.v3(1.0, 0.0, 0.0) })
+    Option.Some({ fraction: lo, normal: Point.v3(1.0, 0.0, 0.0) })
 
-let hand = Quat.v3(-0.3, 1.2, -0.3)
+let hand = Point.v3(-0.3, 1.2, -0.3)
 let rack = p(-0.3, 1.2, -0.6)
-let gripAt = (turn: float) => Option.Some(at(hand, Quat.yaw(turn)))
+let gripAt = (turn: float) => Option.Some(at(hand, Turn.yaw(turn)))
 let turned = (held: Held, turns: List<float>): List<Held> =>
   turns |> List.fold((hs, a) =>
     let h = List.last(hs) |> Option.defaultValue(held) in
@@ -550,7 +550,7 @@ expect (
 // A wrist flicked about +X, the stick held by its near end: it leaves with
 // that spin, its centre at the speed it swings at (|w| |r|).
 let flick = (rate: float, n: float): Outcome =>
-  let gripAt = (i: float) => Option.Some(at(hand, Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), rate * i / 60.0))) in
+  let gripAt = (i: float) => Option.Some(at(hand, Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(rate * i / 60.0)))) in
   let held = List.range(n) |> List.fold((h, i) =>
     (match step(open3, stickLength / 2.0, h, gripAt(i + 1.0), true, (i + 1.0) / 60.0) with
      | Holding(next) => next
@@ -559,8 +559,8 @@ let flick = (rate: float, n: float): Outcome =>
 expect (
   match flick(6.0, 8.0) with
   | Released(s, v, w) =>
-    let r = Quat.sub(s.position, hand) in
-    near3(w, Quat.v3(6.0, 0.0, 0.0)) && Math.abs(Quat.length(v) / (6.0 * Quat.length(r)) - 1.0) < 0.02
+    let r = Point.sub(s.position, hand) in
+    near3(w, Point.v3(6.0, 0.0, 0.0)) && Math.abs(Point.length(v) / (6.0 * Point.length(r)) - 1.0) < 0.02
   | _ => false
 )
 // Too fast is capped, about the same axis.
@@ -572,11 +572,11 @@ expect (match flick(50.0, 8.0) with | Released(_, _, w) => Math.abs(w.x - maxSpi
 let ghostDistance = 0.02
 let ghostTurn = 10.0 * Math.pi / 180.0
 let ghostedBy = (scale: float, tracked: Input.pose, drawn: Input.pose): bool =>
-  Quat.length(Quat.sub(tracked.position, drawn.position)) > scale * ghostDistance
+  Point.length(Point.sub(tracked.position, drawn.position)) > scale * ghostDistance
     || Quat.angle(tracked.orientation, drawn.orientation) > scale * ghostTurn
 let ghosted = (tracked: Input.pose, drawn: Input.pose): bool => ghostedBy(1.0, tracked, drawn)
 
 expect not ghosted(p(0.0, 0.0, 0.0), p(0.019, 0.0, 0.0)) && ghosted(p(0.0, 0.0, 0.0), p(0.0, 0.021, 0.0))
-expect not ghosted(origin, at(zero, Quat.yaw(0.17))) && ghosted(origin, at(zero, Quat.yaw(0.18)))
+expect not ghosted(origin, at(zero, Turn.yaw(0.17))) && ghosted(origin, at(zero, Turn.yaw(0.18)))
 // The wall-stopped stick puts the drawn hand off the real one.
-expect (List.last(turnedIn) |> Option.map((h) => ghosted(at(hand, Quat.yaw(Math.pi / 2.0)), gripOn(h))) |> Option.defaultValue(false))
+expect (List.last(turnedIn) |> Option.map((h) => ghosted(at(hand, Turn.yaw(Math.pi / 2.0)), gripOn(h))) |> Option.defaultValue(false))

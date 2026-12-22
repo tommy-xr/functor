@@ -99,9 +99,9 @@ type Prop = {
 /// `yaw` about +Y and moved by `offset`. Everything past the input boundary
 /// (holds, slots, guns) sees station-frame poses; the camera rig moves too.
 type Walk = { offset: Input.point3, yaw: float }
-let standing: Walk = { offset: Quat.v3(0.0, 0.0, 0.0), yaw: 0.0 }
+let standing: Walk = { offset: Point.v3(0.0, 0.0, 0.0), yaw: 0.0 }
 
-let walkPose = (w: Walk, p: Input.pose): Input.pose => Hold.compose(Hold.at(w.offset, Quat.yaw(w.yaw)), p)
+let walkPose = (w: Walk, p: Input.pose): Input.pose => Hold.compose(Hold.at(w.offset, Turn.yaw(w.yaw)), p)
 
 let walkedController = (w: Walk, c: Input.controller): Input.controller =>
   { c with grip: c.grip |> Option.map((p) => walkPose(w, p)), aim: c.aim |> Option.map((p) => walkPose(w, p)) }
@@ -115,14 +115,14 @@ let walked = (w: Walk, xr: Option.t<Input.xr>): Option.t<Input.xr> =>
 /// as it does: a station jump lands you at the station, wherever you stand.
 let arrive = (head: Option.t<Input.pose>): Walk =>
   match head with
-  | Option.Some(h) => { offset: Quat.v3(0.0 - h.position.x, 0.0, 0.0 - h.position.z), yaw: 0.0 }
+  | Option.Some(h) => { offset: Point.v3(0.0 - h.position.x, 0.0, 0.0 - h.position.z), yaw: 0.0 }
   | Option.None => standing
 
 /// The walk turned by `by` radians about the tracked head `head`, which stays put.
 let snapTurned = (w: Walk, head: Input.point3, by: float): Walk =>
   let at = (walkPose(w, Hold.at(head, Quat.identity))).position in
   let yaw = w.yaw + by in
-  { offset: Quat.sub(at, Quat.rotate(Quat.yaw(yaw), head)), yaw: yaw }
+  { offset: Point.sub(at, Quat.rotate(Turn.yaw(yaw), head)), yaw: yaw }
 
 /// Smooth walking speed (m/s) at full stick, the stick's dead zone, and the
 /// snap turn's step.
@@ -138,22 +138,22 @@ let stepped = (w: Walk, head: Input.pose, stick: Input.point2, dt: float): Walk 
   if mag < deadZone then w
   else
     let k = Math.min(1.0, (mag - deadZone) / (1.0 - deadZone)) / mag in
-    let turn = Quat.yaw(Hips.headingOr(0.0, head.orientation)) in
-    let v = Quat.rotate(turn, Quat.v3(stick.x * k, 0.0, 0.0 - stick.y * k)) in
-    { w with offset: Quat.add(w.offset, Quat.scale(walkSpeed * dt, v)) }
+    let turn = Turn.yaw(Hips.headingOr(0.0, head.orientation)) in
+    let v = Quat.rotate(turn, Point.v3(stick.x * k, 0.0, 0.0 - stick.y * k)) in
+    { w with offset: Point.add(w.offset, Point.scale(walkSpeed * dt, v)) }
 
 // Full stick forward for a second, facing -Z: 2 m ahead. A snap turn keeps
 // the head where it was. Arriving puts the head over the feet.
-expect Hold.near3((stepped(standing, Hold.origin, { x: 0.0, y: 1.0 }, 1.0)).offset, Quat.v3(0.0, 0.0, 0.0 - 2.0))
+expect Hold.near3((stepped(standing, Hold.origin, { x: 0.0, y: 1.0 }, 1.0)).offset, Point.v3(0.0, 0.0, 0.0 - 2.0))
 expect (stepped(standing, Hold.origin, { x: 0.1, y: 0.1 }, 1.0)) == standing
 // Looking straight down (pitched -90°), forward still walks ahead.
-expect Hold.near3((stepped(standing, Hold.at(Hold.zero, Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.0 - Math.pi / 2.0)), { x: 0.0, y: 1.0 }, 1.0)).offset, Quat.v3(0.0, 0.0, 0.0 - 2.0))
+expect Hold.near3((stepped(standing, Hold.at(Hold.zero, Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.0 - Math.pi / 2.0))), { x: 0.0, y: 1.0 }, 1.0)).offset, Point.v3(0.0, 0.0, 0.0 - 2.0))
 expect (
-  let w = { offset: Quat.v3(0.3, 0.0, 0.0 - 1.0), yaw: 0.4 } in
-  let head = Quat.v3(0.2, 1.6, 0.1) in
+  let w = { offset: Point.v3(0.3, 0.0, 0.0 - 1.0), yaw: 0.4 } in
+  let head = Point.v3(0.2, 1.6, 0.1) in
   Hold.near3((walkPose(snapTurned(w, head, snapStep), Hold.at(head, Quat.identity))).position, (walkPose(w, Hold.at(head, Quat.identity))).position)
 )
-expect Hold.near3((walkPose(arrive(Option.Some(Hold.at(Quat.v3(0.5, 1.2, 0.0 - 0.7), Quat.identity))), Hold.at(Quat.v3(0.5, 1.2, 0.0 - 0.7), Quat.identity))).position, Quat.v3(0.0, 1.2, 0.0))
+expect Hold.near3((walkPose(arrive(Option.Some(Hold.at(Point.v3(0.5, 1.2, 0.0 - 0.7), Quat.identity))), Hold.at(Point.v3(0.5, 1.2, 0.0 - 0.7), Quat.identity))).position, Point.v3(0.0, 1.2, 0.0))
 
 type Model = {
   station: float,
@@ -210,7 +210,7 @@ type Model = {
 let zero = Hold.zero
 // Slower than this, a release is a drop.
 let dropSpeed = 0.05
-let releaseKind = (v: Input.point3): ReleaseKind => if Quat.length(v) > dropSpeed then Throw else Drop
+let releaseKind = (v: Input.point3): ReleaseKind => if Point.length(v) > dropSpeed then Throw else Drop
 let tagOf = (gen: float, k: Props.Kind) => Physics.tag($"{Props.name(k)}-{gen}")
 
 // The rifle starts in its rack, the spare magazines in their cradles.
@@ -425,8 +425,8 @@ let gripOf = (xr: Option.t<Input.xr>, side: Hold.Side): Option.t<Input.pose> =>
 // A Touch's sample: the aim 60° below the grip's -Z, its origin ahead. The
 // hand is at the grip, turned as the aim.
 expect (
-  let grip = Hold.at(Quat.v3(0.1, 1.2, -0.3), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), Math.pi / 3.0)) in
-  let aim = Hold.at(Quat.v3(0.1, 1.13, -0.38), Quat.identity) in
+  let grip = Hold.at(Point.v3(0.1, 1.2, -0.3), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(Math.pi / 3.0))) in
+  let aim = Hold.at(Point.v3(0.1, 1.13, -0.38), Quat.identity) in
   let c = { active: true, grip: Option.Some(grip), aim: Option.Some(aim), trigger: 0.0, squeeze: 0.0, thumbstick: { x: 0.0, y: 0.0 },
             primaryPressed: false, secondaryPressed: false, thumbstickPressed: false, menuPressed: false } in
   let off = { c with active: false } in
@@ -557,7 +557,7 @@ let reaching = (m: Model, side: Hold.Side, slots: List<Slots.Placed>, stowed: Li
         |> List.filter((p) => not (stowed |> List.any((s) => s.prop == p.kind))
              && (Option.isNone(p.slot) || p.slot == inSlot) && Option.isNone(p.support) && Option.isNone(p.latch)
              // Out of reach of its bounds: not worth its exact gap.
-             && (foregripOnly(p) || Quat.length(Quat.sub(g.position, poseOf(p).position)) - Props.radius(p.kind) <= Props.reach(p.kind) + Hold.reachHysteresis)
+             && (foregripOnly(p) || Point.length(Point.sub(g.position, poseOf(p).position)) - Props.radius(p.kind) <= Props.reach(p.kind) + Hold.reachHysteresis)
              // A foregrip the primary hand's axis would break off at once isn't taken.
              && (not foregripOnly(p) || (p.held |> Option.bind((h) => gripOf(m.xr, h.side)) |> Option.map((pg) => Longarm.holds(foreOf(p.kind), Longarm.alongOf(Longarm.layoutOf(foreOf(p.kind), pg), g.position))) |> Option.defaultValue(false))))
         |> List.map((p) =>
@@ -641,7 +641,7 @@ let grabbing = (m: Model, edges: (bool, bool), slots: List<Slots.Placed>, stowed
 /// in the box, and a shell is left.
 let atBox = (m: Model, side: Hold.Side): bool =>
   m.shellBox >= 1.0 && Option.isNone(inHand(m, side))
-    && (gripOf(m.xr, side) |> Option.map((g) => Quat.length(Quat.sub(g.position, Stations.shellBoxTop)) <= Stations.shellBoxReach) |> Option.defaultValue(false))
+    && (gripOf(m.xr, side) |> Option.map((g) => Point.length(Point.sub(g.position, Stations.shellBoxTop)) <= Stations.shellBoxReach) |> Option.defaultValue(false))
 
 /// A hand squeezed `atBox` takes a shell out, held where the hand is (turned
 /// as the hand is: a hand pointing down range holds it as the port takes it).
@@ -679,13 +679,13 @@ let slideAt = (m: Model, side: Hold.Side): Option.t<Props.Kind> =>
   | Option.Some(g) =>
     // (Near the gun first: the cheap test, so a hand elsewhere costs little.)
     propIn(m, other(side))
-      |> Option.filter((p) => Option.isSome(Props.weapon(p.kind)) && not (weaponOf(p.kind)).rack.pump && Quat.length(Quat.sub(g.position, poseOf(p).position)) <= 0.3)
+      |> Option.filter((p) => Option.isSome(Props.weapon(p.kind)) && not (weaponOf(p.kind)).rack.pump && Point.length(Point.sub(g.position, poseOf(p).position)) <= 0.3)
       |> Option.filter((p) => Option.isNone(gunOf(m, p.kind).slide.hand) && Option.isNone(inHand(m, side)))
       |> Option.filter((p) =>
            let w = weaponOf(p.kind) in
-           let at = Quat.add(w.rack.at, Quat.v3(0.0, 0.0, Gun.slideBack(w, gunOf(m, p.kind)))) in
+           let at = Point.add(w.rack.at, Point.v3(0.0, 0.0, Gun.slideBack(w, gunOf(m, p.kind)))) in
            let local = Hold.localPoint(poseOf(p), g.position) in
-           Quat.length(Quat.sub(local, at)) <= w.rack.radius)
+           Point.length(Point.sub(local, at)) <= w.rack.radius)
       |> Option.map((p) => p.kind)
 
 /// Free props newly in the basket score.
@@ -927,10 +927,10 @@ let ejectRound = (m: Model, st: Stations.Station, world: World, k: Props.Kind, s
   let w = weaponOf(k) in
   let kind = if spent then Props.Hull(m.nextRound) else Props.Round(w.well.kind, m.nextRound) in
   let (at, _) = Hold.clampTo((a, b) => world.sweep(kind, a, b), Props.radius(kind), Hold.compose(gun, Hold.at(w.chamber, Quat.identity)), Hold.compose(gun, Hold.at(w.rack.port, Quat.identity))) in
-  let out = Quat.add(v, Quat.rotate(gun.orientation, Quat.v3(1.2, 1.4, 0.4))) in
+  let out = Point.add(v, Quat.rotate(gun.orientation, Point.v3(1.2, 1.4, 0.4))) in
   ({ m with props: m.props |> List.append([{ spawned(kind) with at: at, pose: at }]), nextRound: m.nextRound + 1.0 },
    { prop: kind, kind: Eject, at: Stations.toWorld(st, at.position), velocity: Stations.dirToWorld(st, out),
-     spin: Stations.dirToWorld(st, Quat.rotate(gun.orientation, Quat.v3(0.0, 15.0, 0.0))) })
+     spin: Stations.dirToWorld(st, Quat.rotate(gun.orientation, Point.v3(0.0, 15.0, 0.0))) })
 
 /// At most this many loose rounds (and spent hulls) lie about; past it, the
 /// oldest not in a hand is taken away, hulls first (a round counted `lost`).
@@ -1161,11 +1161,11 @@ let unposed = (st: Stations.Station, p: Camera3D.mappedPose): Input.pose =>
   let forward = Stations.dirToRig(st, p.forward) in
   let up = Stations.dirToRig(st, p.up) in
   { position: Stations.toRig(st, p.position),
-    orientation: Quat.fromBasis(Quat.cross(forward, up), up, Quat.scale(0.0 - 1.0, forward)) }
+    orientation: Quat.fromBasis(Point.cross(forward, up), up, Point.scale(0.0 - 1.0, forward)) }
 
 expect (
   let st = { Stations.grabTable with yaw: 0.7 } in
-  let p = { position: Quat.v3(0.2, 1.1, -0.4), orientation: Quat.mul(Quat.yaw(2.0), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.9)) } in
+  let p = { position: Point.v3(0.2, 1.1, -0.4), orientation: Quat.multiply(Turn.yaw(2.0), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.9))) } in
   let back = unposed(st, posed(st, p)) in
   Hold.near3(back.position, p.position) && Quat.angle(back.orientation, p.orientation) < 0.0001
 )
@@ -1176,7 +1176,7 @@ expect (
 let castOf = (st: Stations.Station) =>
   (k: Props.Kind, from: Input.pose, to: Input.pose) =>
     Physics.sweep(Props.shape(k), posed(st, from), posed(st, to), Physics.SweepFixed)
-      |> Option.map((h) => { fraction: h.fraction, normal: Stations.dirToRig(st, Quat.v3(h.nx, h.ny, h.nz)) })
+      |> Option.map((h) => { fraction: h.fraction, normal: Stations.dirToRig(st, Point.v3(h.nx, h.ny, h.nz)) })
 
 // Each fixed body's tag and name, to name what a shot struck.
 let solidTags = Stations.solids |> List.map((s) => let (name, _) = s in (Physics.tag(name), name))
@@ -1188,11 +1188,11 @@ let muzzleProbe = Physics.sphere(0.002)
 let worldOf = (st: Stations.Station, gen: float): World => {
   sweep: castOf(st),
   ray: (k: Props.Kind, from: Input.point3, dir: Input.point3) =>
-    let hit = Physics.castExcluding(tagOf(gen, k), Quat.toVec3(Stations.toWorld(st, from)), Quat.toVec3(Stations.dirToWorld(st, dir)), Gun.range) in
+    let hit = Physics.castExcluding(tagOf(gen, k), Point.toVec3(Stations.toWorld(st, from)), Point.toVec3(Stations.dirToWorld(st, dir)), Gun.range) in
     if not hit.hit then Option.None
     else
       let name = solidTags |> List.find((tn) => let (tag, _) = tn in tag == hit.tag) |> Option.map((tn) => let (_, n) = tn in n) |> Option.defaultValue("prop") in
-      Option.Some({ point: Stations.toRig(st, Quat.v3(hit.x, hit.y, hit.z)), tag: name, target: Stations.isTarget(name) }),
+      Option.Some({ point: Stations.toRig(st, Point.v3(hit.x, hit.y, hit.z)), tag: name, target: Stations.isTarget(name) }),
   blocked: (from: Input.point3, to: Input.point3) =>
     Option.isSome(Physics.sweep(muzzleProbe, posed(st, Hold.at(from, Quat.identity)), posed(st, Hold.at(to, Quat.identity)), Physics.SweepFixed))
 }
@@ -1210,10 +1210,10 @@ let tick = (m: Model, dt: float, tts: float) =>
         // A free loose round still for a step (under 2 cm/s, moved under
         // 0.2 mm) on the level (3 mm above it) lies where it is from now:
         // nothing moves the level out from under it.
-        let still = isLoose(p.kind) && Option.isNone(p.held) && Quat.length(Quat.v3(v.x, v.y, v.z)) < 0.02
-          && Quat.length(Quat.sub(pose.position, p.pose.position)) < 0.0002
-          && Option.isSome(castOf(st)(p.kind, pose, Hold.at(Quat.sub(pose.position, Quat.v3(0.0, 0.003, 0.0)), pose.orientation))) in
-        { p with pose: pose, velocity: if still then zero else Stations.dirToRig(st, Quat.v3(v.x, v.y, v.z)), lying: still }
+        let still = isLoose(p.kind) && Option.isNone(p.held) && Point.length(Point.v3(v.x, v.y, v.z)) < 0.02
+          && Point.length(Point.sub(pose.position, p.pose.position)) < 0.0002
+          && Option.isSome(castOf(st)(p.kind, pose, Hold.at(Point.sub(pose.position, Point.v3(0.0, 0.003, 0.0)), pose.orientation))) in
+        { p with pose: pose, velocity: if still then zero else Stations.dirToRig(st, Point.v3(v.x, v.y, v.z)), lying: still }
       | Option.None => p in
   // The left stick walks along the head's facing, before the step: the hands
   // and what they hold move with the camera the same frame.
@@ -1221,19 +1221,19 @@ let tick = (m: Model, dt: float, tts: float) =>
     m.xr |> Option.bind((x) => x.head) |> Option.bind((head) =>
       controller(m.xr, Hold.Left) |> Option.filter((c) => c.active) |> Option.map((c) => stepped(m.walk, head, c.thumbstick, dt)))
       |> Option.defaultValue(m.walk) in
-  let m = if walk == m.walk then m else { m with walk: walk, xr: walked({ offset: Quat.sub(walk.offset, m.walk.offset), yaw: 0.0 }, m.xr) } in
+  let m = if walk == m.walk then m else { m with walk: walk, xr: walked({ offset: Point.sub(walk.offset, m.walk.offset), yaw: 0.0 }, m.xr) } in
   let (next, released) = step(m, st, worldOf(st, m.gen), read, tts, dt) in
   // Declared dynamic and given their velocities in the same frame: both land
   // on the next step, so none spends a step at rest.
   let throws = released |> List.concatMap((r) =>
-    [Physics.setVelocity(tagOf(m.gen, r.prop), Quat.toVec3(r.velocity)),
-     Physics.setAngularVelocity(tagOf(m.gen, r.prop), Quat.toVec3(r.spin))]) in
+    [Physics.setVelocity(tagOf(m.gen, r.prop), Point.toVec3(r.velocity)),
+     Physics.setAngularVelocity(tagOf(m.gen, r.prop), Point.toVec3(r.spin))]) in
   let buzzes = next.pulses |> List.map((se) => let (side, e) = se in Pulses.effect(side, e)) in
   (next, Effect.batch(List.append(throws, buzzes)))
 
 let solid = (named: (string, Stations.Box)) =>
   let (name, b) = named in
-  Physics.fixed(Physics.tag(name), Physics.box(b.size.x, b.size.y, b.size.z)) |> Physics.at(Quat.toVec3(b.center))
+  Physics.fixed(Physics.tag(name), Physics.box(b.size.x, b.size.y, b.size.z)) |> Physics.at(Point.toVec3(b.center))
 
 // The level's fixed bodies, built once.
 let solids = Stations.solids |> List.map(solid)
@@ -1280,7 +1280,7 @@ let releaseOf = (m: Model, k: Props.Kind, kind: ReleaseKind): bool =>
 let grabbed = run(run(init, hand(rest(Props.Ball), 0.0), 0.0), hand(rest(Props.Ball), 1.0), 1.0 / 60.0)
 expect isHeld(grabbed, Props.Ball) && grabbed.right.hover == Option.None
 // The stick, reached by its near end: squeezed, it is held and the ball isn't.
-let stickHandle = Quat.add(rest(Props.Stick), Quat.v3(0.0, 0.03, 0.3))
+let stickHandle = Point.add(rest(Props.Stick), Point.v3(0.0, 0.03, 0.3))
 let tookStick = run(run(init, hand(stickHandle, 0.0), 0.0), hand(stickHandle, 1.0), 1.0 / 60.0)
 expect isHeld(tookStick, Props.Stick) && not isHeld(tookStick, Props.Ball)
 // Opened, it is let go where it is, still: a drop.
@@ -1291,29 +1291,29 @@ expect (
 // Turned and opened, it is thrown: the release carries the wrist's spin.
 expect (
   let swung = List.range(6.0) |> List.fold((m, i) =>
-    run(m, turnedHand(stickHandle, Quat.yaw(0.0 - 0.1 * (i + 1.0)), 1.0), (i + 2.0) / 60.0), tookStick) in
-  let (_, thrown) = step(withHands(swung, away, turnedHand(stickHandle, Quat.yaw(0.0 - 0.7), 0.0)), Stations.grabTable, noWorld, (p) => p, 8.0 / 60.0, 1.0 / 60.0) in
+    run(m, turnedHand(stickHandle, Turn.yaw(0.0 - 0.1 * (i + 1.0)), 1.0), (i + 2.0) / 60.0), tookStick) in
+  let (_, thrown) = step(withHands(swung, away, turnedHand(stickHandle, Turn.yaw(0.0 - 0.7), 0.0)), Stations.grabTable, noWorld, (p) => p, 8.0 / 60.0, 1.0 / 60.0) in
   match thrown with
   | [r] => r.kind == Throw && r.prop == Props.Stick && Math.abs(r.spin.y + 6.0) < 0.001
   | _ => false
 )
 // Squeezing out of reach grabs nothing.
 expect (
-  let above = Quat.add(rest(Props.Ball), Quat.v3(0.0, 0.3, 0.0)) in
+  let above = Point.add(rest(Props.Ball), Point.v3(0.0, 0.3, 0.0)) in
   Props.all |> List.all((k) => not isHeld(run(run(init, hand(above, 0.0), 0.0), hand(above, 1.0), 1.0 / 60.0), k))
 )
 // Hover has hysteresis: 14 cm off the surface hovers only if it already did.
 expect (
-  let near = Quat.add(rest(Props.Ball), Quat.v3(0.0, Props.ballRadius + 0.1, 0.0)) in
-  let mid = Quat.add(rest(Props.Ball), Quat.v3(0.0, Props.ballRadius + 0.14, 0.0)) in
+  let near = Point.add(rest(Props.Ball), Point.v3(0.0, Props.ballRadius + 0.1, 0.0)) in
+  let mid = Point.add(rest(Props.Ball), Point.v3(0.0, Props.ballRadius + 0.14, 0.0)) in
   run(run(init, hand(near, 0.0), 0.0), hand(mid, 0.0), 1.0 / 60.0).right.hover == Option.Some(Props.Ball)
     && run(init, hand(mid, 0.0), 0.0).right.hover == Option.None
 )
 // A swing forward and release throws the ball forward (world +Z here).
 expect (
   let swung = List.range(6.0) |> List.fold((m, i) =>
-    run(m, hand(Quat.add(rest(Props.Ball), Quat.v3(0.0, 0.0, -0.05 * (i + 1.0))), 1.0), (i + 2.0) / 60.0), grabbed) in
-  let (thrown, released) = step(withHands(swung, away, hand(Quat.add(rest(Props.Ball), Quat.v3(0.0, 0.0, -0.35)), 0.0)), Stations.grabTable, noWorld, (p) => p, 8.0 / 60.0, 1.0 / 60.0) in
+    run(m, hand(Point.add(rest(Props.Ball), Point.v3(0.0, 0.0, -0.05 * (i + 1.0))), 1.0), (i + 2.0) / 60.0), grabbed) in
+  let (thrown, released) = step(withHands(swung, away, hand(Point.add(rest(Props.Ball), Point.v3(0.0, 0.0, -0.35)), 0.0)), Stations.grabTable, noWorld, (p) => p, 8.0 / 60.0, 1.0 / 60.0) in
   match released with
   | [r] => Math.abs(r.velocity.z - 3.0) < 0.001 && not isHeld(thrown, Props.Ball)
   | _ => false
@@ -1334,13 +1334,13 @@ expect (
   let (reached, _) = feltRun(init, hand(rest(Props.Ball), 0.0), 0.0) in
   let (took, _) = feltRun(reached, hand(rest(Props.Ball), 1.0), 1.0 / 60.0) in
   let table = (k: Props.Kind, from: Input.pose, to: Input.pose) =>
-    if to.position.y < from.position.y then Option.Some({ fraction: 0.0, normal: Quat.v3(0.0, 1.0, 0.0) }) else Option.None in
-  let into = withHands(took, away, hand(Quat.add(rest(Props.Ball), Quat.v3(0.0, -0.05, 0.0)), 1.0)) in
+    if to.position.y < from.position.y then Option.Some({ fraction: 0.0, normal: Point.v3(0.0, 1.0, 0.0) }) else Option.None in
+  let into = withHands(took, away, hand(Point.add(rest(Props.Ball), Point.v3(0.0, -0.05, 0.0)), 1.0)) in
   let w = { noWorld with sweep: table } in
   let (pressed, _) = step(into, Stations.grabTable, w, (p) => p, 2.0 / 60.0, 1.0 / 60.0) in
   let (still, _) = step(pressed, Stations.grabTable, w, (p) => p, 3.0 / 60.0, 1.0 / 60.0) in
   let (lost, _) = step(withHands(still, away, away), Stations.grabTable, w, (p) => p, 4.0 / 60.0, 1.0 / 60.0) in
-  let (back, _) = step(withHands(lost, away, hand(Quat.add(rest(Props.Ball), Quat.v3(0.0, -0.05, 0.0)), 1.0)), Stations.grabTable, w, (p) => p, 5.0 / 60.0, 1.0 / 60.0) in
+  let (back, _) = step(withHands(lost, away, hand(Point.add(rest(Props.Ball), Point.v3(0.0, -0.05, 0.0)), 1.0)), Stations.grabTable, w, (p) => p, 5.0 / 60.0, 1.0 / 60.0) in
   // Lost for a step and back still pressed: no second buzz.
   pressed.pulses == [(Hold.Right, Pulses.Blocked)] && still.pulses == [] && lost.pulses == [] && back.pulses == []
 )
@@ -1355,32 +1355,32 @@ expect (
 
 // The brick, resting turned, taken at a corner with the hand turned another
 // way: it stays exactly where it was, and lifted, keeps that turn.
-let brickCorner = Quat.add(rest(Props.Brick), Quat.v3(0.05, 0.04, 0.09))
-let wrist = Quat.mul(Quat.yaw(1.1), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 0.6))
+let brickCorner = Point.add(rest(Props.Brick), Point.v3(0.05, 0.04, 0.09))
+let wrist = Quat.multiply(Turn.yaw(1.1), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(0.6)))
 let tookBrick = run(run(init, turnedHand(brickCorner, wrist, 0.0), 0.0), turnedHand(brickCorner, wrist, 1.0), 1.0 / 60.0)
 expect (
-  let lifted = run(tookBrick, turnedHand(Quat.add(brickCorner, Quat.v3(0.0, 0.2, 0.0)), wrist, 1.0), 2.0 / 60.0) in
+  let lifted = run(tookBrick, turnedHand(Point.add(brickCorner, Point.v3(0.0, 0.2, 0.0)), wrist, 1.0), 2.0 / 60.0) in
   let spawn = Stations.spawn(Props.Brick) in
   let accepted = (m: Model) => propOf(m, Props.Brick).held |> Option.map((h) => h.accepted) |> Option.defaultValue(Hold.origin) in
-  Hold.near(accepted(tookBrick), spawn) && Hold.near(accepted(lifted), { spawn with position: Quat.add(spawn.position, Quat.v3(0.0, 0.2, 0.0)) })
+  Hold.near(accepted(tookBrick), spawn) && Hold.near(accepted(lifted), { spawn with position: Point.add(spawn.position, Point.v3(0.0, 0.2, 0.0)) })
 )
 // Handed to the left hand mid-hold: it doesn't move, the right holds nothing,
 // and it follows the left.
 expect (
-  let lefty = Quat.add(rest(Props.Brick), Quat.v3(-0.06, 0.0, -0.05)) in
+  let lefty = Point.add(rest(Props.Brick), Point.v3(-0.06, 0.0, -0.05)) in
   let right = turnedHand(brickCorner, wrist, 1.0) in
   let offered = both(tookBrick, hand(lefty, 0.0), right, 2.0 / 60.0) in
   let given = both(offered, hand(lefty, 1.0), right, 3.0 / 60.0) in
-  let moved = both(given, hand(Quat.add(lefty, Quat.v3(0.0, 0.1, 0.0)), 1.0), turnedHand(brickCorner, wrist, 0.0), 4.0 / 60.0) in
+  let moved = both(given, hand(Point.add(lefty, Point.v3(0.0, 0.1, 0.0)), 1.0), turnedHand(brickCorner, wrist, 0.0), 4.0 / 60.0) in
   let spawn = Stations.spawn(Props.Brick) in
   let h = heldIn(given, Hold.Left) in
   (h |> Option.map((a) => Hold.near(a.accepted, spawn)) |> Option.defaultValue(false)) && Option.isNone(heldIn(given, Hold.Right))
-    && (heldIn(moved, Hold.Left) |> Option.map((b) => Hold.near3(b.accepted.position, Quat.add(spawn.position, Quat.v3(0.0, 0.1, 0.0)))) |> Option.defaultValue(false))
+    && (heldIn(moved, Hold.Left) |> Option.map((b) => Hold.near3(b.accepted.position, Point.add(spawn.position, Point.v3(0.0, 0.1, 0.0)))) |> Option.defaultValue(false))
 )
 // Handed over in the step the right hand opens: the left catches it, and
 // nothing is let go.
 expect (
-  let lefty = Quat.add(rest(Props.Brick), Quat.v3(-0.06, 0.0, -0.05)) in
+  let lefty = Point.add(rest(Props.Brick), Point.v3(-0.06, 0.0, -0.05)) in
   let offered = both(tookBrick, hand(lefty, 0.0), turnedHand(brickCorner, wrist, 1.0), 2.0 / 60.0) in
   let caught = both(offered, hand(lefty, 1.0), turnedHand(brickCorner, wrist, 0.0), 3.0 / 60.0) in
   (heldIn(caught, Hold.Left) |> Option.map((h) => Hold.near(h.accepted, Stations.spawn(Props.Brick))) |> Option.defaultValue(false))
@@ -1389,8 +1389,8 @@ expect (
 // The bottle taken 2 cm off its neck by an upright hand: it snaps, so the
 // neck is in the hand. Taken by its base, it doesn't.
 let upright = Quat.identity
-let neck = Quat.add(rest(Props.Bottle), Quat.v3(0.02, Props.neckAt, 0.0))
-let bottleBase = Quat.add(rest(Props.Bottle), Quat.v3(0.05, 0.03 - (Props.extent(Props.Bottle)).y / 2.0, 0.0))
+let neck = Point.add(rest(Props.Bottle), Point.v3(0.02, Props.neckAt, 0.0))
+let bottleBase = Point.add(rest(Props.Bottle), Point.v3(0.05, 0.03 - (Props.extent(Props.Bottle)).y / 2.0, 0.0))
 let takeAt = (q: Input.point3) => run(run(init, turnedHand(q, upright, 0.0), 0.0), turnedHand(q, upright, 1.0), 1.0 / 60.0)
 expect (
   let snapped = run(takeAt(neck), turnedHand(neck, upright, 1.0), 2.0 / 60.0) in
@@ -1493,10 +1493,10 @@ expect (
 )
 
 let box = (b: Stations.Box, c: Color.t): Scene.t =>
-  Scene.cube() |> Scene.scaleXYZ(b.size.x, b.size.y, b.size.z) |> Scene.translate(Quat.toVec3(b.center)) |> Scene.lit(c)
+  Scene.cube() |> Scene.scaleXYZ(b.size.x, b.size.y, b.size.z) |> Scene.translate(Point.toVec3(b.center)) |> Scene.lit(c)
 
 let pad = (at: Input.point3, size: float, c: Color.t): Scene.t =>
-  Scene.cylinder() |> Scene.scaleXYZ(size, 0.01, size) |> Scene.translate(Quat.toVec3(Quat.add(at, Quat.v3(0.0, 0.005, 0.0)))) |> Scene.lit(c)
+  Scene.cylinder() |> Scene.scaleXYZ(size, 0.01, size) |> Scene.translate(Point.toVec3(Point.add(at, Point.v3(0.0, 0.005, 0.0)))) |> Scene.lit(c)
 
 // A disc facing the player at an armory target (local -Z, `Scene.atPose`).
 let disc = (r: float, z: float, c: Color.t) =>
@@ -1522,12 +1522,12 @@ let lab =
     box(Stations.wall, Color.rgb(0.62, 0.64, 0.68)),
     box(Stations.bench, Color.rgb(0.55, 0.4, 0.26)),
     Scene.group(Stations.basket |> List.map((b) => box(b, Color.rgb(0.95, 0.5, 0.15)))),
-    box({ center: Quat.add(Stations.boardAt, Quat.v3(0.0, 0.0, 0.05)), size: Quat.v3(0.6, 0.45, 0.04) }, Color.rgb(0.05, 0.05, 0.07)),
+    box({ center: Point.add(Stations.boardAt, Point.v3(0.0, 0.0, 0.05)), size: Point.v3(0.6, 0.45, 0.04) }, Color.rgb(0.05, 0.05, 0.07)),
     box(Stations.armoryBench, Color.rgb(0.4, 0.42, 0.46)),
     box(Stations.armoryWall, Color.rgb(0.62, 0.64, 0.68)),
     box(Stations.backstop, Color.rgb(0.42, 0.33, 0.25)),
     Scene.group(Stations.targetsAt |> List.map((nc) => let (_, c) = nc in target |> Scene.atPose(atRange(c)))),
-    box(Stations.atArmory(Quat.add(Stations.rangeBoardAt, Quat.v3(0.0, 0.0, -0.01)), Quat.v3(0.6, 0.45, 0.02)), Color.rgb(0.05, 0.05, 0.07)),
+    box(Stations.atArmory(Point.add(Stations.rangeBoardAt, Point.v3(0.0, 0.0, -0.01)), Point.v3(0.6, 0.45, 0.02)), Color.rgb(0.05, 0.05, 0.07)),
     Scene.group(Stations.rackPosts |> List.map((b) => box(b, Color.rgb(0.3, 0.24, 0.17)))),
   ])
 
@@ -1538,7 +1538,7 @@ let board = (score: float, at: Input.point3, yaw: float) =>
   Scene.memo("score", score, scoreDigits)
     |> Scene.scale(0.09)
     |> Scene.rotateY(Angle.radians(yaw + Math.pi))
-    |> Scene.translate(Quat.toVec3(at))
+    |> Scene.translate(Point.toVec3(at))
 
 // --- the ammo's look ---
 
@@ -1571,7 +1571,7 @@ let ammoScene = (shown: (Props.Kind, float, bool, bool, float)): Scene.t =>
   let w = weaponOf(k) in
   Scene.group([
     readoutGlyphs((rounds, chambered, dry))
-      |> Scene.scale(w.readout.size) |> Scene.rotateX(Angle.radians(w.readout.tilt)) |> Scene.translate(Quat.toVec3(Quat.add(w.readout.at, Quat.v3(0.0, 0.0, back))))
+      |> Scene.scale(w.readout.size) |> Scene.rotateX(Angle.radians(w.readout.tilt)) |> Scene.translate(Point.toVec3(Point.add(w.readout.at, Point.v3(0.0, 0.0, back))))
       |> Scene.rotateY(180deg),
     if rounds < 0.0 || w.well.kind == Ammo.Shell then Scene.group([]) else Gun.seated(w, Gun.magazine(w.well.kind, litPaint)),
   ])
@@ -1680,12 +1680,12 @@ let bodyScene = (m: Model, st: Stations.Station): Scene.t =>
   | Option.None => Scene.group([])
   | Option.Some(head) =>
     let slots = Slots.placed(m.hips) in
-    let up = Quat.v3(0.0, 0.22, 0.0) in
+    let up = Point.v3(0.0, 0.22, 0.0) in
     Scene.group([
       Scene.group(slots |> List.map((s) => slotScene(m, st, s, slotLook(m, s)))),
       belt |> Scene.atPose(posed(st, Hips.frame(m.hips))),
       spine(m.hips.root) |> Scene.atPose(posed(st, { position: m.hips.root, orientation: Quat.identity })),
-      gaze |> Scene.atPose(posed(st, { position: Quat.add(head.position, up), orientation: Quat.yaw(Hips.headingOr(m.hips.yaw, head.orientation)) })),
+      gaze |> Scene.atPose(posed(st, { position: Point.add(head.position, up), orientation: Turn.yaw(Hips.headingOr(m.hips.yaw, head.orientation)) })),
     ])
 
 let leftGlove = Color.rgb(0.2, 0.85, 1.0)
@@ -1748,12 +1748,12 @@ let hitGlowSeconds = 0.3
 
 /// The rotation whose -Z is the unit `dir` (a shot's way), level when it can be.
 let along = (dir: Input.point3): Input.quaternion =>
-  let back = Quat.scale(0.0 - 1.0, dir) in
-  let side = Quat.cross(Quat.v3(0.0, 1.0, 0.0), back) in
-  let x = if Quat.length(side) < 0.001 then Quat.v3(1.0, 0.0, 0.0) else Quat.scale(1.0 / Quat.length(side), side) in
-  Quat.fromBasis(x, Quat.cross(back, x), back)
+  let back = Point.scale(0.0 - 1.0, dir) in
+  let side = Point.cross(Point.v3(0.0, 1.0, 0.0), back) in
+  let x = if Point.length(side) < 0.001 then Point.v3(1.0, 0.0, 0.0) else Point.scale(1.0 / Point.length(side), side) in
+  Quat.fromBasis(x, Point.cross(back, x), back)
 
-expect (let d = Quat.v3(0.6, 0.0, -0.8) in Hold.near3(Quat.rotate(along(d), Quat.v3(0.0, 0.0, -1.0)), d))
+expect (let d = Point.v3(0.6, 0.0, -0.8) in Hold.near3(Quat.rotate(along(d), Point.v3(0.0, 0.0, -1.0)), d))
 
 /// What the shots left at the armory: the hit markers, the target last hit
 /// lit for a moment, the last shot's tracer and muzzle flash fading out, and
@@ -1780,11 +1780,11 @@ let shotsScene = (m: Model, st: Stations.Station, t: float): Scene.t =>
         let from = propOf(m, k).held |> Option.map((h) => (Gun.boreOf(weaponOf(k), Gun.kicked(weaponOf(k), g.kick, h.accepted))).muzzle)
           |> Option.defaultValue(s.from) in
         let end = Gun.endOf(s) in
-        let length = Quat.length(Quat.sub(end, from)) in
-        let mid = Quat.lerp(from, end, 0.5) in
+        let length = Point.length(Point.sub(end, from)) in
+        let mid = Point.lerp(from, end, 0.5) in
         let hot = Color.rgb(1.0, 0.85, 0.45) in
         [Scene.cube() |> Scene.scaleXYZ(0.012, 0.012, length) |> Scene.emissive(hot) |> Scene.opacity(0.85 * fade)
-           |> Scene.atPose(posed(st, Hold.at(mid, along(Quat.scale(1.0 / length, Quat.sub(end, from)))))),
+           |> Scene.atPose(posed(st, Hold.at(mid, along(Point.scale(1.0 / length, Point.sub(end, from)))))),
          if t - s.t < flashSeconds then Scene.sphere() |> Scene.scale(0.035 * fade) |> Scene.emissive(hot) |> Scene.atPose(posed(st, Hold.at(from, Quat.identity)))
          else Scene.group([])])
         |> Option.defaultValue([]) in
@@ -1821,7 +1821,7 @@ let camera = (m: Model, st: Stations.Station) =>
     if m.walk == standing then Stations.rig(st)
     else Stations.rigAt({ st with feet: Stations.toWorld(st, m.walk.offset), yaw: st.yaw + m.walk.yaw })
   | Option.None =>
-    Camera3D.firstPerson(Quat.toVec3(Quat.add(st.feet, Quat.v3(0.0, 1.6, 0.0))), Angle.radians(st.yaw), -24deg, 70deg)
+    Camera3D.firstPerson(Point.toVec3(Point.add(st.feet, Point.v3(0.0, 1.6, 0.0))), Angle.radians(st.yaw), -24deg, 70deg)
       |> Camera3D.clip(0.05, 60.0)
 
 /// The armory's shell box in its own frame, its count on the front (toward
@@ -1852,8 +1852,8 @@ let boxScene = (m: Model, st: Stations.Station): Scene.t =>
 // Walked, the headset's rig maps a tracked pose where the walk puts it.
 expect (
   let st = Stations.armory in
-  let w = { offset: Quat.v3(0.4, 0.0, 0.0 - 1.2), yaw: 0.7 } in
-  let p = Hold.at(Quat.v3(0.2, 1.5, -0.3), Quat.identity) in
+  let w = { offset: Point.v3(0.4, 0.0, 0.0 - 1.2), yaw: 0.7 } in
+  let p = Hold.at(Point.v3(0.2, 1.5, -0.3), Quat.identity) in
   let m = { init with walk: w, xr: Option.Some({ head: Option.None, left: away, right: away }) } in
   Hold.near3((Camera3D.mapTrackedPose(camera(m, st), p)).position, Stations.toWorld(st, (walkPose(w, p)).position))
 )

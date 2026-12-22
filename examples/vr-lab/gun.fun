@@ -17,12 +17,12 @@ let muzzleAhead = 0.15
 // The collider's bounds there: 3.5 cm wide, from the handle's foot 6.5 cm
 // below the fist to the slide's top 7 cm above it, and from the muzzle to the
 // slide's back 5.5 cm behind it.
-let size = Quat.v3(0.035, 0.135, 0.205)
-let center = Quat.v3(0.0, 0.0025, 0.0 - 0.0475)
+let size = Point.v3(0.035, 0.135, 0.205)
+let center = Point.v3(0.0, 0.0025, 0.0 - 0.0475)
 
 /// The frame the pistol is laid out in (the fist's, as below), in its own
 /// (centred on its collider).
-let layout: Input.pose = Hold.at(Quat.scale(0.0 - 1.0, center), Quat.identity)
+let layout: Input.pose = Hold.at(Point.scale(0.0 - 1.0, center), Quat.identity)
 
 /// Where the hand's root sits in `layout`: the pistol grip spec's solved
 /// placement (`Fitted`, generated): the bore along the hand's -Z, the way it
@@ -86,12 +86,12 @@ type Weapon = { grip: Input.pose, chamber: Input.point3, muzzle: Input.point3, s
 /// runs `bore` above the layout's fist, parallel to its -Z, from
 /// `chamberAhead` to `muzzleAhead` ahead of it: one bullet a shot.
 let weaponAt = (layout: Input.pose, g: Input.pose, bore: float, chamberAhead: float, muzzleAhead: float, selector: bool, well: Well, readout: Readout, rack: Rack): Weapon =>
-  let along = (ahead: float) => Quat.add(layout.position, Quat.rotate(layout.orientation, Quat.v3(0.0, bore, 0.0 - ahead))) in
+  let along = (ahead: float) => Point.add(layout.position, Quat.rotate(layout.orientation, Point.v3(0.0, bore, 0.0 - ahead))) in
   { grip: g, chamber: along(chamberAhead), muzzle: along(muzzleAhead), selector: selector, well: well, readout: readout, rack: rack,
     pellets: 1.0, spread: 0.0, recoil: 1.0 }
 
 // The handle: its centre in the hand's frame, raked back 12 degrees.
-let handleAt = Quat.v3(0.0, 0.0 - 0.015, 0.02)
+let handleAt = Point.v3(0.0, 0.0 - 0.015, 0.02)
 let handleRake = 0.0 - 0.21
 
 // How far the pistol's slide goes back.
@@ -100,13 +100,13 @@ let slideTravel = 0.04
 // The magazine in the handle, raked with it; its readout on the slide's back
 // face; the slide taken at its rear serrations, the port on its right.
 let pistol = weaponAt(layout, grip, bore, chamberAhead, muzzleAhead, false,
-  { kind: Ammo.PistolMag, at: Quat.sub(handleAt, center), rake: handleRake, drop: 0.12, guide: guide },
-  { at: Quat.sub(Quat.v3(0.0, bore, 0.056), center), tilt: 0.0, size: 0.0045 },
-  { at: Quat.sub(Quat.v3(0.0, bore, 0.04), center), radius: 0.035, travel: slideTravel, lockBack: 0.7 * slideTravel, boltLock: 0.7 * slideTravel,
-    port: Quat.sub(Quat.v3(0.03, bore, 0.0 - 0.01), center), pump: false })
+  { kind: Ammo.PistolMag, at: Point.sub(handleAt, center), rake: handleRake, drop: 0.12, guide: guide },
+  { at: Point.sub(Point.v3(0.0, bore, 0.056), center), tilt: 0.0, size: 0.0045 },
+  { at: Point.sub(Point.v3(0.0, bore, 0.04), center), radius: 0.035, travel: slideTravel, lockBack: 0.7 * slideTravel, boltLock: 0.7 * slideTravel,
+    port: Point.sub(Point.v3(0.03, bore, 0.0 - 0.01), center), pump: false })
 
 /// A seated magazine's pose in its weapon's frame.
-let seatOf = (w: Weapon): Input.pose => Hold.at(w.well.at, Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), w.well.rake))
+let seatOf = (w: Weapon): Input.pose => Hold.at(w.well.at, Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(w.well.rake)))
 
 /// A magazine `depth` along its well's axis from seated (0; negative, out
 /// of it), in its weapon's frame.
@@ -125,9 +125,9 @@ let dropOf = (w: Weapon): Input.pose => wellAt(w, 0.0 - w.well.drop)
 /// head back.
 let magSize = (k: Ammo.Kind): Input.point3 =>
   match k with
-  | Ammo.PistolMag => Quat.v3(0.032, 0.1, 0.047)
-  | Ammo.RifleMag => Quat.v3(0.025, 0.09, 0.05)
-  | Ammo.Shell => Quat.v3(0.02, 0.02, 0.07)
+  | Ammo.PistolMag => Point.v3(0.032, 0.1, 0.047)
+  | Ammo.RifleMag => Point.v3(0.025, 0.09, 0.05)
+  | Ammo.Shell => Point.v3(0.02, 0.02, 0.07)
 
 /// How far a magazine's back is from its centre (where its count goes,
 /// facing back at the shooter).
@@ -163,7 +163,7 @@ let shell = (paint: (float, float, float, Scene.t) => Scene.t, spent: bool): Sce
 
 /// A magazine scene placed in its weapon's well, drawn with the weapon.
 let seated = (w: Weapon, mag: Scene.t): Scene.t =>
-  mag |> Scene.rotateX(Angle.radians(w.well.rake)) |> Scene.translate(Quat.toVec3(w.well.at)) |> Scene.rotateY(180deg)
+  mag |> Scene.rotateX(Angle.radians(w.well.rake)) |> Scene.translate(Point.toVec3(w.well.at)) |> Scene.rotateY(180deg)
 
 // Dropped, a magazine's bounds (turned with the well) are wholly below its
 // weapon's collider, so it never starts inside it.
@@ -179,8 +179,8 @@ expect clearBelow(pistol, size)
 type Bore = { chamber: Input.point3, muzzle: Input.point3, dir: Input.point3 }
 
 let boreOf = (w: Weapon, pose: Input.pose): Bore =>
-  let at = (p: Input.point3) => Quat.add(pose.position, Quat.rotate(pose.orientation, p)) in
-  { chamber: at(w.chamber), muzzle: at(w.muzzle), dir: Quat.rotate(pose.orientation, Quat.v3(0.0, 0.0, 0.0 - 1.0)) }
+  let at = (p: Input.point3) => Point.add(pose.position, Quat.rotate(pose.orientation, p)) in
+  { chamber: at(w.chamber), muzzle: at(w.muzzle), dir: Quat.rotate(pose.orientation, Point.v3(0.0, 0.0, 0.0 - 1.0)) }
 
 /// A weapon held settled in a hand at `hand`: where it is.
 let heldAt = (w: Weapon, hand: Input.pose): Input.pose => Hold.compose(hand, Hold.inverse(w.grip))
@@ -189,38 +189,38 @@ let heldAt = (w: Weapon, hand: Input.pose): Input.pose => Hold.compose(hand, Hol
 let byFist = (fist: Input.pose): Input.pose => heldAt(pistol, Hold.compose(fist, placement))
 
 // Held level, the shot leaves along the hand's -Z.
-expect Hold.near3((boreOf(pistol, heldAt(pistol, Hold.origin))).dir, Quat.v3(0.0, 0.0, 0.0 - 1.0))
+expect Hold.near3((boreOf(pistol, heldAt(pistol, Hold.origin))).dir, Point.v3(0.0, 0.0, 0.0 - 1.0))
 // The layout's fist level, yawed, pitched and rolled: the muzzle 5 cm above
 // its -Z axis and 15 cm along it, and the shot along that axis.
 expect (
   let b = boreOf(pistol, byFist(Hold.p(0.1, 1.2, -0.3))) in
-  Hold.near3(b.muzzle, Quat.v3(0.1, 1.25, -0.45)) && Hold.near3(b.chamber, Quat.v3(0.1, 1.25, -0.32)) && Hold.near3(b.dir, Quat.v3(0.0, 0.0, -1.0))
+  Hold.near3(b.muzzle, Point.v3(0.1, 1.25, -0.45)) && Hold.near3(b.chamber, Point.v3(0.1, 1.25, -0.32)) && Hold.near3(b.dir, Point.v3(0.0, 0.0, -1.0))
 )
 expect (
   // A quarter turn left: the barrel points along -X.
-  let b = boreOf(pistol, byFist(Hold.at(Quat.v3(0.1, 1.2, -0.3), Quat.yaw(Math.pi / 2.0)))) in
-  Hold.near3(b.muzzle, Quat.v3(-0.05, 1.25, -0.3)) && Hold.near3(b.dir, Quat.v3(-1.0, 0.0, 0.0))
+  let b = boreOf(pistol, byFist(Hold.at(Point.v3(0.1, 1.2, -0.3), Turn.yaw(Math.pi / 2.0)))) in
+  Hold.near3(b.muzzle, Point.v3(-0.05, 1.25, -0.3)) && Hold.near3(b.dir, Point.v3(-1.0, 0.0, 0.0))
 )
 expect (
   // Tipped 30 degrees up.
   let a = Math.pi / 6.0 in
-  let b = boreOf(pistol, byFist(Hold.at(Quat.v3(0.0, 1.0, 0.0), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), a)))) in
-  Hold.near3(b.dir, Quat.v3(0.0, Math.sin(a), 0.0 - Math.cos(a)))
-    && Hold.near3(b.muzzle, Quat.v3(0.0, 1.0 + 0.05 * Math.cos(a) + 0.15 * Math.sin(a), 0.05 * Math.sin(a) - 0.15 * Math.cos(a)))
+  let b = boreOf(pistol, byFist(Hold.at(Point.v3(0.0, 1.0, 0.0), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(a))))) in
+  Hold.near3(b.dir, Point.v3(0.0, Math.sin(a), 0.0 - Math.cos(a)))
+    && Hold.near3(b.muzzle, Point.v3(0.0, 1.0 + 0.05 * Math.cos(a) + 0.15 * Math.sin(a), 0.05 * Math.sin(a) - 0.15 * Math.cos(a)))
 )
 expect (
   // Rolled a quarter turn clockwise (about -Z): the bore is beside the hand,
   // on its right, still parallel to its -Z.
-  let b = boreOf(pistol, byFist(Hold.at(Quat.v3(0.0, 1.0, 0.0), Quat.axisAngle(Quat.v3(0.0, 0.0, -1.0), Math.pi / 2.0)))) in
-  Hold.near3(b.muzzle, Quat.v3(0.05, 1.0, -0.15)) && Hold.near3(b.dir, Quat.v3(0.0, 0.0, -1.0))
+  let b = boreOf(pistol, byFist(Hold.at(Point.v3(0.0, 1.0, 0.0), Quat.axisAngle(Point.v3(0.0, 0.0, -1.0), Angle.radians(Math.pi / 2.0))))) in
+  Hold.near3(b.muzzle, Point.v3(0.05, 1.0, -0.15)) && Hold.near3(b.dir, Point.v3(0.0, 0.0, -1.0))
 )
 expect (
   // Yawed, pitched and rolled at once: the muzzle is the fist's (0, 5, -15) cm.
-  let q = Quat.mul(Quat.yaw(0.6), Quat.mul(Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), -0.3), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 1.1))) in
-  let hand = Hold.at(Quat.v3(0.2, 1.3, -0.4), q) in
+  let q = Quat.multiply(Turn.yaw(0.6), Quat.multiply(Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(-0.3)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(1.1)))) in
+  let hand = Hold.at(Point.v3(0.2, 1.3, -0.4), q) in
   let b = boreOf(pistol, byFist(hand)) in
-  Hold.near3(b.muzzle, Quat.add(hand.position, Quat.rotate(q, Quat.v3(0.0, 0.05, -0.15))))
-    && Hold.near3(b.dir, Quat.rotate(q, Quat.v3(0.0, 0.0, -1.0)))
+  Hold.near3(b.muzzle, Point.add(hand.position, Quat.rotate(q, Point.v3(0.0, 0.05, -0.15))))
+    && Hold.near3(b.dir, Quat.rotate(q, Point.v3(0.0, 0.0, -1.0)))
 )
 
 // --- the trigger ---
@@ -366,13 +366,13 @@ expect strokes(pistol.rack, true, [0.0, 0.006]) == [Back, Home] && strokes(pisto
 /// hand's place along it, within the travel).
 let rackOn = (w: Weapon, s: Slide, accepted: Input.pose, wanted: Input.pose, hand: Input.pose): Input.pose =>
   let turned = (Hold.compose(accepted, Hold.relative(wanted, hand))).orientation in
-  Hold.at(Quat.add(accepted.position, Quat.rotate(accepted.orientation, Quat.v3(w.rack.at.x, w.rack.at.y, s.from + s.pull))), turned)
+  Hold.at(Point.add(accepted.position, Quat.rotate(accepted.orientation, Point.v3(w.rack.at.x, w.rack.at.y, s.from + s.pull))), turned)
 
 // A pistol at `gp`; a hand turned on its slide's line `z` back of the zone,
 // and the slide taken there and pulled by a hand at `z`.
-let gp = Hold.at(Quat.v3(0.1, 1.2, -0.4), Quat.yaw(0.5))
+let gp = Hold.at(Point.v3(0.1, 1.2, -0.4), Turn.yaw(0.5))
 let onLine = (z: float): Input.pose =>
-  Hold.compose(gp, Hold.at(Quat.add(pistol.rack.at, Quat.v3(0.0, 0.0, z)), Quat.mul(Quat.yaw(0.3), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.2))))
+  Hold.compose(gp, Hold.at(Point.add(pistol.rack.at, Point.v3(0.0, 0.0, z)), Quat.multiply(Turn.yaw(0.3), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.2)))))
 let pulledTo = (z: float): Slide =>
   let (s, _) = pullTo(pistol.rack, take(pistol.rack, false, Hold.Left, pistol.rack.at.z), Option.Some(pistol.rack.at.z + z)) in s
 // On the line, unblocked: where the hand is. Pulled past the travel: at its
@@ -383,7 +383,7 @@ expect Hold.near(rackOn(pistol, pulledTo(0.02), gp, gp, Hold.compose(onLine(0.02
 // The pistol stopped short of (and turned from) where the hand wants it:
 // the hand drawn with it, on the slide.
 expect (
-  let wanted = Hold.at(Quat.add(gp.position, Quat.v3(-0.1, 0.02, 0.0)), Quat.mul(gp.orientation, Quat.yaw(0.2))) in
+  let wanted = Hold.at(Point.add(gp.position, Point.v3(-0.1, 0.02, 0.0)), Quat.multiply(gp.orientation, Turn.yaw(0.2))) in
   Hold.near(rackOn(pistol, pulledTo(0.02), gp, wanted, Hold.compose(wanted, Hold.relative(gp, onLine(0.02)))), onLine(0.02))
 )
 
@@ -411,14 +411,14 @@ let pelletDirs = (w: Weapon, pose: Input.pose, n: float): List<Input.point3> =>
   let ring = w.pellets - 1.0 in
   List.range(w.pellets) |> List.map((i) =>
     let local =
-      if i == 0.0 then Quat.v3(0.0, 0.0, 0.0 - 1.0)
+      if i == 0.0 then Point.v3(0.0, 0.0, 0.0 - 1.0)
       else
         let a = n * patternTurn + 2.0 * Math.pi * (i - 1.0) / ring in
-        Quat.v3(Math.sin(w.spread) * Math.cos(a), Math.sin(w.spread) * Math.sin(a), 0.0 - Math.cos(w.spread)) in
+        Point.v3(Math.sin(w.spread) * Math.cos(a), Math.sin(w.spread) * Math.sin(a), 0.0 - Math.cos(w.spread)) in
     Quat.rotate(pose.orientation, local))
 
 // The pistol: one pellet, along the bore.
-expect (let p = heldAt(pistol, Hold.at(Quat.v3(0.1, 1.2, -0.3), Quat.yaw(0.4))) in pelletDirs(pistol, p, 3.0) == [(boreOf(pistol, p)).dir])
+expect (let p = heldAt(pistol, Hold.at(Point.v3(0.1, 1.2, -0.3), Turn.yaw(0.4))) in pelletDirs(pistol, p, 3.0) == [(boreOf(pistol, p)).dir])
 
 /// How far a shot reaches.
 let range = 30.0
@@ -437,11 +437,11 @@ type Shot = { t: float, from: Input.point3, dir: Input.point3, impact: Option.t<
 
 /// Where a shot's line ends: where it struck, or at `range`.
 let endOf = (s: Shot): Input.point3 =>
-  s.impact |> Option.map((i) => i.point) |> Option.defaultValue(Quat.add(s.from, Quat.scale(range, s.dir)))
+  s.impact |> Option.map((i) => i.point) |> Option.defaultValue(Point.add(s.from, Point.scale(range, s.dir)))
 
 /// The muzzle check's segment: from the chamber to `clearance` past the
 /// muzzle. Anything fixed on it (the barrel poked into a wall) refuses the shot.
-let checked = (b: Bore): (Input.point3, Input.point3) => (b.chamber, Quat.add(b.muzzle, Quat.scale(clearance, b.dir)))
+let checked = (b: Bore): (Input.point3, Input.point3) => (b.chamber, Point.add(b.muzzle, Point.scale(clearance, b.dir)))
 
 // --- a weapon's state ---
 
@@ -582,10 +582,10 @@ let kicked = (w: Weapon, kick: float, pose: Input.pose): Input.pose =>
   else
     let k = w.recoil * kick * kick in
     let hand = Hold.compose(pose, w.grip) in
-    let jolt = Hold.at(Quat.v3(0.0, 0.0, recoilBack * k), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), recoilPitch * k)) in
+    let jolt = Hold.at(Point.v3(0.0, 0.0, recoilBack * k), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(recoilPitch * k))) in
     Hold.compose(Hold.compose(hand, jolt), Hold.inverse(w.grip))
 
-expect (let p = Hold.at(Quat.v3(0.1, 1.2, -0.3), Quat.yaw(0.4)) in Hold.near(kicked(pistol, 0.0, p), p))
+expect (let p = Hold.at(Point.v3(0.1, 1.2, -0.3), Turn.yaw(0.4)) in Hold.near(kicked(pistol, 0.0, p), p))
 // Fully kicked, the muzzle is up and back of where it aims; the bore it
 // fires along is the accepted pose's.
 expect (
@@ -620,7 +620,7 @@ let scene = (paint: (float, float, float, Scene.t) => Scene.t, back: float): Sce
     part(0.012, 0.012, 0.05, 0.0, bore, 0.0 - muzzleAhead + 0.026) |> Scene.lit(Color.rgb(0.34, 0.34, 0.36)),
     // The handle, raked back 12 degrees below the slide.
     Scene.cube() |> Scene.scaleXYZ(0.03, 0.1, 0.045) |> Scene.rotateX(Angle.radians(handleRake))
-      |> Scene.translate(Quat.toVec3(Quat.sub(handleAt, center))) |> paint(0.3, 0.22, 0.16),
+      |> Scene.translate(Point.toVec3(Point.sub(handleAt, center))) |> paint(0.3, 0.22, 0.16),
     // The trigger guard and the trigger.
     part(0.008, 0.006, 0.045, 0.0, 0.0 - 0.002, 0.0 - 0.028) |> Scene.lit(dark),
     part(0.006, 0.022, 0.006, 0.0, 0.012, 0.0 - 0.016) |> Scene.lit(dark),

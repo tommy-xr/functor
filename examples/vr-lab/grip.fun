@@ -23,52 +23,52 @@ let solid = (at: Input.pose, form: Form): Solid => { at: at, form: form }
 // The signed distance to a box from how far a point is past each face pair
 // (negative: inside them).
 let past = (x: float, y: float, z: float): float =>
-  Quat.length(Quat.v3(Math.max(x, 0.0), Math.max(y, 0.0), Math.max(z, 0.0))) + Math.min(Math.max(x, Math.max(y, z)), 0.0)
+  Point.length(Point.v3(Math.max(x, 0.0), Math.max(y, 0.0), Math.max(z, 0.0))) + Math.min(Math.max(x, Math.max(y, z)), 0.0)
 
 /// The signed distance from `q` to a solid: negative inside.
 let sdf = (s: Solid, q: Input.point3): float =>
   // `Hold.localPoint` without its pose: this is the fit's innermost call.
-  let p = Quat.rotate(Quat.conj(s.at.orientation), Quat.sub(q, s.at.position)) in
+  let p = Quat.rotate(Quat.conjugate(s.at.orientation), Point.sub(q, s.at.position)) in
   match s.form with
   | Box(h) => past(Math.abs(p.x) - h.x, Math.abs(p.y) - h.y, Math.abs(p.z) - h.z)
-  | Sphere(r) => Quat.length(p) - r
-  | Capsule(r, h) => Quat.length(Quat.v3(p.x, p.y - Math.clamp(0.0 - h, h, p.y), p.z)) - r
+  | Sphere(r) => Point.length(p) - r
+  | Capsule(r, h) => Point.length(Point.v3(p.x, p.y - Math.clamp(0.0 - h, h, p.y), p.z)) - r
   | Cylinder(r, h) =>
     let radial = Math.sqrt(p.x * p.x + p.z * p.z) - r in
     let axial = Math.abs(p.y) - h in
-    Quat.length(Quat.v3(Math.max(radial, 0.0), Math.max(axial, 0.0), 0.0)) + Math.min(Math.max(radial, axial), 0.0)
+    Point.length(Point.v3(Math.max(radial, 0.0), Math.max(axial, 0.0), 0.0)) + Math.min(Math.max(radial, axial), 0.0)
 
 // From a solid's origin to its farthest point.
 let bound = (f: Form): float =>
   match f with
-  | Box(h) => Quat.length(h)
+  | Box(h) => Point.length(h)
   | Sphere(r) => r
   | Capsule(r, h) => r + h
   | Cylinder(r, h) => Math.sqrt(r * r + h * h)
 
 let near = (a: float, b: float): bool => Math.abs(a - b) < 0.000001
-let tilted = Hold.at(Quat.v3(0.1, 0.2, 0.3), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), Math.pi / 2.0))
+let tilted = Hold.at(Point.v3(0.1, 0.2, 0.3), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(Math.pi / 2.0)))
 
 // A box: off a face, off an edge, off a corner, inside; turned, in its frame.
 expect (
-  let b = solid(Hold.origin, Box(Quat.v3(0.01, 0.02, 0.03))) in
-  near(sdf(b, Quat.v3(0.05, 0.0, 0.0)), 0.04) && near(sdf(b, Quat.v3(0.04, 0.06, 0.0)), 0.05)
-    && near(sdf(b, Quat.v3(0.02, 0.04, 0.05)), 0.03) && near(sdf(b, Quat.v3(0.0, 0.015, 0.0)), 0.0 - 0.005)
-    && near(sdf({ b with at: tilted }, Quat.v3(0.1, 0.25, 0.3)), 0.04)
+  let b = solid(Hold.origin, Box(Point.v3(0.01, 0.02, 0.03))) in
+  near(sdf(b, Point.v3(0.05, 0.0, 0.0)), 0.04) && near(sdf(b, Point.v3(0.04, 0.06, 0.0)), 0.05)
+    && near(sdf(b, Point.v3(0.02, 0.04, 0.05)), 0.03) && near(sdf(b, Point.v3(0.0, 0.015, 0.0)), 0.0 - 0.005)
+    && near(sdf({ b with at: tilted }, Point.v3(0.1, 0.25, 0.3)), 0.04)
 )
 // A sphere: outside, inside.
-expect (let s = solid(Hold.p(0.0, 1.0, 0.0), Sphere(0.06)) in near(sdf(s, Quat.v3(0.0, 1.1, 0.0)), 0.04) && near(sdf(s, Quat.v3(0.02, 1.0, 0.0)), 0.0 - 0.04))
+expect (let s = solid(Hold.p(0.0, 1.0, 0.0), Sphere(0.06)) in near(sdf(s, Point.v3(0.0, 1.1, 0.0)), 0.04) && near(sdf(s, Point.v3(0.02, 1.0, 0.0)), 0.0 - 0.04))
 // A capsule: off its side, past its cap, on its axis inside.
 expect (
   let c = solid(Hold.origin, Capsule(0.01, 0.05)) in
-  near(sdf(c, Quat.v3(0.03, 0.04, 0.0)), 0.02) && near(sdf(c, Quat.v3(0.0, 0.08, 0.0)), 0.02) && near(sdf(c, Quat.v3(0.0, 0.0 - 0.055, 0.0)), 0.0 - 0.005)
-    && near(sdf({ c with at: tilted }, Quat.v3(0.1, 0.23, 0.3)), 0.02)
+  near(sdf(c, Point.v3(0.03, 0.04, 0.0)), 0.02) && near(sdf(c, Point.v3(0.0, 0.08, 0.0)), 0.02) && near(sdf(c, Point.v3(0.0, 0.0 - 0.055, 0.0)), 0.0 - 0.005)
+    && near(sdf({ c with at: tilted }, Point.v3(0.1, 0.23, 0.3)), 0.02)
 )
 // A cylinder: off its side, past its end, off its rim, inside nearer the side.
 expect (
   let c = solid(Hold.origin, Cylinder(0.02, 0.05)) in
-  near(sdf(c, Quat.v3(0.0, 0.0, 0.05)), 0.03) && near(sdf(c, Quat.v3(0.01, 0.07, 0.0)), 0.02)
-    && near(sdf(c, Quat.v3(0.05, 0.09, 0.0)), 0.05) && near(sdf(c, Quat.v3(0.015, 0.0, 0.0)), 0.0 - 0.005)
+  near(sdf(c, Point.v3(0.0, 0.0, 0.05)), 0.03) && near(sdf(c, Point.v3(0.01, 0.07, 0.0)), 0.02)
+    && near(sdf(c, Point.v3(0.05, 0.09, 0.0)), 0.05) && near(sdf(c, Point.v3(0.015, 0.0, 0.0)), 0.0 - 0.005)
 )
 
 // --- a capsule's gap ---
@@ -86,8 +86,8 @@ let least = (f: (float) => float): float =>
   Math.min(Math.min(fc, fd), Math.min(f(0.0), f(1.0)))
 
 let toSegment = (a: Input.point3, b: Input.point3, q: Input.point3): float =>
-  let ab = Quat.sub(b, a) in
-  Quat.length(Quat.sub(q, Quat.lerp(a, b, Math.clamp01(Quat.dot(Quat.sub(q, a), ab) / Quat.dot(ab, ab)))))
+  let ab = Point.sub(b, a) in
+  Point.length(Point.sub(q, Point.lerp(a, b, Math.clamp01(Point.dot(Point.sub(q, a), ab) / Point.dot(ab, ab)))))
 
 /// The gap from a hand capsule (its axis `a` to `b`, `radius` round) to the
 /// nearest of `solids`, or `limit` if none is nearer. A solid that can't beat
@@ -96,18 +96,18 @@ let toSegment = (a: Input.point3, b: Input.point3, q: Input.point3): float =>
 /// is further from the middle). So a small `limit` (only asking whether it
 /// touches) skips most.
 let gapUnder = (limit: float, solids: List<Solid>, a: Input.point3, b: Input.point3, radius: float): float =>
-  let mid = Quat.lerp(a, b, 0.5) in
-  let half = Quat.length(Quat.sub(b, a)) / 2.0 in
+  let mid = Point.lerp(a, b, 0.5) in
+  let half = Point.length(Point.sub(b, a)) / 2.0 in
   solids |> List.fold((best, s) =>
     if toSegment(a, b, s.at.position) - bound(s.form) - radius >= best then best
     else if sdf(s, mid) - half - radius >= best then best
-    else Math.min(best, least((t) => sdf(s, Quat.lerp(a, b, t))) - radius), limit)
+    else Math.min(best, least((t) => sdf(s, Point.lerp(a, b, t))) - radius), limit)
 
 /// A capsule's gap (`gapUnder`), up to 1 m.
 let gapOf = (solids: List<Solid>, a: Input.point3, b: Input.point3, radius: float): float => gapUnder(1.0, solids, a, b, radius)
 
 /// A solid moved by `by`.
-let shift = (by: Input.point3, s: Solid): Solid => { s with at: Hold.at(Quat.add(s.at.position, by), s.at.orientation) }
+let shift = (by: Input.point3, s: Solid): Solid => { s with at: Hold.at(Point.add(s.at.position, by), s.at.orientation) }
 
 /// Solids posed in an item's frame, seen from a hand whose root is at `hand`
 /// in that frame.
@@ -162,7 +162,7 @@ let segmentsOf = (side: Hold.Side, d: float, c: List<float>, opposition: float):
     let (j, cap) = jc in
     let (p, _) = j in
     let r = inRoot(side, p) in
-    (r.position, Quat.add(r.position, Quat.rotate(r.orientation, Quat.v3(0.0, 0.0, 0.0 - cap.length))), cap.radius))
+    (r.position, Point.add(r.position, Quat.rotate(r.orientation, Point.v3(0.0, 0.0, 0.0 - cap.length))), cap.radius))
 
 // Driven by its pose's rig, a digit's capsules are `Hand.local`'s, either
 // hand.
@@ -305,7 +305,7 @@ let flatOf = (side: Hold.Side): Hand.Posed => if side == Hold.Left then flatLeft
 let palmJoint = (side: Hold.Side): Input.pose => Hand.jointOf(flatOf(side), Hand.palm)
 
 /// The way the palm faces: out of it, away from the back of the hand.
-let palmNormal = (side: Hold.Side): Input.point3 => Quat.rotate((palmJoint(side)).orientation, Quat.v3(0.0, 0.0 - 1.0, 0.0))
+let palmNormal = (side: Hold.Side): Input.point3 => Quat.rotate((palmJoint(side)).orientation, Point.v3(0.0, 0.0 - 1.0, 0.0))
 
 /// The palm's gap: its nearest metacarpal's.
 let palmGap = (solids: List<Solid>, side: Hold.Side): float =>
@@ -321,7 +321,7 @@ let pushRange = 0.1
 /// out of an item too), and converges on the first touch.
 let palmPush = (solids: List<Solid>, side: Hold.Side): Option.t<float> =>
   let n = palmNormal(side) in
-  let gapAt = (d: float) => palmGap(solids |> List.map((s) => shift(Quat.scale(0.0 - d, n), s)), side) - contactGap in
+  let gapAt = (d: float) => palmGap(solids |> List.map((s) => shift(Point.scale(0.0 - d, n), s)), side) - contactGap in
   let (d, g, _) = Loop.until((st) => let (d, g, k) = st in Math.abs(g) < 0.0002 || Math.abs(d) > pushRange || k >= 24.0,
     (st) => let (d, g, k) = st in (d + g, gapAt(d + g), k + 1.0), (0.0, gapAt(0.0), 0.0)) in
   if Math.abs(d) <= pushRange && Math.abs(g) < 0.0002 then Option.Some(d) else Option.None
@@ -404,28 +404,28 @@ let tipError = (side: Hold.Side, solids: List<Solid>, fitted: Fitted): List<floa
   let tip = (d: float, c: List<float>, o: float) => List.last(chainOf(d, c, o)) |> Option.map((j) => let (p, _) = j in (inRoot(side, p)).position) |> Option.defaultValue(Hold.zero) in
   fitted.curls |> List.indexedMap((d, c) =>
     let o = if d == 0.0 then fitted.pose.thumb.opposition else 0.0 in
-    Quat.length(Quat.sub(tip(d, c, o), tip(d, (close(solids, side, d, o, jointRig)).curls, o))))
+    Point.length(Point.sub(tip(d, c, o), tip(d, (close(solids, side, d, o, jointRig)).curls, o))))
 
 // --- what the lab holds ---
 // Each held item and site as solids in its own frame (its collider's: a
 // prop's pose). A prop's collider is one bounding box, which for a gun holds
 // the fist, so the solids are its drawn parts near a hand.
 
-let boxAt = (at: Input.pose, size: Input.point3): Solid => solid(at, Box(Quat.scale(0.5, size)))
+let boxAt = (at: Input.pose, size: Input.point3): Solid => solid(at, Box(Point.scale(0.5, size)))
 
 // A gun's part as drawn: its size and centre in the trigger hand's frame
 // (`center`: the gun's collider's centre there), turned `rake` about X.
 let part = (center: Input.point3, sx: float, sy: float, sz: float, x: float, y: float, z: float, rake: float): Solid =>
-  boxAt(Hold.at(Quat.sub(Quat.v3(x, y, z), center), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), rake)), Quat.v3(sx, sy, sz))
+  boxAt(Hold.at(Point.sub(Point.v3(x, y, z), center), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(rake))), Point.v3(sx, sy, sz))
 
 /// A magazine's solids in its frame: the pistol's body and base plate, the
 /// rifle's box; a shell's hull and brass head (its head back, +Z).
 let magSolids = (k: Ammo.Kind): List<Solid> =>
   let e = Gun.magSize(k) in
   match k with
-  | Ammo.PistolMag => [boxAt(Hold.p(0.0, 0.004, 0.0), Quat.v3(0.026, e.y - 0.008, 2.0 * Gun.magFace(k))), boxAt(Hold.p(0.0, 0.004 - e.y / 2.0, 0.0), Quat.v3(e.x, 0.008, e.z))]
+  | Ammo.PistolMag => [boxAt(Hold.p(0.0, 0.004, 0.0), Point.v3(0.026, e.y - 0.008, 2.0 * Gun.magFace(k))), boxAt(Hold.p(0.0, 0.004 - e.y / 2.0, 0.0), Point.v3(e.x, 0.008, e.z))]
   | Ammo.RifleMag => [boxAt(Hold.origin, e)]
-  | Ammo.Shell => [boxAt(Hold.p(0.0, 0.0, 0.0 - 0.1 * e.z), Quat.v3(0.9 * e.x, 0.9 * e.y, 0.8 * e.z)), boxAt(Hold.p(0.0, 0.0, 0.4 * e.z), Quat.v3(e.x, e.y, 0.2 * e.z))]
+  | Ammo.Shell => [boxAt(Hold.p(0.0, 0.0, 0.0 - 0.1 * e.z), Point.v3(0.9 * e.x, 0.9 * e.y, 0.8 * e.z)), boxAt(Hold.p(0.0, 0.0, 0.4 * e.z), Point.v3(e.x, e.y, 0.2 * e.z))]
 
 /// A weapon's seated magazine, in the weapon's frame.
 let seatedIn = (w: Gun.Weapon): List<Solid> => magSolids(w.well.kind) |> List.map((s) => { s with at: Hold.compose(Gun.seatOf(w), s.at) })
@@ -512,55 +512,55 @@ let spec = (name: string, k: Props.Kind, site: Props.Site, solids: List<Solid>, 
 /// A gun's grip spec, centred (`placed`).
 let centred = (s: Spec): Spec => { s with centre: true }
 
-let up = Quat.v3(0.0, 1.0, 0.0)
-let ahead = Quat.v3(0.0, 0.0, 0.0 - 1.0)
-let raked = (rake: float): Input.point3 => Quat.rotate(Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), rake), up)
+let up = Point.v3(0.0, 1.0, 0.0)
+let ahead = Point.v3(0.0, 0.0, 0.0 - 1.0)
+let raked = (rake: float): Input.point3 => Quat.rotate(Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(rake)), up)
 
 // A gun's point in its trigger hand's layout frame, in its collider's.
-let gunAt = (center: Input.point3, x: float, y: float, z: float): Input.point3 => Quat.sub(Quat.v3(x, y, z), center)
+let gunAt = (center: Input.point3, x: float, y: float, z: float): Input.point3 => Point.sub(Point.v3(x, y, z), center)
 
 /// Every held item and site.
 let specs: List<Spec> = [
-  spec("ball", Props.Ball, Props.AtGrip, [solid(Hold.origin, Sphere(Props.ballRadius))], Palm(Quat.v3(0.0, Props.ballRadius, 0.0), up), ahead),
+  spec("ball", Props.Ball, Props.AtGrip, [solid(Hold.origin, Sphere(Props.ballRadius))], Palm(Point.v3(0.0, Props.ballRadius, 0.0), up), ahead),
   // On its top, across the palm, the fingers over its 10 cm width.
-  spec("brick", Props.Brick, Props.AtGrip, [boxAt(Hold.origin, Props.extent(Props.Brick))], Palm(Quat.v3(0.0, (Props.extent(Props.Brick)).y / 2.0, 0.0), up), Quat.v3(1.0, 0.0, 0.0)),
+  spec("brick", Props.Brick, Props.AtGrip, [boxAt(Hold.origin, Props.extent(Props.Brick))], Palm(Point.v3(0.0, (Props.extent(Props.Brick)).y / 2.0, 0.0), up), Point.v3(1.0, 0.0, 0.0)),
   // The band at its near end (+Z), the stick out past the index.
   spec("stick (band)", Props.Stick, Props.AtGrip,
-    [boxAt(Hold.p(0.0, 0.0, Props.stickLength / 2.0 - 0.07), Quat.v3(1.3 * Props.stickThickness, 1.3 * Props.stickThickness, 0.12)), boxAt(Hold.origin, Props.extent(Props.Stick))],
-    Power(Quat.v3(0.0, 0.0, Props.stickLength / 2.0 - 0.07), ahead, 0.65 * Props.stickThickness), Quat.v3(0.0, 0.0 - 1.0, 0.0)),
-  spec("bottle neck", Props.Bottle, Props.AtGrip, bottleSolids, Power(Quat.v3(0.0, Props.neckAt, 0.0), up, Props.neckRadius), ahead),
+    [boxAt(Hold.p(0.0, 0.0, Props.stickLength / 2.0 - 0.07), Point.v3(1.3 * Props.stickThickness, 1.3 * Props.stickThickness, 0.12)), boxAt(Hold.origin, Props.extent(Props.Stick))],
+    Power(Point.v3(0.0, 0.0, Props.stickLength / 2.0 - 0.07), ahead, 0.65 * Props.stickThickness), Point.v3(0.0, 0.0 - 1.0, 0.0)),
+  spec("bottle neck", Props.Bottle, Props.AtGrip, bottleSolids, Power(Point.v3(0.0, Props.neckAt, 0.0), up, Props.neckRadius), ahead),
   centred(spec("pistol grip", Props.Pistol, Props.AtGrip, pistolSolids,
-    Pistol(Quat.sub(Gun.handleAt, Gun.center), raked(Gun.handleRake), 0.015, gunAt(Gun.center, 0.0, 0.006, 0.0 - 0.019)), ahead)),
+    Pistol(Point.sub(Gun.handleAt, Gun.center), raked(Gun.handleRake), 0.015, gunAt(Gun.center, 0.0, 0.006, 0.0 - 0.019)), ahead)),
   spec("pistol slide", Props.Pistol, Props.AtSlide, pistolSolids, Free(Hold.at(Gun.pistol.rack.at, Quat.identity)), ahead),
   centred(spec("rifle grip", Props.Rifle, Props.AtGrip, rifleSolids,
     Pistol(gunAt(Longarm.center, 0.0, 0.0, 0.012), raked(0.0 - 0.25), 0.015, gunAt(Longarm.center, 0.0, 0.022, 0.0 - 0.038)), ahead)),
   // The support hands: the fore-end's axis up the fist, the palm under it.
   spec("rifle foregrip", Props.Rifle, Props.AtFore, rifleSolids,
-    Power(gunAt(Longarm.center, 0.0, 0.02, 0.0 - (Longarm.foreNear + Longarm.foreFar) / 2.0), ahead, 0.015), Quat.v3(0.0 - 1.0, 0.0, 0.0)),
+    Power(gunAt(Longarm.center, 0.0, 0.02, 0.0 - (Longarm.foreNear + Longarm.foreFar) / 2.0), ahead, 0.015), Point.v3(0.0 - 1.0, 0.0, 0.0)),
   centred(spec("shotgun grip", Props.Shotgun, Props.AtGrip, shotgunSolids,
     Pistol(gunAt(Pump.center, 0.0, 0.0, 0.012), raked(0.0 - 0.25), 0.015, gunAt(Pump.center, 0.0, 0.004, 0.0 - 0.038)), ahead)),
   spec("shotgun fore-end", Props.Shotgun, Props.AtFore, shotgunSolids,
-    Power(gunAt(Pump.center, 0.0, 0.025, 0.0 - (Pump.foreNear + Pump.foreFar) / 2.0), ahead, 0.02), Quat.v3(0.0 - 1.0, 0.0, 0.0)),
-  spec("pistol mag", Props.Mag(Ammo.PistolMag, 0.0), Props.AtGrip, magSolids(Ammo.PistolMag), Power(Quat.v3(0.0, 0.004, 0.0), up, 0.013), ahead),
+    Power(gunAt(Pump.center, 0.0, 0.025, 0.0 - (Pump.foreNear + Pump.foreFar) / 2.0), ahead, 0.02), Point.v3(0.0 - 1.0, 0.0, 0.0)),
+  spec("pistol mag", Props.Mag(Ammo.PistolMag, 0.0), Props.AtGrip, magSolids(Ammo.PistolMag), Power(Point.v3(0.0, 0.004, 0.0), up, 0.013), ahead),
   spec("rifle mag", Props.Mag(Ammo.RifleMag, 0.0), Props.AtGrip, magSolids(Ammo.RifleMag), Power(Hold.zero, up, 0.0125), ahead),
   // Pinched across, its nose (-Z) along the fingers.
-  spec("shell (from the box)", Props.Round(Ammo.Shell, 0.0), Props.AtGrip, magSolids(Ammo.Shell), Pinch(Hold.zero, Quat.v3(1.0, 0.0, 0.0)), ahead),
+  spec("shell (from the box)", Props.Round(Ammo.Shell, 0.0), Props.AtGrip, magSolids(Ammo.Shell), Pinch(Hold.zero, Point.v3(1.0, 0.0, 0.0)), ahead),
 ]
 
 // --- the placement solve ---
 // Right hand, in its root frame; the left's is its mirror (`held`).
 
-let unitOf = (v: Input.point3): Input.point3 => Quat.scale(1.0 / Quat.length(v), v)
-let squareTo = (v: Input.point3, n: Input.point3): Input.point3 => unitOf(Quat.sub(v, Quat.scale(Quat.dot(v, n), n)))
+let unitOf = (v: Input.point3): Input.point3 => Point.scale(1.0 / Point.length(v), v)
+let squareTo = (v: Input.point3, n: Input.point3): Input.point3 => unitOf(Point.sub(v, Point.scale(Point.dot(v, n), n)))
 
 /// The turn taking item direction `a` onto root direction `ra`, and `b`
 /// (squared to `a`) onto `rb` squared to `ra`.
 let alignTurn = (a: Input.point3, ra: Input.point3, b: Input.point3, rb: Input.point3): Input.quaternion =>
-  let basis = (u: Input.point3, v: Input.point3) => let x = unitOf(u) in let y = squareTo(v, x) in Quat.fromBasis(x, y, Quat.cross(x, y)) in
-  Quat.mul(basis(ra, rb), Quat.conj(basis(a, b)))
+  let basis = (u: Input.point3, v: Input.point3) => let x = unitOf(u) in let y = squareTo(v, x) in Quat.fromBasis(x, y, Point.cross(x, y)) in
+  Quat.multiply(basis(ra, rb), Quat.conjugate(basis(a, b)))
 
 /// An item turned `turn` in the root with its point `from` at `to`.
-let itemAt = (turn: Input.quaternion, from: Input.point3, to: Input.point3): Input.pose => Hold.at(Quat.sub(to, Quat.rotate(turn, from)), turn)
+let itemAt = (turn: Input.quaternion, from: Input.point3, to: Input.point3): Input.pose => Hold.at(Point.sub(to, Quat.rotate(turn, from)), turn)
 
 /// Solids in their item's frame, the item at `item` in the root.
 let posedIn = (item: Input.pose, solids: List<Solid>): List<Solid> => solids |> List.map((s) => { s with at: Hold.compose(item, s.at) })
@@ -569,7 +569,7 @@ let posedIn = (item: Input.pose, solids: List<Solid>): List<Solid> => solids |> 
 /// (`palmPush`), if it can.
 let onPalm = (solids: List<Solid>, item: Input.pose): Input.pose =>
   match palmPush(posedIn(item, solids), Hold.Right) with
-  | Option.Some(d) => Hold.at(Quat.sub(item.position, Quat.scale(d, palmNormal(Hold.Right))), item.orientation)
+  | Option.Some(d) => Hold.at(Point.sub(item.position, Point.scale(d, palmNormal(Hold.Right))), item.orientation)
   | Option.None => item
 
 // The pads a natural pinch brings together: the thumb's and the index's tips.
@@ -589,15 +589,15 @@ let proposal = (s: Spec): Input.pose =>
     // The bore exactly ahead (where the hand points), the handle as near up
     // the fist's channel as that leaves it (its rake stays the gun's).
     let item = onPalm(s.solids, itemAt(alignTurn(s.forward, ahead, axis, up), at, Hold.zero)) in
-    let hinge = Quat.rotate(indexKnuckle.orientation, Quat.v3(1.0, 0.0, 0.0)) in
-    let off = Quat.dot(Quat.sub((Hold.compose(item, Hold.at(trigger, Quat.identity))).position, indexKnuckle.position), hinge) / Quat.dot(up, hinge) in
-    onPalm(s.solids, Hold.at(Quat.sub(item.position, Quat.scale(off, up)), item.orientation))
+    let hinge = Quat.rotate(indexKnuckle.orientation, Point.v3(1.0, 0.0, 0.0)) in
+    let off = Point.dot(Point.sub((Hold.compose(item, Hold.at(trigger, Quat.identity))).position, indexKnuckle.position), hinge) / Point.dot(up, hinge) in
+    onPalm(s.solids, Hold.at(Point.sub(item.position, Point.scale(off, up)), item.orientation))
   | Pinch(at, across) =>
     let (thumb, index) = pinchPads in
-    itemAt(alignTurn(across, Quat.sub(index, thumb), s.forward, ahead), at, Quat.lerp(thumb, index, 0.5))
+    itemAt(alignTurn(across, Point.sub(index, thumb), s.forward, ahead), at, Point.lerp(thumb, index, 0.5))
   | Palm(at, normal) =>
     let n = palmNormal(Hold.Right) in
-    onPalm(s.solids, itemAt(alignTurn(normal, Quat.scale(0.0 - 1.0, n), s.forward, ahead), at, Quat.add((palmJoint(Hold.Right)).position, Quat.scale(0.015, n))))
+    onPalm(s.solids, itemAt(alignTurn(normal, Point.scale(0.0 - 1.0, n), s.forward, ahead), at, Point.add((palmJoint(Hold.Right)).position, Point.scale(0.015, n))))
   | Free(hand) => Hold.inverse(hand)
 
 /// Where a spec's item sits in the right hand's root frame: the proposal,
@@ -706,7 +706,7 @@ let handle = [solid(Hold.origin, Cylinder(Hand.handleRadius, 0.1))]
 let bar =
   let mcp = Hand.jointOf(Hand.local(Hold.Right, Hand.flat), 7.0) in
   let at = Hold.compose(mcp, Hold.p(0.0, 0.0 - (0.0095 + 0.002 + 0.005), 0.0 - 0.02)) in
-  [solid(Hold.at(at.position, Quat.mul(mcp.orientation, Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), Math.pi / 2.0))), Cylinder(0.005, 0.05))]
+  [solid(Hold.at(at.position, Quat.multiply(mcp.orientation, Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(Math.pi / 2.0)))), Cylinder(0.005, 0.05))]
 
 // The index closing on either stops within the contact gap, none of it
 // inside. On the handle its tip touches first, so its joints stop together;
@@ -750,7 +750,7 @@ expect (
 )
 expect (
   let mirrored = (s: Solid) => { s with at: Hand.mirror(s.at) } in
-  let solids = [solid(Hold.at(Quat.v3(0.0 - 0.01, 0.0, 0.01), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.0 - 0.25)), Box(Quat.v3(0.015, 0.045, 0.02)))] in
+  let solids = [solid(Hold.at(Point.v3(0.0 - 0.01, 0.0, 0.01), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.0 - 0.25))), Box(Point.v3(0.015, 0.045, 0.02)))] in
   let (r, l) = (fit(Hold.Right, solids), fit(Hold.Left, solids |> List.map(mirrored))) in
   (List.zip(List.flatten(l.curls), List.flatten(r.curls)) |> List.all((ab) => let (a, b) = ab in near(a, b)))
     && r.pose.thumb.opposition == l.pose.thumb.opposition && r.buried == l.buried && r.push == l.push
@@ -760,8 +760,8 @@ expect (
 expect (
   let n = palmNormal(Hold.Right) in
   let palmAt = (gap: float) =>
-    let at = Quat.add((palmJoint(Hold.Right)).position, Quat.scale(0.014 + gap + 0.05, n)) in
-    [solid(Hold.at(at, (palmJoint(Hold.Right)).orientation), Box(Quat.v3(0.1, 0.05, 0.1)))] in
+    let at = Point.add((palmJoint(Hold.Right)).position, Point.scale(0.014 + gap + 0.05, n)) in
+    [solid(Hold.at(at, (palmJoint(Hold.Right)).orientation), Box(Point.v3(0.1, 0.05, 0.1)))] in
   let pushed = (gap: float) => palmPush(palmAt(gap), Hold.Right) |> Option.defaultValue(1.0) in
   Math.abs(pushed(0.01) - 0.009) < 0.0005 && Math.abs(pushed(0.0 - 0.01) + 0.011) < 0.0005
     && (palmPush(handle, Hold.Right) |> Option.map((d) => Math.abs(d + 0.001) < 0.0005) |> Option.defaultValue(false))
@@ -798,9 +798,9 @@ let sdfOf = (solids: List<Solid>, q: Input.point3): float => solids |> List.map(
 /// (1 mm); a pinch point inside; a palm's point on the surface (1 mm), its
 /// normal the surface's (within 8°).
 let specOk = (s: Spec): bool =>
-  let unit = (v: Input.point3) => Math.abs(Quat.length(v) - 1.0) < 0.000001 in
+  let unit = (v: Input.point3) => Math.abs(Point.length(v) - 1.0) < 0.000001 in
   // `forward` must be squarable to the intent's axis.
-  let across = (a: Input.point3) => Math.abs(Quat.dot(unitOf(s.forward), unitOf(a))) < 0.99 in
+  let across = (a: Input.point3) => Math.abs(Point.dot(unitOf(s.forward), unitOf(a))) < 0.99 in
   across(match s.intent with | Power(_, a, _) => a | Pistol(_, a, _, _) => a | Pinch(_, a) => a | Palm(_, a) => a | Free(_) => up) &&
   (match s.intent with
   | Power(at, axis, r) => Math.abs(sdfOf(s.solids, at) + r) <= 0.002 && unit(axis)
@@ -808,15 +808,15 @@ let specOk = (s: Spec): bool =>
   | Pinch(at, across) => sdfOf(s.solids, at) < 0.0 && unit(across)
   | Palm(at, n) =>
     let e = 0.0005 in
-    let d = (v: Input.point3) => sdfOf(s.solids, Quat.add(at, Quat.scale(e, v))) - sdfOf(s.solids, Quat.sub(at, Quat.scale(e, v))) in
-    let grad = unitOf(Quat.v3(d(Quat.v3(1.0, 0.0, 0.0)), d(up), d(Quat.v3(0.0, 0.0, 1.0)))) in
-    Math.abs(sdfOf(s.solids, at)) <= 0.001 && Quat.dot(grad, n) > 0.99
+    let d = (v: Input.point3) => sdfOf(s.solids, Point.add(at, Point.scale(e, v))) - sdfOf(s.solids, Point.sub(at, Point.scale(e, v))) in
+    let grad = unitOf(Point.v3(d(Point.v3(1.0, 0.0, 0.0)), d(up), d(Point.v3(0.0, 0.0, 1.0)))) in
+    Math.abs(sdfOf(s.solids, at)) <= 0.001 && Point.dot(grad, n) > 0.99
   | Free(_) => true)
 expect List.length(specs) == 13.0 && (specs |> List.all(specOk))
 // Off its solids, a target fails: the bottle's neck point 2 cm out.
 expect (
   specs |> List.find((s) => s.name == "bottle neck") |> Option.map((s) =>
-    not specOk({ s with intent: Power(Quat.v3(0.02, Props.neckAt, 0.0), up, Props.neckRadius) })) |> Option.defaultValue(false)
+    not specOk({ s with intent: Power(Point.v3(0.02, Props.neckAt, 0.0), up, Props.neckRadius) })) |> Option.defaultValue(false)
 )
 
 /// The index closing on a trigger alone may end this deep in the gun: it
@@ -840,7 +840,9 @@ let fitHolds = (name: string, known: List<float>, pinch: float, palmIn: float): 
     let inside = (d: float, g: float) => g < (if pistol && d == 1.0 then 0.0 - triggerSink else 0.0) in
     let posed = Hand.local(Hold.Right, r.pose) in
     let padGap = (j: float) => let g = padOf(posed, j) in gapOf(held(Hold.Right, it), g.a, g.b, g.radius) in
-    let palmOn = m.palm >= 0.0 - palmIn && m.palm <= 0.002 in
+    // The shotgun grip's palm sits right at 2 mm; allow a micron of rounding
+    // (angles are 32-bit, `Angle.t`).
+    let palmOn = m.palm >= 0.0 - palmIn && m.palm <= 0.002 + 0.000001 in
     let intent =
       match it.spec.intent with
       | Power(_, _, _) => palmOn
@@ -892,6 +894,6 @@ expect (
   [("pistol grip", Gun.placement), ("rifle grip", Longarm.placement), ("shotgun grip", Pump.placement)] |> List.all((t) =>
     let (name, placement) = t in
     items |> List.find((it) => it.name == name) |> Option.bind(placementOf) |> Option.map((solved) =>
-      Quat.length(Quat.sub(solved.position, placement.position)) < 0.0001 && Quat.angle(solved.orientation, placement.orientation) < 0.001
+      Point.length(Point.sub(solved.position, placement.position)) < 0.0001 && Quat.angle(solved.orientation, placement.orientation) < 0.001
         && Math.abs(solved.position.x) < 0.000001) |> Option.defaultValue(false))
 )

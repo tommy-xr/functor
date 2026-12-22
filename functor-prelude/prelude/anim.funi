@@ -82,16 +82,10 @@ let reach : (string, string, string, Vec3.t, float, t) => t
 /// A tracked `Input.pose.orientation` is rig-local. If the avatar's `Scene`
 /// rotations turn model space into rig space by `n`, pass
 /// `n⁻¹ ⊗ orientation ⊗ offset`, where `offset` is the joint's rest frame
-/// relative to the controller (rig-specific: measure it once). `n⁻¹` negates
-/// `x`, `y` and `z`; the product is
+/// relative to the controller (rig-specific: measure it once):
 ///
 /// ```functor
-/// let qmul = (a: Input.quaternion, b: Input.quaternion): Input.quaternion => {
-///   x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-///   y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-///   z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-///   w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
-/// }
+/// Quat.multiply(Quat.conjugate(n), Quat.multiply(orientation, offset))
 /// ```
 let orient : (string, Input.quaternion, float, t) => t
 
