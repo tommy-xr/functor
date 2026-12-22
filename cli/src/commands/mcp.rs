@@ -4360,6 +4360,9 @@ Rebuild that runtime from this version of Functor."
         // answered by some other process.
         let mut address = None;
         loop {
+            if address.is_none() {
+                address = listening.try_recv().ok();
+            }
             let serving = match address {
                 Some(address) => format!("http://{address}"),
                 None => "a debug server".to_string(),
@@ -4367,11 +4370,11 @@ Rebuild that runtime from this version of Functor."
             if let Ok(Some(status)) = child.try_wait() {
                 return Err(format!("the runtime exited before serving {serving} ({status})"));
             }
-            if address.is_none() {
-                address = listening.try_recv().ok();
-            }
             if let Some(address) = address {
-                if let Ok(discovery) = self.discover(&format!("http://{address}")).await {
+                let discovered = self.discover(&serving).await;
+                // An answer that raced the child's exit came from someone else;
+                // the next turn reports the exit.
+                if let (Ok(discovery), Ok(None)) = (discovered, child.try_wait()) {
                     return Ok((address, discovery));
                 }
             }
