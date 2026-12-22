@@ -1006,7 +1006,9 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
             it triggered — on desktop, web and Quest. A violation is reported once, naming the
             model that broke it, and the dev clock pauses on that frame, so you can inspect it or
             scrub back to see how it happened. The debug runtime's <code>/state</code> shows the
-            latest failure as <code>invariant</code>, with the frame it was observed in. Resuming
+            latest failure as <code>invariant</code>, with the frame it was observed in, and an agent
+            using <code>functor mcp</code> can save the seconds before it as a GIF with
+            <code>capture_failure</code>. Resuming
             continues; it pauses again only after the invariant has held in between. Saving an
             edit keeps a still-broken model from pausing again; rewinding to before the failure
             re-arms it.

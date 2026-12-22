@@ -893,7 +893,9 @@ seek back and forth anywhere in `clock.recorded`. The first step
 after it are replaced, and `clock.generation` bumps. A frame outside the
 window lands on its nearest end (the reply says so); with nothing recorded it
 is a 400. Input posted while seeked belongs to the next step, as it does while
-paused anywhere; a further seek discards it.
+paused anywhere; a further seek discards it. A `POST /capture` sent after the
+reply shows the seeked frame; `functor mcp`'s `capture_failure` turns the frames
+before an `invariant` failure into a GIF this way.
 
 `/state.clock` carries what a timeline bar needs to draw this: `paused`, the
 `recorded` window, the `generation` its frames belong to, and

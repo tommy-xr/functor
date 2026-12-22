@@ -224,6 +224,7 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 | `get_frames` | The last `last` frames' stage times (µs) and counters (`GET /frames`), plus p50/p99/max per stage. |
 | `get_spikes` | Frames over the spike threshold, each naming the stage that dominated, with up to 4 frames either side (`GET /spikes`). |
 | `capture_frame` | A PNG of the next rendered frame, returned as an MCP image block. |
+| `capture_failure` | How the game's `invariant` failed (`/state.invariant`): writes `invariant-<frame>.gif`, up to two seconds of recorded frames ending on the failure, held and outlined in red, and `invariant-<frame>.png`, the failing frame at full size. Returns `{gif, png, frame, message}` with absolute paths, and the PNG as an image block. `dir` defaults to one under the system temp directory. It redraws the recording through `POST /seek`, so nothing is simulated or branched, and leaves the session paused on the frame it showed, without any input sent since that frame. |
 | `wire_log` | Every packet the coordinator routed for a session group, as data: `{seq, frame, at_ms, from, to, conn, kind, size, payload_text}`, with `since` / `limit` / `link` / `direction` filters. Group sessions only. |
 
 **Driving.**

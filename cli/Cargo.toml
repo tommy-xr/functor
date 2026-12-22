@@ -50,6 +50,8 @@ indicatif = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 # `functor bake` writes lightmap PNGs with text chunks (the version `image` uses).
 png = "0.17"
+# The MCP `capture_failure` GIF (the runtime's version and features).
+image = "0.25"
 serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: `mcp` reparses the runtime's JSON; the default float
 # parser can land one ULP off, so a reprinted model would differ from its source.
