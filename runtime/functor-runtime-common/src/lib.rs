@@ -71,6 +71,7 @@ pub mod environment_depth;
 pub mod fused_mesh;
 mod fused_room;
 pub mod events;
+pub mod failure_gif;
 pub mod fog;
 pub mod gpu_counters;
 pub mod haptics;

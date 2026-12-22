@@ -24,6 +24,8 @@ mod audio;
 #[cfg(not(target_arch = "wasm32"))]
 mod debug_server;
 #[cfg(not(target_arch = "wasm32"))]
+mod failure_recorder;
+#[cfg(not(target_arch = "wasm32"))]
 mod desktop_gamepad;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_xr_emulator;

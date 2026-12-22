@@ -24,6 +24,7 @@ use functor_runtime_common::Key as InputKey;
 use glfw::{Action, Key};
 use glow::*;
 
+use crate::failure_recorder::FailureRecorder;
 use crate::game::Game;
 use functor_runtime_common::frame_stream::{FrameTapOwner, StreamFrame};
 use functor_runtime_common::FramePacer;
@@ -1504,6 +1505,8 @@ fn service_debug_request(
     telemetry: &FrameTelemetry,
     // Pushed reloads, for the indicator and `/state.reload`.
     reload: &mut ReloadIndicator,
+    // `/state.invariant.gif`.
+    failure_recorder: &FailureRecorder,
     capture: &dyn Fn() -> Result<Vec<u8>, debug_server::CaptureError>,
     mut overlay: Option<OverlayPointer>,
 ) -> bool {
@@ -1547,6 +1550,7 @@ fn service_debug_request(
             let cull = counters.frame_cull();
             let cells = counters.frame_cells();
             let reload = reload.state(Instant::now());
+            let annotate = failure_recorder.annotate();
             sim.post(move |g| {
                 let _ = resp.send(debug_server::RuntimeState {
                     // Recorded steps (what `/rewind` takes) where the game
@@ -1608,7 +1612,7 @@ fn service_debug_request(
                     frame_stats,
                     link: None,
                     mirror: g.mirror_state(),
-                    invariant: g.invariant_violation(),
+                    invariant: annotate(g.invariant_failures(), g.invariant_violation()),
                 });
             });
         }
@@ -2032,6 +2036,7 @@ fn run_headless(
     // Spikes are judged against a 60 Hz frame unless `--display-hz` says otherwise.
     let mut telemetry = FrameTelemetry::new(display_hz.unwrap_or(60.0));
     let mut reload = ReloadIndicator::default();
+    let failure_recorder = FailureRecorder::new(false); // no pixels
     loop {
         let iteration_started = Instant::now();
         let elapsed = start_time.elapsed().as_secs_f32();
@@ -2190,6 +2195,7 @@ fn run_headless(
                     None,
                     &telemetry,
                     &mut reload,
+                    &failure_recorder,
                     &|| {
                         Err(debug_server::CaptureError::Unavailable(
                             "capture is unavailable in --headless mode".to_string(),
@@ -2706,6 +2712,10 @@ Escape releases while captured"
         // functor_runtime_common::color_space), so a driver that reports the
         // backbuffer sRGB-capable (macOS) never hardware-encodes it.
         scene_context.set_output_colorspace(functor_runtime_common::OutputColorspace::NonSrgb);
+        // The failure recorder's own, made on the first failure: past frames
+        // must not reach the live picture's render targets, retained buffers
+        // or fused room.
+        let mut past_context: Option<SceneContext> = None;
         // Physics primed at load; its heightmap requests drive the first frame.
         sim.queue_terrain_requests(&scene_context);
 
@@ -2806,6 +2816,11 @@ Escape releases while captured"
         let mut reload_painter: Option<ReloadIndicatorPainter> = None;
         let mut error_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
         let mut fused_room_mirror = functor_runtime_common::sim_driver::FusedRoomMirror::default();
+        // A dev run's failures: a scripted, replayed or mirrored one draws
+        // what its caller asked for.
+        let mut failure_recorder = FailureRecorder::new(
+            !scripted && !args.replay && args.replay_input.is_none() && args.mirror.is_none(),
+        );
         // The request that woke a quiet session (see `quiet`), answered on
         // this frame or, if something changed its picture first, the next.
         let mut woken: Option<debug_server::DebugRequest> = None;
@@ -3721,6 +3736,7 @@ Escape again to quit"
             if let Some(mut fresh) = fresh {
                 caps = fresh.caps;
                 clock.pause_on_invariant(fresh.invariant_failures);
+                failure_recorder.observe(fresh.invariant_failures, &mut sim);
                 feedback |= !fresh.preload_commands.is_empty() || fresh.terrain_pending;
                 preloads.append(&mut fresh.preload_commands);
                 scene_context.queue_terrain_requests(std::mem::take(&mut fresh.terrain_requests));
@@ -4003,12 +4019,10 @@ Escape again to quit"
             // The camera actually viewed/heard: a shell-owned debug snapshot
             // when detached, otherwise the game's authored camera. Tracking
             // composes last so a debug view never freezes the user's head.
-            let authored_view_camera = match &xreal_tracker {
-                Some(tracker) => {
-                    xreal::apply_head_rotation(&frame.camera, tracker.orientation())
-                }
+            let view_from_head = |camera: &_| match &xreal_tracker {
+                Some(tracker) => xreal::apply_head_rotation(camera, tracker.orientation()),
                 None => crate::desktop_xr_emulator::view_camera(
-                    &frame.camera,
+                    camera,
                     caps.xr_floor_locked,
                     match &xr_override {
                         Some(injected) => injected.head,
@@ -4016,6 +4030,7 @@ Escape again to quit"
                     },
                 ),
             };
+            let authored_view_camera = view_from_head(&frame.camera);
             let view_camera = if detached_camera.is_detached() {
                 match &xreal_tracker {
                     Some(tracker) => xreal::apply_head_rotation(
@@ -4077,6 +4092,39 @@ Escape again to quit"
                 _ => None,
             };
             let drawn_frame = display_frame.as_ref().unwrap_or(&*frame);
+
+            // A failure's recorded frames, one per pass; this pass's own
+            // picture then replaces it.
+            let redraw_started = Instant::now();
+            if let Some((past, time)) =
+                failure_recorder.next_frame((fb_width as u32, fb_height as u32), &mut sim)
+            {
+                let context = past_context.get_or_insert_with(|| {
+                    let context = SceneContext::new();
+                    context.set_output_colorspace(
+                        functor_runtime_common::OutputColorspace::NonSrgb,
+                    );
+                    context
+                });
+                if !past.ui_targets.is_empty() {
+                    ui_target_renderer.render(context, &past);
+                }
+                functor_runtime_common::render_frame_with_view(
+                    &gl,
+                    shader_version,
+                    asset_cache.clone(),
+                    context,
+                    &shadow_map,
+                    &past,
+                    &view_from_head(&past.camera),
+                    None,
+                    time,
+                    viewport,
+                    functor_runtime_common::DebugRenderMode::Default,
+                );
+                failure_recorder.read_back(&gl);
+            }
+            let redraw_time = redraw_started.elapsed();
 
             // `Frame.withUiTarget` passes go first, so the passes below —
             // including each eye of a stereo pair — sample this frame's image.
@@ -4625,6 +4673,7 @@ Escape again to quit"
                 && clock.pending_frames() == 0
                 && !feedback
                 && !loads_pending
+                && !failure_recorder.is_recording()
                 // The extrapolation's fade, the reload mark's spin, the
                 // webview worker's repaints and a room fusing run on their own.
                 && (preview_presence_override.is_some()
@@ -4778,6 +4827,7 @@ Escape again to quit"
                             stage_timings,
                             &telemetry,
                             &mut reload,
+                            &failure_recorder,
                             // GL readback on the render thread (a real Failed on error).
                             &|| {
                                 functor_runtime_common::frame_capture::encode_bound_framebuffer_png(
@@ -4941,7 +4991,9 @@ Escape again to quit"
             let swap_ns = swap_started.elapsed().as_nanos() as u64;
             rendered_frames += 1;
             record.present_us = us(swap_ns);
-            record.frame_us = us((iteration_started.elapsed() - slept).as_nanos() as u64);
+            // Nor is redrawing a failure's past.
+            record.frame_us =
+                us((iteration_started.elapsed() - slept - redraw_time).as_nanos() as u64);
             record.frame = frame_count;
             record.rendered_frame = rendered_frames;
             telemetry.record_gpu(&mut record);

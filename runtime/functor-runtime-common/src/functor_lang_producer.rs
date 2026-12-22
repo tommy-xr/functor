@@ -1122,7 +1122,7 @@ impl Reporter {
     fn settle_invariant_as(&mut self, frame: u64, recorded: bool) {
         self.invariant_unrecorded = !recorded;
         if let Some(report) = self.invariant_pending.take() {
-            let violation = InvariantViolation { frame, recorded, message: report.message };
+            let violation = InvariantViolation { frame, recorded, message: report.message, gif: None };
             self.invariant = Some((violation, report.broken_model));
             self.invariant_failures += 1;
         }
@@ -3543,7 +3543,23 @@ pub fn history_frames(
             break;
         }
     }
+    recorded_frames(session, names, recorder, physics, has_physics, &picks)
+        .into_iter()
+        .map(|(_, frame, time)| (frame, time))
+        .collect()
+}
 
+/// Redraw exactly the recorded frames `picks`, NEWEST FIRST, each returned
+/// with its number: one whose `draw` errors is skipped, and the first whose
+/// physics world was pruned ends the list. Nothing is seeked or simulated.
+pub fn recorded_frames(
+    session: &Session,
+    names: &EntryNames,
+    recorder: &SceneRecorder,
+    physics: &SteppedPhysics,
+    has_physics: bool,
+    picks: &[u64],
+) -> Vec<(u64, Frame, FrameTime)> {
     // One throwaway world reused across divisions (each restore overwrites
     // it); the `DryWorld` guard removes it on every exit path. Built only when
     // the game has physics AND something is actually restorable.
@@ -3552,7 +3568,7 @@ pub fn history_frames(
         physics_range.map(|_| DryWorld(physics::create_world([0.0, -9.81, 0.0])));
 
     let mut frames = Vec::with_capacity(picks.len());
-    for pick in picks {
+    for &pick in picks {
         let Some((model, tts, world_frame)) = recorder.recorded_frame(pick) else {
             continue;
         };
@@ -3591,6 +3607,7 @@ pub fn history_frames(
         if let Ok(value) = session.call(names.draw, args, &mut FunctorHost) {
             if let Some(frame) = frame_value(&value) {
                 frames.push((
+                    pick,
                     frame.clone(),
                     FrameTime {
                         dts: 0.0,

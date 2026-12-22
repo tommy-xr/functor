@@ -525,7 +525,13 @@ recorded: boolean,
 /**
  * The report: the failing model, or the hook's error.
  */
-message: string, };
+message: string, 
+/**
+ * The GIF of the steps up to the failure, once written (v58): a path on
+ * the runtime's machine, its PNG of the failing frame beside it.
+ * Desktop, with a window (`--hidden` counts), when `recorded`.
+ */
+gif?: string, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 

@@ -1821,7 +1821,9 @@ let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
                                             // frame (unless already pinned).
                                             // `/state.invariant`: the latest
                                             // settled failure and the frame it
-                                            // was observed in. Resuming continues.
+                                            // was observed in, plus (desktop)
+                                            // `gif`, the path of a GIF of the
+                                            // steps up to it. Resuming continues.
                                             // A hot reload keeps it (a still-
                                             // broken model doesn't pause again)
                                             // unless the hook errored or is gone;

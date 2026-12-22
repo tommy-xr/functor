@@ -38,7 +38,8 @@ use tokio::io::{
 };
 use tokio::process::{Child, Command};
 
-use super::mcp_failure_gif;
+use functor_runtime_common::failure_gif;
+
 use super::mcp_net::NetCoordinator;
 
 /// Tools an HTTP client loads up front (see `router`): look, run, poke,
@@ -2018,9 +2019,10 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// Runtime state JSON: `frame`, `tts`, `pending_steps`, viewports, the
     /// sampled `input`, and the game model — `model` is the structured,
     /// parseable JSON view (the thing to read); `model_debug` is the
-    /// human-facing `Debug` text. `invariant` (`{frame, recorded, message}`) is the
-    /// latest settled `invariant` failure and the frame it was observed in; it
-    /// paused the clock unless the clock was already pinned.
+    /// human-facing `Debug` text. `invariant` (`{frame, recorded, message,
+    /// gif?}`) is the latest settled `invariant` failure and the frame it was
+    /// observed in; it paused the clock unless the clock was already pinned.
+    /// `gif` is the path of a GIF of the steps up to it, once written.
     #[tool]
     async fn get_state(
         &self,
@@ -2095,13 +2097,17 @@ MCP server before reconnecting or reusing that runtime URL.",
         )]))
     }
 
-    /// Show how the game's `invariant` failed: write a looping GIF of the last
-    /// 120 recorded steps (two seconds at 60 Hz) up to the failure
-    /// (`/state.invariant`), held and outlined in red, and a full-size PNG of the failing frame.
+    /// Show how the game's `invariant` failed. A desktop game writes its own
+    /// GIF: use `/state.invariant.gif` when it is there, and this for a
+    /// runtime without one or to include `ui` and `webview` overlays. Writes a
+    /// looping GIF of the last 120 recorded steps (two seconds at 60 Hz) up to
+    /// the failure, held and outlined in red, and a full-size PNG of the
+    /// failing frame.
     /// Returns `{gif, png, frame, message}` with absolute paths, and the PNG.
     /// Only recorded frames are redrawn (with the current code); nothing is
     /// simulated or branched. The session is left paused on the frame it
-    /// showed before, without any input sent since that frame. Needs pixels: `hidden` mode, not `headless`.
+    /// showed before, without any input sent since that frame. Needs pixels:
+    /// `hidden` mode, not `headless`.
     #[tool]
     async fn capture_failure(
         &self,
@@ -2111,21 +2117,14 @@ MCP server before reconnecting or reusing that runtime URL.",
         let target = resolve!(self.target(&args.session).await);
         let _operation = resolve!(self.acquire_operation(&target, &context).await);
         let failure = resolve!(self.record_failure(&target).await);
-        // The pid keeps two servers' sessions of one name apart.
-        let dir = args.dir.map(PathBuf::from).unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join("functor-failures")
-                .join(format!("{}-{}", std::process::id(), args.session))
-        });
-        let write = |extension: &str, bytes: &[u8]| {
-            let path = dir.join(format!("invariant-{}.{extension}", failure.frame));
-            std::fs::create_dir_all(&dir)
-                .and_then(|()| std::fs::write(&path, bytes))
-                .map(|()| absolute(&path))
-                .map_err(|error| format!("could not write {}: {error}", path.display()))
-        };
-        let gif = resolve!(write("gif", &failure.gif));
-        let png = resolve!(write("png", &failure.png));
+        let dir = args
+            .dir
+            .map(PathBuf::from)
+            .unwrap_or_else(|| failure_gif::default_dir(&args.session));
+        let name = format!("invariant-{}", failure.frame);
+        let gif = resolve!(failure_gif::save(&dir, &name, &failure.gif, &failure.png));
+        let png = absolute(&gif.with_extension("png"));
+        let gif = absolute(&gif);
         Ok(CallToolResult::success(vec![
             ContentBlock::text(
                 serde_json::json!({
@@ -3399,12 +3398,12 @@ runtime, restart both the runtime and this MCP server before reconnecting."
         let capture = async {
             let mut images = Vec::new();
             let mut png = Vec::new();
-            for frame in mcp_failure_gif::frames_shown(failing, oldest) {
+            for frame in failure_gif::frames_shown(failing, oldest) {
                 ensure_operation_active(target, deadline)?;
                 seek(frame).await?;
                 png = self.capture_png(url).await?;
                 let full = png.clone();
-                images.push(blocking(move || mcp_failure_gif::shrink(&full)).await?);
+                images.push(blocking(move || failure_gif::shrink_png(&full)).await?);
             }
             Ok::<_, String>((images, png))
         };
@@ -3422,7 +3421,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
                 return Err(format!("{error}; and could not return to the shown frame: {stuck}"))
             }
         };
-        let gif = blocking(move || mcp_failure_gif::encode(images)).await?;
+        let gif = blocking(move || failure_gif::encode(images)).await?;
         Ok(RecordedFailure {
             frame: failing,
             message: state["invariant"]["message"].clone(),

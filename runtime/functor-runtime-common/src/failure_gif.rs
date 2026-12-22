@@ -1,6 +1,8 @@
-//! The GIF of a recorded `invariant` failure (`capture_failure`): which
-//! recorded frames it shows, and their encoding.
+//! The GIF of a recorded `invariant` failure: which recorded frames it shows,
+//! and their encoding. The desktop shell writes one on each failure; the MCP
+//! `capture_failure` tool records one over the debug server.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use image::codecs::gif::{GifEncoder, Repeat};
@@ -19,8 +21,26 @@ const MAX_WIDTH: u32 = 480;
 const BORDER: u32 = 4;
 const RED: Rgba<u8> = Rgba([255, 40, 60, 255]);
 
+/// Where a failure's files go unless told: outside the project, so they land
+/// in no commit, export or push. The pid keeps two processes' `run`s apart.
+pub fn default_dir(run: &str) -> PathBuf {
+    std::env::temp_dir()
+        .join("functor-failures")
+        .join(format!("{}-{run}", std::process::id()))
+}
+
+/// Write `<name>.png`, then `<name>.gif`, whose path it returns.
+pub fn save(dir: &Path, name: &str, gif: &[u8], png: &[u8]) -> Result<PathBuf, String> {
+    let path = dir.join(format!("{name}.gif"));
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(path.with_extension("png"), png))
+        .and_then(|()| std::fs::write(&path, gif))
+        .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    Ok(path)
+}
+
 /// The frames to show, oldest first, ending exactly on `failing`.
-pub(super) fn frames_shown(failing: u64, oldest: u64) -> Vec<u64> {
+pub fn frames_shown(failing: u64, oldest: u64) -> Vec<u64> {
     let mut frames: Vec<u64> = (0..=STEPS_BEFORE / STRIDE)
         .map_while(|back| failing.checked_sub(back * STRIDE))
         .take_while(|frame| *frame >= oldest)
@@ -30,20 +50,24 @@ pub(super) fn frames_shown(failing: u64, oldest: u64) -> Vec<u64> {
 }
 
 /// Decode a captured PNG at the GIF's size.
-pub(super) fn shrink(png: &[u8]) -> Result<RgbaImage, String> {
-    let image = image::load_from_memory(png)
-        .map_err(|error| format!("could not decode a captured frame: {error}"))?
-        .to_rgba8();
-    let (width, height) = image.dimensions();
-    if width <= MAX_WIDTH {
-        return Ok(image);
+pub fn shrink_png(png: &[u8]) -> Result<RgbaImage, String> {
+    image::load_from_memory(png)
+        .map(|image| shrink(image.to_rgba8()))
+        .map_err(|error| format!("could not decode a captured frame: {error}"))
+}
+
+/// Fit an image to the GIF's width.
+pub fn shrink(image: RgbaImage) -> RgbaImage {
+    let (width, height) =
+        crate::frame_stream::fit_within(image.width(), image.height(), Some(MAX_WIDTH), None);
+    if (width, height) == image.dimensions() {
+        return image;
     }
-    let height = (height * MAX_WIDTH / width).max(1);
-    Ok(image::imageops::thumbnail(&image, MAX_WIDTH, height))
+    image::imageops::thumbnail(&image, width, height)
 }
 
 /// Encode a looping GIF that rests on the last frame, outlined in red.
-pub(super) fn encode(mut images: Vec<RgbaImage>) -> Result<Vec<u8>, String> {
+pub fn encode(mut images: Vec<RgbaImage>) -> Result<Vec<u8>, String> {
     if let Some(failing) = images.last_mut() {
         outline(failing);
     }
@@ -106,8 +130,7 @@ mod tests {
 
     #[test]
     fn wide_captures_shrink_in_proportion() {
-        let rgba = vec![0; 960 * 600 * 4];
-        let png = functor_runtime_common::frame_capture::encode_rgba_png(960, 600, &rgba).unwrap();
-        assert_eq!(shrink(&png).unwrap().dimensions(), (480, 300));
+        let shrunk = shrink(RgbaImage::new(960, 600));
+        assert_eq!(shrunk.dimensions(), (480, 300));
     }
 }
