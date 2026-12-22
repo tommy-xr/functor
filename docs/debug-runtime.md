@@ -700,7 +700,10 @@ frame 119 is 2 s in, identical every run.
 **`--paused` is an initial pause.** The clock starts paused on frame 0 (`init`,
 its zero-time bootstrap step, then `draw`), with no race against the first
 ticks; `resume` or `advance` runs it. The desktop app launches its sessions
-this way.
+this way, and so do MCP's `launch_game` / `launch_session_group` with
+`paused: true`. To start at a later time too, `set` it before the first step:
+requests are serviced after a frame's step, so the bootstrap has already run
+at 0 and the next step runs from the pinned `tts` (MCP's `tts` launch option).
 
 While the clock is pinned (either way), **user keyboard/mouse input from the window is
 ignored**, but injected `/input` still applies — so an external driver has deterministic

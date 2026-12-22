@@ -12,6 +12,7 @@ import {
   FunctorClient,
   HttpClient,
   resolveEntryArgs,
+  runtimeFlags,
   stepAll,
   waitFor,
 } from "../src/index.js";
@@ -631,4 +632,14 @@ test("parseListeningPort reads the runtime's listening line, nothing else", () =
     undefined,
   );
   assert.equal(parseListeningPort("[debug-server] listening on http://127.0.0.1"), undefined);
+});
+
+test("runtimeFlags: hidden by default, paused on request, tts implies paused", () => {
+  assert.deepEqual(runtimeFlags({}), ["--hidden"]);
+  assert.deepEqual(runtimeFlags({ headless: true }), ["--headless"]);
+  assert.deepEqual(runtimeFlags({ visible: true }), []);
+  assert.deepEqual(runtimeFlags({ headless: true, paused: true }), ["--headless", "--paused"]);
+  assert.deepEqual(runtimeFlags({ tts: 2.5 }), ["--hidden", "--paused"]);
+  assert.throws(() => runtimeFlags({ tts: 2.5, paused: false }), /needs paused: true/);
+  assert.throws(() => runtimeFlags({ headless: true, visible: true }), /mutually exclusive/);
 });

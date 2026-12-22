@@ -162,4 +162,12 @@ export interface LaunchOptions {
    * or the cursor, but keeps its GL context so `capture()` works. Pass `true`
    * to watch the game while a script drives it. */
   visible?: boolean;
+  /** Start with the clock paused on frame 0 (`--paused`): `init` and its
+   * zero-time bootstrap step run, then nothing advances until a step or
+   * resume — no race against the first ticks. Default false. */
+  paused?: boolean;
+  /** Pin the paused clock to this game time (seconds) before `launch`
+   * resolves, so the first step runs from it. Implies `paused`; `paused:
+   * false` with it throws. The bootstrap step still runs at 0. */
+  tts?: number;
 }

@@ -7,6 +7,7 @@ export {
   FunctorRunner,
   parseListeningPort,
   resolveEntryArgs,
+  runtimeFlags,
   waitForPort,
 } from "./server.js";
 export type { EntryRoleSpec } from "./server.js";

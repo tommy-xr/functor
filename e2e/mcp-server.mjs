@@ -25,7 +25,8 @@
 //      saved source is the EDITED source, i.e. the wire's truth rather than
 //      whatever the launch wrote.
 //   8. init_game scaffolds a starter project on disk and it boots.
-//   9. stop_game, then a clean shutdown of the server itself.
+//   9. a launch with `tts` starts paused on frame 0 at that time.
+//  10. stop_game, then a clean shutdown of the server itself.
 //
 // Run manually (needs the CLI built; the wasm bundle is not required):
 //
@@ -841,6 +842,28 @@ let draw = (m: Model, tts) =>
   check(reinit !== null && /game\.fun/.test(reinit), "init_game refuses to overwrite an existing project");
   rmSync(saveDir, { recursive: true, force: true });
   rmSync(scaffoldRoot, { recursive: true, force: true });
+
+  console.log("\n▸ a paused launch starts on frame 0 at its pinned tts");
+  const pinned = await rpc.call("launch_game", { dir: "examples/counter", mode: "headless", tts: 2.5 });
+  check(pinned.paused === true, "launch_game with tts reports paused");
+  const start = await rpc.call("get_state", { session: pinned.session });
+  check(
+    start.frame === 0 && start.tts === 2.5 && start.clock?.paused === true && start.clock?.paused_by === "start",
+    `it starts paused on frame 0 at tts 2.5 (frame ${start.frame}, tts ${start.tts}, clock ${JSON.stringify(start.clock)})`,
+  );
+  const afterStep = await rpc.call("step", { session: pinned.session });
+  check(
+    afterStep.frame === 1 && afterStep.tts > 2.5,
+    `its first step runs from the pin (frame ${afterStep.frame}, tts ${afterStep.tts})`,
+  );
+  await rpc.call("stop_game", { session: pinned.session });
+  let contradictory = null;
+  try {
+    await rpc.call("launch_game", { dir: "examples/counter", mode: "headless", paused: false, tts: 1 });
+  } catch (error) {
+    contradictory = error.message;
+  }
+  check(contradictory !== null && /paused: true/.test(contradictory), "launch_game refuses tts with paused: false");
 
   console.log("\n▸ shutdown");
   const stopped = await rpc.call("stop_game", { session });
