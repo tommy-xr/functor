@@ -63,6 +63,8 @@ pub struct ErrorLog {
     this_step: u64,
     /// Errors input hooks raised since then: the next step's.
     between: u64,
+    /// Errors hooks read on demand raised ([`Self::record_aside`]): no step's.
+    aside: u64,
     steps: u64,
     first_step_ok: Option<bool>,
     /// `/state.frame` of the latest step.
@@ -96,7 +98,18 @@ impl ErrorLog {
     pub fn record(&mut self, entry: &str, at: &str, message: &str) {
         let starts_run = self.this_step == 0 && !self.prev_failed;
         self.this_step += 1;
-        self.keep(entry, at, message, starts_run);
+        let i = self.keep(entry, at, message);
+        self.start_run(i, starts_run);
+    }
+
+    /// [`Self::record`] for a hook read on demand (`pointingAt`, for a
+    /// `/state` read or a voice capsule), stamped with `frame`, the frame
+    /// shown: kept and counted, but no step's, so reading never fails one.
+    pub fn record_aside(&mut self, entry: &str, at: &str, message: &str, frame: u64) {
+        self.aside += 1;
+        let stamp = std::mem::replace(&mut self.frame, frame);
+        self.keep(entry, at, message);
+        self.frame = stamp;
     }
 
     /// [`Self::record`] for an input hook, which runs between steps: it
@@ -105,10 +118,19 @@ impl ErrorLog {
         // The latest step has run by now: clean, this begins a run.
         let starts_run = !self.failing();
         self.between += 1;
-        self.keep(entry, at, message, starts_run);
+        let i = self.keep(entry, at, message);
+        self.start_run(i, starts_run);
     }
 
-    fn keep(&mut self, entry: &str, at: &str, message: &str, starts_run: bool) {
+    /// Keep `kept[i]` as what the card shows, if it begins a failing run.
+    fn start_run(&mut self, i: usize, starts_run: bool) {
+        if starts_run || self.run.is_none() {
+            self.run = Some(self.kept[i].clone());
+        }
+    }
+
+    /// Count the error and keep it in [`Self::kept`]; its index there.
+    fn keep(&mut self, entry: &str, at: &str, message: &str) -> usize {
         let frame = self.frame;
         self.count += 1;
         let same = |e: &StepError| e.entry == entry && e.at == at && e.message == message;
@@ -137,9 +159,7 @@ impl ErrorLog {
             }
         };
         self.raised[i] = self.count;
-        if starts_run || self.run.is_none() {
-            self.run = Some(self.kept[i].clone());
-        }
+        i
     }
 
     /// The latest step (its draw included), or an input hook since, raised
@@ -156,8 +176,8 @@ impl ErrorLog {
     /// Whether the program's first step (with any draw before or after it)
     /// ran without an error; `None` until it has run.
     pub fn first_step_ok(&self) -> Option<bool> {
-        // An input error since is the next step's.
-        self.first_step_ok.or_else(|| (self.steps == 1).then_some(self.count == self.between))
+        // An input error since is the next step's; an aside error no step's.
+        self.first_step_ok.or_else(|| (self.steps == 1).then_some(self.count == self.between + self.aside))
     }
 
     /// The running program came from a file watch or a load, not a push.

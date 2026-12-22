@@ -2072,7 +2072,14 @@ impl Game for FunctorLangGame {
     }
 
     fn pointing_at(&mut self) -> Option<String> {
-        functor_runtime_common::functor_lang_producer::pointing_at(&self.session, &self.names, &self.model, &mut self.reporter)
+        let frame = self.recorder.shown_frame();
+        functor_runtime_common::functor_lang_producer::pointing_at(
+            &self.session,
+            &self.names,
+            &self.model,
+            frame,
+            &mut self.reporter,
+        )
     }
 
     fn model_revision(&self) -> u64 {

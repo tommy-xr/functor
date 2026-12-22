@@ -3,7 +3,7 @@
 //! lacks fails every step, and `/state` says so; a fix clears it, and a file
 //! edit's reload or a load is no push's. `POST /reset` recovers such a game
 //! from its new `init`. `/state.pointing_at` carries the game's `pointingAt`
-//! answer, and a failing hook is a step error.
+//! answer, and a failing hook is a step error that fails no step.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -231,6 +231,7 @@ else Option.None\n"
     step(port, 1);
     let s = full_state(port);
     assert!(s.get("pointing_at").is_none(), "{s}");
+    assert_eq!(s["errors"]["failing"], false, "reading fails no step: {}", s["errors"]);
     let error = &s["errors"]["last"][0];
     assert_eq!(error["entry"], "pointingAt", "{}", s["errors"]);
     assert!(error["message"].as_str().unwrap().contains("name"), "{error}");

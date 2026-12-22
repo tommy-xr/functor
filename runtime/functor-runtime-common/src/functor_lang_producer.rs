@@ -514,15 +514,15 @@ return them beside the model as `(model, effect)`",
     if session.global(names.invariant).is_some() {
         require_function(path, session, names.invariant, 1)?;
     }
-    // Optional `pointingAt(model) => Option.t<string>`; its answer on `init`
-    // checks the type here, as `settings` does.
+    // Optional `pointingAt(model) => Option.t<string>`. Its answer on `init`
+    // checks the type here; one that raises is left to the on-demand reads,
+    // which answer `None` (a pointer `init` can't aim yet).
     if session.global(names.pointing_at).is_some() {
         require_function(path, session, names.pointing_at, 1)?;
-        let value = session
-            .call(names.pointing_at, vec![init.clone()], &mut FunctorHost)
-            .map_err(|e| format!("{path}: `{}` on init: {}", names.pointing_at, e.message))?;
-        pointing_at_of(&value)
-            .ok_or_else(|| format!("{path}: {}", pointing_at_type_error(names, &value)))?;
+        if let Ok(value) = session.call(names.pointing_at, vec![init.clone()], &mut FunctorHost) {
+            pointing_at_of(&value)
+                .ok_or_else(|| format!("{path}: {}", pointing_at_type_error(names, &value)))?;
+        }
     }
     // Optional launch config: a plain `Config.t` value, like `init`.
     let config = match session.global(names.config) {
@@ -718,23 +718,25 @@ fn stream_camera_warning(config: Option<GameConfig>, settings: &GameSettings) ->
     }
 }
 
-/// Most bytes of a `pointingAt` answer: what a voice capsule keeps
-/// (`functor_device_link::voice::MAX_POINTING_AT`); longer is cut.
+/// Most bytes of a `pointingAt` answer, so `/state.pointing_at` holds what
+/// a voice capsule keeps (`functor_device_link::voice::MAX_POINTING_AT`).
 pub const MAX_POINTING_AT: usize = 256;
 
 /// The `pointingAt` hook's answer: what the user points at, by the game's name
 /// for it (`"panel:tasks"`), cut to [`MAX_POINTING_AT`] bytes. Evaluated on
 /// demand — a voice capsule, a `/state` read — never per frame. `None` when
-/// the game defines no hook, it answers `None`, or it fails; a failure is
-/// reported like any entry point's.
+/// the game defines no hook, it answers `None`, or it fails; a failure is a
+/// step error at `frame` (the frame shown) that fails no step.
 pub fn pointing_at(
     session: &Session,
     names: &EntryNames,
     model: &Value,
+    frame: u64,
     reporter: &mut Reporter,
 ) -> Option<String> {
     session.global(names.pointing_at)?;
-    match session.call(names.pointing_at, vec![model.clone()], &mut FunctorHost) {
+    let stage = names.pointing_at;
+    match session.call(stage, vec![model.clone()], &mut FunctorHost) {
         Ok(value) => match pointing_at_of(&value) {
             Some(answer) => answer.map(|mut name| {
                 name.truncate(name.floor_char_boundary(MAX_POINTING_AT));
@@ -742,12 +744,12 @@ pub fn pointing_at(
             }),
             None => {
                 let message = pointing_at_type_error(names, &value);
-                reporter.report_keyed("pointingAt", format!("[functor-lang] {message}"));
+                reporter.aside_error(stage, None, &message, frame);
                 None
             }
         },
         Err(err) => {
-            reporter.frame_error(names.pointing_at, &err);
+            reporter.aside_error(stage, Some(err.span), &err.message, frame);
             None
         }
     }
@@ -1295,6 +1297,16 @@ impl Reporter {
         let at = self.source.position(err.span);
         self.errors.record_between(stage, &at, &err.message);
         self.log_repeating(frame_error_line(stage, &at, &err.message));
+    }
+
+    /// Record + report a hook read on demand that failed (`pointingAt`), at
+    /// `frame`, the frame shown, without failing a step
+    /// ([`crate::step_errors::ErrorLog::record_aside`]). `span` is where it
+    /// raised, if it did.
+    pub fn aside_error(&mut self, stage: &str, span: Option<Span>, message: &str, frame: u64) {
+        let at = span.map(|span| self.source.position(span)).unwrap_or_default();
+        self.errors.record_aside(stage, &at, message, frame);
+        self.log_repeating(frame_error_line(stage, &at, message));
     }
 
     /// Record + report an effect drain's report (an effect-result `update` or
@@ -3906,44 +3918,50 @@ Xr.foveation(if m.level > 0.0 then Xr.Low else Xr.High))\n";
     #[test]
     fn pointing_at_names_the_games_target() {
         let (session, names, mut reporter) = pointing_game("");
-        assert_eq!(pointing_at(&session, &names, &level(1.0, "x"), &mut reporter), None);
+        assert_eq!(pointing_at(&session, &names, &level(1.0, "x"), 7, &mut reporter), None);
 
         let hook = "let pointingAt = (m) => if m.level > 0.0 then Option.Some(m.name) else \
 Option.None\n";
         let (session, names, mut reporter) = pointing_game(hook);
-        assert_eq!(pointing_at(&session, &names, &level(0.0, "x"), &mut reporter), None);
+        assert_eq!(pointing_at(&session, &names, &level(0.0, "x"), 7, &mut reporter), None);
         assert_eq!(
-            pointing_at(&session, &names, &level(1.0, "panel:tasks"), &mut reporter).as_deref(),
+            pointing_at(&session, &names, &level(1.0, "panel:tasks"), 7, &mut reporter).as_deref(),
             Some("panel:tasks")
         );
         // 3-byte chars: cut at the char boundary below the cap.
         let long = "€".repeat(100);
-        let cut = pointing_at(&session, &names, &level(1.0, &long), &mut reporter).unwrap();
+        let cut = pointing_at(&session, &names, &level(1.0, &long), 7, &mut reporter).unwrap();
         assert_eq!(cut.len(), MAX_POINTING_AT - 1);
         assert!(long.starts_with(&cut));
         assert_eq!(reporter.errors().state().count, 0);
     }
 
-    /// A failing hook answers `None` and is a step error, like any entry
-    /// point's.
+    /// A failing hook (raising, or answering the wrong type) answers `None`
+    /// and is a step error at the frame shown, but fails no step: reading
+    /// `/state` can't make a game fail.
     #[test]
-    fn a_failing_pointing_at_is_a_step_error() {
-        let hook = "let pointingAt = (m) => if m.level > 0.0 then Option.Some(m.name) else \
-Option.None\n";
+    fn a_failing_pointing_at_is_a_step_error_that_fails_no_step() {
+        let hook = "let pointingAt = (m) => if m.level > 1.0 then Option.Some(m.level) else if \
+m.level > 0.0 then Option.Some(m.name) else Option.None\n";
         let (session, names, mut reporter) = pointing_game(hook);
+        reporter.begin_step(1);
         let unnamed = Value::Record(std::rc::Rc::new(vec![(
             "level".to_string(),
             Value::Number(1.0),
         )]));
-        assert_eq!(pointing_at(&session, &names, &unnamed, &mut reporter), None);
+        assert_eq!(pointing_at(&session, &names, &unnamed, 7, &mut reporter), None);
+        assert_eq!(pointing_at(&session, &names, &level(2.0, "x"), 7, &mut reporter), None);
         let errors = reporter.errors().state();
-        assert!(errors.failing);
+        assert_eq!((errors.count, errors.failing), (2, false));
         assert_eq!(errors.last[0].entry, "pointingAt");
+        assert_eq!(errors.last[0].frame, 7, "the frame shown, not the step's");
         assert!(errors.last[0].at.starts_with("game.fun:"), "{:?}", errors.last[0]);
+        assert!(errors.last[1].message.contains("Option.t<string>"), "{:?}", errors.last[1]);
+        assert_eq!(reporter.errors().first_step_ok(), Some(true));
     }
 
     /// The contract checks the hook at load: one parameter, and an
-    /// `Option.t<string>` answer on `init`.
+    /// `Option.t<string>` answer on `init` when it answers.
     #[test]
     fn pointing_at_is_checked_at_load() {
         let err = contract_of(&[("game.fun", &format!("{GAME}let pointingAt = (m, x) => Option.None\n"))])
@@ -3962,10 +3980,9 @@ Option.None\n";
         .err()
         .unwrap();
         assert!(err.contains("Option.t<string>"), "{err}");
-        let err = contract_of(&[("game.fun", &format!("{GAME}let pointingAt = (m) => m.missing\n"))])
-            .err()
-            .unwrap();
-        assert!(err.contains("`pointingAt` on init"), "{err}");
+        // Raising on `init` is left to the reads: it loads.
+        contract_of(&[("game.fun", &format!("{GAME}let pointingAt = (m) => m.missing\n"))])
+            .expect("loads");
     }
 
     /// Role forms resolve it like every other entry point.

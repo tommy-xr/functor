@@ -202,8 +202,8 @@ but not linked, holding shows "Not connected to a desktop".
 - Each clip carries a capsule: the frame, game time, head and grip poses,
   and, when the game defines `pointingAt(model) => Option.t<string>`, its
   answer (`"panel:tasks"`, cut to 256 bytes), read from the same sim call as
-  the frame when the hold starts. A failing hook sends none and is a step
-  error.
+  the frame when the hold starts. A failing hook sends none; its error is
+  in `/state.errors`.
 - `/state.link.voice` reports the toast. `npm run test:quest-voice` drives it
   on an attached Quest against a stub desktop, with injected presses (under
   `debug.functor.pair_input`): first with a 440 Hz test tone instead of the

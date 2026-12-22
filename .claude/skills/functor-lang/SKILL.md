@@ -1836,9 +1836,10 @@ let pointingAt = (model) => Option.Some("panel:tasks")  // OPTIONAL; what the
                                             // string). Read on demand — a voice
                                             // capsule at push-to-talk, or
                                             // `/state.pointing_at` — never per
-                                            // frame; cut to 256 bytes. Checked on
-                                            // `init` at load; an error is a step
-                                            // error and answers nothing
+                                            // frame; cut to 256 bytes. Its type is
+                                            // checked at build and on `init` at
+                                            // load; an error answers nothing and
+                                            // lands in `/state.errors`
 let config = Config.create() |> Config.xr(Xr.create() |> Xr.refreshRate(90))
                                             // OPTIONAL; a VALUE read once at load
 let settings = (model) =>                   // OPTIONAL; evaluated every frame,

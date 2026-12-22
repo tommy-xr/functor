@@ -3089,28 +3089,23 @@ pub fn warn_unsupported(
     }
 }
 
-/// A `pointingAt` hook whose inferred answer is not `Option.t<string>`: the
-/// runtime refuses it at load, so `build` refuses it first. An answer read
-/// off the unannotated model infers as a type variable and passes here.
+/// A `pointingAt` hook whose inferred type is not `(model) => Option.t<string>`.
+/// The runtime checks only `init`'s answer, so this catches what inference
+/// knows; an answer read off the unannotated model is a type variable here.
 fn pointing_at_error(
     project: &functor_lang::project::Project,
     types: &functor_lang::ExprTypes,
     name: &str,
 ) -> Option<functor_lang::CheckError> {
-    use functor_lang::types::Type;
+    use functor_lang::types::{compatible, Type};
     let def = project.module.defs.iter().find(|def| def.name == name)?;
-    let Some(Type::Fn(_, answer)) = types.expr(def.value.id) else {
-        return None;
-    };
-    let unknown = |t: &Type| matches!(t, Type::Unknown | Type::Var(_));
-    let fits = match answer.as_ref() {
-        Type::Variant(option, args) if option == "Option.t" => {
-            matches!(args.as_slice(), [arg] if *arg == Type::String || unknown(arg))
-        }
-        other => unknown(other),
-    };
-    (!fits).then(|| functor_lang::CheckError {
-        message: format!("`{name}` must return Option.t<string>, returns {answer}"),
+    let found = types.expr(def.value.id)?;
+    let hook = Type::Fn(
+        vec![Type::Unknown],
+        Box::new(Type::Variant("Option.t".to_string(), vec![Type::String])),
+    );
+    (!compatible(found, &hook)).then(|| functor_lang::CheckError {
+        message: format!("`{name}` must be (model) => Option.t<string>, is {found}"),
         span: def.span,
     })
 }
@@ -4063,8 +4058,8 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         assert!(err.contains("Server.tick"), "{err}");
     }
 
-    /// `build`'s typecheck refuses a `pointingAt` that can't answer
-    /// `Option.t<string>`, single entry or not.
+    /// `build`'s typecheck refuses a `pointingAt` that can't be
+    /// `(model) => Option.t<string>`, at the top level or in a module role.
     #[test]
     fn pointing_at_must_answer_an_optional_string() {
         let single = FunctorLangConfig {
@@ -4091,9 +4086,19 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         let wrong = errors("(m) => Option.Some(1.0)");
         assert_eq!(
             wrong,
-            ["`pointingAt` must return Option.t<string>, returns Option.t<float>"],
+            ["`pointingAt` must be (model) => Option.t<string>, is ('k) => Option.t<float>"],
         );
         assert_eq!(errors("(m) => \"crate\"").len(), 1);
+        assert_eq!(errors("(m, x) => Option.None").len(), 1);
+        assert_eq!(errors("42.0").len(), 1);
+        // A module role's hook is its block's member.
+        let src = MODULE_ROLE_SRC.replace(
+            "let init = { n: 1.0 }\n",
+            "let init = { n: 1.0 }\nlet pointingAt = (m) => Option.Some(1.0)\n",
+        );
+        let (_, project) = loaded_project("pointing-at-module", &src);
+        let errors = module_role("Server").check(&project).unwrap();
+        assert!(errors[0].message.contains("`Server.pointingAt` must be"), "{:?}", errors[0].message);
     }
 
     /// An unknown block name names the role and lists what the file declares.

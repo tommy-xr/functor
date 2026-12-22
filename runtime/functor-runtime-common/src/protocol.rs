@@ -785,8 +785,8 @@ pub trait GameProducer {
     /// voice capsule's target, `/state.pointing_at` — cut to
     /// [`crate::functor_lang_producer::MAX_POINTING_AT`] bytes. Evaluated on
     /// each call, so shells call it on demand, never per frame. `None` when
-    /// the game defines no hook, answers `None`, or the hook fails (reported
-    /// as a step error).
+    /// the game defines no hook, answers `None`, or the hook fails (a step
+    /// error at the frame shown that fails no step).
     fn pointing_at(&mut self) -> Option<String> {
         None
     }

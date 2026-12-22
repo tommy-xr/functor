@@ -1554,7 +1554,8 @@ impl GameProducer for FunctorLangEmbeddedGame {
     }
 
     fn pointing_at(&mut self) -> Option<String> {
-        crate::functor_lang_producer::pointing_at(&self.session, &self.names, &self.model, &mut self.reporter)
+        let frame = self.recorder.shown_frame();
+        crate::functor_lang_producer::pointing_at(&self.session, &self.names, &self.model, frame, &mut self.reporter)
     }
 
     fn model_revision(&self) -> u64 {
