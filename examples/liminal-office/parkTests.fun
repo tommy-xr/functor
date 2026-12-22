@@ -94,9 +94,10 @@ expect Parks.all |> List.all((p) =>
   let c = Parks.contentAt(p) in
   List.length(c.lit) + List.length(c.paved) + List.length(c.glow) <= 700.0 && List.length(c.solid) <= 80.0
   && List.length(c.lamps) <= 8.0 && List.length(c.decals) <= 8.0)
-// A draw per material: every paved box is the paving finish, so a park draws
-// its lit cube, one finish, its globes and its signs (and a plaza its jets).
-expect Parks.all |> List.all((p) => Parks.contentAt(p).paved |> List.all((e) => let (_, s) = e in s.finish.name == Finishes.paving.name))
+// A draw per material: a park draws its lit cube, three finishes at most
+// (paving, foliage, turf), its globes and its signs (and a plaza its jets).
+expect Parks.all |> List.all((p) => Parks.contentAt(p).paved |> List.all((e) => let (_, s) = e in
+  [Finishes.paving, Finishes.foliage, Finishes.turf] |> List.any((f) => f.name == s.finish.name)))
 // On the island every upright box on the ground reaches `sink` below it;
 // on the flat ground nothing is sunk.
 let bottomOf = (t: Parks.Turned): float => t.y - t.h / 2.0

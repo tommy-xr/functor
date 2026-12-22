@@ -103,22 +103,26 @@ finish: a tileable texture box-mapped by world position
 every box in a finish is one instanced draw, tinted per box. The office
 uses precast panels, the towers a curtain wall with spandrel bands, the
 cinema stucco over a tiled base, and every main roof a membrane.
-`facades.mjs` paints the textures (`facade-*.png`, at most 256², one
-trilinear tap). The trim is boxes: a cornice cap, corner and intermediate
+`facades.mjs` paints the textures (`facade-*.png`, at most 256²,
+the asphalt 512², one trilinear tap). The trim is boxes: a cornice cap, corner and intermediate
 piers, string courses and spandrels, the towers' fins, mullions in the
 dark bands, a frame round the entrance and a fascia under the canopy, and
 rooftop plant: air handlers, vents and dishes placed by noise per archetype,
 a stair head house, and a tower's water tank and mast. It stands clear of
 every opening (`tests.fun`). Plain trim rides the lit draw, so a street side
-draws once plus once per finish it uses (two for the office, three for a
-tower or the cinema). Shells keep all of it but the mullions, at the same
+draws once plus once per finish it uses (five for the office with its
+streetscape, six for the cinema and the mall). Shells keep all of it but the mullions, at the same
 per-finish cost for the whole town. Nothing here is baked.
 
 **Streetscape kit** (`streetscape.fun`, `roads.fun`). Every building
 stands in a sidewalk ring: paving slabs (a `paving` finish) inside a curb
 15 cm over the road, cut back to the road at the entrance and at a kerb
 ramp per corner (a tactile pad), where the towns' crosswalks land; the
-road gets dashed centre lines. Along it: street trees in grates, hedges
+road gets dashed centre lines. The ground, the suburb's road and the lots
+are worn asphalt (hairline cracks, some tarred over), lawns are turf, and
+trees and hedges a leaf finish: a tree is a core box with six smaller ones
+pushed out round it by its seed, so no two crowns match. Along the walk:
+street trees in grates, hedges
 clear of every door and window, planters, benches, bins, bollards, bike
 racks, a payphone, a vending machine whose front glows at night, a tenant
 directory, suite plaques, pole signs, chain-link, guardrails, and parking
@@ -148,8 +152,8 @@ water by night; benches round it facing out, trees, planters, lamps. And the
 monolith: a dark slab on a sunk plinth, a faint seam of light at its foot,
 no label, as streetscape Props so any street side can stand one (it stands
 on a park's lawn). Each placement is built once in its own space and turned
-and moved as a whole; it draws once per material (a lit instanced cube, the
-paving finish, the globes, its signs; a plaza's jets), and only near the
+and moved as a whole; it draws once per material (a lit instanced cube,
+the paving, foliage and turf finishes, the globes, its signs; a plaza's jets), and only near the
 player do its solid pieces (benches, bins, posts, hedges, rims, the
 playground, the pavilion's posts and rails, the monolith) become colliders.
 Paths and paving have none. `functor test` keeps every walk clear and every

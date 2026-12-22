@@ -9,7 +9,7 @@ open Building
 let concrete = rgb(72.0, 72.0, 82.0)
 let glass = rgb(26.0, 32.0, 44.0)
 let postGrey = rgb(60.0, 60.0, 66.0)
-let apronGrey = rgb(62.0, 60.0, 68.0)
+let apronPaving = Finishes.on(Finishes.paving, rgb(98.0, 96.0, 100.0))
 // The kit's finishes (finishes.fun): the facade's outer half by default, and
 // every flat roof.
 let precastWall = Finishes.on(Finishes.precast, rgb(118.0, 118.0, 116.0))
@@ -203,10 +203,10 @@ let streetWith = (l: Layout, wall: Finishes.Surface): Street =>
   let shadeBoxes = shadeBoxesOf(l) in
   let streetBoxes = List.flatten([
     bandBoxes |> List.map((b) => (b, glass)),
-    [(canopyBox, concrete), (apronBox, apronGrey)],
+    [(canopyBox, concrete)],
     postBoxes |> List.map((b) => (b, postGrey)),
   ]) in
-  let skinned = List.flatten([facadeBoxes |> List.map((b) => (b, wall)), [(roofBox, roofing)]]) in
+  let skinned = List.flatten([facadeBoxes |> List.map((b) => (b, wall)), [(roofBox, roofing), (apronBox, apronPaving)]]) in
   { half: halfOf(l), facadeBoxes: facadeBoxes, bandBoxes: bandBoxes, roofBox: roofBox, entrance: entranceOf(l),
     canopyBox: canopyBox, apronBox: apronBox, postBoxes: postBoxes, neonBoxes: neonBoxes, shadeBoxes: shadeBoxes,
     streetBoxes: streetBoxes,
@@ -259,9 +259,14 @@ let gablesOf = (gs: List<(Box, Finishes.Surface)>): Scene.t =>
 // ---- The ground ------------------------------------------------------------------
 
 // The ground, shared by every building on it, `size` metres square about
-// (x, z): below the interior floors (y = 0), which would otherwise z-fight it.
+// (x, z): below the interior floors (y = 0), which would otherwise z-fight
+// it. `groundAt`'s is asphalt: the streets are what shows between sidewalks.
+let asphaltGrey = rgb(74.0, 73.0, 80.0)
+let groundOf = (s: Finishes.Surface, x: float, z: float, size: float): Scene.t =>
+  Scene.plane() |> Scene.litWorldTexture(s.finish.texture, s.finish.tile)
+    |> Scene.instanced([Instance.trs(v(x, street - 0.02, z), 0deg, size, 1.0, size) |> Instance.tint(s.tint)])
 let groundAt = (x: float, z: float, size: float): Scene.t =>
-  Scene.plane() |> Scene.scaleXYZ(size, 1.0, size) |> Scene.translate(v(x, street - 0.02, z)) |> Scene.lit(rgb(40.0, 36.0, 46.0))
+  groundOf(Finishes.on(Finishes.asphalt, asphaltGrey), x, z, size)
 let ground = groundAt(10.0, 10.0, 240.0)
 
 let groundBodyAt = (tag: string, x: float, z: float, size: float): Physics.body =>
