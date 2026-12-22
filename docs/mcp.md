@@ -239,6 +239,7 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 | `send_input` | Inject one `POST /input` command verbatim — key, mouse move/wheel/button, `ui_event`, or an `xr` sample. |
 | `rewind` | Restore model + physics to a recorded frame, as `get_state` numbers `frame` (it pins the clock first, as `/rewind` requires). |
 | `reload_source` / `reload_project` | Hot-reload the entry, or every sibling module, with the live model preserved. |
+| `reset` | Start the game over from its `init`, keeping the code (`POST /reset`): for a model a reload left without a field the code now reads. |
 | `run_game_code_unsafe` | Run a JavaScript function against an injected game SDK in a local Node child, returning its JSON value, SDK-call trace, logs, captures, and final state. This is deliberately RCE-equivalent; see below. Absent under `--no-unsafe-code`. |
 
 **Authoring.**

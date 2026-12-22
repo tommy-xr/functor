@@ -1235,7 +1235,10 @@ program plays until it lands"
         self.supersede_reload();
         self.data_watch
             .watch(std::mem::take(&mut loaded.file_reads));
-        self.ctx().close_all_connections();
+        let mut ctx = self.ctx();
+        ctx.close_all_connections();
+        // The old game's clip is not sent.
+        ctx.cancel_mic();
         physics::remove_world(physics::DEFAULT_WORLD);
         let job_program = JobProgram::new(&loaded.module, &loaded.sources);
 
@@ -1550,6 +1553,29 @@ impl Game for FunctorLangGame {
             "loaded {} ({} file(s)) from pushed project in {:.2}ms (model initialized)",
             files[0].0,
             files.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        events::emit(RuntimeEvent::HotReload {
+            ok: true,
+            message: status.clone(),
+        });
+        Ok(status)
+    }
+
+    fn reset(&mut self) -> Result<String, String> {
+        if self.boot.is_some() || self.reloading.is_some() {
+            return Err("a load is in flight; reset once it lands".to_string());
+        }
+        let started = Instant::now();
+        // The sources the session runs, not the disk: a broken save there
+        // leaves the running program resettable.
+        let (path, project) = link_files(&self.sources)?;
+        let loaded = self.finish_now(&path, project, true)?;
+        self.reset_in(loaded);
+        self.reporter.note_untracked();
+        let status = format!(
+            "reset {} in {:.2}ms (model initialized)",
+            self.path,
             started.elapsed().as_secs_f64() * 1000.0
         );
         events::emit(RuntimeEvent::HotReload {
@@ -3008,6 +3034,41 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         let model = game.state_debug();
         assert!(model.contains("speed"), "{model}");
         assert!(!model.contains("n:"), "{model}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A reset starts the running program over: `init`, an empty new
+    /// history generation. A broken save on disk doesn't stop it.
+    #[test]
+    fn a_reset_starts_the_program_over_from_init() {
+        let dir = std::env::temp_dir().join(format!(
+            "functor-lang-game-test-{}-reset",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp project dir");
+        let entry = dir.join("game.fun");
+        let source = BASE.replace("=> m\n", "=> { m with n: m.n + 1.0 }\n");
+        std::fs::write(&entry, &source).expect("write game");
+        let mut game = FunctorLangGame::create(entry.to_str().expect("utf-8 path"));
+        for _ in 0..3 {
+            game.tick(FrameTime { tts: 0.0, dts: 0.016 });
+        }
+        assert_eq!(game.state_json(), serde_json::json!({ "n": 3.0 }));
+        let generation = game.scene_timeline_generation();
+
+        let status = game.reset().expect("the reset loads");
+        assert!(status.contains("model initialized"), "{status}");
+        assert_eq!(game.state_json(), serde_json::json!({ "n": 0.0 }));
+        assert_eq!(game.recorder.scene_frame_range(), None);
+        assert_ne!(game.scene_timeline_generation(), generation);
+
+        game.tick(FrameTime { tts: 0.0, dts: 0.016 });
+        std::fs::write(&entry, "let init =").expect("break the game");
+        game.reset().expect("the running program resets");
+        assert_eq!(game.state_json(), serde_json::json!({ "n": 0.0 }));
+        assert_eq!(game.project_sources().unwrap()[0].1, source, "the running code");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

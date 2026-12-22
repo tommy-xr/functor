@@ -1056,11 +1056,20 @@ fn request_launch_refresh_rate(
     refused
 }
 
-/// A finished `/load-project`: on success the game launches, so restart
-/// the clock and honour its `config`. Warnings join the status.
+/// How [`launch`] starts the clock.
+#[derive(Clone, Copy, PartialEq)]
+enum Start {
+    Load,
+    /// `POST /reset`: a paused clock stays paused.
+    Reset,
+}
+
+/// A finished `/load-project` or `/reset`: on success the game launches, so
+/// restart the clock and honour its `config`. Warnings join the status.
 #[allow(clippy::too_many_arguments)]
 fn launch(
     mut result: Result<String, String>,
+    start: Start,
     session: &xr::Session<xr::OpenGlEs>,
     sim: &mut SimDriver,
     clock: &mut GameClock,
@@ -1073,7 +1082,10 @@ fn launch(
     // any frame.
     sim.queue_terrain_requests(scene_context);
     if result.is_ok() {
-        clock.restart();
+        match start {
+            Start::Load => clock.restart(),
+            Start::Reset => clock.reset(),
+        }
         clock.seen_invariant_failures(sim.call(|g| g.invariant_failures()));
         debug.frame_count = 0;
         let config = sim.call(|g| g.config());
@@ -1472,7 +1484,7 @@ desktop runtime's --headless/--debug-port path"
                     }
                 }
                 done => {
-                    let result = launch(done.map(|(status, _)| status), session, sim, clock, debug, scene_context, passthrough, environment_depth);
+                    let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, scene_context, passthrough, environment_depth);
                     if result.is_ok() {
                         link::set_project(name);
                     }
@@ -1480,6 +1492,11 @@ desktop runtime's --headless/--debug-port path"
                     let _ = response.send(result);
                 }
             }
+        }
+        DebugRequest::Reset(response) => {
+            let result = sim.call(|g| g.reset());
+            let result = launch(result, Start::Reset, session, sim, clock, debug, scene_context, passthrough, environment_depth);
+            let _ = response.send(result);
         }
         DebugRequest::ReloadAsset(asset, response) => {
             let changed = asset_cache.replace_uploaded(&asset.path, asset.bytes);
@@ -2159,7 +2176,7 @@ pub fn android_main(app: AndroidApp) {
         }
         let landed = debug.pending_load.as_ref().and_then(|(_, landed, _)| landed.try_recv().ok());
         if let Some(result) = landed {
-            let result = launch(result, &session, &mut sim, &mut clock, &mut debug, &scene_context, &passthrough, &environment_depth);
+            let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &scene_context, &passthrough, &environment_depth);
             if let Some((response, _, name)) = debug.pending_load.take() {
                 if result.is_ok() {
                     link::set_project(name);

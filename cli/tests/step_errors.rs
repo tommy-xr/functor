@@ -1,7 +1,8 @@
 //! `GET /state.errors` and `reload.last.first_step_ok` end to end through the
 //! real binary, headless: a push whose `tick` reads a field the kept model
 //! lacks fails every step, and `/state` says so; a fix clears it, and a file
-//! edit's reload or a load is no push's.
+//! edit's reload or a load is no push's. `POST /reset` recovers such a game
+//! from its new `init`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -26,9 +27,9 @@ impl Drop for Session {
     }
 }
 
-/// Start the game headless; its debug port.
-fn launch() -> (Session, u16) {
-    let dir = std::env::temp_dir().join(format!("functor-step-errors-{}", std::process::id()));
+/// Start the game headless in its own `name`d project; its debug port.
+fn launch(name: &str) -> (Session, u16) {
+    let dir = std::env::temp_dir().join(format!("functor-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -81,6 +82,11 @@ fn state(port: u16) -> serde_json::Value {
     serde_json::from_str(&http(port, "GET", "/state?model=0", "")).unwrap()
 }
 
+/// `/state` with the model.
+fn full_state(port: u16) -> serde_json::Value {
+    serde_json::from_str(&http(port, "GET", "/state", "")).unwrap()
+}
+
 /// Run `n` paused steps and wait for them.
 fn step(port: u16, n: u32) {
     http(
@@ -103,7 +109,7 @@ fn push(port: u16, source: &str) {
 
 #[test]
 fn state_reports_a_failing_tick_and_the_reload_that_caused_it() {
-    let (session, port) = launch();
+    let (session, port) = launch("step-errors");
     http(port, "POST", "/time", r#"{"type":"set","tts":0}"#);
     step(port, 2);
     let s = state(port);
@@ -160,4 +166,41 @@ fn state_reports_a_failing_tick_and_the_reload_that_caused_it() {
     step(port, 1);
     let s = state(port);
     assert!(s["reload"]["last"].get("first_step_ok").is_none(), "{}", s["reload"]);
+}
+
+#[test]
+fn reset_recovers_a_model_a_reload_outgrew() {
+    let (_session, port) = launch("reset");
+    http(port, "POST", "/time", r#"{"type":"set","tts":0}"#);
+    step(port, 3);
+
+    // The kept model has no `scroll`, so every step fails.
+    let grown = GAME
+        .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 2.0 }")
+        .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
+    push(port, &grown);
+    step(port, 2);
+    let before = state(port);
+    assert_eq!(before["errors"]["failing"], true, "{}", before["errors"]);
+    let frame = before["frame"].as_u64().unwrap();
+    assert!(frame >= 5, "{before}");
+
+    // A body is read and ignored.
+    let status = http(port, "POST", "/reset", "{}");
+    assert!(status.contains("model initialized"), "{status}");
+    let s = full_state(port);
+    assert_eq!(s["errors"], serde_json::json!({ "count": 0, "failing": false, "last": [] }));
+    assert_eq!(s["model"], serde_json::json!({ "spin": 0.0, "scroll": 2.0 }), "the new init");
+    assert_eq!(s["tts"], 0.0);
+    assert!(s["frame"].as_u64().unwrap() < frame, "{}", s["frame"]);
+    assert_ne!(s["clock"]["generation"], before["clock"]["generation"], "a new history");
+    assert_eq!(s["clock"]["paused"], true, "the pause holds: {}", s["clock"]);
+
+    // The code is kept, and it runs clean now.
+    let project: serde_json::Value = serde_json::from_str(&http(port, "GET", "/project", "")).unwrap();
+    assert_eq!(project[0][1], grown.as_str());
+    step(port, 1);
+    let s = full_state(port);
+    assert_eq!(s["errors"]["failing"], false, "{}", s["errors"]);
+    assert_eq!(s["model"]["scroll"], 2.0, "{}", s["model"]);
 }

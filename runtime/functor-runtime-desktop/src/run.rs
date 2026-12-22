@@ -1677,6 +1677,17 @@ fn service_debug_request(
             }
             let _ = resp.send(result);
         }
+        debug_server::DebugRequest::Reset(resp) => {
+            let result = sim.call(|g| g.reset());
+            // As a load: the re-primed world requests its heightmaps.
+            sim.queue_terrain_requests(scene_context);
+            if result.is_ok() {
+                clock.reset();
+                clock.seen_invariant_failures(sim.call(|g| g.invariant_failures()));
+                *frame_count = 0;
+            }
+            let _ = resp.send(result);
+        }
         debug_server::DebugRequest::ReloadAsset(asset, resp) => {
             let changed = asset_cache.replace_uploaded(&asset.path, asset.bytes);
             if changed {

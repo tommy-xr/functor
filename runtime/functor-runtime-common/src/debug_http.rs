@@ -954,6 +954,20 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             }
             respond_result(&mut stream, cors_origin, recv(resp_rx), "asset sync")
         }
+        ("POST", "/reset") => {
+            // No body, but one sent is read (see `/capture`).
+            if read_body(&mut reader, content_length.or(Some(0)), MAX_COMMAND_BYTES).is_err() {
+                respond_text(&mut stream, cors_origin, 400, "Bad Request", "bad body");
+                return Some(());
+            }
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Reset(resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            // A reset re-checks the program, as a load does.
+            let reply = resp_rx.recv_timeout(LOAD_REPLY_TIMEOUT);
+            respond_result(&mut stream, cors_origin, reply, "reset")
+        }
         ("POST", "/reload-source") | ("POST", "/reload-project") | ("POST", "/load-project") => {
             let body = match read_body(
                 &mut reader,

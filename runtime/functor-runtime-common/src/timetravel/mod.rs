@@ -893,10 +893,12 @@ game can scrub but not branch; seek to the newest frame to resume, or disconnect
     }
 
     /// A fresh recorder for a new game, whose jobs still run where, and read
-    /// what, this one's do.
+    /// what, this one's do. It is a new generation: its frames number from 0
+    /// again, so a cache keyed on the generation drops the old game's.
     pub fn renewed(&self) -> SceneRecorder {
         let mut recorder = SceneRecorder::new();
         *recorder.requests.jobs_mut() = self.requests.jobs().renewed();
+        recorder.generation = self.generation.wrapping_add(1);
         recorder
     }
 
