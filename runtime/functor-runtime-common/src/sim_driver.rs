@@ -484,15 +484,6 @@ impl SimSnapshot {
     }
 }
 
-/// Whether `view` has interactive widgets, whose events resolve by slot.
-pub fn has_widgets(view: &View) -> bool {
-    match view {
-        View::Button { .. } | View::Slider { .. } | View::TextInput { .. } => true,
-        View::Column(children) | View::Row(children) => children.iter().any(has_widgets),
-        View::Panel { child, .. } => has_widgets(child),
-        View::Empty | View::Text { .. } => false,
-    }
-}
 
 /// Mirrors the heightmaps hydrated on the shell's thread (by its asset driver
 /// and terrain draw) onto the sim thread's bridge, where physics reads them.

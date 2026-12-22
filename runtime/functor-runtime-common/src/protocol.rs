@@ -117,6 +117,10 @@
 /// (`Scene.facing`), emitted only by them; `mono` on its layout
 /// (`Scene.textMono`), omitted when false.
 ///
+/// v24: UI meters and disabled subtrees — the [`crate::ui::View`] variants
+/// `Progress` (`Ui.progress`) and `Disabled` (`Ui.disabled(true, …)`). Trees
+/// without them keep their v23 shape.
+///
 /// v23: fused rooms — `Frame.fused_room` (`Frame.withFusedRoom`), defaulted
 /// and omitted when absent, so every other frame keeps its v22 shape.
 ///
@@ -218,7 +222,7 @@
 /// omitted when empty, so v1 frames read back and chainless frames stay v1-
 /// shaped) and the `TextureDescription::FileWhilePending` variant (a v1
 /// reader cannot decode a frame carrying one).
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// `POST /rewind {frame}`, numbered as [`GameProducer::state_frame`]: frame
 /// `N` is recorded frame `N - 1`. Frame 0 (before any step) isn't recorded,
@@ -1874,5 +1878,15 @@ mod tests {
         assert_eq!(serde_json::to_string(&text_input).unwrap(), expected);
         let back: View = serde_json::from_str(expected).unwrap();
         assert_eq!(serde_json::to_string(&back).unwrap(), expected);
+
+        // v24: a disabled subtree and a meter.
+        let disabled = View::Disabled(Box::new(button));
+        let expected = r#"{"Disabled":{"Button":{"slot":0,"label":"Reset"}}}"#;
+        assert_eq!(serde_json::to_string(&disabled).unwrap(), expected);
+        assert_eq!(serde_json::from_str::<View>(expected).unwrap(), disabled);
+        let progress = View::Progress { fraction: 0.25 };
+        let expected = r#"{"Progress":{"fraction":0.25}}"#;
+        assert_eq!(serde_json::to_string(&progress).unwrap(), expected);
+        assert_eq!(serde_json::from_str::<View>(expected).unwrap(), progress);
     }
 }
