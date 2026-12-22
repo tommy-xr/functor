@@ -31,6 +31,7 @@ use functor_lang::{line_col, project::SourceMap, RunError, Session, Span, Value}
 
 use crate::asset::AssetProgress;
 use crate::debug_protocol::InvariantViolation;
+use crate::failure_caption::{self, Condition, FailureDetails};
 use crate::frame_telemetry::{self, SimStage};
 use crate::functor_lang_prelude::{
     asset_progress_value, assets_taggers, config_of, contains_effect, contains_new_effect,
@@ -1010,6 +1011,18 @@ pub enum SpanSource {
 }
 
 impl SpanSource {
+    /// The source `span` covers.
+    fn text(&self, span: Span) -> Option<&str> {
+        let (src, base) = match self {
+            SpanSource::Project(map) => {
+                let file = map.file_at(span.start);
+                (&file.src, file.base)
+            }
+            SpanSource::Single { src, .. } => (src, 0),
+        };
+        src.get(span.start.checked_sub(base)?..span.end.checked_sub(base)?)
+    }
+
     /// `path:line:col`.
     fn position(&self, span: Span) -> String {
         match self {
@@ -1033,7 +1046,7 @@ const INVARIANT_MODEL_CHARS: usize = 400;
 
 /// `value` rendered flat (nested fields kept — one may be what broke) but
 /// stopped after `max` bytes, marked `…`, so a huge model costs no more.
-fn bounded_display(value: &Value, max: usize) -> String {
+pub(crate) fn bounded_display(value: &Value, max: usize) -> String {
     struct Capped(String, usize);
     impl std::fmt::Write for Capped {
         fn write_str(&mut self, text: &str) -> std::fmt::Result {
@@ -1081,6 +1094,8 @@ pub struct Reporter {
     invariant_pending: Option<InvariantReport>,
     /// The latest settled failure (`/state.invariant`), and its kind.
     invariant: Option<(InvariantViolation, bool)>,
+    /// The part of the hook the latest settled failure found false.
+    invariant_condition: Option<Condition>,
     /// The settled failure was given the frame shown at a frame's end, and
     /// no step has recorded since: a seek drops it with the input behind it.
     invariant_unrecorded: bool,
@@ -1097,6 +1112,7 @@ pub struct Reporter {
 struct InvariantReport {
     message: String,
     broken_model: bool,
+    condition: Option<Condition>,
 }
 
 impl Reporter {
@@ -1110,6 +1126,7 @@ impl Reporter {
             emit,
             invariant_pending: None,
             invariant: None,
+            invariant_condition: None,
             invariant_unrecorded: false,
             invariant_failures: 0,
             invariant_held_broken: false,
@@ -1197,6 +1214,7 @@ impl Reporter {
         if let Some(report) = self.invariant_pending.take() {
             let violation = InvariantViolation { frame, recorded, message: report.message, gif: None };
             self.invariant = Some((violation, report.broken_model));
+            self.invariant_condition = report.condition;
             self.invariant_failures += 1;
         }
     }
@@ -2384,9 +2402,22 @@ impl FrameCtx<'_> {
             ),
             Err(err) => reporter.render_frame_error(names.invariant, &err),
         };
+        // Now, while the model and the physics world are the ones that failed.
+        let condition = model_failure.then(|| {
+            // A `Debug.log` in the hook has already printed.
+            let _mute = functor_lang::suppress_trace();
+            let failed =
+                self.session.failed_condition(names.invariant, vec![model.clone()], &mut FunctorHost)?;
+            let text = reporter.source.text(failed.span)?.to_string();
+            Some((text, failed.sides.map(failure_caption::compared)))
+        });
         reporter.invariant_held_broken = model_failure;
         reporter.report_keyed(INVARIANT_CHANNEL, message.clone());
-        reporter.invariant_pending = Some(InvariantReport { message, broken_model: model_failure });
+        reporter.invariant_pending = Some(InvariantReport {
+            message,
+            broken_model: model_failure,
+            condition: condition.flatten(),
+        });
     }
 
     /// Effects are commands, not data — one stored in the model would make
@@ -3630,6 +3661,25 @@ pub fn history_frames(
         .into_iter()
         .map(|(_, frame, time)| (frame, time))
         .collect()
+}
+
+/// The condition behind the latest failure, and the fields the step recorded
+/// as `frame` changed.
+pub fn failure_details(
+    recorder: &SceneRecorder,
+    reporter: &Reporter,
+    frame: u64,
+) -> FailureDetails {
+    let condition = reporter.invariant_condition.clone();
+    let recorded = |frame| recorder.recorded_frame(frame).map(|(model, ..)| model);
+    let changed = match (frame.checked_sub(1).and_then(recorded), recorded(frame)) {
+        (Some(before), Some(after)) => {
+            let condition = condition.as_ref().map_or("", |(text, _)| text);
+            failure_caption::changed_fields(before, after, condition)
+        }
+        _ => Vec::new(),
+    };
+    FailureDetails { condition, changed }
 }
 
 /// Redraw exactly the recorded frames `picks`, NEWEST FIRST, each returned
@@ -5533,6 +5583,9 @@ let ui = (model) =>
             let failure = h.reporter.invariant().cloned().expect("settled");
             assert_eq!(failure.frame, 3, "{step}");
             assert!(failure.message.contains("n: 50"), "{}", failure.message);
+            // The model that failed, not the one the step recorded.
+            let details = failure_details(&h.recorder, &h.reporter, 2);
+            assert_eq!(details.condition.unwrap().1.unwrap(), "50 < 10", "{step}");
             assert_eq!(h.reporter.invariant_failures(), 1, "{step}");
             h.frame();
             assert_eq!(h.reporter.invariant_failures(), 1, "{step}");
@@ -5741,6 +5794,24 @@ let ui = (model) =>
         let draw = (m, tts) =>\n\
         \x20 Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0),\n\
         \x20                              Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+
+    /// The caption keeps the body's height `invariant` saw, though the world
+    /// has moved on by the time it is asked for.
+    #[test]
+    fn a_failed_condition_keeps_the_physics_it_read() {
+        let mut h = PhysicsHarness::new(&format!(
+            "{HOOK_READ_SRC}let invariant = (m) => m.n < 0.0 || Physics.position(ballTag).y != m.seen\n"
+        ));
+        h.ctx().prime_physics();
+        h.frame();
+        let failed = h.reporter.invariant_condition.clone().expect("failed").0;
+        assert_eq!(failed, "m.n < 0.0 || Physics.position(ballTag).y != m.seen");
+        for _ in 0..5 {
+            h.frame();
+        }
+        let details = failure_details(&h.recorder, &h.reporter, 0);
+        assert_eq!(details.condition.expect("kept").0, failed);
+    }
 
     /// Cold start: the hook is evaluated once on `init` — declaration only,
     /// zero simulation steps — so the very first frame's reads (in `tick`, and

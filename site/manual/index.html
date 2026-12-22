@@ -1080,7 +1080,8 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
             scrub back to see how it happened. The debug runtime's <code>/state</code> shows the
             latest failure as <code>invariant</code>, with the frame it was observed in. On
             desktop the run also writes a GIF of the last two seconds before it, outlined in red
-            on the failing frame, and prints its path (for the first 20 failures of a run). Resuming
+            on the failing frame and captioned with the condition that failed and the fields that
+            changed, and prints its path (for the first 20 failures of a run). Resuming
             continues; it pauses again only after the invariant has held in between. Saving an
             edit keeps a still-broken model from pausing again; rewinding to before the failure
             re-arms it.

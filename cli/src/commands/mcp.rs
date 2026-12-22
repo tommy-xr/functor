@@ -3443,7 +3443,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
                 return Err(format!("{error}; and could not return to the shown frame: {stuck}"))
             }
         };
-        let gif = blocking(move || failure_gif::encode(images)).await?;
+        let gif = blocking(move || failure_gif::encode(images, None)).await?;
         Ok(RecordedFailure {
             frame: failing,
             message: state["invariant"]["message"].clone(),

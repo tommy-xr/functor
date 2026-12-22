@@ -623,6 +623,12 @@ pub trait GameProducer {
         Vec::new()
     }
 
+    /// The condition behind the latest `invariant` failure, and what the step
+    /// recorded as scene frame `frame` changed.
+    fn failure_details(&self, _frame: u64) -> crate::failure_caption::FailureDetails {
+        Default::default()
+    }
+
     /// Redraw exactly the recorded scene frames `picks`, newest first, as
     /// [`Self::history_frames`] does, each with its number. Frames that can't
     /// be redrawn are left out.

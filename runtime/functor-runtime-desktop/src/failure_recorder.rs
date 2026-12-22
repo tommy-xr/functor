@@ -10,11 +10,17 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use functor_runtime_common::debug_protocol::InvariantViolation;
+use functor_runtime_common::failure_caption::{self, FailureDetails};
 use functor_runtime_common::failure_gif;
+use functor_runtime_common::link_overlay::LinkOverlayPainter;
 use functor_runtime_common::protocol::GameProducer;
 use functor_runtime_common::sim_driver::SimDriver;
 use functor_runtime_common::{events, frame_capture, Frame, FrameTime};
+use glow::HasContext;
 use image::RgbaImage;
+
+/// The caption's ground, as the framebuffer stores it.
+const GROUND: [f32; 3] = [0.06, 0.05, 0.11];
 
 /// A flickering invariant fails over and over; later ones say little new.
 const MAX_RECORDINGS: u32 = 20;
@@ -41,14 +47,29 @@ struct Recording {
     /// The framebuffer the first frame was read from.
     size: Option<(u32, u32)>,
     pixels: SyncSender<Shot>,
+    /// Drawn before the first frame, whose size it needs.
+    caption: Option<Caption>,
     /// Read back, waiting for room in `pixels`.
     unsent: Option<Shot>,
 }
 
+struct Caption {
+    frame: u64,
+    message: String,
+    details: FailureDetails,
+}
+
+/// Images are bottom row first, as GL reads them.
 struct Shot {
-    /// Bottom row first, as GL reads it.
     image: RgbaImage,
-    failing: bool,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Caption,
+    Before,
+    Failing,
 }
 
 type History = (u64, u64);
@@ -81,22 +102,24 @@ impl FailureRecorder {
         if !self.enabled || busy || self.recordings == MAX_RECORDINGS {
             return;
         }
-        let Some((frame, picks, history)) = sim.call(|game| {
-            let failing = game.invariant_violation().filter(|v| v.recorded)?.frame;
+        let Some((caption, picks, history)) = sim.call(|game| {
+            let InvariantViolation { frame: failing, message, .. } =
+                game.invariant_violation().filter(|v| v.recorded)?;
             // `/state` numbers scene frame N as N + 1.
             let (oldest, _) = game.scene_frame_range()?;
             let picks: VecDeque<u64> = failure_gif::frames_shown(failing, oldest + 1)
                 .into_iter()
                 .map(|frame| frame - 1)
                 .collect();
-            Some((failing, picks, history(game)))
+            let details = game.failure_details(failing.checked_sub(1)?);
+            Some((Caption { frame: failing, message, details }, picks, history(game)))
         }) else {
             return;
         };
         self.recordings += 1;
         let (pixels, received) = sync_channel(2);
         let written = self.written.clone();
-        let name = format!("invariant-{frame}-{failures}");
+        let name = format!("invariant-{}-{failures}", caption.frame);
         self.encoder = Some(std::thread::spawn(move || match write(&name, received) {
             Ok(None) => {}
             Ok(Some(path)) => {
@@ -106,7 +129,14 @@ impl FailureRecorder {
             }
             Err(error) => eprintln!("[functor] no failure GIF: {error}"),
         }));
-        self.active = Some(Recording { picks, history, size: None, pixels, unsent: None });
+        self.active = Some(Recording {
+            picks,
+            history,
+            size: None,
+            pixels,
+            caption: Some(caption),
+            unsent: None,
+        });
     }
 
     pub fn is_recording(&self) -> bool {
@@ -131,6 +161,38 @@ impl FailureRecorder {
         next
     }
 
+    /// Draw and take the caption, once, before the first frame is drawn over
+    /// it. `painter` makes the text painter if it is needed.
+    ///
+    /// # Safety
+    /// The GL context must be current, with the framebuffer bound.
+    pub unsafe fn draw_caption<'a>(
+        &mut self,
+        gl: &glow::Context,
+        painter: impl FnOnce() -> &'a mut LinkOverlayPainter,
+        output_srgb_encode: bool,
+    ) {
+        let Some(recording) = &mut self.active else { return };
+        let Some(framebuffer) = recording.size else { return };
+        let Some(Caption { frame, message, details }) = recording.caption.take() else { return };
+        let (width, _) = failure_gif::size(framebuffer.0, framebuffer.1);
+        let (shapes, height) = failure_caption::layout(frame, &message, &details, width);
+        // A window too short for it goes without.
+        if height > framebuffer.1 {
+            return;
+        }
+        gl.disable(glow::SCISSOR_TEST);
+        gl.clear_color(GROUND[0], GROUND[1], GROUND[2], 1.0);
+        gl.clear(glow::COLOR_BUFFER_BIT);
+        let to_clip = cgmath::Matrix4::from_translation(cgmath::vec3(-1.0, -1.0, 0.0))
+            * cgmath::Matrix4::from_nonuniform_scale(2.0 / width as f32, 2.0 / height as f32, 0.0);
+        painter().draw(gl, &shapes, 1.0, to_clip, (width, height), output_srgb_encode);
+        // The channel is empty before the first frame.
+        if let Some(image) = read_image(gl, width, height) {
+            let _ = recording.pixels.try_send(Shot { image, kind: Kind::Caption });
+        }
+    }
+
     /// Take the drawn frame for the encoder.
     ///
     /// # Safety
@@ -138,10 +200,8 @@ impl FailureRecorder {
     pub unsafe fn read_back(&mut self, gl: &glow::Context) {
         let Some(recording) = &mut self.active else { return };
         let Some((width, height)) = recording.size else { return };
-        recording.unsent = frame_capture::read_bound_framebuffer_rgba(gl, width, height)
-            .ok()
-            .and_then(|rgba| RgbaImage::from_raw(width, height, rgba))
-            .map(|image| Shot { image, failing: recording.picks.is_empty() });
+        let kind = if recording.picks.is_empty() { Kind::Failing } else { Kind::Before };
+        recording.unsent = read_image(gl, width, height).map(|image| Shot { image, kind });
         if recording.unsent.is_none() {
             self.active = None;
         }
@@ -163,11 +223,17 @@ impl FailureRecorder {
     }
 }
 
+unsafe fn read_image(gl: &glow::Context, width: u32, height: u32) -> Option<RgbaImage> {
+    let rgba = frame_capture::read_bound_framebuffer_rgba(gl, width, height).ok()?;
+    RgbaImage::from_raw(width, height, rgba)
+}
+
 impl Recording {
     /// `None` with `unsent` still held: try again next pass. Otherwise the
     /// recording is over.
     fn advance(&mut self, size: (u32, u32), sim: &mut SimDriver) -> Option<(Frame, FrameTime)> {
-        if *self.size.get_or_insert(size) != size {
+        // A minimized window has no pixels.
+        if size.0 == 0 || size.1 == 0 || *self.size.get_or_insert(size) != size {
             self.unsent = None;
             return None;
         }
@@ -195,16 +261,20 @@ impl Recording {
 /// if the recording ended before the failing frame.
 fn write(name: &str, received: Receiver<Shot>) -> Result<Option<PathBuf>, String> {
     let mut images = Vec::new();
-    let mut png = None;
-    for Shot { mut image, failing } in received {
+    let (mut png, mut caption) = (None, None);
+    for Shot { mut image, kind } in received {
         image::imageops::flip_vertical_in_place(&mut image);
-        if failing {
+        if kind == Kind::Caption {
+            caption = Some(image);
+            continue;
+        }
+        if kind == Kind::Failing {
             png = Some(frame_capture::encode_rgba_png(image.width(), image.height(), &image)?);
         }
         images.push(failure_gif::shrink(image));
     }
     let Some(png) = png else { return Ok(None) };
-    let gif = failure_gif::encode(images)?;
+    let gif = failure_gif::encode(images, caption.as_ref())?;
     failure_gif::save(&failure_gif::default_dir("run"), name, &gif, &png).map(Some)
 }
 
@@ -222,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_recording_that_ends_early_writes_nothing() {
-        let shots = vec![Shot { image: RgbaImage::new(8, 8), failing: false }];
+        let shots = vec![Shot { image: RgbaImage::new(8, 8), kind: Kind::Before }];
         assert_eq!(write("early", received(shots)), Ok(None));
     }
 
@@ -230,7 +300,7 @@ mod tests {
     fn a_full_recording_writes_an_upright_png_beside_the_gif() {
         let mut image = RgbaImage::new(8, 8);
         image.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
-        let gif = write("full", received(vec![Shot { image, failing: true }])).unwrap().unwrap();
+        let gif = write("full", received(vec![Shot { image, kind: Kind::Failing }])).unwrap().unwrap();
         assert!(std::fs::read(&gif).unwrap().starts_with(b"GIF89a"));
         let png = image::open(gif.with_extension("png")).unwrap().to_rgba8();
         assert_eq!(png.get_pixel(0, 7).0, [255, 0, 0, 255]);
@@ -272,6 +342,15 @@ mod tests {
             .collect();
         assert_eq!(eyes, [1.0, 4.0, 7.0, 10.0]);
         assert!(!recorder.is_recording());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failure_names_its_condition_and_what_changed() {
+        let (mut sim, dir) = failed_game("failure-details");
+        let details = sim.call(|game| game.failure_details(9));
+        assert_eq!(details.condition, Some(("m.n < 10.0".into(), Some("10 < 10".into()))));
+        assert_eq!(details.changed, ["n: 9 → 10"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
