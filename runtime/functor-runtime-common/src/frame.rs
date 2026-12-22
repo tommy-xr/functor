@@ -29,6 +29,16 @@ pub struct UiTargetPass {
     pub view: View,
 }
 
+/// A live web page shown on `target` (`Frame.withWebPage`), on a shell with a
+/// browser (Quest). `touch` is a finger on the page, 0..1 from its top left.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct WebPagePass {
+    pub target: RenderTargetDescriptor,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch: Option<[f32; 2]>,
+}
+
 /// What a game's `draw` returns each frame: a 3D pass plus any ordered 2D
 /// sprite layers. Intentionally a growable record (post-processing etc. can be
 /// added later) so the render boundary signature doesn't churn.
@@ -54,6 +64,9 @@ pub struct Frame {
     /// frames that never use the feature — serialize unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ui_targets: Vec<UiTargetPass>,
+    /// Web pages shown on render targets (`Frame.withWebPage`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub web_pages: Vec<WebPagePass>,
     /// Frame-level distance fog; its color also drives the pass's clear color.
     #[serde(default)]
     pub fog: Option<Fog>,
@@ -119,6 +132,7 @@ impl Frame {
             lights: vec![],
             render_targets: vec![],
             ui_targets: vec![],
+            web_pages: vec![],
             fog: None,
             skybox: None,
             clear_color: None,
@@ -223,6 +237,12 @@ impl Frame {
     /// id wins (duplicates warn once and are skipped).
     pub fn with_ui_target(mut frame: Frame, target: RenderTargetDescriptor, view: View) -> Frame {
         frame.ui_targets.push(UiTargetPass { target, view });
+        frame
+    }
+
+    /// Show the web page at `url` on `target`. Subject-first so it pipes.
+    pub fn with_web_page(mut frame: Frame, pass: WebPagePass) -> Frame {
+        frame.web_pages.push(pass);
         frame
     }
 

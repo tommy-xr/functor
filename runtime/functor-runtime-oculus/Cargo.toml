@@ -56,7 +56,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 # functor-runner-on-Quest is a tool APK, like functor-runner is a binary: the
 # game arrives over the network (POST /reload-source), not baked in.
 [package.metadata.android]
-package = "dev.functor.runner"
+package = "dev.functor.webview"
 build_targets = ["aarch64-linux-android"]
 runtime_libs = "lib"
 

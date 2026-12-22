@@ -3334,6 +3334,43 @@ fn register_light(reg: &mut crate::host_registry::Registry) {
     );
 }
 
+/// `Frame.withWebPage`'s `{url, touch}`.
+struct WebPageArg {
+    url: String,
+    touch: Option<[f32; 2]>,
+}
+
+impl crate::host_registry::FromArg for WebPageArg {
+    fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
+        fn field<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
+            match value {
+                Value::Record(fields) => fields.iter().find(|(f, _)| f == name).map(|(_, v)| v),
+                _ => None,
+            }
+        }
+        let fail = |message: String| Err(RunError { message, span });
+        let (Some(Value::String(url)), Some(Value::Variant { ctor, args })) =
+            (field(value, "url"), field(value, "touch"))
+        else {
+            return fail(format!(
+                "{path}: expected {{url: string, touch: Option<{{x, y}}>}}, got {value}"
+            ));
+        };
+        // Pages come from the network: no file:, javascript: or intent: URLs.
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return fail(format!("{path}: the url must be http:// or https://, got {url}"));
+        }
+        let touch = match (ctor.as_ref(), args.first()) {
+            ("Option.Some", Some(at)) => match (field(at, "x"), field(at, "y")) {
+                (Some(Value::Number(x)), Some(Value::Number(y))) => Some([*x as f32, *y as f32]),
+                _ => return fail(format!("{path}: touch must hold {{x, y}}, got {at}")),
+            },
+            _ => None,
+        };
+        Ok(WebPageArg { url: url.to_string(), touch })
+    }
+}
+
 /// A grid for `Frame.withSurfaceGrid`/`withFusedRoom`; `cell` must be positive.
 fn surface_grid(
     call: &str,
@@ -3368,6 +3405,7 @@ fn register_frame(reg: &mut crate::host_registry::Registry) {
                 lights: lights.into_iter().map(|l| l.0).collect(),
                 render_targets: vec![],
                 ui_targets: vec![],
+                web_pages: vec![],
                 fog: None,
                 skybox: None,
                 clear_color: None,
@@ -3400,6 +3438,17 @@ painted into the target each frame, before frame's main pass. Display-only: \
 interactive widgets render but their handlers are inert",
         |target: FunctorLangRenderTarget, view: FunctorLangView, frame: FunctorLangFrame| {
             FunctorLangFrame(Frame::with_ui_target(frame.0, target.0, view.0))
+        },
+    );
+    reg.fn3(
+        "Frame.withWebPage",
+        "Frame.withWebPage(target, {url, touch}, frame) — touch is \
+Option.Some({x, y}), 0..1 from the page's top left, while a finger is on it",
+        |target: FunctorLangRenderTarget, page: WebPageArg, frame: FunctorLangFrame| {
+            FunctorLangFrame(Frame::with_web_page(
+                frame.0,
+                crate::frame::WebPagePass { target: target.0, url: page.url, touch: page.touch },
+            ))
         },
     );
     reg.fn2(
@@ -12820,6 +12869,24 @@ Scene.cube() |> Scene.rotateY(Angle.radians(1.5707964)))",
     // drop that table right after the draw eval (with a one-time warning) so
     // it neither leaks across frames nor pollutes the `ui` hook's table.
     // This pins WHERE those handlers land — the draw eval's table.
+    #[test]
+    fn functor_lang_snippet_declares_a_web_page() {
+        let main = |page: &str| {
+            format!(
+                "let t = RenderTarget.named(\"page\")\n\
+                 let main = () =>\n\
+                 Frame.create(Camera3D.lookAt(Vec3.make(0.0, 1.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), \
+                 Scene.quad() |> Scene.screen(t))\n\
+                 |> Frame.withWebPage(t, {page})"
+            )
+        };
+        let frame = eval_with_prelude(&main("{ url: \"http://mac:1/a\", touch: Option.Some({ x: 0.25, y: 0.5 }) }")).unwrap();
+        let pages = &frame_value(&frame).expect("a Frame").web_pages;
+        assert_eq!((pages[0].url.as_str(), pages[0].touch), ("http://mac:1/a", Some([0.25, 0.5])));
+        let error = eval_with_prelude(&main("{ url: \"file:///etc/hosts\", touch: Option.None }")).err().expect("refused");
+        assert!(error.contains("must be http"), "{error}");
+    }
+
     #[test]
     fn ui_target_button_handlers_land_in_the_draw_eval_table() {
         let _ = take_ui_handlers(); // isolate from other tests on this thread

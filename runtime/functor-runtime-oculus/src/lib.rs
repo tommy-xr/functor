@@ -60,6 +60,7 @@ mod passthrough;
 mod panel;
 mod passthrough_camera;
 mod voice;
+mod web_page;
 
 /// GLES version to request. Quest 3 supports 3.2.
 /// Display refresh rate to aim for at startup, in Hz.
@@ -856,7 +857,7 @@ impl XrActions {
 const BOOT_SCENE: &str = include_str!("boot.fun");
 
 /// The push endpoint's device-loopback port (`adb forward tcp:8123 tcp:8123`).
-const RELOAD_PORT: u16 = 8123;
+const RELOAD_PORT: u16 = 8133;
 
 /// Which build is running (`/state.build`, startup log): CI stamps
 /// `pr | <sha7>` via `FUNCTOR_BUILD_LABEL`; local builds are `dev`.
@@ -1897,6 +1898,8 @@ pub fn android_main(app: AndroidApp) {
     // `Frame.withUiTarget` passes: constructed lazily on the first frame that
     // declares one, so games without ui targets never build an egui painter.
     let mut ui_target_renderer: Option<functor_runtime_common::ui::UiTargetRenderer> = None;
+    // `Frame.withWebPage`: made for the first frame that shows one.
+    let mut web_pages: Option<web_page::WebPages> = None;
     // The hot-reload indicator, built on the first reload's frame.
     let mut reload_painter: Option<ReloadIndicatorPainter> = None;
     // The pairing overlay, built the first time it shows.
@@ -2674,6 +2677,15 @@ images cannot be posed"
                 functor_runtime_common::ui::UiTargetRenderer::new(gl.clone(), "#version 300 es")
             });
             renderer.render(&scene_context, &frame);
+        }
+        if web_pages.is_none() && !frame.web_pages.is_empty() {
+            web_pages = match web_page::WebPages::new(app.clone(), gl.clone()) {
+                Ok(pages) => Some(pages),
+                Err(e) => panic!("web page shader: {e}"),
+            };
+        }
+        if let Some(pages) = &mut web_pages {
+            pages.render(&scene_context, &frame.web_pages);
         }
         // No audio host on device yet: its commands were drained into the
         // snapshot and are dropped with it, so the queue doesn't grow.
