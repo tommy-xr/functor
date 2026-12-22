@@ -1,6 +1,6 @@
 // Generate the island the block stands on: a 16-bit heightmap PNG,
 // `islandLayout.fun` (the generated constants the game places it with) and
-// the terrain's colormaps and normal map (see Colormaps). Node built-ins
+// the terrain's colormaps, splat maps and normal map (see Colormaps). Node built-ins
 // only; re-running reproduces every file byte for byte (with the same Node:
 // its zlib does the deflate):
 //
@@ -783,8 +783,14 @@ const paint = (biomes, props, lights, parks) => {
           m.day[o + c] = Math.round(clamp(toSrgb(albedo[c] * dayLight[c]), 0, 1) * 255);
           m.night[o + c] = Math.round(clamp(toSrgb(albedo[c] * nightLight[c]), 0, 1) * 255);
         }
-        // In 16ths: finer steps don't show, and it compresses far better.
-        for (let k = 0; k < 4; k += 1) m.splat[(j * COLORMAP + i) * 4 + k] = Math.round(splat[k] * 15) * 17;
+        // In 15ths: finer steps don't show, and it compresses far better.
+        // Rounding the running sum keeps the four from passing 1.
+        for (let k = 0, sum = 0, done = 0; k < 4; k += 1) {
+          sum += splat[k];
+          const step = Math.round(sum * 15) - done;
+          m.splat[(j * COLORMAP + i) * 4 + k] = step * 17;
+          done += step;
+        }
       }
       for (let c = 0; c < 3; c += 1) normals[o + c] = Math.round((n[c] * 0.5 + 0.5) * 255);
     }
