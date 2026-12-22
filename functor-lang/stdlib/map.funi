@@ -62,3 +62,8 @@ let fold : (('c, 'a, 'b) => 'c, 'c, Map<'a, 'b>) => 'c
 /// Build a map from `(key, value)` pairs. For a repeated key the LAST pair
 /// wins.
 let fromList : (List<('a, 'b)>) => Map<'a, 'b>
+
+/// The map with every value replaced by `fn(key, value)`, called in canonical
+/// key order. The keys are unchanged, so no pair list is built and nothing is
+/// re-sorted.
+let map : (('a, 'b) => 'c, Map<'a, 'b>) => Map<'a, 'c>

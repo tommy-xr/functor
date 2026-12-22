@@ -52,7 +52,7 @@ The habits that break first, in one place. Each is expanded below.
 ## Verification loop (always available, no GPU)
 
 Builtin-module MEMBER names are validated at `check` time: `List.tail`,
-`List.partition`, `Text.padLeft` (none exist) are check ERRORS with a near-miss
+`List.unzip`, `Text.padRight` (none exist) are check ERRORS with a near-miss
 hint or the namespace's member list — a typo in a `List.*` / `Text.*` /
 `Math.*` call no longer survives to runtime. Note this is a hard error with
 no escape hatch, and it gates hot-reload: a builtin typo in a DEAD branch
@@ -1002,19 +1002,21 @@ What a signature can't tell you:
   `xs |> List.map(fn)` == `List.map(fn, xs)`. Where a function takes another
   argument that looks like a subject, the *pipe* position is the one in the
   docs — `List.append(other, list)`, `List.zip(other, list)` (the PIPED list
-  fills the first tuple slot), `Text.contains(needle, s)`,
-  `Math.clamp(low, high, n)`, `Math.lerp(target, t, from)`.
+  fills the first tuple slot), `List.cons(element, list)`,
+  `List.set(index, value, list)`, `Text.contains(needle, s)`,
+  `Text.padLeft(width, fill, s)`, `Math.clamp(low, high, n)`,
+  `Math.lerp(target, t, from)`.
 - **The builtin registry is CLOSED.** A builtin namespace (`List`, `Map`,
   `Loop`, `Text`, `Math`, `Bits`, `Random`, `Debug`) owns exactly the members in the reference,
   in every embedding, so anything else is a **check-time error** —
   `functor-lang check` (and `functor build`) reject `List.tail` /
-  `Text.padLeft` with `` `List` has no builtin `tail` `` plus the nearest name
+  `Text.padRight` with `` `List` has no builtin `tail` `` plus the nearest name
   or the namespace's full member list. This is a hard error with no escape
   hatch, and it gates hot-reload: a builtin typo in a DEAD branch fails
   `build`/reload. Do NOT assume an F#/Elm stdlib function exists because it is
   idiomatic there — `List` has no
-  `tail`/`partition`/`unzip`/`chunk`/`mapMaybe`/`sortWith`/`foldRight`, and
-  `Text` no `padLeft`/`startsWith`/`slice`. Build those from `List.fold` /
+  `tail`/`unzip`/`chunk`/`mapMaybe`/`sortWith`/`foldRight`, and
+  `Text` no `padRight`/`startsWith`/`slice`. Build those from `List.fold` /
   `List.filter` / `List.take` + `List.drop` / `Math.min` + `Math.max`.
   (`Scene.*` and the rest of the engine prelude are host-provided, so under
   plain `functor-lang check` — no host — they stay the gradual `Unknown` seam
@@ -1040,8 +1042,9 @@ let message = (result: Result.t<float, string>) =>
 ```
 
 - **Absence is `Option.t`, uniformly.** Every partial accessor —
-  `List.nth` / `head` / `last` / `find` / `maximum` / `minimum` and `Map.get` —
-  answers `Option.t`, never a sentinel and never an error on an empty list. So
+  `List.nth` / `head` / `last` / `find` / `minBy` / `maximum` / `minimum` and
+  `Map.get` — answers `Option.t`, never a sentinel and never an error on an
+  empty list (`List.set` is the total write: out of range is a no-op). So
   `xs |> List.maximum |> Option.defaultValue(0.0)` is the one-liner when you
   want a fallback.
 - **Recursion is capped (256 eval levels)** — see "Semantics rules" above. Deep
@@ -2181,7 +2184,7 @@ lists, and contradictory `mut` use are errors now. `Unknown` remains ONLY
 at genuinely-dynamic seams (host values, and the `unknown` annotation you
 write on purpose — an UNRECOGNIZED type name is an error, not a seam)
 and absorbs anything — but a BUILTIN namespace is not such a seam:
-its member set is closed, so `List.tail` / `Text.padLeft` are check errors, not
+its member set is closed, so `List.tail` / `Text.padRight` are check errors, not
 `Unknown` (see "Standard library"). Function TYPES **do** annotate —
 `(f: (float) => float)`, `(f: ('a) => 'b)`, and the parenthesized
 return position `(): ((A) => B) =>` all parse and check (see the Syntax
