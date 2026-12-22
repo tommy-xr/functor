@@ -857,7 +857,7 @@ impl XrActions {
 const BOOT_SCENE: &str = include_str!("boot.fun");
 
 /// The push endpoint's device-loopback port (`adb forward tcp:8123 tcp:8123`).
-const RELOAD_PORT: u16 = 8133;
+const RELOAD_PORT: u16 = 8123;
 
 /// Which build is running (`/state.build`, startup log): CI stamps
 /// `pr | <sha7>` via `FUNCTOR_BUILD_LABEL`; local builds are `dev`.

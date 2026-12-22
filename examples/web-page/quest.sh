@@ -1,12 +1,13 @@
 #!/bin/sh
 # Try Frame.withWebPage on a worn, awake Quest: serve the probe page from this
-# machine, launch the prototype APK (dev.functor.webview, port 8133), tap the
-# page's button by an injected controller, and print what happened.
+# machine, start the runner, hover, tap, scroll and drag the page by an injected
+# controller, and print what happened.
 # Usage: quest.sh [url]     Ctrl-C ends it.
 set -eu
+app=${APP:-dev.functor.runner} port=${PORT:-8123}
 cd "$(dirname "$0")"
 api=http://127.0.0.1:8124
-adb forward tcp:8124 tcp:8133 >/dev/null
+adb forward tcp:8124 "tcp:$port" >/dev/null
 adb reverse tcp:8777 tcp:8777 >/dev/null
 python3 -I -c '
 import http.server
@@ -20,10 +21,10 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.ThreadingHTTPServer(("127.0.0.1", 8777), H).serve_forever()' > /tmp/web-page-beats.log &
 server=$!
-trap 'kill $server; adb shell am force-stop dev.functor.webview; adb forward --remove tcp:8124; adb reverse --remove tcp:8777' EXIT
+trap 'kill $server; adb shell am force-stop $app; adb forward --remove tcp:8124; adb reverse --remove tcp:8777' EXIT
 trap 'exit 0' INT TERM
 adb logcat -c
-adb shell am start -n dev.functor.webview/android.app.NativeActivity
+adb shell am start -n "$app"/android.app.NativeActivity
 ok=; for _ in $(seq 1 20); do curl -sf -m 3 "$api/state?model=0" >/dev/null && ok=1 && break; sleep 1; done
 [ -n "$ok" ] || { echo "it didn't start: put the headset on and clear any boundary dialog"; adb logcat -d | grep "Launch is blocked" | tail -1; exit 1; }
 python3 -I -c '
