@@ -297,7 +297,10 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// latest settled `invariant` failure and the frame it was observed in, and
 /// the `invariant` cause in `clock.paused_by`: the dev clock pauses there.
 /// Additive: an earlier runtime omits both.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 56;
+///
+/// 57 adds `invariant.recorded`: whether seeking to `invariant.frame` shows
+/// the failing step. Additive: an earlier runtime omits it.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 57;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -356,7 +359,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/state",
-        description: "runtime state JSON: frame, rendered_frames (frames rendered and submitted; advances while paused, except in a paused hidden session with nothing to change its picture), tts, pending_steps (queued clock steps not yet run), clock (paused, paused_by — agent | user | start | invariant, omitted when nobody was named — the recorded window {oldest, newest} numbered as frame, its generation, program_revision), model_revision (model replacements so far — the version label for a networked model, since pause freezes the clock and not the network), pending_net (inbound network events accepted but not yet delivered to the game), viewport, views, input snapshot (held_keys + mouse position/logical surface/buttons + optional xr/gamepad/touch), model (structured lossy JSON view of the model), model_debug (Rust Debug text), invariant ({frame, message}: the latest settled invariant failure and the frame it was observed in; it paused the clock unless already pinned; omitted without one); ?model=0 leaves model null and model_debug empty, for a cheap poll",
+        description: "runtime state JSON: frame, rendered_frames (frames rendered and submitted; advances while paused, except in a paused hidden session with nothing to change its picture), tts, pending_steps (queued clock steps not yet run), clock (paused, paused_by — agent | user | start | invariant, omitted when nobody was named — the recorded window {oldest, newest} numbered as frame, its generation, program_revision), model_revision (model replacements so far — the version label for a networked model, since pause freezes the clock and not the network), pending_net (inbound network events accepted but not yet delivered to the game), viewport, views, input snapshot (held_keys + mouse position/logical surface/buttons + optional xr/gamepad/touch), model (structured lossy JSON view of the model), model_debug (Rust Debug text), invariant ({frame, recorded, message}: the latest settled invariant failure and the frame it was observed in; it paused the clock unless already pinned; omitted without one); ?model=0 leaves model null and model_debug empty, for a cheap poll",
     },
     DebugRoute {
         method: "GET",
@@ -770,6 +773,11 @@ pub struct InvariantViolation {
     /// may hold again: an input can break the model and the same step's
     /// `tick` repair it.
     pub frame: u64,
+    /// Whether a recorded step observed it, so seeking to `frame` shows that
+    /// step. `false` when `frame` only names the frame shown: its recording
+    /// predates the failure, and a seek drops the failing model (v57).
+    #[serde(default)]
+    pub recorded: bool,
     /// The report: the failing model, or the hook's error.
     pub message: String,
 }
@@ -2180,6 +2188,7 @@ mod tests {
             mirror: None,
             invariant: Some(InvariantViolation {
                 frame: 40,
+                recorded: true,
                 message: "`invariant` failed — model: { hp: -1 }".into(),
             }),
         };
@@ -2249,7 +2258,7 @@ mod tests {
                     "sent": 1, "dropped": 0,
                     "recent": [{ "hand": "right", "amplitude": 0.5, "seconds": 0.25, "frame": 9 }]
                 },
-                "invariant": { "frame": 40, "message": "`invariant` failed — model: { hp: -1 }" }
+                "invariant": { "frame": 40, "recorded": true, "message": "`invariant` failed — model: { hp: -1 }" }
             })
         );
         assert_eq!(actual["input"]["mouse"]["surface_width"], 960);

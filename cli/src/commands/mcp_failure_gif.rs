@@ -7,7 +7,8 @@ use image::codecs::gif::{GifEncoder, Repeat};
 use image::{Delay, Frame, Rgba, RgbaImage};
 
 /// Two seconds of 60 Hz steps, every third one: real time at 20 fps, which a
-/// GIF's 10 ms delay units hold exactly.
+/// GIF's 10 ms delay units hold exactly. Steps of another `dt` play at this
+/// rate too.
 const STEPS_BEFORE: u64 = 120;
 const STRIDE: u64 = 3;
 const FRAME_DELAY: Duration = Duration::from_millis(50);
@@ -105,10 +106,8 @@ mod tests {
 
     #[test]
     fn wide_captures_shrink_in_proportion() {
-        let mut png = std::io::Cursor::new(Vec::new());
-        RgbaImage::new(960, 600)
-            .write_to(&mut png, image::ImageFormat::Png)
-            .unwrap();
-        assert_eq!(shrink(png.get_ref()).unwrap().dimensions(), (480, 300));
+        let rgba = vec![0; 960 * 600 * 4];
+        let png = functor_runtime_common::frame_capture::encode_rgba_png(960, 600, &rgba).unwrap();
+        assert_eq!(shrink(&png).unwrap().dimensions(), (480, 300));
     }
 }

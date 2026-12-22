@@ -517,6 +517,12 @@ export type InvariantViolation = {
  */
 frame: number, 
 /**
+ * Whether a recorded step observed it, so seeking to `frame` shows that
+ * step. `false` when `frame` only names the frame shown: its recording
+ * predates the failure, and a seek drops the failing model (v57).
+ */
+recorded: boolean, 
+/**
  * The report: the failing model, or the hook's error.
  */
 message: string, };
