@@ -56,20 +56,34 @@ pub fn shrink_png(png: &[u8]) -> Result<RgbaImage, String> {
         .map_err(|error| format!("could not decode a captured frame: {error}"))
 }
 
+/// The GIF's size for a `width`×`height` capture.
+pub fn size(width: u32, height: u32) -> (u32, u32) {
+    crate::frame_stream::fit_within(width, height, Some(MAX_WIDTH), None)
+}
+
 /// Fit an image to the GIF's width.
 pub fn shrink(image: RgbaImage) -> RgbaImage {
-    let (width, height) =
-        crate::frame_stream::fit_within(image.width(), image.height(), Some(MAX_WIDTH), None);
+    let (width, height) = size(image.width(), image.height());
     if (width, height) == image.dimensions() {
         return image;
     }
     image::imageops::thumbnail(&image, width, height)
 }
 
-/// Encode a looping GIF that rests on the last frame, outlined in red.
-pub fn encode(mut images: Vec<RgbaImage>) -> Result<Vec<u8>, String> {
+/// Encode a looping GIF that rests on the last frame, outlined in red, with
+/// `caption` under every frame.
+pub fn encode(mut images: Vec<RgbaImage>, caption: Option<&RgbaImage>) -> Result<Vec<u8>, String> {
     if let Some(failing) = images.last_mut() {
         outline(failing);
+    }
+    if let Some(caption) = caption {
+        for image in &mut images {
+            let height = image.height();
+            let mut taller = RgbaImage::new(image.width(), height + caption.height());
+            image::imageops::replace(&mut taller, image, 0, 0);
+            image::imageops::replace(&mut taller, caption, 0, height as i64);
+            *image = taller;
+        }
     }
     let last = images.len().saturating_sub(1);
     let mut gif = Vec::new();
@@ -115,7 +129,8 @@ mod tests {
     #[test]
     fn the_gif_rests_on_an_outlined_last_frame() {
         let blue = RgbaImage::from_pixel(20, 20, Rgba([0, 0, 255, 255]));
-        let gif = encode(vec![blue.clone(), blue]).unwrap();
+        let caption = RgbaImage::from_pixel(20, 6, Rgba([0, 255, 0, 255]));
+        let gif = encode(vec![blue.clone(), blue], Some(&caption)).unwrap();
         let frames = GifDecoder::new(std::io::Cursor::new(gif))
             .unwrap()
             .into_frames()
@@ -126,6 +141,10 @@ mod tests {
         let red = |frame: &Frame, at| frame.buffer().get_pixel(at, at).0[0] > 200;
         assert!(!red(&frames[0], 0), "only the failing frame is outlined");
         assert!(red(&frames[1], 0) && !red(&frames[1], 10));
+        for frame in &frames {
+            assert_eq!(frame.buffer().dimensions(), (20, 26));
+            assert!(frame.buffer().get_pixel(10, 23).0[1] > 200, "the caption is below");
+        }
     }
 
     #[test]

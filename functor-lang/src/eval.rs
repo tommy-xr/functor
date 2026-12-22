@@ -595,6 +595,14 @@ pub struct FailedCompare {
     pub rhs: String,
 }
 
+/// The false part of a predicate ([`Session::failed_condition`]).
+#[derive(Debug)]
+pub struct FailedCondition {
+    pub span: Span,
+    /// Its two sides, when it is a comparison.
+    pub compare: Option<FailedCompare>,
+}
+
 /// Evaluate a module's `expect` tests: top-level defs load first (exactly as
 /// [`Session::load`] — initializers run, `main` is not called), then each
 /// expect evaluates independently over the loaded globals. A def-load failure
@@ -997,7 +1005,13 @@ impl Session {
             message: format!("no top-level `let {name}` in the module"),
             span: Span::new(0, 0),
         })?;
-        let mut interp = Interp {
+        self.interp(host, stop)
+            .call(callee, args, Label::Text(name), Span::new(0, 0), None)
+    }
+
+    #[inline]
+    fn interp<'a>(&self, host: &'a mut dyn Host, stop: Option<&'a AtomicBool>) -> Interp<'a> {
+        Interp {
             globals: self.globals.clone(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
@@ -1011,8 +1025,49 @@ impl Session {
             brand_ops_complete: true,
             constants: HashMap::default(),
             host,
+        }
+    }
+
+    /// Which part of the predicate `name` is false for `args`: the first
+    /// false operand of its `&&`s (`b` in `(m) => a && b && c`), looking
+    /// through leading `let`s. `None` if it holds, errors, or isn't a lambda
+    /// of that arity.
+    pub fn failed_condition(
+        &self,
+        name: &str,
+        args: Vec<Value>,
+        host: &mut dyn Host,
+    ) -> Option<FailedCondition> {
+        let Some(Value::Closure(closure)) = self.globals.get(name).cloned() else {
+            return None;
         };
-        interp.call(callee, args, Label::Text(name), Span::new(0, 0), None)
+        if closure.params.len() != args.len() {
+            return None;
+        }
+        let mut env = closure.env.clone();
+        for (param, arg) in closure.params.iter().zip(args) {
+            env = env.bind(param.binding, arg);
+        }
+        let mut interp = self.interp(host, None);
+        let mut expr = closure.body.as_ref();
+        loop {
+            match &expr.kind {
+                ExprKind::Let { binding, mutable: false, value, body, .. } => {
+                    let value = interp.eval(value, &env).ok()?;
+                    env = env.bind(*binding, value);
+                    expr = body;
+                }
+                ExprKind::Logical { op: crate::ast::LogicalOp::And, lhs, rhs } => {
+                    let held = as_bool(&interp.eval(lhs, &env).ok()?, lhs.span).ok()?;
+                    expr = if held { rhs } else { lhs };
+                }
+                _ => break,
+            }
+        }
+        match interp.eval_expect_body(expr, &env) {
+            ExpectOutcome::Fail(compare) => Some(FailedCondition { span: expr.span, compare }),
+            _ => None,
+        }
     }
 
     /// Apply a function VALUE (a closure the host is holding — e.g. an

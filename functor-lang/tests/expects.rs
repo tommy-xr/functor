@@ -725,3 +725,32 @@ fn map_fold_and_update_charge_their_calls() {
     }
     assert!(extras.iter().all(|e| *e == 1), "{extras:?}");
 }
+
+/// `failed_condition` names the first false `&&` operand, with its sides.
+#[test]
+fn failed_condition_finds_the_false_operand() {
+    let src = "let small = (m) => m.a < 5.0\n\
+               let simple = (m) => m.a > 0.0 && m.a < 5.0 && m.b == 1.0\n\
+               let bound = (m) => (let twice = m.a * 2.0 in small(m) && twice > 100.0)\n\
+               let either = (m) => m.a > 100.0 || m.b == 9.0\n";
+    let session = functor_lang::Session::load(&lower(src), &mut NoHost).ok().unwrap();
+    let ask = |name: &str, model: &str| {
+        let model = functor_lang::Session::load(&lower(&format!("let m = {model}\n")), &mut NoHost)
+            .ok()
+            .unwrap()
+            .global("m")
+            .unwrap();
+        session.failed_condition(name, vec![model], &mut NoHost).map(|failed| {
+            let sides = failed.compare.map(|c| format!("{} {} {}", c.lhs, c.op, c.rhs));
+            (src[failed.span.start..failed.span.end].to_string(), sides)
+        })
+    };
+    let found = |text: &str, sides: Option<&str>| Some((text.to_string(), sides.map(String::from)));
+    assert_eq!(ask("simple", "{ a: 7.0, b: 1.0 }"), found("m.a < 5.0", Some("7 < 5")));
+    assert_eq!(ask("simple", "{ a: 1.0, b: 2.0 }"), found("m.b == 1.0", Some("2 == 1")));
+    assert_eq!(ask("simple", "{ a: 1.0, b: 1.0 }"), None);
+    assert_eq!(ask("bound", "{ a: 7.0, b: 1.0 }"), found("small(m)", None));
+    assert_eq!(ask("bound", "{ a: 1.0, b: 1.0 }"), found("twice > 100.0", Some("2 > 100")));
+    assert_eq!(ask("either", "{ a: 1.0, b: 1.0 }"), found("m.a > 100.0 || m.b == 9.0", None));
+    assert_eq!(ask("simple", "{ b: 1.0 }"), None, "an error names no condition");
+}

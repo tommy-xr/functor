@@ -1698,6 +1698,19 @@ impl Game for FunctorLangGame {
         )
     }
 
+    fn failure_details(
+        &self,
+        frame: u64,
+    ) -> functor_runtime_common::failure_caption::FailureDetails {
+        functor_runtime_common::functor_lang_producer::failure_details(
+            &self.session,
+            &self.names,
+            &self.recorder,
+            &self.reporter,
+            frame,
+        )
+    }
+
     fn recorded_frames(&self, picks: &[u64]) -> Vec<(u64, Frame, FrameTime)> {
         functor_runtime_common::functor_lang_producer::recorded_frames(
             &self.session,

@@ -4109,6 +4109,18 @@ Escape again to quit"
                     );
                     context
                 });
+                failure_recorder.draw_caption(
+                    &gl,
+                    || {
+                        error_painter.get_or_insert_with(|| {
+                            functor_runtime_common::link_overlay::LinkOverlayPainter::new(
+                                &gl,
+                                shader_version,
+                            )
+                        })
+                    },
+                    scene_context.output_srgb_encode(),
+                );
                 if !past.ui_targets.is_empty() {
                     ui_target_renderer.render(context, &past);
                 }

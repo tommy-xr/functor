@@ -1010,6 +1010,18 @@ pub enum SpanSource {
 }
 
 impl SpanSource {
+    /// The source `span` covers.
+    fn text(&self, span: Span) -> Option<&str> {
+        let (src, base) = match self {
+            SpanSource::Project(map) => {
+                let (file, ..) = map.resolve(span.start);
+                (&file.src, file.base)
+            }
+            SpanSource::Single { src, .. } => (src, 0),
+        };
+        src.get(span.start.checked_sub(base)?..span.end.checked_sub(base)?)
+    }
+
     /// `path:line:col`.
     fn position(&self, span: Span) -> String {
         match self {
@@ -3630,6 +3642,37 @@ pub fn history_frames(
         .into_iter()
         .map(|(_, frame, time)| (frame, time))
         .collect()
+}
+
+/// The false part of `invariant` for the model recorded in `frame`, and the
+/// fields that step changed.
+pub fn failure_details(
+    session: &Session,
+    names: &EntryNames,
+    recorder: &SceneRecorder,
+    reporter: &Reporter,
+    frame: u64,
+) -> crate::failure_caption::FailureDetails {
+    let Some((model, ..)) = recorder.recorded_frame(frame) else {
+        return Default::default();
+    };
+    // Observation only: a `Debug.log` in the hook already printed live.
+    let _mute = functor_lang::suppress_trace();
+    let condition = session
+        .failed_condition(names.invariant, vec![model.clone()], &mut FunctorHost)
+        .and_then(|failed| {
+            let text = reporter.source.text(failed.span)?.to_string();
+            let sides = failed.compare.map(|sides| {
+                format!("{} {} {}", sides.lhs, sides.op, sides.rhs)
+            });
+            Some((text, sides))
+        });
+    let before = frame.checked_sub(1).and_then(|frame| recorder.recorded_frame(frame));
+    let changed = before.map_or(Vec::new(), |(before, ..)| {
+        let condition = condition.as_ref().map_or("", |(text, _)| text);
+        crate::failure_caption::changed_fields(before, model, condition)
+    });
+    crate::failure_caption::FailureDetails { condition, changed }
 }
 
 /// Redraw exactly the recorded frames `picks`, NEWEST FIRST, each returned
