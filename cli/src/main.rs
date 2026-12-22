@@ -244,9 +244,14 @@ enum Command {
     /// Bake lightmaps headlessly (no GPU): evaluates the project's top-level
     /// `let bakes : List<Lightmap.bakeJob>`, unwraps each mesh, lights it
     /// (direct light, shadows, ambient occlusion, bounced light) and writes
-    /// `<name>.png` and `<name>.mesh.bin`. The same flags give the same bytes.
-    /// E.g. `functor -d examples/lightmap-bake bake`.
+    /// `<name>.png` and `<name>.mesh.bin`. The same flags give the same bytes,
+    /// and a job whose files already hold its bake is skipped.
+    /// E.g. `functor -d examples/lightmap-bake bake room`.
     Bake {
+        /// The jobs to bake, by name (default: all).
+        #[arg(value_name = "JOB")]
+        jobs: Vec<String>,
+
         /// The folder to write (default: `baked/` beside the entry file).
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -780,6 +785,7 @@ async fn run(args: &Args) -> io::Result<()> {
                 project.export(&loaded, parts, output)
             }
             Command::Bake {
+                jobs,
                 output,
                 texels_per_meter,
                 ao_samples,
@@ -796,6 +802,7 @@ async fn run(args: &Args) -> io::Result<()> {
                     &output.clone().unwrap_or_else(|| {
                         functor_runtime_common::storage::project_dir().join("baked")
                     }),
+                    jobs,
                     &commands::bake::Settings {
                         texels_per_meter: *texels_per_meter,
                         ao_samples: *ao_samples,

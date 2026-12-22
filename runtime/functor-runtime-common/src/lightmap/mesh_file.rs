@@ -45,6 +45,12 @@ pub fn write_mesh(mesh: &ModelSource) -> Vec<u8> {
     out
 }
 
+/// The hex sha256 of `bytes`.
+pub fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 /// The mesh in `bytes`, or what is wrong with them. Not validated as a
 /// model: `Model.static` does that.
 pub fn read_mesh(bytes: &[u8]) -> Result<ModelSource, String> {
