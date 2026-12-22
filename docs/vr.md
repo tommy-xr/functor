@@ -88,8 +88,10 @@ magnetometer; the Xreal Eye's 6DoF is not host-accessible).
     refresh rate; its newest paint is copied into the target. Three pages at
     most; one no frame declares for 5 s closes. Pages pause while the
     headset is asleep.
-  - The page's `pointer` hovers, and is a finger while `pressed`; `scroll` is
-    a wheel. There is no keyboard yet.
+  - It needs Horizon OS on Android 14. If a page's own process crashes or is
+    killed for memory, Android ends the app with it.
+  - The page's `pointer` hovers, and is a finger while `pressed` (a press must
+    start on the page; sliding off cancels it); `scroll` is a wheel. There is no keyboard yet.
   - Until it paints, and on every other shell, the target's own
     `withRenderTarget` pass shows.
   - Plain `http://` works (the APK's manifest allows it), so a dev server on

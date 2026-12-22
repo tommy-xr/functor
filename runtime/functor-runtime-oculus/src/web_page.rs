@@ -7,10 +7,13 @@
 //! The WebView lives on the Java main thread; the texture on the XR thread.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use android_activity::AndroidApp;
+use functor_runtime_common::color_space::SRGB_DECODE_GLSL;
+use functor_runtime_common::web_page::{PagePointer, PointerEvent};
 use functor_runtime_common::{SceneContext, WebPagePass};
 use glow::HasContext;
 use jni::objects::JObject;
@@ -45,9 +48,9 @@ struct Page {
     surface_texture: Object,
     surface: Object,
     view: Arc<Mutex<Option<View>>>,
-    /// The finger on the page, and the mouse over it.
-    finger: Option<[f32; 2]>,
-    mouse: Option<[f32; 2]>,
+    /// Set by the main thread when the view could not be made.
+    broken: Arc<AtomicBool>,
+    pointer: PagePointer,
     /// The newest frame's timestamp; 0 before the first.
     painted: i64,
     /// Whether the target holds the newest frame.
@@ -89,22 +92,25 @@ void main() {
 }";
 
 // The page's texels are sRGB bytes sampled raw; the target encodes on write.
-const FRAGMENT: &str = "#version 300 es
+// `SRGB_DECODE_GLSL` goes between the two.
+const FRAGMENT_HEAD: &str = "#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
+";
+const FRAGMENT: &str = "
 uniform samplerExternalOES uPage;
 in vec2 vUv;
 out vec4 color;
 void main() {
-    vec3 c = texture(uPage, vUv).rgb;
-    color = vec4(mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)), 1.0);
+    color = vec4(functorSrgbToLinear(texture(uPage, vUv).rgb), 1.0);
 }";
 
 impl WebPages {
     pub fn new(app: AndroidApp, gl: Arc<glow::Context>) -> Result<Self, String> {
         unsafe {
             let program = gl.create_program()?;
-            for (kind, source) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, FRAGMENT)] {
+            let fragment = [FRAGMENT_HEAD, SRGB_DECODE_GLSL, FRAGMENT].concat();
+            for (kind, source) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, &fragment)] {
                 let shader = gl.create_shader(kind)?;
                 gl.shader_source(shader, source);
                 gl.compile_shader(shader);
@@ -142,16 +148,35 @@ impl WebPages {
         let elapsed = self.last.map_or(Duration::ZERO, |last| started - last).min(Duration::from_millis(100));
         self.last = Some(started);
         let mut live = HashSet::new();
+        let mut seen = HashSet::new();
         for pass in declared {
             let id = &pass.target.id;
+            // The first declaration wins, as for the other target passes.
+            if !seen.insert(id.as_str()) {
+                scene.warn_once(
+                    &format!("duplicate-web:{id}"),
+                    &format!("[web page] \"{id}\" is declared more than once in a frame — only the first is shown"),
+                );
+                continue;
+            }
             let size = (pass.target.width.max(1), pass.target.height.max(1));
+            if self.pages.get(id).is_some_and(|p| p.broken.load(SeqCst)) {
+                self.failed.insert((id.clone(), self.pages[id].url.clone()));
+                self.close(id);
+            }
             if self.pages.get(id).is_some_and(|p| p.url != pass.url || p.size != size) {
                 self.close(id);
             }
             if !self.pages.contains_key(id) {
                 let key = (id.clone(), pass.url.clone());
-                if self.pages.len() >= MOST || self.failed.contains(&key) {
+                if self.failed.contains(&key) {
                     continue;
+                }
+                if self.pages.len() >= MOST {
+                    // One no longer declared makes room before its time.
+                    let unused = |id: &String| !declared.iter().any(|d| d.target.id == *id);
+                    let Some(old) = self.pages.keys().find(|id| unused(id)).cloned() else { continue };
+                    self.close(&old);
                 }
                 match self.open(&pass.url, size, hz) {
                     Ok(page) => {
@@ -167,7 +192,7 @@ impl WebPages {
             }
             let page = self.pages.get_mut(id).expect("just opened");
             page.declared = started;
-            point(&self.app, page, pass, elapsed);
+            point(&self.app, page, pass.pointer, pass.pressed, pass.scroll * elapsed.as_secs_f32());
             match latest(page) {
                 Ok(Some(transform)) => {
                     self.stats.painted += 1;
@@ -184,6 +209,10 @@ impl WebPages {
         // Off its target, a page must be copied again when it comes back.
         for (id, page) in &mut self.pages {
             page.shown &= live.contains(id);
+            if page.declared != started {
+                // Hidden: a finger on it lets go without a tap.
+                point(&self.app, page, None, true, 0.0);
+            }
         }
         scene.set_web_page_targets(live);
         let gone: Vec<String> = self
@@ -209,8 +238,15 @@ impl WebPages {
             let view = page.view.clone();
             on_main(&self.app, "pause", move |env, _| {
                 if let Some(view) = view.lock().unwrap().as_ref() {
-                    let method = if paused { jni_str!("onPause") } else { jni_str!("onResume") };
-                    env.call_method(&view.web, method, jni_sig!("()V"), &[])?;
+                    // The timers' are every WebView's at once; `onPause` alone leaves scripts running.
+                    let methods = if paused {
+                        [jni_str!("onPause"), jni_str!("pauseTimers")]
+                    } else {
+                        [jni_str!("resumeTimers"), jni_str!("onResume")]
+                    };
+                    for method in methods {
+                        env.call_method(&view.web, method, jni_sig!("()V"), &[])?;
+                    }
                 }
                 Ok(())
             });
@@ -253,11 +289,12 @@ impl WebPages {
                 return Err(e.to_string());
             }
         };
-        let view = Arc::new(Mutex::new(None));
-        let (slot, address) = (view.clone(), url.to_string());
+        let (view, broken) = (Arc::new(Mutex::new(None)), Arc::new(AtomicBool::new(false)));
+        let (slot, address, failed) = (view.clone(), url.to_string(), broken.clone());
         on_main(&self.app, "open", move |env, context| {
-            let view = show(env, context, &for_view, &address, (width as i32, height as i32), hz)?;
-            *slot.lock().unwrap() = Some(view);
+            let shown = show(env, context, &for_view, &address, (width as i32, height as i32), hz);
+            failed.store(shown.is_err(), SeqCst);
+            *slot.lock().unwrap() = Some(shown?);
             Ok(())
         });
         Ok(Page {
@@ -267,12 +304,19 @@ impl WebPages {
             surface_texture,
             surface,
             view,
-            finger: None,
-            mouse: None,
+            broken,
+            pointer: PagePointer::default(),
             painted: 0,
             shown: false,
             declared: Instant::now(),
         })
+    }
+
+    /// Close every page: nothing else ends their scripts if the process outlives the runtime.
+    pub fn close_all(&mut self) {
+        for id in self.pages.keys().cloned().collect::<Vec<_>>() {
+            self.close(&id);
+        }
     }
 
     fn close(&mut self, id: &str) {
@@ -334,7 +378,8 @@ fn on_main(
     }));
 }
 
-/// A WebView filling a display of its own that draws to `surface`.
+/// A WebView filling a display of its own that draws to `surface`. Needs
+/// Android 14, for the display's refresh rate.
 fn show(
     env: &mut Env,
     context: &JObject,
@@ -379,8 +424,16 @@ fn show(
             &[JValue::Object(&config)],
         )?
         .l()?;
+    let shown = show_on(env, context, &display, url);
+    if shown.is_err() {
+        env.call_method(&display, jni_str!("release"), jni_sig!("()V"), &[])?;
+    }
+    shown
+}
+
+fn show_on(env: &mut Env, context: &JObject, display: &JObject, url: &str) -> jni::errors::Result<View> {
     let screen =
-        env.call_method(&display, jni_str!("getDisplay"), jni_sig!("()Landroid/view/Display;"), &[])?.l()?;
+        env.call_method(display, jni_str!("getDisplay"), jni_sig!("()Landroid/view/Display;"), &[])?.l()?;
     let presentation = env.new_object(
         jni_str!("android/app/Presentation"),
         jni_sig!("(Landroid/content/Context;Landroid/view/Display;)V"),
@@ -414,6 +467,8 @@ fn show(
         &[JValue::Object(&web)],
     )?;
     env.call_method(&presentation, jni_str!("show"), jni_sig!("()V"), &[])?;
+    // A runtime that ended asleep left every WebView's timers paused.
+    env.call_method(&web, jni_str!("resumeTimers"), jni_sig!("()V"), &[])?;
     let address = env.new_string(url)?;
     env.call_method(&web, jni_str!("loadUrl"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&address)])?;
     let accelerated =
@@ -431,6 +486,7 @@ fn show(
 const DOWN: i32 = 0;
 const UP: i32 = 1;
 const MOVE: i32 = 2;
+const CANCEL: i32 = 3;
 const HOVER_MOVE: i32 = 7;
 const SCROLL: i32 = 8;
 const HOVER_ENTER: i32 = 9;
@@ -440,26 +496,23 @@ const MOUSE: i32 = 0x2002;
 /// Page pixels a wheel notch scrolls (64 dp, Android's default).
 const NOTCH: f32 = 64.0 * DENSITY_DPI as f32 / 160.0;
 
-/// Pass on what the pointer did since last frame: a finger while pressed,
-/// else a mouse over the page; the wheel either way.
-fn point(app: &AndroidApp, page: &mut Page, pass: &WebPagePass, elapsed: Duration) {
-    let (finger, mouse) = if pass.pressed { (pass.pointer, None) } else { (None, pass.pointer) };
-    let mut events = Vec::new();
-    match (std::mem::replace(&mut page.mouse, mouse), mouse) {
-        (None, Some(at)) => events.push((HOVER_ENTER, at, 0.0)),
-        (Some(old), Some(at)) if old != at => events.push((HOVER_MOVE, at, 0.0)),
-        (Some(old), None) => events.push((HOVER_EXIT, old, 0.0)),
-        _ => {}
-    }
-    match (std::mem::replace(&mut page.finger, finger), finger) {
-        (None, Some(at)) => events.push((DOWN, at, 0.0)),
-        (Some(old), Some(at)) if old != at => events.push((MOVE, at, 0.0)),
-        (Some(old), None) => events.push((UP, old, 0.0)),
-        _ => {}
-    }
-    if let Some(at) = pass.pointer.filter(|_| pass.scroll != 0.0) {
+/// Pass on what the pointer did since last frame, the wheel `scroll` page
+/// pixels down.
+fn point(app: &AndroidApp, page: &mut Page, at: Option<[f32; 2]>, pressed: bool, scroll: f32) {
+    let action = |event| match event {
+        PointerEvent::Enter => HOVER_ENTER,
+        PointerEvent::Hover => HOVER_MOVE,
+        PointerEvent::Exit => HOVER_EXIT,
+        PointerEvent::Down => DOWN,
+        PointerEvent::Move => MOVE,
+        PointerEvent::Up => UP,
+        PointerEvent::Cancel => CANCEL,
+    };
+    let mut events: Vec<_> =
+        page.pointer.step(at, pressed).into_iter().map(|(event, at)| (action(event), at, 0.0)).collect();
+    if let Some(at) = at.filter(|_| scroll != 0.0) {
         // A wheel turned away from the user (+) scrolls up.
-        events.push((SCROLL, at, -pass.scroll * elapsed.as_secs_f32() / NOTCH));
+        events.push((SCROLL, at, -scroll / NOTCH));
     }
     if events.is_empty() {
         return;
@@ -480,7 +533,7 @@ fn send(env: &mut Env, view: &mut View, action: i32, (x, y): (f32, f32), wheel: 
     let now = env
         .call_static_method(jni_str!("android/os/SystemClock"), jni_str!("uptimeMillis"), jni_sig!("()J"), &[])?
         .j()?;
-    let touch = matches!(action, DOWN | MOVE | UP);
+    let touch = matches!(action, DOWN | MOVE | UP | CANCEL);
     if action == DOWN {
         view.down = now;
     }
@@ -489,6 +542,7 @@ fn send(env: &mut Env, view: &mut View, action: i32, (x, y): (f32, f32), wheel: 
         jni_sig!("()V"),
         &[],
     )?;
+    env.set_field(&properties, jni_str!("id"), jni_sig!("I"), JValue::Int(0))?;
     // TOOL_TYPE_FINGER, TOOL_TYPE_MOUSE.
     env.set_field(&properties, jni_str!("toolType"), jni_sig!("I"), JValue::Int(if touch { 1 } else { 3 }))?;
     let at = env.new_object(jni_str!("android/view/MotionEvent$PointerCoords"), jni_sig!("()V"), &[])?;

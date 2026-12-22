@@ -2040,7 +2040,7 @@ frame: correct, but each bind re-uploads (atlas {})",
     /// share a frame id, so they agree); one put off waits at most
     /// [`RETAINED_MAX_WAIT`] frames. Any other pass renders every call.
     pub fn target_pass_due(&self, id: &str, frame: &Frame, stamp: Option<PassStamp>) -> bool {
-        if self.web_page_targets.borrow().contains(id) {
+        if self.web_page_fills(id) {
             return false;
         }
         let mut targets = self.render_targets.borrow_mut();
@@ -2065,6 +2065,11 @@ frame: correct, but each bind re-uploads (atlas {})",
         } else {
             false
         }
+    }
+
+    /// Whether a live web page fills target `id`: no other pass writes it.
+    pub fn web_page_fills(&self, id: &str) -> bool {
+        self.web_page_targets.borrow().contains(id)
     }
 
     /// The targets web pages fill this frame. One that stops being filled

@@ -3,11 +3,11 @@
 // unless the manifest says so, and cargo-apk has no field for it.
 //
 // Usage: node scripts/build-oculus-apk.mjs [cargo apk build's options, e.g. --release]
-// The APK is signed as cargo-apk signs it: the CARGO_APK_RELEASE_KEYSTORE of a
-// release build, else Android's debug key.
+// The APK is signed as cargo-apk signs it: by CARGO_APK_DEV_KEYSTORE, or for a
+// release build CARGO_APK_RELEASE_KEYSTORE, else by Android's debug key.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,23 +37,26 @@ const tmp = mkdtempSync(path.join(os.tmpdir(), "functor-apk-"));
 try {
   const xml = readFileSync(manifest, "utf8").replace("<application ", '<application android:usesCleartextTraffic="true" ');
   if (!xml.includes("usesCleartextTraffic")) throw new Error("no <application> in the manifest");
-  const source = path.join(tmp, "source.xml");
+  // aapt takes no other name.
+  const source = path.join(tmp, "source", "AndroidManifest.xml");
+  mkdirSync(path.dirname(source));
   writeFileSync(source, xml);
   // Compiled in an APK of its own, then put in place of the built one's.
   const compiled = path.join(tmp, "manifest.apk");
+  const work = path.join(tmp, "work.apk");
+  copyFileSync(apk, work);
   run(tool("aapt"), ["package", "-f", "-M", source, "-I", path.join(sdk, `platforms/android-${target}/android.jar`), "-F", compiled]);
   run("unzip", ["-q", compiled, "AndroidManifest.xml", "-d", tmp]);
-  run(tool("aapt"), ["remove", apk, "AndroidManifest.xml"]);
-  run(tool("aapt"), ["add", apk, "AndroidManifest.xml"], tmp);
+  run(tool("aapt"), ["remove", work, "AndroidManifest.xml"]);
+  run(tool("aapt"), ["add", work, "AndroidManifest.xml"], tmp);
   const aligned = path.join(tmp, "aligned.apk");
-  run(tool("zipalign"), ["-p", "4", apk, aligned]);
-  const [store, password] =
-    release && process.env.CARGO_APK_RELEASE_KEYSTORE
-      ? [process.env.CARGO_APK_RELEASE_KEYSTORE, "env:CARGO_APK_RELEASE_KEYSTORE_PASSWORD"]
-      : [path.join(os.homedir(), ".android/debug.keystore"), "pass:android"];
-  run(tool("apksigner"), ["sign", "--ks", store, "--ks-pass", password, "--out", `${apk}.signed`, aligned]);
-  renameSync(`${apk}.signed`, apk);
-  rmSync(`${apk}.signed.idsig`, { force: true });
+  run(tool("zipalign"), ["-p", "4", work, aligned]);
+  const key = `CARGO_APK_${release ? "RELEASE" : "DEV"}_KEYSTORE`;
+  const [store, password] = process.env[key]
+    ? [process.env[key], `env:${key}_PASSWORD`]
+    : [path.join(os.homedir(), ".android/debug.keystore"), "pass:android"];
+  run(tool("apksigner"), ["sign", "--ks", store, "--ks-pass", password, "--v4-signing-enabled", "false", aligned]);
+  copyFileSync(aligned, apk);
   rmSync(`${apk}.idsig`, { force: true });
 } finally {
   rmSync(tmp, { recursive: true, force: true });

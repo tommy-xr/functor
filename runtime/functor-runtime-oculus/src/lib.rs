@@ -1900,6 +1900,7 @@ pub fn android_main(app: AndroidApp) {
     let mut ui_target_renderer: Option<functor_runtime_common::ui::UiTargetRenderer> = None;
     // `Frame.withWebPage`: made for the first frame that shows one.
     let mut web_pages: Option<web_page::WebPages> = None;
+    let mut web_pages_failed = false;
     // The hot-reload indicator, built on the first reload's frame.
     let mut reload_painter: Option<ReloadIndicatorPainter> = None;
     // The pairing overlay, built the first time it shows.
@@ -2684,11 +2685,14 @@ images cannot be posed"
             });
             renderer.render(&scene_context, &frame);
         }
-        if web_pages.is_none() && !frame.web_pages.is_empty() {
-            web_pages = match web_page::WebPages::new(app.clone(), gl.clone()) {
-                Ok(pages) => Some(pages),
-                Err(e) => panic!("web page shader: {e}"),
-            };
+        if web_pages.is_none() && !web_pages_failed && !frame.web_pages.is_empty() {
+            match web_page::WebPages::new(app.clone(), gl.clone()) {
+                Ok(pages) => web_pages = Some(pages),
+                Err(e) => {
+                    log::error!("web pages are off: {e}");
+                    web_pages_failed = true;
+                }
+            }
         }
         if let Some(pages) = &mut web_pages {
             let hz = debug.display_refresh_rate.as_ref().map_or(72.0, |display| display.current);
@@ -3118,6 +3122,9 @@ images cannot be posed"
         let _ = response.send(Err(CaptureError::Unavailable(
             "capture cancelled because the XR runtime is exiting".to_string(),
         )));
+    }
+    if let Some(pages) = &mut web_pages {
+        pages.close_all();
     }
     sim.quit();
     log::info!("functor oculus runtime exiting");

@@ -215,7 +215,7 @@ pub(super) fn bounds_value(b: functor_solid::Bounds) -> Value {
 }
 
 /// A record's field by name.
-fn field<'v>(value: &'v Value, name: &str) -> Option<&'v Value> {
+pub(super) fn field<'v>(value: &'v Value, name: &str) -> Option<&'v Value> {
     match value {
         Value::Record(fields) => fields.iter().find(|(f, _)| f == name).map(|(_, v)| v),
         _ => None,

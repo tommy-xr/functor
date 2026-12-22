@@ -23,10 +23,10 @@ http.server.ThreadingHTTPServer(("127.0.0.1", 8777), H).serve_forever()' > /tmp/
 server=$!
 trap 'kill $server; adb shell am force-stop $app; adb forward --remove tcp:8124; adb reverse --remove tcp:8777' EXIT
 trap 'exit 0' INT TERM
-adb logcat -c
+since=$(adb shell date '+%m-%d_%H:%M:%S.000' | tr _ ' ')
 adb shell am start -n "$app"/android.app.NativeActivity
 ok=; for _ in $(seq 1 20); do curl -sf -m 3 "$api/state?model=0" >/dev/null && ok=1 && break; sleep 1; done
-[ -n "$ok" ] || { echo "it didn't start: put the headset on and clear any boundary dialog"; adb logcat -d | grep "Launch is blocked" | tail -1; exit 1; }
+[ -n "$ok" ] || { echo "it didn't start: put the headset on and clear any boundary dialog"; adb logcat -d -T "$since" | grep "Launch is blocked" | tail -1; exit 1; }
 python3 -I -c '
 import json, sys
 source = open("game.fun").read()
@@ -43,7 +43,7 @@ hand 0.0 -0.2 1.0 0                                             # drag up
 for y in -0.15 -0.1 -0.05 0.0 0.05 0.1; do hand 0.0 $y 1.0 0; sleep 0.03; done
 hand 0.0 0.1 0.0 0; sleep 2
 curl -s -X POST -d '{"type":"xr_clear"}' "$api/input"; echo
-adb logcat -d -s functor | grep -E "web page|error|stages" | tail -12
+adb logcat -d -T "$since" -s functor | grep -E "web page|error|stages" | tail -12
 cut -c1-90 /tmp/web-page-beats.log | uniq
 echo "Now by hand: right trigger taps, a drag or the thumbstick scrolls. Ctrl-C to end."
 wait $server

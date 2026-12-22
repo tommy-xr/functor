@@ -3344,46 +3344,31 @@ struct WebPageArg {
 
 impl crate::host_registry::FromArg for WebPageArg {
     fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
-        fn field<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
-            match value {
-                Value::Record(fields) => fields.iter().find(|(f, _)| f == name).map(|(_, v)| v),
-                _ => None,
-            }
-        }
-        let fail = |message: String| Err(RunError { message, span });
-        let (
-            Some(Value::String(url)),
-            Some(Value::Variant { ctor, args }),
-            Some(Value::Bool(pressed)),
-            Some(Value::Number(scroll)),
-        ) = (
-            field(value, "url"),
-            field(value, "pointer"),
-            field(value, "pressed"),
-            field(value, "scroll"),
-        )
+        let error = |message: String| RunError { message, span };
+        let (Value::Record(fields), Some(Value::String(url)), Some(pointer), Some(Value::Bool(pressed))) =
+            (value, solid::field(value, "url"), solid::field(value, "pointer"), solid::field(value, "pressed"))
         else {
-            return fail(format!(
+            return Err(error(format!(
                 "{path}: expected {{url: string, pointer: Option<{{x, y}}>, pressed: bool, \
 scroll: float}}, got {value}"
-            ));
+            )));
         };
         // Pages come from the network: no file:, javascript: or intent: URLs.
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return fail(format!("{path}: the url must be http:// or https://, got {url}"));
+        if !crate::io::is_remote_path(url) {
+            return Err(error(format!("{path}: the url must be http:// or https://, got {url}")));
         }
-        let pointer = match (ctor.as_ref(), args.first()) {
-            ("Option.Some", Some(at)) => match (field(at, "x"), field(at, "y")) {
-                (Some(Value::Number(x)), Some(Value::Number(y))) => Some([*x as f32, *y as f32]),
-                _ => return fail(format!("{path}: pointer must hold {{x, y}}, got {at}")),
-            },
-            _ => None,
-        };
+        let pointer = model::option(pointer, path, "{x, y}", span, |at| {
+            let Value::Record(at) = at else {
+                return Err(error(format!("{path}: pointer must hold {{x, y}}, got {at}")));
+            };
+            let axis = |name| finite_record_number(at, name, "pointer", path, span);
+            Ok([axis("x")?, axis("y")?])
+        })?;
         Ok(WebPageArg {
             url: url.to_string(),
             pointer,
             pressed: *pressed,
-            scroll: *scroll as f32,
+            scroll: finite_record_number(fields, "scroll", "web page", path, span)?,
         })
     }
 }
@@ -12887,11 +12872,6 @@ Scene.cube() |> Scene.rotateY(Angle.radians(1.5707964)))",
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
     }
 
-    // Interactive widgets in a ui-target tree are display-only: the draw eval
-    // pushes their handlers into the thread-local table, and the producers
-    // drop that table right after the draw eval (with a one-time warning) so
-    // it neither leaks across frames nor pollutes the `ui` hook's table.
-    // This pins WHERE those handlers land — the draw eval's table.
     #[test]
     fn functor_lang_snippet_declares_a_web_page() {
         let main = |page: &str| {
@@ -12910,6 +12890,11 @@ Scene.cube() |> Scene.rotateY(Angle.radians(1.5707964)))",
         assert!(error.contains("must be http"), "{error}");
     }
 
+    // Interactive widgets in a ui-target tree are display-only: the draw eval
+    // pushes their handlers into the thread-local table, and the producers
+    // drop that table right after the draw eval (with a one-time warning) so
+    // it neither leaks across frames nor pollutes the `ui` hook's table.
+    // This pins WHERE those handlers land — the draw eval's table.
     #[test]
     fn ui_target_button_handlers_land_in_the_draw_eval_table() {
         let _ = take_ui_handlers(); // isolate from other tests on this thread

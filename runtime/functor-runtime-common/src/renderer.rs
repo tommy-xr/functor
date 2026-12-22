@@ -199,6 +199,10 @@ fn render_frame_inner(
     let mut declared = std::collections::HashSet::new();
     for pass in &frame.render_targets {
         if declared.insert(pass.target.id.as_str()) {
+            // A live web page sized it: its stand-in's size may differ.
+            if scene_context.web_page_fills(&pass.target.id) {
+                continue;
+            }
             scene_context.ensure_render_target(gl, &pass.target, pass.frame.resolved_clear_color());
         } else {
             scene_context.warn_once(
@@ -239,6 +243,17 @@ target frame are ignored (depth 1 only)",
                 &format!(
                     "[render-target] \"{}\": ui targets inside a target frame \
 are ignored — declare Frame.withUiTarget on the main frame",
+                    pass.target.id
+                ),
+            );
+        }
+
+        if !pass.frame.web_pages.is_empty() {
+            scene_context.warn_once(
+                &format!("nested-web:{}", pass.target.id),
+                &format!(
+                    "[render-target] \"{}\": web pages inside a target frame \
+are ignored — declare Frame.withWebPage on the main frame",
                     pass.target.id
                 ),
             );
