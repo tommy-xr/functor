@@ -5,7 +5,7 @@
 // Segments: top, top right, bottom right, bottom, bottom left, top left, middle.
 let segments: List<Stations.Box> =
   let bar = (x: float, y: float, w: float, h: float): Stations.Box =>
-    { center: Quat.v3(x, y, 0.0), size: Quat.v3(w, h, 0.12) } in
+    { center: Point.v3(x, y, 0.0), size: Point.v3(w, h, 0.12) } in
   [
     bar(0.0, 1.0, 1.0, 0.18), bar(0.5, 0.5, 0.18, 1.0), bar(0.5, -0.5, 0.18, 1.0),
     bar(0.0, -1.0, 1.0, 0.18), bar(-0.5, -0.5, 0.18, 1.0), bar(-0.5, 0.5, 0.18, 1.0),
@@ -38,7 +38,7 @@ let digit = (n: float, on: Color.t, off: Color.t): Scene.t =>
   Scene.group(segments |> List.indexedMap((i, s) =>
     Scene.cube()
       |> Scene.scaleXYZ(s.size.x, s.size.y, s.size.z)
-      |> Scene.translate(Quat.toVec3(s.center))
+      |> Scene.translate(Point.toVec3(s.center))
       |> Scene.emissive(if List.nth(i, lit) |> Option.defaultValue(false) then on else off)))
 
 /// Two digits, 0-99 (clamped); a leading zero stays dark.

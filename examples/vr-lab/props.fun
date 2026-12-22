@@ -38,10 +38,10 @@ let neckLength = 0.08
 /// The collider's full size: a box's, or the ball's bounds.
 let extent = (k: Kind): Input.point3 =>
   match k with
-  | Ball => Quat.v3(2.0 * ballRadius, 2.0 * ballRadius, 2.0 * ballRadius)
-  | Stick => Quat.v3(stickThickness, stickThickness, stickLength)
-  | Brick => Quat.v3(0.1, 0.065, 0.21)
-  | Bottle => Quat.v3(2.0 * bottleRadius, bodyHeight + neckLength, 2.0 * bottleRadius)
+  | Ball => Point.v3(2.0 * ballRadius, 2.0 * ballRadius, 2.0 * ballRadius)
+  | Stick => Point.v3(stickThickness, stickThickness, stickLength)
+  | Brick => Point.v3(0.1, 0.065, 0.21)
+  | Bottle => Point.v3(2.0 * bottleRadius, bodyHeight + neckLength, 2.0 * bottleRadius)
   | Pistol => Gun.size
   | Rifle => Longarm.size
   | Shotgun => Pump.size
@@ -53,8 +53,8 @@ let extent = (k: Kind): Input.point3 =>
 /// shotgun shell's (`Gun.magSize`).
 let roundSize = (cal: Ammo.Kind): Input.point3 =>
   match cal with
-  | Ammo.PistolMag => Quat.v3(0.0095, 0.0095, 0.029)
-  | Ammo.RifleMag => Quat.v3(0.0095, 0.0095, 0.057)
+  | Ammo.PistolMag => Point.v3(0.0095, 0.0095, 0.029)
+  | Ammo.RifleMag => Point.v3(0.0095, 0.0095, 0.057)
   | Ammo.Shell => Gun.magSize(Ammo.Shell)
 
 let shape = (k: Kind) =>
@@ -66,28 +66,28 @@ let shape = (k: Kind) =>
 let radius = (k: Kind): float =>
   match k with
   | Ball => ballRadius
-  | _ => Quat.length(extent(k)) / 2.0
+  | _ => Point.length(extent(k)) / 2.0
 
 /// From a point to where a hand takes the prop: its surface (0 inside a box,
 /// negative inside the ball), or a gun's layout fist (by its grip; the
 /// rifle's pistol grip's; its foregrip is `Longarm.foreGap`).
 let gap = (k: Kind, q: Input.point3, pose: Input.pose): float =>
-  let local = Quat.rotate(Quat.conj(pose.orientation), Quat.sub(q, pose.position)) in
+  let local = Quat.rotate(Quat.conjugate(pose.orientation), Point.sub(q, pose.position)) in
   match k with
-  | Ball => Quat.length(local) - ballRadius
-  | Pistol => Quat.length(Quat.sub(local, Gun.layout.position))
-  | Rifle => Quat.length(Quat.sub(local, Longarm.layout.position))
-  | Shotgun => Quat.length(Quat.sub(local, Pump.layout.position))
+  | Ball => Point.length(local) - ballRadius
+  | Pistol => Point.length(Point.sub(local, Gun.layout.position))
+  | Rifle => Point.length(Point.sub(local, Longarm.layout.position))
+  | Shotgun => Point.length(Point.sub(local, Pump.layout.position))
   | _ =>
     let e = extent(k) in
     let out = (v: float, size: float) => Math.max(0.0, Math.abs(v) - size / 2.0) in
-    Quat.length(Quat.v3(out(local.x, e.x), out(local.y, e.y), out(local.z, e.z)))
+    Point.length(Point.v3(out(local.x, e.x), out(local.y, e.y), out(local.z, e.z)))
 
-expect Math.abs(gap(Ball, Quat.v3(0.0, 0.1, 0.0), Hold.origin) - 0.04) < 0.0001
-expect Math.abs(gap(Stick, Quat.v3(0.0, 0.1, 0.0), Hold.p(0.0, 0.0, -0.2)) - (0.1 - stickThickness / 2.0)) < 0.0001
-expect Math.abs(gap(Stick, Quat.v3(0.0, 0.0, -0.8), Hold.p(0.0, 0.0, -0.2)) - 0.25) < 0.0001
+expect Math.abs(gap(Ball, Point.v3(0.0, 0.1, 0.0), Hold.origin) - 0.04) < 0.0001
+expect Math.abs(gap(Stick, Point.v3(0.0, 0.1, 0.0), Hold.p(0.0, 0.0, -0.2)) - (0.1 - stickThickness / 2.0)) < 0.0001
+expect Math.abs(gap(Stick, Point.v3(0.0, 0.0, -0.8), Hold.p(0.0, 0.0, -0.2)) - 0.25) < 0.0001
 // Turned, measured in the prop's own frame.
-expect Math.abs(gap(Brick, Quat.v3(0.2, 0.0, 0.0), Hold.at(Hold.zero, Quat.yaw(Math.pi / 2.0))) - (0.2 - 0.105)) < 0.0001
+expect Math.abs(gap(Brick, Point.v3(0.2, 0.0, 0.0), Hold.at(Hold.zero, Turn.yaw(Math.pi / 2.0))) - (0.2 - 0.105)) < 0.0001
 
 /// How near a hand must be (`gap`) to take a prop: a gun only at its grip.
 let reach = (k: Kind): float =>
@@ -100,10 +100,10 @@ let reach = (k: Kind): float =>
 // A hand on the pistol's grip reaches it; one at the muzzle, touching it,
 // doesn't (even hovering it already).
 expect (
-  let pose = Hold.at(Quat.v3(0.2, 1.0, -0.5), Quat.yaw(0.5)) in
-  let at = (p: Input.point3) => Quat.add(pose.position, Quat.rotate(pose.orientation, p)) in
+  let pose = Hold.at(Point.v3(0.2, 1.0, -0.5), Turn.yaw(0.5)) in
+  let at = (p: Input.point3) => Point.add(pose.position, Quat.rotate(pose.orientation, p)) in
   Hold.hovering(reach(Pistol), false, gap(Pistol, at(Gun.grip.position), pose))
-    && not Hold.hovering(reach(Pistol), true, gap(Pistol, at(Quat.v3(0.0, 0.05, -0.1)), pose))
+    && not Hold.hovering(reach(Pistol), true, gap(Pistol, at(Point.v3(0.0, 0.05, -0.1)), pose))
 )
 
 // The bottle's neck, half way up it: held there like a handle, up the
@@ -114,7 +114,7 @@ let neckAt = bodyHeight + neckLength / 2.0 - extent(Bottle).y / 2.0
 /// anywhere: a hand that grabs within `Hold.snapRadius` of it snaps there.
 let grip = (k: Kind): Option.t<Input.pose> =>
   match k with
-  | Bottle => Option.Some(Hold.at(Quat.v3(0.0, neckAt, 0.0), Quat.identity))
+  | Bottle => Option.Some(Hold.at(Point.v3(0.0, neckAt, 0.0), Quat.identity))
   | Pistol => Option.Some(Gun.grip)
   | Rifle => Option.Some(Longarm.grip)
   | Shotgun => Option.Some(Pump.grip)
@@ -153,9 +153,9 @@ let loads = (k: Kind): Option.t<Ammo.Kind> =>
 expect (
   match grip(Bottle) with
   | Option.Some(g) =>
-    let fist = Hold.at(Quat.v3(0.3, 1.2, -0.5), Quat.identity) in
-    let held = Hold.grab(Hold.Right, fist, Hold.at(Quat.add(fist.position, Quat.v3(0.0, 0.01 - neckAt, 0.02)), Quat.identity), grip(Bottle)) in
-    Hold.near(Hold.compose(fist, held.offset), Hold.at(Quat.add(fist.position, Quat.v3(0.0, 0.0 - neckAt, 0.0)), Quat.identity))
+    let fist = Hold.at(Point.v3(0.3, 1.2, -0.5), Quat.identity) in
+    let held = Hold.grab(Hold.Right, fist, Hold.at(Point.add(fist.position, Point.v3(0.0, 0.01 - neckAt, 0.02)), Quat.identity), grip(Bottle)) in
+    Hold.near(Hold.compose(fist, held.offset), Hold.at(Point.add(fist.position, Point.v3(0.0, 0.0 - neckAt, 0.0)), Quat.identity))
   | Option.None => false
 )
 

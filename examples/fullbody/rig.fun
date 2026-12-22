@@ -15,10 +15,10 @@ let bindAt = (name: string): Input.point3 =>
   Skeleton.bind
     |> List.find((b) => b.name == name)
     |> Option.map((b) => b.position)
-    |> Option.defaultValue(Quat.v3(0.0, 0.0, 0.0))
+    |> Option.defaultValue(Point.v3(0.0, 0.0, 0.0))
 
 let neck = bindAt(j.mixamorig_Neck)
-let eyes = Quat.scale(0.5, Quat.add(bindAt(j.mixamorig_LeftEye), bindAt(j.mixamorig_RightEye)))
+let eyes = Point.scale(0.5, Point.add(bindAt(j.mixamorig_LeftEye), bindAt(j.mixamorig_RightEye)))
 
 /// Eye height of the unscaled rig (1.66 m): calibration scales by the user's.
 let eyeHeight = eyes.y
@@ -26,8 +26,8 @@ let eyeHeight = eyes.y
 let head = bindAt(j.mixamorig_Head)
 
 /// The eyes relative to the head joint, and the head relative to the neck.
-let eyeInHead = Quat.sub(eyes, head)
-let headInNeck = Quat.sub(head, neck)
+let eyeInHead = Point.sub(eyes, head)
+let headInNeck = Point.sub(head, neck)
 
 /// The share of the head's rotation (relative to the chest) the neck takes;
 /// the skull takes the rest. Nodding about two joints moves the eyes about as
@@ -58,7 +58,7 @@ let neckUnder = (twist: float): Input.point3 =>
            let (link, share) = step in
            let (from, to) = link in
            let a = angle + share * twist in
-           (a, Quat.add(at, Quat.rotate(Quat.yaw(a), Quat.sub(to, from)))),
+           (a, Point.add(at, Quat.rotate(Turn.yaw(a), Point.sub(to, from)))),
          (0.0, bindAt(j.mixamorig_Spine))) in
   neckAt
 
@@ -100,8 +100,8 @@ let gripToWrist = (side: Side): Input.quaternion =>
 /// 7 cm along it, and the handle sits about 3.5 cm off the palm.
 let gripInWrist = (side: Side): Input.point3 =>
   match side with
-  | Left => Quat.v3(0.07, 0.0 - 0.035, 0.0)
-  | Right => Quat.v3(0.0 - 0.07, 0.0 - 0.035, 0.0)
+  | Left => Point.v3(0.07, 0.0 - 0.035, 0.0)
+  | Right => Point.v3(0.0 - 0.07, 0.0 - 0.035, 0.0)
 
 /// Finger joints, base to tip: the index follows the trigger, the other
 /// three the grip button.
@@ -145,15 +145,15 @@ let curlThumb = (side: Side, amount: float, anim: Anim.t): Anim.t =>
 expect (
   let l = gripToWrist(Left) in
   let r = gripToWrist(Right) in
-  Quat.length(Quat.sub(Quat.rotate(l, Quat.v3(1.0, 0.0, 0.0)), Quat.v3(0.0, 0.0, 1.0))) < 0.0001
-    && Quat.length(Quat.sub(Quat.rotate(l, Quat.v3(0.0, 0.0 - 1.0, 0.0)), Quat.v3(0.0 - 1.0, 0.0, 0.0))) < 0.0001
-    && Quat.length(Quat.sub(Quat.rotate(l, Quat.v3(0.0, 0.0, 1.0)), Quat.v3(0.0, 1.0, 0.0))) < 0.0001
-    && Quat.length(Quat.sub(Quat.rotate(r, Quat.v3(0.0 - 1.0, 0.0, 0.0)), Quat.v3(0.0, 0.0, 1.0))) < 0.0001
-    && Quat.length(Quat.sub(Quat.rotate(r, Quat.v3(0.0, 0.0 - 1.0, 0.0)), Quat.v3(1.0, 0.0, 0.0))) < 0.0001
-    && Quat.length(Quat.sub(Quat.rotate(r, Quat.v3(0.0, 0.0, 1.0)), Quat.v3(0.0, 1.0, 0.0))) < 0.0001
+  Point.length(Point.sub(Quat.rotate(l, Point.v3(1.0, 0.0, 0.0)), Point.v3(0.0, 0.0, 1.0))) < 0.0001
+    && Point.length(Point.sub(Quat.rotate(l, Point.v3(0.0, 0.0 - 1.0, 0.0)), Point.v3(0.0 - 1.0, 0.0, 0.0))) < 0.0001
+    && Point.length(Point.sub(Quat.rotate(l, Point.v3(0.0, 0.0, 1.0)), Point.v3(0.0, 1.0, 0.0))) < 0.0001
+    && Point.length(Point.sub(Quat.rotate(r, Point.v3(0.0 - 1.0, 0.0, 0.0)), Point.v3(0.0, 0.0, 1.0))) < 0.0001
+    && Point.length(Point.sub(Quat.rotate(r, Point.v3(0.0, 0.0 - 1.0, 0.0)), Point.v3(1.0, 0.0, 0.0))) < 0.0001
+    && Point.length(Point.sub(Quat.rotate(r, Point.v3(0.0, 0.0, 1.0)), Point.v3(0.0, 1.0, 0.0))) < 0.0001
 )
 
 // With no twist the chain reproduces the bind neck.
-expect Quat.length(Quat.sub(neckUnder(0.0), neck)) < 0.00001
+expect Point.length(Point.sub(neckUnder(0.0), neck)) < 0.00001
 expect Math.abs(eyeHeight - 1.6606) < 0.001
-expect Quat.length(Quat.sub(Quat.add(neck, Quat.add(headInNeck, eyeInHead)), eyes)) < 0.000001
+expect Point.length(Point.sub(Point.add(neck, Point.add(headInNeck, eyeInHead)), eyes)) < 0.000001

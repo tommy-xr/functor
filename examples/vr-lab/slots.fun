@@ -59,7 +59,7 @@ let placed = (h: Hips.State): List<Placed> =>
     let frame = Hips.frame(h) in
     all |> List.map((s) => { slot: s, pose: Hold.compose(frame, s.offset) })
 
-let distance = (p: Placed, q: Input.point3): float => Quat.length(Quat.sub(q, p.pose.position))
+let distance = (p: Placed, q: Input.point3): float => Point.length(Point.sub(q, p.pose.position))
 
 /// Whether a hand at `q` is inside slot `p`'s radius.
 let inside = (p: Placed, q: Input.point3): bool => distance(p, q) <= p.slot.radius
@@ -95,13 +95,13 @@ expect look(leftHolster, false, [Props.Stick, Props.Brick]) == Ready
 // The slots ride the hips: placed at the authored offset from the root,
 // turned with them.
 expect (
-  let h = { Hips.init with head: Option.Some(Hold.origin), yaw: Math.pi / 2.0, root: Quat.v3(1.0, 0.9, 2.0) } in
+  let h = { Hips.init with head: Option.Some(Hold.origin), yaw: Math.pi / 2.0, root: Point.v3(1.0, 0.9, 2.0) } in
   match placed(h) with
   | [l, r, p] =>
     // Turned a quarter turn left, the hips' right is rig -Z.
-    Hold.near3(r.pose.position, Quat.v3(0.98, 0.8, 1.8)) && Hold.near3(p.pose.position, Quat.v3(0.85, 0.9, 2.0))
-      && target(placed(h), Quat.v3(0.98, 0.85, 1.8)) == Option.Some(r) && Option.isNone(target(placed(h), Quat.v3(0.98, 0.7, 1.8)))
-      && pins(placed(h), Quat.v3(0.98, 0.65, 1.8)) && not pins(placed(h), Quat.v3(0.98, 0.6, 1.8))
+    Hold.near3(r.pose.position, Point.v3(0.98, 0.8, 1.8)) && Hold.near3(p.pose.position, Point.v3(0.85, 0.9, 2.0))
+      && target(placed(h), Point.v3(0.98, 0.85, 1.8)) == Option.Some(r) && Option.isNone(target(placed(h), Point.v3(0.98, 0.7, 1.8)))
+      && pins(placed(h), Point.v3(0.98, 0.65, 1.8)) && not pins(placed(h), Point.v3(0.98, 0.6, 1.8))
   | _ => false
 )
 expect placed(Hips.init) == []

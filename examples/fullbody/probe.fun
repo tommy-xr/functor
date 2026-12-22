@@ -11,8 +11,8 @@
 let joints = Skeleton.joints
 
 let axisPoints = (b: Skeleton.Bind): List<Input.point3> =>
-  [Quat.v3(0.0, 0.0, 0.0), Quat.v3(0.1, 0.0, 0.0), Quat.v3(0.0, 0.1, 0.0), Quat.v3(0.0, 0.0, 0.1)]
-    |> List.map((a) => Quat.add(b.position, Quat.rotate(b.rotation, a)))
+  [Point.v3(0.0, 0.0, 0.0), Point.v3(0.1, 0.0, 0.0), Point.v3(0.0, 0.1, 0.0), Point.v3(0.0, 0.0, 0.1)]
+    |> List.map((a) => Point.add(b.position, Quat.rotate(b.rotation, a)))
 
 let points = Skeleton.bind |> List.concatMap(axisPoints)
 
@@ -40,11 +40,11 @@ let indexOf = (name: string): float =>
 
 let point = (posed: Bytes.t, k: float): Input.point3 =>
   let f = (o: float) => Bytes.f32le(k * 12.0 + o, posed) |> Result.defaultValue(0.0) in
-  Quat.v3(f(0.0), f(4.0), f(8.0))
+  Point.v3(f(0.0), f(4.0), f(8.0))
 
 let frameAt = (posed: Bytes.t, i: float): Frame =>
   let o = point(posed, i * 4.0) in
-  let axis = (k: float) => Quat.sub(point(posed, i * 4.0 + k), o) |> Quat.scale(10.0) in
+  let axis = (k: float) => Point.sub(point(posed, i * 4.0 + k), o) |> Point.scale(10.0) in
   { position: o, x: axis(1.0), y: axis(2.0), z: axis(3.0) }
 
 /// Pose the stand-in once.
@@ -57,5 +57,5 @@ let frame = (posed: Bytes.t, name: string): Frame => frameAt(posed, indexOf(name
 expect (
   let posed = pose(Anim.rest()) in
   Skeleton.bind |> List.all((b) =>
-    Quat.length(Quat.sub(frame(posed, b.name).position, b.position)) < 0.00001)
+    Point.length(Point.sub(frame(posed, b.name).position, b.position)) < 0.00001)
 )

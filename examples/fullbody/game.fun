@@ -39,7 +39,7 @@ let sampledInput = (m: Model, s: Input.snapshot): Model =>
       probing: if pressed(Key.P) then not m.probing else m.probing }
 
 let worldFrame = (b: Body.State, f: Probe.Frame): Probe.Frame =>
-  let turn = (v: Input.point3) => Quat.rotate(Quat.yaw(b.yaw), v) in
+  let turn = (v: Input.point3) => Quat.rotate(Turn.yaw(b.yaw), v) in
   { position: Body.toWorldPoint(b, f.position), x: turn(f.x), y: turn(f.y), z: turn(f.z) }
 
 let solve = (b: Body.State): Solved =>
@@ -72,11 +72,7 @@ let headCamera = (b: Body.State) =>
   match b.head with
   | Option.None => rig
   | Option.Some(h) =>
-    Camera3D.fromPose({
-      position: h.position,
-      forward: Quat.rotate(h.rotation, Quat.v3(0.0, 0.0, 1.0)),
-      up: Quat.rotate(h.rotation, Quat.v3(0.0, 1.0, 0.0))
-    }, fov) |> Camera3D.clip(0.05, 100.0)
+    Camera3D.fromPose(Quat.toMappedPose(h.position, h.rotation), fov) |> Camera3D.clip(0.05, 100.0)
 
 let avatar = (b: Body.State): Scene.t =>
   Scene.model(Rig.model) |> Scene.animate(Body.pose(b)) |> Body.place(b)
@@ -103,11 +99,11 @@ let marker = (b: Body.State, h: Body.Hand, color) =>
     else Scene.sphere()
       |> Scene.scale(0.035 * b.scale * h.blend)
       |> Scene.emissive(color)
-      |> Scene.translate(Quat.toVec3(Body.toWorldPoint(b, w.position)))
+      |> Scene.translate(Point.toVec3(Body.toWorldPoint(b, w.position)))
   | Option.None => Scene.group([])
 
 let twinFrame = (b: Body.State) =>
-  let at = (x: float, y: float, z: float) => Quat.toVec3(Body.toWorldPoint(b, Quat.v3(x, y, z))) in
+  let at = (x: float, y: float, z: float) => Point.toVec3(Body.toWorldPoint(b, Point.v3(x, y, z))) in
   Frame.createLit(
     Camera3D.lookAt(at(0.0, 1.15, 3.1), at(0.0, 1.1, 0.0)),
     Scene.group([

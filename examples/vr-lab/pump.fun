@@ -25,12 +25,12 @@ let pumpTravel = 0.09
 // grip and the trigger guard hang below it, so a shell at the loading port's
 // mouth is clear of it) to the rib 9.5 cm above, from the stock's back to the
 // muzzle.
-let size = Quat.v3(0.05, 0.095, stockBack + muzzleAhead)
-let center = Quat.v3(0.0, 0.0475, (stockBack - muzzleAhead) / 2.0)
+let size = Point.v3(0.05, 0.095, stockBack + muzzleAhead)
+let center = Point.v3(0.0, 0.0475, (stockBack - muzzleAhead) / 2.0)
 
 /// The frame the shotgun is laid out in (the primary fist's), in its own
 /// (centred on its collider).
-let layout: Input.pose = Hold.at(Quat.scale(0.0 - 1.0, center), Quat.identity)
+let layout: Input.pose = Hold.at(Point.scale(0.0 - 1.0, center), Quat.identity)
 
 /// Where the primary hand's root sits in `layout`: the shotgun grip spec's
 /// solved placement (`Fitted`, generated): the bore along the hand's -Z.
@@ -52,25 +52,25 @@ let portGuide: Gun.Guide = { entry: 0.03, exit: 0.05, alignDot: Gun.anyTurn, una
 // The loading port: a seated shell lies in the receiver's floor, 12 cm ahead
 // of the fist; one comes in from 6 cm below, under the receiver (clear of the
 // collider and ahead of the trigger guard).
-let portAt = Quat.v3(0.0, 0.045, 0.0 - 0.12)
+let portAt = Point.v3(0.0, 0.045, 0.0 - 0.12)
 
 // The readout on the receiver's top at its back, tipped toward the eye; the
 // port a pumped-out shell leaves by on the right.
 let weapon: Gun.Weapon =
   { Gun.weaponAt(layout, grip, bore, chamberAhead, muzzleAhead, false,
-      { kind: Ammo.Shell, at: Quat.sub(portAt, center), rake: 0.0, drop: 0.06, guide: portGuide },
-      { at: Quat.sub(Quat.v3(0.0, 0.0905, 0.01), center), tilt: 0.0 - Math.pi / 6.0, size: 0.005 },
-      { at: Quat.sub(Quat.v3(0.0, 0.0, 0.0 - (foreNear + foreFar) / 2.0), center), radius: 0.0, travel: pumpTravel, lockBack: 0.0, boltLock: 0.0,
-        port: Quat.sub(Quat.v3(0.04, 0.06, 0.0 - 0.08), center), pump: true })
+      { kind: Ammo.Shell, at: Point.sub(portAt, center), rake: 0.0, drop: 0.06, guide: portGuide },
+      { at: Point.sub(Point.v3(0.0, 0.0905, 0.01), center), tilt: 0.0 - Math.pi / 6.0, size: 0.005 },
+      { at: Point.sub(Point.v3(0.0, 0.0, 0.0 - (foreNear + foreFar) / 2.0), center), radius: 0.0, travel: pumpTravel, lockBack: 0.0, boltLock: 0.0,
+        port: Point.sub(Point.v3(0.04, 0.06, 0.0 - 0.08), center), pump: true })
     with pellets: 8.0, spread: 1.2 * Math.pi / 180.0, recoil: 1.8 }
 
 expect Gun.clearBelow(weapon, size)
 
 // The support line is the fore-end where the pump has it: 30 cm ahead with
 // the pump home, 21 cm pumped back; a hand stays on it anywhere it slides.
-let level = Hold.at(Quat.v3(0.2, 1.1, -0.3), Quat.identity)
+let level = Hold.at(Point.v3(0.2, 1.1, -0.3), Quat.identity)
 let held = Gun.heldAt(weapon, Hold.compose(level, placement))
-let ahead = (d: float) => Quat.v3(0.2, 1.1, -0.3 - d)
+let ahead = (d: float) => Point.v3(0.2, 1.1, -0.3 - d)
 expect Longarm.foreGap(fore, 0.0, held, ahead(0.3)) < 0.0001 && Math.abs(Longarm.foreGap(fore, 0.0, held, ahead(0.21)) - 0.07) < 0.0001
 expect Longarm.foreGap(fore, pumpTravel, held, ahead(0.21)) < 0.0001
 expect ([foreNear - pumpTravel - 0.07, 0.3, foreFar + 0.07] |> List.all((d) => Longarm.holds(fore, Longarm.alongOf(level, ahead(d)))))
@@ -81,7 +81,7 @@ expect ([foreNear - pumpTravel - 0.07, 0.3, foreFar + 0.07] |> List.all((d) => L
 expect (
   let dirs = Gun.pelletDirs(weapon, held, 0.0) in
   let b = Gun.boreOf(weapon, held) in
-  let off = (d: Input.point3) => Math.acos(Math.clamp(-1.0, 1.0, Quat.dot(d, b.dir))) in
+  let off = (d: Input.point3) => Math.acos(Math.clamp(-1.0, 1.0, Point.dot(d, b.dir))) in
   List.length(dirs) == 8.0 && off(List.head(dirs) |> Option.defaultValue(Hold.zero)) < 0.0001
     && (List.drop(1.0, dirs) |> List.all((d) => Math.abs(off(d) - weapon.spread) < 0.00001))
     && Gun.pelletDirs(weapon, held, 0.0) == dirs && Gun.pelletDirs(weapon, held, 1.0) != dirs

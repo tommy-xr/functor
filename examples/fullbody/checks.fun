@@ -1,16 +1,16 @@
 // `functor -d examples/fullbody test`: the solver's contract, headless.
 
 let dt = 1.0 / 60.0
-let v3 = Quat.v3
+let v3 = Point.v3
 let near = (a: float, b: float, eps: float): bool => Math.abs(a - b) <= eps
-let close = (a: Input.point3, b: Input.point3, eps: float): bool => Quat.length(Quat.sub(a, b)) <= eps
+let close = (a: Input.point3, b: Input.point3, eps: float): bool => Point.length(Point.sub(a, b)) <= eps
 
 let noHand: Body.HandSample = { grip: Option.None, trigger: 0.0, squeeze: 0.0 }
 
 // The headset of a person `scale` times Xbot's size standing at the origin,
 // facing +Z, head turned and pitched (the chest still facing ahead).
 let headAt = (scale: float, turnDeg: float, pitchDeg: float): Body.Pose =>
-  Body.headFor(scale, Quat.mul(Quat.yaw(Body.degrees(turnDeg)), Quat.axisAngle(v3(1.0, 0.0, 0.0), Body.degrees(pitchDeg))))
+  Body.headFor(scale, Quat.multiply(Turn.yaw(Body.degrees(turnDeg)), Quat.axisAngle(v3(1.0, 0.0, 0.0), Angle.radians(Body.degrees(pitchDeg)))))
 
 let sample = (head: Body.Pose, left: Body.HandSample, right: Body.HandSample): Body.Sample =>
   { head: Option.Some(head), left: left, right: right, calibrate: false }
@@ -50,7 +50,7 @@ expect (
   let steps = List.zip(List.drop(1.0, states), states) in
   let rateOk = steps |> List.all((p) =>
     let (a, b) = p in
-    Math.abs(Quat.wrap(b.yaw - a.yaw)) <= Body.turnRate * dt + 0.000001
+    Math.abs(Turn.wrap(b.yaw - a.yaw)) <= Body.turnRate * dt + 0.000001
       || near(Math.abs(b.twist), Body.maxTwist, 0.000001)) in
   let twistOk = states |> List.all((s) => Math.abs(s.twist) <= Body.maxTwist + 0.000001) in
   let lagged = List.nth(6.0, states) |> Option.map((s) => degreesOf(s.twist) > 40.0) |> Option.defaultValue(false) in
@@ -171,7 +171,7 @@ expect (
   let head = headAt(1.1, 35.0, 50.0) in
   let s = Body.step(Body.init, sample(head, noHand, noHand), dt) in
   let f = solvedIn(s, Rig.j.mixamorig_Head) in
-  let eyeModel = Quat.add(f.position, Quat.rotate(s.headRotation, Rig.eyeInHead)) in
-  let wanted = Quat.sub(head.position, Quat.rotate(head.rotation, v3(0.0, 0.0, Rig.faceClearance))) in
+  let eyeModel = Point.add(f.position, Quat.rotate(s.headRotation, Rig.eyeInHead)) in
+  let wanted = Point.sub(head.position, Quat.rotate(head.rotation, v3(0.0, 0.0, Rig.faceClearance))) in
   close(Body.toWorldPoint(s, eyeModel), wanted, 0.002)
 )

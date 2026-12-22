@@ -24,6 +24,11 @@ pub fn bundled_modules() -> Vec<BundledModule> {
         .into_iter()
         .map(|(name, src)| BundledModule::interface(name, src))
         .collect::<Vec<_>>();
+    bundled.extend(
+        documented_implementations()
+            .into_iter()
+            .map(|(name, src)| BundledModule::implementation(name, src)),
+    );
     bundled.push(BundledModule::implementation(
         "Animator",
         include_str!("../stdlib/animator.fun"),
@@ -162,6 +167,12 @@ pub fn modules() -> Vec<(String, String)> {
         module("Launch", include_str!("../prelude/launch.funi")),
         module("Settings", include_str!("../prelude/settings.funi")),
     ]
+}
+
+/// The bundled implementation modules the generated API reference documents
+/// beside the interfaces, as `(module name, .fun source)` pairs.
+pub fn documented_implementations() -> Vec<(String, String)> {
+    vec![module("Quat", include_str!("../stdlib/quat.fun"))]
 }
 
 fn module(name: &str, src: &str) -> (String, String) {

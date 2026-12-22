@@ -8,13 +8,13 @@ type Box = { center: Input.point3, size: Input.point3 }
 /// rig's origin) and the way they face (`yaw`, radians about +Y; 0 = +Z).
 type Station = { id: float, name: string, feet: Input.point3, yaw: float }
 
-let grabTable: Station = { id: 1.0, name: "grab table", feet: Quat.v3(0.0, 0.0, 4.0), yaw: 0.0 }
+let grabTable: Station = { id: 1.0, name: "grab table", feet: Point.v3(0.0, 0.0, 4.0), yaw: 0.0 }
 
 // Facing -Z, so its rig-local frame is the world's, moved to its feet.
-let inventory: Station = { id: 2.0, name: "inventory", feet: Quat.v3(0.0, 0.0, -4.0), yaw: Math.pi }
+let inventory: Station = { id: 2.0, name: "inventory", feet: Point.v3(0.0, 0.0, -4.0), yaw: Math.pi }
 
 // Facing +X, beside the hub: the pistol range.
-let armory: Station = { id: 3.0, name: "armory", feet: Quat.v3(4.0, 0.0, 0.0), yaw: Math.pi / 2.0 }
+let armory: Station = { id: 3.0, name: "armory", feet: Point.v3(4.0, 0.0, 0.0), yaw: Math.pi / 2.0 }
 
 let all = [grabTable, inventory, armory]
 
@@ -51,7 +51,7 @@ expect after(grabTable.id) == inventory.id && after(inventory.id) == armory.id &
 // Tracked space is +X right, -Z forward; a station faces +Z turned by its
 // yaw, so rig-local is the world turned a half turn more about +Y.
 
-let turnAt = (yaw: float) => Quat.yaw(yaw + Math.pi)
+let turnAt = (yaw: float) => Turn.yaw(yaw + Math.pi)
 // Each station's turn, computed once: the transforms below run many times a step.
 let grabTableTurn = turnAt(grabTable.yaw)
 let inventoryTurn = turnAt(inventory.yaw)
@@ -61,14 +61,14 @@ let turn = (s: Station) =>
   else if s.yaw == inventory.yaw then inventoryTurn
   else if s.yaw == armory.yaw then armoryTurn
   else turnAt(s.yaw)
-let toWorld = (s: Station, p: Input.point3): Input.point3 => Quat.add(s.feet, Quat.rotate(turn(s), p))
-let toRig = (s: Station, p: Input.point3): Input.point3 => Quat.rotate(Quat.conj(turn(s)), Quat.sub(p, s.feet))
+let toWorld = (s: Station, p: Input.point3): Input.point3 => Point.add(s.feet, Quat.rotate(turn(s), p))
+let toRig = (s: Station, p: Input.point3): Input.point3 => Quat.rotate(Quat.conjugate(turn(s)), Point.sub(p, s.feet))
 let dirToWorld = (s: Station, v: Input.point3): Input.point3 => Quat.rotate(turn(s), v)
-let dirToRig = (s: Station, v: Input.point3): Input.point3 => Quat.rotate(Quat.conj(turn(s)), v)
+let dirToRig = (s: Station, v: Input.point3): Input.point3 => Quat.rotate(Quat.conjugate(turn(s)), v)
 
 /// The authored rig camera: level, at the feet, as `Xr.floorLocked` wants.
 let rigAt = (s: Station) =>
-  Camera3D.firstPerson(Quat.toVec3(s.feet), Angle.radians(s.yaw), 0rad, 90deg) |> Camera3D.clip(0.05, 60.0)
+  Camera3D.firstPerson(Point.toVec3(s.feet), Angle.radians(s.yaw), 0rad, 90deg) |> Camera3D.clip(0.05, 60.0)
 // Each station's rig, built once.
 let grabTableRig = rigAt(grabTable)
 let inventoryRig = rigAt(inventory)
@@ -81,11 +81,11 @@ let rig = (s: Station) =>
 
 // The engine maps a tracked pose the same way.
 expect (
-  let s = { grabTable with feet: Quat.v3(1.0, 0.0, -2.0), yaw: 0.6 } in
-  let p = Quat.v3(0.2, 1.3, -0.5) in
+  let s = { grabTable with feet: Point.v3(1.0, 0.0, -2.0), yaw: 0.6 } in
+  let p = Point.v3(0.2, 1.3, -0.5) in
   let mapped = Camera3D.mapTrackedPose(rig(s), { position: p, orientation: Quat.identity }) in
   Hold.near3(toWorld(s, p), mapped.position)
-    && Hold.near3(dirToWorld(s, Quat.v3(0.0, 0.0, -1.0)), mapped.forward)
+    && Hold.near3(dirToWorld(s, Point.v3(0.0, 0.0, -1.0)), mapped.forward)
     && Hold.near3(toRig(s, toWorld(s, p)), p)
 )
 
@@ -95,19 +95,19 @@ expect (
 // into, and a basket on the floor a throw away.
 
 let tableTop = 0.9
-let table: Box = { center: Quat.v3(-0.125, tableTop / 2.0, 4.6), size: Quat.v3(1.45, tableTop, 0.6) }
-let wall: Box = { center: Quat.v3(0.65, 1.0, 4.6), size: Quat.v3(0.1, 2.0, 1.6) }
+let table: Box = { center: Point.v3(-0.125, tableTop / 2.0, 4.6), size: Point.v3(1.45, tableTop, 0.6) }
+let wall: Box = { center: Point.v3(0.65, 1.0, 4.6), size: Point.v3(0.1, 2.0, 1.6) }
 
 /// Where each prop rests on the table (rig-local, as `Hold` holds it): the
 /// ball ahead, the stick between it and the wall pointing away with its near
 /// end over the table's edge, and on the right a brick, turned, and a bottle
 /// standing.
 let spawn = (k: Props.Kind): Input.pose =>
-  let on = (x: float, z: float, q: Input.quaternion) => Hold.at(Quat.v3(x, tableTop + (Props.extent(k)).y / 2.0, z), q) in
+  let on = (x: float, z: float, q: Input.quaternion) => Hold.at(Point.v3(x, tableTop + (Props.extent(k)).y / 2.0, z), q) in
   match k with
   | Props.Ball => on(0.2, -0.55, Quat.identity)
   | Props.Stick => on(-0.3, -0.6, Quat.identity)
-  | Props.Brick => on(0.6, -0.5, Quat.yaw(35.0 * Math.pi / 180.0))
+  | Props.Brick => on(0.6, -0.5, Turn.yaw(35.0 * Math.pi / 180.0))
   | Props.Bottle => on(0.62, -0.8, Quat.identity)
   // On the armory's bench, upright, pointing down range.
   | Props.Pistol => on(0.15, -0.5, Quat.identity)
@@ -140,16 +140,16 @@ let startSlot = (k: Props.Kind): Option.t<float> =>
 expect startSlot(Props.Mag(Ammo.RifleMag, 4.0)) == Option.Some(Slots.rack.id + 4.0) && startSlot(Props.Mag(Ammo.RifleMag, 9.0)) == Option.None
 
 // The basket: an open box, its inside `basketInner` wide and `basketDepth` deep.
-let basketAt = Quat.v3(-0.2, 0.0, 7.1)
+let basketAt = Point.v3(-0.2, 0.0, 7.1)
 let basketInner = 0.6
 let basketDepth = 0.35
 let basketWall = 0.03
 let basket: List<Box> =
   let half = (basketInner + basketWall) / 2.0 in
   let side = (dx: float, dz: float, sx: float, sz: float): Box =>
-    { center: Quat.add(basketAt, Quat.v3(dx, basketDepth / 2.0, dz)), size: Quat.v3(sx, basketDepth, sz) } in
+    { center: Point.add(basketAt, Point.v3(dx, basketDepth / 2.0, dz)), size: Point.v3(sx, basketDepth, sz) } in
   [
-    { center: Quat.add(basketAt, Quat.v3(0.0, basketWall / 2.0, 0.0)), size: Quat.v3(basketInner, basketWall, basketInner) },
+    { center: Point.add(basketAt, Point.v3(0.0, basketWall / 2.0, 0.0)), size: Point.v3(basketInner, basketWall, basketInner) },
     side(half, 0.0, basketWall, basketInner + 2.0 * basketWall),
     side(0.0 - half, 0.0, basketWall, basketInner + 2.0 * basketWall),
     side(0.0, half, basketInner, basketWall),
@@ -162,14 +162,14 @@ let inBasket = (p: Input.point3): bool =>
     && Math.abs(p.z - basketAt.z) < basketInner / 2.0
     && p.y < basketAt.y + basketDepth
 
-expect inBasket(Quat.add(basketAt, Quat.v3(0.1, 0.1, -0.1)))
-expect not inBasket(Quat.add(basketAt, Quat.v3(0.4, 0.1, 0.0)))
+expect inBasket(Point.add(basketAt, Point.v3(0.1, 0.1, -0.1)))
+expect not inBasket(Point.add(basketAt, Point.v3(0.4, 0.1, 0.0)))
 expect not inBasket(toWorld(grabTable, (spawn(Props.Ball)).position))
 
 // The scoreboard hangs behind the basket, facing the player.
-let boardAt = Quat.add(basketAt, Quat.v3(0.0, 1.5, 0.6))
+let boardAt = Point.add(basketAt, Point.v3(0.0, 1.5, 0.6))
 
-let floor: Box = { center: Quat.v3(0.0, -0.05, 0.0), size: Quat.v3(30.0, 0.1, 30.0) }
+let floor: Box = { center: Point.v3(0.0, -0.05, 0.0), size: Point.v3(30.0, 0.1, 30.0) }
 
 // --- the inventory ---
 // The same table at the same place ahead of the feet, so the props spawn on
@@ -177,7 +177,7 @@ let floor: Box = { center: Quat.v3(0.0, -0.05, 0.0), size: Quat.v3(30.0, 0.1, 30
 
 let bench: Box = { center: toWorld(inventory, toRig(grabTable, table.center)), size: table.size }
 
-expect Hold.near3(bench.center, Quat.v3(0.125, tableTop / 2.0, -4.6))
+expect Hold.near3(bench.center, Point.v3(0.125, tableTop / 2.0, -4.6))
 
 // --- the armory ---
 // The table again ahead of the feet (the bench, with the pistol on it), the
@@ -187,7 +187,7 @@ expect Hold.near3(bench.center, Quat.v3(0.125, tableTop / 2.0, -4.6))
 /// A box placed rig-local at the armory: a quarter turn, so its size's x and
 /// z swap in the world.
 let atArmory = (c: Input.point3, size: Input.point3): Box =>
-  { center: toWorld(armory, c), size: Quat.v3(size.z, size.y, size.x) }
+  { center: toWorld(armory, c), size: Point.v3(size.z, size.y, size.x) }
 
 let armoryBench = atArmory(toRig(grabTable, table.center), table.size)
 let armoryWall = atArmory(toRig(grabTable, wall.center), wall.size)
@@ -196,13 +196,13 @@ let targetFace = 0.0 - 5.5
 let targetSize = 0.3
 /// Each target's name and centre (rig-local): left, middle (higher), right.
 let targetsAt: List<(string, Input.point3)> =
-  [Quat.v3(-0.7, 1.15, targetFace - 0.02), Quat.v3(0.0, 1.45, targetFace - 0.02), Quat.v3(0.7, 1.15, targetFace - 0.02)]
+  [Point.v3(-0.7, 1.15, targetFace - 0.02), Point.v3(0.0, 1.45, targetFace - 0.02), Point.v3(0.7, 1.15, targetFace - 0.02)]
     |> List.indexedMap((i, c) => ($"target-{i}", c))
 let targets: List<(string, Box)> =
-  targetsAt |> List.map((nc) => let (n, c) = nc in (n, atArmory(c, Quat.v3(targetSize, targetSize, 0.04))))
-let backstop = atArmory(Quat.v3(0.0, 1.25, -5.65), Quat.v3(4.0, 2.5, 0.1))
+  targetsAt |> List.map((nc) => let (n, c) = nc in (n, atArmory(c, Point.v3(targetSize, targetSize, 0.04))))
+let backstop = atArmory(Point.v3(0.0, 1.25, -5.65), Point.v3(4.0, 2.5, 0.1))
 // The armory's scoreboard: on the backstop, above the targets.
-let rangeBoardAt = Quat.v3(0.0, 2.05, -5.57)
+let rangeBoardAt = Point.v3(0.0, 2.05, -5.57)
 
 /// The racked rifle's pose (rig-local): on the bench's right, its pistol
 /// grip 11 cm above the bench, a hand's reach ahead.
@@ -217,15 +217,15 @@ let rackPosts: List<Box> =
   let posts = (at: Input.pose, size: Input.point3, dzs: List<float>) =>
     dzs |> List.map((dz) =>
       let top = at.position.y - size.y / 2.0 in
-      atArmory(Quat.v3(at.position.x, (tableTop + top) / 2.0, at.position.z + dz), Quat.v3(0.06, top - tableTop, 0.03))) in
+      atArmory(Point.v3(at.position.x, (tableTop + top) / 2.0, at.position.z + dz), Point.v3(0.06, top - tableTop, 0.03))) in
   List.append(posts(rifleRack, Longarm.size, [0.0 - 0.26, 0.16]), posts(shotgunRack, Pump.size, [0.0 - 0.08, 0.27]))
 
 /// The shell box at the back of the bench, behind and left of the pistol: its centre
 /// (rig-local), its size, and where a hand reaches into it (its top, within
 /// `shellBoxReach`).
-let shellBoxAt = Quat.v3(0.0, tableTop + 0.025, -0.7)
-let shellBoxSize = Quat.v3(0.12, 0.05, 0.07)
-let shellBoxTop = Quat.add(shellBoxAt, Quat.v3(0.0, 0.025, 0.0))
+let shellBoxAt = Point.v3(0.0, tableTop + 0.025, -0.7)
+let shellBoxSize = Point.v3(0.12, 0.05, 0.07)
+let shellBoxTop = Point.add(shellBoxAt, Point.v3(0.0, 0.025, 0.0))
 let shellBoxReach = 0.07
 
 let isTarget = (name: string): bool => targets |> List.any((t) => let (n, _) = t in n == name)

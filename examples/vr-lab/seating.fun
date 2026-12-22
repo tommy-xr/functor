@@ -12,7 +12,7 @@
 /// (in that pose's frame), easing out.
 type Latch = { gun: Props.Kind, depth: float, lag: Input.pose }
 
-let back = (q: Input.quaternion): Input.point3 => Quat.rotate(q, Quat.v3(0.0, 0.0, 1.0))
+let back = (q: Input.quaternion): Input.point3 => Quat.rotate(q, Point.v3(0.0, 0.0, 1.0))
 
 /// A pose `depth` along the well of a weapon `w` at `gun` (rig-local).
 let along = (w: Gun.Weapon, gun: Input.pose, depth: float): Input.pose => Hold.compose(gun, Gun.wellAt(w, depth))
@@ -21,7 +21,7 @@ let along = (w: Gun.Weapon, gun: Input.pose, depth: float): Input.pose => Hold.c
 /// axis within `axisDot` of the well's, and (keyed) its back within the
 /// guide's `keyDot`.
 let lined = (g: Gun.Guide, axisDot: float, well: Input.quaternion, q: Input.quaternion): bool =>
-  Quat.dot(Longarm.upOf(q), Longarm.upOf(well)) >= axisDot && Quat.dot(back(q), back(well)) >= g.keyDot
+  Point.dot(Longarm.upOf(q), Longarm.upOf(well)) >= axisDot && Point.dot(back(q), back(well)) >= g.keyDot
 
 /// A point seen from the well: how deep along its axis (0 seated, negative
 /// out), and how far off it.
@@ -44,7 +44,7 @@ let fromWell = (w: Gun.Weapon, pl: Place): float =>
 let latches = (w: Gun.Weapon, gun: Input.pose, ammo: Ammo.State, kind: Ammo.Kind, mag: Input.pose): bool =>
   let g = w.well.guide in
   kind == w.well.kind && Ammo.takes(kind, ammo)
-    && Quat.length(Quat.sub(mag.position, (along(w, gun, 0.0 - w.well.drop)).position)) <= g.entry
+    && Point.length(Point.sub(mag.position, (along(w, gun, 0.0 - w.well.drop)).position)) <= g.entry
     && lined(g, g.alignDot, (along(w, gun, 0.0)).orientation, mag.orientation)
 
 /// Latched where it is, `mag`: as deep as it is (no deeper than seated), the
@@ -72,8 +72,8 @@ let step = (w: Gun.Weapon, gun: Input.pose, l: Latch, want: Input.pose): Guided 
   let g = w.well.guide in
   let pl = placeOf(w, gun, want.position) in
   let well = (along(w, gun, 0.0)).orientation in
-  if fromWell(w, pl) > g.exit || Quat.dot(Longarm.upOf(want.orientation), Longarm.upOf(well)) < g.unalignDot
-    || Quat.dot(back(want.orientation), back(well)) < g.unkeyDot then Leaves
+  if fromWell(w, pl) > g.exit || Point.dot(Longarm.upOf(want.orientation), Longarm.upOf(well)) < g.unalignDot
+    || Point.dot(back(want.orientation), back(well)) < g.unkeyDot then Leaves
   else
     let next = { l with depth: Math.min(0.0, pl.depth), lag: Hold.stepToward(l.lag, Hold.origin) } in
     if next.depth >= 0.0 - seatSlack && next.lag == Hold.origin then Seats else Guiding(next)
@@ -81,25 +81,25 @@ let step = (w: Gun.Weapon, gun: Input.pose, l: Latch, want: Input.pose): Guided 
 // --- the truth tables, at the pistol's well, the pistol held turned ---
 
 let pw = Gun.pistol
-let pg = Hold.at(Quat.v3(0.1, 1.2, -0.35), Quat.mul(Quat.yaw(0.4), Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.3)))
+let pg = Hold.at(Point.v3(0.1, 1.2, -0.35), Quat.multiply(Turn.yaw(0.4), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.3))))
 let empty: Ammo.State = { Ammo.loaded(Ammo.PistolMag) with mag: Option.None, chambered: false, locked: true }
 let mouth = along(pw, pg, 0.0 - pw.well.drop)
 /// The mouth's pose moved `d` in the well's frame, turned `q` there.
 let near = (d: Input.point3, q: Input.quaternion): Input.pose => Hold.compose(mouth, Hold.at(d, q))
-let about = (axis: Input.point3, deg: float): Input.quaternion => Quat.axisAngle(axis, Hips.degrees(deg))
-let x = Quat.v3(1.0, 0.0, 0.0)
-let y = Quat.v3(0.0, 1.0, 0.0)
+let about = (axis: Input.point3, deg: float): Input.quaternion => Quat.axisAngle(axis, Angle.radians(Hips.degrees(deg)))
+let x = Point.v3(1.0, 0.0, 0.0)
+let y = Point.v3(0.0, 1.0, 0.0)
 let latchesAt = (p: Input.pose): bool => latches(pw, pg, empty, Ammo.PistolMag, p)
 
 // At the mouth, lined up: latches. Within `entry` (3.9 cm off) yes; past it
 // (4.1 cm, any way) no.
 expect latchesAt(mouth)
-expect latchesAt(near(Quat.v3(0.039, 0.0, 0.0), Quat.identity)) && latchesAt(near(Quat.v3(0.0, 0.0 - 0.039, 0.0), Quat.identity))
-expect not latchesAt(near(Quat.v3(0.041, 0.0, 0.0), Quat.identity)) && not latchesAt(near(Quat.v3(0.0, 0.0 - 0.041, 0.0), Quat.identity))
-  && not latchesAt(near(Quat.v3(0.0, 0.0, 0.041), Quat.identity))
+expect latchesAt(near(Point.v3(0.039, 0.0, 0.0), Quat.identity)) && latchesAt(near(Point.v3(0.0, 0.0 - 0.039, 0.0), Quat.identity))
+expect not latchesAt(near(Point.v3(0.041, 0.0, 0.0), Quat.identity)) && not latchesAt(near(Point.v3(0.0, 0.0 - 0.041, 0.0), Quat.identity))
+  && not latchesAt(near(Point.v3(0.0, 0.0, 0.041), Quat.identity))
 // Tipped off the axis: 31° (dot 0.857) latches; 33° (0.839) doesn't.
 expect latchesAt(near(Hold.zero, about(x, 31.0))) && not latchesAt(near(Hold.zero, about(x, 33.0)))
-expect latchesAt(near(Hold.zero, about(Quat.v3(0.0, 0.0, 1.0), -31.0))) && not latchesAt(near(Hold.zero, about(Quat.v3(0.0, 0.0, 1.0), -33.0)))
+expect latchesAt(near(Hold.zero, about(Point.v3(0.0, 0.0, 1.0), -31.0))) && not latchesAt(near(Hold.zero, about(Point.v3(0.0, 0.0, 1.0), -33.0)))
 // Upside down (reversed): never.
 expect not latchesAt(near(Hold.zero, about(x, 180.0)))
 // Keyed: turned about its own axis up to 90° it latches; back to front, no.
@@ -112,7 +112,7 @@ expect latches(Longarm.weapon, pg, { empty with well: Ammo.RifleMag }, Ammo.Rifl
 
 // --- guided ---
 
-let latched = latch(Props.Pistol, pw, pg, near(Quat.v3(0.03, 0.0, 0.0), about(x, 25.0)))
+let latched = latch(Props.Pistol, pw, pg, near(Point.v3(0.03, 0.0, 0.0), about(x, 25.0)))
 let stepped = (want: Input.pose) => step(pw, pg, latched, want)
 let leaves = (g: Guided): bool => g == Leaves
 let guidedDepth = (g: Guided): float =>
@@ -121,18 +121,18 @@ let guidedDepth = (g: Guided): float =>
   | _ => 1.0
 
 // Latched where it is: no pop.
-expect Hold.near(poseOf(pw, pg, latched), near(Quat.v3(0.03, 0.0, 0.0), about(x, 25.0))) && Math.abs(latched.depth + pw.well.drop) < 0.0001
+expect Hold.near(poseOf(pw, pg, latched), near(Point.v3(0.03, 0.0, 0.0), about(x, 25.0))) && Math.abs(latched.depth + pw.well.drop) < 0.0001
 // Hysteresis: 5 cm off the mouth never latches, but latched it holds there;
 // out to 6.9 cm off the axis (at any depth) or below the mouth it holds, at
 // 7.1 cm it leaves. Tipped 44° (dot 0.72) it holds; 47° (0.68), it leaves.
-expect not latchesAt(near(Quat.v3(0.05, 0.0, 0.0), Quat.identity)) && not leaves(stepped(near(Quat.v3(0.05, 0.0, 0.0), Quat.identity)))
-expect not leaves(stepped(near(Quat.v3(0.069, 0.06, 0.0), Quat.identity))) && leaves(stepped(near(Quat.v3(0.071, 0.06, 0.0), Quat.identity)))
-expect not leaves(stepped(near(Quat.v3(0.0, 0.0 - 0.069, 0.0), Quat.identity))) && leaves(stepped(near(Quat.v3(0.0, 0.0 - 0.071, 0.0), Quat.identity)))
+expect not latchesAt(near(Point.v3(0.05, 0.0, 0.0), Quat.identity)) && not leaves(stepped(near(Point.v3(0.05, 0.0, 0.0), Quat.identity)))
+expect not leaves(stepped(near(Point.v3(0.069, 0.06, 0.0), Quat.identity))) && leaves(stepped(near(Point.v3(0.071, 0.06, 0.0), Quat.identity)))
+expect not leaves(stepped(near(Point.v3(0.0, 0.0 - 0.069, 0.0), Quat.identity))) && leaves(stepped(near(Point.v3(0.0, 0.0 - 0.071, 0.0), Quat.identity)))
 expect not leaves(stepped(near(Hold.zero, about(x, 44.0)))) && leaves(stepped(near(Hold.zero, about(x, 47.0))))
 // Depth is the hand's projected onto the axis, whatever its offset or turn
 // (5 cm in, 3 cm aside, turned 20°: 5 cm in); pushed past home, home.
-expect Math.abs(guidedDepth(stepped(near(Quat.v3(0.03, 0.05, 0.01), about(y, 20.0)))) - (0.05 - pw.well.drop)) < 0.0001
-expect Math.abs(guidedDepth(stepped(near(Quat.v3(0.0, 0.2, 0.0), Quat.identity))) - 0.0) < 0.0001
+expect Math.abs(guidedDepth(stepped(near(Point.v3(0.03, 0.05, 0.01), about(y, 20.0)))) - (0.05 - pw.well.drop)) < 0.0001
+expect Math.abs(guidedDepth(stepped(near(Point.v3(0.0, 0.2, 0.0), Quat.identity))) - 0.0) < 0.0001
 
 /// The poses a latched magazine is guided through as the hand goes `wants`.
 let guided = (l0: Latch, wants: List<Input.pose>): (List<Input.pose>, Guided) =>
@@ -150,18 +150,18 @@ let guided = (l0: Latch, wants: List<Input.pose>): (List<Input.pose>, Guided) =>
 // most `Hold.snapStep` and `Hold.snapTurnStep` a step, then sits turned as
 // the well is; pushed home along the axis, it seats.
 expect (
-  let hold = List.range(6.0) |> List.map((_) => near(Quat.v3(0.03, 0.0, 0.0), about(x, 25.0))) in
+  let hold = List.range(6.0) |> List.map((_) => near(Point.v3(0.03, 0.0, 0.0), about(x, 25.0))) in
   let (ps, last) = guided(latched, hold) in
   let moves = List.zip(List.drop(1.0, ps), ps) in
   (moves |> List.all((ab) => let (a, b) = ab in
-     Quat.length(Quat.sub(a.position, b.position)) <= Hold.snapStep + 0.000001 && Quat.angle(a.orientation, b.orientation) <= Hold.snapTurnStep + 0.000001))
+     Point.length(Point.sub(a.position, b.position)) <= Hold.snapStep + 0.000001 && Quat.angle(a.orientation, b.orientation) <= Hold.snapTurnStep + 0.000001))
     && (List.last(ps) |> Option.map((p) => Hold.near(p, mouth)) |> Option.defaultValue(false))
     && (match last with | Guiding(_) => true | _ => false)
 )
 expect (
-  let push = List.range(12.0) |> List.map((i) => near(Quat.v3(0.03, pw.well.drop * (i + 1.0) / 10.0, 0.0), about(x, 25.0))) in
+  let push = List.range(12.0) |> List.map((i) => near(Point.v3(0.03, pw.well.drop * (i + 1.0) / 10.0, 0.0), about(x, 25.0))) in
   let (ps, last) = guided(latched, push) in
-  last == Seats && (List.last(ps) |> Option.map((p) => Quat.length(Quat.sub(p.position, (along(pw, pg, 0.0)).position)) < 0.02) |> Option.defaultValue(false))
+  last == Seats && (List.last(ps) |> Option.map((p) => Point.length(Point.sub(p.position, (along(pw, pg, 0.0)).position)) < 0.02) |> Option.defaultValue(false))
 )
 // Pushed home before it has eased onto the axis, it waits for it.
-expect (match stepped(near(Quat.v3(0.03, pw.well.drop, 0.0), about(x, 25.0))) with | Guiding(l) => Math.abs(l.depth) < 0.000001 | _ => false)
+expect (match stepped(near(Point.v3(0.03, pw.well.drop, 0.0), about(x, 25.0))) with | Guiding(l) => Math.abs(l.depth) < 0.000001 | _ => false)

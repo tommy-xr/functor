@@ -306,7 +306,7 @@ let grab = (s) =>
 - **Protected namespaces**: a file whose module name collides with a
   builtin/prelude or bundled-core namespace (Net, Key, Mouse, Random, Option, Result,
   List, Map, Loop, Text, Math, Bits, Debug, Scene,
-  Sprite, Anim, Asset, Camera3D, Camera2D, Frame, Light, Fog, Color, Vec3, Skybox,
+  Sprite, Anim, Asset, Camera3D, Camera2D, Frame, Light, Fog, Color, Vec3, Quat, Skybox,
   Angle, Texture, Time, Input, Sub, Mic, Effect, Persistence, Physics, RenderTarget, Ui, Html,
   Attr, Style, AudioSource, AudioScene, Xr, Source, Config, Settings) is a
   load error — rename the file. (`assets.fun` → `Assets` — the generated
@@ -399,7 +399,11 @@ let grab = (s) =>
   held scope or camera follows the controller, cant included.
   `Scene.atPose(mapped, scene)` places a subtree there with the same basis:
   local +Z along `forward`, +Y along `up` (so local +X is the pose's left) —
-  author a held object facing +Z. The snapshot also
+  author a held object facing +Z. An authored orientation kept as a `Quat`
+  gets the same `{position, forward, up}` from `Quat.toMappedPose(position, q)`
+  (its +Z is forward — a TRACKED pose's -Z is, so map those with
+  `mapTrackedPose`). A target camera with its own FOV and up is `fromPose`
+  with `forward` = target − eye. The snapshot also
   contains `gamepad: Option.t<Input.gamepad>` — the primary connected pad's
   held state, `Option.None` while no pad is connected. Sticks are `point2` in
   `-1..1` with **up-positive `y`** (the XR thumbstick convention); triggers
@@ -428,7 +432,8 @@ let grab = (s) =>
   `Option.fun` / `Result.fun` standard-library implementations are in-memory
   sources distributed with every embedding. Engine hosts additionally bundle
   `Animator.fun`, a pure Functor Lang crossfade helper built on the host's
-  `Anim` interface. Hosts may inject additional bundled `.fun`
+  `Anim` interface, and `Quat.fun`, plain-data orientation math (in the
+  generated reference). Hosts may inject additional bundled `.fun`
   implementations and `.funi` interfaces through the same project linker:
   they parse, lower, check, evaluate, participate in dependency ordering,
   appear in source maps (`<stdlib>/…` / `<prelude>/…`), and rebind stored
@@ -1099,13 +1104,14 @@ The generated modules:
 | `Skybox` | six-face cubemaps |
 | `Color` | `Color.rgb` — the ONE color type across 3D, lighting, fog, and UI |
 | `Vec3` | branded 3D vectors and their arithmetic |
+| `Quat` | plain-data orientations over `Input.quaternion` (Functor Lang, bundled): `identity`, `axisAngle(axis, Angle.t)`, `multiply(a, b)` (applies `b` THEN `a`: `multiply(q, turn)` turns about the body's own axes, `multiply(turn, q)` about the world's), `conjugate`, `normalize`, `rotate(q, v)`, `angle`, `nlerp`/`slerp(target, t, from)` (subject-last like `Math.lerp`), `fromBasis`, and `toMappedPose(position, q)` for `Scene.atPose` / `Camera3D.fromPose` (+Z forward, +Y up). Right-handed: `axisAngle(+Y, 90deg)` turns +Z to +X; a positive turn about +X tips +Z DOWN. `Angle.t` is 32-bit, so angles round at ~1e-7 |
 | `Angle` | branded angles (`degrees` / `radians`; suffixes `deg` / `rad`; back out with `toRadians` / `toDegrees`) |
 | `Time` | branded durations (`seconds` / `millis` / `micros` / `minutes` / `hours`; suffixes `s` / `ms` / `us` / `min` / `hr`; back out with `toSeconds`) |
 | `Texture` | `Texture.file` — a texture value from a path (a plain string, not an asset locator); `Texture.fromPixels` — one from decoded pixels (`Rgba8`/`Rgb8`/`Rgb555le`, `Srgb` colour or `Linear` data such as lightmaps); `Texture.atlas` — pack pixel images (each with optional switchable layers) into one padded texture, returning UV rects; `Texture.withLayers` — an atlas with its layers mixed in at given intensities |
 | `RenderTarget` | named offscreen targets for render-to-texture |
 | `Asset` | branded model / texture / sound locators, and `whilePending` placeholders |
 | `Path` | branded, normalized project-relative paths — what `File.bytes` / `File.exists` take (`"data/x.bin" \|> Path.of \|> File.bytes`; a bare string is a check error). `File.load(path, tagger)` is the effect form for hooks: read on a worker, `Result.t<Bytes.t, File.error>` delivered through `update` (a same-path load in flight drops the new one; `File.cancel(path)`) |
-| `Anim` | animation poses: clips, blends, masks, additive layers, joint rotation, look-at, two-bone `reach`, and `orient` — a joint's complete model-space rotation as an `Input.quaternion` `{ x, y, z, w }` (non-unit normalized, `q` ≡ `-q`), applied after the pose below it, so `orient` over `reach` keeps the reached position; and `place([(joint, pose), …])` — named joints' complete model-space `Input.pose`s (position and rotation, parents applied first), a rig driven from joint poses the game computes (WebXR hand models hang every joint off the root). There are no quaternion operators: compose a tracked orientation with the four-line Hamilton product in `Anim.orient`'s docs |
+| `Anim` | animation poses: clips, blends, masks, additive layers, joint rotation, look-at, two-bone `reach`, and `orient` — a joint's complete model-space rotation as an `Input.quaternion` `{ x, y, z, w }` (non-unit normalized, `q` ≡ `-q`), applied after the pose below it, so `orient` over `reach` keeps the reached position; and `place([(joint, pose), …])` — named joints' complete model-space `Input.pose`s (position and rotation, parents applied first), a rig driven from joint poses the game computes (WebXR hand models hang every joint off the root). Compose orientations with `Quat` |
 | `Model` | models built from decoded data — skinned (`Model.skinned`) or static world geometry in textured groups (`Model.static`) — drawn with `Scene.modelOf` |
 | `Lightmap` | `Lightmap.unwrap` — lightmap UVs (`uvs2`) for `Model.staticData`: planar charts packed into one atlas at a fixed `texelsPerMeter`, seam vertices duplicated; `bakeJob` — what `functor bake` reads from a top-level `let bakes` (it writes `<name>.png` + `<name>.mesh.bin`); `readMesh` loads the baked mesh back (`Texture.fromPng(…, Texture.Srgb)` the light) |
 | `Terrain` | finite asset-backed heightfield terrain shared by rendering and physics |

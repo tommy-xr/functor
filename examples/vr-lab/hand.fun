@@ -49,16 +49,16 @@ let tips = [thumbTip, indexTip, middleTip, ringTip, littleTip]
 
 type Finger = { base: Input.point3, splay: float, metacarpal: float, proximal: float, intermediate: float, distal: float }
 
-let index: Finger = { base: Quat.v3(0.0 - 0.019, 0.0, 0.0 - 0.022), splay: 0.12, metacarpal: 0.066, proximal: 0.040, intermediate: 0.023, distal: 0.020 }
-let middle: Finger = { base: Quat.v3(0.0 - 0.004, 0.0, 0.0 - 0.024), splay: 0.0, metacarpal: 0.064, proximal: 0.045, intermediate: 0.027, distal: 0.021 }
-let ring: Finger = { base: Quat.v3(0.007, 0.0, 0.0 - 0.023), splay: 0.0 - 0.12, metacarpal: 0.058, proximal: 0.042, intermediate: 0.026, distal: 0.020 }
-let little: Finger = { base: Quat.v3(0.016, 0.0, 0.0 - 0.021), splay: 0.0 - 0.24, metacarpal: 0.053, proximal: 0.033, intermediate: 0.019, distal: 0.018 }
+let index: Finger = { base: Point.v3(0.0 - 0.019, 0.0, 0.0 - 0.022), splay: 0.12, metacarpal: 0.066, proximal: 0.040, intermediate: 0.023, distal: 0.020 }
+let middle: Finger = { base: Point.v3(0.0 - 0.004, 0.0, 0.0 - 0.024), splay: 0.0, metacarpal: 0.064, proximal: 0.045, intermediate: 0.027, distal: 0.021 }
+let ring: Finger = { base: Point.v3(0.007, 0.0, 0.0 - 0.023), splay: 0.0 - 0.12, metacarpal: 0.058, proximal: 0.042, intermediate: 0.026, distal: 0.020 }
+let little: Finger = { base: Point.v3(0.016, 0.0, 0.0 - 0.021), splay: 0.0 - 0.24, metacarpal: 0.053, proximal: 0.033, intermediate: 0.019, distal: 0.018 }
 
 // The thumb: its CMC joint on the palm's thumb side, toward the palm; its
 // bones; and how its metacarpal turns at rest and fully opposed (across the
 // palm): `yaw` toward the thumb side about the wrist's +Y, `pitch` toward
 // the palm, `roll` about the bone (the nail turning to face the fingers).
-let thumbBase = Quat.v3(0.0 - 0.022, 0.0 - 0.010, 0.0 - 0.020)
+let thumbBase = Point.v3(0.0 - 0.022, 0.0 - 0.010, 0.0 - 0.020)
 let thumbMetacarpal = 0.046
 let thumbProximal = 0.032
 let thumbDistal = 0.029
@@ -87,7 +87,7 @@ let thumbIpFlex = 1.2
 // origin (the fist's centroid; `handleRadius`, 1.7 cm, a Touch controller's)
 // rests on the palm, and a power wrap (`power`) closes round it.
 let wristOnGrip: Input.pose =
-  Hold.at(Quat.v3(0.031, 0.0 - 0.015, 0.062), Quat.mul(Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.2), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), 0.0 - Math.pi / 2.0)))
+  Hold.at(Point.v3(0.031, 0.0 - 0.015, 0.062), Quat.multiply(Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.2)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(0.0 - Math.pi / 2.0))))
 let handleRadius = 0.017
 
 // --- the finger pose ---
@@ -165,7 +165,7 @@ let empty = (trigger: float, squeeze: float): FingerPose =>
 type Posed = { rotations: List<Input.quaternion>, poses: List<Input.pose> }
 
 // A flexion `a` (radians) about a joint's +X: positive bends toward the palm.
-let flex = (a: float): Input.quaternion => Quat.axisAngle(Quat.v3(1.0, 0.0, 0.0), 0.0 - a)
+let flex = (a: float): Input.quaternion => Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), Angle.radians(0.0 - a))
 
 /// A chain of bones from `base`, each `(length, flexion at its base)`: each
 /// joint's pose and its rotation from its parent (the first's from `base`'s
@@ -176,24 +176,24 @@ let chain = (base: Input.pose, bones: List<(float, float)>): List<(Input.pose, I
       let (p, q, js) = acc in
       let (length, angle) = bone in
       let bend = flex(angle) in
-      let turned = Quat.mul(q, bend) in
+      let turned = Quat.multiply(q, bend) in
       let rotation = if List.isEmpty(js) then turned else bend in
-      (Quat.add(p, Quat.rotate(turned, Quat.v3(0.0, 0.0, 0.0 - length))), turned, [(Hold.at(p, turned), rotation), ..js]),
+      (Point.add(p, Quat.rotate(turned, Point.v3(0.0, 0.0, 0.0 - length))), turned, [(Hold.at(p, turned), rotation), ..js]),
       (base.position, base.orientation, [])) in
   List.reverse([(Hold.at(tip, last), Quat.identity), ..joints])
 
 /// A finger's chain (`chain`), its MCP, PIP and DIP joints each bent its own
 /// curl (0 straight, 1 a fist's flexion).
 let fingerJoints = (f: Finger, mcp: float, pip: float, dip: float) =>
-  chain(Hold.at(f.base, Quat.yaw(f.splay)),
+  chain(Hold.at(f.base, Turn.yaw(f.splay)),
     [(f.metacarpal, 0.0), (f.proximal, mcp * mcpFlex), (f.intermediate, pip * pipFlex), (f.distal, dip * dipFlex)])
 let fingerChain = (f: Finger, b: Bend) => fingerJoints(f, b.curl, b.tip, b.tip)
 
 let thumbTurn = (opposition: float): Input.quaternion =>
   let t = Math.clamp01(opposition) in
   let at = (a: float, b: float) => Math.lerp(b, t, a) in
-  Quat.mul(Quat.yaw(at(thumbRest.yaw, thumbOpposed.yaw)),
-    Quat.mul(flex(at(thumbRest.pitch, thumbOpposed.pitch)), Quat.axisAngle(Quat.v3(0.0, 0.0, 1.0), at(thumbRest.roll, thumbOpposed.roll))))
+  Quat.multiply(Turn.yaw(at(thumbRest.yaw, thumbOpposed.yaw)),
+    Quat.multiply(flex(at(thumbRest.pitch, thumbOpposed.pitch)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(at(thumbRest.roll, thumbOpposed.roll)))))
 
 /// The thumb's chain turned `opposition`, its CMC, MCP and IP joints each
 /// bent its own curl.
@@ -203,13 +203,13 @@ let thumbJoints = (opposition: float, cmc: float, mcp: float, ip: float) =>
 let thumbChain = (t: Thumb) => thumbJoints(t.opposition, t.curl, t.curl, t.tip)
 
 // The palm joint: half way along the middle metacarpal.
-let palmInWrist = Hold.at(Quat.add(middle.base, Quat.v3(0.0, 0.0, 0.0 - middle.metacarpal / 2.0)), Quat.identity)
+let palmInWrist = Hold.at(Point.add(middle.base, Point.v3(0.0, 0.0, 0.0 - middle.metacarpal / 2.0)), Quat.identity)
 
 /// A pose seen in the mirror across its frame's YZ plane: a right hand's
 /// joint as the left hand's (x flips; the frame stays right-handed, so its
 /// +X flips with it).
 let mirror = (p: Input.pose): Input.pose =>
-  Hold.at(Quat.v3(0.0 - p.position.x, p.position.y, p.position.z), mirrorTurn(p.orientation))
+  Hold.at(Point.v3(0.0 - p.position.x, p.position.y, p.position.z), mirrorTurn(p.orientation))
 let mirrorTurn = (q: Input.quaternion): Input.quaternion => { x: q.x, y: 0.0 - q.y, z: 0.0 - q.z, w: q.w }
 
 /// The hand posed by `f` in its root's frame (the grip's).
@@ -273,7 +273,7 @@ let starts = (c: Capsule): bool => List.nth(c.joint, parents) == Option.Some(wri
 /// A capsule's axis in `posed`'s frame: its two ends.
 let ends = (posed: Posed, c: Capsule): (Input.point3, Input.point3) =>
   let j = jointOf(posed, c.joint) in
-  (j.position, Quat.add(j.position, Quat.rotate(j.orientation, Quat.v3(0.0, 0.0, 0.0 - c.length))))
+  (j.position, Point.add(j.position, Quat.rotate(j.orientation, Point.v3(0.0, 0.0, 0.0 - c.length))))
 
 // --- drawing the glove ---
 // The glove is drawn in two parts, each one instanced draw of its capsules'
@@ -293,13 +293,13 @@ type Part = { caps: List<Instance.t>, cylinders: List<Instance.t> }
 type Seg = { a: Input.point3, b: Input.point3, radius: float, length: float }
 
 // A point in the grip's frame as drawn.
-let drawn = (p: Input.point3) => Quat.v3(0.0 - p.x, p.y, 0.0 - p.z)
+let drawn = (p: Input.point3) => Point.v3(0.0 - p.x, p.y, 0.0 - p.z)
 let segOf = (posed: Posed, cap: Capsule): Seg => let (a, b) = ends(posed, cap) in { a: a, b: b, radius: cap.radius, length: cap.length }
-let capAt = (p: Input.point3, r: float) => Instance.at(Quat.toVec3(p)) |> Instance.scale(r)
+let capAt = (p: Input.point3, r: float) => Instance.at(Point.toVec3(p)) |> Instance.scale(r)
 // A unit cylinder stands along +Y: turned about X, then Z, onto the axis.
 let cylinderOf = (s: Seg) =>
-  let u = Quat.scale(1.0 / s.length, Quat.sub(s.b, s.a)) in
-  Instance.at(Quat.toVec3(Quat.lerp(s.a, s.b, 0.5))) |> Instance.scaleXYZ(2.0 * s.radius, s.length, 2.0 * s.radius)
+  let u = Point.scale(1.0 / s.length, Point.sub(s.b, s.a)) in
+  Instance.at(Point.toVec3(Point.lerp(s.a, s.b, 0.5))) |> Instance.scaleXYZ(2.0 * s.radius, s.length, 2.0 * s.radius)
     |> Instance.rotateX(Angle.radians(Math.asin(Math.clamp(0.0 - 1.0, 1.0, u.z))))
     |> Instance.rotateZ(Angle.radians(Math.atan2(0.0 - u.x, u.y)))
 
@@ -381,7 +381,7 @@ let composed = (side: Hold.Side, finger: float, lv: (float, float)): Option.t<(P
   let (lc, lt) = lv in
   cell(proximal, lc, finger) |> Option.bind((p) => cell(distal, lt, finger) |> Option.map((segs) =>
     let f = p.frame in
-    let place = (q: Input.point3) => drawn(Quat.add(f.position, Quat.rotate(f.orientation, q))) in
+    let place = (q: Input.point3) => drawn(Point.add(f.position, Quat.rotate(f.orientation, q))) in
     (p, segs |> List.map((s) => { s with a: place(s.a), b: place(s.b) }))))
 
 /// The fingers' part, painted `c`, at their levels (`levels`): a finger bent
@@ -400,7 +400,7 @@ let fingersAt = (c: Color.t, side: Hold.Side, at: List<(float, float)>): Scene.t
 
 // --- checks ---
 
-let dist = (a: Input.point3, b: Input.point3): float => Quat.length(Quat.sub(a, b))
+let dist = (a: Input.point3, b: Input.point3): float => Point.length(Point.sub(a, b))
 let at = (posed: Posed, j: float): Input.point3 => (jointOf(posed, j)).position
 /// A pose bending every digit's curl and tip apart, for checks.
 let uneven: FingerPose = { thumb: { curl: 0.3, tip: 0.9, opposition: 0.6 }, index: { curl: 0.2, tip: 0.9 }, middle: { curl: 0.8, tip: 0.1 }, ring: { curl: 0.5, tip: 1.0 }, little: { curl: 0.0, tip: 0.6 } }
@@ -420,7 +420,7 @@ expect (
     let inRoot = (q: Input.pose) => let r = Hold.compose(wristOnGrip, q) in if side == Hold.Left then mirror(r) else r in
     let joints = (bones: List<(Input.pose, Input.quaternion)>) => bones |> List.map((jr) => let (q, _) = jr in inRoot(q)) in
     let thumb = chain(Hold.at(thumbBase, thumbTurn(c)), [(thumbMetacarpal, c * thumbCmcFlex), (thumbProximal, c * thumbMcpFlex), (thumbDistal, c * thumbIpFlex)]) in
-    let finger = (f: Finger) => chain(Hold.at(f.base, Quat.yaw(f.splay)), [(f.metacarpal, 0.0), (f.proximal, c * mcpFlex), (f.intermediate, c * pipFlex), (f.distal, c * dipFlex)]) in
+    let finger = (f: Finger) => chain(Hold.at(f.base, Turn.yaw(f.splay)), [(f.metacarpal, 0.0), (f.proximal, c * mcpFlex), (f.intermediate, c * pipFlex), (f.distal, c * dipFlex)]) in
     List.drop(2.0, p.poses) == List.flatten([joints(thumb), joints(finger(index)), joints(finger(middle)), joints(finger(ring)), joints(finger(little))])))
 )
 // A tip bends only its own joints past the knuckle: an index's tip moves
@@ -456,13 +456,13 @@ expect (parents |> List.indexedMap((i, p) => if i == palm then p == wrist else i
 // FK keeps every bone's length, whatever the pose, either hand, on any root:
 // each joint is its parent's bone length from it.
 let boneLengths = List.flatten([
-  [(palm, wrist, Quat.length(palmInWrist.position))],
-  [(2.0, wrist, Quat.length(thumbBase)), (3.0, 2.0, thumbMetacarpal), (4.0, 3.0, thumbProximal), (5.0, 4.0, thumbDistal)],
+  [(palm, wrist, Point.length(palmInWrist.position))],
+  [(2.0, wrist, Point.length(thumbBase)), (3.0, 2.0, thumbMetacarpal), (4.0, 3.0, thumbProximal), (5.0, 4.0, thumbDistal)],
   [(index, 6.0), (middle, 11.0), (ring, 16.0), (little, 21.0)] |> List.concatMap((fj) =>
     let (f, j) = fj in
-    [(j, wrist, Quat.length(f.base)), (j + 1.0, j, f.metacarpal), (j + 2.0, j + 1.0, f.proximal), (j + 3.0, j + 2.0, f.intermediate), (j + 4.0, j + 3.0, f.distal)]),
+    [(j, wrist, Point.length(f.base)), (j + 1.0, j, f.metacarpal), (j + 2.0, j + 1.0, f.proximal), (j + 3.0, j + 2.0, f.intermediate), (j + 4.0, j + 3.0, f.distal)]),
 ])
-let somewhere = Hold.at(Quat.v3(0.3, 1.1, -0.4), Quat.mul(Quat.yaw(0.8), Quat.axisAngle(Quat.v3(0.6, 0.0, 0.8), 0.5)))
+let somewhere = Hold.at(Point.v3(0.3, 1.1, -0.4), Quat.multiply(Turn.yaw(0.8), Quat.axisAngle(Point.v3(0.6, 0.0, 0.8), Angle.radians(0.5))))
 expect List.length(boneLengths) == 25.0
 expect (
   [Hold.Left, Hold.Right] |> List.all((side) => posesOf |> List.all((f) =>
@@ -476,14 +476,14 @@ expect (
     let parent = List.nth(j, parents) |> Option.defaultValue(0.0 - 1.0) in
     let r = List.nth(j, p.rotations) |> Option.defaultValue(Quat.identity) in
     let from = if parent < 0.0 then somewhere.orientation else (jointOf(p, parent)).orientation in
-    Quat.angle(Quat.mul(from, r), (jointOf(p, j)).orientation) < 0.00001)
+    Quat.angle(Quat.multiply(from, r), (jointOf(p, j)).orientation) < 0.00001)
 )
 
 // Flat, a finger runs straight from its base along its splay; the middle
 // fingertip is 18.1 cm ahead of the wrist (15.7 past its CMC).
 expect (
   let p = local(Hold.Right, flat) in
-  let tipOf = (f: Finger) => Hold.compose(wristOnGrip, Hold.at(Quat.add(f.base, Quat.rotate(Quat.yaw(f.splay), Quat.v3(0.0, 0.0, 0.0 - (f.metacarpal + f.proximal + f.intermediate + f.distal)))), Quat.identity)) in
+  let tipOf = (f: Finger) => Hold.compose(wristOnGrip, Hold.at(Point.add(f.base, Quat.rotate(Turn.yaw(f.splay), Point.v3(0.0, 0.0, 0.0 - (f.metacarpal + f.proximal + f.intermediate + f.distal)))), Quat.identity)) in
   Hold.near3(at(p, indexTip), (tipOf(index)).position) && Hold.near3(at(p, middleTip), (tipOf(middle)).position)
     && Hold.near3(at(p, ringTip), (tipOf(ring)).position) && Hold.near3(at(p, littleTip), (tipOf(little)).position)
     && Math.abs((Hold.relative(wristOnGrip, jointOf(p, middleTip))).position.z + 0.181) < 0.0000001
@@ -523,7 +523,7 @@ expect (let (l, r) = (local(Hold.Left, pinch), local(Hold.Right, pinch)) in Hold
 let fromHandle = (p: Input.point3): float => Math.sqrt(p.x * p.x + p.z * p.z)
 let clearance = (posed: Posed, c: Capsule): float =>
   let (a, b) = ends(posed, c) in
-  (List.range(9.0) |> List.map((i) => fromHandle(Quat.lerp(a, b, i / 8.0))) |> List.minimum |> Option.defaultValue(0.0)) - c.radius - handleRadius
+  (List.range(9.0) |> List.map((i) => fromHandle(Point.lerp(a, b, i / 8.0))) |> List.minimum |> Option.defaultValue(0.0)) - c.radius - handleRadius
 let fingerOf = (c: Capsule): float => Math.floor((c.joint - 6.0) / 5.0)
 expect (
   let p = local(Hold.Right, power) in

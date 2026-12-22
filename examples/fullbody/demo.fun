@@ -5,10 +5,10 @@
 
 let loop = 8.0
 
-let v3 = Quat.v3
-let pitch = (d: float) => Quat.axisAngle(v3(1.0, 0.0, 0.0), Body.degrees(d))
-let roll = (d: float) => Quat.axisAngle(v3(0.0, 0.0, 1.0), Body.degrees(d))
-let turn = (d: float) => Quat.yaw(Body.degrees(d))
+let v3 = Point.v3
+let pitch = (d: float) => Quat.axisAngle(v3(1.0, 0.0, 0.0), Angle.radians(Body.degrees(d)))
+let roll = (d: float) => Quat.axisAngle(v3(0.0, 0.0, 1.0), Angle.radians(Body.degrees(d)))
+let turn = (d: float) => Turn.yaw(Body.degrees(d))
 
 type Hands = { left: Body.Pose, right: Body.Pose }
 
@@ -20,8 +20,8 @@ let forward: Hands = {
   right: pose(v3(0.0 - 0.18, 1.12, 0.3), pitch(20.0))
 }
 let crossed: Hands = {
-  left: pose(v3(0.0 - 0.14, 1.22, 0.3), Quat.mul(turn(0.0 - 50.0), pitch(10.0))),
-  right: pose(v3(0.14, 1.16, 0.32), Quat.mul(turn(50.0), pitch(10.0)))
+  left: pose(v3(0.0 - 0.14, 1.22, 0.3), Quat.multiply(turn(0.0 - 50.0), pitch(10.0))),
+  right: pose(v3(0.14, 1.16, 0.32), Quat.multiply(turn(50.0), pitch(10.0)))
 }
 let overhead: Hands = {
   left: pose(v3(0.24, 2.02, 0.12), pitch(0.0 - 90.0)),
@@ -37,8 +37,8 @@ let swingHands = (a: Hands, b: Hands, t: float): Hands =>
   let out = 0.35 * Math.sin(Math.pi * t) in
   let m = mixHands(a, b, t) in
   {
-    left: { m.left with position: Quat.add(m.left.position, v3(out, 0.0, 0.0)) },
-    right: { m.right with position: Quat.add(m.right.position, v3(0.0 - out, 0.0, 0.0)) }
+    left: { m.left with position: Point.add(m.left.position, v3(out, 0.0, 0.0)) },
+    right: { m.right with position: Point.add(m.right.position, v3(0.0 - out, 0.0, 0.0)) }
   }
 
 // Ease from `a` to `b` across [t0, t1].
@@ -49,7 +49,7 @@ let ease = (t: float, t0: float, t1: float): float => Math.smoothstep(t0, t1, t)
 let hands = (t: float): Hands =>
   if t < 1.9 then
     let r = Math.sin(Math.pi * Math.clamp01((t - 0.3) / 1.4) * 2.0) * 70.0 in
-    { forward with right: { forward.right with rotation: Quat.mul(forward.right.rotation, roll(r)) } }
+    { forward with right: { forward.right with rotation: Quat.multiply(forward.right.rotation, roll(r)) } }
   else if t < 3.6 then mixHands(forward, crossed, ease(t, 1.9, 2.5))
   else if t < 4.6 then mixHands(crossed, forward, ease(t, 3.6, 4.2))
   else if t < 6.2 then swingHands(forward, overhead, ease(t, 4.6, 5.2))
@@ -62,7 +62,7 @@ let leftTracked = (t: float): bool => t < 6.9 || t > 7.6
 let head = (t: float): Body.Pose =>
   let down = 58.0 * (1.0 - ease(t, 3.8, 4.4)) + 58.0 * ease(t, 7.6, 8.0) + 6.0 in
   let sway = if t < 1.9 then 45.0 * Math.sin(Math.pi * t / 1.9) else 8.0 * Math.sin(Math.pi * (t - 1.9) / 3.05) in
-  Body.headFor(1.0, Quat.mul(turn(sway), pitch(down)))
+  Body.headFor(1.0, Quat.multiply(turn(sway), pitch(down)))
 
 // Back to tracking space (the same half turn undoes itself).
 let tracked = (p: Body.Pose): Input.pose => {

@@ -27,7 +27,7 @@ let root = Hold.p(0.0, 1.0, 0.0)
 
 let mapped = (p: Input.pose): Camera3D.mappedPose =>
   let w = Hold.compose(root, p) in
-  { position: w.position, forward: Quat.rotate(w.orientation, Quat.v3(0.0, 0.0, 1.0)), up: Quat.rotate(w.orientation, Quat.v3(0.0, 1.0, 0.0)) }
+  Quat.toMappedPose(w.position, w.orientation)
 
 let shapeOf = (f: Grip.Form): Scene.t =>
   match f with
@@ -51,7 +51,7 @@ let itemScene = (r: Row, it: Grip.Item): Scene.t =>
     if g < 0.0 then Color.rgb(0.9, 0.15, 0.15) else if g <= Grip.touchGap then Color.rgb(0.2, 0.85, 0.3) else Color.rgb(0.92, 0.92, 0.92) in
   Scene.group([
     Scene.group(solids |> List.map((s) => shapeOf(s.form) |> Scene.lit(Color.rgb(0.45, 0.5, 0.6)) |> Scene.atPose(mapped(s.at)))) |> Scene.opacity(0.4),
-    Scene.group(Hand.capsules |> List.map((c) => Hand.partScene(paint(c), Hand.partOf(posed, [c])) |> Scene.rotateY(180deg) |> Scene.translate(Quat.toVec3(root.position)))),
+    Scene.group(Hand.capsules |> List.map((c) => Hand.partScene(paint(c), Hand.partOf(posed, [c])) |> Scene.rotateY(180deg) |> Scene.translate(Point.toVec3(root.position)))),
     Scene.group(Grip.targetsOf(Hold.Right, it) |> List.map((p) => dot(p, Color.rgb(1.0, 0.85, 0.1)))),
   ])
 
