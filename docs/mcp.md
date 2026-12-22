@@ -204,7 +204,7 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 
 | Tool | What it does |
 | --- | --- |
-| `launch_game` | Spawn a game as a child on a free port and return its session id. The project comes from `dir` **or** from `files` — the whole project inline (see below). `entry` names the ROLE, for a project whose `functor.json` declares `entries` (`"server"`, `"client"`; default `client`, or the sole entry) — one session per role. `mode` is `hidden` (default) or `headless`. The response carries `protocol_version`; pass `discovery: true` for the full endpoint index. |
+| `launch_game` | Spawn a game as a child on a free port and return its session id. The project comes from `dir` **or** from `files` — the whole project inline (see below). `entry` names the ROLE, for a project whose `functor.json` declares `entries` (`"server"`, `"client"`; default `client`, or the sole entry) — one session per role. `mode` is `hidden` (default) or `headless`. `paused: true` starts the clock paused on frame 0; `tts` also pins it to that time before the call returns (see [Starting paused](#starting-paused)). The response carries `protocol_version`; pass `discovery: true` for the full endpoint index. |
 | `connect_game` | Attach to a runtime this server does **not** own (a human's `functor develop` on port 8077, someone else's `--debug-port`, or an adb-forwarded Quest). |
 | `app_context` | HTTP only. What the embedding app's user is looking at (view, file, session), as the app last supplied it — or `null` when none is set. See [`app_context`](#app_context). |
 | `show_view` / `present` | `--app-url` only. Show the user one view in the embedding app, or a walkthrough of steps. See [View tools](#view-tools---app-url). |
@@ -234,7 +234,7 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 | `pause` | Pin the clock (defaults to the current `tts`), so nothing advances on its own. |
 | `step` | Run 1–10,000 `frames` of finite positive `dts` each, **wait for them to land**, and return the fresh state. |
 | `step_all` | Step several sessions one round, strictly sequentially, in the order given — the multiplayer lockstep primitive. See [Running a multiplayer session](#running-a-multiplayer-session). |
-| `launch_session_group` | Launch every role of a multi-entry project at once, wired to each other by **this process** — no sockets. See [The coordinator: this process is the network](#the-coordinator-this-process-is-the-network). |
+| `launch_session_group` | Launch every role of a multi-entry project at once, wired to each other by **this process** — no sockets. `paused` / `tts` start every role as `launch_game`'s do. See [The coordinator: this process is the network](#the-coordinator-this-process-is-the-network). |
 | `resume` | Follow wall-clock time again. |
 | `send_input` | Inject one `POST /input` command verbatim — key, mouse move/wheel/button, `ui_event`, or an `xr` sample. |
 | `rewind` | Restore model + physics to a recorded frame, as `get_state` numbers `frame` (it pins the clock first, as `/rewind` requires). |
@@ -491,6 +491,27 @@ stop_game  { "session": "s1" }
 Nothing advanced between the click and the step, and `step` returned only once
 the step had actually run — so `model.count` is the click's effect, not a
 sample of a still-moving game.
+
+### Starting paused
+
+`pause` after a launch races the game's first ticks, so the model it freezes
+depends on timing. `paused: true` launches with the runtime's `--paused`
+instead: `init` and its zero-time bootstrap step run, then nothing advances
+until `step` or `resume`. Every such launch shows the same frame-0 model, and
+`get_state` reports `frame: 0` with `clock.paused_by: "start"`.
+
+```jsonc
+launch_game { "dir": "examples/counter", "mode": "headless", "tts": 2.5 }
+// → {"session":"s1",…,"paused":true}
+get_state   { "session": "s1" }   // → {"frame":0,"tts":2.5,"clock":{"paused":true,"paused_by":"start",…},…}
+```
+
+`tts` pins that paused clock to a game time (seconds, 0 or more) before the
+launch returns, so the first `step` and every later draw run from it; the
+bootstrap step, and any frame drawn before the pin, ran at 0. It
+implies `paused` (a running clock would tick before the pin landed), and
+`paused: false` with it is an error. `launch_session_group` takes both, for
+every role.
 
 ## Running a multiplayer session
 

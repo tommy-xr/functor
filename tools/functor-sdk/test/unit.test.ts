@@ -15,6 +15,7 @@ import {
   stepAll,
   waitFor,
 } from "../src/index.js";
+import { runtimeFlags } from "../src/server.js";
 
 // Pure unit tests — no runtime required, always run.
 
@@ -631,4 +632,17 @@ test("parseListeningPort reads the runtime's listening line, nothing else", () =
     undefined,
   );
   assert.equal(parseListeningPort("[debug-server] listening on http://127.0.0.1"), undefined);
+});
+
+test("runtimeFlags: hidden by default, paused on request, tts implies paused", () => {
+  assert.deepEqual(runtimeFlags({}), ["--hidden"]);
+  assert.deepEqual(runtimeFlags({ headless: true }), ["--headless"]);
+  assert.deepEqual(runtimeFlags({ visible: true }), []);
+  assert.deepEqual(runtimeFlags({ headless: true, paused: true }), ["--headless", "--paused"]);
+  assert.deepEqual(runtimeFlags({ tts: 2.5 }), ["--hidden", "--paused"]);
+  assert.throws(() => runtimeFlags({ tts: 2.5, paused: false }), /needs paused: true/);
+  assert.throws(() => runtimeFlags({ headless: true, visible: true }), /mutually exclusive/);
+  for (const tts of [-1, 1e40]) {
+    assert.throws(() => runtimeFlags({ tts }), /0 or more/);
+  }
 });

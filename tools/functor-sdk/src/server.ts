@@ -176,6 +176,35 @@ export function formatCrashOutput(logLines: string[]): string {
   return logLines.slice(start).slice(0, MAX_ERROR_LOG_LINES).join("\n");
 }
 
+/** The runner flags for a launch's window mode and start clock. `tts` implies
+ * `--paused`: a running clock would tick before the pin landed. */
+export function runtimeFlags(
+  options: Pick<LaunchOptions, "headless" | "visible" | "paused" | "tts">,
+): string[] {
+  if (options.headless && options.visible) {
+    throw new Error("headless and visible are mutually exclusive");
+  }
+  // The runtime's clock is an f32: 1e40 would pin it to infinity.
+  if (options.tts !== undefined && !(options.tts >= 0 && Number.isFinite(Math.fround(options.tts)))) {
+    throw new Error(`tts must be a game time in seconds, 0 or more (got ${options.tts})`);
+  }
+  if (options.tts !== undefined && options.paused === false) {
+    throw new Error("tts pins a paused clock, so it needs paused: true (or paused omitted)");
+  }
+  const flags: string[] = [];
+  if (options.headless) {
+    flags.push("--headless");
+  } else if (!options.visible) {
+    // Hidden by default: the window keeps its GL context (capture() works)
+    // but is never shown and never steals focus or the cursor.
+    flags.push("--hidden");
+  }
+  if (options.paused || options.tts !== undefined) {
+    flags.push("--paused");
+  }
+  return flags;
+}
+
 /** A {@link FunctorClient} whose `functor` process is owned by the SDK.
  *
  * Supports `await using` for automatic shutdown:
@@ -241,9 +270,7 @@ export class FunctorRunner extends FunctorClient implements AsyncDisposable {
 
     const runnerBin =
       options.runnerBin ?? join(repoRoot, "target", "debug", runnerExe());
-    if (options.headless && options.visible) {
-      throw new Error("headless and visible are mutually exclusive");
-    }
+    const flags = runtimeFlags(options);
     // The game is an `.fun` source; `functor run native` reads the entry from
     // the project's functor.json (which the sample games set to game.fun).
     const gamePath = isAbsolute(options.functorLangPath)
@@ -299,14 +326,8 @@ export class FunctorRunner extends FunctorClient implements AsyncDisposable {
       "--",
       "--debug-port",
       String(port),
+      ...flags,
     ];
-    if (options.headless) {
-      runnerArgs.push("--headless");
-    } else if (!options.visible) {
-      // Hidden by default: the window keeps its GL context (capture() works)
-      // but is never shown and never steals focus or the cursor.
-      runnerArgs.push("--hidden");
-    }
 
     const logLines: string[] = [];
     const child = spawn(runnerBin, runnerArgs, {
@@ -374,6 +395,9 @@ export class FunctorRunner extends FunctorClient implements AsyncDisposable {
         spawnErrorRef,
       );
       await runner.waitUntilReady(Math.max(1, deadline - Date.now()));
+      // Requests are serviced after a frame's step, so this lands after the
+      // zero-time bootstrap and the next step runs from `tts`.
+      if (options.tts !== undefined) await runner.pause(options.tts);
       return runner;
     } catch (error) {
       // Covers both phases: runner.shutdown() is shutdownChild(child), so the

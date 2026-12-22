@@ -1244,6 +1244,15 @@ pub struct LaunchArgs {
     /// part a caller acts on; the index is the same ~2 KB on every launch, and
     /// `GET /` on the session's url serves it at any time.
     pub discovery: Option<bool>,
+    /// Start with the clock paused on frame 0 (default false): `init` and its
+    /// zero-time bootstrap step run, and nothing advances until `step` or
+    /// `resume`, so repeated launches show the same first model.
+    pub paused: Option<bool>,
+    /// Pin the paused clock to this game time (seconds) before launch
+    /// returns, so the first `step` runs from it. Implies `paused` (a running
+    /// clock would tick before the pin); `paused: false` with it is an error.
+    /// `init`'s bootstrap step, and any draw before the pin, run at 0.
+    pub tts: Option<f64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1311,6 +1320,12 @@ pub struct LaunchGroupArgs {
     /// creates no GL context at all; `"hidden"` renders into an invisible
     /// window so `capture_frame` returns pixels.
     pub mode: Option<String>,
+    /// Start every role paused on frame 0 (default false), as `launch_game`'s
+    /// `paused`.
+    pub paused: Option<bool>,
+    /// Pin every role's paused clock to this game time before launch returns,
+    /// as `launch_game`'s `tts`. Implies `paused`.
+    pub tts: Option<f64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1554,6 +1569,7 @@ or \"headless\" (no GL, no capture)"
                 ))
             }
         };
+        let clock = resolve!(launch_clock(args.paused, args.tts));
         // Exactly one source of game source: a project already on disk, or the
         // whole project inline. The inline form is written to a scratch
         // directory this server owns and then launched like any other, so the
@@ -1588,7 +1604,7 @@ files writes the inline project to a scratch directory this server owns",
         // below fails on it with the runtime's own message.
         let manifest = std::fs::read_to_string(dir.join("functor.json")).ok();
         let spawned = resolve!(
-            self.spawn_runtime(&dir, args.entry.as_deref(), mode_flag, scratch, manifest, false)
+            self.spawn_runtime(&dir, args.entry.as_deref(), mode_flag, clock, scratch, manifest, false)
                 .await
         );
         let (id, url, port, discovery) = (
@@ -1602,6 +1618,7 @@ files writes the inline project to a scratch directory this server owns",
             "url": url,
             "port": port,
             "mode": mode,
+            "paused": clock.paused,
             "owned": true,
             "dir": absolute(&dir),
             "protocol_version": discovery.get("protocol_version").cloned().unwrap_or(Value::Null),
@@ -1655,6 +1672,7 @@ files writes the inline project to a scratch directory this server owns",
                 ))
             }
         };
+        let clock = resolve!(launch_clock(args.paused, args.tts));
         let dir = std::path::PathBuf::from(&args.dir);
         let manifest_text = resolve!(std::fs::read_to_string(dir.join("functor.json")).map_err(
             |error| format!("cannot read {}/functor.json: {error}", absolute(&dir))
@@ -1676,6 +1694,7 @@ files writes the inline project to a scratch directory this server owns",
                     &dir,
                     Some(role),
                     mode_flag,
+                    clock,
                     None,
                     Some(manifest_text.clone()),
                     true,
@@ -1732,6 +1751,7 @@ may still be running, and this server no longer tracks them.",
                 "group": group_id,
                 "dir": absolute(&dir),
                 "mode": mode,
+                "paused": clock.paused,
                 "transport": "embedder (this process is the network; no sockets)",
                 "sessions": members
                     .iter()
@@ -2784,6 +2804,7 @@ impl FunctorMcp {
         dir: &Path,
         entry: Option<&str>,
         mode_flag: &str,
+        clock: LaunchClock,
         scratch: Option<ScratchDir>,
         manifest: Option<String>,
         embedder_net: bool,
@@ -2800,20 +2821,8 @@ impl FunctorMcp {
         // The HTTP bearer token is this server's secret, not its children's.
         command.env_remove(super::mcp_http::TOKEN_ENV);
         command.env_remove(super::mcp_app::APP_TOKEN_ENV);
-        command.arg("-d").arg(dir);
-        if let Some(entry) = entry {
-            command.arg("--entry").arg(entry);
-        }
         command
-            .args(["run", "native", "--debug-port"])
-            .arg(port.to_string())
-            .arg(mode_flag);
-        if embedder_net {
-            // The runner arg the CLI forwards verbatim: no socket is opened,
-            // and the drained ConnCommands wait for `GET /net/outbound`.
-            command.args(["--net-transport", "embedder"]);
-        }
-        command
+            .args(runtime_args(dir, entry, port, mode_flag, clock.paused, embedder_net))
             // stdout is this server's JSON-RPC channel — a child must never
             // inherit it, or its logs would corrupt the protocol stream.
             .stdin(std::process::Stdio::null())
@@ -2838,7 +2847,20 @@ impl FunctorMcp {
         }
 
         let url = format!("http://127.0.0.1:{port}");
-        let discovery = match self.await_runtime(&url, &mut child).await {
+        let ready = async {
+            let discovery = self.await_runtime(&url, &mut child).await?;
+            // Pinned while still paused, before anyone else can reach the
+            // session: the runtime services requests only after a frame's
+            // step, so the bootstrap has run at 0 and the next step runs from
+            // `tts`, however soon this lands.
+            if let Some(tts) = clock.tts {
+                self.pin(&url, Some(tts))
+                    .await
+                    .map_err(|error| format!("could not pin the launch clock to tts {tts}: {error}"))?;
+            }
+            Ok::<_, String>(discovery)
+        };
+        let discovery = match ready.await {
             Ok(discovery) => discovery,
             Err(message) => {
                 let _ = child.start_kill();
@@ -5777,6 +5799,62 @@ fn pinning(mut command: Value) -> String {
     command.to_string()
 }
 
+/// How a launched runtime's clock starts: `--paused` on frame 0, and the time
+/// to pin it to before the launch returns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LaunchClock {
+    paused: bool,
+    tts: Option<f64>,
+}
+
+/// A launch's `paused` / `tts`. `tts` implies paused: on a running clock the
+/// game would tick on wall-clock time before the pin landed, so which state
+/// the pin froze would be a race.
+fn launch_clock(paused: Option<bool>, tts: Option<f64>) -> Result<LaunchClock, String> {
+    // The runtime's clock is an f32: `1e40` would pin it to infinity.
+    if let Some(tts) = tts.filter(|&tts| !(tts >= 0.0 && (tts as f32).is_finite())) {
+        return Err(format!("tts must be a game time in seconds, 0 or more (got {tts})"));
+    }
+    if tts.is_some() && paused == Some(false) {
+        return Err(
+            "tts pins a paused clock, so it needs paused: true (or paused omitted): a running \
+clock would tick before the pin landed"
+                .to_string(),
+        );
+    }
+    Ok(LaunchClock {
+        paused: paused.unwrap_or(false) || tts.is_some(),
+        tts,
+    })
+}
+
+/// The CLI arguments that run one runtime child: the project, its role, and
+/// the runner flags the CLI forwards verbatim after `run native`.
+fn runtime_args(
+    dir: &Path,
+    entry: Option<&str>,
+    port: u16,
+    mode_flag: &str,
+    paused: bool,
+    embedder_net: bool,
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec!["-d".into(), dir.into()];
+    if let Some(entry) = entry {
+        args.extend(["--entry".into(), entry.into()]);
+    }
+    args.extend(["run", "native", "--debug-port"].map(Into::into));
+    args.extend([port.to_string().into(), mode_flag.into()]);
+    if paused {
+        args.push("--paused".into());
+    }
+    if embedder_net {
+        // No socket is opened; the drained ConnCommands wait for
+        // `GET /net/outbound`.
+        args.extend(["--net-transport", "embedder"].map(Into::into));
+    }
+    args
+}
+
 /// The runtime's current time, from a `/state` document. Never defaulted: a
 /// silent 0.0 would pin a paused game (or a rewind) to the start of time.
 fn tts_of(state: &Value) -> Result<f64, String> {
@@ -8066,5 +8144,52 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("ended before stepUntil finished"));
+    }
+
+    #[test]
+    fn launch_clock_defaults_to_running_and_tts_implies_paused() {
+        use super::{launch_clock, LaunchClock};
+        let running = LaunchClock { paused: false, tts: None };
+        assert_eq!(launch_clock(None, None), Ok(running));
+        assert_eq!(launch_clock(Some(false), None), Ok(running));
+        assert_eq!(
+            launch_clock(Some(true), None),
+            Ok(LaunchClock { paused: true, tts: None })
+        );
+        let pinned = LaunchClock { paused: true, tts: Some(2.5) };
+        assert_eq!(launch_clock(None, Some(2.5)), Ok(pinned));
+        assert_eq!(launch_clock(Some(true), Some(2.5)), Ok(pinned));
+        let refused = launch_clock(Some(false), Some(2.5)).unwrap_err();
+        assert!(refused.contains("paused: true"), "{refused}");
+        for bad in [-1.0, 1e40] {
+            let refused = launch_clock(None, Some(bad)).unwrap_err();
+            assert!(refused.contains("0 or more"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn runtime_args_pass_paused_to_the_runner() {
+        use super::runtime_args;
+        let args = |paused, embedder_net| -> Vec<String> {
+            runtime_args(
+                std::path::Path::new("/game"),
+                Some("server"),
+                4100,
+                "--headless",
+                paused,
+                embedder_net,
+            )
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect()
+        };
+        assert_eq!(
+            args(false, false),
+            ["-d", "/game", "--entry", "server", "run", "native", "--debug-port", "4100", "--headless"]
+        );
+        assert_eq!(
+            args(true, true)[8..],
+            ["--headless", "--paused", "--net-transport", "embedder"]
+        );
     }
 }
