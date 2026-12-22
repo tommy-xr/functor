@@ -1,27 +1,34 @@
 //! The caption under a failure's GIF: which part of `invariant` was false,
 //! its two sides, and the model fields the failing step changed.
 
+use std::rc::Rc;
+
 use functor_lang::Value;
 
+use crate::functor_lang_producer::bounded_display;
 use crate::link_overlay::{Shape, CYAN, PINK, WHITE};
 use crate::overlay_font::{self, Style};
 
 /// Changed fields shown; the rest are counted.
 const FIELDS: usize = 4;
-/// Characters of one value.
-const VALUE_CHARS: usize = 32;
+/// Bytes of one value.
+const VALUE_BYTES: usize = 32;
+/// Values compared before the walk stops, for a huge model.
+const COMPARED: usize = 20_000;
 
 /// Pixels.
 const MARGIN: f32 = 12.0;
 const TEXT: f32 = 10.0;
 const GAP: f32 = 8.0;
 
+/// The false operand of `invariant`'s `&&`s, as written, and its sides when
+/// it is a comparison (`15 > 15`).
+pub type Condition = (String, Option<String>);
+
 /// What a failing step shows of its cause; both empty when unknown.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FailureDetails {
-    /// The false operand of `invariant`'s `&&`s, as written, and its sides
-    /// when it is a comparison (`15 > 15`).
-    pub condition: Option<(String, Option<String>)>,
+    pub condition: Option<Condition>,
     /// `path: before → after`, those the condition names first.
     pub changed: Vec<String>,
 }
@@ -41,7 +48,7 @@ pub fn layout(frame: u64, message: &str, details: &FailureDetails, width: u32) -
         Some((condition, sides)) => {
             add(condition, WHITE, Style::REGULAR, 2);
             if let Some(sides) = sides {
-                add(&format!("{sides} is false"), CYAN, Style::REGULAR, 1);
+                add(&format!("{sides} is false"), CYAN, Style::REGULAR, 2);
             }
         }
         None => {
@@ -67,61 +74,130 @@ pub fn layout(frame: u64, message: &str, details: &FailureDetails, width: u32) -
     (shapes.collect(), height as u32)
 }
 
-/// The fields that differ between two models, as `path: before → after`,
-/// those whose last name `condition` mentions first.
+/// A false comparison's sides, each cut short so both and the operator show.
+pub fn compared((lhs, op, rhs): (Value, &'static str, Value)) -> String {
+    format!("{} {op} {}", bounded_display(&lhs, VALUE_BYTES), bounded_display(&rhs, VALUE_BYTES))
+}
+
+/// The fields that differ between two models, as `path: before → after`:
+/// first those `condition` reads (`m.piece.y` for `piece.y`), then those it
+/// shares a name with, then the rest, each in the model's order.
 pub fn changed_fields(before: &Value, after: &Value, condition: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    walk(String::new(), before, after, &mut found);
-    let words: Vec<&str> =
-        condition.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
-    // Stable: otherwise in the model's order.
+    let mut found = differences(before, after);
+    let words: Vec<&str> = names(condition).collect();
     found.sort_by_key(|(path, _)| {
-        let name = path.rsplit('.').next().unwrap_or(path);
-        !words.contains(&name.split('[').next().unwrap_or(name))
+        if !names(path).any(|name| words.contains(&name)) {
+            2
+        } else if !condition.contains(&format!(".{path}")) {
+            1
+        } else {
+            0
+        }
     });
     found.into_iter().map(|(path, change)| format!("{path}: {change}")).collect()
 }
 
-fn walk(path: String, before: &Value, after: &Value, found: &mut Vec<(String, String)>) {
-    let items = |list: &[Value], other: &[Value], found: &mut Vec<_>| {
-        for (index, (before, after)) in list.iter().zip(other).enumerate() {
-            walk(format!("{path}[{index}]"), before, after, found);
+fn names(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|name| !name.is_empty())
+}
+
+/// Every `(path, change)`, in the model's order. A work list, not recursion:
+/// a model may nest deeper than the stack.
+fn differences(before: &Value, after: &Value) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut pending = vec![(String::new(), before, after)];
+    for _ in 0..COMPARED {
+        let Some((path, before, after)) = pending.pop() else { break };
+        let mut inner = Vec::new();
+        let mut pair = |before, after, name: &dyn Fn() -> String| {
+            if !same(before, after) {
+                inner.push((name(), before, after));
+            }
+        };
+        let field = |name: &str| if path.is_empty() { name.into() } else { format!("{path}.{name}") };
+        let change = match (before, after) {
+            (Value::Record(a), Value::Record(b))
+                if a.iter().map(|f| &f.0).eq(b.iter().map(|f| &f.0)) =>
+            {
+                for ((name, a), (_, b)) in a.iter().zip(b.iter()) {
+                    pair(a, b, &|| field(name));
+                }
+                None
+            }
+            (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b))
+                if a.len() == b.len() =>
+            {
+                for (index, (a, b)) in a.iter().zip(b.iter()).enumerate() {
+                    pair(a, b, &|| format!("{path}[{index}]"));
+                }
+                None
+            }
+            (Value::Variant { ctor, args: a }, Value::Variant { ctor: other, args: b })
+                if ctor == other && a.len() == b.len() =>
+            {
+                // `Option.Some` reads as `Some`.
+                let name = ctor.rsplit('.').next().unwrap_or(ctor);
+                for (index, (a, b)) in a.iter().zip(b.iter()).enumerate() {
+                    pair(a, b, &|| format!("{}[{index}]", field(name)));
+                }
+                None
+            }
+            (Value::Map(a), Value::Map(b)) if a.iter().map(|e| &e.0).eq(b.iter().map(|e| &e.0)) => {
+                for ((key, a), (_, b)) in a.iter().zip(b.iter()) {
+                    pair(a, b, &|| format!("{path}[{key}]"));
+                }
+                None
+            }
+            (Value::List(a), Value::List(b)) => Some(format!("{} → {} items", a.len(), b.len())),
+            (Value::Map(a), Value::Map(b)) if a.len() != b.len() => {
+                Some(format!("{} → {} entries", a.len(), b.len()))
+            }
+            _ => leaf_change(before, after),
+        };
+        // The last goes on first, so they come off in order.
+        pending.extend(inner.into_iter().rev());
+        if let Some(change) = change {
+            found.push((if path.is_empty() { "model".into() } else { path }, change));
         }
-    };
+    }
+    found
+}
+
+/// Whether two values are equal at a glance: one shared, or equal scalars.
+fn same(before: &Value, after: &Value) -> bool {
     match (before, after) {
-        (Value::Record(a), Value::Record(b)) if a.iter().map(|f| &f.0).eq(b.iter().map(|f| &f.0)) => {
-            for ((name, before), (_, after)) in a.iter().zip(b.iter()) {
-                let path = if path.is_empty() { name.clone() } else { format!("{path}.{name}") };
-                walk(path, before, after, found);
-            }
-        }
-        (Value::List(a), Value::List(b)) if a.len() == b.len() => items(a, b, found),
-        (Value::Tuple(a), Value::Tuple(b)) if a.len() == b.len() => items(a, b, found),
-        (Value::List(a), Value::List(b)) => {
-            found.push((path, format!("{} → {} items", a.len(), b.len())))
-        }
-        _ => {
-            let (long_a, long_b) = (before.to_string(), after.to_string());
-            if long_a == long_b {
-                return;
-            }
-            let (a, b) = (short(before, &long_a), short(after, &long_b));
-            // Too close to tell apart rounded: in full.
-            let change =
-                if a == b { format!("{long_a} → {long_b}") } else { format!("{a} → {b}") };
-            let path = if path.is_empty() { "model".to_string() } else { path };
-            found.push((path, change));
-        }
+        (Value::Number(a), Value::Number(b)) => a == b || (a.is_nan() && b.is_nan()),
+        (Value::String(a), Value::String(b)) => a == b,
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => Rc::ptr_eq(a, b),
+        (Value::Record(a), Value::Record(b)) => Rc::ptr_eq(a, b),
+        (Value::Map(a), Value::Map(b)) => a.root_ptr() == b.root_ptr(),
+        _ => false,
     }
 }
 
-fn short(value: &Value, long: &str) -> String {
+/// `before → after`; `None` for two that print alike and can't be compared,
+/// as functions can't.
+fn leaf_change(before: &Value, after: &Value) -> Option<String> {
+    if same(before, after) {
+        return None;
+    }
+    let (a, b) = (short(before), short(after));
+    if a != b {
+        return Some(format!("{a} → {b}"));
+    }
+    match (before, after) {
+        // Too close to tell apart rounded: in full.
+        (Value::Number(a), Value::Number(b)) => Some(format!("{a} → {b}")),
+        // Alike only as far as they are shown.
+        _ => a.ends_with('…').then(|| "changed".into()),
+    }
+}
+
+fn short(value: &Value) -> String {
     match value {
         Value::Number(n) if n.fract() != 0.0 && n.abs() >= 0.001 => format!("{n:.3}"),
-        _ => match long.char_indices().nth(VALUE_CHARS) {
-            Some((end, _)) => format!("{}…", &long[..end]),
-            None => long.to_string(),
-        },
+        _ => bounded_display(value, VALUE_BYTES),
     }
 }
 
@@ -150,6 +226,44 @@ mod tests {
             ["piece.y: 16 → 15", "t: 0.100 → 0.117", "board[1]: 2 → 5", "log: 1 → 0 items"]
         );
         assert!(changed_fields(&before, &before, "").is_empty());
+    }
+
+    #[test]
+    fn changed_fields_look_inside_maps_and_variants() {
+        let model = |hp: f64, rows: f64, name: &str| {
+            let entries: Vec<String> = (0..40)
+                .map(|n| format!("({n}.0, {:?})", if n == 30 { hp } else { 100.0 }))
+                .collect();
+            let entries = entries.join(", ");
+            value(&format!(
+                "{{ hp: Map.fromList([{entries}]), phase: Option.Some((\"{name}\", {rows:?})), f: (x) => x }}"
+            ))
+        };
+        let long = "a".repeat(60);
+        assert_eq!(
+            changed_fields(&model(42.5, 1.0, &long), &model(41.5, 2.0, &format!("{long}b")), ""),
+            ["hp[30]: 42.500 → 41.500", "phase.Some[0][0]: changed", "phase.Some[0][1]: 1 → 2"]
+        );
+        assert_eq!(
+            changed_fields(&value("Map.fromList([(1.0, 1.0)])"), &value("Map.empty"), ""),
+            ["model: 1 → 0 entries"]
+        );
+    }
+
+    #[test]
+    fn the_field_the_condition_reads_comes_before_its_namesakes() {
+        let model = |y: f64| value(&format!("{{ enemies: [{{ y: {y:?} }}], other: {y:?}, player: {{ y: {y:?} }} }}"));
+        assert_eq!(
+            changed_fields(&model(1.0), &model(0.0), "m.player.y > 0.0"),
+            ["player.y: 1 → 0", "enemies[0].y: 1 → 0", "other: 1 → 0"]
+        );
+    }
+
+    #[test]
+    fn a_long_side_leaves_room_for_the_other() {
+        let long = value(&format!("[{}]", vec!["1.0"; 200].join(", ")));
+        let text = compared((long, "==", value("[2.0]")));
+        assert!(text.len() < 50 && text.ends_with("… == [2]"), "{text}");
     }
 
     #[test]

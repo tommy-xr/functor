@@ -596,11 +596,10 @@ pub struct FailedCompare {
 }
 
 /// The false part of a predicate ([`Session::failed_condition`]).
-#[derive(Debug)]
 pub struct FailedCondition {
     pub span: Span,
-    /// Its two sides, when it is a comparison.
-    pub compare: Option<FailedCompare>,
+    /// Its left side, operator and right side, when it is a comparison.
+    pub sides: Option<(Value, &'static str, Value)>,
 }
 
 /// Evaluate a module's `expect` tests: top-level defs load first (exactly as
@@ -1049,25 +1048,27 @@ impl Session {
             env = env.bind(param.binding, arg);
         }
         let mut interp = self.interp(host, None);
-        let mut expr = closure.body.as_ref();
-        loop {
+        // Operands left to right, each evaluated once.
+        let mut pending = vec![(closure.body.as_ref(), env)];
+        while let Some((expr, env)) = pending.pop() {
             match &expr.kind {
                 ExprKind::Let { binding, mutable: false, value, body, .. } => {
                     let value = interp.eval(value, &env).ok()?;
-                    env = env.bind(*binding, value);
-                    expr = body;
+                    pending.push((body, env.bind(*binding, value)));
                 }
                 ExprKind::Logical { op: crate::ast::LogicalOp::And, lhs, rhs } => {
-                    let held = as_bool(&interp.eval(lhs, &env).ok()?, lhs.span).ok()?;
-                    expr = if held { rhs } else { lhs };
+                    pending.push((rhs, env.clone()));
+                    pending.push((lhs, env));
                 }
-                _ => break,
+                _ => {
+                    let (held, sides) = interp.eval_predicate(expr, &env).ok()?;
+                    if !held {
+                        return Some(FailedCondition { span: expr.span, sides });
+                    }
+                }
             }
         }
-        match interp.eval_expect_body(expr, &env) {
-            ExpectOutcome::Fail(compare) => Some(FailedCondition { span: expr.span, compare }),
-            _ => None,
-        }
+        None
     }
 
     /// Apply a function VALUE (a closure the host is holding — e.g. an
@@ -1080,22 +1081,8 @@ impl Session {
         label: &str,
         host: &mut dyn Host,
     ) -> Result<Value, RunError> {
-        let mut interp = Interp {
-            globals: self.globals.clone(),
-            mut_slots: HashMap::new(),
-            trace: Vec::new(),
-            tracing: Tracing::Off,
-            recorder: None,
-            depth: 0,
-            call_depth: 0,
-            fuel: None,
-            cancel: None,
-            brand_ops: self.brand_ops.clone(),
-            brand_ops_complete: true,
-            constants: HashMap::default(),
-            host,
-        };
-        interp.call(callee, args, Label::Text(label), Span::new(0, 0), None)
+        self.interp(host, None)
+            .call(callee, args, Label::Text(label), Span::new(0, 0), None)
     }
 
     /// Like [`Self::call`], but with the binding-site recorder armed: returns
@@ -1115,21 +1102,8 @@ impl Session {
             message: format!("no top-level `let {name}` in the module"),
             span: Span::new(0, 0),
         })?;
-        let mut interp = Interp {
-            globals: self.globals.clone(),
-            mut_slots: HashMap::new(),
-            trace: Vec::new(),
-            tracing: Tracing::Off,
-            recorder: Some(Recorder::new(true)),
-            depth: 0,
-            call_depth: 0,
-            fuel: None,
-            cancel: None,
-            brand_ops: self.brand_ops.clone(),
-            brand_ops_complete: true,
-            constants: HashMap::default(),
-            host,
-        };
+        let mut interp = self.interp(host, None);
+        interp.recorder = Some(Recorder::new(true));
         let result = interp.call(callee, args, Label::Text(name), Span::new(0, 0), None)?;
         let recorder = interp.recorder.expect("armed above");
         let coverage = recorder.coverage_sorted();
@@ -1159,21 +1133,8 @@ impl Session {
             message: format!("no top-level `let {name}` in the module"),
             span: Span::new(0, 0),
         })?;
-        let mut interp = Interp {
-            globals: self.globals.clone(),
-            mut_slots: HashMap::new(),
-            trace: Vec::new(),
-            tracing: Tracing::Off,
-            recorder: Some(Recorder::new(false)),
-            depth: 0,
-            call_depth: 0,
-            fuel: None,
-            cancel: None,
-            brand_ops: self.brand_ops.clone(),
-            brand_ops_complete: true,
-            constants: HashMap::default(),
-            host,
-        };
+        let mut interp = self.interp(host, None);
+        interp.recorder = Some(Recorder::new(false));
         let result = interp.call(callee, args, Label::Text(name), Span::new(0, 0), None)?;
         let recorder = interp.recorder.expect("armed above");
         Ok((result, recorder.coverage_sorted()))
@@ -1521,6 +1482,23 @@ combinations — draw from a Gen.t for the larger domains instead"
     /// Evaluate an expect's bool body in `env`, decomposing a top-level
     /// comparison so a failure reports both sides.
     fn eval_expect_body(&mut self, body: &Expr, env: &Env) -> ExpectOutcome {
+        match self.eval_predicate(body, env) {
+            Ok((true, _)) => ExpectOutcome::Pass,
+            Ok((false, sides)) => ExpectOutcome::Fail(sides.map(|(lhs, op, rhs)| FailedCompare {
+                op,
+                lhs: lhs.to_string(),
+                rhs: rhs.to_string(),
+            })),
+            Err(e) => ExpectOutcome::Error(e),
+        }
+    }
+
+    /// Whether `body` holds, and its two sides when it is a comparison.
+    fn eval_predicate(
+        &mut self,
+        body: &Expr,
+        env: &Env,
+    ) -> Result<(bool, Option<(Value, &'static str, Value)>), RunError> {
         use crate::ast::BinOp;
         if let ExprKind::Binary {
             op:
@@ -1534,37 +1512,21 @@ combinations — draw from a Gen.t for the larger domains instead"
             rhs,
         } = &body.kind
         {
-            let l = match self.eval(lhs, env) {
-                Ok(v) => v,
-                Err(e) => return ExpectOutcome::Error(e),
-            };
-            let r = match self.eval(rhs, env) {
-                Ok(v) => v,
-                Err(e) => return ExpectOutcome::Error(e),
-            };
-            return match self.binary_op(*op, l.clone(), r.clone(), body.span) {
-                Ok(Value::Bool(true)) => ExpectOutcome::Pass,
-                // Comparisons only produce bools, so anything else is false.
-                Ok(_) => ExpectOutcome::Fail(Some(FailedCompare {
-                    op: op.symbol(),
-                    lhs: l.to_string(),
-                    rhs: r.to_string(),
-                })),
-                // e.g. `==` on functions — a runtime error, not a plain fail.
-                Err(e) => ExpectOutcome::Error(e),
-            };
+            let l = self.eval(lhs, env)?;
+            let r = self.eval(rhs, env)?;
+            // Comparisons only produce bools; `==` on functions is an error.
+            let held = self.binary_op(*op, l.clone(), r.clone(), body.span)?;
+            return Ok((matches!(held, Value::Bool(true)), Some((l, op.symbol(), r))));
         }
-        match self.eval(body, env) {
-            Ok(Value::Bool(true)) => ExpectOutcome::Pass,
-            Ok(Value::Bool(false)) => ExpectOutcome::Fail(None),
-            Ok(other) => ExpectOutcome::Error(RunError {
+        match self.eval(body, env)? {
+            Value::Bool(held) => Ok((held, None)),
+            other => Err(RunError {
                 message: format!(
                     "an `expect` must evaluate to a bool, got {other} — write a comparison \
 (`expect actual == expected`)"
                 ),
                 span: body.span,
             }),
-            Err(e) => ExpectOutcome::Error(e),
         }
     }
 

@@ -1703,8 +1703,6 @@ impl Game for FunctorLangGame {
         frame: u64,
     ) -> functor_runtime_common::failure_caption::FailureDetails {
         functor_runtime_common::functor_lang_producer::failure_details(
-            &self.session,
-            &self.names,
             &self.recorder,
             &self.reporter,
             frame,

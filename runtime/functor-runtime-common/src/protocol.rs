@@ -623,8 +623,8 @@ pub trait GameProducer {
         Vec::new()
     }
 
-    /// Why the model recorded in scene frame `frame` fails `invariant`, and
-    /// what that step changed.
+    /// The condition behind the latest `invariant` failure, and what the step
+    /// recorded as scene frame `frame` changed.
     fn failure_details(&self, _frame: u64) -> crate::failure_caption::FailureDetails {
         Default::default()
     }

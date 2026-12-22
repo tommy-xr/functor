@@ -741,7 +741,7 @@ fn failed_condition_finds_the_false_operand() {
             .global("m")
             .unwrap();
         session.failed_condition(name, vec![model], &mut NoHost).map(|failed| {
-            let sides = failed.compare.map(|c| format!("{} {} {}", c.lhs, c.op, c.rhs));
+            let sides = failed.sides.map(|(lhs, op, rhs)| format!("{lhs} {op} {rhs}"));
             (src[failed.span.start..failed.span.end].to_string(), sides)
         })
     };

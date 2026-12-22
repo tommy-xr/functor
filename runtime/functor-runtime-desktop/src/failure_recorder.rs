@@ -232,7 +232,8 @@ impl Recording {
     /// `None` with `unsent` still held: try again next pass. Otherwise the
     /// recording is over.
     fn advance(&mut self, size: (u32, u32), sim: &mut SimDriver) -> Option<(Frame, FrameTime)> {
-        if *self.size.get_or_insert(size) != size {
+        // A minimized window has no pixels.
+        if size.0 == 0 || size.1 == 0 || *self.size.get_or_insert(size) != size {
             self.unsent = None;
             return None;
         }
