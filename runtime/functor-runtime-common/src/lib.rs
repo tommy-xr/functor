@@ -106,6 +106,7 @@ pub mod nav;
 pub mod part_eval;
 pub mod net;
 pub mod physics;
+pub mod pick;
 pub mod protocol;
 pub mod link_overlay;
 pub mod link_panel;

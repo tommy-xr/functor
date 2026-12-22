@@ -1542,6 +1542,11 @@ desktop runtime's --headless/--debug-port path"
                 "the headset's view follows the wearer; POST /camera is desktop-only".to_string(),
             ));
         }
+        DebugRequest::Pick(_, response) => {
+            let _ = response.send(Err(
+                "the headset draws two views; POST /pick is desktop-only".to_string(),
+            ));
+        }
         DebugRequest::Preview(_, response) => {
             let _ = response.send(Err(
                 "the headset draws no extrapolation; POST /preview is desktop-only".to_string(),

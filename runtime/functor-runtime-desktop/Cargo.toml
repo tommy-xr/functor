@@ -128,6 +128,10 @@ name = "cast_shadows"
 harness = false
 
 [[test]]
+name = "pick"
+harness = false
+
+[[test]]
 name = "fog_sky"
 harness = false
 

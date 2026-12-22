@@ -555,6 +555,42 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             }
             respond_result(&mut stream, cors_origin, recv(resp_rx), "camera")
         }
+        ("POST", "/pick") => {
+            let command =
+                match parse_json::<debug_protocol::PickCommand>(&mut reader, content_length) {
+                    Ok(command) => command,
+                    Err(error) => {
+                        respond_text(
+                            &mut stream,
+                            cors_origin,
+                            400,
+                            "Bad Request",
+                            &format!("bad pick json: {error}"),
+                        );
+                        return Some(());
+                    }
+                };
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Pick(command, resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            match recv(resp_rx) {
+                Ok(Ok(pick)) => respond_bytes(
+                    &mut stream,
+                    cors_origin,
+                    200,
+                    "OK",
+                    "application/json",
+                    &serde_json::to_vec(&pick).unwrap_or_default(),
+                ),
+                refused => respond_result(
+                    &mut stream,
+                    cors_origin,
+                    refused.map(|r| r.map(|_| String::new())),
+                    "pick",
+                ),
+            }
+        }
         ("POST", "/preview") => {
             let command =
                 match parse_json::<debug_protocol::PreviewCommand>(&mut reader, content_length) {
