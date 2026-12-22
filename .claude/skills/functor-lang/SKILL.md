@@ -1524,9 +1524,9 @@ seeds the gusts and is not a body (reads/commands never see it). See
 
 **Shapes.** `Physics.box(w, h, d)` takes full extents (`Scene.cube() |>
 Scene.scaleXYZ(w, h, d)`), `Physics.sphere(r)` a radius, and
-`Physics.capsule(halfHeight, r)` / `Physics.cylinder(halfHeight, r)` a half
-length along the local Y axis plus a radius — the cylinder flat-capped, the
-same volume as `Scene.cylinder() |> Scene.scaleXYZ(2r, 2h, 2r)` (the unit
+`Physics.capsule(h, r)` / `Physics.cylinder(h, r)` a half-height along the
+local Y axis plus a radius. The cylinder is flat-capped, the same volume as
+`Scene.cylinder() |> Scene.scaleXYZ(2.0 * r, 2.0 * h, 2.0 * r)` (the unit
 `Scene.cylinder` is 1 tall, radius 0.5). Lay a cylinder on its side with
 `Physics.rotateX/Z`.
 

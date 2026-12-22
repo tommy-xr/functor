@@ -1,7 +1,7 @@
 //! `Shape::Cylinder` (`Physics.cylinder`): a flat-capped cylinder along the
 //! body's local Y axis, `2 * half_height` tall.
 
-use super::{Body, PhysicsScene, Shape, World};
+use super::{Body, PhysicsScene, Shape, SweepFilter, World};
 
 const GRAVITY: [f32; 3] = [0.0, -9.81, 0.0];
 
@@ -45,8 +45,8 @@ fn axis(q: [f32; 4]) -> [f32; 3] {
     [2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)]
 }
 
-/// A fixed cylinder is fused like a box: rays, sweeps and contacts still
-/// meet its declared geometry, and a ball comes to rest on its flat top at
+/// A fixed (fused) cylinder: rays, sweeps and contacts meet its declared
+/// geometry, and a ball comes to rest on its flat top at
 /// half-height + the ball's radius.
 #[test]
 fn a_ball_rests_on_a_fixed_cylinders_top() {
@@ -63,13 +63,22 @@ fn a_ball_rests_on_a_fixed_cylinders_top() {
     assert!((down.position[1] - 0.5).abs() < 1e-4, "{down:?}");
     let side = w.raycast([3.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 10.0).unwrap();
     assert!((side.position[0] - 1.0).abs() < 1e-4, "{side:?}");
-    // Round, not square: a ray past the radius at the corner misses.
-    assert!(w.raycast([0.8, 0.0, 3.0], [0.0, 0.0, -1.0], 2.3).is_none());
+    // Round, not square: a diagonal ray meets the side at the radius, not at
+    // a box's corner (1, 1).
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    let diagonal = w.raycast([3.0, 0.0, 3.0], [-s, 0.0, -s], 10.0).unwrap();
+    assert!((diagonal.position[0] - s).abs() < 1e-3, "{diagonal:?}");
 
     // A swept cylinder stops its half-height above the post's top.
     let hit = w.shape_cast(&cylinder(0.25, 0.1), [0.5, 3.0, 0.0], [0.0, -1.0, 0.0], 10.0, None);
     let hit = hit.expect("the sweep hits the post");
     assert!((hit.distance - 2.25).abs() < 1e-3, "{hit:?}");
+    // So does one moved between poses (`Physics.sweep`): 2.25 of a 3 m drop.
+    let at = |y| ([0.5, y, 0.0], [0.0, 0.0, 0.0, 1.0]);
+    let hit = w.sweep(&cylinder(0.25, 0.1), at(3.0), at(0.0), SweepFilter::Fixed);
+    let hit = hit.expect("the sweep hits the post");
+    assert_eq!(hit.tag, "post");
+    assert!((hit.fraction - 0.75).abs() < 1e-2, "{hit:?}");
 }
 
 /// Upright, a cylinder stands on its flat cap; on its side it rests at its

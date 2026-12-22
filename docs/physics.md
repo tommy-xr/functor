@@ -150,10 +150,11 @@ Body transforms are subject-last. `body |> Physics.rotateX(x) |>
 Physics.rotateY(y)` stores `qY * qX`: the outer pipe applies last in world
 space, matching the `Scene.rotate*` rule. Rotation is around the body's center
 and boxes use their local axes, so fixed ramps and rotating kinematic obstacles
-need no special shape. `Physics.cylinder(halfHeight, radius)` is a flat-capped
-cylinder along the body's local Y axis, parameterised like `Physics.capsule`;
-it covers the volume of `Scene.cylinder() |> Scene.scaleXYZ(2r, 2h, 2r)` (the
-unit `Scene.cylinder` is 1 tall, radius 0.5). Rotate the body to lay it on its
+need no special shape. `Physics.cylinder(h, r)` is a flat-capped cylinder of
+half-height `h` and radius `r` along the body's local Y axis, parameterised like
+`Physics.capsule`; it covers the volume of `Scene.cylinder() |>
+Scene.scaleXYZ(2.0 * r, 2.0 * h, 2.0 * r)` (the unit `Scene.cylinder` is 1
+tall, radius 0.5). Rotate the body to lay it on its
 side as a wheel or log. Angles are branded values—bare numbers are rejected.
 `Physics.heightfield` remains translation-only because `Scene.terrain`
 rendering cannot rotate; applying any `Physics.rotate*` modifier to one is a

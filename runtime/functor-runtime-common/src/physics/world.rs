@@ -4259,6 +4259,14 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_cylinder_is_fused() {
+        let post = Shape::Cylinder { half_height: 0.5, radius: 1.0 };
+        let mut w = World::new([0.0, -9.81, 0.0]);
+        w.reconcile(&PhysicsScene::create([0.0, -9.81, 0.0], vec![Body::fixed("post".into(), post)]));
+        assert_eq!((w.tags.len(), fused_bodies(&w)), (0, 1));
+    }
+
+    #[test]
     fn an_unchanged_group_is_skipped_by_identity() {
         let mut w = World::new([0.0, -9.81, 0.0]);
         let statics = group("statics", floor_tiles(1500));
