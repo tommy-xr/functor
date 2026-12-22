@@ -230,7 +230,8 @@ pub fn render(json: &str) -> Option<String> {
 }
 
 /// A capsule from a debug runtime's `GET /state`: its frame and game time,
-/// and the tracked head and controller grips when it reports xr input.
+/// the tracked head and controller grips when it reports xr input, and the
+/// game's `pointing_at` (only a `/state` with the model reports it).
 pub fn capsule_from_state(state: &serde_json::Value) -> Capsule {
     let nums = |v: &serde_json::Value| -> Option<Vec<f32>> {
         v.as_array()?
@@ -251,7 +252,7 @@ pub fn capsule_from_state(state: &serde_json::Value) -> Capsule {
         head: pose(&xr["head"]),
         left: pose(&xr["left"]["grip"]),
         right: pose(&xr["right"]["grip"]),
-        pointing_at: None,
+        pointing_at: state["pointing_at"].as_str().map(str::to_string),
         asked: None,
     }
 }
@@ -565,11 +566,23 @@ mod tests {
         assert_eq!(c.head.unwrap().position, [0.0, 1.6, 0.0]);
         assert_eq!(c.left, None);
         assert_eq!(c.right.unwrap().position, [0.2, 1.0, -0.3]);
+        assert_eq!(c.pointing_at, None, "the game named nothing");
+        let named = capsule_from_state(&serde_json::json!({"frame": 3, "pointing_at": "panel:tasks"}));
+        assert_eq!(named.pointing_at.as_deref(), Some("panel:tasks"));
         // A desktop game: no xr, so frame and time only.
         let flat = capsule_from_state(&serde_json::json!({"frame": 3, "tts": 0.05, "input": {}}));
         assert_eq!(
             render(&flat.to_json()).as_deref(),
             Some("at frame 3 (0.1 s in)")
+        );
+    }
+
+    /// A runtime's `pointingAt` answer fits a capsule uncut.
+    #[test]
+    fn the_runtime_cuts_pointing_at_to_the_capsules_cap() {
+        assert_eq!(
+            functor_runtime_common::functor_lang_producer::MAX_POINTING_AT,
+            functor_device_link::voice::MAX_POINTING_AT
         );
     }
 

@@ -701,7 +701,9 @@ value `config` doesn't use"
             config: names.config,
             loading: names.loading,
         };
-        Ok(functor_lang::reads::phase_errors(&project.module, &types, &entry))
+        let mut errors = functor_lang::reads::phase_errors(&project.module, &types, &entry);
+        errors.extend(pointing_at_error(project, &types, names.pointing_at));
+        Ok(errors)
     }
 
     /// The successful-build tail: report what loaded.
@@ -3087,6 +3089,32 @@ pub fn warn_unsupported(
     }
 }
 
+/// A `pointingAt` hook whose inferred answer is not `Option.t<string>`: the
+/// runtime refuses it at load, so `build` refuses it first. An answer read
+/// off the unannotated model infers as a type variable and passes here.
+fn pointing_at_error(
+    project: &functor_lang::project::Project,
+    types: &functor_lang::ExprTypes,
+    name: &str,
+) -> Option<functor_lang::CheckError> {
+    use functor_lang::types::Type;
+    let def = project.module.defs.iter().find(|def| def.name == name)?;
+    let Some(Type::Fn(_, answer)) = types.expr(def.value.id) else {
+        return None;
+    };
+    let unknown = |t: &Type| matches!(t, Type::Unknown | Type::Var(_));
+    let fits = match answer.as_ref() {
+        Type::Variant(option, args) if option == "Option.t" => {
+            matches!(args.as_slice(), [arg] if *arg == Type::String || unknown(arg))
+        }
+        other => unknown(other),
+    };
+    (!fits).then(|| functor_lang::CheckError {
+        message: format!("`{name}` must return Option.t<string>, returns {answer}"),
+        span: def.span,
+    })
+}
+
 /// Emit a diagnostic at a project-wide offset, with its source line for the
 /// caret (already in memory: no extra IO).
 fn emit_at(project: &functor_lang::project::Project, offset: usize, severity: Severity, message: String) {
@@ -4033,6 +4061,39 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
             .unwrap_err()
             .to_string();
         assert!(err.contains("Server.tick"), "{err}");
+    }
+
+    /// `build`'s typecheck refuses a `pointingAt` that can't answer
+    /// `Option.t<string>`, single entry or not.
+    #[test]
+    fn pointing_at_must_answer_an_optional_string() {
+        let single = FunctorLangConfig {
+            entries: FunctorLangEntries::Single("game.fun".to_string()),
+            mouse_capture: Ok(None),
+            cursor: None,
+        }
+        .select(None)
+        .unwrap();
+        let errors = |hook: &str| {
+            let src = format!("{}let pointingAt = {hook}\n", MODULE_ROLE_SRC);
+            let (_, project) = loaded_project("pointing-at", &src);
+            single
+                .check(&project)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.message)
+                .collect::<Vec<_>>()
+        };
+        assert!(errors("(m) => Option.Some(\"panel:tasks\")").is_empty());
+        assert!(errors("(m) => Option.None").is_empty());
+        // Read off the model, the answer's type is unknown until load.
+        assert!(errors("(m) => Option.Some(m.n)").is_empty());
+        let wrong = errors("(m) => Option.Some(1.0)");
+        assert_eq!(
+            wrong,
+            ["`pointingAt` must return Option.t<string>, returns Option.t<float>"],
+        );
+        assert_eq!(errors("(m) => \"crate\"").len(), 1);
     }
 
     /// An unknown block name names the role and lists what the file declares.

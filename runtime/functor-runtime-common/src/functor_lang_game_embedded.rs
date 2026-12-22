@@ -1553,6 +1553,10 @@ impl GameProducer for FunctorLangEmbeddedGame {
         crate::functor_lang_prelude::value_to_json(&self.model)
     }
 
+    fn pointing_at(&mut self) -> Option<String> {
+        crate::functor_lang_producer::pointing_at(&self.session, &self.names, &self.model, &mut self.reporter)
+    }
+
     fn model_revision(&self) -> u64 {
         self.model_revision
     }
@@ -2144,6 +2148,21 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
             Box::new(NativePlatform),
         )
         .expect("loads")
+    }
+
+    /// The embedded producer (Quest, web) answers `pointingAt` for the model
+    /// it holds, and nothing without the hook.
+    #[test]
+    fn pointing_at_reads_the_live_model() {
+        assert_eq!(embedded(BOOT).pointing_at(), None);
+        let source = format!(
+            "{BOOT}\nlet pointingAt = (model) => if model.spin > 0.0 then Option.Some(\"panel:tasks\") \
+else Option.None\n"
+        );
+        let mut game = embedded(&source);
+        assert_eq!(game.pointing_at(), None);
+        game.tick(frame_time(0.016, 0.016));
+        assert_eq!(game.pointing_at().as_deref(), Some("panel:tasks"));
     }
 
     /// A reload drops a failure the edit may have fixed: one reported by an

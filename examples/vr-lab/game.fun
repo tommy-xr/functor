@@ -50,6 +50,10 @@ let config =
 
 let settings = (m) => Settings.create() |> Settings.xr(Xr.create() |> Xr.foveation(Xr.Off))
 
+// What a spoken "this" means (a voice capsule's `pointing_at`): the prop the
+// right hand hovers.
+let pointingAt = (m) => m.right.hover |> Option.map(Props.name)
+
 // `Eject`: a loose round thrown out of a chamber (no hand let it go).
 type ReleaseKind = | Throw | Drop | Break | Eject
 

@@ -99,6 +99,9 @@ pub struct EntryNames {
     /// after every entry point's result and its effects drain, and after the
     /// physics phase folds a query answer or collision event.
     pub invariant: &'static str,
+    /// `pointingAt(model) => Option.t<string>`: what the user points at, by
+    /// the game's name for it. Evaluated on demand ([`pointing_at`]).
+    pub pointing_at: &'static str,
     /// The launch-time `config` value. Unlike the hooks above, a SIBLING
     /// module may supply it (and `settings`) — see [`EntryRole::resolve`].
     pub config: &'static str,
@@ -126,6 +129,7 @@ impl EntryNames {
         ui: "ui",
         webview: "webview",
         invariant: "invariant",
+        pointing_at: "pointingAt",
         config: "config",
         settings: "settings",
         loading: "loading",
@@ -133,7 +137,7 @@ impl EntryNames {
 
     /// The bindings the runtime calls with the model, each frame or event
     /// (`settings` too: it's reconciled live).
-    pub fn hooks(&self) -> [&'static str; 15] {
+    pub fn hooks(&self) -> [&'static str; 16] {
         [
             self.tick,
             self.draw,
@@ -149,6 +153,7 @@ impl EntryNames {
             self.ui,
             self.webview,
             self.invariant,
+            self.pointing_at,
             self.settings,
         ]
     }
@@ -204,6 +209,7 @@ impl EntryNames {
             ui: n(u.ui),
             webview: n(u.webview),
             invariant: n(u.invariant),
+            pointing_at: n(u.pointing_at),
             config: n(u.config),
             settings: n(u.settings),
             loading: n(u.loading),
@@ -508,6 +514,16 @@ return them beside the model as `(model, effect)`",
     if session.global(names.invariant).is_some() {
         require_function(path, session, names.invariant, 1)?;
     }
+    // Optional `pointingAt(model) => Option.t<string>`; its answer on `init`
+    // checks the type here, as `settings` does.
+    if session.global(names.pointing_at).is_some() {
+        require_function(path, session, names.pointing_at, 1)?;
+        let value = session
+            .call(names.pointing_at, vec![init.clone()], &mut FunctorHost)
+            .map_err(|e| format!("{path}: `{}` on init: {}", names.pointing_at, e.message))?;
+        pointing_at_of(&value)
+            .ok_or_else(|| format!("{path}: {}", pointing_at_type_error(names, &value)))?;
+    }
     // Optional launch config: a plain `Config.t` value, like `init`.
     let config = match session.global(names.config) {
         None => None,
@@ -700,6 +716,61 @@ fn stream_camera_warning(config: Option<GameConfig>, settings: &GameSettings) ->
     } else {
         None
     }
+}
+
+/// Most bytes of a `pointingAt` answer: what a voice capsule keeps
+/// (`functor_device_link::voice::MAX_POINTING_AT`); longer is cut.
+pub const MAX_POINTING_AT: usize = 256;
+
+/// The `pointingAt` hook's answer: what the user points at, by the game's name
+/// for it (`"panel:tasks"`), cut to [`MAX_POINTING_AT`] bytes. Evaluated on
+/// demand — a voice capsule, a `/state` read — never per frame. `None` when
+/// the game defines no hook, it answers `None`, or it fails; a failure is
+/// reported like any entry point's.
+pub fn pointing_at(
+    session: &Session,
+    names: &EntryNames,
+    model: &Value,
+    reporter: &mut Reporter,
+) -> Option<String> {
+    session.global(names.pointing_at)?;
+    match session.call(names.pointing_at, vec![model.clone()], &mut FunctorHost) {
+        Ok(value) => match pointing_at_of(&value) {
+            Some(answer) => answer.map(|mut name| {
+                name.truncate(name.floor_char_boundary(MAX_POINTING_AT));
+                name
+            }),
+            None => {
+                let message = pointing_at_type_error(names, &value);
+                reporter.report_keyed("pointingAt", format!("[functor-lang] {message}"));
+                None
+            }
+        },
+        Err(err) => {
+            reporter.frame_error(names.pointing_at, &err);
+            None
+        }
+    }
+}
+
+/// `Some(answer)` when `value` is an `Option.t<string>`.
+fn pointing_at_of(value: &Value) -> Option<Option<String>> {
+    match value {
+        Value::Variant { ctor, args } => match (ctor.as_ref(), args.as_slice()) {
+            ("Option.None", []) => Some(None),
+            ("Option.Some", [Value::String(name)]) => Some(Some(name.to_string())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn pointing_at_type_error(names: &EntryNames, value: &Value) -> String {
+    format!(
+        "`{}` must return an Option.t<string> (Option.Some(\"panel:tasks\") or Option.None), got {}",
+        names.pointing_at,
+        bounded_display(value, 80)
+    )
 }
 
 /// `draw`'s arguments: `(model, tts)`, plus the presentation sub-step `alpha`
@@ -3801,6 +3872,108 @@ Xr.foveation(if m.level > 0.0 then Xr.Low else Xr.High))\n";
         // Both optional.
         let (_, bare) = contract_of(&[("game.fun", GAME)]).expect("loads");
         assert!(bare.config.is_none() && bare.settings.is_none());
+    }
+
+    /// `GAME` plus `hook`, loaded and contract-checked: its session, names,
+    /// and a reporter that records step errors.
+    fn pointing_game(hook: &str) -> (Session, EntryNames, Reporter) {
+        let source = format!("{GAME}{hook}");
+        let project = functor_lang::project::load_sources_with_bundled_modules(
+            vec![(std::path::PathBuf::from("game.fun"), source.clone())],
+            &functor_prelude::bundled_modules(),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.render()));
+        let names = EntryNames::UNPREFIXED;
+        let session = Session::load(&project.module, &mut FunctorHost)
+            .unwrap_or_else(|f| panic!("{}", f.error.message));
+        validate_contract("game.fun", &session, &names).expect("valid");
+        let reporter = Reporter::new(
+            SpanSource::Single { src: source, path: "game.fun".into() },
+            |_| {},
+        );
+        (session, names, reporter)
+    }
+
+    fn level(n: f64, name: &str) -> Value {
+        Value::Record(std::rc::Rc::new(vec![
+            ("level".to_string(), Value::Number(n)),
+            ("name".to_string(), Value::String(name.into())),
+        ]))
+    }
+
+    /// `pointingAt` answers on demand: nothing without the hook, `None` or
+    /// the game's name for the target, cut to the capsule's cap.
+    #[test]
+    fn pointing_at_names_the_games_target() {
+        let (session, names, mut reporter) = pointing_game("");
+        assert_eq!(pointing_at(&session, &names, &level(1.0, "x"), &mut reporter), None);
+
+        let hook = "let pointingAt = (m) => if m.level > 0.0 then Option.Some(m.name) else \
+Option.None\n";
+        let (session, names, mut reporter) = pointing_game(hook);
+        assert_eq!(pointing_at(&session, &names, &level(0.0, "x"), &mut reporter), None);
+        assert_eq!(
+            pointing_at(&session, &names, &level(1.0, "panel:tasks"), &mut reporter).as_deref(),
+            Some("panel:tasks")
+        );
+        // 3-byte chars: cut at the char boundary below the cap.
+        let long = "€".repeat(100);
+        let cut = pointing_at(&session, &names, &level(1.0, &long), &mut reporter).unwrap();
+        assert_eq!(cut.len(), MAX_POINTING_AT - 1);
+        assert!(long.starts_with(&cut));
+        assert_eq!(reporter.errors().state().count, 0);
+    }
+
+    /// A failing hook answers `None` and is a step error, like any entry
+    /// point's.
+    #[test]
+    fn a_failing_pointing_at_is_a_step_error() {
+        let hook = "let pointingAt = (m) => if m.level > 0.0 then Option.Some(m.name) else \
+Option.None\n";
+        let (session, names, mut reporter) = pointing_game(hook);
+        let unnamed = Value::Record(std::rc::Rc::new(vec![(
+            "level".to_string(),
+            Value::Number(1.0),
+        )]));
+        assert_eq!(pointing_at(&session, &names, &unnamed, &mut reporter), None);
+        let errors = reporter.errors().state();
+        assert!(errors.failing);
+        assert_eq!(errors.last[0].entry, "pointingAt");
+        assert!(errors.last[0].at.starts_with("game.fun:"), "{:?}", errors.last[0]);
+    }
+
+    /// The contract checks the hook at load: one parameter, and an
+    /// `Option.t<string>` answer on `init`.
+    #[test]
+    fn pointing_at_is_checked_at_load() {
+        let err = contract_of(&[("game.fun", &format!("{GAME}let pointingAt = (m, x) => Option.None\n"))])
+            .err()
+            .unwrap();
+        assert!(err.contains("`pointingAt` must take 1 parameter"), "{err}");
+        let err = contract_of(&[("game.fun", &format!("{GAME}let pointingAt = (m) => \"crate\"\n"))])
+            .err()
+            .unwrap();
+        assert!(err.contains("`pointingAt` must return an Option.t<string>"), "{err}");
+        assert!(err.contains("crate"), "{err}");
+        let err = contract_of(&[(
+            "game.fun",
+            &format!("{GAME}let pointingAt = (m) => Option.Some(m.level)\n"),
+        )])
+        .err()
+        .unwrap();
+        assert!(err.contains("Option.t<string>"), "{err}");
+        let err = contract_of(&[("game.fun", &format!("{GAME}let pointingAt = (m) => m.missing\n"))])
+            .err()
+            .unwrap();
+        assert!(err.contains("`pointingAt` on init"), "{err}");
+    }
+
+    /// Role forms resolve it like every other entry point.
+    #[test]
+    fn pointing_at_resolves_through_a_role() {
+        assert_eq!(EntryNames::with_prefix("client").pointing_at, "clientPointingAt");
+        assert_eq!(EntryNames::in_module("Client").pointing_at, "Client.pointingAt");
+        assert!(EntryNames::UNPREFIXED.hooks().contains(&"pointingAt"));
     }
 
     #[test]

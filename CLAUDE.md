@@ -102,6 +102,9 @@ name (contract in the `functor-lang` skill; reference: `examples/hello/game.fun`
   the new program still has `invariant` and the report was a failing model (an erroring or deleted
   hook is forgotten); a project load clears it; a branch or rewind before its frame drops and
   re-arms it (a rewind out of the pause leaves `paused_by: invariant` with no `/state.invariant`)
+- `pointingAt = (model) => Option.t<string>` — OPTIONAL; what the user points at, by the game's
+  name for it (`"panel:tasks"`). Evaluated on demand, never per frame: in the same sim call as the
+  frame a Quest voice capsule records, and per `/state` (`pointing_at`; not under `?model=0`)
 
 The model-updating entry points (`tick`, `input`, `sampledInput`, `mouseMove`, `mouseWheel`,
 `mouseButton`, `update`) may return

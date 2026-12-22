@@ -781,6 +781,16 @@ pub trait GameProducer {
         0
     }
 
+    /// The game's `pointingAt(model)` answer for the model shown now — a
+    /// voice capsule's target, `/state.pointing_at` — cut to
+    /// [`crate::functor_lang_producer::MAX_POINTING_AT`] bytes. Evaluated on
+    /// each call, so shells call it on demand, never per frame. `None` when
+    /// the game defines no hook, answers `None`, or the hook fails (reported
+    /// as a step error).
+    fn pointing_at(&mut self) -> Option<String> {
+        None
+    }
+
     /// The program's step errors (`/state.errors`, the shells' error card).
     /// `None` for producers that don't keep them.
     fn step_errors(&self) -> Option<&crate::step_errors::ErrorLog> {

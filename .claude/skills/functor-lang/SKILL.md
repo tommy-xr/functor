@@ -1830,6 +1830,15 @@ let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
                                             // a project load clears it; a branch
                                             // before its frame drops + re-arms it.
                                             // Test it too: `expect invariant(init)`
+let pointingAt = (model) => Option.Some("panel:tasks")  // OPTIONAL; what the
+                                            // user points at, by the game's name
+                                            // for it (encode structure in the
+                                            // string). Read on demand — a voice
+                                            // capsule at push-to-talk, or
+                                            // `/state.pointing_at` — never per
+                                            // frame; cut to 256 bytes. Checked on
+                                            // `init` at load; an error is a step
+                                            // error and answers nothing
 let config = Config.create() |> Config.xr(Xr.create() |> Xr.refreshRate(90))
                                             // OPTIONAL; a VALUE read once at load
 let settings = (model) =>                   // OPTIONAL; evaluated every frame,

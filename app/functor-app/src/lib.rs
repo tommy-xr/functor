@@ -181,7 +181,8 @@ enum Cmd {
         text: Option<String>,
     },
     /// Print the voice capsule (plan 4.1) a running game's state makes: its
-    /// frame, game time and, on a headset, head and controller poses, as JSON.
+    /// frame, game time, `pointingAt` target and, on a headset, head and
+    /// controller poses, as JSON.
     Capsule {
         /// The game's debug server, `http://127.0.0.1:<port>`.
         #[arg(long, value_name = "URL")]
@@ -261,7 +262,8 @@ pub fn run(argv: impl IntoIterator<Item = OsString>, host: Host) -> std::io::Res
         });
     }
     if let Some(Cmd::Capsule { from_session }) = &args.command {
-        let read = session::request(from_session, "GET", "/state?model=0", &[], "");
+        // With the model: `pointing_at` is skipped under `?model=0`.
+        let read = session::request(from_session, "GET", "/state", &[], "");
         let state = runtime()?
             .block_on(read)
             .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()));
