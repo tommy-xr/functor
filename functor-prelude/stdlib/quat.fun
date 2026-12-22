@@ -19,6 +19,7 @@
 //! ```functor
 //! // Turn a craft about its OWN axes by this step's yaw, pitch and roll;
 //! // its mesh, thrust and chase camera all share the one orientation.
+//! // Positive pitch tips the nose DOWN; negate it for firstPerson-style input.
 //! let steer = (q: Input.quaternion, yaw: Angle.t, pitch: Angle.t, roll: Angle.t) =>
 //!   let turn =
 //!     Quat.multiply(Quat.axisAngle({ x: 0.0, y: 1.0, z: 0.0 }, yaw),
@@ -42,7 +43,7 @@ let identity: Input.quaternion = { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
 /// stored orientation after updating it each step.
 let normalize = (q: Input.quaternion): Input.quaternion =>
   let n = Math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) in
-  if n < 0.000000001 then identity else { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n }
+  if n == 0.0 then identity else { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n }
 
 /// The turn by `angle` about `axis`, counterclockwise seen from the axis's
 /// tip. The axis need not be unit length; a zero axis is `identity`.
@@ -51,7 +52,7 @@ let normalize = (q: Input.quaternion): Input.quaternion =>
 let axisAngle = (axis: Input.point3, angle: Angle.t): Input.quaternion =>
   let n = Math.sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z) in
   let half = Angle.toRadians(angle) / 2.0 in
-  if n < 0.000000001 then identity
+  if n == 0.0 then identity
   else
     let s = Math.sin(half) / n in
     { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: Math.cos(half) }

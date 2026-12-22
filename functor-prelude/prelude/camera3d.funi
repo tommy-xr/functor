@@ -56,7 +56,8 @@ let mapTrackedPose : (t, Input.pose) => mappedPose
 /// ```
 ///
 /// It is also the target camera with its own field of view and up: aim
-/// `forward` from the eye at the target, and roll by turning `up` about it.
+/// `forward` from the eye at the target, and roll by turning `up` about it
+/// (for a shot straight up or down, use a horizontal `up`).
 /// An orientation kept as a `Quat` gives its pose with `Quat.toMappedPose`.
 ///
 /// ```functor

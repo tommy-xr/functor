@@ -39,6 +39,8 @@ expect Math.abs(Quat.angle(yaw(0.3rad), yaw(1.5rad)) - 1.2) < 0.0001
 // Blends run from the piped start toward the target; slerp's rate is constant.
 expect Quat.angle(yaw(0.2rad) |> Quat.slerp(yaw(1.4rad), 0.25), yaw(0.5rad)) < 0.0001
 expect Quat.angle(Quat.identity |> Quat.nlerp(yaw(1.0rad), 0.5), yaw(0.5rad)) < 0.0001
+expect (let q = Quat.identity |> Quat.nlerp(yaw(1.0rad), 0.25) in Quat.angle(q, Quat.identity) < Quat.angle(q, yaw(1.0rad)))
+expect Quat.angle(Quat.axisAngle(v3(0.0, 0.0000000001, 0.0), 90deg), yaw(90deg)) < 0.0001
 // The shorter way: from just short of a half turn to just past it.
 expect Quat.angle(yaw(3.0rad) |> Quat.slerp(yaw(-3.0rad), 0.5), yaw(3.14159265rad)) < 0.0001
 expect Quat.angle(yaw(3.0rad) |> Quat.nlerp(yaw(-3.0rad), 0.5), yaw(3.14159265rad)) < 0.0001
