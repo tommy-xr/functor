@@ -189,13 +189,18 @@ let houseViews = Suburb.views |> List.map((e) =>
 // origin, unturned.
 let parkViews = Parks.views |> List.map((e) =>
   let (x, z, yaw, pitch) = e in { copy: 0.0, x: x, level: 0.0, z: z, yaw: yaw, pitch: pitch })
+// The park town's eleventh: its gas station (J).
+let stationView = let (x, z, yaw, pitch) = GasStation.view in { copy: 0.0, x: x, level: 0.0, z: z, yaw: yaw, pitch: pitch }
 let viewsOf = (town: float): List<View> =>
   if town == Block.towersTown then towerViews else if town == Block.cinemaTown then cinemaViews
   else if town == Block.mallTown then mallViews else if town == Block.suburbTown then houseViews
-  else if town == Block.parkTown then parkViews else views
+  else if town == Block.parkTown then List.append([stationView], parkViews) else views
 // The parks drawn and solid: the park town's, or the island's.
 let parksOf = (model): List<Parks.Placement> =>
   if model.island then Parks.islandParks else if model.town == Block.parkTown then Parks.townParks else []
+// The gas stations drawn and solid: the park town's.
+let stationsOf = (model): List<GasStation.Placement> =>
+  if not model.island && model.town == Block.parkTown then [GasStation.townStation] else []
 // Views 9 and 0 are in the block (or the grid you're in).
 let inBlock = (n: float): bool => n > 8.0
 
@@ -344,6 +349,8 @@ let input = (model, key, isDown: bool) =>
       { model with island: false, town: if leaving then 0.0 else Block.suburbTown, goto: if leaving then 1.0 else 9.0 }
     // Into the park town at its park's gate, or back to the office's entrance.
     | Key.R => { model with island: false, town: if model.town == Block.parkTown then 0.0 else Block.parkTown, goto: 1.0 }
+    // Before the park town's gas station.
+    | Key.J => { model with island: false, town: Block.parkTown, goto: 11.0 }
     | Key.K => { model with k: nextK(model.k) }
     | Key.I => toggleIsland(model)
     | Key.V => { model with biome: Math.mod(model.biome + 1.0, List.length(Island.biomes)) }
@@ -464,6 +471,7 @@ let physics = (model) =>
     // A broken window's copy has a group while it is solid.
     model.broken |> List.filter((w) => model.debris |> List.any((g) => g.copy == w.copy)) |> List.map((w) => Glass.volumeOf(w.draft)),
     Parks.bodiesNear(parksOf(model), model.at),
+    GasStation.bodiesNear(stationsOf(model), model.at),
     [Physics.character(playerTag, Physics.capsule(0.6, 0.3),
                        { stepHeight: 0.2, maxSlope: 40deg, snap: 0.2, offset: 0.02 })
        |> Physics.at(spawnAt)],
@@ -526,7 +534,8 @@ let draw = (model, tts: float) =>
     |> List.map((c) => Block.sceneOf(c, Cinema.liveAt(tts, o.neon, if day then 0.0 else o.lamps))) in
   let buildings = Scene.group(List.flatten([copies, shells, cinemas, Debris.looseScenes(model.debris, day)])) in
   let parks = parksOf(model) in
-  let parkScene = Parks.scenesAt(parks, eye, far, o.lamps, day, tts) in
+  let stations = stationsOf(model) in
+  let parkScene = Scene.group([Parks.scenesAt(parks, eye, far, o.lamps, day, tts), GasStation.scenesAt(stations, eye, far, tts)]) in
   // On the island the props draw after the buildings and the terrain last,
   // so early-Z rejects what's behind them. The road paint goes on the
   // ground (roads.fun).
@@ -546,7 +555,7 @@ let draw = (model, tts: float) =>
   let nearby = Block.near(town, town.lightReach, eye) in
   let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
-  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), Parks.lightsOf(o.lamps, parks)), eye, flashlight) in
+  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), List.append(Parks.lightsOf(o.lamps, parks), GasStation.lightsOf(o.lamps, stations))), eye, flashlight) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
     |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), p.y - centreAboveFeet, far))
     |> Frame.withSkyGradient(Hours.color(o.zenith))
