@@ -368,13 +368,22 @@
     "captureAtFrame": 40
   },
   {
+    "name": "liminal-office-telescope",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "telescope.script",
+    "captureAtFrame": 48
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 44
+    "captureAtFrame": 50
   },
   {
     "name": "liminal-office-plaza-night",
