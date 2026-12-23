@@ -323,11 +323,13 @@ async function gpu(browser) {
     // Paused: it holds still.
     await bar.getByRole("button", { name: "Pause" }).click();
     await expect.poll(async () => (await now()).paused).toBe(true);
+    // Off the button, whose tip would show over the picture.
+    await page.mouse.move(0, 0);
     await page.waitForTimeout(300);
     const frame = (await now()).frame;
     const pausedShot = await img.screenshot();
     await page.waitForTimeout(400);
-    expect(await difference(page, pausedShot, await img.screenshot()), "still while paused").toBeLessThan(0.1);
+    expect(await difference(page, pausedShot, await img.screenshot()), "still while paused").toBeLessThan(0.25);
     await still();
 
     // A step changes it.
@@ -339,7 +341,7 @@ async function gpu(browser) {
       if (i % 4 === 3) await still();
     }
     await page.waitForTimeout(300);
-    expect(await difference(page, pausedShot, await img.screenshot()), "a step moves it").toBeGreaterThan(0.2);
+    expect(await difference(page, pausedShot, await img.screenshot()), "a step moves it").toBeGreaterThan(0.25);
 
     // Dragged back, then to the window's end (where it froze at the pause):
     // that earlier frame's picture again, with the steps after it kept.

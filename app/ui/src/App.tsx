@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import type { AppState, ClientMsg, View as TabView } from "./generated/protocol";
 import { Canvas, type CanvasProps } from "./Canvas";
 import { ChatDock } from "./Chat";
@@ -45,7 +45,8 @@ export function App() {
   } = useAppSocket();
   const [chosenView, setView] = useView();
   // Over the game a rail view opens and closes; beside a canvas one always shows.
-  const overGame = gameFirst(state?.active ? state.layouts[state.active] : null);
+  const wide = useWide();
+  const overGame = wide && gameFirst(state?.active ? state.layouts[state.active] : null);
   const view = chosenView ?? (state && !overGame ? "explorer" : null);
   const online = conn === "open" && state !== null;
   // The chat's current task (`null`: a new one) is the core's, per project,
@@ -287,6 +288,18 @@ function useWindowMenu(state: AppState | null, send: Send) {
   useEffect(() => {
     if (state) hooks.ipc?.postMessage(recents);
   }, [recents, state === null]);
+}
+
+/** Whether the window has room for tools over the game; below, the page is one column. */
+function useWide(): boolean {
+  const [query] = useState(() => matchMedia("(min-width: 761px)"));
+  return useSyncExternalStore(
+    (changed) => {
+      query.addEventListener("change", changed);
+      return () => query.removeEventListener("change", changed);
+    },
+    () => query.matches,
+  );
 }
 
 /** The rail view last opened, if not closed since: kept in the URL hash so a reload reopens it. */

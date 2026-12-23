@@ -62,14 +62,29 @@ async function gameFirst(browser, width, height) {
     await shot(page, `gamefirst-talk-${width}`);
     await fold.click();
     await expect(log).toHaveCount(0);
-    await fold.click();
+    // Another message shows it again.
+    await composer.fill("And now?");
+    await composer.press("Enter");
     await expect(log).toBeVisible();
     await rail.click();
     await expect(explorer).toHaveCount(0);
     expect(new URL(page.url()).hash).toBe("");
 
+    // Pointing, nothing covers the picture but the way out; the message box is back with the spot.
+    const point = page.getByRole("button", { name: "Point", exact: true });
+    await point.click();
+    const layer = await page.getByTestId("point-layer").boundingBox();
+    await expect(page.locator(".composer-wrap")).toHaveCSS("opacity", "0");
+    await expect(point).toBeInViewport();
+    await page.mouse.click(layer.x + layer.width / 2, layer.y + layer.height * 0.9);
+    await expect(page.getByTestId("chip-pin")).toHaveCount(1);
+    await expect(composer).toBeFocused();
+    await expect(page.locator(".composer-wrap")).toHaveCSS("opacity", "1");
+    await page.getByRole("button", { name: "Remove spot 1" }).click();
+
     // Playing, the window is the game's; released, the tools are back.
     await transport.getByRole("button", { name: "Play" }).click();
+    await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
     await view.click();
     for (const part of [composer, transport, log, page.locator(".rail")]) await expect(part).toBeHidden();
     await shot(page, `gamefirst-playing-${width}`);
@@ -83,6 +98,13 @@ async function gameFirst(browser, width, height) {
     await expect(explorer).toBeVisible();
     await page.getByRole("tab", { name: "Game", exact: true }).click();
     await fills();
+
+    // Too narrow to float anything: one column, a rail view always in it.
+    await page.setViewportSize({ width: 700, height });
+    await expect(page.locator(".app")).not.toHaveClass(/game-first/);
+    await expect(explorer).toBeVisible();
+    await rail.click();
+    await expect(explorer).toBeVisible();
     expect(errors, "console errors").toEqual([]);
     console.log(`ok: game first at ${width}×${height}`);
   } finally {
@@ -93,7 +115,7 @@ async function gameFirst(browser, width, height) {
 
 const browser = await chromium.launch();
 try {
-  await Promise.all([gameFirst(browser, 1440, 900), gameFirst(browser, 1000, 720)]);
+  await Promise.all([gameFirst(browser, 1440, 900), gameFirst(browser, 1000, 720), gameFirst(browser, 800, 560)]);
 } finally {
   await browser.close();
 }

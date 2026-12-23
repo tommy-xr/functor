@@ -101,6 +101,7 @@ async function run(browser, width, height) {
       await expect(main.getByTestId("game-view").getByRole("status")).toHaveText(RELEASE_HINT);
       await main.keyboard.down("KeyW");
       await expect.poll(held).toEqual(["W"]);
+      await main.keyboard.press("Meta+Escape");
     }
     // The Game tab in a window: the game view is there and only there. The
     // main window, its only pane gone, is an empty canvas.

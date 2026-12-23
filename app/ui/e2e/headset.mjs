@@ -42,7 +42,7 @@ async function headset(browser, width, height) {
   const server = await startServer(0, { dir: tempProject(PROJECT), deviceLink: true });
   const page = await browser.newPage({ viewport: { width, height } });
   const app = watchState(page);
-  const errors = watchErrors(page);
+  const errors = watchErrors(page, { cut: true });
   const external = watchExternal(page);
   const control = page.getByRole("group", { name: "Where the game shows" });
   const view = page.getByTestId("game-view");
@@ -183,7 +183,7 @@ async function runOn(browser, width, height) {
   let server = await startServer(0, { dir, deviceLink: true });
   const page = await browser.newPage({ viewport: { width, height } });
   const app = watchState(page);
-  const errors = watchErrors(page);
+  const errors = watchErrors(page, { cut: true });
   const view = page.getByTestId("game-view");
   const run = page.getByTestId("run-on-headset");
   const status = () => app.state?.session?.status;

@@ -275,6 +275,8 @@ export function ChatDock({
 
   // Over the game, the conversation folds to its title.
   const [folded, setFolded] = useState(false);
+  // Another task, or a message, shows its conversation.
+  useEffect(() => setFolded(false), [current?.id]);
 
   const pointing = usePointingAt();
   const pins = pointing?.pins ?? NO_PINS;
@@ -365,6 +367,7 @@ export function ChatDock({
     if (!sent) return;
     setPending({ task: place.kind === "task" ? place.task : null, text, pins });
     pointing?.cancel();
+    setFolded(false);
     setScopePick(null);
     setSwitched(false);
     // Steering the running task from a new one shows that task.

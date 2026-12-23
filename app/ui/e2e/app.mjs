@@ -222,11 +222,14 @@ export function stopServer({ child }) {
   });
 }
 
-export function watchErrors(page) {
+/** A view's own request cut off as its session ended. */
+function endedRequest(m) {
+  return /^Failed to load resource: net::ERR_(EMPTY_RESPONSE|CONNECTION_(REFUSED|RESET))/.test(m.text()) && /\/(surface|stream)\b/.test(m.location().url);
+}
+
+export function watchErrors(page, { cut = false } = {}) {
   const errors = [];
-  // A session ending cuts off its view's own requests: not news.
-  const cut = (m) => m.text().startsWith("Failed to load resource: net::") && /\/(surface|stream)\b/.test(m.location().url);
-  page.on("console", (m) => m.type() === "error" && !cut(m) && errors.push(m.text()));
+  page.on("console", (m) => m.type() === "error" && !(cut && endedRequest(m)) && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(String(e)));
   return errors;
 }
