@@ -4697,8 +4697,8 @@ Escape again to quit"
                         fb_height as u32,
                         capture_path.as_str(),
                     );
-                    // The picture is the last good frame under an error card:
-                    // written to look at, but no pass.
+                    // The picture may be stale under its error card: written
+                    // to look at, but no pass.
                     if let Some(error) = &snapshot.step_error {
                         eprintln!("error: the game was failing when captured: {error}");
                         std::process::exit(1);

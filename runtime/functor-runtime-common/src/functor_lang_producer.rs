@@ -1153,6 +1153,11 @@ impl Reporter {
         self.errors.begin_step(frame);
     }
 
+    /// A seek or rewind landed ([`crate::step_errors::ErrorLog::show_frame`]).
+    pub fn show_frame(&mut self) {
+        self.errors.show_frame();
+    }
+
     /// The program's per-frame errors.
     pub fn errors(&self) -> &crate::step_errors::ErrorLog {
         &self.errors
@@ -1673,6 +1678,7 @@ impl FrameCtx<'_> {
                 *self.prev_tts,
             );
             self.reporter.discard_invariant();
+            self.reporter.show_frame();
             self.reporter.invariant_branched(self.recorder.shown_frame());
             self.resync_invariant();
             self.deferred_queries.clear();
@@ -1707,6 +1713,7 @@ impl FrameCtx<'_> {
             self.next.clear();
             self.deferred_queries.clear();
             self.reporter.discard_invariant();
+            self.reporter.show_frame();
             self.resync_invariant();
         }
         result

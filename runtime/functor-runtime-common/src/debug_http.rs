@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 
 use crate::debug_protocol::{
-    self, CaptureError, Captured, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, STEP_ERROR_HEADER,
+    self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, STEP_ERROR_HEADER,
     RewindCommand, RuntimeState, TimeRequest,
 };
 use crate::frame_stream;
@@ -1513,7 +1513,7 @@ mod tests {
     use std::net::Shutdown;
 
     use super::*;
-    use crate::debug_protocol::{PausedBy, TimeCommand};
+    use crate::debug_protocol::{Captured, PausedBy, TimeCommand};
 
     fn connect(listener: &TcpListener, request: String) -> std::thread::JoinHandle<String> {
         let address = listener.local_addr().unwrap();

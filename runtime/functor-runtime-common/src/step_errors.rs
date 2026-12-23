@@ -112,6 +112,16 @@ impl ErrorLog {
         self.frame = frame;
     }
 
+    /// A seek or rewind shows another frame: the latest step's errors aren't
+    /// its. Only redrawing it can fail now.
+    pub fn show_frame(&mut self) {
+        self.first_step_ok = self.first_step_ok();
+        self.this_step = 0;
+        self.between = 0;
+        self.prev_failed = false;
+        self.run = None;
+    }
+
     pub fn record(&mut self, entry: &str, at: &str, message: &str) {
         let starts_run = self.this_step == 0 && !self.prev_failed;
         self.this_step += 1;
@@ -180,7 +190,7 @@ impl ErrorLog {
     }
 
     /// The latest step (its draw included), or an input hook since, raised
-    /// an error.
+    /// an error; after a seek or rewind, drawing the frame shown did.
     pub fn failing(&self) -> bool {
         self.this_step > 0 || self.between > 0
     }

@@ -2117,7 +2117,7 @@ MCP server before reconnecting or reusing that runtime URL.",
         )];
         if let Some(error) = step_error {
             content.push(ContentBlock::text(format!(
-                "The game is failing, so this is its last good frame under an error card: {error}"
+                "The game is failing, so this picture may be stale: {error}"
             )));
         }
         Ok(CallToolResult::success(content))

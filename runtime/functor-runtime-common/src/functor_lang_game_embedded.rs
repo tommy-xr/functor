@@ -2368,6 +2368,43 @@ else Option.None\n"
         assert_eq!(log.failing_error(), None);
     }
 
+    /// A seek or rewind shows another frame, so the failing step it left no
+    /// longer fails; a `draw` that can't draw the frame shown does.
+    #[test]
+    fn a_seek_leaves_the_failing_step_behind() {
+        // Both raise from the third step on, in the hook named.
+        let broken = |hook: &str| match hook {
+            "tick" => BOOT.replace("{ spin: model.spin + dt }", "{ spin: if model.spin > 0.03 then model.gone else model.spin + dt }"),
+            _ => BOOT.replace("let draw = (model, tts) =>", "let draw = (model, tts) =>\n  let _ = if model.spin > 0.03 then model.gone else 0.0 in"),
+        };
+        for hook in ["tick", "draw"] {
+            for rewind in [false, true] {
+                let mut game = FunctorLangEmbeddedGame::create(
+                    vec![("game.fun".to_string(), broken(hook))],
+                    Box::new(NativePlatform),
+                )
+                .expect("loads");
+                for i in 1..=5 {
+                    let ft = frame_time(i as f32 * 0.016, 0.016);
+                    game.tick(ft.clone());
+                    let _ = game.render(ft);
+                }
+                let failing = |game: &FunctorLangEmbeddedGame| {
+                    game.step_errors().unwrap().failing_error().map(|e| e.entry.clone())
+                };
+                assert_eq!(failing(&game).as_deref(), Some(hook));
+                if hook == "draw" {
+                    game.seek_scene_to(4).expect("seeks");
+                    let _ = game.render(frame_time(0.08, 0.0));
+                    assert_eq!(failing(&game).as_deref(), Some("draw"), "this frame can't be drawn");
+                }
+                if rewind { game.rewind_scene_to(0) } else { game.seek_scene_to(0) }.expect("moves");
+                let _ = game.render(frame_time(0.08, 0.0));
+                assert_eq!(failing(&game), None, "{hook}, rewind {rewind}");
+            }
+        }
+    }
+
     /// A reset starts the running program over: its `init`, no step errors,
     /// and a new history generation that pre-reset frames are not part of.
     #[test]

@@ -1472,8 +1472,8 @@ pub struct DisplayRefreshRateCommand {
 /// `POST /capture`'s picture.
 pub struct Captured {
     pub png: Vec<u8>,
-    /// The game was failing in the frame drawn, so the picture is its last
-    /// good frame under an error card. Answered as [`STEP_ERROR_HEADER`].
+    /// The game was failing in the frame drawn, so the picture may be stale
+    /// and carry an error card. Answered as [`STEP_ERROR_HEADER`].
     pub step_error: Option<crate::step_errors::StepError>,
 }
 
