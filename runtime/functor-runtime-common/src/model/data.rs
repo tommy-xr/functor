@@ -10,14 +10,17 @@ use serde::{Deserialize, Serialize};
 use super::{Model, ModelMesh, Skeleton, SkeletonBuilder, MAX_JOINTS};
 use crate::animation::{Animation, AnimationChannel, AnimationProperty, AnimationValue, Keyframe};
 use crate::geometry::IndexedMesh;
-use crate::render::{VertexPositionTextureLightmap, VertexPositionTextureSkinned};
+use crate::render::{
+    VertexPositionTextureLightmap, VertexPositionTextureLightmapColor, VertexPositionTextureSkinned,
+    STATIC_COLOR_LOCATION,
+};
 use crate::scene3d::TextureDescription;
 use crate::texture::{Texture2D, TextureData, TextureOptions};
 
 /// A model's inputs, Y up. Quaternions are `[x, y, z, w]`. Skinned models
 /// have joints, weights and a skeleton; static ones have none of the four
 /// skin fields (omitted on the wire) and may have `uvs2` and `groups`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelSource {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -26,6 +29,10 @@ pub struct ModelSource {
     /// Static only: a second UV set (lightmaps); empty, or one per vertex.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uvs2: Vec<[f32; 2]>,
+    /// Static only, from `Model.fromScene`: a linear colour the base is
+    /// multiplied by; empty (white), or one per vertex.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<[f32; 3]>,
     /// Four skeleton indices per vertex; every slot must name a joint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joints: Vec<[u8; 4]>,
@@ -105,6 +112,43 @@ pub struct TrackSource {
     pub joint: String,
     pub rotations: Vec<[f32; 4]>,
     pub translations: Vec<[f32; 3]>,
+}
+
+/// A static model's GPU mesh; only a merged one carries vertex colours.
+pub(crate) enum StaticMesh {
+    Plain(IndexedMesh<VertexPositionTextureLightmap>),
+    Colored(IndexedMesh<VertexPositionTextureLightmapColor>),
+}
+
+impl StaticMesh {
+    /// Hydrate it (if needed) without drawing.
+    pub(crate) fn hydrate(&self, gl: &glow::Context) {
+        match self {
+            StaticMesh::Plain(mesh) => drop(mesh.buffers(gl)),
+            StaticMesh::Colored(mesh) => drop(mesh.buffers(gl)),
+        }
+    }
+
+    /// Draw `count` indices from index `first`.
+    pub(crate) fn draw_range(&self, gl: &glow::Context, first: i32, count: i32) {
+        match self {
+            StaticMesh::Plain(mesh) => {
+                // White, per draw (see `pin_white_vertex_color`).
+                use glow::HasContext;
+                unsafe { gl.vertex_attrib_4_f32(STATIC_COLOR_LOCATION, 1.0, 1.0, 1.0, 1.0) };
+                mesh.draw_range(gl, first, count)
+            }
+            StaticMesh::Colored(mesh) => mesh.draw_range(gl, first, count),
+        }
+    }
+
+    /// Delete the GL objects if hydrated; the mesh must not draw again.
+    pub(crate) fn delete(&self, gl: &glow::Context) {
+        match self {
+            StaticMesh::Plain(mesh) => mesh.delete(gl),
+            StaticMesh::Colored(mesh) => mesh.delete(gl),
+        }
+    }
 }
 
 /// A validated model plus the engine skeleton and clips built from it.
@@ -218,17 +262,22 @@ impl ModelData {
 
     /// A static model's mesh, one vertex per source vertex (white base
     /// textures bind per group at draw time).
-    pub(crate) fn to_static_mesh(&self) -> IndexedMesh<VertexPositionTextureLightmap> {
+    pub(crate) fn to_static_mesh(&self) -> StaticMesh {
         let s = &self.source;
-        let vertices = (0..s.positions.len())
-            .map(|i| VertexPositionTextureLightmap {
-                position: s.positions[i].into(),
-                uv: s.uvs.get(i).copied().unwrap_or([0.0, 0.0]).into(),
-                normal: s.normals[i].into(),
-                uv2: s.uvs2.get(i).copied().unwrap_or([0.0, 0.0]).into(),
-            })
-            .collect();
-        IndexedMesh::create(vertices, s.triangles.iter().flatten().copied().collect())
+        let vertices = (0..s.positions.len()).map(|i| VertexPositionTextureLightmap {
+            position: s.positions[i].into(),
+            uv: s.uvs.get(i).copied().unwrap_or([0.0, 0.0]).into(),
+            normal: s.normals[i].into(),
+            uv2: s.uvs2.get(i).copied().unwrap_or([0.0, 0.0]).into(),
+        });
+        let indices = s.triangles.iter().flatten().copied().collect();
+        if s.colors.is_empty() {
+            return StaticMesh::Plain(IndexedMesh::create(vertices.collect(), indices));
+        }
+        let colored = vertices
+            .zip(&s.colors)
+            .map(|(base, &color)| VertexPositionTextureLightmapColor { base, color: color.into() });
+        StaticMesh::Colored(IndexedMesh::create(colored.collect(), indices))
     }
 
     /// The box around the vertices the triangles use, in model space. A part
@@ -326,6 +375,9 @@ fn validate(s: &mut ModelSource) -> Result<(), String> {
             ));
         }
     }
+    if !s.colors.is_empty() && s.colors.len() != count {
+        return Err(format!("colors: {} vertices, but positions has {count}", s.colors.len()));
+    }
     if s.texture.is_some() && s.uvs.is_empty() {
         return Err("texture: needs uvs (one per vertex)".to_string());
     }
@@ -334,6 +386,7 @@ fn validate(s: &mut ModelSource) -> Result<(), String> {
         ("normals", finite(&s.normals)),
         ("uvs", finite(&s.uvs)),
         ("uvs2", finite(&s.uvs2)),
+        ("colors", finite(&s.colors)),
     ] {
         if !ok {
             return Err(format!("{field}: a value is not a finite number"));
@@ -419,6 +472,7 @@ fn validate_skin(s: &mut ModelSource) -> Result<(), String> {
     }
     for (field, empty) in [
         ("uvs2", s.uvs2.is_empty()),
+        ("colors", s.colors.is_empty()),
         ("groups", s.groups.is_empty()),
         ("lightmap", s.lightmap.is_none()),
     ] {
@@ -661,6 +715,7 @@ mod tests {
             normals: vec![[0.0, 0.0, 1.0]; 2],
             uvs: vec![],
             uvs2: vec![],
+            colors: Vec::new(),
             joints: vec![[0, 0, 0, 0], [1, 0, 0, 0]],
             weights: vec![[2.0, 0.0, 0.0, 0.0], [1.0, 1.0, 0.0, 0.0]],
             triangles: vec![],
@@ -803,6 +858,7 @@ mod tests {
             normals: vec![[0.0, 0.0, 1.0]; 4],
             uvs: vec![[0.0; 2]; 4],
             uvs2: vec![[0.5; 2]; 4],
+            colors: Vec::new(),
             joints: vec![],
             weights: vec![],
             triangles: vec![[0, 1, 2], [0, 2, 3]],

@@ -128,6 +128,7 @@ pub fn unwrapped_source(source: &ModelSource, unwrapped: &Unwrapped) -> ModelSou
         normals: copy(&source.normals, &unwrapped.source),
         uvs: copy(&source.uvs, &unwrapped.source),
         uvs2: unwrapped.uvs2.clone(),
+        colors: copy(&source.colors, &unwrapped.source),
         triangles: unwrapped.triangles.clone(),
         lightmap: None,
         ..source.clone()
