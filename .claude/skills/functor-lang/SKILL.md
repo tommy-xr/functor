@@ -898,6 +898,9 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   builtin/prelude function therefore takes its "subject" (list, scene) LAST.
   Because `|>` is syntax, `x |> f(a)` lowers directly to the saturated `f(a, x)`
   (never a partial `f(a)`), so scene/list pipes allocate nothing.
+- **Engine functions don't curry** (yours and builtins do): `Scene.lit(red)`
+  outside a pipe is a check error. To pass one along with an argument filled
+  in, use a lambda: `paint((s) => Scene.lit(red, s))`.
 - **`:=` not `<-`** — `<-` is reserved for future do-block binds. Writing
   `acc <- acc + 1.0;` is a parse error naming `:=` (it would otherwise lex as
   the comparison `acc < (-acc + 1.0)`). Assignment must be followed by `;`
