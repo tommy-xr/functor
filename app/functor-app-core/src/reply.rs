@@ -94,11 +94,12 @@ pub(crate) fn draft_pr(items: &[Item], run: u64) -> Option<&str> {
 }
 
 /// A reply's headline, as the headset's toast and panel show it: its first
-/// line (the line for the ear without its mark), cut short.
+/// line (the line for the ear without its mark), cut short. They show plain
+/// text, so `**bold**` and code marks go.
 pub(crate) fn headline(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
     let line = strip_mark(line).filter(|s| !s.is_empty()).unwrap_or(line);
-    Some(crate::activity::cut(line))
+    Some(crate::activity::cut(&line.replace("**", "").replace('`', "")))
 }
 
 /// `line` after its `Spoken:` mark, whatever its case or emphasis
@@ -292,6 +293,13 @@ It bounces slower now. A third sentence is not said.";
             spoken(&later, 3, &answered, false).as_deref(),
             Some("I have answered in the conversation.")
         );
+    }
+
+    #[test]
+    fn a_headline_is_plain_text() {
+        let reply = "The game is on **frame 1842**, in `tick`.\nMore.";
+        assert_eq!(headline(reply).as_deref(), Some("The game is on frame 1842, in tick."));
+        assert_eq!(headline("**Spoken:** It is **red**.").as_deref(), Some("It is red."));
     }
 
     #[test]
