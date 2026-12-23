@@ -1771,6 +1771,12 @@ fn service_debug_request(
                 "no rendered view to pick in; run with --hidden instead of --headless".to_string(),
             ));
         }
+        // The windowed loop answers this itself (it holds the window).
+        debug_server::DebugRequest::Surface(_, resp) => {
+            let _ = resp.send(Err(
+                "no picture to resize; run with --hidden instead of --headless".to_string(),
+            ));
+        }
         // The windowed loop answers this itself (it draws the preview).
         debug_server::DebugRequest::Preview(_, resp) => {
             let _ = resp.send(Err(
@@ -4792,6 +4798,31 @@ Escape again to quit"
                                     break;
                                 }
                                 continue;
+                            }
+                            // `POST /surface`: each frame reads the window's
+                            // size, so the next one has it. Like `/camera`,
+                            // later requests wait for that frame.
+                            debug_server::DebugRequest::Surface(command, resp) => {
+                                let sides = functor_runtime_common::debug_protocol::SurfaceCommand::SIDES;
+                                let refused = if !args.hidden {
+                                    Some("this session's window is on screen; its user sizes it".to_string())
+                                } else if args.capture_frame.is_some() || clock.is_fixed_time() {
+                                    Some("a capture or --fixed-time run keeps its size".to_string())
+                                } else if !sides.contains(&command.width) || !sides.contains(&command.height) {
+                                    Some(format!("width and height must be {}..={}", sides.start(), sides.end()))
+                                } else {
+                                    None
+                                };
+                                if let Some(why) = refused {
+                                    let _ = resp.send(Err(why));
+                                    continue;
+                                }
+                                window.set_size(command.width as i32, command.height as i32);
+                                let (width, height) = window.get_size();
+                                let _ = resp.send(Ok(format!("{width}x{height}")));
+                                // This frame's size is no longer the window's.
+                                streamed = true;
+                                break;
                             }
                             // `POST /preview`: the timeline's Extrapolate switch.
                             // Like `/camera`, later requests wait for the next frame.
