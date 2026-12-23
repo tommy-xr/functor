@@ -485,13 +485,22 @@
     "captureAtFrame": 114
   },
   {
+    "name": "liminal-office-poolrooms",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "poolrooms.script",
+    "captureAtFrame": 120
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 122
+    "captureAtFrame": 128
   },
   {
     "name": "liminal-office-plaza-night",

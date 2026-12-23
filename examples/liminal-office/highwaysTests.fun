@@ -8,9 +8,12 @@ let named = (name: string): List<Highways.Road> => roads |> List.filter((r) => r
 let flatly = (a: Vec3.t, b: Vec3.t): float => Math.hypot(Vec3.x(a) - Vec3.x(b), Vec3.z(a) - Vec3.z(b))
 let lots = roads |> List.filter((r) => Text.contains("lot-", r.name))
 
-// Every site and park has its own way, from its front.
+// Every site and park has its own way, from its front; but for the pool, which no road comes near.
 expect List.append(IslandLayout.parks |> List.map((p) => (p.name, p.x, p.z)), IslandLayout.sites |> List.map((s) => (s.name, s.x, s.z)))
-  |> List.all((s) => let (name, x, z) = s in roads |> List.any((r) => $"island-{r.name}" == name && flatly(first(r), Vec3.make(x, 0.0, z)) < 60.0))
+  |> List.all((s) => let (name, x, z) = s in
+    let at = Vec3.make(x, 0.0, z) in
+    if name == "island-pool" then roads |> List.all((r) => r.points |> List.all((p) => flatly(p, at) > 80.0))
+    else roads |> List.any((r) => $"island-{r.name}" == name && flatly(first(r), at) < 60.0))
 // The loop leaves the town on one side and comes back to the other, over 4 km round.
 let loop = named("loop")
 expect List.length(loop) == 1.0

@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, on the island the small buildings, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, on the island the small buildings, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -495,6 +495,10 @@ A slide goes back down to the ball pit.
 for it, up the bridge to a plane whose belts are all done up round nobody, but for
 one. You leave by the stairs under its tail. The board's flights all go HOME, and
 all but one have gone.
+`poolrooms.fun` is a white box alone in a field, the one site no road goes to. Inside
+it's noon. A stair climbs out of the water into the sky, and comes out on the roof, at
+night, among loungers drawn up round the daylight. At the bottom of the deep end a door is
+open on a dry bedroom. Wet footprints go from there as far as the stairs out, and don't come back.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
@@ -524,6 +528,7 @@ node examples/liminal-office/powerPlant.mjs
 node examples/liminal-office/foodStore.mjs
 node examples/liminal-office/playPlace.mjs
 node examples/liminal-office/airport.mjs
+node examples/liminal-office/poolrooms.mjs
 node examples/liminal-office/pylons.mjs
 ```
 

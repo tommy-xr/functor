@@ -522,6 +522,7 @@ const SITES = [
   { name: "island-food", kind: "food", file: "foodStore.fun", ring: { from: 110, to: 700 }, relief: 6, front: 0.4 },
   { name: "island-play", kind: "play", file: "playPlace.fun", ring: { from: 110, to: 900 }, relief: 6, front: 0.4 },
   { name: "island-airport", kind: "airport", file: "airport.fun", near: { x: 150, z: 1130, by: 24 }, relief: 9, front: 0.4 },
+  { name: "island-pool", kind: "pool", file: "poolrooms.fun", near: { x: -150, z: 1131, by: 10 }, relief: 7, front: 0.4, lonely: true },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
@@ -736,7 +737,8 @@ const placeRoads = (props, parks, pylons) => {
   const plots = [...parks.sites, ...parks.parks];
   const grown = [...props.trees, ...props.rocks];
   const things = [...pylons, ...E2E_SPOTS.map(([x, z]) => ({ x: x - CENTRE.x, z: z - CENTRE.z }))];
-  const gates = plots.map((p) => {
+  // (No road goes to a `lonely` one.)
+  const gates = plots.filter((p) => !p.lonely).map((p) => {
     const before = (d) => { const [x, z] = turn(p.yaw, 0, -p.d / 2 - d); return [p.x + x, p.z + z]; };
     // Straight out, or slantwise if something stands there; the loop goes by farther off.
     const lead = [0, 13, -13].map((a) => { const [x, z] = turn(p.yaw, a, -p.d / 2 - (a ? 13 : 18)); return [p.x + x, p.z + z]; });
