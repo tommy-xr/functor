@@ -381,7 +381,7 @@ let tagsOf = (cs: List<Block.Copy>): List<string> =>
   cs |> List.concatMap((c) => Block.collidersOf(c) |> List.map((k) => Block.tagOf(c, k.tag)))
 let unique = (xs: List<string>): bool => Map.size(Map.fromList(xs |> List.map((x) => (x, true)))) == List.length(xs)
 expect unique(List.flatten([
-  ["ground", "block-ground", "island", "island-pad", "player"],
+  ["ground", "block-ground", "park-ground", "island", "island-pad", "player"],
   IslandLayout.trees |> List.map((t) => $"island-tree-{t.id}"),
   IslandLayout.rocks |> List.map((r) => $"island-rock-{r.id}"),
   tagsOf(copies),
@@ -435,7 +435,7 @@ expect cells(16.0) |> List.all((c) => let (x, z) = c in x <= 3.0 && z <= 3.0)
 // Streets between all 64; unique names (memo keys) and collider tags.
 expect streetsBetween(grid64.copies)
 expect unique(grid64.copies |> List.map((c) => c.name))
-expect unique(List.flatten([["player", "ground", "block-ground", "grid-4-ground", "grid-16-ground", "grid-64-ground", "island", "island-pad"], tagsOf(grid64.copies)]))
+expect unique(List.flatten([["player", "ground", "block-ground", "park-ground", "grid-4-ground", "grid-16-ground", "grid-64-ground", "island", "island-pad"], tagsOf(grid64.copies)]))
 
 // The index finds exactly the copies a scan of all 64 would, out to every
 // radius it's asked for, from street level all over the grid and past it.

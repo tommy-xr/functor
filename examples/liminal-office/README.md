@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, then the freeway): the island's when on it, or the park town's |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, then the power line): the island's when on it, or the park town's |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -451,7 +451,11 @@ the gallery; the pool is locked. `freeway.fun` is an unfinished deck on piers
 that comes from nowhere and stops in mid-air, its closure still blinking. Its
 scaffold's stairs climb to it, 8 m up.
 
-One of each stands by the park town, and `island.mjs` places one of each
+`pylons.fun` is no site but a line: pylons, wires and the light that runs down
+them, always into a park's monolith. `island.mjs` marches the island's from the
+shore; three more cross the ground west of the park town.
+
+One of each site stands by the park town, and `island.mjs` places one of each
 after the parks, and paints their lights into the night map. The gas station
 goes by the parks' rules; no ground is flat enough for the others, so only
 their fronts are level and the rest is retained. Their lights burn at any hour, but
@@ -463,6 +467,7 @@ node examples/liminal-office/gasStation.mjs
 node examples/liminal-office/driveIn.mjs
 node examples/liminal-office/motel.mjs
 node examples/liminal-office/freeway.mjs
+node examples/liminal-office/pylons.mjs
 ```
 
 ### The sky

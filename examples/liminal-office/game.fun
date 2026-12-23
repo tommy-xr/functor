@@ -199,14 +199,21 @@ let parksOf = (model): List<Parks.Placement> =>
 // The roadside sites drawn and solid: the park town's, or the island's.
 let sitesOf = (model): List<Kit.Placed> =>
   if model.island then Roadside.island else if model.town == Block.parkTown then Roadside.town else []
+// The power line into its monolith (pylons.fun).
+let linesOf = (model): List<Pylons.Line> =>
+  if model.island then Pylons.island else if model.town == Block.parkTown then Pylons.town else []
 // The view `goto` asks for: one of the town's, or (J) before roadside site
 // `site`, a little above its ground.
 let atSite = 11.0
 let viewAsked = (model): Option.t<View> =>
   if model.goto != atSite then List.nth(model.goto - 1.0, viewsOf(model.town))
-  else List.nth(Math.mod(model.site, List.length(Roadside.town)), sitesOf(model)) |> Option.map((s) =>
-    let (x, z, yaw, pitch) = Kit.viewOf(s) in
-    { copy: 0.0, x: x, level: (if model.island then s.at.y + 0.3 else 0.0) / OfficeLayout.storey, z: z, yaw: yaw, pitch: pitch })
+  else
+    let sites = sitesOf(model) |> List.map((s) => (s.at.y, Kit.viewOf(s))) in
+    let stops = List.append(linesOf(model) |> List.map((l) => (Vec3.y(l.stone), Pylons.viewOf(l))), sites) in
+    List.nth(Math.mod(model.site, Math.max(1.0, List.length(stops))), stops) |> Option.map((s) =>
+      let (y, view) = s in
+      let (x, z, yaw, pitch) = view in
+      { copy: 0.0, x: x, level: (if model.island then y + 0.3 else 0.0) / OfficeLayout.storey, z: z, yaw: yaw, pitch: pitch })
 // Views 9 and 0 are in the block (or the grid you're in).
 let inBlock = (n: float): bool => n > 8.0
 
@@ -482,6 +489,7 @@ let physics = (model) =>
     model.broken |> List.filter((w) => model.debris |> List.any((g) => g.copy == w.copy)) |> List.map((w) => Glass.volumeOf(w.draft)),
     Parks.bodiesNear(parksOf(model), model.at),
     Kit.bodiesNear(sitesOf(model), model.at),
+    Pylons.bodiesNear(linesOf(model), model.at),
     [Physics.character(playerTag, Physics.capsule(0.6, 0.3),
                        { stepHeight: 0.2, maxSlope: 40deg, snap: 0.2, offset: 0.02 })
        |> Physics.at(spawnAt)],
@@ -546,7 +554,8 @@ let draw = (model, tts: float) =>
   let parks = parksOf(model) in
   let sites = sitesOf(model) in
   let parkScene = Parks.scenesAt(parks, eye, far, o.lamps, day, tts) in
-  let siteScene = Kit.scenesAt(sites, eye, far, tts) in
+  let lines = linesOf(model) in
+  let siteScene = Scene.group([Kit.scenesAt(sites, eye, far, tts), Pylons.scenesAt(lines, eye, far, tts)]) in
   // On the island the props draw after the buildings and the terrain last,
   // so early-Z rejects what's behind them. The road paint goes on the
   // ground (roads.fun).
@@ -566,7 +575,7 @@ let draw = (model, tts: float) =>
   let nearby = Block.near(town, town.lightReach, eye) in
   let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
-  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), List.append(Parks.lightsOf(o.lamps, parks), Kit.lightsOf(o.lamps, sites))), eye, flashlight) in
+  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines)])), eye, flashlight) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
     |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), p.y - centreAboveFeet, far))
     |> Frame.withSkyGradient(Hours.color(o.zenith))

@@ -303,6 +303,23 @@ let siteLamps = [
   { x: 316.69, y: 4.016, z: 159.061, r: 0.85, g: 0.92, b: 1.0, intensity: 1.7, range: 28.0 },
   { x: 319.29, y: 4.316, z: 186.061, r: 1.0, g: 0.86, b: 0.6, intensity: 1.1, range: 13.0 },
 ]
+// The pylons (pylons.fun), from the one by the monolith out to the shore, each
+// on the highest ground under its feet.
+let pylons = [
+  { x: -107.667, y: 17.0, z: 79.178 },
+  { x: -29.158, y: 16.944, z: 89.966 },
+  { x: 40.698, y: 16.958, z: 127.384 },
+  { x: 114.881, y: 17.939, z: 151.488 },
+  { x: 189.063, y: 17.943, z: 175.591 },
+  { x: 263.245, y: 17.009, z: 199.694 },
+  { x: 337.428, y: 16.784, z: 223.798 },
+  { x: 411.61, y: 25.895, z: 247.901 },
+  { x: 485.793, y: 18.691, z: 272.004 },
+  { x: 559.975, y: 12.314, z: 296.108 },
+  { x: 634.157, y: 6.737, z: 320.211 },
+]
+// The light by the stone their wires go into, painted into the night map.
+let stoneLamp = { x: -134.677, y: 4.641, z: 70.402, r: 0.55, g: 0.92, b: 1.0, intensity: 1.1, range: 16.0 }
 // The pyramids in the sky (sky.fun): `y` is the tip's height, `size` scales
 // one 23 m across; each turns `spin` degrees a second from `yaw`, and bobs
 // from `phase`.

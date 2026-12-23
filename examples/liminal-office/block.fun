@@ -174,8 +174,11 @@ let suburb = townWith("suburb", Suburb.placements |> List.indexedMap((id, p) =>
     let (archetype, x, z, yaw) = p in { name: $"house-{id}", archetype: archetype, x: x, z: z, yaw: yaw }),
   true, Suburb.ground, Suburb.groundBody)
 // The block with a park west of it and a plaza south of it (parks.fun); R
-// toggles it.
-let parks = townOf("park", 4.0, false, ground, groundBody)
+// toggles it. Its ground reaches on west, past the end of the power line
+// (pylons.fun).
+let parks =
+  let (west, size) = (centre - groundSize / 2.0, 2.0 * groundSize) in
+  townOf("park", 4.0, false, Exterior.groundAt(west, centre, size), Exterior.groundBodyAt("park-ground", west, centre, size))
 let towns = [office, townOf("block", 4.0, false, ground, groundBody), gridOf(4.0), gridOf(16.0), gridOf(64.0), towers, cinema, mall, suburb, parks]
 let townAt = (t: float): Town => List.nth(t, towns) |> Option.defaultValue(office)
 let towersTown = 5.0

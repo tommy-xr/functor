@@ -540,14 +540,19 @@ const siteSamples = (p, m) => {
   }
   return out;
 };
+const groundsUnder = (p, m = 0) => siteSamples(p, m).map(([x, z]) => ground(x, z));
 // Points 2 m apart, 1 m before a site's front (its local south).
 const frontSamples = (p) => Array.from({ length: Math.floor(p.w / 2) + 1 }, (_, k) => {
   const [x, z] = turn(p.yaw, 2 * k - p.w / 2, -p.d / 2 - 1);
   return [p.x + x, p.z + z];
 });
-const placeParks = (props, spec) => {
+// How far (x, z) is from the nearest track.
+const trackDistance = (props) => {
   const paths = tracks(props.groves);
-  const toTrack = (x, z) => Math.min(...paths.flatMap((t) => t.slice(1).map((b, k) => toSegment(x, z, t[k], b))));
+  return (x, z) => Math.min(...paths.flatMap((t) => t.slice(1).map((b, k) => toSegment(x, z, t[k], b))));
+};
+const placeParks = (props, spec) => {
+  const toTrack = trackDistance(props);
   const placed = [];
   for (const kind of [...PARK_KINDS, ...SITES]) {
     const size = spec[kind.kind];
@@ -563,7 +568,7 @@ const placeParks = (props, spec) => {
       if (![...props.trees, ...props.rocks].every((t) => outside(p, t.x, t.z) >= PARK_CLEAR)) continue;
       const inner = siteSamples(p, 0);
       if (!inner.every(([sx, sz]) => fromPad(sx, sz) >= PARK_PAD && toTrack(sx, sz) >= PARK_CLEAR)) continue;
-      const hs = siteSamples(p, MARGIN).map(([sx, sz]) => ground(sx, sz));
+      const hs = groundsUnder(p, MARGIN);
       if (Math.max(...hs) - Math.min(...hs) > kind.relief) continue;
       const under = inner.map(([sx, sz]) => ground(sx, sz));
       const [lo, hi] = [Math.min(...under), Math.max(...under)];
@@ -603,7 +608,7 @@ const placeSky = () => {
       const size = lerp(...kind.size, rand(id, 2));
       const r = SKY_RADIUS * size;
       if (inland(x, z) < 40 || !apart(placed, x, z, kind.apart)) continue;
-      const under = siteSamples({ x, z, yaw: 0, w: 2 * r, d: 2 * r }, 0).map(([sx, sz]) => ground(sx, sz));
+      const under = groundsUnder({ x, z, yaw: 0, w: 2 * r, d: 2 * r });
       const y = Math.max(PAD_Y, ...under) + SKY_SPIKE * size + SKY_BOB + lerp(...kind.lift, rand(id, 3));
       placed.push({ x, y, z, size, yaw: 360 * rand(id, 4), spin: (rand(id, 5) < 0.5 ? -1 : 1) * lerp(1.2, 2.6, rand(id, 6)), phase: 2 * Math.PI * rand(id, 7) });
     }
@@ -611,6 +616,57 @@ const placeSky = () => {
   }
   return placed;
 };
+// ---- The power line ------------------------------------------------------------
+//
+// Pylons (pylons.fun) march from the shore to the monolith in one of the
+// parks. The straightest way that keeps clear of the town and every site, each
+// tower within SWAY of it; of the headings whose last tower stands by the
+// shore, the longest.
+const SPAN = 78; // m, tower to tower
+const LAST = 30; // m, the monolith to the nearest
+const SWAY = 14;
+const TOWER = 11.2; // m across its feet, corner to corner: it may stand at any angle
+const TOWER_RELIEF = 2; // m, what its footings reach down
+const placeLine = (props, sites) => {
+  const home = sites.find((p) => p.monolith);
+  const spot = fields(line(source("parks.fun"), /^let monolithSpot = \{(.*)\}$/m));
+  const [sx, sz] = turn(home.yaw, spot.x, spot.z - fields(line(source("parks.fun"), /^let monolithSize = \{(.*)\}$/m)).d / 2);
+  const stone = { x: home.x + sx, z: home.z + sz };
+  const things = [...props.trees, ...props.rocks];
+  const toTrack = trackDistance(props);
+  const stands = (x, z) => {
+    if (inland(x, z) < 12 || fromPad(x, z) < 40 || !sites.every((p) => outside(p, x, z) >= TOWER)) return null;
+    if (!apart(things, x, z, TOWER) || toTrack(x, z) < TOWER) return null;
+    const hs = groundsUnder({ x, z, yaw: 0, w: TOWER, d: TOWER });
+    const [lo, hi] = [Math.min(...hs), Math.max(...hs)];
+    return hi - lo <= TOWER_RELIEF ? { x, y: hi, z } : null;
+  };
+  let best = [];
+  for (let deg = 0; deg < 360; deg += 3) {
+    const towers = [];
+    for (let k = 0; ; k += 1) {
+      const d = LAST + SPAN * k;
+      let at = null;
+      for (const s of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const [x, z] = turn(deg, d, (s * SWAY) / 4);
+        if ((at = stands(stone.x + x, stone.z + z))) break;
+      }
+      if (!at) break;
+      towers.push(at);
+    }
+    const end = towers.at(-1);
+    if (towers.length > best.length && inland(end.x, end.z) < SPAN) best = towers;
+  }
+  if (best.length < 6) throw new Error(`the power line has ${best.length} pylons: loosen the relief`);
+  // Its light by the stone (pylons.fun's), in the world.
+  const pylons = source("pylons.fun");
+  const glow = fields(line(pylons, /^let glow = \{(.*)\}$/m));
+  const out = [best[0].x - stone.x, best[0].z - stone.z].map((v, _, d) => (glow.out * v) / Math.hypot(...d));
+  const lamp = { ...fields(line(pylons, /^let ice = \{(.*)\}$/m)), intensity: glow.intensity, range: glow.range,
+    x: stone.x + out[0] + CENTRE.x, y: home.y - PAD_Y + GROUND_Y + glow.up, z: stone.z + out[1] + CENTRE.z };
+  return { pylons: best, lamp };
+};
+
 // What a texel's ground is under the parks: (lawn, paved) weights, over a
 // texel's feather at the edge.
 const parkWeights = (parks, x, z) => {
@@ -875,6 +931,7 @@ const main = () => {
   const lights = streetLights();
   const parks = placeParks(props, { ...parkSpec(), ...Object.fromEntries(SITES.map((s) => [s.kind, siteSpec(s)])) });
   const sky = placeSky();
+  const power = placeLine(props, [...parks.parks, ...parks.sites]);
   const pixels = Buffer.alloc(SAMPLES * SAMPLES * 2);
   levels.forEach((l, k) => pixels.writeUInt16BE(l, k * 2));
   const png = encodePng(SAMPLES, SAMPLES, 16, 0, pixels);
@@ -939,6 +996,13 @@ let sinkOf = { ${parks.sites.map((p) => `${p.kind}: ${num(p.sink)}`).join(", ")}
 let siteLamps = [
 ${lampRows(parks.siteLamps)}
 ]
+// The pylons (pylons.fun), from the one by the monolith out to the shore, each
+// on the highest ground under its feet.
+let pylons = [
+${power.pylons.map((p) => `  { x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)} },`).join("\n")}
+]
+// The light by the stone their wires go into, painted into the night map.
+let stoneLamp =${lampRows([power.lamp]).slice(1, -1)}
 // The pyramids in the sky (sky.fun): \`y\` is the tip's height, \`size\` scales
 // one 23 m across; each turns \`spin\` degrees a second from \`yaw\`, and bobs
 // from \`phase\`.
@@ -955,7 +1019,7 @@ ${["day", "night"].map((k) => {
 `;
   writeFileSync(fileURLToPath(new URL("islandLayout.fun", import.meta.url)), fun);
 
-  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps], parks.parks);
+  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps, power.lamp], parks.parks);
   const sizes = [...maps.flatMap((m) => [[`island-${m.name}-day.png`, m.day], [`island-${m.name}-night.png`, m.night], [`island-${m.name}-splat.png`, m.splat, 6]]), ["island-normal.png", normals]]
     .map(([name, pixels, type = 2]) => {
       const bytes = encodePng(COLORMAP, COLORMAP, 8, type, pixels);

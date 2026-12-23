@@ -340,7 +340,8 @@ let monolith = (fr: Streetscape.Frame, u: float, d: float, y: float): Streetscap
 // in the south and east sides; a path from each gate curving to a ring round
 // the fountain, and on to the pavilion (north-west) and the playground
 // (north-east); the monolith alone on the lawn to the south-west.
-// island.mjs reads `parkSize` and `parkLampSpots`.
+// island.mjs reads these; `monolithSpot` is the middle of its back.
+let monolithSpot = { x: -12.0, z: -8.0 }
 let parkSize = { w: 44.0, d: 36.0 }
 let parkLampSpots = [(2.4, -14.5), (-4.8, -6.4), (7.6, -2.2), (-7.0, 8.4), (3.4, 8.6), (16.0, 2.4)]
 let gate = 2.2
@@ -389,7 +390,7 @@ let parkOf = (seed: float, wet: bool, withMonolith: bool, withLawn: bool): Conte
      treeAt(12.0, -14.0, seed + 4.0), treeAt(-8.5, -15.0, seed + 5.0)],
     [binAt(Layout.East, 3.6, -14.0), binAt(Layout.North, 1.6, 7.2), binAt(Layout.South, 10.2, 5.6)],
     [signAt(Layout.South, 2.6, -17.0, StreetAtlas.parkCloses), signAt(Layout.West, 5.4, 9.0, StreetAtlas.noAdults)],
-    if withMonolith then [ofProps(monolith({ side: Layout.South, x: 0.0, z: -8.0 }, -12.0, 0.0, 0.0))] else [],
+    if withMonolith then [ofProps(monolith({ side: Layout.South, x: 0.0, z: monolithSpot.z }, monolithSpot.x, 0.0, 0.0))] else [],
   ]))
 
 // ---- The plaza ----------------------------------------------------------------------------
