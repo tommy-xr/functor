@@ -276,13 +276,22 @@ let parkLamps = [
   { x: -38.068, y: 3.736, z: 129.101, r: 1.0, g: 0.9, b: 0.74, intensity: 0.8, range: 12.0 },
   { x: -25.468, y: 3.736, z: 122.901, r: 1.0, g: 0.9, b: 0.74, intensity: 0.8, range: 12.0 },
 ]
-// The gas station (gasStation.fun), placed as a park is, and its lights.
-let station = { name: "island-gas", x: 183.384, y: 17.19, z: 81.54, yaw: 90.0, sink: 0.217 }
-let stationLamps = [
+// The roadside sites (roadside.fun), placed as the parks are; how far each
+// kind's slab goes into the ground to reach the lowest; and their lights.
+let sites = [
+  { name: "island-gas", kind: "station", x: 183.384, y: 17.19, z: 81.54, yaw: 90.0 },
+  { name: "island-drive", kind: "drive", x: -151.621, y: 16.776, z: -41.743, yaw: 270.0 },
+]
+let sinkOf = { station: 0.217, drive: 0.754 }
+let siteLamps = [
   { x: 178.384, y: 4.841, z: 85.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
   { x: 178.384, y: 4.841, z: 77.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
   { x: 189.384, y: 3.041, z: 81.54, r: 0.95, g: 1.0, b: 0.85, intensity: 1.0, range: 9.0 },
   { x: 171.384, y: 7.441, z: 95.54, r: 1.0, g: 0.62, b: 0.45, intensity: 0.8, range: 20.0 },
+  { x: -165.621, y: 9.027, z: -41.743, r: 0.7, g: 0.8, b: 1.0, intensity: 1.6, range: 30.0 },
+  { x: -148.621, y: 7.027, z: -41.743, r: 0.7, g: 0.8, b: 1.0, intensity: 0.7, range: 22.0 },
+  { x: -129.121, y: 5.027, z: -56.743, r: 1.0, g: 0.5, b: 0.65, intensity: 0.9, range: 13.0 },
+  { x: -132.121, y: 2.427, z: -25.743, r: 1.0, g: 0.86, b: 0.62, intensity: 1.1, range: 11.0 },
 ]
 // The pyramids in the sky (sky.fun): `y` is the tip's height, `size` scales
 // one 23 m across; each turns `spin` degrees a second from `yaw`, and bobs

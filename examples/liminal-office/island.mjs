@@ -481,22 +481,27 @@ const PARK_KINDS = [
   { name: "island-park-0", kind: "park", ring: PARK_RING, relief: PARK_RELIEF, wet: true, monolith: true, seed: 4 },
   { name: "island-park-1", kind: "park", ring: PARK_RING, relief: PARK_RELIEF, wet: false, monolith: false, seed: 5 },
 ];
-// The gas station (gasStation.fun), placed after the parks by the same rules.
-const STATION = { name: "island-gas", kind: "station", ring: { from: 90, to: 320 }, relief: PARK_RELIEF };
-const stationSpec = () => {
-  const station = source("gasStation.fun");
-  const names = Object.fromEntries([...station.matchAll(/^let (forecourt|shopFront) = (-?[\d.]+)/gm)].map(([, k, n]) => [k, Number(n)]));
-  const sign = fields(line(station, /^let signAt = \{(.*)\}$/m));
-  const known = { ...names, "signAt.x": sign.x, "signAt.z": sign.z };
-  // Each light's fields, with the names they are written in filled in.
-  const lights = line(station, /^let lights: List<Lamp> = \[\n([\s\S]*?)^\]$/m).trim().split("\n").map((l) =>
-    Object.fromEntries([...l.matchAll(/(\w+): ([^,}]+)/g)].map(([, k, text]) => {
-      const m = text.trim().match(/^(\S+)(?: ([+-]) ([\d.]+))?$/);
+// The roadside sites (roadside.fun), placed in turn after the parks by the
+// same rules. No ground is flat enough for the drive-in's plot: only its
+// front is level with its slab (within `front`), and the rest is retained.
+const SITES = [
+  { name: "island-gas", kind: "station", file: "gasStation.fun", ring: { from: 90, to: 320 }, relief: PARK_RELIEF },
+  { name: "island-drive", kind: "drive", file: "driveIn.fun", ring: { from: 110, to: 480 }, relief: 0.8, front: 0.15 },
+];
+// A site's plot and lights, as its module writes them: each number plain, or
+// one of the module's own by name, give or take a number.
+const siteSpec = ({ file }) => {
+  const text = source(file);
+  const known = Object.fromEntries([...text.matchAll(/^let (\w+) = (-?[\d.]+)(?: \/\/.*)?$/gm)].map(([, k, n]) => [k, Number(n)]));
+  for (const [, name, body] of text.matchAll(/^let (\w+) = \{(.*)\}$/gm)) for (const [k, n] of Object.entries(fields(body))) known[`${name}.${k}`] = n;
+  const lights = line(text, /^let lights: List<Kit.Lamp> = \[\n([\s\S]*?)^\]$/m).trim().split("\n").map((l) =>
+    Object.fromEntries([...l.matchAll(/(\w+): ([^,}]+)/g)].map(([, k, value]) => {
+      const m = value.trim().match(/^(\S+)(?: ([+-]) ([\d.]+))?$/);
       const n = m ? (known[m[1]] ?? Number(m[1])) + Number(`${m[2] ?? ""}${m[3] ?? 0}`) : NaN;
-      if (!Number.isFinite(n)) throw new Error(`island.mjs can't read ${k}: ${text} in gasStation.fun`);
+      if (!Number.isFinite(n)) throw new Error(`island.mjs can't read ${k}: ${value} in ${file}`);
       return [k, n];
     })));
-  return { ...fields(line(station, /^let size = \{(.*)\}$/m)), lights };
+  return { ...fields(line(text, /^let size: Kit.Plot = \{(.*)\}$/m)), lights };
 };
 // parks.fun's sizes, lamp spots (in a park's space) and lamp light.
 const parkSpec = () => {
@@ -532,11 +537,16 @@ const siteSamples = (p, m) => {
   }
   return out;
 };
+// Points 2 m apart, 1 m before a site's front (its local south).
+const frontSamples = (p) => Array.from({ length: Math.floor(p.w / 2) + 1 }, (_, k) => {
+  const [x, z] = turn(p.yaw, 2 * k - p.w / 2, -p.d / 2 - 1);
+  return [p.x + x, p.z + z];
+});
 const placeParks = (props, spec) => {
   const paths = tracks(props.groves);
   const toTrack = (x, z) => Math.min(...paths.flatMap((t) => t.slice(1).map((b, k) => toSegment(x, z, t[k], b))));
   const placed = [];
-  for (const kind of [...PARK_KINDS, STATION]) {
+  for (const kind of [...PARK_KINDS, ...SITES]) {
     const size = spec[kind.kind];
     const radius = Math.hypot(size.w, size.d) / 2;
     for (let k = 0; k < 4000; k += 1) {
@@ -554,20 +564,21 @@ const placeParks = (props, spec) => {
       if (Math.max(...hs) - Math.min(...hs) > kind.relief) continue;
       const under = inner.map(([sx, sz]) => ground(sx, sz));
       const [lo, hi] = [Math.min(...under), Math.max(...under)];
+      if (kind.front && !frontSamples(p).every(([sx, sz]) => hi - ground(sx, sz) <= kind.front)) continue;
       placed.push({ ...p, radius, y: hi, sink: hi - lo + 0.05, relief: Math.max(...hs) - Math.min(...hs) });
       break;
     }
   }
-  if (placed.length !== PARK_KINDS.length + 1) throw new Error(`placed ${placed.length} of ${PARK_KINDS.length + 1} parks and stations: loosen the rings or the relief`);
+  if (placed.length !== PARK_KINDS.length + SITES.length) throw new Error(`placed ${placed.length} of ${PARK_KINDS.length + SITES.length} parks and sites: loosen the rings or the relief`);
   // Every lamp in the world (the block's space), as game.fun lights them.
-  const parks = placed.filter((p) => p.kind !== STATION.kind);
-  const station = placed.find((p) => p.kind === STATION.kind);
+  const parks = placed.filter((p) => !p.file);
+  const sites = placed.filter((p) => p.file);
   const lit = (p, l) => {
     const [x, z] = turn(p.yaw, l.x, l.z);
     return { ...l, x: p.x + x + CENTRE.x, y: p.y - PAD_Y + GROUND_Y + l.y, z: p.z + z + CENTRE.z };
   };
   const lamps = parks.flatMap((p) => p.size.lamps.map(([x, z]) => lit(p, { ...spec.light, x, z })));
-  return { parks, lamps, station, stationLamps: station.size.lights.map((l) => lit(station, l)) };
+  return { parks, lamps, sites, siteLamps: sites.flatMap((p) => p.size.lights.map((l) => lit(p, l))) };
 };
 // Pyramids hung upside down in the sky (sky.fun): a flock over the town, well
 // above its roofs, and larger ones over the rest of the land. Each hangs
@@ -859,7 +870,7 @@ const main = () => {
   const props = placeProps();
   checkProps(props);
   const lights = streetLights();
-  const parks = placeParks(props, { ...parkSpec(), station: stationSpec() });
+  const parks = placeParks(props, { ...parkSpec(), ...Object.fromEntries(SITES.map((s) => [s.kind, siteSpec(s)])) });
   const sky = placeSky();
   const pixels = Buffer.alloc(SAMPLES * SAMPLES * 2);
   levels.forEach((l, k) => pixels.writeUInt16BE(l, k * 2));
@@ -916,10 +927,14 @@ ${parks.parks.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x
 let parkLamps = [
 ${lampRows(parks.lamps)}
 ]
-// The gas station (gasStation.fun), placed as a park is, and its lights.
-let station = { name: "${parks.station.name}", x: ${num(parks.station.x + CENTRE.x)}, y: ${num(parks.station.y)}, z: ${num(parks.station.z + CENTRE.z)}, yaw: ${num(parks.station.yaw)}, sink: ${num(parks.station.sink)} }
-let stationLamps = [
-${lampRows(parks.stationLamps)}
+// The roadside sites (roadside.fun), placed as the parks are; how far each
+// kind's slab goes into the ground to reach the lowest; and their lights.
+let sites = [
+${parks.sites.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)} },`).join("\n")}
+]
+let sinkOf = { ${parks.sites.map((p) => `${p.kind}: ${num(p.sink)}`).join(", ")} }
+let siteLamps = [
+${lampRows(parks.siteLamps)}
 ]
 // The pyramids in the sky (sky.fun): \`y\` is the tip's height, \`size\` scales
 // one 23 m across; each turns \`spin\` degrees a second from \`yaw\`, and bobs
@@ -937,7 +952,7 @@ ${["day", "night"].map((k) => {
 `;
   writeFileSync(fileURLToPath(new URL("islandLayout.fun", import.meta.url)), fun);
 
-  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.stationLamps], parks.parks);
+  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps], parks.parks);
   const sizes = [...maps.flatMap((m) => [[`island-${m.name}-day.png`, m.day], [`island-${m.name}-night.png`, m.night], [`island-${m.name}-splat.png`, m.splat, 6]]), ["island-normal.png", normals]]
     .map(([name, pixels, type = 2]) => {
       const bytes = encodePng(COLORMAP, COLORMAP, 8, type, pixels);
@@ -950,7 +965,7 @@ ${["day", "night"].map((k) => {
       `under the pad ${s.relief.toFixed(2)} m relief, ${(s.slope * 100).toFixed(1)}% grade before flattening; ` +
       `highest ${s.highest.toFixed(1)} m; pad ${PAD_Y.toFixed(3)} m, band ${s.yMin.toFixed(3)}–${s.yMax.toFixed(3)} m; ` +
       `${props.trees.length} trees, ${props.sites} rocks of ${props.rocks.length} boxes; ` +
-      `parks ${[...parks.parks, parks.station].map((p) => `${p.name} (${num(p.x + CENTRE.x, 1)}, ${num(p.z + CENTRE.z, 1)}) ${num(p.relief, 2)} m`).join(", ")}; ${COLORMAP}² maps: ${sizes.join(", ")} bytes`,
+      `parks ${[...parks.parks, ...parks.sites].map((p) => `${p.name} (${num(p.x + CENTRE.x, 1)}, ${num(p.z + CENTRE.z, 1)}) ${num(p.relief, 2)} m`).join(", ")}; ${COLORMAP}² maps: ${sizes.join(", ")} bytes`,
   );
 };
 

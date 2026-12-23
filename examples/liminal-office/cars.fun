@@ -43,10 +43,6 @@ let disc = (x0: float, x1: float, r: float, y: float, z: float): Scene.t =>
 
 let hands = [-1.0, 1.0]
 let axles = [-1.42, 1.48]
-let boxes = (tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
-  Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
-// `w` × `h` × `d`, standing on `y`.
-let box = (x: float, y: float, z: float, w: float, h: float, d: float): Parks.Turned => Parks.turned(x, z, y, y + h, w, d, 0.0)
 let bar = (w: float, a: Vec3.t, b: Vec3.t): Parks.Turned => Parks.beam(a, b, w, w)
 let discs = (tint: Color.t, x0: float, x1: float, r: float, y: float): Scene.t =>
   Scene.group(axles |> List.concatMap((z) => [disc(x0, x1, r, y, z), disc(0.0 - x1, 0.0 - x0, r, y, z)])) |> Scene.lit(tint)
@@ -54,20 +50,20 @@ let discs = (tint: Color.t, x0: float, x1: float, r: float, y: float): Scene.t =
 let carOf = (paint: Color.t): Scene.t => Scene.group([
   Scene.group([body, roof]) |> Scene.lit(paint), glass |> Scene.lit(c(0.004, 0.004, 0.006)),
   // Pillars and mirrors.
-  boxes(paint, hands |> List.concatMap((s) => [
+  Kit.painted(paint, hands |> List.concatMap((s) => [
     bar(0.055, v(s * 0.735, 0.90, 1.0), v(s * 0.62, 1.41, 0.26)), bar(0.055, v(s * 0.72, 0.90, -0.42), v(s * 0.625, 1.42, -0.46)),
-    bar(0.07, v(s * 0.715, 0.90, -1.55), v(s * 0.62, 1.38, -1.06)), box(s * 0.98, 0.9, 0.78, 0.16, 0.12, 0.1)])),
+    bar(0.07, v(s * 0.715, 0.90, -1.55), v(s * 0.62, 1.38, -1.06)), Kit.box(s * 0.98, 0.9, 0.78, 0.16, 0.12, 0.1)])),
   // Door seams and a rubbing strip; then handles and bumpers.
-  boxes(grey(0.015), hands |> List.concatMap((s) => List.append([box(s * 0.912, 0.52, 0.0, 0.02, 0.05, 3.9)],
-    [(0.98, 0.32, 0.58), (-0.44, 0.30, 0.62), (-1.2, 0.42, 0.5)] |> List.map((e) => let (z, y, h) = e in box(s * 0.906, y, z, 0.02, h, 0.015))))),
-  boxes(grey(0.5), List.append(hands |> List.concatMap((s) => [box(s * 0.92, 0.76, -0.28, 0.025, 0.035, 0.16), box(s * 0.92, 0.76, -1.08, 0.025, 0.035, 0.14)]),
-    [box(0.0, 0.40, 2.42, 1.70, 0.13, 0.1), box(0.0, 0.40, -2.41, 1.72, 0.13, 0.1)])),
+  Kit.painted(grey(0.015), hands |> List.concatMap((s) => List.append([Kit.box(s * 0.912, 0.52, 0.0, 0.02, 0.05, 3.9)],
+    [(0.98, 0.32, 0.58), (-0.44, 0.30, 0.62), (-1.2, 0.42, 0.5)] |> List.map((e) => let (z, y, h) = e in Kit.box(s * 0.906, y, z, 0.02, h, 0.015))))),
+  Kit.painted(grey(0.5), List.append(hands |> List.concatMap((s) => [Kit.box(s * 0.92, 0.76, -0.28, 0.025, 0.035, 0.16), Kit.box(s * 0.92, 0.76, -1.08, 0.025, 0.035, 0.14)]),
+    [Kit.box(0.0, 0.40, 2.42, 1.70, 0.13, 0.1), Kit.box(0.0, 0.40, -2.41, 1.72, 0.13, 0.1)])),
   // Wheels: a dark arch, a tyre standing out of it, a hub.
   discs(grey(0.006), 0.68, 0.917, 0.40, 0.36), discs(grey(0.014), 0.70, 0.925, 0.33, 0.33), discs(grey(0.33), 0.80, 0.932, 0.18, 0.33),
   // Lamps, all out, and a plate with nothing on it.
-  boxes(c(0.16, 0.010, 0.008), hands |> List.map((s) => box(s * 0.60, 0.62, -2.35, 0.40, 0.14, 0.06))),
-  boxes(c(0.30, 0.11, 0.02), hands |> List.map((s) => box(s * 0.84, 0.62, -2.33, 0.08, 0.14, 0.06))),
-  boxes(c(0.42, 0.42, 0.36), [box(0.0, 0.58, -2.385, 0.34, 0.16, 0.02), box(-0.6, 0.56, 2.38, 0.36, 0.13, 0.05), box(0.6, 0.56, 2.38, 0.36, 0.13, 0.05)]),
+  Kit.painted(c(0.16, 0.010, 0.008), hands |> List.map((s) => Kit.box(s * 0.60, 0.62, -2.35, 0.40, 0.14, 0.06))),
+  Kit.painted(c(0.30, 0.11, 0.02), hands |> List.map((s) => Kit.box(s * 0.84, 0.62, -2.33, 0.08, 0.14, 0.06))),
+  Kit.painted(c(0.42, 0.42, 0.36), [Kit.box(0.0, 0.58, -2.385, 0.34, 0.16, 0.02), Kit.box(-0.6, 0.56, 2.38, 0.36, 0.13, 0.05), Kit.box(0.6, 0.56, 2.38, 0.36, 0.13, 0.05)]),
 ])
 
 let paints = [c(0.066, 0.009, 0.008), c(0.023, 0.051, 0.096), c(0.235, 0.191, 0.106), c(0.028, 0.062, 0.038), c(0.191, 0.198, 0.212), c(0.008, 0.008, 0.012)]

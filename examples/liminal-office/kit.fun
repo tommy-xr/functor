@@ -1,0 +1,64 @@
+// What the roadside sites (gasStation.fun, driveIn.fun) are built of: boxes in
+// plain, lit and worn materials, lit pictures, and stains. All but the stains
+// merge (`Model.fromScene`). gasStation.mjs makes the textures.
+
+let v = Vec3.make
+let grey = (k: float) => Color.rgb(k, k * 0.98, k * 1.04)
+
+// A box standing on `y`, centred on (x, z).
+let box = (x: float, y: float, z: float, w: float, h: float, d: float): Parks.Turned => Parks.turned(x, z, y, y + h, w, d, 0.0)
+let shift = (x: float, y: float, z: float, b: Parks.Turned): Parks.Turned => { b with x: b.x + x, y: b.y + y, z: b.z + z }
+let painted = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
+let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
+let skinned = (tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
+  Scene.cube() |> Scene.litWorldTexture(tex, tile) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))
+let steelTexture = Asset.texture("gas-steel.png")
+let concreteTexture = Asset.texture("gas-concrete.png")
+let steel = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(steelTexture, 3.0, tint, bs)
+let concrete = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(concreteTexture, 4.5, tint, bs)
+let clad = (f: Finishes.Finish, tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(f.texture, f.tile, tint, bs)
+// A lit picture `w` × `h` about (x, y, z), facing south.
+let picture = (tex: Asset.Texture, x: float, y: float, z: float, w: float, h: float): Scene.t =>
+  Scene.quad() |> Scene.scaleXYZ(w, h, 1.0) |> Scene.rotateY(180deg) |> Scene.emissiveTexture(tex) |> Scene.translate(v(x, y, z))
+// Stains `w` × `d` on the ground, and `w` × `h` hanging from `y` down a south face.
+let stains = (tex: Asset.Texture, is: List<Instance.t>): Scene.t => Scene.quad() |> Scene.multiply(tex) |> Scene.instanced(is)
+let laid = (x: float, y: float, z: float, w: float, d: float, yaw: float): Instance.t =>
+  Instance.at(v(x, y, z)) |> Instance.scaleXYZ(w, d, 1.0) |> Instance.rotateX(-90deg) |> Instance.rotateY(Angle.radians(yaw))
+let hung = (x: float, y: float, z: float, w: float, h: float): Instance.t =>
+  Instance.at(v(x, y - h / 2.0, z)) |> Instance.scaleXYZ(w, h, 1.0) |> Instance.rotateY(180deg)
+
+// ---- Sites -----------------------------------------------------------------------
+
+type Lamp = { x: float, y: float, z: float, r: float, g: float, b: float, intensity: float, range: float }
+// A kind of site, in its own space (x east, z north, its front to the
+// south): its plot, all that stands still as one model, what blends, what
+// moves (by `tts`), what you'd bump into, its lights, and a view of it as
+// (x, z, yaw, pitch).
+type Plot = { w: float, d: float }
+type Kind = {
+  size: Plot,
+  still: Model.t,
+  marks: Scene.t,
+  moving: (float) => Scene.t,
+  solids: List<Parks.Turned>,
+  lights: List<Lamp>,
+  view: (float, float, float, float),
+}
+// Where one stands: its middle at (x, y, z), `y` the highest ground under
+// it, turned `yaw` degrees about y (as `Scene.rotateY`).
+type Placement = { name: string, x: float, y: float, z: float, yaw: float }
+type Placed = { kind: Kind, at: Placement }
+
+let away = (s: Placed, x: float, z: float): float => Site.away(s.at, s.kind.size, x, z)
+// Those within `reach` (the far clip) of the eye.
+let scenesAt = (sites: List<Placed>, eye: Vec3.t, reach: float, tts: float): Scene.t =>
+  Scene.group(sites |> List.filter((s) => away(s, Vec3.x(eye), Vec3.z(eye)) < reach) |> List.concatMap((s) =>
+    [Scene.memo(s.at.name, s.at, (at) => Scene.group([Scene.modelOf(s.kind.still), s.kind.marks]) |> Site.placed(at)),
+     s.kind.moving(tts) |> Site.placed(s.at)]))
+let lightsOf = (lamps: float, sites: List<Placed>): List<(Vec3.t, Light.t)> => sites |> List.concatMap((s) => s.kind.lights |> List.map((l) =>
+  let at = Site.toWorld(s.at, v(l.x, l.y, l.z)) in (at, Light.point(at, Color.rgb(l.r, l.g, l.b), l.intensity * lamps, l.range) |> Light.baked)))
+// Solid only near the player.
+let bodiesNear = (sites: List<Placed>, at: Input.point3): List<Physics.body> =>
+  sites |> List.filter((s) => away(s, at.x, at.z) < Site.solidReach)
+    |> List.map((s) => Physics.memo(s.at.name, s.at, (p) => Site.bodiesOf(p, s.kind.solids)))
+let viewOf = (s: Placed): (float, float, float, float) => let (x, z, yaw, pitch) = s.kind.view in Site.viewIn(s.at, x, z, yaw, pitch)

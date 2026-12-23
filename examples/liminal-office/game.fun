@@ -196,17 +196,17 @@ let viewsOf = (town: float): List<View> =>
 // The parks drawn and solid: the park town's, or the island's.
 let parksOf = (model): List<Parks.Placement> =>
   if model.island then Parks.islandParks else if model.town == Block.parkTown then Parks.townParks else []
-// The gas stations drawn and solid: the park town's, or the island's.
-let stationsOf = (model): List<GasStation.Placement> =>
-  if model.island then [GasStation.islandStation] else if model.town == Block.parkTown then [GasStation.townStation] else []
-// The view `goto` asks for: one of the town's, or (J) before the gas
-// station, a little above its ground.
-let atStation = 11.0
+// The roadside sites drawn and solid: the park town's, or the island's.
+let sitesOf = (model): List<Kit.Placed> =>
+  if model.island then Roadside.island else if model.town == Block.parkTown then Roadside.town else []
+// The view `goto` asks for: one of the town's, or (J) before roadside site
+// `site`, a little above its ground.
+let atSite = 11.0
 let viewAsked = (model): Option.t<View> =>
-  if model.goto != atStation then List.nth(model.goto - 1.0, viewsOf(model.town))
-  else stationsOf(model) |> List.head |> Option.map((p) =>
-    let (x, z, yaw, pitch) = GasStation.viewOf(p) in
-    { copy: 0.0, x: x, level: (if model.island then p.y + 0.3 else 0.0) / OfficeLayout.storey, z: z, yaw: yaw, pitch: pitch })
+  if model.goto != atSite then List.nth(model.goto - 1.0, viewsOf(model.town))
+  else List.nth(Math.mod(model.site, List.length(Roadside.town)), sitesOf(model)) |> Option.map((s) =>
+    let (x, z, yaw, pitch) = Kit.viewOf(s) in
+    { copy: 0.0, x: x, level: (if model.island then s.at.y + 0.3 else 0.0) / OfficeLayout.storey, z: z, yaw: yaw, pitch: pitch })
 // Views 9 and 0 are in the block (or the grid you're in).
 let inBlock = (n: float): bool => n > 8.0
 
@@ -220,6 +220,8 @@ let init = {
   // sample: a press is a change.
   padX: false, padY: false, padA: false, padB: false,
   walk: 0.0, strafe: 0.0, turn: 0.0,
+  // The roadside site J last asked for (counting on, round and round).
+  site: -1.0,
   // A requested view (1–10), applied by the next tick; 0 for none.
   goto: 0.0,
   // Which of `Block.towns`: the office alone, the block, a grid.
@@ -355,8 +357,8 @@ let input = (model, key, isDown: bool) =>
       { model with island: false, town: if leaving then 0.0 else Block.suburbTown, goto: if leaving then 1.0 else 9.0 }
     // Into the park town at its park's gate, or back to the office's entrance.
     | Key.R => { model with island: false, town: if model.town == Block.parkTown then 0.0 else Block.parkTown, goto: 1.0 }
-    // Before a gas station: the island's when on it, or the park town's.
-    | Key.J => { model with town: if model.island then model.town else Block.parkTown, goto: atStation }
+    // Before the next roadside site: the island's when on it, or the park town's.
+    | Key.J => { model with town: if model.island then model.town else Block.parkTown, goto: atSite, site: model.site + 1.0 }
     | Key.K => { model with k: nextK(model.k) }
     | Key.I => toggleIsland(model)
     | Key.V => { model with biome: Math.mod(model.biome + 1.0, List.length(Island.biomes)) }
@@ -477,7 +479,7 @@ let physics = (model) =>
     // A broken window's copy has a group while it is solid.
     model.broken |> List.filter((w) => model.debris |> List.any((g) => g.copy == w.copy)) |> List.map((w) => Glass.volumeOf(w.draft)),
     Parks.bodiesNear(parksOf(model), model.at),
-    GasStation.bodiesNear(stationsOf(model), model.at),
+    Kit.bodiesNear(sitesOf(model), model.at),
     [Physics.character(playerTag, Physics.capsule(0.6, 0.3),
                        { stepHeight: 0.2, maxSlope: 40deg, snap: 0.2, offset: 0.02 })
        |> Physics.at(spawnAt)],
@@ -540,17 +542,17 @@ let draw = (model, tts: float) =>
     |> List.map((c) => Block.sceneOf(c, Cinema.liveAt(tts, o.neon, if day then 0.0 else o.lamps))) in
   let buildings = Scene.group(List.flatten([copies, shells, cinemas, Debris.looseScenes(model.debris, day)])) in
   let parks = parksOf(model) in
-  let stations = stationsOf(model) in
+  let sites = sitesOf(model) in
   let parkScene = Parks.scenesAt(parks, eye, far, o.lamps, day, tts) in
-  let stationScene = GasStation.scenesAt(stations, eye, far, tts) in
+  let siteScene = Kit.scenesAt(sites, eye, far, tts) in
   // On the island the props draw after the buildings and the terrain last,
   // so early-Z rejects what's behind them. The road paint goes on the
   // ground (roads.fun).
   let scene = if model.island
-    then Scene.group([Roads.paintAt(model.town), buildings, parkScene, stationScene, Scene.memo("island-props", model.props, Island.propsScene),
+    then Scene.group([Roads.paintAt(model.town), buildings, parkScene, siteScene, Scene.memo("island-props", model.props, Island.propsScene),
                       Sky.scene(eye, far, tts),
                       Scene.memo("island-ground", { biome: model.biome, night: 1.0 - daylight }, Island.ground), Archetypes.resident, Glass.resident])
-    else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, stationScene, Archetypes.resident, Glass.resident]) in
+    else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, siteScene, Archetypes.resident, Glass.resident]) in
   // On XR the beam follows the right controller, mapped through the camera.
   let (from, dir) = match model.hand with
     | Option.None => (eye |> Vec3.add(v(0.0, -0.25, 0.0)), lookDir(model.yaw, model.pitch))
@@ -562,7 +564,7 @@ let draw = (model, tts: float) =>
   let nearby = Block.near(town, town.lightReach, eye) in
   let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
-  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), List.append(Parks.lightsOf(o.lamps, parks), GasStation.lightsOf(o.lamps, stations))), eye, flashlight) in
+  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), List.append(Parks.lightsOf(o.lamps, parks), Kit.lightsOf(o.lamps, sites))), eye, flashlight) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
     |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), p.y - centreAboveFeet, far))
     |> Frame.withSkyGradient(Hours.color(o.zenith))

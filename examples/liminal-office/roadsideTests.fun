@@ -1,0 +1,53 @@
+// Every roadside site's checks (kit.fun, roadside.fun; island.mjs places the
+// island's).
+
+let v = Vec3.make
+let all = List.append(Roadside.island, Roadside.town)
+let every = (f: (Kit.Placed) => bool): bool => all |> List.all(f)
+
+// Whether a player (a capsule's radius) at (x, z) in a site's space touches
+// something taller than a step.
+let blocked = (kind: Kit.Kind, x: float, z: float): bool => kind.solids |> List.any((b) =>
+  b.y + b.h / 2.0 > 0.2 && Parks.blocking(0.35, { x0: x, z0: z, x1: x, z1: z }, b))
+// The view of one is clear; everything solid stands inside its plot, so it
+// is solid only near it; and its model stays small enough for the headset.
+expect every((s) => let (x, z, _, _) = s.kind.view in not blocked(s.kind, x, z))
+expect every((s) => s.kind.solids |> List.all((b) => let r = ParkTests.boundsOf(b) in
+  let (w, d) = (s.kind.size.w / 2.0 + 0.001, s.kind.size.d / 2.0 + 0.001) in r.x0 >= 0.0 - w && r.x1 <= w && r.z0 >= 0.0 - d && r.z1 <= d))
+expect every((s) => Model.inspect(s.kind.still).triangles < 60000.0)
+expect every((s) => List.length(s.kind.lights) <= 4.0)
+// The island has what the town has, in J's order; no two share a name.
+expect List.length(Roadside.island) == List.length(Roadside.town)
+expect List.zip(Roadside.town, Roadside.island) |> List.all((p) => let (a, b) = p in a.kind.size == b.kind.size)
+expect every((s) => List.length(all |> List.filter((o) => o.at.name == s.at.name)) == 1.0)
+
+// Points along a plot's edges, in the world.
+let edgeOf = (s: Kit.Placed): List<(float, float)> =>
+  let (w, d) = (s.kind.size.w / 2.0, s.kind.size.d / 2.0) in
+  List.range(17.0) |> List.concatMap((k) => let t = k / 8.0 - 1.0 in [(t * w, d), (t * w, 0.0 - d), (w, t * d), (0.0 - w, t * d)])
+    |> List.map((e) => let (x, z) = e in let at = Site.toWorld(s.at, v(x, 0.0, z)) in (Vec3.x(at), Vec3.z(at)))
+let clear = (s: Kit.Placed, parks: List<Parks.Placement>, others: List<Kit.Placed>): bool => edgeOf(s) |> List.all((e) => let (x, z) = e in
+  (parks |> List.all((p) => Parks.fromPark(p, x, z) >= 10.0))
+  && (others |> List.all((o) => o.at.name == s.at.name || Kit.away(o, x, z) >= 10.0)))
+// The town's are on the block's ground, 10 m or more off its pad, the parks
+// and each other.
+expect Roadside.town |> List.all((s) => clear(s, Parks.townParks, Roadside.town) && (edgeOf(s) |> List.all((e) => let (x, z) = e in
+  Tests.fromPad(x, z) >= 10.0 && Math.abs(x - Block.centre) < Block.groundSize / 2.0 && Math.abs(z - Block.centre) < Block.groundSize / 2.0)))
+// The island's too, and off its trees, rocks and the e2e's spots.
+let clearBy = (m: float, spots: List<(float, float)>): bool => Roadside.island |> List.all((s) => spots |> List.all((e) => let (x, z) = e in Kit.away(s, x, z) >= m))
+expect Roadside.island |> List.all((s) => clear(s, Parks.islandParks, Roadside.island) && Math.mod(s.at.yaw, 90.0) == 0.0)
+expect clearBy(8.0, List.append(IslandLayout.trees |> List.map((t) => (t.x, t.z)), IslandLayout.rocks |> List.map((r) => (r.x, r.z))))
+expect clearBy(10.0, ParkTests.e2eSpots)
+
+// The night map's pools are the lights game.fun lights it with, in order.
+let lit = Roadside.island |> List.concatMap((s) => s.kind.lights |> List.map((l) => (l, Site.toWorld(s.at, v(l.x, l.y, l.z)))))
+expect List.length(IslandLayout.siteLamps) == List.length(lit)
+expect IslandLayout.siteLamps |> List.zip(lit) |> List.all((pair) =>
+  let (l, e) = pair in
+  let (g, w) = e in
+  Tests.toMm(l.x, Vec3.x(w)) && Tests.toMm(l.y, Vec3.y(w)) && Tests.toMm(l.z, Vec3.z(w))
+  && l.r == g.r && l.g == g.g && l.b == g.b && l.intensity == g.intensity && l.range == g.range)
+
+// Colliders only near.
+let near = (x: float, z: float) => List.length(Kit.bodiesNear(Roadside.town, { x: x, y: 1.0, z: z }))
+expect near(-12.0, -12.0) == 0.0 && near(80.0, -12.0) == 1.0
