@@ -9,7 +9,7 @@ let grey = (k: float) => Color.rgb(k, k * 0.98, k * 1.04)
 let box = (x: float, y: float, z: float, w: float, h: float, d: float): Parks.Turned => Parks.turned(x, z, y, y + h, w, d, 0.0)
 // A bar `w` square from `a` to `b`.
 let bar = (w: float, a: Vec3.t, b: Vec3.t): Parks.Turned => Parks.beam(a, b, w, w)
-// A lattice boom from `a` to `b`, `w` across, laced `n` times.
+// A lattice boom from `a` to `b`, `w` across, laced `n` times; not along z.
 let lattice = (w: float, n: float, a: Vec3.t, b: Vec3.t): List<Parks.Turned> =>
   let along = b |> Vec3.sub(a) |> Vec3.normalize in
   let side = along |> Vec3.cross(v(0.0, 0.0, 1.0)) |> Vec3.normalize in

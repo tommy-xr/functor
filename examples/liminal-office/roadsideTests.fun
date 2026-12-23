@@ -16,6 +16,10 @@ let inTheWay = (y: float, solids: List<Parks.Turned>): List<Parks.Turned> => sol
 // Whether a player can walk straight from (x0, z0) to (x1, z1) among `bs`.
 let clearWalk = (bs: List<Parks.Turned>, x0: float, z0: float, x1: float, z1: float): bool =>
   not (bs |> List.any((b) => Parks.blocking(girth, { x0: x0, z0: z0, x1: x1, z1: z1 }, b)))
+// Whether they can walk all the way round (x, z), `r` out.
+let clearRound = (bs: List<Parks.Turned>, x: float, z: float, r: float): bool =>
+  Rounds.pairs(List.range(25.0) |> List.map((k) => Rounds.out(r, 0.0, k * Math.pi / 12.0))) |> List.all((e) =>
+    let (p, q) = e in clearWalk(bs, x + Vec3.x(p), z + Vec3.z(p), x + Vec3.x(q), z + Vec3.z(q)))
 // Whether something stops you on each bearing from `from` out from (x, z) in to `to`.
 let shutOut = (bs: List<Parks.Turned>, x: float, z: float, from: float, to: float, bearings: List<float>): bool => bearings |> List.all((a) =>
   let (p, q) = (Rounds.out(from, 0.0, a), Rounds.out(to, 0.0, a)) in not clearWalk(bs, x + Vec3.x(p), z + Vec3.z(p), x + Vec3.x(q), z + Vec3.z(q)))

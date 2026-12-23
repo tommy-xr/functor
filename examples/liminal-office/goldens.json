@@ -410,7 +410,7 @@
       "native"
     ],
     "inputScript": "substation.script",
-    "captureAtFrame": 160
+    "captureAtFrame": 186
   },
   {
     "name": "liminal-office-pylons",

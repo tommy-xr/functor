@@ -9,8 +9,7 @@ expect Memorial.steps |> List.all((s) => clear(at(s.y0), 0.0, 0.0 - s.r - 0.8, 0
 expect clear(at(Memorial.foot), 0.0, -4.0, 0.0, -1.7) && not clear(at(Memorial.foot), 0.0, -4.0, 0.0, 0.0)
 expect RoadsideTests.shutOut(ground, 0.0, 0.0, 16.0, 12.8, Rounds.around(40.0) |> List.filter((a) => Math.abs(a - Memorial.south) > 0.25))
 // Round the monument, between its steps and the benches.
-expect Rounds.pairs(List.append([Rounds.out(6.0, 0.0, 0.0)], Rounds.around(24.0) |> List.map((a) => Rounds.out(6.0, 0.0, a)))) |> List.all((e) =>
-  let (p, q) = e in clear(ground, Vec3.x(p), Vec3.z(p), Vec3.x(q), Vec3.z(q)))
+expect RoadsideTests.clearRound(ground, 0.0, 0.0, 6.0)
 // The diamond clears the boots and its splinters.
 expect Memorial.gemAt - Gem.reach * Memorial.gemR > Memorial.bootTop + 0.2 && (Memorial.splinterRing |> List.all((b) => Math.sqrt(b.x * b.x + b.z * b.z) - b.h > Memorial.gemR))
 // One bench of them faces in, and the lamp that is out has no light.
