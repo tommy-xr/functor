@@ -86,7 +86,7 @@ let roofOf = (l: Layout, look: Look, exposure: float): List<(Exterior.Slope, Fin
 // The gable ends' siding, in courses stepped up under the slopes: a course's
 // top corners hide inside the roof's thickness.
 let siding = 0.15
-let shellSiding = 0.2
+let shellSiding = 0.19
 let gableEndsOf = (l: Layout, course: float): List<Exterior.Box> =>
   let f = l.footprint in
   let mid = (f.x0 + f.x1) / 2.0 in
