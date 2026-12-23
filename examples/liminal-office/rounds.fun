@@ -33,6 +33,10 @@ let out = (r: float, y: float, a: float): Vec3.t => v(r * Math.sin(a), y, r * Ma
 let facing = (bearings: List<float>, x: float, z: float, r: float, y0: float, y1: float, w: float, d: float): List<Parks.Turned> =>
   bearings |> List.map((a) => Parks.turned(x + r * Math.sin(a), z + r * Math.cos(a), y0, y1, w, d, a))
 let segments = (n: float, x: float, z: float, r: float, y0: float, y1: float, w: float, d: float): List<Parks.Turned> => facing(around(n), x, z, r, y0, y1, w, d)
+// `b`, laid out facing north about the middle, turned to bearing `a` and moved `r` out on it.
+let set = (a: float, r: float, b: Parks.Turned): Parks.Turned =>
+  let (s, k) = (Math.sin(a), Math.cos(a)) in
+  { b with x: b.x * k + (b.z + r) * s, z: (b.z + r) * k - b.x * s, yaw: b.yaw + a }
 // What you'd bump into of one standing at (x, z), `r` out and `h` high: four
 // boxes, an eighth of a turn apart.
 let standing = (x: float, z: float, r: float, h: float): List<Parks.Turned> =>

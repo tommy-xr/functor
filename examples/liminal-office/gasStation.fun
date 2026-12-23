@@ -1,10 +1,10 @@
 // The gas station: one bright canopy over four pumps, a lit shop with no one
-// in it, a price sign that is all noughts, and the marker you stop for.
+// in it, a price sign that is all noughts, and the diamond you stop for.
 //
 // Built once in its own space (x east, z north, its middle at the origin,
 // its front to the south) and drawn where its `Placement` puts it. All of
 // what stands still is one static model (`Model.fromScene`): a draw per
-// texture. What blends (stains, glass) and the turning marker draw apart.
+// texture. What blends (stains, glass) and the turning diamond draw apart.
 // Its lights burn day and night. gasStation.mjs makes the gas-*.png.
 
 let v = Vec3.make
@@ -152,24 +152,9 @@ let marks: Scene.t = Scene.group([
   Scene.quad() |> Scene.scaleXYZ(14.8, 2.5, 1.0) |> Scene.rotateY(180deg) |> Scene.reflection(c(0.9, 0.9, 1.0), 0.05) |> Scene.translate(v(0.0, 1.8, shopFront - 0.07)),
 ])
 
-// The marker: a diamond, turning and bobbing under the canopy.
-let markerAt = { y: 1.7, z: forecourt - 1.0 }
-let marker: Model.t =
-  let ring = [v(0.42, 0.0, 0.0), v(0.0, 0.0, -0.42), v(-0.42, 0.0, 0.0), v(0.0, 0.0, 0.42)] in
-  let corner = (k: float) => List.nth(Math.mod(k, 4.0), ring) |> Option.defaultValue(v(0.0, 0.0, 0.0)) in
-  let faces = List.range(4.0) |> List.concatMap((k) => [(corner(k), corner(k + 1.0), v(0.0, 0.75, 0.0)), (corner(k + 1.0), corner(k), v(0.0, -0.75, 0.0))]) in
-  let numbers = (p: Vec3.t) => [Vec3.x(p), Vec3.y(p), Vec3.z(p)] in
-  Model.static({
-    positions: Bytes.fromF32le(faces |> List.concatMap((f) => let (a, b, t) = f in List.concatMap(numbers, [a, b, t]))),
-    normals: Bytes.fromF32le(faces |> List.concatMap((f) => let (a, b, t) = f in
-      let n = numbers(Vec3.normalize(Vec3.cross(b |> Vec3.sub(a), t |> Vec3.sub(a)))) in List.flatten([n, n, n]))),
-    uvs: Bytes.fromF32le(List.range(48.0) |> List.map((_) => 0.5)), uvs2: Bytes.fromF32le([]),
-    triangles: Bytes.fromU32le(List.range(24.0)),
-    groups: [{ first: 0.0, count: 8.0, unlit: false, emissive: 0.75, texture: Option.Some(Texture.fromPixels({
-      width: 1.0, height: 1.0, format: Texture.Rgba8, colorSpace: Texture.Srgb, pixels: Bytes.fromU8([90.0, 240.0, 255.0, 255.0]) })) }],
-    lightmap: Option.None })
-let markerScene = (tts: float): Scene.t =>
-  Scene.modelOf(marker) |> Scene.rotateY(Angle.radians(tts * 0.9)) |> Scene.translate(v(0.0, markerAt.y + 0.12 * Math.sin(tts * 1.4), markerAt.z))
+// A diamond (gem.fun) under the canopy.
+let markerAt = { y: 1.75, z: forecourt - 1.0, r: 0.5 }
+let moving = (tts: float): Scene.t => Gem.at(tts, 0.0, markerAt.y, markerAt.z, markerAt.r)
 
 // ---- The site ------------------------------------------------------------------------------
 
@@ -180,4 +165,4 @@ let lights: List<Kit.Lamp> = [
   { x: 0.0, y: 2.6, z: shopFront + 3.0, r: 0.95, g: 1.0, b: 0.85, intensity: 1.0, range: 9.0 },
   { x: signAt.x, y: 7.0, z: signAt.z - 3.0, r: 1.0, g: 0.62, b: 0.45, intensity: 0.8, range: 20.0 },
 ]
-let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: markerScene, solids: solids, lights: lights, live: Kit.steady, view: (1.0, -25.0, -0.16, 0.06) }
+let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: moving, solids: solids, lights: lights, live: Kit.steady, view: (1.0, -25.0, -0.16, 0.06) }
