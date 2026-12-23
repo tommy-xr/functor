@@ -323,11 +323,15 @@ let mouseMove = (model, x: float, y: float) =>
       pitch: Math.clamp(0.0 - pitchLimit, pitchLimit, model.pitch - (y - ly) * mouseRate),
       look: MouseAt(x, y) }
 
+// J: before the next roadside site, the island's when on it, or the park town's.
+let beforeNextSite = (model) =>
+  { model with town: if model.island then model.town else Block.parkTown, goto: atSite, site: model.site + 1.0 }
+
 let input = (model, key, isDown: bool) =>
   // L toggles once per press: a held key repeats.
   if key == Key.L then { model with flashlight: model.flashlight != (isDown && not model.flashKey), flashKey: isDown }
-  // F and E act on release: a held key repeats its press, never its release.
-  else if not isDown then (if key == Key.F then smash(model) else if key == Key.E then blast(model) else model)
+  // F, E and J act on release: a held key repeats its press, never its release.
+  else if not isDown then (if key == Key.F then smash(model) else if key == Key.E then blast(model) else if key == Key.J then beforeNextSite(model) else model)
   else match key with
     | Key.Num1 => { model with goto: 1.0 }
     | Key.Num2 => { model with goto: 2.0 }
@@ -357,8 +361,6 @@ let input = (model, key, isDown: bool) =>
       { model with island: false, town: if leaving then 0.0 else Block.suburbTown, goto: if leaving then 1.0 else 9.0 }
     // Into the park town at its park's gate, or back to the office's entrance.
     | Key.R => { model with island: false, town: if model.town == Block.parkTown then 0.0 else Block.parkTown, goto: 1.0 }
-    // Before the next roadside site: the island's when on it, or the park town's.
-    | Key.J => { model with town: if model.island then model.town else Block.parkTown, goto: atSite, site: model.site + 1.0 }
     | Key.K => { model with k: nextK(model.k) }
     | Key.I => toggleIsland(model)
     | Key.V => { model with biome: Math.mod(model.biome + 1.0, List.length(Island.biomes)) }

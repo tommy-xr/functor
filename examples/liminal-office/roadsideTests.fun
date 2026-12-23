@@ -5,20 +5,21 @@ let v = Vec3.make
 let all = List.append(Roadside.island, Roadside.town)
 let every = (f: (Kit.Placed) => bool): bool => all |> List.all(f)
 
+// A tilted beam as the ground sees it.
+let footprint = (b: Parks.Turned): Parks.Turned => { b with d: b.d * Math.abs(Math.cos(b.tilt)) + b.h * Math.abs(Math.sin(b.tilt)) }
 // Whether a player (a capsule's radius) at (x, z) in a site's space touches
 // something taller than a step.
 let blocked = (kind: Kit.Kind, x: float, z: float): bool => kind.solids |> List.any((b) =>
-  b.y + b.h / 2.0 > 0.2 && Parks.blocking(0.35, { x0: x, z0: z, x1: x, z1: z }, b))
+  b.y + b.h / 2.0 > 0.2 && Parks.blocking(0.35, { x0: x, z0: z, x1: x, z1: z }, footprint(b)))
 // The view of one is clear; everything solid stands inside its plot, so it
-// is solid only near it; and its model stays small enough for the headset.
+// is solid only near it.
 expect every((s) => let (x, z, _, _) = s.kind.view in not blocked(s.kind, x, z))
-expect every((s) => s.kind.solids |> List.all((b) => let r = ParkTests.boundsOf(b) in
+expect every((s) => s.kind.solids |> List.all((b) => let r = ParkTests.boundsOf(footprint(b)) in
   let (w, d) = (s.kind.size.w / 2.0 + 0.001, s.kind.size.d / 2.0 + 0.001) in r.x0 >= 0.0 - w && r.x1 <= w && r.z0 >= 0.0 - d && r.z1 <= d))
-expect every((s) => Model.inspect(s.kind.still).triangles < 60000.0)
 expect every((s) => List.length(s.kind.lights) <= 4.0)
 // The island has what the town has, in J's order; no two share a name.
-expect List.length(Roadside.island) == List.length(Roadside.town)
-expect List.zip(Roadside.town, Roadside.island) |> List.all((p) => let (a, b) = p in a.kind.size == b.kind.size)
+expect (Roadside.townSites |> List.map((s) => s.kind)) == (IslandLayout.sites |> List.map((s) => s.kind))
+expect List.length(Roadside.island) == List.length(IslandLayout.sites) && List.length(Roadside.town) == List.length(Roadside.townSites)
 expect every((s) => List.length(all |> List.filter((o) => o.at.name == s.at.name)) == 1.0)
 
 // Points along a plot's edges, in the world.

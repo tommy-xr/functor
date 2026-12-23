@@ -12,4 +12,9 @@ expect blocked(5.0, GasStation.forecourt - 1.9) && blocked(0.0, GasStation.shopF
 // The marker hangs at chest height, clear of the ground and the canopy.
 expect GasStation.markerAt.y - 0.75 - 0.12 > 0.5 && GasStation.markerAt.y + 0.75 + 0.12 < 5.0
 // From the apron, the kerbs are a step within the walker's 20 cm.
-expect 0.17 - GasStation.apron < 0.2
+expect GasStation.kerb - GasStation.apron < 0.2
+// Onto the apron from the island's ground at its lowest too (its slab reaches
+// 5 cm under that).
+expect IslandLayout.sinkOf.station - 0.05 + GasStation.apron < 0.2
+// Small enough for the headset.
+expect Model.inspect(GasStation.still).triangles < 14000.0

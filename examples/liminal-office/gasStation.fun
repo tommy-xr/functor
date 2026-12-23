@@ -21,17 +21,15 @@ let black = grey(0.02)
 
 // ---- Where things stand -------------------------------------------------------------
 
-// The apron's top, m over the ground, and the kerbed islands' over it.
-let apron = 0.02
+let apron = Kit.apron
+// The kerbed islands' top, m over the ground.
 let kerb = 0.17
 let forecourt = -4.0 // the canopy's middle, z
 let shopFront = 3.0 // the glass, z
 let columns = [-5.0, 5.0]
 let pumpSpots: List<(float, float)> = columns |> List.concatMap((x) => [-1.9, 1.9] |> List.map((z) => (x, forecourt + z)))
 let bollardSpots: List<(float, float)> = columns |> List.concatMap((x) => [-3.2, 3.2] |> List.map((z) => (x, forecourt + z)))
-// The apron, down into the ground: deep enough for the island's slope, and
-// out of sight under the town's.
-let slab = let deep = IslandLayout.sinkOf.station in Kit.box(0.0, 0.0 - deep, 0.0, size.w, deep + apron, size.d)
+let slab = Kit.slab(size, IslandLayout.sinkOf.station)
 let walk = Kit.box(0.0, 0.0, shopFront - 0.9, 16.0, 0.13, 1.7)
 let islands = columns |> List.map((x) => Kit.box(x, 0.0, forecourt, 1.3, kerb, 7.0))
 let posts = columns |> List.map((x) => Kit.box(x, 0.0, forecourt, 0.34, 5.1, 0.34))
@@ -68,8 +66,7 @@ let pump: Scene.t =
     Kit.painted(black, List.append([-0.42, 0.42] |> List.map((x) => Kit.box(x, 0.7, -0.08, 0.13, 0.42, 0.18)), faces(1.02, 0.56, 0.40, 0.225))),
     Kit.glowing(c(0.42, 0.62, 0.50), faces(1.22, 0.40, 0.13, 0.232)),
     Kit.painted(yellow, [-0.18, 0.0, 0.18] |> List.concatMap((x) => faces(1.08, 0.1, 0.08, 0.232) |> List.map((b) => b |> Kit.shift(x, 0.0, 0.0)))),
-    Scene.cube() |> Scene.lit(black) |> Scene.instanced([-1.0, 1.0] |> List.concatMap((s) => List.range(9.0) |> List.map((i) =>
-      Parks.instanceOf(Parks.beam(hose(s, i), hose(s, i + 1.0), 0.035, 0.035))))),
+    Kit.painted(black, [-1.0, 1.0] |> List.concatMap((s) => List.range(9.0) |> List.map((i) => Kit.bar(0.035, hose(s, i), hose(s, i + 1.0))))),
   ])
 
 let ground: Scene.t = Scene.group([

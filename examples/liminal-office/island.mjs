@@ -488,6 +488,7 @@ const SITES = [
   { name: "island-gas", kind: "station", file: "gasStation.fun", ring: { from: 90, to: 320 }, relief: PARK_RELIEF },
   { name: "island-drive", kind: "drive", file: "driveIn.fun", ring: { from: 110, to: 480 }, relief: 0.8, front: 0.15 },
 ];
+if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
 // one of the module's own by name, give or take a number.
 const siteSpec = ({ file }) => {

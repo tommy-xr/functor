@@ -10,8 +10,8 @@ let grey = Kit.grey
 let noise = Building.noise
 let size: Kit.Plot = { w: 46.0, d: 52.0 }
 
-let apron = 0.02
-let slab = let deep = IslandLayout.sinkOf.drive in Kit.box(0.0, 0.0 - deep, 0.0, size.w, deep + apron, size.d)
+let apron = Kit.apron
+let slab = Kit.slab(size, IslandLayout.sinkOf.drive)
 let black = grey(0.02)
 let maroon = c(0.32, 0.06, 0.08)
 
@@ -44,26 +44,26 @@ let rowsScene: Scene.t = Scene.group([
 // Its face, z; how wide, how high, and how far off the ground.
 let screen = { z: 21.0, w: 28.0, h: 13.5, foot: 3.6 }
 let screenBase = Kit.box(0.0, 0.0, screen.z + 0.4, screen.w + 1.4, screen.foot, 0.3)
+// Behind it, seven uprights and their props.
+let frame: List<Parks.Turned> = List.range(7.0) |> List.concatMap((k) => let x = (k - 3.0) * 4.5 in
+  [Kit.box(x, 0.0, screen.z + 0.8, 0.35, screen.foot + screen.h, 0.35), Kit.bar(0.25, v(x, 0.0, 25.5), v(x, 12.0, screen.z + 0.9))])
 let screenScene: Scene.t =
   let edge = screen.w / 2.0 + 0.35 in
-  let struts = List.range(7.0) |> List.map((k) => (k - 3.0) * 4.5) in
-  let bar = (w: float, a: Vec3.t, b: Vec3.t) => Parks.beam(a, b, w, w) in
   Scene.group([
     Kit.picture(Asset.texture("drive-screen.png"), 0.0, screen.foot + screen.h / 2.0, screen.z, screen.w, screen.h),
     Kit.painted(black, List.append(
       [screen.foot - 0.35, screen.foot + screen.h - 0.35] |> List.map((y) => Kit.box(0.0, y, screen.z + 0.1, screen.w + 1.4, 0.7, 0.3)),
       [0.0 - edge, edge] |> List.map((x) => Kit.box(x, screen.foot, screen.z + 0.1, 0.7, screen.h, 0.3)))),
     Kit.clad(Finishes.fascia, c(0.20, 0.20, 0.22), [screenBase]),
-    // Its back: sheet steel on a frame, propped.
-    Kit.steel(grey(0.24), [Kit.box(0.0, screen.foot, screen.z + 0.3, screen.w, screen.h, 0.1), ..struts |> List.concatMap((x) =>
-      [bar(0.35, v(x, 0.0, screen.z + 0.8), v(x, screen.foot + screen.h, screen.z + 0.8)), bar(0.25, v(x, 0.0, 25.5), v(x, 12.0, screen.z + 0.9))])]),
+    // Its back: sheet steel.
+    Kit.steel(grey(0.24), [Kit.box(0.0, screen.foot, screen.z + 0.3, screen.w, screen.h, 0.1), ..frame]),
   ])
 
 // ---- The way in ------------------------------------------------------------------------
 
 // The snack bar, its middle at (x, z): lit, shutter up, no one there; the
 // projector's box on its roof.
-let bar = { x: 13.0, z: -14.0 }
+let bar = { x: 10.0, z: -14.0 }
 let barSolid = Kit.box(bar.x, 0.0, bar.z, 9.0, 3.3, 6.0)
 let barScene: Scene.t =
   let front = bar.z - 3.0 in
@@ -92,11 +92,10 @@ let marqueeScene: Scene.t = Scene.group([
 
 // ---- The site ------------------------------------------------------------------------------
 
-let still: Model.t = Model.fromScene(Scene.group([
-  Kit.clad(Finishes.asphalt, grey(0.62), [slab]), rowsScene, screenScene, barScene, marqueeScene,
-]))
-// Under each car, and at the walls' feet; then runs down the screen's skirt.
+let still: Model.t = Model.fromScene(Scene.group([rowsScene, screenScene, barScene, marqueeScene]))
+// The asphalt, apart so it shines as the street it meets does. Then under each car, and at the walls' feet; then runs down the screen's skirt.
 let marks: Scene.t = Scene.group([
+  Kit.clad(Finishes.asphalt, grey(0.46), [slab]),
   Kit.stains(Asset.texture("gas-shade.png"), List.append(
     [Kit.laid(bar.x, apron + 0.008, bar.z, 11.5, 8.5, 0.0), Kit.laid(0.0, apron + 0.008, screen.z, screen.w + 3.0, 2.4, 0.0)],
     cars |> List.map((p) => Kit.laid(p.x, apron + 0.012, p.z, Cars.shadow.w, Cars.shadow.d, p.yaw)))),
@@ -105,7 +104,7 @@ let marks: Scene.t = Scene.group([
     Kit.laid(36.0 * (noise(920.0 + k) - 0.5), apron + 0.004 + 0.0002 * k, 44.0 * (noise(940.0 + k) - 0.6), s, s, k))),
   Kit.stains(Asset.texture("gas-drip.png"), [-7.3, 7.3] |> List.map((x) => Kit.hung(x, screen.foot - 0.35, screen.z + 0.24, 14.6, 2.8))),
 ])
-let solids: List<Parks.Turned> = List.flatten([[slab, screenBase, barSolid], marqueePosts, speakerPosts, cars |> List.map(Cars.solidOf)])
+let solids: List<Parks.Turned> = List.flatten([[slab, screenBase, barSolid], frame, marqueePosts, speakerPosts, cars |> List.map(Cars.solidOf)])
 // The screen lights the rows, and its glow comes back off them; the marquee and the bar what is by them.
 let lights: List<Kit.Lamp> = [
   { x: 0.0, y: 9.0, z: 14.0, r: 0.7, g: 0.8, b: 1.0, intensity: 1.6, range: 30.0 },
@@ -113,4 +112,4 @@ let lights: List<Kit.Lamp> = [
   { x: marquee.x, y: 5.0, z: marquee.z - 3.5, r: 1.0, g: 0.5, b: 0.65, intensity: 0.9, range: 13.0 },
   { x: bar.x, y: 2.4, z: bar.z - 4.5, r: 1.0, g: 0.86, b: 0.62, intensity: 1.1, range: 11.0 },
 ]
-let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: (_) => Scene.group([]), solids: solids, lights: lights, view: (0.0, -32.0, 0.0, 0.08) }
+let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: (_) => Scene.group([]), solids: solids, lights: lights, view: (0.0, -34.0, 0.0, 0.08) }

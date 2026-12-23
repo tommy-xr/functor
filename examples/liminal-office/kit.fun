@@ -7,6 +7,8 @@ let grey = (k: float) => Color.rgb(k, k * 0.98, k * 1.04)
 
 // A box standing on `y`, centred on (x, z).
 let box = (x: float, y: float, z: float, w: float, h: float, d: float): Parks.Turned => Parks.turned(x, z, y, y + h, w, d, 0.0)
+// A bar `w` square from `a` to `b`.
+let bar = (w: float, a: Vec3.t, b: Vec3.t): Parks.Turned => Parks.beam(a, b, w, w)
 let shift = (x: float, y: float, z: float, b: Parks.Turned): Parks.Turned => { b with x: b.x + x, y: b.y + y, z: b.z + z }
 let painted = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
 let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
@@ -29,12 +31,16 @@ let hung = (x: float, y: float, z: float, w: float, h: float): Instance.t =>
 
 // ---- Sites -----------------------------------------------------------------------
 
+type Plot = { w: float, d: float }
+// A plot's ground, its top `apron` over the site's `y`, reaching `sink` down:
+// deep enough for the island's slope, and out of sight under the town's.
+let apron = 0.02
+let slab = (size: Plot, sink: float): Parks.Turned => box(0.0, 0.0 - sink, 0.0, size.w, sink + apron, size.d)
 type Lamp = { x: float, y: float, z: float, r: float, g: float, b: float, intensity: float, range: float }
 // A kind of site, in its own space (x east, z north, its front to the
-// south): its plot, all that stands still as one model, what blends, what
+// south): its plot, all that stands still as one model, what draws apart, what
 // moves (by `tts`), what you'd bump into, its lights, and a view of it as
 // (x, z, yaw, pitch).
-type Plot = { w: float, d: float }
 type Kind = {
   size: Plot,
   still: Model.t,
