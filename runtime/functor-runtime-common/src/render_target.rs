@@ -125,6 +125,7 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         lights,
         render_targets,
         ui_targets,
+        web_pages,
         fog,
         skybox,
         clear_color,
@@ -147,6 +148,7 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         && *lights == b.lights
         && *render_targets == b.render_targets
         && *ui_targets == b.ui_targets
+        && *web_pages == b.web_pages
         && *fog == b.fog
         && *skybox == b.skybox
         && *clear_color == b.clear_color

@@ -30,6 +30,18 @@ let withRenderTarget : (RenderTarget.t, t, t) => t
 /// wins; one id must not be declared by both writers. Runs on every shell —
 /// native, web, and VR. The main frame is last for piping.
 let withUiTarget : (RenderTarget.t, Ui.view, t) => t
+/// A web page to show, by its http(s) address, and what the player does to it.
+/// `pointer` is where they point, 0..1 from the page's top left: it hovers, and
+/// while `pressed` it is a finger (a tap, or a drag that scrolls). `scroll`
+/// turns a wheel there, in page pixels a second, positive down the page.
+type webPage = { url: string, pointer: Option.t<Input.point2>, pressed: bool, scroll: float }
+/// Show a live web page on a target, read back with `Scene.screen`.
+///
+/// Experimental, Quest only. Once the page has painted, it replaces what
+/// `withRenderTarget` draws into the same target; until then, and on other
+/// shells, that pass shows, so declare one as the stand-in. The target's
+/// size is the page's, in pixels. The main frame is last for piping.
+let withWebPage : (RenderTarget.t, webPage, t) => t
 /// Attach fog to a frame; the frame is last for piping.
 let withFog : (Fog.t, t) => t
 /// Attach a cubemap skybox to a frame; the frame is last for piping.

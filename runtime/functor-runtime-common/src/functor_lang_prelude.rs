@@ -3334,6 +3334,45 @@ fn register_light(reg: &mut crate::host_registry::Registry) {
     );
 }
 
+/// `Frame.withWebPage`'s `{url, pointer, pressed, scroll}`.
+struct WebPageArg {
+    url: String,
+    pointer: Option<[f32; 2]>,
+    pressed: bool,
+    scroll: f32,
+}
+
+impl crate::host_registry::FromArg for WebPageArg {
+    fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
+        let error = |message: String| RunError { message, span };
+        let (Value::Record(fields), Some(Value::String(url)), Some(pointer), Some(Value::Bool(pressed))) =
+            (value, solid::field(value, "url"), solid::field(value, "pointer"), solid::field(value, "pressed"))
+        else {
+            return Err(error(format!(
+                "{path}: expected {{url: string, pointer: Option<{{x, y}}>, pressed: bool, \
+scroll: float}}, got {value}"
+            )));
+        };
+        // Pages come from the network: no file:, javascript: or intent: URLs.
+        if !crate::io::is_remote_path(url) {
+            return Err(error(format!("{path}: the url must be http:// or https://, got {url}")));
+        }
+        let pointer = model::option(pointer, path, "{x, y}", span, |at| {
+            let Value::Record(at) = at else {
+                return Err(error(format!("{path}: pointer must hold {{x, y}}, got {at}")));
+            };
+            let axis = |name| finite_record_number(at, name, "pointer", path, span);
+            Ok([axis("x")?, axis("y")?])
+        })?;
+        Ok(WebPageArg {
+            url: url.to_string(),
+            pointer,
+            pressed: *pressed,
+            scroll: finite_record_number(fields, "scroll", "web page", path, span)?,
+        })
+    }
+}
+
 /// A grid for `Frame.withSurfaceGrid`/`withFusedRoom`; `cell` must be positive.
 fn surface_grid(
     call: &str,
@@ -3368,6 +3407,7 @@ fn register_frame(reg: &mut crate::host_registry::Registry) {
                 lights: lights.into_iter().map(|l| l.0).collect(),
                 render_targets: vec![],
                 ui_targets: vec![],
+                web_pages: vec![],
                 fog: None,
                 skybox: None,
                 clear_color: None,
@@ -3400,6 +3440,23 @@ painted into the target each frame, before frame's main pass. Display-only: \
 interactive widgets render but their handlers are inert",
         |target: FunctorLangRenderTarget, view: FunctorLangView, frame: FunctorLangFrame| {
             FunctorLangFrame(Frame::with_ui_target(frame.0, target.0, view.0))
+        },
+    );
+    reg.fn3(
+        "Frame.withWebPage",
+        "Frame.withWebPage(target, {url, pointer, pressed, scroll}, frame) — \
+pointer is Option.Some({x, y}), 0..1 from the page's top left, while something points at it",
+        |target: FunctorLangRenderTarget, page: WebPageArg, frame: FunctorLangFrame| {
+            FunctorLangFrame(Frame::with_web_page(
+                frame.0,
+                crate::frame::WebPagePass {
+                    target: target.0,
+                    url: page.url,
+                    pointer: page.pointer,
+                    pressed: page.pressed,
+                    scroll: page.scroll,
+                },
+            ))
         },
     );
     reg.fn2(
@@ -12813,6 +12870,24 @@ Scene.cube() |> Scene.rotateY(Angle.radians(1.5707964)))",
         let json = serde_json::to_string(&frame).expect("serialize");
         let back: Frame = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+
+    #[test]
+    fn functor_lang_snippet_declares_a_web_page() {
+        let main = |page: &str| {
+            format!(
+                "let t = RenderTarget.named(\"page\")\n\
+                 let main = () =>\n\
+                 Frame.create(Camera3D.lookAt(Vec3.make(0.0, 1.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), \
+                 Scene.quad() |> Scene.screen(t))\n\
+                 |> Frame.withWebPage(t, {page})"
+            )
+        };
+        let frame = eval_with_prelude(&main("{ url: \"http://mac:1/a\", pointer: Option.Some({ x: 0.25, y: 0.5 }), pressed: true, scroll: 0.0 }")).unwrap();
+        let pages = &frame_value(&frame).expect("a Frame").web_pages;
+        assert_eq!((pages[0].url.as_str(), pages[0].pointer, pages[0].pressed), ("http://mac:1/a", Some([0.25, 0.5]), true));
+        let error = eval_with_prelude(&main("{ url: \"file:///etc/hosts\", pointer: Option.None, pressed: false, scroll: 0.0 }")).err().expect("refused");
+        assert!(error.contains("must be http"), "{error}");
     }
 
     // Interactive widgets in a ui-target tree are display-only: the draw eval

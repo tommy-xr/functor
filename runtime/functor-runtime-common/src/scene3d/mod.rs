@@ -159,6 +159,8 @@ pub struct SceneContext {
     // Changed retained target passes rendered in a frame id, `(frame, count)`:
     // one a frame, so several panes changing at once spread over frames.
     retained_renders: Cell<(u64, u32)>,
+    // Targets a live web page fills (`Frame.withWebPage`): their own pass waits.
+    web_page_targets: RefCell<HashSet<String>>,
     render_target_warned: RefCell<HashSet<String>>,
     fallback_texture: RefCell<Option<glow::Texture>>,
     // Clamped, unmipmapped sampling for lightmaps, whatever their texture's
@@ -973,6 +975,7 @@ impl SceneContext {
             model_pipeline: asset::build_pipeline(Box::new(ModelPipeline)),
             render_targets: RefCell::new(HashMap::new()),
             retained_renders: Cell::new((0, 0)),
+            web_page_targets: RefCell::new(HashSet::new()),
             render_target_warned: RefCell::new(HashSet::new()),
             fallback_texture: RefCell::new(None),
             lightmap_sampler: Cell::new(None),
@@ -2039,6 +2042,9 @@ frame: correct, but each bind re-uploads (atlas {})",
     /// share a frame id, so they agree); one put off waits at most
     /// [`RETAINED_MAX_WAIT`] frames. Any other pass renders every call.
     pub fn target_pass_due(&self, id: &str, frame: &Frame, stamp: Option<PassStamp>) -> bool {
+        if self.web_page_fills(id) {
+            return false;
+        }
         let mut targets = self.render_targets.borrow_mut();
         let Some(buffers) = targets.get_mut(id) else {
             return true;
@@ -2061,6 +2067,23 @@ frame: correct, but each bind re-uploads (atlas {})",
         } else {
             false
         }
+    }
+
+    /// Whether a live web page fills target `id`: no other pass writes it.
+    pub fn web_page_fills(&self, id: &str) -> bool {
+        self.web_page_targets.borrow().contains(id)
+    }
+
+    /// The targets web pages fill this frame. One that stops being filled
+    /// draws its own pass again, whatever it last recorded.
+    pub fn set_web_page_targets(&self, live: HashSet<String>) {
+        let mut targets = self.render_targets.borrow_mut();
+        for id in self.web_page_targets.borrow().difference(&live) {
+            if let Some(buffers) = targets.get_mut(id) {
+                buffers.retained = None;
+            }
+        }
+        *self.web_page_targets.borrow_mut() = live;
     }
 
     /// Note what target `id` now shows, after its pass rendered `frame`.

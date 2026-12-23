@@ -927,6 +927,10 @@ in this frame; only the first declaration is rendered"
                 });
                 continue;
             }
+            // It is the stand-in of a live web page.
+            if scene_context.web_page_fills(id) {
+                continue;
+            }
             self.render_pass(scene_context, pass);
         }
     }

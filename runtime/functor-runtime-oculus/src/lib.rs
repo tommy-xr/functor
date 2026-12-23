@@ -60,6 +60,7 @@ mod passthrough;
 mod panel;
 mod passthrough_camera;
 mod voice;
+mod web_page;
 
 /// GLES version to request. Quest 3 supports 3.2.
 /// Display refresh rate to aim for at startup, in Hz.
@@ -1907,6 +1908,9 @@ pub fn android_main(app: AndroidApp) {
     // `Frame.withUiTarget` passes: constructed lazily on the first frame that
     // declares one, so games without ui targets never build an egui painter.
     let mut ui_target_renderer: Option<functor_runtime_common::ui::UiTargetRenderer> = None;
+    // `Frame.withWebPage`: made for the first frame that shows one.
+    let mut web_pages: Option<web_page::WebPages> = None;
+    let mut web_pages_failed = false;
     // The hot-reload indicator, built on the first reload's frame.
     let mut reload_painter: Option<ReloadIndicatorPainter> = None;
     // The pairing overlay, built the first time it shows.
@@ -2152,6 +2156,9 @@ pub fn android_main(app: AndroidApp) {
         // Service debug requests before the XR session gate. Source reload,
         // state, trace, input, and time control remain useful while the headset
         // dozes; capture reports an honest 503 until rendering resumes.
+        if let Some(pages) = web_pages.as_mut().filter(|_| !session_running) {
+            pages.pause(true);
+        }
         if !session_running || !session_focused {
             debug.input.xr = None;
         }
@@ -2420,6 +2427,9 @@ pub fn android_main(app: AndroidApp) {
         }
 
         if !xr_frame_state.should_render {
+            if let Some(pages) = &mut web_pages {
+                pages.pause(true);
+            }
             // `should_render` controls layer submission, not tracking
             // validity. Keep the freshly sampled input visible to `/state`
             // while honestly declining a framebuffer capture.
@@ -2684,6 +2694,19 @@ images cannot be posed"
                 functor_runtime_common::ui::UiTargetRenderer::new(gl.clone(), "#version 300 es")
             });
             renderer.render(&scene_context, &frame);
+        }
+        if web_pages.is_none() && !web_pages_failed && !frame.web_pages.is_empty() {
+            match web_page::WebPages::new(app.clone(), gl.clone()) {
+                Ok(pages) => web_pages = Some(pages),
+                Err(e) => {
+                    log::error!("web pages are off: {e}");
+                    web_pages_failed = true;
+                }
+            }
+        }
+        if let Some(pages) = &mut web_pages {
+            let hz = debug.display_refresh_rate.as_ref().map_or(72.0, |display| display.current);
+            pages.render(&scene_context, &frame.web_pages, hz);
         }
         // No audio host on device yet: its commands were drained into the
         // snapshot and are dropped with it, so the queue doesn't grow.
@@ -3109,6 +3132,9 @@ images cannot be posed"
         let _ = response.send(Err(CaptureError::Unavailable(
             "capture cancelled because the XR runtime is exiting".to_string(),
         )));
+    }
+    if let Some(pages) = &mut web_pages {
+        pages.close_all();
     }
     sim.quit();
     log::info!("functor oculus runtime exiting");

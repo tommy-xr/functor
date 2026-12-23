@@ -145,6 +145,7 @@ pub mod trajectory;
 pub mod ui;
 pub mod viewer;
 pub mod webview;
+pub mod web_page;
 mod viewport;
 
 pub use camera::*;

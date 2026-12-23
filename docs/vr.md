@@ -82,6 +82,23 @@ magnetometer; the Xreal Eye's 6DoF is not host-accessible).
   - The mapping is `functor_runtime_common::rig_reference`, unit-tested on
     desktop; device verification is pending.
 
+- **Web pages (experimental, Quest only):** `Frame.withWebPage(target, page)`
+  shows a live page, by the system's WebView, on a render target of its size.
+  - Each page is a WebView on a private virtual display at the headset's
+    refresh rate; its newest paint is copied into the target. Three pages at
+    most; one no frame declares for 5 s closes. Pages pause while the
+    headset is asleep.
+  - It needs Horizon OS on Android 14. If a page's own process crashes or is
+    killed for memory, Android ends the app with it.
+  - The page's `pointer` hovers, and is a finger while `pressed` (a press must
+    start on the page; sliding off cancels it); `scroll` is a wheel. There is no keyboard yet.
+  - Until it paints, and on every other shell, the target's own
+    `withRenderTarget` pass shows.
+  - Plain `http://` works (the APK's manifest allows it), so a dev server on
+    this machine does through a `reverse` port.
+  - `adb logcat -s functor` has its paint rate and CPU cost every 5 s.
+    `examples/web-page/quest.sh` drives one on a worn headset.
+
 ## Device-day checklist (Quest 3)
 
 Use the **`vr-device-loop` skill** (`.claude/skills/vr-device-loop/`) for the

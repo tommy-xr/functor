@@ -139,7 +139,7 @@ fn f32s<const N: usize>(value: &Value, what: &str, span: Span) -> Result<Vec<[f3
 }
 
 /// `Option.Some(x)` as `Some(some(x))`, `Option.None` as `None`.
-fn option<T>(
+pub(super) fn option<T>(
     value: &Value,
     what: &str,
     inner: &str,
