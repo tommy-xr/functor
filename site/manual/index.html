@@ -442,7 +442,7 @@ functor -d . run native --entry server  # the same world, seen from the authorit
               <tr><td><code>physics</code></td><td><code>(model) => Physics.scene(…)</code></td><td>optional; declarative bodies, reconciled each frame</td></tr>
               <tr><td><code>ui</code></td><td><code>(model) => Ui.view</code></td><td>optional; a screen-space HUD drawn over the frame — see <a href="../docs/#api-ui"><code>Ui</code></a></td></tr>
               <tr><td><code>soundScape</code></td><td><code>(model) => AudioScene.create(…)</code></td><td>optional; declarative positional audio, reconciled like physics</td></tr>
-              <tr><td><code>invariant</code></td><td><code>(model) => bool</code></td><td>optional; a contract checked on every settled model — see <a href="#testing">Tests and contracts</a></td></tr>
+              <tr><td><code>invariant</code></td><td><code>(model) => bool</code> or <code>(before, after) => bool</code></td><td>optional; a contract checked on every settled model — see <a href="#testing">Tests and contracts</a></td></tr>
             </tbody>
           </table>
           <p>
@@ -1113,6 +1113,17 @@ expect forall (x in Gen.float(-5.0, 5.0),
                v in Gen.float(-10.0, 10.0),
                dt in Gen.float(0.0, 0.1)) =>
   invariant(step({ x: x, v: v }, dt))</pre>
+          <p>
+            Give the hook two parameters to state how the model may <em>change</em>.
+            <code>before</code> is the model the last step ended with and <code>after</code> is
+            the new one, so this score may never drop except when a finished game restarts:
+          </p>
+          <pre>let invariant = (before, after) =>
+  before.phase == GameOver || after.score >= before.score</pre>
+          <p>
+            Before the first step there is no earlier model, so both are the same one. Test it
+            that way too: <code>expect invariant(init, init)</code>.
+          </p>
 
           <h3>Random play: <code>test --play</code></h3>
           <p>

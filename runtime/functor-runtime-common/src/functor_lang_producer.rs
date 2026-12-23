@@ -96,9 +96,10 @@ pub struct EntryNames {
     pub sound_scape: &'static str,
     pub ui: &'static str,
     pub webview: &'static str,
-    /// `invariant(model) => bool`: a contract checked on each settled model —
-    /// after every entry point's result and its effects drain, and after the
-    /// physics phase folds a query answer or collision event.
+    /// `invariant(model) => bool`, or `(before, after)`: a contract checked on
+    /// each settled model — after every entry point's result and its effects
+    /// drain, and after the physics phase folds a query answer or collision
+    /// event. `before` is the model the last step ended with.
     pub invariant: &'static str,
     /// `pointingAt(model) => Option.t<string>`: what the user points at, by
     /// the game's name for it. Evaluated on demand ([`pointing_at`]).
@@ -510,10 +511,19 @@ return them beside the model as `(model, effect)`",
     if has_webview {
         require_function(path, session, names.webview, 1)?;
     }
-    // Optional contract: `invariant(model) => bool`, checked after each
-    // model write (see `FrameCtx::check_invariant`).
-    if session.global(names.invariant).is_some() {
-        require_function(path, session, names.invariant, 1)?;
+    // Optional contract: `invariant(model) => bool` or `(before, after)`,
+    // checked after each model write (see `FrameCtx::check_invariant`).
+    match session.global(names.invariant) {
+        None => {}
+        Some(Value::Closure(c)) if c.params.len() == 1 || c.params.len() == 2 => {}
+        Some(Value::Closure(c)) => {
+            return Err(format!(
+                "{path}: `{}` must take 1 parameter `(model)` or 2 `(before, after)`, takes {}",
+                names.invariant,
+                c.params.len()
+            ))
+        }
+        Some(_) => require_function(path, session, names.invariant, 1)?,
     }
     // Optional `pointingAt(model) => Option.t<string>`. Its answer on `init`
     // checks the type here; one that raises is left to the on-demand reads,
@@ -2368,6 +2378,20 @@ impl FrameCtx<'_> {
         self.check_invariant();
     }
 
+    /// `invariant`'s arguments: the live model, after the one recorded as scene
+    /// frame `before` if the hook takes two. With none recorded, as at `init`,
+    /// both are the live model.
+    fn invariant_args(&self, before: Option<u64>) -> Vec<Value> {
+        let after = self.model.clone();
+        match self.session.global(self.names.invariant) {
+            Some(Value::Closure(c)) if c.params.len() == 2 => {
+                let before = before.and_then(|frame| self.recorder.recorded_frame(frame));
+                vec![before.map_or_else(|| after.clone(), |(model, ..)| model.clone()), after]
+            }
+            _ => vec![after],
+        }
+    }
+
     /// Hold [`INVARIANT_CHANNEL`] iff the live model fails `invariant`,
     /// silently: after a seek, rewind or resume put a model on screen the
     /// channel never checked, so neither a still-broken one re-reports nor a
@@ -2379,8 +2403,9 @@ impl FrameCtx<'_> {
         // Observation only: a `Debug.log` in the hook already printed live.
         let _mute = functor_lang::suppress_trace();
         let held = self.session.global(self.names.invariant).map(|_| {
-            let model = vec![self.model.clone()];
-            self.session.call(self.names.invariant, model, &mut FunctorHost)
+            // The frame shown is the live model's own: judge the step into it.
+            let into = self.recorder.current_scene_frame().and_then(|frame| frame.checked_sub(1));
+            self.session.call(self.names.invariant, self.invariant_args(into), &mut FunctorHost)
         });
         self.reporter.hold_invariant(match held {
             None | Some(Ok(Value::Bool(true))) => None,
@@ -2421,10 +2446,11 @@ impl FrameCtx<'_> {
         if self.suppress_outbound || self.session.global(self.names.invariant).is_none() {
             return;
         }
+        let args = self.invariant_args(self.recorder.current_scene_frame());
         let names = self.names;
         let model = &*self.model;
         let reporter = &mut *self.reporter;
-        let result = self.session.call(names.invariant, vec![model.clone()], &mut FunctorHost);
+        let result = self.session.call(names.invariant, args.clone(), &mut FunctorHost);
         if matches!(result, Ok(Value::Bool(true))) {
             reporter.clear(INVARIANT_CHANNEL);
             return;
@@ -2452,7 +2478,7 @@ impl FrameCtx<'_> {
             // A `Debug.log` in the hook has already printed.
             let _mute = functor_lang::suppress_trace();
             let failed =
-                self.session.failed_condition(names.invariant, vec![model.clone()], &mut FunctorHost)?;
+                self.session.failed_condition(names.invariant, args, &mut FunctorHost)?;
             let text = reporter.source.text(failed.span)?.to_string();
             Some((text, failed.sides.map(failure_caption::compared)))
         });
@@ -5798,19 +5824,70 @@ let ui = (model) =>
         assert_eq!(bounded_display(&Value::Number(1.5), 50), "1.5");
     }
 
+    /// A game whose score goes 1, 2, 0, 1, 2, 0…, and must never drop.
+    fn dropping_harness() -> PhysicsHarness {
+        PhysicsHarness::new(
+            "let init = { n: 0.0 }\n\
+             let tick = (m, dt, tts) => { n: if m.n >= 2.0 then 0.0 else m.n + 1.0 }\n\
+             let invariant = (before, after) => after.n >= before.n\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
+        )
+    }
+
+    /// With two parameters, `before` is the model the last step ended with.
     #[test]
-    fn invariant_must_take_the_model() {
+    fn an_invariant_can_compare_a_step_with_the_last() {
+        let mut h = dropping_harness();
+        for _ in 0..2 {
+            h.frame();
+        }
+        assert_eq!(h.reporter.invariant(), None);
+        h.frame(); // 2 → 0
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        let condition = ("after.n >= before.n".to_string(), Some("0 >= 2".to_string()));
+        assert_eq!(h.reporter.invariant_condition(), Some(&condition));
+        for _ in 0..3 {
+            h.frame(); // each step holds until the next drop
+        }
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(6));
+        assert_eq!(h.reporter.invariant_failures(), 2);
+    }
+
+    /// A seek or rewind compares recorded neighbours, never across the jump.
+    #[test]
+    fn a_rewind_is_not_a_step_of_a_two_model_invariant() {
+        let mut h = dropping_harness();
+        for _ in 0..5 {
+            h.frame(); // 1, 2, 0 (fails), 1, 2
+        }
+        h.ctx().rewind_scene_to(3).expect("rewinds"); // from 2 back to 1
+        h.frame(); // 1 → 2
+        assert_eq!(h.reporter.invariant_failures(), 1);
+        // Back to before the drop: stepping into it fails again.
+        h.ctx().seek_scene_to(1).expect("seeks");
+        h.frame();
+        assert_eq!(h.reporter.invariant_failures(), 2);
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        // On the drop itself: it is not a new failure.
+        h.ctx().seek_scene_to(2).expect("seeks");
+        h.frame(); // 0 → 1
+        assert_eq!(h.reporter.invariant_failures(), 2);
+    }
+
+    #[test]
+    fn invariant_must_take_one_model_or_two() {
         let project = functor_lang::project::load_single_source(
             "game",
-            &format!("{GAME}let invariant = (m, extra) => true\n"),
+            &format!("{GAME}let invariant = (a, b, c) => true\n"),
         )
         .unwrap_or_else(|e| panic!("load: {}", e.render()));
         let session = Session::load(&project.module, &mut FunctorHost)
             .unwrap_or_else(|f| panic!("session: {}", f.error.message));
         let Err(err) = validate_contract("game.fun", &session, &EntryNames::UNPREFIXED) else {
-            panic!("a two-parameter invariant is a contract error");
+            panic!("a three-parameter invariant is a contract error");
         };
-        assert!(err.contains("`invariant` must take 1 parameter"), "{err}");
+        assert!(err.contains("`invariant` must take 1 parameter `(model)` or 2"), "{err}");
     }
 
     /// A ball falling in vacuum, plus:
