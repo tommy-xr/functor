@@ -5,10 +5,7 @@ let clear = RoadsideTests.clearWalk
 let ground = at(Telescope.apron)
 // In at the gate and up to the pit, whose kerb stops you all the way round.
 expect clear(ground, 0.0, -28.0, 0.0, -4.4) && not clear(ground, 10.0, -28.0, 10.0, -20.0)
-expect Rounds.around(24.0) |> List.all((a) =>
-  let to = (r: float) => (Telescope.dish.x + r * Math.sin(a), Telescope.dish.z + r * Math.cos(a)) in
-  let (x0, z0) = to(6.2) in
-  let (x1, z1) = to(2.0) in not clear(ground, x0, z0, x1, z1))
+expect RoadsideTests.shutOut(ground, Telescope.dish.x, Telescope.dish.z, 6.2, 2.0, Rounds.around(24.0))
 // To the stairs, up them, and out over the stand to its viewer.
 expect clear(ground, 0.0, -11.5, 17.2, -11.5) && clear(ground, 17.2, -11.5, 17.2, Telescope.stand.z)
 expect Math.abs(Telescope.steps.ramp.tilt) < 0.65

@@ -78,23 +78,14 @@ let rodsOn = (side: float): List<Face> => List.range(14.0) |> List.concatMap((i)
   let x = (r(1.0) - 0.5) * widthOf(k) * 0.9 in
   let len = 0.6 + 3.4 * r(2.0) * r(3.0) in
   block(2.0, 0.7 - widthOf(k) / 2.0, 0.2, x - 0.1, x + 0.1, baseOf(k) - len, baseOf(k)))
-// A line of writing nobody can read: up to four strokes a glyph, an unlit
-// line now and then.
+// A line of writing (glyphs.fun), an unlit one now and then.
 let writingOn = (side: float, k: float): List<Face> =>
   let size = 0.8 in
   let n = 5.0 + k in
   let tone = if noise(70.0 + 10.0 * side + k) < 0.65 then lit else dead in
-  List.range(n) |> List.concatMap((i) =>
-    let r = (j: float) => noise(8000.0 + 400.0 * side + 50.0 * k + 11.0 * i + j) in
-    let x = (i - (n - 1.0) / 2.0) * size * 1.5 in
-    let stroke = (dx: float, dy: float, w: float, h: float) =>
-      let (cx, cy) = (x + dx * size, baseOf(k) + rise / 2.0 + dy * size) in
-      front(tone, 0.0 - widthOf(k) / 2.0 - 0.36, cx - w * size / 2.0, cx + w * size / 2.0, cy - h * size / 2.0, cy + h * size / 2.0) in
-    if r(0.0) < 0.15 then [] else List.flatten([
-      [stroke(-0.35 + 0.7 * Math.floor(2.0 * r(1.0)), 0.0, 0.16, 1.0)],
-      if r(2.0) < 0.7 then [stroke(0.0, -0.4 + 0.4 * Math.floor(3.0 * r(3.0)), 0.8, 0.16)] else [],
-      if r(4.0) < 0.45 then [stroke(0.0, 0.42, 0.8, 0.16)] else [],
-      if r(5.0) < 0.35 then [stroke(0.12, 0.0, 0.2, 0.2)] else []]))
+  Glyphs.strokes(8000.0 + 400.0 * side + 50.0 * k, n) |> List.map((s) =>
+    let (cx, cy) = (s.x * size, baseOf(k) + rise / 2.0 + s.y * size) in
+    front(tone, 0.0 - widthOf(k) / 2.0 - 0.36, cx - s.w * size / 2.0, cx + s.w * size / 2.0, cy - s.h * size / 2.0, cy + s.h * size / 2.0))
 
 // The last wall under the tip, a slope; and the lit tip, a spike.
 let slope = (tone: float, h: float, y0: float, y1: float): Face =>

@@ -16,6 +16,9 @@ let inTheWay = (y: float, solids: List<Parks.Turned>): List<Parks.Turned> => sol
 // Whether a player can walk straight from (x0, z0) to (x1, z1) among `bs`.
 let clearWalk = (bs: List<Parks.Turned>, x0: float, z0: float, x1: float, z1: float): bool =>
   not (bs |> List.any((b) => Parks.blocking(girth, { x0: x0, z0: z0, x1: x1, z1: z1 }, b)))
+// Whether something stops you on each bearing from `from` out from (x, z) in to `to`.
+let shutOut = (bs: List<Parks.Turned>, x: float, z: float, from: float, to: float, bearings: List<float>): bool => bearings |> List.all((a) =>
+  let (p, q) = (Rounds.out(from, 0.0, a), Rounds.out(to, 0.0, a)) in not clearWalk(bs, x + Vec3.x(p), z + Vec3.z(p), x + Vec3.x(q), z + Vec3.z(q)))
 // You can walk on anywhere along a graded front: a gentle slope as wide as
 // the plot, from under the lowest ground up to the flat's edge.
 expect Roadside.town |> List.all((site) => match Kit.graded(site.kind.size, 1.0) with

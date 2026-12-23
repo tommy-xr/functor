@@ -49,8 +49,9 @@ let onFaces = (k: float, on: (float) => List<Parks.Turned>): List<Parks.Turned> 
     { b with x: x, y: b.y + (k + 0.5) * rise, z: z + middle, yaw: b.yaw + q * Math.pi / 2.0 }))
 let atDoor = (k: float, q: float, x: float, w: float): bool => q == 0.0 && k < 2.5 && Math.abs(x) < w / 2.0 + 2.8
 // Buttresses, and slabs of seeded sizes, set to a grid so they read as built.
-let buttresses = List.range(count) |> List.concatMap((k) => onFaces(k, (q) => List.range(7.0) |> List.concatMap((b) =>
-  let x = (b - 3.0) * wide(k) / 7.0 in if atDoor(k, q, x, 0.7) then [] else [Kit.box(x, 0.0 - rise / 2.0, -0.2, 0.7, rise - 0.32, 0.5)])))
+let buttressesOf = (k: float): List<Parks.Turned> => onFaces(k, (q) => List.range(7.0) |> List.concatMap((b) =>
+  let x = (b - 3.0) * wide(k) / 7.0 in if atDoor(k, q, x, 0.7) then [] else [Kit.box(x, 0.0 - rise / 2.0, -0.2, 0.7, rise - 0.32, 0.5)]))
+let buttresses = List.range(count) |> List.concatMap(buttressesOf)
 let cell = 0.4
 let slabs = List.range(count) |> List.concatMap((k) => onFaces(k, (q) => List.range(16.0 - k) |> List.concatMap((i) =>
   let r = (n: float) => noise(311.0 * k + 97.0 * q + 13.0 * i + n) in
@@ -59,28 +60,25 @@ let slabs = List.range(count) |> List.concatMap((k) => onFaces(k, (q) => List.ra
   let x = cell * Math.round((r(4.0) - 0.5) * (wide(k) - 3.0 - w) / cell) in
   let y = cell * Math.round((r(5.0) - 0.5) * (rise - 0.6 - h) / cell) in
   if atDoor(k, q, x, w) then [] else [Kit.box(x, y - h / 2.0 - 0.1, -0.06, w - 0.03, h - 0.03, 0.1 + 0.36 * r(6.0))])))
-// Writing nobody can read: a stroke or two a letter, along (x, y).
-let letters = (seed: float, n: float, high: float): List<Parks.Turned> => List.range(n) |> List.concatMap((k) =>
-  let r = (i: float) => noise(seed + 11.0 * k + i) in
-  let x = (k - (n - 1.0) / 2.0) * high * 1.5 in
-  let stroke = (dx: float, dy: float, w: float, h: float) => Kit.box(x + dx * high, (dy - h / 2.0) * high, 0.0, w * high, h * high, 0.06) in
-  if r(0.0) < 0.15 then [] else List.flatten([
-    [stroke(-0.35 + 0.7 * Math.floor(2.0 * r(1.0)), 0.0, 0.16, 1.0)],
-    if r(2.0) < 0.7 then [stroke(0.0, -0.4 + 0.4 * Math.floor(3.0 * r(3.0)), 0.8, 0.16)] else [],
-    if r(4.0) < 0.45 then [stroke(0.0, 0.42, 0.8, 0.16)] else [],
-    if r(5.0) < 0.35 then [stroke(0.12, 0.0, 0.2, 0.2)] else []]))
-let written = [3.0, 5.0, 7.0] |> List.concatMap((k) => onFaces(k, (q) => letters(41.0 * k + 7.0 * q, 24.0 - 2.4 * k, 0.75) |> List.map(Kit.shift(0.0, 0.1, -0.56))))
+// Writing, `high` a letter, along (0, 0).
+let letters = (seed: float, n: float, high: float): List<Parks.Turned> =>
+  Glyphs.strokes(seed, n) |> List.map((s) => Kit.box(s.x * high, (s.y - s.h / 2.0) * high, 0.0, s.w * high, s.h * high, 0.06))
+let written = [3.0, 5.0, 7.0] |> List.concatMap((k) => onFaces(k, (q) => letters(41.0 * k + 7.0 * q, Math.floor(24.0 - 2.4 * k), 0.75) |> List.map(Kit.shift(0.0, 0.1, -0.56))))
 let tierScene: Scene.t = Scene.group([
   Kit.skinned(Kit.concreteTexture, rise, stone, tiers),
   Kit.skinned(Kit.concreteTexture, rise, c(0.52, 0.47, 0.43), List.append(lips, buttresses)),
   Kit.skinned(Kit.concreteTexture, 2.4, c(0.46, 0.42, 0.39), slabs),
   Kit.painted(grey(0.07), [3.0, 5.0, 7.0] |> List.concatMap((k) => onFaces(k, (_) => [Kit.box(0.0, -0.5, -0.4, (24.0 - 2.4 * k) * 1.125 + 0.8, 1.2, 0.24)]))),
-  Kit.glowing(amber, List.append(written, [Kit.box(0.0, top, middle, 3.4, 0.05, 3.4)])),
+  Kit.glowing(amber, written),
 ])
 
 // ---- The door, and what is behind it ----------------------------------------------------------
 
-let frame = [Kit.box(0.0, door.h, front + 0.4, door.w + 2.0, 1.0, 2.2), ..sides |> List.map((s) => Kit.box(s * (door.w / 2.0 + 0.5), 0.0, front + 0.4, 1.0, door.h, 2.2))]
+// Its gate runs back to the first step that roofs it, and stands a little into
+// the way, so that its cheeks don't lie in the steps' own.
+let gate = { from: front - 0.7, to: middle - wide(2.0) / 2.0 }
+let gateBox = (x: float, y: float, w: float, h: float): Parks.Turned => Kit.box(x, y, (gate.from + gate.to) / 2.0, w, h, gate.to - gate.from)
+let frame = [gateBox(0.0, door.h, door.w + 2.0, 1.0), ..sides |> List.map((s) => gateBox(s * (door.w / 2.0 + 0.46), 0.0, 1.08, door.h))]
 let ceiling = 2.7
 let half = door.w / 2.0
 let hallLong = door.end - door.inner
@@ -92,16 +90,17 @@ let doorScene: Scene.t = Scene.group([
   Kit.skinned(Kit.concreteTexture, rise, c(0.44, 0.40, 0.37), List.append(frame, [Kit.box(0.0, ceiling + 0.1, hallMid, door.w, door.h - ceiling - 0.1, hallLong)])),
   Kit.glowing(amber, List.append(sides |> List.map((s) => Kit.box(s * (half + 0.08), 0.0, front - 0.72, 0.1, door.h, 0.05)), [Kit.box(0.0, door.h - 0.02, front - 0.72, door.w + 0.26, 0.1, 0.05)])),
   Kit.glowing(amber, letters(5.0, 3.0, 0.5) |> List.map(Kit.shift(0.0, door.h + 0.5, front - 0.73))),
-  // The corridor: carpet, tiles, lights left on but for one.
+  // The corridor: carpet, tiles, lights left on but for the last.
   Kit.skinned(Asset.texture("pyramid-carpet.png"), 1.2, c(0.90, 0.90, 0.90), [Kit.box(0.0, 0.0, hallMid, door.w, 0.04, hallLong)]),
   Kit.skinned(Asset.texture("pyramid-ceiling.png"), 0.6, c(0.86, 0.85, 0.78), [Kit.box(0.0, ceiling, hallMid, door.w, 0.1, hallLong)]),
   Kit.painted(cream, List.append(sides |> List.map((s) => Kit.box(s * (half - 0.02), 0.0, hallMid, 0.04, ceiling, hallLong)), [Kit.box(0.0, 0.0, door.end - 0.02, door.w, ceiling, 0.04)])),
-  Kit.painted(c(0.20, 0.15, 0.11), sides |> List.map((s) => Kit.box(s * (half - 0.05), 0.04, hallMid, 0.03, 0.12, hallLong))),
-  Kit.glowing(c(0.96, 0.98, 0.86), [1.6, 8.8] |> List.map((d) => Kit.box(0.0, ceiling - 0.02, door.inner + d, 0.6, 0.03, 1.2))),
-  Kit.painted(grey(0.34), [Kit.box(0.0, ceiling - 0.02, door.inner + 5.2, 0.6, 0.03, 1.2)]),
+  Kit.painted(c(0.20, 0.15, 0.11), sides |> List.concatMap((s) => [Kit.box(s * (half - 0.05), 0.04, hallMid, 0.03, 0.12, hallLong), Kit.box(s * (half + 0.48) / 2.0, 0.04, door.end - 0.05, half - 0.48, 0.12, 0.03)])),
+  Kit.glowing(c(0.96, 0.98, 0.86), [1.6, 5.2] |> List.map((d) => Kit.box(0.0, ceiling - 0.02, door.inner + d, 0.6, 0.03, 1.2))),
+  Kit.painted(grey(0.34), [Kit.box(0.0, ceiling - 0.02, door.inner + 8.8, 0.6, 0.03, 1.2)]),
   // Doors to other offices, shut; and the way out, which isn't one.
   Kit.painted(c(0.30, 0.18, 0.10), [Kit.box(exit.x, 0.04, exit.z - 0.02, 0.96, 2.08, 0.05), ..[(-1.0, 3.0), (1.0, 5.4), (-1.0, 7.8)] |> List.map((e) => let (s, d) = e in Kit.box(s * (half - 0.05), 0.04, door.inner + d, 0.05, 2.08, 0.96))]),
   Kit.steel(grey(0.6), [Kit.box(0.38, 1.0, exit.z - 0.08, 0.12, 0.04, 0.06), ..[(-1.0, 3.38), (1.0, 5.78), (-1.0, 8.18)] |> List.map((e) => let (s, d) = e in Kit.box(s * (half - 0.11), 1.0, door.inner + d, 0.06, 0.04, 0.12))]),
+  Kit.painted(grey(0.10), [Kit.box(0.0, 2.22, exit.z - 0.01, 0.60, 0.28, 0.038)]),
   Kit.picture(Asset.texture("pyramid-exit.png"), 0.0, 2.36, exit.z - 0.03, 0.56, 0.24),
   // A chair, facing the wall.
   Kit.painted(c(0.16, 0.20, 0.26), [Kit.box(chair.x, 0.42, chair.z, 0.46, 0.07, 0.46), Kit.box(chair.x - 0.2, 0.49, chair.z, 0.05, 0.46, 0.46)]),
@@ -110,18 +109,20 @@ let doorScene: Scene.t = Scene.group([
 
 // ---- The capstone ---------------------------------------------------------------------------
 
-let cap = { w: 8.0, h: 7.6, y: top + 4.2 }
+// High enough for sky to show under it from the ground.
+let cap = { w: 8.0, h: 7.6, y: top + 8.6 }
 let point: Scene.t = Rounds.turned(4.0, [(0.5, -0.5), (0.0, 0.5)])
 let capModel: Model.t = Model.fromScene(Scene.group([
   Kit.covered(point, Kit.concreteTexture, rise, c(0.24, 0.22, 0.25), [Parks.turned(0.0, 0.0, 0.0, cap.h, cap.w * Math.sqrt(2.0), cap.w * Math.sqrt(2.0), Math.pi / 4.0)]),
   Kit.glowing(amber, [Kit.box(0.0, -0.05, 0.0, cap.w - 1.2, 0.06, cap.w - 1.2)]),
   Kit.painted(grey(0.07), List.append([-2.4, -0.8, 0.8, 2.4] |> List.map((x) => Kit.box(x, -0.09, 0.0, 0.16, 0.05, cap.w - 1.0)), [-2.4, -0.8, 0.8, 2.4] |> List.map((z) => Kit.box(0.0, -0.09, z, cap.w - 1.0, 0.05, 0.16)))),
 ]))
-// Blocks that came away with it, and hang about it.
-let strays: Model.t = Model.fromScene(Kit.skinned(Kit.concreteTexture, rise, stone, List.range(9.0) |> List.map((k) =>
+// Blocks that came away with it, and hang under it.
+let blocks = List.range(9.0) |> List.map((k) =>
   let (a, r) = (0.7 * k + noise(k), 3.6 + 3.0 * noise(k + 20.0)) in
   let w = 0.5 + 0.9 * noise(k + 40.0) in
-  { Parks.turned(r * Math.sin(a), r * Math.cos(a), 0.4 + 3.4 * noise(k + 60.0), 0.4 + 3.4 * noise(k + 60.0) + 0.7 * w, w, w, 2.0 * a) with tilt: 0.7 * (noise(k + 80.0) - 0.5) })))
+  { Parks.turned(r * Math.sin(a), r * Math.cos(a), 0.6 + 5.4 * noise(k + 60.0), 0.6 + 5.4 * noise(k + 60.0) + 0.7 * w, w, w, 2.0 * a) with tilt: 0.7 * (noise(k + 80.0) - 0.5) })
+let strays: Model.t = Model.fromScene(Kit.skinned(Kit.concreteTexture, rise, stone, blocks))
 let moving = (tts: float): Scene.t => Scene.group([
   Scene.modelOf(capModel) |> Scene.translate(v(0.0, cap.y + 0.3 * Math.sin(0.5 * tts), middle)),
   Scene.modelOf(strays) |> Scene.rotateY(Angle.radians(0.04 * tts)) |> Scene.translate(v(0.0, top + 0.25 * Math.sin(0.5 * tts + 1.0), middle)),
@@ -130,12 +131,12 @@ let moving = (tts: float): Scene.t => Scene.group([
 // ---- The way up to it -------------------------------------------------------------------------
 
 let posts = [-21.4, -24.8] |> List.concatMap((z) => sides |> List.map((s) => Kit.box(4.4 * s, 0.0, z, 0.8, 3.0, 0.8)))
-let floods = sides |> List.map((s) => Kit.box(14.0 * s, 0.0, -23.5, 0.8, 0.5, 0.6))
+let floods = sides |> List.map((s) => Kit.flood(14.0 * s, -23.5))
 let roundScene: Scene.t = Scene.group([
   Kit.skinned(Kit.concreteTexture, rise, c(0.36, 0.33, 0.33), posts),
   Kit.covered(point, Kit.concreteTexture, rise, c(0.36, 0.33, 0.33), posts |> List.map((b) => Parks.turned(b.x, b.z, 3.0, 3.6, 0.8 * Math.sqrt(2.0), 0.8 * Math.sqrt(2.0), Math.pi / 4.0))),
   Kit.glowing(amber, posts |> List.indexedMap((i, b) => List.range(3.0) |> List.concatMap((j) => letters(17.0 * i + 5.0 * j, 1.0, 0.36) |> List.map(Kit.shift(b.x, 1.5 + 0.5 * j, b.z - 0.41)))) |> List.flatten),
-  Kit.painted(grey(0.06), floods), Kit.glowing(c(1.0, 0.86, 0.66), floods |> List.map((b) => Kit.box(b.x, 0.5, b.z, 0.66, 0.03, 0.46))),
+  Kit.floodsScene(c(1.0, 0.86, 0.66), floods),
 ])
 
 // ---- The site ------------------------------------------------------------------------------
@@ -145,10 +146,10 @@ let marks: Scene.t = Scene.group([
   Kit.clad(Finishes.paving, c(0.46, 0.42, 0.39), yard),
   Kit.stains(Asset.texture("gas-shade.png"), List.append([Kit.laid(0.0, apron + 0.010, middle, base + 5.0, base + 5.0, 0.0)], posts |> List.map((b) => Kit.laid(b.x, apron + 0.011, b.z, 1.9, 1.9, 0.0)))),
 ])
-let solids: List<Parks.Turned> = List.flatten([yard, tiers, frame, posts, floods, [Kit.box(chair.x, 0.0, chair.z, 0.46, 0.95, 0.46)]])
+let solids: List<Parks.Turned> = List.flatten([yard, tiers, buttressesOf(0.0), frame, posts, floods, [Kit.box(chair.x, 0.0, chair.z, 0.46, 0.95, 0.46)]])
 let lights: List<Kit.Lamp> = [
   { x: 0.0, y: 5.0, z: -16.4, r: 1.0, g: 0.68, b: 0.34, intensity: 1.3, range: 18.0 },
-  { x: 0.0, y: 2.3, z: -10.0, r: 0.92, g: 1.0, b: 0.82, intensity: 0.9, range: 11.0 },
+  { x: 0.0, y: 2.3, z: -8.6, r: 0.92, g: 1.0, b: 0.82, intensity: 0.9, range: 11.0 },
   { x: -14.0, y: 0.9, z: -23.5, r: 1.0, g: 0.74, b: 0.46, intensity: 1.5, range: 34.0 },
   { x: 14.0, y: 0.9, z: -23.5, r: 1.0, g: 0.74, b: 0.46, intensity: 1.5, range: 34.0 },
 ]

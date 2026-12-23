@@ -130,7 +130,7 @@ let sag = lanes |> List.concatMap((e) => let (a, b) = e in [0.0, 0.5] |> List.co
   let hook = (t: float): Vec3.t => Vec3.lerp(b, t, a) |> Vec3.add(v(0.0, 0.9, 0.0)) in
   Rounds.run(0.045, List.range(5.0) |> List.map((i) => Pylons.along({ from: hook(from), to: hook(from + 0.5), sag: 0.2 }, i / 4.0)))))
 let planters = sides |> List.map((s) => Kit.box(3.7 * s, 0.0, front + 0.3, 1.2, 0.7, 1.2))
-let floods = sides |> List.map((s) => Kit.box(11.0 * s, 0.0, -9.0, 0.8, 0.5, 0.6))
+let floods = sides |> List.map((s) => Kit.flood(11.0 * s, -9.0))
 let doorScene: Scene.t = Scene.group([
   Kit.concrete(grey(0.50), planters),
   Kit.steel(grey(0.44), [Kit.box(0.0, 2.55, porch.z, 3.6, 0.45, porch.d), ..sides |> List.map((s) => Kit.box(2.0 * s, 0.0, porch.z, 0.4, porch.h, porch.d))]),
@@ -148,7 +148,7 @@ let doorScene: Scene.t = Scene.group([
   Kit.painted(c(0.52, 0.12, 0.10), sag), Kit.steel(grey(0.56), ropes |> List.concatMap((r) => r.bars)),
   Kit.painted(c(0.34, 0.12, 0.10), [kiosk]), Kit.painted(grey(0.10), [Kit.box(kiosk.x, 2.5, kiosk.z, 2.3, 0.14, 2.3), Kit.box(kiosk.x, 1.0, kiosk.z - 0.98, 1.7, 0.06, 0.24)]),
   Kit.glowing(c(0.86, 0.90, 0.70), [Kit.box(kiosk.x, 1.1, kiosk.z - 0.9, 1.4, 1.0, 0.03)]), Kit.painted(grey(0.06), [Kit.box(kiosk.x, 1.06, kiosk.z - 0.92, 0.5, 0.36, 0.03)]),
-  Kit.painted(grey(0.06), floods), Kit.glowing(c(0.80, 0.88, 1.0), floods |> List.map((b) => Kit.box(b.x, 0.5, b.z, 0.66, 0.03, 0.46))),
+  Kit.floodsScene(c(0.80, 0.88, 1.0), floods),
 ])
 
 // ---- The site ------------------------------------------------------------------------------

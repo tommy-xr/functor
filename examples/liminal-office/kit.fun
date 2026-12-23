@@ -53,6 +53,10 @@ let gated = (size: Plot, z: float, gate: float): List<Railing> =>
 let shift = (x: float, y: float, z: float, b: Parks.Turned): Parks.Turned => { b with x: b.x + x, y: b.y + y, z: b.z + z }
 let painted = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
 let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
+// Floodlights on the ground at (x, z), aimed up.
+let flood = (x: float, z: float): Parks.Turned => box(x, 0.0, z, 0.8, 0.5, 0.6)
+let floodsScene = (tint: Color.t, floods: List<Parks.Turned>): Scene.t => Scene.group([
+  painted(grey(0.06), floods), glowing(tint, floods |> List.map((b) => box(b.x, 0.5, b.z, 0.66, 0.03, 0.46)))])
 // Any `shape` that fills a box one across.
 let covered = (shape: Scene.t, tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
   shape |> Scene.litWorldTexture(tex, tile) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))

@@ -12,7 +12,7 @@ expect Rounds.pairs([(9.0, -14.3), (2.1, -14.3), (2.1, -13.1), (6.9, -13.1), (6.
   let (x1, z1) = b in clear(ground, x0, z0, x1, z1))
 expect not clear(ground, 4.0, -17.0, 4.0, -14.3) && not clear(ground, 4.0, -14.3, 4.0, -13.1) && not clear(ground, 4.0, -13.1, 4.0, -11.8)
 // The stem stops you all the way round, and so does the lift's landing.
-expect Rounds.around(24.0) |> List.all((a) => let (p, q) = (Rounds.out(12.5, 0.0, a), Rounds.out(5.0, 0.0, a)) in not clear(ground, Vec3.x(p), Vec3.z(p), Vec3.x(q), Vec3.z(q)))
+expect RoadsideTests.shutOut(ground, 0.0, 0.0, 12.5, 5.0, Rounds.around(24.0))
 expect let p = Needle.railAt(Needle.carOff, 0.0, 0.0) in not clear(ground, Vec3.x(p) - 3.0, Vec3.z(p) - 3.0, Vec3.x(p), Vec3.z(p))
 // The lift goes from the ground to under the deck and back, never jumping, its
 // car (1.7 across, 1.3 through) clear of the stem, its collars and the fins.
