@@ -29,6 +29,7 @@ pub struct StepErrors {
     pub count: u64,
     /// The latest step (its draw included), or an input hook since, raised
     /// one: the game is not stepping, whatever `frame` and `stages` say.
+    /// After a seek or rewind to another frame, drawing that one did.
     pub failing: bool,
     /// The most recently raised distinct errors (at most [`KEPT`]), in the
     /// order first raised.
@@ -92,9 +93,19 @@ pub struct ErrorLog {
     /// The step before the latest raised one, so the latest's errors carry
     /// its run on.
     prev_failed: bool,
+    /// The latest step's failure, while a seek or rewind shows a frame.
+    left: Option<Left>,
     /// The program came from a file watch or a load, which no pushed
     /// reload's outcome describes.
     untracked: bool,
+}
+
+/// What [`ErrorLog::show_frame`] sets aside, for a seek back to `frame`.
+struct Left {
+    frame: u64,
+    this_step: u64,
+    prev_failed: bool,
+    run: Option<StepError>,
 }
 
 impl ErrorLog {
@@ -111,18 +122,29 @@ impl ErrorLog {
         self.prev_failed = self.failing();
         self.this_step = std::mem::take(&mut self.between);
         self.frame = frame;
+        self.left = None;
     }
 
-    /// A seek or rewind shows `frame`: the latest step's errors aren't its.
-    /// Only redrawing it can fail now.
+    /// A seek or rewind shows `frame`. The latest step's errors aren't
+    /// another frame's: only redrawing that one can fail. They are its own
+    /// again on the way back, so a scrub can't hide a failing `tick`.
     pub fn show_frame(&mut self, frame: u64) {
         self.first_step_ok = self.first_step_ok();
-        self.frame = frame;
-        self.this_step = 0;
         // Input it discarded reaches no step.
         self.aside += std::mem::take(&mut self.between);
-        self.prev_failed = false;
-        self.run = None;
+        let left = self.left.take().unwrap_or_else(|| Left {
+            frame: self.frame,
+            this_step: self.this_step,
+            prev_failed: self.prev_failed,
+            run: self.run.take(),
+        });
+        (self.this_step, self.prev_failed, self.run) = if frame == left.frame {
+            (left.this_step, left.prev_failed, left.run.clone())
+        } else {
+            (0, false, None)
+        };
+        self.frame = frame;
+        self.left = Some(left);
     }
 
     pub fn record(&mut self, entry: &str, at: &str, message: &str) {
@@ -193,7 +215,7 @@ impl ErrorLog {
     }
 
     /// The latest step (its draw included), or an input hook since, raised
-    /// an error; after a seek or rewind, drawing the frame shown did.
+    /// an error; after a seek or rewind to another frame, drawing it did.
     pub fn failing(&self) -> bool {
         self.this_step > 0 || self.between > 0
     }
@@ -306,6 +328,13 @@ mod tests {
         log.record("draw", "game.fun:9:1", "no field");
         let error = log.failing_error().unwrap();
         assert_eq!((error.entry.as_str(), error.frame), ("draw", 4), "the frame shown");
+        // Back at the latest step, its `tick` still failed.
+        log.show_frame(9);
+        assert_eq!(log.failing_error().unwrap().entry, "tick");
+        // A step played on from an earlier frame starts clean.
+        log.show_frame(4);
+        log.begin_step(5);
+        assert!(!log.failing());
         assert_eq!(log.first_step_ok(), Some(true));
     }
 

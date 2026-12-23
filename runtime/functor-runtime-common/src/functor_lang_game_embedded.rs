@@ -2364,7 +2364,8 @@ else Option.None\n"
     }
 
     /// A seek or rewind shows another frame, so the failing step it left no
-    /// longer fails; a `draw` that can't draw the frame shown does.
+    /// longer fails until a seek returns; a `draw` that can't draw the frame
+    /// shown does.
     #[test]
     fn a_seek_leaves_the_failing_step_behind() {
         // Both raise from the third step on, in the hook named.
@@ -2384,14 +2385,24 @@ else Option.None\n"
                     game.tick(ft.clone());
                     let _ = game.render(ft);
                 }
+                // The entry failing, and the frame stamped on it.
                 let failing = |game: &FunctorLangEmbeddedGame| {
-                    game.step_errors().unwrap().failing_error().map(|e| e.entry.clone())
+                    game.step_errors().unwrap().failing_error().map(|e| (e.entry.clone(), e.frame))
                 };
-                assert_eq!(failing(&game).as_deref(), Some(hook));
-                if hook == "draw" {
-                    game.seek_scene_to(4).expect("seeks");
+                let at = |frame| Some((hook.to_string(), frame));
+                let begun = failing(&game);
+                assert_eq!(begun.as_ref().map(|(entry, _)| entry.as_str()), Some(hook));
+                // Away and back: the latest step still failed.
+                for target in [0, 4] {
+                    game.seek_scene_to(target).expect("seeks");
                     let _ = game.render(frame_time(0.08, 0.0));
-                    assert_eq!(failing(&game).as_deref(), Some("draw"), "this frame can't be drawn");
+                    assert_eq!(failing(&game), if target == 0 { None } else { begun.clone() }, "{hook}");
+                }
+                if hook == "draw" {
+                    game.seek_scene_to(3).expect("seeks");
+                    assert_eq!(failing(&game), None, "not redrawn yet");
+                    let _ = game.render(frame_time(0.08, 0.0));
+                    assert_eq!(failing(&game), at(4), "this frame can't be drawn");
                 }
                 if rewind { game.rewind_scene_to(0) } else { game.seek_scene_to(0) }.expect("moves");
                 let _ = game.render(frame_time(0.08, 0.0));

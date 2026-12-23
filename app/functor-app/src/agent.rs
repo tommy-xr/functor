@@ -1254,14 +1254,9 @@ impl FakeMcp {
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "functor-app-fake-agent", "version": "0"}}});
         let (head, _) = client.post(&init)?;
-        client.session = head
-            .lines()
-            .find_map(|l| {
-                let (k, v) = l.split_once(':')?;
-                k.eq_ignore_ascii_case("mcp-session-id")
-                    .then(|| v.trim().to_string())
-            })
-            .ok_or("no Mcp-Session-Id")?;
+        client.session = crate::session::header(&head, "mcp-session-id")
+            .ok_or("no Mcp-Session-Id")?
+            .to_string();
         client
             .post(&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         Ok(client)

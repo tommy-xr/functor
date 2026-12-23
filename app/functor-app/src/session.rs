@@ -990,17 +990,17 @@ pub async fn request_bytes(
         let text = String::from_utf8_lossy(&body);
         return Err(format!("{what}: {status}: {}", text.trim()));
     }
-    if let Some(error) = step_error(&head) {
+    if let Some(error) = header(&head, crate::link::STEP_ERROR_HEADER) {
         return Err(format!("{what}: the game is failing: {error}"));
     }
     Ok(body)
 }
 
-/// The error a `/capture` response's head names, if the game was failing.
-fn step_error(head: &str) -> Option<&str> {
+/// A header's value in a response's head.
+pub(crate) fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     head.lines().find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.eq_ignore_ascii_case(crate::link::STEP_ERROR_HEADER).then(|| value.trim())
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name).then(|| value.trim())
     })
 }
 
@@ -1236,11 +1236,27 @@ mod tests {
     use super::*;
     use functor_app_core::protocol::GameInput;
 
-    #[test]
-    fn a_failing_games_capture_is_read_from_its_head() {
-        let head = "HTTP/1.1 200 OK\r\nX-Functor-Step-Error: draw at game.fun:3:7: no field";
-        assert_eq!(step_error(head), Some("draw at game.fun:3:7: no field"));
-        assert_eq!(step_error("HTTP/1.1 200 OK\r\nContent-Type: image/png"), None);
+    #[tokio::test]
+    async fn a_failing_games_capture_is_refused() {
+        for (extra, expected) in [
+            ("", Ok(b"png".to_vec())),
+            (
+                "X-Functor-Step-Error: draw at game.fun:3:7: no field\r\n",
+                Err("POST /capture: the game is failing: draw at game.fun:3:7: no field".to_string()),
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let serve = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 1024]).await.unwrap();
+                let reply = format!("HTTP/1.0 200 OK\r\n{extra}Content-Length: 3\r\n\r\npng");
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            };
+            let (reply, ()) = tokio::join!(request_bytes(&url, "POST", "/capture", &[], ""), serve);
+            assert_eq!(reply, expected);
+        }
     }
 
     /// Every `GameInput` the app posts reads back as the debug server's

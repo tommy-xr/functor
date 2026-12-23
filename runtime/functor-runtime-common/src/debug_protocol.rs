@@ -652,8 +652,8 @@ pub struct RuntimeState {
     #[serde(default)]
     pub reload: crate::reload_indicator::ReloadState,
     /// The game's step errors (v55): what its entry points raised since the
-    /// program loaded, and whether the latest step raised one. Omitted by
-    /// producers that don't keep them.
+    /// program loaded, and whether the latest step, or drawing a frame
+    /// sought, raised one. Omitted by producers that don't keep them.
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub errors: Option<crate::step_errors::StepErrors>,

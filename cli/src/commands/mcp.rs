@@ -3432,7 +3432,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
                 let step_error;
                 (png, step_error) = self.capture_png(url).await?;
                 if let Some(error) = step_error {
-                    return Err(format!("frame {frame} can't be drawn: {error}"));
+                    return Err(format!("the game is failing at frame {frame}: {error}"));
                 }
                 let full = png.clone();
                 images.push(blocking(move || failure_gif::shrink_png(&full)).await?);
@@ -7853,12 +7853,12 @@ mod tests {
     }
 
     /// A paused runtime showing frame 9 of a recorded 1..=9 whose invariant
-    /// failed at `failing`; captures fail on frame `broken`. Its seeks land
-    /// in the returned log.
+    /// failed at `failing`; a capture of a frame in `broken` answers that
+    /// status. Its seeks land in the returned log.
     async fn fake_failed_runtime(
         failing: u64,
         recorded: bool,
-        broken: Option<u64>,
+        broken: Option<(u64, &'static str)>,
     ) -> (SessionTarget, Arc<std::sync::Mutex<Vec<u64>>>) {
         let seeks = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = seeks.clone();
@@ -7878,10 +7878,14 @@ mod tests {
                 let command: serde_json::Value = serde_json::from_str(body).unwrap();
                 log.push(command["frame"].as_u64().unwrap());
                 ("200 OK", b"ok".to_vec())
-            } else if log.last().copied() == broken {
-                ("500 Internal Server Error", b"no pixels".to_vec())
             } else {
-                ("200 OK", png.clone())
+                match broken {
+                    Some((frame, status)) if log.last() == Some(&frame) => {
+                        let body = if status.starts_with("200") { png.clone() } else { b"no pixels".to_vec() };
+                        (status, body)
+                    }
+                    _ => ("200 OK", png.clone()),
+                }
             }
         })
         .await;
@@ -7908,10 +7912,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_capture_still_returns_to_the_shown_frame() {
-        let (target, seeks) = fake_failed_runtime(8, true, Some(5)).await;
-        let error = FunctorMcp::new().record_failure(&target).await.err().unwrap();
-        assert!(error.contains("no pixels"), "{error}");
-        assert_eq!(*seeks.lock().unwrap(), [2, 5, 9]);
+        for (status, expected) in [
+            ("500 Internal Server Error", "no pixels"),
+            ("200 OK\r\nx-functor-step-error: draw: no field", "failing at frame 5: draw: no field"),
+        ] {
+            let (target, seeks) = fake_failed_runtime(8, true, Some((5, status))).await;
+            let error = FunctorMcp::new().record_failure(&target).await.err().unwrap();
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(*seeks.lock().unwrap(), [2, 5, 9]);
+        }
     }
 
     /// Refused before any seek: one would drop an unrecorded failing model.
