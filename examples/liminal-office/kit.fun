@@ -53,6 +53,9 @@ let gated = (size: Plot, z: float, gate: float): List<Railing> =>
 let shift = (x: float, y: float, z: float, b: Parks.Turned): Parks.Turned => { b with x: b.x + x, y: b.y + y, z: b.z + z }
 let painted = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
 let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
+// Writing (glyphs.fun), `high` a letter and `thick`, along (0, 0).
+let letters = (seed: float, n: float, high: float, thick: float): List<Parks.Turned> =>
+  Glyphs.strokes(seed, n) |> List.map((s) => box(s.x * high, (s.y - s.h / 2.0) * high, 0.0, s.w * high, s.h * high, thick))
 // Floodlights on the ground at (x, z), aimed up.
 let flood = (x: float, z: float): Parks.Turned => box(x, 0.0, z, 0.8, 0.5, 0.6)
 let floodsScene = (tint: Color.t, floods: List<Parks.Turned>): Scene.t => Scene.group([
@@ -90,10 +93,11 @@ let slab = (size: Plot, sink: float): Parks.Turned => box(0.0, 0.0 - sink, 0.0, 
 // The same with its front sloped down to ground up to 0.4 m under it
 // (island.mjs's `front`), so you can walk on anywhere: the flat and the slope.
 let verge = 1.6
+let frontRamp = (size: Plot, w: float): Parks.Turned =>
+  let front = 0.0 - size.d / 2.0 in ramp(v(0.0, -0.42, front + 0.02), v(0.0, apron, front + verge), w)
 let graded = (size: Plot, sink: float): List<Parks.Turned> =>
   let whole = slab(size, sink) in
-  let front = 0.0 - size.d / 2.0 in
-  [{ whole with z: verge / 2.0, d: size.d - verge }, ramp(v(0.0, -0.42, front + 0.02), v(0.0, apron, front + verge), size.w)]
+  [{ whole with z: verge / 2.0, d: size.d - verge }, frontRamp(size, size.w)]
 type Lamp = { x: float, y: float, z: float, r: float, g: float, b: float, intensity: float, range: float }
 // A kind of site, in its own space (x east, z north, its front to the
 // south): its plot, all that stands still as one model, what draws apart, what
