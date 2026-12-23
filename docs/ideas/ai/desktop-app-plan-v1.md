@@ -190,7 +190,6 @@ the headset; focus mode; places the agent characters walk to (D34).
 - A force-killed app can leave a hidden game running until its next write fails; the game should exit when its parent's pipe closes.
 - A running agent keeps the old session address if the game restarts mid-run.
 - No cap on concurrent `/stream` clients; no body cap on `/mcp`.
-- The hidden game window is a fixed size, so wide views letterbox; the session should match the view.
 - Pop-out windows for non-game tabs: needs the core to know a view is out in another window, and a window-closed event.
 - Packaging: a `.app` bundle, signing, and shipping `functor-app` in releases.
 

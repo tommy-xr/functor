@@ -350,18 +350,35 @@ async function gameViewGpu(browser) {
     const natural = await img.evaluate((el) => ({ w: el.naturalWidth, h: el.naturalHeight }));
     expect(natural.w <= asked.w && natural.h <= asked.h, JSON.stringify({ natural, asked })).toBe(true);
 
-    // The pointer maps through the letterbox: the frame's centre and corners are the surface's.
-    const [sw, sh] = app.state.session.status.surface;
+    // The game takes the view's shape: its picture fills the view, undistorted.
+    const fills = (when) =>
+      expect
+        .poll(
+          () =>
+            view.evaluate((el) => {
+              const img = el.querySelector("img");
+              const { width, height } = img.getBoundingClientRect();
+              const bars = Math.max(Math.abs(el.clientWidth - width), Math.abs(el.clientHeight - height));
+              const stretch = Math.abs((img.naturalWidth / img.naturalHeight) * (height / width) - 1);
+              return bars <= 2 && stretch <= 0.02 ? "fills" : JSON.stringify({ bars, stretch });
+            }),
+          { message: when },
+        )
+        .toBe("fills");
+    await fills("opened");
     const frame = await img.boundingBox();
+    // The pointer maps onto the surface, to the pixel it rounds to (the
+    // view's own corners are rounded off, so not from those).
+    const [sw, sh] = app.state.session.status.surface;
     await view.click();
-    for (const [fx, fy] of [[0.5, 0.5], [0, 0], [1, 1]]) {
+    for (const [fx, fy] of [[0.5, 0.5], [0.05, 0.05], [0.95, 0.95]]) {
       await page.mouse.move(frame.x + fx * frame.width, frame.y + fy * frame.height);
       await expect
         .poll(async () => {
           const { mouse } = await sessionInput(debugUrl);
-          return [mouse.x, mouse.y];
+          return Math.max(Math.abs(mouse.x - fx * sw), Math.abs(mouse.y - fy * sh));
         })
-        .toEqual([Math.min(Math.round(fx * sw), sw - 1), Math.min(Math.round(fy * sh), sh - 1)]);
+        .toBeLessThanOrEqual(1);
     }
     // A key reaches the session.
     await page.keyboard.down("KeyW");
@@ -398,10 +415,12 @@ async function gameViewGpu(browser) {
     expect(Math.abs(after.w - resized.w * resized.dpr)).toBeLessThanOrEqual(1);
     await expect.poll(() => openStreams(port)).toBe(1);
     await expect(img).toBeVisible();
+    await fills("resized");
     if (SHOTS) {
       await page.setViewportSize({ width: 700, height: 900 });
       await expect.poll(async () => Number((await requested())?.w)).toBeLessThan(700);
       await page.waitForTimeout(1000);
+      await fills("narrow");
       await page.screenshot({ path: `${SHOTS}/game-700.png`, fullPage: true });
     }
 
@@ -411,6 +430,7 @@ async function gameViewGpu(browser) {
     await img.evaluate((el) => (el.dataset.mark = "the one"));
     await page.getByRole("button", { name: "Split right" }).first().click();
     await expect(page.locator(".pane-box")).toHaveCount(2);
+    // Beside the one stream, at most the short `/surface` request for its new size.
     const peaks = [];
     // lsof blocks this process, so sampled sparsely.
     const sample = setInterval(() => peaks.push(openStreams(port)), 150);
@@ -430,10 +450,10 @@ async function gameViewGpu(browser) {
     } finally {
       clearInterval(sample);
     }
-    expect(Math.max(...peaks), "streams open at once while moving").toBeLessThanOrEqual(1);
+    expect(Math.max(...peaks), "connections open at once while moving").toBeLessThanOrEqual(2);
     const moved = await img.screenshot();
-    await page.waitForTimeout(500);
-    expect(moved.equals(await img.screenshot()), "the frame changed after the move").toBe(false);
+    await expect.poll(async () => moved.equals(await img.screenshot()), { message: "the frame changed after the move" }).toBe(false);
+    await fills("moved");
     expect(await page.getByTestId("game-view").count()).toBe(1);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/game-moved-1440.png` });
 
@@ -463,17 +483,17 @@ async function gameViewGpu(browser) {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/game-mini-1440.png` });
       await mini.getByRole("button", { name: "Dock" }).click();
       await expect(page.getByRole("tab", { name: "Game", exact: true })).toBeVisible();
+      await fills("docked");
       await expect(img).toHaveAttribute("data-mark", "the one");
       await expect.poll(() => openStreams(port)).toBe(1);
       await page.waitForTimeout(600);
     } finally {
       clearInterval(sampleMini);
     }
-    expect(Math.max(...minis), "streams open at once across pane → mini → pane").toBeLessThanOrEqual(1);
+    expect(Math.max(...minis), "connections open at once across pane → mini → pane").toBeLessThanOrEqual(2);
     expect(app.state.session.id, "the same session").toBe(session);
     const docked = await img.screenshot();
-    await page.waitForTimeout(500);
-    expect(docked.equals(await img.screenshot()), "the frame changed after docking").toBe(false);
+    await expect.poll(async () => docked.equals(await img.screenshot()), { message: "the frame changed after docking" }).toBe(false);
 
     // Stopping the session ends the stream.
     await page.getByRole("button", { name: "Stop game" }).click();
