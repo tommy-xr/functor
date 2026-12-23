@@ -216,9 +216,10 @@ fn add(vertices: &[VertexPositionTexture], indices: &[u32], world: &Matrix4<f32>
     };
     // The texture's axes follow each triangle's face, on the side its shading
     // normals point (the live shader picks them per pixel), so corners aren't
-    // shared.
+    // shared. Edges are taken before the translation, whose rounding far from
+    // the origin could split a flat face between two axes.
     for t in corners {
-        let [a, b, c] = t.map(|i| Vector3::from(placed[i as usize].position));
+        let [a, b, c] = t.map(|i| (world * vertices[i as usize].position.extend(0.0)).truncate());
         let [na, nb, nc] = t.map(|i| Vector3::from(placed[i as usize].normal));
         let face = (b - a).cross(c - a);
         let facing = if face.dot(na + nb + nc) < 0.0 { -face } else { face };
