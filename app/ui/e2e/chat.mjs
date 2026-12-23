@@ -69,8 +69,9 @@ async function conversation(browser, width, height) {
 
     // The empty state: what the agent will see, the inert attach and mic, the agent picker.
     await expect(heading).toHaveText("New task");
-    // Over the game there is no conversation to show yet.
-    await expect(log).toHaveCount(0);
+    // Over the game there is no conversation to show yet; in one column, the way to start one.
+    if (width > 760) await expect(log).toHaveCount(0);
+    else await expect(log).toContainText("Ask the agent for a change");
     // The game opens on its own (D37), so the agent sees it running.
     await expect(dock.locator(".chips > li")).toHaveText(
       ["examples/counter", FUNCTOR ? "Game running" : /Game running|No game running/, "Game tab"],
