@@ -1735,7 +1735,7 @@ const RESPONSE_HEADERS: [HeaderName; 5] = [
     header::CACHE_CONTROL,
     header::ACCESS_CONTROL_ALLOW_ORIGIN,
     header::VARY,
-    // The runtime's `STEP_ERROR_HEADER`; its crate is a macOS-only dependency.
+    // The runtime's `STEP_ERROR_HEADER`; its crate is only a dev-dependency.
     HeaderName::from_static("x-functor-step-error"),
 ];
 
@@ -1877,6 +1877,12 @@ fn loopback_origin(origin: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_captures_step_error_header_passes_back() {
+        let name = functor_runtime_common::debug_protocol::STEP_ERROR_HEADER;
+        assert!(RESPONSE_HEADERS.contains(&HeaderName::from_static(name)));
+    }
 
     #[test]
     fn budgets_refill_slowly_and_cap() {
