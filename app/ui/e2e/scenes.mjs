@@ -5,7 +5,7 @@
 //
 //   npm run test:app-ui     # needs FUNCTOR_BIN (npm run build:cli:debug)
 //
-// FUNCTOR_APP_GPU=1 runs the game with frames and checks the pictures too;
+// All of it needs FUNCTOR_APP_GPU=1; without, the view says scenes need one.
 // APP_UI_SHOTS=<dir> saves stills.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -49,6 +49,7 @@ async function run(browser, width, height) {
     await pane.getByRole("button", { name: `Start from ${name}` }).click();
     await expect.poll(() => app.state.session.id).toBe(before + 1);
     await expect.poll(() => app.state.scenes.opening, { timeout: 60_000 }).toBe(null);
+    expect(app.state.session.status, app.state.session.status.reason).toMatchObject({ kind: "running" });
     return settled();
   };
   try {
@@ -57,6 +58,11 @@ async function run(browser, width, height) {
     await expect(pane.getByTestId("scenes-empty")).toHaveText("No scenes yet. Play to a moment you want to come back to, then save it.");
     await expect(save).toBeEnabled({ timeout: 60_000 });
     await save.click();
+    if (!GPU) {
+      await expect(pane.getByRole("alert")).toHaveText("Scenes need a GPU, which this app runs without.");
+      expect(errors, "console errors").toEqual([]);
+      return console.log(`ok  ${width}x${height}, no GPU`);
+    }
     await expect(pane.getByRole("alert")).toHaveText("The game has not started: play to the moment first.");
 
     // Right held through 20 s of play, still held at the moment saved.
@@ -86,10 +92,8 @@ async function run(browser, width, height) {
     await expect(cards.first()).toContainText("Scene 20:21 in");
     const there = await open("Scene 2");
     expect({ frame: there.frame, model: there.model }).toEqual({ frame: 1260, model: second.model });
-    if (GPU) {
-      const drawn = () => pane.locator("img").evaluateAll((all) => all.map((i) => i.complete && i.naturalWidth > 0));
-      await expect.poll(drawn).toEqual([true, true]);
-    }
+    const drawn = () => pane.locator("img").evaluateAll((all) => all.map((i) => i.complete && i.naturalWidth > 0));
+    await expect.poll(drawn).toEqual([true, true]);
 
     await pane.getByRole("button", { name: "Rename Scene 1" }).click();
     await pane.getByRole("textbox", { name: "Scene name" }).fill("The far ledge");

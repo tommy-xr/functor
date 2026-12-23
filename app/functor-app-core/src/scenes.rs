@@ -12,6 +12,8 @@ use crate::state::{start, stop, AppState, Command};
 
 /// The longest name kept, in characters.
 const MAX_NAME: usize = 60;
+/// A game that draws nothing (`--headless`) cannot replay input.
+const NO_GPU: &str = "scenes need a GPU, which this app runs without";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -74,8 +76,10 @@ fn act(state: &mut AppState, msg: ClientMsg, commands: &mut Vec<Command>) -> Res
                 },
                 None => return Err("start the game to save a moment of it".into()),
             };
-            if display(state).is_none() {
-                return Err("a game on a headset can't be saved yet".into());
+            match display(state) {
+                None => return Err("a game on a headset can't be saved yet".into()),
+                Some(Display::Headless) => return Err(NO_GPU.into()),
+                Some(Display::Hidden | Display::Window) => {}
             }
             if state.scenes.opening.is_some() || state.scenes.saving {
                 return Ok(());
@@ -91,8 +95,12 @@ fn act(state: &mut AppState, msg: ClientMsg, commands: &mut Vec<Command>) -> Res
         }
         ClientMsg::OpenScene { id } => {
             known(state, &id)?;
-            if !matches!(display(state), Some(Display::Hidden | Display::Headless)) {
-                return Err("bring the game back into the app to start from a scene".into());
+            match display(state) {
+                Some(Display::Hidden) => {}
+                Some(Display::Headless) => return Err(NO_GPU.into()),
+                None | Some(Display::Window) => {
+                    return Err("bring the game back into the app to start from a scene".into())
+                }
             }
             stop(state, commands);
             start(state, commands);
