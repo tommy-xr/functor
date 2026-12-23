@@ -69,9 +69,10 @@ async function conversation(browser, width, height) {
 
     // The empty state: what the agent will see, the inert attach and mic, the agent picker.
     await expect(heading).toHaveText("New task");
-    await expect(log).toContainText("Ask the agent for a change");
+    // Over the game there is no conversation to show yet.
+    await expect(log).toHaveCount(0);
     // The game opens on its own (D37), so the agent sees it running.
-    await expect(dock.getByRole("list", { name: "What the agent will see" }).getByRole("listitem")).toHaveText(
+    await expect(dock.locator(".chips > li")).toHaveText(
       ["examples/counter", FUNCTOR ? "Game running" : /Game running|No game running/, "Game tab"],
       { timeout: 60_000 },
     );
@@ -232,7 +233,7 @@ async function failure(browser) {
     if (FUNCTOR) {
       // Opened, the game is running (D37); stopping and starting it say so.
       const lines = dock.locator(".conn-line");
-      await expect(dock.getByRole("listitem").filter({ hasText: "Game running" })).toHaveCount(1, { timeout: 60_000 });
+      await expect(dock.locator(".chips > li").filter({ hasText: "Game running" })).toHaveCount(1, { timeout: 60_000 });
       await page.getByRole("button", { name: "Stop game" }).click();
       await expect(lines.last()).toHaveText("Game session stopped");
       await page.getByRole("button", { name: "Start game" }).click();

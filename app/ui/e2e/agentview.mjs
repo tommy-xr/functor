@@ -11,6 +11,7 @@ import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   FUNCTOR,
+  openView,
   ROOT,
   reopen,
   requireBuilt,
@@ -66,6 +67,7 @@ async function setUp(browser, width, height, fakeAgent = FIXTURE) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   await page.goto(server.url);
+  await openView(page, "Explorer");
   const dock = page.locator(".chat");
   const input = dock.getByLabel("Message the agent");
   await expect(input).toBeEnabled();

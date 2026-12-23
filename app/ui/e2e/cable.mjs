@@ -12,7 +12,7 @@
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { ROOT, requireBuilt, shot, startServer, stopServer, storedPairings, stub, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { openView, ROOT, requireBuilt, shot, startServer, stopServer, storedPairings, stub, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 requireBuilt();
 
@@ -64,7 +64,7 @@ async function cableView(browser, width, height) {
   const pairings = () => storedPairings(server);
   try {
     await page.goto(server.url);
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Devices" }).click();
+    await openView(page, "Devices");
 
     // Each state that cannot pair: one line, one fix, no button.
     const pairButton = cable.getByRole("button", { name: "Pair over the cable" });

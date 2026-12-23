@@ -11,6 +11,7 @@
 // widths, and the frames of the live run at 1440×900.
 import { chromium, expect } from "@playwright/test";
 import {
+  openView,
   ROOT,
   reopen,
   requireBuilt,
@@ -62,7 +63,7 @@ async function agentsView(browser, width, height) {
     await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
   };
   const ask = async (text) => {
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await pane.getByRole("button", { name: "New task", exact: true }).click();
     await expect(heading).toHaveText("New task");
     await expect(input).toBeFocused();
@@ -74,7 +75,7 @@ async function agentsView(browser, width, height) {
     await page.goto(server.url);
     await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
     // No task, no card: nothing is drawn for an agent that is not there.
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await expect(strip).toHaveCount(0);
     await expect(card).toHaveCount(0);
 
@@ -136,7 +137,7 @@ async function agentsView(browser, width, height) {
     await expect(stance).toHaveText("Thinking", PHASE);
 
     // The strip: what needs the user first, then the running one.
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await expect(strip.getByTestId("agent-card")).toHaveCount(3);
     expect(await strip.getByTestId("agent-card").evaluateAll((cs) => cs.map((c) => c.dataset.stance))).toEqual([
       "waiting",

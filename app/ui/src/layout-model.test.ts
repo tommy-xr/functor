@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Layout, Task, View } from "./generated/protocol";
-import { agentTabs, clampLines, isTyping, keysFor, panesOf, poppedPane, shortcutFor, shortcutHelp, tabTitles, viewKey, wantedWindows, windowPanes } from "./layout-model.ts";
+import { agentTabs, clampLines, gameFirst, isTyping, keysFor, panesOf, poppedPane, shortcutFor, shortcutHelp, tabTitles, viewKey, wantedWindows, windowPanes } from "./layout-model.ts";
 
 const file = (path: string): View => ({ kind: "file", path });
 
@@ -42,6 +42,19 @@ test("panes in order", () => {
   };
   assert.deepEqual(panesOf(layout).map((p) => p.id), [1, 2, 3]);
   assert.deepEqual(panesOf(null), []);
+});
+
+test("the game fills the window while one pane shows it alone", () => {
+  const pane = (tabs: View[], active = 0) => ({ kind: "pane" as const, id: 1, tabs, active });
+  const layout = (root: Layout["root"], placement: "pane" | "mini" = "pane") => ({ root, focus: 1, game: { placement } }) as Layout;
+  assert.equal(gameFirst(layout(pane([{ kind: "game" }]))), true);
+  // Other tabs may wait behind it.
+  assert.equal(gameFirst(layout(pane([file("a.fun"), { kind: "game" }], 1))), true);
+  assert.equal(gameFirst(layout(pane([file("a.fun"), { kind: "game" }]))), false);
+  assert.equal(gameFirst(layout(pane([{ kind: "game" }]), "mini")), false);
+  const split = { kind: "split" as const, id: 2, direction: "right" as const, ratio: 500, first: pane([{ kind: "game" }]), second: pane([]) };
+  assert.equal(gameFirst(layout(split)), false);
+  assert.equal(gameFirst(null), false);
 });
 
 const keys = (code: string, mods: Partial<Record<"altKey" | "ctrlKey" | "metaKey" | "shiftKey", boolean>> = {}) => ({

@@ -10,7 +10,7 @@
 // APP_UI_SHOTS=<dir> saves stills of the subagent, the bar after the first
 // run, and the amber and red bars, at both widths.
 import { chromium, expect } from "@playwright/test";
-import { ROOT, reopen, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors, watchExternal } from "./app.mjs";
+import { openView, ROOT, reopen, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors, watchExternal } from "./app.mjs";
 
 const FIXTURES = `${ROOT}app/ui/e2e/fixtures`;
 const FIRST = "Where does the count start";
@@ -36,7 +36,7 @@ async function roomView(browser, width, height) {
   const sub = card.getByTestId("agent-sub");
   const bar = card.getByTestId("agent-room");
   const ask = async (text) => {
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await pane.getByRole("button", { name: "New task", exact: true }).click();
     await expect(heading).toHaveText("New task");
     await input.fill(text);

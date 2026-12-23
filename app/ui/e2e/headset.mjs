@@ -19,7 +19,7 @@
 // Skips without FUNCTOR_BIN (it runs `functor run vr`). APP_UI_SHOTS=<dir>
 // saves stills of each state at both widths.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { FUNCTOR, openView, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const PROJECT = "examples/counter";
 
@@ -76,7 +76,7 @@ async function headset(browser, width, height) {
     await expect(transport).toBeVisible();
     await expect(transport.getByRole("button", { name: /Extrapolate/ })).toHaveCount(0);
     // Its card names the project with the next heartbeat.
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Devices" }).click();
+    await openView(page, "Devices");
     await expect(card("Quest 3")).toContainText("counter", { timeout: 15_000 });
     await shot(page, `headset-running-${width}`);
     // What the headset says it is loading shows on its card, the session
@@ -96,7 +96,7 @@ async function headset(browser, width, height) {
     await expect(page.getByText("Headset session · running")).toBeVisible();
     await expect(view).toContainText("Running on Quest 3");
     await expect(card("Quest 3")).toContainText("counter");
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Devices" }).click();
+    await openView(page, "Devices");
 
     // The transport drives the headset through its tunnel.
     await transport.getByRole("button", { name: "Pause" }).click();

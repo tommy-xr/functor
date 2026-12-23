@@ -4782,3 +4782,174 @@ g.avatar-eyes {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
+
+/* The conversation, above the composer. */
+.chat-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The game fills the window under the title bar; everything else floats over
+   it. Narrow windows keep their one column. */
+@media (min-width: 761px) {
+  .game-first {
+    --edge: 14px;
+    --transport: 54px;
+    --rail: 58px;
+    --glass: color-mix(in srgb, var(--surface) 94%, transparent);
+    --float: 0 10px 34px rgba(0, 0, 0, 0.5);
+  }
+  .game-first .workspace {
+    position: relative;
+  }
+  .game-first .panes,
+  .game-first .canvas {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .game-first :is(.pane-box, .game, .transport) {
+    border: 0;
+    border-radius: 0;
+  }
+  .game-first .pane-body {
+    padding: 0;
+  }
+  .game-first .game {
+    background: #000;
+  }
+
+  .game-first :is(.rail, .pane, .pane-bar, .chat-panel) {
+    position: absolute;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xl);
+    background: var(--glass);
+    box-shadow: var(--float);
+  }
+  .game-first .rail {
+    z-index: 3;
+    left: var(--edge);
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .game-first .pane-bar {
+    z-index: 2;
+    left: var(--edge);
+    top: var(--edge);
+    /* Clear of the conversation. */
+    max-width: calc(100% - 340px - 3 * var(--edge));
+    align-items: center;
+    gap: 4px 12px;
+    padding: 4px 6px;
+  }
+  .game-first :is(.pane-game, .pane-actions) {
+    padding-bottom: 0;
+  }
+  .game-first .pane-tabs {
+    flex: 0 1 auto;
+  }
+  .game-first .pane {
+    z-index: 1;
+    left: calc(var(--edge) + var(--rail) + 10px);
+    top: 72px;
+    bottom: calc(var(--transport) + var(--edge));
+    width: 270px;
+  }
+
+  /* The layer itself lets clicks through to the game. */
+  .game-first .chat {
+    position: absolute;
+    z-index: 2;
+    inset: var(--edge) var(--edge) calc(var(--transport) + var(--edge));
+    height: auto;
+    border: 0;
+    background: none;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .game-first :is(.chat-panel, .composer-wrap) {
+    pointer-events: auto;
+  }
+  .game-first .chat-panel {
+    position: static;
+    flex: 0 1 auto;
+    align-self: flex-end;
+    width: 340px;
+  }
+  .game-first .chat-head:last-child {
+    border-bottom: 0;
+  }
+  .game-first .composer-wrap {
+    flex: none;
+    align-self: center;
+    width: min(620px, 100% - 240px);
+    margin-top: auto;
+    padding: 0;
+  }
+  /* The game itself says what the agent sees; only the spots are news. */
+  .game-first :is(.chip:not(.chip-pin), .chips:not(:has(.chip-pin))) {
+    display: none;
+  }
+  .game-first :is(.composer, .request) {
+    background: var(--glass);
+    box-shadow: var(--float);
+  }
+
+  /* Along the bottom edge, over the picture. */
+  .game-first .transport {
+    position: absolute;
+    z-index: 1;
+    inset: auto 0 0;
+    height: var(--transport);
+    box-sizing: border-box;
+    padding-inline: var(--edge);
+    background: linear-gradient(transparent, color-mix(in srgb, var(--tl-bg) 92%, transparent) 45%);
+  }
+  .game-first .point-button {
+    top: auto;
+    right: var(--edge);
+    bottom: calc(var(--transport) + var(--edge));
+  }
+  .game-first .game-banner {
+    top: calc(var(--edge) + 56px);
+    bottom: auto;
+  }
+  .game-first :is(.agent-bar, .windows-bar) {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    top: 106px;
+    bottom: auto;
+    transform: translateX(-50%);
+  }
+  .game-first .windows-bar {
+    top: 146px;
+    padding: 6px 12px;
+    border-radius: var(--radius-l);
+    background: var(--glass);
+  }
+
+  /* Playing, the whole window is the game's, to its edges. */
+  .game-first :is(.rail, .pane, .pane-bar, .chat-panel, .composer-wrap, .point-button, .transport) {
+    transition: opacity 0.2s, visibility 0.2s;
+  }
+  .game-first:has(.game-captured) :is(.rail, .pane, .pane-bar, .chat-panel, .composer-wrap, .point-button, .transport) {
+    opacity: 0;
+    visibility: hidden;
+    /* At once: a press must not land on what is fading. */
+    pointer-events: none;
+  }
+}
+/* A drawer would reach the centred composer here, so it moves over. */
+@media (min-width: 761px) and (max-width: 1420px) {
+  .game-first:has(.panes > .pane) .composer-wrap {
+    align-self: flex-start;
+    width: min(620px, 100% - 458px);
+    margin-left: 348px;
+  }
+}

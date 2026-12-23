@@ -67,7 +67,7 @@ async function point(browser, width, height) {
     await paused();
     await click(0.5, 0.01);
     await expect(banner).toHaveText("Nothing solid there. Click an object or a surface.");
-    await click(0.5, 0.9);
+    await click(0.5, 0.6);
     await expect(pins).toHaveText(["1"]);
     await expect(chips).toHaveCount(1);
     await expect(composer).toBeFocused();
@@ -85,7 +85,7 @@ async function point(browser, width, height) {
     await playing();
     await button.click();
     await paused();
-    await click(0.5, 0.9);
+    await click(0.5, 0.6);
     await expect(pins).toHaveText(["1"]);
 
     // The last pin removed: the game goes on.
@@ -98,7 +98,7 @@ async function point(browser, width, height) {
     await click(0.5, 0.5);
     await expect(pins).toHaveText(["1"]);
     await button.click();
-    await click(0.3, 0.9);
+    await click(0.5, 0.6);
     await expect(pins).toHaveText(["1", "2"]);
     await composer.fill("Move this over there");
     await shot(page, `point-pins-${width}`);

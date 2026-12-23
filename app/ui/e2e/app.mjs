@@ -194,8 +194,15 @@ export async function reopen(page, url) {
   await page.goto(url);
 }
 
+/** Shows the rail view `name`, unless it is open: over the game a second press closes it. */
+export async function openView(page, name) {
+  const button = page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: new RegExp(`^${name}`) });
+  if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
+}
+
 /** Chooses `name` (a project, Open folder…, New project…) from the Explorer's project picker. */
 export async function chooseProject(page, name) {
+  await openView(page, "Explorer");
   await page.getByRole("complementary", { name: "Explorer" }).getByRole("button", { name: /^Project: / }).click();
   await page.getByRole("menu", { name: "Projects" }).getByRole("menuitem", { name, exact: true }).click();
 }
@@ -217,7 +224,9 @@ export function stopServer({ child }) {
 
 export function watchErrors(page) {
   const errors = [];
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  // A session ending cuts off its view's own requests: not news.
+  const cut = (m) => m.text().startsWith("Failed to load resource: net::") && /\/(surface|stream)\b/.test(m.location().url);
+  page.on("console", (m) => m.type() === "error" && !cut(m) && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(String(e)));
   return errors;
 }

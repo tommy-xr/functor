@@ -5,7 +5,7 @@
 // session, FUNCTOR_APP_GPU=1). Runs at 1440×900 and 700×900.
 // APP_UI_SHOTS=<dir> saves stills of both windows.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, openStreams, RELEASE_HINT, ROOT, reopen, requireBuilt, sessionInput, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchState } from "./app.mjs";
+import { FUNCTOR, openStreams, openView, RELEASE_HINT, ROOT, reopen, requireBuilt, sessionInput, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchState } from "./app.mjs";
 
 requireBuilt();
 const GPU = process.env.FUNCTOR_APP_GPU === "1" && FUNCTOR;
@@ -33,6 +33,7 @@ async function run(browser, width, height) {
   };
   try {
     await main.goto(server.url);
+    await openView(main, "Explorer");
     if (FUNCTOR) await expect.poll(() => app.state?.session?.status.kind, { timeout: 60_000 }).toBe("running");
     await expect.poll(() => tabs(main)).toEqual([["Game"]]);
     // functor.json beside the game, then out to its own window.

@@ -11,7 +11,7 @@ import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { chooseProject, clock, FUNCTOR, git, reopen, requireBuilt, ROOT, shot, startServer, stopServer, tempHome, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { chooseProject, clock, FUNCTOR, git, openView, reopen, requireBuilt, ROOT, shot, startServer, stopServer, tempHome, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 requireBuilt();
 
@@ -74,6 +74,7 @@ async function folders(browser, width, height) {
   };
   try {
     await page.goto(server.url);
+    await openView(page, "Explorer");
     await expect(titlebar).toContainText("counter");
     await expect(picker).toHaveAccessibleName("Project: games/counter");
 
@@ -177,6 +178,7 @@ async function folders(browser, width, height) {
 
     // A reopened page shows the same workspace.
     await reopen(page, server.url);
+    await openView(page, "Explorer");
     await expect(titlebar).toContainText("counter");
     await expect(picker).toHaveAccessibleName("Project: games/counter");
 
@@ -184,6 +186,7 @@ async function folders(browser, width, height) {
     await stopServer(server);
     server = await startServer(0, { dir: null, cwd: empty, home, token: server.token });
     await reopen(page, server.url);
+    await openView(page, "Explorer");
     await expect(titlebar).toContainText("counter");
     await expect.poll(() => app.state.folder).toBe(join(repo, "games/counter"));
 
@@ -191,6 +194,7 @@ async function folders(browser, width, height) {
     await stopServer(server);
     server = await startServer(0, { dir: null, cwd: empty, token: server.token });
     await reopen(page, server.url);
+    await openView(page, "Explorer");
     await expect(page.locator(".no-project")).toContainText("No folder open");
     await expect(picker).toHaveAccessibleName("Project: No folder open");
     // Open and new stay in reach from the sidebar too.
