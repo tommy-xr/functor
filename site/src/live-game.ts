@@ -1,0 +1,113 @@
+// A running game in an iframe, driven from the page around it: send keys, hot
+// reload its entry file, and reach the player's time controls.
+
+import { asPlayerMessage } from "./protocol.js";
+import type { SetSource, SetSourceResult } from "./protocol.js";
+
+/** The part of the player's `__scrub` seam a page needs. */
+export interface Scrub {
+  paused(): boolean;
+  togglePause(): void;
+  step(): void;
+  frame(): number;
+  /** Oldest and newest recorded frame; empty before the first one. */
+  range(): ArrayLike<number>;
+  seek(frame: number): void;
+  setPreview(preview: { enabled: boolean; seconds: number; rate: number; mode: number }): void;
+  /** `frame` counts from now. */
+  scheduleKeyInputs(inputs: { frame: number; code: number; isDown: boolean }[]): boolean;
+}
+
+export interface LiveGame {
+  scrub: Scrub;
+  /** The entry file as it is running now. */
+  source(): string;
+  /** Press and release a number key. */
+  key(digit: number): void;
+  /** Hot reload the entry file, keeping the game's state. */
+  push(source: string): Promise<{ ok: boolean; message: string }>;
+  /** Stop drawing while the game is off screen. */
+  show(visible: boolean): void;
+}
+
+// The runtime's key code for Num0; the other digits follow it.
+const NUM0 = 34;
+const BOOT_TIMEOUT_MS = 40000;
+const PUSH_TIMEOUT_MS = 8000;
+
+export const delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+/** Mounts the game filling `el`, and resolves once it is running. */
+export const mountGame = async (
+  el: HTMLElement,
+  title: string,
+  entry: string,
+  siblings: string[]
+): Promise<LiveGame> => {
+  const query = new URLSearchParams({
+    game: entry,
+    cursor: "visible",
+    scrubber: "hidden",
+    touch: "passive",
+  });
+  for (const file of [entry, ...siblings]) query.append("file", file);
+  const frame = document.createElement("iframe");
+  frame.title = title;
+  frame.src = `player.html?${query}`;
+  el.append(frame);
+  const scrubOf = () => (frame.contentWindow as (Window & { __scrub?: Scrub }) | null)?.__scrub;
+
+  let source = "";
+  try {
+    const response = await fetch(entry);
+    if (!response.ok) throw new Error(`${entry}: ${response.status}`);
+    source = await response.text();
+    const deadline = performance.now() + BOOT_TIMEOUT_MS;
+    while (!((scrubOf()?.frame() ?? 0) > 5)) {
+      if (performance.now() > deadline) throw new Error("the game did not start");
+      await delay(80);
+    }
+  } catch (error) {
+    frame.remove();
+    throw error;
+  }
+  const scrub = scrubOf()!;
+
+  let lastId = 0;
+  const waiting = new Map<number, (result: SetSourceResult) => void>();
+  window.addEventListener("message", (event) => {
+    if (event.source !== frame.contentWindow) return;
+    const message = asPlayerMessage(event.data);
+    if (message?.type !== "functor-lang-set-source-result" || message.id === undefined) return;
+    waiting.get(message.id)?.(message);
+    waiting.delete(message.id);
+  });
+
+  return {
+    scrub,
+    source: () => source,
+    key(digit) {
+      const code = NUM0 + digit;
+      scrub.scheduleKeyInputs([
+        { frame: 1, code, isDown: true },
+        { frame: 3, code, isDown: false },
+      ]);
+    },
+    async push(next) {
+      const id = ++lastId;
+      const message: SetSource = { type: "functor-lang-set-source", source: next, id };
+      const result = await Promise.race([
+        new Promise<SetSourceResult>((done) => {
+          waiting.set(id, done);
+          frame.contentWindow?.postMessage(message, "*");
+        }),
+        delay(PUSH_TIMEOUT_MS).then(() => ({ ok: false, message: "The game did not answer." })),
+      ]);
+      if (result.ok) source = next;
+      return result;
+    },
+    show(visible) {
+      frame.style.display = visible ? "" : "none";
+    },
+  };
+};

@@ -3,7 +3,9 @@
 // server directly). Builds the site, serves dist with site/serve.mjs, then
 // drives headless Chromium through:
 //
-//   1. the landing page's hero iframe renders (a live Functor Lang scene);
+//   1. the landing page: point at the gap, ask for a ramp, and the running game
+//      gets one; Undo takes it out; phones wait for the visitor to start it;
+//   1b. the platformer demo page (demo-hero.html): the time slider and its peek;
 //   2. the sandbox loads its default example and reports "live";
 //   3. an edit via the editor seam hot-swaps the scene (pixels change to the
 //      pushed unmistakable green) and the status stays "live";
@@ -228,7 +230,65 @@ const playerFrame = (page) => {
   return frame;
 };
 
-// --- 1. Landing page: the hero scene actually renders. ------------------------
+// --- 1. Landing page: comment, point, watch the running game change. ----------
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(BASE);
+  await page.waitForSelector(".hero.live", { timeout: 60000 });
+  const box = page.locator("#ask");
+  const source = () => page.evaluate(() => window.__landing.game().source());
+  check("landing explains itself before Gyro appears", (await box.textContent()).includes("falls into the gap"));
+  const next = await page.locator(".next").boundingBox();
+  check("landing shows what else is on the page in the first screen", next.y + next.height <= 800, JSON.stringify(next));
+
+  await box.getByRole("button", { name: "Comment" }).click();
+  await page.locator("#point").click({ position: { x: 900, y: 200 } });
+  check("landing says where to point after a miss", (await box.textContent()).includes("the ring"));
+  await page.locator("#target").click();
+  check("pointing at the gap writes the comment", (await box.textContent()).includes("Put a ramp here."));
+  await box.getByRole("button", { name: "Send" }).click();
+  await page.waitForFunction(() => document.querySelector("#say-text").textContent.includes("I'm Gyro"), null, { timeout: 20000 });
+  check("landing introduces Gyro when it arrives", true);
+  await box.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
+  check("the request changes the running game's code", (await source()).includes("let ramps = [{ at:"));
+
+  await page.locator(".ahead").click();
+  await page.waitForFunction(() => window.__landing.game().scrub.paused(), null, { timeout: 8000 });
+  check("Look ahead pauses the landing game", (await page.locator(".ahead").getAttribute("aria-pressed")) === "true");
+  const frame = await page.evaluate(() => window.__landing.game().scrub.frame());
+  await page.locator(".track input").focus();
+  await page.keyboard.press("Home");
+  await page.waitForFunction((f) => window.__landing.game().scrub.frame() < f, frame, { timeout: 8000 });
+  check("the landing slider goes back in time", true);
+
+  await box.getByRole("button", { name: "Undo" }).click();
+  await box.getByRole("button", { name: "Send" }).waitFor({ timeout: 15000 });
+  check("Undo takes the ramp out again", (await source()).includes("let ramps = []"));
+
+  await page.locator("#steps button").nth(2).click();
+  check("a step shows its own still", await page.locator("#stills > div").nth(2).evaluate((el) => el.classList.contains("on")));
+  await page.locator("#gyro-stage").scrollIntoViewIfNeeded();
+  await page.waitForSelector("#gyro-stage.live", { timeout: 60000 });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector("#gyro-stage iframe")).opacity === "1");
+  check("Gyro runs once it is near the screen", true);
+  check("the first game stops drawing off screen", await page.locator("#game iframe").evaluate((el) => el.style.display === "none"));
+  check("landing page has no errors", errors.length === 0, errors.join("; "));
+  await page.close();
+
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await phone.goto(BASE);
+  await phone.waitForLoadState("networkidle");
+  check("phones load no game by themselves", (await phone.locator("iframe").count()) === 0);
+  check("the phone page does not scroll sideways", await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await phone.getByRole("button", { name: "Run the game here" }).click();
+  await phone.waitForSelector(".hero.live", { timeout: 60000 });
+  check("phones start the game on request", true);
+  await phone.close();
+}
+
+// --- 1b. The platformer demo page: the time slider over a staged jump. --------
 {
   const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
   // Force recurring multi-step render frames while the hero stages. The baked
@@ -245,7 +305,7 @@ const playerFrame = (page) => {
   });
   const consoleLog = [];
   page.on("console", (m) => consoleLog.push(m.text()));
-  await page.goto(BASE);
+  await page.goto(`${BASE}/demo-hero.html`);
   // Generous ceiling on a condition poll: the loop exits the instant the load
   // line appears, so the only thing a bigger bound changes is how much runner
   // load the wait can absorb (this one polls a page deliberately stalled above).
@@ -260,21 +320,13 @@ const playerFrame = (page) => {
   // Anything the platformer draws at center (sky / hills) differs from the GL
   // clear color rgb(26, 51, 77); "not clear color" = the scene rendered.
   const rendered = Math.abs(pixel[0] - 26) + Math.abs(pixel[1] - 51) + Math.abs(pixel[2] - 77) > 30;
-  check("landing hero scene renders", rendered, `center = rgb(${pixel})`);
-  const tagline = (await page.locator(".hero-sub").textContent()).replace(/\s+/g, " ");
-  check(
-    "landing hero uses the engine-wide tagline",
-    tagline.trim() ===
-      "A free, open-source game engine. Write a game as a few pure functions, or describe a change and watch an agent make it while the game runs.",
-    JSON.stringify(tagline.trim())
-  );
-
+  check("demo hero scene renders", rendered, `center = rgb(${pixel})`);
   // The shared player carries the scrubber into the hero iframe too (hidden
   // until history, but the element is present).
   const heroHasScrubber = await heroPlayer.evaluate(
     () => !!document.getElementById("scrubber")
   );
-  check("landing hero player has the scrubber element", heroHasScrubber);
+  check("demo hero player has the scrubber element", heroHasScrubber);
 
   // The hero mini-sandbox: a live editor over the whole tunables trio.
   await page.waitForFunction(
@@ -372,14 +424,14 @@ const playerFrame = (page) => {
     };
   });
   check(
-    "landing hero bakes the complete jump input into its timeline",
+    "demo hero bakes the complete jump input into its timeline",
     ["Right down", "Up down", "Up up", "Right up"].every((label) =>
       staged.labels.includes(label)
     ),
     JSON.stringify(staged)
   );
   check(
-    "landing hero parks two frames before takeoff with extrapolation off",
+    "demo hero parks two frames before takeoff with extrapolation off",
     staged.paused &&
       staged.jumpFrame !== undefined &&
       staged.frame === staged.jumpFrame - 2 &&

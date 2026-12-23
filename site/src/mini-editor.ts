@@ -1,5 +1,5 @@
 // A light CodeMirror editor for embedding the Functor Lang playground inline (the
-// landing hero). Deliberately NO basicSetup and NO lint: just the Functor Lang
+// demo hero). Deliberately NO basicSetup and NO lint: just the Functor Lang
 // tokenizer + synthwave theme, tab-indent, and undo/redo history — enough to
 // feel like an editor without pulling the sandbox's full weight.
 
