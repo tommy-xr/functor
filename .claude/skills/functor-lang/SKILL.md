@@ -752,6 +752,7 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   input:
     step 1: tap Space
     step 3: hold Left for 2 steps
+  replay: functor -d 'my-game' test --play --replay '/tmp/functor-failures/812-play/game-3.json'
 ```
 
 - Steps are 1/60 s; step 0 is the first frame, after its zero-`dt` tick, so
@@ -769,6 +770,9 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.
+- The `replay` command plays that input again: it exits non-zero while the game
+  still fails, and zero once it is fixed. The file is outside the project; copy
+  it somewhere to keep it.
 - With no `invariant`, only runtime errors can fail. State the invariant first.
 
 ## Units: suffixed literals and their operators (`unit`)

@@ -158,6 +158,10 @@ enum Command {
         /// Games to play, of 30 seconds each.
         #[arg(long, default_value_t = 20, requires = "play", value_parser = clap::value_parser!(u64).range(1..))]
         games: u64,
+        /// Play the input in this file, which a failure wrote, instead of
+        /// random input: does it still fail?
+        #[arg(long, value_name = "FILE", requires = "play", conflicts_with = "games")]
+        replay: Option<PathBuf>,
     },
     /// Fuzz time travel headlessly (no GPU): seeded random play, pause,
     /// step, seek, rewind, in-memory hot reload and replay over the entry,
@@ -727,7 +731,7 @@ async fn run(args: &Args) -> io::Result<()> {
             }
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
-            Command::Test { play, games } => {
+            Command::Test { play, games, replay } => {
                 // Playing, like fuzzing, never writes the project or goes online.
                 let loaded = match play {
                     true => project.build_without_refresh(&working_directory_str, false)?,
@@ -735,7 +739,13 @@ async fn run(args: &Args) -> io::Result<()> {
                 };
                 project.test(&loaded)?;
                 match play {
-                    true => commands::play_test::execute(&project, &working_directory_str, *games),
+                    true => commands::play_test::execute(
+                        &project,
+                        &working_directory_str,
+                        *games,
+                        replay.as_deref(),
+                        &repro_command(args, &working_directory_str),
+                    ),
                     false => Ok(()),
                 }
             }
@@ -995,10 +1005,14 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
+/// `s` as one shell word.
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
 /// `functor -d DIR [--entry E] [--mount M]…`: the prefix that re-runs this
 /// project the same way.
 fn repro_command(args: &Args, working_directory: &str) -> String {
-    let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
     let mut line = format!("functor -d {}", quote(working_directory));
     if let Some(entry) = &args.entry {
         line += &format!(" --entry {}", quote(entry));
