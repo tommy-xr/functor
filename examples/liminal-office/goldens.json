@@ -467,13 +467,22 @@
     "captureAtFrame": 102
   },
   {
+    "name": "liminal-office-play-place",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "playPlace.script",
+    "captureAtFrame": 108
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 110
+    "captureAtFrame": 116
   },
   {
     "name": "liminal-office-plaza-night",

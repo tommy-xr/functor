@@ -295,8 +295,9 @@ let sites = [
   { name: "island-data", kind: "data", x: 562.219, y: 13.383, z: 373.837, yaw: 90.0 },
   { name: "island-plant", kind: "plant", x: 101.184, y: 14.431, z: -169.195, yaw: 180.0 },
   { name: "island-food", kind: "food", x: 574.701, y: 12.904, z: 151.208, yaw: 90.0 },
+  { name: "island-play", kind: "play", x: -460.321, y: 17.726, z: 617.432, yaw: 0.0 },
 ]
-let sinkOf = { station: 0.217, drive: 0.754, motel: 0.769, freeway: 0.666, refinery: 0.869, telescope: 0.923, needle: 0.469, pyramid: 1.857, memorial: 0.262, substation: 1.171, houses: 2.144, homes: 2.318, doors: 1.016, data: 3.934, plant: 3.379, food: 5.074 }
+let sinkOf = { station: 0.217, drive: 0.754, motel: 0.769, freeway: 0.666, refinery: 0.869, telescope: 0.923, needle: 0.469, pyramid: 1.857, memorial: 0.262, substation: 1.171, houses: 2.144, homes: 2.318, doors: 1.016, data: 3.934, plant: 3.379, food: 5.074, play: 0.514 }
 let siteLamps = [
   { x: 178.384, y: 4.841, z: 85.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
   { x: 178.384, y: 4.841, z: 77.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
@@ -360,6 +361,10 @@ let siteLamps = [
   { x: 578.701, y: 2.955, z: 140.008, r: 0.92, g: 1.0, b: 0.94, intensity: 1.2, range: 34.0 },
   { x: 600.301, y: -1.245, z: 151.208, r: 0.86, g: 0.95, b: 1.0, intensity: 1.4, range: 10.0 },
   { x: 560.101, y: -0.745, z: 151.208, r: 1.0, g: 0.97, b: 0.86, intensity: 1.4, range: 28.0 },
+  { x: -453.321, y: 4.177, z: 619.032, r: 1.0, g: 0.92, b: 0.74, intensity: 1.2, range: 20.0 },
+  { x: -471.921, y: 8.577, z: 620.832, r: 1.0, g: 0.96, b: 0.84, intensity: 1.4, range: 24.0 },
+  { x: -450.721, y: 6.877, z: 622.432, r: 1.0, g: 0.66, b: 0.3, intensity: 1.3, range: 11.0 },
+  { x: -454.321, y: 6.577, z: 607.832, r: 1.0, g: 0.8, b: 0.42, intensity: 1.3, range: 30.0 },
 ]
 // The pylons (pylons.fun), from the one by the monolith out to the shore, each
 // on the highest ground under its feet.

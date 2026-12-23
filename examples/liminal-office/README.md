@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, then the power line): the island's when on it, or the park town's |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, then the power line): the island's when on it, or the park town's |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -474,6 +474,9 @@ doors, until it is a hallway, with a cabinet sitting up in bed at the end.
 Beyond the lane ropes and loungers a sofa is drawn up to the controls, its set showing the pool.
 `foodStore.fun` sells FOOD. Its shelves, packets and queue of trolleys all grow
 as you walk in, to nearly three times their size, up to a fridge you can stand in.
+`playPlace.fun` is HAPPY, a burger place. One of its playroom's tubes is your
+size: it climbs out onto the roof, to a birthday party with a chair pulled out.
+A slide goes back down to the ball pit.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
@@ -501,6 +504,7 @@ node examples/liminal-office/doorWorks.mjs
 node examples/liminal-office/dataCenter.mjs
 node examples/liminal-office/powerPlant.mjs
 node examples/liminal-office/foodStore.mjs
+node examples/liminal-office/playPlace.mjs
 node examples/liminal-office/pylons.mjs
 ```
 

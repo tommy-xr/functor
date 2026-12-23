@@ -474,6 +474,9 @@ const PLAZA_RING = { from: 70, to: 120 };
 const PARK_RING = { from: 110, to: 320 };
 // From the tracks (and so the e2e's walk down the south one), trees and rocks.
 const PARK_CLEAR = 8;
+// The e2e's hillside and grove edge (liminal-office.mjs `standAt`) in the world, and how clear to stay.
+const E2E_SPOTS = [[142, 374], [-64, -270]];
+const E2E_CLEAR = 10;
 const PARK_GAP = 20;
 const PARK_PAD = 36;
 const PARK_KINDS = [
@@ -501,6 +504,7 @@ const SITES = [
   { name: "island-data", kind: "data", file: "dataCenter.fun", ring: { from: 110, to: 700 }, relief: 6, front: 0.4 },
   { name: "island-plant", kind: "plant", file: "powerPlant.fun", ring: { from: 110, to: 700 }, relief: 6, front: 0.4 },
   { name: "island-food", kind: "food", file: "foodStore.fun", ring: { from: 110, to: 700 }, relief: 6, front: 0.4 },
+  { name: "island-play", kind: "play", file: "playPlace.fun", ring: { from: 110, to: 900 }, relief: 6, front: 0.4 },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
@@ -582,6 +586,7 @@ const placeParks = (props, spec) => {
       const p = { ...kind, x, z, yaw, w: size.w, d: size.d, size };
       if (inland(x, z) < 60 + radius || !placed.every((q) => Math.hypot(q.x - x, q.z - z) >= radius + q.radius + PARK_GAP)) continue;
       if (![...props.trees, ...props.rocks].every((t) => outside(p, t.x, t.z) >= PARK_CLEAR)) continue;
+      if (!E2E_SPOTS.every(([sx, sz]) => outside(p, sx - CENTRE.x, sz - CENTRE.z) >= E2E_CLEAR)) continue;
       const inner = siteSamples(p, 0);
       if (!inner.every(([sx, sz]) => fromPad(sx, sz) >= PARK_PAD && toTrack(sx, sz) >= PARK_CLEAR)) continue;
       const hs = groundsUnder(p, MARGIN);
