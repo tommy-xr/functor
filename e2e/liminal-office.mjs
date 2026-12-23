@@ -768,11 +768,13 @@ async function colormaps(game) {
   const biome = (await game.model()).biome;
   await game.hold("v", 1);
   await game.hold("v", 1);
+  const last = (await game.model()).biome;
+  await game.hold("v", 1);
   const back = await settled();
   // Night's mist veils the ground, so snow brightens it only a little.
   const [s, b] = [snow, back].map((png) => meanLuma(png, GROUND));
-  check(biome === 1 && (await game.model()).biome === 0 && s > d + 3 && Math.abs(b - d) < 0.5,
-    `V cycles the biome: the ground's luma, grass ${d.toFixed(1)} → snow ${s.toFixed(1)} → grass ${b.toFixed(1)}`);
+  check(biome === 1 && last === 3 && (await game.model()).biome === 0 && s > d + 3 && Math.abs(b - d) < 0.5,
+    `V cycles the biome: the ground's luma, grass ${d.toFixed(1)} → snow ${s.toFixed(1)} → … → grass ${b.toFixed(1)}`);
 }
 
 // islandLayout.fun's props and caps, parsed.

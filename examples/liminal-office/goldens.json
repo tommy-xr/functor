@@ -492,5 +492,14 @@
     ],
     "inputScript": "plaza-night.script",
     "captureAtFrame": 30
+  },
+  {
+    "name": "liminal-office-crystal",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "crystal.script",
+    "captureAtFrame": 100
   }
 ]

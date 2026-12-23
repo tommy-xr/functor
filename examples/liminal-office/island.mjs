@@ -60,6 +60,14 @@ const BIOMES = {
     scree: [0.57, 0.45, 0.35], rock: [0.5, 0.37, 0.29], snow: [0.64, 0.54, 0.44], rockGrade: 0.75, snowLine: 1000,
     lawn: [0.36, 0.42, 0.22], sandIsGround: true,
   },
+  // Burnt ground, ash and black sand, salt on the crest. `glow` is the light
+  // of what grows there (crystals.fun): in the ground round each, and in veins.
+  crystal: {
+    lush: [0.2, 0.2, 0.2], dry: [0.29, 0.28, 0.27], hill: [0.24, 0.23, 0.25], gravel: [0.27, 0.25, 0.27],
+    dirt: [0.25, 0.22, 0.2], road: [0.29, 0.28, 0.28], sand: [0.17, 0.16, 0.18], wet: [0.1, 0.1, 0.12],
+    scree: [0.33, 0.31, 0.34], rock: [0.2, 0.18, 0.22], snow: [0.66, 0.68, 0.6], rockGrade: 0.7, snowLine: 175,
+    lawn: [0.26, 0.28, 0.18], glow: [0.5, 0.92, 0.24],
+  },
 };
 // Run as a script: `[--preset <name>] [--biome <name>]`; without `--biome`
 // every biome's maps are painted. Imported: `mixed`.
@@ -813,6 +821,24 @@ const propShade = ({ trees, rocks }) => {
   return shade;
 };
 
+// How brightly the ground glows at a texel (`glow` biomes), 0 to 1: a pool
+// round every tree and rock, and veins in broad patches, none of them in the
+// town, the parks, or the sea.
+const propGlow = ({ trees, rocks }) => {
+  const spots = [...trees.map((t) => ({ x: t.x, z: t.z, r: 6.5 * t.size, k: 0.14 })), ...rocks.map((r) => ({ x: r.x, z: r.z, r: 1.5 + 2 * Math.max(r.sx, r.sz), k: 0.1 }))];
+  return (x, z, h, [lawn, paved]) => {
+    let pool = 0;
+    for (const s of spots) {
+      const d2 = ((x - s.x) ** 2 + (z - s.z) ** 2) / (s.r * s.r);
+      if (d2 < 1) pool = Math.max(pool, s.k * ((1 - d2) ** 3 + (1 - d2) ** 12));
+    }
+    const line = 1 - smoothstep(0, 0.03, Math.abs(fbm(x / 70 + 13.7, z / 70 - 4.2, 3)));
+    const patch = smoothstep(-0.02, 0.2, fbm(x / 210 - 31.1, z / 210 + 8.6, 2));
+    const vein = 0.11 * line * patch * smoothstep(12, 60, fromPad(x, z)) * smoothstep(1, 4, h);
+    return Math.max(pool, vein * (1 - lawn) * (1 - paved));
+  };
+};
+
 // Horizon occlusion: the mean openness over 8 directions, marched out to
 // ~350 m in growing steps; valleys and the feet of slopes darken.
 const horizon = (si, sj, h0) => {
@@ -890,6 +916,7 @@ const paint = (biomes, props, lights, parks) => {
   });
   const paths = tracks(props.groves);
   const shade = propShade(props);
+  const glowAt = propGlow(props);
   for (let j = 0; j < COLORMAP; j += 1) {
     for (let i = 0; i < COLORMAP; i += 1) {
       const [si, sj] = [2 * i + 1, 2 * j + 1];
@@ -918,9 +945,11 @@ const paint = (biomes, props, lights, parks) => {
       const o = (j * COLORMAP + i) * 3;
       for (const m of maps) {
         const { albedo, splat } = albedoAt(m.b, x, z, h, Math.hypot(dx, dz), part, track, park);
+        const g = m.b.glow ? glowAt(x, z, h, park) : 0;
         for (let c = 0; c < 3; c += 1) {
-          m.day[o + c] = Math.round(clamp(toSrgb(albedo[c] * dayLight[c]), 0, 1) * 255);
-          m.night[o + c] = Math.round(clamp(toSrgb(albedo[c] * nightLight[c]), 0, 1) * 255);
+          const glow = g && g * toLinear(m.b.glow[c]);
+          m.day[o + c] = Math.round(clamp(toSrgb(albedo[c] * dayLight[c] + 0.3 * glow), 0, 1) * 255);
+          m.night[o + c] = Math.round(clamp(toSrgb(albedo[c] * nightLight[c] + glow), 0, 1) * 255);
         }
         // In 15ths: finer steps don't show, and it compresses far better.
         // Rounding the running sum keeps the four from passing 1.

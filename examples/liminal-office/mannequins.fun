@@ -10,8 +10,7 @@ let skin = c(0.80, 0.77, 0.71)
 // A limb from `a` to `b`: a ring of `n` at each of `stops`, (how far along, how round).
 let limbOf = (n: float, stops: List<(float, float)>, a: Vec3.t, b: Vec3.t): Scene.t =>
   let d = b |> Vec3.sub(a) |> Vec3.normalize in
-  let u = (if Math.abs(Vec3.z(d)) < 0.9 then v(0.0, 0.0, 1.0) else v(1.0, 0.0, 0.0)) |> Vec3.cross(d) |> Vec3.normalize in
-  let w = d |> Vec3.cross(u) in
+  let (u, w) = Rounds.across(d) in
   Cars.loft(stops |> List.map((e) => let (t, r) = e in Rounds.ring(n, (x, y) =>
     Vec3.lerp(b, t, a) |> Vec3.add(u |> Vec3.scale(2.0 * r * x)) |> Vec3.add(w |> Vec3.scale(2.0 * r * y)))))
 // `ra` round at `a`, `rb` at `b`, and a little full after its joint.

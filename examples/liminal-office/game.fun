@@ -219,6 +219,8 @@ let sitesOf = (model): List<Kit.Placed> =>
 // The power line into its monolith (pylons.fun).
 let linesOf = (model): List<Pylons.Line> =>
   if model.island then Pylons.island else if model.town == Block.parkTown then Pylons.town else []
+// Whether crystals.fun's things stand where the island's firs and rocks do.
+let crystals = (model): bool => model.island && model.biome == Island.crystal
 // The view `goto` asks for: one of the town's, or (J) before roadside site
 // `site`, a little above its ground.
 let atSite = 11.0
@@ -226,7 +228,8 @@ let viewAsked = (model): Option.t<View> =>
   if model.goto != atSite then List.nth(model.goto - 1.0, viewsOf(model.town))
   else
     let sites = sitesOf(model) |> List.map((s) => (s.at.y, Kit.viewOf(s))) in
-    let stops = List.append(linesOf(model) |> List.map((l) => (Vec3.y(l.stone), Pylons.viewOf(l))), sites) in
+    let grove = if crystals(model) then [Crystals.groveView] else [] in
+    let stops = List.append(linesOf(model) |> List.map((l) => (Vec3.y(l.stone), Pylons.viewOf(l))), List.append(sites, grove)) in
     List.nth(Math.mod(model.site, Math.max(1.0, List.length(stops))), stops) |> Option.map((s) =>
       let (y, view) = s in
       let (x, z, yaw, pitch) = view in
@@ -387,7 +390,7 @@ let input = (model, key, isDown: bool) =>
     | Key.R => { model with island: false, town: if model.town == Block.parkTown then 0.0 else Block.parkTown, goto: 1.0 }
     | Key.K => { model with k: nextK(model.k) }
     | Key.I => toggleIsland(model)
-    | Key.V => { model with biome: Math.mod(model.biome + 1.0, List.length(Island.biomes)) }
+    | Key.V => { model with biome: Math.mod(model.biome + 1.0, List.length(Island.biomes)), site: -1.0 }
     | Key.O => { model with overlook: not model.overlook, pitch: if model.overlook then 0.0 else overlookPitch }
     | _ => model
 
@@ -496,7 +499,7 @@ let brokenIn = (model, name: string): List<float> =>
 type Solid = { copy: Block.Copy, broken: List<float> }
 let physics = (model) =>
   Physics.scene(v(0.0, -9.81, 0.0), List.flatten([
-    if model.island then List.append([Physics.memo("island-props", model.props.solid, Island.propBodies)], Island.bodies)
+    if model.island then List.append([if crystals(model) then Physics.memo("island-crystals", model.props.solid, Crystals.bodies) else Physics.memo("island-props", model.props.solid, Island.propBodies)], Island.bodies)
     else [Block.townAt(model.town).groundBody],
     model.solid |> List.map((id) =>
       let c = Block.copyIn(Block.townAt(model.town), id) in
@@ -579,7 +582,8 @@ let draw = (model, tts: float) =>
   // so early-Z rejects what's behind them. The road paint goes on the
   // ground (roads.fun).
   let scene = if model.island
-    then Scene.group([Roads.paintAt(model.town), buildings, parkScene, siteScene, Scene.memo("island-props", model.props, Island.propsScene),
+    then Scene.group([Roads.paintAt(model.town), buildings, parkScene, siteScene, if crystals(model) then Scene.group([Scene.memo("island-crystals", model.props, Crystals.scene), if Island.onPad(Vec3.x(eye), Vec3.z(eye)) then Scene.group([]) else Crystals.motes(eye, tts)])
+                      else Scene.memo("island-props", model.props, Island.propsScene),
                       Sky.scene(eye, far, tts),
                       Scene.memo("island-ground", { biome: model.biome, night: 1.0 - daylight }, Island.ground), Archetypes.resident, Glass.resident])
     else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, siteScene, Archetypes.resident, Glass.resident]) in
@@ -594,7 +598,7 @@ let draw = (model, tts: float) =>
   let nearby = Block.near(town, town.lightReach, eye) in
   let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
-  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => copyLights(o, eye, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines)])), eye, List.flatten([flashlight, courtLight(eye, near), Kit.liveNear(o.lamps, tts, sites, eye)])) in
+  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => copyLights(o, eye, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines), if crystals(model) then Crystals.lightsOf(o.lamps, model.props) else []])), eye, List.flatten([flashlight, courtLight(eye, near), Kit.liveNear(o.lamps, tts, sites, eye)])) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
     |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), p.y - centreAboveFeet, far))
     |> Frame.withSkyGradient(Hours.color(o.zenith))

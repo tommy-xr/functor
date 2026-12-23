@@ -20,6 +20,10 @@ let drums = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => clad(drum, tint,
 let balls = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => clad(ball, tint, bs)
 // Neighbours, in order.
 let pairs = (xs) => List.zip(List.drop(1.0, xs), List.take(List.length(xs) - 1.0, xs))
+// Two directions square to the unit `d`, and to each other.
+let across = (d: Vec3.t): (Vec3.t, Vec3.t) =>
+  let u = (if Math.abs(Vec3.z(d)) < 0.9 then Vec3.make(0.0, 0.0, 1.0) else Vec3.make(1.0, 0.0, 0.0)) |> Vec3.cross(d) |> Vec3.normalize in
+  (u, d |> Vec3.cross(u))
 // A pipe `w` across through `points`, a ball filling each turn.
 let run = (w: float, points: List<Vec3.t>): List<Parks.Turned> =>
   pairs(points) |> List.map((e) => let (a, b) = e in Kit.bar(w, a, b))

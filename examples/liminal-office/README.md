@@ -40,13 +40,13 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `K` | at most 4 → 1 → 2 interiors at once |
 | `O` | overlook: the eye 20 m up, looking down over the roofs (no interiors draw; a view jump ends it) |
 | `I` | the flat ground ⇄ the island (with the block; `G` and `H` leave it) |
-| `V` | the island's next biome: grass, snow, desert |
+| `V` | the island's next biome: grass, snow, desert, crystal |
 | `L` | flashlight on / off |
 | `F` (on release) | break the window nearest the eye (within 12 m): its pane and collider go, a draft blows litter in |
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, then the power line): the island's when on it, or the park town's |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -367,6 +367,7 @@ buildings with those, so they match the ground.
 | grass (default) | dry meadow, dirt, sand, grey rock and scree, snow on the crest | meadow grass |
 | snow | snow, with rock on slopes and dark shingle at the beach | stomped snow |
 | desert | cracked hardpan on the flats, rippled sand on the hills, warm gravel and red rock | rippled sand |
+| crystal | ash and black rock, glowing in veins and round everything that grows there | rock |
 
 Each pair is 1024² RGB: 0.6–0.7 MB for day, 0.4 MB for night as PNG; the
 splat map is RGBA in 16 steps a channel, 0.15 MB.
@@ -421,6 +422,19 @@ silhouettes are cut in geometry, not with `discard`. night-terrain stands its
 fetched trunk-and-branch meshes inside the near card. This example keeps to
 checked-in files, so the near card stands alone and looks blocky within a
 few metres.
+
+### What grows in the crystal biome
+
+There `crystals.fun` draws the same places (`Island.regroup`'s tiers) with
+glowing crystals. A grove of seven is a car they came up through, a dump of
+drums, three dead firs and two stands of crystal, by the tree's id; rocks are
+clusters of shards. Each kind is one `Model.fromScene`, drawn instanced, with a
+fir's or rock's collider sized to it. The crystals are unlit, skinned with
+`crystal.png` (`crystals.mjs` paints it: `node crystals.mjs`); `island.mjs` paints their light
+into the ground (the palette's `glow`), a little by day and all of it at night, and
+two green point lights at each near car and dump do the rest. Out
+of town, sparks hang round the eye: three layers, one instanced draw each, built
+once a tile and only moved each frame.
 
 ### Parks
 

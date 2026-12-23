@@ -34,7 +34,9 @@ let biome = (name: string, detail: string, tile: float): Biome =>
   { name: name, day: Asset.texture($"island-{name}-day.png"), night: Asset.texture($"island-{name}-night.png"),
     splat: Asset.texture($"island-{name}-splat.png"), detail: Asset.texture(detail), tile: tile }
 let grass = biome("grass", "detail-grass.jpg", 2.0)
-let biomes = [grass, biome("snow", "detail-snow.jpg", 2.5), biome("desert", "detail-sand.jpg", 3.0)]
+let biomes = [grass, biome("snow", "detail-snow.jpg", 2.5), biome("desert", "detail-sand.jpg", 3.0), biome("crystal", "detail-rock.jpg", 3.0)]
+// Which of them grows crystals.fun's things in place of the firs and rocks.
+let crystal = 3.0
 let detailFade = 80.0
 // In island.mjs's splat-channel order: the biome's ground, then dirt, rock
 // and the town's asphalt, which every biome shares.
