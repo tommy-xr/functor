@@ -25,7 +25,6 @@ pub struct Scene {
     /// The recorded frame it shows: 60 to a second of play.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub frame: u64,
-    pub picture: bool,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub saved_ms: u64,
 }
@@ -96,6 +95,10 @@ fn act(state: &mut AppState, msg: ClientMsg, commands: &mut Vec<Command>) -> Res
         }
         ClientMsg::OpenScene { id } => {
             known(state, &id)?;
+            // The game being saved must run until it is.
+            if state.scenes.saving {
+                return Ok(());
+            }
             match display(state) {
                 Some(Display::Hidden) => {}
                 Some(Display::Headless) => return Err(NO_GPU.into()),
@@ -174,7 +177,7 @@ mod tests {
     use crate::session::SessionEvent;
 
     fn scene(id: &str, name: &str) -> Scene {
-        Scene { id: id.into(), name: name.into(), frame: 90, picture: true, saved_ms: 1 }
+        Scene { id: id.into(), name: name.into(), frame: 90, saved_ms: 1 }
     }
 
     fn running() -> AppState {
@@ -201,6 +204,8 @@ mod tests {
         assert!(commands.iter().any(|c| matches!(c, Command::SaveScene { name, session: 1, .. } if name == "Scene 5")));
         let (s, commands) = update(s, said(ClientMsg::SaveScene));
         assert!(!commands.iter().any(|c| matches!(c, Command::SaveScene { .. })));
+        let (s, commands) = update(s, said(ClientMsg::OpenScene { id: "x".into() }));
+        assert!(!commands.contains(&Command::StopSession { id: 1 }));
         let (s, _) = update(s, list(vec![scene("z", "Scene 5")], true));
         assert!(!s.scenes.saving);
         assert_eq!(s.scenes.list.len(), 1);
@@ -225,8 +230,11 @@ mod tests {
         // The old game's end is not the new one's.
         let (s, _) = update(s, session(1, SessionEvent::Exited { reason: "killed".into() }));
         assert!(s.scenes.opening.is_some());
-        let (there, _) = update(s.clone(), session(2, SessionEvent::SceneReached));
+        let (there, _) = update(s.clone(), session(2, SessionEvent::SceneReached(Ok(()))));
         assert_eq!(there.scenes.opening, None);
+        let short = SessionEvent::SceneReached(Err("slow".into()));
+        let (stuck, _) = update(s.clone(), session(2, short));
+        assert_eq!((stuck.scenes.opening, stuck.scenes.error.as_deref()), (None, Some("slow")));
         // A replay that fails is no longer on its way.
         let (failed, _) = update(s, session(2, SessionEvent::Exited { reason: "error".into() }));
         assert_eq!(failed.scenes.opening, None);

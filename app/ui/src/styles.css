@@ -525,8 +525,7 @@ blockquote {
   gap: 2px;
 }
 
-.scene-open img,
-.scene-blank {
+.scene-open img {
   width: 100%;
   aspect-ratio: 16 / 9;
   margin-bottom: 4px;

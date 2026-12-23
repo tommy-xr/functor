@@ -37,22 +37,24 @@ export function ScenesPane({ state, online, send }: { state: AppState | null; on
       )}
       <ul className="scenes" aria-label="Scenes">
         {list.map((scene) => (
-          <SceneCard key={scene.id} scene={scene} opening={opening?.id === scene.id} now={now} online={online} send={send} />
+          <SceneCard key={scene.id} scene={scene} opening={opening?.id === scene.id} now={now} online={online} busy={saving} send={send} />
         ))}
       </ul>
     </aside>
   );
 }
 
-function SceneCard({ scene, opening, now, online, send }: { scene: Scene; opening: boolean; now: number; online: boolean; send: Send }) {
+type CardProps = { scene: Scene; opening: boolean; now: number; online: boolean; busy: boolean; send: Send };
+
+function SceneCard({ scene, opening, now, online, busy, send }: CardProps) {
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const { id, name } = scene;
   return (
     <li className="scene" aria-busy={opening}>
       <div className="scene-card">
-        <button type="button" className="scene-open" disabled={!online || opening} aria-label={`Start from ${name}`} title={`Start from ${name}`} onClick={() => send({ type: "open_scene", id })}>
-          {scene.picture ? <img src={sceneUrl(id)} alt="" loading="lazy" /> : <span className="scene-blank" />}
+        <button type="button" className="scene-open" disabled={!online || busy || opening} aria-label={`Start from ${name}`} title={`Start from ${name}`} onClick={() => send({ type: "open_scene", id })}>
+          <img src={sceneUrl(id)} alt="" loading="lazy" />
           <span className="scene-name">{name}</span>
           <span className="scene-when">{opening ? "Getting there…" : `${clock(Math.floor(scene.frame / 60))} in, saved ${relativeTime(scene.saved_ms, now)}`}</span>
         </button>

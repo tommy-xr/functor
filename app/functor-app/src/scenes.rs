@@ -10,7 +10,7 @@ use functor_app_core::protocol::{GameInput, MouseButton};
 use functor_app_core::scenes::Scene;
 use functor_app_core::{Event, SessionEvent};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{value::RawValue, Value};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::Mutex;
 
@@ -20,24 +20,23 @@ use crate::store::{gone, is_id};
 
 /// Between reads of the game's input: well inside the 15 s it holds.
 const READ_EVERY: Duration = Duration::from_secs(1);
-/// Between polls of a game replaying to its scene, and the longest it may take.
+/// Between polls of a game replaying to its scene, and the longest it may
+/// stand still on the way.
 const REACH_POLL: Duration = Duration::from_millis(50);
-const REACH_TIMEOUT: Duration = Duration::from_secs(60);
+const REACH_STALL: Duration = Duration::from_secs(30);
 /// Five minutes of play: a scene further in would be slow to start from.
 const MAX_STEPS: usize = 5 * 60 * 60;
 
 /// One step of `GET /input-log`, as a replay needs it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Step {
     frame: u64,
     tts: f32,
     dts: f32,
     events: Vec<Value>,
-    // Left out of what is kept, but `--replay-input` reads the whole shape.
-    #[serde(default, skip_deserializing)]
-    input: Option<()>,
-    #[serde(default, skip_deserializing)]
-    marks: [(); 0],
+    /// What `sampledInput` was given (the window's size and gamepad included),
+    /// as text; none for a game without it.
+    input: Option<Box<RawValue>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -138,8 +137,7 @@ impl Recorder {
                 let steps = serde_json::from_str(&text).map_or(vec![], |log: Log| log.steps);
                 let frame = steps.len() as u64;
                 kept.lock().await.steps = steps;
-                let _ = tokio::time::timeout(REACH_TIMEOUT, reach(&url, frame)).await;
-                let event = SessionEvent::SceneReached;
+                let event = SessionEvent::SceneReached(reach(&url, frame).await);
                 let _ = events.send(Event::Session { id, event });
             }
             loop {
@@ -163,6 +161,8 @@ impl Recorder {
     ) -> impl std::future::Future<Output = Result<(), String>> + 'static {
         let recording = self.recording.clone();
         async move {
+            // First, so that it is no later than the moment.
+            let picture = request_bytes(&url, "POST", "/capture", &[], "").await?;
             let state = request(&url, "GET", "/state?model=0", &[], "").await?;
             let state: Value = serde_json::from_str(&state).map_err(|e| format!("GET /state: {e}"))?;
             if crate::evidence::made_requests(&state) {
@@ -172,16 +172,16 @@ impl Recorder {
             let steps = {
                 let mut recording = recording.lock().await;
                 recording.read(&url).await?;
+                if state["clock"]["generation"].as_u64() != recording.generation {
+                    return Err("the game went back in time as it was saved: try again".into());
+                }
                 recording.upto(frame)?
             };
-            // None without a GPU.
-            let picture = request_bytes(&url, "POST", "/capture", &[], "").await.ok();
             let id = uuid::Uuid::new_v4().simple().to_string();
             let scene = Scene {
                 id,
                 name,
                 frame,
-                picture: picture.is_some(),
                 saved_ms: crate::server::wall_ms(),
             };
             let log = Log {
@@ -190,10 +190,8 @@ impl Recorder {
                 newest: frame,
                 steps,
             };
-            if let Some(png) = picture {
-                crate::store::save_private(&picture_file(&home, &scene.id), &png)
-                    .map_err(cannot_save)?;
-            }
+            crate::store::save_private(&picture_file(&home, &scene.id), &picture)
+                .map_err(cannot_save)?;
             crate::store::save_json(&log_file(&home, &dir, &scene.id), &log).map_err(cannot_save)?;
             // Last: a scene is listed once this is there.
             crate::store::save_json(&scene_file(&home, &dir, &scene.id), &scene).map_err(cannot_save)
@@ -208,7 +206,8 @@ fn cannot_save(e: std::io::Error) -> String {
 /// Waits until the game at `url` is paused on `frame` (or on its failed
 /// `invariant`), then lets go of the keys and buttons the input left down:
 /// nobody is holding them now.
-async fn reach(url: &str, frame: u64) {
+async fn reach(url: &str, frame: u64) -> Result<(), String> {
+    let (mut at, mut moved) = (0, tokio::time::Instant::now());
     loop {
         if let Ok(polled) = poll_state(url).await {
             let clock = polled.clock.unwrap_or_default();
@@ -216,16 +215,21 @@ async fn reach(url: &str, frame: u64) {
             if clock.paused && (polled.frame >= frame || invariant) {
                 break;
             }
+            if polled.frame != at {
+                (at, moved) = (polled.frame, tokio::time::Instant::now());
+            }
+        }
+        if moved.elapsed() > REACH_STALL {
+            return Err("the game stopped on its way to the scene".into());
         }
         tokio::time::sleep(REACH_POLL).await;
     }
-    let Ok(state) = request(url, "GET", "/state?model=0", &[], "").await else {
-        return;
-    };
+    let state = request(url, "GET", "/state?model=0", &[], "").await?;
     for input in releases(&serde_json::from_str(&state).unwrap_or_default()) {
         let body = serde_json::to_string(&input).expect("GameInput serializes");
-        let _ = request(url, "POST", "/input", &[], &body).await;
+        request(url, "POST", "/input", &[], &body).await?;
     }
+    Ok(())
 }
 
 /// Releases everything `state` (`GET /state`) holds down.
@@ -311,7 +315,6 @@ mod tests {
             dts: 1.0 / 60.0,
             events: vec![],
             input: None,
-            marks: [],
         }
     }
 
@@ -369,7 +372,7 @@ mod tests {
         let step: Step = serde_json::from_str(read).unwrap();
         assert_eq!(
             serde_json::to_string(&step).unwrap(),
-            r#"{"frame":1,"tts":0.016666668,"dts":0.016666668,"events":[{"Key":{"code":23,"is_down":true}}],"input":null,"marks":[]}"#
+            r#"{"frame":1,"tts":0.016666668,"dts":0.016666668,"events":[{"Key":{"code":23,"is_down":true}}],"input":{"held_keys":[]}}"#
         );
     }
 
@@ -398,7 +401,6 @@ mod tests {
                 id: id.clone(),
                 name: format!("Scene {n}"),
                 frame: 9,
-                picture: true,
                 saved_ms: n as u64,
             };
             crate::store::save_json(&scene_file(home, dir, id), &scene).unwrap();

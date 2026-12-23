@@ -1020,7 +1020,7 @@ id: string, name: string,
 /**
  * The recorded frame it shows: 60 to a second of play.
  */
-frame: number, picture: boolean, saved_ms: number, };
+frame: number, saved_ms: number, };
 
 /**
  * The session replaying its way to a scene.

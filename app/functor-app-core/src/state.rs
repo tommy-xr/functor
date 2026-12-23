@@ -3904,8 +3904,11 @@ fn on_session(
                 _ => false,
             };
         }
-        (SessionEvent::SceneReached, _) => {
-            state.scenes.opening = None;
+        (SessionEvent::SceneReached(result), _) => {
+            // Already over if the game ended on the way.
+            if state.scenes.opening.take().is_some() {
+                state.scenes.error = result.err();
+            }
         }
         (SessionEvent::InputLog(result), SessionStatus::Running { timeline, .. }) => {
             timeline.reading = false;

@@ -751,9 +751,10 @@ fn reject_unmatched_button_releases(
     Ok(())
 }
 
-/// A `--replay-input` log: each step's recorded clock and events.
+/// A `--replay-input` log: each step's recorded clock, events and sampled
+/// snapshot.
 struct ReplayInput {
-    steps: Vec<(f32, Vec<RecordedInput>)>,
+    steps: Vec<(f32, Vec<RecordedInput>, Option<InputSnapshot>)>,
     /// Steps fed so far.
     next: usize,
     /// Whether its steps are queued on the clock.
@@ -798,7 +799,7 @@ fn parse_replay_input(path: &str) -> Result<ReplayInput, String> {
         }) {
             return Err(format!("{path}: step {frame}: cannot replay {event:?}"));
         }
-        steps.push((step.tts, step.events));
+        steps.push((step.tts, step.events, step.input));
     }
     Ok(ReplayInput {
         steps,
@@ -3667,8 +3668,9 @@ Escape again to quit"
                 }
                 // A replayed step must end at its recorded clock, or the
                 // run it shows is not the recorded one.
+                let mut recorded = None;
                 if let Some(replay) = replay_input.as_mut().filter(|_| sub.dts > 0.0) {
-                    if let Some((tts, events)) = replay.steps.get(replay.next) {
+                    if let Some((tts, events, sampled)) = replay.steps.get(replay.next) {
                         if sub.tts != *tts {
                             eprintln!(
                                 "error: --replay-input: step {} ends at {} s, recorded at {tts} s",
@@ -3686,11 +3688,15 @@ Escape again to quit"
                             &mut input_edges,
                             events,
                         );
+                        recorded = sampled.clone();
                         replay.next += 1;
                     }
                 }
                 if caps.samples_input || sim.is_threaded() {
-                    if clock.is_fixed_time() && input_script.is_none() {
+                    // As recorded, whatever this window's size or gamepad.
+                    if let Some(snapshot) = recorded {
+                        sim.sampled_input(snapshot);
+                    } else if clock.is_fixed_time() && input_script.is_none() {
                         input_edges.apply_to(&mut fixed_input_snapshot);
                         sim.sampled_input(fixed_input_snapshot.clone());
                     } else {
@@ -5382,6 +5388,7 @@ mod tests {
             }]
         );
         assert_eq!(replay.steps[1].0, FIXED_DT * 2.0);
+        assert_eq!(replay.steps[1].2, None);
         // Nothing recorded: a launch paused on frame 0.
         let empty = write_tmp("replay-empty.json", &log(0, vec![]));
         assert!(parse_replay_input(empty.to_str().unwrap()).unwrap().steps.is_empty());

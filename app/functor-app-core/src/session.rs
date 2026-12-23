@@ -153,8 +153,8 @@ pub enum SessionEvent {
         after: u64,
         result: Result<Polled, String>,
     },
-    /// The replay a scene opens with is on its frame, paused.
-    SceneReached,
+    /// The replay a scene opens with is on its frame, paused; or stopped short.
+    SceneReached(Result<(), String>),
     /// A `GET /input-log` read (`Command::ReadInputLog`), or why it failed.
     InputLog(Result<LogPage, String>),
     /// The child exited; `reason` is its status and the error it printed.

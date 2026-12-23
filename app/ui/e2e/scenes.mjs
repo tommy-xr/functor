@@ -1,13 +1,15 @@
 // The Scenes view on a copy of examples/platformer: a moment saved with a key
 // held, past what the game's own 15 s timeline holds; started from, the game
 // is back in that state, paused, with nothing held, and can be saved again
-// from there; renamed, kept over a restart of the app, and deleted.
+// from there; renamed, kept over a restart of the app, and deleted. Then on
+// examples/pointer-2d, aimed with the mouse, played live and rewound, which
+// must land the same however big the replaying window is.
 //
 //   npm run test:app-ui     # needs FUNCTOR_BIN (npm run build:cli:debug)
 //
 // All of it needs FUNCTOR_APP_GPU=1; without, the view says scenes need one.
 // APP_UI_SHOTS=<dir> saves stills.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { FUNCTOR, openView, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors, watchState } from "./app.mjs";
@@ -20,14 +22,10 @@ if (!FUNCTOR) {
   process.exit(0);
 }
 
-async function run(browser, width, height) {
-  const dir = tempProject("examples/platformer");
-  let server = await startServer(0, { dir, gpu: GPU });
-  const page = await browser.newPage({ viewport: { width, height } });
+/** The Scenes view on `page`, and its game over the debug server. */
+function driver(page) {
   const app = watchState(page);
-  const errors = watchErrors(page, { cut: true });
   const pane = page.getByRole("complementary", { name: "Scenes" });
-  const cards = pane.getByRole("listitem");
   const save = pane.getByRole("button", { name: "Save this moment" });
   const url = () => app.state?.session?.status.debug_url;
   const get = async () => (await fetch(`${url()}/state`)).json();
@@ -52,6 +50,16 @@ async function run(browser, width, height) {
     expect(app.state.session.status, app.state.session.status.reason).toMatchObject({ kind: "running" });
     return settled();
   };
+  return { app, pane, save, get, post, settled, open };
+}
+
+async function run(browser, width, height) {
+  const dir = tempProject("examples/platformer");
+  let server = await startServer(0, { dir, gpu: GPU });
+  const page = await browser.newPage({ viewport: { width, height } });
+  const errors = watchErrors(page, { cut: true });
+  const { app, pane, save, get, post, settled, open } = driver(page);
+  const cards = pane.getByRole("listitem");
   try {
     await page.goto(server.url);
     await openView(page, "Scenes");
@@ -92,6 +100,12 @@ async function run(browser, width, height) {
     await expect(cards.first()).toContainText("Scene 20:21 in");
     const there = await open("Scene 2");
     expect({ frame: there.frame, model: there.model }).toEqual({ frame: 1260, model: second.model });
+    // On code that runs slower, the same input leads elsewhere.
+    const game = join(dir, "game.fun");
+    writeFileSync(game, readFileSync(game, "utf8").replace("let runSpeed = 8.0", "let runSpeed = 5.0"));
+    const slower = await open("Scene 1");
+    expect(slower.frame).toBe(1200);
+    expect(slower.model).not.toEqual(first.model);
     const drawn = () => pane.locator("img").evaluateAll((all) => all.map((i) => i.complete && i.naturalWidth > 0));
     await expect.poll(drawn).toEqual([true, true]);
 
@@ -122,10 +136,54 @@ async function run(browser, width, height) {
   }
 }
 
+/** Aimed by mouse, live: saved after a rewind, it opens on what was picked. */
+async function aimed(browser) {
+  const server = await startServer(0, { dir: tempProject("examples/pointer-2d"), gpu: true });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 700 } });
+  const { app, pane, save, get, post, settled, open } = driver(page);
+  try {
+    await page.goto(server.url);
+    await openView(page, "Scenes");
+    await expect(save).toBeEnabled({ timeout: 60_000 });
+    await expect.poll(async () => (await get()).input.mouse.surface_width, "sized to the page").not.toBe(800);
+    const { surface_width: w, surface_height: h } = (await get()).input.mouse;
+    /** Clicks the target `dx` world units right of the camera's centre. */
+    const click = async (dx) => {
+      await post("/input", { type: "mouse_move", x: Math.round(w / 2 + dx * 1.1 * Math.min(w / 20, h / 12)), y: Math.round(h / 2) });
+      for (const down of [true, false]) await post("/input", { type: "mouse_button", button: "left", down });
+    };
+    const picks = async (index) => expect.poll(async () => (await get()).model.selected).toBe(index);
+    await post("/time", { type: "resume" });
+    await click(3);
+    await picks(1);
+    const mid = (await get()).frame;
+    await click(-3);
+    await picks(0);
+    await page.waitForTimeout(1500); // Read by the app before it is rewound away.
+    await post("/time", { type: "cancel" });
+    await post("/seek", { frame: mid });
+    await post("/time", { type: "resume" });
+    await expect.poll(async () => (await get()).frame).toBeGreaterThan(mid + 30);
+    await post("/time", { type: "cancel" });
+    const before = await settled();
+    expect(before.model.selected).toBe(1);
+    await save.click();
+    await expect(pane.getByRole("listitem")).toHaveCount(1);
+    const after = await open("Scene 1");
+    expect({ frame: after.frame, model: after.model }).toEqual({ frame: before.frame, model: before.model });
+    expect(app.state.scenes.error).toBe(null);
+    console.log("ok  aimed by mouse");
+  } finally {
+    await page.close();
+    await stopServer(server);
+  }
+}
+
 const browser = await chromium.launch();
 try {
   await run(browser, 1440, 900);
   await run(browser, 700, 900);
+  if (GPU) await aimed(browser);
 } finally {
   await browser.close();
 }
