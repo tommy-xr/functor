@@ -200,4 +200,4 @@ let lights: List<Kit.Lamp> = [
   { x: -5.0, y: 7.5, z: 6.0, r: 1.0, g: 0.74, b: 0.42, intensity: 1.0, range: 18.0 },
   { x: gatehouse.x, y: 1.9, z: -16.2, r: 1.0, g: 0.95, b: 0.70, intensity: 0.8, range: 9.0 },
 ]
-let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: flame, solids: solids, lights: lights, live: live, view: (2.0, -29.0, 0.0, 0.24) }
+let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: flame, solids: solids, lights: lights, live: (tts, _) => live(tts), view: (2.0, -29.0, 0.0, 0.24) }

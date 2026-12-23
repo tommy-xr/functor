@@ -13,7 +13,6 @@ let yard = Kit.graded(size, IslandLayout.sinkOf.telescope)
 let sides = [-1.0, 1.0]
 let ice = c(0.35, 0.94, 1.0)
 let red = c(1.0, 0.12, 0.06)
-let around = (n: float): List<float> => List.range(n) |> List.map((k) => 2.0 * Math.pi * k / n)
 
 // ---- The dish --------------------------------------------------------------------------
 
@@ -25,18 +24,17 @@ let onSkin = (t: float, a: float, off: float): Vec3.t => let (r, y) = skinAt(t) 
 // Its back and its face, a hand apart: `turn` 1 looks up, -1 down.
 let bowl = (turn: float, off: float): Scene.t => Cars.skin(false, List.range(9.0) |> List.map((i) =>
   let (r, y) = skinAt(i / 8.2) in Rounds.ring(36.0, (x, z) => v(2.0 * r * x, y + off, 0.0 - 2.0 * turn * r * z))))
-let ribs = (n: float, w: float, off: float): List<Parks.Turned> => around(n) |> List.concatMap((a) =>
+let ribs = (n: float, w: float, off: float): List<Parks.Turned> => Rounds.around(n) |> List.concatMap((a) =>
   Rounds.run(w, List.range(7.0) |> List.map((i) => onSkin(i / 6.2, a, off))))
 let hoops = (w: float, off: float, ts: List<float>): List<Parks.Turned> => ts |> List.concatMap((t) =>
   Rounds.run(w, List.range(37.0) |> List.map((k) => onSkin(t, k * Math.pi / 18.0, off))))
-let once = [Kit.box(0.0, -0.5, 0.0, 1.0, 1.0, 1.0)]
 let feed = -6.6 // its foot
 // It tips its face to the gate a little; set so that its feed is still over the pit.
 let lean = 0.122 // radians
 let leans = 0.0 - feed * Math.sin(lean)
 let height = dish.y + feed * Math.cos(lean)
 let dishModel: Model.t = Model.fromScene(Scene.group([
-  Rounds.clad(bowl(1.0, 0.0), grey(0.62), once), Kit.covered(bowl(-1.0, -0.22), Kit.paintTexture, 11.0, grey(0.92), once),
+  Rounds.clad(bowl(1.0, 0.0), grey(0.62), Kit.once), Kit.covered(bowl(-1.0, -0.22), Kit.paintTexture, 11.0, grey(0.92), Kit.once),
   Kit.steel(grey(0.46), List.append(ribs(18.0, 0.2, 0.2), hoops(0.16, 0.24, [0.2, 0.42, 0.64]))),
   Kit.steel(grey(0.52), hoops(0.34, -0.1, [0.0])),
   // Its panels' seams.
@@ -45,7 +43,7 @@ let dishModel: Model.t = Model.fromScene(Scene.group([
   Kit.steel(grey(0.48), [0.8, 2.37, 3.94, 5.51] |> List.map((a) => Kit.bar(0.26, onSkin(0.24, a, -0.2), v(0.0, feed + 1.9, 0.0)))),
   Rounds.drums(grey(0.42), [Kit.bar(1.5, v(0.0, feed + 0.3, 0.0), v(0.0, feed + 2.2, 0.0)), Kit.bar(1.9, v(0.0, feed, 0.0), v(0.0, feed + 0.4, 0.0)), Kit.bar(1.6, v(0.0, dish.deep - 0.4, 0.0), v(0.0, dish.deep + 1.4, 0.0))]),
   Rounds.turned(20.0, [(0.72, feed - 0.03), (0.72, feed + 0.02)]) |> Scene.emissive(ice),
-  Kit.glowing(red, around(8.0) |> List.map((a) => let p = onSkin(0.0, a, -0.1) in Kit.box(Vec3.x(p) * 1.02, -0.25, Vec3.z(p) * 1.02, 0.34, 0.34, 0.34))),
+  Kit.glowing(red, Rounds.around(8.0) |> List.map((a) => let p = onSkin(0.0, a, -0.1) in Kit.box(Vec3.x(p) * 1.02, -0.25, Vec3.z(p) * 1.02, 0.34, 0.34, 0.34))),
 ]))
 
 // ---- What holds it -----------------------------------------------------------------------

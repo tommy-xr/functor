@@ -32,7 +32,7 @@ expect Refinery.flanges |> List.all((f) => Refinery.lying |> List.any((p) => Rou
 // site from as far off as it reaches.
 let average = (f: (Kit.Lamp) => float): float => (List.range(1000.0) |> List.concatMap((k) => Refinery.live(0.37 * k)) |> List.map(f) |> List.sum) / 1000.0
 expect Math.abs(average((l) => l.x) - Refinery.fire.x) < 0.1 && Math.abs(average((l) => l.intensity) - 0.8 * Refinery.fire.intensity) < 0.1
-expect Roadside.island |> List.filter((s) => List.length(s.kind.live(0.0)) > 0.0) |> List.all((s) =>
+expect Roadside.island |> List.filter((s) => List.length(s.kind.live(0.0, Vec3.make(0.0, 0.0, 0.0))) > 0.0) |> List.all((s) =>
   let near = (z: float) => List.length(Kit.liveNear(1.0, 0.0, [s], Site.toWorld(s.at, v(2.0, 1.6, z)))) in near(-60.0) == 1.0 && near(-120.0) == 0.0)
 // The flare is never out, never blinding, and never still.
 expect List.range(200.0) |> List.all((k) => let f = Refinery.burning(0.13 * k) in f > 0.5 && f < 1.1)

@@ -56,6 +56,8 @@ let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |
 // Any `shape` that fills a box one across.
 let covered = (shape: Scene.t, tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
   shape |> Scene.litWorldTexture(tex, tile) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))
+// For a shape already its full size.
+let once = [box(0.0, -0.5, 0.0, 1.0, 1.0, 1.0)]
 let skinned = (tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t => covered(Scene.cube(), tex, tile, tint, bs)
 let steelTexture = Asset.texture("gas-steel.png")
 // White paint gone grey, with no joints to cut across a curve (telescope.mjs).
@@ -91,10 +93,9 @@ let graded = (size: Plot, sink: float): List<Parks.Turned> =>
 type Lamp = { x: float, y: float, z: float, r: float, g: float, b: float, intensity: float, range: float }
 // A kind of site, in its own space (x east, z north, its front to the
 // south): its plot, all that stands still as one model, what draws apart, what
-// moves (by `tts`), what you'd bump into, its lights, one that moves (by
-// `tts`; the night map holds a steady one, its `fire`) or hangs far over it, and a
-// view of it
-// as (x, z, yaw, pitch).
+// moves (by `tts`), what you'd bump into, its lights, any that move or hang far
+// over it (by `tts` and the eye; the night map holds a steady one, if the module
+// calls it `fire`), and a view of it as (x, z, yaw, pitch).
 type Kind = {
   size: Plot,
   still: Model.t,
@@ -102,10 +103,10 @@ type Kind = {
   moving: (float) => Scene.t,
   solids: List<Parks.Turned>,
   lights: List<Lamp>,
-  live: (float) => List<Lamp>,
+  live: (float, Vec3.t) => List<Lamp>,
   view: (float, float, float, float),
 }
-let steady = (_): List<Lamp> => []
+let steady = (_, _eye): List<Lamp> => []
 // Where one stands: its middle at (x, y, z), `y` the highest ground under
 // it, turned `yaw` degrees about y (as `Scene.rotateY`).
 type Placement = { name: string, x: float, y: float, z: float, yaw: float }
@@ -121,10 +122,11 @@ let litAt = (lamps: float, s: Placed, l: Lamp): (Vec3.t, Light.t) =>
   let at = Site.toWorld(s.at, v(l.x, l.y, l.z)) in (at, Light.point(at, Color.rgb(l.r, l.g, l.b), l.intensity * lamps, l.range))
 let lightsOf = (lamps: float, sites: List<Placed>): List<(Vec3.t, Light.t)> => sites |> List.concatMap((s) =>
   s.kind.lights |> List.map((l) => let (at, light) = litAt(lamps, s, l) in (at, light |> Light.baked)))
-// Those that move, once the eye is as near a site as they reach. They hang far
-// over it, so by distance alone nearer lamps would crowd them out.
+// The live ones, once the eye is as near a site as they reach. They hang far
+// over it, so by distance alone nearer lamps would crowd them out. They fade in.
 let liveNear = (lamps: float, tts: float, sites: List<Placed>, eye: Vec3.t): List<Light.t> => sites |> List.concatMap((s) =>
-  s.kind.live(tts) |> List.filter((l) => away(s, Vec3.x(eye), Vec3.z(eye)) < l.range) |> List.map((l) => let (_, light) = litAt(lamps, s, l) in light))
+  let from = away(s, Vec3.x(eye), Vec3.z(eye)) in
+  s.kind.live(tts, Site.toLocal(s.at, eye)) |> List.filter((l) => from < l.range) |> List.map((l) => let (_, light) = litAt(lamps * Math.min(1.0, 2.5 * (1.0 - from / l.range)), s, l) in light))
 // Solid only near the player.
 let bodiesNear = (sites: List<Placed>, at: Input.point3): List<Physics.body> =>
   sites |> List.filter((s) => away(s, at.x, at.z) < Site.solidReach)
