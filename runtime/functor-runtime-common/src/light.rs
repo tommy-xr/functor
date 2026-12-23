@@ -378,11 +378,15 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
                 } else {
                     // Point (t == 2) or spot (t == 3): both attenuate by distance.
                     highp vec3 toLight = lightPosition[i] - worldPos;
+                    float range = max(lightRange[i], 1e-4);
                     highp float dist = length(toLight);
+                    // Out of reach adds exactly nothing: most lights, for most pixels.
+                    if (dist >= range) {
+                        continue;
+                    }
                     l = toLight / max(dist, 1e-4);
 
                     // Mirrored by `distance_falloff` and `cone_falloff`.
-                    float range = max(lightRange[i], 1e-4);
                     float a = clamp(1.0 - (dist * dist) / (range * range), 0.0, 1.0);
                     atten = a * a;
 
@@ -396,11 +400,14 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
                 }
 
                 float ndotl = max(dot(n, l), 0.0);
+                // Facing away or outside the cone, likewise: skip its highlight
+                // and shadow.
+                if (ndotl <= 0.0 || atten <= 0.0) {
+                    continue;
+                }
                 vec3 diffuse = lightColor[i] * ndotl * atten;
-                // Blinn-Phong specular, only where the surface faces the light.
-                float spec = (ndotl > 0.0)
-                    ? pow(max(dot(n, normalize(l + viewDir)), 0.0), shininess)
-                    : 0.0;
+                // Blinn-Phong specular.
+                float spec = pow(max(dot(n, normalize(l + viewDir)), 0.0), shininess);
                 vec3 specular = lightColor[i] * spec * specularStrength * atten;
 
                 // Shadow only the casting light's contribution (diffuse + spec).
