@@ -39,7 +39,7 @@ type Mist = { density: float, falloff: float }
 let mixMist = (a: Mist, b: Mist, t: float): Mist =>
   { density: a.density |> Math.lerp(b.density, t), falloff: a.falloff |> Math.lerp(b.falloff, t) }
 // By night it lies waist-deep on the streets, and what's tall stands out of
-// it; by day, and indoors at any hour, it's a haze.
+// it; by day, and in ground-floor rooms at any hour, it's a haze.
 let nightMist = { density: 0.0285, falloff: 0.3 }
 let haze = { density: 0.0025, falloff: 0.08 }
 
