@@ -66,7 +66,7 @@ async function run(browser, width, height) {
 
     // Dock back: the tabs return beside the game, the window closes itself.
     await win.getByRole("button", { name: "Dock back" }).click();
-    await win.waitForEvent("close");
+    await expect.poll(() => win.isClosed()).toBe(true);
     await expect.poll(() => tabs(main)).toEqual([["Game", "game.fun", "functor.json"]]);
     await expect(bar).toHaveCount(0);
 
@@ -128,14 +128,14 @@ async function run(browser, width, height) {
       await expect.poll(() => openStreams(port)).toBe(1);
       await shot(win, `popout-game-${width}`);
       await win.getByRole("button", { name: "Dock back" }).click();
-      await win.waitForEvent("close");
+      await expect.poll(() => win.isClosed()).toBe(true);
       await main.getByRole("tab", { name: "Game", exact: true }).click();
       await expect(main.getByTestId("game-view").locator("img")).toBeVisible({ timeout: 30_000 });
       await expect.poll(() => openStreams(port)).toBe(1);
     } else {
       console.log(`SKIPPED (${tag}): the stream moving between windows — set FUNCTOR_APP_GPU=1 and FUNCTOR_BIN`);
       await win.getByRole("button", { name: "Dock back" }).click();
-      await win.waitForEvent("close");
+      await expect.poll(() => win.isClosed()).toBe(true);
     }
     await expect.poll(() => layout().windows).toEqual([]);
     if (FUNCTOR) await expect.poll(held).toEqual([]);

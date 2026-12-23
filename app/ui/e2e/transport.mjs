@@ -264,8 +264,12 @@ async function marks(browser) {
     await page.keyboard.press("Meta+Escape");
     const key = bar.getByRole("button", { name: /^frame \d+, A down/ });
     await expect(key).toHaveCount(1, { timeout: 10_000 });
+    // Paused, as a running clock slides the marks out from under the pointer.
+    await bar.getByRole("button", { name: "Pause" }).click();
+    await expect(bar.getByRole("button", { name: "Play" })).toBeVisible();
     await key.hover();
-    await expect(bar.getByRole("status")).toHaveText(/^frame \d+ · A down/);
+    await expect(bar.locator(".transport-detail")).toHaveText(/^frame \d+ · A down/);
+    await bar.getByRole("button", { name: "Play" }).click();
 
     // The agent edits a file: the session reloads, a mark says so, and the
     // recorded history carries on.
@@ -277,8 +281,10 @@ async function marks(browser) {
     expect(after.program_revision).toBe(before.program_revision + 1);
     expect(after.recorded.oldest).toBe(before.recorded.oldest);
     await expect(key).toHaveCount(1);
+    await bar.getByRole("button", { name: "Pause" }).click();
+    await expect(bar.getByRole("button", { name: "Play" })).toBeVisible();
     await reload.hover();
-    await expect(bar.getByRole("status")).toHaveText(/^frame \d+ · hot reload/);
+    await expect(bar.locator(".transport-detail")).toHaveText(/^frame \d+ · hot reload/);
     await shot(page, "transport-marks");
     // A click on a mark seeks to it.
     const at = Number((await reload.getAttribute("aria-label")).match(/^frame (\d+)/)[1]);
@@ -325,9 +331,17 @@ async function gpu(browser) {
     await expect.poll(async () => (await now()).paused).toBe(true);
     // Off the button, whose tip would show over the picture.
     await page.mouse.move(0, 0);
-    await page.waitForTimeout(300);
     const frame = (await now()).frame;
-    const pausedShot = await img.screenshot();
+    // The last pictures before the pause arrive after it, later on a busy
+    // machine: wait for a second without a change.
+    let pausedShot = await img.screenshot();
+    for (let same = 0, tries = 0; same < 5; tries++) {
+      expect(tries, "the picture settles once paused").toBeLessThan(50);
+      await page.waitForTimeout(200);
+      const next = await img.screenshot();
+      same = (await difference(page, pausedShot, next)) < 0.02 ? same + 1 : 0;
+      pausedShot = next;
+    }
     await page.waitForTimeout(400);
     expect(await difference(page, pausedShot, await img.screenshot()), "still while paused").toBeLessThan(0.25);
     await still();
@@ -340,8 +354,7 @@ async function gpu(browser) {
       await expect.poll(async () => (await now()).frame).toBe(frame + i + 1);
       if (i % 4 === 3) await still();
     }
-    await page.waitForTimeout(300);
-    expect(await difference(page, pausedShot, await img.screenshot()), "a step moves it").toBeGreaterThan(0.25);
+    await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "a step moves it" }).toBeGreaterThan(0.25);
 
     // Dragged back, then to the window's end (where it froze at the pause):
     // that earlier frame's picture again, with the steps after it kept.
@@ -352,8 +365,8 @@ async function gpu(browser) {
     await page.keyboard.press("End");
     await expect.poll(async () => (await now()).frame).toBe(frame);
     expect((await now()).recorded.newest).toBe(frame + 12);
-    await page.waitForTimeout(400);
-    expect(await difference(page, pausedShot, await img.screenshot()), "the earlier picture").toBeLessThan(0.5);
+    // The picture follows the clock, later on a busy machine.
+    await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "the earlier picture" }).toBeLessThan(0.5);
     await still();
 
     // Resumed, it moves on.
@@ -459,9 +472,13 @@ async function extrapolate(browser) {
     await expect(button).toHaveClass(/peeking/, { timeout: 20_000 });
     expect((await clock(debugUrl)).program_revision).toBe(before.program_revision + 1);
     await expect(button).toHaveAttribute("aria-pressed", "false");
-    await page.waitForTimeout(700);
-    const strong = await img.screenshot();
-    const strongArc = await difference(page, plain, strong, arc);
+    // The peek lasts 1.5 s: its picture comes within it, later on a busy machine.
+    await page.waitForTimeout(400);
+    let strong, strongArc;
+    do {
+      strong = await img.screenshot();
+      strongArc = await difference(page, plain, strong, arc);
+    } while (strongArc < 2 && /peeking/.test(await button.getAttribute("class")));
     const changed = await difference(page, weak, strong, arc);
     await shot(page, "extrapolate-peek");
     // With APP_UI_SHOTS, the rest of the peek as frames (for a GIF).

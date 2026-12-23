@@ -183,6 +183,8 @@ async function folders(browser, width, height) {
     await expect(picker).toHaveAccessibleName("Project: games/counter");
 
     // Restarted with no -d where there is no project: the most recent opens.
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(0, { dir: null, cwd: empty, home, token: server.token });
     await reopen(page, server.url);
@@ -191,6 +193,8 @@ async function folders(browser, width, height) {
     await expect.poll(() => app.state.folder).toBe(join(repo, "games/counter"));
 
     // With nothing to open at all: no folder.
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(0, { dir: null, cwd: empty, token: server.token });
     await reopen(page, server.url);

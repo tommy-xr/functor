@@ -132,6 +132,8 @@ async function scopeView(browser, width, height) {
     await toggle.click();
     await panel.getByLabel("Project default").selectOption("project");
     await expect(level("The project's only")).toBeChecked();
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(server.port, { dir, fakeAgent: FIXTURE, home: server.home, token: server.token });
     seen = setups(server);
