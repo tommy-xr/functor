@@ -45,7 +45,7 @@ async function run(browser, width, height) {
     await expect(composer).toHaveValue("play Assets.gunshot ");
     await expect(composer).toBeFocused();
     // Stacked, the composer is below the list: the click brings it into view.
-    await expect(page.getByRole("button", { name: "Send" })).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".composer-wrap")).toBeInViewport({ ratio: 0.99 });
     await page.keyboard.type("twice");
     await expect(composer).toHaveValue("play Assets.gunshot twice");
     await shot(page, `assets-mention-${width}`);

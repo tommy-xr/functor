@@ -295,10 +295,3 @@ export function switchLine(sw: AgentSwitch | null): { to: string; task: string }
 export function withMention(draft: string, text: string): string {
   return `${draft}${draft === "" || /\s$/.test(draft) ? "" : " "}${text} `;
 }
-
-/** The draft once `sent` is accepted: an asset named meanwhile is kept without it; any other edit, whole. */
-export function afterSend(draft: string, sent: string): string {
-  if (draft === sent) return "";
-  const rest = draft.startsWith(sent) ? draft.slice(sent.length).trimStart() : "";
-  return /^Assets\.\w/.test(rest) ? rest : draft;
-}

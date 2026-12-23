@@ -11,7 +11,6 @@ import {
 } from "react";
 import type { Activity, AppState, Change, Decision, Destination, Harness, Item, PointedAt, Request, Routed, Scope, Task, Usage, VoiceInput } from "./generated/protocol";
 import {
-  afterSend,
   atBottom,
   clip,
   connectionLines,
@@ -299,7 +298,7 @@ export function ChatDock({
     // A new task becomes the current one in the core as it starts.
     if (pending.task !== null && pending.task !== accepted.task) return;
     setPending(null);
-    setDraft((d) => afterSend(d, pending.text));
+    setDraft((d) => (d === pending.text ? "" : d));
     pointing?.sent(pending.pins);
     setShownNotice(null);
     // Only a new acceptance settles a send.

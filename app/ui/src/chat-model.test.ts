@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  afterSend,
   applyItem,
   atBottom,
   clip,
@@ -241,11 +240,4 @@ test("a mention is added as its own word", () => {
   assert.equal(withMention("", "Assets.xbot"), "Assets.xbot ");
   assert.equal(withMention("make", "Assets.xbot"), "make Assets.xbot ");
   assert.equal(withMention("make ", "Assets.xbot"), "make Assets.xbot ");
-});
-
-test("an accepted message leaves the draft, not what was added or edited meanwhile", () => {
-  assert.equal(afterSend("play", "play"), "");
-  assert.equal(afterSend(withMention("play", "Assets.xbot"), "play"), "Assets.xbot ");
-  assert.equal(afterSend("playback", "play"), "playback");
-  assert.equal(afterSend("play louder", "play"), "play louder");
 });
