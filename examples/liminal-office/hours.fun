@@ -70,16 +70,15 @@ let clearing = 6.0
 let mistTop = 5.0
 let outInMist = (away: float, up: float): float =>
   Math.max(Math.smoothstep(0.0, clearing, away), Math.smoothstep(2.0, mistTop, up))
-// Where the mist lies for an eye `up` m over the street: at the street, or
-// `crouched` under an eye on lower ground (the island's shore, 16 m down),
-// where a base at the street would make it many times thicker. Crouching on
-// the street doesn't move it.
-let crouched = 1.0
-let mistBase = (up: float): float => Math.min(0.0, up - crouched)
+// Where the mist lies for `feet` that far over the street: at the street, or on
+// lower ground (the island's shore, 16 m down), where a base at the street
+// would make it many times thicker. The street's own few cm of dip don't move it.
+let dip = 0.25
+let mistBase = (feet: float): float => Math.min(0.0, feet + dip)
 // The fog for an eye that far `out`: total by `far`, the camera's far plane.
-let fogAt = (o: Outdoor, out: float, up: float, far: float): Fog.t =>
+let fogAt = (o: Outdoor, out: float, feet: float, far: float): Fog.t =>
   let m = mixMist(haze, o.mist, out) in
-  Fog.height(m.density, m.falloff, mistBase(up), o.fogNear, far, color(o.sky))
+  Fog.height(m.density, m.falloff, mistBase(feet), o.fogNear, far, color(o.sky))
 
 // On the island: the sun or moon and ambient island.mjs baked the ground's
 // colormaps with (a high sun), so live-lit props and buildings match it.
