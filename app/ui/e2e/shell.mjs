@@ -28,7 +28,7 @@ const printed = execFileSync(APP, [...APP_ARGS, "--headless", "--print", "-d", R
 const DEFAULT = printed.match(/^active: (.+)$/m)[1];
 const nameOf = (path) => path.split("/").pop();
 
-/** What the Explorer should list: functor.json and the loadable .fun/.funi modules. */
+/** What Files should list: functor.json and the loadable .fun/.funi modules. */
 function expectedFiles(path) {
   const dir = `${ROOT}${path}`;
   return readdirSync(dir)
@@ -50,7 +50,7 @@ async function run(browser, width, height) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   const titlebar = page.locator(".titlebar");
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
   const status = titlebar.locator("[class*='pill-session-']");
   try {
     // Without the launch's token (here, the printed URL's fragment) the page
@@ -68,7 +68,7 @@ async function run(browser, width, height) {
     await stranger.close();
 
     await page.goto(server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
 
     // The state arrives over the socket: project and branch in the title bar.
     await expect(titlebar).toContainText(nameOf(DEFAULT));
@@ -104,11 +104,11 @@ async function run(browser, width, height) {
     await shot(page, `explorer-${width}`);
 
     // Each rail item shows its pane.
-    for (const name of ["Tasks", "Devices", "Explorer"]) {
+    for (const name of ["Tasks", "Devices", "Files"]) {
       await openView(page, name);
       await expect(page.getByRole("complementary", { name })).toBeVisible();
       await expect(page.getByRole("navigation").getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
-      if (name !== "Explorer") await shot(page, `${name.toLowerCase()}-${width}`);
+      if (name !== "Files") await shot(page, `${name.toLowerCase()}-${width}`);
     }
 
     if (FUNCTOR) {
@@ -156,7 +156,7 @@ async function gameViewNoGpu(browser) {
   const note = page.getByTestId("game-note");
   try {
     await page.goto(server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect(gameHome(page)).toBeVisible();
     if (!FUNCTOR) {
       // Without a session the control only records the placement for the next start.
@@ -218,7 +218,7 @@ async function gameViewNoGpu(browser) {
     await page.keyboard.down("KeyD");
     await expect.poll(async () => (await sessionInput(debugUrl)).held_keys).toEqual(["D"]);
     // The list is hidden while playing, so not with the mouse.
-    await page.getByRole("complementary", { name: "Explorer", includeHidden: true }).getByRole("button", { name: "game.fun", exact: true, includeHidden: true }).evaluate((b) => b.click());
+    await page.getByRole("complementary", { name: "Files", includeHidden: true }).getByRole("button", { name: "game.fun", exact: true, includeHidden: true }).evaluate((b) => b.click());
     await expect.poll(async () => (await sessionInput(debugUrl)).held_keys).toEqual([]);
     await page.keyboard.up("KeyD");
     await page.getByRole("tab", { name: "Game", exact: true }).click();
@@ -269,7 +269,7 @@ async function brokenGame(browser) {
   const view = page.getByTestId("game-view");
   try {
     await page.goto(server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect(view.locator(".reason")).toContainText("expected an expression", { timeout: 60_000 });
     await expect(page.getByRole("button", { name: "Start game" })).toBeEnabled();
     writeFileSync(`${dir}/game.fun`, source);
@@ -322,7 +322,7 @@ async function gameViewGpu(browser) {
   };
   try {
     await page.goto(server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect(img).toBeVisible({ timeout: 60_000 });
     const debugUrl = app.state.session.status.debug_url;
     const port = Number(new URL(debugUrl).port);

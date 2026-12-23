@@ -21,7 +21,7 @@ import { choiceKey, chosenTask, currentTask, needsYou } from "./tasks-model";
 const VIEWS = ["explorer", "tasks", "devices"] as const;
 type View = (typeof VIEWS)[number];
 
-const VIEW_LABELS: Record<View, string> = { explorer: "Explorer", tasks: "Tasks", devices: "Devices" };
+const VIEW_LABELS: Record<View, string> = { explorer: "Files", tasks: "Tasks", devices: "Devices" };
 
 export function App() {
   const {
@@ -442,11 +442,12 @@ function Rail({ view, onSelect, waiting }: { view: View | null; onSelect: (v: Vi
         const badge = v === "tasks" && waiting > 0;
         const label = badge ? `${VIEW_LABELS[v]}, ${waiting} need${waiting === 1 ? "s" : ""} you` : VIEW_LABELS[v];
         return (
-          <button key={v} type="button" aria-label={label} title={label} aria-pressed={v === view} onClick={() => onSelect(v)}>
+          <button key={v} type="button" aria-label={label} title={badge ? label : undefined} aria-pressed={v === view} onClick={() => onSelect(v)}>
             <Icon name={v} />
+            <span>{VIEW_LABELS[v]}</span>
             {badge && (
               <span className="rail-badge" aria-hidden="true" data-testid="tasks-badge">
-                {waiting > 99 ? "99+" : waiting}
+                {waiting > 9 ? "9+" : waiting}
               </span>
             )}
           </button>
@@ -461,7 +462,7 @@ function ExplorerPane(props: FolderProps) {
   const openFile = (path: string, side: boolean) =>
     send({ type: "layout", op: { type: "open", view: { kind: "file", path }, target: { kind: side ? "side" : "focused" } } });
   return (
-    <aside className="pane explorer" aria-label="Explorer">
+    <aside className="pane explorer" aria-label="Files">
       <ProjectPicker {...props} />
       <section className="stack">
         <h2 id="files-heading" className="files-heading">

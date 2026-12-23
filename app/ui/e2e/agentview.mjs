@@ -68,7 +68,7 @@ async function setUp(browser, width, height, fakeAgent = FIXTURE) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   await page.goto(server.url);
-  await openView(page, "Explorer");
+  await openView(page, "Files");
   const dock = page.locator(".chat");
   const input = dock.getByLabel("Message the agent");
   await expect(input).toBeEnabled();

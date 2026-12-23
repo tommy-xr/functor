@@ -51,7 +51,7 @@ async function folders(browser, width, height) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   const titlebar = page.locator(".titlebar");
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
   const field = explorer.getByRole("textbox", { name: "Folder path" });
   // One control: the picker names the project; its menu switches, reopens, opens, creates.
   const picker = explorer.getByRole("button", { name: /^Project: / });
@@ -74,7 +74,7 @@ async function folders(browser, width, height) {
   };
   try {
     await page.goto(server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect(titlebar).toContainText("counter");
     await expect(picker).toHaveAccessibleName("Project: games/counter");
 
@@ -178,7 +178,7 @@ async function folders(browser, width, height) {
 
     // A reopened page shows the same workspace.
     await reopen(page, server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect(titlebar).toContainText("counter");
     await expect(picker).toHaveAccessibleName("Project: games/counter");
 
@@ -188,7 +188,7 @@ async function folders(browser, width, height) {
     await stopServer(server);
     server = await startServer(0, { dir: null, cwd: empty, home, token: server.token });
     await reopen(page, server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect(titlebar).toContainText("counter");
     await expect.poll(() => app.state.folder).toBe(join(repo, "games/counter"));
 
@@ -198,7 +198,7 @@ async function folders(browser, width, height) {
     await stopServer(server);
     server = await startServer(0, { dir: null, cwd: empty, token: server.token });
     await reopen(page, server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect(page.locator(".no-project")).toContainText("No folder open");
     await expect(picker).toHaveAccessibleName("Project: No folder open");
     // Open and new stay in reach from the sidebar too.

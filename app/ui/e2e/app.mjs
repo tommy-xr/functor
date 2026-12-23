@@ -200,10 +200,10 @@ export async function openView(page, name) {
   if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
 }
 
-/** Chooses `name` (a project, Open folder…, New project…) from the Explorer's project picker. */
+/** Chooses `name` (a project, Open folder…, New project…) from the Files view's project picker. */
 export async function chooseProject(page, name) {
-  await openView(page, "Explorer");
-  await page.getByRole("complementary", { name: "Explorer" }).getByRole("button", { name: /^Project: / }).click();
+  await openView(page, "Files");
+  await page.getByRole("complementary", { name: "Files" }).getByRole("button", { name: /^Project: / }).click();
   await page.getByRole("menu", { name: "Projects" }).getByRole("menuitem", { name, exact: true }).click();
 }
 
