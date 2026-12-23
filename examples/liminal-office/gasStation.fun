@@ -208,7 +208,9 @@ let markerScene = (tts: float): Scene.t =>
 type Placement = { name: string, x: float, y: float, z: float, yaw: float, sink: float }
 // The park town's (R), east of the block, its front to the town.
 let townStation: Placement = { name: "gas-east", x: 80.0, y: Exterior.street, z: -12.0, yaw: 90.0, sink: 0.0 }
-let all = [townStation]
+// The island's (islandLayout.fun), lifted as island.fun lifts the terrain.
+let islandStation: Placement = { IslandLayout.station with y: IslandLayout.station.y + Island.lift }
+let all = [townStation, islandStation]
 let models: Map<string, Model.t> = Map.fromList(all |> List.map((p) => (p.name, modelFor(p.sink))))
 
 let toWorld = (p: Placement, at: Vec3.t): Vec3.t =>

@@ -198,9 +198,9 @@ let viewsOf = (town: float): List<View> =>
 // The parks drawn and solid: the park town's, or the island's.
 let parksOf = (model): List<Parks.Placement> =>
   if model.island then Parks.islandParks else if model.town == Block.parkTown then Parks.townParks else []
-// The gas stations drawn and solid: the park town's.
+// The gas stations drawn and solid: the park town's, or the island's.
 let stationsOf = (model): List<GasStation.Placement> =>
-  if not model.island && model.town == Block.parkTown then [GasStation.townStation] else []
+  if model.island then [GasStation.islandStation] else if model.town == Block.parkTown then [GasStation.townStation] else []
 // Views 9 and 0 are in the block (or the grid you're in).
 let inBlock = (n: float): bool => n > 8.0
 

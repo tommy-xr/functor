@@ -27,6 +27,21 @@ expect edge |> List.all((e) => let (x, z) = e in
   Tests.fromPad(x, z) >= 10.0 && Math.abs(x - Block.centre) < Block.groundSize / 2.0 && Math.abs(z - Block.centre) < Block.groundSize / 2.0
   && (Parks.townParks |> List.all((p) => Parks.fromPark(p, x, z) >= 10.0)))
 
+// The island's is flat enough to sink 30 cm at most, clear of the trees and
+// rocks, of the parks, and of the island e2e's spots.
+let island = GasStation.islandStation
+expect island.sink > 0.0 && island.sink <= 0.3 && Math.mod(island.yaw, 90.0) == 0.0
+let clearBy = (m: float, spots: List<(float, float)>): bool => spots |> List.all((e) => let (x, z) = e in GasStation.fromPlot(island, x, z) >= m)
+expect clearBy(8.0, List.append(IslandLayout.trees |> List.map((t) => (t.x, t.z)), IslandLayout.rocks |> List.map((r) => (r.x, r.z))))
+expect clearBy(10.0, ParkTests.e2eSpots) && clearBy(20.0, Parks.islandParks |> List.map((p) => (p.x, p.z)))
+// The night map's pools are the lights game.fun lights it with, in order.
+expect List.length(IslandLayout.stationLamps) == List.length(GasStation.lights)
+expect IslandLayout.stationLamps |> List.zip(GasStation.lights) |> List.all((pair) =>
+  let (l, g) = pair in
+  let w = GasStation.toWorld(island, v(g.x, g.y, g.z)) in
+  Tests.toMm(l.x, Vec3.x(w)) && Tests.toMm(l.y, Vec3.y(w)) && Tests.toMm(l.z, Vec3.z(w))
+  && l.r == g.r && l.g == g.g && l.b == g.b && l.intensity == g.intensity && l.range == g.range)
+
 // One model: a draw per texture, its plain colours and its lit ones. The
 // budget is the headset's.
 let info = GasStation.models |> Map.get("gas-east") |> Option.map(Model.inspect)
