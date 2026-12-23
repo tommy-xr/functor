@@ -119,6 +119,8 @@ async function devicesView(browser, width, height) {
     const composer = page.getByLabel("Message the agent");
     await composer.click();
     const typing = composer.pressSequentially("make the cube spin faster please", { delay: 150 });
+    // Typing holds the prompt back, so the first key goes before the requests.
+    await expect(composer).not.toHaveValue("");
     const one = stub(server.link, tempDir("functor-stub-"), "Quest Pro", ["--once"]);
     await one.line("code ");
     const two = stub(server.link, tempDir("functor-stub-"), "Quest 2", ["--once"]);

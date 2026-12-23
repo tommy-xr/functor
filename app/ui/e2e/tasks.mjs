@@ -70,6 +70,8 @@ async function tasksView(browser, width, height) {
   const taskPage = page.getByTestId("task-page");
   /** Restarts the app on the same home with `fixture`, and opens the page again. */
   const restart = async (fixture) => {
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(server.port, {
       dir,

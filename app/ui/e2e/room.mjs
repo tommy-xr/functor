@@ -80,6 +80,8 @@ async function roomView(browser, width, height) {
     await shot(page, `agent-room-${width}`);
 
     // A restart: the window is remembered, so the next run's bar shows at once.
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(server.port, { dir, fakeAgent: `${FIXTURES}/room-filling.jsonl`, home: server.home, token: server.token });
     await reopen(page, server.url);

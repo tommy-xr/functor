@@ -57,6 +57,8 @@ async function agentsView(browser, width, height) {
     if (width === 1440) await shot(page, `agents-loop-${String(frame++).padStart(2, "0")}`);
   };
   const restart = async (fixture) => {
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(server.port, { dir, fakeAgent: `${FIXTURES}/${fixture}`, home: server.home, token: server.token });
     await reopen(page, server.url);
