@@ -64,13 +64,15 @@ let bollards = bollardSpots |> List.map((e) => let (x, z) = e in box(x, 0.1, z, 
 let bins = [box(-5.0, kerb, forecourt - 0.75, 0.42, 0.8, 0.42), box(5.0, kerb, forecourt + 0.75, 0.42, 0.8, 0.42)]
 let iceChest = box(-5.8, apron, shopFront - 0.65, 1.9, 1.75, 0.8)
 let shop = box(0.0, 0.0, shopFront + 4.0, 15.0, 4.1, 8.3)
+// Left at the pump, its door shut.
+let car: Cars.Parked = { x: 7.6, y: apron, z: forecourt + 1.4, yaw: 3.1, paint: 2.0 }
 let signAt = { x: -14.0, z: -9.0 }
 let signFoot = box(signAt.x, 0.0, signAt.z, 3.2, 0.4, 1.4)
 let signPosts = [-0.8, 0.8] |> List.map((dx) => box(signAt.x + dx, 0.0, signAt.z, 0.22, 4.0, 0.22))
 
 // What you'd bump into. The shop is shut: one box, glass and all.
 let solids: List<Parks.Turned> = List.flatten([
-  [slab, walk, shop, iceChest, signFoot], signPosts, posts, islands, bollards, bins,
+  [slab, walk, shop, iceChest, signFoot, Cars.solidOf(car)], signPosts, posts, islands, bollards, bins,
   pumpSpots |> List.map((e) => let (x, z) = e in pumpCase |> shift(x, kerb, z)),
 ])
 
@@ -158,7 +160,7 @@ let signScene: Scene.t = Scene.group([
 
 let still: Model.t = Model.fromScene(Scene.group([
   ground, canopy, shopScene, signScene,
-  painted(yellow, bollards), steel(c(0.05, 0.09, 0.2), bins),
+  Cars.sceneOf(car), painted(yellow, bollards), steel(c(0.05, 0.09, 0.2), bins),
   Scene.group(pumpSpots |> List.map((e) => let (x, z) = e in pump |> Scene.translate(v(x, kerb, z)))),
 ]))
 
@@ -171,7 +173,7 @@ let marks: Scene.t = Scene.group([
     let s = 0.9 + 1.7 * noise(300.0 + k) in
     laid([-7.3, -2.8, 2.8, 7.3] |> List.nth(Math.mod(k, 4.0)) |> Option.defaultValue(0.0), apron + 0.004 + 0.0005 * k, forecourt - 4.0 + 8.0 * noise(400.0 + k), s, s, k))),
   stains(Asset.texture("gas-shade.png"), List.append(
-    [laid(0.0, 0.135, shopFront - 0.4, 17.0, 1.4, 0.0), laid(iceChest.x, 0.137, iceChest.z - 0.1, 2.7, 1.6, 0.0)],
+    [laid(car.x, apron + 0.012, car.z, Cars.shadow.w, Cars.shadow.d, car.yaw), laid(0.0, 0.135, shopFront - 0.4, 17.0, 1.4, 0.0), laid(iceChest.x, 0.137, iceChest.z - 0.1, 2.7, 1.6, 0.0)],
     pumpSpots |> List.map((e) => let (x, z) = e in laid(x, kerb + 0.012, z, 1.3, 1.2, 0.0)))),
   stains(Asset.texture("gas-drip.png"), [-4.7, 4.7] |> List.map((x) => hung(x, 5.95, forecourt - 5.115, 9.4, 0.8))),
   Scene.quad() |> Scene.scaleXYZ(14.8, 2.5, 1.0) |> Scene.rotateY(180deg) |> Scene.reflection(c(0.9, 0.9, 1.0), 0.05) |> Scene.translate(v(0.0, 1.8, shopFront - 0.07)),

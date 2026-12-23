@@ -11,9 +11,10 @@ expect GasStation.solids |> List.all((b) =>
 let blocked = (x: float, z: float): bool => GasStation.solids |> List.any((b) =>
   b.y + b.h / 2.0 > 0.2 && Math.abs(x - b.x) < b.w / 2.0 + 0.35 && Math.abs(z - b.z) < b.d / 2.0 + 0.35)
 // You can walk straight in to the marker and on to the shop's front, and
-// drive a lane either side of each island.
+// drive every lane but the one with a car left in it.
 expect List.range(80.0) |> List.all((k) => not blocked(0.0, -12.0 + 0.18 * k))
-expect [-8.0, -2.5, 2.5, 8.0] |> List.all((x) => List.range(40.0) |> List.all((k) => not blocked(x, -12.0 + 0.3 * k)))
+expect blocked(GasStation.car.x, GasStation.car.z)
+expect [-8.0, -2.5, 2.5] |> List.all((x) => List.range(40.0) |> List.all((k) => not blocked(x, -12.0 + 0.3 * k)))
 expect blocked(5.0, GasStation.forecourt - 1.9) && blocked(0.0, GasStation.shopFront + 1.0)
 // The marker hangs at chest height, clear of the ground and the canopy.
 expect GasStation.markerAt.y - 0.75 - 0.12 > 0.5 && GasStation.markerAt.y + 0.75 + 0.12 < 5.0

@@ -88,7 +88,7 @@ write("gas-steel.png", 256, 256, (x, y, u, v) => {
 // each slab (one repeat).
 write("gas-concrete.png", 256, 256, (x, y, u, v) => {
   const pit = hash(x | 0, y | 0, 21) > 0.988 ? 0.14 : 0;
-  const crack = smooth(0.012, 0, Math.abs(fbm(u, v, 3, 22) - 0.5)) * 0.22;
+  const crack = smooth(0.012, 0, Math.abs(fbm(u, v, 3, 22) - 0.5)) * 0.10;
   const joint = Math.min(x, y, 256 - x, 256 - y) < 2 ? 0.45 : 0;
   const k = 0.62 + 0.36 * fbm(u, v, 4, 23) - Math.max(pit + crack, joint);
   return [k, k * 0.99, k * 0.95];
