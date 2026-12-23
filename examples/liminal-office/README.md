@@ -745,6 +745,17 @@ bay, and an EXIT at the lower one's east end.
   too); two glazed ridges; the anchor store's box; the lot (asphalt, bay
   lines, wheel stops, 12 lamp posts), instanced with the street side.
 
+- **Shoppers** (`mannequins.fun`, `shoppers.fun`): every one a shop
+  mannequin, bare and faceless. They ride down the barred escalator, lean on
+  the gallery rails looking into the court, sit one to a food court table but
+  for the one kept for you, stand in the fountain, and wait in a crowd, backs
+  to you, at the anchor store's dark door, which is named YOU. In each open
+  shop one holds out a hand, and the shops are called SKIN, FACES and HANDS.
+  Posters say SMILE, STAY and FIT IN; the floor plan by the way in says you
+  are in every room of it. They are not in the bake: one merged model a cell,
+  lit by a lamp to each place they stand (`Shoppers.lamps`) and one in the
+  court. `node examples/liminal-office/shoppers.mjs` draws the signs.
+
 Views in the mall: `1` the lot, `2` the court, `3` the south gallery, `4` the
 escalators' foot, `5` down into the court from the north gallery, `6` the
 food court, `7` into the electronics shop, `8` down the service corridor,

@@ -154,6 +154,8 @@ let ridges = [box(3.0, roof, 19.0, 23.0, roof + 0.7, 23.0), box(59.0, roof, 19.0
 let anchor = box(footprint.x1 + facade / 2.0, street0, 3.0, 94.0, 7.5, 39.0)
 let anchorSign = box(80.0, 4.6, 2.9, 90.0, 6.2, 3.0)
 let anchorNeon = box(80.0, 6.3, 2.88, 90.0, 6.38, 3.0)
+// Its name, on the plate.
+let anchorName: Scene.t = Scene.quad() |> Scene.scaleXYZ(4.2, 1.5, 1.0) |> Scene.rotateY(180deg) |> Scene.emissiveTexture(Asset.texture("mall-you.png")) |> Scene.translate(v(85.0, 5.4, 2.86))
 
 // The lot (the streetscape kit's): asphalt, three double rows of bays back
 // to back across a painted median, a wheel stop at the head of every bay,
@@ -219,7 +221,7 @@ let streetscapeProps = (s: Exterior.Street): Streetscape.Props =>
 
 // The kit's street side (facade, canopy, neon roofline, lamps, apron) in
 // split-face block under a metal fascia, the roof opened over the void, the
-// ridges and the anchor; the skylight's glazing and the lot's signs in the
+// ridges and the anchor; the skylight's glazing, the anchor's name and the lot's signs in the
 // window grid's place; then the streetscape.
 let blockWall = Finishes.on(Finishes.splitface, Building.rgb(168.0, 152.0, 128.0))
 let metalFascia = Finishes.on(Finishes.fascia, Building.rgb(92.0, 100.0, 108.0))
@@ -238,7 +240,7 @@ let street: Exterior.Street =
   let neon = List.append(s.neonBoxes, [anchorNeon]) in
   let kit = { s with streetBoxes: boxes, skinned: skinned, streetSide: Exterior.sideOf(boxes, skinned), extraBoxes: extras,
                      neonBoxes: neon, neonStrips: Scene.group(neon |> List.map(Exterior.slabOf)),
-                     grid: Option.Some({ night: Scene.group([roofGlass.night, lotDressing.night]), day: Scene.group([roofGlass.day, lotDressing.day]) }) } in
+                     grid: Option.Some({ night: Scene.group([roofGlass.night, lotDressing.night, anchorName]), day: Scene.group([roofGlass.day, lotDressing.day, anchorName]) }) } in
   // The fascia caps the parapet above the roofline's neon.
   let trimmed = Facade.trimmed(kit, { plain: [], skinned: Facade.clad(metalFascia, Facade.cornice(layout, 0.15, 0.6)), fine: [] }) in
   Streetscape.dressed(trimmed, streetscapeProps(trimmed))

@@ -66,6 +66,22 @@ let pointLights = (o: Hours.Outdoor, c: Block.Copy): List<(Vec3.t, Light.t)> =>
   streetLights(c) |> List.map((s) =>
     (s.at, Light.point(s.at, Color.rgb(s.r, s.g, s.b), if s.switched then s.intensity * o.lamps else s.intensity, s.range)
              |> Light.baked))
+// What lights a mall's shoppers, wherever it stands: a lamp in the court,
+// which holds its slot, and those of the level the eye is on. They come up as
+// you near the mall. Past its entrance, its street lights give up their slots.
+let mallReach = 6.0
+let shopperLights = (c: Block.Copy, eye: Vec3.t, lamps: List<Kit.Lamp>): List<(Vec3.t, Light.t)> =>
+  let near = 1.0 - Block.fromFootprint(MallLayout.footprint, Block.toLocal(c, eye)) / mallReach in
+  if c.archetype != "mall" || near <= 0.0 then [] else lamps |> List.map((l) =>
+    let at = Block.toWorld(c, v(l.x, l.y, l.z)) in (at, Light.point(at, Color.rgb(l.r, l.g, l.b), l.intensity * near, l.range) |> Light.baked))
+let courtLight = (eye: Vec3.t, copies: List<Block.Copy>): List<Light.t> =>
+  copies |> List.concatMap((c) => shopperLights(c, eye, [Shoppers.courtLamp])) |> List.map((e) => let (_, light) = e in light)
+let copyLights = (o: Hours.Outdoor, eye: Vec3.t, c: Block.Copy): List<(Vec3.t, Light.t)> =>
+  let at = Block.toLocal(c, eye) in
+  let level = if Vec3.y(at) > MallLayout.storey then 1.0 else 0.0 in
+  let within = c.archetype == "mall" && Vec3.z(at) > MallLayout.court.z0 && Block.fromFootprint(MallLayout.footprint, at) == 0.0 in
+  List.append(shopperLights(c, eye, Shoppers.lamps |> List.filter((e) => let (on, _) = e in on == level) |> List.map((e) => let (_, l) = e in l)),
+    if within then [] else pointLights(o, c))
 // The flashlight (none, or one spot) goes third: the island's colormap
 // terrain is lit only by the first unbaked spot within the first 8 lights,
 // so it takes a point light's slot rather than queue behind them.
@@ -484,7 +500,8 @@ let physics = (model) =>
     else [Block.townAt(model.town).groundBody],
     model.solid |> List.map((id) =>
       let c = Block.copyIn(Block.townAt(model.town), id) in
-      Physics.memo(c.name, { copy: c, broken: brokenIn(model, c.name) }, (s: Solid) => List.append(Block.bodiesOf(s.copy), Glass.bodiesOf(s.copy, s.broken)))),
+      Physics.memo(c.name, { copy: c, broken: brokenIn(model, c.name) }, (s: Solid) => List.flatten([Block.bodiesOf(s.copy), Glass.bodiesOf(s.copy, s.broken),
+        if s.copy.archetype == "mall" then Block.bodiesFrom(s.copy, Shoppers.colliders) else []]))),
     model.debris |> List.concatMap((g) => g.bodies |> List.map(Debris.declare)),
     // A broken window's copy has a group while it is solid.
     model.broken |> List.filter((w) => model.debris |> List.any((g) => g.copy == w.copy)) |> List.map((w) => Glass.volumeOf(w.draft)),
@@ -509,7 +526,8 @@ let copyScene = (look: CopyLook): Scene.t =>
   let interiorScene =
     if not look.active then Scene.group([])
     else Scene.cells(a.level, Scene.group(List.flatten([if look.day then a.day else a.night, glass.inside,
-                                                        [Debris.ofCopy(look.copy, a.layout, a.name, look.day, look.loose)]]))) in
+                                                        [Debris.ofCopy(look.copy, a.layout, a.name, look.day, look.loose)],
+                                                        if a.name == "mall" then [Shoppers.scene] else []]))) in
   let outside = if List.isEmpty(look.broken) then glass.outside else Glass.outsideWithout(a.name, a.layout, look.broken) in
   Block.sceneOf(look.copy, Scene.group([Exterior.exteriorAt(a.street, look.neon, look.lamps, look.day), interiorScene, outside]))
 // The copy named `name`'s loose debris, by candidate tag. Read in `tick`,
@@ -576,7 +594,7 @@ let draw = (model, tts: float) =>
   let nearby = Block.near(town, town.lightReach, eye) in
   let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
-  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines)])), eye, List.append(Kit.liveNear(o.lamps, tts, sites, eye), flashlight)) in
+  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => copyLights(o, eye, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines)])), eye, List.flatten([flashlight, courtLight(eye, near), Kit.liveNear(o.lamps, tts, sites, eye)])) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
     |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), p.y - centreAboveFeet, far))
     |> Frame.withSkyGradient(Hours.color(o.zenith))
