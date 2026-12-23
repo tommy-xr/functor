@@ -439,8 +439,8 @@ the land. `island.mjs` places them last, each clear of the highest ground
 under it, so nothing else moves. Each turns and bobs on its own clock, a pure
 function of `tts`. They are a backdrop: no colliders.
 
-They are one mesh (stone and its unlit light, under 5,000 triangles), instanced:
-two draws however many show. Those past the fog aren't drawn.
+They share one mesh (stone and its unlit light, under 5,000 triangles): two
+draws for each that shows. Those past the fog aren't drawn.
 
 ## The house
 

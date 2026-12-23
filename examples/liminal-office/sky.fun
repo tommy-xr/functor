@@ -1,6 +1,6 @@
 // Pyramids hung upside down in the sky over the island: a backdrop, out of
 // reach, so no colliders. island.mjs places them (`IslandLayout.sky`); each
-// turns and bobs on its own clock. One mesh, instanced: two draws in all, the
+// turns and bobs on its own clock. They share one mesh, two draws each: the
 // stone and its light.
 
 let v = Vec3.make
