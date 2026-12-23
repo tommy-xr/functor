@@ -8,6 +8,7 @@
 //! via `tokio::spawn`, so `run` must be invoked from within a tokio runtime
 //! context.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -26,6 +27,7 @@ use glow::*;
 
 use crate::failure_recorder::FailureRecorder;
 use crate::game::Game;
+use functor_runtime_common::play_test::Picture;
 use functor_runtime_common::frame_stream::{FrameTapOwner, StreamFrame};
 use functor_runtime_common::FramePacer;
 use functor_runtime_common::frame_telemetry::{us, FrameRecord, FrameTelemetry};
@@ -898,6 +900,11 @@ pub struct Args {
     /// `functor export --views` runs a generated entry), never a flag.
     #[arg(skip)]
     pub entry_source: Option<String>,
+
+    /// Draw a play-test's failure and write its GIF and PNG here (a path
+    /// without extension), then exit. Set by [`write_failure`], never a flag.
+    #[arg(skip)]
+    failure: Option<(Picture, PathBuf)>,
 
     /// Capture relative mouse input and route it to the Functor Lang hooks.
     /// The Functor CLI derives this from functor.json's `mouseCapture`.
@@ -2236,6 +2243,14 @@ fn run_headless(
 /// `functor-runner` binary satisfied both via `#[tokio::main]` on `main`; the
 /// `functor` CLI satisfies both by calling this from its own `#[tokio::main]`
 /// main future (which `block_on` drives on the main thread).
+/// Draw a play-test's failure in a hidden window and write `<path>.gif` and
+/// `.png`. `entry` is the game's file, beside its assets. With no GL display
+/// this can abort the process.
+pub fn write_failure(entry: &str, picture: Picture, path: PathBuf) {
+    let argv = ["functor", "--game-path", entry, "--replay", "--hidden", "--capture-size", "1280x720"];
+    run(Args { failure: Some((picture, path)), ..Args::parse_from(argv) });
+}
+
 pub fn run(args: Args) {
     // Before the game loads: its top level may read them.
     functor_runtime_common::functor_lang_prelude::launch::set_args(args.launch_args.clone());
@@ -2255,6 +2270,7 @@ pub fn run(args: Args) {
         std::process::exit(1);
     }
     let replay = args.replay;
+    let failure = args.failure.clone();
     let mirror = args.mirror.clone().map(|url| (url, args.mirror_fps));
     let role = functor_runtime_common::functor_lang_producer::EntryRole::from_parts(
         &args.entry_module,
@@ -2278,6 +2294,8 @@ pub fn run(args: Args) {
     let make_game = move || -> Box<dyn Game> {
         if let Some((url, fps)) = &mirror {
             Box::new(mirror_game::MirrorGame::create(url, *fps))
+        } else if let Some((picture, _)) = failure {
+            Box::new(replay_game::ReplayGame::of_failure(picture.frames))
         } else if replay {
             Box::new(replay_game::ReplayGame::create(game_path.as_str()))
         } else if load_first {
@@ -2838,6 +2856,7 @@ Escape releases while captured"
         let mut fused_room_mirror = functor_runtime_common::sim_driver::FusedRoomMirror::default();
         // A dev run's failures: a scripted, replayed or mirrored one draws
         // what its caller asked for.
+        let mut failure_started = false;
         let mut failure_recorder = FailureRecorder::new(
             !scripted && !args.replay && args.replay_input.is_none() && args.mirror.is_none(),
         );
@@ -4703,6 +4722,19 @@ Escape again to quit"
             let assets_busy = || {
                 functor_runtime_common::sim_driver::assets_busy(&pushed_progress, &asset_cache.progress())
             };
+            // Once each of the failure's frames has been drawn and its assets
+            // have loaded (or have had long enough), record it.
+            if let Some((picture, path)) = &args.failure {
+                if !failure_started {
+                    let shown = time.tts * 60.0 > picture.frames.len() as f32 + 10.0;
+                    if (shown && !assets_busy()) || elapsed_time > 20.0 {
+                        failure_started = true;
+                        failure_recorder.record(picture, path.clone(), &mut sim);
+                    }
+                } else if failure_recorder.is_idle() {
+                    window.set_should_close(true);
+                }
+            }
             // A paused hidden session whose picture nothing is changing: its
             // frame waits below instead of being redrawn at 60 Hz.
             let quiet = hidden_pacer.is_some()

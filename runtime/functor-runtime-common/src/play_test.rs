@@ -15,11 +15,14 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
 use crate::asset::pipelines::HeightmapData;
+use crate::failure_caption::FailureDetails;
+use crate::failure_gif::frames_shown;
 use crate::functor_lang_game_embedded::{FunctorLangEmbeddedGame, NativePlatform};
 use crate::functor_lang_prelude::{EffectRunner, EffectValue, FakeEffects, RealEffects};
 use crate::functor_lang_producer::EntryRole;
@@ -27,7 +30,7 @@ use crate::game_clock::FIXED_DT;
 use crate::protocol::GameProducer;
 use crate::input::{apply_key_transition_to_snapshot, apply_mouse_transition_to_snapshot};
 use crate::timetravel::fuzz::{catch_panic, keys_read, mentions, Rng};
-use crate::{FrameTime, GameClock, InputEdges, InputSnapshot, Key, MouseButton};
+use crate::{Frame, FrameTime, GameClock, InputEdges, InputSnapshot, Key, MouseButton};
 
 /// Steps per game: 30 seconds of play.
 pub const STEPS: u32 = 1800;
@@ -306,23 +309,50 @@ impl EffectRunner for PlayEffects {
 /// (the physics world, memo tables) start clean. The first failure, if any;
 /// `Err` if the program or its terrain doesn't load.
 pub fn play(game: &Game, seed: u64, acts: &[Act], steps: u32) -> Result<Option<Failure>, String> {
+    let step = AtomicU32::new(0);
+    on_own_thread(|| Player::new(game, seed)?.play(acts, steps, &step))?.unwrap_or_else(|panic| {
+        let message = format!("the engine panicked: {panic}");
+        Ok(Some(Failure { step: step.load(Ordering::Relaxed), kind: Kind::Panic(panic), message }))
+    })
+}
+
+/// `run`'s result on a fresh thread, or its panic; `Err` if none can start.
+fn on_own_thread<T: Send>(run: impl FnOnce() -> T + Send) -> Result<Result<T, String>, String> {
     std::thread::scope(|scope| {
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             // Deep game programs recurse further than the default 2 MiB.
             .stack_size(64 << 20)
             .spawn_scoped(scope, || {
                 // One failing input is replayed many times over.
                 let _mute = functor_lang::suppress_trace();
-                let step = Cell::new(0);
-                catch_panic(|| Player::new(game, seed)?.play(acts, steps, &step)).unwrap_or_else(|panic| {
-                    let message = format!("the engine panicked: {panic}");
-                    Ok(Some(Failure { step: step.get(), kind: Kind::Panic(panic), message }))
-                })
+                catch_panic(run)
             })
-            .map_err(|e| format!("cannot start a play-test: {e}"))?
-            .join()
-            .expect("the run thread catches its panics")
+            .map_err(|e| format!("cannot start a play-test: {e}"))?;
+        Ok(thread.join().expect("the run thread catches its panics"))
     })
+}
+
+/// What a failure's GIF shows.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub heading: String,
+    pub message: String,
+    pub details: FailureDetails,
+    /// Every third step's frame up to the failure, oldest first: the last two
+    /// seconds.
+    pub frames: Vec<(Frame, FrameTime)>,
+}
+
+/// Play `acts` again to their failure, for its picture; `None` if they don't
+/// fail.
+pub fn picture(game: &Game, seed: u64, acts: &[Act]) -> Result<Option<Picture>, String> {
+    let step = AtomicU32::new(0);
+    on_own_thread(|| {
+        let mut player = Player::new(game, seed)?;
+        let Some(failure) = player.play(acts, STEPS, &step)? else { return Ok(None) };
+        Ok(Some(player.picture(failure)))
+    })?
+    .unwrap_or_else(|panic| Err(format!("the engine panicked: {panic}")))
 }
 
 /// Something the game waits on.
@@ -386,11 +416,11 @@ impl<'a> Player<'a> {
     }
 
     /// `at` follows the step being played.
-    fn play(&mut self, acts: &[Act], steps: u32, at: &Cell<u32>) -> Result<Option<Failure>, String> {
+    fn play(&mut self, acts: &[Act], steps: u32, at: &AtomicU32) -> Result<Option<Failure>, String> {
         // A shell's bootstrap: a zero-delta first frame.
         self.tick(0.0);
         for step in 0..=steps {
-            at.set(step);
+            at.store(step, Ordering::Relaxed);
             if step > 0 {
                 self.deliver(step);
                 self.feed(acts, step);
@@ -407,6 +437,24 @@ impl<'a> Player<'a> {
             self.load_terrain()?;
         }
         Ok(None)
+    }
+
+    /// The recorded steps up to `failure`, which just ended the run.
+    fn picture(&self, failure: Failure) -> Picture {
+        let (oldest, newest) = self.game.scene_frame_range().unwrap_or_default();
+        let mut picks = frames_shown(newest, oldest);
+        picks.reverse();
+        let recorded = self.game.recorded_frames(&picks);
+        let (what, details) = match failure.kind {
+            Kind::Invariant(_) => ("INVARIANT FAILED", self.game.failure_details(newest)),
+            _ => ("ERROR", FailureDetails::default()),
+        };
+        Picture {
+            heading: format!("{what} AT STEP {}", failure.step),
+            message: failure.message,
+            details,
+            frames: recorded.into_iter().rev().map(|(_, frame, time)| (frame, time)).collect(),
+        }
     }
 
     /// Give physics the heightmaps it asked for, for the next step on.

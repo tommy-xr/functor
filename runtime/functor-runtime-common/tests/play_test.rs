@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use functor_runtime_common::functor_lang_producer::EntryRole;
-use functor_runtime_common::play_test::{play, search, shrink, Act, Found, Game, Input, Kind};
+use functor_runtime_common::play_test::{picture, play, search, shrink, Act, Found, Game, Input, Kind};
 use functor_runtime_common::storage::{set_project_reader, ProjectReadError, ProjectReader};
 use functor_runtime_common::{Key, MouseButton};
 
@@ -17,7 +17,7 @@ static PLAYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn find(source: &str, games: u64) -> (Game, Option<Found>) {
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    let sources = vec![("game.fun".to_string(), format!("{source}{DRAW}"))];
+    let sources = vec![("game.fun".to_string(), if source.contains("let draw") { source.to_string() } else { format!("{source}{DRAW}") })];
     let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
     let found = search(&game, games).expect("plays");
     let found = found.map(|found| shrink(&game, found));
@@ -232,6 +232,29 @@ let invariant = (m) => m <= 5.0",
         3,
     );
     assert!(found.is_none(), "{found:?}");
+}
+
+#[test]
+fn a_failures_picture_is_the_steps_up_to_it() {
+    let (game, found) = find(
+        "let init = { x: 0.0 }
+let input = (m, key, isDown) => if isDown && key == Key.D && m.x > 0.1 then { m with x: m.x + 100.0 } else m
+let tick = (m, dt, tts) => { m with x: m.x + dt }
+let invariant = (m) => m.x < 100.0
+let draw = (m, tts) => Frame.create(
+  Camera3D.lookAt(Vec3.make(m.x, 0.0, -9.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())",
+        20,
+    );
+    let found = found.expect("found");
+    let step = found.failure.step;
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let drawn = picture(&game, found.game, &found.acts).expect("plays").expect("fails");
+    assert_eq!(drawn.heading, format!("INVARIANT FAILED AT STEP {step}"));
+    assert!(drawn.details.changed[0].starts_with("x: "), "{:?}", drawn.details);
+    let eyes: Vec<f32> = drawn.frames.iter().map(|(frame, _)| frame.camera.eye[0]).collect();
+    assert!(eyes.len() > 1 && eyes.is_sorted(), "oldest first: {eyes:?}");
+    assert!(*eyes.last().unwrap() >= 100.0, "ends on the failure: {eyes:?}");
+    assert!(picture(&game, found.game, &[]).expect("plays").is_none(), "nothing fails");
 }
 
 #[test]

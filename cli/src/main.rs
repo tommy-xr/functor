@@ -152,7 +152,7 @@ enum Command {
         /// Then play the game headlessly with random input (the keys and
         /// mouse it reads), until its `invariant` fails or an entry point
         /// raises an error. A failure prints the shortest input found that
-        /// causes it. The same games are played every time.
+        /// causes it, and writes a GIF of the steps up to it. The same games are played every time.
         #[arg(long)]
         play: bool,
         /// Games to play, of 30 seconds each.
@@ -162,6 +162,10 @@ enum Command {
         /// random input: does it still fail?
         #[arg(long, value_name = "FILE", requires = "play", conflicts_with = "games")]
         replay: Option<PathBuf>,
+        /// Only draw the replay's failure, to this path plus `.gif` and
+        /// `.png`: how a failure's GIF is made, in a process of its own.
+        #[arg(long, hide = true, requires = "replay")]
+        gif: Option<PathBuf>,
     },
     /// Fuzz time travel headlessly (no GPU): seeded random play, pause,
     /// step, seek, rewind, in-memory hot reload and replay over the entry,
@@ -731,7 +735,7 @@ async fn run(args: &Args) -> io::Result<()> {
             }
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
-            Command::Test { play, games, replay } => {
+            Command::Test { play, games, replay, gif } => {
                 // Playing, like fuzzing, never writes the project or goes online.
                 let loaded = match play {
                     true => project.build_without_refresh(&working_directory_str, false)?,
@@ -747,7 +751,8 @@ async fn run(args: &Args) -> io::Result<()> {
                         &working_directory_str,
                         *games,
                         replay.as_deref(),
-                        &repro_command(args, &working_directory_str),
+                        gif.as_deref(),
+                        &project_flags(args, &working_directory_str),
                     ),
                     false => Ok(()),
                 }
@@ -1016,14 +1021,20 @@ fn quote(s: &str) -> String {
 /// `functor -d DIR [--entry E] [--mount M]…`: the prefix that re-runs this
 /// project the same way.
 fn repro_command(args: &Args, working_directory: &str) -> String {
-    let mut line = format!("functor -d {}", quote(working_directory));
-    if let Some(entry) = &args.entry {
-        line += &format!(" --entry {}", quote(entry));
-    }
-    for mount in &args.mounts {
-        line += &format!(" --mount {}", quote(mount));
-    }
-    line
+    command_line(&project_flags(args, working_directory))
+}
+
+/// `functor <flags>` for a shell, each flag's value quoted.
+fn command_line(flags: &[(&str, String)]) -> String {
+    let flags = flags.iter().map(|(flag, value)| format!(" {flag} {}", quote(value)));
+    format!("functor{}", flags.collect::<String>())
+}
+
+/// The flags that select this project again, with their values.
+fn project_flags(args: &Args, working_directory: &str) -> Vec<(&'static str, String)> {
+    let entry = args.entry.iter().map(|entry| ("--entry", entry.clone()));
+    let mounts = args.mounts.iter().map(|mount| ("--mount", mount.clone()));
+    std::iter::once(("-d", working_directory.to_string())).chain(entry).chain(mounts).collect()
 }
 
 fn command_env(command: &Command) -> Option<String> {

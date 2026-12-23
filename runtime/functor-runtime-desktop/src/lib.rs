@@ -56,7 +56,7 @@ mod background;
 mod xreal;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use run::{run, Args};
+pub use run::{run, write_failure, Args};
 
 // The remote-asset fetcher install, re-exported for the end-to-end test in
 // tests/remote_assets.rs (the run loops install it themselves).

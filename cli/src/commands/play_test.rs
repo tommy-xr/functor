@@ -3,24 +3,32 @@
 
 use std::io::{Error, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use functor_runtime_common::failure_gif;
 use functor_runtime_common::play_test::{self, Found, Game, Replay, STEPS};
 
 use super::functor_lang_project::{read_project_files, FunctorLangProject};
-use crate::quote;
+use crate::{command_line, quote};
 use crate::output::{emit, Event, Severity};
 
+/// Longer than a failure takes to draw, slow assets included.
+const DRAW_WITHIN: Duration = Duration::from_secs(60);
+
 /// Play `games` games of the selected entry, or the one in the file `replay`;
-/// `Err` (exit 1) on a failure, after printing it, the input that causes it
-/// and how to replay it. `command` is `functor -d … --entry …`.
+/// `Err` (exit 1) on a failure, after printing it, the input that causes it,
+/// how to replay it and its GIF. `flags` select the project again. With `gif`,
+/// only draw the replay's.
 pub fn execute(
     project: &FunctorLangProject,
     working_directory: &str,
     games: u64,
     replay: Option<&Path>,
-    command: &str,
+    gif: Option<&Path>,
+    flags: &[(&str, String)],
 ) -> Result<(), Error> {
+    let replay_file = replay;
     let replay = match replay {
         Some(path) => {
             let explain = |e: String| Error::other(format!("{}: {e}", path.display()));
@@ -31,6 +39,15 @@ pub fn execute(
     };
     let sources = read_project_files(&project.entry_path(working_directory)?)?;
     let game = Game::load(sources, project.entry_role()).map_err(Error::other)?;
+    if let (Some(gif), Some(Replay { game: seed, acts, .. })) = (gif, &replay) {
+        let picture = play_test::picture(&game, *seed, acts).map_err(Error::other)?;
+        let picture = picture.ok_or_else(|| Error::other("the replay no longer fails"))?;
+        let gif = std::env::current_dir()?.join(gif);
+        // Assets resolve from the project, as in `run native`.
+        std::env::set_current_dir(working_directory)?;
+        functor_runtime_desktop::write_failure(&project.entry, picture, gif);
+        return Ok(());
+    }
     let info = |message: String| emit(Event::Info { message });
     match &replay {
         Some(replay) => info(format!("replaying game {}, which failed at step {}", replay.game, replay.step)),
@@ -69,11 +86,15 @@ pub fn execute(
         acts => acts.iter().map(|act| format!("\n    {act}")).collect(),
     };
     let mut message = format!("at step {}: {}\n  input:{input}", found.failure.step, found.failure.message);
-    if replay.is_none() {
-        message += &match save(&found) {
-            Ok(path) => format!("\n  replay: {command} test --play --replay {}", quote(&path.display().to_string())),
-            Err(error) => format!("\n  no replay file: {error}"),
-        };
+    let saved = match replay_file {
+        Some(path) => Ok(path.to_path_buf()),
+        None => save(&found).inspect(|path| {
+            let file = quote(&path.display().to_string());
+            message += &format!("\n  replay: {} test --play --replay {file}", command_line(flags));
+        }),
+    };
+    if let Err(error) = &saved {
+        message += &format!("\n  no replay file: {error}");
     }
     emit(Event::Diagnostic {
         severity: Severity::Error,
@@ -83,11 +104,51 @@ pub fn execute(
         message,
         source_line: None,
     });
+    if let Ok(file) = saved {
+        match draw(&file, flags) {
+            Ok(path) => emit(Event::CaptureWritten { path: path.display().to_string() }),
+            Err(error) => info(format!("no GIF of it: {error}")),
+        }
+    }
     Err(Error::other(match replay {
         // Perhaps not the failure it was written for: an edit moves positions.
         Some(_) => "the replay fails".to_string(),
         None => format!("play-testing failed in game {}", found.game),
     }))
+}
+
+/// Draw the failure `replay` reaches, in a process of its own: with no GL
+/// display the windowing library aborts. The GIF's path.
+fn draw(replay: &Path, flags: &[(&str, String)]) -> Result<PathBuf, Error> {
+    let name = replay.file_stem().unwrap_or_default().to_string_lossy();
+    let dir = failure_gif::default_dir("play");
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(flags.iter().flat_map(|(flag, value)| [flag, value.as_str()]))
+        .args(["test", "--play", "--replay"])
+        .arg(replay)
+        .arg("--gif")
+        .arg(dir.join(&*name))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + DRAW_WITHIN;
+    let drawn = loop {
+        if let Some(status) = child.try_wait()? {
+            break status.success();
+        }
+        if Instant::now() > deadline {
+            child.kill()?;
+            child.wait()?;
+            return Err(Error::other("drawing it took too long"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let gif = dir.join(format!("{name}.gif"));
+    match drawn && gif.exists() {
+        true => Ok(gif),
+        false => Err(Error::other("drawing it needs a display")),
+    }
 }
 
 /// Write the failure's replay file, outside the project, as a dev run's

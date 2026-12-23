@@ -1215,6 +1215,21 @@ impl GameProducer for FunctorLangEmbeddedGame {
         self.recorder.current_scene_frame_tts()
     }
 
+    fn failure_details(&self, frame: u64) -> crate::failure_caption::FailureDetails {
+        crate::functor_lang_producer::failure_details(&self.recorder, &self.reporter, frame)
+    }
+
+    fn recorded_frames(&self, picks: &[u64]) -> Vec<(u64, Frame, FrameTime)> {
+        crate::functor_lang_producer::recorded_frames(
+            &self.session,
+            &self.names,
+            &self.recorder,
+            &self.physics_rt,
+            self.has_physics,
+            picks,
+        )
+    }
+
     /// Backward-trailing (docs/time-travel.md T6e) — delegated to the shared
     /// producer body (`functor_lang_producer::history_frames`), identical to
     /// the other producers.

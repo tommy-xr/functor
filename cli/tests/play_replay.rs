@@ -1,5 +1,6 @@
 //! `functor test --play` through the real binary: a failure's replay command
-//! fails while the bug is there, and passes once it is fixed.
+//! fails while the bug is there, and passes once it is fixed; its GIF is drawn
+//! where there is a display.
 
 use std::path::Path;
 use std::process::Command;
@@ -39,6 +40,10 @@ fn a_failure_replays_until_it_is_fixed() {
     assert!(!passed, "{text}");
     let (_, file) = text.split_once("-d 'game' test --play --replay '").expect(&text);
     let written = Path::new(file.split_once('\'').unwrap().0);
+    // A machine with no display says so instead.
+    let gif = Path::new(written).with_extension("gif");
+    assert_eq!(gif.exists(), !text.contains("no GIF of it"), "{text}");
+    assert_eq!(gif.exists(), text.contains(gif.to_str().unwrap()), "{text}");
     // Kept beside the project, and named from where the command runs.
     std::fs::rename(written, dir.path().join("kept.json")).unwrap();
 
