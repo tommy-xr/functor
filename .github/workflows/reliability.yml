@@ -226,14 +226,11 @@ jobs:
   e2e-headless:
     needs: gate
     if: needs.gate.outputs.run_e2e_headless == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # macOS runners are the scarcest and priciest concurrency GitHub gives us.
-      # Without a cap, 10-25 legs claim the whole macOS allowance and stall
-      # every other PR's e2e job behind this opt-in run. Capped, a reliability
-      # run takes longer in wall-clock but stops being a denial of service.
+      # Capped so 10-25 legs don't take the runners every other PR waits on.
       max-parallel: 5
       matrix:
         iteration: ${{ fromJSON(needs.gate.outputs.iterations) }}
@@ -248,6 +245,23 @@ jobs:
 
       - name: Install wasm-pack
         run: npm install -g wasm-pack
+
+      # The runtime links GLFW, GL and ALSA even with --headless.
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxi-dev \
+            libgl1-mesa-dev \
+            libglu1-mesa-dev \
+            libglfw3 \
+            libglfw3-dev \
+            libasound2-dev \
+            libfontconfig-dev
 
       # DELIBERATE DEVIATION from the mirrored source — see the note in the
       # wasm-smoke job above. Restore only; never save from a matrix leg.
