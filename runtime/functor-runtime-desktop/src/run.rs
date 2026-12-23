@@ -1366,7 +1366,7 @@ fn leaves_picture(req: &debug_server::DebugRequest) -> bool {
     matches!(
         req,
         Capture(_)
-            | Stream(_)
+            | Stream(..)
             | State(..)
             | Scene(_)
             | Mirror(_)
@@ -1516,7 +1516,7 @@ fn service_debug_request(
             let _ = resp.send(capture());
         }
         // The windowed loop answers this itself, so only headless gets here.
-        debug_server::DebugRequest::Stream(resp) => {
+        debug_server::DebugRequest::Stream(_, resp) => {
             let _ = resp.send(Err("streaming is unavailable in --headless mode".to_string()));
         }
         debug_server::DebugRequest::Frames(last, resp) => {
@@ -4842,12 +4842,12 @@ Escape again to quit"
                                 }));
                                 continue;
                             }
-                            debug_server::DebugRequest::Stream(resp) => {
+                            debug_server::DebugRequest::Stream(params, resp) => {
                                 // A new client gets this frame, even from a
-                                // tap that has it (it would skip it as stale).
+                                // tap that has it, at a size that covers it.
                                 streamed = false;
                                 let tap = stream_tap.get_or_insert_with(Default::default);
-                                let _ = resp.send(Ok(tap.share()));
+                                let _ = resp.send(Ok(tap.join(&params)));
                                 continue;
                             }
                             req => req,
@@ -4957,16 +4957,18 @@ Escape again to quit"
                 }
                 // `GET /stream`: read back only a frame a client asked for (same
                 // point as `/capture`), once; its connection thread encodes it.
-                if let Some(tap) = stream_tap.as_ref().filter(|tap| !streamed && tap.take_request()) {
-                    match functor_runtime_common::frame_capture::read_bound_framebuffer_rgba(
+                if let Some(tap) = stream_tap.as_ref().filter(|tap| !streamed && fb_width > 0 && fb_height > 0 && tap.take_request()) {
+                    let full = (fb_width as u32, fb_height as u32);
+                    let (width, height) = tap.readback_size(full.0, full.1);
+                    match functor_runtime_common::frame_capture::read_bound_framebuffer_scaled(
                         &gl,
-                        fb_width as u32,
-                        fb_height as u32,
+                        full,
+                        (width, height),
                     ) {
                         Ok(rgba) => {
                             tap.publish(StreamFrame {
-                                width: fb_width as u32,
-                                height: fb_height as u32,
+                                width,
+                                height,
                                 rgba,
                                 rendered_frame: rendered_frames,
                                 captured_ms: functor_runtime_common::frame_stream::unix_ms(),

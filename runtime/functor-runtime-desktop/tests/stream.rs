@@ -108,6 +108,18 @@ fn header<'a>(head: &'a str, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no {name} in {head}"))
 }
 
+/// The next part of a stream: its head and picture.
+fn read_part(stream: &mut impl BufRead) -> (String, image::RgbImage) {
+    let head = read_head(stream);
+    let mut jpeg = vec![0; header(&head, "Content-Length").parse().unwrap()];
+    stream.read_exact(&mut jpeg).unwrap();
+    let mut crlf = [0; 2];
+    stream.read_exact(&mut crlf).unwrap();
+    assert_eq!(&crlf, b"\r\n");
+    let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+    (head, image.to_rgb8())
+}
+
 #[test]
 fn headless_refuses_the_stream() {
     let Some(session) = launch("--headless") else {
@@ -138,7 +150,7 @@ fn hidden_session_streams_parts_while_other_routes_answer() {
     let mut first_frame = None;
     let mut last_frame = None;
     for _ in 0..5 {
-        let part = read_head(&mut stream);
+        let (part, image) = read_part(&mut stream);
         assert!(part.starts_with("--functor-frame\r\n"), "{part}");
         assert_eq!(header(&part, "Content-Type"), "image/jpeg");
         let rendered: u64 = header(&part, "X-Rendered-Frame").parse().unwrap();
@@ -157,12 +169,6 @@ fn hidden_session_streams_parts_while_other_routes_answer() {
             (now.as_secs_f64() * 1000.0 - captured).abs() < 10_000.0,
             "capture time is unix ms"
         );
-        let mut jpeg = vec![0; header(&part, "Content-Length").parse().unwrap()];
-        stream.read_exact(&mut jpeg).unwrap();
-        let mut crlf = [0; 2];
-        stream.read_exact(&mut crlf).unwrap();
-        assert_eq!(&crlf, b"\r\n");
-        let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
         assert_eq!(
             (image.width(), image.height()),
             (160, 90),
@@ -205,14 +211,7 @@ fn a_resized_hidden_session_streams_its_new_shape() {
     assert!(paused.starts_with("HTTP/1.1 200 OK\r\n"), "{paused}");
     let mut stream = BufReader::new(request(session.port, "GET", "/stream", ""));
     read_head(&mut stream);
-    let mut size = || {
-        let part = read_head(&mut stream);
-        let mut jpeg = vec![0; header(&part, "Content-Length").parse().unwrap()];
-        stream.read_exact(&mut jpeg).unwrap();
-        stream.read_exact(&mut [0; 2]).unwrap();
-        let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
-        (image.width(), image.height())
-    };
+    let mut size = || read_part(&mut stream).1.dimensions();
     assert_eq!(size(), (320, 180));
 
     let resized = post("/surface", r#"{"width":400,"height":300}"#);
@@ -230,4 +229,53 @@ fn a_resized_hidden_session_streams_its_new_shape() {
 
     let refused = post("/surface", r#"{"width":400,"height":30}"#);
     assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
+}
+
+/// A smaller frame is scaled on the GPU: the same picture, the right way up
+/// and in the same colours.
+#[test]
+#[ignore = "needs a GL display"]
+fn a_scaled_stream_shows_the_same_picture() {
+    let Some(session) = launch("--hidden") else {
+        return;
+    };
+    let paused = whole(session.port, "POST", "/time", r#"{"type":"set","tts":1.0}"#);
+    assert!(paused.starts_with("HTTP/1.1 200 OK\r\n"), "{paused}");
+    let frame = |query: &str| {
+        let mut stream = BufReader::new(request(session.port, "GET", query, ""));
+        read_head(&mut stream);
+        read_part(&mut stream).1
+    };
+    // The mean colour of each cell of a 4x4 grid.
+    let grid = |image: &image::RgbImage| {
+        let (w, h) = image.dimensions();
+        let mut cells = [[0.0; 4]; 16];
+        for (x, y, pixel) in image.enumerate_pixels() {
+            let cell = &mut cells[(y * 4 / h * 4 + x * 4 / w) as usize];
+            for (sum, value) in cell.iter_mut().zip(pixel.0) {
+                *sum += f64::from(value);
+            }
+            cell[3] += 1.0;
+        }
+        cells.map(|[r, g, b, n]| [r / n, g / n, b / n])
+    };
+    // One the GPU only halves, then entirely its work. The whole picture last:
+    // a stream just closed may still count toward the size read back.
+    let small = [64, 160, 240].map(|width| frame(&format!("/stream?w={width}")));
+    let full = grid(&frame("/stream"));
+    assert!(
+        full.iter().any(|cell| cell != &full[0]),
+        "a blank picture proves nothing"
+    );
+    for (width, small) in [64, 160, 240].into_iter().zip(&small) {
+        assert_eq!(small.width(), width);
+        for (at, (a, b)) in full.iter().zip(grid(small)).enumerate() {
+            for (a, b) in a.iter().zip(b) {
+                assert!(
+                    (a - b).abs() < 6.0,
+                    "w={width}, cell {at}: {a:.1} became {b:.1}"
+                );
+            }
+        }
+    }
 }
