@@ -12,7 +12,7 @@
 // APP_UI_SHOTS=<dir> saves stills of each state and the prompt at both
 // widths, and the frames of a pair → connected loop at 1440×900.
 import { chromium, expect } from "@playwright/test";
-import { requireBuilt, shot, startServer, stopServer, storedPairings, stub, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { openView, requireBuilt, shot, startServer, stopServer, storedPairings, stub, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 requireBuilt();
 
@@ -35,7 +35,7 @@ async function devicesView(browser, width, height) {
   try {
     await page.goto(server.url);
     await expect(pill).toHaveText("Headset · Not paired");
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Devices" }).click();
+    await openView(page, "Devices");
     await expect(pane.getByTestId("devices-empty")).toContainText("Open Functor in the headset on the same Wi-Fi");
     await expect(pane.getByTestId("devices-empty")).toContainText("install Android platform-tools (adb)");
     await shot(page, `devices-empty-${width}`);

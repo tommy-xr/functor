@@ -59,6 +59,8 @@ const MAX_INPUT_PX = 160;
 type Props = {
   state: AppState | null;
   conn: Conn;
+  /** It floats over the game: the conversation top right, the composer along the bottom. */
+  overGame: boolean;
   send: Send;
   transcripts: ReadonlyMap<number, Item[]>;
   fetchTranscript: (task: number) => void;
@@ -244,6 +246,7 @@ function RequestLine({
 export function ChatDock({
   state,
   conn,
+  overGame,
   send,
   transcripts,
   fetchTranscript,
@@ -269,6 +272,11 @@ export function ChatDock({
   useEffect(() => {
     if (current && online) fetchTranscript(current.id);
   });
+
+  // Over the game, the conversation folds to its title.
+  const [folded, setFolded] = useState(false);
+  // Another task, or a message, shows its conversation.
+  useEffect(() => setFolded(false), [current?.id]);
 
   const pointing = usePointingAt();
   const pins = pointing?.pins ?? NO_PINS;
@@ -359,6 +367,7 @@ export function ChatDock({
     if (!sent) return;
     setPending({ task: place.kind === "task" ? place.task : null, text, pins });
     pointing?.cancel();
+    setFolded(false);
     setScopePick(null);
     setSwitched(false);
     // Steering the running task from a new one shows that task.
@@ -372,13 +381,14 @@ export function ChatDock({
 
   return (
     <section className="chat" aria-labelledby="chat-heading">
-      <ChatHead tasks={tasks} current={current} onSelect={select} />
+      <div className="chat-panel">
+      <ChatHead tasks={tasks} current={current} onSelect={select} folded={overGame && current ? folded : null} onFold={setFolded} />
       {agent && (
         <div className="chat-agent">
           <AgentCard task={agent} activity={state!.activity[agent.id]!} onOpen={onOpenTask} />
         </div>
       )}
-      <Conversation
+      {!(overGame && (folded || !current)) && <Conversation
         key={current?.id ?? "new"}
         task={current}
         items={items}
@@ -406,7 +416,8 @@ export function ChatDock({
             />
           )
         }
-      />
+      />}
+      </div>
       <div className="composer-wrap">
         {agentSwitch && (
           <p className="switch-line" role="status" data-testid="agent-switch">
@@ -514,10 +525,15 @@ function ChatHead({
   tasks,
   current,
   onSelect,
+  folded,
+  onFold,
 }: {
   tasks: Task[];
   current: Task | null;
   onSelect: (task: number | null) => void;
+  /** Null where the conversation always shows. */
+  folded: boolean | null;
+  onFold: (folded: boolean) => void;
 }) {
   const { open, setOpen, ref: menu, onKeyDown } = useMenu();
   return (
@@ -571,6 +587,18 @@ function ChatHead({
       >
         <Icon name="compose" />
       </button>
+      {folded !== null && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Conversation"
+          title={folded ? "Show the conversation" : "Hide the conversation"}
+          aria-expanded={!folded}
+          onClick={() => onFold(!folded)}
+        >
+          <Icon name={folded ? "chevron" : "chevron-up"} />
+        </button>
+      )}
     </header>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import type { AppState, ClientMsg, View as TabView } from "./generated/protocol";
 import { Canvas, type CanvasProps } from "./Canvas";
 import { ChatDock } from "./Chat";
@@ -8,7 +8,7 @@ import { basename, pickHarness } from "./chat-model";
 import { NoProject, ProjectPicker, type FolderProps } from "./Folders";
 import { NewProjectModal } from "./NewProject";
 import { Icon } from "./Icon";
-import { focusedPane, isTyping, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows } from "./layout-model";
+import { focusedPane, gameFirst, isTyping, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows } from "./layout-model";
 import { runOnChoices, runOnMessages, sessionPill } from "./game-view";
 import { useWindows } from "./windows";
 import { HAS_TOKEN, useAppSocket, type Conn, type Send } from "./socket";
@@ -43,7 +43,11 @@ export function App() {
     transport,
     marks,
   } = useAppSocket();
-  const [view, setView] = useView();
+  const [chosenView, setView] = useView();
+  // Over the game a rail view opens and closes; beside a canvas one always shows.
+  const wide = useWide();
+  const overGame = wide && gameFirst(state?.active ? state.layouts[state.active] : null);
+  const view = chosenView ?? (state && !overGame ? "explorer" : null);
   const online = conn === "open" && state !== null;
   // The chat's current task (`null`: a new one) is the core's, per project,
   // so the dock, the Tasks pane and every window agree. Until the core has
@@ -106,11 +110,11 @@ export function App() {
     <TransportContext.Provider value={{ transport, marks }}>
     <PointingContext.Provider value={pointing}>
     {/* Behind a modal, nothing takes focus or clicks. */}
-    <div className="app" inert={!!state?.new_project || pairing.request !== null}>
+    <div className={overGame ? "app game-first" : "app"} inert={!!state?.new_project || pairing.request !== null}>
       <TitleBar state={state} conn={conn} online={online} send={send} deferred={pairing.deferred} onHeadset={showDevices} />
       {state?.cli_problem && <CliBanner problem={state.cli_problem} checking={state.cli_checking} online={online} send={send} />}
       <div className="workspace">
-        <Rail view={view} onSelect={setView} waiting={needsYou(state?.tasks ?? [], state?.active ?? null)} />
+        <Rail view={view} onSelect={(v) => setView(overGame && v === view ? null : v)} waiting={needsYou(state?.tasks ?? [], state?.active ?? null)} />
         <div className="panes">
           {view === "explorer" && <ExplorerPane {...folder} />}
           {view === "tasks" && (
@@ -150,6 +154,7 @@ export function App() {
           <ChatDock
             state={state}
             conn={conn}
+            overGame={overGame}
             send={send}
             transcripts={transcripts}
             fetchTranscript={fetchTranscript}
@@ -285,12 +290,23 @@ function useWindowMenu(state: AppState | null, send: Send) {
   }, [recents, state === null]);
 }
 
-/** The open rail view, kept in the URL hash so a reload reopens it. */
-function useView(): [View, (v: View) => void] {
-  const initial = VIEWS.find((v) => `#${v}` === location.hash) ?? "explorer";
-  const [view, setView] = useState<View>(initial);
-  const select = (v: View) => {
-    history.replaceState(null, "", `#${v}`);
+/** Whether the window has room for tools over the game; below, the page is one column. */
+function useWide(): boolean {
+  const [query] = useState(() => matchMedia("(min-width: 761px)"));
+  return useSyncExternalStore(
+    (changed) => {
+      query.addEventListener("change", changed);
+      return () => query.removeEventListener("change", changed);
+    },
+    () => query.matches,
+  );
+}
+
+/** The rail view last opened, if not closed since: kept in the URL hash so a reload reopens it. */
+function useView(): [View | null, (v: View | null) => void] {
+  const [view, setView] = useState<View | null>(() => VIEWS.find((v) => `#${v}` === location.hash) ?? null);
+  const select = (v: View | null) => {
+    history.replaceState(null, "", v ? `#${v}` : location.pathname + location.search);
     setView(v);
   };
   return [view, select];
@@ -406,7 +422,7 @@ function CliBanner({ problem, checking, online, send }: { problem: string; check
 }
 
 /** `waiting`: the active project's tasks that need the user, badged on Tasks. */
-function Rail({ view, onSelect, waiting }: { view: View; onSelect: (v: View) => void; waiting: number }) {
+function Rail({ view, onSelect, waiting }: { view: View | null; onSelect: (v: View) => void; waiting: number }) {
   return (
     <nav className="rail" aria-label="Views">
       {VIEWS.map((v) => {

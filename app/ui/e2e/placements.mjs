@@ -11,7 +11,7 @@
 // stills at both widths and the frames of a pane → mini → drag → resize →
 // dock loop at 1440×900.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, RELEASE_HINT, reopen, requireBuilt, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { FUNCTOR, openView, RELEASE_HINT, reopen, requireBuilt, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const PROJECT = "examples/counter";
 
@@ -60,6 +60,7 @@ async function placements(browser, width, height) {
   let second;
   try {
     await page.goto(server.url);
+    await openView(page, "Explorer");
     await expect.poll(() => tabs(page)).toEqual([["Game"]]);
     await expect(control(page).getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
     // A session, when there is a functor to run, shows Pane ↔ Mini keeps it.

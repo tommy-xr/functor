@@ -42,6 +42,12 @@ export function tabbed(placement: Placement): boolean {
   return placement === "pane" || placement === "headset";
 }
 
+/** The game is all the canvas shows: it fills the window and everything else floats over it. */
+export function gameFirst(layout: Layout | null | undefined): boolean {
+  const root = layout?.root;
+  return placementOf(layout) === "pane" && root?.kind === "pane" && root.tabs[root.active]?.kind === "game";
+}
+
 /** The pane with the focus, if any. */
 export function focusedPane(layout: Layout | null | undefined): Pane | null {
   return panesOf(layout).find((p) => p.id === layout?.focus) ?? null;

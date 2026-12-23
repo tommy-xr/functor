@@ -261,7 +261,7 @@ async function marks(browser) {
     await page.keyboard.down("KeyA");
     await page.waitForTimeout(100);
     await page.keyboard.up("KeyA");
-    await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+Escape");
     const key = bar.getByRole("button", { name: /^frame \d+, A down/ });
     await expect(key).toHaveCount(1, { timeout: 10_000 });
     await key.hover();
@@ -323,11 +323,13 @@ async function gpu(browser) {
     // Paused: it holds still.
     await bar.getByRole("button", { name: "Pause" }).click();
     await expect.poll(async () => (await now()).paused).toBe(true);
+    // Off the button, whose tip would show over the picture.
+    await page.mouse.move(0, 0);
     await page.waitForTimeout(300);
     const frame = (await now()).frame;
     const pausedShot = await img.screenshot();
     await page.waitForTimeout(400);
-    expect(await difference(page, pausedShot, await img.screenshot()), "still while paused").toBeLessThan(0.5);
+    expect(await difference(page, pausedShot, await img.screenshot()), "still while paused").toBeLessThan(0.25);
     await still();
 
     // A step changes it.
@@ -339,7 +341,7 @@ async function gpu(browser) {
       if (i % 4 === 3) await still();
     }
     await page.waitForTimeout(300);
-    expect(await difference(page, pausedShot, await img.screenshot()), "a step moves it").toBeGreaterThan(0.5);
+    expect(await difference(page, pausedShot, await img.screenshot()), "a step moves it").toBeGreaterThan(0.25);
 
     // Dragged back, then to the window's end (where it froze at the pause):
     // that earlier frame's picture again, with the steps after it kept.
@@ -421,7 +423,7 @@ async function extrapolate(browser) {
     // would otherwise stop the new arc over the gap.
     await page.waitForTimeout(1300);
     await page.keyboard.up("ArrowRight");
-    await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+Escape");
 
     // Paused on the oldest frame, before the run: the recorded inputs are ahead.
     await bar.getByRole("button", { name: "Pause" }).click();

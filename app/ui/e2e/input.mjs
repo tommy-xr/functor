@@ -377,7 +377,8 @@ async function placedAway(browser) {
     await page.keyboard.down("KeyW");
     await expect.poll(async () => (await sessionInput(app.state.session.status.debug_url)).held_keys).toEqual(["W"]);
     const id = app.state.session.id;
-    await page.locator(".pane-bar").getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Own window" }).click();
+    // The tools are hidden while playing, so not with the mouse.
+    await page.locator(".pane-bar .segmented button", { hasText: "Own window" }).evaluate((b) => b.click());
     await expect.poll(() => app.state.session.id).toBe(id + 1);
     await page.keyboard.up("KeyW");
     expect(await inputs.take(), tag).toEqual([key("w", true), key("w", false)]);

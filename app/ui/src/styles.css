@@ -4782,3 +4782,225 @@ g.avatar-eyes {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
+
+/* The conversation, above the composer. */
+.chat-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The game fills the window under the title bar; everything else floats over
+   it. Only where there is room (`useWide`). */
+.game-first {
+  --edge: 14px;
+  --transport: 54px;
+  --rail: 58px;
+  --panel: min(340px, 34vw);
+  --drawer: 270px;
+  /* Where a drawer ends. */
+  --drawer-end: calc(var(--edge) + var(--rail) + 10px + var(--drawer));
+  --glass: #151a21f0;
+  --float: 0 10px 34px rgba(0, 0, 0, 0.5);
+}
+.game-first .workspace {
+  position: relative;
+}
+.game-first .panes,
+.game-first .canvas {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.game-first .canvas {
+  /* No containment: some WebKits stack its insides under the drawer. */
+  container-type: normal;
+}
+.game-first :is(.pane-box, .game, .transport) {
+  border: 0;
+  border-radius: 0;
+}
+.game-first .pane-body {
+  padding: 0;
+}
+.game-first .game {
+  background: #000;
+}
+/* Without a border to colour, focus and drop targets are drawn inside. */
+.game-first .game:focus-visible:not(.game-captured) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.game-first .pane-drop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: 2px solid var(--accent-soft);
+  pointer-events: none;
+}
+
+.game-first :is(.rail, .pane, .pane-bar, .chat-panel) {
+  position: absolute;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  background: var(--glass);
+  box-shadow: var(--float);
+}
+.game-first .rail {
+  z-index: 3;
+  left: var(--edge);
+  top: 50%;
+  transform: translateY(-50%);
+}
+.game-first .pane-bar {
+  z-index: 2;
+  left: var(--edge);
+  top: var(--edge);
+  /* Clear of the conversation. */
+  max-width: calc(100% - var(--panel) - 3 * var(--edge));
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 4px 6px;
+}
+.game-first :is(.pane-game, .pane-actions) {
+  padding-bottom: 0;
+}
+.game-first .pane-tabs {
+  flex: 0 1 auto;
+}
+/* Short of room, the tabs and the places to run scroll in their own box. */
+.game-first :is(.pane-game, .pane-bar .segmented) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.game-first .pane-bar .segmented {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.game-first .pane {
+  z-index: 1;
+  left: calc(var(--edge) + var(--rail) + 10px);
+  top: 72px;
+  bottom: calc(var(--transport) + var(--edge));
+  min-height: 0;
+  width: var(--drawer);
+}
+
+/* The layer itself lets clicks through to the game. */
+.game-first .chat {
+  position: absolute;
+  z-index: 2;
+  inset: var(--edge) var(--edge) calc(var(--transport) + var(--edge));
+  height: auto;
+  border: 0;
+  background: none;
+  gap: 10px;
+  pointer-events: none;
+}
+.game-first :is(.chat-panel, .composer-wrap) {
+  pointer-events: auto;
+}
+.game-first .chat-panel {
+  position: static;
+  flex: 0 1 auto;
+  align-self: flex-end;
+  width: var(--panel);
+}
+.game-first .chat-head:last-child {
+  border-bottom: 0;
+}
+.game-first .composer-wrap {
+  flex: none;
+  align-self: center;
+  width: min(620px, 100% - 240px);
+  margin-top: auto;
+  padding: 0;
+}
+/* The game itself says what the agent sees; only the spots are news. */
+.game-first :is(.chip:not(.chip-pin), .chips:not(:has(.chip-pin))) {
+  display: none;
+}
+.game-first .composer-row {
+  flex-wrap: wrap;
+}
+.game-first .composer-row > :last-child {
+  margin-left: auto;
+}
+.game-first :is(.composer, .request, .switch-line) {
+  background: var(--glass);
+  box-shadow: var(--float);
+}
+.game-first .request-elsewhere:hover {
+  background: var(--selected);
+}
+
+/* Along the bottom edge, over the picture. */
+.game-first .transport {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 0;
+  height: var(--transport);
+  box-sizing: border-box;
+  padding-inline: var(--edge);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--tl-bg) 92%, transparent) 45%);
+}
+.game-first .point-button {
+  top: auto;
+  right: var(--edge);
+  bottom: calc(var(--transport) + var(--edge));
+}
+.game-first .game-banner {
+  top: calc(var(--edge) + 56px);
+  bottom: auto;
+}
+.game-first :is(.agent-bar, .windows-bar) {
+  position: absolute;
+  z-index: 3;
+  /* Between a drawer and the conversation. */
+  left: calc(var(--drawer-end) + 10px);
+  max-width: calc(100% - var(--drawer-end) - var(--panel) - 2 * var(--edge) - 10px);
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 6px 12px;
+  border-radius: var(--radius-l);
+}
+.game-first .windows-bar {
+  top: 112px;
+  background: var(--glass);
+}
+.game-first .agent-bar {
+  top: 160px;
+  bottom: auto;
+}
+
+/* Playing, the whole window is the game's, to its edges; pointing, only the
+   way out stays. A mic that is recording always shows. */
+.game-first :is(.rail, .pane, .pane-bar, .chat-panel, .composer-wrap, .agent-bar, .windows-bar, .transport, .point-button) {
+  transition: opacity 0.2s, visibility 0.2s;
+}
+.game-first:has(.game-captured, .point-layer) :is(.rail, .pane, .pane-bar, .chat-panel, .composer-wrap:not(:has(.recording)), .agent-bar, .windows-bar, .transport),
+.game-first:has(.game-captured) .point-button {
+  opacity: 0;
+  /* At once: a press must not land on what is fading. */
+  pointer-events: none;
+}
+/* Not while pointing: the composer takes the focus as a spot lands. */
+.game-first:has(.game-captured) :is(.rail, .pane, .pane-bar, .chat-panel, .composer-wrap:not(:has(.recording)), .agent-bar, .windows-bar, .transport, .point-button) {
+  visibility: hidden;
+}
+/* A drawer would reach the centred composer here, so it moves over. */
+@media (max-width: 1420px) {
+  .game-first:has(.panes > .pane) .composer-wrap {
+    align-self: flex-start;
+    /* Leaving Point its corner. */
+    width: min(620px, 100% - var(--drawer-end) - 106px);
+    margin-left: calc(var(--drawer-end) - 4px);
+  }
+}

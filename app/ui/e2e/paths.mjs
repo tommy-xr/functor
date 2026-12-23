@@ -29,6 +29,7 @@ import {
   difference,
   FUNCTOR,
   git,
+  openView,
   ROOT,
   requireBuilt,
   setJump,
@@ -91,7 +92,7 @@ async function play(url) {
 /** Opens the only task's page from the Tasks pane, on its Captures tab (the change waits). */
 async function openTask(page) {
   const pane = page.getByRole("complementary", { name: "Tasks" });
-  if (!(await pane.isVisible())) await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: /^Tasks/ }).click();
+  await openView(page, "Tasks");
   await pane.getByTestId("task-row").first().click();
   await page.getByTestId("task-page").getByRole("tab", { name: "Captures" }).click();
 }

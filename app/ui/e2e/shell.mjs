@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
-import { APP, APP_ARGS, chooseProject, FUNCTOR, openStreams, RELEASE_HINT, ROOT, requireBuilt, sessionInput, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { APP, APP_ARGS, chooseProject, FUNCTOR, openStreams, openView, RELEASE_HINT, ROOT, requireBuilt, sessionInput, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const GPU = process.env.FUNCTOR_APP_GPU === "1";
 const SHOTS = process.env.APP_UI_SHOTS;
@@ -68,6 +68,7 @@ async function run(browser, width, height) {
     await stranger.close();
 
     await page.goto(server.url);
+    await openView(page, "Explorer");
 
     // The state arrives over the socket: project and branch in the title bar.
     await expect(titlebar).toContainText(nameOf(DEFAULT));
@@ -104,7 +105,7 @@ async function run(browser, width, height) {
 
     // Each rail item shows its pane.
     for (const name of ["Tasks", "Devices", "Explorer"]) {
-      await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name }).click();
+      await openView(page, name);
       await expect(page.getByRole("complementary", { name })).toBeVisible();
       await expect(page.getByRole("navigation").getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
       if (name !== "Explorer") await shot(page, `${name.toLowerCase()}-${width}`);
@@ -155,6 +156,7 @@ async function gameViewNoGpu(browser) {
   const note = page.getByTestId("game-note");
   try {
     await page.goto(server.url);
+    await openView(page, "Explorer");
     await expect(placement.getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
     // No headset placement until M2, not even disabled.
     await expect(placement.getByRole("button")).toHaveText(["Pane", "Mini", "Own window"]);
@@ -217,7 +219,8 @@ async function gameViewNoGpu(browser) {
     await view.click();
     await page.keyboard.down("KeyD");
     await expect.poll(async () => (await sessionInput(debugUrl)).held_keys).toEqual(["D"]);
-    await page.getByRole("button", { name: "game.fun", exact: true }).click();
+    // The list is hidden while playing, so not with the mouse.
+    await page.getByRole("complementary", { name: "Explorer", includeHidden: true }).getByRole("button", { name: "game.fun", exact: true, includeHidden: true }).evaluate((b) => b.click());
     await expect.poll(async () => (await sessionInput(debugUrl)).held_keys).toEqual([]);
     await page.keyboard.up("KeyD");
     await page.getByRole("tab", { name: "Game", exact: true }).click();
@@ -265,6 +268,7 @@ async function brokenGame(browser) {
   const view = page.getByTestId("game-view");
   try {
     await page.goto(server.url);
+    await openView(page, "Explorer");
     await expect(view.locator(".reason")).toContainText("expected an expression", { timeout: 60_000 });
     await expect(page.getByRole("button", { name: "Start game" })).toBeEnabled();
     writeFileSync(`${dir}/game.fun`, source);
@@ -317,6 +321,7 @@ async function gameViewGpu(browser) {
   };
   try {
     await page.goto(server.url);
+    await openView(page, "Explorer");
     await expect(img).toBeVisible({ timeout: 60_000 });
     const debugUrl = app.state.session.status.debug_url;
     const port = Number(new URL(debugUrl).port);
@@ -393,6 +398,7 @@ async function gameViewGpu(browser) {
 
     // One stream while shown; none on another tab or a hidden page; back on return.
     await expect.poll(() => openStreams(port)).toBe(1);
+    await page.keyboard.press("Meta+Escape");
     await page.getByRole("button", { name: "game.fun", exact: true }).click();
     await expect.poll(() => openStreams(port)).toBe(0);
     await page.getByRole("tab", { name: "Game", exact: true }).click();

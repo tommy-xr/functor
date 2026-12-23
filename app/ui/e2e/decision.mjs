@@ -14,7 +14,7 @@
 //
 // APP_UI_SHOTS=<dir> saves stills of each case at both widths.
 import { chromium, expect } from "@playwright/test";
-import { requireBuilt, ROOT, shot, startServer, stopServer, storePaths, tempProject, watchErrors } from "./app.mjs";
+import { openView, requireBuilt, ROOT, shot, startServer, stopServer, storePaths, tempProject, watchErrors } from "./app.mjs";
 
 const FIXTURES = `${ROOT}app/ui/e2e/fixtures`;
 const WIDTHS = [
@@ -27,7 +27,7 @@ requireBuilt();
 /** Opens the only task's page from the Tasks pane. */
 async function openTask(page) {
   const pane = page.getByRole("complementary", { name: "Tasks" });
-  if (!(await pane.isVisible())) await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: /^Tasks/ }).click();
+  await openView(page, "Tasks");
   await pane.getByTestId("task-row").first().click();
   await toPage(page);
 }

@@ -9,7 +9,7 @@
 // APP_UI_SHOTS=<dir> saves stills at both widths and the frames of an
 // open → side → move → split → view-diff loop at 1440×900.
 import { chromium, expect } from "@playwright/test";
-import { reopen, requireBuilt, tabs, ROOT, shot, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { openView, reopen, requireBuilt, tabs, ROOT, shot, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const EDIT = `${ROOT}app/ui/e2e/fixtures/edit.jsonl`;
 const PROJECT = "examples/counter";
@@ -45,6 +45,7 @@ async function panes(browser, width, height) {
   let second;
   try {
     await page.goto(server.url);
+    await openView(page, "Explorer");
 
     // The default: one pane with the Game tab.
     await expect.poll(() => tabs(page)).toEqual([["Game"]]);
@@ -139,6 +140,7 @@ async function panes(browser, width, height) {
     // A reload shows exactly this layout, from the core.
     const before = JSON.stringify(layout());
     await reopen(page, server.url);
+    await openView(page, "Explorer");
     await expect.poll(() => JSON.stringify(layout())).toBe(before);
     await expect.poll(() => tabs(page)).toEqual([["functor.json", "game.fun"], ["Game"]]);
     await expect.poll(() => shown(page)).toEqual(["game.fun", "Game"]);
