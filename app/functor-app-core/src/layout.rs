@@ -468,11 +468,14 @@ impl Layout {
                 if self.home && view == View::Game {
                     return Ok(false);
                 }
-                if target == Target::Side {
+                if target == Target::Side && self.find(&view).is_none() {
                     self.leave_home();
                 }
-                self.home = false;
-                self.open(view, target);
+                self.open(view.clone(), target);
+                // One in a window of its own leaves the main window as it is.
+                if self.find(&view).is_some_and(|(pane, _)| self.in_main(pane)) {
+                    self.home = false;
+                }
             }
             LayoutOp::Move { view, pane, index } => self.move_view(&view, pane, index),
             LayoutOp::Close { view } => {
@@ -484,7 +487,9 @@ impl Layout {
             LayoutOp::Home => self.go_home(),
             LayoutOp::ShowPanes => self.home = false,
             LayoutOp::Split { pane, direction } => {
-                self.leave_home();
+                if self.in_main(pane) {
+                    self.leave_home();
+                }
                 if let Some(new) = self.split(pane, direction) {
                     self.focus = Some(new);
                 }
@@ -537,7 +542,10 @@ impl Layout {
             }
             LayoutOp::AgentArranges { on } => self.agent.arranges = on,
             LayoutOp::PopOut { pane } => {
-                self.leave_home();
+                if self.home && self.in_main(pane) {
+                    self.leave_home();
+                    self.leave_behind(pane);
+                }
                 let popped = self.panes().into_iter().find(|p| p.id == pane).cloned();
                 if let Some(popped) = popped.filter(|p| !p.tabs.is_empty()) {
                     let home = self.neighbour(pane);
@@ -711,7 +719,9 @@ impl Layout {
             self.agent.restore = Some(Box::new(before));
             self.agent.restore_run = Some(run);
         }
-        self.leave_home();
+        if !found.is_some_and(|(pane, _)| !self.in_main(pane)) {
+            self.leave_home();
+        }
         let user = self.focus;
         let placed = match found {
             Some((pane, i)) if Some(pane) != user => {
@@ -812,6 +822,12 @@ impl Layout {
     /// [`LayoutOp::Home`]. Each pane keeps the tab it shows, so they come
     /// back as they were.
     fn go_home(&mut self) {
+        // Out of its pane's own window.
+        if let Some((pane, i)) = self.find(&View::Game) {
+            if !self.in_main(pane) {
+                self.take_tab(pane, i);
+            }
+        }
         if self.game.placement == Placement::Headset {
             return self.open(View::Game, Target::Focused);
         }
@@ -824,12 +840,7 @@ impl Layout {
         if !self.game.placement.tabbed() {
             self.place(Placement::Pane, None);
         }
-        let found = self.find(&View::Game);
-        if !found.is_some_and(|(pane, _)| self.in_main(pane)) {
-            // Out of its pane's own window.
-            if let Some((pane, i)) = found {
-                self.take_tab(pane, i);
-            }
+        if self.find(&View::Game).is_none() {
             self.open(View::Game, Target::Focused);
         }
         for (pane, view) in shown {
@@ -848,6 +859,20 @@ impl Layout {
             let (pane, i) = self.find(&View::Game).expect("home has the Game tab");
             self.show(pane, i);
         }
+    }
+
+    /// Leaves `pane` with the game alone, for popping out from home: its other
+    /// tabs, which were out of sight, stay in a pane of their own.
+    fn leave_behind(&mut self, pane: u64) {
+        let rest = |t: &View| *t != View::Game;
+        let p = self.pane_mut(pane).expect("a pane of the layout");
+        let tabs: Vec<View> = p.tabs.iter().filter(|t| rest(t)).cloned().collect();
+        if tabs.is_empty() || !p.tabs.contains(&View::Game) {
+            return;
+        }
+        p.retain_tabs(&mut |t| !rest(t));
+        let new = self.split(pane, Direction::Right).expect("a main pane");
+        self.pane_mut(new).expect("just split").tabs = tabs;
     }
 
     /// Leaving a pane, `normalize` takes the Game tab out; coming back, it
@@ -928,6 +953,7 @@ impl Layout {
             return;
         };
         let PopOut { pane, home, .. } = self.windows.remove(at);
+        self.home = false;
         let to = match home.filter(|h| self.in_main(*h)).or(self.focus) {
             Some(to) => to,
             None => self.add_root(),
@@ -2511,11 +2537,35 @@ mod tests {
         apply(&mut l, LayoutOp::Close { view: View::Game });
         assert!(apply(&mut l, LayoutOp::Home));
         assert_eq!(l.panes()[0].tabs, vec![View::Game]);
-        // On a headset, its tab.
+        // On a headset, its tab, back from a window too.
         let mut l = behind();
         apply(&mut l, LayoutOp::PlaceOnHeadset { device: "q3".into() });
+        let mut out = l.clone();
         assert!(apply(&mut l, LayoutOp::Home));
         assert_eq!((l.focus, l.panes()[0].active, l.home), (Some(1), 0, false));
+        apply(&mut out, LayoutOp::PopOut { pane: 1 });
+        assert!(apply(&mut out, LayoutOp::Home));
+        assert!(out.in_main(out.find(&View::Game).unwrap().0));
+    }
+
+    #[test]
+    fn a_window_of_its_own_leaves_home_alone_until_it_docks() {
+        let mut l = behind();
+        apply(&mut l, open(file("c.fun"), Target::Pane { pane: 2 }));
+        apply(&mut l, LayoutOp::PopOut { pane: 2 });
+        apply(&mut l, LayoutOp::Home);
+        // Tabs switched there, by the user or the agent; one opened there.
+        for target in [Target::Pane { pane: 2 }, Target::Focused, Target::Side] {
+            apply(&mut l, open(file("b.fun"), target));
+            assert!(l.home);
+        }
+        l.agent_show(&file("c.fun"), false, [1, 0], ok).unwrap();
+        assert!(l.home);
+        apply(&mut l, open(file("d.fun"), Target::Pane { pane: 2 }));
+        assert_eq!((l.home, l.windows[0].pane.tabs.len()), (true, 3));
+        // Docked, its tab comes into view.
+        apply(&mut l, LayoutOp::Dock { window: 2 });
+        assert!(!l.home);
     }
 
     #[test]
@@ -2534,10 +2584,20 @@ mod tests {
             apply(&mut l, op);
             assert_eq!((l.home, l.panes()[0].active), (false, 0));
         }
-        // Popped out, the pane shows the game too.
+        // Popped out, the game goes alone.
         let mut l = home();
         apply(&mut l, LayoutOp::PopOut { pane: 1 });
-        assert_eq!((l.home, l.windows[0].pane.active), (false, 0));
+        assert_eq!((l.home, &l.windows[0].pane.tabs), (false, &vec![View::Game]));
+        assert_eq!(l.panes()[0].tabs, vec![file("a.fun")]);
+        assert_eq!(l.panes()[1].tabs, vec![file("b.fun")]);
+        // An op on a pane that is gone changes nothing.
+        for op in [
+            LayoutOp::Split { pane: 9, direction: Direction::Down },
+            LayoutOp::PopOut { pane: 9 },
+            open(file("c.fun"), Target::Pane { pane: 9 }),
+        ] {
+            assert!(!apply(&mut home(), op));
+        }
         // The user's own moves behind it leave the game in front.
         let mut l = home();
         apply(&mut l, LayoutOp::Focus { pane: 1 });

@@ -75,6 +75,8 @@ export type CanvasProps = {
 
 /** What every pane needs, passed down the split tree. */
 type Ctx = CanvasProps & {
+  /** The active project's. */
+  layout: AppState["layouts"][string] | null;
   op: (op: LayoutOp) => boolean;
   titles: Map<string, string>;
   focus: number | null;
@@ -137,7 +139,7 @@ export function Canvas(props: CanvasProps) {
   const placement = placementOf(layout);
   const home = homePane(layout);
   const highlight = state?.highlight?.project === state?.active ? (state?.highlight ?? null) : null;
-  const ctx: Ctx = { ...props, op, titles, focus: layout?.focus ?? null, placement, refocus, agentTabs: agentTabs(layout), highlight, inWindow };
+  const ctx: Ctx = { ...props, layout, op, titles, focus: layout?.focus ?? null, placement, refocus, agentTabs: agentTabs(layout), highlight, inWindow };
   if (inWindow) {
     const pane = windowPanes(layout).find((p) => p.id === props.window);
     return (
@@ -274,10 +276,12 @@ function useShortcuts(
     };
     const run = (action: Shortcut) => {
       const layout = live.current;
+      // A window's page leaves the main window alone.
+      if (!layout) return;
       const panes = panesOf(layout);
       const home = homePane(layout);
       if (action === "home") {
-        if (!home || layout?.home) refocus(op({ type: home ? "show_panes" : "home" }));
+        if (!home || layout.home) refocus(op({ type: home ? "show_panes" : "home" }));
         return;
       }
       const pane = home ?? focusedPane(layout);
@@ -758,6 +762,8 @@ const PLACEMENTS: { placement: Exclude<Placement, "headset">; label: string; tit
   { placement: "window", label: "Own window", title: "Run the game in its own window (restarts a running game)" },
 ];
 
+const headsetTitle = (label: string) => `Run the game on ${label} (it takes the game's state there)`;
+
 /**
  * Where the game shows; to or from its own window restarts a live session.
  * Each connected headset is a choice too (D21), and the one the game is on
@@ -765,8 +771,7 @@ const PLACEMENTS: { placement: Exclude<Placement, "headset">; label: string; tit
  */
 function PlacementControl({ ctx }: { ctx: Ctx }) {
   const current = ctx.placement;
-  const layout = ctx.state?.active ? ctx.state.layouts[ctx.state.active] : null;
-  const on = current === "headset" ? (layout?.game.headset ?? null) : null;
+  const on = current === "headset" ? (ctx.layout?.game.headset ?? null) : null;
   const headsets = headsetChoices(ctx.state?.devices.list ?? [], on);
   return (
     <div className="segmented" role="group" aria-label="Where the game shows">
@@ -787,7 +792,7 @@ function PlacementControl({ ctx }: { ctx: Ctx }) {
           key={device}
           type="button"
           aria-pressed={device === on}
-          title={`Run the game on ${label} (it takes the game's state there)`}
+          title={headsetTitle(label)}
           disabled={!ctx.online}
           onClick={() => device !== on && ctx.op({ type: "place_on_headset", device })}
         >
@@ -1052,8 +1057,7 @@ function ViewMenu({ ctx, pane }: { ctx: Ctx; pane: Pane }) {
 
 /** The menu's switch for the agent's own views (D25). */
 function AgentArranges({ ctx, pick }: { ctx: Ctx; pick: (op: LayoutOp) => void }) {
-  const layout = ctx.state?.active ? ctx.state.layouts[ctx.state.active] : undefined;
-  const on = layout?.agent.arranges ?? true;
+  const on = ctx.layout?.agent.arranges ?? true;
   return (
     <button
       type="button"
@@ -1073,8 +1077,7 @@ function AgentArranges({ ctx, pick }: { ctx: Ctx; pick: (op: LayoutOp) => void }
 /** "View", over the game: back to the panes behind it, another place for the game, or a pane beside it. */
 function HomeMenu({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
   const { open, setOpen, ref: menu, onKeyDown } = useMenu();
-  const layout = ctx.state?.active ? ctx.state.layouts[ctx.state.active] : undefined;
-  const behind = panesOf(layout)
+  const behind = panesOf(ctx.layout)
     .flatMap((p) => p.tabs)
     .filter((t) => t.kind !== "game")
     .map((t) => ctx.titles.get(viewKey(t)));
@@ -1104,7 +1107,7 @@ function HomeMenu({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
         </button>
         {open && (
           <div className="menu menu-left" role="menu" aria-label="View">
-            {layout?.home && (
+            {ctx.layout?.home && (
               <>
                 {item("Show panes", () => pick({ type: "show_panes" }), { keys: keysFor("home", PLATFORM), note: behind.join(", ") })}
                 <hr className="menu-rule" />
@@ -1114,7 +1117,7 @@ function HomeMenu({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
               item(label, () => pick({ type: "place", placement }), { title }),
             )}
             {headsetChoices(ctx.state?.devices.list ?? [], null).map(({ device, label }) =>
-              item(label, () => pick({ type: "place_on_headset", device }), { title: `Run the game on ${label} (it takes the game's state there)` }),
+              item(label, () => pick({ type: "place_on_headset", device }), { title: headsetTitle(label) }),
             )}
             <hr className="menu-rule" />
             {item("Split right", () => pick({ type: "split", pane: pane.id, direction: "right" }), { keys: keysFor("split_right", PLATFORM) })}

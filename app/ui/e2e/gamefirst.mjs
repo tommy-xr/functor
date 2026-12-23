@@ -28,6 +28,7 @@ async function gameFirst(browser, width, height) {
   const fills = async () => {
     const bar = await page.locator(".titlebar").boundingBox();
     await expect.poll(() => view.boundingBox()).toEqual({ x: 0, y: bar.height, width, height: height - bar.height });
+    await expect(view.locator("img")).toBeVisible({ timeout: 30_000 });
   };
   /** No two of these overlap, and each is on the page. */
   const apart = async (parts) => {
