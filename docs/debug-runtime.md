@@ -110,7 +110,7 @@ simulated rate also runs in real time); `--fixed-time` and `--input-script` runs
 nothing can change it, the last frame waits and answers what arrives — `/state`,
 `/capture`, `/stream` and the other reads — without rendering again. A request
 that can change it (a step, seek, resume, `/input`, `/camera`, `/preview`, a
-push) and anything else that can (a saved project or asset file, a network or
+push), `/pick`, and anything else that can (a saved project or asset file, a network or
 audio event, a load or the extrapolation's fade still running) renders the
 next frame. Project files and network and audio events are checked every
 50 ms and before answering a request; asset files and window events every
@@ -149,6 +149,7 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 | `POST /clear-push-cache` | forget every file the pushed-file cache holds (protocol v51) |
 | `POST /sync-assets` | finish a sync from a JSON array of current asset paths; uploaded paths absent from the manifest are removed |
 | `POST /camera` | point the shell's debug camera at `{"type":"set","eye":[x,y,z],"target":[x,y,z],"fov":60}` (fov optional), or return to the authored camera with `{"type":"attach"}` — see below (protocol v32) |
+| `POST /pick` | what is drawn at `{"x":0.5,"y":0.5}` of the picture: `{frame, hit: {position, normal, distance}}`, `hit` null where nothing is — see below (protocol v61) |
 | `POST /preview` | `{"extrapolate":true}` draws the extrapolation into the rendered frame, as the timeline's Extrapolate switch does; `false` stops it — see below (protocol v39) |
 | `GET /input-log` | the recorded sampled input and edge-event `marks` of each retained step from `?from=N` on, numbered as `/state` numbers `frame` — see below (protocol v33; `marks` v37) |
 | `POST /rewind` | restore recorded model + physics to `{"frame":42}` — the state `GET /state` reported as frame 42 — and branch from there (pin the clock first) |
@@ -736,6 +737,28 @@ An invalid view (eye equal to target, looking straight up or down, a field of
 view outside 0–180°) is a 400 and shows the authored view again. So is
 `--headless` (nothing is rendered) and the headset, whose view follows the
 wearer.
+
+### `POST /pick` — what is drawn at a point (protocol v61)
+
+`x` and `y` run 0..1 from the picture's top left, so a point on a scaled
+`/stream` or `/capture` image needs no pixel sizes. The answer is in world space,
+seen from the view on screen (the debug camera's, when detached):
+
+```sh
+curl -s -X POST $H/pick -d '{"x":0.5,"y":0.6}'
+# {"frame":212,"hit":{"position":[0.1,0.0,1.4],"normal":[0.0,1.0,0.0],"distance":6.2}}
+```
+
+It reads the next frame's depth, so it finds anything visible, with or without a
+physics body, and costs nothing until asked. While the game runs that frame is
+later than the image you clicked; pause first for an exact match. `normal` faces
+the viewer, and is null where no neighbouring pixel shows a surface. `hit` is
+null for the sky and 2D sprites. `Scene.opacity` subtrees and blend materials
+write no depth, so the pick goes through them to what is behind; so does UI drawn
+over the scene.
+
+`400` for a point outside the picture, and without a single rendered view:
+`--headless`, side-by-side stereo and the headset.
 
 ### `POST /preview` — the extrapolation (protocol v39)
 

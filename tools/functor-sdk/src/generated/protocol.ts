@@ -705,6 +705,38 @@ camera?: SensorStreamState, };
 export type PausedBy = "agent" | "user" | "start" | "invariant";
 
 /**
+ * `POST /pick`'s answer.
+ */
+export type Pick = { 
+/**
+ * The state frame it was read in, as `GET /state` numbers `frame`.
+ */
+frame: number, 
+/**
+ * `None` where nothing wrote depth: sky, 2D, a translucent surface.
+ */
+hit: PickHit | null, };
+
+/**
+ * A point of the rendered picture, sent through `POST /pick`: 0..1 from its
+ * top left, so a scaled `/stream` or `/capture` needs no pixel sizes.
+ */
+export type PickCommand = { x: number, y: number, };
+
+/**
+ * The surface drawn at a picked point, in world space.
+ */
+export type PickHit = { position: [number, number, number], 
+/**
+ * Unit, facing the viewer. `None` when no neighbouring pixel shows a surface.
+ */
+normal: [number, number, number] | null, 
+/**
+ * From the view's eye.
+ */
+distance: number, };
+
+/**
  * `GET /state`'s `pointer` (v45): whether the game takes the mouse captured
  * (`"mouseCapture"` on, the cursor policy not `visible`, and the game has a
  * mouse hook) or with a visible cursor.

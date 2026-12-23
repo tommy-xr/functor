@@ -1765,6 +1765,12 @@ fn service_debug_request(
                     .to_string(),
             ));
         }
+        // The windowed loop answers this itself (from the frame it draws).
+        debug_server::DebugRequest::Pick(_, resp) => {
+            let _ = resp.send(Err(
+                "no rendered view to pick in; run with --hidden instead of --headless".to_string(),
+            ));
+        }
         // The windowed loop answers this itself (it draws the preview).
         debug_server::DebugRequest::Preview(_, resp) => {
             let _ = resp.send(Err(
@@ -2801,6 +2807,11 @@ Escape releases while captured"
         let mut rendered_frames: u64 = 0;
         // `GET /stream`'s frame tap, made by the first stream request.
         let mut stream_tap: Option<FrameTapOwner> = None;
+        // `POST /pick`s the next frame answers.
+        let mut picks: Vec<(
+            functor_runtime_common::debug_protocol::PickCommand,
+            std::sync::mpsc::Sender<Result<functor_runtime_common::debug_protocol::Pick, String>>,
+        )> = Vec::new();
         // Whether the producer was last told it is watched (`set_watched`):
         // always in a visible window or a capture run, else while streamed.
         let always_watched = !args.hidden || args.capture_frame.is_some();
@@ -4277,6 +4288,13 @@ Escape again to quit"
                     diagnostics.render_mode,
                 );
             }
+            for (at, resp) in picks.drain(..) {
+                let hit = functor_runtime_common::pick::read(&gl, &view_camera, viewport, [at.x, at.y]);
+                let _ = resp.send(hit.map(|hit| functor_runtime_common::debug_protocol::Pick {
+                    frame: snapshot.state_frame(),
+                    hit,
+                }));
+            }
             if !args.stereo_sbs && !debug_lines.is_empty() {
                 functor_runtime_common::render_debug_lines(
                     &gl,
@@ -4758,6 +4776,22 @@ Escape again to quit"
                                     }
                                 }
                                 break;
+                            }
+                            // `POST /pick`: overlays have drawn over this
+                            // frame's depth, so the next frame answers.
+                            debug_server::DebugRequest::Pick(command, resp) => {
+                                let inside = |v: f32| (0.0..=1.0).contains(&v);
+                                if args.stereo_sbs || args.composite_demo != CompositeDemoArg::Off {
+                                    let _ = resp.send(Err("no single rendered view to pick in".to_string()));
+                                } else if !inside(command.x) || !inside(command.y) {
+                                    let _ = resp.send(Err("x and y must be 0..1 across the picture".to_string()));
+                                } else {
+                                    picks.push((command, resp));
+                                    // Like `/camera`, later requests wait: they
+                                    // could change the frame it reads.
+                                    break;
+                                }
+                                continue;
                             }
                             // `POST /preview`: the timeline's Extrapolate switch.
                             // Like `/camera`, later requests wait for the next frame.

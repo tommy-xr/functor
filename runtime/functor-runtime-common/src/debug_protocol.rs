@@ -312,7 +312,10 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// answer, what the user points at by the game's name for it. Omitted
 /// without the hook, when it answers `None`, and under `?model=0`.
 /// Additive: an earlier runtime omits it.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 60;
+///
+/// 61 adds `POST /pick` ([`PickCommand`], [`Pick`]): the world point and
+/// surface drawn at a point of the picture. A pre-v61 runtime answers 404.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 61;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -467,6 +470,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "POST",
         path: "/camera",
         description: "debug view — {\"type\":\"set\",\"eye\":[0,2,-3],\"target\":[0,1,0],\"fov\":60} detaches the shell's debug camera at that view (fov in degrees, default the authored camera's); {\"type\":\"attach\"} returns to the authored camera. Shell-only: the model, input log and replay never see it. 400 without a rendered view (--headless, the headset)",
+    },
+    DebugRoute {
+        method: "POST",
+        path: "/pick",
+        description: "what is drawn at a point of the picture — {\"x\":0.5,\"y\":0.5} (0..1 from the top left) returns {frame, hit}: `frame` the state frame picked in, `hit` {position, normal, distance} in world space from the next frame's depth (normal null at a lone pixel), or null where nothing wrote depth (sky, 2D, a translucent surface). Ignores the UI drawn over the scene. 400 for a point outside the picture, or without a single rendered view (--headless, side-by-side stereo, the headset)",
     },
     DebugRoute {
         method: "GET",
@@ -1353,6 +1361,37 @@ pub enum CameraCommand {
     Attach,
 }
 
+/// A point of the rendered picture, sent through `POST /pick`: 0..1 from its
+/// top left, so a scaled `/stream` or `/capture` needs no pixel sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PickCommand {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// `POST /pick`'s answer.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Pick {
+    /// The state frame it was read in, as `GET /state` numbers `frame`.
+    pub frame: u64,
+    /// `None` where nothing wrote depth: sky, 2D, a translucent surface.
+    pub hit: Option<PickHit>,
+}
+
+/// The surface drawn at a picked point, in world space.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PickHit {
+    pub position: [f32; 3],
+    /// Unit, facing the viewer. `None` when no neighbouring pixel shows a surface.
+    pub normal: Option<[f32; 3]>,
+    /// From the view's eye.
+    pub distance: f32,
+}
+
 /// `GET /input-log`: the recorder's retained steps, numbered as `GET /state`
 /// numbers `frame` (step `N` produced the state reported as frame `N`).
 /// Retention is bounded (the time-travel window), so a recording client polls
@@ -1862,6 +1901,9 @@ pub enum DebugRequest {
     /// Detach or reattach the shell's debug camera. `Err` on runtimes with no
     /// rendered view to override, or for an invalid view.
     Camera(CameraCommand, Sender<Result<String, String>>),
+    /// `POST /pick`: what the next frame draws at a point. `Err` on runtimes
+    /// with no single rendered view.
+    Pick(PickCommand, Sender<Result<Pick, String>>),
     /// `POST /preview`: draw (or stop drawing) the extrapolation into the
     /// rendered frame. `Err` on runtimes with no rendered view.
     Preview(PreviewCommand, Sender<Result<String, String>>),
@@ -1908,6 +1950,7 @@ impl DebugRequest {
             DebugRequest::Rewind(..) => "POST /rewind",
             DebugRequest::Seek(..) => "POST /seek",
             DebugRequest::Camera(..) => "POST /camera",
+            DebugRequest::Pick(..) => "POST /pick",
             DebugRequest::Preview(..) => "POST /preview",
             DebugRequest::DisplayRefreshRate(..) => "POST /display-refresh-rate",
             DebugRequest::NetOutbound(..) => "GET /net/outbound",
@@ -2706,6 +2749,7 @@ mod tests {
             "POST /seek",
             "POST /preview",
             "POST /camera",
+            "POST /pick",
             "POST /display-refresh-rate",
             "GET /net/outbound",
             "POST /net/deliver",
