@@ -1454,6 +1454,7 @@ fn under_applied_host_function_is_a_check_error() {
     for (name, body) in [
         ("host-lambda", "let a = () => Widget.make() |> paint((w) => Widget.tint(0.5, w))"),
         ("host-pipe", "let a = () => Widget.make() |> Widget.tint(0.5)"),
+        ("builtin", "let a = () => [1.0] |> ((f, xs: List<float>) => f(xs))(List.map((x) => x + 1.0))"),
         ("host-bare", "let a = () => Widget.make() |> paint(Widget.flip)"),
     ] {
         let diags = check(name, body);
