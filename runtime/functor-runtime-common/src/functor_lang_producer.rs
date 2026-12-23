@@ -1153,6 +1153,11 @@ impl Reporter {
         self.errors.begin_step(frame);
     }
 
+    /// The step is recorded ([`crate::step_errors::ErrorLog::end_step`]).
+    pub fn end_step(&mut self) {
+        self.errors.end_step();
+    }
+
     /// A seek or rewind landed ([`crate::step_errors::ErrorLog::show_frame`]).
     pub fn show_frame(&mut self, frame: u64) {
         self.errors.show_frame(frame);
@@ -1966,6 +1971,7 @@ impl FrameCtx<'_> {
             };
             self.recorder
                 .record_timed(self.model, *self.physics_frame, in_flight, frame_time);
+            self.reporter.end_step();
         } else {
             // The shell runs one zero-delta bootstrap before frame zero so the
             // model/physics hooks settle before first draw. It is not a visible

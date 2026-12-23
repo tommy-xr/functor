@@ -93,15 +93,16 @@ pub struct ErrorLog {
     /// The step before the latest raised one, so the latest's errors carry
     /// its run on.
     prev_failed: bool,
-    /// The latest step's failure, while a seek or rewind shows a frame.
-    left: Option<Left>,
+    /// The latest recorded step, for a seek back to it.
+    recorded: Option<Recorded>,
     /// The program came from a file watch or a load, which no pushed
     /// reload's outcome describes.
     untracked: bool,
 }
 
-/// What [`ErrorLog::show_frame`] sets aside, for a seek back to `frame`.
-struct Left {
+/// The failing state the step recorded as `frame` ended in, before its draw:
+/// a seek back redraws.
+struct Recorded {
     frame: u64,
     this_step: u64,
     prev_failed: bool,
@@ -122,29 +123,30 @@ impl ErrorLog {
         self.prev_failed = self.failing();
         self.this_step = std::mem::take(&mut self.between);
         self.frame = frame;
-        self.left = None;
     }
 
-    /// A seek or rewind shows `frame`. The latest step's errors aren't
-    /// another frame's: only redrawing that one can fail. They are its own
-    /// again on the way back, so a scrub can't hide a failing `tick`.
+    /// The step begun is recorded as its frame; its draw is still to come.
+    pub fn end_step(&mut self) {
+        self.recorded = Some(Recorded {
+            frame: self.frame,
+            this_step: self.this_step,
+            prev_failed: self.prev_failed,
+            run: self.run.clone(),
+        });
+    }
+
+    /// A seek or rewind shows `frame`: only redrawing it can fail, unless it
+    /// is the latest step's, whose own errors return with it. So a scrub
+    /// can't hide a failing `tick`.
     pub fn show_frame(&mut self, frame: u64) {
         self.first_step_ok = self.first_step_ok();
         // Input it discarded reaches no step.
         self.aside += std::mem::take(&mut self.between);
-        let left = self.left.take().unwrap_or_else(|| Left {
-            frame: self.frame,
-            this_step: self.this_step,
-            prev_failed: self.prev_failed,
-            run: self.run.take(),
-        });
-        (self.this_step, self.prev_failed, self.run) = if frame == left.frame {
-            (left.this_step, left.prev_failed, left.run.clone())
-        } else {
-            (0, false, None)
+        (self.this_step, self.prev_failed, self.run) = match &self.recorded {
+            Some(step) if step.frame == frame => (step.this_step, step.prev_failed, step.run.clone()),
+            _ => (0, false, None),
         };
         self.frame = frame;
-        self.left = Some(left);
     }
 
     pub fn record(&mut self, entry: &str, at: &str, message: &str) {
@@ -323,6 +325,7 @@ mod tests {
 
         log.begin_step(9);
         log.record("tick", "game.fun:3:5", "no field");
+        log.end_step();
         log.show_frame(4);
         assert_eq!(log.failing_error(), None);
         log.record("draw", "game.fun:9:1", "no field");
@@ -331,9 +334,14 @@ mod tests {
         // Back at the latest step, its `tick` still failed.
         log.show_frame(9);
         assert_eq!(log.failing_error().unwrap().entry, "tick");
-        // A step played on from an earlier frame starts clean.
+        // A step played on from an earlier frame starts clean, and errors
+        // raised later, while paused, aren't its.
         log.show_frame(4);
         log.begin_step(5);
+        log.end_step();
+        log.record("draw", "game.fun:9:1", "no field");
+        assert!(log.failing());
+        log.show_frame(5);
         assert!(!log.failing());
         assert_eq!(log.first_step_ok(), Some(true));
     }
