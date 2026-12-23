@@ -17,19 +17,17 @@ let size = { w: 32.0, d: 25.0 }
 // ---- Pieces ----------------------------------------------------------------------
 
 // A box standing on `y`, centred on (x, z).
-type Slab = { x: float, y: float, z: float, w: float, h: float, d: float }
-let box = (x: float, y: float, z: float, w: float, h: float, d: float): Slab => { x: x, y: y, z: z, w: w, h: h, d: d }
-let instanceOf = (b: Slab): Instance.t => Instance.at(v(b.x, b.y + b.h / 2.0, b.z)) |> Instance.scaleXYZ(b.w, b.h, b.d)
-let shift = (x: float, y: float, z: float, b: Slab): Slab => { b with x: b.x + x, y: b.y + y, z: b.z + z }
-let painted = (tint: Color.t, bs: List<Slab>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(instanceOf))
-let glowing = (tint: Color.t, bs: List<Slab>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(instanceOf))
-let skinned = (tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Slab>): Scene.t =>
-  Scene.cube() |> Scene.litWorldTexture(tex, tile) |> Scene.instanced(bs |> List.map((b) => instanceOf(b) |> Instance.tint(tint)))
+let box = (x: float, y: float, z: float, w: float, h: float, d: float): Parks.Turned => Parks.turned(x, z, y, y + h, w, d, 0.0)
+let shift = (x: float, y: float, z: float, b: Parks.Turned): Parks.Turned => { b with x: b.x + x, y: b.y + y, z: b.z + z }
+let painted = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
+let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
+let skinned = (tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
+  Scene.cube() |> Scene.litWorldTexture(tex, tile) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))
 let steelTexture = Asset.texture("gas-steel.png")
 let concreteTexture = Asset.texture("gas-concrete.png")
-let steel = (tint: Color.t, bs: List<Slab>): Scene.t => skinned(steelTexture, 3.0, tint, bs)
-let concrete = (tint: Color.t, bs: List<Slab>): Scene.t => skinned(concreteTexture, 5.0, tint, bs)
-let clad = (f: Finishes.Finish, tint: Color.t, bs: List<Slab>): Scene.t => skinned(f.texture, f.tile, tint, bs)
+let steel = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(steelTexture, 3.0, tint, bs)
+let concrete = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(concreteTexture, 4.5, tint, bs)
+let clad = (f: Finishes.Finish, tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(f.texture, f.tile, tint, bs)
 // A lit picture `w` × `h` about (x, y, z), facing south.
 let picture = (tex: Asset.Texture, x: float, y: float, z: float, w: float, h: float): Scene.t =>
   Scene.quad() |> Scene.scaleXYZ(w, h, 1.0) |> Scene.rotateY(180deg) |> Scene.emissiveTexture(tex) |> Scene.translate(v(x, y, z))
@@ -55,6 +53,10 @@ let shopFront = 3.0 // the glass, z
 let columns = [-5.0, 5.0]
 let pumpSpots: List<(float, float)> = columns |> List.concatMap((x) => [-1.9, 1.9] |> List.map((z) => (x, forecourt + z)))
 let bollardSpots: List<(float, float)> = columns |> List.concatMap((x) => [-3.2, 3.2] |> List.map((z) => (x, forecourt + z)))
+// The apron, down into the ground: deep enough for the island's slope, and
+// out of sight under the town's.
+let slab = let deep = IslandLayout.station.sink in box(0.0, 0.0 - deep, 0.0, size.w, deep + apron, size.d)
+let walk = box(0.0, 0.0, shopFront - 0.9, 16.0, 0.13, 1.7)
 let islands = columns |> List.map((x) => box(x, 0.0, forecourt, 1.3, kerb, 7.0))
 let posts = columns |> List.map((x) => box(x, 0.0, forecourt, 0.34, 5.1, 0.34))
 let pumpCase = box(0.0, 0.0, 0.0, 0.80, 1.92, 0.50)
@@ -67,8 +69,8 @@ let signFoot = box(signAt.x, 0.0, signAt.z, 3.2, 0.4, 1.4)
 let signPosts = [-0.8, 0.8] |> List.map((dx) => box(signAt.x + dx, 0.0, signAt.z, 0.22, 4.0, 0.22))
 
 // What you'd bump into. The shop is shut: one box, glass and all.
-let solids: List<Slab> = List.flatten([
-  [shop, iceChest, signFoot], signPosts, posts, islands, bollards, bins,
+let solids: List<Parks.Turned> = List.flatten([
+  [slab, walk, shop, iceChest, signFoot], signPosts, posts, islands, bollards, bins,
   pumpSpots |> List.map((e) => let (x, z) = e in pumpCase |> shift(x, kerb, z)),
 ])
 
@@ -92,17 +94,13 @@ let pump: Scene.t =
       Parks.instanceOf(Parks.beam(hose(s, i), hose(s, i + 1.0), 0.035, 0.035))))),
   ])
 
-// The slab reaches `sink` below the ground, so on a slope nothing floats.
-let ground = (sink: float): Scene.t => Scene.group([
-  concrete(grey(0.20), [box(0.0, 0.0 - sink - 0.1, 0.0, size.w, sink + 0.1 + 0.005, size.d)]),
-  // Its slabs, and the walk along the shop.
-  concrete(grey(0.34), List.range(7.0) |> List.concatMap((i) => List.range(4.0) |> List.map((j) =>
-    box(-13.5 + 4.5 * i, 0.0, -10.4 + 4.0 * j, 4.45, apron, 3.95)))),
-  concrete(grey(0.50), List.append(islands, [box(0.0, 0.0, shopFront - 0.9, 16.0, 0.13, 1.7), signFoot])),
+let ground: Scene.t = Scene.group([
+  concrete(grey(0.80), [slab]),
+  concrete(grey(0.62), [walk, signFoot, ..islands]),
   painted(yellow, columns |> List.map((x) => box(x, 0.0, forecourt - 3.52, 1.32, 0.12, 0.05))),
 ])
 
-// The canopy: a ribbed fascia with a red band, a soffit of panels, and
+// The canopy: a ribbed fascia with a lit red band, a soffit of panels, and
 // eight lights set into it, one of them dead.
 let lamps: List<(float, float)> = List.range(4.0) |> List.concatMap((k) => [-2.0, 2.0] |> List.map((z) => (-6.65 + 4.43 * k, forecourt + z)))
 let deadLamp = 4.0
@@ -112,12 +110,9 @@ let canopy: Scene.t =
     [-1.0, 1.0] |> List.map((s) => box(0.0, y, forecourt + s * (5.0 + out), 19.0 + 2.0 * out, h, 0.12))) in
   Scene.group([
     clad(Finishes.fascia, c(0.60, 0.59, 0.56), rim(5.0, 0.95, 0.0)),
-    painted(red, rim(5.28, 0.36, 0.05)),
-    painted(c(0.66, 0.65, 0.61), [box(0.0, 5.08, forecourt, 18.9, 0.1, 9.9)]),
+    glowing(c(0.45, 0.03, 0.025), rim(5.28, 0.36, 0.05)),
+    skinned(Asset.texture("gas-soffit.png"), 1.9, c(0.66, 0.65, 0.61), [box(0.0, 5.08, forecourt, 18.9, 0.1, 9.9)]),
     clad(Finishes.roofing, grey(0.3), [box(0.0, 5.7, forecourt, 18.9, 0.05, 9.9)]),
-    painted(grey(0.22), List.append(
-      List.range(9.0) |> List.map((k) => box(-7.6 + 1.9 * k, 5.07, forecourt, 0.025, 0.02, 9.9)),
-      List.range(4.0) |> List.map((k) => box(0.0, 5.07, forecourt - 3.0 + 2.0 * k, 18.9, 0.02, 0.025)))),
     painted(grey(0.45), lamps |> List.map((e) => let (x, z) = e in box(x, 5.03, z, 1.25, 0.08, 1.25))),
     glowing(c(1.0, 0.99, 0.93), lamps |> List.indexedMap((k, e) => (k, e)) |> List.filter((p) => let (k, _) = p in k != deadLamp)
       |> List.map((p) => let (_, e) = p in let (x, z) = e in box(x, 5.01, z, 1.05, 0.05, 1.05))),
@@ -145,7 +140,7 @@ let shopScene: Scene.t =
       let (s, e) = p in
       let (x, y) = e in
       List.range(20.0) |> List.filter((k) => noise(71.0 + 40.0 * s + k) < 0.9) |> List.map((k) =>
-        instanceOf(box(x - 2.3 + 0.243 * k, y, middle - 0.05, 0.19, 0.30, 0.2)) |> Instance.tint(if y == 0.55 then c(0.42, 0.30, 0.06) else c(0.36, 0.05, 0.04))))),
+        Parks.instanceOf(box(x - 2.3 + 0.243 * k, y, middle - 0.05, 0.19, 0.30, 0.2)) |> Instance.tint(if y == 0.55 then c(0.42, 0.30, 0.06) else c(0.36, 0.05, 0.04))))),
     painted(c(0.20, 0.12, 0.07), [box(5.6, 0.0, shopFront + 1.7, 2.6, 1.0, 0.7)]),
     painted(grey(0.05), [box(5.2, 1.0, shopFront + 1.7, 0.4, 0.32, 0.4)]),
     steel(c(0.55, 0.56, 0.58), [iceChest]),
@@ -161,8 +156,8 @@ let signScene: Scene.t = Scene.group([
   picture(Asset.texture("gas-sign.png"), signAt.x, 9.2, signAt.z - 0.26, 3.75, 1.9),
 ])
 
-let modelFor = (sink: float): Model.t => Model.fromScene(Scene.group([
-  ground(sink), canopy, shopScene, signScene,
+let still: Model.t = Model.fromScene(Scene.group([
+  ground, canopy, shopScene, signScene,
   painted(yellow, bollards), steel(c(0.05, 0.09, 0.2), bins),
   Scene.group(pumpSpots |> List.map((e) => let (x, z) = e in pump |> Scene.translate(v(x, kerb, z)))),
 ]))
@@ -204,31 +199,22 @@ let markerScene = (tts: float): Scene.t =>
 // ---- Placements ------------------------------------------------------------------------------
 
 // Its middle at (x, y, z), turned `yaw` degrees about y (as `Scene.rotateY`),
-// its slab `sink` into the ground.
-type Placement = { name: string, x: float, y: float, z: float, yaw: float, sink: float }
+// `y` the highest ground under it.
+type Placement = { name: string, x: float, y: float, z: float, yaw: float }
 // The park town's (R), east of the block, its front to the town.
-let townStation: Placement = { name: "gas-east", x: 80.0, y: Exterior.street, z: -12.0, yaw: 90.0, sink: 0.0 }
+let townStation: Placement = { name: "gas-east", x: 80.0, y: Exterior.street, z: -12.0, yaw: 90.0 }
 // The island's (islandLayout.fun), lifted as island.fun lifts the terrain.
-let islandStation: Placement = { IslandLayout.station with y: IslandLayout.station.y + Island.lift }
+let islandStation: Placement = let s = IslandLayout.station in
+  { name: s.name, x: s.x, y: s.y + Island.lift, z: s.z, yaw: s.yaw }
 let all = [townStation, islandStation]
-let models: Map<string, Model.t> = Map.fromList(all |> List.map((p) => (p.name, modelFor(p.sink))))
+let fromPlot = (p: Placement, x: float, z: float): float => Site.away(p, size, x, z)
 
-let toWorld = (p: Placement, at: Vec3.t): Vec3.t =>
-  let (x, z) = Block.turn(p.yaw, Vec3.x(at), Vec3.z(at)) in v(x + p.x, Vec3.y(at) + p.y, z + p.z)
-// How far (x, z) is from `p`'s plot (0 on it).
-let fromPlot = (p: Placement, x: float, z: float): float =>
-  let (lx, lz) = Block.turn(0.0 - p.yaw, x - p.x, z - p.z) in
-  Block.fromFootprint(Layout.rect(0.0 - size.w / 2.0, 0.0 - size.d / 2.0, size.w / 2.0, size.d / 2.0), v(lx, 0.0, lz))
-let placed = (p: Placement, s: Scene.t): Scene.t => s |> Scene.rotateY(Angle.degrees(p.yaw)) |> Scene.translate(v(p.x, p.y, p.z))
-let stillScene = (p: Placement): Scene.t =>
-  Scene.group([Map.get(p.name, models) |> Option.map(Scene.modelOf) |> Option.defaultValue(Scene.group([])), marks]) |> placed(p)
 // Those within `reach` (the far clip) of the eye.
 let scenesAt = (ps: List<Placement>, eye: Vec3.t, reach: float, tts: float): Scene.t =>
   Scene.group(ps |> List.filter((p) => fromPlot(p, Vec3.x(eye), Vec3.z(eye)) < reach)
-    |> List.concatMap((p) => [Scene.memo(p.name, p, stillScene), markerScene(tts) |> placed(p)]))
+    |> List.concatMap((p) => [Scene.memo(p.name, p, (at) => Scene.group([Scene.modelOf(still), marks]) |> Site.placed(at)), markerScene(tts) |> Site.placed(p)]))
 
-// Two under the canopy, one in the shop, one before the sign that also
-// catches the canopy's front.
+// Two under the canopy, one in the shop, one before the sign.
 type Lamp = { x: float, y: float, z: float, r: float, g: float, b: float, intensity: float, range: float }
 let lights: List<Lamp> = [
   { x: -4.0, y: 4.4, z: forecourt - 1.0, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
@@ -237,16 +223,11 @@ let lights: List<Lamp> = [
   { x: signAt.x, y: 7.0, z: signAt.z - 3.0, r: 1.0, g: 0.62, b: 0.45, intensity: 0.8, range: 20.0 },
 ]
 let lightsOf = (lamps: float, ps: List<Placement>): List<(Vec3.t, Light.t)> => ps |> List.concatMap((p) => lights |> List.map((l) =>
-  let at = toWorld(p, v(l.x, l.y, l.z)) in (at, Light.point(at, c(l.r, l.g, l.b), l.intensity * lamps, l.range) |> Light.baked)))
+  let at = Site.toWorld(p, v(l.x, l.y, l.z)) in (at, Light.point(at, c(l.r, l.g, l.b), l.intensity * lamps, l.range) |> Light.baked)))
 
-let bodiesOf = (p: Placement): List<Physics.body> => solids |> List.indexedMap((k, b) =>
-  Physics.fixed(Physics.tag($"{p.name}/{k}"), Physics.box(b.w, b.h, b.d))
-    |> Physics.rotateY(Angle.degrees(p.yaw)) |> Physics.at(toWorld(p, v(b.x, b.y + b.h / 2.0, b.z))))
-// Solid only within this of the player.
-let solidReach = 20.0
+let bodiesOf = (p: Placement): List<Physics.body> => Site.bodiesOf(p, solids)
 let bodiesNear = (ps: List<Placement>, at: Input.point3): List<Physics.body> =>
-  ps |> List.filter((p) => fromPlot(p, at.x, at.z) < solidReach) |> List.map((p) => Physics.memo(p.name, p, bodiesOf))
+  ps |> List.filter((p) => fromPlot(p, at.x, at.z) < Site.solidReach) |> List.map((p) => Physics.memo(p.name, p, bodiesOf))
 
 // The view of `p` from the road (game.fun, J): (x, z, yaw, pitch).
-let viewOf = (p: Placement): (float, float, float, float) =>
-  let w = toWorld(p, v(1.0, 0.0, -25.0)) in (Vec3.x(w), Vec3.z(w), p.yaw * Math.pi / 180.0 - 0.16, 0.06)
+let viewOf = (p: Placement): (float, float, float, float) => Site.viewIn(p, 1.0, -25.0, -0.16, 0.06)

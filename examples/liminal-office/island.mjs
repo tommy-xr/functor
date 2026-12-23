@@ -486,14 +486,13 @@ const STATION = { name: "island-gas", kind: "station", ring: { from: 90, to: 320
 const stationSpec = () => {
   const station = source("gasStation.fun");
   const names = Object.fromEntries([...station.matchAll(/^let (forecourt|shopFront) = (-?[\d.]+)/gm)].map(([, k, n]) => [k, Number(n)]));
-  const at = line(station, /^let signAt = \{(.*)\}$/m);
-  const sign = fields(at);
+  const sign = fields(line(station, /^let signAt = \{(.*)\}$/m));
+  const known = { ...names, "signAt.x": sign.x, "signAt.z": sign.z };
   // Each light's fields, with the names they are written in filled in.
   const lights = line(station, /^let lights: List<Lamp> = \[\n([\s\S]*?)^\]$/m).trim().split("\n").map((l) =>
     Object.fromEntries([...l.matchAll(/(\w+): ([^,}]+)/g)].map(([, k, text]) => {
-      const [base, op, off] = text.trim().split(" ");
-      const known = { ...names, "signAt.x": sign.x, "signAt.z": sign.z };
-      const n = (known[base] ?? Number(base)) + (op ? Number(`${op}${off}`) : 0);
+      const m = text.trim().match(/^(\S+)(?: ([+-]) ([\d.]+))?$/);
+      const n = m ? (known[m[1]] ?? Number(m[1])) + Number(`${m[2] ?? ""}${m[3] ?? 0}`) : NaN;
       if (!Number.isFinite(n)) throw new Error(`island.mjs can't read ${k}: ${text} in gasStation.fun`);
       return [k, n];
     })));
@@ -852,6 +851,8 @@ const num = (v, digits = 3) => {
   return s.includes(".") ? s : `${s}.0`;
 };
 
+const lampRows = (lights) => lights.map((l) => `  { x: ${num(l.x)}, y: ${num(l.y)}, z: ${num(l.z)}, r: ${num(l.r)}, g: ${num(l.g)}, b: ${num(l.b)}, intensity: ${num(l.intensity)}, range: ${num(l.range)} },`).join("\n");
+
 const main = () => {
   generate();
   const s = survey();
@@ -902,7 +903,7 @@ ${props.rocks.map((r, i) => `  { id: ${num(i)}, x: ${num(r.x + CENTRE.x)}, y: ${
 // \`Light.ambient\` take them.
 let groundY = ${num(GROUND_Y)}
 let lamps = [
-${lights.map((l) => `  { x: ${num(l.x)}, y: ${num(l.y)}, z: ${num(l.z)}, r: ${num(l.r)}, g: ${num(l.g)}, b: ${num(l.b)}, intensity: ${num(l.intensity)}, range: ${num(l.range)} },`).join("\n")}
+${lampRows(lights)}
 ]
 // The parks (parks.fun builds them): a plaza by the town and two parks,
 // each on flat ground, its middle at (x, z), \`y\` the
@@ -913,12 +914,12 @@ let parks = [
 ${parks.parks.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)}, sink: ${num(p.sink)}, wet: ${p.wet}, monolith: ${p.monolith}, seed: ${num(p.seed)} },`).join("\n")}
 ]
 let parkLamps = [
-${parks.lamps.map((l) => `  { x: ${num(l.x)}, y: ${num(l.y)}, z: ${num(l.z)}, r: ${num(l.r)}, g: ${num(l.g)}, b: ${num(l.b)}, intensity: ${num(l.intensity)}, range: ${num(l.range)} },`).join("\n")}
+${lampRows(parks.lamps)}
 ]
 // The gas station (gasStation.fun), placed as a park is, and its lights.
 let station = { name: "${parks.station.name}", x: ${num(parks.station.x + CENTRE.x)}, y: ${num(parks.station.y)}, z: ${num(parks.station.z + CENTRE.z)}, yaw: ${num(parks.station.yaw)}, sink: ${num(parks.station.sink)} }
 let stationLamps = [
-${parks.stationLamps.map((l) => `  { x: ${num(l.x)}, y: ${num(l.y)}, z: ${num(l.z)}, r: ${num(l.r)}, g: ${num(l.g)}, b: ${num(l.b)}, intensity: ${num(l.intensity)}, range: ${num(l.range)} },`).join("\n")}
+${lampRows(parks.stationLamps)}
 ]
 // The pyramids in the sky (sky.fun): \`y\` is the tip's height, \`size\` scales
 // one 23 m across; each turns \`spin\` degrees a second from \`yaw\`, and bobs

@@ -541,15 +541,16 @@ let draw = (model, tts: float) =>
   let buildings = Scene.group(List.flatten([copies, shells, cinemas, Debris.looseScenes(model.debris, day)])) in
   let parks = parksOf(model) in
   let stations = stationsOf(model) in
-  let parkScene = Scene.group([Parks.scenesAt(parks, eye, far, o.lamps, day, tts), GasStation.scenesAt(stations, eye, far, tts)]) in
+  let parkScene = Parks.scenesAt(parks, eye, far, o.lamps, day, tts) in
+  let stationScene = GasStation.scenesAt(stations, eye, far, tts) in
   // On the island the props draw after the buildings and the terrain last,
   // so early-Z rejects what's behind them. The road paint goes on the
   // ground (roads.fun).
   let scene = if model.island
-    then Scene.group([Roads.paintAt(model.town), buildings, parkScene, Scene.memo("island-props", model.props, Island.propsScene),
+    then Scene.group([Roads.paintAt(model.town), buildings, parkScene, stationScene, Scene.memo("island-props", model.props, Island.propsScene),
                       Sky.scene(eye, far, tts),
                       Scene.memo("island-ground", { biome: model.biome, night: 1.0 - daylight }, Island.ground), Archetypes.resident, Glass.resident])
-    else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, Archetypes.resident, Glass.resident]) in
+    else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, stationScene, Archetypes.resident, Glass.resident]) in
   // On XR the beam follows the right controller, mapped through the camera.
   let (from, dir) = match model.hand with
     | Option.None => (eye |> Vec3.add(v(0.0, -0.25, 0.0)), lookDir(model.yaw, model.pitch))

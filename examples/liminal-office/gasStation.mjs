@@ -7,28 +7,14 @@
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { encodePng } from "../../scripts/png.mjs";
+import * as noise from "./noise.mjs";
+
+const { hash } = noise;
+// Over (u, v) in 0..1, `cells` across; repeats at 1.
+const fbm = (u, v, cells, seed) => noise.fbm(u, v, 1, cells, seed, 5);
 
 const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
-const hash = (x, y, seed) => {
-  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(seed, 2147483647);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-};
-// Value noise over (u, v) in 0..1, `cells` across; repeats at 1.
-const noise = (u, v, cells, seed) => {
-  const [x, y] = [u * cells, v * cells];
-  const [i, j] = [Math.floor(x), Math.floor(y)];
-  const [fx, fy] = [smooth(0, 1, x - i), smooth(0, 1, y - j)];
-  const at = (a, b) => hash(((a % cells) + cells) % cells, ((b % cells) + cells) % cells, seed);
-  const row = (b) => at(i, b) * (1 - fx) + at(i + 1, b) * fx;
-  return row(j) * (1 - fy) + row(j + 1) * fy;
-};
-const fbm = (u, v, cells, seed) => {
-  let [sum, k, total] = [0, 1, 0];
-  for (let o = 0; o < 5; o += 1) { sum += k * noise(u, v, cells * 2 ** o, seed + o); total += k; k /= 2; }
-  return sum / total;
-};
 // Runs down a surface: each a column that fades from its top, `v` 0..1 down.
 const runs = (u, v, count, seed) => {
   let most = 0;
@@ -54,16 +40,6 @@ const LETTERS = {
   M: [[[0, 6], [0, 0], [2, 3.6], [4, 0], [4, 6]]],
   R: [[[0, 6], [0, 0], [2.4, 0], ...arc(2.4, 1.6, 1.6, 1.6, -90, 90), [0, 3.2]], [[2.2, 3.2], [4, 6]]],
   T: [[[0, 0], [4, 0]], [[2, 0], [2, 6]]],
-  O: [[...arc(2, 2, 2, 2, -180, 0), ...arc(2, 4, 2, 2, 0, 180), [0, 2]]],
-  P: [[[0, 6], [0, 0], [2.4, 0], ...arc(2.4, 1.7, 1.6, 1.7, -90, 90), [0, 3.4]]],
-  E: [[[4, 0], [0, 0], [0, 6], [4, 6]], [[0, 3], [3.2, 3]]],
-  N: [[[0, 6], [0, 0], [4, 6], [4, 0]]],
-  I: [[[2, 0], [2, 6]]],
-  C: [[...arc(2, 2, 2, 2, -30, -180), ...arc(2, 4, 2, 2, 180, 30)]],
-  2: [[...arc(2, 1.9, 1.9, 1.9, -170, 20), [0, 6], [4, 6]]],
-  4: [[[3, 6], [3, 0], [0, 4.2], [4, 4.2]]],
-  H: [[[0, 0], [0, 6]], [[4, 0], [4, 6]], [[0, 3], [4, 3]]],
-  " ": [],
 };
 // Seven segments, all of a nought but the middle bar.
 const NOUGHT = [[[0.4, 0], [3.6, 0]], [[4, 0.4], [4, 2.6]], [[4, 3.4], [4, 5.6]], [[0.4, 6], [3.6, 6]], [[0, 3.4], [0, 5.6]], [[0, 0.4], [0, 2.6]]];
@@ -108,12 +84,20 @@ write("gas-steel.png", 256, 256, (x, y, u, v) => {
   const k = 0.80 + 0.16 * fbm(u, v, 8, 14);
   return mix([k, k, k], [0.40, 0.23, 0.14], rust);
 });
-// Poured concrete: blotches, pits, a hairline crack.
+// Poured concrete: blotches, pits, a hairline crack, and the joint round
+// each slab (one repeat).
 write("gas-concrete.png", 256, 256, (x, y, u, v) => {
   const pit = hash(x | 0, y | 0, 21) > 0.988 ? 0.14 : 0;
   const crack = smooth(0.012, 0, Math.abs(fbm(u, v, 3, 22) - 0.5)) * 0.22;
-  const k = 0.62 + 0.36 * fbm(u, v, 4, 23) - pit - crack;
+  const joint = Math.min(x, y, 256 - x, 256 - y) < 2 ? 0.45 : 0;
+  const k = 0.62 + 0.36 * fbm(u, v, 4, 23) - Math.max(pit + crack, joint);
   return [k, k * 0.99, k * 0.95];
+});
+// The canopy's soffit: one panel, dark at its seams.
+write("gas-soffit.png", 128, 128, (x, y, u, v) => {
+  const seam = Math.min(x, y, 128 - x, 128 - y) < 1;
+  const k = seam ? 0.4 : 0.90 + 0.08 * fbm(u, v, 4, 24);
+  return [k, k, k * 0.98];
 });
 // The stains multiply: white leaves what is under them alone.
 write("gas-oil.png", 128, 128, (x, y, u, v) => {

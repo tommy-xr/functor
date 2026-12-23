@@ -484,14 +484,9 @@ let all = List.append(townParks, islandParks)
 let contents: Map<string, Content> = Map.fromList(all |> List.map((p) => (p.name, contentOf(p))))
 let contentAt = (p: Placement): Content => Map.get(p.name, contents) |> Option.defaultValue(none)
 
-// A local point of `p` in the world.
-let toWorld = (p: Placement, at: Vec3.t): Vec3.t =>
-  let (x, z) = Block.turn(p.yaw, Vec3.x(at), Vec3.z(at)) in v(x + p.x, Vec3.y(at) + p.y, z + p.z)
+let toWorld = Site.toWorld
 // How far (x, z) is from `p`'s rect (0 inside it).
-let fromPark = (p: Placement, x: float, z: float): float =>
-  let (lx, lz) = Block.turn(0.0 - p.yaw, x - p.x, z - p.z) in
-  let s = sizeOf(p) in
-  Block.fromFootprint(Layout.rect(0.0 - s.w / 2.0, 0.0 - s.d / 2.0, s.w / 2.0, s.d / 2.0), v(lx, 0.0, lz))
+let fromPark = (p: Placement, x: float, z: float): float => Site.away(p, sizeOf(p), x, z)
 
 // ---- Drawing --------------------------------------------------------------------------------
 
@@ -504,19 +499,17 @@ let staticScene = (look: Look): Scene.t =>
     Scene.cube() |> Scene.lit(rgb(255.0, 255.0, 255.0)) |> Scene.instanced(c.lit |> List.map((e) => let (t, k) = e in instanceOf(t) |> Instance.tint(k))),
     Finishes.instancedBy(c.paved |> List.map((e) => let (t, s) = e in (instanceOf(t), s))),
     Streetscape.modelOf(c.decals, not look.day),
-  ]) |> placed(look.park)
-let placed = (p: Placement, s: Scene.t): Scene.t =>
-  s |> Scene.rotateY(Angle.degrees(p.yaw)) |> Scene.translate(v(p.x, p.y, p.z))
+  ]) |> Site.placed(look.park)
 // The globes, lit up by night (`lamps`, 1 at night), off by day.
 type GlowLook = { park: Placement, lamps: float }
 let glowScene = (look: GlowLook): Scene.t =>
   let c = contentAt(look.park) in
   Scene.cube() |> Scene.color(Exterior.shadeColor(look.lamps)) |> Scene.instanced(c.glow |> List.map(instanceOf))
-    |> placed(look.park)
+    |> Site.placed(look.park)
 // A plaza's jets at step `step`.
 type JetLook = { park: Placement, step: float, lamps: float }
 let jetScene = (look: JetLook): Scene.t =>
-  Scene.cube() |> Scene.color(jetColor(look.lamps)) |> Scene.instanced(jetsOf(look.step) |> List.map(instanceOf)) |> placed(look.park)
+  Scene.cube() |> Scene.color(jetColor(look.lamps)) |> Scene.instanced(jetsOf(look.step) |> List.map(instanceOf)) |> Site.placed(look.park)
 
 // Parks within `reach` (the far clip) of the eye.
 let shown = (parks: List<Placement>, eye: Vec3.t, reach: float): List<Placement> =>
@@ -547,16 +540,9 @@ let lightsOf = (lamps: float, parks: List<Placement>): List<(Vec3.t, Light.t)> =
     parks |> List.filter(isPlaza) |> List.map((p) => point(fountainLight, toWorld(p, v(0.0, plazaFountain.level + 0.45, -1.9)))),
   ])
 
-// A park's colliders: each solid box, a fixed body under the park's tags.
-let bodiesOf = (p: Placement): List<Physics.body> =>
-  contentAt(p).solid |> List.indexedMap((k, t) =>
-    Physics.fixed(Physics.tag($"{p.name}/{k}"), Physics.box(t.w, t.h, t.d))
-      |> Physics.rotateX(Angle.radians(t.tilt)) |> Physics.rotateY(Angle.radians(t.yaw))
-      |> Physics.rotateY(Angle.degrees(p.yaw)) |> Physics.at(toWorld(p, v(t.x, t.y, t.z))))
-// Parks within this of the player are solid.
-let solidReach = 20.0
+let bodiesOf = (p: Placement): List<Physics.body> => Site.bodiesOf(p, contentAt(p).solid)
 let bodiesNear = (parks: List<Placement>, at: Input.point3): List<Physics.body> =>
-  parks |> List.filter((p) => fromPark(p, at.x, at.z) < solidReach) |> List.map((p) => Physics.memo(p.name, p, bodiesOf))
+  parks |> List.filter((p) => fromPark(p, at.x, at.z) < Site.solidReach) |> List.map((p) => Physics.memo(p.name, p, bodiesOf))
 
 // ---- The park town's views (game.fun) --------------------------------------------------------
 
@@ -566,8 +552,7 @@ let bodiesNear = (parks: List<Placement>, at: Input.point3): List<Physics.body> 
 // plaza's fountain from the south; 7 close to it, between it and the
 // benches; 8 the park from its east gate; 9 the street, looking down it to the
 // plaza; 0 the monolith close up. Each is placed in its park's space.
-let viewIn = (p: Placement, x: float, z: float, yaw: float, pitch: float): (float, float, float, float) =>
-  let w = toWorld(p, v(x, 0.0, z)) in (Vec3.x(w), Vec3.z(w), yaw + p.yaw * Math.pi / 180.0, pitch)
+let viewIn = Site.viewIn
 let townPark = List.nth(0.0, townParks) |> Option.defaultValue(nowhere)
 let townPlaza = List.nth(1.0, townParks) |> Option.defaultValue(nowhere)
 let views = [
