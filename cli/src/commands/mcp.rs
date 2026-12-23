@@ -2110,11 +2110,17 @@ MCP server before reconnecting or reusing that runtime URL.",
     ) -> Result<CallToolResult, ErrorData> {
         let target = resolve!(self.target(&args.session).await);
         let _operation = resolve!(self.acquire_operation(&target, &context).await);
-        let body = resolve!(self.capture_png(&target.url).await);
-        Ok(CallToolResult::success(vec![ContentBlock::image(
+        let (body, step_error) = resolve!(self.capture_png(&target.url).await);
+        let mut content = vec![ContentBlock::image(
             base64::engine::general_purpose::STANDARD.encode(&body),
             "image/png",
-        )]))
+        )];
+        if let Some(error) = step_error {
+            content.push(ContentBlock::text(format!(
+                "The game is failing, so this is its last good frame under an error card: {error}"
+            )));
+        }
+        Ok(CallToolResult::success(content))
     }
 
     /// Show how the game's `invariant` failed. A desktop game writes its own
@@ -3423,7 +3429,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             for frame in failure_gif::frames_shown(failing, oldest) {
                 ensure_operation_active(target, deadline)?;
                 seek(frame).await?;
-                png = self.capture_png(url).await?;
+                (png, _) = self.capture_png(url).await?;
                 let full = png.clone();
                 images.push(blocking(move || failure_gif::shrink_png(&full)).await?);
             }
@@ -3452,13 +3458,19 @@ runtime, restart both the runtime and this MCP server before reconnecting."
         })
     }
 
-    async fn capture_png(&self, url: &str) -> Result<Vec<u8>, String> {
+    /// The next frame's PNG, and the step error it was drawn under, if any.
+    async fn capture_png(&self, url: &str) -> Result<(Vec<u8>, Option<String>), String> {
         let response = self
             .http
             .post(format!("{url}/capture"))
             .send()
             .await
             .map_err(|error| format!("POST /capture on {url} failed: {error}"))?;
+        let step_error = response
+            .headers()
+            .get(functor_runtime_common::debug_protocol::STEP_ERROR_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let (status, body) = read_bounded_response(
             response,
             MAX_CAPTURE_BYTES,
@@ -3483,7 +3495,7 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
                 String::from_utf8_lossy(&body)
             ));
         }
-        Ok(body)
+        Ok((body, step_error))
     }
 
     async fn execute_node_code(
@@ -3935,17 +3947,20 @@ state/step polling may"
             }
             "capture" => {
                 require_arity(method, args, 0)?;
-                let png = self.capture_png(url).await?;
+                let (png, step_error) = self.capture_png(url).await?;
                 output_budget.retain_capture(png.len())?;
                 let content_index = captures.len() + 1;
                 let bytes = png.len();
                 let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
                 captures.push(png);
-                let metadata = serde_json::json!({
+                let mut metadata = serde_json::json!({
                     "content_index": content_index,
                     "mime_type": "image/png",
                     "bytes": bytes,
                 });
+                if let Some(error) = step_error {
+                    metadata["step_error"] = error.into();
+                }
                 Ok(SdkCallOutput {
                     value: serde_json::json!({ "$functor_buffer_base64": encoded }),
                     trace_result: metadata,

@@ -1469,6 +1469,18 @@ pub struct DisplayRefreshRateCommand {
     pub hz: f32,
 }
 
+/// `POST /capture`'s picture.
+pub struct Captured {
+    pub png: Vec<u8>,
+    /// The game was failing in the frame drawn, so the picture is its last
+    /// good frame under an error card. Answered as [`STEP_ERROR_HEADER`].
+    pub step_error: Option<crate::step_errors::StepError>,
+}
+
+/// The `POST /capture` response header naming the step error the picture was
+/// drawn under; absent when the game is healthy.
+pub const STEP_ERROR_HEADER: &str = "X-Functor-Step-Error";
+
 /// Why `POST /capture` could not return pixels.
 pub enum CaptureError {
     /// No framebuffer is available, such as in desktop headless mode (HTTP 503).
@@ -1872,7 +1884,7 @@ pub fn validate_project_asset_path(path: &str) -> Result<(), String> {
 
 /// Request delivered from a runtime's transport thread to its frame loop.
 pub enum DebugRequest {
-    Capture(Sender<Result<Vec<u8>, CaptureError>>),
+    Capture(Sender<Result<Captured, CaptureError>>),
     /// `GET /stream`: the render loop's frame tap, which reads back a frame
     /// whenever a client requests one. `Err` (503) without a framebuffer.
     Stream(

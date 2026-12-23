@@ -35,7 +35,7 @@ pub struct StepErrors {
     pub last: Vec<StepError>,
 }
 
-/// One distinct error in [`StepErrors::last`].
+/// One distinct error in [`StepErrors::last`]; displays as `draw at game.fun:3:7: …`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StepError {
@@ -49,6 +49,22 @@ pub struct StepError {
     pub frame: u64,
     /// Times raised.
     pub count: u64,
+}
+
+impl std::fmt::Display for StepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}: {}", self.place(), self.message)
+    }
+}
+
+impl StepError {
+    /// What raised it, and where when known: `draw at game.fun:3:7`.
+    fn place(&self) -> String {
+        match self.at.as_str() {
+            "" => self.entry.clone(),
+            at => format!("{} at {at}", self.entry),
+        }
+    }
 }
 
 /// The running program's step errors.
@@ -249,12 +265,8 @@ pub fn lines(error: &StepError) -> Vec<Line> {
             .map(|text| Line { text, size: BODY, color: WHITE })
             .collect::<Vec<_>>()
     };
-    let place = match error.at.as_str() {
-        "" => error.entry.clone(),
-        at => format!("{} at {at}", error.entry),
-    };
     std::iter::once(Line { text: "GAME ERROR".to_string(), size: HEADING, color: PINK })
-        .chain(body(&place, 2))
+        .chain(body(&error.place(), 2))
         .chain(body(&error.message, WRAP_LINES))
         .collect()
 }
