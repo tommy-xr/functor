@@ -9,6 +9,18 @@ let grey = (k: float) => Color.rgb(k, k * 0.98, k * 1.04)
 let box = (x: float, y: float, z: float, w: float, h: float, d: float): Parks.Turned => Parks.turned(x, z, y, y + h, w, d, 0.0)
 // A bar `w` square from `a` to `b`.
 let bar = (w: float, a: Vec3.t, b: Vec3.t): Parks.Turned => Parks.beam(a, b, w, w)
+// A lattice boom from `a` to `b`, `w` across, laced `n` times.
+let lattice = (w: float, n: float, a: Vec3.t, b: Vec3.t): List<Parks.Turned> =>
+  let along = b |> Vec3.sub(a) |> Vec3.normalize in
+  let side = along |> Vec3.cross(v(0.0, 0.0, 1.0)) |> Vec3.normalize in
+  let up = side |> Vec3.cross(along) in
+  let corner = (k: float, t: float): Vec3.t =>
+    let (s, u) = (if k == 0.0 || k == 3.0 then -0.5 else 0.5, if k < 1.5 then -0.5 else 0.5) in
+    Vec3.lerp(b, t, a) |> Vec3.add(side |> Vec3.scale(s * w)) |> Vec3.add(up |> Vec3.scale(u * w)) in
+  List.range(4.0) |> List.concatMap((k) => [bar(0.15 * w, corner(k, 0.0), corner(k, 1.0)), ..List.range(n) |> List.map((i) =>
+    let next = Math.mod(k + 1.0, 4.0) in
+    let (p, q) = if Math.mod(i, 2.0) == 0.0 then (k, next) else (next, k) in
+    bar(0.08 * w, corner(p, i / n), corner(q, (i + 1.0) / n)))])
 // What a flight of stairs is to walk up: one slope `w` wide, its top the line
 // from `a` to `b` through the steps' nosings.
 let ramp = (a: Vec3.t, b: Vec3.t, w: float): Parks.Turned =>

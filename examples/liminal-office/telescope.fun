@@ -48,18 +48,6 @@ let dishModel: Model.t = Model.fromScene(Scene.group([
 
 // ---- What holds it -----------------------------------------------------------------------
 
-// A lattice boom from `a` to `b`, `w` across, laced `n` times.
-let boom = (w: float, n: float, a: Vec3.t, b: Vec3.t): List<Parks.Turned> =>
-  let along = b |> Vec3.sub(a) |> Vec3.normalize in
-  let side = along |> Vec3.cross(v(0.0, 0.0, 1.0)) |> Vec3.normalize in
-  let up = side |> Vec3.cross(along) in
-  let corner = (k: float, t: float): Vec3.t =>
-    let (s, u) = (if k == 0.0 || k == 3.0 then -0.5 else 0.5, if k < 1.5 then -0.5 else 0.5) in
-    Vec3.lerp(b, t, a) |> Vec3.add(side |> Vec3.scale(s * w)) |> Vec3.add(up |> Vec3.scale(u * w)) in
-  List.range(4.0) |> List.concatMap((k) => [Kit.bar(0.15 * w, corner(k, 0.0), corner(k, 1.0)), ..List.range(n) |> List.map((i) =>
-    let next = Math.mod(k + 1.0, 4.0) in
-    let (p, q) = if Math.mod(i, 2.0) == 0.0 then (k, next) else (next, k) in
-    Kit.bar(0.08 * w, corner(p, i / n), corner(q, (i + 1.0) / n)))])
 // Two towers on a round rail, and an arch between them.
 let rail = 20.5
 let top = 24.0
@@ -70,7 +58,7 @@ let trucks = sides |> List.map((s) => Kit.box(s * rail, 0.24, dish.z, 2.2, 1.0, 
 let wheels = sides |> List.concatMap((s) => [-5.2, -3.2, 3.2, 5.2] |> List.map((dz) => Kit.bar(0.8, v(s * rail - 1.25, 0.56, dish.z + dz), v(s * rail + 1.25, 0.56, dish.z + dz))))
 let track = Rounds.segments(48.0, dish.x, dish.z, rail, 0.0, 0.16, 2.8, 1.1)
 let mount: Scene.t = Scene.group([
-  Kit.steel(grey(0.50), List.append(legs |> List.concatMap((e) => let (a, b) = e in boom(0.9, 18.0, a, b)), heads |> List.concatMap((h) => boom(1.1, 14.0, h, crown)))),
+  Kit.steel(grey(0.50), List.append(legs |> List.concatMap((e) => let (a, b) = e in Kit.lattice(0.9, 18.0, a, b)), heads |> List.concatMap((h) => Kit.lattice(1.1, 14.0, h, crown)))),
   Kit.steel(grey(0.44), List.flatten([trucks, heads |> List.map((h) => Kit.box(Vec3.x(h), top - 0.8, dish.z, 1.8, 1.6, 1.8)),
     [Kit.box(dish.x, 25.8, dish.z, 2.0, 1.9, 2.0), Kit.bar(0.7, v(dish.x, dish.y + dish.deep + 1.0, leans + dish.z + 0.9), v(dish.x, 26.0, dish.z))]])),
   Rounds.drums(grey(0.24), wheels),

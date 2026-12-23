@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, then the power line): the island's when on it, or the park town's |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, then the power line): the island's when on it, or the park town's |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -460,6 +460,8 @@ since it hangs too far over the lamps on the ground to be among the nearest.
 `pyramid.fun` has a door too tall for anyone, and an office corridor behind it.
 `memorial.fun` is a war memorial whose statue has gone but for its boots, with a
 bigger diamond where it stood.
+`substation.fun` is a switchyard short of one transformer. A storm (`storm.fun`, the
+danger) hangs over its plinth, charges for nine seconds and strikes the masts.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
@@ -481,6 +483,7 @@ node examples/liminal-office/refinery.mjs
 node examples/liminal-office/telescope.mjs
 node examples/liminal-office/needle.mjs
 node examples/liminal-office/pyramid.mjs
+node examples/liminal-office/substation.mjs
 node examples/liminal-office/pylons.mjs
 ```
 
