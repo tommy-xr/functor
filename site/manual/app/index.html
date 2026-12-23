@@ -59,8 +59,8 @@
       <main class="docs-main">
         <h1>The desktop app</h1>
         <p>
-          Run <code>functor</code> in a project and it opens a workbench: your game on one side, a
-          coding agent on the other. The agent reads the running game, edits the code, and the
+          Run <code>functor</code> in a project and it opens your game, with a
+          coding agent beside it. The agent reads the running game, edits the code, and the
           game reloads in place. You rewind to check, then keep the change or revert it.
         </p>
         <p class="docs-callout">
@@ -151,9 +151,11 @@ npm run package:app                    # Functor.app</pre>
             The game fills the window, with everything else floating over it. A rail on the left
             opens <strong>Files</strong>, <strong>Tasks</strong> and <strong>Devices</strong>;
             the conversation with the agent is on the right, and you type to it at the bottom.
+            In a narrow window they stack instead.
           </p>
           <p>
-            Opening a file or a task's changes brings up panes of tabs, the game in one of them.
+            Opening a file or a task's changes brings up panes of tabs, the game in one of them;
+            Alt-click a file to keep the game in sight.
             <strong>Back to game</strong> in the title bar (or ⌥G) fills the window with the game
             again. What you had open stays behind it: <em>View → Show panes</em> brings it back.
           </p>
@@ -162,14 +164,18 @@ npm run package:app                    # Functor.app</pre>
           <p>
             Opening a project starts its game <strong>paused on the first frame</strong>. Press
             Play on the <a href="#time">transport bar</a> to run it, then click the view to play:
-            keys and mouse go to the game until you press Esc. While paused, input is not
-            forwarded. <em>Stop game</em> ends the process; <em>Start game</em> brings it back,
+            keys and mouse go to the game until you press ⌘Esc, and the controls hide meanwhile.
+            While paused, input is not forwarded. <em>Stop game</em> ends the process; <em>Start game</em> brings it back,
             paused on its first frame again.
           </p>
-          <p>The <em>View</em> menu beside Start/Stop also shows the game elsewhere:</p>
+          <p>
+            While the game fills the window, the <em>View</em> menu beside Start/Stop moves it
+            elsewhere. With panes open, the Game tab's bar has the same choices, and
+            <em>Pane</em> puts it back in its tab.
+          </p>
           <table>
             <tr><th>Placement</th><th>What it does</th></tr>
-            <tr><td>Split right / down</td><td>A Game tab in a pane, beside your code.</td></tr>
+            <tr><td>Split right / down</td><td>The game stays, with an empty pane beside it to open something in.</td></tr>
             <tr>
               <td>Pop out</td>
               <td>The game and its transport bar in a window of their own, still running.</td>
@@ -189,21 +195,19 @@ npm run package:app                    # Functor.app</pre>
               </td>
             </tr>
             <tr>
-              <td>Headset</td>
+              <td>Your headset</td>
               <td>
-                Offered while a paired headset is connected. Runs the game
+                Listed by name while it is connected. Runs the game
                 <a href="#headset-run">on the headset</a>.
               </td>
             </tr>
           </table>
-          <p>
-            The view never forwards Esc, so a game that uses Esc needs its own window.
-          </p>
 
           <h3>Panes and tabs</h3>
           <p>
             A tab is the Game, a file, a task's Changes, or a task's page. Drag tabs between
-            panes; the buttons at the end of a tab bar open a view, split right, and split down.
+            panes; the buttons at the end of a tab bar open a view, split right,
+            split down, and pop the pane out into its own window.
             <em>Open a view here</em> also holds <em>Reset layout</em>. The layout is saved per
             project.
           </p>
@@ -244,7 +248,7 @@ npm run package:app                    # Functor.app</pre>
               (<code>claude</code>, <code>codex</code>). A task keeps the agent it started with.
             </li>
             <li>
-              <strong>Chips.</strong> Above the text: the project, whether a game is running, and
+              <strong>Chips.</strong> With panes open, above the text: the project, whether a game is running, and
               the tab you have focused. They show what the agent can see: it starts in your
               project, is told whether the game is running, and can look up which tab you have
               focused.
@@ -282,7 +286,8 @@ npm run package:app                    # Functor.app</pre>
             minus the one that runs arbitrary JavaScript. The agent never moves your cursor or
             closes your tabs. While it has arranged views, a bar offers
             <em>Restore my layout</em> and <em>Close agent tabs</em>; turn the behaviour off with
-            <em>Let the agent arrange views</em> in the <em>Open a view here</em> menu.
+            <em>Let the agent arrange views</em> in the <em>View</em> or
+            <em>Open a view here</em> menu.
           </p>
 
           <figure class="docs-figure">
@@ -301,7 +306,7 @@ npm run package:app                    # Functor.app</pre>
 
           <h3>Agent cards and the Tasks pane</h3>
           <p>
-            Each working task has a card, in the Tasks pane and in the chat dock: a small
+            Each working task has a card, in the Tasks pane and in the conversation: a small
             character (round for Claude, angular for Codex), what it is doing right now
             (<q>reading weapons.fun</q>), and a stance: Thinking, Working, Waiting for you, or
             Failed. Click a card to open its task.
@@ -315,7 +320,7 @@ npm run package:app                    # Functor.app</pre>
 
         <section id="time">
           <h2>Time</h2>
-          <p>The transport bar sits under the game. It is the web player's timeline, on your native game.</p>
+          <p>The transport bar runs along the bottom of the game. It is the web player's timeline, on your native game.</p>
 
           <figure class="docs-figure">
             <picture>
@@ -500,15 +505,16 @@ npm run package:app                    # Functor.app</pre>
 
           <h3 id="headset-run">Run the game on the headset</h3>
           <p>
-            While a headset is connected, the placement control gains <strong>Headset</strong>.
+            While a headset is connected, the <em>View</em> menu lists it by name (with
+            panes open, the Game tab's bar does).
             Choosing it moves the game there over Wi-Fi: no cable, no <code>adb forward</code>.
-            Saving a file reloads it in the headset. The Game tab shows the frame and clock; the
-            transport bar pauses, steps and seeks it. The agent's tools reach the game on the
+            Saving a file reloads it in the headset. The Game tab shows the headset's picture,
+            view only; the transport bar pauses, steps and seeks it. The agent's tools reach the game on the
             headset too. <em>Run it on this computer</em> brings it back, paused on the first
             frame.
           </p>
           <p>
-            There is no live picture of the headset on the desktop yet, and no Look ahead.
+            There is no Look ahead for a game on the headset yet.
           </p>
 
           <h3>Talk to the agent from the headset</h3>
@@ -688,7 +694,7 @@ FUNCTOR_APP_LIVE=1 npm run metrics:app -- --live # the real agent; spends tokens
             </tr>
             <tr>
               <td>This headset is not running a game from the Functor app, so there is nothing to change.</td>
-              <td>Spoken into a headset the game is not on. Choose <strong>Headset</strong> as the game's placement first.</td>
+              <td>Spoken into a headset the game is not on. Choose the headset in the game's <em>View</em> menu first.</td>
             </tr>
           </table>
 
