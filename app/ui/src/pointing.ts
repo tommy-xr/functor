@@ -2,8 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { PointedAt, Transport } from "./generated/protocol";
 import type { Send } from "./socket";
 
-/** A spot picked in the game: what the agent is told, and where on the picture (0..1) its pin goes. */
-export type Pin = { at: PointedAt; x: number; y: number };
+/** A spot picked in the game: what the agent is told, and where on the picture (0..1, of that `aspect`) its pin goes. */
+export type Pin = { at: PointedAt; x: number; y: number; aspect: number };
 
 /**
  * Pointing at the game (`POST /pick`): the pins the next message carries,
@@ -82,7 +82,7 @@ export function usePointing(session: string | null, transport: Transport | null,
 }
 
 /** What is drawn at `x`, `y` (0..1) of the session's picture, or why it can't be pointed at. */
-export async function pick(debugUrl: string, x: number, y: number): Promise<Pin | string> {
+export async function pick(debugUrl: string, x: number, y: number): Promise<Omit<Pin, "aspect"> | string> {
   try {
     const res = await fetch(new URL("/pick", debugUrl), { method: "POST", body: JSON.stringify({ x, y }) });
     if (!res.ok) return `Can't point here: ${await res.text()}`;

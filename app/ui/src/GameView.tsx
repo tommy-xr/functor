@@ -12,11 +12,14 @@ import type { AppState, Device, GameInput, Mirror, MouseButton, Pointer } from "
 import { Held, keyDown, LockedCursor, wireKey } from "./game-input";
 import {
   fitRect,
+  gameSize,
   headsetNote,
   MIRROR_CAMERAS,
   mirrorCamera,
   mirrorProblem,
   mirrorRate,
+  pinX,
+  streamSize,
   streamUrl,
   toSurface,
   type HeadsetNote,
@@ -304,10 +307,8 @@ function LiveGame({
   const visible = usePageVisible();
   const [frame, setFrame] = useState<Size | null>(null);
   const dpr = window.devicePixelRatio || 1;
-  const url =
-    !noGpu && visible && request
-      ? streamUrl(debugUrl, { w: request.w * dpr, h: request.h * dpr })
-      : null;
+  const settled = useGameSize(debugUrl, request, noGpu || compact);
+  const url = !noGpu && visible && settled ? streamUrl(debugUrl, streamSize(settled.box, dpr)) : null;
 
   // `src` is set here rather than rendered, so the old stream's request is
   // aborted (by removing `src`) before a new one opens, and on unmount.
@@ -318,9 +319,8 @@ function LiveGame({
     return () => el.removeAttribute("src");
   }, [url]);
 
-  // The frame's own pixels in CSS pixels cap its size, so it is never scaled up.
-  const rect = box && frame ? fitRect(box, frame, { w: frame.w / dpr, h: frame.h / dpr }) : null;
-  const capture = useCapture(send, area, rect ?? (box && { x: 0, y: 0, ...box }), surface, pointer, paused);
+  const rect = box && frame ? fitRect(box, frame, box) : null;
+  const capture = useCapture(send, area, rect ?? (box && { x: 0, y: 0, ...box }), settled?.size ?? surface, pointer, paused);
   const { release } = capture;
   // Offline or paused, input would be dropped or ignored, so the view lets go of it.
   useEffect(() => {
@@ -416,7 +416,7 @@ function PointLayer({
     if (asked.current !== ask) return;
     asked.current = null;
     if (typeof got === "string") setProblem(got);
-    else add(got);
+    else add({ ...got, aspect: box.width / box.height });
   };
   // The view under these starts play on a press.
   const own = (e: ReactMouseEvent) => e.stopPropagation();
@@ -426,7 +426,7 @@ function PointLayer({
         {pins.map(
           (pin, i) =>
             pin.at.frame === frame && (
-              <span key={i} className="point-pin" data-testid="point-pin" style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }}>
+              <span key={i} className="point-pin" data-testid="point-pin" style={{ left: `${pinX(pin.x, pin.aspect, rect.w / rect.h) * 100}%`, top: `${pin.y * 100}%` }}>
                 {i + 1}
               </span>
             ),
@@ -709,6 +709,36 @@ function useBoxSize(el: RefObject<HTMLElement | null>): Size | null {
     return () => observer.disconnect();
   }, [el]);
   return size;
+}
+
+/**
+ * Gives the game the shape of `box`, so its picture fills the view, unless
+ * `keep` (the mini view takes its shape from the game). Returns the last box
+ * the game answered for, to open its stream at: the browser reports a
+ * stream's size from its first frame alone, so that one must have the new
+ * shape. With it, the size the game took, known before the app's own poll
+ * reports it, so a click in between lands where it points; null from a
+ * runtime that can't resize.
+ */
+function useGameSize(debugUrl: string, box: Size | null, keep: boolean): { box: Size; size: [number, number] | null } | null {
+  const [settled, setSettled] = useState<{ debugUrl: string; box: Size; size: [number, number] | null } | null>(null);
+  useEffect(() => {
+    if (!box || box.w < 1 || box.h < 1) return;
+    if (keep) {
+      setSettled((s) => ({ debugUrl, box, size: s?.debugUrl === debugUrl ? s.size : null }));
+      return;
+    }
+    const gone = new AbortController();
+    const { w: width, h: height } = gameSize(box);
+    void fetch(new URL("/surface", debugUrl), { method: "POST", body: JSON.stringify({ width, height }), signal: gone.signal })
+      .then(async (res) => (res.ok ? /^(\d+)x(\d+)$/.exec(await res.text()) : null))
+      .catch(() => null)
+      .then((took) => {
+        if (!gone.signal.aborted) setSettled({ debugUrl, box, size: took && [Number(took[1]), Number(took[2])] });
+      });
+    return () => gone.abort();
+  }, [debugUrl, box, keep]);
+  return settled?.debugUrl === debugUrl ? settled : null;
 }
 
 /** `value`, first at once and then only after it has held still for `ms`. */

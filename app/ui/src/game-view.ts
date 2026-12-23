@@ -20,6 +20,36 @@ export function fitRect(box: Size, frame: Size, max: Size): Rect {
   return { x: (box.w - w) / 2, y: (box.h - h) / 2, w, h };
 }
 
+/** The shorter side a game is drawn at, at least: a small view shrinks it whole rather than crowding its UI. */
+const MIN_SIDE = 600;
+
+/** The route's own limits on a side. */
+const SIDES = { min: 64, max: 4096 };
+
+/** The size to give a hidden game (`POST /surface`) so its picture has the shape of `box`. */
+export function gameSize(box: Size): Size {
+  const scale = Math.min(Math.max(1, MIN_SIDE / Math.min(box.w, box.h)), SIDES.max / Math.max(box.w, box.h));
+  const side = (v: number) => Math.max(Math.round(v * scale), SIDES.min);
+  return { w: side(box.w), h: side(box.h) };
+}
+
+/** Pixels a frame of the stream has, at most: the game encodes each one, and this many still keeps 60 a second. */
+const STREAM_PIXELS = 1600 * 1200;
+
+/** The frame size to ask `/stream` for, to show in `box` at `dpr`: its device pixels, fewer in a large view. */
+export function streamSize(box: Size, dpr: number): Size {
+  const scale = dpr * Math.min(1, Math.sqrt(STREAM_PIXELS / (box.w * box.h * dpr * dpr)));
+  return { w: box.w * scale, h: box.h * scale };
+}
+
+/**
+ * Where a pin placed at `x` (0..1) in a picture of aspect `from` sits at
+ * aspect `to`: a wider picture shows more at the sides, its height the same.
+ */
+export function pinX(x: number, from: number, to: number): number {
+  return 0.5 + ((x - 0.5) * from) / to;
+}
+
 /** A point in the view → the game's pointer surface (`0..w-1`), clamped to the frame. */
 export function toSurface(x: number, y: number, rect: Rect, surface: Size): { x: number; y: number } {
   const to = (v: number, size: number) => Math.min(Math.max(Math.round(v * size), 0), size - 1);
