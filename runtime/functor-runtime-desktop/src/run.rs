@@ -2815,7 +2815,7 @@ Escape releases while captured"
         let mut stream_tap: Option<FrameTapOwner> = None;
         // `POST /pick`s the next frame answers.
         let mut picks: Vec<(
-            functor_runtime_common::debug_protocol::PickCommand,
+            functor_runtime_common::debug_protocol::PickPoint,
             std::sync::mpsc::Sender<Result<functor_runtime_common::debug_protocol::Pick, String>>,
         )> = Vec::new();
         // Whether the producer was last told it is watched (`set_watched`):
@@ -4299,6 +4299,7 @@ Escape again to quit"
                 let _ = resp.send(hit.map(|hit| functor_runtime_common::debug_protocol::Pick {
                     frame: snapshot.state_frame(),
                     hit,
+                    source: None,
                 }));
             }
             if !args.stereo_sbs && !debug_lines.is_empty() {
@@ -4786,6 +4787,11 @@ Escape again to quit"
                             // `POST /pick`: overlays have drawn over this
                             // frame's depth, so the next frame answers.
                             debug_server::DebugRequest::Pick(command, resp) => {
+                                use functor_runtime_common::debug_protocol::PickCommand;
+                                let PickCommand::Point(command) = command else {
+                                    let _ = resp.send(Err("this session has no controllers; point with x and y".to_string()));
+                                    continue;
+                                };
                                 let inside = |v: f32| (0.0..=1.0).contains(&v);
                                 if args.stereo_sbs || args.composite_demo != CompositeDemoArg::Off {
                                     let _ = resp.send(Err("no single rendered view to pick in".to_string()));

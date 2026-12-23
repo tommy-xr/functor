@@ -190,6 +190,8 @@ pub struct FunctorLangEmbeddedGame {
     /// The last successfully drawn frame, kept so a bad draw shows the last
     /// good picture instead of a blank.
     last_frame: Frame,
+    /// The time and alpha the last frame drew at, for [`GameProducer::pick_source`].
+    drawn_at: Option<(f64, f32)>,
     /// Per-frame error reporting (dedupe + `log` sink + single-source span
     /// rendering) — shared with the other producers
     /// (`functor_lang_producer::Reporter`).
@@ -626,6 +628,7 @@ impl FunctorLangEmbeddedGame {
             webview_handlers: Vec::new(),
             options: ShellOptions::new(loaded.config, loaded.settings),
             last_frame: empty_frame(),
+            drawn_at: None,
             platform,
             loader: Default::default(),
             loading: None,
@@ -1415,6 +1418,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             .recorder
             .scrub_render_tts()
             .unwrap_or(frame_time.tts as f64);
+        self.drawn_at = Some((tts, alpha));
         // Scrubbing pauses the clock, so a scrubbed frame gets alpha 0.
         let args = crate::functor_lang_producer::draw_args(
             &self.session,
@@ -1631,6 +1635,27 @@ impl GameProducer for FunctorLangEmbeddedGame {
         json
     }
 
+    fn pick_source(
+        &mut self,
+        pointer: crate::source_pick::Pointer,
+    ) -> Result<crate::debug_protocol::Pick, String> {
+        let sources = self.reporter.source().project();
+        let ((tts, alpha), sources) = self
+            .drawn_at
+            .filter(|_| !self.loading_new())
+            .zip(sources)
+            .ok_or("the game has not drawn yet")?;
+        let model = self.model.clone();
+        let draw = self.names.draw;
+        let args =
+            crate::functor_lang_producer::draw_args(&self.session, draw, model, tts, alpha);
+        let tagged = crate::source_pick::tagged_frame(&self.module, &self.session, draw, args)
+            .map_err(|error| format!("{draw}: {}", error.message))?;
+        let source =
+            crate::source_pick::pick_json(&tagged, &self.module, sources, pointer, tts as f32);
+        crate::source_pick::pick_answer(self.recorder.shown_frame(), source)
+    }
+
     fn net_drain_commands(&self) -> String {
         // HttpRequest commands (Effect.httpGet/httpPost), which the shell
         // performs.
@@ -1749,6 +1774,65 @@ let draw = (model, tts, alpha) =>
       Vec3.make(0.0, 0.0, 0.0)),
     Scene.cube())
 "#;
+
+    /// The headset's `POST /pick`: the model and time of the last frame drawn,
+    /// not `init`'s, and a hand's aim from the sample.
+    #[test]
+    fn a_hand_picks_the_code_behind_the_last_frame() {
+        use crate::haptics::Hand;
+        use crate::source_pick::Pointer;
+        use crate::{TrackingPose, XrControllerSnapshot, XrInputSnapshot};
+        // The cube is ahead only once `tick` has run; the sphere only at tts 2.
+        const GAME: &str = r#"
+let init = { x: 50.0 }
+let tick = (m, dt, tts) => { x: 0.0 }
+let draw = (m, tts) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.group([
+      Scene.cube() |> Scene.translate(Vec3.make(m.x, 0.0, 0.0)),
+      Scene.sphere() |> Scene.translate(Vec3.make(tts - 2.0, 0.0, 5.0))]))
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), GAME.to_string())],
+            Box::new(NativePlatform),
+        )
+        .unwrap();
+        let ahead = XrControllerSnapshot {
+            aim: Some(TrackingPose::IDENTITY),
+            ..Default::default()
+        };
+        let xr = XrInputSnapshot {
+            right: ahead,
+            ..Default::default()
+        };
+        let right = Pointer::from_hand(Some(&xr), Hand::Right, false).unwrap();
+        assert!(Pointer::from_hand(Some(&xr), Hand::Left, false)
+            .unwrap_err()
+            .contains("left"));
+        assert!(Pointer::from_hand(None, Hand::Right, false).is_err());
+        assert!(game.pick_source(right).unwrap_err().contains("not drawn"));
+
+        game.tick(frame_time(2.0, 0.1));
+        game.render(frame_time(2.0, 0.1));
+        let pick = game.pick_source(right).unwrap();
+        assert_eq!(Some(pick.frame), game.state_frame());
+        let (hit, source) = (pick.hit.unwrap(), pick.source.unwrap());
+        assert_eq!(hit.distance, 4.5);
+        assert_eq!(hit.position, [0.0, 0.0, -0.5]);
+        assert_eq!(source["hit"]["source"]["line"], 8, "{source:#}");
+        assert_eq!(source["behind"][0]["source"]["line"], 9, "{source:#}");
+
+        let away = Pointer::Controller {
+            aim: TrackingPose::new([0.0, 20.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+            head: TrackingPose::IDENTITY,
+            feed_composited: false,
+        };
+        assert_eq!(game.pick_source(away).unwrap().hit, None);
+        // The picks changed nothing the game draws.
+        let again = game.render(frame_time(2.0, 0.1));
+        assert_eq!(again.camera.eye, [0.0, 0.0, -5.0]);
+    }
 
     /// Loads `data/level.bin` on demand from `tick` until it lands, from
     /// the second frame (so the replay from frame 0 holds the delivery).

@@ -761,6 +761,21 @@ over the scene.
 `400` for a point outside the picture, and without a single rendered view:
 `--headless`, side-by-side stereo and the headset.
 
+On the headset, point with a controller instead (protocol v63). The answer adds
+the code that drew what it is on:
+
+```sh
+curl -s -X POST $H/pick -d '{"hand":"right"}'
+# {"frame":212,"hit":{"position":[0.1,0.5,1.4],"normal":null,"distance":2.1},
+#  "source":{"hit":{"shape":"cube","source":{"file":"game.fun","line":31,"in":"draw",…},…},"behind":[…],"skipped":[…]}}
+```
+
+It runs `draw` once more and casts the controller's ray through that scene, which
+can drop a frame. `distance` is from the controller. A hand or tool the game draws
+there can be the hit; the target is then in `behind`, which keeps the nearest four. `skipped` names
+what could not be tested and might be in front. An injected `xr` sample (`POST
+/input`) aims too. `400` for a hand that isn't tracked.
+
 ### `POST /surface` — a hidden session's size (protocol v62)
 
 A hidden session starts at 800×600. This gives it the shape of whatever shows

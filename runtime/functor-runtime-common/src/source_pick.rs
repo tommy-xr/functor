@@ -22,16 +22,19 @@ use cgmath::{
 use functor_lang::ir::Module;
 use functor_lang::project::SourceMap;
 use functor_lang::{EnteredCall, Host, HostReturn, RunError, Session, Span, Value};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::anim::{default_skinning_transforms, rig_skinning_transforms, AnimExpr};
 use crate::animation::Animation;
 use crate::asset::gltf_externals;
 use crate::asset::pipelines::{HeightmapData, ModelPipeline};
+use crate::debug_protocol::{Pick, PickHit};
 use crate::functor_lang_prelude::{
     frame_value, physics_scene_value, restore_ui_handlers, take_ui_handlers, without_memos,
     FunctorHost, FunctorLangFrame, FunctorLangScene, PrimingScope,
 };
+use crate::haptics::Hand;
 use crate::model::{Model, Skeleton};
 use crate::physics::{SteppedPhysics, DEFAULT_WORLD};
 use crate::render::VertexPositionTextureSkinned;
@@ -42,7 +45,7 @@ use crate::scene3d::{
 use crate::terrain::{hydrated_heightmap, TerrainDescription};
 use crate::texture::digesting;
 use crate::timetravel::fnv1a;
-use crate::{Camera, Frame, TrackingPose, WorldRay};
+use crate::{Camera, Frame, TrackingPose, WorldRay, XrInputSnapshot};
 
 /// One running function: where it was called, and from which call.
 struct CallFrame {
@@ -533,7 +536,9 @@ impl<'a> Walk<'a> {
         // decode the file.
         let decode = || {
             let bytes = read_now(&terrain.heightmap)?;
-            Some(Arc::new(HeightmapData::decode(&bytes)))
+            // As for a model: a bad file must not take the game down.
+            let heights = std::panic::catch_unwind(|| HeightmapData::decode(&bytes));
+            Some(Arc::new(heights.ok()?))
         };
         let Some(heights) = hydrated_heightmap(&terrain.source()).or_else(|| {
             let heightmaps = &mut self.heightmaps;
@@ -926,6 +931,48 @@ pub enum Pointer {
         /// The camera feed is showing, so a stand-in room isn't drawn.
         feed_composited: bool,
     },
+}
+
+impl Pointer {
+    /// A tracked hand's aim in `xr`, or why there is none.
+    pub fn from_hand(
+        xr: Option<&XrInputSnapshot>,
+        hand: Hand,
+        feed_composited: bool,
+    ) -> Result<Pointer, String> {
+        let xr = xr.ok_or("no tracked controllers: the headset is off or shows its own menu")?;
+        let (name, controller) = match hand {
+            Hand::Left => ("left", &xr.left),
+            Hand::Right => ("right", &xr.right),
+        };
+        let aim = controller
+            .aim
+            .ok_or_else(|| format!("the {name} controller isn't tracked"))?;
+        Ok(Pointer::Controller {
+            aim,
+            head: xr.head.unwrap_or(TrackingPose::IDENTITY),
+            feed_composited,
+        })
+    }
+}
+
+/// `POST /pick`'s answer from [`pick_json`]'s.
+pub(crate) fn pick_answer(frame: u64, source: serde_json::Value) -> Result<Pick, String> {
+    if let Some(error) = source["error"].as_str() {
+        return Err(error.to_string());
+    }
+    let hit = &source["hit"];
+    let position = <[f32; 3]>::deserialize(&hit["position"]).ok();
+    let hit = position.zip(hit["distance"].as_f64()).map(|(position, distance)| PickHit {
+        position,
+        normal: None,
+        distance: distance as f32,
+    });
+    Ok(Pick {
+        frame,
+        hit,
+        source: Some(source),
+    })
 }
 
 /// What a pointer is on, as JSON: `hit` (nearest, or null), `behind` (what it

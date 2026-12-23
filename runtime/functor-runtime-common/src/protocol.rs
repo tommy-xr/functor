@@ -840,6 +840,15 @@ pub trait GameProducer {
         "{\"paused\":false,\"sources\":[],\"invocations\":[]}".to_string()
     }
 
+    /// `POST /pick` with a controller: what `pointer` is on in the last frame
+    /// drawn, and the code that drew it. Runs `draw` again.
+    fn pick_source(
+        &mut self,
+        _pointer: crate::source_pick::Pointer,
+    ) -> Result<crate::debug_protocol::Pick, String> {
+        Err("this producer has no .fun source to pick".to_string())
+    }
+
     /// The shell delivered debug-injected input (`POST /input`) while the clock
     /// is PAUSED (visual-debugger PR2): no `tick` will run to sweep the
     /// journaled entry-point calls into the last-frame journal, so the producer
