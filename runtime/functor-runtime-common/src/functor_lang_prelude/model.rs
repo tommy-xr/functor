@@ -275,6 +275,7 @@ pub(super) fn static_source(value: &Value, span: Span) -> Result<ModelSource, Ru
         normals: f32s(get("normals")?, "normals", span)?,
         uvs: f32s(get("uvs")?, "uvs", span)?,
         uvs2: f32s(get("uvs2")?, "uvs2", span)?,
+        colors: Vec::new(),
         joints: Vec::new(),
         weights: Vec::new(),
         triangles: triangles(get("triangles")?, span)?,
@@ -315,6 +316,7 @@ fn skinned_source(value: &Value, span: Span) -> Result<ModelSource, RunError> {
         normals: f32s(get("normals")?, "normals", span)?,
         uvs: f32s(get("uvs")?, "uvs", span)?,
         uvs2: Vec::new(),
+        colors: Vec::new(),
         joints: packed(get("joints")?, "joints", span, 1, |b| b[0])?,
         weights: f32s(get("weights")?, "weights", span)?,
         triangles: triangles(get("triangles")?, span)?,
@@ -336,6 +338,12 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
         ModelData::new(data.0)
             .map(|model| FunctorLangModel(Arc::new(model)))
             .map_err(|e| format!("Model.static: {e}"))
+    });
+    reg.fn1("Model.fromScene", "Model.fromScene(scene)", |scene: FunctorLangScene| {
+        crate::scene3d::merge(&scene.0)
+            .and_then(ModelData::new)
+            .map(|model| FunctorLangModel(Arc::new(model)))
+            .map_err(|e| format!("Model.fromScene: {e}"))
     });
     reg.fn2(
         "Model.pose",

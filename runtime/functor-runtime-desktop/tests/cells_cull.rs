@@ -502,6 +502,7 @@ fn static_quad(x: f32, z: f32) -> Scene3D {
         normals: vec![[-1.0, 0.0, 0.0]; 4],
         uvs: vec![[0.5, 0.5]; 4],
         uvs2: vec![[0.5, 0.5]; 4],
+        colors: vec![],
         joints: vec![],
         weights: vec![],
         triangles: vec![[0, 1, 2], [0, 2, 3]],
