@@ -739,6 +739,38 @@ that's what `functor test` is for.
   `Physics.tag`. The highest-value tests are pure logic anyway:
   model/`tick`/`update` math.
 
+### `functor test --play`: random play
+
+After the expects pass, `functor test --play` plays the game: the entry's real loop from
+`init`, headlessly, under random input, until `invariant` fails or an entry
+point raises an error. It exits non-zero with the shortest input found that
+causes it:
+
+```text
+at step 5: `invariant` failed — model: { …, health: -5 }
+  false: m.health >= 0.0 (-5 >= 0)
+  input:
+    step 1: tap Space
+    step 3: hold Left for 2 steps
+```
+
+- Steps are 1/60 s; step 0 is the first frame, after its zero-`dt` tick, so
+  check `init` itself with `expect invariant(init)`. It plays 20 games of 30 s,
+  stopping at the first failure; `--games N` plays more. The same games run
+  every time, given the same project files: don't edit them during a run.
+- It sends the keys and mouse buttons the source names (`Key.Left`), or all of
+  them if a game that reads keys names none, and moves the pointer within a
+  1280×720 window, so a free-look camera turns only so far. It does not send
+  gamepad, touch or XR input, or click `ui`/`webview` widgets.
+- `draw`, `ui`, `webview` and `soundScape` run every 10th step, so an error in
+  one is found only if it lasts that long.
+- Nothing leaves the run: saves live in memory, HTTP requests fail, connections
+  never open, assets report loaded, and sounds finish after half a second.
+  Terrain is read from the project; a heightmap it can't read stops the run.
+  With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
+  changing assets.
+- With no `invariant`, only runtime errors can fail. State the invariant first.
+
 ## Units: suffixed literals and their operators (`unit`)
 
 A numeric literal may carry a **unit suffix** — `90deg`, `0.5s`, `16px` — which

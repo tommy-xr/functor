@@ -148,7 +148,17 @@ enum Command {
     /// evaluates every `expect` in the entry and its sibling modules,
     /// reporting each failure at its source location. Exits non-zero if any
     /// expect fails. E.g. `functor -d examples/platformer test`.
-    Test,
+    Test {
+        /// Then play the game headlessly with random input (the keys and
+        /// mouse it reads), until its `invariant` fails or an entry point
+        /// raises an error. A failure prints the shortest input found that
+        /// causes it. The same games are played every time.
+        #[arg(long)]
+        play: bool,
+        /// Games to play, of 30 seconds each.
+        #[arg(long, default_value_t = 20, requires = "play", value_parser = clap::value_parser!(u64).range(1..))]
+        games: u64,
+    },
     /// Fuzz time travel headlessly (no GPU): seeded random play, pause,
     /// step, seek, rewind, in-memory hot reload and replay over the entry,
     /// checking after every op that model, physics, clock and every recorder
@@ -656,7 +666,7 @@ async fn run(args: &Args) -> io::Result<()> {
     let is_routed = matches!(
         &args.command,
         Command::Build { .. }
-            | Command::Test
+            | Command::Test { .. }
             | Command::Fuzz { .. }
             | Command::Reads
             | Command::Export { .. }
@@ -717,9 +727,17 @@ async fn run(args: &Args) -> io::Result<()> {
             }
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
-            Command::Test => {
-                let loaded = project.build(&working_directory_str, false)?;
-                project.test(&loaded)
+            Command::Test { play, games } => {
+                // Playing, like fuzzing, never writes the project or goes online.
+                let loaded = match play {
+                    true => project.build_without_refresh(&working_directory_str, false)?,
+                    false => project.build(&working_directory_str, false)?,
+                };
+                project.test(&loaded)?;
+                match play {
+                    true => commands::play_test::execute(&project, &working_directory_str, *games),
+                    false => Ok(()),
+                }
             }
             Command::Fuzz {
                 seeds,
@@ -886,7 +904,7 @@ async fn run(args: &Args) -> io::Result<()> {
         // Functor Lang (functor.json `"language": "functor-lang"`), routed above. A project that
         // isn't Functor Lang has no build/run/develop/push path.
         Command::Build { .. }
-        | Command::Test
+        | Command::Test { .. }
         | Command::Fuzz { .. }
         | Command::Reads
         | Command::Export { .. }
@@ -961,7 +979,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Init { .. } => "init",
         Command::Docs { .. } => "docs",
         Command::Build { .. } => "build",
-        Command::Test => "test",
+        Command::Test { .. } => "test",
         Command::Fuzz { .. } => "fuzz",
         Command::Reads => "reads",
         Command::Export { .. } => "export",

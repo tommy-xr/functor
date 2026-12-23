@@ -3,6 +3,7 @@ pub mod bake;
 pub mod docs;
 pub mod functor_lang_project;
 pub mod fuzz;
+pub mod play_test;
 pub mod import;
 pub mod init;
 pub mod inspect;

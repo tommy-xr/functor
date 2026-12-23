@@ -51,28 +51,13 @@ impl HeightmapData {
         }
     }
 
-    pub fn is_valid(&self) -> bool {
-        self.width >= 2
-            && self.height >= 2
-            && self.samples.len() == (self.width as usize * self.height as usize)
-    }
-}
-
-/// Decode a grayscale heightmap without losing 16-bit PNG precision.
-///
-/// Color and 8-bit images are accepted and converted to 16-bit luminance, but
-/// authored terrain should use 16-bit grayscale PNG. Decode failures become a
-/// flat sentinel instead of panicking the render thread.
-pub struct HeightmapPipeline;
-
-impl AssetPipeline<HeightmapData> for HeightmapPipeline {
-    fn process(
-        &self,
-        bytes: Vec<u8>,
-        _asset_cache: &AssetCache,
-        _context: AssetPipelineContext,
-    ) -> HeightmapData {
-        match image::load_from_memory(&bytes) {
+    /// Decode a grayscale heightmap without losing 16-bit PNG precision.
+    ///
+    /// Color and 8-bit images are accepted and converted to 16-bit luminance,
+    /// but authored terrain should use 16-bit grayscale PNG. Decode failures
+    /// become a flat sentinel instead of panicking the render thread.
+    pub(crate) fn decode(bytes: &[u8]) -> Self {
+        match image::load_from_memory(bytes) {
             Ok(image) => {
                 // Consume the decoded image. `to_luma16` clones even an
                 // already-authored 16-bit grayscale source, which would add
@@ -99,6 +84,26 @@ impl AssetPipeline<HeightmapData> for HeightmapPipeline {
                 HeightmapData::flat()
             }
         }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.width >= 2
+            && self.height >= 2
+            && self.samples.len() == (self.width as usize * self.height as usize)
+    }
+}
+
+/// Loads heightmaps ([`HeightmapData::decode`]).
+pub struct HeightmapPipeline;
+
+impl AssetPipeline<HeightmapData> for HeightmapPipeline {
+    fn process(
+        &self,
+        bytes: Vec<u8>,
+        _asset_cache: &AssetCache,
+        _context: AssetPipelineContext,
+    ) -> HeightmapData {
+        HeightmapData::decode(&bytes)
     }
 
     fn unloaded_asset(&self, _context: AssetPipelineContext) -> HeightmapData {
