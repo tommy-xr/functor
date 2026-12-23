@@ -71,6 +71,9 @@ expect finished(Finishes.paving) |> List.all((b) => b.y0 == Streetscape.road && 
 expect finished(Finishes.foliage) |> List.all((b) => b.y0 >= Streetscape.walk)
 let crown = (seed: float) => Streetscape.tree({ side: Layout.South, x: 0.0, z: 0.0 }, 0.0, 0.0, 0.0, seed).skinned |> List.map((e) => let (b, _) = e in b)
 expect crown(1.0) != crown(2.0)
+// Neighbouring seeds share no lobe: none of one's sizes turns up in the next's.
+let lobeSizes = (seed: float): List<float> => crown(seed) |> List.take(6.0) |> List.map((b) => b.x1 - b.x0)
+expect List.range(6.0) |> List.all((s) => lobeSizes(s) |> List.all((a) => lobeSizes(s + 1.0) |> List.all((b) => Math.abs(a - b) > 0.00001)))
 // `less` keeps the area outside its cuts: a 10 × 10 less a 2 × 2 inside it.
 let area = (rs: List<Rect>): float => rs |> List.map((r) => (r.x1 - r.x0) * (r.z1 - r.z0)) |> List.sum
 expect Math.abs(area(Streetscape.less(rect(0.0, 0.0, 10.0, 10.0), [rect(4.0, 4.0, 6.0, 6.0)])) - 96.0) < 0.0001

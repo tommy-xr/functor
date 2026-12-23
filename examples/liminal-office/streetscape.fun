@@ -335,14 +335,16 @@ let tree = (fr: Frame, u: float, d: float, y: float, seed: float): Props =>
   let p = partIn(fr, u, d, y) in
   let g = pick(noise(seed), leafGreens) in
   let k = 0.85 + 0.3 * noise(seed + 5.0) in
+  // Each lobe's own draws, clear of its neighbours' and the next seed's.
+  let at = (i: float, channel: float) => noise(61.0 * seed + 11.0 + i + 7.0 * channel) in
   { nothing with
     plain: [(p(-0.6, 0.6, 0.0, 0.01, -0.6, 0.6), grateDark), (p(-0.09, 0.09, 0.0, 2.2 * k, -0.09, 0.09), bark)],
     skinned: List.append(List.range(6.0) |> List.map((i) =>
         // Round the core at 60° steps, each a little off in place and size.
-        let a = i * Math.pi / 3.0 + 0.6 * noise(seed + 11.0 + i) in
-        let r = 0.42 + 0.16 * noise(seed + 23.0 + i) in
-        let (cu, cd, cy) = (0.72 * Math.cos(a), 0.72 * Math.sin(a), k * (2.55 + 0.75 * noise(seed + 37.0 + i))) in
-        (p(cu - r, cu + r, cy - 0.8 * r, cy + 0.8 * r, cd - r, cd + r), leafy(pick(noise(seed + 41.0 + i), leafGreens)))),
+        let a = i * Math.pi / 3.0 + 0.6 * at(i, 0.0) in
+        let r = 0.42 + 0.16 * at(i, 1.0) in
+        let (cu, cd, cy) = (0.72 * Math.cos(a), 0.72 * Math.sin(a), k * (2.55 + 0.75 * at(i, 2.0))) in
+        (p(cu - r, cu + r, cy - 0.8 * r, cy + 0.8 * r, cd - r, cd + r), leafy(pick(at(i, 3.0), leafGreens)))),
       [(p(-0.85, 0.85, 2.1 * k, 3.3 * k, -0.85, 0.85), leafy(g)), (p(-0.55, 0.55, 3.3 * k, 3.85 * k, -0.55, 0.55), leafy(g))]),
     solid: [p(-0.12, 0.12, 0.0, 2.2, -0.12, 0.12)] }
 // A hedge from `u0` to `u1`, its back `d` out.

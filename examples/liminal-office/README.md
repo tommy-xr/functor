@@ -121,7 +121,7 @@ ramp per corner (a tactile pad), where the towns' crosswalks land; the
 road gets dashed centre lines. The ground, the suburb's road and the lots
 are worn asphalt (hairline cracks, some tarred over), lawns are turf, and
 trees and hedges a leaf finish: a tree is a core box with six smaller ones
-pushed out round it by its seed, so a street's crowns differ. Along the walk:
+pushed out round it by its seed, so the crowns along a building or in a park differ. Along the walk:
 street trees in grates, hedges
 clear of every door and window, planters, benches, bins, bollards, bike
 racks, a payphone, a vending machine whose front glows at night, a tenant
