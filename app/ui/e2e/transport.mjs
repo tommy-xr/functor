@@ -5,7 +5,7 @@
 // of examples/breakout (it has an `input` hook). FUNCTOR_APP_GPU=1 adds a hidden session
 // on examples/primitives: the picture holds still while paused, changes on a
 // step, and a seek back shows the earlier picture again; and one on a weak-jump
-// platformer: Extrapolate draws its path, and an edit landing while paused
+// platformer: Look ahead draws its path, and an edit landing while paused
 // peeks at the new one, whose arc over the gap is new. First, against a fake
 // `functor` whose clock the test pauses as an agent and as the user would:
 // the bar and the agent's card say who paused it (D48).
@@ -134,7 +134,7 @@ async function noGpu(browser) {
     const now = () => clock(debugUrl);
 
     // Without frames there is no path to draw.
-    await expect(bar.getByRole("button", { name: /^Extrapolate/ })).toBeDisabled();
+    await expect(bar.getByRole("button", { name: "Look ahead" })).toBeDisabled();
     // Playing: the playhead follows the session's frame.
     await expect(bar.getByRole("button", { name: "Pause" })).toBeVisible();
     const first = await shown(bar);
@@ -175,6 +175,8 @@ async function noGpu(browser) {
     expect(state.frame).toBeLessThan(head * 0.5);
     expect(state.paused).toBe(true);
     expect(state.recorded.newest, "the future is kept").toBe(head);
+    await expect(bar.getByTestId("transport-clock")).toHaveText(/^\d+\.\d s ago$/);
+    await shot(page, "transport-back");
     // A click on the rail seeks there too.
     const rail = await bar.locator(".transport-rail").boundingBox();
     await page.mouse.click(rail.x + rail.width * 0.75, rail.y + rail.height / 2);
@@ -423,7 +425,7 @@ async function extrapolate(browser) {
   try {
     const { bar, debugUrl } = await begin(page, app, server);
     await expect(img).toBeVisible({ timeout: 60_000 });
-    const button = bar.getByRole("button", { name: /^Extrapolate/ });
+    const button = bar.getByRole("button", { name: "Look ahead" });
     // Run right and jump short of the left edge (x = -3): it falls in.
     await page.waitForTimeout(300);
     await view.click();
@@ -444,7 +446,11 @@ async function extrapolate(browser) {
     await bar.getByRole("slider", { name: "Selected frame" }).focus();
     await page.keyboard.press("Home");
     await until(debugUrl, (s) => s.clock.paused && s.frame === s.clock.recorded.oldest && s.model.x === -6);
-    const settle = () => page.waitForTimeout(1000);
+    // Off the button, whose tip would show over the picture.
+    const settle = async () => {
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(1000);
+    };
     await settle();
     const plain = await img.screenshot();
     // Above the gap (x in [-3, 3], y in [1.6, 4.4] of the 24 × 13.5 view):
@@ -508,8 +514,8 @@ async function extrapolate(browser) {
     await expect(miniImg).toBeVisible();
     await settle();
     const miniPlain = await miniImg.screenshot();
-    await compact.getByRole("button", { name: /^Extrapolate/ }).click();
-    await expect(compact.getByRole("button", { name: /^Extrapolate/ })).toHaveAttribute("aria-pressed", "true");
+    await compact.getByRole("button", { name: "Look ahead" }).click();
+    await expect(compact.getByRole("button", { name: "Look ahead" })).toHaveAttribute("aria-pressed", "true");
     await settle();
     expect(await difference(page, miniPlain, await miniImg.screenshot(), arc), "the arc in Mini").toBeGreaterThan(2);
     await shot(page, "extrapolate-mini");

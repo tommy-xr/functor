@@ -4,6 +4,7 @@
 // transport.
 
 import {
+  TIMELINE_FPS,
   deriveTimelineView,
   reduceTimeline,
   reloadPeeks,
@@ -12,7 +13,6 @@ import {
 import type { Mark, Transport } from "./generated/protocol";
 
 export {
-  EXTRAPOLATE_BUTTON,
   PEEK_HOLD_MS,
   STEP_BUTTON,
   TIMELINE_COLORS,
@@ -23,7 +23,6 @@ export {
   markerLabel,
   pauseButton,
   reduceTimeline,
-  timelineTicks,
   unitToFrame,
 } from "../../../runtime/functor-runtime-web/timeline-model.js";
 
@@ -33,7 +32,7 @@ export type TimelineView = NonNullable<ReturnType<typeof deriveTimelineView>>;
 /**
  * The timeline after the core's `transport`: its clock as the runtime
  * snapshot the model takes, and this page's seek resolved once the core
- * echoes its id (it may have clamped it). The Extrapolate switch is the
+ * echoes its id (it may have clamped it). The Look ahead switch is the
  * model's preview, so the rail shows its window.
  */
 export function follow(state: TimelineState, transport: Transport): TimelineState {
@@ -57,6 +56,11 @@ export function follow(state: TimelineState, transport: Transport): TimelineStat
     next = reduceTimeline(next, { type: "seek-resolved", id: transport.seek, frame: transport.frame });
   }
   return next;
+}
+
+/** How far back the shown frame is from the newest recorded one. */
+export function agoLabel(frames: number): string {
+  return frames > 0 ? `${(Math.ceil((frames / TIMELINE_FPS) * 10) / 10).toFixed(1)} s ago` : "Now";
 }
 
 /** Why the game holds, beside the bar's buttons; null while it plays. */

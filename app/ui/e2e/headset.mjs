@@ -79,7 +79,7 @@ async function headset(browser, width, height) {
     await expect(page.getByText("Headset session · running")).toBeVisible();
     await expect(view).toContainText(/Frame \d+ · Playing/);
     await expect(transport).toBeVisible();
-    await expect(transport.getByRole("button", { name: /Extrapolate/ })).toHaveCount(0);
+    await expect(transport.getByRole("button", { name: "Look ahead" })).toHaveCount(0);
     // Its card names the project with the next heartbeat.
     await openView(page, "Devices");
     await expect(card("Quest 3")).toContainText("counter", { timeout: 15_000 });

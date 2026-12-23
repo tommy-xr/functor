@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import type { Mark, Transport, TransportCall } from "./generated/protocol";
+import { Icon } from "./Icon";
 import type { Send } from "./socket";
 import {
-  EXTRAPOLATE_BUTTON,
   PEEK_HOLD_MS,
   STEP_BUTTON,
   TIMELINE_COLORS,
+  agoLabel,
   createTimelineState,
   deriveTimelineView,
   editPeeks,
@@ -17,7 +18,6 @@ import {
   markerLabel,
   pauseButton,
   reduceTimeline,
-  timelineTicks,
   unitToFrame,
   type TimelineState,
   type TimelineView,
@@ -31,12 +31,8 @@ export const TransportContext = createContext<{ transport: Transport | null; mar
 
 export const useTransport = () => useContext(TransportContext);
 
-// The web scrubber's palette, as CSS variables for styles.css (`.transport`).
+// The web scrubber's meanings of colour, as CSS variables for styles.css (`.transport`).
 const COLORS = {
-  "--tl-bg": TIMELINE_COLORS.bg,
-  "--tl-line": TIMELINE_COLORS.line,
-  "--tl-text": TIMELINE_COLORS.text,
-  "--tl-dim": TIMELINE_COLORS.dim,
   "--tl-accent": TIMELINE_COLORS.accent,
   "--tl-future": TIMELINE_COLORS.future,
   "--tl-input": TIMELINE_COLORS.input,
@@ -45,9 +41,9 @@ const COLORS = {
 } as CSSProperties;
 
 /**
- * The game view's transport (D13): the web scrubber's pause/step, rail and
- * Extrapolate switch (D38), drawn from its own timeline model against the
- * native session. `compact` is the mini view's density: no frame count.
+ * The game view's transport (D13): pause, step, the timeline and Look ahead
+ * (the web scrubber's Extrapolate, D38), on the web scrubber's own timeline
+ * model against the native session. `compact` is the mini view's density: no frame count.
  * While it shows, the core polls the session often and reads its marks.
  * `extrapolates`: the session draws frames, so it can draw the path.
  */
@@ -112,6 +108,8 @@ export function TransportBar({
   const pause = pauseButton(transport.paused);
   const paused = pausedLabel(transport);
   const pct = (unit: number) => `${unit * 100}%`;
+  /** A stretch of the rail. */
+  const span = (from: number, to: number) => ({ left: pct(from), width: pct(Math.max(to - from, 0)) });
   const active = view?.activeEvent ?? null;
   return (
     <div className={`transport${compact ? " transport-compact" : ""}`} role="group" aria-label="Transport" style={COLORS}>
@@ -123,7 +121,7 @@ export function TransportBar({
         disabled={!online}
         onClick={() => call({ type: transport.paused ? "resume" : "pause" })}
       >
-        {pause.glyph}
+        <Icon name={transport.paused ? "play" : "pause"} />
       </button>
       <button
         type="button"
@@ -133,124 +131,55 @@ export function TransportBar({
         disabled={!online}
         onClick={() => call({ type: "step" })}
       >
-        {STEP_BUTTON.glyph}
+        <Icon name="step" />
       </button>
       {paused && !compact && (
         <span className="transport-paused" role="status" data-testid="transport-paused">
           {paused}
         </span>
       )}
+      {!compact && (
+        <span className="transport-clock" data-testid="transport-clock">
+          {view ? agoLabel(view.recorded.hi - view.selectedFrame) : ""}
+        </span>
+      )}
       <div ref={rail} className="transport-rail" title={view ? "Drag to seek" : undefined} {...drag}>
-        <svg viewBox="0 0 1000 30" preserveAspectRatio="none" aria-hidden={view ? undefined : true}>
-          <defs>
-            <pattern id="transport-unavailable" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(20)">
-              <rect width="12" height="12" fill="rgba(8, 7, 14, 0.72)" />
-              <rect width="4" height="12" fill="rgba(155, 148, 179, 0.30)" />
-            </pattern>
-          </defs>
-          <rect className="transport-track" x="0" y="12" width="1000" height="6" rx="3" />
-          {view && (
-            <>
-              {view.hasUnavailableHistory && (
-                <>
-                  <rect className="transport-unavailable" x="0" y="12" width={view.unavailableEndUnit * 1000} height="6" rx="3" />
-                  <rect
-                    className="transport-unavailable"
-                    x={view.unavailableAfterStartUnit * 1000}
-                    y="12"
-                    width={Math.max(1 - view.unavailableAfterStartUnit, 0) * 1000}
-                    height="6"
-                    rx="3"
-                  />
-                </>
-              )}
-              <rect
-                className="transport-recorded"
-                x={view.recordedStartUnit * 1000}
-                y="12"
-                width={Math.max(view.recordedEndUnit - view.recordedStartUnit, 0) * 1000}
-                height="6"
-                rx="3"
-              />
-              <rect
-                className="transport-played"
-                x={view.recordedStartUnit * 1000}
-                y="12"
-                width={Math.max(Math.min(view.playheadUnit, view.recordedEndUnit) - view.recordedStartUnit, 0) * 1000}
-                height="6"
-                rx="3"
-              />
-              {view.previewFrames > 0 && (
-                <>
-                  <rect
-                    className="transport-past"
-                    x={view.backwardStartUnit * 1000}
-                    y="11"
-                    width={Math.max(view.playheadUnit - view.backwardStartUnit, 0) * 1000}
-                    height="8"
-                    rx="3"
-                  />
-                  <rect
-                    className="transport-future"
-                    x={view.playheadUnit * 1000}
-                    y="11"
-                    width={Math.max(view.previewEndUnit - view.playheadUnit, 0) * 1000}
-                    height="8"
-                    rx="3"
-                  />
-                </>
-              )}
-              {timelineTicks(view.viewport).map((t) => (
-                <rect
-                  key={t.frame}
-                  className={t.major ? "transport-tick major" : "transport-tick"}
-                  x={t.x}
-                  y={t.major ? 9 : 11}
-                  width="1.5"
-                  height={t.major ? 12 : 8}
+        <span className="transport-track" />
+        {view && (
+          <>
+            {view.hasUnavailableHistory && (
+              <>
+                <span className="transport-unavailable" style={span(0, view.unavailableEndUnit)} />
+                <span className="transport-unavailable" style={span(view.unavailableAfterStartUnit, 1)} />
+              </>
+            )}
+            <span className="transport-recorded" style={span(view.recordedStartUnit, view.recordedEndUnit)} />
+            {view.previewFrames > 0 && (
+              <>
+                <span className="transport-past" style={span(view.backwardStartUnit, view.playheadUnit)} />
+                <span className="transport-future" style={span(view.playheadUnit, view.previewEndUnit)} />
+              </>
+            )}
+            <span className="transport-newest" style={{ left: pct(view.recordedEndUnit) }} />
+            <div role="group" aria-label="Recorded events">
+              {view.eventMarkers.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`transport-mark ${m.category}${m.kind === "reload-error" ? " reload-error" : ""}${m.id === active?.id ? " active" : ""}`}
+                  aria-label={markerLabel(m)}
+                  style={{ left: pct(m.unit) }}
+                  onMouseEnter={() => setHovered(m.id)}
+                  onMouseLeave={() => setHovered(null)}
+                  onFocus={() => setHovered(m.id)}
+                  onBlur={() => setHovered(null)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => seek(m.frame)}
                 />
               ))}
-              <g role="group" aria-label="Recorded events">
-                {view.eventMarkers.map((m) => {
-                  const reload = m.category === "reload";
-                  const kind = m.kind === "reload-error" ? " reload-error" : "";
-                  const on = m.id === active?.id;
-                  return (
-                    <g
-                      key={m.id}
-                      className={`transport-mark${on ? " active" : ""}`}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={markerLabel(m)}
-                      transform={`translate(${m.unit * 1000} 0)`}
-                      onMouseEnter={() => setHovered(m.id)}
-                      onMouseLeave={() => setHovered(null)}
-                      onFocus={() => setHovered(m.id)}
-                      onBlur={() => setHovered(null)}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={() => seek(m.frame)}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Enter" && e.key !== " ") return;
-                        e.preventDefault();
-                        seek(m.frame);
-                      }}
-                    >
-                      <rect x="-9" y="0" width="18" height="30" fill="transparent" />
-                      <rect
-                        className={`transport-mark-tick ${m.category}${kind}`}
-                        x={reload ? -1.5 : -1}
-                        y={reload ? 2 : 3}
-                        width={reload ? 3 : 2}
-                        height={reload ? 26 : 24}
-                        rx="1"
-                      />
-                    </g>
-                  );
-                })}
-              </g>
-            </>
-          )}
-        </svg>
+            </div>
+          </>
+        )}
         {view && (
           <button
             type="button"
@@ -261,7 +190,7 @@ export function TransportBar({
             aria-valuemin={view.recorded.lo}
             aria-valuemax={Math.max(view.recorded.hi, view.selectedFrame)}
             aria-valuenow={view.selectedFrame}
-            aria-valuetext={`frame ${view.selectedFrame}`}
+            aria-valuetext={`${agoLabel(view.recorded.hi - view.selectedFrame)}, frame ${view.selectedFrame}`}
             disabled={!online}
             style={{ left: pct(view.playheadUnit) }}
             onKeyDown={(e) => {
@@ -289,8 +218,8 @@ export function TransportBar({
       {!hideExtrapolate && <button
         type="button"
         className={`transport-button transport-extrapolate${transport.extrapolate ? " on" : ""}${peek.peeking ? " peeking" : ""}`}
-        data-tip={EXTRAPOLATE_BUTTON.tip}
-        aria-label={EXTRAPOLATE_BUTTON.label}
+        data-tip="Draw where things were and where they are going"
+        aria-label={compact ? "Look ahead" : undefined}
         aria-pressed={transport.extrapolate}
         disabled={!online || !extrapolates}
         onClick={() => {
@@ -299,7 +228,8 @@ export function TransportBar({
           call({ type: "extrapolate", on: !transport.extrapolate });
         }}
       >
-        {EXTRAPOLATE_BUTTON.glyph}
+        <Icon name="look-ahead" />
+        {!compact && "Look ahead"}
       </button>}
     </div>
   );
