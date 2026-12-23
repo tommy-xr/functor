@@ -37,13 +37,15 @@ async function run(browser, width, height) {
     await expect.poll(() => listed(pane)).toEqual(before);
     await shot(page, `assets-${width}`);
 
+    // Started: its row in the composer has moved what is below it.
+    await expect(page.locator(".titlebar [class*='pill-session-']")).not.toContainText("starting");
     // A click names the asset where the message is being written, and typing goes on.
     await composer.fill("play");
     await pane.getByRole("button", { name: /^gunshot/ }).click();
     await expect(composer).toHaveValue("play Assets.gunshot ");
     await expect(composer).toBeFocused();
     // Stacked, the composer is below the list: the click brings it into view.
-    await expect(composer).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Send" })).toBeInViewport({ ratio: 1 });
     await page.keyboard.type("twice");
     await expect(composer).toHaveValue("play Assets.gunshot twice");
     await shot(page, `assets-mention-${width}`);

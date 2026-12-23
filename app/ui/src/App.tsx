@@ -89,7 +89,9 @@ export function App() {
   const [mention, setMention] = useState<Mention | null>(null);
   const mentionInChat = (text: string) => {
     setMention((m) => ({ text, seq: (m?.seq ?? 0) + 1 }));
-    composer();
+    composer({ preventScroll: true });
+    // Stacked, it is below: focus alone would show the text without Send.
+    document.querySelector(".composer-wrap")?.scrollIntoView({ block: "nearest" });
   };
   const newTask = () => {
     setSelected(null);
