@@ -5,7 +5,7 @@
 // session, FUNCTOR_APP_GPU=1). Runs at 1440×900 and 700×900.
 // APP_UI_SHOTS=<dir> saves stills of both windows.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, openStreams, openView, RELEASE_HINT, ROOT, reopen, requireBuilt, sessionInput, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchState } from "./app.mjs";
+import { FUNCTOR, gameHome, openStreams, openView, RELEASE_HINT, reopen, requireBuilt, sessionInput, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchState } from "./app.mjs";
 
 requireBuilt();
 const GPU = process.env.FUNCTOR_APP_GPU === "1" && FUNCTOR;
@@ -35,7 +35,7 @@ async function run(browser, width, height) {
     await main.goto(server.url);
     await openView(main, "Explorer");
     if (FUNCTOR) await expect.poll(() => app.state?.session?.status.kind, { timeout: 60_000 }).toBe("running");
-    await expect.poll(() => tabs(main)).toEqual([["Game"]]);
+    await expect(gameHome(main)).toBeVisible();
     // functor.json beside the game, then out to its own window.
     await main.getByRole("list", { name: "Files" }).getByRole("button", { name: "functor.json", exact: true }).click();
     await main.getByRole("button", { name: "Split right" }).first().click();
@@ -58,11 +58,11 @@ async function run(browser, width, height) {
     await win.getByRole("button", { name: "Open a view here" }).click();
     await win.getByRole("menuitem", { name: "functor.json", exact: true }).click();
     await expect.poll(() => windowTabs(win)).toEqual(["game.fun", "functor.json"]);
-    await expect.poll(() => tabs(main)).toEqual([["Game"]]);
+    await expect(gameHome(main)).toBeVisible();
     await expect(bar).toContainText("functor.json and 1 more");
     await main.getByRole("list", { name: "Files" }).getByRole("button", { name: "game.fun", exact: true }).click();
     await expect(win.getByRole("tab", { name: "game.fun", exact: true })).toHaveAttribute("aria-selected", "true");
-    await expect.poll(() => tabs(main)).toEqual([["Game"]]);
+    await expect(gameHome(main)).toBeVisible();
 
     // Dock back: the tabs return beside the game, the window closes itself.
     await win.getByRole("button", { name: "Dock back" }).click();

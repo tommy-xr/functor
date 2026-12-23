@@ -12,7 +12,7 @@
 // Skips without FUNCTOR_BIN (it runs `functor run vr`). APP_UI_SHOTS=<dir>
 // saves the line in the dock and the offer.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, ROOT, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
+import { FUNCTOR, ROOT, fromView, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
 
 const PROJECT = "examples/counter";
 const SAID = "make the ball red";
@@ -58,7 +58,7 @@ async function progress(browser, width, height) {
     await quest.line("code ");
     await page.getByTestId("pair-prompt").getByRole("button", { name: "Allow" }).click();
     await quest.line("linked ");
-    await page.getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Headset" }).click();
+    await fromView(page, "Quest 3");
     await quest.line("voice 1 t");
     await expect(heading).toHaveText(SAID);
     await expect(line).toContainText(/Received \d+\.\d s · Transcribed \d+\.\d s · Placed/);

@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
-import { APP, APP_ARGS, chooseProject, FUNCTOR, openStreams, openView, RELEASE_HINT, ROOT, requireBuilt, sessionInput, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { APP, APP_ARGS, chooseProject, FUNCTOR, fromView, gameHome, openStreams, openView, RELEASE_HINT, ROOT, requireBuilt, sessionInput, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const GPU = process.env.FUNCTOR_APP_GPU === "1";
 const SHOTS = process.env.APP_UI_SHOTS;
@@ -157,12 +157,10 @@ async function gameViewNoGpu(browser) {
   try {
     await page.goto(server.url);
     await openView(page, "Explorer");
-    await expect(placement.getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
-    // No headset placement until M2, not even disabled.
-    await expect(placement.getByRole("button")).toHaveText(["Pane", "Mini", "Own window"]);
+    await expect(gameHome(page)).toBeVisible();
     if (!FUNCTOR) {
       // Without a session the control only records the placement for the next start.
-      await placement.getByRole("button", { name: "Own window" }).click();
+      await fromView(page, "Own window");
       await expect.poll(placed).toBe("window");
       await note.getByRole("button", { name: "Bring back to a pane" }).click();
       await expect.poll(placed).toBe("pane");
@@ -225,6 +223,9 @@ async function gameViewNoGpu(browser) {
     await page.keyboard.up("KeyD");
     await page.getByRole("tab", { name: "Game", exact: true }).click();
     await expect(banner).toHaveText("Click to play");
+    // No headset is paired, so none is offered.
+    await expect(placement.getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
+    await expect(placement.getByRole("button")).toHaveText(["Pane", "Mini", "Own window"]);
 
     // Own window restarts the session in the other mode (headless here, so no
     // window opens); the canvas says so, and bringing it back restarts it,
@@ -401,7 +402,7 @@ async function gameViewGpu(browser) {
     await page.keyboard.press("Meta+Escape");
     await page.getByRole("button", { name: "game.fun", exact: true }).click();
     await expect.poll(() => openStreams(port)).toBe(0);
-    await page.getByRole("tab", { name: "Game", exact: true }).click();
+    await page.getByRole("button", { name: "Back to game" }).click();
     await expect.poll(() => openStreams(port)).toBe(1);
     const setHidden = (hidden) =>
       page.evaluate((hidden) => {
@@ -434,7 +435,7 @@ async function gameViewGpu(browser) {
     // never a second stream, and frames that keep changing.
     await page.setViewportSize({ width: 1440, height: 900 });
     await img.evaluate((el) => (el.dataset.mark = "the one"));
-    await page.getByRole("button", { name: "Split right" }).first().click();
+    await fromView(page, "Split right");
     await expect(page.locator(".pane-box")).toHaveCount(2);
     // Beside the one stream, at most the short `/surface` request for its new size.
     const peaks = [];

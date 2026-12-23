@@ -4771,6 +4771,7 @@ pub(crate) mod tests {
                 active: 0,
             })),
             focus: Some(1),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -7211,6 +7212,7 @@ pub(crate) mod tests {
                 )),
             }),
             focus: Some(2),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -7219,6 +7221,7 @@ pub(crate) mod tests {
         let theirs = Layout {
             root: Some(pane(1, vec![file("b.fun")])),
             focus: Some(1),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -7243,6 +7246,7 @@ pub(crate) mod tests {
             Layout {
                 root: None,
                 focus: None,
+                home: false,
                 game: Default::default(),
                 agent: Default::default(),
                 windows: Vec::new(),
