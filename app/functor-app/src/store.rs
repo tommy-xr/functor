@@ -433,6 +433,11 @@ pub fn moment_file(home: &Path, dir: &Path, id: u64) -> PathBuf {
         .join(format!("{id}.json"))
 }
 
+/// The saved scenes of the project at `dir`, a directory each (`scenes`).
+pub(crate) fn scenes_dir(home: &Path, dir: &Path) -> PathBuf {
+    project_home(home, dir).join("scenes")
+}
+
 /// Writes `bytes` as `file`, private, making its directory.
 pub fn save_private(file: &Path, bytes: &[u8]) -> io::Result<()> {
     create_private_dir(file.parent().expect("under home"))?;

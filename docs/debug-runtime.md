@@ -919,7 +919,7 @@ step at its fixed 1/60 s with its events fed before its tick (as
 `--input-script` feeds a frame's), then pauses on the last step. Each step
 must end at its recorded `tts`, or the run exits with an error. It refuses a
 log whose first steps are gone, a step that was not one fixed step, and
-events it cannot feed yet (the wheel, touches, UI and webview events). The
+events it cannot feed yet (touches, UI and webview events). The
 desktop app replays a session's log this way under a task's old and new code,
 then seeks, extrapolates and captures each (D38).
 

@@ -174,8 +174,9 @@ struct Ctx {
     views: Arc<ViewRoute>,
     /// View requests waiting for the core (`VIEW_IN_FLIGHT`).
     in_flight: std::sync::atomic::AtomicUsize,
-    /// Where path evidence captures are kept (`store::evidence_dir`).
-    evidence: PathBuf,
+    /// Where the app keeps its data: path evidence captures and scenes'
+    /// pictures are served from it.
+    home: PathBuf,
     /// Turns the composer's recordings into text.
     hub: crate::link::Hub,
 }
@@ -206,12 +207,13 @@ pub async fn serve(
         ui,
         views,
         in_flight: Default::default(),
-        evidence: crate::store::evidence_dir(driver.home()),
+        home: driver.home().to_path_buf(),
         hub: driver.link.clone().expect("the app's link hub"),
     });
     let app = Router::new()
         .route("/ws", get(ws))
         .route("/evidence/{name}", get(evidence))
+        .route("/scene/{name}", get(scene_picture))
         .route(
             VIEW_PATH,
             post(agent_view).layer(DefaultBodyLimit::max(MAX_VIEW_BYTES)),
@@ -497,7 +499,7 @@ pub async fn serve_views(
         ui: Ui::Embedded,
         views: views.clone(),
         in_flight: Default::default(),
-        evidence: crate::store::evidence_dir(home),
+        home: home.to_path_buf(),
         hub,
     });
     let app = Router::new()
@@ -673,13 +675,31 @@ async fn evidence(
     axum::extract::Path(name): axum::extract::Path<String>,
     uri: Uri,
 ) -> Response {
+    let file = crate::evidence::is_name(&name)
+        .then(|| crate::store::evidence_dir(&ctx.home).join(&name));
+    picture(&ctx, &uri, file).await
+}
+
+/// A scene's picture (`/scene/<id>.png?token=`), as [`evidence`].
+async fn scene_picture(
+    State(ctx): State<Arc<Ctx>>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    uri: Uri,
+) -> Response {
+    let id = name.strip_suffix(".png").filter(|id| crate::scenes::is_id(id));
+    let file = id.map(|id| crate::scenes::picture_file(&ctx.home, id));
+    picture(&ctx, &uri, file).await
+}
+
+/// `file`, to a page with the token; `None`: not a name the app gives.
+async fn picture(ctx: &Ctx, uri: &Uri, file: Option<PathBuf>) -> Response {
     if !ctx.token.presented_in(uri.query()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !crate::evidence::is_name(&name) {
+    let Some(file) = file else {
         return StatusCode::NOT_FOUND.into_response();
-    }
-    match tokio::fs::read(ctx.evidence.join(&name)).await {
+    };
+    match tokio::fs::read(file).await {
         // A name is never reused: its picture never changes.
         Ok(png) => (
             [
