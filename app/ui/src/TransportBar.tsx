@@ -229,7 +229,7 @@ export function TransportBar({
         }}
       >
         <Icon name="look-ahead" />
-        {!compact && "Look ahead"}
+        {!compact && <span className="transport-label">Look ahead</span>}
       </button>}
     </div>
   );

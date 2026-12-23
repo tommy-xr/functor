@@ -1968,6 +1968,7 @@ blockquote {
    timeline model; --tl-* (what each colour means) come from it. */
 .transport {
   flex: none;
+  container: transport / inline-size;
   position: relative;
   display: flex;
   align-items: center;
@@ -2291,6 +2292,20 @@ blockquote {
   min-width: 48px;
   margin-block: -5px;
   height: 34px;
+}
+
+/* A narrow pane keeps the line and the buttons; the words go. */
+@container transport (max-width: 460px) {
+  .transport-clock,
+  .transport-label {
+    display: none;
+  }
+}
+
+@container transport (max-width: 300px) {
+  .transport-paused {
+    display: none;
+  }
 }
 
 /* Chat dock */
