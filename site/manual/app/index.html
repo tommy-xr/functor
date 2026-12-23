@@ -122,7 +122,7 @@ npm run package:app                    # Functor.app</pre>
           </p>
           <ul>
             <li>
-              <strong>Any folder.</strong> The project picker at the top of the Explorer has
+              <strong>Any folder.</strong> The project picker at the top of Files has
               <em>Open folder…</em> (also File → Open Folder, ⌘O). A folder, or the git
               repository around it, can hold several projects (each a directory with a
               <code>functor.json</code>); the picker switches between them.
@@ -148,9 +148,14 @@ npm run package:app                    # Functor.app</pre>
         <section id="workbench">
           <h2>The workbench</h2>
           <p>
-            A rail on the left switches the side pane between <strong>Explorer</strong>,
-            <strong>Tasks</strong> and <strong>Devices</strong>. The canvas in the middle holds
-            panes of tabs. The chat dock on the right is the conversation with the agent.
+            The game fills the window, with everything else floating over it. A rail on the left
+            opens <strong>Files</strong>, <strong>Tasks</strong> and <strong>Devices</strong>;
+            the conversation with the agent is on the right, and you type to it at the bottom.
+          </p>
+          <p>
+            Opening a file or a task's changes brings up panes of tabs, the game in one of them.
+            <strong>Back to game</strong> in the title bar (or ⌥G) fills the window with the game
+            again. What you had open stays behind it: <em>View → Show panes</em> brings it back.
           </p>
 
           <h3>The game view</h3>
@@ -161,15 +166,19 @@ npm run package:app                    # Functor.app</pre>
             forwarded. <em>Stop game</em> ends the process; <em>Start game</em> brings it back,
             paused on its first frame again.
           </p>
-          <p>The control beside Start/Stop chooses where the game shows:</p>
+          <p>The <em>View</em> menu beside Start/Stop also shows the game elsewhere:</p>
           <table>
             <tr><th>Placement</th><th>What it does</th></tr>
-            <tr><td>Pane</td><td>A Game tab in a pane, beside your code.</td></tr>
+            <tr><td>Split right / down</td><td>A Game tab in a pane, beside your code.</td></tr>
+            <tr>
+              <td>Pop out</td>
+              <td>The game and its transport bar in a window of their own, still running.</td>
+            </tr>
             <tr>
               <td>Mini</td>
               <td>
                 A card floating over the canvas. Drag it to a corner, resize it from its
-                handle, or dock it back. It is the same running game as Pane.
+                handle, or dock it back. The game keeps running as it moves.
               </td>
             </tr>
             <tr>
@@ -204,14 +213,15 @@ npm run package:app                    # Functor.app</pre>
             <tr><td>⌥] / ⌥[</td><td>Next / previous tab</td></tr>
             <tr><td>⌥\</td><td>Split right</td></tr>
             <tr><td>⌥O</td><td>Next pane</td></tr>
+            <tr><td>⌥G</td><td>Back to game, or show the panes</td></tr>
           </table>
           <p>
             The shortcuts are off while you type in a field and while the game has your input.
           </p>
 
-          <h3>The Explorer and files</h3>
+          <h3>Files</h3>
           <p>
-            Under the project picker, the Explorer lists the project's files. Click one to open
+            Under the project picker, <strong>Files</strong> lists the project's files. Click one to open
             it in the focused pane; Alt-click (or the side button) opens it beside. Files open
             <strong>read-only</strong>, with line numbers and syntax highlighting for
             <code>.fun</code>, <code>.funi</code> and <code>.json</code>, and re-read every couple
@@ -324,21 +334,21 @@ npm run package:app                    # Functor.app</pre>
           <ul>
             <li><strong>Pause / Play</strong> and <strong>Step one frame</strong>.</li>
             <li>
-              <strong>Drag back.</strong> Drag along the rail, or focus the playhead and use the
+              <strong>Drag back.</strong> Drag along the line, or focus the knob and use the
               arrow keys, to show an earlier recorded frame. Playing or stepping from there
               carries on from that frame.
             </li>
             <li>
-              <strong>Marks.</strong> Ticks on the rail mark where a key or button went down or
+              <strong>Marks.</strong> Dots above the line mark where a key or button went down or
               up and where the code hot-reloaded. Hover one to read it; click to jump there.
             </li>
             <li>
-              <strong>Extrapolate</strong> (🔮). Draws where the game goes next, and where it
-              came from, into the game's picture.
+              <strong>Look ahead.</strong> Draws where things are going (pink) and where they
+              were (cyan) into the game's picture, and marks both on the line.
             </li>
             <li>
               <strong>The peek.</strong> When an edit lands while the game is paused and
-              Extrapolate is off, the path shows by itself for a moment, so you see what the
+              Look ahead is off, the path shows by itself for a moment, so you see what the
               new code does without pressing anything.
             </li>
           </ul>
@@ -498,7 +508,7 @@ npm run package:app                    # Functor.app</pre>
             frame.
           </p>
           <p>
-            There is no live picture of the headset on the desktop yet, and no Extrapolate.
+            There is no live picture of the headset on the desktop yet, and no Look ahead.
           </p>
 
           <h3>Talk to the agent from the headset</h3>
