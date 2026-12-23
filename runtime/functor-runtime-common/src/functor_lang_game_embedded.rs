@@ -2490,6 +2490,33 @@ else Option.None\n"
         }
     }
 
+    /// A counterfactual replay moves the frame shown but keeps a model input
+    /// changed while parked on it: no step made that difference, so it must
+    /// not hold back the resumed step's failure.
+    #[test]
+    fn a_replay_under_a_parked_input_does_not_hide_the_resumed_failure() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => if isDown then { n: m.n + 1.0 } else m\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (before, after) => after.n >= before.n\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        let mut game = embedded(source);
+        for i in 1..=4 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+        }
+        game.seek_scene_to(1).expect("seeks"); // n: 2
+        game.key_event(crate::Key::Space as i32, true); // n: 3
+        let edited = source.replace("tts) => { n: m.n + 1.0 }", "tts) => { n: m.n + 10.0 }");
+        let status = game.reload_source(&edited).expect("reloads"); // the frame shown: 20
+        assert!(status.contains("history recomputed"), "a counterfactual replay: {status}");
+        assert_eq!(game.invariant_failures(), 0);
+        game.tick(frame_time(0.08, 0.016)); // 3 → 13
+        assert_eq!(game.invariant_failures(), 1);
+        let (_, compared) = game.invariant_condition().expect("the failed condition");
+        assert_eq!(compared.as_deref(), Some("13 >= 20"));
+    }
+
     /// A failure reported by an erroring hook that later held is still the
     /// error's record, so a reload drops it.
     #[test]

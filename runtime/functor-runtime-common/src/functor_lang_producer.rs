@@ -2408,7 +2408,11 @@ impl FrameCtx<'_> {
         // Observation only: a `Debug.log` in the hook already printed live.
         let _mute = functor_lang::suppress_trace();
         let held = self.session.global(self.names.invariant).map(|_| {
-            self.session.call(self.names.invariant, self.invariant_args(), &mut FunctorHost)
+            // By itself (`before` too): input or a replay can part the live model
+            // from the frame shown, a difference no step made.
+            let mut args = self.invariant_args();
+            args[0] = self.model.clone();
+            self.session.call(self.names.invariant, args, &mut FunctorHost)
         });
         self.reporter.hold_invariant(match held {
             None | Some(Ok(Value::Bool(true))) => None,
@@ -5918,7 +5922,7 @@ let ui = (model) =>
         assert_eq!(h.reporter.invariant_condition(), Some(&condition));
     }
 
-    /// A seek or rewind compares recorded neighbours, never across the jump.
+    /// A seek or rewind is not a step: nothing is compared across the jump.
     #[test]
     fn a_rewind_is_not_a_step_of_a_two_model_invariant() {
         let mut h = dropping_harness();
