@@ -9,15 +9,19 @@ expect RoadsideTests.shutOut(DoorWorks.outer, 0.0, DoorWorks.mid, 40.0, 5.0, Rou
 expect [-1.0, 1.0] |> List.all((s) => clear(ground, 0.0, -14.0, 9.0 * s, -14.0) && clear(ground, 9.0 * s, -14.0, 9.0 * s, 25.4) && clear(ground, 9.0 * s, 25.4, 0.0, 25.4)
   && not clear(ground, 0.0, 0.0, 9.0 * s, 0.0) && not clear(ground, 0.0, 14.0, 9.0 * s, 14.0))
 
-// Whether a door hung at `z` is out of sight in `booth`; and a row of `n` that
-// sets out from `start`, going `way`: its ends must be, before and after a step.
+// A row steps back a pitch as it has gone one, so its doors change at its ends:
+// where one appears and where one goes must both be out of sight in a booth.
 let hidden = (z: float, booth): bool => z - DoorWorks.leaf.w / 2.0 > booth.z0 && z + DoorWorks.leaf.w / 2.0 < booth.z1
-let ends = (start: float, n: float, way: float, first, last): bool =>
-  let end = start - DoorWorks.pitch * (n - 1.0) in
-  [0.0, way * DoorWorks.pitch] |> List.all((d) => hidden(start + d, first) && hidden(end + d, last))
+let last = (start: float, n: float): float => start - DoorWorks.pitch * (n - 1.0)
+let starts = DoorWorks.starts
+let lines = DoorWorks.lines
 let booths = DoorWorks.booths
-expect ends(DoorWorks.starts.bare, 12.0, -1.0, booths.north, booths.paint)
-expect ends(DoorWorks.starts.red, 12.0, -1.0, booths.paint, booths.south)
-expect ends(DoorWorks.starts.white, 23.0, 1.0, booths.north, booths.south)
+let pitch = DoorWorks.pitch
+expect hidden(starts.bare, booths.north) && hidden(last(starts.bare, lines.bare) - pitch, booths.paint)
+expect hidden(starts.red, booths.paint) && hidden(last(starts.red, lines.red) - pitch, booths.south)
+expect hidden(starts.white + pitch, booths.north) && hidden(last(starts.white, lines.white), booths.south)
+// Their hangers too; and all that moves is little enough for the headset.
+expect DoorWorks.boothTop > DoorWorks.track + 0.16
+expect 2.0 * ([DoorWorks.bareRow, DoorWorks.redRow, DoorWorks.whiteRow] |> List.map((m) => Model.inspect(m).triangles) |> List.sum) < 30000.0
 // Nobody within the rails is near enough to be brushed.
-expect DoorWorks.inner - 0.1 > 2.75 + 0.35 && DoorWorks.outside + 0.1 < 7.35 - 0.35
+expect DoorWorks.inner - 0.1 > DoorWorks.rails.inner + RoadsideTests.girth && DoorWorks.outside + 0.1 < DoorWorks.rails.outer - RoadsideTests.girth

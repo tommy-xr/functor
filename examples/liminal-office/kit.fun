@@ -7,6 +7,15 @@ let grey = (k: float) => Color.rgb(k, k * 0.98, k * 1.04)
 
 // A box standing on `y`, centred on (x, z).
 let box = (x: float, y: float, z: float, w: float, h: float, d: float): Parks.Turned => Parks.turned(x, z, y, y + h, w, d, 0.0)
+// Four walls `t` thick round a floor `x` either way and from `z0` to `z1`, open
+// to the south at a doorway `gap` either way and `lintel` high.
+let shell = (gap: float, lintel: float, x: float, z0: float, z1: float, t: float, high: float): List<Parks.Turned> => List.append(
+  [box(0.0, 0.0, z1 + t / 2.0, 2.0 * (x + t), high, t), box(0.0, lintel, z0 - t / 2.0, 2.0 * gap, high - lintel, t)],
+  [-1.0, 1.0] |> List.concatMap((s) => [
+    box(s * (x + t / 2.0), 0.0, (z0 + z1) / 2.0, t, high, z1 - z0),
+    box(s * (x + t + gap) / 2.0, 0.0, z0 - t / 2.0, x + t - gap, high, t)]))
+// Of things each with a flag, those whose flag is `on`.
+let flagged = (on: bool, es) => es |> List.filter((e) => let (flag, _) = e in flag == on) |> List.map((e) => let (_, x) = e in x)
 // A bar `w` square from `a` to `b`.
 let bar = (w: float, a: Vec3.t, b: Vec3.t): Parks.Turned => Parks.beam(a, b, w, w)
 // A lattice boom from `a` to `b`, `w` across, laced `n` times; not along z.

@@ -24,14 +24,8 @@ let hallMid = (hall.z0 + hall.z1) / 2.0
 let deep = hall.z1 - hall.z0
 // Its front stands higher over the way in, to carry the sign.
 let brow = { w: 17.0, h: 13.6 }
-// Four walls `t` thick round a floor `x` either way and from `z0` to `z1`, open at the door.
-let shell = (x: float, z0: float, z1: float, t: float, high: float): List<Parks.Turned> => List.append(
-  [Kit.box(0.0, 0.0, z1 + t / 2.0, 2.0 * (x + t), high, t), Kit.box(0.0, door.h, z0 - t / 2.0, 2.0 * door.x, high - door.h, t)],
-  sides |> List.concatMap((s) => [
-    Kit.box(s * (x + t / 2.0), 0.0, (z0 + z1) / 2.0, t, high, z1 - z0),
-    Kit.box(s * (x + t + door.x) / 2.0, 0.0, z0 - t / 2.0, x + t - door.x, high, t)]))
-let outer = shell(hall.x, hall.z0, hall.z1, thick, roof)
-let lining = shell(hall.x - 0.06, hall.z0 + 0.06, hall.z1 - 0.06, 0.06, hall.h)
+let outer = Kit.shell(door.x, door.h, hall.x, hall.z0, hall.z1, thick, roof)
+let lining = Kit.shell(door.x, door.h, hall.x - 0.06, hall.z0 + 0.06, hall.z1 - 0.06, 0.06, hall.h)
 let leafZ = hall.z0 + 0.15
 let browAt = hall.z0 - thick - 0.5
 let signAt = { y: 9.9, w: 11.6, h: 2.9 }
@@ -122,14 +116,13 @@ let tills = sides |> List.map((s) => Kit.box(s * 6.6, apron, -16.0, 2.6, 0.92, 0
 
 // Each in place of two tiles; some are out.
 let troffers = List.range(5.0) |> List.concatMap((i) => List.range(10.0) |> List.map((k) => (noise(31.0 * i + 7.0 * k + 3.0) > 0.18, Kit.box(7.8 * (i - 2.0) + 0.3, hall.h - 0.03, hall.z0 + 1.8 + 4.8 * k, 0.6, 0.04, 1.2))))
-let tubes = (on: bool): List<Parks.Turned> => troffers |> List.filter((e) => let (l, _) = e in l == on) |> List.map((e) => let (_, b) = e in b)
 // One car outside, not quite straight in its bay.
 let car: Cars.Parked = { x: -13.2, y: apron, z: -25.3, yaw: 0.16, paint: 1.0 }
 let lines = [-17.5, -14.7, -11.9, -9.1, 9.1, 11.9, 14.7, 17.5] |> List.map((x) => Kit.box(x, 0.0, -25.6, 0.1, apron + 0.012, 4.6))
 let still: Model.t = Model.fromScene(Scene.group([
   storeScene, homesScene, Cars.sceneOf(car),
   Pyramid.tiled(c(0.80, 0.79, 0.73), [Kit.box(0.0, hall.h, hallMid, 2.0 * hall.x, 0.1, deep)]),
-  Kit.glowing(c(0.95, 0.98, 0.86), tubes(true)), Kit.painted(grey(0.40), tubes(false)),
+  Kit.glowing(c(0.95, 0.98, 0.86), Kit.flagged(true, troffers)), Kit.painted(grey(0.40), Kit.flagged(false, troffers)),
   Pyramid.carpet(c(0.40, 0.62, 0.34), [Kit.box(0.0, 0.0, hallMid, 2.0 * hall.x, apron + 0.02, deep)]),
   Kit.clad(Finishes.asphalt, grey(0.42), [lane]), Kit.concrete(grey(0.62), kerbs),
   Kit.painted(c(0.70, 0.58, 0.20), List.range(8.0) |> List.map((k) => Kit.box(0.0, apron + 0.03, hall.z0 + 2.6 + 3.4 * k, 0.12, 0.006, 1.7))),
