@@ -494,13 +494,22 @@
     "captureAtFrame": 120
   },
   {
+    "name": "liminal-office-hospital",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "hospital.script",
+    "captureAtFrame": 126
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 128
+    "captureAtFrame": 134
   },
   {
     "name": "liminal-office-plaza-night",

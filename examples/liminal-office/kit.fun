@@ -161,3 +161,15 @@ let bodiesNear = (sites: List<Placed>, at: Input.point3): List<Physics.body> =>
   sites |> List.filter((s) => away(s, at.x, at.z) < Site.solidReach)
     |> List.map((s) => Physics.memo(s.at.name, s.at, (p) => Site.bodiesOf(p, s.kind.solids)))
 let viewOf = (s: Placed): (float, float, float, float) => let (x, z, yaw, pitch) = s.kind.view in Site.viewIn(s.at, x, z, yaw, pitch)
+
+// ---- Inside walls ----------------------------------------------------------------------------------------
+
+// An inside wall along x at `z`, or along z at `x`, from `lo` to `hi`, but for its gaps, in order: each from `a` to `b`, `sill` to `head`.
+type Gap = { a: float, b: float, sill: float, head: float }
+let gapped = (lo: float, hi: float, h: float, gaps: List<Gap>, put: (float, float, float, float) => Parks.Turned): List<Parks.Turned> =>
+  let (last, bs) = gaps |> List.fold((acc, g) =>
+    let (at, bs) = acc in
+    (g.b, List.flatten([bs, [put(at, g.a, 0.0, h)], if g.sill > 0.0 then [put(g.a, g.b, 0.0, g.sill)] else [], [put(g.a, g.b, g.head, h)]])), (lo, [])) in
+  List.append([put(last, hi, 0.0, h)], bs)
+let alongX = (z: float, lo: float, hi: float, h: float, gaps: List<Gap>): List<Parks.Turned> => gapped(lo, hi, h, gaps, (a, b, y0, y1) => box((a + b) / 2.0, y0, z, b - a, y1 - y0, 0.2))
+let alongZ = (x: float, lo: float, hi: float, h: float, gaps: List<Gap>): List<Parks.Turned> => gapped(lo, hi, h, gaps, (a, b, y0, y1) => box(x, y0, (a + b) / 2.0, 0.2, y1 - y0, b - a))

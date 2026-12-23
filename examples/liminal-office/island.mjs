@@ -523,6 +523,7 @@ const SITES = [
   { name: "island-play", kind: "play", file: "playPlace.fun", ring: { from: 110, to: 900 }, relief: 6, front: 0.4 },
   { name: "island-airport", kind: "airport", file: "airport.fun", near: { x: 150, z: 1130, by: 24 }, relief: 9, front: 0.4 },
   { name: "island-pool", kind: "pool", file: "poolrooms.fun", near: { x: -150, z: 1131, by: 10 }, relief: 7, front: 0.4, lonely: true },
+  { name: "island-hospital", kind: "hospital", file: "hospital.fun", near: { x: -704, z: 608, by: 2 }, relief: 7, front: 0.4 },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
@@ -804,7 +805,7 @@ const placeSmalls = (props, parks, pylons, roads) => {
   const placed = [];
   SMALLS.forEach((kind, n) => {
     const { w, d } = size[kind];
-    for (let k = 0; k < 4000; k += 1) {
+    for (let k = 0; k < 16000; k += 1) {
       const id = 500000 + 10000 * n + k;
       const at = 1 + Math.floor(rand(id, 0) * (loop.length - 2));
       const [a, m, b] = [loop[at - 1], loop[at], loop[at + 1]];
