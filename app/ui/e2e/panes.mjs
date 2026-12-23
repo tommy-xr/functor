@@ -1,5 +1,5 @@
 // The canvas as panes of tabs (the layout is the core's state): opening
-// files from the explorer, to the side, dragging a tab between panes,
+// files from Files, to the side, dragging a tab between panes,
 // splitting, resizing, closing, keyboard shortcuts, and the layout surviving
 // a reload and showing the same in a second page. Runs at 1440×900 and
 // 700×900 against a temp copy of examples/counter.

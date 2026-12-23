@@ -3495,7 +3495,7 @@ blockquote {
 .rail-badge {
   position: absolute;
   top: 3px;
-  right: 8px;
+  right: 2px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
@@ -4507,6 +4507,18 @@ blockquote {
     border-right: 0;
     border-bottom: 1px solid var(--border);
     box-shadow: var(--shadow-bar);
+  }
+  /* Its row is short: names go beside the icons. */
+  .rail button {
+    grid-auto-flow: column;
+    align-items: center;
+    gap: 7px;
+    width: auto;
+    height: 44px;
+    padding: 0 12px;
+  }
+  .rail-badge {
+    position: static;
   }
   .workspace,
   .panes {

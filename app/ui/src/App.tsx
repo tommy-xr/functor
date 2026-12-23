@@ -447,7 +447,7 @@ function Rail({ view, onSelect, waiting }: { view: View | null; onSelect: (v: Vi
             <span>{VIEW_LABELS[v]}</span>
             {badge && (
               <span className="rail-badge" aria-hidden="true" data-testid="tasks-badge">
-                {waiting > 99 ? "99+" : waiting}
+                {waiting > 9 ? "9+" : waiting}
               </span>
             )}
           </button>
