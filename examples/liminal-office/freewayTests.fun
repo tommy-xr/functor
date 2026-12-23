@@ -12,6 +12,10 @@ expect let ends = Freeway.flights |> List.map((f) => (Vec3.y(f.a), Vec3.y(f.b)))
   (ends |> List.all((e) => let (a, b) = e in Math.abs(b - a - Freeway.rise) < 0.001))
     && Math.abs(Freeway.floorAt(0.0) - Freeway.apron) < 0.001
     && Math.abs(Freeway.floorAt(4.0) - Freeway.deck.top) < 0.001
+// Each landing lets you turn from one lane to the other.
+expect [1.0, 2.0, 3.0] |> List.all((k) =>
+  let x = if Math.mod(k, 2.0) == 1.0 then Freeway.tower.x1 + Freeway.tower.deep / 2.0 else Freeway.tower.x0 - Freeway.tower.deep / 2.0 in
+  clear(at(Freeway.floorAt(k)), x, Freeway.tower.outer, x, Freeway.tower.inner))
 let onDeck = at(Freeway.deck.top)
 let landing = (Freeway.gap.x0 + Freeway.gap.x1) / 2.0
 expect clear(onDeck, landing, Freeway.tower.inner, landing, Freeway.deck.z)
@@ -22,5 +26,3 @@ expect not clear(onDeck, -20.0, 5.0, -20.0, -1.0) && not clear(onDeck, -20.0, 5.
 // You can walk under it, end to end and from front to back.
 let ground = at(Freeway.apron)
 expect clear(ground, -29.0, 0.7, 29.0, 0.7) && clear(ground, 0.0, -7.0, 0.0, 12.0)
-// Small enough for the headset.
-expect Model.inspect(Freeway.still).triangles < 40000.0

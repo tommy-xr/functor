@@ -23,5 +23,3 @@ expect clear(onLot, Motel.stepAt(0.0) - 2.5, Motel.stair.z, Motel.stepAt(0.0) - 
 expect clear(onGallery, Motel.stair.x, Motel.stair.z, Motel.stair.x, 9.3)
 // The pool is fenced all round.
 expect Motel.fences |> List.all((f) => not clear(onLot, Motel.pool.x, Motel.pool.z + 0.1, f.x + (f.x - Motel.pool.x) * 0.1, f.z + (f.z - Motel.pool.z) * 0.1))
-// Small enough for the headset.
-expect Model.inspect(Motel.still).triangles < 40000.0

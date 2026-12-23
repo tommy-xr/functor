@@ -17,8 +17,7 @@ let inTheWay = (y: float, solids: List<Parks.Turned>): List<Parks.Turned> => sol
 let clearWalk = (bs: List<Parks.Turned>, x0: float, z0: float, x1: float, z1: float): bool =>
   not (bs |> List.any((b) => Parks.blocking(girth, { x0: x0, z0: z0, x1: x1, z1: z1 }, b)))
 // Whether a player at (x, z) in a site's space touches any.
-let blocked = (kind: Kit.Kind, x: float, z: float): bool => inTheWay(0.0, kind.solids) |> List.any((b) =>
-  Parks.blocking(girth, { x0: x, z0: z, x1: x, z1: z }, b))
+let blocked = (kind: Kit.Kind, x: float, z: float): bool => not clearWalk(inTheWay(0.0, kind.solids), x, z, x, z)
 // The view of one is clear; everything solid stands inside its plot, so it
 // is solid only near it.
 expect every((s) => let (x, z, _, _) = s.kind.view in not blocked(s.kind, x, z))
@@ -60,3 +59,5 @@ expect IslandLayout.siteLamps |> List.zip(lit) |> List.all((pair) =>
 // Colliders only near.
 let near = (x: float, z: float) => List.length(Kit.bodiesNear(Roadside.town, { x: x, y: 1.0, z: z }))
 expect near(-12.0, -12.0) == 0.0 && near(80.0, -12.0) == 1.0
+// Small enough for the headset.
+expect every((s) => Model.inspect(s.kind.still).triangles < 40000.0)
