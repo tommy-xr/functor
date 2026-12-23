@@ -251,11 +251,12 @@ own translation and yaw, so the GPU holds one office. Per copy:
 
 In the block, interiors pop in and out at the radius, through doors and
 windows still in view: the linear fade only starts at 35 m (night) or 70 m
-(day). Under it lies a ground mist (`Fog.height`, thinning by e every 12.5 m
-up, thicker by night), so roofs and towers stand out of it, and it fades
-into a sky that darkens from the horizon to the zenith
-(`Frame.withSkyGradient`). The mist is the frame's, so a long corridor hazes
-a little too.
+(day). Under it lies a ground mist (`Fog.height`): by night waist-deep,
+thinning by e every 3.3 m up, so roofs and towers stand out of it; by day a
+haze. It fades into a sky that darkens from the horizon to the zenith
+(`Frame.withSkyGradient`). The fog is the whole frame's, so the mist clears to
+the haze over the last 6 m to a building, or it would fill the rooms; from
+upstairs or a roof it can't, so it stays (`Hours.outInMist`).
 Each town's `reach` (`hours.fun`'s `Reach`, by night and by day) is where its
 fog ends and its far plane: 140 m for the office, the block and the grids.
 
@@ -486,7 +487,7 @@ by day; dawn 5–8 h, dusk 17–20 h):
   draws either: the day set is the night set under `Scene.withLightmap(day)`,
   built once. One vertex upload, two resident lightmaps.
 - **Outdoors lerps**: sky (the horizon, which is the fog's colour, night →
-  dusk mauve → haze, and a darker zenith), the mist's density, the fog's near
+  dusk mauve → haze, and a darker zenith), the mist, the fog's near
   end, ambient, moon → sun (colour, intensity, direction), neon and lamp glow. The frame's sun and ambient are `Light.baked` at every hour.
 
 The day bake is the night bake plus overcast daylight through the facade's

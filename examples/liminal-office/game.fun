@@ -543,10 +543,12 @@ let draw = (model, tts: float) =>
       (v(m.position.x, m.position.y, m.position.z), v(m.forward.x, m.forward.y, m.forward.z)) in
   let flashlight = if model.flashlight
     then [Light.spot(from, dir, flashlightColor, flashlightIntensity, flashlightRange, flashlightCone)] else [] in
-  let near = Block.near(town, town.lightReach, eye) |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
+  let nearby = Block.near(town, town.lightReach, eye) in
+  let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
+  let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
   let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), Parks.lightsOf(o.lamps, parks)), eye, flashlight) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
-    |> Frame.withFog(Hours.fogAt(o, far))
+    |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), far))
     |> Frame.withSkyGradient(Hours.color(o.zenith))
 
 // Only shown when an archetype's committed bake doesn't match its layout.
