@@ -26,3 +26,13 @@ expect not clear(onDeck, -20.0, 5.0, -20.0, -1.0) && not clear(onDeck, -20.0, 5.
 // You can walk under it, end to end and from front to back.
 let ground = at(Freeway.apron)
 expect clear(ground, -29.0, 0.7, 29.0, 0.7) && clear(ground, 0.0, -7.0, 0.0, 12.0)
+
+// You can walk on anywhere along the front: a gentle slope as wide as the
+// plot, from under the lowest ground up to the slab's edge.
+expect (
+  let (s, slab) = (Freeway.slope, Freeway.slab) in
+  let (rise, thick) = (s.d / 2.0 * Math.sin(Math.abs(s.tilt)), s.h / 2.0) in
+  Math.abs(s.tilt) < 0.35 && s.w == Freeway.size.w && s.y - rise + thick < -0.3
+    && Math.abs(s.y + rise + thick - Freeway.apron) < 0.02 && Math.abs(slab.z - slab.d / 2.0 - Freeway.front - Freeway.verge) < 0.001)
+// The barrels' lamps and the car's each go on and off.
+expect not Scene.equals(Freeway.blinking(0.1), Freeway.blinking(0.5)) && not Scene.equals(Freeway.blinking(0.5), Freeway.blinking(0.7))

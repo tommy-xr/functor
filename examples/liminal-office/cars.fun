@@ -76,9 +76,9 @@ let fleet = paints |> List.map(carOf)
 // Its middle at (x, y, z), turned `yaw` radians about y; `paint` picks from
 // `paints`, repeating.
 type Parked = { x: float, y: float, z: float, yaw: float, paint: float }
+let placed = (p: Parked, scene: Scene.t): Scene.t => scene |> Scene.rotateY(Angle.radians(p.yaw)) |> Scene.translate(v(p.x, p.y, p.z))
 let sceneOf = (p: Parked): Scene.t =>
-  List.nth(Math.mod(p.paint, List.length(fleet)), fleet) |> Option.defaultValue(Scene.group([]))
-    |> Scene.rotateY(Angle.radians(p.yaw)) |> Scene.translate(v(p.x, p.y, p.z))
+  List.nth(Math.mod(p.paint, List.length(fleet)), fleet) |> Option.defaultValue(Scene.group([])) |> placed(p)
 // What you'd bump into; and the dark under it, laid at `y`.
 let solidOf = (p: Parked): Parks.Turned => Parks.turned(p.x, p.z, p.y, p.y + 1.45, 1.84, 4.84, p.yaw)
 let shadeAt = (y: float, p: Parked): Instance.t => Kit.laid(p.x, y, p.z, 2.7, 5.7, p.yaw)

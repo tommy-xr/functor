@@ -298,10 +298,10 @@ let siteLamps = [
   { x: 214.788, y: 2.39, z: 185.907, r: 0.2, g: 0.85, b: 1.0, intensity: 1.3, range: 12.0 },
   { x: 223.088, y: 6.29, z: 178.377, r: 1.0, g: 0.72, b: 0.42, intensity: 2.8, range: 30.0 },
   { x: 234.288, y: 2.79, z: 173.407, r: 1.0, g: 0.76, b: 0.46, intensity: 1.0, range: 7.0 },
-  { x: 329.79, y: 13.716, z: 188.061, r: 1.0, g: 0.76, b: 0.48, intensity: 1.3, range: 24.0 },
-  { x: 329.79, y: 13.716, z: 168.061, r: 1.0, g: 0.76, b: 0.48, intensity: 1.3, range: 24.0 },
+  { x: 329.79, y: 13.716, z: 168.061, r: 1.0, g: 0.76, b: 0.48, intensity: 1.5, range: 34.0 },
   { x: 321.19, y: 8.516, z: 173.561, r: 0.8, g: 0.95, b: 0.95, intensity: 0.9, range: 14.0 },
   { x: 316.69, y: 4.016, z: 159.061, r: 0.85, g: 0.92, b: 1.0, intensity: 1.7, range: 28.0 },
+  { x: 319.29, y: 4.316, z: 186.061, r: 1.0, g: 0.86, b: 0.6, intensity: 1.1, range: 13.0 },
 ]
 // The pyramids in the sky (sky.fun): `y` is the tip's height, `size` scales
 // one 23 m across; each turns `spin` degrees a second from `yaw`, and bobs

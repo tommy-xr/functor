@@ -87,7 +87,9 @@ let signScene: Scene.t =
   let top = signFoot + sign.h in
   Scene.group([
     Kit.steel(grey(0.40), List.flatten([[-1.0, 1.0] |> List.map((s) => Kit.box(sign.x + s * 4.4, underside, z, 0.3, top + 0.8 - underside, 0.3)),
-      [top - 0.5, top + 0.6] |> List.map((y) => Kit.box(sign.x, y, z, 9.0, 0.14, 0.14)),
+      [signFoot + 0.4, top - 0.5, top + 0.6] |> List.map((y) => Kit.box(sign.x, y, z, 9.0, 0.14, 0.14)),
+      // What holds the board off the beams.
+      [signFoot + 0.4, top - 0.5] |> List.concatMap((y) => [-3.2, 0.0, 3.2] |> List.map((dx) => Kit.box(sign.x + dx, y, z - 0.13, 0.12, 0.14, 0.14))),
       List.range(8.0) |> List.map((k) => let (a, b) = if Math.mod(k, 2.0) == 0.0 then (top - 0.45, top + 0.65) else (top + 0.65, top - 0.45) in
         Kit.bar(0.06, v(sign.x - 4.4 + 1.1 * k, a, z), v(sign.x - 3.3 + 1.1 * k, b, z)))])),
     Kit.steel(c(0.10, 0.24, 0.18), [Kit.box(sign.x, signFoot, z - 0.24, sign.w + 0.1, sign.h + 0.1, 0.1)]),
@@ -134,6 +136,8 @@ let flightRails = flights |> List.concatMap((f) => [0.0 - half, half] |> List.ma
 let postSpots = [tower.x0 - tower.deep, tower.x0, tower.x1, tower.x1 + tower.deep] |> List.concatMap((x) => [edges.south - 0.05, edges.north + 0.05] |> List.map((z) => (x, z)))
 let posts = postSpots |> List.map((e) => let (x, z) = e in Kit.box(x, 0.0, z, 0.06, deck.top + 1.0, 0.06))
 let steps = 11.0
+// A work lamp on an arm off a post, still on.
+let work = { x: -12.0, y: 5.4, z: -3.5 }
 let towerScene: Scene.t = Scene.group([
   Kit.steel(grey(0.52), posts),
   Kit.steel(grey(0.44), List.append(landings, flights |> List.concatMap((f) => List.range(steps) |> List.map((k) =>
@@ -142,10 +146,13 @@ let towerScene: Scene.t = Scene.group([
   Kit.painted(grey(0.42), List.flatten([
     landingRails |> List.concatMap((b) => [0.45, 0.0] |> List.map((dy) => Kit.box(b.x, b.y - railHigh / 2.0 + 0.45 + dy, b.z, b.w, 0.045, b.d))),
     flights |> List.concatMap((f) => [0.0 - half, half] |> List.concatMap((dz) =>
-      [0.9, 0.45, -0.04] |> List.map((dy) => let (a, b) = along(f, dz, dy) in Kit.bar(if dy < 0.0 then 0.09 else 0.045, a, b)))),
+      List.append([0.03, 0.5, 0.97] |> List.map((t) => let p = Vec3.lerp(f.b, t, f.a) in Kit.box(Vec3.x(p), Vec3.y(p), Vec3.z(p) + dz, 0.045, 0.9, 0.045)),
+        [0.9, 0.45, -0.04] |> List.map((dy) => let (a, b) = along(f, dz, dy) in Kit.bar(if dy < 0.0 then 0.09 else 0.045, a, b))))),
+    [Kit.bar(0.045, v(work.x, work.y + 0.2, edges.south - 0.05), v(work.x, work.y + 0.2, work.z - 0.1)), Kit.box(work.x, work.y + 0.06, work.z, 0.34, 0.12, 0.26)],
     List.range(4.0) |> List.map((k) => let z = edges.south - 0.08 in let (a, b) = if Math.mod(k, 2.0) == 0.0 then (tower.x1, tower.x0) else (tower.x0, tower.x1) in
       Kit.bar(0.045, v(a, floorAt(k), z), v(b, floorAt(k + 1.0), z))),
   ])),
+  Kit.glowing(c(1.0, 0.88, 0.62), [Kit.box(work.x, work.y, work.z, 0.28, 0.07, 0.2)]),
   Kit.painted(c(0.40, 0.30, 0.18), postSpots |> List.map((e) => let (x, z) = e in Kit.box(x, apron, z, 0.3, 0.05, 0.3))),
 ])
 
@@ -182,8 +189,8 @@ let barrelSolid = (s: Spot): Parks.Turned => Kit.box(s.x, s.y, s.z, 0.52, 1.05, 
 let beaconOf = (s: Spot): Parks.Turned => Kit.box(s.x, s.y + 1.06, s.z, 0.17, 0.2, 0.1)
 // Stopped short of it, its hazards on.
 let car: Cars.Parked = { x: -1.5, y: deck.top, z: deck.z - 1.9, yaw: 1.55, paint: 4.0 }
-let hazards = [(-2.38, -0.84), (-2.38, 0.84), (2.42, -0.68), (2.42, 0.68)] |> List.map((e) =>
-  let (along, across) = e in Kit.box(car.x + along, car.y + 0.60, car.z + across, 0.05, 0.12, 0.14))
+// Over its amber lenses, and beside its headlamps, in the car's own space.
+let hazards = [-1.0, 1.0] |> List.concatMap((s) => [Kit.box(s * 0.84, 0.61, -2.365, 0.10, 0.16, 0.08), Kit.box(s * 0.74, 0.55, 2.39, 0.10, 0.15, 0.07)])
 // Concrete blocks along the front, one knocked askew.
 let blocks = List.range(6.0) |> List.map((k) => Parks.turned(-2.0 + 4.1 * k, -9.5, 0.0, 0.85, 3.9, 0.32, if k == 4.0 then 0.22 else 0.0))
 let blockFeet = blocks |> List.map((b) => { b with y: 0.14, h: 0.28, d: 0.62 })
@@ -194,7 +201,7 @@ let leftScene: Scene.t = Scene.group([
 // The closure and the car blink, out of step.
 let onAndOff = (bs: List<Parks.Turned>): (Scene.t, Scene.t) => (Kit.glowing(c(1.0, 0.62, 0.12), bs), Kit.painted(c(0.40, 0.22, 0.06), bs))
 let beaconLamps = onAndOff(barrels |> List.map(beaconOf))
-let hazardLamps = onAndOff(hazards)
+let hazardLamps = let (on, off) = onAndOff(hazards) in (Cars.placed(car, on), Cars.placed(car, off))
 let blinking = (tts: float): Scene.t =>
   let lamp = (period: float, lamps: (Scene.t, Scene.t)) => let (on, off) = lamps in if Math.mod(tts, period) < period / 2.0 then on else off in
   Scene.group([lamp(1.2, beaconLamps), lamp(0.9, hazardLamps)])
@@ -219,11 +226,11 @@ let marks: Scene.t = Scene.group([
 ])
 let solids: List<Parks.Turned> = List.flatten([[slab, slope, road, trailer, Cars.solidOf(car)], parapets, broken, footings, columns, posts, ramps, landings, landingRails, flightRails, blocks,
   barrels |> List.map(barrelSolid)])
-// Two of the road's lamps, the sign's, and the floodlight.
+// One of the road's lamps, the sign's, the floodlight, and the scaffold's.
 let lights: List<Kit.Lamp> = [
-  { x: -14.0, y: 14.6, z: 7.0, r: 1.0, g: 0.76, b: 0.48, intensity: 1.3, range: 24.0 },
-  { x: 6.0, y: 14.6, z: 7.0, r: 1.0, g: 0.76, b: 0.48, intensity: 1.3, range: 24.0 },
+  { x: 6.0, y: 14.6, z: 7.0, r: 1.0, g: 0.76, b: 0.48, intensity: 1.5, range: 34.0 },
   { x: sign.x, y: 9.4, z: -1.6, r: 0.8, g: 0.95, b: 0.95, intensity: 0.9, range: 14.0 },
   { x: flood.x, y: flood.y + 0.3, z: flood.z + 0.5, r: 0.85, g: 0.92, b: 1.0, intensity: 1.7, range: 28.0 },
+  { x: work.x, y: work.y - 0.2, z: work.z, r: 1.0, g: 0.86, b: 0.60, intensity: 1.1, range: 13.0 },
 ]
 let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: blinking, solids: solids, lights: lights, view: (18.0, -21.0, -0.62, 0.18) }
