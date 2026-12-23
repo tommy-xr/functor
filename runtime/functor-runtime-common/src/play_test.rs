@@ -339,7 +339,7 @@ pub struct Picture {
     pub message: String,
     pub details: FailureDetails,
     /// Every third step's frame up to the failure, oldest first: the last two
-    /// seconds.
+    /// seconds. At least one.
     pub frames: Vec<(Frame, FrameTime)>,
 }
 
@@ -350,7 +350,7 @@ pub fn picture(game: &Game, seed: u64, acts: &[Act]) -> Result<Option<Picture>, 
     on_own_thread(|| {
         let mut player = Player::new(game, seed)?;
         let Some(failure) = player.play(acts, STEPS, &step)? else { return Ok(None) };
-        Ok(Some(player.picture(failure)))
+        player.picture(failure).map(Some)
     })?
     .unwrap_or_else(|panic| Err(format!("the engine panicked: {panic}")))
 }
@@ -440,21 +440,34 @@ impl<'a> Player<'a> {
     }
 
     /// The recorded steps up to `failure`, which just ended the run.
-    fn picture(&self, failure: Failure) -> Picture {
+    fn picture(&mut self, failure: Failure) -> Result<Picture, String> {
         let (oldest, newest) = self.game.scene_frame_range().unwrap_or_default();
         let mut picks = frames_shown(newest, oldest);
         picks.reverse();
         let recorded = self.game.recorded_frames(&picks);
+        // Scene frame 0 is step 1.
+        let last = recorded.first().map_or(0, |(frame, ..)| *frame as u32 + 1);
+        let mut frames: Vec<_> = recorded.into_iter().rev().map(|(_, frame, time)| (frame, time)).collect();
+        if frames.is_empty() {
+            // No step is recorded yet: the model as it stands.
+            if matches!(&failure.kind, Kind::Error { entry, .. } if entry == "draw") {
+                return Err("`draw` never drew a frame".to_string());
+            }
+            let time = FrameTime { dts: 0.0, tts: self.clock.current_tts() };
+            frames.push((self.game.render(time), time));
+        }
         let (what, details) = match failure.kind {
             Kind::Invariant(_) => ("INVARIANT FAILED", self.game.failure_details(newest)),
             _ => ("ERROR", FailureDetails::default()),
         };
-        Picture {
-            heading: format!("{what} AT STEP {}", failure.step),
+        // An error can come before its step is recorded, or from drawing it.
+        let shown = if last == failure.step { String::new() } else { format!(" (STEP {last} SHOWN)") };
+        Ok(Picture {
+            heading: format!("{what} AT STEP {}{shown}", failure.step),
             message: failure.message,
             details,
-            frames: recorded.into_iter().rev().map(|(_, frame, time)| (frame, time)).collect(),
-        }
+            frames,
+        })
     }
 
     /// Give physics the heightmaps it asked for, for the next step on.

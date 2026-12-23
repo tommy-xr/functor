@@ -1,7 +1,7 @@
 //! `functor test --play`: random play-testing over a project, headless
 //! ([`functor_runtime_common::play_test`]).
 
-use std::io::{Error, Write};
+use std::io::{Error, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ const DRAW_WITHIN: Duration = Duration::from_secs(60);
 
 /// Play `games` games of the selected entry, or the one in the file `replay`;
 /// `Err` (exit 1) on a failure, after printing it, the input that causes it,
-/// how to replay it and its GIF. `flags` select the project again. With `gif`,
+/// how to replay it and, if new, its GIF. `flags` select the project again. With `gif`,
 /// only draw the replay's.
 pub fn execute(
     project: &FunctorLangProject,
@@ -28,7 +28,6 @@ pub fn execute(
     gif: Option<&Path>,
     flags: &[(&str, String)],
 ) -> Result<(), Error> {
-    let replay_file = replay;
     let replay = match replay {
         Some(path) => {
             let explain = |e: String| Error::other(format!("{}: {e}", path.display()));
@@ -86,15 +85,15 @@ pub fn execute(
         acts => acts.iter().map(|act| format!("\n    {act}")).collect(),
     };
     let mut message = format!("at step {}: {}\n  input:{input}", found.failure.step, found.failure.message);
-    let saved = match replay_file {
-        Some(path) => Ok(path.to_path_buf()),
-        None => save(&found).inspect(|path| {
+    // A replay draws nothing: it is the quick check of an edit.
+    let saved = replay.is_none().then(|| save(&found));
+    match &saved {
+        Some(Ok(path)) => {
             let file = quote(&path.display().to_string());
             message += &format!("\n  replay: {} test --play --replay {file}", command_line(flags));
-        }),
-    };
-    if let Err(error) = &saved {
-        message += &format!("\n  no replay file: {error}");
+        }
+        Some(Err(error)) => message += &format!("\n  no replay file: {error}"),
+        None => {}
     }
     emit(Event::Diagnostic {
         severity: Severity::Error,
@@ -104,7 +103,7 @@ pub fn execute(
         message,
         source_line: None,
     });
-    if let Ok(file) = saved {
+    if let Some(Ok(file)) = saved {
         match draw(&file, flags) {
             Ok(path) => emit(Event::CaptureWritten { path: path.display().to_string() }),
             Err(error) => info(format!("no GIF of it: {error}")),
@@ -122,6 +121,7 @@ pub fn execute(
 fn draw(replay: &Path, flags: &[(&str, String)]) -> Result<PathBuf, Error> {
     let name = replay.file_stem().unwrap_or_default().to_string_lossy();
     let dir = failure_gif::default_dir("play");
+    let mut log = tempfile::tempfile()?;
     let mut child = Command::new(std::env::current_exe()?)
         .args(flags.iter().flat_map(|(flag, value)| [flag, value.as_str()]))
         .args(["test", "--play", "--replay"])
@@ -129,26 +129,32 @@ fn draw(replay: &Path, flags: &[(&str, String)]) -> Result<PathBuf, Error> {
         .arg("--gif")
         .arg(dir.join(&*name))
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log.try_clone()?)
         .spawn()?;
     let deadline = Instant::now() + DRAW_WITHIN;
-    let drawn = loop {
-        if let Some(status) = child.try_wait()? {
-            break status.success();
-        }
+    while child.try_wait()?.is_none() {
         if Instant::now() > deadline {
             child.kill()?;
             child.wait()?;
             return Err(Error::other("drawing it took too long"));
         }
         std::thread::sleep(Duration::from_millis(50));
-    };
-    let gif = dir.join(format!("{name}.gif"));
-    match drawn && gif.exists() {
-        true => Ok(gif),
-        false => Err(Error::other("drawing it needs a display")),
     }
+    let gif = dir.join(format!("{name}.gif"));
+    if gif.exists() {
+        return Ok(gif);
+    }
+    let mut printed = String::new();
+    log.rewind()?;
+    log.read_to_string(&mut printed)?;
+    // What it says went wrong; an abort says neither.
+    let reason = |line: &str| {
+        let reason = line.strip_prefix("error: ").or(line.strip_prefix("[functor] no failure GIF: "));
+        reason.map(str::to_string)
+    };
+    let reason = printed.lines().find_map(reason);
+    Err(Error::other(reason.unwrap_or_else(|| "drawing it needs a display".to_string())))
 }
 
 /// Write the failure's replay file, outside the project, as a dev run's

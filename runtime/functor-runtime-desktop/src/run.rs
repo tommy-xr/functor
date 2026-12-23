@@ -2234,6 +2234,14 @@ fn run_headless(
     }
 }
 
+/// Draw a play-test's failure in a hidden window and write `<path>.gif` and
+/// `.png`. `entry` is the game's file, beside its assets. With no GL display
+/// this can abort the process. Main thread only, as [`run`].
+pub fn write_failure(entry: &str, picture: Picture, path: PathBuf) {
+    let argv = ["functor", "--game-path", entry, "--replay", "--hidden", "--capture-size", "1280x720"];
+    run(Args { failure: Some((picture, path)), ..Args::parse_from(argv) });
+}
+
 /// Run the desktop runtime to completion (windowed loop until the window
 /// closes / a `--capture-frame` shot is taken, or the headless loop until the
 /// process is killed).
@@ -2243,14 +2251,6 @@ fn run_headless(
 /// `functor-runner` binary satisfied both via `#[tokio::main]` on `main`; the
 /// `functor` CLI satisfies both by calling this from its own `#[tokio::main]`
 /// main future (which `block_on` drives on the main thread).
-/// Draw a play-test's failure in a hidden window and write `<path>.gif` and
-/// `.png`. `entry` is the game's file, beside its assets. With no GL display
-/// this can abort the process.
-pub fn write_failure(entry: &str, picture: Picture, path: PathBuf) {
-    let argv = ["functor", "--game-path", entry, "--replay", "--hidden", "--capture-size", "1280x720"];
-    run(Args { failure: Some((picture, path)), ..Args::parse_from(argv) });
-}
-
 pub fn run(args: Args) {
     // Before the game loads: its top level may read them.
     functor_runtime_common::functor_lang_prelude::launch::set_args(args.launch_args.clone());
@@ -2778,8 +2778,11 @@ Escape releases while captured"
         // thread, keeping all dylib calls on one thread.
         let http_client = reqwest::Client::new();
         // Remote (URL) asset paths download through the same client (see
-        // net_dispatch::install_remote_asset_fetcher).
-        net_dispatch::install_remote_asset_fetcher(http_client.clone());
+        // net_dispatch::install_remote_asset_fetcher). A play-test's failure
+        // is drawn offline, with those already in the disk cache.
+        if args.failure.is_none() {
+            net_dispatch::install_remote_asset_fetcher(http_client.clone());
+        }
         let (net_tx, net_rx) = std::sync::mpsc::channel::<net_dispatch::NetResult>();
 
         // WebSocket connections. Commands (connect/send/close) are drained each
@@ -2856,7 +2859,7 @@ Escape releases while captured"
         let mut fused_room_mirror = functor_runtime_common::sim_driver::FusedRoomMirror::default();
         // A dev run's failures: a scripted, replayed or mirrored one draws
         // what its caller asked for.
-        let mut failure_started = false;
+        let (mut failure_started, mut failure_passes) = (false, 0);
         let mut failure_recorder = FailureRecorder::new(
             !scripted && !args.replay && args.replay_input.is_none() && args.mirror.is_none(),
         );
@@ -4726,8 +4729,8 @@ Escape again to quit"
             // have loaded (or have had long enough), record it.
             if let Some((picture, path)) = &args.failure {
                 if !failure_started {
-                    let shown = time.tts * 60.0 > picture.frames.len() as f32 + 10.0;
-                    if (shown && !assets_busy()) || elapsed_time > 20.0 {
+                    failure_passes += 1;
+                    if (failure_passes > picture.frames.len() && !assets_busy()) || elapsed_time > 20.0 {
                         failure_started = true;
                         failure_recorder.record(picture, path.clone(), &mut sim);
                     }

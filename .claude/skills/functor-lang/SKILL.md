@@ -774,10 +774,11 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   non-zero while the input still fails, and zero once it doesn't. Then run
   `test --play` again: other input may reach the same bug. The file is outside
   the project; copy it somewhere to keep it.
-- It then draws the last two seconds up to the failure as a GIF beside the
-  replay file (its last frame also as a PNG), captioned with the part of
+- A new failure (not a `--replay`) is then drawn: the last two seconds up to it
+  as a GIF beside the replay file (the last frame also as a PNG), captioned with the part of
   `invariant` found false and the fields that step changed, and prints its path.
-  `ui` and `webview` are left out, and it needs a display.
+  `ui`, `webview` and remote assets not yet in the disk cache are left out, and
+  it needs a display.
 - With no `invariant`, only runtime errors can fail. State the invariant first.
 
 ## Units: suffixed literals and their operators (`unit`)

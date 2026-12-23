@@ -258,6 +258,31 @@ let draw = (m, tts) => Frame.create(
 }
 
 #[test]
+fn a_failure_no_recorded_step_shows_has_a_picture_if_it_can_be_drawn() {
+    let tick = "\nlet tick = (m, dt, tts) => m";
+    let raise = "match [m] with | [] => m";
+    for (game, heading, frames) in [
+        (format!("let init = 1.0{tick}\nlet invariant = (m) => m < 1.0"), "INVARIANT FAILED AT STEP 0", 1),
+        (format!("let init = 1.0\nlet input = (m, key, isDown) => {raise}{tick}"), "ERROR AT STEP 1 (STEP 0 SHOWN)", 1),
+        // Drawn at step 40, which fails: the last pick that draws is step 37.
+        (format!("let init = 1.0{tick}
+let draw = (m, tts) => match (if tts > 0.66 then [m] else []) with
+  | [] => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -9.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())"),
+            "ERROR AT STEP 40 (STEP 37 SHOWN)", 13),
+    ] {
+        let (loaded, found) = find(&game, 1);
+        let found = found.expect(&game);
+        let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+        let drawn = picture(&loaded, found.game, &found.acts).expect("plays").expect("fails");
+        assert_eq!((drawn.heading.as_str(), drawn.frames.len()), (heading, frames), "{game}");
+    }
+    let (loaded, found) = find(&format!("let init = 1.0{tick}\nlet draw = (m, tts) => {raise}"), 1);
+    let found = found.expect("found");
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(picture(&loaded, found.game, &found.acts).is_err_and(|e| e.contains("never drew")));
+}
+
+#[test]
 fn terrain_holds_a_body_up() {
     struct Png(Vec<u8>);
     impl ProjectReader for Png {

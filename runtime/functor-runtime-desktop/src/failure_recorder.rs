@@ -126,10 +126,13 @@ impl FailureRecorder {
     ///
     /// [`ReplayGame`]: crate::replay_game::ReplayGame
     pub fn record(&mut self, picture: &Picture, path: PathBuf, sim: &mut SimDriver) {
-        let Picture { heading, message, details, frames } = picture.clone();
-        let picks = (0..frames.len() as u64).collect();
+        let caption = Caption {
+            heading: picture.heading.clone(),
+            message: picture.message.clone(),
+            details: picture.details.clone(),
+        };
         let history = sim.call(|game| history(game));
-        self.start(path, Caption { heading, message, details }, picks, history);
+        self.start(path, caption, (0..picture.frames.len() as u64).collect(), history);
     }
 
     /// Whether nothing is being drawn, encoded or written.
@@ -383,6 +386,11 @@ mod tests {
         };
         let game = crate::replay_game::ReplayGame::of_failure(picture.frames.clone());
         let mut sim = SimDriver::inline(Box::new(game));
+        // Each draw shows the next, so one round has loaded all their assets.
+        let time = FrameTime { tts: 0.0, dts: 0.0 };
+        let mut shown: Vec<f32> = (0..3).map(|_| sim.call(move |g| g.render(time)).camera.eye[0]).collect();
+        shown.sort_by(f32::total_cmp);
+        assert_eq!(shown, [3.0, 6.0, 9.0]);
         // A dev run's failures aren't recorded beside it.
         let mut recorder = FailureRecorder::new(false);
         recorder.record(&picture, PathBuf::from("unwritten"), &mut sim);

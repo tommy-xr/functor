@@ -42,7 +42,7 @@ fn a_failure_replays_until_it_is_fixed() {
     let written = Path::new(file.split_once('\'').unwrap().0);
     // A machine with no display says so instead.
     let gif = Path::new(written).with_extension("gif");
-    assert_eq!(gif.exists(), !text.contains("no GIF of it"), "{text}");
+    assert_eq!(gif.exists(), !text.contains("no GIF of it: drawing it needs a display"), "{text}");
     assert_eq!(gif.exists(), text.contains(gif.to_str().unwrap()), "{text}");
     // Kept beside the project, and named from where the command runs.
     std::fs::rename(written, dir.path().join("kept.json")).unwrap();
@@ -50,6 +50,7 @@ fn a_failure_replays_until_it_is_fixed() {
     let (passed, text) = test_play(dir.path(), &["--replay", "kept.json"]);
     assert!(!passed && text.contains("`invariant` failed") && text.contains("the replay fails"), "{text}");
     assert_eq!(text.matches("tap Space").count(), 3, "{text}");
+    assert!(!text.contains("GIF") && !text.contains(".gif"), "a replay draws nothing: {text}");
 
     // An edit that only puts the failure off, past the step it was found in.
     let later = GAME
