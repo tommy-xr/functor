@@ -63,7 +63,7 @@ let screenScene: Scene.t =
 
 // The snack bar, its middle at (x, z): lit, shutter up, no one there; the
 // projector's box on its roof.
-let bar = { x: 16.0, z: -15.0 }
+let bar = { x: 13.0, z: -14.0 }
 let barSolid = Kit.box(bar.x, 0.0, bar.z, 9.0, 3.3, 6.0)
 let barScene: Scene.t =
   let front = bar.z - 3.0 in
@@ -81,7 +81,7 @@ let barScene: Scene.t =
     Kit.glowing(c(0.9, 0.95, 1.0), [Kit.box(bar.x + 1.0, 4.8, bar.z + 2.61, 0.34, 0.26, 0.05)]),
   ])
 
-let marquee = { x: -15.0, z: -19.0 }
+let marquee = { x: -11.0, z: -14.0 }
 let marqueePosts = [-2.4, 2.4] |> List.map((dx) => Kit.box(marquee.x + dx, 0.0, marquee.z, 0.3, 8.6, 0.3))
 let marqueeScene: Scene.t = Scene.group([
   Kit.steel(grey(0.24), marqueePosts),
@@ -106,11 +106,11 @@ let marks: Scene.t = Scene.group([
   Kit.stains(Asset.texture("gas-drip.png"), [-7.3, 7.3] |> List.map((x) => Kit.hung(x, screen.foot - 0.35, screen.z + 0.24, 14.6, 2.8))),
 ])
 let solids: List<Parks.Turned> = List.flatten([[slab, screenBase, barSolid], marqueePosts, speakerPosts, cars |> List.map(Cars.solidOf)])
-// The screen lights the rows; the marquee and the bar what is by them.
+// The screen lights the rows, and its glow comes back off them; the marquee and the bar what is by them.
 let lights: List<Kit.Lamp> = [
   { x: 0.0, y: 9.0, z: 14.0, r: 0.7, g: 0.8, b: 1.0, intensity: 1.6, range: 30.0 },
-  { x: 0.0, y: 7.0, z: -3.0, r: 0.7, g: 0.8, b: 1.0, intensity: 0.7, range: 22.0 },
-  { x: -15.0, y: 5.0, z: -22.5, r: 1.0, g: 0.5, b: 0.65, intensity: 0.9, range: 13.0 },
-  { x: 16.0, y: 2.4, z: -19.5, r: 1.0, g: 0.86, b: 0.62, intensity: 1.1, range: 11.0 },
+  { x: 0.0, y: 6.5, z: -14.0, r: 0.75, g: 0.82, b: 1.0, intensity: 1.3, range: 26.0 },
+  { x: marquee.x, y: 5.0, z: marquee.z - 3.5, r: 1.0, g: 0.5, b: 0.65, intensity: 0.9, range: 13.0 },
+  { x: bar.x, y: 2.4, z: bar.z - 4.5, r: 1.0, g: 0.86, b: 0.62, intensity: 1.1, range: 11.0 },
 ]
-let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: (_) => Scene.group([]), solids: solids, lights: lights, view: (0.0, -33.0, 0.0, 0.08) }
+let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: (_) => Scene.group([]), solids: solids, lights: lights, view: (0.0, -32.0, 0.0, 0.08) }

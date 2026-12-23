@@ -34,7 +34,7 @@ const LETTERS = {
   E: [[[4, 0], [0, 0], [0, 6], [4, 6]], [[0, 3], [3.2, 3]]],
   G: [[...arc(2, 2, 2, 2, -35, -180), ...arc(2, 4, 2, 2, 180, 0), [4, 3.2], [2.4, 3.2]]],
   H: [[[0, 0], [0, 6]], [[4, 0], [4, 6]], [[0, 3], [4, 3]]],
-  I: [[[2, 0], [2, 6]]],
+  I: [[[0, 0], [0, 6]]],
   K: [[[0, 0], [0, 6]], [[4, 0], [0, 3.6]], [[1.3, 2.5], [4, 6]]],
   L: [[[0, 0], [0, 6], [4, 6]]],
   N: [[[0, 6], [0, 0], [4, 6], [4, 0]]],
@@ -53,16 +53,23 @@ const toSegment = (x, y, [ax, ay], [bx, by]) => {
   const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1));
   return Math.hypot(x - ax - t * dx, y - ay - t * dy);
 };
+// A glyph's width (a space's is 4), and where each starts, 1.6 between them.
+const widthOf = (g) => (g.length ? Math.max(...g.flat().map(([x]) => x)) : 4);
+const starts = (glyphs) => glyphs.reduce((xs, g) => [...xs, xs[xs.length - 1] + widthOf(g) + 1.6], [0]);
 // How far (x, y) is from glyphs set from (left, top), `size` px a unit.
 const written = (glyphs, left, top, size) => {
-  const strokes = glyphs.flatMap((g, k) => g.map((s) => s.map(([x, y]) => [left + (x + 5.6 * k) * size, top + y * size])));
+  const xs = starts(glyphs);
+  const strokes = glyphs.flatMap((g, k) => g.map((s) => s.map(([x, y]) => [left + (x + xs[k]) * size, top + y * size])));
   return (x, y) => {
     let d = Infinity;
     for (const s of strokes) for (let k = 0; k + 1 < s.length; k += 1) d = Math.min(d, toSegment(x, y, s[k], s[k + 1]));
     return d;
   };
 };
-export const word = (s, cx, top, size) => written([...s].map((ch) => LETTERS[ch]), cx - ((s.length * 5.6 - 1.6) * size) / 2, top, size);
+export const word = (s, cx, top, size) => {
+  const glyphs = [...s].map((ch) => LETTERS[ch]);
+  return written(glyphs, cx - ((starts(glyphs).at(-1) - 1.6) * size) / 2, top, size);
+};
 export const noughts = (n, left, top, size) => written(Array(n).fill(NOUGHT), left, top, size);
 
 // ---- Pictures --------------------------------------------------------------------

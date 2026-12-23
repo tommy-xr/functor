@@ -332,6 +332,15 @@
     "captureAtFrame": 30
   },
   {
+    "name": "liminal-office-drive-in",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "drive-in.script",
+    "captureAtFrame": 30
+  },
+  {
     "name": "liminal-office-plaza-night",
     "debugRender": null,
     "targets": [

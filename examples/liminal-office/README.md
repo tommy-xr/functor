@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the gas station: the island's when on it, or the park town's |
+| `J` | before the next roadside site (the gas station, then the drive-in): the island's when on it, or the park town's |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -435,18 +435,27 @@ that far into them. It paints the parks' lawns (`lawn` in each biome: snowed
 over, watered in the desert) and the plaza's ground into the albedo, and the
 parks' lamps into the night map; outside them the maps are unchanged.
 
-### The gas station
+### Roadside sites
+
+Each is a `Kit.Kind` (`kit.fun`): one merged model, what blends or moves apart
+from it, its solids, lights and view. `roadside.fun` lists where they stand.
 
 `gasStation.fun` builds a lit canopy over four pumps, a shut shop, a price
 sign and a turning marker, once in its own space. Everything that stands still
 merges into one model (`Model.fromScene`), a draw per texture; the stains, the
-glass and the marker draw apart. One stands east of the block in the park
-town, and `island.mjs` places one after the parks, by their rules, and paints
-its lights into the night map. Its lights burn at any hour, but light what is
-round them only at night. Rebuild its textures (and hand-drawn lettering) with:
+glass and the marker draw apart. `driveIn.fun` is a blank, lit screen and four rows of parked cars
+(`cars.fun`) facing it, with a marquee and a snack bar by the way in.
+
+One of each stands by the park town, and `island.mjs` places one of each
+after the parks, and paints their lights into the night map. The gas station
+goes by the parks' rules; no ground is flat enough for the drive-in, so only
+its front is level and the rest is retained. Their lights burn at any hour, but
+light what is round them only at night. Rebuild their textures (and hand-drawn
+lettering) with:
 
 ```sh
 node examples/liminal-office/gasStation.mjs
+node examples/liminal-office/driveIn.mjs
 ```
 
 ### The sky
