@@ -42,6 +42,19 @@ pub struct WebPagePass {
     pub pressed: bool,
     #[serde(default)]
     pub scroll: f32,
+    /// The page's size on the target: 1 its own, 2 twice as big.
+    #[serde(default = "one")]
+    pub zoom: f32,
+    #[serde(default)]
+    pub back: bool,
+    #[serde(default)]
+    pub forward: bool,
+    #[serde(default)]
+    pub reload: bool,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 /// What a game's `draw` returns each frame: a 3D pass plus any ordered 2D

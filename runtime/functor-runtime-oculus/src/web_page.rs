@@ -23,8 +23,8 @@ use jni::{jni_sig, jni_str, Env, JValue};
 use crate::battery::app_context;
 
 const TEXTURE_EXTERNAL_OES: u32 = 0x8D65;
-/// 1.5 device pixels per CSS pixel (160 is one).
-const DENSITY_DPI: i32 = 240;
+/// 1.5 device pixels per CSS pixel (160 is one), at zoom 1.
+const DENSITY_DPI: f32 = 240.0;
 /// A page no frame declares goes after this long.
 const KEPT: Duration = Duration::from_secs(5);
 /// Pages at most; more than this show their stand-ins.
@@ -51,6 +51,10 @@ struct Page {
     /// Set by the main thread when the view could not be made.
     broken: Arc<AtomicBool>,
     pointer: PagePointer,
+    /// The display's density: the zoom.
+    dpi: i32,
+    /// Back, forward and reload, as last declared.
+    keys: [bool; 3],
     /// The newest frame's timestamp; 0 before the first.
     painted: i64,
     /// Whether the target holds the newest frame.
@@ -167,6 +171,7 @@ impl WebPages {
             if self.pages.get(id).is_some_and(|p| p.url != pass.url || p.size != size) {
                 self.close(id);
             }
+            let dpi = density(pass.zoom);
             if !self.pages.contains_key(id) {
                 let key = (id.clone(), pass.url.clone());
                 if self.failed.contains(&key) {
@@ -178,7 +183,7 @@ impl WebPages {
                     let Some(old) = self.pages.keys().find(|id| unused(id)).cloned() else { continue };
                     self.close(&old);
                 }
-                match self.open(&pass.url, size, hz) {
+                match self.open(&pass.url, size, dpi, hz) {
                     Ok(page) => {
                         log::info!("web page: opening on {id} at {}x{}", size.0, size.1);
                         self.pages.insert(id.clone(), page);
@@ -192,6 +197,8 @@ impl WebPages {
             }
             let page = self.pages.get_mut(id).expect("just opened");
             page.declared = started;
+            zoom(&self.app, page, dpi);
+            steer(&self.app, page, [pass.back, pass.forward, pass.reload]);
             point(&self.app, page, pass.pointer, pass.pressed, pass.scroll * elapsed.as_secs_f32());
             match latest(page) {
                 Ok(Some(transform)) => {
@@ -253,7 +260,7 @@ impl WebPages {
         }
     }
 
-    fn open(&self, url: &str, (width, height): (u32, u32), hz: f32) -> Result<Page, String> {
+    fn open(&self, url: &str, (width, height): (u32, u32), dpi: i32, hz: f32) -> Result<Page, String> {
         let (vm, _) = app_context().ok_or("no application context")?;
         let texture = unsafe { self.gl.create_texture()? };
         let made = vm.attach_current_thread(|env| -> jni::errors::Result<_> {
@@ -292,7 +299,7 @@ impl WebPages {
         let (view, broken) = (Arc::new(Mutex::new(None)), Arc::new(AtomicBool::new(false)));
         let (slot, address, failed) = (view.clone(), url.to_string(), broken.clone());
         on_main(&self.app, "open", move |env, context| {
-            let shown = show(env, context, &for_view, &address, (width as i32, height as i32), hz);
+            let shown = show(env, context, &for_view, &address, (width as i32, height as i32), dpi, hz);
             failed.store(shown.is_err(), SeqCst);
             *slot.lock().unwrap() = Some(shown?);
             Ok(())
@@ -306,6 +313,8 @@ impl WebPages {
             view,
             broken,
             pointer: PagePointer::default(),
+            dpi,
+            keys: [true; 3], // one held as the page opens does nothing
             painted: 0,
             shown: false,
             declared: Instant::now(),
@@ -386,6 +395,7 @@ fn show(
     surface: &JObject,
     url: &str,
     (width, height): (i32, i32),
+    dpi: i32,
     hz: f32,
 ) -> jni::errors::Result<View> {
     let service = env.new_string("display")?;
@@ -404,7 +414,7 @@ fn show(
     let builder = env.new_object(
         jni_str!("android/hardware/display/VirtualDisplayConfig$Builder"),
         jni_sig!("(Ljava/lang/String;III)V"),
-        &[JValue::Object(&name), JValue::Int(width), JValue::Int(height), JValue::Int(DENSITY_DPI)],
+        &[JValue::Object(&name), JValue::Int(width), JValue::Int(height), JValue::Int(dpi)],
     )?;
     for (method, sig, value) in [
         (jni_str!("setFlags"), jni_sig!("(I)Landroid/hardware/display/VirtualDisplayConfig$Builder;"), JValue::Int(flags)),
@@ -493,8 +503,48 @@ const HOVER_ENTER: i32 = 9;
 const HOVER_EXIT: i32 = 10;
 const TOUCHSCREEN: i32 = 0x1002;
 const MOUSE: i32 = 0x2002;
-/// Page pixels a wheel notch scrolls (64 dp, Android's default).
-const NOTCH: f32 = 64.0 * DENSITY_DPI as f32 / 160.0;
+/// What a wheel notch scrolls, in dp (Android's default).
+const NOTCH: f32 = 64.0;
+
+fn density(zoom: f32) -> i32 {
+    (DENSITY_DPI * zoom).round().clamp(60.0, 1200.0) as i32
+}
+
+/// The page laid out again at another density: a browser's zoom.
+fn zoom(app: &AndroidApp, page: &mut Page, dpi: i32) {
+    if std::mem::replace(&mut page.dpi, dpi) == dpi {
+        return;
+    }
+    let (view, (width, height)) = (page.view.clone(), page.size);
+    on_main(app, "zoom", move |env, _| {
+        let view = view.lock().unwrap();
+        let Some(view) = view.as_ref() else { return Ok(()) };
+        env.call_method(
+            &view.display,
+            jni_str!("resize"),
+            jni_sig!("(III)V"),
+            &[JValue::Int(width as i32), JValue::Int(height as i32), JValue::Int(dpi)],
+        )?;
+        Ok(())
+    });
+}
+
+/// Back, forward and reload, each once as it turns true.
+fn steer(app: &AndroidApp, page: &mut Page, keys: [bool; 3]) {
+    let were = std::mem::replace(&mut page.keys, keys);
+    let methods = [jni_str!("goBack"), jni_str!("goForward"), jni_str!("reload")];
+    for ((method, now), was) in methods.into_iter().zip(keys).zip(were) {
+        if now && !was {
+            let view = page.view.clone();
+            on_main(app, "steer", move |env, _| {
+                if let Some(view) = view.lock().unwrap().as_ref() {
+                    env.call_method(&view.web, method, jni_sig!("()V"), &[])?;
+                }
+                Ok(())
+            });
+        }
+    }
+}
 
 /// Pass on what the pointer did since last frame, the wheel `scroll` page
 /// pixels down.
@@ -512,7 +562,7 @@ fn point(app: &AndroidApp, page: &mut Page, at: Option<[f32; 2]>, pressed: bool,
         page.pointer.step(at, pressed).into_iter().map(|(event, at)| (action(event), at, 0.0)).collect();
     if let Some(at) = at.filter(|_| scroll != 0.0) {
         // A wheel turned away from the user (+) scrolls up.
-        events.push((SCROLL, at, -scroll / NOTCH));
+        events.push((SCROLL, at, -scroll / (NOTCH * page.dpi as f32 / 160.0)));
     }
     if events.is_empty() {
         return;

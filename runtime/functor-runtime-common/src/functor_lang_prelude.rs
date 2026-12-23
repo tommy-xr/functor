@@ -3334,23 +3334,46 @@ fn register_light(reg: &mut crate::host_registry::Registry) {
     );
 }
 
-/// `Frame.withWebPage`'s `{url, pointer, pressed, scroll}`.
+/// `Frame.withWebPage`'s `webPage` record.
 struct WebPageArg {
     url: String,
     pointer: Option<[f32; 2]>,
     pressed: bool,
     scroll: f32,
+    zoom: f32,
+    back: bool,
+    forward: bool,
+    reload: bool,
 }
 
 impl crate::host_registry::FromArg for WebPageArg {
     fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
         let error = |message: String| RunError { message, span };
-        let (Value::Record(fields), Some(Value::String(url)), Some(pointer), Some(Value::Bool(pressed))) =
-            (value, solid::field(value, "url"), solid::field(value, "pointer"), solid::field(value, "pressed"))
+        let flag = |name| match solid::field(value, name) {
+            Some(Value::Bool(on)) => Some(*on),
+            _ => None,
+        };
+        let (
+            Value::Record(fields),
+            Some(Value::String(url)),
+            Some(pointer),
+            Some(pressed),
+            Some(back),
+            Some(forward),
+            Some(reload),
+        ) = (
+            value,
+            solid::field(value, "url"),
+            solid::field(value, "pointer"),
+            flag("pressed"),
+            flag("back"),
+            flag("forward"),
+            flag("reload"),
+        )
         else {
             return Err(error(format!(
                 "{path}: expected {{url: string, pointer: Option<{{x, y}}>, pressed: bool, \
-scroll: float}}, got {value}"
+scroll: float, zoom: float, back: bool, forward: bool, reload: bool}}, got {value}"
             )));
         };
         // Pages come from the network: no file:, javascript: or intent: URLs.
@@ -3364,11 +3387,19 @@ scroll: float}}, got {value}"
             let axis = |name| finite_record_number(at, name, "pointer", path, span);
             Ok([axis("x")?, axis("y")?])
         })?;
+        let zoom = finite_record_number(fields, "zoom", "web page", path, span)?;
+        if zoom <= 0.0 {
+            return Err(error(format!("{path}: zoom must be above 0, got {zoom}")));
+        }
         Ok(WebPageArg {
             url: url.to_string(),
             pointer,
-            pressed: *pressed,
+            pressed,
             scroll: finite_record_number(fields, "scroll", "web page", path, span)?,
+            zoom,
+            back,
+            forward,
+            reload,
         })
     }
 }
@@ -3444,7 +3475,7 @@ interactive widgets render but their handlers are inert",
     );
     reg.fn3(
         "Frame.withWebPage",
-        "Frame.withWebPage(target, {url, pointer, pressed, scroll}, frame) — \
+        "Frame.withWebPage(target, {url, pointer, pressed, scroll, zoom, back, forward, reload}, frame) — \
 pointer is Option.Some({x, y}), 0..1 from the page's top left, while something points at it",
         |target: FunctorLangRenderTarget, page: WebPageArg, frame: FunctorLangFrame| {
             FunctorLangFrame(Frame::with_web_page(
@@ -3455,6 +3486,10 @@ pointer is Option.Some({x, y}), 0..1 from the page's top left, while something p
                     pointer: page.pointer,
                     pressed: page.pressed,
                     scroll: page.scroll,
+                    zoom: page.zoom,
+                    back: page.back,
+                    forward: page.forward,
+                    reload: page.reload,
                 },
             ))
         },
@@ -12883,11 +12918,16 @@ Scene.cube() |> Scene.rotateY(Angle.radians(1.5707964)))",
                  |> Frame.withWebPage(t, {page})"
             )
         };
-        let frame = eval_with_prelude(&main("{ url: \"http://mac:1/a\", pointer: Option.Some({ x: 0.25, y: 0.5 }), pressed: true, scroll: 0.0 }")).unwrap();
+        let frame = eval_with_prelude(&main("{ url: \"http://mac:1/a\", pointer: Option.Some({ x: 0.25, y: 0.5 }), pressed: true, scroll: 0.0, zoom: 1.5, back: true, forward: false, reload: false }")).unwrap();
         let pages = &frame_value(&frame).expect("a Frame").web_pages;
         assert_eq!((pages[0].url.as_str(), pages[0].pointer, pages[0].pressed), ("http://mac:1/a", Some([0.25, 0.5]), true));
-        let error = eval_with_prelude(&main("{ url: \"file:///etc/hosts\", pointer: Option.None, pressed: false, scroll: 0.0 }")).err().expect("refused");
-        assert!(error.contains("must be http"), "{error}");
+        assert_eq!((pages[0].zoom, pages[0].back, pages[0].forward, pages[0].reload), (1.5, true, false, false));
+        let refused = |url: &str, zoom: &str| {
+            let page = format!("{{ url: \"{url}\", pointer: Option.None, pressed: false, scroll: 0.0, zoom: {zoom}, back: false, forward: false, reload: false }}");
+            eval_with_prelude(&main(&page)).err().expect("refused")
+        };
+        assert!(refused("file:///etc/hosts", "1.0").contains("must be http"));
+        assert!(refused("http://mac:1/a", "0.0").contains("zoom must be above 0"));
     }
 
     // Interactive widgets in a ui-target tree are display-only: the draw eval
