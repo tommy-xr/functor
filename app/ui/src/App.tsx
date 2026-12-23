@@ -89,7 +89,7 @@ export function App() {
   const [mention, setMention] = useState<Mention | null>(null);
   const mentionInChat = (text: string) => {
     setMention((m) => ({ text, seq: (m?.seq ?? 0) + 1 }));
-    composer({ preventScroll: true });
+    composer();
   };
   const newTask = () => {
     setSelected(null);

@@ -42,6 +42,8 @@ async function run(browser, width, height) {
     await pane.getByRole("button", { name: /^gunshot/ }).click();
     await expect(composer).toHaveValue("play Assets.gunshot ");
     await expect(composer).toBeFocused();
+    // Stacked, the composer is below the list: the click brings it into view.
+    await expect(composer).toBeInViewport();
     await page.keyboard.type("twice");
     await expect(composer).toHaveValue("play Assets.gunshot twice");
     await shot(page, `assets-mention-${width}`);
@@ -50,13 +52,18 @@ async function run(browser, width, height) {
     writeFileSync(join(dir, "assets.fun"), 'let xbot = Asset.model("https://cdn.example.com/Xbot.glb")\n');
     await expect.poll(() => listed(pane)).toEqual({ Models: ["xbot https://cdn.example.com/Xbot.glb"] });
     rmSync(join(dir, "assets.fun"));
-    await expect(pane.getByTestId("assets-empty")).toBeVisible();
+    await expect(pane.getByTestId("assets-empty")).toHaveText(/^No assets yet\. .* ask the agent to import them\.$/);
+    await pane.getByTestId("assets-empty").scrollIntoViewIfNeeded();
     await shot(page, `assets-empty-${width}`);
 
-    // So does a new file in Files.
+    // So does a new file in Files; deleted, its tab closes.
     writeFileSync(join(dir, "enemies.fun"), "let count = 3\n");
     await openView(page, "Files");
-    await expect(page.getByRole("list", { name: "Files" }).getByRole("button", { name: "enemies.fun", exact: true })).toBeVisible();
+    await page.getByRole("list", { name: "Files" }).getByRole("button", { name: "enemies.fun", exact: true }).click();
+    const tab = page.getByRole("tab", { name: "enemies.fun" });
+    await expect(tab).toBeVisible();
+    rmSync(join(dir, "enemies.fun"));
+    await expect(tab).toHaveCount(0);
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll").toBe(true);
     expect(errors, "console errors").toEqual([]);

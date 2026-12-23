@@ -1,7 +1,5 @@
 //! The project's assets, as its generated `assets.fun` names them.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,13 +25,6 @@ pub struct Asset {
 /// top-level `let xbot = Asset.model("Xbot.glb")`.
 pub fn parse_assets(manifest: &str) -> Vec<Asset> {
     manifest.lines().filter_map(parse_line).collect()
-}
-
-/// [`parse_assets`] of `dir`'s `assets.fun`; empty if it cannot be read.
-pub fn read_assets(dir: &Path) -> Vec<Asset> {
-    std::fs::read_to_string(dir.join("assets.fun"))
-        .map(|text| parse_assets(&text))
-        .unwrap_or_default()
 }
 
 fn parse_line(line: &str) -> Option<Asset> {
@@ -103,11 +94,5 @@ let boom = Asset.sound("boom.ogg")
                 asset("boom", AssetKind::Sound, "boom.ogg"),
             ]
         );
-    }
-
-    #[test]
-    fn a_project_without_a_manifest_has_none() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(read_assets(dir.path()).is_empty());
     }
 }

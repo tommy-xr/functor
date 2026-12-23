@@ -10,9 +10,9 @@ const KINDS: [AssetKind, string][] = [
 export function AssetsPane({ state, onMention }: { state: AppState | null; onMention: (text: string) => void }) {
   const assets = state?.assets ?? [];
   return (
-    <aside className="pane assets-pane" aria-label="Assets">
+    <aside className="pane" aria-label="Assets">
       <h2 className="pane-title">Assets</h2>
-      {state && assets.length === 0 && (
+      {state?.active && assets.length === 0 && (
         <p className="hint" data-testid="assets-empty">
           No assets yet. Put models, textures or sounds in the project's folder, beside its code, then ask the agent to import them.
         </p>

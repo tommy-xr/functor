@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use functor_app_core::creation::NewProjectRequest;
 
-use functor_app_core::assets::read_assets;
+use functor_app_core::assets::parse_assets;
 use functor_app_core::projects::read_project_files;
 use functor_app_core::protocol::ServerMsg;
 use functor_app_core::transport::{enqueue, PausedBy};
@@ -304,6 +304,8 @@ impl Driver {
                 let Some((git, highest)) = taken else {
                     return;
                 };
+                // The new folder may hold no project to watch instead.
+                self.watch = None;
                 self.git = git.map(Arc::new);
                 self.runs.set_git(self.git.clone());
                 self.next_task = self.next_task.max(highest + 1);
@@ -922,30 +924,52 @@ async fn supervise_mirror(id: u64, mut child: Child, events: UnboundedSender<Eve
     send(SessionEvent::MirrorFailed { reason });
 }
 
+/// Readings, reported once two in a row agree on a change: a file being
+/// replaced is gone for a moment, which would close its tab.
+struct Settling<T> {
+    reported: T,
+    last: T,
+}
+
+impl<T: Clone + PartialEq> Settling<T> {
+    fn read(&mut self, now: T) -> Option<T> {
+        let news = now == self.last && now != self.reported;
+        if news {
+            self.reported = now.clone();
+        }
+        self.last = now;
+        news.then(|| self.last.clone())
+    }
+}
+
 /// Sends project `path`'s files and assets, then again each time they change.
-/// A change is sent once two reads agree on it: a file being replaced is
-/// gone for a moment, which would close its tab.
 async fn watch_files(path: String, dir: PathBuf, events: UnboundedSender<Event>) {
-    let read = || (read_project_files(&dir), read_assets(&dir));
+    // Off the runtime's thread: a slow disk must not hold up the page.
+    let read = || {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let manifest = crate::files::read_project_file(&dir, "assets.fun");
+            let assets = manifest.map(|text| parse_assets(&text));
+            (read_project_files(&dir), assets.unwrap_or_default())
+        })
+    };
     let send = |(files, assets)| {
         let (path, dir) = (path.clone(), dir.clone());
         events.send(Event::Files { path, dir, files, assets })
     };
-    let mut sent = read();
-    let mut last = sent.clone();
-    if send(sent.clone()).is_err() {
-        return;
-    }
+    let Ok(first) = read().await else { return };
+    let mut settling = Settling {
+        reported: first.clone(),
+        last: first.clone(),
+    };
+    let mut news = Some(first);
     loop {
-        tokio::time::sleep(FILES_POLL).await;
-        let now = read();
-        if now == last && now != sent {
-            if send(now.clone()).is_err() {
-                return;
-            }
-            sent = now.clone();
+        if news.is_some_and(|n| send(n).is_err()) {
+            return;
         }
-        last = now;
+        tokio::time::sleep(FILES_POLL).await;
+        let Ok(now) = read().await else { return };
+        news = settling.read(now);
     }
 }
 
@@ -1256,6 +1280,14 @@ fn transport_request(call: &TransportCall) -> (&'static str, String) {
 mod tests {
     use super::*;
     use functor_app_core::protocol::GameInput;
+
+    #[test]
+    fn a_reading_is_reported_once_it_settles() {
+        let mut files = Settling { reported: 1, last: 1 };
+        // Gone for one reading, then back: nothing happened.
+        assert_eq!([0, 1, 1].map(|n| files.read(n)), [None; 3]);
+        assert_eq!([0, 0, 0].map(|n| files.read(n)), [None, Some(0), None]);
+    }
 
     #[tokio::test]
     async fn a_watched_project_is_listed_again_when_its_files_or_assets_change() {
