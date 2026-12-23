@@ -98,8 +98,9 @@ pub(crate) fn draft_pr(items: &[Item], run: u64) -> Option<&str> {
 pub(crate) fn headline(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
+        .map(|l| strip_mark(l).unwrap_or(l))
         .filter(|l| !l.starts_with("```"))
-        .map(|l| plain(strip_mark(l).unwrap_or(l)))
+        .map(plain)
         .find(|l| !l.is_empty())
         .map(|l| crate::activity::cut(&l))
 }
@@ -310,7 +311,7 @@ It bounces slower now. A third sentence is not said.";
         assert_eq!(headline(reply).as_deref(), Some("The game is on frame 1842, in tick."));
         assert_eq!(headline("**Spoken:** It is **red**.").as_deref(), Some("It is red."));
         assert_eq!(headline("```rust\nlet x = 1\n```").as_deref(), Some("let x = 1"));
-        assert_eq!(headline("Spoken: ```\n**\n```"), None);
+        assert_eq!(headline("Spoken: ```rust\n**\n```"), None);
         assert_eq!(headline("Copied `a/**/*.png`").as_deref(), Some("Copied a/**/*.png"));
     }
 

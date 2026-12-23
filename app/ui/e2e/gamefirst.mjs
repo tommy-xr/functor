@@ -16,7 +16,7 @@ if (process.env.FUNCTOR_APP_GPU !== "1" || !FUNCTOR) {
 async function gameFirst(browser, width, height) {
   const server = await startServer(0, { dir: tempProject("examples/primitives"), gpu: true, fakeAgent: `${ROOT}app/ui/e2e/fixtures/chat.jsonl` });
   const page = await browser.newPage({ viewport: { width, height } });
-  const errors = watchErrors(page);
+  const errors = watchErrors(page, { cut: true }); // Own window and back restarts the game.
   const view = page.getByTestId("game-view");
   const composer = page.getByLabel("Message the agent");
   const explorer = page.getByRole("complementary", { name: "Explorer" });
