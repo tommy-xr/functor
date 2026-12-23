@@ -286,8 +286,9 @@ let sites = [
   { name: "island-refinery", kind: "refinery", x: -6.844, y: 16.687, z: 197.871, yaw: 0.0 },
   { name: "island-telescope", kind: "telescope", x: 109.269, y: 17.054, z: -37.469, yaw: 90.0 },
   { name: "island-needle", kind: "needle", x: 33.705, y: 17.093, z: 97.101, yaw: 0.0 },
+  { name: "island-pyramid", kind: "pyramid", x: 479.122, y: 16.364, z: 140.597, yaw: 90.0 },
 ]
-let sinkOf = { station: 0.217, drive: 0.754, motel: 0.769, freeway: 0.666, refinery: 0.869, telescope: 0.923, needle: 0.469 }
+let sinkOf = { station: 0.217, drive: 0.754, motel: 0.769, freeway: 0.666, refinery: 0.869, telescope: 0.923, needle: 0.469, pyramid: 1.857 }
 let siteLamps = [
   { x: 178.384, y: 4.841, z: 85.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
   { x: 178.384, y: 4.841, z: 77.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
@@ -316,6 +317,10 @@ let siteLamps = [
   { x: 33.705, y: 2.644, z: 88.901, r: 1.0, g: 0.76, b: 0.42, intensity: 1.2, range: 15.0 },
   { x: 22.705, y: 1.244, z: 88.101, r: 0.66, g: 0.78, b: 1.0, intensity: 1.6, range: 36.0 },
   { x: 44.705, y: 1.244, z: 88.101, r: 0.66, g: 0.78, b: 1.0, intensity: 1.6, range: 36.0 },
+  { x: 462.722, y: 4.615, z: 140.597, r: 1.0, g: 0.68, b: 0.34, intensity: 1.3, range: 18.0 },
+  { x: 469.122, y: 1.915, z: 140.597, r: 0.92, g: 1.0, b: 0.82, intensity: 0.9, range: 11.0 },
+  { x: 455.622, y: 0.515, z: 154.597, r: 1.0, g: 0.74, b: 0.46, intensity: 1.5, range: 34.0 },
+  { x: 455.622, y: 0.515, z: 126.597, r: 1.0, g: 0.74, b: 0.46, intensity: 1.5, range: 34.0 },
 ]
 // The pylons (pylons.fun), from the one by the monolith out to the shore, each
 // on the highest ground under its feet.

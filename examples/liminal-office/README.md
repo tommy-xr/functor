@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, then the power line): the island's when on it, or the park town's |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, then the power line): the island's when on it, or the park town's |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -457,6 +457,7 @@ stand to look in from.
 `needle.fun` is a tower with a restaurant still turning at the top, and a lift
 still running up its side; its neon is a `live` lamp too, though it holds still,
 since it hangs too far over the lamps on the ground to be among the nearest.
+`pyramid.fun` has a door too tall for anyone, and an office corridor behind it.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
@@ -477,6 +478,7 @@ node examples/liminal-office/freeway.mjs
 node examples/liminal-office/refinery.mjs
 node examples/liminal-office/telescope.mjs
 node examples/liminal-office/needle.mjs
+node examples/liminal-office/pyramid.mjs
 node examples/liminal-office/pylons.mjs
 ```
 
