@@ -57,7 +57,7 @@ pub fn merge(scene: &Scene3D) -> Result<ModelSource, String> {
     let mut merged = Merged::default();
     walk(scene, &Matrix4::identity(), None, &mut merged)?;
     let mut source = ModelSource::default();
-    for (surface, vertices, triangles) in merged.0 {
+    for (surface, vertices, triangles) in merged.0.into_iter().filter(|(_, _, t)| !t.is_empty()) {
         let base = source.positions.len() as u32;
         source.groups.push(GroupSource {
             first: source.triangles.len() as u32,
@@ -82,9 +82,6 @@ pub fn merge(scene: &Scene3D) -> Result<ModelSource, String> {
 
 fn walk(node: &Scene3D, outer: &Matrix4<f32>, paint: Option<&Paint>, out: &mut Merged) -> Result<(), String> {
     let world = outer * node.xform;
-    let children = |items: &[Scene3D], paint: Option<&Paint>, out: &mut Merged| {
-        items.iter().try_for_each(|item| walk(item, &world, paint, out))
-    };
     match node.obj.resolved() {
         SceneObject::Geometry(shape) => {
             let paint = paint.ok_or("a shape has no material: give it one, like Scene.lit")?;
@@ -97,7 +94,7 @@ fn walk(node: &Scene3D, outer: &Matrix4<f32>, paint: Option<&Paint>, out: &mut M
             let paint = paint_of(material)?;
             items.iter().try_for_each(|item| walk(item, outer, Some(&paint), out))
         }
-        SceneObject::Group(items) | SceneObject::CastShadows(_, items) => children(items, paint, out),
+        SceneObject::Group(items) => items.iter().try_for_each(|item| walk(item, &world, paint, out)),
         SceneObject::Instanced { template, instances, paints } => {
             walk(&expand_instanced(template, instances, paints.as_ref()), &world, paint, out)
         }
@@ -109,6 +106,7 @@ fn walk(node: &Scene3D, outer: &Matrix4<f32>, paint: Option<&Paint>, out: &mut M
             _ => Err("a model that isn't an unlightmapped Model.static can't be merged".to_string()),
         },
         SceneObject::Opacity(..) => Err("Scene.opacity can't be merged: it blends".to_string()),
+        SceneObject::CastShadows(..) => Err("Scene.castShadows can't be merged: put it around the model".to_string()),
         SceneObject::Terrain(_) => Err("Scene.terrain can't be merged".to_string()),
         SceneObject::Cells(..) => Err("Scene.cells and Scene.inCells can't be merged: merge each cell".to_string()),
         SceneObject::Facing(_) => Err("Scene.facing can't be merged: it turns to the camera".to_string()),
@@ -129,8 +127,7 @@ fn shape_mesh(shape: &Shape) -> Result<(Vec<VertexPositionTexture>, Vec<u32>), S
         Shape::Mesh { mesh } => {
             let corners = mesh.triangles.iter().flat_map(|t| {
                 let [a, b, c] = t.map(|i| Vector3::from(mesh.positions[i as usize]));
-                let n = (b - a).cross(c - a);
-                let n = if n.magnitude2() > 0.0 { n.normalize() } else { Vector3::unit_y() };
+                let n = functor_solid::face_normal(a, b, c);
                 [a, b, c].map(|p| vertex(p, n))
             });
             (corners.collect(), (0..mesh.triangles.len() as u32 * 3).collect())
@@ -187,9 +184,10 @@ fn world_axes(p: Vector3<f32>, n: Vector3<f32>) -> [f32; 2] {
 }
 
 /// Mirroring transforms turn triangles inside out; keep them counter-clockwise.
-fn wound(world: &Matrix4<f32>, [a, b, c]: [u32; 3]) -> [u32; 3] {
-    let linear = Matrix3::from_cols(world.x.truncate(), world.y.truncate(), world.z.truncate());
-    if linear.determinant() < 0.0 { [a, c, b] } else { [a, b, c] }
+fn winding(world: &Matrix4<f32>) -> impl Fn([u32; 3]) -> [u32; 3] {
+    // Affine, so this is the linear part's determinant.
+    let mirrored = world.determinant() < 0.0;
+    move |[a, b, c]| if mirrored { [a, c, b] } else { [a, b, c] }
 }
 
 fn placed(world: &Matrix4<f32>, normals: &Matrix3<f32>, position: Vector3<f32>, normal: Vector3<f32>) -> (Vector3<f32>, Vector3<f32>) {
@@ -208,20 +206,22 @@ fn add(vertices: &[VertexPositionTexture], indices: &[u32], world: &Matrix4<f32>
         .collect();
     let (to, triangles) = out.group(&paint.surface);
     let base = to.len() as u32;
-    let corners = indices.chunks_exact(3).map(|t| wound(world, [t[0], t[1], t[2]]));
+    let wound = winding(world);
+    let corners = indices.chunks_exact(3).map(|t| wound([t[0], t[1], t[2]]));
     let Some(tile) = paint.tile else {
         to.extend(placed);
         triangles.extend(corners.map(|t| t.map(|i| i + base)));
         return;
     };
-    // The texture's axes follow each triangle's face, so corners aren't shared.
+    // The texture's axes follow each triangle's shading normal (the live shader
+    // picks them per pixel), so corners aren't shared.
     for t in corners {
-        let [a, b, c] = t.map(|i| Vector3::from(placed[i as usize].position));
-        let face = (b - a).cross(c - a);
+        let [a, b, c] = t.map(|i| Vector3::from(placed[i as usize].normal));
+        let facing = a + b + c;
         let first = to.len() as u32;
         to.extend(t.map(|i| {
             let v = placed[i as usize];
-            let uv = world_axes(v.position.into(), face).map(|x| x / tile);
+            let uv = world_axes(v.position.into(), facing).map(|x| x / tile);
             Vertex { uv, ..v }
         }));
         triangles.push([first, first + 1, first + 2]);
@@ -232,6 +232,7 @@ fn add(vertices: &[VertexPositionTexture], indices: &[u32], world: &Matrix4<f32>
 /// ignores the enclosing material.
 fn add_model(source: &ModelSource, world: &Matrix4<f32>, out: &mut Merged) {
     let normals = normal_matrix(world);
+    let wound = winding(world);
     let whole = [GroupSource { first: 0, count: source.triangles.len() as u32, texture: None, unlit: false, emissive: 0.0 }];
     let groups = if source.groups.is_empty() { &whole[..] } else { &source.groups };
     for group in groups {
@@ -239,7 +240,7 @@ fn add_model(source: &ModelSource, world: &Matrix4<f32>, out: &mut Merged) {
         let (to, triangles) = out.group(&surface);
         let mut moved = std::collections::HashMap::new();
         for t in &source.triangles[group.first as usize..][..group.count as usize] {
-            triangles.push(wound(world, *t).map(|i| {
+            triangles.push(wound(*t).map(|i| {
                 *moved.entry(i).or_insert_with(|| {
                     let k = i as usize;
                     let (p, n) = placed(world, &normals, source.positions[k].into(), source.normals[k].into());
@@ -333,15 +334,15 @@ mod tests {
     #[test]
     fn world_tiles_lie_along_each_face() {
         let texture = TextureDescription::File("wall.png".into());
-        let material = MaterialDescription::Lit {
+        let material = || MaterialDescription::Lit {
             color: vec4(1.0, 1.0, 1.0, 1.0),
             texture: Some(texture.clone()),
             normal_map: None,
             world_tile: Some(2.0),
             glow: 0.0,
         };
-        let s = merge(&at(Matrix4::from_scale(4.0), node(SceneObject::Material(material, vec![cube()])))).unwrap();
-        assert_eq!(s.groups[0].texture, Some(texture));
+        let s = merge(&at(Matrix4::from_scale(4.0), node(SceneObject::Material(material(), vec![cube()])))).unwrap();
+        assert_eq!(s.groups[0].texture.as_ref(), Some(&texture));
         // 4 m faces at 2 m a repeat: two repeats each way, on every face.
         for (i, t) in s.triangles.iter().enumerate() {
             for axis in 0..2 {
@@ -349,6 +350,9 @@ mod tests {
                 assert_eq!(at.iter().cloned().fold(f32::MIN, f32::max) - at.iter().cloned().fold(f32::MAX, f32::min), 2.0, "triangle {i}");
             }
         }
+        // A plane's normal is +Y whatever its winding: u runs along +x.
+        let s = merge(&node(SceneObject::Material(material(), vec![node(SceneObject::Geometry(Shape::Plane))]))).unwrap();
+        assert!(s.positions.iter().zip(&s.uvs).all(|(p, uv)| *uv == [p[0] / 2.0, p[2] / 2.0]));
     }
 
     #[test]
@@ -366,12 +370,23 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_mesh_adds_no_group() {
+        let mesh = std::sync::Arc::new(MeshData { positions: vec![], triangles: vec![] });
+        let empty = MaterialDescription::emissive(1.0, 1.0, 1.0, 1.0);
+        let empty = node(SceneObject::Material(empty, vec![node(SceneObject::Geometry(Shape::Mesh { mesh }))]));
+        let s = merge(&group(vec![empty, lit([1.0; 3], cube())])).unwrap();
+        assert_eq!(s.groups.len(), 1);
+        crate::model::ModelData::new(s).unwrap();
+    }
+
+    #[test]
     fn what_cannot_merge_says_so() {
         let billboard = lit([1.0; 3], node(SceneObject::Geometry(Shape::Billboard)));
         for (scene, says) in [
             (cube(), "no material"),
             (group(vec![]), "nothing to draw"),
             (billboard, "Scene.billboard"),
+            (node(SceneObject::CastShadows(false, vec![lit([1.0; 3], cube())])), "Scene.castShadows"),
             (node(SceneObject::Opacity(0.5, vec![cube()])), "Scene.opacity"),
         ] {
             let error = merge(&scene).unwrap_err();

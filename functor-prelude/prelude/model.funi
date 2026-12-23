@@ -149,8 +149,10 @@ let static : (staticData) => t
 /// with their tints, and other static models, under `Scene.color`,
 /// `Scene.lit`, `Scene.emissive` or a texture. Like any static model it has no
 /// highlight. A `Scene.litWorldTexture` is laid out in the scene's own space,
-/// so it moves with the model. What can't merge is an error naming it:
-/// anything that blends, turns to the camera, or is loaded from a file.
+/// so it moves with the model. In a frame with no lights at all it shows its
+/// plain colours, where `Scene.lit` is black. What can't merge is an error
+/// naming it: anything that blends, turns to the camera, is loaded from a
+/// file, or is under `Scene.castShadows` (put that around the model).
 ///
 /// ```
 /// let post = Scene.group([
