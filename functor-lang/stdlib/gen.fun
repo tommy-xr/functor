@@ -76,3 +76,56 @@ let bool : t<bool> =
       let (v, next) = Random.step(seed) in
       (v < 0.5, next),
     (b) => if b then [false] else [])
+
+/// Lists of up to `maxLength` values drawn from `item`. Edges: the empty
+/// list, each of `item`'s edges alone, and its first edge `maxLength` times.
+/// Shrinks to fewer values, then simpler ones: all in step, so equal values
+/// stay equal, then one by one (up to 64 values).
+let list = (maxLength: float, item: t<'value>): t<List<'value>> =>
+  let most = Math.max(0.0, Math.floor(maxLength)) in
+  match item with
+  | Sampled(itemEdges, itemSample, itemShrink) =>
+    let single = if most >= 1.0 then List.map((edge) => [edge], itemEdges) else [] in
+    let full =
+      if most < 2.0 then []
+      else List.take(1.0, itemEdges) |> List.map((edge) => List.map((_) => edge, List.range(most))) in
+    let sample = (seed) =>
+      let (length, next) = Random.range(0.0, most + 1.0, seed) in
+      let drawn =
+        List.range(Math.min(Math.floor(length), most))
+        |> List.tryMapAccum((seed, _) =>
+          let (value, next) = itemSample(seed) in
+          Result.Ok((next, value)), next) in
+      match drawn with
+      | Result.Ok(state) => (let (next, items) = state in (items, next))
+      | Result.Error(_) => ([], next) in
+    let shrink = (items) =>
+      let length = List.length(items) in
+      // Without each run of all, a half, a quarter, ... down to one value; a
+      // long list stops at a 32nd, leaving cases for its values.
+      let fewer =
+        List.range(Math.min(6.0, Math.ceil(Math.log(length + 1.0) / Math.log(2.0))))
+        |> List.map((n) => Math.floor(length / Math.pow(2.0, n)))
+        |> List.filter((size) => size >= 1.0)
+        |> List.concatMap((size) =>
+          List.range(Math.ceil(length / size))
+          |> List.map((n) =>
+            List.take(n * size, items) |> List.append(List.drop((n + 1.0) * size, items)))) in
+      let simpler = List.map(itemShrink, items) in
+      let choices = List.map(List.length, simpler) |> List.maximum |> Option.defaultValue(0.0) in
+      let inStep =
+        List.range(choices)
+        |> List.map((n) =>
+          List.zip(simpler, items)
+          |> List.map((pair) =>
+            let (value, less) = pair in
+            List.nth(n, less) |> Option.defaultValue(value))) in
+      // One value is in step already; and each candidate copies the list, so
+      // not for a long one.
+      let alone =
+        if length < 2.0 || length > 64.0 then []
+        else
+          List.indexedMap((at, less) => List.map((value) => List.set(at, value, items), less), simpler)
+          |> List.flatten in
+      List.flatten([fewer, inStep, alone]) in
+    Sampled(List.flatten([[[]], single, full]), sample, shrink)

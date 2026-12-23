@@ -282,3 +282,85 @@ fn a_simpler_case_that_exhausts_the_budget_is_not_the_failure() {
     };
     assert!(err.message.contains("finite count"), "{}", err.message);
 }
+
+// ------------------------------------------------- lists
+
+#[test]
+fn list_generators_stay_in_their_domain() {
+    let out = reports(
+        "let digits = Gen.list(6.0, Gen.int(1.0, 9.0))\n\
+         expect forall (xs in digits) => List.length(xs) <= 6.0 && List.all((x) => x >= 1.0 && x <= 9.0, xs)\n\
+         expect forall (xs in Gen.list(0.0, Gen.bool)) => List.isEmpty(xs)\n\
+         expect forall (xs in Gen.list(2.5, Gen.bool)) => List.length(xs) <= 2.0\n\
+         expect forall (xs in digits) => List.length(xs) != 4.0\n",
+    );
+    for report in &out[..3] {
+        assert!(matches!(report.outcome, ExpectOutcome::Pass), "{:?} {:?}", report.outcome, report.counterexample);
+    }
+    assert_eq!(out[3].counterexample.as_deref(), Some("xs = [1, 1, 1, 1]"), "samples vary in length");
+}
+
+#[test]
+fn a_failing_list_shrinks_to_fewer_and_simpler_values() {
+    let has = "let has = (x, xs) => List.any((y) => y == x, xs)\n\
+               let dedup = (xs) => List.fold((out, x) => if has(x, out) then out else List.append(out, [x]), [], xs)\n";
+    for (property, simplest) in [
+        // Only one bad value matters.
+        ("xs in Gen.list(8.0, Gen.int(-100.0, 100.0))) => List.all((x) => x < 37.0, xs)", "xs = [37]"),
+        // A sort that drops duplicates: both must move together.
+        ("xs in Gen.list(8.0, Gen.int(-100.0, 100.0))) => List.length(dedup(xs)) == List.length(xs)", "xs = [0, 0]"),
+        // Random floats never repeat; the repeated edge does.
+        ("xs in Gen.list(8.0, Gen.float(-100.0, 100.0))) => List.length(dedup(xs)) == List.length(xs)", "xs = [0, 0]"),
+        ("xs in Gen.list(12.0, Gen.bool)) => List.length(List.filter((b) => b, xs)) < 3.0", "xs = [true, true, true]"),
+        // Out of order, somewhere in a longer list.
+        ("xs in Gen.list(10.0, Gen.int(0.0, 50.0))) => List.sortBy((x) => x, xs) == xs", "xs = [1, 0]"),
+        // Which values go matters: the middle, not the ends.
+        ("xs in Gen.list(20.0, Gen.int(0.0, 100.0))) => List.length(xs) < 3.0 || Option.defaultValue(0.0, List.head(xs)) <= Option.defaultValue(0.0, List.last(xs))", "xs = [1, 0, 0]"),
+        // Lists of lists.
+        ("xss in Gen.list(4.0, Gen.list(4.0, Gen.int(0.0, 9.0)))) => List.length(List.flatten(xss)) < 3.0", "xss = [[0, 0, 0]]"),
+    ] {
+        assert_eq!(case(&format!("{has}expect forall ({property}\n")), simplest, "{property}");
+    }
+}
+
+#[test]
+fn a_long_list_shrinks_within_an_editors_budget() {
+    let src = "expect forall (xs in Gen.list(50.0, Gen.int(0.0, 1000.0))) => List.all((x) => x < 990.0, xs)\n";
+    let out = budgeted(src, 1_000_000);
+    assert_eq!(out.counterexample.as_deref(), Some("xs = [990]"));
+}
+
+#[test]
+fn a_long_list_drops_every_value_that_does_not_matter() {
+    let case = case("expect forall (xs in Gen.list(40.0, Gen.int(0.0, 1000.0))) => List.length(List.filter((x) => x > 500.0, xs)) < 4.0\n");
+    assert_eq!(case.matches(',').count(), 3, "four values: {case}");
+}
+
+#[test]
+fn a_list_shrinks_shortest_first_in_order() {
+    let src = "let shrink = (match Gen.list(9.0, Gen.int(0.0, 9.0)) with | Gen.Sampled(_, _, shrink) => shrink)\n\
+               expect shrink([1.0, 2.0, 3.0]) == []\n";
+    let ExpectOutcome::Fail(Some(cmp)) = &reports(src)[0].outcome else { panic!("a comparison") };
+    assert_eq!(
+        cmp.lhs,
+        "[[], [2, 3], [1, 3], [1, 2], [0, 0, 0], [1, 1, 1], [1, 2, 2], [0, 2, 3], [1, 0, 3], [1, 1, 3], [1, 2, 0], [1, 2, 1], [1, 2, 2]]"
+    );
+}
+
+#[test]
+fn a_list_of_functions_still_drops_values() {
+    let out = reports(
+        "let fns = Gen.Sampled([(x: float) => x], (s) => ((x: float) => x, s), (f) => [])\n\
+         expect forall (fs in Gen.list(8.0, fns)) => List.length(fs) < 2.0\n",
+    );
+    assert_eq!(out[0].counterexample.as_deref(), Some("fs = [<fn(x)>, <fn(x)>]"));
+}
+
+#[test]
+fn long_lists_pass_within_an_editors_budget() {
+    let out = budgeted(
+        "expect forall (xs in Gen.list(1000.0, Gen.int(0.0, 9.0))) => List.length(xs) <= 1000.0\n",
+        1_000_000,
+    );
+    assert!(matches!(out.outcome, ExpectOutcome::Pass), "{:?}", out.outcome);
+}
