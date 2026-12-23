@@ -1124,6 +1124,9 @@ expect forall (x in Gen.float(-5.0, 5.0),
           <p>
             During the first step, <code>before</code> is <code>init</code>. The rule must also
             hold when nothing changes, so test it with <code>expect invariant(init, init)</code>.
+            A hot reload can blur one comparison: if you edit <code>init</code> before the first
+            step, <code>before</code> is the edited one; and if the reload restarts the timeline
+            (the model holds a function), <code>before</code> is the model on screen.
           </p>
 
           <h3>Random play: <code>test --play</code></h3>

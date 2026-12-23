@@ -2430,6 +2430,8 @@ else Option.None\n"
             assert_eq!(game.invariant_failures(), 0, "{init}: a reload is not a step");
             game.tick(frame_time(0.048, 0.016)); // 2 → 7
             assert_eq!(game.invariant_failures(), 1, "{init}");
+            let (_, compared) = game.invariant_condition().expect("the failed condition");
+            assert_eq!(compared.as_deref(), Some("5 <= 1"), "{init}");
         }
     }
 

@@ -5891,6 +5891,33 @@ let ui = (model) =>
         assert_eq!(h.reporter.invariant_condition(), Some(&condition));
     }
 
+    /// A change a physics answer makes is compared with the last step too, not
+    /// with the model `tick` left.
+    #[test]
+    fn a_physics_answers_change_is_compared_with_the_last_step() {
+        let mut h = PhysicsHarness::new(
+            "let ballTag = Physics.tag(\"ball\")\n\
+             type Msg<'h> = | Hit(hit: 'h)\n\
+             let init = 10.0\n\
+             let tick = (m, dt, tts) =>\n\
+             \x20 (m + 1.0, Physics.raycast(Vec3.make(0.0, 20.0, 0.0), Vec3.make(0.0, 0.0 - 1.0, 0.0), 40.0, Hit))\n\
+             let update = (m, msg) => if m > 11.0 then m - 3.0 else m\n\
+             let invariant = (before, after) => after >= before\n\
+             let physics = (m) =>\n\
+             \x20 Physics.scene(Vec3.make(0.0, 0.0, 0.0),\n\
+             \x20   [ Physics.dynamic(ballTag, Physics.sphere(0.5)) |> Physics.at(Vec3.make(0.0, 3.0, 0.0)) ])\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
+        );
+        h.ctx().prime_physics();
+        h.frame(); // 10 → 11
+        assert_eq!(h.reporter.invariant_failures(), 0);
+        h.frame(); // 11 → 12, then the answer: 9
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(2));
+        let condition = ("after >= before".to_string(), Some("9 >= 11".to_string()));
+        assert_eq!(h.reporter.invariant_condition(), Some(&condition));
+    }
+
     /// A seek or rewind compares recorded neighbours, never across the jump.
     #[test]
     fn a_rewind_is_not_a_step_of_a_two_model_invariant() {
