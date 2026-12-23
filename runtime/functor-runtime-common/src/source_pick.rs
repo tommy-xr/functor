@@ -714,11 +714,13 @@ fn address<L>(leaf: &L) -> (*const (), *const ()) {
 /// download. A click neither waits for a transfer nor starts one.
 #[cfg(not(target_arch = "wasm32"))]
 fn read_now(path: &str) -> Option<Vec<u8>> {
-    use crate::io::{is_remote_path, read_local_asset, remote_cached};
-    match is_remote_path(path) {
-        true => remote_cached(path),
-        false => read_local_asset(path, crate::storage::project_reader().as_deref()).ok(),
+    if crate::io::is_remote_path(path) {
+        return crate::io::remote_cached(path);
     }
+    std::fs::read(path).ok().or_else(|| {
+        crate::debug_protocol::validate_project_asset_path(path).ok()?;
+        Some(crate::storage::project_reader()?.peek(path)?.to_vec())
+    })
 }
 
 /// A browser has none at hand.

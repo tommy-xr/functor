@@ -1416,6 +1416,9 @@ fn dispatch_net_ws(
     }
 }
 
+/// `POST /pick` with a hand, off the headset.
+const NO_CONTROLLERS: &str = "this session has no controllers; point with x and y";
+
 /// Refusal both embedder-transport endpoints answer under the default socket
 /// transport. Draining there would steal the real dispatcher's commands and
 /// delivering there would inject events no peer sent — so this is a 409, not a
@@ -1766,10 +1769,15 @@ fn service_debug_request(
             ));
         }
         // The windowed loop answers this itself (from the frame it draws).
-        debug_server::DebugRequest::Pick(_, resp) => {
-            let _ = resp.send(Err(
-                "no rendered view to pick in; run with --hidden instead of --headless".to_string(),
-            ));
+        debug_server::DebugRequest::Pick(command, resp) => {
+            use functor_runtime_common::debug_protocol::PickCommand;
+            let why = match command {
+                PickCommand::Point(_) => {
+                    "no rendered view to pick in; run with --hidden instead of --headless"
+                }
+                PickCommand::Hand(_) => NO_CONTROLLERS,
+            };
+            let _ = resp.send(Err(why.to_string()));
         }
         // The windowed loop answers this itself (it holds the window).
         debug_server::DebugRequest::Surface(_, resp) => {
@@ -4789,7 +4797,7 @@ Escape again to quit"
                             debug_server::DebugRequest::Pick(command, resp) => {
                                 use functor_runtime_common::debug_protocol::PickCommand;
                                 let PickCommand::Point(command) = command else {
-                                    let _ = resp.send(Err("this session has no controllers; point with x and y".to_string()));
+                                    let _ = resp.send(Err(NO_CONTROLLERS.to_string()));
                                     continue;
                                 };
                                 let inside = |v: f32| (0.0..=1.0).contains(&v);

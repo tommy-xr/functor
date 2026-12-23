@@ -190,7 +190,8 @@ pub struct FunctorLangEmbeddedGame {
     /// The last successfully drawn frame, kept so a bad draw shows the last
     /// good picture instead of a blank.
     last_frame: Frame,
-    /// The time and alpha the last frame drew at, for [`GameProducer::pick_source`].
+    /// The time and alpha the last frame drew at, for
+    /// [`GameProducer::pick_source`]. `None` until this model has drawn.
     drawn_at: Option<(f64, f32)>,
     /// Per-frame error reporting (dedupe + `log` sink + single-source span
     /// rendering) — shared with the other producers
@@ -840,6 +841,7 @@ impl FunctorLangEmbeddedGame {
         self.recorder.set_job_program(job_program);
         self.next.clear();
         self.last_frame = empty_frame();
+        self.drawn_at = None;
         self.reporter.reset();
         self.reporter.forget_invariant();
         // A reset is a cold start: the model is `init` again and the world was
@@ -1171,6 +1173,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             // keep — report it honestly as empty invocations.
             self.last_frame_journal.clear();
             self.cached_trace = None;
+            self.drawn_at = None;
         }
         result
     }
@@ -1182,6 +1185,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             // so the trace reflects the scrubbed frame.
             self.last_frame_journal.clear();
             self.cached_trace = None;
+            self.drawn_at = None;
         }
         result
     }
@@ -1775,63 +1779,95 @@ let draw = (model, tts, alpha) =>
     Scene.cube())
 "#;
 
-    /// The headset's `POST /pick`: the model and time of the last frame drawn,
-    /// not `init`'s, and a hand's aim from the sample.
+    /// The headset's `POST /pick`: the model, time and alpha of the last frame
+    /// drawn, not `init`'s, and a hand's aim from the sample. The running game
+    /// goes on as if never asked.
     #[test]
     fn a_hand_picks_the_code_behind_the_last_frame() {
         use crate::haptics::Hand;
         use crate::source_pick::Pointer;
         use crate::{TrackingPose, XrControllerSnapshot, XrInputSnapshot};
-        // The cube is ahead only once `tick` has run; the sphere only at tts 2.
+        // Each is ahead only once `tick` has run, at tts 2, or at alpha 0.5.
         const GAME: &str = r#"
-let init = { x: 50.0 }
-let tick = (m, dt, tts) => { x: 0.0 }
-let draw = (m, tts) =>
+type Msg = | Clicked
+let init = { x: 50.0, clicks: 0.0 }
+let tick = (m, dt, tts) => { m with x: 0.0 }
+let update = (m, msg) => { m with clicks: m.clicks + 1.0 }
+let ui = (m) => Ui.button("go", Clicked)
+let at = (x, z, shape) => shape |> Scene.translate(Vec3.make(x, 0.0, z))
+let draw = (m, tts, alpha) =>
   Frame.create(
     Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),
     Scene.group([
-      Scene.cube() |> Scene.translate(Vec3.make(m.x, 0.0, 0.0)),
-      Scene.sphere() |> Scene.translate(Vec3.make(tts - 2.0, 0.0, 5.0))]))
+      Scene.cube() |> at(m.x, 0.0),
+      Scene.sphere() |> at((tts - 2.0) * 50.0, 5.0),
+      Scene.cylinder() |> at((alpha - 0.5) * 50.0, 10.0),
+      Scene.memo("far", 15.0, (z) => Scene.cube() |> at(0.0, z))]))
 "#;
-        let mut game = FunctorLangEmbeddedGame::create(
-            vec![("game.fun".to_string(), GAME.to_string())],
-            Box::new(NativePlatform),
-        )
-        .unwrap();
-        let ahead = XrControllerSnapshot {
-            aim: Some(TrackingPose::IDENTITY),
-            ..Default::default()
-        };
+        let files = vec![("game.fun".to_string(), GAME.to_string())];
+        let mut game =
+            FunctorLangEmbeddedGame::create(files, Box::new(NativePlatform)).expect("loads");
         let xr = XrInputSnapshot {
-            right: ahead,
+            right: XrControllerSnapshot {
+                aim: Some(TrackingPose::IDENTITY),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let right = Pointer::from_hand(Some(&xr), Hand::Right, false).unwrap();
-        assert!(Pointer::from_hand(Some(&xr), Hand::Left, false)
-            .unwrap_err()
-            .contains("left"));
+        let untracked = Pointer::from_hand(Some(&xr), Hand::Left, false).unwrap_err();
+        assert!(untracked.contains("left"));
         assert!(Pointer::from_hand(None, Hand::Right, false).is_err());
-        assert!(game.pick_source(right).unwrap_err().contains("not drawn"));
+        let not_drawn = |game: &mut FunctorLangEmbeddedGame| {
+            game.pick_source(right).unwrap_err().contains("not drawn")
+        };
+        assert!(not_drawn(&mut game));
 
-        game.tick(frame_time(2.0, 0.1));
-        game.render(frame_time(2.0, 0.1));
+        let time = frame_time(2.0, 0.1);
+        let seen = |game: &mut FunctorLangEmbeddedGame, frame: &Frame| {
+            let frame = serde_json::to_value(frame).unwrap();
+            (frame, game.state_json(), game.state_frame(), game.model_revision())
+        };
+        game.tick(time.clone());
+        let drawn = game.render_at(time.clone(), 0.5);
+        let before = seen(&mut game, &drawn);
+
         let pick = game.pick_source(right).unwrap();
         assert_eq!(Some(pick.frame), game.state_frame());
         let (hit, source) = (pick.hit.unwrap(), pick.source.unwrap());
-        assert_eq!(hit.distance, 4.5);
-        assert_eq!(hit.position, [0.0, 0.0, -0.5]);
-        assert_eq!(source["hit"]["source"]["line"], 8, "{source:#}");
-        assert_eq!(source["behind"][0]["source"]["line"], 9, "{source:#}");
-
+        assert_eq!((hit.position, hit.distance), ([0.0, 0.0, -0.5], 4.5));
+        assert_eq!(source["hit"]["source"]["line"], 12, "{source:#}");
+        let behind = source["behind"].as_array().unwrap();
+        let lines: Vec<_> = behind.iter().map(|b| b["source"]["line"].clone()).collect();
+        assert_eq!(lines, [13, 14, 15], "{source:#}");
         let away = Pointer::Controller {
             aim: TrackingPose::new([0.0, 20.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
             head: TrackingPose::IDENTITY,
             feed_composited: false,
         };
         assert_eq!(game.pick_source(away).unwrap().hit, None);
-        // The picks changed nothing the game draws.
-        let again = game.render(frame_time(2.0, 0.1));
-        assert_eq!(again.camera.eye, [0.0, 0.0, -5.0]);
+
+        // The last frame's button still delivers; the next frame is the same.
+        assert_eq!(game.ui_handlers.len(), 1);
+        let again = game.render_at(time.clone(), 0.5);
+        assert_eq!(seen(&mut game, &again), before);
+        game.pick_source(right).unwrap();
+        game.ui_event(crate::ui::UiEvent {
+            slot: 0,
+            kind: crate::ui::UiEventKind::Clicked,
+        });
+        game.tick(time.clone());
+        assert_eq!(game.state_json()["clicks"], 1.0);
+
+        // A model shown by a seek or a reset has no draw to replay yet.
+        game.render(time.clone());
+        game.pick_source(right).unwrap();
+        game.seek_scene_to(game.current_scene_frame().unwrap()).unwrap();
+        assert!(not_drawn(&mut game));
+        game.render(time);
+        game.pick_source(right).unwrap();
+        game.reset().unwrap();
+        assert!(not_drawn(&mut game));
     }
 
     /// Loads `data/level.bin` on demand from `tick` until it lands, from

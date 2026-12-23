@@ -1396,7 +1396,11 @@ fn service_debug_request(
                     Ok(())
                 }
                 InputCommand::XrClear => {
-                    debug.xr_override = None;
+                    // The injected sample went into `input`: nothing is live
+                    // until the next frame samples.
+                    if debug.xr_override.take().is_some() {
+                        debug.input.xr = None;
+                    }
                     debug.xr_override_pairs = false;
                     Ok(())
                 }

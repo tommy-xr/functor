@@ -263,6 +263,11 @@ pub trait ProjectReader: Send + Sync {
     fn read(&self, path: &str) -> Result<std::sync::Arc<[u8]>, ProjectReadError>;
     /// Without reading the file.
     fn exists(&self, path: &str) -> bool;
+    /// A renderer path's bytes if at hand; unlike [`Self::read`], never asks
+    /// another machine for them.
+    fn peek(&self, path: &str) -> Option<std::sync::Arc<[u8]>> {
+        self.read(path).ok()
+    }
     /// What changes when the file does (size + mtime on disk, crc + size in
     /// a zip); `None` when it's missing (or this reader doesn't track
     /// versions), an error when it can't tell right now (an archive mid-write).
