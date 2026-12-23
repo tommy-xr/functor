@@ -5,24 +5,25 @@ let ground = RoadsideTests.inTheWay(School.floor, School.solids)
 // In at the door, down the hallway between the lockers, and up to the cross; no other way in.
 expect clear(ground, 0.0, -27.0, 0.0, 14.0) && clear(ground, 0.0, 14.0, 0.0, School.mark.z)
 expect RoadsideTests.onlyFront(RoadsideTests.inTheWay(School.floor, School.outer), 2.0)
-// Into the classroom, along the back and to your desk; and into the infants' room, till it's too low.
-expect clear(ground, 0.0, School.classDoor, -2.9, School.classDoor) && clear(ground, -2.9, School.classDoor, -6.5, 8.4)
+// Into the classroom, along the back and up beside your desk; and into the infants' room, till it's too low.
+expect clear(ground, 0.0, School.classDoor, -2.9, School.classDoor) && clear(ground, -2.9, School.classDoor, -6.5, 8.4) && clear(ground, -6.5, 8.4, -6.5, School.yourDesk.z)
 // (Its ceiling slopes, so that's left out of the first.)
 expect clear(ground |> List.filter((b) => b.tilt == 0.0), 0.0, School.smallDoor, 6.4, School.smallDoor)
 expect School.high(0.0) > 2.2 && School.high(1.0) < 1.0
-// The hopscotch goes from the kerb to the cross and nothing stands on it, but for the camera's by it.
+// The hopscotch goes from the kerb to the cross without a break, and nothing stands on it.
 let firstRow = School.rowsOf |> List.map((e) => let (_, z) = e in z)
-expect (firstRow |> List.all((z) => z > -24.0 && z < School.mark.z)) && (Rounds.pairs(firstRow) |> List.all((e) => let (a, b) = e in b - a < 5.2))
+expect firstRow |> List.all((z) => z > -24.0 && z < School.mark.z - 0.6)
+expect List.any((z) => School.mark.z - z < 1.2, firstRow) && (Rounds.pairs(firstRow) |> List.all((e) => let (a, b) = e in b - a < School.hop + 0.05))
 expect School.squares |> List.all((e) => let (x, z) = e in clear(ground, x, z, x, z))
 // Every desk in the class faces away from the board, and one's yours.
-expect List.length(School.places) == 16.0 && (School.places |> List.all((p) => p.yaw == 0.0))
+expect List.length(School.places) == 16.0 && (School.places |> List.all((p) => p.yaw == 0.0 && p.z - p.out > School.class.z0))
 expect List.length(School.places |> List.filter((p) => p.x == School.yourDesk.x && p.z == School.yourDesk.z)) == 1.0
 // The infants' desks go down in size all the way, inside a room that does.
 expect Rounds.pairs(School.tots |> List.filter((p) => p.z > School.smallDoor)) |> List.all((e) => let (a, b) = e in b.k < a.k && b.x > a.x)
 expect School.tots |> List.all((p) =>
   let t = (p.x - School.infants.x0) / (School.infants.x1 - School.infants.x0) in
   Math.abs(p.z - School.smallDoor) + 0.35 * p.k < School.broad(t) && 0.8 * p.k < School.high(t))
-// Nineteen of them, a place for a twentieth, and it's where the cross is.
+// Fourteen of them, a place for a fifteenth, and it's where the cross is.
 expect List.length(School.pupils) == 14.0
 expect School.pupils |> List.all((p) => Math.hypot(p.x - School.mark.x, p.z - School.mark.z) > 0.55)
 // One locker's open, one coat's your size.

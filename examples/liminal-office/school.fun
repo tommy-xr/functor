@@ -1,4 +1,4 @@
-// A school, the night before term. Somebody's chalked a hopscotch from the
+// A school at night, with term about to start. Somebody's chalked a hopscotch from the
 // kerb, and it doesn't stop at the door. In the classroom every chair has its
 // back to the board. In the infants' room the desks go down in size, and so
 // does the room. In the hall they're ready for the photograph, all but one,
@@ -41,13 +41,17 @@ let walls = List.flatten([
   Kit.alongX(lobby.z1 + 0.1, 0.0 - lobby.x, lobby.x, tall, [{ a: 0.0 - hallway.x, b: hallway.x, sill: 0.0, head: 2.6 }]),
   Kit.alongZ(0.0 - hallway.x - 0.1, lobby.z1, hallway.z1, tall, [open(classDoor)]), Kit.alongZ(hallway.x + 0.1, lobby.z1, hallway.z1, tall, [open(smallDoor)]),
   Kit.alongX(class.z0 - 0.1, class.x0, 0.0 - hallway.x, tall, []), Kit.alongX(class.z1 + 0.1, class.x0, 0.0 - hallway.x, tall, []), Kit.alongZ(class.x0 - 0.1, class.z0 - 0.2, class.z1 + 0.2, tall, []),
-  Kit.alongX(hallway.z1 + 0.15, 0.0 - half, half, hall.h, [{ a: -1.1, b: 1.1, sill: 0.0, head: 2.3 }]),
+  Kit.alongX(hallway.z1 + 0.15, 0.0 - half, half, roof, [{ a: -1.1, b: 1.1, sill: 0.0, head: 2.3 }]) |> List.map((b) => { b with d: 0.3 }),
+  [box(0.0, roof, hallway.z1 + 0.15, 2.0 * hall.x + 0.4, hall.h - roof, 0.3)],
   sides |> List.map((s) => box(s * (hall.x + 0.1), 0.0, (hall.z0 + back) / 2.0, 0.2, hall.h, back - hall.z0)), [box(0.0, roof, back + 0.15, 2.0 * hall.x + 0.4, hall.h - roof, 0.3)]])
 let lids = [box(0.0, tall, (front + hall.z0) / 2.0 - 0.15, 2.0 * half, roof - tall, hall.z0 - front - 0.3)]
-let lofty = [box(0.0, hall.h, (hall.z0 + back) / 2.0, 2.0 * hall.x + 0.4, 0.3, back - hall.z0 + 0.6)]
+let lofty = [box(0.0, hall.h, (hall.z0 + back) / 2.0, 2.0 * hall.x + 0.6, 0.3, back - hall.z0 + 0.8)]
+// Brick on what of the hall stands over the rest.
+let raised = List.append([hallway.z1 - 0.02, back + 0.32] |> List.map((z) => box(0.0, roof, z, 2.0 * hall.x + 0.48, hall.h - roof, 0.04)),
+  sides |> List.map((s) => box(s * (hall.x + 0.22), roof, (hall.z0 + back) / 2.0, 0.04, hall.h - roof, back - hall.z0 + 0.6)))
 let shoulders = sides |> List.map((s) => box(s * (hall.x + 0.2 + half) / 2.0, roof - 0.3, (hall.z0 + back) / 2.0, half - hall.x - 0.2, 0.3, back - hall.z0))
 let shellScene: Scene.t = Scene.group([
-  Kit.clad(Finishes.splitface, c(0.50, 0.25, 0.19), outer), Kit.painted(c(0.62, 0.60, 0.50), walls),
+  Kit.clad(Finishes.splitface, c(0.50, 0.25, 0.19), List.append(outer, raised)), Kit.painted(c(0.62, 0.60, 0.50), walls),
   // Gloss paint to the shoulder, as they all have.
   Kit.painted(c(0.22, 0.36, 0.30), List.flatten([
     [(0.0 - hallway.x, classDoor), (hallway.x, smallDoor)] |> List.concatMap((e) => let (x, at) = e in [(lobby.z1 + 0.2, at - 0.66), (at + 0.66, hallway.z1)] |> List.map((r) => let (a, b) = r in box(x, 0.0, (a + b) / 2.0, 0.03, 1.25, b - a))),
@@ -58,18 +62,21 @@ let shellScene: Scene.t = Scene.group([
 
 // ---- The hopscotch ----------------------------------------------------------------------------------------------
 
-// One, one, two; one, one, two: from the kerb, in at the door, to the front of
-// the photograph, where there's a cross.
+// One, one, two; one, one, two: from the kerb, in at the door, down the hallway to
+// the front of the photograph, where there's a cross.
 let hop = 0.5
 let mark = { x: 0.0, z: 22.3 }
-let rowsOf = List.range(83.0) |> List.map((k) => (k, -23.4 + 0.52 * k)) |> List.filter((e) => let (_, z) = e in z < 13.0 || z > 17.6) |> List.filter((e) => let (_, z) = e in z < mark.z - 0.8)
+let rowsOf = List.range(87.0) |> List.map((k) => (k, -23.4 + 0.52 * k))
 let squares = rowsOf |> List.concatMap((e) => let (k, z) = e in if Math.mod(k, 3.0) == 2.0 then [(-0.27, z), (0.27, z)] else [(0.0, z)])
-let lineOf = (x0: float, z0: float, x1: float, z1: float): Parks.Turned => box((x0 + x1) / 2.0, floor - 0.004, (z0 + z1) / 2.0, Math.abs(x1 - x0) + 0.035, 0.008, Math.abs(z1 - z0) + 0.035)
-let chalkScene: Scene.t = Kit.painted(c(0.86, 0.86, 0.80), List.append(
+// Paint flat on the ground, the size of each box from above, at its middle's height.
+let flat = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.plane() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
+let lineOf = (x0: float, z0: float, x1: float, z1: float): Parks.Turned => box((x0 + x1) / 2.0, if z0 < front then apron else floor, (z0 + z1) / 2.0, Math.abs(x1 - x0) + 0.035, 0.012, Math.abs(z1 - z0) + 0.035)
+// (A square's far side is the next one's near side, but for a pair's.)
+let chalkScene: Scene.t = flat(c(0.86, 0.86, 0.80), List.append(
   squares |> List.concatMap((e) => let (x, z) = e in
     let r = hop / 2.0 in
-    [lineOf(x - r, z - r, x + r, z - r), lineOf(x - r, z - r, x - r, z + r), lineOf(x + r, z - r, x + r, z + r)]),
-  [0.78, -0.78] |> List.map((a) => Parks.turned(mark.x, mark.z, floor - 0.004, floor + 0.004, 0.05, 0.62, a))))
+    List.append([lineOf(x - r, z - r, x + r, z - r), lineOf(x - r, z - r, x - r, z + r), lineOf(x + r, z - r, x + r, z + r)], if x == 0.0 then [] else [lineOf(x - r, z + r, x + r, z + r)])),
+  [0.78, -0.78] |> List.map((a) => Parks.turned(mark.x, mark.z, floor, floor + 0.012, 0.05, 0.62, a))))
 
 // ---- The lobby and hallway --------------------------------------------------------------------------------------
 
@@ -77,21 +84,22 @@ let chalkScene: Scene.t = Kit.painted(c(0.86, 0.86, 0.80), List.append(
 let pegs = List.range(11.0) |> List.map((k) => (k == 10.0, -11.3 + 0.52 * k))
 let coatOf = (z: float, k: float): List<Parks.Turned> =>
   let top = 1.62 in
-  [box(4.42, top - 0.62 * k, z, 0.12, 0.62 * k, 0.30 * k), box(4.40, top - 0.10, z, 0.15, 0.17, 0.17), ..sides |> List.map((s) => Parks.beam(v(4.42, top - 0.06, z + 0.15 * k * s), v(4.41, top - 0.52 * k, z + 0.21 * k * s), 0.09 * k, 0.09 * k))]
+  [box(4.47, top - 0.62 * k, z, 0.12, 0.62 * k, 0.30 * k), box(4.45, top - 0.10, z, 0.15, 0.17, 0.17), ..sides |> List.map((s) => Parks.beam(v(4.47, top - 0.06, z + 0.15 * k * s), v(4.46, top - 0.52 * k, z + 0.21 * k * s), 0.09 * k, 0.09 * k))]
 // Lockers down both sides, but for the doorways, all shut but one.
 let lockerWide = 0.46
 let deep = 0.34
 type Locker = { s: float, z: float, yours: bool }
-let lockers: List<Locker> = sides |> List.concatMap((s) => List.range(36.0) |> List.map((k) => lobby.z1 + 0.6 + lockerWide * k) |> List.filter((z) => Math.abs(z - (if s > 0.0 then smallDoor else classDoor)) > 0.95 && z < hallway.z1 - 0.3)
+let lockers: List<Locker> = sides |> List.concatMap((s) => List.range(38.0) |> List.map((k) => lobby.z1 + 0.6 + lockerWide * k) |> List.filter((z) => Math.abs(z - (if s > 0.0 then smallDoor else classDoor)) > 1.18 && z < hallway.z1 - 0.3)
   |> List.map((z): Locker => { s: s, z: z, yours: s > 0.0 && Math.abs(z - 6.0) < lockerWide / 2.0 }))
 let shutOnes = lockers |> List.filter((l) => not l.yours)
 let mine = lockers |> List.filter((l) => l.yours)
-let clock = { x: 0.0, y: 2.66, z: 12.96, r: 0.24 }
+let leafOf = (l: Locker): Parks.Turned => box(hallway.x - deep - 0.21, floor + 0.02, l.z + lockerWide / 2.0 - 0.02, 0.42, 1.78, 0.02)
+let clock = { x: 0.0, y: 2.66, z: hallway.z1, r: 0.24 }
 // A hand of the clock at `a` round from noon, from `r0` to `r1` out.
 let handAt = (a: float, r0: float, r1: float, w: float): Parks.Turned =>
   let p = (r: float) => v(clock.x - r * Math.sin(a), clock.y + r * Math.cos(a), clock.z - 0.062) in Parks.beam(p(r0), p(r1), 0.006, w)
 let hallwayScene: Scene.t = Scene.group([
-  Kit.painted(c(0.40, 0.30, 0.20), [box(4.52, 1.62, -8.7, 0.06, 0.12, 6.0), box(4.30, 0.40, -8.7, 0.34, 0.05, 6.0), ..[-11.4, -8.7, -6.0] |> List.map((z) => box(4.30, 0.0, z, 0.30, 0.40, 0.05))]),
+  Kit.painted(c(0.40, 0.30, 0.20), [box(4.57, 1.62, -8.7, 0.06, 0.12, 6.0), box(4.30, 0.40, -8.7, 0.34, 0.05, 6.0), ..[-11.6, -8.96, -5.8] |> List.map((z) => box(4.30, 0.0, z, 0.30, 0.40, 0.05))]),
   Kit.painted(c(0.86, 0.66, 0.08), pegs |> List.concatMap((e) => let (yours, z) = e in coatOf(if yours then z + 0.12 else z, if yours then 1.72 else 1.0))),
   // Small boots under each, and a large pair.
   Kit.painted(c(0.66, 0.10, 0.08), pegs |> List.concatMap((e) => let (yours, z) = e in let k = if yours then 1.6 else 1.0 in sides |> List.map((s) => box(4.24, floor, z + 0.07 * k * s, 0.18 * k, 0.17 * k, 0.08 * k)))),
@@ -104,10 +112,10 @@ let hallwayScene: Scene.t = Scene.group([
   Kit.steel(grey(0.66), shutOnes |> List.map((l) => box(l.s * (hallway.x - deep - 0.01), 0.96, l.z + 0.15, 0.03, 0.10, 0.03))),
   // The open one: a light on in it, and a card.
   Kit.painted(c(0.30, 0.40, 0.46), mine |> List.concatMap((l) => [box(hallway.x - 0.01, floor, l.z, 0.02, 1.82, lockerWide - 0.02), box(hallway.x - deep / 2.0, 1.80, l.z, deep, 0.04, lockerWide - 0.02), ..sides |> List.map((s) => box(hallway.x - deep / 2.0, floor, l.z + s * (lockerWide / 2.0 - 0.02), deep, 1.82, 0.02))])),
-  Kit.painted(c(0.30, 0.40, 0.46), mine |> List.map((l) => box(hallway.x - deep - 0.21, floor + 0.02, l.z + lockerWide / 2.0 - 0.02, 0.42, 1.78, 0.02))),
+  Kit.painted(c(0.30, 0.40, 0.46), mine |> List.map(leafOf)),
   Kit.glowing(c(1.0, 0.88, 0.62), mine |> List.map((l) => box(hallway.x - deep / 2.0, 1.78, l.z, 0.14, 0.02, 0.26))),
-  Scene.group(mine |> List.map((l) => Scene.quad() |> Scene.scaleXYZ(0.26, 0.12, 1.0) |> Scene.rotateY(-90deg) |> Scene.emissiveTexture(Asset.texture("hos-you.png")) |> Scene.translate(v(hallway.x - 0.03, 1.42, l.z)))),
-  // Something to eat, an apple by it.
+  Scene.group(mine |> List.map((l) => Kit.pictureAt(-90deg, Asset.texture("hos-you.png"), hallway.x - 0.03, 1.42, l.z, 0.26, 0.12))),
+  // Something to eat, on its shelf.
   Kit.painted(c(0.70, 0.18, 0.14), mine |> List.map((l) => box(hallway.x - 0.17, floor + 0.62, l.z - 0.04, 0.20, 0.13, 0.24))), Kit.painted(c(0.30, 0.40, 0.46), mine |> List.map((l) => box(hallway.x - deep / 2.0, floor + 0.60, l.z, deep, 0.02, lockerWide - 0.03))),
   Kit.glowing(c(0.96, 0.94, 0.80), List.append([-10.0, -7.2] |> List.concatMap((z) => sides |> List.map((s) => box(2.4 * s, tall - 0.03, z, 0.6, 0.03, 1.3))), [-3.2, 4.6] |> List.map((z) => box(0.0, tall - 0.03, z, 0.5, 0.03, 1.4)))),
   Kit.painted(grey(0.34), [0.7, 8.6, 11.6] |> List.map((z) => box(0.0, tall - 0.03, z, 0.5, 0.03, 1.4))),
@@ -140,7 +148,7 @@ let furniture = (ps: List<Place>, wood: Color.t, seatTint: Color.t): Scene.t => 
 let drawings = List.range(6.0) |> List.map((k) => (k, -4.2 - 1.10 * k))
 let classScene: Scene.t = Scene.group([
   furniture(places, c(0.60, 0.44, 0.26), c(0.16, 0.26, 0.42)),
-  // The board they've their backs to, its ledge, and the desk before it.
+  // The board they've their backs to, its ledge, and chalk.
   Kit.painted(c(0.34, 0.24, 0.14), [box(-6.3, 0.86, class.z0 + 0.02, 4.3, 1.42, 0.05), box(-6.3, 0.84, class.z0 + 0.08, 4.3, 0.04, 0.12)]),
   Scene.quad() |> Scene.scaleXYZ(4.1, 1.26, 1.0) |> Scene.litTexture(Asset.texture("sch-lines.png")) |> Scene.translate(v(-6.3, 1.57, class.z0 + 0.052)),
   Kit.painted(c(0.90, 0.90, 0.84), [box(-5.2, 0.88, class.z0 + 0.09, 0.07, 0.012, 0.012), box(-7.1, 0.88, class.z0 + 0.09, 0.04, 0.012, 0.012)]),
@@ -165,7 +173,7 @@ let funnel = List.append([Parks.beam(v(along(0.0), high(0.0) + 0.05, smallDoor),
 // (Its end wall, either side of a little door and over it.)
 let little = { w: 0.42, h: 0.62 }
 let farEnd = List.append(sides |> List.map((s) => box(along(1.0), 0.0, smallDoor + s * (little.w / 2.0 + broad(1.0)) / 2.0, 0.08, 1.0, broad(1.0) - little.w / 2.0)), [box(along(1.0), little.h, smallDoor, 0.08, 0.4, little.w)])
-let nearEnd = sides |> List.map((s) => box(infants.x0 - 0.02, 0.0, smallDoor + s * 1.72, 0.04, tall, 2.16))
+let nearEnd = sides |> List.map((s) => box(infants.x0 + 0.02, 0.0, smallDoor + s * 1.72, 0.04, tall, 2.16))
 let tots: List<Place> = [0.20, 0.36, 0.50, 0.62, 0.72, 0.81] |> List.concatMap((t) => sides |> List.map((s): Place => { x: along(t), z: smallDoor + s * 0.56 * broad(t), k: 0.95 * shrunk(t), yaw: Math.pi / 2.0, out: 0.40 }))
 let infantsScene: Scene.t = Scene.group([
   Kit.painted(c(0.72, 0.62, 0.34), List.flatten([funnel |> List.drop(1.0), farEnd, nearEnd])), Kit.painted(c(0.80, 0.79, 0.72), funnel |> List.take(1.0)),
@@ -174,11 +182,12 @@ let infantsScene: Scene.t = Scene.group([
   Kit.painted(c(0.20, 0.40, 0.44), [Parks.turned(along(1.0) - 0.14, smallDoor + 0.30, floor, little.h, 0.03, 0.40, -0.70)]),
   Kit.glowing(c(1.0, 0.80, 0.48), [box(along(1.0) + 0.05, 0.0, smallDoor, 0.02, little.h, little.w)]),
   // Lamps down the middle, each smaller than the last.
-  Kit.glowing(c(0.96, 0.94, 0.80), [0.16, 0.42, 0.64, 0.82] |> List.map((t) => let k = shrunk(t) in { box(along(t), high(t) - 0.03, smallDoor, 1.1 * k, 0.03, 0.4 * k) with tilt: 0.0 }))])
+  Kit.glowing(c(0.96, 0.94, 0.80), [0.16, 0.42, 0.64, 0.82] |> List.map((t) => let k = shrunk(t) in
+    let end = (s: float) => let at = t + 0.55 * k * s / (infants.x1 - infants.x0) in v(along(at), high(at) - 0.012, smallDoor) in Parks.beam(end(-1.0), end(1.0), 0.4 * k, 0.03)))])
 
 // ---- The hall --------------------------------------------------------------------------------------------------------
 
-// Two steps up, five to a step, all in height order; the front row's middle is free.
+// Three rows of five, each a step over the last and taller; the front row's middle is free.
 let tiers = List.range(3.0) |> List.map((k) => (k, 22.3 + 0.75 * k))
 type Pupil = { x: float, y: float, z: float, k: float }
 let pupils: List<Pupil> = tiers |> List.concatMap((e) => let (r, z) = e in List.range(5.0) |> List.map((i): Pupil => { x: 0.68 * (i - 2.0) + 0.10 * (noise(7.0 * r + i) - 0.5), y: floor + 0.28 * r, z: z, k: 0.62 + 0.05 * r + 0.03 * noise(5.0 * r + 3.0 * i) }))
@@ -186,7 +195,7 @@ let pupils: List<Pupil> = tiers |> List.concatMap((e) => let (r, z) = e in List.
 // (No stands: they're on their own feet.)
 let pupil = Mannequins.bodyOf([Mannequins.trunk, Mannequins.head, Mannequins.straight, Mannequins.both(Mannequins.armDown)])
 let risers = tiers |> List.drop(1.0) |> List.map((e) => let (r, z) = e in box(0.0, 0.0, z + 0.05, 3.9, floor + 0.28 * r, 0.75))
-let tripod = { x: 0.9, y: 1.32, z: 17.0 }
+let tripod = { x: 1.15, y: 1.32, z: 17.0 }
 let stands = [(-3.4, 18.4), (3.6, 18.6)]
 let backdrop = box(0.0, 0.0, 25.7, 5.6, 3.3, 0.06)
 let hallScene: Scene.t = Scene.group([
@@ -195,15 +204,15 @@ let hallScene: Scene.t = Scene.group([
   // Their teacher, a hand out for whoever's late.
   Mannequins.offering |> Scene.rotateY(Angle.radians(Math.pi + 0.25)) |> Scene.translate(v(2.3, floor, 22.2)),
   // The camera, and two lamps on stands.
-  Kit.painted(grey(0.05), [Parks.turned(tripod.x, tripod.z, tripod.y, tripod.y + 0.24, 0.30, 0.20, -0.17), Parks.beam(v(tripod.x, tripod.y + 0.12, tripod.z + 0.1), v(tripod.x - 0.03, tripod.y + 0.12, tripod.z + 0.27), 0.12, 0.12)]),
+  Kit.painted(grey(0.05), [Parks.turned(tripod.x, tripod.z, tripod.y, tripod.y + 0.24, 0.30, 0.20, -0.21), Parks.beam(v(tripod.x, tripod.y + 0.12, tripod.z + 0.1), v(tripod.x - 0.035, tripod.y + 0.12, tripod.z + 0.27), 0.12, 0.12)]),
   Kit.steel(grey(0.16), List.append(Rounds.around(3.0) |> List.map((a) => Kit.bar(0.025, v(tripod.x, tripod.y, tripod.z), v(tripod.x + 0.42 * Math.sin(a), floor, tripod.z + 0.42 * Math.cos(a)))),
     stands |> List.concatMap((e) => let (x, z) = e in [box(x, 0.0, z, 0.035, 2.2, 0.035), ..Rounds.around(3.0) |> List.map((a) => Kit.bar(0.02, v(x, 0.5, z), v(x + 0.4 * Math.sin(a), floor, z + 0.4 * Math.cos(a))))]))),
   Kit.painted(grey(0.05), stands |> List.map((e) => let (x, z) = e in Parks.turned(x, z - 0.05, 2.1, 2.62, 0.52, 0.12, 0.0 - 0.7 * x / 3.4))),
   Kit.glowing(c(1.0, 0.96, 0.86), stands |> List.map((e) => let (x, z) = e in Parks.turned(x - 0.02 * x, z + 0.03, 2.14, 2.58, 0.44, 0.06, 0.0 - 0.7 * x / 3.4))),
-  Kit.glowing(c(0.95, 0.05, 0.03), [Parks.turned(tripod.x + 0.10, tripod.z + 0.10, tripod.y + 0.19, tripod.y + 0.21, 0.02, 0.02, 0.0)]),
+  Kit.glowing(c(0.95, 0.05, 0.03), [Parks.turned(tripod.x + 0.08, tripod.z - 0.04, tripod.y + 0.24, tripod.y + 0.26, 0.03, 0.03, 0.0)]),
   // Wall bars; a court's lines on the floor.
-  Kit.painted(c(0.52, 0.36, 0.20), sides |> List.concatMap((s) => List.append(List.range(12.0) |> List.map((k) => box(s * (hall.x - 0.12), 0.3 + 0.22 * k, 17.6, 0.04, 0.04, 5.6)), List.range(5.0) |> List.map((k) => box(s * (hall.x - 0.10), 0.0, 14.8 + 1.4 * k, 0.12, 2.9, 0.06))))),
-  Kit.painted(c(0.72, 0.68, 0.56), [box(0.0, floor - 0.004, 20.1, 15.0, 0.007, 0.05), ..sides |> List.map((s) => box(7.5 * s, floor - 0.004, 20.1, 0.05, 0.007, 12.4))])])
+  Kit.painted(c(0.52, 0.36, 0.20), sides |> List.concatMap((s) => List.append(List.range(12.0) |> List.map((k) => box(s * (hall.x - 0.09), 0.3 + 0.22 * k, 17.6, 0.04, 0.04, 5.6)), List.range(5.0) |> List.map((k) => box(s * (hall.x - 0.06), 0.0, 14.8 + 1.4 * k, 0.12, 2.9, 0.06))))),
+  flat(c(0.72, 0.68, 0.56), sides |> List.concatMap((s) => [box(4.2 * s, floor, 20.1, 6.6, 0.01, 0.05), box(7.5 * s, floor, 20.1, 0.05, 0.01, 12.4)]))])
 
 // ---- Outside ------------------------------------------------------------------------------------------------------------
 
@@ -217,7 +226,8 @@ let long = bus.z1 - bus.z0
 let bays = List.range(7.0) |> List.map((k) => bus.z0 + 1.55 + 1.15 * k)
 let busRows = List.range(6.0) |> List.map((k) => bus.z0 + 2.5 + 1.0 * k)
 let busBody = List.flatten([[box(bus.x, 0.50, busMid, bus.w, 0.10, long), box(bus.x, 2.66, busMid, bus.w, 0.14, long), box(bus.x, 0.55, bus.z1 - 0.04, bus.w, 2.1, 0.08), box(bus.x, 0.55, bus.z0 + 0.04, bus.w, 0.85, 0.08), box(bus.x, 2.40, bus.z0 + 0.04, bus.w, 0.30, 0.08), box(bus.x, 0.42, bus.z0 - 0.35, bus.w - 0.3, 0.85, 0.8)],
-  // Its near side has a doorway at the front.
+  // A pillar at each front corner; its near side has a doorway behind one.
+  sides |> List.map((s) => box(bus.x + s * (bus.w / 2.0 - 0.02), 0.55, bus.z0 + 0.06, 0.09, 1.9, 0.12)),
   [box(bus.x + bus.w / 2.0, 0.55, busMid, 0.07, 0.95, long), box(bus.x - bus.w / 2.0, 0.55, busMid + 0.75, 0.07, 0.95, long - 1.5)],
   sides |> List.concatMap((s) => List.append([box(bus.x + s * bus.w / 2.0, 2.40, busMid, 0.07, 0.30, long)], bays |> List.map((z) => box(bus.x + s * bus.w / 2.0, 1.4, z, 0.07, 1.05, 0.10))))])
 let busSeats = busRows |> List.concatMap((z) => sides |> List.map((s) => (bus.x + 0.68 * s, z)))
@@ -225,13 +235,13 @@ let outScene: Scene.t = Scene.group([
   Kit.concrete(grey(0.62), [box(0.0, canopy.h, (canopy.z0 + front) / 2.0 - 0.15, 2.0 * canopy.x, 0.26, front - canopy.z0 - 0.3)]), Kit.steel(c(0.30, 0.40, 0.46), posts),
   Kit.painted(grey(0.05), [box(0.0, canopy.h + 0.26, canopy.z0 + 0.2, 5.2, 0.98, 0.14)]), Kit.picture(Asset.texture("sch-sign.png"), 0.0, canopy.h + 0.75, canopy.z0 + 0.12, 5.0, 0.9),
   Kit.glowing(c(1.0, 0.95, 0.82), sides |> List.map((s) => box(2.2 * s, canopy.h - 0.03, -14.3, 1.0, 0.03, 0.4))),
-  Kit.steel(grey(0.36), List.append(sides |> List.map((s) => box(s * (door.x + 0.05), 0.0, front - 0.15, 0.10, door.h, 0.36)), [box(0.0, door.h, front - 0.15, 2.0 * door.x + 0.2, 0.12, 0.36)])),
+  Kit.steel(grey(0.36), Kit.doorframe(door.x, door.h, front - 0.15, 0.36)),
   // Classrooms with their lights off.
   Kit.painted(c(0.03, 0.04, 0.05), windows), Kit.painted(c(0.80, 0.78, 0.70), windows |> List.concatMap((b) => [Kit.box(b.x, 1.02, b.z - 0.03, 2.6, 0.08, 0.16), Kit.box(b.x, 2.40, b.z - 0.02, 2.6, 0.08, 0.10), Kit.box(b.x, 1.1, b.z - 0.02, 0.06, 1.3, 0.10)])),
   // A pole with nothing up it.
   Kit.steel(grey(0.66), [box(-6.6, 0.0, -20.0, 0.08, 7.0, 0.08)]),
   Kit.painted(c(0.84, 0.56, 0.06), busBody), Kit.painted(grey(0.05), [box(bus.x + bus.w / 2.0 + 0.04, 1.22, busMid, 0.012, 0.07, long), box(bus.x - bus.w / 2.0 - 0.04, 1.22, busMid + 0.75, 0.012, 0.07, long - 1.5)]),
-  Kit.covered(Rounds.drum, Kit.paintTexture, 3.0, grey(0.06), sides |> List.concatMap((s) => [bus.z0 + 0.5, bus.z1 - 1.9] |> List.map((z) => Parks.beam(v(bus.x + 0.92 * s, 0.46, z), v(bus.x + 1.22 * s, 0.46, z), 0.92, 0.92)))),
+  Kit.covered(Rounds.drum, Kit.paintTexture, 3.0, grey(0.06), sides |> List.concatMap((s) => [bus.z0 + 2.2, bus.z1 - 1.9] |> List.map((z) => Parks.beam(v(bus.x + 0.92 * s, 0.46, z), v(bus.x + 1.22 * s, 0.46, z), 0.92, 0.92)))),
   Kit.painted(c(0.16, 0.22, 0.20), busSeats |> List.concatMap((e) => let (x, z) = e in [box(x, 0.60, z, 0.86, 0.42, 0.42), box(x, 1.0, z + 0.22, 0.86, 0.62, 0.09)])),
   Kit.painted(c(0.52, 0.14, 0.12), busSeats |> List.filter((e) => let (x, z) = e in noise(x + 3.0 * z) > 0.4) |> List.map((e) => let (x, z) = e in Parks.turned(x + 0.15, z, 1.02, 1.36, 0.32, 0.16, 0.3))), Kit.painted(c(0.14, 0.24, 0.46), busSeats |> List.filter((e) => let (x, z) = e in noise(x + 3.0 * z) <= 0.4) |> List.map((e) => let (x, z) = e in Parks.turned(x - 0.12, z, 1.02, 1.36, 0.32, 0.16, -0.2))),
   Kit.glowing(c(1.0, 0.86, 0.60), [box(bus.x, 2.63, busMid, 0.24, 0.03, long - 2.0)]), Kit.glowing(c(1.0, 0.95, 0.80), sides |> List.map((s) => box(bus.x + 0.75 * s, 0.86, bus.z0 - 0.77, 0.22, 0.22, 0.05)))])
@@ -245,9 +255,11 @@ let marks: Scene.t = Scene.group([
   Glass.panesOf([Instance.at(v(-4.02, 1.53, -8.6)) |> Instance.scaleXYZ(3.3, 1.34, 1.0) |> Instance.rotateY(90deg)])])
 let moving = (tts: float): Scene.t => Kit.painted(c(0.10, 0.05, 0.05), handsAt(tts))
 let standing = (p: Place): Parks.Turned => Kit.box(p.x, floor, p.z, 0.62 * p.k, 0.74 * p.k, 0.62 * p.k)
+// (And the chair at each.)
+let chairs = List.append(places, tots) |> List.concatMap((p) => at(p, p.out, [box(0.0, 0.0, 0.0, 0.38, 0.8, 0.38)]))
 let solids: List<Parks.Turned> = List.flatten([yard, outer, walls, lids, lofty, shoulders, funnel, farEnd, risers, [backdrop],
   sides |> List.concatMap((s) => let mid = (if s > 0.0 then smallDoor else classDoor) in [(lobby.z1 + 0.35, mid - 0.95), (mid + 0.95, hallway.z1 - 0.1)] |> List.map((e) => let (a, b) = e in box(s * (hallway.x - deep / 2.0), 0.0, (a + b) / 2.0, deep, 1.84, b - a))),
-  List.append(places, tots) |> List.map(standing), pupils |> List.map((p) => Kit.box(p.x, p.y, p.z, 0.32, 1.8 * p.k, 0.32)),
+  List.append(places, tots) |> List.map(standing), chairs, mine |> List.map(leafOf), pupils |> List.map((p) => Kit.box(p.x, p.y, p.z, 0.32, 1.8 * p.k, 0.32)),
   [box(2.3, 0.0, 22.2, 0.4, 1.8, 0.4), box(tripod.x, 0.0, tripod.z, 0.6, 1.5, 0.6), box(-4.30, 0.0, -8.6, 0.56, 2.28, 3.4), box(4.36, 0.0, -8.7, 0.44, 1.7, 6.0), box(-6.6, 0.0, -20.0, 0.1, 6.0, 0.1), box(bus.x, 0.0, busMid - 0.3, bus.w + 0.1, 2.8, long + 0.9)],
   stands |> List.map((e) => let (x, z) = e in box(x, 0.0, z, 0.5, 2.6, 0.5)), posts, [box(0.0, canopy.h, (canopy.z0 + front) / 2.0 - 0.15, 2.0 * canopy.x, 0.26, front - canopy.z0 - 0.3)]])
 // The first three are under its roof: island.mjs keeps them off the grass.

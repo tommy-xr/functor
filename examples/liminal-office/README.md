@@ -504,7 +504,7 @@ are lines on the floor to follow. Green goes to room 26: its bed is turned down,
 visitors' chairs are drawn up to it, and the monitor is already beating. Yellow goes to
 the nursery, where one cot is your size, and red to the theatre, whose gallery is full. The
 way out under it has been bricked up.
-`school.fun` is the night before term. A hopscotch chalked from the kerb doesn't stop at
+`school.fun` is ready for term. A hopscotch chalked from the kerb doesn't stop at
 the door. In the classroom every chair has its back to the board, and the infants' room
 gets smaller towards the far end. In the hall they're set out for the photograph, all but
 one, and that's where the hopscotch ends.
