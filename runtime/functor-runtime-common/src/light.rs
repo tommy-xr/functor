@@ -305,7 +305,7 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
         // ~1 m apart a kilometre out and stair-steps a spotlight's cone edge.
         uniform highp vec3 lightPosition[MAX_LIGHTS];  // point / spot
         uniform highp vec3 lightDirection[MAX_LIGHTS]; // directional / spot (travel dir)
-        uniform float lightRange[MAX_LIGHTS];    // point / spot falloff distance
+        uniform highp float lightRange[MAX_LIGHTS]; // point / spot falloff distance
         uniform highp float lightConeCos[MAX_LIGHTS];  // spot: cos(cone angle)
         uniform int lightBaked[MAX_LIGHTS];      // 1 = Light.baked
         // Set by lightmapped draws, whose lightmap already holds baked lights.
@@ -378,9 +378,10 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
                 } else {
                     // Point (t == 2) or spot (t == 3): both attenuate by distance.
                     highp vec3 toLight = lightPosition[i] - worldPos;
-                    float range = max(lightRange[i], 1e-4);
+                    // highp: its square overflows fp16 from 256 m.
+                    highp float range = max(lightRange[i], 1e-4);
                     highp float dist = length(toLight);
-                    // Out of reach adds exactly nothing: most lights, for most pixels.
+                    // Out of reach adds nothing: most lights, for most pixels.
                     if (dist >= range) {
                         continue;
                     }
@@ -402,7 +403,7 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
                 float ndotl = max(dot(n, l), 0.0);
                 // Facing away or outside the cone, likewise: skip its highlight
                 // and shadow.
-                if (ndotl <= 0.0 || atten <= 0.0) {
+                if (!(ndotl > 0.0) || atten <= 0.0) {
                     continue;
                 }
                 vec3 diffuse = lightColor[i] * ndotl * atten;
@@ -427,8 +428,8 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
 /// colormap terrain's flashlight. `falloffs_match_the_shader` pins both to
 /// the same formulas.
 pub const SPOT_ATTENUATION_GLSL: &str = r#"
-        float spotAttenuation(highp float dist, highp float cosAngle, float lightRange, highp float outer) {
-            float range = max(lightRange, 1e-4);
+        float spotAttenuation(highp float dist, highp float cosAngle, highp float lightRange, highp float outer) {
+            highp float range = max(lightRange, 1e-4);
             float a = clamp(1.0 - (dist * dist) / (range * range), 0.0, 1.0);
             float atten = a * a;
             highp float inner = mix(1.0, outer, 0.85);
