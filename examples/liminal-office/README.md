@@ -463,7 +463,7 @@ bigger diamond where it stood.
 `substation.fun` is a switchyard short of one transformer. A storm (`storm.fun`, the
 danger) hangs over its plinth, charges for nine seconds and strikes the masts.
 `houseTower.fun` stacks five of the island's own houses, with a sixth upside down over
-them. A fire escape climbs to a deck between, 38 m up, that sees most of the island.
+them. A fire escape climbs to a deck between, 38 m up, over the fog.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the

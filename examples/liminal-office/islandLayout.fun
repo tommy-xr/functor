@@ -289,9 +289,9 @@ let sites = [
   { name: "island-pyramid", kind: "pyramid", x: 479.122, y: 16.364, z: 140.597, yaw: 90.0 },
   { name: "island-memorial", kind: "memorial", x: -113.91, y: 16.93, z: 148.849, yaw: 0.0 },
   { name: "island-substation", kind: "substation", x: -71.862, y: 16.875, z: -124.504, yaw: 180.0 },
-  { name: "island-houses", kind: "houses", x: -167.229, y: 13.498, z: -216.524, yaw: 180.0 },
+  { name: "island-houses", kind: "houses", x: -186.635, y: 12.66, z: -233.402, yaw: 180.0 },
 ]
-let sinkOf = { station: 0.217, drive: 0.754, motel: 0.769, freeway: 0.666, refinery: 0.869, telescope: 0.923, needle: 0.469, pyramid: 1.857, memorial: 0.262, substation: 1.171, houses: 2.002 }
+let sinkOf = { station: 0.217, drive: 0.754, motel: 0.769, freeway: 0.666, refinery: 0.869, telescope: 0.923, needle: 0.469, pyramid: 1.857, memorial: 0.262, substation: 1.171, houses: 2.144 }
 let siteLamps = [
   { x: 178.384, y: 4.841, z: 85.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
   { x: 178.384, y: 4.841, z: 77.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
@@ -331,10 +331,10 @@ let siteLamps = [
   { x: -64.862, y: 5.726, z: -114.004, r: 0.86, g: 0.93, b: 1.0, intensity: 1.2, range: 20.0 },
   { x: -78.862, y: 5.726, z: -114.004, r: 0.86, g: 0.93, b: 1.0, intensity: 1.2, range: 20.0 },
   { x: -87.762, y: 2.326, z: -134.104, r: 1.0, g: 0.8, b: 0.5, intensity: 1.0, range: 9.0 },
-  { x: -176.729, y: 1.349, z: -208.924, r: 1.0, g: 0.76, b: 0.46, intensity: 1.5, range: 22.0 },
-  { x: -160.229, y: -2.051, z: -207.524, r: 1.0, g: 0.84, b: 0.62, intensity: 1.6, range: 36.0 },
-  { x: -180.229, y: 13.549, z: -213.124, r: 1.0, g: 0.8, b: 0.56, intensity: 1.2, range: 24.0 },
-  { x: -167.229, y: 37.849, z: -215.024, r: 1.0, g: 0.84, b: 0.58, intensity: 1.5, range: 17.0 },
+  { x: -196.135, y: 0.511, z: -225.802, r: 1.0, g: 0.76, b: 0.46, intensity: 1.5, range: 22.0 },
+  { x: -179.635, y: -2.889, z: -224.402, r: 1.0, g: 0.84, b: 0.62, intensity: 1.6, range: 36.0 },
+  { x: -199.635, y: 12.711, z: -230.002, r: 1.0, g: 0.8, b: 0.56, intensity: 1.2, range: 24.0 },
+  { x: -186.635, y: 37.311, z: -231.902, r: 1.0, g: 0.84, b: 0.58, intensity: 2.0, range: 30.0 },
 ]
 // The pylons (pylons.fun), from the one by the monolith out to the shore, each
 // on the highest ground under its feet.
