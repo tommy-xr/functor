@@ -213,9 +213,11 @@ let viewsOf = (town: float): List<View> =>
 // The parks drawn and solid: the park town's, or the island's.
 let parksOf = (model): List<Parks.Placement> =>
   if model.island then Parks.islandParks else if model.town == Block.parkTown then Parks.townParks else []
-// The roadside sites drawn and solid: the park town's, or the island's.
+// The roadside sites J goes to: the park town's, or the island's.
 let sitesOf = (model): List<Kit.Placed> =>
-  if model.island then Roadside.island else if model.town == Block.parkTown then Roadside.town else []
+  if model.island then Roadside.onIsland else if model.town == Block.parkTown then Roadside.town else []
+// Those drawn and solid from (x, z).
+let sitesFrom = (model, x: float, z: float): List<Kit.Placed> => if model.island then Roadside.nearTo(x, z) else sitesOf(model)
 // The power line into its monolith (pylons.fun).
 let linesOf = (model): List<Pylons.Line> =>
   if model.island then Pylons.island else if model.town == Block.parkTown then Pylons.town else []
@@ -514,7 +516,7 @@ let physics = (model) =>
     // A broken window's copy has a group while it is solid.
     model.broken |> List.filter((w) => model.debris |> List.any((g) => g.copy == w.copy)) |> List.map((w) => Glass.volumeOf(w.draft)),
     Parks.bodiesNear(parksOf(model), model.at),
-    Kit.bodiesNear(sitesOf(model), model.at),
+    Kit.bodiesNear(sitesFrom(model, model.at.x, model.at.z), model.at),
     Pylons.bodiesNear(linesOf(model), model.at),
     if model.island then WayHome.bodiesNear(model.at) else [],
     [Physics.character(playerTag, Physics.capsule(0.6, 0.3),
@@ -580,7 +582,7 @@ let draw = (model, tts: float) =>
     |> List.map((c) => Block.sceneOf(c, Cinema.liveAt(tts, o.neon, if day then 0.0 else o.lamps))) in
   let buildings = Scene.group(List.flatten([copies, shells, cinemas, Debris.looseScenes(model.debris, day)])) in
   let parks = parksOf(model) in
-  let sites = sitesOf(model) in
+  let sites = sitesFrom(model, Vec3.x(eye), Vec3.z(eye)) in
   let parkScene = Parks.scenesAt(parks, eye, far, o.lamps, day, tts) in
   let lines = linesOf(model) in
   // The road's lamps that are lit: none by day.

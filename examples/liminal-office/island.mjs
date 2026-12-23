@@ -776,6 +776,56 @@ const placeRoads = (props, parks, pylons) => {
   }
   return roads;
 };
+// ---- The small buildings -----------------------------------------------------------
+//
+// outbuildings.fun's, scattered last, over the roads' ground: in turn, off the loop's
+// verge with their fronts to it, or out in the fields within sight of it.
+const SMALL_RELIEF = 0.7;
+// Points half a metre or less apart over `p`'s rect, both edges in, and 1 m before its front.
+const steps = (long) => Array.from({ length: Math.ceil(2 * long) + 1 }, (_, k) => long * (k / Math.ceil(2 * long) - 0.5));
+const smallSamples = (p) => {
+  const at = (lx, lz) => turn(p.yaw, lx, lz).map((v, k) => v + (k ? p.z : p.x));
+  return { inner: steps(p.d).flatMap((lz) => steps(p.w).map((lx) => at(lx, lz))), front: steps(p.w).map((lx) => at(lx, -p.d / 2 - 1)) };
+};
+const SMALL_GAP = 80;
+const SMALLS = ["booth", "units", "shed", "garage", "pump", "photos", "shed", "booth", "units", "pump", "shed", "garage", "booth", "photos", "shed", "pump", "units", "booth"];
+const IN_FIELDS = ["shed", "pump", "photos"];
+const placeSmalls = (props, parks, pylons, roads) => {
+  const text = source("outbuildings.fun");
+  const size = Object.fromEntries(IN_FIELDS.concat("booth", "units", "garage").map((kind) =>
+    [kind, fields(line(text, new RegExp(`^let ${kind}: Kit.Kind =\n[\\s\\S]*?^  kindOf\\(\\{(.*?)\\}`, "m")))]));
+  const plots = [...parks.sites, ...parks.parks];
+  const loop = roads.find((r) => r.name === "loop").ps;
+  const off = fromPaving(roads);
+  const placed = [];
+  SMALLS.forEach((kind, n) => {
+    const { w, d } = size[kind];
+    for (let k = 0; k < 4000; k += 1) {
+      const id = 500000 + 10000 * n + k;
+      const at = 1 + Math.floor(rand(id, 0) * (loop.length - 2));
+      const [a, m, b] = [loop[at - 1], loop[at], loop[at + 1]];
+      const [side, by] = [rand(id, 1) < 0.5 ? -1 : 1, Math.hypot(b[0] - a[0], b[2] - a[2])];
+      const out = IN_FIELDS.includes(kind) ? lerp(22, 70, rand(id, 2)) : 10 + d / 2;
+      const [ux, uz] = [(side * (b[2] - a[2])) / by, (-side * (b[0] - a[0])) / by];
+      // Its local south faces the road; those in the fields, any way within a quarter turn.
+      const yaw = (Math.atan2(ux, uz) * 180) / Math.PI + (IN_FIELDS.includes(kind) ? lerp(-45, 45, rand(id, 3)) : 0);
+      const p = { kind, x: m[0] + out * ux, z: m[2] + out * uz, yaw: (yaw + 360) % 360, w, d };
+      if (!apart(placed, p.x, p.z, SMALL_GAP) || inland(p.x, p.z) < 40) continue;
+      if (Math.hypot(p.x + CENTRE.x - COURT.x, p.z + CENTRE.z - COURT.z) < 90) continue;
+      const { inner, front } = smallSamples(p);
+      if (!inner.every(([x, z]) => fromPad(x, z) >= 60 && off(x, z) >= 5 && plots.every((q) => outside(q, x, z) >= 20))) continue;
+      if (![...props.trees, ...props.rocks].every((t) => outside(p, t.x, t.z) >= 4) || !pylons.every((t) => outside(p, t.x, t.z) >= TOWER)) continue;
+      if (!E2E_SPOTS.every(([x, z]) => outside(p, x - CENTRE.x, z - CENTRE.z) >= 40)) continue;
+      const hs = inner.map(([x, z]) => ground(x, z));
+      const [lo, hi] = [Math.min(...hs), Math.max(...hs)];
+      if (hi - lo > SMALL_RELIEF || !front.every(([x, z]) => hi - ground(x, z) <= 0.15)) continue;
+      placed.push({ ...p, y: hi, name: `island-${kind}-${placed.filter((q) => q.kind === kind).length}` });
+      break;
+    }
+  });
+  if (placed.length !== SMALLS.length) throw new Error(`placed ${placed.length} of ${SMALLS.length} small buildings: loosen the relief`);
+  return placed;
+};
 // islandLayout.fun's, back in the terrain's space.
 const committedRoads = () => {
   const rows = [...source("islandLayout.fun").matchAll(/^  \{ name: "([\w-]+)", half: ([\d.]+), bulb: ([\d.]+), leans: \[.*\], points: \[(.*)\] \},$/gm)];
@@ -1061,6 +1111,7 @@ const main = () => {
   graded = grader(roads);
   // The roads may have moved the ground by one a hair.
   for (const p of [...props.trees, ...props.rocks]) p.y = ground(p.x, p.z);
+  const smalls = placeSmalls(props, parks, power.pylons, roads);
   generate();
   const s = survey();
   checkProps(props);
@@ -1149,6 +1200,10 @@ ${sky.map((p) => `  { x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + 
 let v = Vec3.make
 let roads = [
 ${roads.map((r) => `  { name: "${r.name}", half: ${num(r.half)}, bulb: ${num(r.bulb)}, leans: [${leans(r, ground).map((l) => `[${l.map((v) => num(v)).join(", ")}]`).join(", ")}], points: [${r.ps.map(([x, y, z]) => `v(${num(x + CENTRE.x, 2)}, ${num(y)}, ${num(z + CENTRE.z, 2)})`).join(", ")}] },`).join("\n")}
+]
+// The small buildings (outbuildings.fun), placed as the sites are.
+let outbuildings = [
+${smalls.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)} },`).join("\n")}
 ]
 let light = {
 ${["day", "night"].map((k) => {

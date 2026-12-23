@@ -23,9 +23,15 @@ let townSites = [
   { name: "play-north", kind: "play", x: -150.0, y: Exterior.street, z: 152.0, yaw: 0.0 },
 ]
 // `rows` with their kinds, raised by `lift`; one of no known kind is left out.
-let placedOf = (lift: float, rows): List<Kit.Placed> => rows |> List.concatMap((s) =>
+let placedOf = (kinds: List<(string, Kit.Kind)>, lift: float, rows): List<Kit.Placed> => rows |> List.concatMap((s) =>
   kinds |> List.filter((e) => let (name, _) = e in name == s.kind) |> List.map((e) =>
     let (_, kind) = e in { kind: kind, at: { name: s.name, x: s.x, y: s.y + lift, z: s.z, yaw: s.yaw } }))
-let town = placedOf(0.0, townSites)
+let town = placedOf(kinds, 0.0, townSites)
 // Lifted as island.fun lifts the terrain.
-let island = placedOf(Island.lift, IslandLayout.sites)
+let island = placedOf(kinds, Island.lift, IslandLayout.sites)
+// The small buildings (outbuildings.fun), only there.
+let scattered = placedOf(Outbuildings.kinds, Island.lift, IslandLayout.outbuildings)
+let onIsland = List.append(scattered, island)
+// Those to draw, light and bump into from (x, z): a small one only within `seen`.
+let seen = 300.0
+let nearTo = (x: float, z: float): List<Kit.Placed> => List.append(scattered |> List.filter((s) => Math.hypot(s.at.x - x, s.at.z - z) < seen), island)

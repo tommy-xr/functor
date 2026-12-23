@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, on the island the small buildings, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -542,6 +542,17 @@ dark. That's worked out from where you are, so nothing is kept. Ten signs give
 the distance HOME, farther each time, a bus stop has one bus on its timetable, and
 on one stretch the centre line wanders off the road. Rebuild their textures with
 `node examples/liminal-office/wayHome.mjs`.
+
+### The small buildings
+
+Eighteen are scattered round the loop, off its verge or out in the fields:
+storage units, one with its door up on somebody's bedroom; phone booths, the
+receiver off the hook; a garage with its car's lights on and no house; photo
+booths with shoes under the curtain; sheds with a chair facing the wall; pump
+houses, chained, lit inside. `outbuildings.fun` builds one model of each kind
+(as `kit.fun`'s sites are), `outbuildings.mjs` paints what's written on them, and
+`island.mjs` places them last (`SMALLS`), so nothing else moves. `J` goes by them
+after the roadside sites.
 
 ### The sky
 

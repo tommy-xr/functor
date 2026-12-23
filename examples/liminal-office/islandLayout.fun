@@ -452,6 +452,27 @@ let roads = [
   { name: "lot-4", half: 1.5, bulb: 0.0, leans: [[3.0, -0.017, -0.018, -0.018, -0.018, -0.017], [4.0, -0.027, -0.027, -0.028, -0.027, -0.027], [5.0, -0.013, -0.013, -0.013, -0.013, -0.013]], points: [v(-219.43, 15.158, 745.76), v(-223.35, 15.128, 746.56), v(-227.27, 15.098, 747.37), v(-231.19, 15.068, 748.18)] },
   { name: "lot-5", half: 1.5, bulb: 0.0, leans: [[0.0, -0.019, 0.0, 0.0, 0.009, 0.0], [4.0, -0.013, -0.013, -0.013, -0.013, -0.013]], points: [v(-223.08, 15.113, 762.44), v(-226.31, 15.098, 760.07), v(-229.53, 15.083, 757.7), v(-232.75, 15.068, 755.33)] },
 ]
+// The small buildings (outbuildings.fun), placed as the sites are.
+let outbuildings = [
+  { name: "island-booth-0", kind: "booth", x: 406.723, y: 16.453, z: 103.917, yaw: 129.964 },
+  { name: "island-units-0", kind: "units", x: -461.481, y: 16.732, z: 699.349, yaw: 329.671 },
+  { name: "island-shed-0", kind: "shed", x: 623.974, y: 7.535, z: 302.867, yaw: 94.541 },
+  { name: "island-garage-0", kind: "garage", x: 513.549, y: 14.67, z: 197.917, yaw: 142.793 },
+  { name: "island-pump-0", kind: "pump", x: -244.961, y: 16.524, z: 869.266, yaw: 120.219 },
+  { name: "island-photos-0", kind: "photos", x: 121.119, y: 18.297, z: 184.889, yaw: 347.893 },
+  { name: "island-shed-1", kind: "shed", x: -767.181, y: 7.633, z: 257.52, yaw: 283.887 },
+  { name: "island-booth-1", kind: "booth", x: 366.137, y: 11.688, z: 976.897, yaw: 62.942 },
+  { name: "island-units-1", kind: "units", x: -183.011, y: 15.858, z: -94.842, yaw: 187.891 },
+  { name: "island-pump-1", kind: "pump", x: 427.504, y: 12.757, z: 921.309, yaw: 53.557 },
+  { name: "island-shed-2", kind: "shed", x: 609.637, y: 9.97, z: 670.905, yaw: 69.548 },
+  { name: "island-garage-1", kind: "garage", x: 127.506, y: 16.982, z: 36.649, yaw: 123.811 },
+  { name: "island-booth-2", kind: "booth", x: -707.174, y: 10.853, z: 130.978, yaw: 264.218 },
+  { name: "island-photos-1", kind: "photos", x: 305.634, y: 9.33, z: 1111.789, yaw: 65.42 },
+  { name: "island-shed-3", kind: "shed", x: -685.04, y: 11.41, z: 578.403, yaw: 307.905 },
+  { name: "island-pump-2", kind: "pump", x: -712.47, y: 9.665, z: 10.291, yaw: 247.689 },
+  { name: "island-units-2", kind: "units", x: -402.771, y: 17.238, z: 758.078, yaw: 104.668 },
+  { name: "island-booth-3", kind: "booth", x: 194.013, y: 14.5, z: 1074.958, yaw: 353.172 },
+]
 let light = {
   day: { ambient: { r: 0.7, g: 0.72, b: 0.78 }, sun: { r: 1.0, g: 0.94, b: 0.82 }, intensity: 1.5, direction: { x: 0.42, y: -0.87, z: 0.27 } },
   night: { ambient: { r: 0.09, g: 0.08, b: 0.14 }, sun: { r: 0.35, g: 0.38, b: 0.55 }, intensity: 0.6, direction: { x: 0.3, y: -0.8, z: 0.5 } },
