@@ -74,6 +74,11 @@ pub struct Layout {
     /// The pane views open in by default; a pane of `root` exactly when
     /// there is one.
     pub focus: Option<u64>,
+    /// The game fills the main window in front of the panes, which stay as
+    /// they are behind it. Never set when there is nothing behind: a lone
+    /// Game tab fills the window anyway.
+    #[serde(default)]
+    pub home: bool,
     /// Where the game view shows. Absent from layouts saved before it
     /// existed, which load as a pane.
     #[serde(default)]
@@ -301,6 +306,11 @@ pub enum LayoutOp {
     Focus {
         pane: u64,
     },
+    /// Back to the game, from wherever it shows: in front of the panes
+    /// ([`Layout::home`]). On a headset, only its tab shows.
+    Home,
+    /// Back to the panes behind the game.
+    ShowPanes,
     Resize {
         split: u64,
         ratio: u16,
@@ -388,6 +398,7 @@ impl Layout {
                 active: 0,
             })),
             focus: Some(1),
+            home: false,
             game: GamePlacement::default(),
             agent: AgentLayout::default(),
             windows: Vec::new(),
@@ -454,6 +465,13 @@ impl Layout {
                     self.game.placement = Placement::Pane;
                     self.game.dock = None;
                 }
+                if self.home && view == View::Game {
+                    return Ok(false);
+                }
+                if target == Target::Side {
+                    self.leave_home();
+                }
+                self.home = false;
                 self.open(view, target);
             }
             LayoutOp::Move { view, pane, index } => self.move_view(&view, pane, index),
@@ -463,7 +481,10 @@ impl Layout {
                 }
             }
             LayoutOp::ClosePane { pane } => self.remove_pane(pane),
+            LayoutOp::Home => self.go_home(),
+            LayoutOp::ShowPanes => self.home = false,
             LayoutOp::Split { pane, direction } => {
+                self.leave_home();
                 if let Some(new) = self.split(pane, direction) {
                     self.focus = Some(new);
                 }
@@ -494,6 +515,7 @@ impl Layout {
                 if let Some(before) = self.agent.restore.take() {
                     self.root = before.root;
                     self.focus = before.focus;
+                    self.home = before.home;
                     // The user's windows as they were, where they are now.
                     let mut windows = before.windows;
                     for w in &mut windows {
@@ -515,6 +537,7 @@ impl Layout {
             }
             LayoutOp::AgentArranges { on } => self.agent.arranges = on,
             LayoutOp::PopOut { pane } => {
+                self.leave_home();
                 let popped = self.panes().into_iter().find(|p| p.id == pane).cloned();
                 if let Some(popped) = popped.filter(|p| !p.tabs.is_empty()) {
                     let home = self.neighbour(pane);
@@ -631,9 +654,12 @@ impl Layout {
         }
         self.game.mini.width = self.game.mini.width.clamp(MINI_MIN, MINI_MAX);
         let panes = self.panes();
+        let behind = panes.iter().any(|p| p.tabs != [View::Game]);
+        let game = panes.iter().any(|p| p.tabs.contains(&View::Game));
         if !panes.iter().any(|p| Some(p.id) == self.focus) {
             self.focus = panes.first().map(|p| p.id);
         }
+        self.home &= game && behind && self.game.placement == Placement::Pane;
         // The agent's marks name open tabs only; a snapshot that is the
         // layout again has nothing left to restore.
         let mut tabs = std::mem::take(&mut self.agent.tabs);
@@ -644,7 +670,7 @@ impl Layout {
             before.agent = AgentLayout::default();
             before.normalize();
             let windows = before.windows.iter().map(|w| &w.pane);
-            if (&before.root, before.focus) == (&self.root, self.focus)
+            if (&before.root, before.focus, before.home) == (&self.root, self.focus, self.home)
                 && windows.eq(self.windows.iter().map(|w| &w.pane))
             {
                 self.agent.restore = None;
@@ -671,6 +697,9 @@ impl Layout {
         if *view == View::Game && !self.game.placement.tabbed() {
             return Ok(Placed::GameElsewhere(self.game.placement));
         }
+        if self.home && *view == View::Game {
+            return Ok(Placed::InView);
+        }
         let found = self.find(view);
         if found.is_none() {
             valid(view)?;
@@ -682,6 +711,7 @@ impl Layout {
             self.agent.restore = Some(Box::new(before));
             self.agent.restore_run = Some(run);
         }
+        self.leave_home();
         let user = self.focus;
         let placed = match found {
             Some((pane, i)) if Some(pane) != user => {
@@ -777,6 +807,47 @@ impl Layout {
         p.tabs.push(view);
         let last = p.tabs.len() - 1;
         self.show(pane, last);
+    }
+
+    /// [`LayoutOp::Home`]. Each pane keeps the tab it shows, so they come
+    /// back as they were.
+    fn go_home(&mut self) {
+        if self.game.placement == Placement::Headset {
+            return self.open(View::Game, Target::Focused);
+        }
+        let focus = self.focus;
+        let shown: Vec<(u64, View)> = self
+            .panes()
+            .into_iter()
+            .filter_map(|p| Some((p.id, p.tabs.get(p.active)?.clone())))
+            .collect();
+        if !self.game.placement.tabbed() {
+            self.place(Placement::Pane, None);
+        }
+        let found = self.find(&View::Game);
+        if !found.is_some_and(|(pane, _)| self.in_main(pane)) {
+            // Out of its pane's own window.
+            if let Some((pane, i)) = found {
+                self.take_tab(pane, i);
+            }
+            self.open(View::Game, Target::Focused);
+        }
+        for (pane, view) in shown {
+            if let Some((_, i)) = self.find(&view) {
+                self.pane_mut(pane).expect("still open").active = i;
+            }
+        }
+        self.focus = focus.or(self.focus);
+        self.home = true;
+    }
+
+    /// The panes come forward with the game still in sight, for what opens
+    /// beside it.
+    fn leave_home(&mut self) {
+        if std::mem::take(&mut self.home) {
+            let (pane, i) = self.find(&View::Game).expect("home has the Game tab");
+            self.show(pane, i);
+        }
     }
 
     /// Leaving a pane, `normalize` takes the Game tab out; coming back, it
@@ -1033,6 +1104,7 @@ mod tests {
         Layout {
             root: Some(root),
             focus: Some(focus),
+            home: false,
             game: GamePlacement::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -1161,6 +1233,7 @@ mod tests {
             let mut l = Layout {
                 root: None,
                 focus: None,
+                home: false,
                 game: GamePlacement::default(),
                 agent: Default::default(),
                 windows: Vec::new(),
@@ -1416,6 +1489,7 @@ mod tests {
             Layout {
                 root: None,
                 focus: None,
+                home: false,
                 game: GamePlacement::default(),
                 agent: Default::default(),
                 windows: Vec::new(),
@@ -1519,6 +1593,7 @@ mod tests {
                 second: Box::new(pane(2, &[View::Game, file("a"), file("b")], 0)),
             }),
             focus: Some(42),
+            home: false,
             game: GamePlacement::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -1535,6 +1610,7 @@ mod tests {
                     second: Box::new(pane(2, &[file("b")], 0)),
                 }),
                 focus: Some(1),
+                home: false,
                 game: GamePlacement::default(),
                 agent: Default::default(),
                 windows: Vec::new(),
@@ -1545,6 +1621,7 @@ mod tests {
         let mut empty = Layout {
             root: None,
             focus: Some(1),
+            home: false,
             game: GamePlacement::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -2092,6 +2169,7 @@ mod tests {
         let mut l = Layout {
             root: None,
             focus: None,
+            home: false,
             game: GamePlacement::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -2379,5 +2457,103 @@ mod tests {
         assert_eq!(serde_json::from_str::<Layout>(&json).unwrap(), l);
         // A frame for a window that is gone changes nothing.
         assert!(!apply(&mut l, LayoutOp::SetFrame { window: 7, frame: Frame { x: 0, y: 0, width: 1, height: 1 } }));
+    }
+
+    /// Two panes, a.fun in front of the game in the first, b.fun focused.
+    fn behind() -> Layout {
+        let first = pane(1, &[View::Game, file("a.fun")], 1);
+        layout(split(3, Direction::Right, first, pane(2, &[file("b.fun")], 0)), 2)
+    }
+
+    #[test]
+    fn home_puts_the_game_over_the_panes_and_show_panes_brings_them_back() {
+        let mut l = behind();
+        assert!(apply(&mut l, LayoutOp::Home));
+        assert_eq!(l, Layout { home: true, ..behind() });
+        assert!(!apply(&mut l, LayoutOp::Home));
+        assert!(!apply(&mut l, open(View::Game, Target::Side)));
+        let json = serde_json::to_string(&l).unwrap();
+        assert_eq!(serde_json::from_str::<Layout>(&json).unwrap(), l);
+        assert!(apply(&mut l, LayoutOp::ShowPanes));
+        assert_eq!(l, behind());
+    }
+
+    #[test]
+    fn home_is_only_over_something() {
+        let mut l = Layout::initial();
+        assert!(!apply(&mut l, LayoutOp::Home));
+        let mut l = behind();
+        apply(&mut l, LayoutOp::Home);
+        apply(&mut l, LayoutOp::Close { view: file("a.fun") });
+        assert!(l.home);
+        apply(&mut l, LayoutOp::Close { view: file("b.fun") });
+        assert_eq!((l.home, l.panes().len()), (false, 1));
+    }
+
+    #[test]
+    fn home_brings_the_game_back_from_wherever_it_shows() {
+        // From Mini and its own window, the panes stay as they were.
+        for placement in [Placement::Mini, Placement::Window] {
+            let mut l = behind();
+            apply(&mut l, place(placement));
+            assert!(apply(&mut l, LayoutOp::Home));
+            assert_eq!(l, Layout { home: true, ..behind() });
+        }
+        // From a pane's own window, the other tabs staying there.
+        let mut l = behind();
+        apply(&mut l, LayoutOp::PopOut { pane: 1 });
+        assert!(apply(&mut l, LayoutOp::Home));
+        assert_eq!(l.windows[0].pane.tabs, vec![file("a.fun")]);
+        assert_eq!(l.panes()[0].tabs, vec![file("b.fun"), View::Game]);
+        assert_eq!((l.panes()[0].active, l.home), (0, true));
+        // With every tab closed.
+        let mut l = Layout::initial();
+        apply(&mut l, LayoutOp::Close { view: View::Game });
+        assert!(apply(&mut l, LayoutOp::Home));
+        assert_eq!(l.panes()[0].tabs, vec![View::Game]);
+        // On a headset, its tab.
+        let mut l = behind();
+        apply(&mut l, LayoutOp::PlaceOnHeadset { device: "q3".into() });
+        assert!(apply(&mut l, LayoutOp::Home));
+        assert_eq!((l.focus, l.panes()[0].active, l.home), (Some(1), 0, false));
+    }
+
+    #[test]
+    fn what_opens_from_home_brings_the_panes_forward() {
+        let home = || Layout { home: true, ..behind() };
+        // In front of what its pane showed.
+        let mut l = home();
+        apply(&mut l, open(file("c.fun"), Target::Focused));
+        assert_eq!((l.home, l.find(&file("c.fun"))), (false, Some((2, 1))));
+        // Beside the game, which stays in sight.
+        for op in [
+            open(file("c.fun"), Target::Side),
+            LayoutOp::Split { pane: 1, direction: Direction::Down },
+        ] {
+            let mut l = home();
+            apply(&mut l, op);
+            assert_eq!((l.home, l.panes()[0].active), (false, 0));
+        }
+        // Popped out, the pane shows the game too.
+        let mut l = home();
+        apply(&mut l, LayoutOp::PopOut { pane: 1 });
+        assert_eq!((l.home, l.windows[0].pane.active), (false, 0));
+        // The user's own moves behind it leave the game in front.
+        let mut l = home();
+        apply(&mut l, LayoutOp::Focus { pane: 1 });
+        assert!(l.home);
+        apply(&mut l, place(Placement::Mini));
+        assert!(!l.home);
+    }
+
+    #[test]
+    fn the_agent_opens_beside_the_game_at_home_and_restoring_goes_back() {
+        let mut l = Layout { home: true, ..behind() };
+        assert_eq!(l.agent_show(&View::Game, false, [1, 0], ok), Ok(Placed::InView));
+        assert!(l.home && l.agent.restore.is_none());
+        l.agent_show(&file("c.fun"), false, [1, 0], ok).unwrap();
+        assert_eq!((l.home, l.panes()[0].active), (false, 0));
+        apply(&mut l, LayoutOp::Restore);
+        assert_eq!(l, Layout { home: true, ..behind() });
     }
 }

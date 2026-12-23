@@ -74,7 +74,7 @@ async function conversation(browser, width, height) {
     else await expect(log).toContainText("Ask the agent for a change");
     // The game opens on its own (D37), so the agent sees it running.
     await expect(dock.locator(".chips > li")).toHaveText(
-      ["examples/counter", FUNCTOR ? "Game running" : /Game running|No game running/, "Game tab"],
+      ["examples/counter", FUNCTOR ? "Game running" : /Game running|No game running/, "Game"],
       { timeout: 60_000 },
     );
     await expect(send).toBeDisabled();

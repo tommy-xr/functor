@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Layout, Task, View } from "./generated/protocol";
-import { agentTabs, clampLines, gameFirst, isTyping, keysFor, panesOf, poppedPane, shortcutFor, shortcutHelp, tabTitles, viewKey, wantedWindows, windowPanes } from "./layout-model.ts";
+import type { Layout, Placement, Task, View } from "./generated/protocol";
+import { agentTabs, awayFromGame, clampLines, homePane, isTyping, keysFor, panesOf, poppedPane, shortcutFor, shortcutHelp, tabTitles, viewKey, wantedWindows, windowPanes } from "./layout-model.ts";
 
 const file = (path: string): View => ({ kind: "file", path });
 
@@ -44,17 +44,24 @@ test("panes in order", () => {
   assert.deepEqual(panesOf(null), []);
 });
 
-test("the game fills the window while one pane shows it alone", () => {
-  const pane = (tabs: View[], active = 0) => ({ kind: "pane" as const, id: 1, tabs, active });
-  const layout = (root: Layout["root"], placement: "pane" | "mini" = "pane") => ({ root, focus: 1, game: { placement } }) as Layout;
-  assert.equal(gameFirst(layout(pane([{ kind: "game" }]))), true);
-  // Other tabs may wait behind it.
-  assert.equal(gameFirst(layout(pane([file("a.fun"), { kind: "game" }], 1))), true);
-  assert.equal(gameFirst(layout(pane([file("a.fun"), { kind: "game" }]))), false);
-  assert.equal(gameFirst(layout(pane([{ kind: "game" }]), "mini")), false);
-  const split = { kind: "split" as const, id: 2, direction: "right" as const, ratio: 500, first: pane([{ kind: "game" }]), second: pane([]) };
-  assert.equal(gameFirst(layout(split)), false);
-  assert.equal(gameFirst(null), false);
+test("the game fills the window alone or in front of the panes, and is away otherwise", () => {
+  const game: View = { kind: "game" };
+  const pane = (tabs: View[], active = 0, id = 1) => ({ kind: "pane" as const, id, tabs, active });
+  const layout = (root: Layout["root"], placement: Placement = "pane", home = false) => ({ root, focus: 1, home, game: { placement } }) as Layout;
+  /** The home pane's id, and whether the game is away. */
+  const at = (l: Layout | null) => [homePane(l)?.id, awayFromGame(l)];
+  assert.deepEqual(at(layout(pane([game]))), [1, false]);
+  assert.deepEqual(at(layout(pane([game, file("a.fun")]))), [undefined, true]);
+  const split = { kind: "split" as const, id: 3, direction: "right" as const, ratio: 500, first: pane([file("a.fun")]), second: pane([game, file("b.fun")], 1, 2) };
+  assert.deepEqual(at(layout(split, "pane", true)), [2, false]);
+  assert.deepEqual(at(layout(split)), [undefined, true]);
+  assert.deepEqual(at(layout(pane([file("a.fun")]), "mini")), [undefined, true]);
+  assert.deepEqual(at(layout(pane([file("a.fun")]))), [undefined, true]);
+  assert.deepEqual(at(layout(null)), [undefined, true]);
+  // On a headset the Game tab is as near as it gets.
+  assert.deepEqual(at(layout(pane([game]), "headset")), [undefined, false]);
+  assert.deepEqual(at(layout(pane([game, file("a.fun")], 1), "headset")), [undefined, true]);
+  assert.deepEqual(at(null), [undefined, false]);
 });
 
 const keys = (code: string, mods: Partial<Record<"altKey" | "ctrlKey" | "metaKey" | "shiftKey", boolean>> = {}) => ({

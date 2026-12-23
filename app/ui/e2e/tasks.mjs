@@ -14,8 +14,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import {
-  openView,
   ROOT,
+  gameHome,
+  openView,
   reopen,
   requireBuilt,
   shot,
@@ -80,7 +81,7 @@ async function tasksView(browser, width, height) {
       token: server.token,
     });
     await reopen(page, server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
   };
   // From the pane's "New task", which puts the composer in new-task mode.
   const ask = async (text) => {
@@ -94,7 +95,7 @@ async function tasksView(browser, width, height) {
   };
   try {
     await page.goto(server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
     // An empty list says what will be here.
     await openView(page, "Tasks");
     await expect(pane.getByTestId("tasks-empty")).toContainText("No tasks yet");

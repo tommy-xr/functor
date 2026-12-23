@@ -25,6 +25,7 @@ import { DEFAULT_ASPECT, isLeft, isTop, miniKey, miniRect, nearestCorner, resize
 import {
   agentTabs,
   focusedPane,
+  homePane,
   isTyping,
   STACK_WIDTH,
   placementOf,
@@ -134,6 +135,7 @@ export function Canvas(props: CanvasProps) {
     return () => document.removeEventListener("focusin", track);
   }, []);
   const placement = placementOf(layout);
+  const home = homePane(layout);
   const highlight = state?.highlight?.project === state?.active ? (state?.highlight ?? null) : null;
   const ctx: Ctx = { ...props, op, titles, focus: layout?.focus ?? null, placement, refocus, agentTabs: agentTabs(layout), highlight, inWindow };
   if (inWindow) {
@@ -161,7 +163,7 @@ export function Canvas(props: CanvasProps) {
       {layout && layout.windows.length > 0 && <WindowsBar ctx={ctx} panes={windowPanes(layout)} />}
       <GameHost state={state} online={props.online} send={send}>
         <div className="canvas-body">
-          {layout?.root ? <NodeView key={nodeId(layout.root)} node={layout.root} ctx={ctx} /> : <EmptyCanvas ctx={ctx} />}
+          {home ? <HomeView pane={home} ctx={ctx} /> : layout?.root ? <NodeView key={nodeId(layout.root)} node={layout.root} ctx={ctx} /> : <EmptyCanvas ctx={ctx} />}
         </div>
         {/* Keyed by project, so a preview never carries over to another. */}
         {placement === "mini" && layout && <MiniGame key={state?.active} ctx={ctx} game={layout.game} canvas={main} />}
@@ -273,8 +275,14 @@ function useShortcuts(
     const run = (action: Shortcut) => {
       const layout = live.current;
       const panes = panesOf(layout);
-      const pane = focusedPane(layout);
-      if (!pane) return;
+      const home = homePane(layout);
+      if (action === "home") {
+        if (!home || layout?.home) refocus(op({ type: home ? "show_panes" : "home" }));
+        return;
+      }
+      const pane = home ?? focusedPane(layout);
+      // Behind the game, tabs are left as they are.
+      if (!pane || (home && action !== "split_right")) return;
       const step = action === "next_tab" ? 1 : action === "previous_tab" ? -1 : 0;
       let sent: boolean;
       if (step && pane.tabs.length > 1) {
@@ -451,6 +459,21 @@ function SplitView({ split, ctx }: { split: SplitNode; ctx: Ctx }) {
         <NodeView key={nodeId(split.second)} node={split.second} ctx={ctx} />
       </div>
     </div>
+  );
+}
+
+/** The game filling the window: its picture, with Start or Stop and the View menu over it. */
+function HomeView({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
+  return (
+    <section className="pane-box" data-pane={pane.id} aria-label="Game">
+      <div className="pane-bar">
+        <StartStopGame ctx={ctx} />
+        <HomeMenu pane={pane} ctx={ctx} />
+      </div>
+      <div className="pane-body">
+        <GameSlot />
+      </div>
+    </section>
   );
 }
 
@@ -731,7 +754,7 @@ function StartStopGame({ ctx, compact = false }: { ctx: Ctx; compact?: boolean }
 
 const PLACEMENTS: { placement: Exclude<Placement, "headset">; label: string; title: string }[] = [
   { placement: "pane", label: "Pane", title: "Show the game in a pane" },
-  { placement: "mini", label: "Mini", title: "Float the game over the canvas" },
+  { placement: "mini", label: "Mini", title: "Float the game over the other views" },
   { placement: "window", label: "Own window", title: "Run the game in its own window (restarts a running game)" },
 ];
 
@@ -984,8 +1007,6 @@ function PaneActions({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
 /** "Open a view here": a menu of `offers`, then "Reset layout". */
 function ViewMenu({ ctx, pane }: { ctx: Ctx; pane: Pane }) {
   const { open, setOpen, ref: menu, onKeyDown } = useMenu();
-  const layout = ctx.state?.active ? ctx.state.layouts[ctx.state.active] : undefined;
-  const arranges = layout?.agent.arranges ?? true;
   const pick = (op: LayoutOp) => {
     setOpen(false);
     ctx.refocus(ctx.op(op));
@@ -1021,21 +1042,96 @@ function ViewMenu({ ctx, pane }: { ctx: Ctx; pane: Pane }) {
           <button type="button" role="menuitem" onClick={() => pick({ type: "reset" })}>
             <span className="menu-title">Reset layout</span>
           </button>
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={arranges}
-            title="When on, the agent can open views beside yours and its walkthroughs open when a run ends"
-            onClick={() => pick({ type: "agent_arranges", on: !arranges })}
-          >
-            <span className="menu-check" aria-hidden="true">
-              {arranges ? "✓" : ""}
-            </span>
-            <span className="menu-title">Let the agent arrange views</span>
-          </button>
+          <AgentArranges ctx={ctx} pick={pick} />
           <p className="menu-help">{shortcutHelp(PLATFORM)}</p>
         </div>
       )}
+    </div>
+  );
+}
+
+/** The menu's switch for the agent's own views (D25). */
+function AgentArranges({ ctx, pick }: { ctx: Ctx; pick: (op: LayoutOp) => void }) {
+  const layout = ctx.state?.active ? ctx.state.layouts[ctx.state.active] : undefined;
+  const on = layout?.agent.arranges ?? true;
+  return (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={on}
+      title="When on, the agent can open views beside yours and its walkthroughs open when a run ends"
+      onClick={() => pick({ type: "agent_arranges", on: !on })}
+    >
+      <span className="menu-check" aria-hidden="true">
+        {on ? "✓" : ""}
+      </span>
+      <span className="menu-title">Let the agent arrange views</span>
+    </button>
+  );
+}
+
+/** "View", over the game: back to the panes behind it, another place for the game, or a pane beside it. */
+function HomeMenu({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
+  const { open, setOpen, ref: menu, onKeyDown } = useMenu();
+  const layout = ctx.state?.active ? ctx.state.layouts[ctx.state.active] : undefined;
+  const behind = panesOf(layout)
+    .flatMap((p) => p.tabs)
+    .filter((t) => t.kind !== "game")
+    .map((t) => ctx.titles.get(viewKey(t)));
+  const pick = (op: LayoutOp) => {
+    setOpen(false);
+    ctx.refocus(ctx.op(op));
+  };
+  const item = (label: string, act: () => void, more: { title?: string; keys?: string; note?: string } = {}) => (
+    <button key={label} type="button" role="menuitem" title={more.title} onClick={act}>
+      <span className="menu-title">{label}</span>
+      {more.note && <span className="menu-note">{more.note}</span>}
+      {more.keys && <kbd className="menu-keys">{more.keys}</kbd>}
+    </button>
+  );
+  return (
+    <div className="pane-actions">
+      <div className="pane-menu" ref={menu} onKeyDown={onKeyDown}>
+        <button
+          type="button"
+          className="button button-compact"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          disabled={!ctx.online}
+          onClick={() => setOpen((o) => !o)}
+        >
+          View
+        </button>
+        {open && (
+          <div className="menu menu-left" role="menu" aria-label="View">
+            {layout?.home && (
+              <>
+                {item("Show panes", () => pick({ type: "show_panes" }), { keys: keysFor("home", PLATFORM), note: behind.join(", ") })}
+                <hr className="menu-rule" />
+              </>
+            )}
+            {PLACEMENTS.filter((p) => p.placement !== "pane").map(({ placement, label, title }) =>
+              item(label, () => pick({ type: "place", placement }), { title }),
+            )}
+            {headsetChoices(ctx.state?.devices.list ?? [], null).map(({ device, label }) =>
+              item(label, () => pick({ type: "place_on_headset", device }), { title: `Run the game on ${label} (it takes the game's state there)` }),
+            )}
+            <hr className="menu-rule" />
+            {item("Split right", () => pick({ type: "split", pane: pane.id, direction: "right" }), { keys: keysFor("split_right", PLATFORM) })}
+            {item("Split down", () => pick({ type: "split", pane: pane.id, direction: "down" }))}
+            {item(
+              "Pop out",
+              () => {
+                setOpen(false);
+                popOut(pane.id, ctx.send);
+              },
+              { title: "Move the game and its controls into a window of their own" },
+            )}
+            <hr className="menu-rule" />
+            <AgentArranges ctx={ctx} pick={pick} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

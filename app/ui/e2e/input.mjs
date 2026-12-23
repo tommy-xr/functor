@@ -8,7 +8,7 @@
 // beside the game must not take the user's input (D25).
 // Needs FUNCTOR_BIN (npm run build:cli:debug).
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, RELEASE_HINT, ROOT, requireBuilt, sessionInput, startServer, stopServer, tabs, tempProject, watchErrors, watchState } from "./app.mjs";
+import { FUNCTOR, RELEASE_HINT, ROOT, fromView, requireBuilt, sessionInput, startServer, stopServer, tabs, tempProject, watchErrors, watchState } from "./app.mjs";
 
 requireBuilt();
 if (!FUNCTOR) {
@@ -69,7 +69,7 @@ async function open(browser, project, width, height, { before, ...extra } = {}) 
 /** The game view in a pane, or moved to Mini. */
 async function place(page, where) {
   if (where === "mini") {
-    await page.locator(".pane-bar").getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Mini" }).click();
+    await fromView(page, "Mini");
     await expect(page.getByTestId("mini")).toBeVisible();
     return page.getByTestId("mini").getByTestId("game-view");
   }
@@ -378,7 +378,8 @@ async function placedAway(browser) {
     await expect.poll(async () => (await sessionInput(app.state.session.status.debug_url)).held_keys).toEqual(["W"]);
     const id = app.state.session.id;
     // The tools are hidden while playing, so not with the mouse.
-    await page.locator(".pane-bar .segmented button", { hasText: "Own window" }).evaluate((b) => b.click());
+    await page.locator(".pane-menu > button").evaluate((b) => b.click());
+    await page.locator(".pane-menu [role=menuitem]", { hasText: "Own window" }).evaluate((b) => b.click());
     await expect.poll(() => app.state.session.id).toBe(id + 1);
     await page.keyboard.up("KeyW");
     expect(await inputs.take(), tag).toEqual([key("w", true), key("w", false)]);

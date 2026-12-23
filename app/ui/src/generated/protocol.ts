@@ -589,6 +589,12 @@ root: Node | null,
  */
 focus: number | null, 
 /**
+ * The game fills the main window in front of the panes, which stay as
+ * they are behind it. Never set when there is nothing behind: a lone
+ * Game tab fills the window anyway.
+ */
+home: boolean, 
+/**
  * Where the game view shows. Absent from layouts saved before it
  * existed, which load as a pane.
  */
@@ -607,7 +613,7 @@ windows: Array<PopOut>, };
  * A change to the layout. Ops naming a pane or split that is gone (another
  * window changed the layout first) change nothing.
  */
-export type LayoutOp = { "type": "open", view: View, target: Target, } | { "type": "move", view: View, pane: number, index: number, } | { "type": "close", view: View, } | { "type": "close_pane", pane: number, } | { "type": "split", pane: number, direction: Direction, } | { "type": "focus", pane: number, } | { "type": "resize", split: number, ratio: number, } | { "type": "reset" } | { "type": "place", placement: Placement, } | { "type": "place_on_headset", device: string, } | { "type": "set_mini", mini: Mini, } | { "type": "restore" } | { "type": "close_agent_tabs" } | { "type": "agent_arranges", on: boolean, } | { "type": "pop_out", pane: number, } | { "type": "dock", window: number, } | { "type": "set_frame", window: number, frame: Frame, };
+export type LayoutOp = { "type": "open", view: View, target: Target, } | { "type": "move", view: View, pane: number, index: number, } | { "type": "close", view: View, } | { "type": "close_pane", pane: number, } | { "type": "split", pane: number, direction: Direction, } | { "type": "focus", pane: number, } | { "type": "home" } | { "type": "show_panes" } | { "type": "resize", split: number, ratio: number, } | { "type": "reset" } | { "type": "place", placement: Placement, } | { "type": "place_on_headset", device: string, } | { "type": "set_mini", mini: Mini, } | { "type": "restore" } | { "type": "close_agent_tabs" } | { "type": "agent_arranges", on: boolean, } | { "type": "pop_out", pane: number, } | { "type": "dock", window: number, } | { "type": "set_frame", window: number, frame: Frame, };
 
 export type LineKind = "hunk" | "context" | "added" | "removed" | "note";
 

@@ -11,6 +11,7 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M12 2v6M12 16v6M2 12h6M16 12h6" />
     </>
   ),
+  back: <path d="M19 12H5M11 6l-6 6 6 6" />,
   plus: <path d="M12 5v14M5 12h14" />,
   mic: (
     <>

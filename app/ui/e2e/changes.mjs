@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import {
   ROOT,
+  gameHome,
   git,
   requireBuilt,
   shot,
@@ -54,7 +55,7 @@ async function review(browser, width, height) {
   const canvas = page.locator(".canvas");
   try {
     await page.goto(server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
 
     await input.fill("Start the count at ten");
     await input.press("Enter");

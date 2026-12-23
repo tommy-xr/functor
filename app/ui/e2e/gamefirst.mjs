@@ -5,7 +5,7 @@
 //
 // APP_UI_SHOTS=<dir> saves each state.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, ROOT, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
+import { FUNCTOR, ROOT, fromView, gameHome, reopen, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
 
 requireBuilt();
 if (process.env.FUNCTOR_APP_GPU !== "1" || !FUNCTOR) {
@@ -91,12 +91,65 @@ async function gameFirst(browser, width, height) {
     await page.keyboard.press("Meta+Escape");
     for (const part of [composer, transport, log, page.locator(".rail")]) await expect(part).toBeVisible();
 
-    // A file takes the canvas back, with the rail's view beside it; the game's tab fills the window again.
+    // The View menu is all on the page, over the tools.
+    await gameHome(page).click();
+    const menu = page.getByRole("menu", { name: "View" });
+    await expect(menu.getByRole("menuitem")).toHaveText(["Mini", "Own window", /^Split right/, "Split down", "Pop out"]);
+    const box = await menu.boundingBox();
+    expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, "menu on the page").toBe(true);
+    await menu.getByRole("menuitem", { name: "Pop out" }).hover();
+    await shot(page, `gamefirst-view-${width}`);
+    await page.keyboard.press("Escape");
+
+    // A file takes the canvas, with the rail's view beside it. Back to game
+    // fills the window again, the panes kept behind it as they were.
+    const back = page.getByRole("button", { name: "Back to game" });
+    const shown = () => page.locator(".pane-box [role=tab][aria-selected=true]").allTextContents();
+    await expect(back).toHaveCount(0);
     await rail.click();
     await explorer.getByRole("button", { name: "game.fun", exact: true }).click();
     await expect(page.locator(".app")).not.toHaveClass(/game-first/);
     await expect(explorer).toBeVisible();
-    await page.getByRole("tab", { name: "Game", exact: true }).click();
+    await explorer.getByRole("button", { name: "Open functor.json to the side" }).click();
+    await expect.poll(shown).toEqual(["game.fun", "functor.json"]);
+    await expect(back).toBeInViewport();
+    await shot(page, `gamefirst-files-${width}`);
+    await back.click();
+    await fills();
+    await expect(back).toHaveCount(0);
+    await gameHome(page).click();
+    await expect(menu.getByRole("menuitem").first()).toContainText("game.fun, functor.json");
+    await shot(page, `gamefirst-behind-${width}`);
+    await menu.getByRole("menuitem").first().click();
+    await expect.poll(shown).toEqual(["game.fun", "functor.json"]);
+    // The shortcut goes both ways, and nothing else reaches the panes behind.
+    await page.keyboard.press("Alt+KeyG");
+    await fills();
+    for (const key of ["Alt+KeyW", "Alt+BracketRight", "Alt+KeyO"]) await page.keyboard.press(key);
+    await page.keyboard.press("Alt+KeyG");
+    await expect.poll(shown).toEqual(["game.fun", "functor.json"]);
+    // Kept across a reload.
+    await back.click();
+    await fills();
+    await reopen(page, server.url);
+    await fills();
+
+    // From Mini, a split and its own window.
+    await fromView(page, "Mini");
+    await expect(page.getByTestId("mini")).toBeVisible();
+    await expect.poll(shown).toEqual(["game.fun", "functor.json"]);
+    await back.click();
+    await fills();
+    await fromView(page, "Split right");
+    await expect.poll(shown).toEqual(["Game", "functor.json"]);
+    await expect(page.locator(".pane-box")).toHaveCount(3);
+    await back.click();
+    await fills();
+    await fromView(page, "Own window");
+    await expect(page.getByTestId("game-note")).toBeVisible();
+    await back.click();
+    await expect(page.getByTestId("game-note")).toHaveCount(0);
+    await expect(transport.getByRole("button", { name: "Play" })).toBeVisible({ timeout: 60_000 });
     await fills();
 
     // Too narrow to float anything: one column, a rail view always in it.

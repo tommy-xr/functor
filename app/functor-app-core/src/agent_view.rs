@@ -179,7 +179,15 @@ pub fn app_context(state: &AppState, project: &str) -> AppContext {
         shown: p.tabs.get(p.active).cloned(),
         focused: layout.focus == Some(p.id),
     };
-    let panes = layout.panes().into_iter().map(pane).collect();
+    let mut panes: Vec<PaneContext> = layout.panes().into_iter().map(pane).collect();
+    // Behind the game, the other tabs are as good as in its pane.
+    if layout.home {
+        panes = vec![PaneContext {
+            tabs: panes.into_iter().flat_map(|p| p.tabs).collect(),
+            shown: Some(View::Game),
+            focused: true,
+        }];
+    }
     let windows = layout.windows.iter().map(|w| pane(&w.pane)).collect();
     AppContext {
         project: project.to_string(),

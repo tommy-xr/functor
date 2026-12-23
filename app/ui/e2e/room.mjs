@@ -10,7 +10,7 @@
 // APP_UI_SHOTS=<dir> saves stills of the subagent, the bar after the first
 // run, and the amber and red bars, at both widths.
 import { chromium, expect } from "@playwright/test";
-import { openView, ROOT, reopen, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors, watchExternal } from "./app.mjs";
+import { gameHome, openView, ROOT, reopen, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors, watchExternal } from "./app.mjs";
 
 const FIXTURES = `${ROOT}app/ui/e2e/fixtures`;
 const FIRST = "Where does the count start";
@@ -45,7 +45,7 @@ async function roomView(browser, width, height) {
   };
   try {
     await page.goto(server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
 
     // First run of the model: its usage is known, its window is not.
     await ask(FIRST);
@@ -85,7 +85,7 @@ async function roomView(browser, width, height) {
     await stopServer(server);
     server = await startServer(server.port, { dir, fakeAgent: `${FIXTURES}/room-filling.jsonl`, home: server.home, token: server.token });
     await reopen(page, server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
     await ask(AGAIN);
     await expect(bar).toHaveAttribute("data-level", "low", PHASE);
     await expect(bar).toHaveText("75%");
