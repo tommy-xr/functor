@@ -354,14 +354,18 @@ blockquote {
 }
 
 .rail button {
-  width: 44px;
-  height: 44px;
+  position: relative;
+  width: 60px;
+  height: 52px;
   border: 0;
   border-radius: var(--radius-l);
   background: transparent;
-  color: var(--faint);
+  color: var(--muted);
+  font-size: 11.5px;
   display: grid;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
 }
 
 .rail button:hover {
@@ -3488,14 +3492,10 @@ blockquote {
 
 /* Tasks pane (D12): grouped rows, each opening its task. */
 
-.rail button {
-  position: relative;
-}
-
 .rail-badge {
   position: absolute;
-  top: 4px;
-  right: 3px;
+  top: 3px;
+  right: 8px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
@@ -4898,7 +4898,7 @@ g.avatar-eyes {
 .game-first {
   --edge: 14px;
   --transport: 54px;
-  --rail: 58px;
+  --rail: 74px;
   --panel: min(340px, 34vw);
   --drawer: 270px;
   /* Where a drawer ends. */

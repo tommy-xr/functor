@@ -37,7 +37,7 @@ async function panes(browser, width, height) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   const layout = () => app.state?.layouts[PROJECT];
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
   const pane = (i) => page.locator(".pane-box").nth(i);
   const composer = page.getByLabel("Message the agent");
   // A drag scrolling the page midway loses it: at 700 px the canvas is brought into view first.
@@ -45,7 +45,7 @@ async function panes(browser, width, height) {
   let second;
   try {
     await page.goto(server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
 
     // The default: the game alone.
     await expect(gameHome(page)).toBeVisible();
@@ -139,7 +139,7 @@ async function panes(browser, width, height) {
     // A reload shows exactly this layout, from the core.
     const before = JSON.stringify(layout());
     await reopen(page, server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect.poll(() => JSON.stringify(layout())).toBe(before);
     await expect.poll(() => tabs(page)).toEqual([["functor.json", "game.fun"], ["Game"]]);
     await expect.poll(() => shown(page)).toEqual(["game.fun", "Game"]);
@@ -211,7 +211,7 @@ async function panes(browser, width, height) {
     await pane(0).getByRole("button", { name: /^Close Changes/ }).click();
     await expect(gameHome(page)).toBeVisible();
     // The last tab closed: the empty canvas offers its three ways in.
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await explorer.getByRole("button", { name: "game.fun", exact: true }).click();
     await page.getByRole("button", { name: "Close Game", exact: true }).click();
     await page.getByRole("button", { name: "Close game.fun" }).click();
