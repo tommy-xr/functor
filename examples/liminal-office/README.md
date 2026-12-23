@@ -447,8 +447,8 @@ portals. Lamps light it, bake only, one by the porch door.
   niche). Each is its own archetype and bake: the same mesh, its own
   textures and albedo. 512² per bake, about 1 MB resident each: 4.2 MB for
   both palettes, day and night.
-- **Street side** (`houseExterior.fun`): derived from the layout, so
-  another house's plan gets the same construction. Siding up to the eaves
+- **Street side** (`houseExterior.fun`): derived from the layout (but
+  the blind windows, placed for this plan). Siding up to the eaves
   and on into the gables; a pitched roof (tilted boxes, `Exterior.Slope`)
   with overhangs, rake boards, gutters, downspouts and a chimney; corner
   boards and a block foundation; every window cased, sashed and, on the

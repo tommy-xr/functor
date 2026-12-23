@@ -86,6 +86,7 @@ let roofOf = (l: Layout, look: Look, exposure: float): List<(Exterior.Slope, Fin
 // The gable ends' siding, in courses stepped up under the slopes: a course's
 // top corners hide inside the roof's thickness.
 let siding = 0.15
+let shellSiding = 0.2
 let gableEndsOf = (l: Layout, course: float): List<Exterior.Box> =>
   let f = l.footprint in
   let mid = (f.x0 + f.x1) / 2.0 in
@@ -93,7 +94,7 @@ let gableEndsOf = (l: Layout, course: float): List<Exterior.Box> =>
     let y = eaveOf(l) + k * course in
     let w = spanOf(l) - ((k + 1.0) * course - siding) / pitch in
     let top = Math.min(y + course, ridgeOf(l)) in
-    [box(mid - w, y, f.z0 - half(l), mid + w, top, f.z0), box(mid - w, y, f.z1, mid + w, top, f.z1 + half(l))])
+    if w <= 0.0 then [] else [box(mid - w, y, f.z0 - half(l), mid + w, top, f.z0), box(mid - w, y, f.z1, mid + w, top, f.z1 + half(l))])
 // The ridge's cap, a gutter along each eave, and a downspout at each corner.
 let gutterY = (l: Layout): float => eaveOf(l) - over * pitch
 let guttersOf = (l: Layout): List<Exterior.Box> =>
@@ -392,17 +393,20 @@ let streetOf = (l: Layout, look: Look): Exterior.Street =>
     shuttered |> List.concatMap((w) => slatsOf(l, w)) |> List.map((b) => (b, look.shutter)),
     balustersOf(l) |> List.map((b) => (b, look.trim)),
   ]) in
-  let finished = (gables: List<Exterior.Box>, casings: List<Exterior.Box>, shutters: List<Exterior.Box>) => List.flatten([
+  // What the house and its shell share, then what the shell has plainer.
+  let both = List.flatten([
     lawnsOf(l) |> List.map((b) => (b, lawn)),
     [(deckOf(l), deck), (chimney, brick), (ridgeCapOf(l), painted(Hours.color(look.roof))),
      (box(chimney.x0 - 0.06, chimney.y1, chimney.z0 - 0.06, chimney.x1 + 0.06, chimney.y1 + 0.1, chimney.z1 + 0.06), foundation)],
     foundationOf(l) |> List.map((b) => (b, foundation)),
-    List.append(leanEndsOf(l), gables) |> List.map((b) => (b, wall)),
-    shutters |> List.map((b) => (b, painted(look.shutter))),
-    List.flatten([casings, doorCasings(l), wallTrimOf(l), guttersOf(l),
-                  postsOf(l), postTrimOf(l), railsOf(l), picketsOf(l)]) |> List.map((b) => (b, trim)),
+    leanEndsOf(l) |> List.map((b) => (b, wall)),
+    List.flatten([doorCasings(l), wallTrimOf(l), guttersOf(l), postsOf(l), postTrimOf(l), railsOf(l), picketsOf(l)]) |> List.map((b) => (b, trim)),
   ]) in
-  let own = finished(gableEndsOf(l, siding), lights |> List.concatMap((w) => casingOf(l, w)), shuttered |> List.concatMap((w) => shuttersOf(l, w))) in
+  let dressed = (gables: List<Exterior.Box>, shutters: List<Exterior.Box>, casings: List<Exterior.Box>) => List.flatten([
+    both, gables |> List.map((b) => (b, wall)), shutters |> List.map((b) => (b, painted(look.shutter))), casings |> List.map((b) => (b, trim))]) in
+  let own = dressed(gableEndsOf(l, siding), shuttered |> List.concatMap((w) => shuttersOf(l, w)), lights |> List.concatMap((w) => casingOf(l, w))) in
+  let plainer = dressed(gableEndsOf(l, shellSiding), shuttered |> List.concatMap((w) => shellShuttersOf(l, w)), List.flatten([
+    lights |> List.concatMap((w) => shellCasingOf(l, w)), List.append(blinds, [attic]) |> List.concatMap((w) => shellSashOf(l, w, 0.035))])) in
   let slopesAt = (e: float) => List.flatten([roofOf(l, look, e), [(leanOf(l), painted(Hours.color(look.roof)))], leanCoursesOf(l, look, e)]) in
   let slopes = slopesAt(exposure) in
   let skinned = List.flatten([[(base.apronBox, Exterior.apronPaving)], own, base.facadeBoxes |> List.map((b) => (b, wall))]) in
@@ -418,6 +422,7 @@ let streetOf = (l: Layout, look: Look): Exterior.Street =>
     lampShades: shades |> List.map(Exterior.slabOf) |> Scene.group,
     siding: look.trim,
     extraBoxes: extra,
-    extraSkinned: finished(gableEndsOf(l, 2.0 * siding), List.append(lights |> List.concatMap((w) => shellCasingOf(l, w)), List.append(blinds, [attic]) |> List.concatMap((w) => shellSashOf(l, w, 0.035))), shuttered |> List.concatMap((w) => shellShuttersOf(l, w))),
+    extraSkinned: plainer,
     shellTrim: shellSashesOf(l) |> List.map((b) => (b, trim)),
-    slopes: slopesAt(2.0 * exposure) }
+    slopes: slopes,
+    shellSlopes: slopesAt(2.0 * exposure) }

@@ -250,8 +250,10 @@ let look = (active: List<float>): Shells.Look => { town: Block.suburbTown, activ
 expect List.length(Shells.idleOf(look([1.0]))) == 11.0
 let suburbParts = List.nth(Block.suburbTown, Shells.parts) |> Option.defaultValue([])
 // Thin enough to draw eleven of: full trim is over 700 boxes.
-expect List.length(street.extraSkinned) + List.length(street.slopes) < 400.0
-expect List.length(suburbParts) == 12.0 && (suburbParts |> List.all((p) => List.length(List.flatten(p.skinned)) > List.length(street.extraSkinned) + List.length(street.slopes)))
+expect List.length(street.extraSkinned) + List.length(street.shellSlopes) < 400.0
+expect List.length(street.slopes) > List.length(street.shellSlopes)
+expect [HouseExterior.siding, HouseExterior.shellSiding] |> List.all((course) => HouseExterior.gableEndsOf(l, course) |> List.all((b) => b.x0 < b.x1))
+expect List.length(suburbParts) == 12.0 && (suburbParts |> List.all((p) => List.length(List.flatten(p.skinned)) > List.length(street.extraSkinned) + List.length(street.shellSlopes)))
 expect Scene.equals(Shells.shellsOf(look([])), Shells.shellsOf(look([])))
 // Each of the suburb's views stands in the room it names: the front walk
 // (the porch's strip), the hall, living room, kitchen, landing, corridor,
