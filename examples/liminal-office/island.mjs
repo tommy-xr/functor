@@ -525,6 +525,7 @@ const SITES = [
   { name: "island-pool", kind: "pool", file: "poolrooms.fun", near: { x: -150, z: 1131, by: 10 }, relief: 7, front: 0.4, lonely: true },
   { name: "island-hospital", kind: "hospital", file: "hospital.fun", near: { x: -704, z: 608, by: 2 }, relief: 7, front: 0.4 },
   { name: "island-school", kind: "school", file: "school.fun", near: { x: 648, z: 432, by: 2 }, relief: 9, front: 0.45 },
+  { name: "island-hotel", kind: "hotel", file: "hotel.fun", near: { x: 8, z: 1128, by: 2 }, relief: 7, front: 0.4 },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or

@@ -2,7 +2,7 @@
 // (island.mjs places those). J jumps before each in turn.
 
 // By the names island.mjs gives them.
-let kinds: List<(string, Kit.Kind)> = [("station", GasStation.kind), ("drive", DriveIn.kind), ("motel", Motel.kind), ("freeway", Freeway.kind), ("refinery", Refinery.kind), ("telescope", Telescope.kind), ("needle", Needle.kind), ("pyramid", Pyramid.kind), ("memorial", Memorial.kind), ("substation", Substation.kind), ("houses", HouseTower.kind), ("homes", ShowHomes.kind), ("doors", DoorWorks.kind), ("data", DataCenter.kind), ("plant", PowerPlant.kind), ("food", FoodStore.kind), ("play", PlayPlace.kind), ("airport", Airport.kind), ("pool", Poolrooms.kind), ("hospital", Hospital.kind), ("school", School.kind)]
+let kinds: List<(string, Kit.Kind)> = [("station", GasStation.kind), ("drive", DriveIn.kind), ("motel", Motel.kind), ("freeway", Freeway.kind), ("refinery", Refinery.kind), ("telescope", Telescope.kind), ("needle", Needle.kind), ("pyramid", Pyramid.kind), ("memorial", Memorial.kind), ("substation", Substation.kind), ("houses", HouseTower.kind), ("homes", ShowHomes.kind), ("doors", DoorWorks.kind), ("data", DataCenter.kind), ("plant", PowerPlant.kind), ("food", FoodStore.kind), ("play", PlayPlace.kind), ("airport", Airport.kind), ("pool", Poolrooms.kind), ("hospital", Hospital.kind), ("school", School.kind), ("hotel", Hotel.kind)]
 let townSites = [
   { name: "gas-east", kind: "station", x: 80.0, y: Exterior.street, z: -12.0, yaw: 90.0 },
   { name: "drive-north", kind: "drive", x: -12.0, y: Exterior.street, z: 92.0, yaw: 0.0 },
@@ -25,6 +25,7 @@ let townSites = [
   { name: "pool-east", kind: "pool", x: 168.0, y: Exterior.street, z: 158.0, yaw: 0.0 },
   { name: "hospital-south", kind: "hospital", x: -136.0, y: Exterior.street, z: -182.0, yaw: 180.0 },
   { name: "school-south", kind: "school", x: -190.0, y: Exterior.street, z: -182.0, yaw: 180.0 },
+  { name: "hotel-west", kind: "hotel", x: -194.0, y: Exterior.street, z: -28.0, yaw: 0.0 },
 ]
 // `rows` with their kinds, raised by `lift`; one of no known kind is left out.
 let placedOf = (kinds: List<(string, Kit.Kind)>, lift: float, rows): List<Kit.Placed> => rows |> List.concatMap((s) =>

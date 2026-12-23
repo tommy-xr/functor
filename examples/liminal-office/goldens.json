@@ -512,13 +512,22 @@
     "captureAtFrame": 132
   },
   {
+    "name": "liminal-office-hotel",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "hotel.script",
+    "captureAtFrame": 138
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 140
+    "captureAtFrame": 146
   },
   {
     "name": "liminal-office-plaza-night",

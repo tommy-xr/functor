@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, on the island the small buildings, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, on the island the small buildings, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -508,6 +508,9 @@ way out under it has been bricked up.
 the door. In the classroom every chair has its back to the board, and the infants' room
 gets smaller towards the far end. In the hall they're set out for the photograph, all but
 one, and that's where the hopscotch ends.
+`hotel.fun` has your room ready. The lift can't shut for a case in its doors, so it's the
+stairs, and every landing is the fourth floor: the same corridor, with the housekeeper's
+trolley nearer each time. The fourth time, one door is open.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
@@ -540,6 +543,7 @@ node examples/liminal-office/airport.mjs
 node examples/liminal-office/poolrooms.mjs
 node examples/liminal-office/hospital.mjs
 node examples/liminal-office/school.mjs
+node examples/liminal-office/hotel.mjs
 node examples/liminal-office/pylons.mjs
 ```
 
