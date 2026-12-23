@@ -10,29 +10,14 @@
 //! cargo test -p functor-runtime-desktop --test stream -- --include-ignored
 //! ```
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The CLI next to this test binary; `None` (the test skips) before it is built.
-fn functor_bin() -> Option<PathBuf> {
-    let exe = std::env::current_exe().expect("locate test binary");
-    let target_dir = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("target/<profile>");
-    let bin = target_dir.join(if cfg!(windows) {
-        "functor.exe"
-    } else {
-        "functor"
-    });
-    bin.exists().then_some(bin).or_else(|| {
-        eprintln!("SKIPPED: build the CLI first (`cargo build --bin functor`)");
-        None
-    })
-}
+use common::functor_bin_or_skip;
 
 /// A game session on an OS-assigned debug port, killed on drop.
 struct Session {
@@ -48,7 +33,7 @@ impl Drop for Session {
 }
 
 fn launch(mode: &str) -> Option<Session> {
-    let functor = functor_bin()?;
+    let functor = functor_bin_or_skip()?;
     let primitives = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/primitives");
     let mut child = Command::new(functor)
         .args(["-d", primitives, "run", "native", mode, "--debug-port", "0"])
