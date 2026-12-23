@@ -48,6 +48,20 @@ async function point(browser, width, height) {
     await expect(layer).toHaveCount(0);
     await playing();
 
+    // Point again as the game resumes: that pause is ours to end too.
+    for (const ms of [0, 20, 40, 80]) {
+      await button.click();
+      await paused();
+      await button.evaluate((point, ms) => {
+        point.click();
+        setTimeout(() => point.click(), ms);
+      }, ms);
+      await page.waitForTimeout(500);
+      await expect(layer).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await playing();
+    }
+
     // The sky is no spot; the ground is, and the game stays put for it.
     await button.click();
     await paused();

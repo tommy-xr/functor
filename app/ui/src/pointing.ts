@@ -45,8 +45,11 @@ export function usePointing(session: string | null, transport: Transport | null,
     if (!transport?.clock) return;
     const hold = held.current;
     if (!transport.paused) {
+      // Pointed again as it resumed: now there is something to pause.
+      const again = resuming.current && picking;
       resuming.current = false;
-      if (hold && hold.frame === null) return;
+      if (again && send({ type: "transport", call: { type: "pause" } })) held.current = { frame: null };
+      if (held.current?.frame === null) return;
       // Played meanwhile: a later pause is not ours, and a moving picture takes no pin.
       held.current = null;
       setPicking(false);
@@ -65,7 +68,7 @@ export function usePointing(session: string | null, transport: Transport | null,
   const start = () => {
     if (!transport?.clock) return;
     setPicking(true);
-    if (transport.paused && !resuming.current) return;
+    if (transport.paused) return;
     if (send({ type: "transport", call: { type: "pause" } })) held.current = { frame: null };
   };
   const add = (pin: Pin) => {
