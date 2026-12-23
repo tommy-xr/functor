@@ -103,14 +103,10 @@ let skirts = columns |> List.concatMap((k) => [Kit.bar(2.0 * k.r + 0.5, v(k.x, 0
 let domes = columns |> List.map((k) => Kit.box(k.x, k.h - k.r * 0.8, k.z, 2.0 * k.r, 1.6 * k.r, 2.0 * k.r))
 // Ledges round each, their lamps left on, a ladder, and a pipe up the side.
 let ledges = columns |> List.concatMap((k) => List.range(Math.floor((k.h - 3.0) / 6.0)) |> List.map((i) => (k, 6.0 + 6.0 * i)))
-let ledgeParts = ledges |> List.concatMap((e) => let (k, y) = e in List.range(10.0) |> List.concatMap((j) =>
-  let a = 2.0 * Math.pi * j / 10.0 in
-  let out = k.r + 0.5 in
+let ledgeParts = ledges |> List.concatMap((e) => let (k, y) = e in 
   let wide = 0.66 * (k.r + 1.0) in
-  let (sx, sz) = (Math.sin(a), Math.cos(a)) in
-  [Parks.turned(k.x + out * sx, k.z + out * sz, y, y + 0.08, wide, 1.0, a),
-   Parks.turned(k.x + (k.r + 0.97) * sx, k.z + (k.r + 0.97) * sz, y + 0.95, y + 1.0, wide, 0.05, a),
-   Parks.turned(k.x + (k.r + 0.97) * sx, k.z + (k.r + 0.97) * sz, y, y + 0.95, 0.05, 0.05, a)]))
+  [(0.5, 0.0, 0.08, wide, 1.0), (0.97, 0.95, 1.0, wide, 0.05), (0.97, 0.0, 0.95, 0.05, 0.05)] |> List.concatMap((p) =>
+    let (out, y0, y1, w, d) = p in Rounds.segments(10.0, k.x, k.z, k.r + out, y + y0, y + y1, w, d)))
 let ledgeLamps = ledges |> List.concatMap((e) => let (k, y) = e in [0.4, 2.5, 4.6] |> List.map((a) =>
   Kit.box(k.x + (k.r + 0.95) * Math.sin(a + y), y + 1.35, k.z + (k.r + 0.95) * Math.cos(a + y), 0.17, 0.2, 0.17)))
 let lampPosts = ledgeLamps |> List.map((b) => Kit.box(b.x, b.y - 0.5, b.z, 0.05, 0.42, 0.05))
@@ -137,7 +133,7 @@ let gate = 3.2 // half its width
 let gatehouse = { x: 6.0, z: -13.6 }
 let armPost = Kit.box(3.6, 0.0, fenceZ + 1.2, 0.3, 1.1, 0.3)
 let hut = Kit.box(gatehouse.x, 0.0, gatehouse.z, 3.0, 2.7, 2.8)
-let fences = sides |> List.map((s) => Kit.fence(s * (size.w / 2.0 + gate) / 2.0, fenceZ, size.w / 2.0 - gate))
+let fences = Kit.gated(size, fenceZ, gate)
 let gateScene: Scene.t = Scene.group([
   Kit.painted(grey(0.34), fences |> List.concatMap((f) => f.bars)),
   Kit.clad(Finishes.splitface, c(0.50, 0.46, 0.40), [hut]), Kit.painted(grey(0.18), [Kit.box(hut.x, 2.7, hut.z, 3.7, 0.16, 3.5)]),

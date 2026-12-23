@@ -47,6 +47,9 @@ let fence = (x: float, z: float, w: float): Railing =>
       List.range(wires) |> List.map((k) => box(x + w * ((k + 0.5) / wires - 0.5), 0.1, z, 0.018, 2.1, 0.018)),
       // Wire leaning out over the top.
       [2.4, 2.55] |> List.map((y) => box(x, y, z - 0.1, w, 0.02, 0.02))]) }
+// A plot's front fence along `z`, either side of a gap `gate` to each side of its middle.
+let gated = (size: Plot, z: float, gate: float): List<Railing> =>
+  [-1.0, 1.0] |> List.map((s) => fence(s * (size.w / 2.0 + gate) / 2.0, z, size.w / 2.0 - gate))
 let shift = (x: float, y: float, z: float, b: Parks.Turned): Parks.Turned => { b with x: b.x + x, y: b.y + y, z: b.z + z }
 let painted = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
 let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))

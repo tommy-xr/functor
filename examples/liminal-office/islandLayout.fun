@@ -311,7 +311,7 @@ let siteLamps = [
   { x: 111.269, y: 2.905, z: -37.469, r: 0.35, g: 0.9, b: 1.0, intensity: 2.2, range: 34.0 },
   { x: 91.769, y: 6.705, z: -22.869, r: 1.0, g: 0.72, b: 0.4, intensity: 1.1, range: 17.0 },
   { x: 95.869, y: 2.005, z: -28.069, r: 1.0, g: 0.84, b: 0.54, intensity: 0.7, range: 8.0 },
-  { x: 90.769, y: 1.005, z: -50.469, r: 0.8, g: 0.86, b: 1.0, intensity: 1.4, range: 44.0 },
+  { x: 99.469, y: 6.005, z: -48.469, r: 0.88, g: 0.95, b: 0.82, intensity: 0.9, range: 15.0 },
 ]
 // The pylons (pylons.fun), from the one by the monolith out to the shore, each
 // on the highest ground under its feet.

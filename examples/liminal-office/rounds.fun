@@ -23,6 +23,9 @@ let run = (w: float, points: List<Vec3.t>): List<Parks.Turned> =>
   List.zip(List.drop(1.0, points), List.take(List.length(points) - 1.0, points)) |> List.map((e) => let (a, b) = e in Kit.bar(w, a, b))
 let turns = (w: float, points: List<Vec3.t>): List<Parks.Turned> =>
   points |> List.map((p) => Kit.box(Vec3.x(p), Vec3.y(p) - w / 2.0, Vec3.z(p), w * 1.03, w * 1.03, w * 1.03))
+// A ring of `n` boxes round (x, z), `r` out, each facing it: `w` along it, `d` through it.
+let segments = (n: float, x: float, z: float, r: float, y0: float, y1: float, w: float, d: float): List<Parks.Turned> =>
+  List.range(n) |> List.map((k) => let a = 2.0 * Math.pi * k / n in Parks.turned(x + r * Math.sin(a), z + r * Math.cos(a), y0, y1, w, d, a))
 // What you'd bump into of one standing at (x, z), `r` out and `h` high: four
 // boxes, an eighth of a turn apart.
 let standing = (x: float, z: float, r: float, h: float): List<Parks.Turned> =>
