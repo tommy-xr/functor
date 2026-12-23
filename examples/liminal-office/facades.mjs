@@ -172,6 +172,43 @@ const FINISHES = {
       return 0.8 + tone + 0.12 * (hash(x, y, 93) - 0.5);
     },
   },
+  // Roads and lots: worn asphalt. Pale aggregate in dark binder, broad oil and
+  // wear mottling, and hairline cracks (where a warped noise crosses its
+  // middle) that come and go, some of them tarred over.
+  asphalt: {
+    size: 512,
+    texel: (x, y, n) => {
+      const grit = hash(x, y, 101);
+      const wear = fbm(x, y, n, 3, 103, 5) - 0.5;
+      const line = Math.abs(fbm(x, y, n, 4, 107, 6) - 0.5);
+      const cracked = fbm(x, y, n, 2, 109, 3);
+      const base = 0.74 + 0.3 * wear + 0.16 * (grit - 0.5) + (grit > 0.965 ? 0.14 : 0);
+      if (cracked > 0.52 && line < 0.0035) return base * 0.5;
+      if (cracked < 0.4 && line < 0.006) return 0.5 + 0.04 * grit;
+      return base;
+    },
+  },
+  // Trees and hedges: leaf clumps, each lit from above (paler at its top
+  // edge) over the dark between them, yellower where they catch the light.
+  foliage: {
+    size: 128,
+    texel: (x, y, n) => {
+      const clump = fbm(x, y, n, 12, 111, 3);
+      const above = fbm(x, y + n - 3, n, 12, 111, 3);
+      const leaf = hash(x >> 1, y >> 1, 113);
+      const v = Math.max(0.3, Math.min(1, 0.68 + 1.0 * (clump - 0.5) + 1.8 * (clump - above) + 0.3 * (leaf - 0.5)));
+      return [v * (0.86 + 0.14 * v), v, v * 0.82];
+    },
+  },
+  // Lawns: mown turf, short blades over broad drier patches.
+  turf: {
+    size: 256,
+    texel: (x, y, n) => {
+      const dry = fbm(x, y, n, 3, 121, 4);
+      const v = 0.78 + 0.26 * (hash(x, y >> 1, 123) - 0.5) + 0.3 * (fbm(x, y, n, 32, 125, 2) - 0.5);
+      return [v * (0.94 + 0.12 * dry), v, v * (0.96 - 0.12 * dry)];
+    },
+  },
 };
 
 const gray = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));

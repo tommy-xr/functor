@@ -36,6 +36,7 @@ let paving = Finishes.on(Finishes.paving, rgb(146.0, 144.0, 138.0))
 let planterGrey = rgb(140.0, 138.0, 130.0)
 let hedgeGreens = [rgb(52.0, 74.0, 46.0), rgb(60.0, 80.0, 48.0), rgb(46.0, 68.0, 44.0)]
 let leafGreens = [rgb(58.0, 86.0, 50.0), rgb(72.0, 94.0, 54.0), rgb(50.0, 74.0, 46.0)]
+let leafy = (tint: Color.t): Finishes.Surface => Finishes.on(Finishes.foliage, tint)
 let bark = rgb(74.0, 62.0, 52.0)
 let grateDark = rgb(46.0, 46.0, 48.0)
 let steel = rgb(112.0, 114.0, 118.0)
@@ -49,7 +50,8 @@ let granite = rgb(52.0, 52.0, 56.0)
 let wire = rgb(136.0, 140.0, 140.0)
 let picketWhite = rgb(212.0, 208.0, 198.0)
 let dumpsterGreen = rgb(44.0, 72.0, 56.0)
-let asphalt = rgb(38.0, 36.0, 42.0)
+// A lot's asphalt: newer, so darker, than the streets'.
+let asphalt = Finishes.on(Finishes.asphalt, rgb(60.0, 59.0, 66.0))
 let linePaint = rgb(196.0, 196.0, 186.0)
 let stopGrey = rgb(118.0, 116.0, 110.0)
 let dirt = rgb(82.0, 74.0, 62.0)
@@ -324,23 +326,29 @@ let planter = (fr: Frame, u: float, d: float, y: float, len: float, seed: float)
   let g = pick(noise(seed), hedgeGreens) in
   let h = len / 2.0 in
   { nothing with
-    plain: [(p(0.0 - h, h, 0.0, 0.5, 0.0, 0.6), planterGrey), (p(0.05 - h, h - 0.05, 0.5, 0.82, 0.05, 0.55), g),
-            (p(0.15 - h, h - 0.15, 0.82, 0.9, 0.12, 0.48), g)],
+    plain: [(p(0.0 - h, h, 0.0, 0.5, 0.0, 0.6), planterGrey)],
+    skinned: [(p(0.05 - h, h - 0.05, 0.5, 0.82, 0.05, 0.55), leafy(g)), (p(0.15 - h, h - 0.15, 0.82, 0.9, 0.12, 0.48), leafy(g))],
     solid: [p(0.0 - h, h, 0.0, 0.9, 0.0, 0.6)] }
-// A street tree in a grate: a trunk and a canopy of clipped boxes.
+// A street tree in a grate: a trunk and a crown of leafy boxes, a core with
+// smaller ones pushed out of its sides and top by `seed`.
 let tree = (fr: Frame, u: float, d: float, y: float, seed: float): Props =>
   let p = partIn(fr, u, d, y) in
   let g = pick(noise(seed), leafGreens) in
   let k = 0.85 + 0.3 * noise(seed + 5.0) in
   { nothing with
-    plain: [(p(-0.6, 0.6, 0.0, 0.01, -0.6, 0.6), grateDark), (p(-0.09, 0.09, 0.0, 2.2 * k, -0.09, 0.09), bark),
-            (p(-1.1, 1.1, 2.0 * k, 3.1 * k, -1.1, 1.1), g), (p(-0.75, 0.75, 3.1 * k, 3.8 * k, -0.75, 0.75), g),
-            (p(-0.9, 0.3, 2.4 * k, 3.4 * k, 0.2, 1.3), g)],
+    plain: [(p(-0.6, 0.6, 0.0, 0.01, -0.6, 0.6), grateDark), (p(-0.09, 0.09, 0.0, 2.2 * k, -0.09, 0.09), bark)],
+    skinned: List.append(List.range(6.0) |> List.map((i) =>
+        // Round the core at 60° steps, each a little off in place and size.
+        let a = i * Math.pi / 3.0 + 0.6 * noise(seed + 11.0 + i) in
+        let r = 0.42 + 0.16 * noise(seed + 23.0 + i) in
+        let (cu, cd, cy) = (0.72 * Math.cos(a), 0.72 * Math.sin(a), k * (2.55 + 0.75 * noise(seed + 37.0 + i))) in
+        (p(cu - r, cu + r, cy - 0.8 * r, cy + 0.8 * r, cd - r, cd + r), leafy(pick(noise(seed + 41.0 + i), leafGreens)))),
+      [(p(-0.85, 0.85, 2.1 * k, 3.3 * k, -0.85, 0.85), leafy(g)), (p(-0.55, 0.55, 3.3 * k, 3.85 * k, -0.55, 0.55), leafy(g))]),
     solid: [p(-0.12, 0.12, 0.0, 2.2, -0.12, 0.12)] }
 // A hedge from `u0` to `u1`, its back `d` out.
 let hedge = (fr: Frame, u0: float, u1: float, d: float, y: float, seed: float): Props =>
   let b = boxIn(fr, u0, u1, y, y + 0.72, d, d + 0.55) in
-  { nothing with plain: [(b, pick(noise(seed), hedgeGreens))], solid: [b] }
+  { nothing with skinned: [(b, leafy(pick(noise(seed), hedgeGreens)))], solid: [b] }
 // A dumpster: a green bin, its lid shut.
 let dumpster = (fr: Frame, u: float, d: float, y: float): Props =>
   let p = partIn(fr, u, d, y) in
@@ -488,7 +496,7 @@ let lotOf = (lot: Lot): Props =>
   let paint = top + 0.01 in
   let last = lot.first + lot.n * lot.bay in
   joined(List.flatten([
-    [{ nothing with plain: lot.areas |> List.map((r) => (lotBox(fr, r, road, top), asphalt)) }],
+    [{ nothing with skinned: lot.areas |> List.map((r) => (lotBox(fr, r, road, top), asphalt)) }],
     lot.rows |> List.indexedMap((k, row) =>
       let stop = if row.head == row.d0 then (row.d0 + 0.5, row.d0 + 0.65) else (row.d1 - 0.65, row.d1 - 0.5) in
       let (s0, s1) = stop in
@@ -505,7 +513,7 @@ let lotOf = (lot: Lot): Props =>
     lot.islands |> List.indexedMap((k, r) =>
       let g = pick(noise(lot.seed + k * 7.0), hedgeGreens) in
       let bed = boxIn(fr, r.x0 + 0.25, r.x1 - 0.25, walk, walk + 0.55, r.z0 + 0.25, r.z1 - 0.25) in
-      { nothing with plain: [(lotBox(fr, r, road, walk), curbGrey), (bed, g)], solid: [bed] }),
+      { nothing with plain: [(lotBox(fr, r, road, walk), curbGrey)], skinned: [(bed, leafy(g))], solid: [bed] }),
     lot.poles |> List.map((e) => let (u, d) = e in
       { nothing with plain: [(boxIn(fr, u - 0.22, u + 0.22, road, road + 0.5, d - 0.22, d + 0.22), curbGrey)] }),
     lot.cart |> Option.map((e) => let (u, d) = e in cart(fr, u, d, top)) |> Option.toList,

@@ -7,7 +7,7 @@
 //      stops the walk; along the paths to the playground, where the slide's
 //      ladder stops it; and the monolith, which stops it too;
 //   3. a park and the plaza draw once per material (lit boxes, paving,
-//      globes, signs; the plaza's jets), by day and by night;
+//      foliage, turf, globes, signs; the plaza's jets), by day and by night;
 //   4. the plaza's jets move with the clock;
 //   5. R again leaves for the office's apron;
 //   6. on the island (I from the park town): the plaza stands on the
@@ -208,9 +208,9 @@ async function draws(game) {
   const gateNoon = await parkDraws(game, "park gate (view 1), noon");
   await game.hold("n", 1);
   // From the gate the park (the plaza is behind): its lit cube, paving,
-  // globes and signs. From the plaza both: its lit cube, paving, globes and
-  // jets, and the park's four.
-  check(gateNight <= 5 && gateNoon <= 5 && plazaNight <= 9 && plazaNoon <= 9 && gateNoon >= 3 && plazaNoon >= 6,
+  // foliage, turf, globes and signs. From the plaza both: its lit cube, paving,
+  // foliage, globes and jets, and the park's six.
+  check(gateNight <= 6 && gateNoon <= 6 && plazaNight <= 11 && plazaNoon <= 11 && gateNoon >= 3 && plazaNoon >= 6,
     `the parks draw once per material: from the gate ${gateNight} by night, ${gateNoon} by noon (the park); from the plaza ${plazaNight} and ${plazaNoon} (it and the park)`);
 }
 

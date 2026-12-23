@@ -48,7 +48,7 @@ let boundsOf = (q: Building.Quad): Exterior.Box =>
   Exterior.box(lo(Vec3.x) - 0.01, lo(Vec3.y), lo(Vec3.z) - 0.01, hi(Vec3.x) + 0.01, hi(Vec3.y), hi(Vec3.z) + 0.01)
 let streetLevel = (p: Streetscape.Props): List<Exterior.Box> => List.flatten([
   p.solid,
-  List.flatten([p.plain, p.fine]) |> List.map((e) => let (b, _) = e in b) |> List.filter((b) => b.y1 > Streetscape.walk + 0.02 && b.y0 < 2.5),
+  List.append(p.skinned |> List.map((e) => let (b, _) = e in b), List.flatten([p.plain, p.fine]) |> List.map((e) => let (b, _) = e in b)) |> List.filter((b) => b.y1 > Streetscape.walk + 0.02 && b.y0 < 2.5),
   p.decals |> List.filter((d) => d.kind != Streetscape.Pane) |> List.map((d) => boundsOf(d.q)) |> List.filter((b) => b.y0 < 2.5 && b.y1 > Streetscape.walk + 0.02),
 ])
 expect dressings |> List.all((e) =>
@@ -64,7 +64,13 @@ expect [officeProps, towerProps] |> List.all((p) => List.length(p.plain) + List.
 // The sidewalk: every slab and curb from the road to the walk's top, the
 // curb 15 cm above the road.
 expect Math.abs(Streetscape.walk - Streetscape.road - 0.15) < 0.0001
-expect officeProps.skinned |> List.all((e) => let (b, _) = e in b.y0 == Streetscape.road && b.y1 == Streetscape.walk)
+let finished = (f: Finishes.Finish): List<Exterior.Box> =>
+  officeProps.skinned |> List.filter((e) => let (_, s) = e in s.finish.name == f.name) |> List.map((e) => let (b, _) = e in b)
+expect finished(Finishes.paving) |> List.all((b) => b.y0 == Streetscape.road && b.y1 == Streetscape.walk)
+// Leaves stand above the walk, and a crown varies with its seed.
+expect finished(Finishes.foliage) |> List.all((b) => b.y0 >= Streetscape.walk)
+let crown = (seed: float) => Streetscape.tree({ side: Layout.South, x: 0.0, z: 0.0 }, 0.0, 0.0, 0.0, seed).skinned |> List.map((e) => let (b, _) = e in b)
+expect crown(1.0) != crown(2.0)
 // `less` keeps the area outside its cuts: a 10 × 10 less a 2 × 2 inside it.
 let area = (rs: List<Rect>): float => rs |> List.map((r) => (r.x1 - r.x0) * (r.z1 - r.z0)) |> List.sum
 expect Math.abs(area(Streetscape.less(rect(0.0, 0.0, 10.0, 10.0), [rect(4.0, 4.0, 6.0, 6.0)])) - 96.0) < 0.0001

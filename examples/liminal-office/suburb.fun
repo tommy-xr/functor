@@ -32,7 +32,6 @@ let placements: List<(string, float, float, float)> =
 // corners; the east and west runs fit between them.
 let inner = 15.0
 let outer = 21.0
-let asphalt = Color.rgb(0.17, 0.16, 0.19)
 let width = outer - inner
 let roadPieces: List<Instance.t> = outward |> List.map((u) =>
   let (ux, uz) = u in
@@ -43,9 +42,8 @@ let roadPieces: List<Instance.t> = outward |> List.map((u) =>
 // The ground reaches past the far clip from every house.
 let size = 2.0 * (front + 12.0 + Hours.farthest(Hours.streetReach) + 20.0)
 let ground = Scene.group([
-  Scene.plane() |> Scene.scaleXYZ(size, 1.0, size) |> Scene.translate(Vec3.make(0.0, Exterior.street - 0.02, 0.0))
-    |> Scene.lit(Color.rgb(0.19, 0.24, 0.16)),
-  Scene.cube() |> Scene.lit(asphalt) |> Scene.instanced(roadPieces),
+  Exterior.groundOf(Finishes.on(Finishes.turf, Color.rgb(0.26, 0.33, 0.21)), 0.0, 0.0, size),
+  Finishes.instancedBy(roadPieces |> List.map((i) => (i, Finishes.on(Finishes.asphalt, Exterior.asphaltGrey)))),
 ])
 let groundBody = Exterior.groundBodyAt("suburb-ground", 0.0, 0.0, size)
 

@@ -19,7 +19,7 @@ let rgb = Building.rgb
 let noise = Building.noise
 let box = Exterior.box
 
-let lawnGreen = rgb(84.0, 98.0, 62.0)
+let lawnGreen = Finishes.on(Finishes.turf, rgb(98.0, 114.0, 72.0))
 let rimGrey = rgb(150.0, 146.0, 136.0)
 let basinGrey = rgb(104.0, 102.0, 96.0)
 let stain = rgb(70.0, 68.0, 62.0)
@@ -375,7 +375,7 @@ let parkOf = (seed: float, wet: bool, withMonolith: bool, withLawn: bool): Conte
   let hw = parkSize.w / 2.0 in
   let hd = parkSize.d / 2.0 in
   merged(List.flatten([
-    if withLawn then [lit([(box(0.0 - hw, -0.04, 0.0 - hd, hw, 0.0, hd), lawnGreen)])] else [],
+    if withLawn then [{ none with paved: [(flat(box(0.0 - hw, -0.04, 0.0 - hd, hw, 0.0, hd)), lawnGreen)] }] else [],
     [parkHedges(seed), parkPaths,
      basin({ parkFountain with wet: wet, seed: seed }), pedestal(0.0, 0.0, 1.0),
      mulchPatch(playground), slide(7.8, 13.4), swings(14.6, 8.9), climber(15.6, 13.2),

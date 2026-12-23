@@ -75,13 +75,13 @@ let shellOf = (a: Archetypes.Archetype): Shell =>
   // The lit boxes and their colours, the same at every hour.
   { massing: massing, parapet: parapet, openings: openings, bands: bands, litBands: litBands,
     litBoxes: List.flatten([
-      [(s.canopyBox, s.siding), (s.apronBox, Exterior.apronGrey)],
+      [(s.canopyBox, s.siding)],
       bands |> List.map((b) => (b, Exterior.glass)),
       s.postBoxes |> List.map((b) => (b, Exterior.postGrey)),
       s.extraBoxes,
     ]),
     skinned: List.flatten([
-      [(massing, s.wall), (s.roofBox, Exterior.roofing)],
+      [(massing, s.wall), (s.roofBox, Exterior.roofing), (s.apronBox, Exterior.apronPaving)],
       parapet |> List.map((b) => (b, s.wall)),
       s.extraSkinned,
     ]),
