@@ -1126,7 +1126,7 @@ expect forall (x in Gen.float(-5.0, 5.0),
   input:
     step 1: tap Space
     step 3: hold Left for 2 steps
-  replay: functor -d 'my-game' test --play --replay '/tmp/…/game-3.json'</pre>
+  replay: functor -d 'my-game' test --play --replay '/tmp/…/game-3-x7Kq2a.json'</pre>
           <p>
             A step is 1/60 of a second. It plays 20 games of 30 seconds, the same ones every
             time; <code>--games 200</code> looks harder. Saves stay in memory and HTTP requests
@@ -1135,8 +1135,9 @@ expect forall (x in Gen.float(-5.0, 5.0),
             yet, or click on-screen buttons.
           </p>
           <p>
-            The last line is a command that plays the same input again. It fails until the bug is
-            fixed, then passes.
+            The last line is a command that plays the same input again, and passes once that input no
+            longer fails. Then run <code>test --play</code> again: other input may reach the same
+            bug.
           </p>
 
           <h3>Running tests</h3>

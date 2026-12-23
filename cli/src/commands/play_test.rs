@@ -1,7 +1,7 @@
 //! `functor test --play`: random play-testing over a project, headless
 //! ([`functor_runtime_common::play_test`]).
 
-use std::io::Error;
+use std::io::{Error, Write};
 use std::path::{Path, PathBuf};
 
 use functor_runtime_common::failure_gif;
@@ -59,7 +59,7 @@ pub fn execute(
     log::set_max_level(level);
     let Some(found) = found.map_err(Error::other)? else {
         info(match replay {
-            Some(_) => "the replay no longer fails".to_string(),
+            Some(_) => "this input no longer fails; `test --play` looks for others that do".to_string(),
             None => format!("{games} game(s) played: no failure"),
         });
         return Ok(());
@@ -84,7 +84,8 @@ pub fn execute(
         source_line: None,
     });
     Err(Error::other(match replay {
-        Some(_) => "the replay still fails".to_string(),
+        // Perhaps not the failure it was written for: an edit moves positions.
+        Some(_) => "the replay fails".to_string(),
         None => format!("play-testing failed in game {}", found.game),
     }))
 }
@@ -94,9 +95,13 @@ pub fn execute(
 fn save(found: &Found) -> Result<PathBuf, Error> {
     let dir = failure_gif::default_dir("play");
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("game-{}.json", found.game));
-    std::fs::write(&path, Replay::new(found).to_json())?;
-    Ok(path)
+    // A name of its own: a later run must not replace what a command replays.
+    let mut file = tempfile::Builder::new()
+        .prefix(&format!("game-{}-", found.game))
+        .suffix(".json")
+        .tempfile_in(dir)?;
+    file.write_all(Replay::new(found).to_json().as_bytes())?;
+    Ok(file.keep()?.1)
 }
 
 /// `keys Left, Right; mouse buttons Left; mouse movement`.

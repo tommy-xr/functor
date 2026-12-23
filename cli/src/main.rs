@@ -737,7 +737,10 @@ async fn run(args: &Args) -> io::Result<()> {
                     true => project.build_without_refresh(&working_directory_str, false)?,
                     false => project.build(&working_directory_str, false)?,
                 };
-                project.test(&loaded)?;
+                // A replay's exit code is about the replay alone.
+                if replay.is_none() {
+                    project.test(&loaded)?;
+                }
                 match play {
                     true => commands::play_test::execute(
                         &project,

@@ -214,8 +214,8 @@ impl Replay {
             return Err(format!("replay version {} is not {REPLAY_VERSION}", replay.version));
         }
         // A step the game never plays would be dropped without a word.
-        let steps = 1..=STEPS;
-        if let Some(act) = replay.acts.iter().find(|a| !steps.contains(&a.at) || !steps.contains(&a.hold)) {
+        let played = |a: &Act| a.at >= 1 && a.hold >= 1 && a.at <= STEPS && a.hold <= STEPS + 1 - a.at;
+        if let Some(act) = replay.acts.iter().find(|a| !played(a)) {
             return Err(format!("`{act}`: a game's steps run from 1 to {STEPS}"));
         }
         Ok(replay)
@@ -656,7 +656,7 @@ mod tests {
         let replay = Replay::new(&Found { game: 7, failure, acts });
         let text = replay.to_json();
         assert_eq!(Replay::parse(&text), Ok(replay));
-        for (from, to) in [("\"version\": 1", "\"version\": 2"), ("\"at\": 1", "\"at\": 0"), ("\"at\": 1", "\"at\": 9999"), ("Space", "Spice")] {
+        for (from, to) in [("\"version\": 1", "\"version\": 2"), ("\"at\": 1", "\"at\": 0"), ("\"at\": 1", "\"at\": 9999"), ("\"hold\": 1", "\"hold\": 1800"), ("Space", "Spice")] {
             assert!(text.contains(from));
             assert!(Replay::parse(&text.replace(from, to)).is_err(), "{to}");
         }

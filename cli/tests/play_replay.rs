@@ -18,6 +18,9 @@ fn test_play(dir: &Path, args: &[&str]) -> (bool, String) {
         .current_dir(dir)
         .args(["-d", "game", "test", "--play"])
         .args(args)
+        // Replay files land here (`TMP` on Windows).
+        .env("TMPDIR", dir)
+        .env("TMP", dir)
         .output()
         .unwrap();
     let text = [out.stdout, out.stderr].map(|b| String::from_utf8_lossy(&b).into_owned()).concat();
@@ -37,14 +40,23 @@ fn a_failure_replays_until_it_is_fixed() {
     let (_, file) = text.split_once("-d 'game' test --play --replay '").expect(&text);
     let written = Path::new(file.split_once('\'').unwrap().0);
     // Kept beside the project, and named from where the command runs.
-    std::fs::copy(written, dir.path().join("kept.json")).unwrap();
-    std::fs::remove_dir_all(written.parent().unwrap()).unwrap();
+    std::fs::rename(written, dir.path().join("kept.json")).unwrap();
 
     let (passed, text) = test_play(dir.path(), &["--replay", "kept.json"]);
-    assert!(!passed && text.contains("`invariant` failed") && text.contains("still fails"), "{text}");
+    assert!(!passed && text.contains("`invariant` failed") && text.contains("the replay fails"), "{text}");
     assert_eq!(text.matches("tap Space").count(), 3, "{text}");
 
-    std::fs::write(project.join("game.fun"), GAME.replace("m + 1.0", "Math.min(2.0, m + 1.0)")).unwrap();
+    // An edit that only puts the failure off, past the step it was found in.
+    let later = GAME
+        .replace("tts) => m\nlet draw", "tts) => if m >= 3.0 then m + 1.0 else m\nlet draw")
+        .replace("m < 3.0", "m < 100.0");
+    std::fs::write(project.join("game.fun"), later).unwrap();
+    let (passed, text) = test_play(dir.path(), &["--replay", "kept.json"]);
+    assert!(!passed && text.contains("(100 < 100)"), "{text}");
+
+    // Another test's failure is not the replay's.
+    let fixed = GAME.replace("m + 1.0", "Math.min(2.0, m + 1.0)") + "expect false\n";
+    std::fs::write(project.join("game.fun"), fixed).unwrap();
     let (passed, text) = test_play(dir.path(), &["--replay", "kept.json"]);
     assert!(passed && text.contains("no longer fails"), "{text}");
 
