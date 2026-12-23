@@ -252,6 +252,22 @@ blockquote {
   color: var(--muted);
 }
 
+.back-to-game {
+  /* No taller than the bar without it, which would move the game. */
+  height: 28px;
+  margin-block: -4px;
+  padding-block: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.back-to-game .icon {
+  width: 14px;
+  height: 14px;
+}
+
 .pill {
   padding: 2px 10px;
   border-radius: 999px;
@@ -2351,6 +2367,29 @@ blockquote {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Opens rightwards, from a button at the left edge. */
+.menu-left {
+  left: 0;
+  right: auto;
+}
+
+.menu-note {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.menu-keys {
+  flex: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
 }
 
 .menu-status {
@@ -4830,18 +4869,10 @@ g.avatar-eyes {
 .game-first .game {
   background: #000;
 }
-/* Without a border to colour, focus and drop targets are drawn inside. */
+/* Without a border to colour, focus is drawn inside. */
 .game-first .game:focus-visible:not(.game-captured) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-.game-first .pane-drop::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border: 2px solid var(--accent-soft);
-  pointer-events: none;
 }
 
 .game-first :is(.rail, .pane, .pane-bar, .chat-panel) {
@@ -4865,23 +4896,15 @@ g.avatar-eyes {
   max-width: calc(100% - var(--panel) - 3 * var(--edge));
   flex-wrap: nowrap;
   align-items: center;
-  gap: 4px 12px;
-  padding: 4px 6px;
+  gap: 6px;
+  padding: 6px;
 }
-.game-first :is(.pane-game, .pane-actions) {
+/* Its open menu, over the rail and a drawer. */
+.game-first .pane-bar:has([role="menu"]) {
+  z-index: 4;
+}
+.game-first .pane-actions {
   padding-bottom: 0;
-}
-.game-first .pane-tabs {
-  flex: 0 1 auto;
-}
-/* Short of room, the tabs and the places to run scroll in their own box. */
-.game-first :is(.pane-game, .pane-bar .segmented) {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.game-first .pane-bar .segmented {
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 .game-first .pane {
   z-index: 1;

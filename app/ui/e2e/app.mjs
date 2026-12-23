@@ -338,3 +338,14 @@ export function setJump(dir, from, to) {
   if (!text.includes(`let jumpVelocity = ${from}`)) throw new Error(`game.fun has no jumpVelocity = ${from}`);
   writeFileSync(file, text.replace(`let jumpVelocity = ${from}`, `let jumpVelocity = ${to}`));
 }
+
+/** The View menu's button: there while the game fills the window (home), and only then. */
+export function gameHome(page) {
+  return page.getByRole("button", { name: "View", exact: true });
+}
+
+/** Picks `item` (its label) from the View menu. */
+export async function fromView(page, item) {
+  await gameHome(page).click();
+  await page.getByRole("menu", { name: "View" }).locator("button", { has: page.getByText(item, { exact: true }) }).click();
+}

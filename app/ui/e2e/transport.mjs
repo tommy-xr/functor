@@ -17,10 +17,11 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
 import {
-  clock,
-  difference,
   FUNCTOR,
   ROOT,
+  clock,
+  difference,
+  fromView,
   requireBuilt,
   shot,
   startServer,
@@ -216,7 +217,7 @@ async function noGpu(browser) {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Mini: the same bar, compact (no frame count), still driving the session.
-    await page.locator(".pane-bar").getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Mini" }).click();
+    await fromView(page, "Mini");
     const mini = page.getByTestId("mini");
     const compact = mini.getByRole("group", { name: "Transport" });
     await expect(compact).toBeVisible();
@@ -501,7 +502,7 @@ async function extrapolate(browser) {
     expect((await clock(debugUrl)).paused, "still paused").toBe(true);
 
     // Mini: the same switch.
-    await page.locator(".pane-bar").getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Mini" }).click();
+    await fromView(page, "Mini");
     const compact = page.getByTestId("mini").getByRole("group", { name: "Transport" });
     const miniImg = page.getByTestId("mini").locator("img");
     await expect(miniImg).toBeVisible();

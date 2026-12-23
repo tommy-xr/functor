@@ -11,7 +11,7 @@
 // stills at both widths and the frames of a pane → mini → drag → resize →
 // dock loop at 1440×900.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, openView, RELEASE_HINT, reopen, requireBuilt, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { FUNCTOR, gameHome, openView, RELEASE_HINT, reopen, requireBuilt, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const PROJECT = "examples/counter";
 
@@ -61,8 +61,7 @@ async function placements(browser, width, height) {
   try {
     await page.goto(server.url);
     await openView(page, "Explorer");
-    await expect.poll(() => tabs(page)).toEqual([["Game"]]);
-    await expect(control(page).getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
+    await expect(gameHome(page)).toBeVisible();
     // A session, when there is a functor to run, shows Pane ↔ Mini keeps it.
     // It starts on its own, paused (D37); played, a click captures input.
     if (FUNCTOR) {
@@ -75,6 +74,7 @@ async function placements(browser, width, height) {
     await explorer.getByRole("button", { name: "game.fun", exact: true }).click();
     await page.getByRole("tab", { name: "Game", exact: true }).click();
     await expect.poll(() => tabs(page)).toEqual([["Game", "game.fun"]]);
+    await expect(control(page).getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
     await view.evaluate((el) => (el.dataset.mark = "the one"));
     await step(page, width);
 

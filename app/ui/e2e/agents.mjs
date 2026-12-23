@@ -11,8 +11,9 @@
 // widths, and the frames of the live run at 1440×900.
 import { chromium, expect } from "@playwright/test";
 import {
-  openView,
   ROOT,
+  gameHome,
+  openView,
   reopen,
   requireBuilt,
   shot,
@@ -62,7 +63,7 @@ async function agentsView(browser, width, height) {
     await stopServer(server);
     server = await startServer(server.port, { dir, fakeAgent: `${FIXTURES}/${fixture}`, home: server.home, token: server.token });
     await reopen(page, server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
   };
   const ask = async (text) => {
     await openView(page, "Tasks");
@@ -75,7 +76,7 @@ async function agentsView(browser, width, height) {
   };
   try {
     await page.goto(server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
     // No task, no card: nothing is drawn for an agent that is not there.
     await openView(page, "Tasks");
     await expect(strip).toHaveCount(0);
