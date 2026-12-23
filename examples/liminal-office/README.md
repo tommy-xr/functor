@@ -346,8 +346,9 @@ paints the maps from what it already computes per sample, 1024² over the
   to the town groves and the south beach; the pad itself is road.
 - **Splat**, painted with the albedo: the biome's own ground (meadow, hills,
   lawns), dirt (gravel, scree, tracks, round the pad), rock (steep faces) and
-  the town's asphalt (the pad). Snow caps, beaches and the plaza have none:
-  they show the bare colormap.
+  the town's asphalt (the pad). The plaza has none, nor do snow caps and
+  beaches unless the biome's own ground is snow or sand: they show the bare
+  colormap.
 - **Day**: albedo × (ambient + sun · N·L) × horizon occlusion (8
   directions to ~350 m) × a soft blob under every tree and rock. The sun is
   60° up, so slopes facing away still read under the flashlight.
