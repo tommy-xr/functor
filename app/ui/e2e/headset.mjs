@@ -4,7 +4,7 @@
 // choice until one is connected → paired: Headset shows → chosen: the game
 // runs there (the stub gets the load, its card names the project) and the
 // Game tab says so with the clock read through the tunnel; pause works, the
-// Extrapolate switch is not offered → the stub stops: Away with its fix (the
+// Look ahead switch is not offered → the stub stops: Away with its fix (the
 // session pill says away too), the choice kept → it relinks: Running again →
 // a second headset: each by name →
 // Pane: the headset is sent back to its boot scene (once it is back, if it
@@ -79,7 +79,7 @@ async function headset(browser, width, height) {
     await expect(page.getByText("Headset session · running")).toBeVisible();
     await expect(view).toContainText(/Frame \d+ · Playing/);
     await expect(transport).toBeVisible();
-    await expect(transport.getByRole("button", { name: /Extrapolate/ })).toHaveCount(0);
+    await expect(transport.getByRole("button", { name: "Look ahead" })).toHaveCount(0);
     // Its card names the project with the next heartbeat.
     await openView(page, "Devices");
     await expect(card("Quest 3")).toContainText("counter", { timeout: 15_000 });

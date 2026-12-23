@@ -111,9 +111,9 @@ export async function startGame(page, app, server) {
   return { bar, view, debugUrl };
 }
 
-/** Sets the bar's Extrapolate switch to `on`. */
+/** Sets the bar's Look ahead switch to `on`. */
 export async function extrapolate(bar, on) {
-  const button = bar.getByRole("button", { name: /^Extrapolate/ });
+  const button = bar.getByRole("button", { name: "Look ahead" });
   if ((await button.getAttribute("aria-pressed")) === String(on)) return;
   await button.click();
   await bar.locator(`.transport-extrapolate[aria-pressed="${on}"]`).waitFor();

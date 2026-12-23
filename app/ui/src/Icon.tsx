@@ -22,6 +22,14 @@ const ICONS: Record<string, ReactNode> = {
   send: <path d="M12 19V5M6 11l6-6 6 6" />,
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />,
   play: <path d="M8 5.5v13l10.5-6.5z" />,
+  pause: <path d="M8.5 5v14M15.5 5v14" />,
+  step: <path d="M6 5l9 7-9 7zM19 5v14" />,
+  "look-ahead": (
+    <>
+      <circle cx="5" cy="17" r="2.6" />
+      <path d="M8.5 12.5h.01M12 9.2h.01M16 8.6h.01M20 11h.01" strokeWidth="3" />
+    </>
+  ),
   power: <path d="M12 3v8M7.1 6.4a7 7 0 1 0 9.8 0" />,
   "chevron-up": <path d="M6 15l6-6 6 6" />,
   history: (
