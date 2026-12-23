@@ -686,7 +686,7 @@ async fn scene_picture(
     axum::extract::Path(name): axum::extract::Path<String>,
     uri: Uri,
 ) -> Response {
-    let id = name.strip_suffix(".png").filter(|id| crate::scenes::is_id(id));
+    let id = name.strip_suffix(".png").filter(|id| crate::store::is_id(id));
     let file = id.map(|id| crate::scenes::picture_file(&ctx.home, id));
     picture(&ctx, &uri, file).await
 }

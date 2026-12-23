@@ -9,6 +9,7 @@ use crate::projects::project_dir;
 use crate::protocol::ClientMsg;
 use crate::session::{Display, SessionStatus};
 use crate::state::{start, stop, AppState, Command};
+use crate::tasks::typed_name;
 
 /// The longest name kept, in characters.
 const MAX_NAME: usize = 60;
@@ -115,10 +116,7 @@ fn act(state: &mut AppState, msg: ClientMsg, commands: &mut Vec<Command>) -> Res
         }
         ClientMsg::RenameScene { id, name } => {
             known(state, &id)?;
-            let name: String = name.trim().chars().take(MAX_NAME).collect();
-            if name.is_empty() {
-                return Err("a scene needs a name".into());
-            }
+            let name = typed_name(&name, "a scene's name", MAX_NAME)?;
             commands.push(Command::RenameScene { path, dir, id, name });
         }
         ClientMsg::DeleteScene { id } => {

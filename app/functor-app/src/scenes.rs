@@ -6,15 +6,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use functor_app_core::protocol::{GameInput, MouseButton};
 use functor_app_core::scenes::Scene;
 use functor_app_core::{Event, SessionEvent};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::Mutex;
 
 use crate::agent::AbortOnDrop;
 use crate::session::{poll_state, request, request_bytes};
+use crate::store::{gone, is_id};
 
 /// Between reads of the game's input: well inside the 15 s it holds.
 const READ_EVERY: Duration = Duration::from_secs(1);
@@ -163,11 +165,7 @@ impl Recorder {
         async move {
             let state = request(&url, "GET", "/state?model=0", &[], "").await?;
             let state: Value = serde_json::from_str(&state).map_err(|e| format!("GET /state: {e}"))?;
-            // A replay would send them again.
-            if ["pending", "completed", "failed"]
-                .iter()
-                .any(|k| state["http"][k].as_u64().unwrap_or(0) > 0)
-            {
+            if crate::evidence::made_requests(&state) {
                 return Err("the game made network requests, which can't be replayed".into());
             }
             let frame = state["frame"].as_u64().unwrap_or(0);
@@ -225,25 +223,29 @@ async fn reach(url: &str, frame: u64) {
         return;
     };
     for input in releases(&serde_json::from_str(&state).unwrap_or_default()) {
-        let _ = request(url, "POST", "/input", &[], &input.to_string()).await;
+        let body = serde_json::to_string(&input).expect("GameInput serializes");
+        let _ = request(url, "POST", "/input", &[], &body).await;
     }
 }
 
-/// `POST /input` bodies releasing everything `state` (`GET /state`) holds.
-fn releases(state: &Value) -> Vec<Value> {
+/// Releases everything `state` (`GET /state`) holds down.
+fn releases(state: &Value) -> Vec<GameInput> {
     let input = &state["input"];
     let keys = input["held_keys"].as_array().into_iter().flatten();
-    let keys = keys.map(|key| json!({ "type": "key", "key": key, "down": false }));
-    let buttons = ["left", "right", "middle"]
-        .into_iter()
-        .filter(|b| input["mouse"]["buttons"][b] == true)
-        .map(|b| json!({ "type": "mouse_button", "button": b, "down": false }));
+    let keys = keys.filter_map(Value::as_str).map(|key| GameInput::Key {
+        key: key.into(),
+        down: false,
+    });
+    let held = &input["mouse"]["buttons"];
+    let buttons = [
+        ("left", MouseButton::Left),
+        ("right", MouseButton::Right),
+        ("middle", MouseButton::Middle),
+    ]
+    .into_iter()
+    .filter(|(name, _)| held[name] == true)
+    .map(|(_, button)| GameInput::MouseButton { button, down: false });
     keys.chain(buttons).collect()
-}
-
-/// Whether `id` is one [`Recorder::save`] gives: all that may name a file.
-pub fn is_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn scene_file(home: &Path, dir: &Path, id: &str) -> PathBuf {
@@ -292,19 +294,15 @@ pub fn delete(home: &Path, dir: &Path, id: &str) -> Result<(), String> {
     if !is_id(id) {
         return Err("not a scene".into());
     }
-    let gone = |result: std::io::Result<()>| match result {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(format!("the scene could not be deleted: {e}"))
-        }
-        _ => Ok(()),
-    };
-    gone(std::fs::remove_dir_all(crate::store::scenes_dir(home, dir).join(id)))?;
-    gone(std::fs::remove_file(picture_file(home, id)))
+    gone(std::fs::remove_dir_all(crate::store::scenes_dir(home, dir).join(id)))
+        .and_then(|()| gone(std::fs::remove_file(picture_file(home, id))))
+        .map_err(|e| format!("the scene could not be deleted: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn step(frame: u64) -> Step {
         Step {
@@ -382,9 +380,9 @@ mod tests {
         assert_eq!(
             releases(&state),
             [
-                json!({"type": "key", "key": "W", "down": false}),
-                json!({"type": "key", "key": "Num1", "down": false}),
-                json!({"type": "mouse_button", "button": "left", "down": false}),
+                GameInput::Key { key: "W".into(), down: false },
+                GameInput::Key { key: "Num1".into(), down: false },
+                GameInput::MouseButton { button: MouseButton::Left, down: false },
             ]
         );
         assert!(releases(&Value::Null).is_empty());

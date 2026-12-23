@@ -415,14 +415,24 @@ pub fn save(home: &Path, dir: &Path, task: &Task) -> io::Result<()> {
 /// Removes task `id`'s file and its moment for the project at `dir`, and
 /// nothing else: its id stays reserved. A file already gone is not an error.
 pub fn delete(home: &Path, dir: &Path, id: u64) -> io::Result<()> {
-    let gone = |result: io::Result<()>| match result {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
-    };
     gone(std::fs::remove_file(moment_file(home, dir, id)))?;
     gone(std::fs::remove_file(
         tasks_dir(home, dir).join(format!("{id}.json")),
     ))
+}
+
+/// A removal's result: a file already gone is not an error.
+pub(crate) fn gone(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// Whether `id` is a `uuid` as this app writes it: all that a request may
+/// name a file by.
+pub(crate) fn is_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Task `id`'s moment (D38) for the project at `dir`: what its path
