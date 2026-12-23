@@ -728,7 +728,8 @@ source?: unknown, };
 export type PickCommand = PickPoint | PickHand;
 
 /**
- * Along a headset controller's aim, as the game's `sampledInput` has it.
+ * Along a headset controller's aim: the latest sample, which can be newer
+ * than the last step's `sampledInput`.
  */
 export type PickHand = { hand: HapticHand, };
 
