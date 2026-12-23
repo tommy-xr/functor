@@ -524,6 +524,7 @@ const SITES = [
   { name: "island-airport", kind: "airport", file: "airport.fun", near: { x: 150, z: 1130, by: 24 }, relief: 9, front: 0.4 },
   { name: "island-pool", kind: "pool", file: "poolrooms.fun", near: { x: -150, z: 1131, by: 10 }, relief: 7, front: 0.4, lonely: true },
   { name: "island-hospital", kind: "hospital", file: "hospital.fun", near: { x: -704, z: 608, by: 2 }, relief: 7, front: 0.4 },
+  { name: "island-school", kind: "school", file: "school.fun", near: { x: 648, z: 432, by: 2 }, relief: 9, front: 0.45 },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
@@ -805,7 +806,9 @@ const placeSmalls = (props, parks, pylons, roads) => {
   const placed = [];
   SMALLS.forEach((kind, n) => {
     const { w, d } = size[kind];
-    for (let k = 0; k < 16000; k += 1) {
+    for (let k = 0; k < 32000; k += 1) {
+      // The last few may have to stand closer.
+      const gap = k < 16000 ? SMALL_GAP : SMALL_GAP / 2;
       const id = 500000 + 10000 * n + k;
       const at = 1 + Math.floor(rand(id, 0) * (loop.length - 2));
       const [a, m, b] = [loop[at - 1], loop[at], loop[at + 1]];
@@ -815,7 +818,7 @@ const placeSmalls = (props, parks, pylons, roads) => {
       // Its local south faces the road; those in the fields, any way within a quarter turn.
       const yaw = (Math.atan2(ux, uz) * 180) / Math.PI + (IN_FIELDS.includes(kind) ? lerp(-45, 45, rand(id, 3)) : 0);
       const p = { kind, x: m[0] + out * ux, z: m[2] + out * uz, yaw: (yaw + 360) % 360, w, d };
-      if (!apart(placed, p.x, p.z, SMALL_GAP) || inland(p.x, p.z) < 40) continue;
+      if (!apart(placed, p.x, p.z, gap) || inland(p.x, p.z) < 40) continue;
       if (Math.hypot(p.x + CENTRE.x - COURT.x, p.z + CENTRE.z - COURT.z) < 90) continue;
       const { inner, front } = smallSamples(p);
       if (!inner.every(([x, z]) => fromPad(x, z) >= 60 && off(x, z) >= 5 && plots.every((q) => outside(q, x, z) >= 20))) continue;
