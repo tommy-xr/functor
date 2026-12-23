@@ -77,14 +77,22 @@ let paint = 0.045
 // A stretch is this many spots, 2 m apart: two gaps dashed and two not, and an edge line either side of a marked road.
 let stretch = 32.0
 type Stretch = { middle: Vec3.t, drawn: Model.t }
-let stretchOf = (r: Road, spots: List<Spot>): Stretch =>
+// On one stretch of the loop, clear of any junction, the dashes drift off to the
+// right, over the edge line, and stop; a while later they're back in the middle.
+let strays = { from: 1480.0, over: 44.0, until: 1550.0 }
+let strayAt = (r: Road, k: float): float =>
+  if r.name != "loop" || k < strays.from || k > strays.from + strays.over then 0.0 else let t = (k - strays.from) / strays.over in 0.0 - 4.3 * t * t
+let missing = (r: Road, k: float): bool => r.name == "loop" && k >= strays.from + strays.over && k < strays.until
+let strayed = (r: Road, k: float, s: Spot): Spot => { s with at: s.at |> Vec3.add(s.left |> Vec3.scale(strayAt(r, k))) }
+// `start` is its first spot's number.
+let stretchOf = (r: Road, start: float, spots: List<Spot>): Stretch =>
   let gaps = Rounds.pairs(spots) in
   let inBulb = (p: Vec3.t): bool => Vec3.distance(p, startOf(r)) < r.bulb in
   let clear = (a: Spot, b: Spot, s: List<Vec3.t>): bool => let p = middleOf(s) in not crosses(r.name, middleOf([a.at, b.at]), p) && not inBulb(p) in
   // None on the road it comes in to.
   let lined = gaps |> List.filter((e) => let (a, _) = e in r.name == "loop" || Vec3.distance(a.at, endOf(r)) > 5.0) in
-  let dashes = lined |> List.indexedMap((k, e) => (k, e)) |> List.filter((e) => let (k, _) = e in Math.mod(k, 4.0) < 2.0)
-    |> List.concatMap((e) => let (_, gap) = e in let (a, b) = gap in [stripOf((_) => 0.065, (_) => -0.065, paint, a, b)] |> List.filter(clear(a, b))) in
+  let dashes = lined |> List.indexedMap((k, e) => (k, e)) |> List.filter((e) => let (k, _) = e in Math.mod(k, 4.0) < 2.0 && not missing(r, start + k))
+    |> List.concatMap((e) => let (k, gap) = e in let (a, b) = gap in [stripOf((_) => 0.065, (_) => -0.065, paint, a |> strayed(r, start + k), b |> strayed(r, start + k + 1.0))] |> List.filter(clear(a, b))) in
   let edges = lined |> List.concatMap((e) => let (a, b) = e in [-1.0, 1.0] |> List.map((s) => stripOf((h) => s * (h - 0.35) + 0.07, (h) => s * (h - 0.35) - 0.07, paint, a, b)) |> List.filter(clear(a, b))) in
   let turning = if spots |> List.any((s) => r.bulb > 0.0 && Vec3.distance(s.at, startOf(r)) < 0.1)
     then [Rounds.ring(32.0, (x, y) => startOf(r) |> Vec3.add(v(2.0 * r.bulb * x, surface, 0.0 - 2.0 * r.bulb * y)))] else [] in
@@ -99,7 +107,7 @@ let stretchOf = (r: Road, spots: List<Spot>): Stretch =>
       ..if marked(r) then [laid(dashes) |> Scene.lit(yellow), laid(edges) |> Scene.lit(white)] else []])) }
 let stretchesOf = (r: Road): List<Stretch> =>
   let spots = spotsOf(r) in
-  List.range(Math.ceil((List.length(spots) - 1.0) / stretch)) |> List.map((k) => stretchOf(r, spots |> List.drop(k * stretch) |> List.take(stretch + 1.0)))
+  List.range(Math.ceil((List.length(spots) - 1.0) / stretch)) |> List.map((k) => stretchOf(r, k * stretch, spots |> List.drop(k * stretch) |> List.take(stretch + 1.0)))
 let stretches = roads |> List.concatMap(stretchesOf)
 
 // Past this the painted asphalt is enough: from the near end of a stretch, wherever in the square you are.

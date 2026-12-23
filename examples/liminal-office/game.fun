@@ -516,6 +516,7 @@ let physics = (model) =>
     Parks.bodiesNear(parksOf(model), model.at),
     Kit.bodiesNear(sitesOf(model), model.at),
     Pylons.bodiesNear(linesOf(model), model.at),
+    if model.island then WayHome.bodiesNear(model.at) else [],
     [Physics.character(playerTag, Physics.capsule(0.6, 0.3),
                        { stepHeight: 0.2, maxSlope: 40deg, snap: 0.2, offset: 0.02 })
        |> Physics.at(spawnAt)],
@@ -582,6 +583,8 @@ let draw = (model, tts: float) =>
   let sites = sitesOf(model) in
   let parkScene = Parks.scenesAt(parks, eye, far, o.lamps, day, tts) in
   let lines = linesOf(model) in
+  // The road's lamps that are lit: none by day.
+  let way = if model.island && o.lamps > 0.0 then WayHome.litFrom(eye) else [] in
   let siteScene = Scene.group([Kit.scenesAt(sites, eye, far, tts), Pylons.scenesAt(lines, eye, far, tts)]) in
   // On the island the props draw after the buildings and the terrain last,
   // so early-Z rejects what's behind them. The road paint goes on the
@@ -590,6 +593,7 @@ let draw = (model, tts: float) =>
     then Scene.group([Roads.paintAt(model.town), buildings, parkScene, siteScene, if crystals(model) then Scene.group([Scene.memo("island-crystals", model.props, Crystals.scene), if Island.onPad(Vec3.x(eye), Vec3.z(eye)) then Scene.group([]) else Crystals.motes(eye, tts)])
                       else Scene.memo("island-props", model.props, Island.propsScene),
                       Highways.sceneAt(eye),
+                      WayHome.sceneAt(eye, far, o.lamps, way),
                       Sky.scene(eye, far, tts),
                       Scene.memo("island-ground", { biome: model.biome, night: 1.0 - daylight }, Island.ground), Archetypes.resident, Glass.resident])
     else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, siteScene, Archetypes.resident, Glass.resident]) in
@@ -604,7 +608,7 @@ let draw = (model, tts: float) =>
   let nearby = Block.near(town, town.lightReach, eye) in
   let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
-  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => copyLights(o, eye, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines), if crystals(model) then Crystals.lightsOf(o.lamps, model.props) else []])), eye, List.flatten([flashlight, courtLight(eye, near), Kit.liveNear(o.lamps, tts, sites, eye)])) in
+  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => copyLights(o, eye, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines), if model.island then [WayHome.stopLight(o.lamps)] else [], if crystals(model) then Crystals.lightsOf(o.lamps, model.props) else []])), eye, List.flatten([flashlight, courtLight(eye, near), Kit.liveNear(o.lamps, tts, sites, eye), WayHome.lightsOf(o.lamps, way)])) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
     |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), p.y - centreAboveFeet, far))
     |> Frame.withSkyGradient(Hours.color(o.zenith))

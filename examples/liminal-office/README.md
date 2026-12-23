@@ -536,6 +536,13 @@ into `islandLayout.fun`. `LOOP` there is the loop's stops. `highways.fun` draws
 the asphalt and the lines, a stretch at a time, within 90 m: the maps' paint
 takes no light but the flashlight's.
 
+`wayHome.fun` stands lamps along the loop, one every 36 m. Only the three ahead of
+you are lit, and only going round from the town's east side; turn back and it's
+dark. That's worked out from where you are, so nothing is kept. Ten signs give
+the distance HOME, farther each time, a bus stop has one bus on its timetable, and
+on one stretch the centre line wanders off the road. Rebuild their textures with
+`node examples/liminal-office/wayHome.mjs`.
+
 ### The sky
 
 Pyramids hang upside down over the island (`sky.fun`): eight over the town,
