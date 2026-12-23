@@ -112,4 +112,4 @@ let lights: List<Kit.Lamp> = [
   { x: marquee.x, y: 5.0, z: marquee.z - 3.5, r: 1.0, g: 0.5, b: 0.65, intensity: 0.9, range: 13.0 },
   { x: bar.x, y: 2.4, z: bar.z - 4.5, r: 1.0, g: 0.86, b: 0.62, intensity: 1.1, range: 11.0 },
 ]
-let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: (_) => Scene.group([]), solids: solids, lights: lights, view: (0.0, -34.0, 0.0, 0.08) }
+let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: (_) => Scene.group([]), solids: solids, lights: lights, live: Kit.steady, view: (0.0, -34.0, 0.0, 0.08) }

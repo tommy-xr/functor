@@ -180,4 +180,4 @@ let lights: List<Kit.Lamp> = [
   { x: 0.0, y: 2.6, z: shopFront + 3.0, r: 0.95, g: 1.0, b: 0.85, intensity: 1.0, range: 9.0 },
   { x: signAt.x, y: 7.0, z: signAt.z - 3.0, r: 1.0, g: 0.62, b: 0.45, intensity: 0.8, range: 20.0 },
 ]
-let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: markerScene, solids: solids, lights: lights, view: (1.0, -25.0, -0.16, 0.06) }
+let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: markerScene, solids: solids, lights: lights, live: Kit.steady, view: (1.0, -25.0, -0.16, 0.06) }

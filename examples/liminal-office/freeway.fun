@@ -12,12 +12,8 @@ let noise = Building.noise
 let size: Kit.Plot = { w: 60.0, d: 26.0 }
 
 let apron = Kit.apron
-// Graded dirt, sloped along the front down to ground up to 0.3 m under it
-// (island.mjs's `front`), so you can walk on anywhere.
-let verge = 1.6
-let front = 0.0 - size.d / 2.0
-let slab = let whole = Kit.slab(size, IslandLayout.sinkOf.freeway) in { whole with z: verge / 2.0, d: size.d - verge }
-let slope = Kit.ramp(v(0.0, -0.33, front + 0.02), v(0.0, apron, front + verge), size.w)
+// Graded dirt.
+let dirt = Kit.graded(size, IslandLayout.sinkOf.freeway)
 let rust = c(0.36, 0.17, 0.10)
 let black = grey(0.03)
 
@@ -209,7 +205,7 @@ let blinking = (tts: float): Scene.t =>
 // ---- The site ------------------------------------------------------------------------------
 
 let still: Model.t = Model.fromScene(Scene.group([
-  Kit.clad(Finishes.stucco, c(0.42, 0.35, 0.29), [slab, slope]), deckScene, signScene, towerScene, floodScene, leftScene,
+  Kit.clad(Finishes.stucco, c(0.42, 0.35, 0.29), dirt), deckScene, signScene, towerScene, floodScene, leftScene,
 ]))
 let marks: Scene.t = Scene.group([
   Kit.stains(Asset.texture("gas-shade.png"), List.append(
@@ -224,7 +220,7 @@ let marks: Scene.t = Scene.group([
       List.range(n) |> List.map((k) => Kit.hung(x0 + w * (k + 0.5), deck.top + 0.95, south - 0.006, w, 1.35))),
     [lonely, ..piers] |> List.map((x) => Kit.hung(x, capAt, deck.z - 4.506, 1.6, 0.8)))),
 ])
-let solids: List<Parks.Turned> = List.flatten([[slab, slope, road, trailer, Cars.solidOf(car)], parapets, broken, footings, columns, posts, ramps, landings, landingRails, flightRails, blocks,
+let solids: List<Parks.Turned> = List.flatten([dirt, [road, trailer, Cars.solidOf(car)], parapets, broken, footings, columns, posts, ramps, landings, landingRails, flightRails, blocks,
   barrels |> List.map(barrelSolid)])
 // One of the road's lamps, the sign's, the floodlight, and the scaffold's.
 let lights: List<Kit.Lamp> = [
@@ -233,4 +229,4 @@ let lights: List<Kit.Lamp> = [
   { x: flood.x, y: flood.y + 0.3, z: flood.z + 0.5, r: 0.85, g: 0.92, b: 1.0, intensity: 1.7, range: 28.0 },
   { x: work.x, y: work.y - 0.2, z: work.z, r: 1.0, g: 0.86, b: 0.60, intensity: 1.1, range: 13.0 },
 ]
-let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: blinking, solids: solids, lights: lights, view: (18.0, -21.0, -0.62, 0.18) }
+let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: blinking, solids: solids, lights: lights, live: Kit.steady, view: (18.0, -21.0, -0.62, 0.18) }

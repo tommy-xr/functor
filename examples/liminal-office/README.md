@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, then the power line): the island's when on it, or the park town's |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, then the power line): the island's when on it, or the park town's |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -449,7 +449,9 @@ glass and the marker draw apart. `driveIn.fun` is a blank, lit screen and four r
 three stand open, and the picture over each bed is of the motel. Stairs lead to
 the gallery; the pool is locked. `freeway.fun` is an unfinished deck on piers
 that comes from nowhere and stops in mid-air, its closure still blinking. Its
-scaffold's stairs climb to it, 8 m up.
+scaffold's stairs climb to it, 8 m up. `refinery.fun` is a maze of pipes under
+a rack, a catwalk along it, and columns lit by a flare. The flare's light
+flickers, so it is a site's one `live` lamp: `island.mjs` paints its steady part.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
@@ -467,6 +469,7 @@ node examples/liminal-office/gasStation.mjs
 node examples/liminal-office/driveIn.mjs
 node examples/liminal-office/motel.mjs
 node examples/liminal-office/freeway.mjs
+node examples/liminal-office/refinery.mjs
 node examples/liminal-office/pylons.mjs
 ```
 

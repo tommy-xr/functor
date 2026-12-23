@@ -16,6 +16,15 @@ let inTheWay = (y: float, solids: List<Parks.Turned>): List<Parks.Turned> => sol
 // Whether a player can walk straight from (x0, z0) to (x1, z1) among `bs`.
 let clearWalk = (bs: List<Parks.Turned>, x0: float, z0: float, x1: float, z1: float): bool =>
   not (bs |> List.any((b) => Parks.blocking(girth, { x0: x0, z0: z0, x1: x1, z1: z1 }, b)))
+// You can walk on anywhere along a graded front: a gentle slope as wide as
+// the plot, from under the lowest ground up to the flat's edge.
+expect Roadside.town |> List.all((site) => match Kit.graded(site.kind.size, 1.0) with
+  | [flat, s] =>
+    let (rise, thick) = (s.d / 2.0 * Math.sin(Math.abs(s.tilt)), s.h / 2.0) in
+    let edge = Kit.verge - site.kind.size.d / 2.0 in
+    Math.abs(s.tilt) < 0.4 && s.w == site.kind.size.w && s.y - rise + thick < -0.4
+      && Math.abs(s.y + rise + thick - Kit.apron) < 0.02 && Math.abs(flat.z - flat.d / 2.0 - edge) < 0.001
+  | _ => false)
 // Whether a player at (x, z) in a site's space touches any.
 let blocked = (kind: Kit.Kind, x: float, z: float): bool => not clearWalk(inTheWay(0.0, kind.solids), x, z, x, z)
 // The view of one is clear; everything solid stands inside its plot, so it

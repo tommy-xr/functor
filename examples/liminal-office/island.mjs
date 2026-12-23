@@ -489,6 +489,7 @@ const SITES = [
   { name: "island-drive", kind: "drive", file: "driveIn.fun", ring: { from: 110, to: 480 }, relief: 0.8, front: 0.15 },
   { name: "island-motel", kind: "motel", file: "motel.fun", ring: { from: 110, to: 480 }, relief: 0.8, front: 0.15 },
   { name: "island-freeway", kind: "freeway", file: "freeway.fun", ring: { from: 110, to: 480 }, relief: 1.0, front: 0.3 },
+  { name: "island-refinery", kind: "refinery", file: "refinery.fun", ring: { from: 110, to: 520 }, relief: 0.95, front: 0.4 },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
@@ -504,7 +505,10 @@ const siteSpec = ({ file }) => {
       if (!Number.isFinite(n)) throw new Error(`island.mjs can't read ${k}: ${value} in ${file}`);
       return [k, n];
     })));
-  return { ...fields(line(text, /^let size: Kit.Plot = \{(.*)\}$/m)), lights };
+  // What burns or blinks lights the map as it does on average.
+  const fire = text.match(/^let fire = \{(.*)\}$/m);
+  const live = fire ? [fields(fire[1])].map((l) => ({ ...l, intensity: 0.8 * l.intensity })) : [];
+  return { ...fields(line(text, /^let size: Kit.Plot = \{(.*)\}$/m)), lights, live };
 };
 // parks.fun's sizes, lamp spots (in a park's space) and lamp light.
 const parkSpec = () => {
@@ -586,7 +590,7 @@ const placeParks = (props, spec) => {
     return { ...l, x: p.x + x + CENTRE.x, y: p.y - PAD_Y + GROUND_Y + l.y, z: p.z + z + CENTRE.z };
   };
   const lamps = parks.flatMap((p) => p.size.lamps.map(([x, z]) => lit(p, { ...spec.light, x, z })));
-  return { parks, lamps, sites, siteLamps: sites.flatMap((p) => p.size.lights.map((l) => lit(p, l))) };
+  return { parks, lamps, sites, siteLamps: sites.flatMap((p) => p.size.lights.map((l) => lit(p, l))), liveLamps: sites.flatMap((p) => p.size.live.map((l) => lit(p, l))) };
 };
 // Pyramids hung upside down in the sky (sky.fun): a flock over the town, well
 // above its roofs, and larger ones over the rest of the land. Each hangs
@@ -1019,7 +1023,7 @@ ${["day", "night"].map((k) => {
 `;
   writeFileSync(fileURLToPath(new URL("islandLayout.fun", import.meta.url)), fun);
 
-  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps, power.lamp], parks.parks);
+  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps, ...parks.liveLamps, power.lamp], parks.parks);
   const sizes = [...maps.flatMap((m) => [[`island-${m.name}-day.png`, m.day], [`island-${m.name}-night.png`, m.night], [`island-${m.name}-splat.png`, m.splat, 6]]), ["island-normal.png", normals]]
     .map(([name, pixels, type = 2]) => {
       const bytes = encodePng(COLORMAP, COLORMAP, 8, type, pixels);

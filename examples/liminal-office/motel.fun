@@ -236,4 +236,4 @@ let lights: List<Kit.Lamp> = [
   { x: lamp.x, y: lamp.y - 0.3, z: lamp.z + 0.4, r: 1.0, g: 0.72, b: 0.42, intensity: 2.8, range: 30.0 },
   { x: 2.0, y: 1.6, z: 13.5, r: 1.0, g: 0.76, b: 0.46, intensity: 1.0, range: 7.0 },
 ]
-let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: vacancy, solids: solids, lights: lights, view: (1.2, -27.0, 0.0, 0.08) }
+let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: vacancy, solids: solids, lights: lights, live: Kit.steady, view: (1.2, -27.0, 0.0, 0.08) }

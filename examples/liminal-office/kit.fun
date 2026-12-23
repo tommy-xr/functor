@@ -43,11 +43,18 @@ type Plot = { w: float, d: float }
 // deep enough for the island's slope, and out of sight under the town's.
 let apron = 0.02
 let slab = (size: Plot, sink: float): Parks.Turned => box(0.0, 0.0 - sink, 0.0, size.w, sink + apron, size.d)
+// The same with its front sloped down to ground up to 0.4 m under it
+// (island.mjs's `front`), so you can walk on anywhere: the flat and the slope.
+let verge = 1.6
+let graded = (size: Plot, sink: float): List<Parks.Turned> =>
+  let whole = slab(size, sink) in
+  let front = 0.0 - size.d / 2.0 in
+  [{ whole with z: verge / 2.0, d: size.d - verge }, ramp(v(0.0, -0.42, front + 0.02), v(0.0, apron, front + verge), size.w)]
 type Lamp = { x: float, y: float, z: float, r: float, g: float, b: float, intensity: float, range: float }
 // A kind of site, in its own space (x east, z north, its front to the
 // south): its plot, all that stands still as one model, what draws apart, what
-// moves (by `tts`), what you'd bump into, its lights, and a view of it as
-// (x, z, yaw, pitch).
+// moves (by `tts`), what you'd bump into, its lights, those of them that move
+// (by `tts`; no map holds these), and a view of it as (x, z, yaw, pitch).
 type Kind = {
   size: Plot,
   still: Model.t,
@@ -55,8 +62,10 @@ type Kind = {
   moving: (float) => Scene.t,
   solids: List<Parks.Turned>,
   lights: List<Lamp>,
+  live: (float) => List<Lamp>,
   view: (float, float, float, float),
 }
+let steady = (_): List<Lamp> => []
 // Where one stands: its middle at (x, y, z), `y` the highest ground under
 // it, turned `yaw` degrees about y (as `Scene.rotateY`).
 type Placement = { name: string, x: float, y: float, z: float, yaw: float }
@@ -68,8 +77,9 @@ let scenesAt = (sites: List<Placed>, eye: Vec3.t, reach: float, tts: float): Sce
   Scene.group(sites |> List.filter((s) => away(s, Vec3.x(eye), Vec3.z(eye)) < reach) |> List.concatMap((s) =>
     [Scene.memo(s.at.name, s.at, (at) => Scene.group([Scene.modelOf(s.kind.still), s.kind.marks]) |> Site.placed(at)),
      s.kind.moving(tts) |> Site.placed(s.at)]))
-let lightsOf = (lamps: float, sites: List<Placed>): List<(Vec3.t, Light.t)> => sites |> List.concatMap((s) => s.kind.lights |> List.map((l) =>
-  let at = Site.toWorld(s.at, v(l.x, l.y, l.z)) in (at, Light.point(at, Color.rgb(l.r, l.g, l.b), l.intensity * lamps, l.range) |> Light.baked)))
+let lightsOf = (lamps: float, tts: float, sites: List<Placed>): List<(Vec3.t, Light.t)> => sites |> List.concatMap((s) =>
+  let lit = (l: Lamp) => let at = Site.toWorld(s.at, v(l.x, l.y, l.z)) in (at, Light.point(at, Color.rgb(l.r, l.g, l.b), l.intensity * lamps, l.range)) in
+  List.append(s.kind.live(tts) |> List.map(lit), s.kind.lights |> List.map((l) => let (at, light) = lit(l) in (at, light |> Light.baked))))
 // Solid only near the player.
 let bodiesNear = (sites: List<Placed>, at: Input.point3): List<Physics.body> =>
   sites |> List.filter((s) => away(s, at.x, at.z) < Site.solidReach)

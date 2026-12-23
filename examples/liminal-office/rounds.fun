@@ -1,0 +1,26 @@
+// Round things: drums and pipes along a beam, balls, and shapes turned about
+// y. One mesh each, instanced, so any number of a finish merge into one draw.
+
+let v = Vec3.make
+let sidesOf = 14.0
+// `n` points `r` out, turning as `Cars.skin` wants them, `at` placing each.
+let ring = (n: float, at: (float, float) => Vec3.t): List<Vec3.t> =>
+  List.range(n) |> List.map((k) => let a = 2.0 * Math.pi * k / n in at(Math.cos(a) / 2.0, Math.sin(a) / 2.0))
+// One across and one long, along z, as a `Parks.beam` is.
+let drum: Scene.t = Cars.loft([-0.5, 0.5] |> List.map((z) => ring(sidesOf, (x, y) => v(x, y, z))))
+let ballOf = (n: float, rings: float): Scene.t => Cars.loft(List.range(rings) |> List.map((k) =>
+  let t = Math.pi * (k + 0.4) / (rings - 0.2) in ring(n, (x, y) => v(Math.sin(t) * x, Math.sin(t) * y, 0.0 - Math.cos(t) / 2.0))))
+let ball = ballOf(12.0, 7.0)
+// Turned about y: (radius, height) from the bottom up, closed at both ends.
+let turned = (n: float, profile: List<(float, float)>): Scene.t =>
+  Cars.loft(profile |> List.map((e) => let (r, y) = e in ring(n, (x, z) => v(2.0 * r * x, y, 0.0 - 2.0 * r * z))))
+
+let clad = (shape: Scene.t, tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
+  shape |> Scene.litWorldTexture(Kit.steelTexture, 3.0) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))
+let drums = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => clad(drum, tint, bs)
+let balls = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => clad(ball, tint, bs)
+// A pipe `w` across through `points`, a ball filling each turn.
+let run = (w: float, points: List<Vec3.t>): List<Parks.Turned> =>
+  List.zip(List.drop(1.0, points), List.take(List.length(points) - 1.0, points)) |> List.map((e) => let (a, b) = e in Kit.bar(w, a, b))
+let turns = (w: float, points: List<Vec3.t>): List<Parks.Turned> =>
+  points |> List.map((p) => Kit.box(Vec3.x(p), Vec3.y(p) - w / 2.0, Vec3.z(p), w * 1.03, w * 1.03, w * 1.03))
