@@ -54,7 +54,7 @@ try {
 } catch (e) {
   console.error(`error: could not fetch the OpenXR loader: ${e.cause?.message ?? e.message}
 The APK would abort at launch without it. Place one by hand:
-  curl -fLO ${AAR_URLS[0]} &&
+  curl -fLO ${AAR_URLS[1]} &&
   echo "${SHA256}  ${AAR}" | shasum -a 256 -c &&
   unzip -j ${AAR} ${MEMBER} -d ${path.relative(process.cwd(), libDir) || "."}`);
   process.exitCode = 1;
