@@ -31,6 +31,7 @@ use crate::review::{
     brief, default_model, review_harness, Review, ReviewEvent, ReviewSetting, ReviewSpec,
     ReviewState,
 };
+use crate::scenes::{self, Scene, Scenes};
 use crate::session::{Display, Mirror, Pointer, Session, SessionEvent, SessionMode, SessionStatus};
 use crate::tasks::{
     apply, derive_status, end_run, has_change, renamed, stop_run, title, AgentEvent, Harness,
@@ -58,6 +59,8 @@ pub struct AppState {
     pub files: Vec<String>,
     /// The active project's assets, as its `assets.fun` lists them.
     pub assets: Vec<Asset>,
+    /// The active project's saved moments.
+    pub scenes: Scenes,
     /// The repo's checkout; `None` outside git.
     pub git: Option<GitInfo>,
     /// The repo root is a git work tree, so tasks' changes are tracked
@@ -283,6 +286,7 @@ impl AppState {
             active,
             files: Vec::new(),
             assets: Vec::new(),
+            scenes: Scenes::default(),
             git: None,
             tracks_changes: false,
             session: None,
@@ -364,6 +368,14 @@ pub enum Event {
         dir: PathBuf,
         files: Vec<String>,
         assets: Vec<Asset>,
+    },
+    /// Project `path`'s scenes in `dir` (`WatchFiles`, and each scene
+    /// command), or why one failed; `saved`: this answers a `SaveScene`.
+    Scenes {
+        path: String,
+        dir: PathBuf,
+        result: Result<Vec<Scene>, String>,
+        saved: bool,
     },
     /// The shell's reading of `folder` (as asked) for `OpenFolder`: the
     /// workspace as the shell loads it (repo root, projects, active project
@@ -504,6 +516,28 @@ pub enum Command {
         id: u64,
         dir: PathBuf,
         display: Display,
+        /// Replay to this scene, instead of opening on frame 0.
+        scene: Option<String>,
+    },
+    /// Keep session `session`'s moment as a scene of project `path`; answers
+    /// with `Event::Scenes`, as the next two do.
+    SaveScene {
+        session: u64,
+        debug_url: String,
+        path: String,
+        dir: PathBuf,
+        name: String,
+    },
+    RenameScene {
+        path: String,
+        dir: PathBuf,
+        id: String,
+        name: String,
+    },
+    DeleteScene {
+        path: String,
+        dir: PathBuf,
+        id: String,
     },
     /// Spawn `functor -d <dir> run vr --device-url <tunnel>`: the game on a
     /// paired headset, pushed through its tunnel, which is then the
@@ -544,7 +578,8 @@ pub enum Command {
         from: u64,
     },
     /// Read project `path`'s files and assets in `dir`, answering with
-    /// `Event::Files` now and whenever they change, until the next `WatchFiles`.
+    /// `Event::Files` now and whenever they change, until the next
+    /// `WatchFiles`; its scenes too, once (`Event::Scenes`).
     WatchFiles { path: String, dir: PathBuf },
     /// Read the folder `path` names as a workspace, answering with
     /// `Event::Opened` with the same `id`.
@@ -802,6 +837,18 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             let live = state.session.as_ref().is_some_and(|s| s.status.is_live());
             (!live && start(&mut state, &mut commands), true)
         }
+        Event::Client(
+            msg @ (ClientMsg::SaveScene
+            | ClientMsg::OpenScene { .. }
+            | ClientMsg::RenameScene { .. }
+            | ClientMsg::DeleteScene { .. }),
+        ) => (scenes::client(&mut state, msg, &mut commands), true),
+        Event::Scenes {
+            path,
+            dir,
+            result,
+            saved,
+        } => (scenes::listed(&mut state, &path, dir, result, saved), false),
         Event::Client(ClientMsg::StopSession) => (stop(&mut state, &mut commands), true),
         Event::Client(ClientMsg::SetHarness { harness }) => {
             (set_harness(&mut state, harness, &mut commands), true)
@@ -1576,6 +1623,7 @@ fn opened(
         active,
         files,
         assets,
+        scenes,
         git,
         tracks_changes,
         tasks,
@@ -1644,6 +1692,7 @@ fn opened(
         active,
         files,
         assets,
+        scenes,
         git,
         tracks_changes,
         tasks,
@@ -1927,6 +1976,7 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
     // Cleared, so the old project's files never show under the new name.
     state.files.clear();
     state.assets.clear();
+    state.scenes = Scenes::default();
     state.active = Some(path);
     watch_files(state, commands);
     remember_active(state, commands);
@@ -2050,7 +2100,8 @@ fn restart_live(state: &mut AppState, commands: &mut Vec<Command>) {
 /// Starts a session for the active project; false when there is none.
 /// Placed in a pane, its Game tab opens in the focused pane if it is not
 /// open: a live session in a pane always has its tab (see `layout_op`).
-fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+pub(crate) fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+    state.scenes.opening = None;
     let Some(path) = state.active.clone() else {
         return false;
     };
@@ -2074,7 +2125,12 @@ fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
         mirror: None,
     });
     match Display::new(placement.session_mode(), state.no_gpu) {
-        Some(display) => commands.push(Command::StartSession { id, dir, display }),
+        Some(display) => commands.push(Command::StartSession {
+            id,
+            dir,
+            display,
+            scene: None,
+        }),
         None => {
             state.headset_waits = Some(id);
             start_headset(state, commands);
@@ -2131,7 +2187,8 @@ the game here."
 }
 
 /// Stops the session, killing a live child; false when already stopped.
-fn stop(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+pub(crate) fn stop(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+    state.scenes.opening = None;
     let Some(session) = &mut state.session else {
         return false;
     };
@@ -3847,6 +3904,9 @@ fn on_session(
                 _ => false,
             };
         }
+        (SessionEvent::SceneReached, _) => {
+            state.scenes.opening = None;
+        }
         (SessionEvent::InputLog(result), SessionStatus::Running { timeline, .. }) => {
             timeline.reading = false;
             if let Ok(page) = result {
@@ -3858,6 +3918,7 @@ fn on_session(
         (SessionEvent::Exited { reason }, SessionStatus::Running { .. }) => {
             session.status = SessionStatus::Exited { reason };
             session.pid = None;
+            state.scenes.opening = None;
         }
         (
             SessionEvent::Exited { reason } | SessionEvent::StartFailed { reason },
@@ -3865,6 +3926,7 @@ fn on_session(
         ) => {
             session.status = SessionStatus::Failed { reason };
             session.pid = None;
+            state.scenes.opening = None;
         }
         // A fix to a game that failed to load starts it again (D37).
         (SessionEvent::SourceChanged, SessionStatus::Failed { .. }) => {
@@ -3912,7 +3974,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn with_session(id: u64, pid: Option<u32>, status: SessionStatus) -> AppState {
+    pub(crate) fn with_session(id: u64, pid: Option<u32>, status: SessionStatus) -> AppState {
         AppState {
             session: Some(Session {
                 id,
@@ -3984,6 +4046,7 @@ pub(crate) mod tests {
             id,
             dir: PathBuf::from(format!("/repo/{project}")),
             display,
+            scene: None,
         }
     }
 
@@ -3993,7 +4056,7 @@ pub(crate) mod tests {
         Event::Client(msg)
     }
 
-    fn session(id: u64, event: SessionEvent) -> Event {
+    pub(crate) fn session(id: u64, event: SessionEvent) -> Event {
         Event::Session { id, event }
     }
 
@@ -7565,6 +7628,7 @@ pub(crate) mod tests {
                 id: 2,
                 dir: PathBuf::from("/other"),
                 display: Display::Headless,
+                scene: None,
             }
         );
     }
@@ -7896,6 +7960,7 @@ pub(crate) mod tests {
             id: 1,
             dir: PathBuf::from("/games/Space-Race"),
             display: Display::Hidden,
+            scene: None,
         }));
         // The task waits for the game, so the agent's tools attach to it.
         let reserve = Command::ReserveTask {
