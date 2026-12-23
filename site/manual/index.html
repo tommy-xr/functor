@@ -1121,8 +1121,8 @@ expect forall (x in Gen.float(-5.0, 5.0),
           <pre>let invariant = (before, after) =>
   before.phase == GameOver || after.score >= before.score</pre>
           <p>
-            Before the first step there is no earlier model, so both are the same one. Test it
-            that way too: <code>expect invariant(init, init)</code>.
+            During the first step, <code>before</code> is <code>init</code>. Test that the start
+            is valid with <code>expect invariant(init, init)</code>.
           </p>
 
           <h3>Random play: <code>test --play</code></h3>

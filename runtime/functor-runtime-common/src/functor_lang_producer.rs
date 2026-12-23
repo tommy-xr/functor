@@ -2378,15 +2378,19 @@ impl FrameCtx<'_> {
         self.check_invariant();
     }
 
-    /// `invariant`'s arguments: the live model, after the one recorded as scene
-    /// frame `before` if the hook takes two. With none recorded, as at `init`,
-    /// both are the live model.
-    fn invariant_args(&self, before: Option<u64>) -> Vec<Value> {
+    /// `invariant`'s arguments: the live model, after the model the last step
+    /// ended with (`init` until one has) if the hook takes two.
+    fn invariant_args(&self) -> Vec<Value> {
         let after = self.model.clone();
         match self.session.global(self.names.invariant) {
             Some(Value::Closure(c)) if c.params.len() == 2 => {
-                let before = before.and_then(|frame| self.recorder.recorded_frame(frame));
-                vec![before.map_or_else(|| after.clone(), |(model, ..)| model.clone()), after]
+                let last = self.recorder.current_scene_frame();
+                let last = last.and_then(|frame| self.recorder.recorded_frame(frame));
+                let before = match last {
+                    Some((model, ..)) => Some(model.clone()),
+                    None => self.session.global(self.names.init),
+                };
+                vec![before.unwrap_or_else(|| after.clone()), after]
             }
             _ => vec![after],
         }
@@ -2403,9 +2407,11 @@ impl FrameCtx<'_> {
         // Observation only: a `Debug.log` in the hook already printed live.
         let _mute = functor_lang::suppress_trace();
         let held = self.session.global(self.names.invariant).map(|_| {
-            // The frame shown is the live model's own: judge the step into it.
-            let into = self.recorder.current_scene_frame().and_then(|frame| frame.checked_sub(1));
-            self.session.call(self.names.invariant, self.invariant_args(into), &mut FunctorHost)
+            // Is it broken by itself? A bad change into it is over: the next
+            // step's is a new failure.
+            let mut args = self.invariant_args();
+            args[0] = self.model.clone();
+            self.session.call(self.names.invariant, args, &mut FunctorHost)
         });
         self.reporter.hold_invariant(match held {
             None | Some(Ok(Value::Bool(true))) => None,
@@ -2446,19 +2452,19 @@ impl FrameCtx<'_> {
         if self.suppress_outbound || self.session.global(self.names.invariant).is_none() {
             return;
         }
-        let args = self.invariant_args(self.recorder.current_scene_frame());
         let names = self.names;
-        let model = &*self.model;
-        let reporter = &mut *self.reporter;
-        let result = self.session.call(names.invariant, args.clone(), &mut FunctorHost);
+        let result = self.session.call(names.invariant, self.invariant_args(), &mut FunctorHost);
         if matches!(result, Ok(Value::Bool(true))) {
-            reporter.clear(INVARIANT_CHANNEL);
+            self.reporter.clear(INVARIANT_CHANNEL);
             return;
         }
         // Still failing since it was reported: nothing to render.
-        if reporter.reporting(INVARIANT_CHANNEL) {
+        if self.reporter.reporting(INVARIANT_CHANNEL) {
             return;
         }
+        let args = self.invariant_args();
+        let model = &*self.model;
+        let reporter = &mut *self.reporter;
         let model_failure = matches!(result, Ok(Value::Bool(false)));
         let message = match result {
             Ok(Value::Bool(_)) => format!(
@@ -5854,6 +5860,45 @@ let ui = (model) =>
         assert_eq!(h.reporter.invariant_failures(), 2);
     }
 
+    /// The first step is compared with `init`.
+    #[test]
+    fn an_invariant_can_compare_the_first_step_with_init() {
+        let mut h = PhysicsHarness::new(
+            "let init = { n: 5.0 }\n\
+             let tick = (m, dt, tts) => { n: m.n - 1.0 }\n\
+             let invariant = (before, after) => after.n >= before.n\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
+        );
+        h.frame();
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(1));
+        let condition = ("after.n >= before.n".to_string(), Some("4 >= 5".to_string()));
+        assert_eq!(h.reporter.invariant_condition(), Some(&condition));
+    }
+
+    /// Resuming after an input on a scrubbed frame still reports the step it
+    /// resumes with.
+    #[test]
+    fn a_resumed_step_is_compared_with_the_frame_it_leaves() {
+        let mut h = PhysicsHarness::new(
+            "let init = { n: 0.0 }\n\
+             let pushed = { n: 3.0 }\n\
+             let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+             let invariant = (before, after) => after.n - before.n <= 1.0\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
+        );
+        for _ in 0..4 {
+            h.frame();
+        }
+        h.ctx().seek_scene_to(1).expect("seeks"); // n: 2
+        let pushed = h.session.global("pushed").expect("pushed");
+        h.ctx().absorb(pushed); // 2 → 3 holds
+        assert_eq!(h.reporter.invariant_failures(), 0);
+        h.frame(); // 2 → 4 doesn't
+        assert_eq!(h.reporter.invariant_failures(), 1);
+    }
+
     /// A seek or rewind compares recorded neighbours, never across the jump.
     #[test]
     fn a_rewind_is_not_a_step_of_a_two_model_invariant() {
@@ -5869,7 +5914,7 @@ let ui = (model) =>
         h.frame();
         assert_eq!(h.reporter.invariant_failures(), 2);
         assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
-        // On the drop itself: it is not a new failure.
+        // Onto the drop itself: not a failure again, nor one the next hides behind.
         h.ctx().seek_scene_to(2).expect("seeks");
         h.frame(); // 0 → 1
         assert_eq!(h.reporter.invariant_failures(), 2);
