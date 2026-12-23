@@ -16,11 +16,44 @@ let ramp = (a: Vec3.t, b: Vec3.t, w: float): Parks.Turned =>
   let run = Math.sqrt(dx * dx + dz * dz) in
   let down = v(0.0, 0.05 * Math.sqrt(run * run + dy * dy) / run, 0.0) in
   Parks.beam(a |> Vec3.sub(down), b |> Vec3.sub(down), w, 0.1)
+// A handrail from `a` to `b`, level or down a flight: what stops you, and what shows.
+type Railing = { solid: Parks.Turned, bars: List<Parks.Turned> }
+let railing = (a: Vec3.t, b: Vec3.t): Railing =>
+  let over = (p: Vec3.t, dy: float): Vec3.t => p |> Vec3.add(v(0.0, dy, 0.0)) in
+  let gaps = Math.floor(Vec3.distance(a, b) / 2.4) + 1.0 in
+  { solid: Parks.beam(over(a, 0.5), over(b, 0.5), 0.05, 0.9),
+    bars: List.append([0.95, 0.5] |> List.map((dy) => bar(0.045, over(a, dy), over(b, dy))),
+      List.range(gaps + 1.0) |> List.map((k) => let p = Vec3.lerp(b, k / gaps, a) in box(Vec3.x(p), Vec3.y(p), Vec3.z(p), 0.045, 0.95, 0.045))) }
+// Open stairs up from `a` to `b`, `wide` across: the slope to walk, treads,
+// the beams that hold them, and a handrail either side.
+type Stairs = { ramp: Parks.Turned, treads: List<Parks.Turned>, stringers: List<Parks.Turned>, rails: List<Railing> }
+let stairs = (a: Vec3.t, b: Vec3.t, wide: float, steps: float): Stairs =>
+  let (dx, dz) = (Vec3.x(b) - Vec3.x(a), Vec3.z(b) - Vec3.z(a)) in
+  let across = v(0.0 - dz, 0.0, dx) |> Vec3.normalize |> Vec3.scale(wide / 2.0) in
+  let sides = [(a |> Vec3.add(across), b |> Vec3.add(across)), (a |> Vec3.sub(across), b |> Vec3.sub(across))] in
+  let sunk = v(0.0, -0.1, 0.0) in
+  { ramp: ramp(a, b, wide),
+    treads: List.range(steps) |> List.map((k) => let p = Vec3.lerp(b, (k + 0.5) / steps, a) in
+      Parks.turned(Vec3.x(p), Vec3.z(p), Vec3.y(p) - 0.04, Vec3.y(p), wide - 0.06, 0.27, Math.atan2(dx, dz))),
+    stringers: sides |> List.map((e) => let (p, q) = e in Parks.beam(p |> Vec3.add(sunk), q |> Vec3.add(sunk), 0.06, 0.2)),
+    rails: sides |> List.map((e) => let (p, q) = e in railing(p, q)) }
+// A wire fence `w` long about (x, z), along x.
+let fence = (x: float, z: float, w: float): Railing =>
+  let (posts, wires) = (Math.floor(w / 2.8) + 1.0, Math.floor(w / 0.4)) in
+  { solid: box(x, 0.0, z, w, 2.3, 0.06),
+    bars: List.flatten([
+      [0.08, 1.15, 2.22] |> List.map((y) => box(x, y, z, w, 0.05, 0.05)),
+      List.range(posts + 1.0) |> List.map((k) => box(x + w * (k / posts - 0.5), 0.0, z, 0.08, 2.5, 0.08)),
+      List.range(wires) |> List.map((k) => box(x + w * ((k + 0.5) / wires - 0.5), 0.1, z, 0.018, 2.1, 0.018)),
+      // Wire leaning out over the top.
+      [2.4, 2.55] |> List.map((y) => box(x, y, z - 0.1, w, 0.02, 0.02))]) }
 let shift = (x: float, y: float, z: float, b: Parks.Turned): Parks.Turned => { b with x: b.x + x, y: b.y + y, z: b.z + z }
 let painted = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
 let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
-let skinned = (tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
-  Scene.cube() |> Scene.litWorldTexture(tex, tile) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))
+// Any `shape` that fills a box one across.
+let covered = (shape: Scene.t, tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
+  shape |> Scene.litWorldTexture(tex, tile) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))
+let skinned = (tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t => covered(Scene.cube(), tex, tile, tint, bs)
 let steelTexture = Asset.texture("gas-steel.png")
 let concreteTexture = Asset.texture("gas-concrete.png")
 let steel = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(steelTexture, 3.0, tint, bs)
@@ -54,7 +87,8 @@ type Lamp = { x: float, y: float, z: float, r: float, g: float, b: float, intens
 // A kind of site, in its own space (x east, z north, its front to the
 // south): its plot, all that stands still as one model, what draws apart, what
 // moves (by `tts`), what you'd bump into, its lights, those of them that move
-// (by `tts`; no map holds these), and a view of it as (x, z, yaw, pitch).
+// (by `tts`; the night map holds a steady one, its `fire`), and a view of it
+// as (x, z, yaw, pitch).
 type Kind = {
   size: Plot,
   still: Model.t,
@@ -77,9 +111,14 @@ let scenesAt = (sites: List<Placed>, eye: Vec3.t, reach: float, tts: float): Sce
   Scene.group(sites |> List.filter((s) => away(s, Vec3.x(eye), Vec3.z(eye)) < reach) |> List.concatMap((s) =>
     [Scene.memo(s.at.name, s.at, (at) => Scene.group([Scene.modelOf(s.kind.still), s.kind.marks]) |> Site.placed(at)),
      s.kind.moving(tts) |> Site.placed(s.at)]))
-let lightsOf = (lamps: float, tts: float, sites: List<Placed>): List<(Vec3.t, Light.t)> => sites |> List.concatMap((s) =>
-  let lit = (l: Lamp) => let at = Site.toWorld(s.at, v(l.x, l.y, l.z)) in (at, Light.point(at, Color.rgb(l.r, l.g, l.b), l.intensity * lamps, l.range)) in
-  List.append(s.kind.live(tts) |> List.map(lit), s.kind.lights |> List.map((l) => let (at, light) = lit(l) in (at, light |> Light.baked))))
+let litAt = (lamps: float, s: Placed, l: Lamp): (Vec3.t, Light.t) =>
+  let at = Site.toWorld(s.at, v(l.x, l.y, l.z)) in (at, Light.point(at, Color.rgb(l.r, l.g, l.b), l.intensity * lamps, l.range))
+let lightsOf = (lamps: float, sites: List<Placed>): List<(Vec3.t, Light.t)> => sites |> List.concatMap((s) =>
+  s.kind.lights |> List.map((l) => let (at, light) = litAt(lamps, s, l) in (at, light |> Light.baked)))
+// Those that move, once the eye is as near a site as they reach. They hang far
+// over it, so by distance alone nearer lamps would crowd them out.
+let liveNear = (lamps: float, tts: float, sites: List<Placed>, eye: Vec3.t): List<Light.t> => sites |> List.concatMap((s) =>
+  s.kind.live(tts) |> List.filter((l) => away(s, Vec3.x(eye), Vec3.z(eye)) < l.range) |> List.map((l) => let (_, light) = litAt(lamps, s, l) in light))
 // Solid only near the player.
 let bodiesNear = (sites: List<Placed>, at: Input.point3): List<Physics.body> =>
   sites |> List.filter((s) => away(s, at.x, at.z) < Site.solidReach)

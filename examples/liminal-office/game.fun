@@ -71,12 +71,13 @@ let pointLights = (o: Hours.Outdoor, c: Block.Copy): List<(Vec3.t, Light.t)> =>
 // so it takes a point light's slot rather than queue behind them.
 let frameLights = (o: Hours.Outdoor, copies: List<Block.Copy>, eye: Vec3.t, flashlight: List<Light.t>): List<Light.t> =>
   lightsAmong(o, copies |> List.concatMap((c) => pointLights(o, c)), eye, flashlight)
-// The same, from point lights already placed (the copies', then the parks').
-let lightsAmong = (o: Hours.Outdoor, points: List<(Vec3.t, Light.t)>, eye: Vec3.t, flashlight: List<Light.t>): List<Light.t> => List.flatten([
+// The same, from point lights already placed (the copies', then the parks'),
+// and any that keep their slots wherever the eye is.
+let lightsAmong = (o: Hours.Outdoor, points: List<(Vec3.t, Light.t)>, eye: Vec3.t, held: List<Light.t>): List<Light.t> => List.flatten([
   [Light.ambient(Hours.color(o.ambient)) |> Light.baked,
    Light.directional(o.sunDirection, Hours.color(o.sun), o.sunIntensity) |> Light.baked],
-  flashlight,
-  Block.nearestLights(Block.pointSlots - List.length(flashlight), eye, points),
+  held,
+  Block.nearestLights(Block.pointSlots - List.length(held), eye, points),
 ])
 
 // The flashlight: L on the desktop, held just below the eye and aimed where
@@ -575,7 +576,7 @@ let draw = (model, tts: float) =>
   let nearby = Block.near(town, town.lightReach, eye) in
   let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
-  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), List.flatten([Kit.lightsOf(o.lamps, tts, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines)])), eye, flashlight) in
+  let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines)])), eye, List.append(Kit.liveNear(o.lamps, tts, sites, eye), flashlight)) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
     |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), p.y - centreAboveFeet, far))
     |> Frame.withSkyGradient(Hours.color(o.zenith))

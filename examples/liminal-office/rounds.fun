@@ -15,8 +15,7 @@ let ball = ballOf(12.0, 7.0)
 let turned = (n: float, profile: List<(float, float)>): Scene.t =>
   Cars.loft(profile |> List.map((e) => let (r, y) = e in ring(n, (x, z) => v(2.0 * r * x, y, 0.0 - 2.0 * r * z))))
 
-let clad = (shape: Scene.t, tint: Color.t, bs: List<Parks.Turned>): Scene.t =>
-  shape |> Scene.litWorldTexture(Kit.steelTexture, 3.0) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))
+let clad = (shape: Scene.t, tint: Color.t, bs: List<Parks.Turned>): Scene.t => Kit.covered(shape, Kit.steelTexture, 3.0, tint, bs)
 let drums = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => clad(drum, tint, bs)
 let balls = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => clad(ball, tint, bs)
 // A pipe `w` across through `points`, a ball filling each turn.
@@ -24,3 +23,7 @@ let run = (w: float, points: List<Vec3.t>): List<Parks.Turned> =>
   List.zip(List.drop(1.0, points), List.take(List.length(points) - 1.0, points)) |> List.map((e) => let (a, b) = e in Kit.bar(w, a, b))
 let turns = (w: float, points: List<Vec3.t>): List<Parks.Turned> =>
   points |> List.map((p) => Kit.box(Vec3.x(p), Vec3.y(p) - w / 2.0, Vec3.z(p), w * 1.03, w * 1.03, w * 1.03))
+// What you'd bump into of one standing at (x, z), `r` out and `h` high: four
+// boxes, an eighth of a turn apart.
+let standing = (x: float, z: float, r: float, h: float): List<Parks.Turned> =>
+  List.range(4.0) |> List.map((k) => Parks.turned(x, z, 0.0, h, 2.0 * r, 0.83 * r, k * Math.pi / 4.0))

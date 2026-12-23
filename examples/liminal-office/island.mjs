@@ -505,7 +505,7 @@ const siteSpec = ({ file }) => {
       if (!Number.isFinite(n)) throw new Error(`island.mjs can't read ${k}: ${value} in ${file}`);
       return [k, n];
     })));
-  // What burns or blinks lights the map as it does on average.
+  // A moving light the module calls `fire` lights the map as it does on average.
   const fire = text.match(/^let fire = \{(.*)\}$/m);
   const live = fire ? [fields(fire[1])].map((l) => ({ ...l, intensity: 0.8 * l.intensity })) : [];
   return { ...fields(line(text, /^let size: Kit.Plot = \{(.*)\}$/m)), lights, live };

@@ -106,7 +106,8 @@ let flights: List<Flight> = List.range(4.0) |> List.map((k) =>
   let east = Math.mod(k, 2.0) == 0.0 in
   let z = if east then tower.outer else tower.inner in
   { a: v(if east then tower.x0 else tower.x1, floorAt(k), z), b: v(if east then tower.x1 else tower.x0, floorAt(k + 1.0), z) })
-let ramps = flights |> List.map((f) => Kit.ramp(f.a, f.b, tower.wide))
+let climbs = flights |> List.map((f) => Kit.stairs(f.a, f.b, tower.wide, 11.0))
+let ramps = climbs |> List.map((s) => s.ramp)
 let half = tower.wide / 2.0
 let edges = { south: tower.outer - half, north: tower.inner + half }
 // The landings: plates as wide as both lanes.
@@ -125,25 +126,18 @@ let landingRails = [1.0, 2.0, 3.0, 4.0] |> List.concatMap((k) =>
   let to = if k == 4.0 then south else edges.north in
   List.append([level(x + s * tower.deep, k, (edges.south + to) / 2.0, 0.05, to - edges.south), level(x + s * tower.deep / 2.0, k, edges.south, tower.deep, 0.05)],
     if k == 4.0 then [level(x, k, tower.outer, 0.05, tower.wide)] else [level(x + s * tower.deep / 2.0, k, edges.north, tower.deep, 0.05)]))
-// A flight's line, moved `dz` across and `dy` up.
-let along = (f: Flight, dz: float, dy: float): (Vec3.t, Vec3.t) => let d = v(0.0, dy, dz) in (f.a |> Vec3.add(d), f.b |> Vec3.add(d))
-let flightRails = flights |> List.concatMap((f) => [0.0 - half, half] |> List.map((dz) =>
-  let (a, b) = along(f, dz, railHigh / 2.0) in Parks.beam(a, b, 0.05, 0.8)))
+let flightRails = climbs |> List.concatMap((s) => s.rails)
 let postSpots = [tower.x0 - tower.deep, tower.x0, tower.x1, tower.x1 + tower.deep] |> List.concatMap((x) => [edges.south - 0.05, edges.north + 0.05] |> List.map((z) => (x, z)))
 let posts = postSpots |> List.map((e) => let (x, z) = e in Kit.box(x, 0.0, z, 0.06, deck.top + 1.0, 0.06))
-let steps = 11.0
 // A work lamp on an arm off a post, still on.
 let work = { x: -12.0, y: 5.4, z: -3.5 }
 let towerScene: Scene.t = Scene.group([
   Kit.steel(grey(0.52), posts),
-  Kit.steel(grey(0.44), List.append(landings, flights |> List.concatMap((f) => List.range(steps) |> List.map((k) =>
-    let p = Vec3.lerp(f.b, (k + 0.5) / steps, f.a) in Kit.box(Vec3.x(p), Vec3.y(p) - 0.04, Vec3.z(p), 0.27, 0.04, tower.wide - 0.06))))),
+  Kit.steel(grey(0.44), List.append(landings, climbs |> List.concatMap((s) => s.treads))),
   // Two pipes to a rail, a stringer to a flight's side, and cross braces.
   Kit.painted(grey(0.42), List.flatten([
     landingRails |> List.concatMap((b) => [0.45, 0.0] |> List.map((dy) => Kit.box(b.x, b.y - railHigh / 2.0 + 0.45 + dy, b.z, b.w, 0.045, b.d))),
-    flights |> List.concatMap((f) => [0.0 - half, half] |> List.concatMap((dz) =>
-      List.append([0.03, 0.5, 0.97] |> List.map((t) => let p = Vec3.lerp(f.b, t, f.a) in Kit.box(Vec3.x(p), Vec3.y(p), Vec3.z(p) + dz, 0.045, 0.9, 0.045)),
-        [0.9, 0.45, -0.04] |> List.map((dy) => let (a, b) = along(f, dz, dy) in Kit.bar(if dy < 0.0 then 0.09 else 0.045, a, b))))),
+    flightRails |> List.concatMap((r) => r.bars), climbs |> List.concatMap((s) => s.stringers),
     [Kit.bar(0.045, v(work.x, work.y + 0.2, edges.south - 0.05), v(work.x, work.y + 0.2, work.z - 0.1)), Kit.box(work.x, work.y + 0.06, work.z, 0.34, 0.12, 0.26)],
     List.range(4.0) |> List.map((k) => let z = edges.south - 0.08 in let (a, b) = if Math.mod(k, 2.0) == 0.0 then (tower.x1, tower.x0) else (tower.x0, tower.x1) in
       Kit.bar(0.045, v(a, floorAt(k), z), v(b, floorAt(k + 1.0), z))),
@@ -176,8 +170,7 @@ let closure: List<Spot> = List.range(5.0) |> List.map((k) => { x: 6.6 + 0.8 * no
 let strays: List<Spot> = [{ x: 9.8, y: apron, z: -4.6 }, { x: 12.2, y: apron, z: -3.4 }, { x: 19.5, y: apron, z: -4.4 }]
 let barrels = List.append(strays, closure)
 let barrel: Scene.t =
-  let hoop = (y0: float, y1: float, r0: float, r1: float) => Cars.loft([(y0, r0), (y1, r1)] |> List.map((e) =>
-    let (y, r) = e in List.range(12.0) |> List.map((k) => let a = 0.0 - 2.0 * Math.pi * k / 12.0 in v(r * Math.cos(a), y, r * Math.sin(a))))) in
+  let hoop = (y0: float, y1: float, r0: float, r1: float) => Rounds.turned(12.0, [(r0, y0), (r1, y1)]) in
   Scene.group([hoop(0.0, 1.0, 0.31, 0.26) |> Scene.lit(c(0.72, 0.30, 0.10)),
     Scene.group([hoop(0.28, 0.46, 0.302, 0.293), hoop(0.62, 0.80, 0.285, 0.276)]) |> Scene.lit(c(0.72, 0.72, 0.68)),
     Kit.painted(black, [Kit.box(0.0, 0.0, 0.0, 0.7, 0.05, 0.7), Kit.box(0.0, 1.0, 0.0, 0.1, 0.06, 0.1)])])
@@ -220,7 +213,7 @@ let marks: Scene.t = Scene.group([
       List.range(n) |> List.map((k) => Kit.hung(x0 + w * (k + 0.5), deck.top + 0.95, south - 0.006, w, 1.35))),
     [lonely, ..piers] |> List.map((x) => Kit.hung(x, capAt, deck.z - 4.506, 1.6, 0.8)))),
 ])
-let solids: List<Parks.Turned> = List.flatten([dirt, [road, trailer, Cars.solidOf(car)], parapets, broken, footings, columns, posts, ramps, landings, landingRails, flightRails, blocks,
+let solids: List<Parks.Turned> = List.flatten([dirt, [road, trailer, Cars.solidOf(car)], parapets, broken, footings, columns, posts, ramps, landings, landingRails, flightRails |> List.map((r) => r.solid), blocks,
   barrels |> List.map(barrelSolid)])
 // One of the road's lamps, the sign's, the floodlight, and the scaffold's.
 let lights: List<Kit.Lamp> = [
