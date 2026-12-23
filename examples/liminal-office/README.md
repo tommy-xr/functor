@@ -251,12 +251,13 @@ own translation and yaw, so the GPU holds one office. Per copy:
 
 In the block, interiors pop in and out at the radius, through doors and
 windows still in view: the linear fade only starts at 35 m (night) or 70 m
-(day). Under it lies a ground mist (`Fog.height`): by night waist-deep,
-thinning by e every 3.3 m up, so roofs and towers stand out of it; by day a
+(day). Under it lies a ground mist (`Fog.height`): by night thickest at
+the street, thinning by e every 3.3 m up, so roofs and towers stand out of it; by day a
 haze. It fades into a sky that darkens from the horizon to the zenith
 (`Frame.withSkyGradient`). The fog is the whole frame's, so the mist clears to
 the haze over the last 6 m to a building, or it would fill the rooms. Upstairs
-or on a roof it stays, thinned by the height (`Hours.outInMist`).
+or on a roof it stays, thinned by the height (`Hours.outInMist`). On ground
+below the street, like the shore, it lies on that ground (`Hours.mistBase`).
 Each town's `reach` (`hours.fun`'s `Reach`, by night and by day) is where its
 fog ends and its far plane: 140 m for the office, the block and the grids.
 

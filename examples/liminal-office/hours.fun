@@ -34,12 +34,11 @@ let dayZenith = { r: 112.0 / 255.0, g: 140.0 / 255.0, b: 176.0 / 255.0 }
 let moonDirection = Vec3.make(0.3, -0.8, 0.5)
 let sunDirection = Vec3.make(0.7, -0.55, 0.45)
 
-// Mist: its density at the street, thinning by e every `1 / falloff` m up.
+// Mist: its density at the ground, thinning by e every `1 / falloff` m up.
 type Mist = { density: float, falloff: float }
 let mixMist = (a: Mist, b: Mist, t: float): Mist =>
   { density: a.density |> Math.lerp(b.density, t), falloff: a.falloff |> Math.lerp(b.falloff, t) }
-// By night it lies waist-deep on the streets, and what's tall stands out of
-// it; by day, and in ground-floor rooms at any hour, it's a haze.
+// By night it is thickest at the street, and what's tall stands out of it; by day, and in ground-floor rooms at any hour, it's a haze.
 let nightMist = { density: 0.0285, falloff: 0.3 }
 let haze = { density: 0.0025, falloff: 0.08 }
 
@@ -71,10 +70,16 @@ let clearing = 6.0
 let mistTop = 5.0
 let outInMist = (away: float, up: float): float =>
   Math.max(Math.smoothstep(0.0, clearing, away), Math.smoothstep(2.0, mistTop, up))
+// Where the mist lies for an eye `up` m over the street: at the street, or
+// `crouched` under an eye on lower ground (the island's shore, 16 m down),
+// where a base at the street would make it many times thicker. Crouching on
+// the street doesn't move it.
+let crouched = 1.0
+let mistBase = (up: float): float => Math.min(0.0, up - crouched)
 // The fog for an eye that far `out`: total by `far`, the camera's far plane.
-let fogAt = (o: Outdoor, out: float, far: float): Fog.t =>
+let fogAt = (o: Outdoor, out: float, up: float, far: float): Fog.t =>
   let m = mixMist(haze, o.mist, out) in
-  Fog.height(m.density, m.falloff, 0.0, o.fogNear, far, color(o.sky))
+  Fog.height(m.density, m.falloff, mistBase(up), o.fogNear, far, color(o.sky))
 
 // On the island: the sun or moon and ambient island.mjs baked the ground's
 // colormaps with (a high sun), so live-lit props and buildings match it.
