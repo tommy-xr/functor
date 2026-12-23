@@ -37,7 +37,8 @@ const PRESETS = {
 // the height snow starts on gentle ground (none above the peak: no snow);
 // `lawn` a park's mown grass (snowed over in the snow biome; watered in the
 // desert).
-// island.fun pairs each with its ground texture.
+// island.fun pairs each with its ground texture. `snowIsGround` and `sandIsGround`:
+// that texture is snow or sand, so caps or beaches wear it too.
 const BIOMES = {
   grass: {
     lush: [0.33, 0.36, 0.21], dry: [0.42, 0.4, 0.27], hill: [0.4, 0.39, 0.25], gravel: [0.4, 0.37, 0.31],
@@ -49,7 +50,7 @@ const BIOMES = {
     lush: [0.67, 0.69, 0.73], dry: [0.63, 0.65, 0.69], hill: [0.69, 0.7, 0.74], gravel: [0.6, 0.61, 0.64],
     dirt: [0.45, 0.43, 0.41], road: [0.38, 0.37, 0.37], sand: [0.36, 0.35, 0.34], wet: [0.27, 0.27, 0.27],
     scree: [0.6, 0.61, 0.64], rock: [0.32, 0.31, 0.3], snow: [0.72, 0.73, 0.77], rockGrade: 0.65, snowLine: 120,
-    lawn: [0.74, 0.76, 0.8],
+    lawn: [0.74, 0.76, 0.8], snowIsGround: true,
   },
   // Cracked hardpan on the flats, rippled sand on the hills, warm gravel on
   // slopes and scree, red rock; no snow.
@@ -57,7 +58,7 @@ const BIOMES = {
     lush: [0.66, 0.55, 0.42], dry: [0.71, 0.59, 0.43], hill: [0.73, 0.59, 0.42], gravel: [0.55, 0.43, 0.33],
     dirt: [0.56, 0.46, 0.35], road: [0.5, 0.44, 0.37], sand: [0.76, 0.69, 0.55], wet: [0.55, 0.49, 0.38],
     scree: [0.57, 0.45, 0.35], rock: [0.5, 0.37, 0.29], snow: [0.64, 0.54, 0.44], rockGrade: 0.75, snowLine: 1000,
-    lawn: [0.36, 0.42, 0.22],
+    lawn: [0.36, 0.42, 0.22], sandIsGround: true,
   },
 };
 // Run as a script: `[--preset <name>] [--biome <name>]`; without `--biome`
@@ -749,10 +750,10 @@ const albedoAt = (b, x, z, h, grade, part, track, [lawn, paved]) => {
   // from the snow line.
   cover(b.scree, DIRT, smoothstep(TREELINE - 10, TREELINE + 30, h + 25 * mottle));
   cover(b.rock, ROCK, smoothstep(b.rockGrade - 0.2, b.rockGrade + 0.15, grade + 0.15 * part.mount * mottle));
-  cover(b.snow, BARE, smoothstep(b.snowLine, b.snowLine + 15, h + 12 * mottle) * (1 - smoothstep(0.6, 1.0, grade)));
+  cover(b.snow, b.snowIsGround ? GROUND : BARE, smoothstep(b.snowLine, b.snowLine + 15, h + 12 * mottle) * (1 - smoothstep(0.6, 1.0, grade)));
   // The beach: wet sand at the waterline, dry above (and the seabed).
   const beach = (1 - smoothstep(18, 45, part.s + 30 * mottle)) * (1 - smoothstep(2, 5, h));
-  cover(mix3(b.wet, b.sand, smoothstep(0.1, 1.2, h)), BARE, beach);
+  cover(mix3(b.wet, b.sand, smoothstep(0.1, 1.2, h)), b.sandIsGround ? GROUND : BARE, beach);
   // The town: dirt around the pad and along the tracks, the road on it.
   const dirt = Math.max(1 - smoothstep(4, 18 + 10 * (mottle + 0.5), pad), 1 - smoothstep(1.4, 3 + 2 * mottle, track));
   cover(b.dirt, DIRT, dirt);
