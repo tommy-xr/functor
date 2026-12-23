@@ -457,7 +457,8 @@ portals. Lamps light it, bake only, one by the porch door.
   leads to. A porch with a shingled lean-to, posts, railings and a deck, two
   rocking chairs, the porch light's glow, a picket fence with a gate, a path
   to the road, lawns, a street lamp. Its shell keeps all of that but the
-  facade's holes, the shutters' slats and the balusters.
+  facade's holes, the shutters' slats and the balusters, and has plainer
+  casings and shutters and coarser shingles and gables: half the boxes.
 - **The suburb** (`suburb.fun`): twelve houses round a green, three a
   side facing it across a square loop road that every front path meets,
   palettes alternating. Quarter-turn yaws only: a mirrored copy would

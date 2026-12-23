@@ -57,7 +57,7 @@ let along = (l: Layout, side: float, lift: float, h: float, z0: float, z1: float
 // share a plane.
 let exposure = 0.28
 let kick = 0.05
-let shingled = (length: float, look: Look, at: (float, float, float) => Exterior.Slope): List<(Exterior.Slope, Finishes.Surface)> =>
+let shingled = (exposure: float, length: float, look: Look, at: (float, float, float) => Exterior.Slope): List<(Exterior.Slope, Finishes.Surface)> =>
   let n = Math.round(length / exposure) in
   let c = look.roof in
   List.range(n) |> List.map((k) =>
@@ -65,19 +65,19 @@ let shingled = (length: float, look: Look, at: (float, float, float) => Exterior
     (at((k + 0.5) * length / n, length / n + 0.05, 0.02 + 0.01 * Math.mod(k, 2.0)), painted(Color.rgb(tone * c.r, tone * c.g, tone * c.b))))
 let strip = 0.03
 // The strips on slope `side`, over [z0, z1].
-let coursesOf = (l: Layout, look: Look, side: float, z0: float, z1: float): List<(Exterior.Slope, Finishes.Surface)> =>
+let coursesOf = (l: Layout, look: Look, exposure: float, side: float, z0: float, z1: float): List<(Exterior.Slope, Finishes.Surface)> =>
   let (c, s) = (Math.cos(angle), Math.sin(angle)) in
   let lift = roofThick + strip / 2.0 in
-  shingled((spanOf(l) + over) / c, look, (t, wide, past) =>
+  shingled(exposure, (spanOf(l) + over) / c, look, (t, wide, past) =>
     { x: (l.footprint.x0 + l.footprint.x1) / 2.0 + side * (t * c + lift * s), y: ridgeOf(l) - t * s + lift * c, z: (z0 + z1) / 2.0,
       w: wide, h: strip, d: z1 - z0 + past, pitch: 0.0, roll: side * (kick - angle) })
 // Its slopes: shingles on a deck over a painted soffit, a rake board along
 // each edge.
-let roofOf = (l: Layout, look: Look): List<(Exterior.Slope, Finishes.Surface)> =>
+let roofOf = (l: Layout, look: Look, exposure: float): List<(Exterior.Slope, Finishes.Surface)> =>
   let z0 = l.footprint.z0 - half(l) - rake in
   let z1 = l.footprint.z1 + half(l) + rake in
   let trim = painted(look.trim) in
-  [-1.0, 1.0] |> List.concatMap((side) => List.append(coursesOf(l, look, side, z0, z1), [
+  [-1.0, 1.0] |> List.concatMap((side) => List.append(coursesOf(l, look, exposure, side, z0, z1), [
     (along(l, side, roofThick / 2.0, roofThick, z0, z1), painted(Hours.color(look.roof))),
     (along(l, side, -0.02, 0.04, z0 + 0.02, z1 - 0.02), trim),
     (along(l, side, 0.0, 0.22, z0 - 0.03, z0 + 0.01), trim),
@@ -85,13 +85,13 @@ let roofOf = (l: Layout, look: Look): List<(Exterior.Slope, Finishes.Surface)> =
   ]))
 // The gable ends' siding, in courses stepped up under the slopes: a course's
 // top corners hide inside the roof's thickness.
-let course = 0.15
-let gableEndsOf = (l: Layout): List<Exterior.Box> =>
+let siding = 0.15
+let gableEndsOf = (l: Layout, course: float): List<Exterior.Box> =>
   let f = l.footprint in
   let mid = (f.x0 + f.x1) / 2.0 in
   List.range(Math.ceil(spanOf(l) * pitch / course)) |> List.concatMap((k) =>
     let y = eaveOf(l) + k * course in
-    let w = spanOf(l) - k * course / pitch in
+    let w = spanOf(l) - ((k + 1.0) * course - siding) / pitch in
     let top = Math.min(y + course, ridgeOf(l)) in
     [box(mid - w, y, f.z0 - half(l), mid + w, top, f.z0), box(mid - w, y, f.z1, mid + w, top, f.z1 + half(l))])
 // The ridge's cap, a gutter along each eave, and a downspout at each corner.
@@ -167,9 +167,19 @@ let frameOf = (l: Layout, w: Light): List<Exterior.Box> =>
     at(w.lo - 0.14, w.hi + 0.14, w.y1, w.y1 + 0.13, 0.06), at(w.lo - 0.18, w.hi + 0.18, w.y1 + 0.13, w.y1 + 0.16, 0.1),
     at(w.lo - 0.16, w.hi + 0.16, w.y0 - 0.05, w.y0, 0.11), at(w.lo - casing, w.hi + casing, w.y0 - 0.15, w.y0 - 0.05, 0.03),
   ]
-// A shell's real windows are opaque panels, proud of its walls: their sashes
-// go in front.
-let shellSashesOf = (l: Layout): List<Exterior.Box> => realLights(l) |> List.concatMap((w) => sashesOf(l, w, 0.21, 0.225))
+// A shell's window: a plainer casing, and the sashes' meeting rail and
+// upper muntin.
+let shellCasingOf = (l: Layout, w: Light): List<Exterior.Box> =>
+  let at = (u0: float, u1: float, y0: float, y1: float, d: float) => Facade.onFace(l, w.side, u0, u1, y0, y1, 0.0, d) in
+  [
+    at(w.lo - casing, w.lo, w.y0, w.y1, 0.05), at(w.hi, w.hi + casing, w.y0, w.y1, 0.05),
+    at(w.lo - 0.16, w.hi + 0.16, w.y1, w.y1 + 0.16, 0.08), at(w.lo - 0.13, w.hi + 0.13, w.y0 - 0.15, w.y0, 0.08),
+  ]
+let shellSashOf = (l: Layout, w: Light, d: float): List<Exterior.Box> =>
+  let (u, y) = ((w.lo + w.hi) / 2.0, (w.y0 + w.y1) / 2.0) in
+  [Facade.onFace(l, w.side, w.lo, w.hi, y - 0.03, y + 0.03, 0.0, d), Facade.onFace(l, w.side, u - 0.015, u + 0.015, y + 0.03, w.y1, 0.0, d)]
+// Its real windows are opaque panels, proud of its walls: their sashes go in front.
+let shellSashesOf = (l: Layout): List<Exterior.Box> => realLights(l) |> List.concatMap((w) => shellSashOf(l, w, 0.225))
 // A pair of shutters: each a frame with a middle rail, on a panel set back
 // in it; and the slats, for close by.
 let shutterWide = 0.38
@@ -186,6 +196,8 @@ let slatsOf = (l: Layout, w: Light): List<Exterior.Box> => leavesOf(w) |> List.c
   let n = 14.0 in
   List.range(n) |> List.map((k) =>
     let y = w.y0 + 0.07 + (k + 0.5) * (w.y1 - w.y0 - 0.13) / n in Facade.onFace(l, w.side, a + 0.05, b - 0.05, y - 0.02, y + 0.02, 0.0, 0.035)))
+let shellShuttersOf = (l: Layout, w: Light): List<Exterior.Box> =>
+  leavesOf(w) |> List.map((leaf) => let (a, b) = leaf in Facade.onFace(l, w.side, a, b, w.y0, w.y1, 0.0, 0.045))
 // A frame round each outside door.
 let doorCasings = (l: Layout): List<Exterior.Box> => Facade.sides |> List.concatMap((s) =>
   openingsIn(l, 0.0, s) |> List.filter((h) => h.bottom <= 0.0) |> List.concatMap((h) => [
@@ -227,11 +239,11 @@ let leanOf = (l: Layout): Exterior.Slope =>
   let a = Math.atan2(leanRise, c.z1 - c.z0) in
   let run = c.z1 - c.z0 + 0.12 in
   { x: (c.x0 + c.x1) / 2.0, y: c.y1 + leanRise / 2.0 + 0.03, z: (c.z0 + c.z1) / 2.0 - 0.06, w: c.x1 - c.x0 + 0.2, h: 0.1, d: run / Math.cos(a), pitch: 0.0 - a, roll: 0.0 }
-let leanCoursesOf = (l: Layout, look: Look): List<(Exterior.Slope, Finishes.Surface)> =>
+let leanCoursesOf = (l: Layout, look: Look, exposure: float): List<(Exterior.Slope, Finishes.Surface)> =>
   let s = leanOf(l) in
   let a = 0.0 - s.pitch in
   let lift = (s.h + strip) / 2.0 in
-  shingled(s.d, look, (t, wide, past) =>
+  shingled(exposure, s.d, look, (t, wide, past) =>
     let u = s.d / 2.0 - t in
     { s with y: s.y + u * Math.sin(a) + lift * Math.cos(a), z: s.z + u * Math.cos(a) - lift * Math.sin(a), w: s.w + past, h: strip, d: wide, pitch: kick - a })
 let leanEndsOf = (l: Layout): List<Exterior.Box> =>
@@ -355,7 +367,8 @@ let ownCollidersOf = (l: Layout): List<Collider> =>
 
 // The house's street side, in its own space: clapboard walls up to the
 // eaves, the roof, and all the trim, in the palette's colours. Shutter slats
-// and balusters show only close by, not on shells.
+// and balusters show only close by, not on shells, whose casings, shutters,
+// shingles and gable courses are coarser too.
 let streetOf = (l: Layout, look: Look): Exterior.Street =>
   let wall = Finishes.on(Finishes.clapboard, look.siding) in
   let trim = painted(look.trim) in
@@ -379,17 +392,19 @@ let streetOf = (l: Layout, look: Look): Exterior.Street =>
     shuttered |> List.concatMap((w) => slatsOf(l, w)) |> List.map((b) => (b, look.shutter)),
     balustersOf(l) |> List.map((b) => (b, look.trim)),
   ]) in
-  let own = List.flatten([
+  let finished = (gables: List<Exterior.Box>, casings: List<Exterior.Box>, shutters: List<Exterior.Box>) => List.flatten([
     lawnsOf(l) |> List.map((b) => (b, lawn)),
     [(deckOf(l), deck), (chimney, brick), (ridgeCapOf(l), painted(Hours.color(look.roof))),
      (box(chimney.x0 - 0.06, chimney.y1, chimney.z0 - 0.06, chimney.x1 + 0.06, chimney.y1 + 0.1, chimney.z1 + 0.06), foundation)],
     foundationOf(l) |> List.map((b) => (b, foundation)),
-    List.append(gableEndsOf(l), leanEndsOf(l)) |> List.map((b) => (b, wall)),
-    shuttered |> List.concatMap((w) => shuttersOf(l, w)) |> List.map((b) => (b, painted(look.shutter))),
-    List.flatten([lights |> List.concatMap((w) => casingOf(l, w)), doorCasings(l), wallTrimOf(l), guttersOf(l),
+    List.append(leanEndsOf(l), gables) |> List.map((b) => (b, wall)),
+    shutters |> List.map((b) => (b, painted(look.shutter))),
+    List.flatten([casings, doorCasings(l), wallTrimOf(l), guttersOf(l),
                   postsOf(l), postTrimOf(l), railsOf(l), picketsOf(l)]) |> List.map((b) => (b, trim)),
   ]) in
-  let slopes = List.flatten([roofOf(l, look), [(leanOf(l), painted(Hours.color(look.roof)))], leanCoursesOf(l, look)]) in
+  let own = finished(gableEndsOf(l, siding), lights |> List.concatMap((w) => casingOf(l, w)), shuttered |> List.concatMap((w) => shuttersOf(l, w))) in
+  let slopesAt = (e: float) => List.flatten([roofOf(l, look, e), [(leanOf(l), painted(Hours.color(look.roof)))], leanCoursesOf(l, look, e)]) in
+  let slopes = slopesAt(exposure) in
   let skinned = List.flatten([[(base.apronBox, Exterior.apronPaving)], own, base.facadeBoxes |> List.map((b) => (b, wall))]) in
   let shades = List.flatten([base.shadeBoxes, porchLightsOf(l), if look.attic then [paneOf(l, attic)] else []]) in
   { base with
@@ -403,6 +418,6 @@ let streetOf = (l: Layout, look: Look): Exterior.Street =>
     lampShades: shades |> List.map(Exterior.slabOf) |> Scene.group,
     siding: look.trim,
     extraBoxes: extra,
-    extraSkinned: own,
+    extraSkinned: finished(gableEndsOf(l, 2.0 * siding), List.append(lights |> List.concatMap((w) => shellCasingOf(l, w)), List.append(blinds, [attic]) |> List.concatMap((w) => shellSashOf(l, w, 0.035))), shuttered |> List.concatMap((w) => shellShuttersOf(l, w))),
     shellTrim: shellSashesOf(l) |> List.map((b) => (b, trim)),
-    slopes: slopes }
+    slopes: slopesAt(2.0 * exposure) }

@@ -164,8 +164,8 @@ expect (
   let (wx, wy) = (f.x0 - street.half, HouseExterior.eaveOf(l)) in
   x < wx - 0.4 && y < wy && Math.abs((wy - y) / (wx - x) - HouseExterior.pitch) < 0.05)
 // Shingles lie flatter than their deck, so each one's lower edge laps the next.
-expect HouseExterior.coursesOf(l, HouseExterior.ochre, -1.0, 0.0, 1.0) |> List.all((c) => let (s, _) = c in s.roll > 0.0 && s.roll < west.roll && s.w > HouseExterior.exposure)
-expect HouseExterior.leanCoursesOf(l, HouseExterior.ochre) |> List.all((c) => let (s, _) = c in s.pitch < 0.0 && s.pitch > HouseExterior.leanOf(l).pitch && s.d > HouseExterior.exposure)
+expect HouseExterior.coursesOf(l, HouseExterior.ochre, HouseExterior.exposure, -1.0, 0.0, 1.0) |> List.all((c) => let (s, _) = c in s.roll > 0.0 && s.roll < west.roll && s.w > HouseExterior.exposure)
+expect HouseExterior.leanCoursesOf(l, HouseExterior.ochre, HouseExterior.exposure) |> List.all((c) => let (s, _) = c in s.pitch < 0.0 && s.pitch > HouseExterior.leanOf(l).pitch && s.d > HouseExterior.exposure)
 // The porch's lean-to stays under the upstairs sills.
 expect (let s = HouseExterior.leanOf(l) in s.y + s.d / 2.0 * Math.sin(0.0 - s.pitch) + s.h < l.storey + 0.9 - 0.15)
 // A slope placed in a quarter-turned copy matches its box's place there.
@@ -175,7 +175,7 @@ expect Block.suburb.copies |> List.all((c) =>
   Scene.equals(Scene.cube() |> Scene.instanced([Shells.placeSlope(c, s)]), Scene.cube() |> Scene.instanced([Shells.place(c, b)])))
 expect HouseExterior.guttersOf(l) |> List.any((b) => b.x1 < f.x0 - street.half)
 // Each gable course's top corner stays inside the roof's thickness.
-expect HouseExterior.course * Math.cos(HouseExterior.angle) < HouseExterior.roofThick
+expect HouseExterior.siding * Math.cos(HouseExterior.angle) < HouseExterior.roofThick
 // Every window has a casing, blind ones a pane; no two on a face touch, nor
 // a door, with their casings and shutters.
 let lights = List.append(HouseExterior.realLights(l), HouseExterior.blindLights(l))
@@ -249,6 +249,8 @@ expect (List.last(sets) |> Option.map((e) => let (eye, s) = e in Block.isIn(1.0,
 let look = (active: List<float>): Shells.Look => { town: Block.suburbTown, active: active, neon: 1.0, lamps: 1.0, day: false, broken: [] }
 expect List.length(Shells.idleOf(look([1.0]))) == 11.0
 let suburbParts = List.nth(Block.suburbTown, Shells.parts) |> Option.defaultValue([])
+// Thin enough to draw eleven of: full trim is over 700 boxes.
+expect List.length(street.extraSkinned) + List.length(street.slopes) < 400.0
 expect List.length(suburbParts) == 12.0 && (suburbParts |> List.all((p) => List.length(List.flatten(p.skinned)) > List.length(street.extraSkinned) + List.length(street.slopes)))
 expect Scene.equals(Shells.shellsOf(look([])), Shells.shellsOf(look([])))
 // Each of the suburb's views stands in the room it names: the front walk
