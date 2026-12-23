@@ -422,3 +422,236 @@ let draw = (m, tts) => Frame.create(\n\
     let fallen = pick(&project, on_screen(&camera, [0.0, -1.3, 0.0]));
     assert_eq!(fallen["hit"]["source"]["line"], 7);
 }
+
+/// A file for one test, as a `.fun` string: project paths may be absolute.
+fn file(test: &str, name: &str, bytes: &[u8]) -> String {
+    let dir = std::env::temp_dir().join(format!("functor-pick-{}-{test}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    // A Windows path would need its backslashes escaped.
+    format!("\"{}\"", path.to_str().unwrap().replace('\\', "/"))
+}
+
+/// A right triangle over (0,0)-(1,1), drawn by three nodes: `left` at x = -2,
+/// `back` right behind it, `right` at x = 2 and twice the size. Its buffer is a file beside it.
+fn triangles_file(test: &str) -> String {
+    let corners = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let mut bin: Vec<u8> = corners
+        .iter()
+        .flatten()
+        .flat_map(|f| f.to_le_bytes())
+        .collect();
+    bin.extend([0u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()));
+    file(test, "tri.bin", &bin);
+    let gltf = json!({
+        "asset": { "version": "2.0" },
+        "scenes": [{ "nodes": [0, 1, 2] }],
+        "nodes": [
+            { "name": "left", "mesh": 0, "translation": [-2.0, 0.0, 0.0] },
+            { "name": "right", "mesh": 0, "translation": [2.0, 0.0, 0.0], "scale": [2.0, 2.0, 1.0] },
+            { "name": "back", "mesh": 0, "translation": [-2.0, 0.0, 1.0] },
+        ],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+              "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+            { "bufferView": 1, "componentType": 5125, "count": 3, "type": "SCALAR" },
+        ],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 36, "byteLength": 12 },
+        ],
+        "buffers": [{ "uri": "tri.bin", "byteLength": 48 }],
+        // Not there, and not needed: only its triangles are.
+        "images": [{ "uri": "paint.png" }],
+    });
+    file(test, "triangles.gltf", gltf.to_string().as_bytes())
+}
+
+/// Its nodes place its parts, `Scene.modelParts` leaves some out.
+#[test]
+fn a_model_file_is_hit_where_its_parts_are_drawn() {
+    let path = triangles_file("parts");
+    let only_left = " |> Scene.modelParts([\"left\"])";
+    for (x, y, parts, hit) in [
+        (-1.7, 0.3, "", true),
+        (-1.2, 0.8, "", false),
+        (3.2, 0.3, "", true),
+        (0.3, 0.3, "", false),
+        (-1.7, 0.3, only_left, true),
+        (3.2, 0.3, only_left, false),
+    ] {
+        let out = pick_centre(
+            &format!("let made = () => Scene.model(Asset.model({path}))"),
+            "0.0",
+            &format!(
+                "made(){parts} |> Scene.translate(Vec3.make({}, {}, 0.0))",
+                -x, -y
+            ),
+        );
+        assert_eq!(out["hit"].is_object(), hit, "{x}, {y}{parts}: {out:#}");
+        assert_eq!(out["skipped"], json!([]));
+        if hit {
+            assert_eq!(out["hit"]["shape"], "model");
+            // One object, however many of its meshes the ray meets.
+            assert_eq!(out["behind"], json!([]));
+            assert_eq!(out["hit"]["exact"], true);
+            assert_eq!(out["hit"]["source"]["in"], "made");
+            assert!((out["hit"]["distance"].as_f64().unwrap() - 5.0).abs() < 1e-3);
+        }
+    }
+}
+
+/// One file, posed differently by each node: fingers up, and turned to +x.
+#[test]
+fn a_skinned_model_file_is_hit_in_its_pose() {
+    let glove = format!(
+        "{}/../../examples/glove/vr_glove_model.glb",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let defs = format!(
+        "let hand = (turn) => Scene.model(Asset.model({glove:?}))\n  \
+|> Scene.animate(Anim.rest() |> Anim.rotate(\"wrist_r\", 0deg, turn, 0deg))\n  \
+|> Scene.scale(20.0) |> Scene.rotateX(-90deg)"
+    );
+    for (x, y, maker) in [(0.0, 2.1, "hand(0deg)"), (2.1, 0.0, "hand(90deg)")] {
+        let scene = format!(
+            "Scene.group([hand(0deg), hand(90deg)]) |> Scene.translate(Vec3.make({}, {}, 0.0))",
+            -x, -y
+        );
+        let out = pick_centre(&defs, "0.0", &scene);
+        assert_eq!(out["hit"]["stack"][0]["code"], maker, "{out:#}");
+    }
+}
+
+/// A ramp from 0 at x = -2 to 3 at x = 2, turned to climb towards the camera
+/// or away from it, which then looks under it.
+#[test]
+fn terrain_is_hit_on_its_surface() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::ImageBuffer::<image::Luma<u16>, _>::from_raw(2, 2, vec![0u16, 65535, 0, 65535])
+        .unwrap()
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let path = file("terrain", "ramp.png", png.get_ref());
+    for (turn, z) in [("90deg", 2.0 / 3.0), ("-90deg", -2.0 / 3.0)] {
+        let out = pick_centre(
+            &format!("let ground = Terrain.heightmap(Asset.texture({path}), 4.0, 4.0, 0.0, 3.0)"),
+            "0.0",
+            &format!("Scene.terrain(ground) |> Scene.translate(Vec3.make(0.0, -1.0, 0.0)) |> Scene.rotateY({turn})"),
+        );
+        assert_eq!(out["hit"]["shape"], "terrain", "{turn}: {out:#}");
+        let at = out["hit"]["position"][2].as_f64().unwrap();
+        assert!((at - z).abs() < 1e-3, "{turn}: {out:#}");
+    }
+}
+
+/// Ridges one sample wide on more samples than physics keeps, clicked from
+/// beside, above and along a grid line: no ray slips between them.
+#[test]
+fn terrain_is_hit_at_full_detail_from_any_side() {
+    const N: u32 = 2049;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::from_fn(N, 3, |x, _| {
+        image::Luma([if x % 2 == 1 { 65535 } else { 0 }])
+    })
+    .write_to(&mut png, image::ImageFormat::Png)
+    .unwrap();
+    let path = file("ridges", "ridges.png", png.get_ref());
+    let defs = format!(
+        "let ground = Scene.terrain(Terrain.heightmap(Asset.texture({path}), 100.0, 100.0, 0.0, 3.0))"
+    );
+    for (view, place, near, far) in [
+        // From the side, below the crests: the first ridge at the edge.
+        ("Scene.rotateY(90deg)", "0.0, -1.5, 60.0", 14.9, 15.1),
+        ("Scene.rotateY(37deg)", "0.0, -1.5, 80.0", 14.0, 36.0),
+        // Straight down, onto the trough at x = 0 and a crest beside it.
+        ("Scene.rotateX(-90deg)", "0.0, 0.0, 5.0", 9.999, 10.001),
+        (
+            "Scene.translate(Vec3.make(-0.048828125, 0.0, 0.0)) |> Scene.rotateX(-90deg)",
+            "0.0, 0.0, 5.0",
+            6.999,
+            7.001,
+        ),
+    ] {
+        let out = pick_centre(
+            &defs,
+            "0.0",
+            &format!("ground |> {view} |> Scene.translate(Vec3.make({place}))"),
+        );
+        let distance = out["hit"]["distance"].as_f64().unwrap_or(f64::NAN);
+        assert!((near..far).contains(&distance), "{view}: {out:#}");
+    }
+}
+
+/// Flat ground, met anywhere on or off its grid lines.
+#[test]
+fn flat_terrain_is_hit() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::new(5, 5)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let path = file("flat", "flat.png", png.get_ref());
+    for x in ["0.0", "0.3", "1.0", "1.9"] {
+        let out = pick_centre(
+            "",
+            "0.0",
+            &format!("Scene.terrain(Terrain.heightmap(Asset.texture({path}), 4.0, 4.0, 0.0, 3.0)) |> Scene.translate(Vec3.make({x}, 0.0, 0.0)) |> Scene.rotateX(-90deg)"),
+        );
+        let distance = out["hit"]["distance"].as_f64().unwrap_or(f64::NAN);
+        assert!((distance - 5.0).abs() < 1e-3, "{x}: {out:#}");
+    }
+}
+
+/// Seen exactly along its surface, flat ground shows no pixel.
+#[test]
+fn edge_on_terrain_is_not_hit() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::new(5, 5)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let path = file("edge", "flat.png", png.get_ref());
+    let out = pick_centre(
+        "",
+        "0.0",
+        &format!("Scene.terrain(Terrain.heightmap(Asset.texture({path}), 4.0, 4.0, 0.0, 3.0))"),
+    );
+    assert_eq!(out["hit"], Value::Null, "{out:#}");
+}
+
+/// What can't be read is named: it might be in front of the hit.
+#[test]
+fn an_unreadable_asset_is_skipped() {
+    let broken = file("broken", "broken.glb", b"glTF, but no more");
+    // Its buffer is gone.
+    let partial = triangles_file("partial");
+    // Its last corner is past the end, which the decoder does not survive.
+    let wild = triangles_file("wild");
+    let bin = wild.trim_matches('"').replace("triangles.gltf", "tri.bin");
+    let mut bytes = std::fs::read(&bin).unwrap();
+    bytes[44] = 9;
+    std::fs::write(bin, bytes).unwrap();
+    std::fs::remove_file(
+        partial
+            .trim_matches('"')
+            .replace("triangles.gltf", "tri.bin"),
+    )
+    .unwrap();
+    for path in [
+        "\"absent.glb\"",
+        &broken,
+        &partial,
+        &wild,
+        "\"https://functor.invalid/a.glb\"",
+    ] {
+        let out = pick_centre(
+            "",
+            "0.0",
+            &format!("Scene.group([Scene.cube(), Scene.model(Asset.model({path}))])"),
+        );
+        assert_eq!(out["hit"]["shape"], "cube");
+        let name = format!("model {}", path.trim_matches('"'));
+        assert_eq!(out["skipped"], json!([name]));
+    }
+}

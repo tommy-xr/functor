@@ -10,25 +10,35 @@
 //! and the replayed frame still compares equal to the live one.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cgmath::{InnerSpace, Matrix, Matrix3, Matrix4, Point3, SquareMatrix, Transform, Vector3};
+use cgmath::{
+    InnerSpace, Matrix, Matrix3, Matrix4, Point3, SquareMatrix, Transform, Vector3, Zero,
+};
 use functor_lang::ir::Module;
 use functor_lang::project::SourceMap;
 use functor_lang::{EnteredCall, Host, HostReturn, RunError, Session, Span, Value};
 use serde_json::json;
 
+use crate::anim::{default_skinning_transforms, rig_skinning_transforms, AnimExpr};
+use crate::animation::Animation;
+use crate::asset::gltf_externals;
+use crate::asset::pipelines::{HeightmapData, ModelPipeline};
 use crate::functor_lang_prelude::{
     frame_value, physics_scene_value, restore_ui_handlers, take_ui_handlers, without_memos,
     FunctorHost, FunctorLangFrame, FunctorLangScene, PrimingScope,
 };
+use crate::model::{Model, Skeleton};
 use crate::physics::{SteppedPhysics, DEFAULT_WORLD};
+use crate::render::VertexPositionTextureSkinned;
 use crate::scene3d::{
-    billboard_xform, facing_xform, text_layout, Aabb, ModelHandle, Scene3D, SceneObject, Shape,
-    CUBE_BOUNDS, PLANE_BOUNDS, QUAD_BOUNDS,
+    billboard_xform, facing_xform, text_layout, Aabb, ModelDescription, ModelHandle, Scene3D,
+    SceneObject, Shape, CUBE_BOUNDS, PLANE_BOUNDS, QUAD_BOUNDS,
 };
+use crate::terrain::{hydrated_heightmap, TerrainDescription};
 use crate::texture::digesting;
 use crate::timetravel::fnv1a;
 use crate::{Camera, Frame};
@@ -380,8 +390,12 @@ struct Walk<'a> {
     instance: Option<usize>,
     hits: Vec<Hit<'a>>,
     skipped: Vec<String>,
-    /// By the leaf's address in the frame.
-    soups: HashMap<*const (), Rc<Soup<'a>>>,
+    /// By the leaf's address in the frame, and for a model file its mesh's.
+    soups: HashMap<(*const (), *const ()), Rc<Soup<'a>>>,
+    /// Model files read again for this click; `None` for one that can't be.
+    models: HashMap<&'a str, Option<Rc<Model>>>,
+    /// Likewise heightmaps not drawn yet.
+    heightmaps: HashMap<&'a str, Option<Arc<HeightmapData>>>,
 }
 
 impl<'a> Walk<'a> {
@@ -422,26 +436,16 @@ impl<'a> Walk<'a> {
             SceneObject::Geometry(shape) => self.geometry(shape, &local, tagged),
             SceneObject::Model(model) => match &model.handle {
                 ModelHandle::Data(data) if data.is_static() => {
-                    self.triangles("model", model, &local, tagged, || {
+                    self.triangles("model", address(model), &local, tagged, || {
                         let s = data.source();
                         ((&s.positions[..]).into(), (&s.triangles[..]).into())
                     })
                 }
                 ModelHandle::Data(data) if model.draws_part("") => {
                     let tts = self.tts;
-                    self.triangles("model", model, &local, tagged, || {
-                        let (rig, clips) = (data.skeleton(), data.animations());
-                        let palette = match (&model.animation, clips.first()) {
-                            (Some(pose), _) => {
-                                crate::anim::rig_skinning_transforms(rig, clips, pose, &mut |_| {})
-                            }
-                            (None, Some(clip)) => rig.skinning_transforms_for(
-                                &rig.sample_pose(clip, tts % clip.duration),
-                            ),
-                            (None, None) => {
-                                vec![Matrix4::identity(); rig.get_joint_count() as usize]
-                            }
-                        };
+                    self.triangles("model", address(model), &local, tagged, || {
+                        let palette =
+                            palette(data.skeleton(), data.animations(), &model.animation, tts);
                         (
                             data.skin_positions(&palette).into(),
                             (&data.source().triangles[..]).into(),
@@ -450,9 +454,9 @@ impl<'a> Walk<'a> {
                 }
                 // `Scene.modelParts` left out its one, unnamed part.
                 ModelHandle::Data(_) => {}
-                ModelHandle::File(path) => self.skipped.push(format!("model {path}")),
+                ModelHandle::File(path) => self.model_file(path, model, &local, tagged),
             },
-            SceneObject::Terrain(_) => self.skipped.push("terrain".to_string()),
+            SceneObject::Terrain(terrain) => self.terrain(terrain, &local, tagged),
             SceneObject::Group(_)
             | SceneObject::Opacity(..)
             | SceneObject::Cells(..)
@@ -462,6 +466,88 @@ impl<'a> Walk<'a> {
             SceneObject::Shared(_) => unreachable!("unwrapped above"),
         }
         self.path.truncate(depth);
+    }
+
+    fn model_file(
+        &mut self,
+        path: &'a str,
+        node: &'a ModelDescription,
+        world: &Matrix4<f32>,
+        tagged: bool,
+    ) {
+        let read = || read_model(path);
+        let Some(model) = self.models.entry(path).or_insert_with(read).clone() else {
+            self.skipped.push(format!("model {path}"));
+            return;
+        };
+        let skinned = model.skeleton.get_joint_count() > 0;
+        let tts = self.tts;
+        let joints = OnceCell::new();
+        let pose = || palette(&model.skeleton, &model.animations, &node.animation, tts);
+        let first = self.hits.len();
+        for mesh in model
+            .meshes
+            .iter()
+            .filter(|mesh| node.draws_part(&mesh.part))
+        {
+            // As drawn: joints alone place a skinned mesh. Its pose is this
+            // node's; a static one's triangles serve every node.
+            let (key, world) = match skinned {
+                true => (address(node).0, *world),
+                false => (std::ptr::null(), world * mesh.transform),
+            };
+            self.triangles("model", (key, address(mesh).0), &world, tagged, || {
+                mesh.mesh
+                    .with_source(|vertices, indices| {
+                        let positions: Vec<[f32; 3]> = vertices
+                            .iter()
+                            .map(|v| match skinned {
+                                true => posed(v, joints.get_or_init(pose)),
+                                false => v.position.into(),
+                            })
+                            .collect();
+                        let triangles: Vec<_> = indices
+                            .chunks_exact(3)
+                            .map(|t| [t[0], t[1], t[2]])
+                            // A file can hold any index.
+                            .filter(|t| t.iter().all(|i| (*i as usize) < positions.len()))
+                            .collect();
+                        (positions.into(), triangles.into())
+                    })
+                    .expect("decoded for this click, never drawn")
+            });
+        }
+        // One object, however many meshes the ray goes through.
+        let nearest = self
+            .hits
+            .drain(first..)
+            .min_by(|a, b| a.distance.total_cmp(&b.distance));
+        self.hits.extend(nearest);
+    }
+
+    /// Its surface at full detail; the one drawn is within its
+    /// `maxPixelError`. Its grass is not tested.
+    fn terrain(&mut self, terrain: &'a TerrainDescription, world: &Matrix4<f32>, tagged: bool) {
+        // Drawn already, its samples (or its stand-in's) are here; headless,
+        // decode the file.
+        let decode = || {
+            let bytes = read_now(&terrain.heightmap)?;
+            Some(Arc::new(HeightmapData::decode(&bytes)))
+        };
+        let Some(heights) = hydrated_heightmap(&terrain.source()).or_else(|| {
+            let heightmaps = &mut self.heightmaps;
+            heightmaps
+                .entry(&terrain.heightmap)
+                .or_insert_with(decode)
+                .clone()
+        }) else {
+            self.skipped.push(format!("terrain {}", terrain.heightmap));
+            return;
+        };
+        let near = self.near;
+        self.solid("terrain", world, tagged, |o, d| {
+            relief(o, d, terrain, &heights, near).map(|t| (t, t))
+        });
     }
 
     fn geometry(&mut self, shape: &'a Shape, world: &Matrix4<f32>, tagged: bool) {
@@ -500,7 +586,7 @@ impl<'a> Walk<'a> {
                 rows,
                 cols,
                 heights,
-            } => self.triangles("heightmap", shape, world, tagged, || {
+            } => self.triangles("heightmap", address(shape), world, tagged, || {
                 let (rows, cols) = (*rows as usize, *cols as usize);
                 let mut positions = Vec::with_capacity(rows * cols);
                 for r in 0..rows {
@@ -518,27 +604,26 @@ impl<'a> Walk<'a> {
                 (positions.into(), triangles.into())
             }),
             Shape::ConvexPolygon { points } => {
-                self.triangles("polygon", shape, world, tagged, || {
+                self.triangles("polygon", address(shape), world, tagged, || {
                     let positions: Vec<_> = points.iter().map(|[x, y]| [*x, *y, 0.0]).collect();
                     let fan: Vec<_> = (2..points.len() as u32).map(|i| [0, i - 1, i]).collect();
                     (positions.into(), fan.into())
                 })
             }
-            Shape::Mesh { mesh } => self.triangles("mesh", shape, world, tagged, || {
+            Shape::Mesh { mesh } => self.triangles("mesh", address(shape), world, tagged, || {
                 ((&mesh.positions[..]).into(), (&mesh.triangles[..]).into())
             }),
         }
     }
 
-    fn triangles<L>(
+    fn triangles(
         &mut self,
         shape: &'static str,
-        leaf: &'a L,
+        key: (*const (), *const ()),
         world: &Matrix4<f32>,
         tagged: bool,
         build: impl FnOnce() -> (Cow<'a, [[f32; 3]]>, Cow<'a, [[u32; 3]]>),
     ) {
-        let key = leaf as *const L as *const ();
         let soup = self.soups.entry(key).or_insert_with(|| {
             let (positions, triangles) = build();
             let mut bounds = Aabb::new([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
@@ -614,6 +699,77 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// A leaf's key in [`Walk::soups`].
+fn address<L>(leaf: &L) -> (*const (), *const ()) {
+    (leaf as *const L as *const (), std::ptr::null())
+}
+
+/// An asset's bytes if they are at hand: a project file, or a URL's cached
+/// download. A click neither waits for a transfer nor starts one.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_now(path: &str) -> Option<Vec<u8>> {
+    use crate::io::{is_remote_path, read_local_asset, remote_cached};
+    match is_remote_path(path) {
+        true => remote_cached(path),
+        false => read_local_asset(path, crate::storage::project_reader().as_deref()).ok(),
+    }
+}
+
+/// A browser has none at hand.
+#[cfg(target_arch = "wasm32")]
+fn read_now(_path: &str) -> Option<Vec<u8>> {
+    None
+}
+
+/// A model file's triangles and rig: a loaded model keeps its vertices on the
+/// GPU only. `None` for a file that can't be read or decoded, as the loader's
+/// workers survive a decoder that crashes.
+fn read_model(path: &str) -> Option<Rc<Model>> {
+    let model = std::panic::catch_unwind(|| decode_model(path)).ok()??;
+    (!model.meshes.is_empty()).then(|| Rc::new(model))
+}
+
+fn decode_model(path: &str) -> Option<Model> {
+    let mut bytes = read_now(path)?;
+    if gltf_externals::is_gltf_json(&bytes) {
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        let buffers = doc["buffers"].as_array()?;
+        let files = gltf_externals::external_uris(&doc).into_iter().map(|uri| {
+            // Its images may stay empty: the decode below leaves them out.
+            let data = match buffers.iter().any(|buffer| buffer["uri"] == uri) {
+                true => read_now(&gltf_externals::resolve(path, &uri))?,
+                false => Vec::new(),
+            };
+            Some((uri, data))
+        });
+        let files = files.collect::<Option<_>>()?;
+        bytes = gltf_externals::pack_glb(doc, &files).ok()?;
+    }
+    Some(ModelPipeline.decode(bytes, false))
+}
+
+/// The joint transforms a model is drawn with.
+fn palette(
+    rig: &Skeleton,
+    clips: &[Animation],
+    pose: &Option<AnimExpr>,
+    tts: f32,
+) -> Vec<Matrix4<f32>> {
+    match pose {
+        Some(pose) => rig_skinning_transforms(rig, clips, pose, &mut |_| {}),
+        None => default_skinning_transforms(rig, clips, tts),
+    }
+}
+
+/// Where the skinned shader puts a vertex.
+fn posed(v: &VertexPositionTextureSkinned, palette: &[Matrix4<f32>]) -> [f32; 3] {
+    let skin = (0..4)
+        .filter_map(|i| Some(*palette.get(v.joint_indices[i] as usize)? * v.weights[i]))
+        .fold(Matrix4::zero(), |sum, joint| sum + joint);
+    let out = skin * v.position.extend(1.0);
+    (out.truncate() / out.w).into()
+}
+
 /// `Scene.scaleXYZ(4.0, 3.0, 0.0)` still draws its flat side: give a collapsed
 /// axis a sliver of depth, so the transform inverts.
 fn thickened(mut m: Matrix4<f64>) -> Matrix4<f64> {
@@ -670,6 +826,75 @@ fn slab(o: Vector3<f64>, d: Vector3<f64>, bounds: &Aabb) -> Option<(f64, f64)> {
     (near <= far && near.is_finite()).then_some((near, far))
 }
 
+/// Where a ray first crosses a terrain, from `near` on. Between two lines of
+/// its grid (rows, columns, diagonals) the surface is flat, so the ray's height
+/// above it changes sign exactly where they meet: no cracks to slip through.
+fn relief(
+    o: Vector3<f64>,
+    d: Vector3<f64>,
+    terrain: &TerrainDescription,
+    heights: &HeightmapData,
+    near: f64,
+) -> Option<f64> {
+    let [width, depth] = [terrain.width, terrain.depth].map(f64::from);
+    let (low, high) = (terrain.min_height as f64, terrain.max_height as f64);
+    // In samples from the first one, which keeps distances along the ray.
+    let cells = [heights.width - 1, heights.height - 1].map(f64::from);
+    let o = Vector3::new(
+        (o.x / width + 0.5) * cells[0],
+        o.y,
+        (o.z / depth + 0.5) * cells[1],
+    );
+    let d = Vector3::new(d.x / width * cells[0], d.y, d.z / depth * cells[1]);
+    // A little taller than the heights, so a ray starts clear of flat ground.
+    let bounds = Aabb::new(
+        [0.0, terrain.min_height - 1.0, 0.0],
+        [cells[0] as f32, terrain.max_height + 1.0, cells[1] as f32],
+    );
+    let (enter, exit) = slab(o, d, &bounds)?;
+    let above = |t: f64| {
+        let p = o + d * t;
+        let (x, z) = (p.x.clamp(0.0, cells[0]), p.z.clamp(0.0, cells[1]));
+        p.y - (low + heights.height_at(x, z) as f64 * (high - low))
+    };
+    let mut t = enter.max(near);
+    if t > exit {
+        return None;
+    }
+    let mut was = above(t);
+    // Per kind of line: where the ray starts, how fast it goes, the next one.
+    let mut lines = [(o.x, d.x), (o.z, d.z), (o.x + o.z, d.x + d.z)].map(|(from, speed)| {
+        let at = from + speed * t;
+        let next = if speed > 0.0 {
+            at.floor() + 1.0
+        } else {
+            at.ceil() - 1.0
+        };
+        (from, speed, next)
+    });
+    loop {
+        let reach = |(from, speed, next): &(f64, f64, f64)| match *speed == 0.0 {
+            true => f64::INFINITY,
+            false => (next - from) / speed,
+        };
+        let next = lines.iter().map(reach).fold(exit, f64::min).max(t);
+        let is = above(next);
+        // Zero at both ends, the ground is edge-on and draws nothing.
+        if was * is <= 0.0 && was != is {
+            return Some(t + (next - t) * was / (was - is));
+        }
+        if next >= exit {
+            return None;
+        }
+        for line in &mut lines {
+            if reach(line) <= next {
+                line.2 += line.1.signum();
+            }
+        }
+        (t, was) = (next, is);
+    }
+}
+
 /// Möller–Trumbore, both faces.
 fn triangle(o: Vector3<f64>, d: Vector3<f64>, [a, b, c]: [Vector3<f64>; 3]) -> Option<f64> {
     let (e1, e2) = (b - a, c - a);
@@ -718,6 +943,8 @@ pub fn pick_json(
         hits: Vec::new(),
         skipped: Vec::new(),
         soups: HashMap::new(),
+        models: HashMap::new(),
+        heightmaps: HashMap::new(),
     };
     // The room first, as drawn: it keeps what it ties.
     if let Some(room) = tagged.frame.drawn_stand_in_room(false) {

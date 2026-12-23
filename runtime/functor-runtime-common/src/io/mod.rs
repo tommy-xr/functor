@@ -244,6 +244,8 @@ fn verify_magic(url: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use remote::remote_cached;
+#[cfg(not(target_arch = "wasm32"))]
 pub use remote::{
     fetch_cached_blocking, remote_cache_hit, set_remote_fetcher, RemoteFetchResult,
     RemoteFetchSender,
@@ -316,7 +318,12 @@ mod remote {
     /// Whether a VERIFIED disk-cache entry exists for `url` — the build-time
     /// existence check's fast path (no network touched).
     pub fn remote_cache_hit(url: &str) -> bool {
-        cache_read(url).is_some_and(|bytes| verify_magic(url, &bytes).is_ok())
+        remote_cached(url).is_some()
+    }
+
+    /// `url`'s verified disk-cache entry; never downloads.
+    pub(crate) fn remote_cached(url: &str) -> Option<Vec<u8>> {
+        cache_read(url).filter(|bytes| verify_magic(url, bytes).is_ok())
     }
 
     /// Synchronous check-cache → download → verify → store, for TOOLING (the
