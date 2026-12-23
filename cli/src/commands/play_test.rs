@@ -24,8 +24,8 @@ pub fn execute(project: &FunctorLangProject, working_directory: &str, games: u64
     // The failure is reported once, below, not by every replay of it.
     let level = log::max_level();
     log::set_max_level(log::LevelFilter::Off);
-    let found = play_test::search(&game, games).and_then(|found| {
-        let Some(found) = found else { return Ok(None) };
+    let found = play_test::search(&game, games).map(|found| {
+        let found = found?;
         // Replaying a late failure many times can take a minute.
         emit(Event::Info {
             message: format!(
@@ -33,7 +33,7 @@ pub fn execute(project: &FunctorLangProject, working_directory: &str, games: u64
                 found.game, found.failure.step
             ),
         });
-        play_test::shrink(&game, found).map(Some)
+        Some(play_test::shrink(&game, found))
     });
     log::set_max_level(level);
     let Some(found) = found.map_err(Error::other)? else {

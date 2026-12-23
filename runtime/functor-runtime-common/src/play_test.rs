@@ -3,9 +3,10 @@
 //! point raises an error, then shrink the input that did it.
 //!
 //! It drives the embedded (web + Quest) producer as a shell does, one fixed
-//! step at a time, drawing now and then. A run depends on the program, its seed and its input
-//! alone: the clock, `Effect.random` and saves are the run's own, jobs finish
-//! on the next step, and HTTP requests fail instead of leaving the machine.
+//! step at a time, drawing now and then. A run depends on the project's files,
+//! its seed and its input alone: the clock, `Effect.random` and saves are the
+//! run's own, jobs finish on the next step, and HTTP requests fail instead of
+//! leaving the machine.
 //!
 //! The shells' outbound queues (audio, HTTP, preloads) are process-wide, so
 //! only one run may be in progress at a time.
@@ -157,7 +158,7 @@ pub enum Kind {
 
 #[derive(Clone, Debug)]
 pub struct Failure {
-    /// The step it happened in; 0 is `init`.
+    /// The step it happened in; 0 is the first frame, before time passes.
     pub step: u32,
     pub kind: Kind,
     pub message: String,
@@ -380,6 +381,11 @@ impl<'a> Player<'a> {
                 std::mem::take(&mut self.edges).apply_to(&mut sample);
                 self.game.sampled_input(&sample);
             }
+            // A new step forgets the errors raised since the last one (by an
+            // HTTP answer's `update`, say), so stop at them first.
+            if self.failure().is_some() {
+                return;
+            }
             self.game.tick(ft);
         }
     }
@@ -478,30 +484,34 @@ fn drain_outbound() -> Vec<Completion> {
         let crate::net::NetCommand::HttpRequest { token, .. } = command;
         sent.push(Completion::Http(token));
     }
-    // Connections and the microphone never answer.
+    // Connections, haptics and the microphone never answer.
     crate::net::drain_conn_commands();
+    crate::haptics::take();
     crate::microphone::drain_commands();
     sent
 }
 
 /// The simplest input found that still fails the same way, no later: fewer
 /// acts, then shorter holds, then shorter waits, until none helps.
-pub fn shrink(game: &Game, found: Found) -> Result<Found, String> {
+pub fn shrink(game: &Game, found: Found) -> Found {
     let Found { game: seed, mut failure, mut acts } = found;
     let mut runs = 0;
-    // Adopt `candidate` if it still fails.
+    // Adopt `candidate` if it still fails. Presses are joined before the
+    // replay, since joining can reorder releases: what is kept is what failed.
     let mut attempt = |acts: &mut Vec<Act>, failure: &mut Failure, candidate: Vec<Act>| {
+        let candidate = cut(candidate, failure.step);
         if runs == SHRINK_RUNS || candidate == *acts {
-            return Ok(false);
+            return false;
         }
         runs += 1;
-        match play(game, seed, &candidate, failure.step)? {
-            Some(f) if f.kind == failure.kind => {
+        match play(game, seed, &candidate, failure.step) {
+            Ok(Some(f)) if f.kind == failure.kind => {
                 *acts = cut(candidate, f.step);
                 *failure = f;
-                Ok::<bool, String>(true)
+                true
             }
-            _ => Ok(false),
+            // `Err`: it reached terrain that can't be read.
+            _ => false,
         }
     };
     acts = cut(acts, failure.step);
@@ -513,7 +523,7 @@ pub fn shrink(game: &Game, found: Found) -> Result<Found, String> {
             while i < acts.len() {
                 let mut candidate = acts.clone();
                 candidate.drain(i..(i + chunk).min(acts.len()));
-                if !attempt(&mut acts, &mut failure, candidate)? {
+                if !attempt(&mut acts, &mut failure, candidate) {
                     i += chunk;
                 }
             }
@@ -526,7 +536,7 @@ pub fn shrink(game: &Game, found: Found) -> Result<Found, String> {
             while i < acts.len() && hold < acts[i].hold {
                 let mut candidate = acts.clone();
                 candidate[i].hold = hold;
-                if attempt(&mut acts, &mut failure, candidate)? {
+                if attempt(&mut acts, &mut failure, candidate) {
                     break;
                 }
                 hold *= 2;
@@ -540,7 +550,7 @@ pub fn shrink(game: &Game, found: Found) -> Result<Found, String> {
             while i < acts.len() && earlier > 0 {
                 let mut candidate = acts.clone();
                 candidate[i..].iter_mut().for_each(|a| a.at -= earlier);
-                if attempt(&mut acts, &mut failure, candidate)? {
+                if attempt(&mut acts, &mut failure, candidate) {
                     break;
                 }
                 earlier /= 2;
@@ -548,7 +558,7 @@ pub fn shrink(game: &Game, found: Found) -> Result<Found, String> {
             i += 1;
         }
         if acts == before {
-            return Ok(Found { game: seed, failure, acts });
+            return Found { game: seed, failure, acts };
         }
     }
 }

@@ -723,7 +723,11 @@ async fn run(args: &Args) -> io::Result<()> {
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
             Command::Test { play, games } => {
-                let loaded = project.build(&working_directory_str, false)?;
+                // Playing, like fuzzing, never writes the project or goes online.
+                let loaded = match play {
+                    true => project.build_without_refresh(&working_directory_str, false)?,
+                    false => project.build(&working_directory_str, false)?,
+                };
                 project.test(&loaded)?;
                 match play {
                     true => commands::play_test::execute(&project, &working_directory_str, *games),
