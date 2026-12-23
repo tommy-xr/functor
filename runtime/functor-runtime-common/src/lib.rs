@@ -86,6 +86,7 @@ pub mod geometry;
 mod input;
 pub mod inspect;
 pub mod inspector;
+pub mod source_pick;
 pub mod io;
 pub mod jobs;
 mod light;
