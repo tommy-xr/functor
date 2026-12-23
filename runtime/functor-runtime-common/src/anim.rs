@@ -170,6 +170,23 @@ pub fn skinning_transforms(
     rig_skinning_transforms(&model.skeleton, &model.animations, expr, on_warning)
 }
 
+/// The pose of a model with no `Scene.animate`: its first clip, looping.
+pub(crate) fn default_skinning_transforms(
+    skeleton: &Skeleton,
+    animations: &[Animation],
+    tts: f32,
+) -> Vec<Matrix4<f32>> {
+    match animations.first() {
+        Some(clip) => {
+            skeleton.skinning_transforms_for(&skeleton.sample_pose(clip, tts % clip.duration))
+        }
+        // A skeleton with no clips: identity for EVERY joint (sized by
+        // the model, not a fixed count — an undersized palette would
+        // leave the tail joints reading a previous upload's leftovers).
+        None => vec![Matrix4::identity(); skeleton.get_joint_count() as usize],
+    }
+}
+
 /// [`skinning_transforms`] for a bare skeleton and clips — `Model.pose`
 /// poses on the sim side, which has no GPU [`Model`].
 pub fn rig_skinning_transforms(

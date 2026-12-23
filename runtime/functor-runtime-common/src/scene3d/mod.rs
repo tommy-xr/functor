@@ -822,17 +822,11 @@ so the reach is ignored"
         }),
         // Zero-config default: the first clip auto-plays, looping on the
         // game clock.
-        None => match hydrated_model.animations.first() {
-            Some(animation) => {
-                let time = render_context.frame_time.tts % animation.duration;
-                let skeleton = &hydrated_model.skeleton;
-                skeleton.skinning_transforms_for(&skeleton.sample_pose(animation, time))
-            }
-            // A skeleton with no clips: identity for EVERY joint (sized by
-            // the model, not a fixed count — an undersized palette would
-            // leave the tail joints reading a previous upload's leftovers).
-            None => vec![Matrix4::identity(); hydrated_model.skeleton.get_joint_count() as usize],
-        },
+        None => crate::anim::default_skinning_transforms(
+            &hydrated_model.skeleton,
+            &hydrated_model.animations,
+            render_context.frame_time.tts,
+        ),
     }
 }
 

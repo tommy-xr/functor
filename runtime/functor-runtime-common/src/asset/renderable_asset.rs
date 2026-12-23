@@ -55,6 +55,15 @@ impl<T: RenderableAsset> RuntimeRenderableAsset<T> {
         }
     }
 
+    /// The CPU data, until the first draw uploads it.
+    pub(crate) fn dehydrated(&self) -> Option<Ref<'_, T>> {
+        Ref::filter_map(self.state.borrow(), |state| match state {
+            Some(RenderableAssetState::Dehydrated(asset, _)) => Some(asset),
+            _ => None,
+        })
+        .ok()
+    }
+
     pub fn get(&self, context: &glow::Context) -> Ref<'_, T::HydratedType> {
         self.ensure_hydrated(context);
         self.get_opt().unwrap()
