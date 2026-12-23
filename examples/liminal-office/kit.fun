@@ -9,6 +9,13 @@ let grey = (k: float) => Color.rgb(k, k * 0.98, k * 1.04)
 let box = (x: float, y: float, z: float, w: float, h: float, d: float): Parks.Turned => Parks.turned(x, z, y, y + h, w, d, 0.0)
 // A bar `w` square from `a` to `b`.
 let bar = (w: float, a: Vec3.t, b: Vec3.t): Parks.Turned => Parks.beam(a, b, w, w)
+// What a flight of stairs is to walk up: one slope `w` wide, its top the line
+// from `a` to `b` through the steps' nosings.
+let ramp = (a: Vec3.t, b: Vec3.t, w: float): Parks.Turned =>
+  let (dx, dy, dz) = (Vec3.x(b) - Vec3.x(a), Vec3.y(b) - Vec3.y(a), Vec3.z(b) - Vec3.z(a)) in
+  let run = Math.sqrt(dx * dx + dz * dz) in
+  let down = v(0.0, 0.05 * Math.sqrt(run * run + dy * dy) / run, 0.0) in
+  Parks.beam(a |> Vec3.sub(down), b |> Vec3.sub(down), w, 0.1)
 let shift = (x: float, y: float, z: float, b: Parks.Turned): Parks.Turned => { b with x: b.x + x, y: b.y + y, z: b.z + z }
 let painted = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
 let glowing = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.cube() |> Scene.emissive(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))

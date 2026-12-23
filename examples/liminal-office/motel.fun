@@ -112,13 +112,7 @@ let landing = Kit.box(stair.x, 0.0, stair.z, stair.w, wing.high, stair.w)
 let stepAt = (k: float): float => stair.x - stair.w / 2.0 - stair.going * (stair.steps - k - 0.5)
 let treads = List.range(stair.steps) |> List.map((k) => Kit.box(stepAt(k), 0.0, stair.z, stair.going, apron + riser * (k + 1.0), stair.w))
 let machine = Kit.box(12.0, wing.low, wing.z - 0.56, 0.92, 1.65, 0.75)
-// What you walk up: one slope through the steps' nosings, as the office's
-// flights have. Its top is the line; the beam hangs under it.
-let ramp =
-  let (x0, x1) = (stepAt(-1.5), stair.x - stair.w / 2.0) in
-  let (rise, run) = (wing.high - apron, x1 - x0) in
-  let down = 0.05 * Math.sqrt(rise * rise + run * run) / run in
-  Parks.beam(v(x0, apron - down, stair.z), v(x1, wing.high - down, stair.z), stair.w, 0.1)
+let ramp = Kit.ramp(v(stepAt(-1.5), apron, stair.z), v(stair.x - stair.w / 2.0, wing.high, stair.z), stair.w)
 let railZ = wing.walk + 0.1
 // The gallery's rail, open at the landing, and across its ends; the landing's;
 // the stair's own, either side.

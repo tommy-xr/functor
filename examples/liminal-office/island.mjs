@@ -482,12 +482,13 @@ const PARK_KINDS = [
   { name: "island-park-1", kind: "park", ring: PARK_RING, relief: PARK_RELIEF, wet: false, monolith: false, seed: 5 },
 ];
 // The roadside sites (roadside.fun), placed in turn after the parks by the
-// same rules. No ground is flat enough for the drive-in's plot or the motel's: only its
-// front is level with its slab (within `front`), and the rest is retained.
+// same rules. No ground is flat enough for the wider plots: only their fronts
+// are level with their slabs (within `front`), and the rest is retained.
 const SITES = [
   { name: "island-gas", kind: "station", file: "gasStation.fun", ring: { from: 90, to: 320 }, relief: PARK_RELIEF },
   { name: "island-drive", kind: "drive", file: "driveIn.fun", ring: { from: 110, to: 480 }, relief: 0.8, front: 0.15 },
   { name: "island-motel", kind: "motel", file: "motel.fun", ring: { from: 110, to: 480 }, relief: 0.8, front: 0.15 },
+  { name: "island-freeway", kind: "freeway", file: "freeway.fun", ring: { from: 110, to: 480 }, relief: 1.0, front: 0.3 },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or

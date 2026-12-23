@@ -3,9 +3,7 @@
 let onLot = RoadsideTests.inTheWay(Motel.apron, Motel.solids)
 let onWalk = RoadsideTests.inTheWay(Motel.wing.low, Motel.solids)
 let onGallery = RoadsideTests.inTheWay(Motel.wing.high, Motel.solids)
-// Whether a player can walk straight from (x0, z0) to (x1, z1) among `bs`.
-let clear = (bs: List<Parks.Turned>, x0: float, z0: float, x1: float, z1: float): bool =>
-  not (bs |> List.any((b) => Parks.blocking(RoadsideTests.girth, { x0: x0, z0: z0, x1: x1, z1: z1 }, b)))
+let clear = RoadsideTests.clearWalk
 
 // Into the lot, between the sign and the pool, to the walk; and along both
 // floors, but for the machine on the walk.

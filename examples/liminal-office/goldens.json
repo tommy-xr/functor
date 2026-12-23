@@ -350,6 +350,15 @@
     "captureAtFrame": 30
   },
   {
+    "name": "liminal-office-freeway",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "freeway.script",
+    "captureAtFrame": 30
+  },
+  {
     "name": "liminal-office-plaza-night",
     "debugRender": null,
     "targets": [

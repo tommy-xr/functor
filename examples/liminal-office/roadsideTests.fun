@@ -13,6 +13,9 @@ let upright = (b: Parks.Turned): Parks.Turned =>
 let girth = 0.35
 let inTheWay = (y: float, solids: List<Parks.Turned>): List<Parks.Turned> => solids |> List.map(upright)
   |> List.filter((b) => b.y + b.h / 2.0 > y + 0.2 && b.y - b.h / 2.0 < y + 1.8)
+// Whether a player can walk straight from (x0, z0) to (x1, z1) among `bs`.
+let clearWalk = (bs: List<Parks.Turned>, x0: float, z0: float, x1: float, z1: float): bool =>
+  not (bs |> List.any((b) => Parks.blocking(girth, { x0: x0, z0: z0, x1: x1, z1: z1 }, b)))
 // Whether a player at (x, z) in a site's space touches any.
 let blocked = (kind: Kit.Kind, x: float, z: float): bool => inTheWay(0.0, kind.solids) |> List.any((b) =>
   Parks.blocking(girth, { x0: x, z0: z, x1: x, z1: z }, b))

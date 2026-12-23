@@ -2,11 +2,12 @@
 // (island.mjs places those). J jumps before each in turn.
 
 // By the names island.mjs gives them.
-let kinds: List<(string, Kit.Kind)> = [("station", GasStation.kind), ("drive", DriveIn.kind), ("motel", Motel.kind)]
+let kinds: List<(string, Kit.Kind)> = [("station", GasStation.kind), ("drive", DriveIn.kind), ("motel", Motel.kind), ("freeway", Freeway.kind)]
 let townSites = [
   { name: "gas-east", kind: "station", x: 80.0, y: Exterior.street, z: -12.0, yaw: 90.0 },
   { name: "drive-north", kind: "drive", x: -12.0, y: Exterior.street, z: 92.0, yaw: 0.0 },
   { name: "motel-north", kind: "motel", x: 60.0, y: Exterior.street, z: 86.0, yaw: 0.0 },
+  { name: "freeway-south", kind: "freeway", x: 75.0, y: Exterior.street, z: -72.0, yaw: 180.0 },
 ]
 // `rows` with their kinds, raised by `lift`; one of no known kind is left out.
 let placedOf = (lift: float, rows): List<Kit.Placed> => rows |> List.concatMap((s) =>
