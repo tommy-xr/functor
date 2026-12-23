@@ -192,6 +192,7 @@ impl Driver {
         message: String,
         harness: Harness,
         scope: Option<Scope>,
+        points: Vec<functor_app_core::tasks::PointedAt>,
         voice: Option<Box<functor_app_core::voice::Utterance>>,
     ) -> Event {
         let id = crate::store::reserve_id(&self.home, self.next_task);
@@ -203,6 +204,7 @@ impl Driver {
             message,
             harness,
             scope,
+            points,
             voice,
         }
     }
@@ -336,7 +338,7 @@ impl Driver {
                 harness,
                 voice,
             } => {
-                let event = self.new_task(message, harness, None, voice);
+                let event = self.new_task(message, harness, None, Vec::new(), voice);
                 let _ = self.events.send(event);
             }
             // Without a client to answer there is no one to check for.

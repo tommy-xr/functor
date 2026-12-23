@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import type { Activity, AppState, Change, Decision, Destination, Harness, Item, Request, Routed, Scope, Task, Usage, VoiceInput } from "./generated/protocol";
+import type { Activity, AppState, Change, Decision, Destination, Harness, Item, PointedAt, Request, Routed, Scope, Task, Usage, VoiceInput } from "./generated/protocol";
 import {
   atBottom,
   clip,
@@ -43,11 +43,16 @@ import type { Accepted, Conn, Notice, Send } from "./socket";
 import { record, recordOn, type Recording } from "./mic";
 import { Icon } from "./Icon";
 import { useMenu } from "./menu";
+import { usePointingAt, type Pin } from "./pointing";
 import { destinations } from "./queue-model";
 import { requestLine, shownRequest, spokenTask } from "./progress-model";
 
 
 const RECENT = 8;
+const NO_PINS: Pin[] = [];
+/** A spot's world coordinates. */
+const spotTitle = (p: PointedAt, i: number) => `${i + 1}: ${p.position.map((n) => n.toFixed(2)).join(", ")} at frame ${p.frame}`;
+
 /** The composer's textarea grows up to this, then scrolls. */
 const MAX_INPUT_PX = 160;
 
@@ -265,9 +270,11 @@ export function ChatDock({
     if (current && online) fetchTranscript(current.id);
   });
 
+  const pointing = usePointingAt();
+  const pins = pointing?.pins ?? NO_PINS;
   // Sent and not yet answered: kept in the composer until its item arrives.
   const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState<{ task: number | null; text: string } | null>(null);
+  const [pending, setPending] = useState<{ task: number | null; text: string; pins: Pin[] } | null>(null);
   const [shownNotice, setShownNotice] = useState<string | null>(null);
   // The level picked for a new task (D39), until it is sent or another task is shown.
   const [scopePick, setScopePick] = useState<Scope | null>(null);
@@ -278,6 +285,7 @@ export function ChatDock({
     if (pending.task !== null && pending.task !== accepted.task) return;
     setPending(null);
     setDraft((d) => (d === pending.text ? "" : d));
+    pointing?.sent(pending.pins);
     setShownNotice(null);
     // Only a new acceptance settles a send.
   }, [accepted]);
@@ -343,12 +351,14 @@ export function ChatDock({
     if (!text.trim() || pending || !online || !place) return;
     // The level picked applies to a task started from a new one; a new task
     // switched to from a task takes the project's.
+    const points = pins.length ? { points: pins.map((p) => p.at) } : {};
     const sent =
       place.kind === "task"
-        ? send({ type: "send_message", task: place.task, message: text })
-        : send({ type: "new_task", message: text, harness, ...(current === null && { scope }) });
+        ? send({ type: "send_message", task: place.task, message: text, ...points })
+        : send({ type: "new_task", message: text, harness, ...points, ...(current === null && { scope }) });
     if (!sent) return;
-    setPending({ task: place.kind === "task" ? place.task : null, text });
+    setPending({ task: place.kind === "task" ? place.task : null, text, pins });
+    pointing?.cancel();
     setScopePick(null);
     setSwitched(false);
     // Steering the running task from a new one shows that task.
@@ -471,7 +481,9 @@ export function ChatDock({
           onStop={stop}
           onNotice={setShownNotice}
           canvasWord={canvasWord}
-          placeholder={running ? "Steer this task" : current ? "Reply in this task" : "Ask for a change, or about the running game"}
+          pins={pins}
+          onUnpin={(i) => pointing?.remove(i)}
+          placeholder={pins.length ? "What should change here?" : running ? "Steer this task" : current ? "Reply in this task" : "Ask for a change, or about the running game"}
         />
       </div>
     </section>
@@ -773,7 +785,19 @@ const Row = memo(function Row({
 }) {
   switch (item.kind) {
     case "user":
-      if (!item.spoken) return <div className="msg msg-user">{item.text}</div>;
+      if (!item.spoken) {
+        return (
+          <div className="msg msg-user">
+            {item.points && (
+              <div className="spoken-from" data-testid="pointed" title={item.points.map(spotTitle).join("\n")}>
+                <Icon name="point" />
+                {item.points.length === 1 ? "Pointing at a spot in the game" : `Pointing at ${item.points.length} spots in the game`}
+              </div>
+            )}
+            {item.text}
+          </div>
+        );
+      }
       // Said in a headset: where, and (on hover) what the user was looking at.
       return (
         <div className="msg msg-user" data-testid="spoken">
@@ -1055,6 +1079,8 @@ function Composer({
   onStop,
   onNotice,
   canvasWord,
+  pins,
+  onUnpin,
   placeholder,
 }: {
   state: AppState | null;
@@ -1076,6 +1102,9 @@ function Composer({
   onStop: () => void;
   onNotice: (reason: string) => void;
   canvasWord: string;
+  /** Spots in the game the message points at. */
+  pins: Pin[];
+  onUnpin: (index: number) => void;
   placeholder: string;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
@@ -1115,6 +1144,15 @@ function Composer({
         {project && <li className="chip mono">{project.path === "." ? project.name : project.path}</li>}
         <li className="chip">{session === "running" ? "Game running" : "No game running"}</li>
         <li className="chip">{canvasWord}</li>
+        {pins.map((pin, i) => (
+          <li key={i} className="chip chip-pin" data-testid="chip-pin" title={spotTitle(pin.at, i)}>
+            <span className="point-number">{i + 1}</span>
+            Spot in the game
+            <button type="button" aria-label={`Remove spot ${i + 1}`} onClick={() => onUnpin(i)}>
+              ×
+            </button>
+          </li>
+        ))}
       </ul>
       <textarea
         ref={input}

@@ -12,6 +12,7 @@ import { focusedPane, isTyping, panesOf, placementOf, tabbed, tabTitles, viewKey
 import { runOnChoices, runOnMessages, sessionPill } from "./game-view";
 import { useWindows } from "./windows";
 import { HAS_TOKEN, useAppSocket, type Conn, type Send } from "./socket";
+import { PointingContext, usePointing } from "./pointing";
 import { TasksPane } from "./TasksPane";
 import { TransportContext } from "./TransportBar";
 import { choiceKey, chosenTask, currentTask, needsYou } from "./tasks-model";
@@ -73,7 +74,12 @@ export function App() {
     openBeside({ kind: "changes", task: selected });
     setTarget((t) => ({ task: selected, path, seq: (t?.seq ?? 0) + 1 }));
   };
-  const composer = () => document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Message the agent']")?.focus();
+  const composer = (options?: FocusOptions) => document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Message the agent']")?.focus(options);
+  const status = state?.session?.status;
+  const pointing = usePointing(status?.kind === "running" ? status.debug_url : null, transport, send, () =>
+    // Stacked under the game, it must not scroll the pins away.
+    composer({ preventScroll: true }),
+  );
   const newTask = () => {
     setSelected(null);
     composer();
@@ -98,6 +104,7 @@ export function App() {
   };
   return (
     <TransportContext.Provider value={{ transport, marks }}>
+    <PointingContext.Provider value={pointing}>
     {/* Behind a modal, nothing takes focus or clicks. */}
     <div className="app" inert={!!state?.new_project || pairing.request !== null}>
       <TitleBar state={state} conn={conn} online={online} send={send} deferred={pairing.deferred} onHeadset={showDevices} />
@@ -177,6 +184,7 @@ export function App() {
         onLater={pairing.later}
       />
     )}
+    </PointingContext.Provider>
     </TransportContext.Provider>
   );
 }

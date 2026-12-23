@@ -297,7 +297,15 @@ result: string, ok: boolean, };
 /**
  * UI → core.
  */
-export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, } | { "type": "send_message", task: number, message: string, } | { "type": "stop_task", task: number, } | { "type": "move_queued", task: number, to: number, } | { "type": "start_queued", task: number, } | { "type": "move_utterance", id: number, to: Destination, } | { "type": "get_transcript", task: number, } | { "type": "set_harness", harness: Harness, } | { "type": "set_model_route", on: boolean, } | { "type": "set_scope", scope: Scope, } | { "type": "set_functor_repo", path: string | null, } | { "type": "set_mic", setting: MicSetting, } | { "type": "set_review", setting: ReviewSetting, } | { "type": "get_diff", task: number, } | { "type": "keep_change", task: number, } | { "type": "revert_change", task: number, tree: string, } | { "type": "layout", op: LayoutOp, } | { "type": "get_file", path: string, } | { "type": "open_folder", path: string, } | { "type": "pick_folder" } | { "type": "show_new_project", here: boolean, } | { "type": "close_new_project" } | { "type": "check_new_project", request: NewProjectRequest, } | { "type": "pick_parent" } | { "type": "create_project", request: NewProjectRequest, harness: Harness, } | { "type": "list_dirs", path: string, } | { "type": "remove_recent", path: string, } | { "type": "undo_switch" } | { "type": "dismiss_switch" } | { "type": "walkthrough_step", task: number, item: number, step: number, } | { "type": "clear_highlight", seq: number, } | { "type": "canvas_stacked", stacked: boolean, } | { "type": "select_task", task: number | null, if_unset: boolean, } | { "type": "rename_task", task: number, title: string, } | { "type": "delete_task", task: number, } | { "type": "allow_pairing", request: number, } | { "type": "deny_pairing", request: number, } | { "type": "forget_device", device: string, } | { "type": "pair_by_cable", serial: string, replace: boolean, };
+export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, 
+/**
+ * Where in the game it points.
+ */
+points?: Array<PointedAt>, } | { "type": "send_message", task: number, message: string, 
+/**
+ * Where in the game it points.
+ */
+points?: Array<PointedAt>, } | { "type": "stop_task", task: number, } | { "type": "move_queued", task: number, to: number, } | { "type": "start_queued", task: number, } | { "type": "move_utterance", id: number, to: Destination, } | { "type": "get_transcript", task: number, } | { "type": "set_harness", harness: Harness, } | { "type": "set_model_route", on: boolean, } | { "type": "set_scope", scope: Scope, } | { "type": "set_functor_repo", path: string | null, } | { "type": "set_mic", setting: MicSetting, } | { "type": "set_review", setting: ReviewSetting, } | { "type": "get_diff", task: number, } | { "type": "keep_change", task: number, } | { "type": "revert_change", task: number, tree: string, } | { "type": "layout", op: LayoutOp, } | { "type": "get_file", path: string, } | { "type": "open_folder", path: string, } | { "type": "pick_folder" } | { "type": "show_new_project", here: boolean, } | { "type": "close_new_project" } | { "type": "check_new_project", request: NewProjectRequest, } | { "type": "pick_parent" } | { "type": "create_project", request: NewProjectRequest, harness: Harness, } | { "type": "list_dirs", path: string, } | { "type": "remove_recent", path: string, } | { "type": "undo_switch" } | { "type": "dismiss_switch" } | { "type": "walkthrough_step", task: number, item: number, step: number, } | { "type": "clear_highlight", seq: number, } | { "type": "canvas_stacked", stacked: boolean, } | { "type": "select_task", task: number | null, if_unset: boolean, } | { "type": "rename_task", task: number, title: string, } | { "type": "delete_task", task: number, } | { "type": "allow_pairing", request: number, } | { "type": "deny_pairing", request: number, } | { "type": "forget_device", device: string, } | { "type": "pair_by_cable", serial: string, replace: boolean, };
 
 /**
  * Tokens of context in use, of the model's `window`.
@@ -545,7 +553,11 @@ export type Item = { "kind": "user", text: string,
 /**
  * Said aloud in a headset, not typed.
  */
-spoken?: Spoken, } | { "kind": "agent", text: string, partial: boolean, } | { "kind": "tool", name: string, input: JsonValue, result: string | null, 
+spoken?: Spoken, 
+/**
+ * Where in the game the user pointed for it.
+ */
+points?: Array<PointedAt>, } | { "kind": "agent", text: string, partial: boolean, } | { "kind": "tool", name: string, input: JsonValue, result: string | null, 
 /**
  * The harness's id for the call, when it gives one.
  */
@@ -752,6 +764,21 @@ git_init: boolean,
  * The steps, in order, as the modal lists them.
  */
 steps: Array<string>, };
+
+/**
+ * A spot in the game the user pointed at (`POST /pick` on its session), in
+ * world space. A message's points are numbered from 1, as their pins are.
+ * Read from JSON, which has no NaN, so equality is total.
+ */
+export type PointedAt = { position: [number, number, number], 
+/**
+ * Which way the surface there faces, where it shows.
+ */
+normal: [number, number, number] | null, 
+/**
+ * The state frame it was picked in.
+ */
+frame: number, };
 
 /**
  * How a game takes the mouse (debug protocol v45's `/state.pointer`).

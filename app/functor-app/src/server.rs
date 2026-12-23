@@ -292,8 +292,8 @@ async fn run(
                     clients.insert(id, out);
                     (vec![Event::Client(ClientMsg::GetState)], Some(id), None)
                 }
-                Input::Client { id, msg: ClientMsg::NewTask { message, harness, scope } } => {
-                    (vec![driver.new_task(message, harness, scope, None)], Some(id), None)
+                Input::Client { id, msg: ClientMsg::NewTask { message, harness, scope, points } } => {
+                    (vec![driver.new_task(message, harness, scope, points, None)], Some(id), None)
                 }
                 Input::Client { id, msg: ClientMsg::CanvasStacked { stacked: s } } => {
                     stacked.insert(id, s);

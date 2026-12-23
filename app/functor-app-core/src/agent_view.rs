@@ -849,6 +849,7 @@ mod tests {
             id: Ok(1),
             message: "make it count by two".to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         };
@@ -1242,6 +1243,7 @@ mod tests {
         let more = Event::Client(ClientMsg::SendMessage {
             task: 1,
             message: "And the other one".into(),
+            points: Vec::new(),
         });
         let (s, _) = update(s, more);
         assert_eq!(s.tasks[0].report, None);
@@ -1283,6 +1285,7 @@ mod tests {
             Event::Client(ClientMsg::SendMessage {
                 task: 1,
                 message: "and?".into(),
+                points: Vec::new(),
             }),
         );
         let run = s.tasks[0].run.as_ref().unwrap().id;
@@ -1619,6 +1622,7 @@ mod tests {
             Event::Client(ClientMsg::SendMessage {
                 task: 1,
                 message: "more".into(),
+                points: Vec::new(),
             }),
         );
         let run = s.tasks[0].run.as_ref().unwrap().id;

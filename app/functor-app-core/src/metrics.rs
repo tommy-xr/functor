@@ -216,6 +216,7 @@ mod tests {
             Item::User {
                 text: "old".into(),
                 spoken: None,
+                points: Vec::new(),
             },
             tool("Read", json!({})),
             Item::Finished {
@@ -225,6 +226,7 @@ mod tests {
             Item::User {
                 text: "new".into(),
                 spoken: None,
+                points: Vec::new(),
             },
             tool("ToolSearch", json!({"query": "x"})),
             tool("mcp__mis__get_state", json!({})),

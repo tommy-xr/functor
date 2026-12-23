@@ -804,6 +804,7 @@ mod tests {
         task.transcript.push(Item::User {
             text: "ok".into(),
             spoken: None,
+            points: Vec::new(),
         });
         assert_eq!(activity(&task, &BTreeMap::new()).error, None);
     }

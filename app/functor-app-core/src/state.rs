@@ -33,7 +33,7 @@ use crate::review::{
 use crate::session::{Display, Mirror, Pointer, Session, SessionEvent, SessionMode, SessionStatus};
 use crate::tasks::{
     apply, derive_status, end_run, has_change, renamed, stop_run, title, AgentEvent, Harness,
-    Item, Run, RunEvent, Scope, Spoken, Task, TaskStatus, Usage, UsageDetail,
+    Item, PointedAt, Run, RunEvent, Scope, Spoken, Task, TaskStatus, Usage, UsageDetail,
 };
 use crate::transport::{PausedBy, SessionCall, Timeline, Transport, TransportCall};
 use crate::progress;
@@ -416,6 +416,7 @@ pub enum Event {
         harness: Harness,
         /// This request's level (D39), else the project's.
         scope: Option<Scope>,
+        points: Vec<PointedAt>,
         /// The utterance it was said as, from a headset.
         voice: Option<Box<Utterance>>,
     },
@@ -1133,10 +1134,12 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             message,
             harness,
             scope,
+            points,
             voice: None,
         } => match id {
             Ok(id) => {
-                let made = new_task(&mut state, id, message, harness, scope, None, &mut commands);
+                let said = Said::typed(message, points);
+                let made = new_task(&mut state, id, said, harness, scope, &mut commands);
                 if made {
                     progress::typed(&mut state, id);
                 }
@@ -1147,8 +1150,9 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
                 false,
             ),
         },
-        Event::Client(ClientMsg::SendMessage { task, message }) => {
-            let sent = send_message(&mut state, task, message, &mut commands);
+        Event::Client(ClientMsg::SendMessage { task, message, points }) => {
+            let said = Said::typed(message, points);
+            let sent = send_message(&mut state, task, said, &mut commands);
             if sent {
                 progress::typed(&mut state, task);
             }
@@ -2463,20 +2467,52 @@ fn delete_task(state: &mut AppState, id: u64, commands: &mut Vec<Command>) -> bo
     true
 }
 
-/// Starts task `id` in the active project with `message` (reading `scope` of
+/// One message of the user's, on its way into a transcript.
+struct Said {
+    text: String,
+    spoken: Option<Spoken>,
+    points: Vec<PointedAt>,
+}
+
+impl Said {
+    fn typed(text: String, points: Vec<PointedAt>) -> Said {
+        Said {
+            text,
+            spoken: None,
+            points,
+        }
+    }
+
+    fn aloud(u: &Utterance) -> Said {
+        Said {
+            text: u.text.clone(),
+            spoken: Some(u.spoken.clone()),
+            points: Vec::new(),
+        }
+    }
+
+    fn item(self) -> Item {
+        Item::User {
+            text: self.text,
+            spoken: self.spoken,
+            points: self.points,
+        }
+    }
+}
+
+/// Starts task `id` in the active project with `said` (reading `scope` of
 /// the user's setup, else the project's level), or queues it while the
 /// project is busy ([`queue::holds`], D30); refused where nothing starts
 /// unasked.
 fn new_task(
     state: &mut AppState,
     id: u64,
-    message: String,
+    said: Said,
     harness: Harness,
     scope: Option<Scope>,
-    spoken: Option<Spoken>,
     commands: &mut Vec<Command>,
 ) -> bool {
-    match create_task(state, id, message, harness, scope, spoken, commands) {
+    match create_task(state, id, said, harness, scope, commands) {
         Ok(()) => true,
         Err(reason) => reject(commands, reason),
     }
@@ -2486,16 +2522,15 @@ fn new_task(
 fn create_task(
     state: &mut AppState,
     id: u64,
-    message: String,
+    said: Said,
     harness: Harness,
     scope: Option<Scope>,
-    spoken: Option<Spoken>,
     commands: &mut Vec<Command>,
 ) -> Result<(), String> {
     let Some(project) = state.active.clone() else {
         return Err("there is no project to start a task in".to_string());
     };
-    if message.trim().is_empty() {
+    if said.text.trim().is_empty() {
         return Err("the message is empty".to_string());
     }
     let wait = queue::holds(&state.tasks, state.tracks_changes, &project);
@@ -2504,7 +2539,7 @@ fn create_task(
     }
     // A typed task is its page's; a spoken one is shown by each page unless
     // that would switch under its user (`routes`).
-    if spoken.is_none() {
+    if said.spoken.is_none() {
         state.current_task.insert(project.clone(), Some(id));
     }
     asked(state, id);
@@ -2512,7 +2547,7 @@ fn create_task(
     let mut task = Task {
         id,
         project,
-        title: title(&message),
+        title: title(&said.text),
         status: TaskStatus::Queued,
         harness,
         scope: scope.unwrap_or_default().for_harness(harness),
@@ -2530,10 +2565,7 @@ fn create_task(
         created_at: stamp(state.now),
         updated_at: None,
         voice: None,
-        transcript: vec![Item::User {
-            text: message,
-            spoken,
-        }],
+        transcript: vec![said.item()],
     };
     if wait.is_some() {
         commands.push(save(Path::new(&state.repo_root), &task));
@@ -2552,7 +2584,7 @@ fn create_task(
 fn send_message(
     state: &mut AppState,
     id: u64,
-    message: String,
+    said: Said,
     commands: &mut Vec<Command>,
 ) -> bool {
     let root = PathBuf::from(&state.repo_root);
@@ -2561,15 +2593,12 @@ fn send_message(
         commands.push(Command::Reply(no_task(id)));
         return false;
     };
-    if message.trim().is_empty() {
+    if said.text.trim().is_empty() {
         return reject(commands, "the message is empty".to_string());
     }
     if task.queued.is_some() {
         // Sent with the rest when its turn comes (D30).
-        task.transcript.push(Item::User {
-            text: message,
-            spoken: None,
-        });
+        task.transcript.push(said.item());
         task.updated_at = now.or(task.updated_at);
         commands.push(save(&root, task));
         broadcast_items(commands, task, vec![task.transcript.len() - 1]);
@@ -2577,15 +2606,15 @@ fn send_message(
         return true;
     }
     if task.run.is_some() {
-        steer(state, id, message, None, commands);
+        steer(state, id, said, commands);
         return true;
     }
     let project = task.project.clone();
-    if let Err(reason) = can_run(state, &project, &message) {
+    if let Err(reason) = can_run(state, &project, &said.text) {
         return reject(commands, reason);
     }
     asked(state, id);
-    say(state, id, message, None);
+    say(state, id, said);
     start_run(state, id, commands);
     true
 }
@@ -2625,20 +2654,17 @@ fn asked(state: &mut AppState, id: u64) {
     state.agent_switch = None;
 }
 
-/// Adds the user's `message` to task `id`'s transcript.
-fn say(state: &mut AppState, id: u64, message: String, spoken: Option<Spoken>) {
+/// Adds what the user `said` to task `id`'s transcript.
+fn say(state: &mut AppState, id: u64, said: Said) {
     let task = state
         .tasks
         .iter_mut()
         .find(|t| t.id == id)
         .expect("a known task");
-    task.transcript.push(Item::User {
-        text: message,
-        spoken,
-    });
+    task.transcript.push(said.item());
 }
 
-/// Steers running task `id` with `message` (D29): the agent CLIs take no
+/// Steers running task `id` with what the user `said` (D29): the agent CLIs take no
 /// input mid-run, so its run stops and the same conversation resumes with
 /// it. The task keeps its baseline, so the change accumulates. A run cut
 /// before its agent started ends with no `Stopped`: its messages go again
@@ -2646,8 +2672,7 @@ fn say(state: &mut AppState, id: u64, message: String, spoken: Option<Spoken>) {
 fn steer(
     state: &mut AppState,
     id: u64,
-    message: String,
-    spoken: Option<Spoken>,
+    said: Said,
     commands: &mut Vec<Command>,
 ) {
     let task = state.tasks.iter_mut().find(|t| t.id == id).expect("running");
@@ -2664,7 +2689,7 @@ fn steer(
         }
     }
     asked(state, id);
-    say(state, id, message, spoken);
+    say(state, id, said);
     start_run(state, id, commands);
 }
 
@@ -2921,7 +2946,7 @@ fn routed(
 fn land(state: &mut AppState, mut u: Utterance, place: Place, commands: &mut Vec<Command>) -> bool {
     match place {
         Place::Steer(id) => {
-            steer(state, id, u.text.clone(), Some(u.spoken.clone()), commands);
+            steer(state, id, Said::aloud(&u), commands);
             let run = state.tasks.iter().find(|t| t.id == id).and_then(|t| t.run.as_ref());
             let landed = Landed::Steered {
                 run: run.expect("steered").id,
@@ -2934,10 +2959,7 @@ fn land(state: &mut AppState, mut u: Utterance, place: Place, commands: &mut Vec
         Place::Add(id) => {
             let now = stamp(state.now);
             let task = state.tasks.iter_mut().find(|t| t.id == id).expect("offered");
-            task.transcript.push(Item::User {
-                text: u.text.clone(),
-                spoken: Some(u.spoken.clone()),
-            });
+            task.transcript.push(Said::aloud(&u).item());
             task.updated_at = now.or(task.updated_at);
             asked(state, id);
             time_utterance(state, id, &u);
@@ -3063,6 +3085,7 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
     let Item::User {
         text,
         spoken: Some(spoken),
+        ..
     } = task.transcript[open.item].clone()
     else {
         return reject(commands, "that message was not said aloud".to_string());
@@ -3087,7 +3110,7 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
                 task: t.id,
                 items: t.transcript.clone(),
             }));
-            say(state, open.task, RESUMED.to_string(), None);
+            say(state, open.task, Said::typed(RESUMED.to_string(), Vec::new()));
             start_run(state, open.task, commands);
         }
         Landed::Steered { .. } => {
@@ -3101,7 +3124,7 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
                 s.route = Some(line);
             }
             broadcast_items(commands, t, vec![open.item]);
-            say(state, open.task, RETRACTED.to_string(), None);
+            say(state, open.task, Said::typed(RETRACTED.to_string(), Vec::new()));
             start_run(state, open.task, commands);
         }
         Landed::Queued => {
@@ -3162,14 +3185,13 @@ fn voice_task(
         (_, Route::Nowhere(reason)) if u.by != By::You => Err(reason),
         // Chosen as a new task by the rule, which would steer it now.
         (_, Route::Steer(id)) if u.by == By::Rule => {
-            steer(state, id, u.text.clone(), Some(u.spoken.clone()), commands);
+            steer(state, id, Said::aloud(&u), commands);
             let run = state.tasks.iter().find(|t| t.id == id).and_then(|t| t.run.as_ref());
             Ok((id, Landed::Steered { run: run.expect("steered").id }))
         }
         (Ok(id), _) => {
-            let spoken = Some(u.spoken.clone());
             // The project's level (D39).
-            create_task(state, id, u.text.clone(), harness, None, spoken, commands).map(|()| {
+            create_task(state, id, Said::aloud(&u), harness, None, commands).map(|()| {
                 let t = state.tasks.iter_mut().find(|t| t.id == id).expect("created");
                 if let Some(title) = &u.title {
                     t.title = title.clone();
@@ -4908,6 +4930,7 @@ pub(crate) mod tests {
             id: Ok(id),
             message: message.to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         }
@@ -4917,6 +4940,7 @@ pub(crate) mod tests {
         client(ClientMsg::SendMessage {
             task,
             message: message.to_string(),
+            points: Vec::new(),
         })
     }
 
@@ -4997,6 +5021,7 @@ pub(crate) mod tests {
         let user = Item::User {
             text: "  What is the count?\nAnd why?".to_string(),
             spoken: None,
+            points: Vec::new(),
         };
         assert_eq!(t.transcript, std::slice::from_ref(&user));
         assert_eq!(
@@ -5164,6 +5189,7 @@ pub(crate) mod tests {
             message: "hi".into(),
             harness,
             scope,
+            points: Vec::new(),
             voice: None,
         };
         // The project's default, saved; setting it again changes nothing.
@@ -5465,6 +5491,7 @@ pub(crate) mod tests {
             message: "third".to_string(),
             harness: Harness::Claude,
             scope: Some(crate::tasks::Scope::Isolated),
+            points: Vec::new(),
             voice: None,
         };
         let (s, commands) = update(s, isolated);
@@ -5777,6 +5804,7 @@ pub(crate) mod tests {
         cut.transcript.push(Item::User {
             text: "more".to_string(),
             spoken: None,
+            points: Vec::new(),
         });
         cut.run = Some(Run {
             id: 3,
@@ -5808,6 +5836,7 @@ pub(crate) mod tests {
             id: Err("disk full".to_string()),
             message: "hi".to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         };
@@ -5818,6 +5847,7 @@ pub(crate) mod tests {
             message: "hi".to_string(),
             harness: Harness::Claude,
             scope: Default::default(),
+            points: Vec::new(),
         });
         let (next, commands) = update(state(), bare);
         assert_eq!(next, state());
@@ -5926,6 +5956,7 @@ pub(crate) mod tests {
                 message: "hi".to_string(),
                 harness: Harness::Codex,
                 scope: Default::default(),
+                points: Vec::new(),
             }
         );
         let json = serde_json::to_value(ServerMsg::Item {
@@ -6508,6 +6539,7 @@ pub(crate) mod tests {
             id: Ok(1),
             message: "Make it spin".into(),
             harness: Harness::Codex,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         };
@@ -8529,7 +8561,7 @@ pub(crate) mod tests {
             "heard 0.0 s · transcribed 1.0 s · agent started 3.0 s · first reply 4.0 s · done 16.0 s"
         );
         // A typed follow-up's run is not the spoken one's: nothing changes.
-        let typed = client(ClientMsg::SendMessage { task: 4, message: "more".into() });
+        let typed = client(ClientMsg::SendMessage { task: 4, message: "more".into(), points: Vec::new() });
         let (s, _) = update(at(21_000, s), typed);
         let (s, commands) = update(at(30_000, s), ended(4, 2));
         assert_eq!(logged(&commands), 0);
@@ -8600,6 +8632,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             voice,
             scope: Default::default(),
+            points: Vec::new(),
         };
         update(s, reserved).0
     }
@@ -8631,6 +8664,7 @@ pub(crate) mod tests {
             id: Ok(9),
             message: message.clone(),
             harness: *harness,
+            points: Vec::new(),
             voice: Some(u.clone()),
             scope: Default::default(),
         };
@@ -8640,6 +8674,7 @@ pub(crate) mod tests {
             [Item::User {
                 text: "make it red".to_string(),
                 spoken: Some(Spoken { route: Some("Started a new task".into()), ..spoken() }),
+                points: Vec::new(),
             }]
         );
         let run = spec(&commands);
@@ -8715,6 +8750,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             voice,
             scope: Default::default(),
+            points: Vec::new(),
         };
         let (s, _) = stepped(s, 2_100, reserved);
         let r = &s.requests[0];
@@ -8927,6 +8963,7 @@ pub(crate) mod tests {
             Item::User {
                 text: "bigger".to_string(),
                 spoken: Some(Spoken { route: Some("Steered “make a ball”".into()), ..spoken() }),
+                points: Vec::new(),
             }
         );
 
@@ -8969,6 +9006,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             scope: None,
             voice,
+            points: Vec::new(),
         };
         update(s, event)
     }
@@ -9172,6 +9210,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             scope: None,
             voice,
+            points: Vec::new(),
         };
         let (s, commands) = update(s, reserved);
         assert_eq!(s.tasks.len(), 1);
@@ -9442,6 +9481,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             scope: None,
             voice,
+            points: Vec::new(),
         };
         let (s, commands) = update(s, reserved);
         assert_eq!(task(&s, 5).status, TaskStatus::Queued);

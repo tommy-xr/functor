@@ -271,6 +271,48 @@ pub struct Spoken {
     pub route: Option<String>,
 }
 
+/// A spot in the game the user pointed at (`POST /pick` on its session), in
+/// world space. A message's points are numbered from 1, as their pins are.
+/// Read from JSON, which has no NaN, so equality is total.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PointedAt {
+    pub position: [f32; 3],
+    /// Which way the surface there faces, where it shows.
+    #[serde(default)]
+    pub normal: Option<[f32; 3]>,
+    /// The state frame it was picked in.
+    pub frame: u64,
+}
+
+impl Eq for PointedAt {}
+
+/// A world coordinate or direction as the agent reads it, to the millimetre.
+pub fn coordinates(p: &[f32; 3]) -> String {
+    // `+ 0.0` turns -0.0 into 0.0, which prints without a sign.
+    let n = |v: f32| (v * 1000.0).round() / 1000.0 + 0.0;
+    format!("({:.3}, {:.3}, {:.3})", n(p[0]), n(p[1]), n(p[2]))
+}
+
+/// What the agent is told of a message's points, before its text.
+pub fn pointing(points: &[PointedAt]) -> String {
+    let spots: Vec<String> = points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let facing = p
+                .normal
+                .map_or(String::new(), |n| format!(", on a surface facing {}", coordinates(&n)));
+            format!("[{}] {}{facing}, at frame {}", i + 1, coordinates(&p.position), p.frame)
+        })
+        .collect();
+    format!(
+        "(Pointing at the running game, in world coordinates: {}. Find what is drawn there; \
+a bare \"this\" or \"here\" means these spots.)",
+        spots.join("; ")
+    )
+}
+
 /// One transcript entry, in the order the UI shows them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -282,6 +324,10 @@ pub enum Item {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         spoken: Option<Spoken>,
+        /// Where in the game the user pointed for it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<PointedAt>>"))]
+        points: Vec<PointedAt>,
     },
     /// `partial` while its text is still streaming in.
     Agent {
@@ -822,6 +868,7 @@ mod tests {
             transcript: vec![Item::User {
                 text: message.to_string(),
                 spoken: None,
+                points: Vec::new(),
             }],
             scope: Default::default(),
         }
@@ -934,6 +981,7 @@ mod tests {
         task.transcript.push(Item::User {
             text: "two".to_string(),
             spoken: None,
+            points: Vec::new(),
         });
         task.run = Some(Run {
             id: task.transcript.len() as u64 - 1,
