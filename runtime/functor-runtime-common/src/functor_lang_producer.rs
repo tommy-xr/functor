@@ -2407,11 +2407,7 @@ impl FrameCtx<'_> {
         // Observation only: a `Debug.log` in the hook already printed live.
         let _mute = functor_lang::suppress_trace();
         let held = self.session.global(self.names.invariant).map(|_| {
-            // Is it broken by itself? A bad change into it is over: the next
-            // step's is a new failure.
-            let mut args = self.invariant_args();
-            args[0] = self.model.clone();
-            self.session.call(self.names.invariant, args, &mut FunctorHost)
+            self.session.call(self.names.invariant, self.invariant_args(), &mut FunctorHost)
         });
         self.reporter.hold_invariant(match held {
             None | Some(Ok(Value::Bool(true))) => None,
@@ -5830,15 +5826,21 @@ let ui = (model) =>
         assert_eq!(bounded_display(&Value::Number(1.5), 50), "1.5");
     }
 
-    /// A game whose score goes 1, 2, 0, 1, 2, 0…, and must never drop.
-    fn dropping_harness() -> PhysicsHarness {
-        PhysicsHarness::new(
-            "let init = { n: 0.0 }\n\
-             let tick = (m, dt, tts) => { n: if m.n >= 2.0 then 0.0 else m.n + 1.0 }\n\
-             let invariant = (before, after) => after.n >= before.n\n\
+    /// A game over `{ n }`, from `init`, whose invariant is of each step's change.
+    fn change_harness(init: f64, step: &str, holds: &str) -> PhysicsHarness {
+        PhysicsHarness::new(&format!(
+            "let init = {{ n: {init:?} }}\n\
+             let pushed = {{ n: 3.0 }}\n\
+             let tick = (m, dt, tts) => {{ n: {step} }}\n\
+             let invariant = (before, after) => {holds}\n\
              let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
              Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
-        )
+        ))
+    }
+
+    /// A score that goes 1, 2, 0, 1, 2, 0…, and must never drop.
+    fn dropping_harness() -> PhysicsHarness {
+        change_harness(0.0, "if m.n >= 2.0 then 0.0 else m.n + 1.0", "after.n >= before.n")
     }
 
     /// With two parameters, `before` is the model the last step ended with.
@@ -5863,13 +5865,7 @@ let ui = (model) =>
     /// The first step is compared with `init`.
     #[test]
     fn an_invariant_can_compare_the_first_step_with_init() {
-        let mut h = PhysicsHarness::new(
-            "let init = { n: 5.0 }\n\
-             let tick = (m, dt, tts) => { n: m.n - 1.0 }\n\
-             let invariant = (before, after) => after.n >= before.n\n\
-             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
-             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
-        );
+        let mut h = change_harness(5.0, "m.n - 1.0", "after.n >= before.n");
         h.frame();
         assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(1));
         let condition = ("after.n >= before.n".to_string(), Some("4 >= 5".to_string()));
@@ -5880,14 +5876,7 @@ let ui = (model) =>
     /// resumes with.
     #[test]
     fn a_resumed_step_is_compared_with_the_frame_it_leaves() {
-        let mut h = PhysicsHarness::new(
-            "let init = { n: 0.0 }\n\
-             let pushed = { n: 3.0 }\n\
-             let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
-             let invariant = (before, after) => after.n - before.n <= 1.0\n\
-             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
-             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
-        );
+        let mut h = change_harness(0.0, "m.n + 1.0", "after.n - before.n <= 1.0");
         for _ in 0..4 {
             h.frame();
         }
@@ -5916,6 +5905,7 @@ let ui = (model) =>
         assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
         // Onto the drop itself: not a failure again, nor one the next hides behind.
         h.ctx().seek_scene_to(2).expect("seeks");
+        assert!(!h.reporter.reporting(INVARIANT_CHANNEL));
         h.frame(); // 0 → 1
         assert_eq!(h.reporter.invariant_failures(), 2);
     }
