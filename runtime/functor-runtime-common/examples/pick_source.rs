@@ -1,12 +1,17 @@
-//! Print the `.fun` source of what a point on a game's first frame shows.
+//! Print the `.fun` source of what a point on a game's first frame shows, or of
+//! what a headset's controller points at in it (poses as `POST /input` takes).
 //!
 //! ```sh
 //! cargo run -q -p functor_runtime_common --example pick_source -- examples/primitives 560 330
 //! cargo run -q -p functor_runtime_common --example pick_source -- <dir> <x> <y> [<width> <height> [<tts>]]
+//! cargo run -q -p functor_runtime_common --example pick_source -- <dir> --controller '{"position":[0.2,-0.3,0]}' ['<head>' [<tts>]]
 //! ```
 
 use std::collections::HashMap;
 use std::path::Path;
+
+use functor_runtime_common::source_pick::{pick_project, Pointer};
+use functor_runtime_common::TrackingPose;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,14 +38,24 @@ fn main() {
     .unwrap_or_else(|e| fail(e.render()));
     // Asset and file paths are relative to the game.
     std::env::set_current_dir(dir).unwrap_or_else(|e| fail(e.to_string()));
-    let at = (number(1, None), number(2, None));
-    let size = (number(3, Some(800.0)), number(4, Some(600.0)));
-    match functor_runtime_common::source_pick::pick_project(
-        &project,
-        at,
-        size,
-        number(5, Some(0.0)),
-    ) {
+    let pose = |i: usize| match args.get(i) {
+        Some(text) => {
+            serde_json::from_str(text).unwrap_or_else(|e| fail(format!("bad pose {text}: {e}")))
+        }
+        None => TrackingPose::IDENTITY,
+    };
+    let (pointer, tts) = match args.get(1).map(String::as_str) {
+        Some("--controller") => {
+            let (aim, head) = (pose(2), pose(3));
+            (Pointer::Controller { aim, head }, number(4, Some(0.0)))
+        }
+        _ => {
+            let at = (number(1, None), number(2, None));
+            let size = (number(3, Some(800.0)), number(4, Some(600.0)));
+            (Pointer::Screen { at, size }, number(5, Some(0.0)))
+        }
+    };
+    match pick_project(&project, pointer, tts) {
         Ok(json) => println!(
             "{}",
             serde_json::to_string_pretty(&json).expect("plain JSON")
@@ -50,7 +65,11 @@ fn main() {
 }
 
 fn usage() -> ! {
-    fail("usage: pick_source <project dir> <x> <y> [<width> <height> [<tts>]]".to_string())
+    fail(
+        "usage: pick_source <project dir> <x> <y> [<width> <height> [<tts>]]\n\
+       pick_source <project dir> --controller <aim pose> [<head pose> [<tts>]]"
+            .to_string(),
+    )
 }
 
 fn fail(message: String) -> ! {

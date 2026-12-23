@@ -2,8 +2,9 @@
 //!
 //! Nothing here runs on a normal frame. On a click, [`tagged_frame`] replays
 //! `draw` (pure, so it rebuilds the same scene) under [`SourceHost`], which
-//! remembers the call behind every scene node; [`pick`] then casts the click's
-//! ray through that scene on the CPU, and [`pick_json`] names the source.
+//! remembers the call behind every scene node; [`pick_json`] then casts the
+//! click's or the controller's ray through that scene on the CPU, and names
+//! the source.
 //!
 //! A node's tag is the address of a [`SceneObject::Shared`] wrapped around it,
 //! which every walker sees through. So the scene types carry no source field,
@@ -41,7 +42,7 @@ use crate::scene3d::{
 use crate::terrain::{hydrated_heightmap, TerrainDescription};
 use crate::texture::digesting;
 use crate::timetravel::fnv1a;
-use crate::{Camera, Frame};
+use crate::{Camera, Frame, TrackingPose, WorldRay};
 
 /// One running function: where it was called, and from which call.
 struct CallFrame {
@@ -910,32 +911,63 @@ fn triangle(o: Vector3<f64>, d: Vector3<f64>, [a, b, c]: [Vector3<f64>; 3]) -> O
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| e2.dot(q))
 }
 
-/// What a surface point (top-left origin, `size` in the same units) shows, as
-/// JSON: `hit` (nearest, or null), `behind` (what it covers, nearest first)
-/// and `skipped` (what this can't test, so might really be in front).
+/// What points at the scene.
+#[derive(Clone, Copy, Debug)]
+pub enum Pointer {
+    /// A surface point: top-left origin, `size` in the same units.
+    Screen { at: (f32, f32), size: (f32, f32) },
+    /// A headset's controller: its `aim` and the `head` as `Input.snapshot`
+    /// has them, relative to the rig the frame's camera places.
+    Controller {
+        aim: TrackingPose,
+        head: TrackingPose,
+    },
+}
+
+/// What a pointer is on, as JSON: `hit` (nearest, or null), `behind` (what it
+/// covers, nearest first) and `skipped` (what this can't test, so might really
+/// be in front). `distance` is from the eye, or from the controller.
 pub fn pick_json(
     tagged: &TaggedFrame,
     module: &Module,
     sources: &SourceMap,
-    at: (f32, f32),
-    size: (f32, f32),
+    pointer: Pointer,
     tts: f32,
 ) -> serde_json::Value {
-    let camera: &Camera = &tagged.frame.camera;
-    let Some(ray) = camera.to_world_ray(at.0, at.1, size.0, size.1) else {
-        return json!({ "hit": null, "error": "the point is outside the surface, or the camera is degenerate" });
+    let authored: &Camera = &tagged.frame.camera;
+    let miss = |error: &str| json!({ "hit": null, "error": error });
+    let (camera, from, ray, near, far) = match pointer {
+        Pointer::Screen { at, size } => {
+            let Some(ray) = authored.to_world_ray(at.0, at.1, size.0, size.1) else {
+                return miss("the point is outside the surface, or the camera is degenerate");
+            };
+            // The clip planes are depths along the gaze, not along this ray.
+            let gaze = (Vector3::from(authored.target) - Vector3::from(authored.eye)).normalize();
+            let slant = gaze.dot(Vector3::from(ray.direction)) as f64;
+            let (near, far) = (authored.near as f64 / slant, authored.far as f64 / slant);
+            (authored.clone(), authored.eye, ray, near, far)
+        }
+        Pointer::Controller { aim, head } => {
+            let rig = TrackingPose::IDENTITY;
+            let Some(hand) = authored.map_tracking_pose(rig, aim) else {
+                return miss("the controller's pose is invalid, or the camera is degenerate");
+            };
+            let ray = WorldRay {
+                origin: hand.position,
+                direction: hand.forward,
+            };
+            // Billboards turn to the head. Nothing is too near a hand to touch.
+            let viewer = authored.compose_tracked_view(rig, head);
+            (viewer, hand.position, ray, 0.0, authored.far as f64)
+        }
     };
-    let direction = Vector3::from(ray.direction).cast::<f64>().expect("finite");
-    // The clip planes are depths along the gaze, not along this ray.
-    let gaze = (Vector3::from(camera.target) - Vector3::from(camera.eye)).normalize();
-    let slant = gaze.cast::<f64>().expect("finite").dot(direction);
     let mut walk = Walk {
         tags: &tagged.tags,
         view: camera.view_matrix(),
         origin: Point3::from(ray.origin).cast::<f64>().expect("finite"),
-        direction,
-        near: camera.near as f64 / slant,
-        far: camera.far as f64 / slant,
+        direction: Vector3::from(ray.direction).cast::<f64>().expect("finite"),
+        near,
+        far,
         tts,
         path: Vec::new(),
         facing: false,
@@ -946,19 +978,20 @@ pub fn pick_json(
         models: HashMap::new(),
         heightmaps: HashMap::new(),
     };
-    // The room first, as drawn: it keeps what it ties.
-    if let Some(room) = tagged.frame.drawn_stand_in_room(false) {
+    // The room first, as drawn: it keeps what it ties. A headset shows the
+    // real one instead.
+    let headset = matches!(pointer, Pointer::Controller { .. });
+    if let Some(room) = tagged.frame.drawn_stand_in_room(headset) {
         walk.node(room, &Matrix4::identity());
     }
     walk.node(&tagged.frame.scene, &Matrix4::identity());
     walk.hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     walk.skipped.sort();
     walk.skipped.dedup();
-    let eye = Point3::from(camera.eye).cast::<f64>().expect("finite");
     let names = Names {
         module,
         sources,
-        eye,
+        from: Point3::from(from).cast::<f64>().expect("finite"),
     };
     let mut hits = walk.hits.iter().map(|hit| names.hit(hit));
     json!({
@@ -972,7 +1005,7 @@ pub fn pick_json(
 struct Names<'a> {
     module: &'a Module,
     sources: &'a SourceMap,
-    eye: Point3<f64>,
+    from: Point3<f64>,
 }
 
 impl Names<'_> {
@@ -1041,7 +1074,7 @@ impl Names<'_> {
         }
         json!({
             "shape": hit.shape,
-            "distance": (hit.point - self.eye).magnitude(),
+            "distance": (hit.point - self.from).magnitude(),
             "position": [hit.point.x, hit.point.y, hit.point.z],
             "instance": hit.instance,
             "exact": hit.exact,
@@ -1102,8 +1135,7 @@ impl Names<'_> {
 /// bodies in this thread's physics world, so not for a thread running a game.
 pub fn pick_project(
     project: &functor_lang::project::Project,
-    at: (f32, f32),
-    size: (f32, f32),
+    pointer: Pointer,
     tts: f32,
 ) -> Result<serde_json::Value, RunError> {
     let live = Session::load(&project.module, &mut FunctorHost).map_err(|failure| failure.error)?;
@@ -1128,7 +1160,7 @@ pub fn pick_project(
     let args = crate::functor_lang_producer::draw_args(&live, "draw", model, tts as f64, 0.0);
     let drawn = live.call("draw", args.clone(), &mut FunctorHost)?;
     let tagged = tagged_frame(&project.module, &live, "draw", args)?;
-    let mut out = pick_json(&tagged, &project.module, &project.sources, at, size, tts);
+    let mut out = pick_json(&tagged, &project.module, &project.sources, pointer, tts);
     // By content, not `==`: that compares models by id, and a top-level scene
     // that builds its own model builds a second one here.
     let content = |frame: &Frame| {

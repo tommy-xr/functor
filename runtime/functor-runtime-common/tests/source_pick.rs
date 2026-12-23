@@ -8,8 +8,8 @@ use functor_lang::project::{
     load_single_file_with_bundled_modules, load_with_bundled_modules, Project,
 };
 use functor_runtime_common::math::Angle;
-use functor_runtime_common::source_pick::pick_project;
-use functor_runtime_common::Camera;
+use functor_runtime_common::source_pick::{pick_project, Pointer};
+use functor_runtime_common::{Camera, TrackingPose};
 use serde_json::{json, Value};
 
 const SIZE: (f32, f32) = (800.0, 600.0);
@@ -34,7 +34,11 @@ fn on_screen(camera: &Camera, p: [f32; 3]) -> (f32, f32) {
 }
 
 fn pick(project: &Project, at: (f32, f32)) -> Value {
-    let out = pick_project(project, at, SIZE, 0.0)
+    pick_with(project, Pointer::Screen { at, size: SIZE })
+}
+
+fn pick_with(project: &Project, pointer: Pointer) -> Value {
+    let out = pick_project(project, pointer, 0.0)
         .unwrap_or_else(|e| panic!("{}", project.sources.render(e.span.start, &e.message)));
     assert_eq!(out["replay_matches"], true, "the replay drew another frame");
     out
@@ -654,4 +658,78 @@ fn an_unreadable_asset_is_skipped() {
         let name = format!("model {}", path.trim_matches('"'));
         assert_eq!(out["skipped"], json!([name]));
     }
+}
+
+/// A quarter turn or less about an axis, as a tracked orientation.
+fn turned(axis: [f32; 3], degrees: f32) -> [f32; 4] {
+    let (sin, cos) = (degrees.to_radians() / 2.0).sin_cos();
+    [axis[0] * sin, axis[1] * sin, axis[2] * sin, cos]
+}
+
+/// The camera looks along +x from (0, 1, 0); the rig turns with it, so the
+/// wearer's right is +z.
+fn from_headset(scene: &str, aim: TrackingPose, head: TrackingPose) -> Value {
+    let project = single(&format!(
+        "let init = 0.0\nlet draw = (m, tts) =>\n  Frame.create(\n    \
+Camera3D.lookAt(Vec3.make(0.0, 1.0, 0.0), Vec3.make(1.0, 1.0, 0.0)),\n    {scene})\n"
+    ));
+    pick_with(&project, Pointer::Controller { aim, head })
+}
+
+#[test]
+fn a_controller_points_from_where_it_is_held() {
+    let scene = "Scene.group([\n    \
+Scene.cube() |> Scene.translate(Vec3.make(5.0, 1.0, 0.0)),\n    \
+Scene.sphere() |> Scene.translate(Vec3.make(5.0, 1.0, 4.0)),\n    \
+Scene.cylinder() |> Scene.translate(Vec3.make(-5.0, 1.0, 0.0))])";
+    let up = [0.0, 1.0, 0.0];
+    for (position, orientation, shape, distance) in [
+        // Held at the head: what the eye looks at.
+        ([0.0; 3], turned(up, 0.0), "cube", 4.5),
+        // Four units to the right, one forward.
+        ([4.0, 0.0, -1.0], turned(up, 0.0), "sphere", 3.0),
+        // Pointed back over the shoulder, out of view.
+        ([0.0; 3], turned(up, 180.0), "cylinder", 4.5),
+        // Turned left while held to the right: across, to the cube.
+        ([2.0, 0.0, -5.0], turned(up, 90.0), "cube", 1.5),
+    ] {
+        let aim = TrackingPose::new(position, orientation);
+        let out = from_headset(scene, aim, TrackingPose::IDENTITY);
+        assert_eq!(out["hit"]["shape"], shape, "{aim:?}: {out:#}");
+        let at = out["hit"]["distance"].as_f64().unwrap();
+        assert!((at - distance).abs() < 1e-3, "{aim:?}: {out:#}");
+    }
+}
+
+/// Closer than the camera's near plane, which is about the eyes.
+#[test]
+fn a_controller_reaches_what_it_nearly_touches() {
+    let scene = "Scene.cube() |> Scene.translate(Vec3.make(1.0, 1.0, 0.0))";
+    let aim = TrackingPose::new([0.0, 0.0, -0.49], turned([0.0, 1.0, 0.0], 0.0));
+    let out = from_headset(scene, aim, TrackingPose::IDENTITY);
+    let distance = out["hit"]["distance"].as_f64().unwrap();
+    assert!((distance - 0.01).abs() < 1e-4, "{out:#}");
+}
+
+/// A billboard faces the head, wherever the controller is.
+#[test]
+fn a_controller_meets_a_billboard_turned_to_the_head() {
+    let scene = "Scene.billboard() |> Scene.translate(Vec3.make(5.0, 1.0, 0.0))";
+    // Beside it, pointing across the view: along its plane, so past its edge.
+    let across = TrackingPose::new([5.0, 0.0, -4.8], turned([0.0, 1.0, 0.0], 90.0));
+    let ahead = TrackingPose::IDENTITY;
+    let out = from_headset(scene, across, ahead);
+    assert_eq!(out["hit"], Value::Null, "{out:#}");
+    // The head turned to look the same way: it faces both.
+    let left = TrackingPose::new([0.0; 3], turned([0.0, 1.0, 0.0], 90.0));
+    let out = from_headset(scene, across, left);
+    assert_eq!(out["hit"]["shape"], "billboard", "{out:#}");
+}
+
+#[test]
+fn an_invalid_controller_pose_is_an_error() {
+    let aim = TrackingPose::new([0.0; 3], [0.0; 4]);
+    let out = from_headset("Scene.cube()", aim, TrackingPose::IDENTITY);
+    assert_eq!(out["hit"], Value::Null);
+    assert!(out["error"].is_string(), "{out:#}");
 }
