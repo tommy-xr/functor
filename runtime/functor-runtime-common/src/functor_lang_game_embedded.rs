@@ -2507,14 +2507,18 @@ else Option.None\n"
         }
         game.seek_scene_to(1).expect("seeks"); // n: 2
         game.key_event(crate::Key::Space as i32, true); // n: 3
-        let edited = source.replace("tts) => { n: m.n + 1.0 }", "tts) => { n: m.n + 10.0 }");
+        // Only the resumed step drops the score.
+        let edited = source.replace(
+            "tts) => { n: m.n + 1.0 }",
+            "tts) => { n: if m.n == 3.0 then 1.0 else m.n + 10.0 }",
+        );
         let status = game.reload_source(&edited).expect("reloads"); // the frame shown: 20
         assert!(status.contains("history recomputed"), "a counterfactual replay: {status}");
         assert_eq!(game.invariant_failures(), 0);
-        game.tick(frame_time(0.08, 0.016)); // 3 → 13
+        game.tick(frame_time(0.08, 0.016)); // 3 → 1
         assert_eq!(game.invariant_failures(), 1);
         let (_, compared) = game.invariant_condition().expect("the failed condition");
-        assert_eq!(compared.as_deref(), Some("13 >= 20"));
+        assert_eq!(compared.as_deref(), Some("1 >= 20"));
     }
 
     /// A failure reported by an erroring hook that later held is still the

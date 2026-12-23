@@ -1126,7 +1126,7 @@ expect forall (x in Gen.float(-5.0, 5.0),
             hold when nothing changes, so test it with <code>expect invariant(init, init)</code>.
             A hot reload can change what the next step is compared with: the edited
             <code>init</code> if no step has run yet, the recomputed model if you had scrubbed
-            back, or the model on screen if the timeline had to restart (it held a function or an
+            back and the edit recomputed the timeline, or the model on screen if the timeline had to restart (it held a function or an
             engine handle).
           </p>
 
