@@ -430,6 +430,7 @@ async function gameViewGpu(browser) {
     await img.evaluate((el) => (el.dataset.mark = "the one"));
     await page.getByRole("button", { name: "Split right" }).first().click();
     await expect(page.locator(".pane-box")).toHaveCount(2);
+    // Beside the one stream, at most the short `/surface` request for its new size.
     const peaks = [];
     // lsof blocks this process, so sampled sparsely.
     const sample = setInterval(() => peaks.push(openStreams(port)), 150);
@@ -449,10 +450,9 @@ async function gameViewGpu(browser) {
     } finally {
       clearInterval(sample);
     }
-    expect(Math.max(...peaks), "streams open at once while moving").toBeLessThanOrEqual(1);
+    expect(Math.max(...peaks), "connections open at once while moving").toBeLessThanOrEqual(2);
     const moved = await img.screenshot();
-    await page.waitForTimeout(500);
-    expect(moved.equals(await img.screenshot()), "the frame changed after the move").toBe(false);
+    await expect.poll(async () => moved.equals(await img.screenshot()), { message: "the frame changed after the move" }).toBe(false);
     await fills("moved");
     expect(await page.getByTestId("game-view").count()).toBe(1);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/game-moved-1440.png` });
@@ -490,11 +490,10 @@ async function gameViewGpu(browser) {
     } finally {
       clearInterval(sampleMini);
     }
-    expect(Math.max(...minis), "streams open at once across pane → mini → pane").toBeLessThanOrEqual(1);
+    expect(Math.max(...minis), "connections open at once across pane → mini → pane").toBeLessThanOrEqual(2);
     expect(app.state.session.id, "the same session").toBe(session);
     const docked = await img.screenshot();
-    await page.waitForTimeout(500);
-    expect(docked.equals(await img.screenshot()), "the frame changed after docking").toBe(false);
+    await expect.poll(async () => docked.equals(await img.screenshot()), { message: "the frame changed after docking" }).toBe(false);
 
     // Stopping the session ends the stream.
     await page.getByRole("button", { name: "Stop game" }).click();
