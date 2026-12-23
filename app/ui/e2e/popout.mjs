@@ -33,7 +33,7 @@ async function run(browser, width, height) {
   };
   try {
     await main.goto(server.url);
-    await openView(main, "Explorer");
+    await openView(main, "Files");
     if (FUNCTOR) await expect.poll(() => app.state?.session?.status.kind, { timeout: 60_000 }).toBe("running");
     await expect(gameHome(main)).toBeVisible();
     // functor.json beside the game, then out to its own window.

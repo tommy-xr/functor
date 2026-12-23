@@ -51,7 +51,7 @@ async function placements(browser, width, height) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   const game = () => app.state?.layouts[PROJECT]?.game;
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
   const canvas = page.getByRole("main", { name: "Canvas" });
   const control = (root) => root.getByRole("group", { name: "Where the game shows" });
   const mini = page.getByTestId("mini");
@@ -60,7 +60,7 @@ async function placements(browser, width, height) {
   let second;
   try {
     await page.goto(server.url);
-    await openView(page, "Explorer");
+    await openView(page, "Files");
     await expect(gameHome(page)).toBeVisible();
     // A session, when there is a functor to run, shows Pane ↔ Mini keeps it.
     // It starts on its own, paused (D37); played, a click captures input.

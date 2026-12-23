@@ -19,8 +19,8 @@ async function gameFirst(browser, width, height) {
   const errors = watchErrors(page, { cut: true }); // Own window and back restarts the game.
   const view = page.getByTestId("game-view");
   const composer = page.getByLabel("Message the agent");
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
-  const rail = page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
+  const rail = page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Files" });
   const log = page.getByRole("log", { name: "Conversation" });
   const transport = page.getByRole("group", { name: "Transport" });
   const fold = page.getByRole("button", { name: "Conversation", exact: true });
