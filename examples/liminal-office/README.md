@@ -502,7 +502,8 @@ open on a dry bedroom. Wet footprints go from there as far as the stairs out, an
 `hospital.fun` is staffed and empty. The waiting room's board has got to 26, and there
 are lines on the floor to follow. Green goes to room 26: its bed is turned down, twelve
 visitors' chairs are drawn up to it, and the monitor is already beating. Yellow goes to
-the nursery, where one cot is your size, and red to the theatre, whose gallery is full.
+the nursery, where one cot is your size, and red to the theatre, whose gallery is full. The
+way out under it has been bricked up.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
