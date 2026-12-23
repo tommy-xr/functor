@@ -17,6 +17,11 @@ let south = Math.pi
 let disc: Scene.t = Rounds.turned(40.0, [(0.5, -0.5), (0.5, 0.5)])
 let round = (r: float, y0: float, y1: float): Parks.Turned => Kit.box(0.0, y0, 0.0, 2.0 * r, y1 - y0, 2.0 * r)
 let paved = 12.6
+// The way in, down the plot's front slope with it.
+let path =
+  let (edge, over) = (Kit.verge - size.d / 2.0, v(0.0, 0.03, 0.0)) in
+  [Kit.box(0.0, 0.0, (edge - 11.0) / 2.0, 3.6, apron + 0.028, 0.0 - edge - 11.0),
+   Kit.ramp(v(0.0, -0.42, 0.02 - size.d / 2.0) |> Vec3.add(over), v(0.0, apron, edge) |> Vec3.add(over), 3.6)]
 let rise = 0.16
 let steps = [(4.4, 0.0), (3.7, 1.0), (3.0, 2.0)] |> List.map((e) => let (r, k) = e in { r: r, y0: k * rise, y1: (k + 1.0) * rise })
 let foot = 3.0 * rise
@@ -70,7 +75,7 @@ let trunks = trees |> List.map((e) => let (x, z) = e in Kit.box(x, 0.0, z, 0.22,
 
 let still: Model.t = Model.fromScene(Scene.group([
   Kit.covered(disc, Finishes.paving.texture, Finishes.paving.tile, c(0.52, 0.50, 0.46), [round(paved, 0.0, apron + 0.03)]),
-  Kit.clad(Finishes.paving, c(0.52, 0.50, 0.46), [Kit.box(0.0, 0.0, -14.0, 3.6, apron + 0.028, 6.0 - 0.02)]),
+  Kit.clad(Finishes.paving, c(0.52, 0.50, 0.46), path),
   Kit.covered(disc, Kit.paintTexture, 3.0, marble, steps |> List.map((s) => round(s.r, s.y0, s.y1))),
   Kit.skinned(Kit.paintTexture, 3.0, marble, plinth),
   Kit.steel(bronze, plaques),
