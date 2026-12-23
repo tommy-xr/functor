@@ -51,10 +51,21 @@ const SMOKE_PROBE: &str = r#"(() => {
   bar.querySelector(".spacer").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, detail: 1 }));
 })();"#;
 
-/// `--window-smoke`'s second probe: the first pane's pop-out button, which
+/// `--window-smoke`'s second probe: opens a file from the Files view (the
+/// game alone has no panes), then presses its pane's pop-out button, which
 /// opens a window whose page then names its tab, then closes and docks.
-const SMOKE_POP_OUT: &str =
-    r#"document.querySelector('[aria-label="Pop out into its own window"]').click();"#;
+const SMOKE_POP_OUT: &str = r#"(() => {
+  const press = (selector) => {
+    const button = document.querySelector(selector);
+    button?.click();
+    return !!button;
+  };
+  const steps = [".rail button", ".file-button", '[aria-label="Pop out into its own window"]'];
+  const timer = setInterval(() => {
+    if (press(steps[0])) steps.shift();
+    if (steps.length === 0) clearInterval(timer);
+  }, 100);
+})();"#;
 
 /// How long quitting waits for the runtime thread to stop everything.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
