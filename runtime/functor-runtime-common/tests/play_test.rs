@@ -204,6 +204,25 @@ let tick = (m, dt, tts) => m";
 }
 
 #[test]
+fn a_draw_error_does_not_hide_the_input_error_before_it() {
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    // Both raise at step 10, which is drawn.
+    let source = "let init = 0.0
+let input = (m, key, isDown) => match [m] with | [] => m
+let tick = (m, dt, tts) => m
+let draw = (m, tts) => match (if tts > 0.16 then [m] else []) with
+  | [] => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))";
+    let sources = vec![("game.fun".to_string(), source.to_string())];
+    let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
+    let press = Act { at: 10, hold: 1, input: Input::Key(Key::A) };
+    for (acts, raised) in [(vec![press], "input"), (vec![], "draw")] {
+        let failure = play(&game, 1, &acts, 10).expect("plays").expect("fails");
+        assert_eq!(failure.step, 10);
+        assert!(matches!(&failure.kind, Kind::Error { entry, .. } if entry == raised), "{failure:?}");
+    }
+}
+
+#[test]
 fn a_game_that_holds_its_invariant_passes() {
     let (_, found) = find(
         "let init = 0.0

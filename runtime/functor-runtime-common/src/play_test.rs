@@ -347,7 +347,8 @@ impl<'a> Player<'a> {
                 self.feed(acts, step);
                 self.tick(FIXED_DT);
             }
-            if step % DRAW_EVERY == 0 {
+            // A failed step isn't drawn: `draw`'s own error could hide its.
+            if step % DRAW_EVERY == 0 && self.failure().is_none() {
                 self.game.render(FrameTime { dts: 0.0, tts: self.clock.current_tts() });
             }
             if let Some((kind, message)) = self.failure() {
