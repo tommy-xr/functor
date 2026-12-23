@@ -35,7 +35,7 @@ pub struct StepErrors {
     pub last: Vec<StepError>,
 }
 
-/// One distinct error in [`StepErrors::last`]; displays as `draw at game.fun:3:7: …`.
+/// One distinct error in [`StepErrors::last`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StepError {
@@ -51,6 +51,7 @@ pub struct StepError {
     pub count: u64,
 }
 
+/// `draw at game.fun:3:7: …`
 impl std::fmt::Display for StepError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "{}: {}", self.place(), self.message)

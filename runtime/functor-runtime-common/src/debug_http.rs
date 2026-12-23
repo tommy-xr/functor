@@ -1951,7 +1951,7 @@ Content-Length: {}\r\n\r\n{body}",
         let response = client.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
         assert!(
-            response.contains("\r\nX-Functor-Step-Error: draw at game.fun:3:7: no ?door?  Evil: 1\r\n"),
+            response.contains("\r\nx-functor-step-error: draw at game.fun:3:7: no ?door?  Evil: 1\r\n"),
             "{response}"
         );
         assert!(response.ends_with("\r\n\r\npng"), "{response}");

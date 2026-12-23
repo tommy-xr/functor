@@ -1479,7 +1479,7 @@ pub struct Captured {
 
 /// The `POST /capture` response header naming the step error the picture was
 /// drawn under; absent when the game is healthy.
-pub const STEP_ERROR_HEADER: &str = "X-Functor-Step-Error";
+pub const STEP_ERROR_HEADER: &str = "x-functor-step-error";
 
 /// Why `POST /capture` could not return pixels.
 pub enum CaptureError {

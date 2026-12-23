@@ -1730,11 +1730,12 @@ fn desktop_output(send: Vec<Vec<u8>>) -> functor_device_link::Output<desktop::Ev
 /// Request headers the debug runtime reads.
 const REQUEST_HEADERS: [HeaderName; 3] = [header::CONTENT_TYPE, header::ACCEPT, header::ORIGIN];
 /// Response headers passed back.
-const RESPONSE_HEADERS: [HeaderName; 4] = [
+const RESPONSE_HEADERS: [HeaderName; 5] = [
     header::CONTENT_TYPE,
     header::CACHE_CONTROL,
     header::ACCESS_CONTROL_ALLOW_ORIGIN,
     header::VARY,
+    HeaderName::from_static(functor_runtime_common::debug_protocol::STEP_ERROR_HEADER),
 ];
 
 /// One device's tunnel port.
