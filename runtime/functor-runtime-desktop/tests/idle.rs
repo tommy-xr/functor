@@ -11,6 +11,8 @@
 //! cargo test -p functor-runtime-desktop --test idle -- --include-ignored
 //! ```
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -18,23 +20,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The CLI next to this test binary; `None` (the test skips) before it is built.
-fn functor_bin() -> Option<PathBuf> {
-    let exe = std::env::current_exe().expect("locate test binary");
-    let target_dir = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("target/<profile>");
-    let bin = target_dir.join(if cfg!(windows) {
-        "functor.exe"
-    } else {
-        "functor"
-    });
-    bin.exists().then_some(bin).or_else(|| {
-        eprintln!("SKIPPED: build the CLI first (`cargo build --bin functor`)");
-        None
-    })
-}
+use common::functor_bin_or_skip;
 
 /// A game session on an OS-assigned debug port, killed on drop.
 struct Session {
@@ -173,7 +159,7 @@ fn a_pipelined_one_does_too() {
 }
 
 fn sleeps_until_its_picture_can_change(extra: &[&str]) {
-    let Some(functor) = functor_bin() else {
+    let Some(functor) = functor_bin_or_skip() else {
         return;
     };
     // A copy, so the edit below leaves the example alone.

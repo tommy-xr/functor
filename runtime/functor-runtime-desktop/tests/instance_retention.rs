@@ -10,27 +10,14 @@
 //! cargo test -p functor-runtime-desktop --test instance_retention -- --ignored --nocapture
 //! ```
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Path to the `functor` CLI binary, next to this test binary.
-fn functor_bin() -> PathBuf {
-    let exe = std::env::current_exe().expect("locate test binary");
-    let target_dir = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("target/<profile> dir");
-    let bin = target_dir.join(if cfg!(windows) {
-        "functor.exe"
-    } else {
-        "functor"
-    });
-    assert!(bin.exists(), "build the CLI first: {}", bin.display());
-    bin
-}
+use common::functor_bin;
 
 /// A 50×50 cube grid; `trees` names the instance-list expression `draw` uses
 /// and `node` the instancing call (`Scene.instanced(...)` by default).
