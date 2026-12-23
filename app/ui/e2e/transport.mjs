@@ -472,9 +472,13 @@ async function extrapolate(browser) {
     await expect(button).toHaveClass(/peeking/, { timeout: 20_000 });
     expect((await clock(debugUrl)).program_revision).toBe(before.program_revision + 1);
     await expect(button).toHaveAttribute("aria-pressed", "false");
-    await page.waitForTimeout(700);
-    const strong = await img.screenshot();
-    const strongArc = await difference(page, plain, strong, arc);
+    // The peek lasts 1.5 s: its picture comes within it, later on a busy machine.
+    await page.waitForTimeout(400);
+    let strong, strongArc;
+    do {
+      strong = await img.screenshot();
+      strongArc = await difference(page, plain, strong, arc);
+    } while (strongArc < 2 && /peeking/.test(await button.getAttribute("class")));
     const changed = await difference(page, weak, strong, arc);
     await shot(page, "extrapolate-peek");
     // With APP_UI_SHOTS, the rest of the peek as frames (for a GIF).

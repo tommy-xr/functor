@@ -176,7 +176,6 @@ async function conversation(browser, width, height) {
     if (SHOTS) await shot(page, `chat-${width}`);
 
     // A restarted server: connection lines, and the transcript fetched again.
-    // The page's refused tries meanwhile are no error.
     expect(errors, "console errors").toEqual([]);
     // Beside them, the game may say it started.
     const connection = log.locator(".conn-line").filter({ hasText: /connect/i });
@@ -186,7 +185,9 @@ async function conversation(browser, width, height) {
     await expect(connection).toHaveText(["Connection lost, reconnecting…", "Reconnected"], {
       timeout: 15_000,
     });
-    errors.length = 0;
+    // The page's refused tries meanwhile are no error.
+    const refused = (e) => /ERR_CONNECTION_REFUSED|WebSocket connection to/.test(e);
+    errors.splice(0, errors.length, ...errors.filter((e) => !refused(e)));
     await expect(results).toHaveCount(4);
 
     // A new task, then switching between the two from the recent list.

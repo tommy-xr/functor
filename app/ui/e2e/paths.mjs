@@ -117,6 +117,8 @@ async function stored(browser) {
     await expect(card.getByTestId("paths-taking")).toHaveCount(0);
 
     // The same task, stored with the committed captures.
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     const { file, saved } = storePaths(server.home);
     server = await startServer(server.port, { dir, home: server.home, token: server.token });
@@ -177,11 +179,12 @@ async function stored(browser) {
     }
 
     // A reason recorded instead: none on the card, the reason on the page.
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     saved.task.evidence.state = { kind: "withheld", reason: "the old code: the game did not load or replay: error: x" };
     writeFileSync(file, JSON.stringify(saved));
     server = await startServer(server.port, { dir, home: server.home, token: server.token });
-    await page.goto("about:blank");
     await page.goto(server.url);
     await expect(card).toBeVisible({ timeout: 20_000 });
     await expect(card.getByTestId("paths-card")).toHaveCount(0);

@@ -109,14 +109,14 @@ async function mic(browser, width, height) {
     await expect(dock.getByLabel("Message the agent")).toBeEnabled();
     // This build has no speech-to-text: no mic, rather than a dead one.
     await expect(speak).toHaveCount(0);
-    stopServer(server);
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
+    await stopServer(server);
 
     process.env.FUNCTOR_APP_FAKE_TRANSCRIPT = HEARD;
     server = await startServer(0, { dir: PROJECT, fakeAgent: FAIL });
     delete process.env.FUNCTOR_APP_FAKE_TRANSCRIPT;
     await page.goto(server.url);
-    // The page left behind may have tried the stopped app; that is no error.
-    errors.length = 0;
     const input = dock.getByLabel("Message the agent");
     await input.fill(DRAFT);
     await speak.click();
