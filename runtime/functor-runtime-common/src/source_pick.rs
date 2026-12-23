@@ -916,8 +916,9 @@ fn triangle(o: Vector3<f64>, d: Vector3<f64>, [a, b, c]: [Vector3<f64>; 3]) -> O
 pub enum Pointer {
     /// A surface point: top-left origin, `size` in the same units.
     Screen { at: (f32, f32), size: (f32, f32) },
-    /// A headset's controller: its `aim` and the `head` as `Input.snapshot`
-    /// has them, relative to the rig the frame's camera places. A hand or tool
+    /// A headset's controller: its `aim` and the `head`, relative to the
+    /// reference the frame was rendered with. `Input.snapshot`'s are, unless
+    /// that reference moved since the sample. A hand or tool
     /// the game draws there can be the `hit`, with the target in `behind`.
     Controller {
         aim: TrackingPose,
@@ -946,7 +947,8 @@ pub fn pick_json(
             };
             // The clip planes are depths along the gaze, not along this ray.
             let gaze = (Vector3::from(authored.target) - Vector3::from(authored.eye)).normalize();
-            let slant = gaze.dot(Vector3::from(ray.direction)) as f64;
+            let direction = Vector3::from(ray.direction).cast::<f64>().expect("finite");
+            let slant = gaze.cast::<f64>().expect("finite").dot(direction);
             let (near, far) = (authored.near as f64 / slant, authored.far as f64 / slant);
             (authored.clone(), authored.eye, ray, near, far, false)
         }
@@ -966,14 +968,15 @@ pub fn pick_json(
             if authored.map_tracking_pose(rig, head).is_none() {
                 return miss("the head's pose is invalid");
             }
-            // Billboards turn to the head. Nothing is too near a hand to touch.
+            // Billboards turn to the head. The clip planes are the eyes', so they
+            // don't bound what a hand points at.
             let viewer = authored.compose_tracked_view(rig, head);
             (
                 viewer,
                 hand.position,
                 ray,
                 0.0,
-                authored.far as f64,
+                f64::INFINITY,
                 feed_composited,
             )
         }

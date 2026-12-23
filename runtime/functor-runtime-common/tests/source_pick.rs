@@ -704,19 +704,31 @@ Scene.cylinder() |> Scene.translate(Vec3.make(-5.0, 1.0, 0.0))])";
         let aim = TrackingPose::new(position, orientation);
         let out = from_headset(scene, aim, TrackingPose::IDENTITY);
         assert_eq!(out["hit"]["shape"], shape, "{aim:?}: {out:#}");
+        let code = out["hit"]["source"]["code"].as_str().unwrap();
+        assert!(code.contains(shape), "{aim:?}: {out:#}");
         let at = out["hit"]["distance"].as_f64().unwrap();
         assert!((at - distance).abs() < 1e-3, "{aim:?}: {out:#}");
     }
 }
 
-/// Closer than the camera's near plane, which is about the eyes.
+/// Closer than the camera's near plane, to the hand and to the eye.
 #[test]
 fn a_controller_reaches_what_it_nearly_touches() {
-    let scene = "Scene.cube() |> Scene.translate(Vec3.make(1.0, 1.0, 0.0))";
-    let aim = TrackingPose::new([0.0, 0.0, -0.49], turned([0.0, 1.0, 0.0], 0.0));
+    let scene = "Scene.cube() |> Scene.translate(Vec3.make(0.55, 1.0, 0.0))";
+    let aim = TrackingPose::new([0.0, 0.0, -0.04], turned([0.0, 1.0, 0.0], 0.0));
     let out = from_headset(scene, aim, TrackingPose::IDENTITY);
     let distance = out["hit"]["distance"].as_f64().unwrap();
     assert!((distance - 0.01).abs() < 1e-4, "{out:#}");
+}
+
+/// Further along the ray than the camera's far plane is deep, yet in view.
+#[test]
+fn a_controller_reaches_past_the_far_distance() {
+    let depth = Camera::default().far * 0.8;
+    let scene = format!("Scene.cube() |> Scene.translate(Vec3.make({depth:?}, 1.0, {depth:?}))");
+    let aim = TrackingPose::new([0.0; 3], turned([0.0, 1.0, 0.0], -45.0));
+    let out = from_headset(&scene, aim, TrackingPose::IDENTITY);
+    assert_eq!(out["hit"]["shape"], "cube", "{out:#}");
 }
 
 /// A billboard faces the head, wherever the controller is.
