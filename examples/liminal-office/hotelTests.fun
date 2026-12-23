@@ -10,12 +10,20 @@ expect RoadsideTests.onlyFront(RoadsideTests.inTheWay(Hotel.floor, Hotel.outer),
 expect Rounds.pairs(Hotel.flights) |> List.all((e) => let (a, b) = e in Math.abs(Vec3.y(a.b) - Vec3.y(b.a)) < 0.001)
 expect Hotel.flights |> List.all((f) => Vec3.y(f.b) - Vec3.y(f.a) < 0.7 * Math.abs(Vec3.z(f.b) - Vec3.z(f.a)))
 expect Math.abs((Hotel.flights |> List.map((f) => Vec3.y(f.b)) |> List.maximum |> Option.defaultValue(0.0)) - Hotel.up(Hotel.mine.k)) < 0.001
-// Nothing's over your head on the way up: no floor or landing within 2 m of a flight's middle.
-expect Hotel.flights |> List.all((f) =>
-  let p = Vec3.lerp(f.b, 0.5, f.a) in
-  List.append(Hotel.slabs, Hotel.turns) |> List.all((b) =>
+// Nothing's over your head on the way up: no floor, landing or tread within 2 m of a flight, all along and across it.
+let over = List.flatten([Hotel.slabs, Hotel.turns, Hotel.treads])
+expect Hotel.flights |> List.all((f) => List.range(11.0) |> List.all((i) => [-0.5, 0.0, 0.5] |> List.all((s) =>
+  let p = Vec3.lerp(f.b, 0.1 * i, f.a) |> Vec3.add(Vec3.make(s * Hotel.flightWide, 0.0, 0.0)) in
+  over |> List.all((b) =>
     let under = b.y - b.h / 2.0 - Vec3.y(p) in
-    Math.abs(b.x - Vec3.x(p)) > b.w / 2.0 || Math.abs(b.z - Vec3.z(p)) > b.d / 2.0 || under < 0.0 || under > 2.0))
+    Math.abs(b.x - Vec3.x(p)) > b.w / 2.0 || Math.abs(b.z - Vec3.z(p)) > b.d / 2.0 || under < 0.0 || under > 2.0))))
+// Up at yours you can't walk on into the empty well; a floor down you can, up the stairs.
+let mouth = (k: float): bool => clear(on(Hotel.up(k)) |> List.filter((b) => b.tilt == 0.0), Hotel.flightX.up, 0.0, Hotel.flightX.up, -2.0)
+expect not mouth(4.0) && mouth(3.0)
+// The stairs never go dark: a whole lamp's worth, wherever you are on them.
+expect Hotel.flights |> List.all((f) => List.range(11.0) |> List.all((i) =>
+  let eye = Vec3.lerp(f.b, 0.1 * i, f.a) |> Vec3.add(Vec3.make(0.0, 1.6, 0.0)) in
+  (Hotel.live(0.0, eye) |> List.filter((l) => l.x == 9.6) |> List.map((l) => l.intensity) |> List.sum) > 0.79))
 // On every fourth floor you can get past the trolley to the far end; on the last, into your room.
 expect Hotel.carts |> List.all((e) => let z = if e.z < 0.0 then 0.4 else -0.4 in clear(on(Hotel.up(e.k)), 8.0, z, -11.5, z))
 let mine = on(Hotel.up(Hotel.mine.k))
