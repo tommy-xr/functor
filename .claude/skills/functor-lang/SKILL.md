@@ -1121,7 +1121,7 @@ The generated modules:
 | `Asset` | branded model / texture / sound locators, and `whilePending` placeholders |
 | `Path` | branded, normalized project-relative paths — what `File.bytes` / `File.exists` take (`"data/x.bin" \|> Path.of \|> File.bytes`; a bare string is a check error). `File.load(path, tagger)` is the effect form for hooks: read on a worker, `Result.t<Bytes.t, File.error>` delivered through `update` (a same-path load in flight drops the new one; `File.cancel(path)`) |
 | `Anim` | animation poses: clips, blends, masks, additive layers, joint rotation, look-at, two-bone `reach`, and `orient` — a joint's complete model-space rotation as an `Input.quaternion` `{ x, y, z, w }` (non-unit normalized, `q` ≡ `-q`), applied after the pose below it, so `orient` over `reach` keeps the reached position; and `place([(joint, pose), …])` — named joints' complete model-space `Input.pose`s (position and rotation, parents applied first), a rig driven from joint poses the game computes (WebXR hand models hang every joint off the root). Compose orientations with `Quat` |
-| `Model` | models built from decoded data — skinned (`Model.skinned`) or static world geometry in textured groups (`Model.static`) — drawn with `Scene.modelOf` |
+| `Model` | models built from decoded data — skinned (`Model.skinned`), static world geometry in textured groups (`Model.static`), or a scene of primitives merged into one mesh (`Model.fromScene`) — drawn with `Scene.modelOf` |
 | `Lightmap` | `Lightmap.unwrap` — lightmap UVs (`uvs2`) for `Model.staticData`: planar charts packed into one atlas at a fixed `texelsPerMeter`, seam vertices duplicated; `bakeJob` — what `functor bake` reads from a top-level `let bakes` (it writes `<name>.png` + `<name>.mesh.bin`); `readMesh` loads the baked mesh back (`Texture.fromPng(…, Texture.Srgb)` the light) |
 | `Terrain` | finite asset-backed heightfield terrain shared by rendering and physics |
 | `Physics` | shapes, bodies, the `physics` hook's world, live reads, commands, raycasts, events |
@@ -1408,6 +1408,11 @@ channels do. `Model.pose(anim, m)` skins on the CPU (positions as `Bytes`) for
 `expect` tests; `Model.inspect(m)` lists joints and clips. `texture:
 Option.Some(Asset.texture("skin.gif"))` samples a base color at the uvs (v = 0 is
 the image top, as in glTF); `Option.None` draws white. See `examples/skinned`.
+`Model.fromScene(scene)` merges primitives, solids, instanced copies and other
+static models into one static model that draws once per texture, colours kept per
+vertex: build an asset of many cubes in a top-level `let` and draw it with
+`Scene.modelOf`. No highlight; whatever blends, faces the camera or loads from a
+file is an error naming it.
 `Model.static(data)` is the static counterpart for world geometry: the same
 packed positions/normals/uvs/triangles plus `uvs2` (a second UV set) and
 `groups` — consecutive triangle ranges, each with its own optional base

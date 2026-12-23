@@ -47,6 +47,7 @@ mod instancing;
 mod instance_cache;
 mod instance_raycast;
 mod material_description;
+mod merge;
 mod model_description;
 mod terrain_materials;
 mod texture_description;
@@ -58,6 +59,7 @@ pub use cull::{Aabb, MeshBounds};
 pub use instance_raycast::{raycast_instances, BoxHit};
 pub use instancing::{InstanceData, InstanceList, PaintData, PaintList};
 pub use material_description::*;
+pub use merge::merge;
 
 use instanced_renderer::InstancedRenderer;
 pub(crate) use instancing::expand_instanced;
@@ -560,7 +562,7 @@ fn draw_static_model(
     // pixel textures a draw would bind stay resident, uploaded now if new,
     // so turning back (or leaving `Scene.keepResident`) uploads nothing.
     if scene_context.culled(projection_matrix, view_matrix, matrix, &bounds) {
-        mesh.buffers(gl);
+        mesh.hydrate(gl);
         for texture in source.groups.iter().filter_map(|g| g.texture.as_ref()) {
             scene_context.keep_texture(gl, texture, true);
         }
@@ -572,7 +574,7 @@ fn draw_static_model(
     }
     if let Some(material) = override_material {
         material.draw_opaque(render_context, projection_matrix, view_matrix, matrix, &[]);
-        mesh.draw(gl);
+        mesh.draw_range(gl, 0, source.triangles.len() as i32 * 3);
         return;
     }
     let whole = [crate::model::GroupSource {
@@ -2923,10 +2925,7 @@ struct RetainedModel {
 #[derive(Clone)]
 enum DataModelGpu {
     Skinned(Arc<Model>),
-    Static(
-        Arc<geometry::IndexedMesh<crate::render::VertexPositionTextureLightmap>>,
-        Aabb,
-    ),
+    Static(Arc<crate::model::StaticMesh>, Aabb),
 }
 
 struct RetainedTexture {

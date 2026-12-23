@@ -11,7 +11,8 @@ use crate::RenderContext;
 use super::Material;
 
 // One material group of a static data model (`Model.static`): the group's
-// base texture (unit 0; white when `useTexture` is 0) shaded by the frame's
+// base texture (unit 0; white when `useTexture` is 0) times the vertex colour,
+// shaded by the frame's
 // lights with the shared light loop, no highlight (like glTF models). With a
 // lightmap (unit 3, sampled at uv2) the baked light replaces the `Light.baked`
 // lights: max(base × lightmap × scale, floor) + base × the other lights. An
@@ -23,20 +24,23 @@ const VERTEX_SHADER_SOURCE: &str = r#"
         layout (location = 1) in vec2 inTex;
         layout (location = 2) in vec3 inNormal;
         layout (location = 3) in vec2 inTex2;
+        layout (location = 4) in vec3 inColor; // STATIC_COLOR_LOCATION: white unless merged
 
         uniform mat4 world;
         uniform mat3 normalMatrix;
         uniform mat4 view;
         uniform mat4 projection;
 
-        out vec2 texCoord;
+        out highp vec2 texCoord; // merged world tiles run to many repeats
         out vec2 lightmapCoord;
+        out vec3 vertexColor;
         out vec3 worldNormal;
         out vec3 worldPos;
 
         void main() {
             texCoord = inTex;
             lightmapCoord = inTex2;
+            vertexColor = inColor;
             // Unit length at the vertex stage's highp (see LitMaterial).
             worldNormal = normalize(normalMatrix * inNormal);
             vec4 wp = world * vec4(inPos, 1.0);
@@ -49,8 +53,9 @@ const VERTEX_SHADER_SOURCE: &str = r#"
 const FRAGMENT_SHADER_SOURCE: &str = r#"
         out vec4 fragColor;
 
-        in vec2 texCoord;
+        in highp vec2 texCoord;
         in vec2 lightmapCoord;
+        in vec3 vertexColor;
         in vec3 worldNormal;
         in highp vec3 worldPos;
 
@@ -65,6 +70,7 @@ const FRAGMENT_SHADER_SOURCE: &str = r#"
 
         void main() {
             vec4 base = useTexture == 1 ? texture(texture1, texCoord) : vec4(1.0);
+            base.rgb *= vertexColor;
             vec3 color = base.rgb;
             if (unlit == 0 && (useLightmap == 1 || numLights > 0)) {
                 vec3 diffuseLight;

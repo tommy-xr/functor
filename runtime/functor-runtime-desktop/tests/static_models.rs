@@ -3,6 +3,8 @@
 //! - groups draw with their own base textures, in one model; an `unlit`
 //!   group ignores the frame's lights, and a frame without lights draws
 //!   every group fullbright; a lit group adds `emissive` × base;
+//! - a merged scene's vertex colours draw as the scene's, and don't leak
+//!   into models without them;
 //! - one model drawn by several nodes uploads once, steady frames upload
 //!   nothing, and undrawn it is deleted;
 //! - the shadow pass and the instanced (stamped) path draw it;
@@ -51,6 +53,8 @@ fn main() {
     let mut harness = Harness::new();
     groups(&mut harness);
     println!("test groups ... ok");
+    merged(&mut harness);
+    println!("test merged ... ok");
     emissive(&mut harness);
     println!("test emissive ... ok");
     one_upload_for_many_nodes(&mut harness);
@@ -368,6 +372,7 @@ fn room(red: &TextureDescription, green: &TextureDescription) -> ModelSource {
         normals: vec![[0.0, 0.0, 1.0]; 8],
         uvs: vec![[0.5, 0.5]; 8],
         uvs2: vec![],
+        colors: vec![],
         joints: vec![],
         weights: vec![],
         triangles: vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]],
@@ -417,6 +422,45 @@ fn groups(harness: &mut Harness) {
     });
     let white = harness.render(&frame(&plain, 1, false, vec![Light::ambient(1.0, 1.0, 1.0)]));
     assert_near(rgb(&white, 96, 64), [255, 255, 255], "no groups: white");
+}
+
+/// A merged scene (`Model.fromScene`) draws its colours, lit and unlit, as the
+/// scene does; a model without vertex colours drawn after it stays white.
+fn merged(harness: &mut Harness) {
+    let half = |x: f32, material| Scene3D {
+        obj: SceneObject::Material(material, vec![Scene3D::quad()]),
+        xform: cgmath::Matrix4::from_translation(cgmath::vec3(x, 0.0, 0.0)),
+    };
+    let place = |scene: Scene3D, x: f32| Scene3D {
+        obj: SceneObject::Group(vec![scene]),
+        xform: cgmath::Matrix4::from_translation(cgmath::vec3(x, 0.0, 0.0)),
+    };
+    let scene = Scene3D {
+        obj: SceneObject::Group(vec![
+            place(half(0.0, MaterialDescription::lit(1.0, 0.5, 0.0, 1.0)), -0.7),
+            place(half(0.0, MaterialDescription::emissive(0.2, 0.4, 0.9, 1.0)), 0.7),
+        ]),
+        xform: cgmath::Matrix4::from_scale(1.0),
+    };
+    let dim = || vec![Light::ambient(0.5, 0.5, 0.5)];
+    let one = model(functor_runtime_common::merge(&scene).expect("merges"));
+    let mut live = frame(&one, 0, false, dim());
+    live.scene = scene;
+    let live = harness.render(&live);
+    let (left, right) = (rgb(&live, 45, 64), rgb(&live, 83, 64));
+    assert_ne!(left, right);
+    let white = model(ModelSource {
+        groups: vec![],
+        lightmap: None,
+        ..self::room(&solid([255, 0, 0]), &solid([0, 255, 0]))
+    });
+    for _ in 0..2 {
+        let drawn = harness.render(&frame(&one, 1, false, dim()));
+        assert_near(rgb(&drawn, 45, 64), left, "merged lit colour");
+        assert_near(rgb(&drawn, 83, 64), right, "merged unlit colour");
+        let plain = harness.render(&frame(&white, 1, false, vec![Light::ambient(1.0, 1.0, 1.0)]));
+        assert_near(rgb(&plain, 96, 64), [255, 255, 255], "no colours: white");
+    }
 }
 
 /// A lit group adds `emissive` × base to its lit colour — under a dim
