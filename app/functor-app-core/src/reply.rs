@@ -94,13 +94,21 @@ pub(crate) fn draft_pr(items: &[Item], run: u64) -> Option<&str> {
 }
 
 /// A reply's headline, as the headset's toast and panel show it: its first
-/// line (the line for the ear without its mark), cut short. They show plain
-/// text, so `**bold**` and code marks go.
+/// line with words (the line for the ear without its mark), cut short.
 pub(crate) fn headline(text: &str) -> Option<String> {
-    let plain = |line: &str| line.replace("**", "").replace('`', "").trim().to_string();
-    let line = text.lines().map(str::trim).find(|l| !plain(l).is_empty())?;
-    let line = strip_mark(line).filter(|s| !s.is_empty()).unwrap_or(line);
-    Some(crate::activity::cut(&plain(line)))
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("```"))
+        .map(|l| plain(strip_mark(l).unwrap_or(l)))
+        .find(|l| !l.is_empty())
+        .map(|l| crate::activity::cut(&l))
+}
+
+/// `line` without `**` and code marks; code keeps its own stars (`a/**/b`).
+fn plain(line: &str) -> String {
+    let parts = line.split('`').enumerate();
+    let parts = parts.map(|(i, s)| if i % 2 == 0 { s.replace("**", "") } else { s.to_string() });
+    parts.collect::<String>().trim().to_string()
 }
 
 /// `line` after its `Spoken:` mark, whatever its case or emphasis
@@ -301,8 +309,9 @@ It bounces slower now. A third sentence is not said.";
         let reply = "The game is on **frame 1842**, in `tick`.\nMore.";
         assert_eq!(headline(reply).as_deref(), Some("The game is on frame 1842, in tick."));
         assert_eq!(headline("**Spoken:** It is **red**.").as_deref(), Some("It is red."));
-        assert_eq!(headline("```\nlet x = 1\n```").as_deref(), Some("let x = 1"));
-        assert_eq!(headline("```\n```"), None);
+        assert_eq!(headline("```rust\nlet x = 1\n```").as_deref(), Some("let x = 1"));
+        assert_eq!(headline("Spoken: ```\n**\n```"), None);
+        assert_eq!(headline("Copied `a/**/*.png`").as_deref(), Some("Copied a/**/*.png"));
     }
 
     #[test]

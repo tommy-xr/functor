@@ -63,6 +63,12 @@ export function agoLabel(frames: number): string {
   return frames > 0 ? `${(Math.ceil((frames / TIMELINE_FPS) * 10) / 10).toFixed(1)} s ago` : "Now";
 }
 
+/** The gap from marker `i` to its nearest neighbour on another frame, in rail units: a click there is its own. */
+export function markerGap(markers: readonly { unit: number }[], i: number): number {
+  const gaps = markers.map((m) => Math.abs(m.unit - markers[i]!.unit)).filter((gap) => gap > 0);
+  return Math.min(1, ...gaps);
+}
+
 /** Why the game holds, beside the bar's buttons; null while it plays. */
 export function pausedLabel(transport: Transport): string | null {
   if (!transport.paused) return null;

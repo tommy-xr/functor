@@ -2102,11 +2102,6 @@ blockquote {
 
 /* Look ahead's window: where things were cyan, where they are going pink, as
    the game view draws them. */
-.transport-rail > :is(.transport-past, .transport-future) {
-  top: 11px;
-  height: 12px;
-  border-radius: 3px;
-}
 
 .transport-past {
   --window: var(--tl-accent);
@@ -2117,6 +2112,9 @@ blockquote {
 }
 
 .transport-rail > :is(.transport-past, .transport-future) {
+  top: 11px;
+  height: 12px;
+  border-radius: 3px;
   background:
     repeating-linear-gradient(90deg, var(--window) 0 6px, transparent 6px 10px) center / 100% 4px no-repeat,
     color-mix(in srgb, var(--window) 28%, transparent);
@@ -2177,7 +2175,7 @@ blockquote {
   top: -5px;
   width: 18px;
   height: 16px;
-  margin-left: -9px;
+  transform: translateX(-50%);
   display: grid;
   place-items: center;
   padding: 0;
@@ -2272,6 +2270,9 @@ blockquote {
 
 /* Why the game holds, beside the buttons. */
 .transport-paused {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -2302,10 +2303,9 @@ blockquote {
   }
 }
 
-@container transport (max-width: 300px) {
-  .transport-paused {
-    display: none;
-  }
+/* Inside the smaller bar, not over the game above it. */
+.transport-compact .transport-mark {
+  top: 1px;
 }
 
 /* Chat dock */

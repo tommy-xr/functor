@@ -15,6 +15,7 @@ import {
   followMarks,
   keyAction,
   markerDetail,
+  markerGap,
   markerLabel,
   pauseButton,
   reduceTimeline,
@@ -111,6 +112,7 @@ export function TransportBar({
   /** A stretch of the rail. */
   const span = (from: number, to: number) => ({ left: pct(from), width: pct(Math.max(to - from, 0)) });
   const active = view?.activeEvent ?? null;
+  const ago = view?.recordingAvailable ? agoLabel(view.recorded.hi - view.selectedFrame) : "";
   return (
     <div className={`transport${compact ? " transport-compact" : ""}`} role="group" aria-label="Transport" style={COLORS}>
       <button
@@ -134,13 +136,13 @@ export function TransportBar({
         <Icon name="step" />
       </button>
       {paused && !compact && (
-        <span className="transport-paused" role="status" data-testid="transport-paused">
+        <span className="transport-paused" role="status" title={paused} data-testid="transport-paused">
           {paused}
         </span>
       )}
       {!compact && (
         <span className="transport-clock" data-testid="transport-clock">
-          {view ? agoLabel(view.recorded.hi - view.selectedFrame) : ""}
+          {ago}
         </span>
       )}
       <div ref={rail} className="transport-rail" title={view ? "Drag to seek" : undefined} {...drag}>
@@ -160,15 +162,16 @@ export function TransportBar({
                 <span className="transport-future" style={span(view.playheadUnit, view.previewEndUnit)} />
               </>
             )}
-            <span className="transport-newest" style={{ left: pct(view.recordedEndUnit) }} />
+            {view.recordingAvailable && <span className="transport-newest" style={{ left: pct(view.recordedEndUnit) }} />}
             <div role="group" aria-label="Recorded events">
-              {view.eventMarkers.map((m) => (
+              {view.eventMarkers.map((m, i, all) => (
                 <button
                   key={m.id}
                   type="button"
                   className={`transport-mark ${m.category}${m.kind === "reload-error" ? " reload-error" : ""}${m.id === active?.id ? " active" : ""}`}
                   aria-label={markerLabel(m)}
-                  style={{ left: pct(m.unit) }}
+                  // No wider than the gap to its neighbours, so a click lands on its own dot.
+                  style={{ left: pct(m.unit), maxWidth: pct(markerGap(all, i)) }}
                   onMouseEnter={() => setHovered(m.id)}
                   onMouseLeave={() => setHovered(null)}
                   onFocus={() => setHovered(m.id)}
@@ -190,7 +193,7 @@ export function TransportBar({
             aria-valuemin={view.recorded.lo}
             aria-valuemax={Math.max(view.recorded.hi, view.selectedFrame)}
             aria-valuenow={view.selectedFrame}
-            aria-valuetext={`${agoLabel(view.recorded.hi - view.selectedFrame)}, frame ${view.selectedFrame}`}
+            aria-valuetext={[ago, `frame ${view.selectedFrame}`].filter(Boolean).join(", ")}
             disabled={!online}
             style={{ left: pct(view.playheadUnit) }}
             onKeyDown={(e) => {
