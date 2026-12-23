@@ -476,13 +476,22 @@
     "captureAtFrame": 108
   },
   {
+    "name": "liminal-office-airport",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "airport.script",
+    "captureAtFrame": 114
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 116
+    "captureAtFrame": 122
   },
   {
     "name": "liminal-office-plaza-night",

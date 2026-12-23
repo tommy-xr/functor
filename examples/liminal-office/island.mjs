@@ -521,6 +521,7 @@ const SITES = [
   { name: "island-plant", kind: "plant", file: "powerPlant.fun", ring: { from: 110, to: 700 }, relief: 6, front: 0.4 },
   { name: "island-food", kind: "food", file: "foodStore.fun", ring: { from: 110, to: 700 }, relief: 6, front: 0.4 },
   { name: "island-play", kind: "play", file: "playPlace.fun", ring: { from: 110, to: 900 }, relief: 6, front: 0.4 },
+  { name: "island-airport", kind: "airport", file: "airport.fun", near: { x: 150, z: 1130, by: 24 }, relief: 9, front: 0.4 },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
@@ -595,12 +596,13 @@ const placeParks = (props, spec) => {
     const radius = Math.hypot(size.w, size.d) / 2;
     for (let k = 0; k < 4000; k += 1) {
       const id = 300000 + 10000 * placed.length + k;
-      const [x, z] = candidate(id, kind.ring);
+      // Or `near` a spot in the world, where its corners may reach the shore.
+      const [x, z] = kind.near ? toTerrain(kind.near.x + kind.near.by * (rand(id, 0) - 0.5), kind.near.z + kind.near.by * (rand(id, 1) - 0.5)) : candidate(id, kind.ring);
       // The quarter turn whose local south faces the pad's middle.
       const facing = (Math.atan2(x - PAD_MIDDLE.x, z - PAD_MIDDLE.z) * 180) / Math.PI;
       const yaw = (((Math.round(facing / 90) * 90) % 360) + 360) % 360;
       const p = { ...kind, x, z, yaw, w: size.w, d: size.d, size };
-      if (inland(x, z) < 60 + radius || !placed.every((q) => Math.hypot(q.x - x, q.z - z) >= radius + q.radius + PARK_GAP)) continue;
+      if (inland(x, z) < (kind.near ? 0 : 60) + radius || !placed.every((q) => Math.hypot(q.x - x, q.z - z) >= radius + q.radius + PARK_GAP)) continue;
       if (![...props.trees, ...props.rocks].every((t) => outside(p, t.x, t.z) >= PARK_CLEAR)) continue;
       if (!E2E_SPOTS.every(([sx, sz]) => outside(p, sx - CENTRE.x, sz - CENTRE.z) >= E2E_CLEAR)) continue;
       const inner = siteSamples(p, 0);
