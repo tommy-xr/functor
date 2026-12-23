@@ -1735,7 +1735,8 @@ const RESPONSE_HEADERS: [HeaderName; 5] = [
     header::CACHE_CONTROL,
     header::ACCESS_CONTROL_ALLOW_ORIGIN,
     header::VARY,
-    HeaderName::from_static(functor_runtime_common::debug_protocol::STEP_ERROR_HEADER),
+    // The runtime's `STEP_ERROR_HEADER`; its crate is a macOS-only dependency.
+    HeaderName::from_static("x-functor-step-error"),
 ];
 
 /// One device's tunnel port.
