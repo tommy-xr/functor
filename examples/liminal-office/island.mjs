@@ -500,18 +500,19 @@ const SITES = [
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
-// one of the module's own by name, give or take a number.
+// one of the module's own by name, give or take a number. Its first `indoors`
+// lights are under a roof, and don't reach the ground outside.
 const siteSpec = ({ file }) => {
   const text = source(file);
   const known = Object.fromEntries([...text.matchAll(/^let (\w+) = (-?[\d.]+)(?: \/\/.*)?$/gm)].map(([, k, n]) => [k, Number(n)]));
   for (const [, name, body] of text.matchAll(/^let (\w+) = \{(.*)\}$/gm)) for (const [k, n] of Object.entries(fields(body))) known[`${name}.${k}`] = n;
-  const lights = line(text, /^let lights: List<Kit.Lamp> = \[\n([\s\S]*?)^\]$/m).trim().split("\n").map((l) =>
-    Object.fromEntries([...l.matchAll(/(\w+): ([^,}]+)/g)].map(([, k, value]) => {
+  const lights = line(text, /^let lights: List<Kit.Lamp> = \[\n([\s\S]*?)^\]$/m).trim().split("\n").map((l, i) =>
+    Object.fromEntries([["indoors", i < (known.indoors ?? 0)], ...[...l.matchAll(/(\w+): ([^,}]+)/g)].map(([, k, value]) => {
       const m = value.trim().match(/^(\S+)(?: ([+-]) ([\d.]+))?$/);
       const n = m ? (known[m[1]] ?? Number(m[1])) + Number(`${m[2] ?? ""}${m[3] ?? 0}`) : NaN;
       if (!Number.isFinite(n)) throw new Error(`island.mjs can't read ${k}: ${value} in ${file}`);
       return [k, n];
-    })));
+    })]));
   // A moving light the module calls `fire` lights the map as it does on average.
   const fire = text.match(/^let fire = \{(.*)\}$/m);
   const live = fire ? [fields(fire[1])].map((l) => ({ ...l, intensity: 0.8 * l.intensity })) : [];
@@ -1030,7 +1031,7 @@ ${["day", "night"].map((k) => {
 `;
   writeFileSync(fileURLToPath(new URL("islandLayout.fun", import.meta.url)), fun);
 
-  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps, ...parks.liveLamps, power.lamp], parks.parks);
+  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps.filter((l) => !l.indoors), ...parks.liveLamps, power.lamp], parks.parks);
   const sizes = [...maps.flatMap((m) => [[`island-${m.name}-day.png`, m.day], [`island-${m.name}-night.png`, m.night], [`island-${m.name}-splat.png`, m.splat, 6]]), ["island-normal.png", normals]]
     .map(([name, pixels, type = 2]) => {
       const bytes = encodePng(COLORMAP, COLORMAP, 8, type, pixels);

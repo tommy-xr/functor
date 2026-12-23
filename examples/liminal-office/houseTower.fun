@@ -35,13 +35,19 @@ let own = (bs) => bs |> List.filter((e) => let (b, _) = e in onHouse(b))
 let shadesOf = (name: string): List<Exterior.Box> => Archetypes.all |> List.filter((a) => a.name == name) |> List.concatMap((a) => a.street.shadeBoxes) |> List.filter(onHouse)
 // Its back door, which a shell only frames.
 let backDoor = Exterior.box(8.15, 0.0, 12.0, 9.05, 2.1, 12.0 + HouseExterior.half(HouseLayout.layout) + 0.02)
+// Its front door (a shell's first opening), panelled, with a knob.
+let frontDoor = (b: Exterior.Box): List<(Exterior.Box, Color.t)> =>
+  let (w, h) = (b.x1 - b.x0, b.y1 - b.y0) in
+  let on = (x0: float, y0: float, x1: float, y1: float, out: float) => Exterior.box(b.x0 + w * x0, b.y0 + h * y0, b.z0 - out, b.x0 + w * x1, b.y0 + h * y1, b.z1) in
+  [(b, c(0.30, 0.17, 0.12)), (on(0.86, 0.45, 0.92, 0.475, 0.05), c(0.62, 0.50, 0.24)),
+    ..[(0.12, 0.08), (0.55, 0.08), (0.12, 0.52), (0.55, 0.52)] |> List.map((e) => let (x, y) = e in (on(x, y, x + 0.26, y + 0.36, 0.012), c(0.24, 0.13, 0.09)))]
 // Its lit windows warm, the rest dark: `lit` of them.
 let houseScene = (h: House, seed: float, lit: float): Scene.t =>
   let shell = Shells.shellAt(h.name) in
-  let glows = shell.openings |> List.indexedMap((i, b) => (noise(seed + 3.0 * i) < lit, b)) in
+  let glows = shell.openings |> List.indexedMap((i, b) => (noise(seed + 3.0 * i) < lit, b)) |> List.drop(1.0) in
   let of = (on: bool): List<Exterior.Box> => glows |> List.filter((e) => let (g, _) = e in g == on) |> List.map((e) => let (_, b) = e in b) in
   Scene.group([
-    Exterior.slopedSideOf(List.append(of(false) |> List.map((b) => (b, c(0.07, 0.08, 0.10))), [(backDoor, c(0.30, 0.17, 0.12)), ..own(shell.litBoxes)]), own(shell.skinned), shell.slopes),
+    Exterior.slopedSideOf(List.append(of(false) |> List.map((b) => (b, c(0.07, 0.08, 0.10))), List.flatten([[(backDoor, c(0.30, 0.17, 0.12))], shell.openings |> List.take(1.0) |> List.concatMap(frontDoor), own(shell.litBoxes)])), own(shell.skinned), shell.slopes),
     Scene.cube() |> Scene.emissive(c(0.96, 0.72, 0.36)) |> Scene.instanced(List.append(of(true), shadesOf(h.name)) |> List.map(Exterior.instanceOf)),
   ]) |> Scene.translate(v(-5.0, 0.0, -6.0)) |> Scene.rotateZ(if h.over then 180deg else 0deg) |> Scene.rotateY(Angle.degrees(h.turn)) |> Scene.translate(v(h.x, h.y, h.z))
 // One of a house's own boxes, where the house stands (upright).
@@ -55,7 +61,8 @@ let porch = let l = HouseLayout.layout in List.flatten([
 let porchOf = (h: House): List<Parks.Turned> => porch |> List.map((b) => onStack(h, b))
 let houses = Scene.group(stack |> List.indexedMap((i, h) => houseScene(h, 40.0 * i, if h.over then 0.8 else 0.4)))
 // Each one's walls, but the one overhead's.
-let walls = stack |> List.filter((h) => not h.over) |> List.map((h) => Parks.turned(h.x, h.z, h.y, h.y + storeys, 10.4, 12.4, h.turn * Math.pi / 180.0))
+let wallsOf = (high: float, h: House): Parks.Turned => Parks.turned(h.x, h.z, h.y, h.y + high, 10.4, 12.4, h.turn * Math.pi / 180.0)
+let walls = stack |> List.filter((h) => not h.over) |> List.map(wallsOf(storeys))
 
 // ---- The fire escape --------------------------------------------------------------------------
 
@@ -119,6 +126,11 @@ let chimney = topHouse |> List.map((h) => { onStack(h, HouseExterior.chimneyOf(H
 // ---- The lot ------------------------------------------------------------------------------------
 
 // A letterbox for each of them.
+let letterbox = (x: float, y: float, z: float, turn: float, raised: bool): Scene.t => Scene.group([
+  Kit.painted(c(0.30, 0.22, 0.16), [Kit.box(0.0, 0.0, 0.0, 0.09, 1.05, 0.09)]),
+  Kit.steel(c(0.52, 0.52, 0.54), [Kit.box(0.0, 1.05, 0.0, 0.24, 0.26, 0.48)]),
+  Kit.painted(c(0.62, 0.10, 0.08), [if raised then Kit.box(0.14, 1.14, 0.0, 0.02, 0.26, 0.05) else Kit.box(0.14, 1.14, 0.08, 0.02, 0.05, 0.24)]),
+]) |> Scene.rotateY(Angle.degrees(turn)) |> Scene.translate(v(x, y, z))
 let postboxes = List.range(6.0) |> List.map((k) => 4.6 + 0.85 * k)
 let boxZ = -15.4
 let pathTo = [Kit.box(-3.4, 0.0, -11.6, 1.6, apron + 0.03, 8.2)]
@@ -145,9 +157,7 @@ let still: Model.t = Model.fromScene(Scene.group([
   Kit.painted(grey(0.05), [Kit.box(0.0, deckY + 2.95, -1.5, 0.02, 9.0, 0.02), Kit.box(0.0, deckY + 2.90, -1.5, 0.08, 0.12, 0.08)]),
   Rounds.ball |> Scene.emissive(c(1.0, 0.86, 0.56)) |> Scene.instanced([Parks.instanceOf(Kit.box(0.0, deckY + 2.74, -1.5, 0.16, 0.18, 0.16))]),
   Kit.concrete(grey(0.52), pathTo),
-  Kit.painted(c(0.30, 0.22, 0.16), postboxes |> List.map((x) => Kit.box(x, 0.0, boxZ, 0.09, 1.05, 0.09))),
-  Kit.steel(c(0.52, 0.52, 0.54), postboxes |> List.map((x) => Kit.box(x, 1.05, boxZ, 0.24, 0.26, 0.48))),
-  Kit.painted(c(0.62, 0.10, 0.08), postboxes |> List.indexedMap((i, x) => if i == 3.0 then [Kit.box(x + 0.14, 1.14, boxZ, 0.02, 0.26, 0.05)] else [Kit.box(x + 0.14, 1.14, boxZ + 0.08, 0.02, 0.05, 0.24)]) |> List.flatten),
+  Scene.group(postboxes |> List.indexedMap((i, x) => letterbox(x, 0.0, boxZ, 0.0, i == 3.0))),
   Kit.painted(grey(0.12), [Kit.box(lampAt.x, 0.0, lampAt.z, 0.12, 5.0, 0.12), Kit.box(lampAt.x + 0.35, 5.0, lampAt.z, 0.95, 0.10, 0.22)]),
   Kit.glowing(c(1.0, 0.80, 0.50), [Kit.box(lampAt.x + 0.55, 4.96, lampAt.z, 0.40, 0.04, 0.16), Kit.box(wallLamp.x, wallLamp.y - 0.05, wallLamp.z, 0.30, 0.05, 0.20)]),
   Kit.painted(grey(0.10), [Kit.bar(0.06, v(wallLamp.x - 0.45, wallLamp.y + 0.06, wallLamp.z), v(wallLamp.x + 0.1, wallLamp.y + 0.06, wallLamp.z)), Kit.box(wallLamp.x, wallLamp.y, wallLamp.z, 0.36, 0.10, 0.26)]),

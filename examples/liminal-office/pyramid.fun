@@ -82,13 +82,15 @@ let hallMid = (door.end + door.inner) / 2.0
 let cream = c(0.74, 0.70, 0.56)
 let chair = { x: 0.80, z: door.inner + 2.2 }
 let exit = { x: 0.0, z: door.end - 0.05 }
+let carpet = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Kit.skinned(Asset.texture("pyramid-carpet.png"), 1.2, tint, bs)
+let tiled = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Kit.skinned(Asset.texture("pyramid-ceiling.png"), 0.6, tint, bs)
 let doorScene: Scene.t = Scene.group([
   Kit.skinned(Kit.concreteTexture, rise, c(0.44, 0.40, 0.37), List.append(frame, [Kit.box(0.0, ceiling + 0.1, hallMid, door.w, door.h - ceiling - 0.1, hallLong)])),
   Kit.glowing(amber, List.append(sides |> List.map((s) => Kit.box(s * (half + 0.08), 0.0, front - 0.72, 0.1, door.h, 0.05)), [Kit.box(0.0, door.h - 0.02, front - 0.72, door.w + 0.26, 0.1, 0.05)])),
   Kit.glowing(amber, Kit.letters(5.0, 3.0, 0.5, 0.06) |> List.map(Kit.shift(0.0, door.h + 0.5, front - 0.73))),
   // The corridor: carpet, tiles, lights left on but for the last.
-  Kit.skinned(Asset.texture("pyramid-carpet.png"), 1.2, c(0.90, 0.90, 0.90), [Kit.box(0.0, 0.0, hallMid, door.w, 0.04, hallLong)]),
-  Kit.skinned(Asset.texture("pyramid-ceiling.png"), 0.6, c(0.86, 0.85, 0.78), [Kit.box(0.0, ceiling, hallMid, door.w, 0.1, hallLong)]),
+  carpet(c(0.90, 0.90, 0.90), [Kit.box(0.0, 0.0, hallMid, door.w, 0.04, hallLong)]),
+  tiled(c(0.86, 0.85, 0.78), [Kit.box(0.0, ceiling, hallMid, door.w, 0.1, hallLong)]),
   Kit.painted(cream, List.append(sides |> List.map((s) => Kit.box(s * (half - 0.02), 0.0, hallMid, 0.04, ceiling, hallLong)), [Kit.box(0.0, 0.0, door.end - 0.02, door.w, ceiling, 0.04)])),
   Kit.painted(c(0.20, 0.15, 0.11), sides |> List.concatMap((s) => [Kit.box(s * (half - 0.05), 0.04, hallMid, 0.03, 0.12, hallLong), Kit.box(s * (half + 0.48) / 2.0, 0.04, door.end - 0.05, half - 0.48, 0.12, 0.03)])),
   Kit.glowing(c(0.96, 0.98, 0.86), [1.6, 5.2] |> List.map((d) => Kit.box(0.0, ceiling - 0.02, door.inner + d, 0.6, 0.03, 1.2))),
