@@ -477,7 +477,13 @@ impl Layout {
                     self.home = false;
                 }
             }
-            LayoutOp::Move { view, pane, index } => self.move_view(&view, pane, index),
+            LayoutOp::Move { view, pane, index } => {
+                // Dropped onto the game from another window: it shows.
+                if self.in_main(pane) && self.find(&view).is_some() {
+                    self.home = false;
+                }
+                self.move_view(&view, pane, index)
+            }
             LayoutOp::Close { view } => {
                 if let Some((pane, i)) = self.find(&view) {
                     self.take_tab(pane, i);
@@ -832,6 +838,10 @@ impl Layout {
             return self.open(View::Game, Target::Focused);
         }
         let focus = self.focus;
+        // Not back into a window its pane was popped out to.
+        if self.game.dock.as_ref().is_some_and(|d| !self.in_main(d.pane)) {
+            self.game.dock = None;
+        }
         let shown: Vec<(u64, View)> = self
             .panes()
             .into_iter()
@@ -2532,6 +2542,13 @@ mod tests {
         assert_eq!(l.windows[0].pane.tabs, vec![file("a.fun")]);
         assert_eq!(l.panes()[0].tabs, vec![file("b.fun"), View::Game]);
         assert_eq!((l.panes()[0].active, l.home), (0, true));
+        // From Mini, sent there by a pane in a window of its own.
+        let mut l = behind();
+        apply(&mut l, LayoutOp::PopOut { pane: 1 });
+        apply(&mut l, place(Placement::Mini));
+        assert_eq!(l.game.dock.as_ref().map(|d| d.pane), Some(1));
+        assert!(apply(&mut l, LayoutOp::Home));
+        assert_eq!((l.in_main(l.find(&View::Game).unwrap().0), l.home), (true, true));
         // With every tab closed.
         let mut l = Layout::initial();
         apply(&mut l, LayoutOp::Close { view: View::Game });
@@ -2590,6 +2607,12 @@ mod tests {
         assert_eq!((l.home, &l.windows[0].pane.tabs), (false, &vec![View::Game]));
         assert_eq!(l.panes()[0].tabs, vec![file("a.fun")]);
         assert_eq!(l.panes()[1].tabs, vec![file("b.fun")]);
+        // A tab dragged onto it from a window of its own shows.
+        let mut l = behind();
+        apply(&mut l, LayoutOp::PopOut { pane: 2 });
+        apply(&mut l, LayoutOp::Home);
+        apply(&mut l, LayoutOp::Move { view: file("b.fun"), pane: 1, index: 2 });
+        assert_eq!((l.home, l.find(&file("b.fun")), l.panes()[0].active), (false, Some((1, 2)), 2));
         // An op on a pane that is gone changes nothing.
         for op in [
             LayoutOp::Split { pane: 9, direction: Direction::Down },

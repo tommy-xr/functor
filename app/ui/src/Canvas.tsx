@@ -468,8 +468,10 @@ function SplitView({ split, ctx }: { split: SplitNode; ctx: Ctx }) {
 
 /** The game filling the window: its picture, with Start or Stop and the View menu over it. */
 function HomeView({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
+  const box = useRef<HTMLElement>(null);
+  const over = useTabDrop(box, pane, ctx.op);
   return (
-    <section className="pane-box" data-pane={pane.id} aria-label="Game">
+    <section className={`pane-box${over ? " pane-drop" : ""}`} data-pane={pane.id} aria-label="Game" ref={box}>
       <div className="pane-bar">
         <StartStopGame ctx={ctx} />
         <HomeMenu pane={pane} ctx={ctx} />
@@ -494,11 +496,56 @@ function dragged(e: globalThis.DragEvent): View | null {
   }
 }
 
+/**
+ * Takes tabs dropped anywhere on `box`, `pane`'s element, from this window or
+ * another; on a tab, before or after it by its middle. Whether one is over it.
+ * Native listeners: the game view is portalled in (see `PaneView`).
+ */
+function useTabDrop(box: RefObject<HTMLElement | null>, pane: Pane, op: Ctx["op"]): boolean {
+  const [over, setOver] = useState(false);
+  const live = useRef({ pane, op });
+  live.current = { pane, op };
+  useEffect(() => {
+    const el = box.current!;
+    const dragOver = (e: globalThis.DragEvent) => {
+      if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      setOver(true);
+    };
+    const dragLeave = (e: globalThis.DragEvent) => {
+      if (!el.contains(e.relatedTarget as globalThis.Node | null)) setOver(false);
+    };
+    const drop = (e: globalThis.DragEvent) => {
+      setOver(false);
+      const view = dragged(e);
+      if (!view) return;
+      e.preventDefault();
+      const { pane, op } = live.current;
+      const tab = (e.target as HTMLElement).closest<HTMLElement>("[data-tab-index]");
+      let index = pane.tabs.length;
+      if (tab) {
+        const r = tab.getBoundingClientRect();
+        index = Number(tab.dataset.tabIndex) + (e.clientX > r.left + r.width / 2 ? 1 : 0);
+      }
+      op({ type: "move", view, pane: pane.id, index });
+    };
+    el.addEventListener("dragover", dragOver);
+    el.addEventListener("dragleave", dragLeave);
+    el.addEventListener("drop", drop);
+    return () => {
+      el.removeEventListener("dragover", dragOver);
+      el.removeEventListener("dragleave", dragLeave);
+      el.removeEventListener("drop", drop);
+    };
+  }, []);
+  return over;
+}
+
 function PaneView({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
   const { op, titles } = ctx;
   const focused = ctx.focus === pane.id;
   const active = pane.tabs[pane.active] ?? null;
-  const [over, setOver] = useState(false);
   // The shown tab stays in view in a bar that scrolls: the bar alone
   // scrolls, never the page (an agent's tab must not move what the user reads).
   useEffect(() => {
@@ -513,6 +560,7 @@ function PaneView({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
   // Native listeners, not React's: the game view is portalled in from
   // `GameHost`, so its React events never pass through this pane.
   const box = useRef<HTMLElement>(null);
+  const over = useTabDrop(box, pane, op);
   // Mounted anew (see `lastFocus`): focus that fell to the page comes back.
   useLayoutEffect(() => {
     const lost = document.activeElement === null || document.activeElement === document.body;
@@ -528,40 +576,11 @@ function PaneView({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
       const { focused, pane, op } = live.current;
       if (!focused) op({ type: "focus", pane: pane.id });
     };
-    const dragOver = (e: globalThis.DragEvent) => {
-      if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      setOver(true);
-    };
-    const dragLeave = (e: globalThis.DragEvent) => {
-      if (!el.contains(e.relatedTarget as globalThis.Node | null)) setOver(false);
-    };
-    // Drops anywhere on the pane; on a tab, before or after it by its middle.
-    const drop = (e: globalThis.DragEvent) => {
-      setOver(false);
-      const view = dragged(e);
-      if (!view) return;
-      e.preventDefault();
-      const { pane, op } = live.current;
-      const tab = (e.target as HTMLElement).closest<HTMLElement>("[data-tab-index]");
-      let index = pane.tabs.length;
-      if (tab) {
-        const r = tab.getBoundingClientRect();
-        index = Number(tab.dataset.tabIndex) + (e.clientX > r.left + r.width / 2 ? 1 : 0);
-      }
-      op({ type: "move", view, pane: pane.id, index });
-    };
-    const listeners: [string, EventListener, boolean][] = [
-      ["pointerdown", focus, true],
-      ["focusin", focus, true],
-      ["dragover", dragOver as EventListener, false],
-      ["dragleave", dragLeave as EventListener, false],
-      ["drop", drop as EventListener, false],
-    ];
-    for (const [type, f, capture] of listeners) el.addEventListener(type, f, capture);
+    el.addEventListener("pointerdown", focus, true);
+    el.addEventListener("focusin", focus, true);
     return () => {
-      for (const [type, f, capture] of listeners) el.removeEventListener(type, f, capture);
+      el.removeEventListener("pointerdown", focus, true);
+      el.removeEventListener("focusin", focus, true);
     };
   }, []);
   const show = (view: View) => op({ type: "open", view, target: { kind: "pane", pane: pane.id } });

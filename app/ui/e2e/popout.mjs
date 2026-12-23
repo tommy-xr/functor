@@ -64,10 +64,21 @@ async function run(browser, width, height) {
     await expect(win.getByRole("tab", { name: "game.fun", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(gameHome(main)).toBeVisible();
 
+    // The window's tab dropped on the game at home: it shows beside it. (A
+    // drag between two pages, which Playwright cannot do.)
+    await main.locator(".pane-box").evaluate((el) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData("application/x-functor-view", JSON.stringify({ kind: "file", path: "functor.json" }));
+      el.querySelector(".pane-body").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => tabs(main)).toEqual([["Game", "functor.json"]]);
+    await expect(main.getByRole("tab", { name: "functor.json", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect.poll(() => windowTabs(win)).toEqual(["game.fun"]);
+
     // Dock back: the tabs return beside the game, the window closes itself.
     await win.getByRole("button", { name: "Dock back" }).click();
     await expect.poll(() => win.isClosed()).toBe(true);
-    await expect.poll(() => tabs(main)).toEqual([["Game", "game.fun", "functor.json"]]);
+    await expect.poll(() => tabs(main)).toEqual([["Game", "functor.json", "game.fun"]]);
     await expect(bar).toHaveCount(0);
 
     // Closing the window docks it too.
