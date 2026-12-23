@@ -545,8 +545,8 @@ let draw = (model, tts: float) =>
   let near = Block.near(town, town.lightReach, eye) |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => pointLights(o, c)), Parks.lightsOf(o.lamps, parks)), eye, flashlight) in
   Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
-    |> Frame.withFog(Fog.linear(o.fogNear, far, Hours.color(o.sky)))
-    |> Frame.withClearColor(Hours.color(o.sky))
+    |> Frame.withFog(Hours.fogAt(o, far))
+    |> Frame.withSkyGradient(Hours.color(o.zenith))
 
 // Only shown when an archetype's committed bake doesn't match its layout.
 let ui = (model) =>

@@ -263,8 +263,7 @@ expect Hours.daylight(6.5) == Hours.dayThreshold && Hours.daylight(18.5) == Hour
 expect not Hours.isDay(6.0) && Hours.isDay(6.5) && Hours.isDay(7.0)
 expect Hours.isDay(18.0) && not Hours.isDay(19.0)
 
-// The outdoor lerp's endpoints: night exactly as before the hour existed
-// (so night frames don't change), day with the outdoor sun.
+// The outdoor lerp's endpoints: night under the moon, day under the sun.
 let night = Hours.outdoorAt(0.0)
 let noon = Hours.outdoorAt(1.0)
 expect night.sky == Hours.nightSky && night.fogNear == 35.0 && night.sunIntensity == 0.6
@@ -275,6 +274,10 @@ expect noon.neon == 0.7 && noon.lamps == 0.0
 expect Vec3.length(noon.sunDirection |> Vec3.sub(Hours.sunDirection)) < 0.000001
 // Halfway, the sky is dusk.
 expect Hours.outdoorAt(0.5).sky == Hours.duskSky
+// The sky darkens upward at every hour, and night's mist is the thicker.
+let luma = (c: Hours.Rgb): float => c.r + c.g + c.b
+expect [0.0, 0.5, 1.0] |> List.all((d) => luma(Hours.outdoorAt(d).zenith) < luma(Hours.outdoorAt(d).sky))
+expect night.mist > noon.mist && noon.mist > 0.0
 
 // ---- The collar ----------------------------------------------------------------
 

@@ -15,13 +15,18 @@ type Rgb = { r: float, g: float, b: float }
 let mix = (a: Rgb, b: Rgb, t: float): Rgb =>
   { r: a.r |> Math.lerp(b.r, t), g: a.g |> Math.lerp(b.g, t), b: a.b |> Math.lerp(b.b, t) }
 let color = (c: Rgb): Color.t => Color.rgb(c.r, c.g, c.b)
+// Night to dusk over the first half of `d` = daylight, dusk to day over the second.
+let throughDusk = (night: Rgb, dusk: Rgb, day: Rgb, d: float): Rgb =>
+  if d < 0.5 then mix(night, dusk, 2.0 * d) else mix(dusk, day, 2.0 * d - 1.0)
 
-// The sky (fog and clear colour): night → dusk mauve → day haze.
-let nightSky = { r: 22.0 / 255.0, g: 17.0 / 255.0, b: 34.0 / 255.0 }
+// The sky at the horizon (the fog's colour too): night → dusk mauve → day haze.
+let nightSky = { r: 40.0 / 255.0, g: 25.0 / 255.0, b: 66.0 / 255.0 }
 let duskSky = { r: 118.0 / 255.0, g: 94.0 / 255.0, b: 126.0 / 255.0 }
 let daySky = { r: 178.0 / 255.0, g: 192.0 / 255.0, b: 204.0 / 255.0 }
-let skyAt = (d: float): Rgb =>
-  if d < 0.5 then mix(nightSky, duskSky, 2.0 * d) else mix(duskSky, daySky, 2.0 * d - 1.0)
+// Straight up: near black → violet → a pale overcast blue.
+let nightZenith = { r: 4.0 / 255.0, g: 4.0 / 255.0, b: 12.0 / 255.0 }
+let duskZenith = { r: 44.0 / 255.0, g: 36.0 / 255.0, b: 84.0 / 255.0 }
+let dayZenith = { r: 112.0 / 255.0, g: 140.0 / 255.0, b: 176.0 / 255.0 }
 
 // The moon's direction, and the sun's (travelling east, down and north; 33°
 // up), which by day lights only the outdoors: the interior's day bake is
@@ -29,12 +34,15 @@ let skyAt = (d: float): Rgb =>
 let moonDirection = Vec3.make(0.3, -0.8, 0.5)
 let sunDirection = Vec3.make(0.7, -0.55, 0.45)
 
-// The outdoors at `d` = daylight: the sky, the fog's near end, the frame's
+// The outdoors at `d` = daylight: the sky's horizon and zenith, the ground
+// mist's density and the linear fade's near end (`fogAt`), the frame's
 // ambient and moon-to-sun light, and how strongly the neon and the sodium
 // lamps glow (1 at night).
-type Outdoor = { sky: Rgb, fogNear: float, ambient: Rgb, sun: Rgb, sunIntensity: float, sunDirection: Vec3.t, neon: float, lamps: float }
+type Outdoor = { sky: Rgb, zenith: Rgb, mist: float, fogNear: float, ambient: Rgb, sun: Rgb, sunIntensity: float, sunDirection: Vec3.t, neon: float, lamps: float }
 let outdoorAt = (d: float): Outdoor => {
-  sky: skyAt(d),
+  sky: throughDusk(nightSky, duskSky, daySky, d),
+  zenith: throughDusk(nightZenith, duskZenith, dayZenith, d),
+  mist: 0.006 |> Math.lerp(0.0025, d),
   fogNear: 35.0 |> Math.lerp(70.0, d),
   ambient: mix({ r: 0.09, g: 0.08, b: 0.14 }, { r: 1.1, g: 1.12, b: 1.16 }, d),
   sun: mix({ r: 0.35, g: 0.38, b: 0.55 }, { r: 1.0, g: 0.93, b: 0.8 }, d),
@@ -43,6 +51,11 @@ let outdoorAt = (d: float): Outdoor => {
   neon: 1.0 |> Math.lerp(0.7, d),
   lamps: 1.0 |> Math.lerp(0.0, d),
 }
+
+// Ground mist, thinning by e every 12.5 m up, so roofs and towers stand out
+// of it; total by `far`, the camera's far plane.
+let mistFalloff = 0.08
+let fogAt = (o: Outdoor, far: float): Fog.t => Fog.height(o.mist, mistFalloff, 0.0, o.fogNear, far, color(o.sky))
 
 // On the island: the sun or moon and ambient island.mjs baked the ground's
 // colormaps with (a high sun), so live-lit props and buildings match it.
