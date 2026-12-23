@@ -276,10 +276,14 @@ let draw = (m, tts) => match (if tts > 0.66 then [m] else []) with
         let drawn = picture(&loaded, found.game, &found.acts).expect("plays").expect("fails");
         assert_eq!((drawn.heading.as_str(), drawn.frames.len()), (heading, frames), "{game}");
     }
-    let (loaded, found) = find(&format!("let init = 1.0{tick}\nlet draw = (m, tts) => {raise}"), 1);
-    let found = found.expect("found");
-    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    assert!(picture(&loaded, found.game, &found.acts).is_err_and(|e| e.contains("never drew")));
+    // `draw` fails too, whether or not it is what failed first.
+    for invariant in ["", "\nlet invariant = (m) => m < 1.0"] {
+        let game = format!("let init = 1.0{tick}\nlet draw = (m, tts) => {raise}{invariant}");
+        let (loaded, found) = find(&game, 1);
+        let found = found.expect("found");
+        let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(picture(&loaded, found.game, &found.acts).is_err_and(|e| e.contains("never drew")));
+    }
 }
 
 #[test]

@@ -133,28 +133,33 @@ fn draw(replay: &Path, flags: &[(&str, String)]) -> Result<PathBuf, Error> {
         .stderr(log.try_clone()?)
         .spawn()?;
     let deadline = Instant::now() + DRAW_WITHIN;
-    while child.try_wait()?.is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
         if Instant::now() > deadline {
             child.kill()?;
             child.wait()?;
             return Err(Error::other("drawing it took too long"));
         }
         std::thread::sleep(Duration::from_millis(50));
-    }
+    };
     let gif = dir.join(format!("{name}.gif"));
-    if gif.exists() {
-        return Ok(gif);
-    }
     let mut printed = String::new();
     log.rewind()?;
     log.read_to_string(&mut printed)?;
-    // What it says went wrong; an abort says neither.
+    // What it says went wrong, if it does.
     let reason = |line: &str| {
         let reason = line.strip_prefix("error: ").or(line.strip_prefix("[functor] no failure GIF: "));
         reason.map(str::to_string)
     };
-    let reason = printed.lines().find_map(reason);
-    Err(Error::other(reason.unwrap_or_else(|| "drawing it needs a display".to_string())))
+    match printed.lines().find_map(reason) {
+        Some(reason) => Err(Error::other(reason)),
+        None if status.success() && gif.exists() => Ok(gif),
+        // The windowing library's own panic, which aborts.
+        None if printed.contains("GLFW") => Err(Error::other("drawing it needs a display")),
+        None => Err(Error::other(format!("drawing it ended with {status}"))),
+    }
 }
 
 /// Write the failure's replay file, outside the project, as a dev run's
