@@ -8,10 +8,14 @@ let every = (f: (Kit.Placed) => bool): bool => all |> List.all(f)
 // The upright box round a tilted beam.
 let upright = (b: Parks.Turned): Parks.Turned =>
   let (c, s) = (Math.abs(Math.cos(b.tilt)), Math.abs(Math.sin(b.tilt))) in { b with d: b.d * c + b.h * s, h: b.h * c + b.d * s }
-// Whether a player (a capsule's radius) at (x, z) in a site's space touches
-// something taller than a step, and not over their head.
-let blocked = (kind: Kit.Kind, x: float, z: float): bool => kind.solids |> List.map(upright) |> List.any((b) =>
-  b.y + b.h / 2.0 > 0.2 && b.y - b.h / 2.0 < 1.8 && Parks.blocking(0.35, { x0: x, z0: z, x1: x, z1: z }, b))
+// The player's capsule's radius, and what of `solids` would stop it on a
+// floor at `y`: taller than a step, and not over their head.
+let girth = 0.35
+let inTheWay = (y: float, solids: List<Parks.Turned>): List<Parks.Turned> => solids |> List.map(upright)
+  |> List.filter((b) => b.y + b.h / 2.0 > y + 0.2 && b.y - b.h / 2.0 < y + 1.8)
+// Whether a player at (x, z) in a site's space touches any.
+let blocked = (kind: Kit.Kind, x: float, z: float): bool => inTheWay(0.0, kind.solids) |> List.any((b) =>
+  Parks.blocking(girth, { x0: x, z0: z, x1: x, z1: z }, b))
 // The view of one is clear; everything solid stands inside its plot, so it
 // is solid only near it.
 expect every((s) => let (x, z, _, _) = s.kind.view in not blocked(s.kind, x, z))

@@ -79,6 +79,6 @@ type Parked = { x: float, y: float, z: float, yaw: float, paint: float }
 let sceneOf = (p: Parked): Scene.t =>
   List.nth(Math.mod(p.paint, List.length(fleet)), fleet) |> Option.defaultValue(Scene.group([]))
     |> Scene.rotateY(Angle.radians(p.yaw)) |> Scene.translate(v(p.x, p.y, p.z))
-// What you'd bump into, and how much ground its shadow darkens (w × d).
+// What you'd bump into; and the dark under it, laid at `y`.
 let solidOf = (p: Parked): Parks.Turned => Parks.turned(p.x, p.z, p.y, p.y + 1.45, 1.84, 4.84, p.yaw)
-let shadow = { w: 2.7, d: 5.7 }
+let shadeAt = (y: float, p: Parked): Instance.t => Kit.laid(p.x, y, p.z, 2.7, 5.7, p.yaw)

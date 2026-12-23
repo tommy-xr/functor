@@ -482,7 +482,7 @@ const PARK_KINDS = [
   { name: "island-park-1", kind: "park", ring: PARK_RING, relief: PARK_RELIEF, wet: false, monolith: false, seed: 5 },
 ];
 // The roadside sites (roadside.fun), placed in turn after the parks by the
-// same rules. No ground is flat enough for the drive-in's plot: only its
+// same rules. No ground is flat enough for the drive-in's plot or the motel's: only its
 // front is level with its slab (within `front`), and the rest is retained.
 const SITES = [
   { name: "island-gas", kind: "station", file: "gasStation.fun", ring: { from: 90, to: 320 }, relief: PARK_RELIEF },

@@ -146,7 +146,7 @@ let marks: Scene.t = Scene.group([
     let s = 0.9 + 1.7 * noise(300.0 + k) in
     Kit.laid([-7.3, -2.8, 2.8, 7.3] |> List.nth(Math.mod(k, 4.0)) |> Option.defaultValue(0.0), apron + 0.004 + 0.0005 * k, forecourt - 4.0 + 8.0 * noise(400.0 + k), s, s, k))),
   Kit.stains(Asset.texture("gas-shade.png"), List.append(
-    [Kit.laid(car.x, apron + 0.012, car.z, Cars.shadow.w, Cars.shadow.d, car.yaw), Kit.laid(0.0, 0.135, shopFront - 0.4, 17.0, 1.4, 0.0), Kit.laid(iceChest.x, 0.137, iceChest.z - 0.1, 2.7, 1.6, 0.0)],
+    [Cars.shadeAt(apron + 0.012, car), Kit.laid(0.0, 0.135, shopFront - 0.4, 17.0, 1.4, 0.0), Kit.laid(iceChest.x, 0.137, iceChest.z - 0.1, 2.7, 1.6, 0.0)],
     pumpSpots |> List.map((e) => let (x, z) = e in Kit.laid(x, kerb + 0.012, z, 1.3, 1.2, 0.0)))),
   Kit.stains(Asset.texture("gas-drip.png"), [-4.7, 4.7] |> List.map((x) => Kit.hung(x, 5.95, forecourt - 5.115, 9.4, 0.8))),
   Scene.quad() |> Scene.scaleXYZ(14.8, 2.5, 1.0) |> Scene.rotateY(180deg) |> Scene.reflection(c(0.9, 0.9, 1.0), 0.05) |> Scene.translate(v(0.0, 1.8, shopFront - 0.07)),

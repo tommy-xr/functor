@@ -1,4 +1,4 @@
-// What the roadside sites (gasStation.fun, driveIn.fun) are built of: boxes in
+// What the roadside sites (roadside.fun) are built of: boxes in
 // plain, lit and worn materials, lit pictures, and stains. All but the stains
 // merge (`Model.fromScene`). gasStation.mjs makes the textures.
 

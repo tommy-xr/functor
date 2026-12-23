@@ -98,7 +98,7 @@ let marks: Scene.t = Scene.group([
   Kit.clad(Finishes.asphalt, grey(0.46), [slab]),
   Kit.stains(Asset.texture("gas-shade.png"), List.append(
     [Kit.laid(bar.x, apron + 0.008, bar.z, 11.5, 8.5, 0.0), Kit.laid(0.0, apron + 0.008, screen.z, screen.w + 3.0, 2.4, 0.0)],
-    cars |> List.map((p) => Kit.laid(p.x, apron + 0.012, p.z, Cars.shadow.w, Cars.shadow.d, p.yaw)))),
+    cars |> List.map((p) => Cars.shadeAt(apron + 0.012, p)))),
   Kit.stains(Asset.texture("gas-oil.png"), List.range(14.0) |> List.map((k) =>
     let s = 0.8 + 2.0 * noise(900.0 + k) in
     Kit.laid(36.0 * (noise(920.0 + k) - 0.5), apron + 0.004 + 0.0002 * k, 44.0 * (noise(940.0 + k) - 0.6), s, s, k))),
