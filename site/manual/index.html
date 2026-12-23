@@ -1113,6 +1113,26 @@ expect forall (x in Gen.float(-5.0, 5.0),
                dt in Gen.float(0.0, 0.1)) =>
   invariant(step({ x: x, v: v }, dt))</pre>
 
+          <h3>Random play: <code>test --play</code></h3>
+          <p>
+            <code>functor -d my-game test --play</code> also plays the game, headlessly, with
+            random presses of the keys and mouse input it reads, until the
+            <code>invariant</code> fails or an entry point raises an error. It then cuts the input
+            down to the shortest it can find that still causes the failure:
+          </p>
+          <pre>at step 5: `invariant` failed — model: { …, health: -5 }
+  false: m.health &gt;= 0.0 (-5 &gt;= 0)
+  input:
+    step 1: tap Space
+    step 3: hold Left for 2 steps</pre>
+          <p>
+            A step is 1/60 of a second. It plays 20 games of 30 seconds, the same ones every
+            time; <code>--games 200</code> looks harder. Saves stay in memory and HTTP requests
+            fail, so nothing outside the run changes. It draws only every tenth step, so it can miss
+            a brief error in <code>draw</code>, and it doesn't send gamepad, touch or VR input
+            yet, or click on-screen buttons.
+          </p>
+
           <h3>Running tests</h3>
           <p>
             Added to the two files from <a href="#projects">Projects and files</a>; the

@@ -1256,6 +1256,11 @@ impl Reporter {
         self.invariant.as_ref().map(|(violation, _)| violation)
     }
 
+    /// The part of the hook the latest settled failure found false.
+    pub(crate) fn invariant_condition(&self) -> Option<&Condition> {
+        self.invariant_condition.as_ref()
+    }
+
     /// How many `invariant` failures have settled, reloads included.
     pub fn invariant_failures(&self) -> u64 {
         self.invariant_failures

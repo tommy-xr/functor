@@ -159,7 +159,7 @@ pub struct FunctorLangEmbeddedGame {
     options: ShellOptions,
     /// Performs `Effect.*` commands (B6). `RealEffects` is portable: its
     /// clock has a per-target implementation.
-    effect_runner: RealEffects,
+    effect_runner: Box<dyn EffectRunner>,
     /// Physics queries deferred by the frame's pre-step drains, performed
     /// right after the physics step so their taggers answer against the
     /// fresh world ("commands apply at the step; queries answer after it").
@@ -468,6 +468,8 @@ impl FunctorLangEmbeddedGame {
         crate::timetravel::fuzz::Hooks {
             input: self.has_input,
             mouse_move: self.has_mouse_move,
+            mouse_wheel: self.has_mouse_wheel,
+            mouse_button: self.has_mouse_button,
             physics: self.has_physics,
         }
     }
@@ -480,7 +482,21 @@ impl FunctorLangEmbeddedGame {
 
     /// Seed `Effect.random`, so a run's answers depend on `seed` alone.
     pub(crate) fn seed_random(&mut self, seed: u64) {
-        self.effect_runner = RealEffects::seeded(seed);
+        self.effect_runner = Box::new(RealEffects::seeded(seed));
+    }
+
+    /// Answer the game's effects with `runner` (play-testing's own world).
+    pub(crate) fn set_effect_runner(&mut self, runner: Box<dyn EffectRunner>) {
+        self.effect_runner = runner;
+    }
+
+    pub(crate) fn has_invariant(&self) -> bool {
+        self.session.global(self.names.invariant).is_some()
+    }
+
+    /// The part of `invariant` the latest settled failure found false.
+    pub(crate) fn invariant_condition(&self) -> Option<&crate::failure_caption::Condition> {
+        self.reporter.invariant_condition()
     }
 
     /// See [`SceneRecorder::reload_may_restart`].
@@ -587,7 +603,7 @@ impl FunctorLangEmbeddedGame {
             has_mouse_button: loaded.has_mouse_button,
             has_subscriptions: loaded.has_subscriptions,
             prev_tts: None,
-            effect_runner: RealEffects::new(),
+            effect_runner: Box::new(RealEffects::new()),
             deferred_queries: Vec::new(),
             pending_events: Vec::new(),
             physics_rt: physics::SteppedPhysics::new(),
@@ -812,7 +828,7 @@ impl FunctorLangEmbeddedGame {
         self.last_webview = None;
         self.webview_handlers.clear();
         self.options = ShellOptions::new(loaded.config, loaded.settings);
-        self.effect_runner = RealEffects::new();
+        self.effect_runner = Box::new(RealEffects::new());
         self.deferred_queries.clear();
         self.pending_events.clear();
         self.physics_rt = physics::SteppedPhysics::new();
@@ -1005,7 +1021,7 @@ plays until it lands",
             physics_rt: &mut self.physics_rt,
             physics_frame: &mut self.physics_frame,
             recorder: &mut self.recorder,
-            effect_runner: &mut self.effect_runner as &mut dyn EffectRunner,
+            effect_runner: &mut *self.effect_runner,
             deferred_queries: &mut self.deferred_queries,
             pending_events: &mut self.pending_events,
             live_conn_keys: &mut self.live_conn_keys,

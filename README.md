@@ -156,7 +156,8 @@ let invariant = (model) => model.health >= 0.0                     // OPTIONAL c
 Tests sit next to the code: `expect` checks an example, `expect forall` checks a property over
 generated inputs (`Gen.float`, `Gen.int`, `Gen.bool`, `Gen.list`, or every element of a list) and reports
 a simple input that breaks it. `functor -d my-game test` runs them all headlessly — see
-[Tests and contracts](https://functor.games/manual/#testing) in the manual.
+[Tests and contracts](https://functor.games/manual/#testing) in the manual. Add `--play` to have it
+also play the game with random input, looking for a way to break its `invariant`.
 
 ```functor
 expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0

@@ -1,0 +1,192 @@
+//! Random play-testing ([`functor_runtime_common::play_test`], `functor test
+//! --play`) over small games.
+
+use std::sync::Arc;
+
+use functor_runtime_common::functor_lang_producer::EntryRole;
+use functor_runtime_common::play_test::{search, shrink, Act, Found, Game, Input, Kind};
+use functor_runtime_common::storage::{set_project_reader, ProjectReadError, ProjectReader};
+use functor_runtime_common::{Key, MouseButton};
+
+    const DRAW: &str = "\nlet draw = (model, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), \
+Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))\n";
+
+    /// One test plays at a time: the outbound queues are process-wide (which is
+/// why these are not unit tests, beside others that use them).
+static PLAYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn find(source: &str, games: u64) -> (Game, Option<Found>) {
+        let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+        let sources = vec![("game.fun".to_string(), format!("{source}{DRAW}"))];
+        let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
+        let found = search(&game, games).expect("plays");
+        let found = found.map(|found| shrink(&game, found).expect("shrinks"));
+        (game, found)
+    }
+
+    fn input(found: &Found) -> Vec<String> {
+        found.acts.iter().map(Act::to_string).collect()
+    }
+
+    #[test]
+    fn a_broken_invariant_shrinks_to_the_keys_that_break_it() {
+        let source = "let init = { armed: false, shots: 0.0 }
+let input = (m, key, isDown) =>
+  if not isDown then m else
+  match key with
+  | Key.A => { m with armed: true }
+  | Key.Space => if m.armed then { m with shots: m.shots + 1.0 } else m
+  | Key.R => init
+  | _ => m
+let tick = (m, dt, tts) => m
+let invariant = (m) => m.shots >= 0.0 && m.shots < 2.0";
+        let (game, found) = find(source, 20);
+        assert_eq!(game.keys, [Key::A, Key::R, Key::Space]);
+        let found = found.expect("found");
+        assert_eq!(found.failure.kind, Kind::Invariant("m.shots < 2.0".to_string()));
+        assert!(found.failure.message.ends_with("false: m.shots < 2.0 (2 < 2)"), "{}", found.failure.message);
+        let keys: Vec<Input> = found.acts.iter().map(|a| a.input).collect();
+        let (a, space) = (Input::Key(Key::A), Input::Key(Key::Space));
+        assert_eq!(keys, [a, space, space], "{:?}", input(&found));
+        assert!(found.acts.iter().all(|act| act.hold == 1), "{:?}", input(&found));
+        // The two taps of Space need a release between them.
+        assert!(found.failure.step <= 3, "{:?}", input(&found));
+        // The same games every time.
+        let again = find(source, 20).1.expect("found again");
+        assert_eq!((again.game, again.acts), (found.game, found.acts));
+    }
+
+    #[test]
+    fn a_held_key_keeps_the_hold_it_needs() {
+        let (_, found) = find(
+            "let init = 0.0
+let sampledInput = (m, i: Input.snapshot) =>
+  if List.any((k) => k == Key.D, i.heldKeys) then m + 1.0 else 0.0
+let tick = (m, dt, tts) => m
+let invariant = (m) => m < 20.0",
+            20,
+        );
+        assert_eq!(input(&found.expect("found")), ["step 1: hold D for 20 steps"]);
+    }
+
+    #[test]
+    fn a_runtime_error_is_a_failure_without_an_invariant() {
+        let (game, found) = find(
+            "let init = [1.0]
+let mouseButton = (m, button, isDown) => if isDown then [] else m
+let tick = (m, dt, tts) => match m with | [x] => m",
+            20,
+        );
+        assert!(!game.has_invariant);
+        assert_eq!(game.buttons, [MouseButton::Left, MouseButton::Right, MouseButton::Middle]);
+        let found = found.expect("found");
+        assert!(matches!(&found.failure.kind, Kind::Error { entry, at }
+            if entry == "tick" && at.starts_with("game.fun:3:")), "{:?}", found.failure);
+        assert_eq!(found.acts.len(), 1, "{:?}", input(&found));
+    }
+
+    #[test]
+    fn a_failure_no_input_causes_says_so() {
+        let (_, found) = find(
+            "let init = 0.0
+let input = (m, key, isDown) => m
+let tick = (m, dt, tts) => if dt > 0.0 then m + 1.0 else m
+let invariant = (m) => m < 50.0",
+            1,
+        );
+        let found = found.expect("found");
+        assert_eq!((found.failure.step, found.acts), (50, vec![]));
+
+        let bad_init = "let init = 1.0\nlet tick = (m, dt, tts) => m\nlet invariant = (m) => m < 1.0";
+        assert_eq!(find(bad_init, 1).1.expect("found").failure.step, 0);
+    }
+
+    #[test]
+    fn effects_answer_from_the_run_alone() {
+        // A save, a request, the clock and a die: each must answer, and never
+        // from this machine.
+        let (_, found) = find(
+            "type Msg =
+  | Loaded(slot: Option.t<float>)
+  | Got(response: Net.HttpResponse)
+  | Now(t: float)
+  | Rolled(r: float)
+let init = { step: 0.0, saved: 0.0, failed: false, now: 0.0, rolls: [] }
+let tick = (m, dt, tts) =>
+  if dt == 0.0 then m else // the bootstrap
+  let next = { m with step: m.step + 1.0 } in
+  if m.step == 0.0 then
+    (next, Effect.batch([
+      Persistence.save(\"play-test-slot\", 7.0),
+      Persistence.load(\"play-test-slot\", Loaded),
+      Effect.httpGet(\"https://example.invalid/\", Got),
+      Effect.now(Now),
+      Effect.random(Rolled)]))
+  else next
+let update = (m, msg) =>
+  match msg with
+  | Loaded(slot) => { m with saved: Option.defaultValue(0.0, slot) }
+  | Got(result) => { m with failed: match result with | Net.Failure(_) => true | _ => false }
+  | Now(t) => { m with now: t }
+  | Rolled(r) => { m with rolls: [r] }
+let invariant = (m) =>
+  not (m.step >= 5.0 && m.saved == 7.0 && m.failed && m.now > 1700000000.0 && m.now < 1700000001.0
+    && List.length(m.rolls) == 1.0)",
+            1,
+        );
+        assert_eq!(found.expect("every effect answered").failure.step, 5);
+    }
+
+    #[test]
+    fn a_game_that_holds_its_invariant_passes() {
+        let (_, found) = find(
+            "let init = 0.0
+let input = (m, key, isDown) => match key with | Key.A => Math.min(5.0, m + 1.0) | _ => m
+let tick = (m, dt, tts) => m
+let invariant = (m) => m <= 5.0",
+            3,
+        );
+        assert!(found.is_none(), "{found:?}");
+    }
+
+#[test]
+fn terrain_holds_a_body_up() {
+    struct Png(Vec<u8>);
+    impl ProjectReader for Png {
+        fn read(&self, path: &str) -> Result<Arc<[u8]>, ProjectReadError> {
+            match path {
+                "hill.png" => Ok(self.0.clone().into()),
+                _ => Err(ProjectReadError::Unreadable("missing".to_string())),
+            }
+        }
+        fn exists(&self, path: &str) -> bool {
+            path == "hill.png"
+        }
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    let samples = image::ImageBuffer::from_pixel(8, 8, image::Luma([32768u16]));
+    image::DynamicImage::ImageLuma16(samples).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    set_project_reader(Some(Arc::new(Png(png.into_inner()))));
+
+    // Halfway up 0..10, so the ball rests at 5.5. It would pass 0 in a second.
+    let game = |file: &str| {
+        format!(
+            "let ground = Terrain.heightmap(Asset.texture(\"{file}\"), 40.0, 40.0, 0.0, 10.0)
+let groundTag = Physics.tag(\"ground\")
+let ballTag = Physics.tag(\"ball\")
+let init = 8.0
+let physics = (m) => Physics.scene(Vec3.make(0.0, -9.81, 0.0), [
+  Physics.heightfield(groundTag, ground),
+  Physics.dynamic(ballTag, Physics.sphere(0.5)) |> Physics.at(Vec3.make(0.0, 8.0, 0.0))])
+let tick = (m, dt, tts) => if tts > 0.1 then Physics.position(ballTag).y else m
+let invariant = (m) => m > 4.0"
+        )
+    };
+    assert!(find(&game("hill.png"), 1).1.is_none());
+
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let sources = vec![("game.fun".to_string(), game("gone.png") + DRAW)];
+    let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
+    let error = search(&game, 1).err().expect("terrain it can't read stops it");
+    assert!(error.contains("gone.png"), "{error}");
+}
