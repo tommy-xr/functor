@@ -2884,10 +2884,10 @@ pub enum Shape {
 
 // The unit primitives' local bounds (see `geometry`). The cylinder fits
 // the cube's box.
-const CUBE_BOUNDS: Aabb = Aabb::new([-0.5; 3], [0.5; 3]);
+pub(crate) const CUBE_BOUNDS: Aabb = Aabb::new([-0.5; 3], [0.5; 3]);
 const SPHERE_BOUNDS: Aabb = Aabb::new([-1.0; 3], [1.0; 3]);
-const QUAD_BOUNDS: Aabb = Aabb::new([-0.5, -0.5, 0.0], [0.5, 0.5, 0.0]);
-const PLANE_BOUNDS: Aabb = Aabb::new([-0.5, 0.0, -0.5], [0.5, 0.0, 0.5]);
+pub(crate) const QUAD_BOUNDS: Aabb = Aabb::new([-0.5, -0.5, 0.0], [0.5, 0.5, 0.0]);
+pub(crate) const PLANE_BOUNDS: Aabb = Aabb::new([-0.5, 0.0, -0.5], [0.5, 0.0, 0.5]);
 
 /// An instanced primitive's local bounds; `None` for the billboard, which
 /// turns to face each pass's camera.
@@ -3252,7 +3252,7 @@ fn view_rotation_inverse(view_matrix: &Matrix4<f32>) -> cgmath::Matrix3<f32> {
 /// A facing text leaf's placement: its origin where `acc` puts it, its axes
 /// the view's right, up and back, each scaled as `acc` scales it — so no
 /// rotation above it (a turning unit) can turn it away from the camera.
-fn facing_xform(acc: &Matrix4<f32>, view_matrix: &Matrix4<f32>) -> Matrix4<f32> {
+pub(crate) fn facing_xform(acc: &Matrix4<f32>, view_matrix: &Matrix4<f32>) -> Matrix4<f32> {
     use cgmath::InnerSpace;
     let scale = cgmath::Matrix3::from_diagonal(cgmath::vec3(
         acc.x.truncate().magnitude(),

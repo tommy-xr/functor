@@ -114,6 +114,18 @@ pub const MAX_RECORDED_BINDINGS: usize = 100_000;
 pub enum Tracing {
     Off,
     On,
+    /// Calls go to [`Host::enter_call`] instead of a trace.
+    Host,
+}
+
+impl Tracing {
+    fn for_host(host: &dyn Host) -> Tracing {
+        if host.traces_calls() {
+            Tracing::Host
+        } else {
+            Tracing::Off
+        }
+    }
 }
 
 /// One recorded call boundary. `depth` is the call nesting at the event, for
@@ -372,6 +384,19 @@ pub trait Host {
     /// Perform a host call. Only invoked for paths `provides` accepted.
     fn call(&mut self, path: &str, args: Vec<Value>, span: Span) -> Result<HostReturn, RunError>;
 
+    /// Whether this host wants [`Self::enter_call`]/[`Self::exit_call`]
+    /// around every function call: a replay that needs the call stack behind
+    /// each host call. Asked once per [`Session`] call or adopting load.
+    fn traces_calls(&self) -> bool {
+        false
+    }
+
+    /// A Functor Lang function is about to run (see [`Self::traces_calls`]).
+    fn enter_call(&mut self, _call: EnteredCall<'_>) {}
+
+    /// The function entered last returned or failed.
+    fn exit_call(&mut self) {}
+
     /// Reload reuse ([`Session::load_reusing`]): start recording what the
     /// host calls of one top-level def's evaluation read.
     fn begin_inputs(&mut self) {}
@@ -388,6 +413,17 @@ pub trait Host {
     fn inputs_current(&mut self, inputs: &[HostInput]) -> bool {
         inputs.is_empty()
     }
+}
+
+/// A function call as [`Host::enter_call`] hears it.
+pub struct EnteredCall<'a> {
+    /// The call expression; for a builtin's callback, the builtin's call.
+    /// `0..0` when the host itself made the call.
+    pub site: Span,
+    /// Which element a list builtin is on: `("List.map", 3)`. `None` in
+    /// `List.grid`, whose row and column are the `args`.
+    pub element: Option<(&'static str, usize)>,
+    pub args: &'a [Value],
 }
 
 /// Forwards to a host, counting calls — a def that made none read nothing
@@ -936,7 +972,7 @@ impl Session {
             globals: HashMap::new(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
-            tracing: Tracing::Off,
+            tracing: Tracing::for_host(host),
             recorder: None,
             depth: 0,
             call_depth: 0,
@@ -1028,7 +1064,7 @@ impl Session {
             globals: self.globals.clone(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
-            tracing: Tracing::Off,
+            tracing: Tracing::for_host(host),
             recorder: None,
             depth: 0,
             call_depth: 0,
@@ -2616,7 +2652,7 @@ definition (a top-level initializer may only use globals defined above it)",
         if self.cancel.is_some() {
             self.poll_cancel(span)?;
         }
-        self.trace_enter(label, &args);
+        self.trace_enter(&callee, label, &args, span);
         self.call_depth += 1;
         let result = match &callee {
             Value::Closure(closure) => {
@@ -2660,9 +2696,7 @@ definition (a top-level initializer may only use globals defined above it)",
             }),
         };
         self.call_depth -= 1;
-        if let Ok(value) = &result {
-            self.trace_exit(value);
-        }
+        self.trace_exit(&callee, &result);
         result
     }
 
@@ -2798,9 +2832,25 @@ definition (a top-level initializer may only use globals defined above it)",
         self.call(saturated, rest, label, span, None)
     }
 
-    fn trace_enter(&mut self, callee: Label<'_>, args: &[Value]) {
+    /// [`Tracing::Host`]: only functions written in Functor Lang are frames.
+    #[cold]
+    #[inline(never)]
+    fn host_enter(&mut self, callee: &Value, label: Label<'_>, args: &[Value], site: Span) {
+        if matches!(callee, Value::Closure(_)) {
+            let element = match label {
+                Label::Element(name, i) => Some((name, i)),
+                _ => None,
+            };
+            self.host.enter_call(EnteredCall { site, element, args });
+        }
+    }
+
+    fn trace_enter(&mut self, value: &Value, callee: Label<'_>, args: &[Value], site: Span) {
         if self.tracing == Tracing::Off {
             return;
+        }
+        if self.tracing == Tracing::Host {
+            return self.host_enter(value, callee, args, site);
         }
         if self.trace.len() >= MAX_TRACE_EVENTS {
             if !matches!(self.trace.last(), Some(TraceEvent::Truncated)) {
@@ -2815,10 +2865,17 @@ definition (a top-level initializer may only use globals defined above it)",
         });
     }
 
-    fn trace_exit(&mut self, result: &Value) {
+    fn trace_exit(&mut self, callee: &Value, result: &Result<Value, RunError>) {
         if self.tracing == Tracing::Off {
             return;
         }
+        if self.tracing == Tracing::Host {
+            if matches!(callee, Value::Closure(_)) {
+                self.host.exit_call();
+            }
+            return;
+        }
+        let Ok(result) = result else { return };
         if self.trace.len() >= MAX_TRACE_EVENTS {
             // Same marker as trace_enter: without it, a transcript whose last
             // recorded event is an Enter would read like a hang.

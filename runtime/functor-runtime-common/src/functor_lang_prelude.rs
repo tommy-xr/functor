@@ -6281,6 +6281,19 @@ fn same_plain_data(a: &Value, b: &Value) -> bool {
     true
 }
 
+/// Run `f` with nothing memoized, then put the live caches back: a replay that
+/// must see every builder run, and must not evict what the next frame reuses.
+pub(crate) fn without_memos<T>(f: impl FnOnce() -> T) -> T {
+    let scenes = SCENE_MEMOS.take();
+    let physics = PHYSICS_MEMOS.take();
+    let instances = INSTANCE_LISTS.take();
+    let out = f();
+    SCENE_MEMOS.set(scenes);
+    PHYSICS_MEMOS.set(physics);
+    INSTANCE_LISTS.set(instances);
+    out
+}
+
 /// Advance the `Scene.memo` and `Physics.memo` frame clocks and evict sites
 /// unused for more than [`SCENE_MEMO_IDLE_FRAMES`] frames. Producers call it
 /// once per `draw`.
