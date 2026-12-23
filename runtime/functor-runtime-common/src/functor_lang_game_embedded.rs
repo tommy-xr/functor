@@ -2410,6 +2410,29 @@ else Option.None\n"
         assert_eq!(game.invariant_violation(), None, "no hook, no failure");
     }
 
+    /// The first step after a reload is compared with the last one before it,
+    /// whether the reload keeps the history or (a closure in the model)
+    /// restarts it.
+    #[test]
+    fn a_two_model_invariant_compares_across_a_reload() {
+        for init in ["{ n: 0.0 }", "{ n: 0.0, f: (x) => x }"] {
+            let source = format!(
+                "let init = {init}\n\
+                 let tick = (m, dt, tts) => {{ m with n: m.n + 1.0 }}\n\
+                 let invariant = (before, after) => after.n - before.n <= 1.0\n\
+                 let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                 Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+            );
+            let mut game = embedded(&source);
+            game.tick(frame_time(0.016, 0.016));
+            game.tick(frame_time(0.032, 0.016));
+            game.reload_source(&source.replace("m.n + 1.0", "m.n + 5.0")).expect("reloads");
+            assert_eq!(game.invariant_failures(), 0, "{init}: a reload is not a step");
+            game.tick(frame_time(0.048, 0.016)); // 2 → 7
+            assert_eq!(game.invariant_failures(), 1, "{init}");
+        }
+    }
+
     /// A reload while scrubbed over a history it can't keep (a closure in the
     /// model) branches from the scrubbed frame: before the failure it drops
     /// and re-arms it; at or after it, it keeps it.

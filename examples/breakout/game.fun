@@ -266,7 +266,8 @@ let validModel = (model: Model): bool =>
 // And how a step may change it: until a finished game restarts, points are
 // never lost and lives never won back.
 let invariant = (before: Model, after: Model): bool =>
-  let restarted = before.phase == Won || before.phase == GameOver in
+  let finished = before.phase == Won || before.phase == GameOver in
+  let restarted = finished && after.phase == Playing in
   validModel(after)
     && (restarted || (after.score >= before.score && after.lives <= before.lives))
 
@@ -411,7 +412,10 @@ expect forall (speed in Gen.float(0.0, 12.0), side in [-1.0, 1.0]) =>
     == 0.0 - side * speed
 expect invariant(init, init)
 expect not invariant({ init with lives: 2.0 }, init)
-expect invariant({ init with phase: GameOver, lives: 0.0 }, freshGame())
+expect (
+  let over = { init with phase: GameOver, lives: 0.0 } in
+  invariant(over, launchOrRestart(over)) && not invariant(over, { over with lives: 1.0 })
+)
 // One frame from a sampled in-play ball and paddle keeps the contract.
 expect forall (x in Gen.float(ballRadius - courtEdge, courtEdge - ballRadius),
                y in Gen.float(playfieldBottom, playfieldTop - ballRadius),

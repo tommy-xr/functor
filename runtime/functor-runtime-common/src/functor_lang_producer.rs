@@ -2379,7 +2379,8 @@ impl FrameCtx<'_> {
     }
 
     /// `invariant`'s arguments: the live model, after the model the last step
-    /// ended with (`init` until one has) if the hook takes two.
+    /// ended with (`init` until one has) if the hook takes two. A reload that
+    /// restarts history restarts this from the live model too.
     fn invariant_args(&self) -> Vec<Value> {
         let after = self.model.clone();
         match self.session.global(self.names.invariant) {
@@ -5883,9 +5884,11 @@ let ui = (model) =>
         h.ctx().seek_scene_to(1).expect("seeks"); // n: 2
         let pushed = h.session.global("pushed").expect("pushed");
         h.ctx().absorb(pushed); // 2 → 3 holds
-        assert_eq!(h.reporter.invariant_failures(), 0);
+        assert!(!h.reporter.invariant_pending());
         h.frame(); // 2 → 4 doesn't
         assert_eq!(h.reporter.invariant_failures(), 1);
+        let condition = ("after.n - before.n <= 1.0".to_string(), Some("2 <= 1".to_string()));
+        assert_eq!(h.reporter.invariant_condition(), Some(&condition));
     }
 
     /// A seek or rewind compares recorded neighbours, never across the jump.

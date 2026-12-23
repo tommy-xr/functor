@@ -1119,7 +1119,8 @@ expect forall (x in Gen.float(-5.0, 5.0),
             the new one, so this score may never drop except when a finished game restarts:
           </p>
           <pre>let invariant = (before, after) =>
-  before.phase == GameOver || after.score >= before.score</pre>
+  let restarted = before.phase == GameOver &amp;&amp; after.phase == Playing in
+  restarted || after.score >= before.score</pre>
           <p>
             During the first step, <code>before</code> is <code>init</code>. The rule must also
             hold when nothing changes, so test it with <code>expect invariant(init, init)</code>.
