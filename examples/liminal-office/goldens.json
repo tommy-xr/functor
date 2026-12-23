@@ -431,13 +431,22 @@
     "captureAtFrame": 78
   },
   {
+    "name": "liminal-office-door-works",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "doorWorks.script",
+    "captureAtFrame": 84
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 86
+    "captureAtFrame": 92
   },
   {
     "name": "liminal-office-plaza-night",
