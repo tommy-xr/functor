@@ -31,6 +31,8 @@ let stack: List<House> = [
 // A house's own boxes, off its lot, about the middle of its floor.
 let onHouse = (b: Exterior.Box): bool => b.x0 > -1.2 && b.x1 < 11.2 && b.z0 > -3.4 && b.z1 < 13.2
 let own = (bs) => bs |> List.filter((e) => let (b, _) = e in onHouse(b))
+// What is always lit: a porch light, and the magenta one's attic.
+let shadesOf = (name: string): List<Exterior.Box> => Archetypes.all |> List.filter((a) => a.name == name) |> List.concatMap((a) => a.street.shadeBoxes) |> List.filter(onHouse)
 // Its back door, which a shell only frames.
 let backDoor = Exterior.box(8.15, 0.0, 12.0, 9.05, 2.1, 12.0 + HouseExterior.half(HouseLayout.layout) + 0.02)
 // Its lit windows warm, the rest dark: `lit` of them.
@@ -40,7 +42,7 @@ let houseScene = (h: House, seed: float, lit: float): Scene.t =>
   let of = (on: bool): List<Exterior.Box> => glows |> List.filter((e) => let (g, _) = e in g == on) |> List.map((e) => let (_, b) = e in b) in
   Scene.group([
     Exterior.slopedSideOf(List.append(of(false) |> List.map((b) => (b, c(0.07, 0.08, 0.10))), [(backDoor, c(0.30, 0.17, 0.12)), ..own(shell.litBoxes)]), own(shell.skinned), shell.slopes),
-    Scene.cube() |> Scene.emissive(c(0.96, 0.72, 0.36)) |> Scene.instanced(of(true) |> List.map(Exterior.instanceOf)),
+    Scene.cube() |> Scene.emissive(c(0.96, 0.72, 0.36)) |> Scene.instanced(List.append(of(true), shadesOf(h.name)) |> List.map(Exterior.instanceOf)),
   ]) |> Scene.translate(v(-5.0, 0.0, -6.0)) |> Scene.rotateZ(if h.over then 180deg else 0deg) |> Scene.rotateY(Angle.degrees(h.turn)) |> Scene.translate(v(h.x, h.y, h.z))
 // One of a house's own boxes, where the house stands (upright).
 let onStack = (h: House, b: Exterior.Box): Parks.Turned =>
