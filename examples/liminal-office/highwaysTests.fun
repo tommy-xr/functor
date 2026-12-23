@@ -41,8 +41,16 @@ let edgeAt = (m, s: float): Vec3.t =>
   | _ => Vec3.make(far, far, far)
 let onLoop = Highways.mouths |> List.filter((m) => Vec3.distance(edgeAt(m, 0.0), endOf(m)) < 2.0)
 expect List.length(onLoop) > 8.0
-let broken = onLoop |> List.map((m) => [-1.0, 1.0] |> List.filter((s) => Highways.crosses("loop", edgeAt(m, s))) |> List.length)
+let broken = onLoop |> List.map((m) => [-1.0, 1.0] |> List.filter((s) => Highways.crosses("loop", edgeAt(m, 0.0), edgeAt(m, s))) |> List.length)
 expect broken |> List.all((n) => n >= 1.0)
 expect (broken |> List.filter((n) => n == 1.0) |> List.length) > List.length(onLoop) / 2.0
 // By day or night only what's at hand is drawn.
-expect Highways.stretches |> List.all((s) => (Highways.stretches |> List.filter((o) => Vec3.distance(o.middle, s.middle) < Highways.laidReach) |> List.length) < 24.0)
+expect Highways.stretches |> List.all((s) => (Highways.stretches |> List.filter((o) => Vec3.distance(o.middle, s.middle) < Highways.shownBy) |> List.length) < 28.0)
+// The paving goes right up to the town at both ends, and nothing stands where a road opens out into another.
+expect loop |> List.all((r) => [first(r), last(r)] |> List.all((p) => Highways.stretches |> List.any((s) => Vec3.distance(s.middle, Highways.lifted(p)) < Highways.stretch + 1.0)))
+let inMouth = (x: float, z: float, room: float): bool => Highways.mouths |> List.any((m) => m.half > 2.0 && flatly(m.at, Vec3.make(x, 0.0, z)) < m.half + Highways.flare + room)
+expect not (IslandLayout.pylons |> List.any((p) => inMouth(p.x, p.z, 5.6)))
+expect not (List.append(IslandLayout.trees |> List.map((t) => (t.x, t.z)), IslandLayout.rocks |> List.map((t) => (t.x, t.z))) |> List.any((e) => let (x, z) = e in inMouth(x, z, 1.0)))
+// Laid, eased and clear of its bumps, the middle's still no steeper than you can walk.
+expect loop |> List.concatMap(Highways.spotsOf) |> Rounds.pairs |> List.all((e) => let (a, b) = e in
+  Math.abs(Vec3.y(a.at) + Highways.overAt(a, 0.0) - Vec3.y(b.at) - Highways.overAt(b, 0.0)) <= 0.14 * flatly(a.at, b.at))

@@ -58,7 +58,7 @@ const heap = () => {
 const STEPS = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2], [1, -2], [2, -1]];
 
 // The cheapest way from cell `start` to the first cell `done`; `closed` cells are impassable.
-const route = (heights, closed, paved, start, done) => {
+const route = (heights, closed, start, done) => {
   const cost = new Float64Array(N * N).fill(Infinity);
   const back = new Int32Array(N * N).fill(-1);
   const open = heap();
@@ -80,7 +80,7 @@ const route = (heights, closed, paved, start, done) => {
       if (closed[n]) continue;
       const far = CELL * Math.hypot(di, dj);
       const grade = Math.abs(heights[n] - heights[k]) / far;
-      const next = c + far * (1 + (grade / 0.035) ** 2) * (paved[n] && paved[k] ? 0.25 : 1);
+      const next = c + far * (1 + (grade / 0.035) ** 2);
       if (next < cost[n]) { cost[n] = next; back[n] = k; open.push([next, n]); }
     }
   }
@@ -146,7 +146,7 @@ export const layRoads = ({ ground, shut, ends, gates, loop, court }) => {
   };
   const roads = [];
   const lay = (name, half, from, to, done) => {
-    const way = route(heights, closed, paved, openAt(from.out), done);
+    const way = route(heights, closed, openAt(from.out), done);
     if (!way) throw new Error(`no way for the road "${name}"`);
     const ps = [from.at, from.out, ...way.slice(1, to ? -1 : undefined), ...(to ? [to.out, to.at] : [])];
     return { name, half, ps };

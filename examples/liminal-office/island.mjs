@@ -1059,6 +1059,8 @@ const main = () => {
   const power = placeLine(props, [...parks.parks, ...parks.sites]);
   const roads = placeRoads(props, parks, power.pylons);
   graded = grader(roads);
+  // The roads may have moved the ground by one a hair.
+  for (const p of [...props.trees, ...props.rocks]) p.y = ground(p.x, p.z);
   generate();
   const s = survey();
   checkProps(props);

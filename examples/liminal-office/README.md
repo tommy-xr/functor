@@ -528,12 +528,12 @@ A two-lane loop, 4 km round, leaves the town's east side, goes by the gas
 station, the motel, the freeway and the pyramid, round the island and in again
 from the west. Every site and park has its own way to it, and so has a close
 with six driveways and no houses. `islandRoads.mjs` lays them after everything
-else is placed: each the cheapest way over the ground (steep costs most, a road
-already there least), smoothed, its height eased, and the ground levelled to it.
+else is placed: each the cheapest way over the ground (steep costs most)
+to a road already there, smoothed, its height eased, and the ground levelled to it.
 `island.mjs` fails if that moves the ground under a site, tree or rock, or a road
 is over 12% steep; it paints their asphalt into the maps and writes their points
 into `islandLayout.fun`. `LOOP` there is the loop's stops. `highways.fun` draws
-the asphalt and the lines, a stretch at a time, within 110 m: the maps' paint
+the asphalt and the lines, a stretch at a time, within 90 m: the maps' paint
 takes no light but the flashlight's.
 
 ### The sky
