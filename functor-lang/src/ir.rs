@@ -134,6 +134,8 @@ pub struct ExpectDef {
     /// expect. Each source is lowered OUTSIDE the binders' scope; `expr` (the
     /// body) sees them all.
     pub binders: Vec<ForallBinder>,
+    /// `forall 20 (…)`: how many generated cases to try.
+    pub cases: Option<(usize, Span)>,
     pub expr: Expr,
     pub span: Span,
 }

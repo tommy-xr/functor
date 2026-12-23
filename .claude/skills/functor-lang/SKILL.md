@@ -664,7 +664,8 @@ expect (                                      // any expression works — a
 
 `expect forall (x in src, …) => <bool-expr>` checks a property over many
 inputs. A source is a `List` (EVERY element runs) or a `Gen.t` (edge cases
-first, then seeded samples, up to 100 cases total across the gen binders):
+first, then seeded samples, up to 100 cases total across the gen binders, or
+the count after `forall`):
 
 ```functor
 let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
@@ -672,6 +673,7 @@ let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
 expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
 expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
   clamp(x * scale) <= 10.0
+expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
 ```
 
 - Generators: `Gen.float(a, b)` and `Gen.int(a, b)` (whole floats; bounds in
@@ -685,11 +687,11 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
   EMPTY list means no cases, so the expect passes vacuously.
 - A failure is SHRUNK: its generated values move toward `0.0` (or the bound
   nearest it, `false` for a bool) and fewer decimals (`1` beats `0.2`) while it
-  still fails the same way, in at most 200 more cases. The search is greedy:
-  simpler, not always the simplest. A generated list loses values first, then
-  its values shrink. List binders keep their element. The report is in binder
-  order: `counterexample: scale = 0.5, x = 21`. The seed is fixed, so the same
-  red case comes back every run.
+  still fails the same way, trying at most twice as many cases again. The
+  search is greedy: simpler, not always the simplest. A generated list loses
+  values first, then its values shrink. List binders keep their element. The
+  report is in binder order: `counterexample: scale = 0.5, x = 21`. The seed is
+  fixed, so the same red case comes back every run.
 - A generator of your own is `Gen.Sampled(edges, sample, shrink)`. `shrink(v)`
   lists values simpler than `v`, best first; `(v) => []` turns it off.
   `Gen.towards(target, scales, x)` builds that list for a number.
@@ -699,7 +701,9 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
 - After adding a property, break the code on purpose and confirm it goes red.
   A property that can't fail proves nothing. Never weaken a property to make it pass.
 - Each case costs a step, and one budget covers the whole expect, so expensive
-  bodies (CSG) cost roughly cases × body.
+  bodies (CSG) cost roughly cases × body: give those a low count
+  (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
+  count. A count needs a `Gen.t`; Lists always run in full.
 ### Running them: `functor test` (a GAME) vs `functor-lang test` (pure logic)
 
 ```sh

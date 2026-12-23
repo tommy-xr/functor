@@ -364,3 +364,42 @@ fn long_lists_pass_within_an_editors_budget() {
     );
     assert!(matches!(out.outcome, ExpectOutcome::Pass), "{:?}", out.outcome);
 }
+
+// ------------------------------------------------- case counts
+
+#[test]
+fn a_case_count_bounds_the_cases_and_the_shrinking() {
+    // This one counts up from the first seed, so its values number the cases.
+    let counts_up = |count: &str, property: &str| {
+        unchecked(&format!(
+            "let up = Gen.Sampled([], (s) => (s, s + 1.0), (x) => [])\nexpect forall {count}(n in up) => {property}\n"
+        ))
+        .remove(0)
+    };
+    let first = counts_up("", "false").counterexample.unwrap();
+    let first: f64 = first.trim_start_matches("n = ").parse().unwrap();
+    for (count, last) in [("", 99.0), ("7 ", 6.0), ("250 ", 249.0)] {
+        let hits = |n: f64| !matches!(counts_up(count, &format!("n != {:?}", first + n)).outcome, ExpectOutcome::Pass);
+        assert!(hits(last) && !hits(last + 1.0), "{count:?}");
+    }
+    // Every edge runs, however few cases are asked for.
+    assert_eq!(case("expect forall 1 (x in Gen.float(-10.0, 10.0)) => x < 5.0\n"), "x = 5");
+    assert_eq!(case("expect forall 1 (x in Gen.float(-10.0, 10.0)) => x != 0.0\n"), "x = 0");
+    // More cases find what the default misses.
+    let rare = |count: &str| reports(&format!("expect forall {count}(n in Gen.int(1.0, 5000.0)) => n != 777.0\n")).remove(0);
+    assert!(matches!(rare("").outcome, ExpectOutcome::Pass));
+    assert_eq!(rare("50000 ").counterexample.as_deref(), Some("n = 777"));
+    // One case shrinks twice at most: to 0 passes, then 50 fails.
+    assert_eq!(case("expect forall 1 (n in Gen.int(-100.0, 0.0)) => n > -10.0\n"), "n = -50");
+}
+
+#[test]
+fn a_bad_case_count_is_refused() {
+    for count in ["0", "2.5", "1000001"] {
+        let err = functor_lang::parse(&format!("expect forall {count} (x in Gen.bool) => x\n")).expect_err(count);
+        assert!(err.message.contains("whole number"), "{}", err.message);
+    }
+    let errors = check_errors("expect forall 5 (x in [1.0, 2.0]) => x > 0.0\n");
+    assert!(errors.iter().any(|m| m.contains("takes no case count")), "{errors:?}");
+    assert!(check_errors("expect forall 5 (s in [1.0], x in Gen.float(0.0, 1.0)) => x * s >= 0.0\n").is_empty());
+}

@@ -1068,7 +1068,8 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
           <p>
             <code>Gen.float(a, b)</code>, <code>Gen.int(a, b)</code> and <code>Gen.bool</code> are
             the basic generators, and <code>Gen.list(maxLength, item)</code> makes lists from any
-            of them. A failing list drops the values that don't matter, so a sort that loses
+            of them. A number after <code>forall</code> sets how many generated cases to try:
+            <code>expect forall 10 (…)</code> suits slow checks, such as solid geometry. A failing list drops the values that don't matter, so a sort that loses
             duplicates fails with <code>xs = [0, 0]</code>. Properties suit geometry especially well — "this part slides on
             without touching the shell at any distance" is one <code>forall</code> over the
             distance, not three hand-picked samples.

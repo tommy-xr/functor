@@ -525,14 +525,14 @@ impl ExpectReport {
     }
 }
 
-/// Cases an `expect forall` tries over its `Gen.t` binders: the edges
-/// first, then seeded samples up to this total. `List` binders multiply it —
-/// every element runs against every case.
+/// Cases an `expect forall` tries over its `Gen.t` binders unless it says
+/// (`forall 20 (…)`): the edges first, then seeded samples up to this total.
+/// `List` binders multiply it — every element runs against every case.
 pub const FORALL_CASES: usize = 100;
 
-/// Simpler cases a red `expect forall` tries, so shrinking costs a slow body
-/// at most twice what a green run does.
-const SHRINK_CASES: usize = 2 * FORALL_CASES;
+fn case_count(expect: &ExpectDef) -> usize {
+    expect.cases.map_or(FORALL_CASES, |(count, _)| count)
+}
 
 /// The most combinations an `expect forall`'s `List` binders may cross to —
 /// they run exhaustively, so a bigger domain belongs in a `Gen.t`.
@@ -1364,7 +1364,7 @@ impl Interp<'_> {
 
     /// Run an `expect forall` body over its cases, stopping at the first that
     /// isn't a pass. Cases are every combination of the `List` binders'
-    /// elements, crossed with up to [`FORALL_CASES`] picks for the `Gen.t`
+    /// elements, crossed with up to `cases` ([`FORALL_CASES`]) picks for the `Gen.t`
     /// binders: their edges first (all combinations when they fit, otherwise
     /// enough cases that every edge of every binder appears), then samples
     /// drawn from one fixed seed threaded binder to binder — so a red run
@@ -1417,8 +1417,12 @@ combinations — draw from a Gen.t for the larger domains instead"
                 ),
                 span: expect.span,
             })?;
-        let gen_cases = if gens.is_empty() { 1 } else { FORALL_CASES };
         let edge_lens: Vec<usize> = gens.iter().map(|(_, edges, _)| edges.len()).collect();
+        // However few cases it asks for, every edge runs.
+        let gen_cases = match edge_lens.iter().max() {
+            Some(&most) => case_count(expect).max(most),
+            None => 1,
+        };
         let edge_product = edge_lens.iter().fold(1usize, |n, &len| n.saturating_mul(len));
         // All edge combinations when they fit; otherwise case k takes edge
         // k mod len of each binder, so every binder's edges each run once.
@@ -1428,7 +1432,7 @@ combinations — draw from a Gen.t for the larger domains instead"
         } else if full_edges {
             edge_product
         } else {
-            edge_lens.iter().copied().max().unwrap_or(0).min(gen_cases)
+            edge_lens.iter().copied().max().unwrap_or(0)
         };
         let mut seed = Value::Number(seed_counter(0.0) as f64);
         // Placeholders: every slot is assigned before the body sees it.
@@ -1499,12 +1503,16 @@ combinations — draw from a Gen.t for the larger domains instead"
         mut values: Vec<Value>,
         red: &mut (ExpectOutcome, String),
     ) -> Result<(), RunError> {
-        let mut cases = 0;
+        let (mut cases, most) = (0, 2 * case_count(expect));
         loop {
             let mut shrunk = false;
             for (i, shrink) in shrinkers {
                 let span = expect.binders[*i].source.span;
                 'simpler: loop {
+                    // At most twice what the generated cases cost.
+                    if cases >= most {
+                        return Ok(());
+                    }
                     let label = Label::Text("Gen shrink");
                     let args = vec![values[*i].clone()];
                     let Value::List(simpler) = self.call(shrink.clone(), args, label, span, None)? else {
@@ -1514,7 +1522,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                         });
                     };
                     for value in simpler.iter() {
-                        if cases == SHRINK_CASES {
+                        if cases == most {
                             return Ok(());
                         }
                         cases += 1;
