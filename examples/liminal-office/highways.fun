@@ -83,7 +83,8 @@ let strays = { from: 1480.0, over: 44.0, until: 1550.0 }
 let strayAt = (r: Road, k: float): float =>
   if r.name != "loop" || k < strays.from || k > strays.from + strays.over then 0.0 else let t = (k - strays.from) / strays.over in 0.0 - 4.3 * t * t
 let missing = (r: Road, k: float): bool => r.name == "loop" && k >= strays.from + strays.over && k < strays.until
-let strayed = (r: Road, k: float, s: Spot): Spot => { s with at: s.at |> Vec3.add(s.left |> Vec3.scale(strayAt(r, k))) }
+let strayed = (r: Road, k: float, s: Spot): Spot =>
+  let x = strayAt(r, k) in { s with at: s.at |> Vec3.add(s.left |> Vec3.scale(x)) |> Vec3.add(v(0.0, overAt(s, x) - overAt(s, 0.0), 0.0)) }
 // `start` is its first spot's number.
 let stretchOf = (r: Road, start: float, spots: List<Spot>): Stretch =>
   let gaps = Rounds.pairs(spots) in
