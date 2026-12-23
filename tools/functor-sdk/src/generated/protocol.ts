@@ -1178,6 +1178,12 @@ failing: boolean,
 last: Array<StepError>, };
 
 /**
+ * A hidden session's new picture size, sent through `POST /surface`: in
+ * points, the space `/input` mouse coordinates are in.
+ */
+export type SurfaceCommand = { width: number, height: number, };
+
+/**
  * An agent's stance (D34), as the desktop reports it.
  */
 export type TaskStance = "thinking" | "working" | "waiting" | "done" | "failed" | "queued";

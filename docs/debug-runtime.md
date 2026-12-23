@@ -109,7 +109,7 @@ simulated rate also runs in real time); `--fixed-time` and `--input-script` runs
 **A paused hidden session renders only when its picture can change.** While
 nothing can change it, the last frame waits and answers what arrives — `/state`,
 `/capture`, `/stream` and the other reads — without rendering again. A request
-that can change it (a step, seek, resume, `/input`, `/camera`, `/preview`, a
+that can change it (a step, seek, resume, `/input`, `/camera`, `/surface`, `/preview`, a
 push), `/pick`, and anything else that can (a saved project or asset file, a network or
 audio event, a load or the extrapolation's fade still running) renders the
 next frame. Project files and network and audio events are checked every
@@ -150,6 +150,7 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 | `POST /sync-assets` | finish a sync from a JSON array of current asset paths; uploaded paths absent from the manifest are removed |
 | `POST /camera` | point the shell's debug camera at `{"type":"set","eye":[x,y,z],"target":[x,y,z],"fov":60}` (fov optional), or return to the authored camera with `{"type":"attach"}` — see below (protocol v32) |
 | `POST /pick` | what is drawn at `{"x":0.5,"y":0.5}` of the picture: `{frame, hit: {position, normal, distance}}`, `hit` null where nothing is — see below (protocol v61) |
+| `POST /surface` | resize a hidden session's picture: `{"width":1200,"height":700}` — see below (protocol v62) |
 | `POST /preview` | `{"extrapolate":true}` draws the extrapolation into the rendered frame, as the timeline's Extrapolate switch does; `false` stops it — see below (protocol v39) |
 | `GET /input-log` | the recorded sampled input and edge-event `marks` of each retained step from `?from=N` on, numbered as `/state` numbers `frame` — see below (protocol v33; `marks` v37) |
 | `POST /rewind` | restore recorded model + physics to `{"frame":42}` — the state `GET /state` reported as frame 42 — and branch from there (pin the clock first) |
@@ -759,6 +760,24 @@ over the scene.
 
 `400` for a point outside the picture, and without a single rendered view:
 `--headless`, side-by-side stereo and the headset.
+
+### `POST /surface` — a hidden session's size (protocol v62)
+
+A hidden session starts at 800×600. This gives it the shape of whatever shows
+it, so a `/stream` fills its view:
+
+```sh
+curl -s -X POST $H/surface -d '{"width":1200,"height":700}'
+# 1200x700
+```
+
+The size is in points, the space `/input` mouse coordinates are in; `/capture`
+and `/stream` pixels are that times the display's scale. It holds from the next
+frame, paused or not, and an open `/stream` goes on at the new size. A bigger
+picture costs the game more GPU time.
+
+`400` for a side outside 64–4096, a window on screen, a capture or
+`--fixed-time` run, `--headless` and the headset.
 
 ### `POST /preview` — the extrapolation (protocol v39)
 

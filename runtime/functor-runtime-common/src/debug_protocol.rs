@@ -315,7 +315,10 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// 61 adds `POST /pick` ([`PickCommand`], [`Pick`]): the world point and
 /// surface drawn at a point of the picture. A pre-v61 runtime answers 404.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 61;
+///
+/// 62 adds `POST /surface` ([`SurfaceCommand`]): resize a hidden session's
+/// picture. A pre-v62 runtime answers 404.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 62;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -475,6 +478,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "POST",
         path: "/pick",
         description: "what is drawn at a point of the picture — {\"x\":0.5,\"y\":0.5} (0..1 from the top left) returns {frame, hit}: `frame` the state frame picked in, `hit` {position, normal, distance} in world space from the next frame's depth (normal null at a lone pixel), or null where nothing wrote depth (sky, 2D, a translucent surface). Ignores the UI drawn over the scene. 400 for a point outside the picture, or without a single rendered view (--headless, side-by-side stereo, the headset)",
+    },
+    DebugRoute {
+        method: "POST",
+        path: "/surface",
+        description: "resize a hidden session's picture — {\"width\":1200,\"height\":700}, in the points `/state` reports as `input.mouse.surface_width`/`surface_height` (the pixels are that times the display's scale). From the next frame on. 400 for a side outside 64..=4096, a window on screen (its user sizes it), a capture or --fixed-time run, --headless and the headset",
     },
     DebugRoute {
         method: "GET",
@@ -1371,6 +1379,21 @@ pub struct PickCommand {
     pub y: f32,
 }
 
+/// A hidden session's new picture size, sent through `POST /surface`: in
+/// points, the space `/input` mouse coordinates are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SurfaceCommand {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl SurfaceCommand {
+    /// Either side, in points.
+    pub const SIDES: std::ops::RangeInclusive<u32> = 64..=4096;
+}
+
 /// `POST /pick`'s answer.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -1904,6 +1927,9 @@ pub enum DebugRequest {
     /// `POST /pick`: what the next frame draws at a point. `Err` on runtimes
     /// with no single rendered view.
     Pick(PickCommand, Sender<Result<Pick, String>>),
+    /// `POST /surface`: resize a hidden session's picture. `Err` where the
+    /// size isn't the client's to choose.
+    Surface(SurfaceCommand, Sender<Result<String, String>>),
     /// `POST /preview`: draw (or stop drawing) the extrapolation into the
     /// rendered frame. `Err` on runtimes with no rendered view.
     Preview(PreviewCommand, Sender<Result<String, String>>),
@@ -1951,6 +1977,7 @@ impl DebugRequest {
             DebugRequest::Seek(..) => "POST /seek",
             DebugRequest::Camera(..) => "POST /camera",
             DebugRequest::Pick(..) => "POST /pick",
+            DebugRequest::Surface(..) => "POST /surface",
             DebugRequest::Preview(..) => "POST /preview",
             DebugRequest::DisplayRefreshRate(..) => "POST /display-refresh-rate",
             DebugRequest::NetOutbound(..) => "GET /net/outbound",
@@ -2750,6 +2777,7 @@ mod tests {
             "POST /preview",
             "POST /camera",
             "POST /pick",
+            "POST /surface",
             "POST /display-refresh-rate",
             "GET /net/outbound",
             "POST /net/deliver",

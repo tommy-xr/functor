@@ -192,3 +192,42 @@ fn hidden_session_streams_parts_while_other_routes_answer() {
         serde_json::from_str(state.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     assert!(state["rendered_frames"].as_u64() >= last_frame);
 }
+
+/// `POST /surface` gives an open stream its new shape, paused or not.
+#[test]
+#[ignore = "needs a GL display"]
+fn a_resized_hidden_session_streams_its_new_shape() {
+    let Some(session) = launch("--hidden") else {
+        return;
+    };
+    let post = |path: &str, body: &str| whole(session.port, "POST", path, body);
+    let paused = post("/time", r#"{"type":"set","tts":1.0}"#);
+    assert!(paused.starts_with("HTTP/1.1 200 OK\r\n"), "{paused}");
+    let mut stream = BufReader::new(request(session.port, "GET", "/stream", ""));
+    read_head(&mut stream);
+    let mut size = || {
+        let part = read_head(&mut stream);
+        let mut jpeg = vec![0; header(&part, "Content-Length").parse().unwrap()];
+        stream.read_exact(&mut jpeg).unwrap();
+        stream.read_exact(&mut [0; 2]).unwrap();
+        let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+        (image.width(), image.height())
+    };
+    assert_eq!(size(), (320, 180));
+
+    let resized = post("/surface", r#"{"width":400,"height":300}"#);
+    assert!(resized.ends_with("400x300"), "{resized}");
+    // A frame drawn before the resize may still be on its way.
+    assert!((0..5).any(|_| size() == (400, 300)));
+    let state = whole(session.port, "GET", "/state?model=0", "");
+    let state: serde_json::Value =
+        serde_json::from_str(state.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    let mouse = &state["input"]["mouse"];
+    assert_eq!(
+        (&mouse["surface_width"], &mouse["surface_height"]),
+        (&400.into(), &300.into())
+    );
+
+    let refused = post("/surface", r#"{"width":400,"height":30}"#);
+    assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
+}
