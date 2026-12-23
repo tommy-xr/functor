@@ -427,7 +427,7 @@ few metres.
 
 There `crystals.fun` draws the same places (`Island.regroup`'s tiers) with
 glowing crystals. A grove of seven is a car they came up through, a dump of
-drums, three dead firs and two stands of crystal, by the tree's id; rocks are
+drums, two dead firs and three stands of crystal, by the tree's id; rocks are
 clusters of shards. Each kind is one `Model.fromScene`, drawn instanced, with a
 fir's or rock's collider sized to it. The crystals are unlit, skinned with
 `crystal.png` (`crystals.mjs` paints it: `node crystals.mjs`); `island.mjs` paints their light

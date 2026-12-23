@@ -83,7 +83,7 @@ let car: Model.t = Model.fromScene(Scene.group([
     shaft(590.0, v(0.8, 0.0, -1.6), v(1.0, 0.7, -0.5), 1.2, 0.18), shaft(611.0, v(-0.9, 0.0, 0.3), v(-1.0, 0.9, 0.2), 0.9, 0.15), shaft(633.0, v(0.95, 0.0, 0.5), v(1.0, 0.6, 0.5), 0.8, 0.14)])),
 ]))
 
-// Four drums, one on its side and one open, and a notice.
+// Four drums, one on its side and one with a crystal up through its lid, and a notice.
 let drumTall = 0.88
 let drum: Scene.t = Rounds.turned(14.0, [(0.29, 0.0), (0.29, 0.28), (0.305, 0.30), (0.29, 0.32), (0.29, 0.56), (0.305, 0.58), (0.29, 0.60), (0.29, drumTall)])
 let hazard = c(0.72, 0.50, 0.04)
@@ -138,14 +138,18 @@ let lightsOf = (lamps: float, props: Island.Props): List<(Vec3.t, Light.t)> => p
   [-1.0, 1.0] |> List.map((s) =>
     let at = v(t.x + 2.2 * s * Math.sin(t.yaw + 0.6), t.y + Island.lift + 1.5, t.z + 2.2 * s * Math.cos(t.yaw + 0.6)) in
     (at, Light.point(at, c(0.50, 0.92, 0.24), 0.9 * Math.lerp(1.0, lamps, 0.3), 7.0) |> Light.baked)))
-// Round all of it you could walk into: each one's roots, the notice, the drum on its side.
-let boxOf = (t: Island.Tree): (float, float, float) =>
-  let s = scaleOf(t) in match growthOf(t) with | Car => (1.9, 1.5, 4.9) | Waste => (3.5, 1.0, 2.2) | Dead => (1.1 * s, 3.0 * s, 1.1 * s) | Stand => (3.2 * s, 3.0 * s, 3.2 * s)
+// What you'd walk into, sunk as deep as it's tall: the car and the shafts that come out low beside it, the drums and the notice, each one's roots.
+let sunk = (x: float, z: float, w: float, h: float, d: float): Parks.Turned => Kit.box(x, 0.0 - h, z, w, 2.0 * h, d)
+let solidOf = (t: Island.Tree): List<Parks.Turned> =>
+  let s = scaleOf(t) in match growthOf(t) with
+  | Car => [sunk(0.0, 0.0, 1.9, 1.5, 4.9), sunk(1.25, -1.82, 0.9, 0.8, 0.6), sunk(1.2, 0.65, 0.6, 0.5, 0.5), sunk(-1.2, 0.37, 0.6, 0.7, 0.4)]
+  | Waste => [sunk(0.4, 0.05, 2.3, 1.0, 2.1), sunk(Vec3.x(notice), Vec3.z(notice), 0.6, 1.6, 0.3)]
+  | Dead => [sunk(0.0, 0.0, 1.1 * s, 3.0 * s, 1.1 * s)]
+  | Stand => [sunk(0.0, 0.0, 3.2 * s, 3.0 * s, 3.2 * s)]
 let bodies = (solid: Island.Solid) => List.append(
   solid.rocks |> List.map((r) => let s = Math.max(r.sx, r.sz) in
     Physics.fixed(Physics.tag($"island-shards-{r.id}"), Physics.box(0.7 * s, 1.4 * s, 0.7 * s)) |> Physics.at(v(r.x, r.y + Island.lift, r.z))),
-  solid.trees |> List.map((t) => let (w, h, d) = boxOf(t) in
-    Physics.fixed(Physics.tag($"island-growth-{t.id}"), Physics.box(w, 2.0 * h, d)) |> Physics.rotateY(Angle.radians(t.yaw)) |> Physics.at(v(t.x, t.y + Island.lift, t.z))))
+  solid.trees |> List.concatMap((t) => Site.bodiesOf({ name: $"island-growth-{t.id}", x: t.x, y: t.y + Island.lift, z: t.z, yaw: t.yaw * 180.0 / Math.pi }, solidOf(t))))
 
 // J's first stop there: the grove by the town, as its ground's height and (x, z, yaw, pitch).
 let groveView = (0.4, (-157.0, 54.6, -2.41, 0.05))
@@ -158,16 +162,15 @@ let tile = { wide: 16.0, tall: 5.0 }
 let mote: Model.t = Model.fromScene(Rounds.ballOf(4.0, 3.0) |> Scene.emissive(c(0.76, 1.0, 0.42)))
 // The first of the two tiles of `span` that hold all within half of one of `at`.
 let firstTile = (at: float, span: float): float => Math.floor(at / span - 0.5)
-let layerAt = (at: (float, float, float, float)): Scene.t =>
-  let (layer, i, j, k) = at in
+let layerOf = (layer: float): Scene.t =>
   let twice = [0.0, 1.0] in
   Scene.modelOf(mote) |> Scene.instanced(List.range(20.0) |> List.concatMap((n) =>
     let q = (e: float) => noise(100.0 * layer + 11.0 * n + e) in
     let s = 0.018 + 0.030 * q(5.0) * q(5.0) in
     twice |> List.concatMap((a) => twice |> List.concatMap((b) => twice |> List.map((d) =>
-      Instance.trs(v(tile.wide * (i + a + q(1.0)), tile.tall * (j + b + q(2.0)), tile.wide * (k + d + q(3.0))), 0deg, s, s, s))))))
+      Instance.trs(v(tile.wide * (a + q(1.0)), tile.tall * (b + q(2.0)), tile.wide * (d + q(3.0))), 0deg, s, s, s))))))
 let motes = (eye: Vec3.t, tts: float): Scene.t =>
-  let (i, j, k) = (firstTile(Vec3.x(eye), tile.wide), firstTile(Vec3.y(eye), tile.tall), firstTile(Vec3.z(eye), tile.wide)) in
+  let corner = v(tile.wide * firstTile(Vec3.x(eye), tile.wide), tile.tall * firstTile(Vec3.y(eye), tile.tall), tile.wide * firstTile(Vec3.z(eye), tile.wide)) in
   Scene.group([0.0, 1.0, 2.0] |> List.map((n) =>
-    Scene.memo($"island-sparks-{n}", (n, i, j, k), layerAt)
-      |> Scene.translate(v(1.2 * Math.sin(0.21 * tts + 2.0 * n), 0.8 * Math.sin(0.34 * tts + 2.6 * n), 1.2 * Math.cos(0.17 * tts + 1.3 * n)))))
+    Scene.memo($"island-sparks-{n}", n, layerOf)
+      |> Scene.translate(corner |> Vec3.add(v(1.2 * Math.sin(0.21 * tts + 2.0 * n), 0.8 * Math.sin(0.34 * tts + 2.6 * n), 1.2 * Math.cos(0.17 * tts + 1.3 * n))))))

@@ -309,7 +309,7 @@ let still = { x: 0.0, y: 0.0 }
 // On the island B and VR B keep the block: its night map has every copy's
 // lamp pools painted in.
 let toggleIsland = (model) =>
-  { model with island: not model.island, town: if model.island then model.town else 1.0,
+  { model with island: not model.island, site: -1.0, town: if model.island then model.town else 1.0,
                goto: if Island.onPad(model.at.x, model.at.z) && model.town < Block.towersTown then model.goto else 9.0 }
 
 // T and X: the next hour. N and Y: midnight ⇄ noon.
@@ -354,6 +354,11 @@ let mouseMove = (model, x: float, y: float) =>
 let beforeNextSite = (model) =>
   { model with town: if model.island then model.town else Block.parkTown, goto: atSite, site: model.site + 1.0 }
 
+// V: the next biome. The crystal one has a stop of J's own, so J starts again on the way in and out.
+let nextBiome = (model) =>
+  let next = Math.mod(model.biome + 1.0, List.length(Island.biomes)) in
+  { model with biome: next, site: if next == Island.crystal || model.biome == Island.crystal then -1.0 else model.site }
+
 let input = (model, key, isDown: bool) =>
   // L toggles once per press: a held key repeats.
   if key == Key.L then { model with flashlight: model.flashlight != (isDown && not model.flashKey), flashKey: isDown }
@@ -390,7 +395,7 @@ let input = (model, key, isDown: bool) =>
     | Key.R => { model with island: false, town: if model.town == Block.parkTown then 0.0 else Block.parkTown, goto: 1.0 }
     | Key.K => { model with k: nextK(model.k) }
     | Key.I => toggleIsland(model)
-    | Key.V => { model with biome: Math.mod(model.biome + 1.0, List.length(Island.biomes)), site: -1.0 }
+    | Key.V => nextBiome(model)
     | Key.O => { model with overlook: not model.overlook, pitch: if model.overlook then 0.0 else overlookPitch }
     | _ => model
 
