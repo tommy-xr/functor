@@ -440,13 +440,22 @@
     "captureAtFrame": 84
   },
   {
+    "name": "liminal-office-data-center",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "dataCenter.script",
+    "captureAtFrame": 90
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 92
+    "captureAtFrame": 98
   },
   {
     "name": "liminal-office-plaza-night",

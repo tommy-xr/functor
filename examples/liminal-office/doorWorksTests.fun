@@ -4,7 +4,7 @@ let ground: List<Parks.Turned> = RoadsideTests.inTheWay(DoorWorks.apron, DoorWor
 let clear = RoadsideTests.clearWalk
 // In under the shutter and up the aisle to the one door with a step; no other way in.
 expect clear(ground, 0.0, -30.0, 0.0, 26.0)
-expect RoadsideTests.shutOut(DoorWorks.outer, 0.0, DoorWorks.mid, 40.0, 5.0, Rounds.around(48.0) |> List.filter((a) => Math.abs(a - Math.pi) > 0.2))
+expect RoadsideTests.onlyFront(DoorWorks.outer, DoorWorks.mid)
 // Round behind the lines on both sides, and not across them.
 expect [-1.0, 1.0] |> List.all((s) => clear(ground, 0.0, -14.0, 9.0 * s, -14.0) && clear(ground, 9.0 * s, -14.0, 9.0 * s, 25.4) && clear(ground, 9.0 * s, 25.4, 0.0, 25.4)
   && not clear(ground, 0.0, 0.0, 9.0 * s, 0.0) && not clear(ground, 0.0, 14.0, 9.0 * s, 14.0))
