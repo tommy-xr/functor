@@ -149,7 +149,8 @@ npm run package:app                    # Functor.app</pre>
           <h2>The workbench</h2>
           <p>
             The game fills the window, with everything else floating over it. A rail on the left
-            opens <strong>Files</strong>, <strong>Tasks</strong> and <strong>Devices</strong>;
+            opens <strong>Files</strong>, <strong>Assets</strong>, <strong>Tasks</strong> and
+            <strong>Devices</strong>;
             the conversation with the agent is on the right, and you type to it at the bottom.
             In a narrow window they stack instead.
           </p>
@@ -231,6 +232,15 @@ npm run package:app                    # Functor.app</pre>
             <code>.fun</code>, <code>.funi</code> and <code>.json</code>, and re-read every couple
             of seconds so the agent's edits appear. Edit in your own editor: the game hot-reloads
             on save either way.
+          </p>
+
+          <h3>Assets</h3>
+          <p>
+            <strong>Assets</strong> lists the models, textures and sounds the project's
+            <code>assets.fun</code> names. Click one to put its name in your message, as in
+            &ldquo;play <code>Assets.gunshot</code> on a hit&rdquo;. The list follows the project as it
+            changes. For the first ones, put the files beside the code and ask the agent to import
+            them (<code>functor import</code>).
           </p>
         </section>
 
