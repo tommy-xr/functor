@@ -18,13 +18,11 @@ use crate::{
 
 pub struct ModelPipeline;
 
-impl AssetPipeline<Model> for ModelPipeline {
-    fn process(
-        &self,
-        bytes: Vec<u8>,
-        _asset_cache: &AssetCache,
-        context: crate::asset::AssetPipelineContext,
-    ) -> Model {
+impl ModelPipeline {
+    /// Decode a model; without `images`, its textures are stand-ins (picking
+    /// needs only the triangles, and images take longest).
+    pub(crate) fn decode(&self, bytes: Vec<u8>, images: bool) -> Model {
+        let context = crate::asset::AssetPipelineContext {};
         let cursor = Cursor::new(bytes);
         // Unparseable bytes fall back to the empty model, never a panic:
         // asset hot-reload can catch a file mid-write, and the render thread
@@ -65,6 +63,7 @@ impl AssetPipeline<Model> for ModelPipeline {
         let mut images_data = Vec::new();
         for image in document.images() {
             let data = match image.source() {
+                _ if !images => TextureData::solid_color([255; 4]),
                 ImageSource::View { view, .. } => {
                     // Get data from buffer view
                     let buffer = &buffers_data[view.buffer().index()];
@@ -119,6 +118,17 @@ impl AssetPipeline<Model> for ModelPipeline {
             skeleton,
             animations,
         }
+    }
+}
+
+impl AssetPipeline<Model> for ModelPipeline {
+    fn process(
+        &self,
+        bytes: Vec<u8>,
+        _asset_cache: &AssetCache,
+        _context: crate::asset::AssetPipelineContext,
+    ) -> Model {
+        self.decode(bytes, true)
     }
 
     fn unloaded_asset(&self, _context: crate::asset::AssetPipelineContext) -> Model {
