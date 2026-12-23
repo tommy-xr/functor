@@ -917,10 +917,13 @@ pub enum Pointer {
     /// A surface point: top-left origin, `size` in the same units.
     Screen { at: (f32, f32), size: (f32, f32) },
     /// A headset's controller: its `aim` and the `head` as `Input.snapshot`
-    /// has them, relative to the rig the frame's camera places.
+    /// has them, relative to the rig the frame's camera places. A hand or tool
+    /// the game draws there can be the `hit`, with the target in `behind`.
     Controller {
         aim: TrackingPose,
         head: TrackingPose,
+        /// The camera feed is showing, so a stand-in room isn't drawn.
+        feed_composited: bool,
     },
 }
 
@@ -936,7 +939,7 @@ pub fn pick_json(
 ) -> serde_json::Value {
     let authored: &Camera = &tagged.frame.camera;
     let miss = |error: &str| json!({ "hit": null, "error": error });
-    let (camera, from, ray, near, far) = match pointer {
+    let (camera, from, ray, near, far, feed_composited) = match pointer {
         Pointer::Screen { at, size } => {
             let Some(ray) = authored.to_world_ray(at.0, at.1, size.0, size.1) else {
                 return miss("the point is outside the surface, or the camera is degenerate");
@@ -945,9 +948,13 @@ pub fn pick_json(
             let gaze = (Vector3::from(authored.target) - Vector3::from(authored.eye)).normalize();
             let slant = gaze.dot(Vector3::from(ray.direction)) as f64;
             let (near, far) = (authored.near as f64 / slant, authored.far as f64 / slant);
-            (authored.clone(), authored.eye, ray, near, far)
+            (authored.clone(), authored.eye, ray, near, far, false)
         }
-        Pointer::Controller { aim, head } => {
+        Pointer::Controller {
+            aim,
+            head,
+            feed_composited,
+        } => {
             let rig = TrackingPose::IDENTITY;
             let Some(hand) = authored.map_tracking_pose(rig, aim) else {
                 return miss("the controller's pose is invalid, or the camera is degenerate");
@@ -956,9 +963,19 @@ pub fn pick_json(
                 origin: hand.position,
                 direction: hand.forward,
             };
+            if authored.map_tracking_pose(rig, head).is_none() {
+                return miss("the head's pose is invalid");
+            }
             // Billboards turn to the head. Nothing is too near a hand to touch.
             let viewer = authored.compose_tracked_view(rig, head);
-            (viewer, hand.position, ray, 0.0, authored.far as f64)
+            (
+                viewer,
+                hand.position,
+                ray,
+                0.0,
+                authored.far as f64,
+                feed_composited,
+            )
         }
     };
     let mut walk = Walk {
@@ -978,10 +995,8 @@ pub fn pick_json(
         models: HashMap::new(),
         heightmaps: HashMap::new(),
     };
-    // The room first, as drawn: it keeps what it ties. A headset shows the
-    // real one instead.
-    let headset = matches!(pointer, Pointer::Controller { .. });
-    if let Some(room) = tagged.frame.drawn_stand_in_room(headset) {
+    // The room first, as drawn: it keeps what it ties.
+    if let Some(room) = tagged.frame.drawn_stand_in_room(feed_composited) {
         walk.node(room, &Matrix4::identity());
     }
     walk.node(&tagged.frame.scene, &Matrix4::identity());

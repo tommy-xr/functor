@@ -673,7 +673,15 @@ fn from_headset(scene: &str, aim: TrackingPose, head: TrackingPose) -> Value {
         "let init = 0.0\nlet draw = (m, tts) =>\n  Frame.create(\n    \
 Camera3D.lookAt(Vec3.make(0.0, 1.0, 0.0), Vec3.make(1.0, 1.0, 0.0)),\n    {scene})\n"
     ));
-    pick_with(&project, Pointer::Controller { aim, head })
+    let feed_composited = false;
+    pick_with(
+        &project,
+        Pointer::Controller {
+            aim,
+            head,
+            feed_composited,
+        },
+    )
 }
 
 #[test]
@@ -727,9 +735,46 @@ fn a_controller_meets_a_billboard_turned_to_the_head() {
 }
 
 #[test]
-fn an_invalid_controller_pose_is_an_error() {
-    let aim = TrackingPose::new([0.0; 3], [0.0; 4]);
-    let out = from_headset("Scene.cube()", aim, TrackingPose::IDENTITY);
-    assert_eq!(out["hit"], Value::Null);
-    assert!(out["error"].is_string(), "{out:#}");
+fn an_invalid_controller_or_head_pose_is_an_error() {
+    let (bad, good) = (
+        TrackingPose::new([0.0; 3], [0.0; 4]),
+        TrackingPose::IDENTITY,
+    );
+    for (aim, head) in [(bad, good), (good, bad)] {
+        let out = from_headset("Scene.cube()", aim, head);
+        assert_eq!(out["hit"], Value::Null);
+        assert!(out["error"].is_string(), "{out:#}");
+    }
+}
+
+/// The game's own hand, drawn around the aim pose, doesn't hide the target.
+#[test]
+fn what_a_controller_holds_leaves_the_target_behind_it() {
+    let scene = "Scene.group([\n    \
+Scene.sphere() |> Scene.scale(0.1) |> Scene.translate(Vec3.make(0.0, 1.0, 0.0)),\n    \
+Scene.cube() |> Scene.translate(Vec3.make(5.0, 1.0, 0.0))])";
+    let out = from_headset(scene, TrackingPose::IDENTITY, TrackingPose::IDENTITY);
+    assert_eq!(out["hit"]["shape"], "sphere", "{out:#}");
+    assert_eq!(out["behind"][0]["shape"], "cube", "{out:#}");
+}
+
+/// The stand-in room is there only while the camera feed isn't.
+#[test]
+fn a_controller_meets_the_stand_in_room_only_without_the_feed() {
+    let project = single(
+        "let init = 0.0\nlet draw = (m, tts) =>\n  Frame.create(\n    \
+Camera3D.lookAt(Vec3.make(0.0, 1.0, 0.0), Vec3.make(1.0, 1.0, 0.0)),\n    \
+Scene.sphere() |> Scene.translate(Vec3.make(9.0, 1.0, 0.0)))\n  \
+|> Frame.withPassthrough\n  \
+|> Frame.withStandInRoom(Scene.cube() |> Scene.translate(Vec3.make(5.0, 1.0, 0.0)))\n",
+    );
+    for (feed_composited, shape) in [(false, "cube"), (true, "sphere")] {
+        let (aim, head) = (TrackingPose::IDENTITY, TrackingPose::IDENTITY);
+        let pointer = Pointer::Controller {
+            aim,
+            head,
+            feed_composited,
+        };
+        assert_eq!(pick_with(&project, pointer)["hit"]["shape"], shape);
+    }
 }

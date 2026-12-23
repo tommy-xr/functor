@@ -45,9 +45,15 @@ fn main() {
         None => TrackingPose::IDENTITY,
     };
     let (pointer, tts) = match args.get(1).map(String::as_str) {
+        Some("--controller") if args.len() < 3 => usage(),
         Some("--controller") => {
-            let (aim, head) = (pose(2), pose(3));
-            (Pointer::Controller { aim, head }, number(4, Some(0.0)))
+            // As without a camera feed: a stand-in room is drawn.
+            let pointer = Pointer::Controller {
+                aim: pose(2),
+                head: pose(3),
+                feed_composited: false,
+            };
+            (pointer, number(4, Some(0.0)))
         }
         _ => {
             let at = (number(1, None), number(2, None));
