@@ -422,13 +422,22 @@
     "captureAtFrame": 78
   },
   {
+    "name": "liminal-office-show-homes",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "showHomes.script",
+    "captureAtFrame": 78
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 80
+    "captureAtFrame": 86
   },
   {
     "name": "liminal-office-plaza-night",
