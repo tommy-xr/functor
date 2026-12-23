@@ -1559,7 +1559,7 @@ desktop runtime's --headless/--debug-port path"
         }
         // Desktop-only for now: the headset would pay for an eye readback
         // per streamed frame inside its frame budget.
-        DebugRequest::Stream(response) => {
+        DebugRequest::Stream(_, response) => {
             let _ = response.send(Err(
                 "GET /stream is desktop-only; use POST /capture on the headset".to_string(),
             ));

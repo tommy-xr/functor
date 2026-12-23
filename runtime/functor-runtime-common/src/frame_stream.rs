@@ -1,9 +1,10 @@
 //! `GET /stream`: live JPEG frames of the rendered framebuffer.
 //!
-//! The render loop's only work is a framebuffer readback, and only on a frame
-//! after a client asked for one ([`FrameTap::take_request`]): no client, no
-//! readback. Flipping, downscaling and encoding run on the client's own
-//! connection thread. The tap holds just the latest frame, so a slow client
+//! The render loop's only work is a framebuffer readback, scaled down on the
+//! GPU toward the clients' size ([`FrameTap::readback_size`]), and only on a
+//! frame after a client asked for one ([`FrameTap::take_request`]): no client,
+//! no readback. Flipping, any scaling left and encoding run on the client's
+//! own connection thread. The tap holds just the latest frame, so a slow client
 //! skips frames instead of queueing them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,6 +138,9 @@ pub struct StreamFrame {
     pub captured_ms: f64,
 }
 
+/// A stream's `w` and `h`, either absent.
+type Fit = (Option<u32>, Option<u32>);
+
 /// The render loop's side of every open stream: a request flag and a
 /// latest-wins slot.
 #[derive(Default)]
@@ -144,6 +148,8 @@ pub struct FrameTap {
     requested: AtomicBool,
     latest: Mutex<(u64, Option<Arc<StreamFrame>>)>,
     published: Condvar,
+    /// The size each open stream's frames fit in ([`FrameTapOwner::join`]).
+    fits: Mutex<Vec<Fit>>,
     /// Set when the render loop drops its [`FrameTapOwner`]: no frame will
     /// come, however many clients still hold the tap.
     closed: AtomicBool,
@@ -155,9 +161,16 @@ pub struct FrameTap {
 pub struct FrameTapOwner(Arc<FrameTap>);
 
 impl FrameTapOwner {
-    /// A client's handle on the tap.
-    pub fn share(&self) -> Arc<FrameTap> {
-        self.0.clone()
+    /// A new client. On the render loop, so no frame is read back between its
+    /// size counting and `joined_at`.
+    pub fn join(&self, params: &StreamParams) -> StreamClient {
+        let fit = (params.max_width, params.max_height);
+        self.0.fits.lock().unwrap().push(fit);
+        StreamClient {
+            tap: self.0.clone(),
+            fit,
+            joined_at: self.0.latest.lock().unwrap().0,
+        }
     }
 
     /// Whether only the owner holds the tap: every client has left.
@@ -183,10 +196,55 @@ impl Drop for FrameTapOwner {
     }
 }
 
+/// One open stream's hold on a [`FrameTap`]: its frames' size counts in
+/// [`FrameTap::readback_size`] until it drops.
+pub struct StreamClient {
+    tap: Arc<FrameTap>,
+    fit: Fit,
+    /// The last frame published before it joined, which may be too small.
+    pub joined_at: u64,
+}
+
+impl std::ops::Deref for StreamClient {
+    type Target = FrameTap;
+
+    fn deref(&self) -> &FrameTap {
+        &self.tap
+    }
+}
+
+impl Drop for StreamClient {
+    fn drop(&mut self) {
+        let mut fits = self.tap.fits.lock().unwrap();
+        if let Some(at) = fits.iter().position(|fit| *fit == self.fit) {
+            fits.swap_remove(at);
+        }
+    }
+}
+
 impl FrameTap {
+    /// The clients that have joined and not left.
+    #[cfg(test)]
+    pub fn streams(&self) -> usize {
+        self.fits.lock().unwrap().len()
+    }
+
     /// Client side: whether the render loop is gone (see [`FrameTapOwner`]).
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
+    }
+
+    /// Render side: the size to read a `width` × `height` frame back at, so
+    /// it still covers every client's. At least half of each side, as far as
+    /// a GPU's linear filter shrinks without skipping pixels; [`encode_jpeg`]
+    /// does the rest.
+    pub fn readback_size(&self, width: u32, height: u32) -> (u32, u32) {
+        let fits = self.fits.lock().unwrap();
+        let (w, h) = fits
+            .iter()
+            .map(|(max_width, max_height)| fit_within(width, height, *max_width, *max_height))
+            .fold((0, 0), |(w, h), fit| (w.max(fit.0), h.max(fit.1)));
+        (w.max(width.div_ceil(2)), h.max(height.div_ceil(2)))
     }
 
     /// Render side, once per frame: whether to read this frame back. Clears
@@ -362,6 +420,23 @@ mod tests {
     }
 
     #[test]
+    fn frames_are_read_back_at_the_largest_clients_size() {
+        let tap = FrameTapOwner::default();
+        let _wide = tap.join(&parse_query("w=2000&h=1000").unwrap());
+        assert_eq!(tap.readback_size(2880, 1800), (1600, 1000));
+        // Never up, and never under half: the rest is `encode_jpeg`'s.
+        assert_eq!(tap.readback_size(1000, 500), (1000, 500));
+        assert_eq!(tap.readback_size(8000, 4001), (4000, 2001));
+        // A smaller client joins, then one that wants every pixel, until it leaves.
+        let _small = tap.join(&parse_query("w=320").unwrap());
+        assert_eq!(tap.readback_size(2880, 1800), (1600, 1000));
+        let whole = tap.join(&StreamParams::default());
+        assert_eq!(tap.readback_size(2880, 1800), (2880, 1800));
+        drop(whole);
+        assert_eq!(tap.readback_size(2880, 1800), (1600, 1000));
+    }
+
+    #[test]
     fn fit_scales_down_to_the_tighter_bound_and_never_up() {
         assert_eq!(fit_within(2560, 1440, None, None), (2560, 1440));
         assert_eq!(fit_within(2560, 1440, Some(1280), None), (1280, 720));
@@ -468,7 +543,7 @@ X-Rendered-Frame: 42\r\nX-Capture-Ms: 1700000000123.4\r\n\r\nJPEG\r\n"
         let owner = FrameTapOwner::default();
         let clients: Vec<_> = (0..2)
             .map(|_| {
-                let tap = owner.share();
+                let tap = owner.join(&StreamParams::default());
                 std::thread::spawn(move || {
                     let started = std::time::Instant::now();
                     while !tap.is_closed() {

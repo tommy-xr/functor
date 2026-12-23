@@ -1875,7 +1875,10 @@ pub enum DebugRequest {
     Capture(Sender<Result<Vec<u8>, CaptureError>>),
     /// `GET /stream`: the render loop's frame tap, which reads back a frame
     /// whenever a client requests one. `Err` (503) without a framebuffer.
-    Stream(Sender<Result<std::sync::Arc<crate::frame_stream::FrameTap>, String>>),
+    Stream(
+        crate::frame_stream::StreamParams,
+        Sender<Result<crate::frame_stream::StreamClient, String>>,
+    ),
     /// `GET /state`; `false` (`?model=0`) leaves the model out.
     State(bool, Sender<RuntimeState>),
     Scene(Sender<String>),
