@@ -73,12 +73,21 @@ async function run(browser, width, height) {
     }
     await expect(pane.getByRole("alert")).toHaveText("The game has not started: play to the moment first.");
 
-    // Right held through 20 s of play, still held at the moment saved.
-    await post("/input", { type: "key", key: "right", down: true });
-    await post("/time", { type: "advance", dts: 1 / 60, frames: 1200 });
-    await expect.poll(async () => (await get()).frame, { timeout: 60_000 }).toBe(1200);
+    const key = (key, down) => post("/input", { type: "key", key, down });
+    /** Plays on to `frame`, and stops there. */
+    const play = async (frame) => {
+      await post("/time", { type: "advance", dts: 1 / 60, frames: frame - (await get()).frame });
+      await expect.poll(async () => (await get()).frame, { timeout: 60_000 }).toBe(frame);
+    };
+    // 20 s of play, mid-run at the end: right is still held at the moment saved.
+    await key("right", true);
+    await play(1180); // Fell in the chasm on the way, and started over.
+    await key("right", false);
+    await key("right", true);
+    await play(1200);
     const first = await settled();
     expect(first.clock.recorded.oldest, "the game no longer holds the start").toBeGreaterThan(1);
+    expect(first.model.x, "ran right from the start, -6").toBeGreaterThan(-4);
     await save.click();
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toContainText("Scene 10:20 in, saved just now");
@@ -87,13 +96,15 @@ async function run(browser, width, height) {
     // Started from, on code edited since: the same state, and nothing held.
     appendFileSync(join(dir, "game.fun"), "\nlet unused = 1.0\n");
     const again = await open("Scene 1");
-    expect({ frame: again.frame, model: again.model }).toEqual({ frame: 1200, model: first.model });
+    expect({ frame: again.frame, model: again.model }).toEqual({ frame: 1200, model: { ...first.model, rightHeld: false } });
     expect(first.input.held_keys).toEqual(["Right"]);
     expect(again.input.held_keys).toEqual([]);
 
     // Played on from there, that is a scene too.
-    await post("/time", { type: "advance", dts: 1 / 60, frames: 60 });
-    await expect.poll(async () => (await get()).frame).toBe(1260);
+    await key("left", true);
+    await play(1210);
+    await key("left", false);
+    await play(1260);
     const second = await settled();
     await save.click();
     await expect(cards).toHaveCount(2);
