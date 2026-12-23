@@ -4,7 +4,7 @@
 use cgmath::{InnerSpace, Matrix3, Matrix4, SquareMatrix, Vector3};
 
 use super::{instancing::expand_instanced, MaterialDescription, ModelHandle, Scene3D, SceneObject, Shape, TextureDescription};
-use crate::color_space::srgb_to_linear;
+use crate::color_space::srgb_to_linear3;
 use crate::geometry::{cube_mesh_data, cylinder_mesh_data, plane_mesh_data, quad_mesh_data, sphere_mesh_data};
 use crate::math::normal_matrix;
 use crate::model::{GroupSource, ModelSource};
@@ -146,7 +146,7 @@ fn paint_of(material: &MaterialDescription) -> Result<Paint, String> {
         }
         Ok(Paint {
             surface: Surface { texture: texture.clone(), unlit, emissive: 0.0 },
-            color: [0, 1, 2].map(|k| srgb_to_linear(color[k])),
+            color: srgb_to_linear3([color[0], color[1], color[2]]),
             tile,
         })
     };
@@ -171,12 +171,13 @@ fn paint_of(material: &MaterialDescription) -> Result<Paint, String> {
 }
 
 /// `p` along the two axes a world-tiled texture lies in on a face with
-/// normal `n`: lit_material.rs's `worldAxes`.
+/// normal `n`: lit_material.rs's `worldAxes`. A face within a hair of 45°
+/// takes the later axis, so a quad's two triangles agree.
 fn world_axes(p: Vector3<f32>, n: Vector3<f32>) -> [f32; 2] {
     let a = n.map(f32::abs);
-    if a.y > a.x.max(a.z) {
+    if a.y > a.x.max(a.z) * 1.001 {
         [if n.y > 0.0 { p.x } else { -p.x }, p.z]
-    } else if a.x > a.z {
+    } else if a.x > a.z * 1.001 {
         [if n.x > 0.0 { -p.z } else { p.z }, -p.y]
     } else {
         [if n.z > 0.0 { p.x } else { -p.x }, -p.y]
@@ -213,11 +214,14 @@ fn add(vertices: &[VertexPositionTexture], indices: &[u32], world: &Matrix4<f32>
         triangles.extend(corners.map(|t| t.map(|i| i + base)));
         return;
     };
-    // The texture's axes follow each triangle's shading normal (the live shader
-    // picks them per pixel), so corners aren't shared.
+    // The texture's axes follow each triangle's face, on the side its shading
+    // normals point (the live shader picks them per pixel), so corners aren't
+    // shared.
     for t in corners {
-        let [a, b, c] = t.map(|i| Vector3::from(placed[i as usize].normal));
-        let facing = a + b + c;
+        let [a, b, c] = t.map(|i| Vector3::from(placed[i as usize].position));
+        let [na, nb, nc] = t.map(|i| Vector3::from(placed[i as usize].normal));
+        let face = (b - a).cross(c - a);
+        let facing = if face.dot(na + nb + nc) < 0.0 { -face } else { face };
         let first = to.len() as u32;
         to.extend(t.map(|i| {
             let v = placed[i as usize];
@@ -260,6 +264,7 @@ fn add_model(source: &ModelSource, world: &Matrix4<f32>, out: &mut Merged) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color_space::srgb_to_linear;
     use crate::scene3d::{InstanceData, MeshData};
     use cgmath::{vec4, SquareMatrix};
 
@@ -353,6 +358,31 @@ mod tests {
         // A plane's normal is +Y whatever its winding: u runs along +x.
         let s = merge(&node(SceneObject::Material(material(), vec![node(SceneObject::Geometry(Shape::Plane))]))).unwrap();
         assert!(s.positions.iter().zip(&s.uvs).all(|(p, uv)| *uv == [p[0] / 2.0, p[2] / 2.0]));
+    }
+
+    #[test]
+    fn a_curved_sides_quads_keep_one_axis() {
+        let material = MaterialDescription::Lit {
+            color: vec4(1.0, 1.0, 1.0, 1.0),
+            texture: Some(TextureDescription::File("wall.png".into())),
+            normal_map: None,
+            world_tile: Some(1.0),
+            glow: 0.0,
+        };
+        let s = merge(&at(Matrix4::from_scale(3.0), node(SceneObject::Material(material, vec![node(SceneObject::Geometry(Shape::Cylinder))])))).unwrap();
+        // u follows ±z or ±x; by where a side triangle sits, never both.
+        let mut axes = std::collections::HashMap::new();
+        for t in &s.triangles {
+            let p = t.map(|i| Vector3::from(s.positions[i as usize]));
+            if (p[1] - p[0]).cross(p[2] - p[0]).normalize().y.abs() > 0.5 {
+                continue;
+            }
+            let by_x = t.iter().zip(&p).all(|(&i, p)| (s.uvs[i as usize][0].abs() - p.x.abs()).abs() < 1e-4);
+            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize();
+            let side = ((n.x * 100.0).round() as i32, (n.z * 100.0).round() as i32);
+            assert_eq!(*axes.entry(side).or_insert(by_x), by_x, "side {side:?}");
+        }
+        assert!(axes.values().any(|&x| x) && axes.values().any(|&x| !x));
     }
 
     #[test]

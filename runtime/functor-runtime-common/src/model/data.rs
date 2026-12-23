@@ -133,9 +133,7 @@ impl StaticMesh {
     pub(crate) fn draw_range(&self, gl: &glow::Context, first: i32, count: i32) {
         match self {
             StaticMesh::Plain(mesh) => {
-                // White, per draw (see `pin_white_vertex_color`).
-                use glow::HasContext;
-                unsafe { gl.vertex_attrib_4_f32(STATIC_COLOR_LOCATION, 1.0, 1.0, 1.0, 1.0) };
+                crate::render::pin_white_vertex_color(gl, STATIC_COLOR_LOCATION);
                 mesh.draw_range(gl, first, count)
             }
             StaticMesh::Colored(mesh) => mesh.draw_range(gl, first, count),

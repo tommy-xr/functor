@@ -285,7 +285,7 @@ impl Material for LitMaterial {
                 LightingUniforms::bind_shadow_map(ctx);
                 // Per draw: a translucent subtree switches the alpha mode.
                 uniforms.output.set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
-                crate::render::pin_white_vertex_color(ctx.gl);
+                crate::render::pin_white_vertex_color(ctx.gl, crate::render::VERTEX_COLOR_LOCATION);
             }
         }
 

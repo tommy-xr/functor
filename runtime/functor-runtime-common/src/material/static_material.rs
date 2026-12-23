@@ -31,7 +31,7 @@ const VERTEX_SHADER_SOURCE: &str = r#"
         uniform mat4 view;
         uniform mat4 projection;
 
-        out vec2 texCoord;
+        out highp vec2 texCoord; // merged world tiles run to many repeats
         out vec2 lightmapCoord;
         out vec3 vertexColor;
         out vec3 worldNormal;
@@ -53,7 +53,7 @@ const VERTEX_SHADER_SOURCE: &str = r#"
 const FRAGMENT_SHADER_SOURCE: &str = r#"
         out vec4 fragColor;
 
-        in vec2 texCoord;
+        in highp vec2 texCoord;
         in vec2 lightmapCoord;
         in vec3 vertexColor;
         in vec3 worldNormal;

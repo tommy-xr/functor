@@ -238,6 +238,7 @@ fn arm() -> ModelSource {
         normals: vec![[0.0, 0.0, -1.0]; 4],
         uvs: vec![],
         uvs2: vec![],
+        colors: vec![],
         joints: vec![[0, 0, 0, 0], [0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]],
         weights: vec![[1.0, 0.0, 0.0, 0.0]; 4],
         triangles: vec![[0, 2, 1], [0, 3, 2]],
