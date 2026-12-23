@@ -23,6 +23,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { encodePng } from "../../scripts/png.mjs";
+import { fromPaving, grader, layRoads, leans } from "./islandRoads.mjs";
 
 // A/B presets: how much of the island is mountain, and how high it goes.
 // `cover` shifts the region mask (plains < hills < mountains), `peak` scales
@@ -241,7 +242,7 @@ const PAD_Y = decode(PAD_LEVEL);
 // The ground, in the terrain's space: the island, held in [pad, pad + CAP)
 // out to BAND (a soft floor and cap: no kinks), then flattened onto the pad
 // through the ramp.
-export const ground = (x, z) => {
+const natural = (x, z) => {
   const d = fromPad(x, z);
   const h = island(x, z);
   if (d >= BAND + BLEND) return h;
@@ -250,6 +251,13 @@ export const ground = (x, z) => {
   const held = PAD_Y + (CAP * above) / (above + CAP);
   const near = lerp(held, h, smoothstep(BAND, BAND + BLEND, d));
   return lerp(PAD_Y, near, smoothstep(0, RAMP, d));
+};
+// The same with the roads graded into it (islandRoads.mjs). Everything else is
+// placed before they are laid; imported, they are the committed ones.
+let graded = null;
+export const ground = (x, z) => {
+  if (!graded && !RUN) graded = grader(committedRoads());
+  return graded ? graded(x, z, natural(x, z)) : natural(x, z);
 };
 // The terrain's space from the block's.
 export const toTerrain = (x, z) => [x - CENTRE.x, z - CENTRE.z];
@@ -709,6 +717,74 @@ const parkWeights = (parks, x, z) => {
   return [lawn, paved];
 };
 
+// ---- The roads -------------------------------------------------------------------
+//
+// Laid last, round everything: islandRoads.mjs routes them, and the ground is
+// graded to them. The loop goes by these: a site's front, or a place in the block's space.
+const LOOP = ["gas", "motel", "freeway", "pyramid", [540, 250], [590, 600], [380, 900], [60, 1060], [-260, 930], [-425, 690], [-700, 180], [-560, -20], "drive"];
+// How near a road's middle is routed to a site's plot, a pylon or the pad, and to a
+// tree or rock. (Smoothing cuts its corners, so `placeRoads` checks what it moves.)
+// Six empty lots round a turning circle `bulb` in radius, left towards (ox, oz).
+const COURT = { x: -240, z: 750, ox: -0.11, oz: 0.99, bulb: 11 };
+const ROAD_CLEAR = 14;
+const ROAD_PROP_CLEAR = 19;
+const ROAD_GRADE = 0.12;
+const ROAD_TURN = Math.PI / 9; // from one point to the next, 4 m on
+const placeRoads = (props, parks, pylons) => {
+  const plots = [...parks.sites, ...parks.parks];
+  const grown = [...props.trees, ...props.rocks];
+  const things = [...pylons, ...E2E_SPOTS.map(([x, z]) => ({ x: x - CENTRE.x, z: z - CENTRE.z }))];
+  const gates = plots.map((p) => {
+    const before = (d) => { const [x, z] = turn(p.yaw, 0, -p.d / 2 - d); return [p.x + x, p.z + z]; };
+    // Straight out, or slantwise if something stands there; the loop goes by farther off.
+    const lead = [0, 13, -13].map((a) => { const [x, z] = turn(p.yaw, a, -p.d / 2 - (a ? 13 : 18)); return [p.x + x, p.z + z]; });
+    const out = lead.find(([x, z]) => apart(things, x, z, 11));
+    if (!out) throw new Error(`no way out of ${p.name}`);
+    return { name: p.name.replace("island-", ""), at: before(0), out, by: before(34) };
+  });
+  // The four streets, out to the pad's edge: the loop's two ends, then the others.
+  const middle = -Number(line(source("block.fun"), /^let streetWidth = (-?[\d.]+)$/m)) / 2;
+  const ends = [[PAD.x1, middle, 1, 0], [PAD.x0, middle, -1, 0], [middle, PAD.z1, 0, 1], [middle, PAD.z0, 0, -1]]
+    .map(([x, z, ox, oz]) => ({ at: toTerrain(x, z), out: toTerrain(x + 22 * ox, z + 22 * oz) }));
+  const shut = (x, z) => natural(x, z) < 4 || fromPad(x, z) < ROAD_CLEAR || !plots.every((p) => outside(p, x, z) >= ROAD_CLEAR) || !apart(things, x, z, ROAD_CLEAR) || !apart(grown, x, z, ROAD_PROP_CLEAR);
+  const court = { at: toTerrain(COURT.x, COURT.z), out: toTerrain(COURT.x + 24 * COURT.ox, COURT.z + 24 * COURT.oz), bulb: COURT.bulb };
+  // Nothing in its lots, or in sight past them.
+  if (!plots.every((p) => outside(p, ...court.at) >= 80) || !apart([...things, ...grown], ...court.at, 40)) throw new Error("the court isn't clear");
+  const roads = layRoads({ ground: natural, shut, ends, gates, court, loop: LOOP.map((s) => (Array.isArray(s) ? toTerrain(...s) : s)) });
+  // Nothing already placed may stand on one,
+  const off = fromPaving(roads);
+  for (const [list, room] of [[pylons, TOWER / 2 + 1], [grown, 3], [things.slice(pylons.length), 2]]) for (const p of list) {
+    if (off(p.x, p.z) < room) throw new Error(`a road runs into what stands at (${p.x + CENTRE.x}, ${p.z + CENTRE.z})`);
+  }
+  // or have the ground moved from under it.
+  const after = grader(roads);
+  const moved = (points) => Math.max(...points.map(([x, z]) => Math.abs(after(x, z, natural(x, z)) - natural(x, z))));
+  const worst = moved(grown.map((p) => [p.x, p.z]));
+  if (worst > 0.03) throw new Error(`a road moves the ground ${worst.toFixed(2)} m under a tree or rock`);
+  for (const p of plots) {
+    const by = moved(siteSamples(p, 0));
+    if (by > 0.15) throw new Error(`a road moves the ground ${by.toFixed(2)} m under ${p.name}`);
+  }
+  for (const r of roads) for (const [k, p] of r.ps.slice(1).entries()) {
+    const q = r.ps[k];
+    if (Math.abs(p[1] - q[1]) > ROAD_GRADE * Math.hypot(p[0] - q[0], p[2] - q[2])) throw new Error(`the road "${r.name}" is over ${100 * ROAD_GRADE}% steep at (${p[0] + CENTRE.x}, ${p[2] + CENTRE.z})`);
+  }
+  for (const r of roads) for (const [k, b] of r.ps.slice(1, -1).entries()) {
+    const [a, c] = [r.ps[k], r.ps[k + 2]];
+    const turned = Math.abs(Math.atan2((b[0] - a[0]) * (c[2] - b[2]) - (b[2] - a[2]) * (c[0] - b[0]), (b[0] - a[0]) * (c[0] - b[0]) + (b[2] - a[2]) * (c[2] - b[2])));
+    if (turned > ROAD_TURN) throw new Error(`the road "${r.name}" turns ${Math.round((turned * 180) / Math.PI)}° at once at (${b[0] + CENTRE.x}, ${b[2] + CENTRE.z})`);
+  }
+  return roads;
+};
+// islandLayout.fun's, back in the terrain's space.
+const committedRoads = () => {
+  const rows = [...source("islandLayout.fun").matchAll(/^  \{ name: "([\w-]+)", half: ([\d.]+), bulb: ([\d.]+), leans: \[.*\], points: \[(.*)\] \},$/gm)];
+  if (rows.length !== source("islandLayout.fun").split("\nlet roads = [")[1].split("\n]")[0].trim().split("\n").length) throw new Error("can't read islandLayout.fun's roads");
+  return rows.map(([, name, half, bulb, points]) => ({
+    name, half: Number(half), bulb: Number(bulb), ps: [...points.matchAll(/v\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)/g)].map(([, x, y, z]) => [x - CENTRE.x, Number(y), z - CENTRE.z]),
+  }));
+};
+
 // ---- Colormaps -------------------------------------------------------------------
 //
 // `Terrain.colormap`'s day and night maps and `Terrain.normalMap`'s normals,
@@ -866,9 +942,9 @@ const ASPHALT = 3;
 const BARE = -1;
 
 // The biome's albedo (linear) and material weights at a texel, from the ground there: `part` is
-// `islandAt`'s, `track` the distance to the nearest dirt track, the last
-// the parks' (lawn, paved) weights.
-const albedoAt = (b, x, z, h, grade, part, track, [lawn, paved]) => {
+// `islandAt`'s, `track` the distance to the nearest dirt track, then
+// the parks' (lawn, paved) weights, and how far it is past a road's paving.
+const albedoAt = (b, x, z, h, grade, part, track, [lawn, paved], road) => {
   const pad = fromPad(x, z);
   // Macro variation: broad patches of lusher and drier ground, finer mottling.
   const macro = 0.5 + fbm(x / 160 + 41.3, z / 160 - 12.9, 3);
@@ -891,9 +967,9 @@ const albedoAt = (b, x, z, h, grade, part, track, [lawn, paved]) => {
   const beach = (1 - smoothstep(18, 45, part.s + 30 * mottle)) * (1 - smoothstep(2, 5, h));
   cover(mix3(b.wet, b.sand, smoothstep(0.1, 1.2, h)), b.sandIsGround ? GROUND : BARE, beach);
   // The town: dirt around the pad and along the tracks, the road on it.
-  const dirt = Math.max(1 - smoothstep(4, 18 + 10 * (mottle + 0.5), pad), 1 - smoothstep(1.4, 3 + 2 * mottle, track));
+  const dirt = Math.max(1 - smoothstep(4, 18 + 10 * (mottle + 0.5), pad), 1 - smoothstep(1.4, 3 + 2 * mottle, track), 1 - smoothstep(1, 3.5 + 2 * mottle, road));
   cover(b.dirt, DIRT, dirt);
-  cover(b.road, ASPHALT, 1 - smoothstep(0, 2, pad));
+  cover(b.road, ASPHALT, Math.max(1 - smoothstep(0, 2, pad), 1 - smoothstep(-0.8, 0.8, road)));
   // The parks: mown lawn, the plaza's paving.
   cover(b.lawn, GROUND, lawn);
   cover(b.road, BARE, paved);
@@ -904,7 +980,7 @@ const albedoAt = (b, x, z, h, grade, part, track, [lawn, paved]) => {
 // Each biome's day and night maps (sRGB RGB8), its splat map (RGBA8) and the normal map
 // (terrain-local, xyz × 0.5 + 0.5, as `Terrain.normalMap` reads it). The
 // light at a texel is the same for every biome; only the albedo differs.
-const paint = (biomes, props, lights, parks) => {
+const paint = (biomes, props, lights, parks, roads) => {
   const maps = biomes.map((name) => ({ name, b: BIOMES[name], day: Buffer.alloc(COLORMAP * COLORMAP * 3), night: Buffer.alloc(COLORMAP * COLORMAP * 3), splat: Buffer.alloc(COLORMAP * COLORMAP * 4) }));
   const normals = Buffer.alloc(COLORMAP * COLORMAP * 3);
   const sky = ["day", "night"].map((k) => ({
@@ -917,6 +993,7 @@ const paint = (biomes, props, lights, parks) => {
   const paths = tracks(props.groves);
   const shade = propShade(props);
   const glowAt = propGlow(props);
+  const toRoad = fromPaving(roads);
   for (let j = 0; j < COLORMAP; j += 1) {
     for (let i = 0; i < COLORMAP; i += 1) {
       const [si, sj] = [2 * i + 1, 2 * j + 1];
@@ -929,6 +1006,7 @@ const paint = (biomes, props, lights, parks) => {
       for (const p of paths) for (let k = 0; k + 1 < p.length; k += 1) track = Math.min(track, toSegment(x, z, p[k], p[k + 1]));
       const part = islandAt(x, z);
       const park = parkWeights(parks, x, z);
+      const road = toRoad(x, z);
       const occlusion = horizon(si, sj, h) * shade[j * COLORMAP + i];
       const [dayLight, nightLight] = sky.map((l) => {
         const ndl = Math.max(0, n[0] * l.toward[0] + n[1] * l.toward[1] + n[2] * l.toward[2]);
@@ -944,8 +1022,8 @@ const paint = (biomes, props, lights, parks) => {
       }
       const o = (j * COLORMAP + i) * 3;
       for (const m of maps) {
-        const { albedo, splat } = albedoAt(m.b, x, z, h, Math.hypot(dx, dz), part, track, park);
-        const g = m.b.glow ? glowAt(x, z, h, park) : 0;
+        const { albedo, splat } = albedoAt(m.b, x, z, h, Math.hypot(dx, dz), part, track, park, road);
+        const g = m.b.glow ? glowAt(x, z, h, park) * smoothstep(-1, 2, road) : 0;
         for (let c = 0; c < 3; c += 1) {
           const glow = g && g * toLinear(m.b.glow[c]);
           m.day[o + c] = Math.round(clamp(toSrgb(albedo[c] * dayLight[c] + 0.3 * glow), 0, 1) * 255);
@@ -974,14 +1052,16 @@ const num = (v, digits = 3) => {
 const lampRows = (lights) => lights.map((l) => `  { x: ${num(l.x)}, y: ${num(l.y)}, z: ${num(l.z)}, r: ${num(l.r)}, g: ${num(l.g)}, b: ${num(l.b)}, intensity: ${num(l.intensity)}, range: ${num(l.range)} },`).join("\n");
 
 const main = () => {
-  generate();
-  const s = survey();
   const props = placeProps();
-  checkProps(props);
   const lights = streetLights();
   const parks = placeParks(props, { ...parkSpec(), ...Object.fromEntries(SITES.map((s) => [s.kind, siteSpec(s)])) });
   const sky = placeSky();
   const power = placeLine(props, [...parks.parks, ...parks.sites]);
+  const roads = placeRoads(props, parks, power.pylons);
+  graded = grader(roads);
+  generate();
+  const s = survey();
+  checkProps(props);
   const pixels = Buffer.alloc(SAMPLES * SAMPLES * 2);
   levels.forEach((l, k) => pixels.writeUInt16BE(l, k * 2));
   const png = encodePng(SAMPLES, SAMPLES, 16, 0, pixels);
@@ -1059,6 +1139,15 @@ let stoneLamp =${lampRows([power.lamp]).slice(1, -1)}
 let sky = [
 ${sky.map((p) => `  { x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, size: ${num(p.size)}, yaw: ${num(p.yaw)}, spin: ${num(p.spin)}, phase: ${num(p.phase)} },`).join("\n")}
 ]
+// The roads (highways.fun), each as the middle of its paving, \`half\` its half
+// width, and its first point the middle of a turning circle \`bulb\` in radius (0 if none): the loop from the town's east side to its west, a way to each street,
+// site and park. The ground is graded to them; \`leans\` is where it isn't level with
+// one: a point's number (of twice as many, one more between each two), and how far
+// over it the ground is at five places across, from its left.
+let v = Vec3.make
+let roads = [
+${roads.map((r) => `  { name: "${r.name}", half: ${num(r.half)}, bulb: ${num(r.bulb)}, leans: [${leans(r, ground).map((l) => `[${l.map((v) => num(v)).join(", ")}]`).join(", ")}], points: [${r.ps.map(([x, y, z]) => `v(${num(x + CENTRE.x, 2)}, ${num(y)}, ${num(z + CENTRE.z, 2)})`).join(", ")}] },`).join("\n")}
+]
 let light = {
 ${["day", "night"].map((k) => {
     const { ambient: a, sun: c, intensity, direction: d } = LIGHT[k];
@@ -1069,7 +1158,7 @@ ${["day", "night"].map((k) => {
 `;
   writeFileSync(fileURLToPath(new URL("islandLayout.fun", import.meta.url)), fun);
 
-  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps.filter((l) => !l.indoors), ...parks.liveLamps, power.lamp], parks.parks);
+  const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps, ...parks.siteLamps.filter((l) => !l.indoors), ...parks.liveLamps, power.lamp], parks.parks, roads);
   const sizes = [...maps.flatMap((m) => [[`island-${m.name}-day.png`, m.day], [`island-${m.name}-night.png`, m.night], [`island-${m.name}-splat.png`, m.splat, 6]]), ["island-normal.png", normals]]
     .map(([name, pixels, type = 2]) => {
       const bytes = encodePng(COLORMAP, COLORMAP, 8, type, pixels);

@@ -589,6 +589,7 @@ let draw = (model, tts: float) =>
   let scene = if model.island
     then Scene.group([Roads.paintAt(model.town), buildings, parkScene, siteScene, if crystals(model) then Scene.group([Scene.memo("island-crystals", model.props, Crystals.scene), if Island.onPad(Vec3.x(eye), Vec3.z(eye)) then Scene.group([]) else Crystals.motes(eye, tts)])
                       else Scene.memo("island-props", model.props, Island.propsScene),
+                      Highways.sceneAt(eye),
                       Sky.scene(eye, far, tts),
                       Scene.memo("island-ground", { biome: model.biome, night: 1.0 - daylight }, Island.ground), Archetypes.resident, Glass.resident])
     else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, siteScene, Archetypes.resident, Glass.resident]) in
