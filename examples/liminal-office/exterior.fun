@@ -148,7 +148,8 @@ type Grid = { night: Scene.t, day: Scene.t }
 // `streetBoxes`), `extraSkinned` (among `skinned`) and `beaconBoxes` (red)
 // are an archetype's own, on top of the kit's, and kept on shells, whose
 // massing is `wall`, its walls up to `wallTop`; `siding` colours a shell's
-// canopy, `slopes` (a house's roofs) are tilted boxes in a finish, and
+// canopy, `slopes` (a house's roofs) are tilted boxes in a finish, a shell's
+// `shellSlopes`, and
 // `shellTrim` draws on shells only. `lobbyLight` is where the lobby's
 // light spills out.
 // `dressing` (signs and window dressing, streetscape.fun) draws on the
@@ -179,6 +180,7 @@ type Street = {
   extraSkinned: List<(Box, Finishes.Surface)>,
   siding: Color.t,
   slopes: List<(Slope, Finishes.Surface)>,
+  shellSlopes: List<(Slope, Finishes.Surface)>,
   shellTrim: List<(Box, Finishes.Surface)>,
   wallTop: float,
   dressing: Grid,
@@ -228,7 +230,7 @@ let streetWith = (l: Layout, wall: Finishes.Surface): Street =>
     // Inside the entrance, at head height.
     lobbyLight: (let e = entranceOf(l) in v((e.lo + e.hi) / 2.0, 2.0, l.footprint.z0 + 0.9)),
     extraBoxes: [], beaconBoxes: [], grid: Option.None,
-    wall: wall, skinned: skinned, extraSkinned: [], siding: concrete, slopes: [], shellTrim: [], wallTop: l.facadeHeight,
+    wall: wall, skinned: skinned, extraSkinned: [], siding: concrete, slopes: [], shellSlopes: [], shellTrim: [], wallTop: l.facadeHeight,
     dressing: { night: Scene.group([]), day: Scene.group([]) } }
 
 // The building's street side, in its own space, with the neon and the lamp

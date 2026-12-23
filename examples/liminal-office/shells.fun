@@ -86,7 +86,7 @@ let shellOf = (a: Archetypes.Archetype): Shell =>
       s.extraSkinned,
       s.shellTrim,
     ]),
-    slopes: s.slopes }
+    slopes: s.shellSlopes }
 
 // Every archetype's shell, by name, built once.
 let shells: Map<string, Shell> = Map.fromList(Archetypes.all |> List.map((a) => (a.name, shellOf(a))))
