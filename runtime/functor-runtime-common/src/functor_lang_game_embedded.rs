@@ -190,9 +190,9 @@ pub struct FunctorLangEmbeddedGame {
     /// The last successfully drawn frame, kept so a bad draw shows the last
     /// good picture instead of a blank.
     last_frame: Frame,
-    /// The time and alpha the last frame drew at, for
-    /// [`GameProducer::pick_source`]. `None` until this model has drawn.
-    drawn_at: Option<(f64, f32)>,
+    /// What `last_frame` was drawn from, for [`GameProducer::pick_source`].
+    /// `None` once a reload, reset, seek or rewind replaced it.
+    drawn: Option<Drawn>,
     /// Per-frame error reporting (dedupe + `log` sink + single-source span
     /// rendering) — shared with the other producers
     /// (`functor_lang_producer::Reporter`).
@@ -235,6 +235,15 @@ pub struct FunctorLangEmbeddedGame {
     /// Whether a heavy reload runs on the loader while the program plays
     /// (an interactive shell); else it runs here.
     background: bool,
+}
+
+/// What a frame was drawn from: what comes after it may change the live model.
+struct Drawn {
+    model: Value,
+    tts: f64,
+    alpha: f32,
+    /// The state frame it showed.
+    frame: u64,
 }
 
 /// A successfully loaded, contract-validated game module (the desktop
@@ -629,7 +638,7 @@ impl FunctorLangEmbeddedGame {
             webview_handlers: Vec::new(),
             options: ShellOptions::new(loaded.config, loaded.settings),
             last_frame: empty_frame(),
-            drawn_at: None,
+            drawn: None,
             platform,
             loader: Default::default(),
             loading: None,
@@ -702,6 +711,7 @@ impl FunctorLangEmbeddedGame {
         journal_swap(); // discard any partial current-frame journal
         self.reporter
             .set_source(SpanSource::Project(loaded.sources));
+        self.drawn = None;
         self.names = loaded.names;
         self.module = loaded.module;
         self.session = loaded.session;
@@ -841,7 +851,7 @@ impl FunctorLangEmbeddedGame {
         self.recorder.set_job_program(job_program);
         self.next.clear();
         self.last_frame = empty_frame();
-        self.drawn_at = None;
+        self.drawn = None;
         self.reporter.reset();
         self.reporter.forget_invariant();
         // A reset is a cold start: the model is `init` again and the world was
@@ -1173,7 +1183,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             // keep — report it honestly as empty invocations.
             self.last_frame_journal.clear();
             self.cached_trace = None;
-            self.drawn_at = None;
+            self.drawn = None;
         }
         result
     }
@@ -1185,7 +1195,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             // so the trace reflects the scrubbed frame.
             self.last_frame_journal.clear();
             self.cached_trace = None;
-            self.drawn_at = None;
+            self.drawn = None;
         }
         result
     }
@@ -1422,7 +1432,6 @@ impl GameProducer for FunctorLangEmbeddedGame {
             .recorder
             .scrub_render_tts()
             .unwrap_or(frame_time.tts as f64);
-        self.drawn_at = Some((tts, alpha));
         // Scrubbing pauses the clock, so a scrubbed frame gets alpha 0.
         let args = crate::functor_lang_producer::draw_args(
             &self.session,
@@ -1435,6 +1444,12 @@ impl GameProducer for FunctorLangEmbeddedGame {
             Ok(value) => match frame_value(&value) {
                 Some(frame) => {
                     self.last_frame = frame.clone();
+                    self.drawn = Some(Drawn {
+                        model: self.model.clone(),
+                        tts,
+                        alpha,
+                        frame: self.recorder.shown_frame(),
+                    });
                     // A live draw clears any draw-error overlay: the shell is
                     // rendering again (a transient/first-frame error recovers).
                     self.platform.set_draw_overlay(None);
@@ -1644,20 +1659,26 @@ impl GameProducer for FunctorLangEmbeddedGame {
         pointer: crate::source_pick::Pointer,
     ) -> Result<crate::debug_protocol::Pick, String> {
         let sources = self.reporter.source().project();
-        let ((tts, alpha), sources) = self
-            .drawn_at
+        let (drawn, sources) = self
+            .drawn
+            .as_ref()
             .filter(|_| !self.loading_new())
             .zip(sources)
             .ok_or("the game has not drawn yet")?;
-        let model = self.model.clone();
         let draw = self.names.draw;
-        let args =
-            crate::functor_lang_producer::draw_args(&self.session, draw, model, tts, alpha);
+        let args = crate::functor_lang_producer::draw_args(
+            &self.session,
+            draw,
+            drawn.model.clone(),
+            drawn.tts,
+            drawn.alpha,
+        );
         let tagged = crate::source_pick::tagged_frame(&self.module, &self.session, draw, args)
             .map_err(|error| format!("{draw}: {}", error.message))?;
+        let tts = drawn.tts as f32;
         let source =
-            crate::source_pick::pick_json(&tagged, &self.module, sources, pointer, tts as f32);
-        crate::source_pick::pick_answer(self.recorder.shown_frame(), source)
+            crate::source_pick::pick_json(&tagged, &self.module, sources, pointer, tts);
+        crate::source_pick::pick_answer(drawn.frame, source)
     }
 
     fn net_drain_commands(&self) -> String {
@@ -1791,8 +1812,8 @@ let draw = (model, tts, alpha) =>
         const GAME: &str = r#"
 type Msg = | Clicked
 let init = { x: 50.0, clicks: 0.0 }
-let tick = (m, dt, tts) => { m with x: 0.0 }
-let update = (m, msg) => { m with clicks: m.clicks + 1.0 }
+let tick = (m, dt, tts) => { m with x: m.clicks * 50.0 }
+let update = (m, msg) => { x: 50.0, clicks: m.clicks + 1.0 }
 let ui = (m) => Ui.button("go", Clicked)
 let at = (x, z, shape) => shape |> Scene.translate(Vec3.make(x, 0.0, z))
 let draw = (m, tts, alpha) =>
@@ -1856,6 +1877,10 @@ let draw = (m, tts, alpha) =>
             slot: 0,
             kind: crate::ui::UiEventKind::Clicked,
         });
+        // The click moved the cube, but the picture still shows it ahead.
+        assert_eq!(game.state_json()["x"], 50.0);
+        let pick = game.pick_source(right).unwrap();
+        assert_eq!(pick.source.unwrap()["hit"]["source"]["line"], 12);
         game.tick(time.clone());
         assert_eq!(game.state_json()["clicks"], 1.0);
 
@@ -1863,6 +1888,10 @@ let draw = (m, tts, alpha) =>
         game.render(time.clone());
         game.pick_source(right).unwrap();
         game.seek_scene_to(game.current_scene_frame().unwrap()).unwrap();
+        assert!(not_drawn(&mut game));
+        game.render(time.clone());
+        game.pick_source(right).unwrap();
+        game.reload_source(&GAME.replace("Scene.cube()", "Scene.cylinder()")).unwrap();
         assert!(not_drawn(&mut game));
         game.render(time);
         game.pick_source(right).unwrap();

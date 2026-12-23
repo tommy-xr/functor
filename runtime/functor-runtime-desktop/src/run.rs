@@ -1417,7 +1417,7 @@ fn dispatch_net_ws(
 }
 
 /// `POST /pick` with a hand, off the headset.
-const NO_CONTROLLERS: &str = "this session has no controllers; point with x and y";
+const NO_CONTROLLERS: &str = "only the headset picks with a controller";
 
 /// Refusal both embedder-transport endpoints answer under the default socket
 /// transport. Draining there would steal the real dispatcher's commands and

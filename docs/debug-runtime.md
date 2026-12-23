@@ -774,8 +774,8 @@ It runs `draw` once more, decodes the scene's model files again and casts the
 controller's ray through them. The headset shows no new frame meanwhile: large
 models can freeze it for a moment. `distance` is from the controller. A hand or tool the game draws
 there can be the hit; the target is then in `behind`, which keeps the nearest four. `skipped` names
-what could not be tested and might be in front. An injected `xr` sample (`POST
-/input`) aims too. `400` for a hand that isn't tracked, before the first frame after a load, reset
+what could not be tested and might be in front. It hits translucent surfaces too. An injected `xr` sample (`POST
+/input`) aims as a hand does. Pause first for an exact match, as above. `400` for a hand that isn't tracked, before the first frame after a load, reset
 or seek, and off the headset.
 
 ### `POST /surface` — a hidden session's size (protocol v62)

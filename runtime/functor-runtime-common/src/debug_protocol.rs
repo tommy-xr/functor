@@ -1423,7 +1423,8 @@ impl SurfaceCommand {
 pub struct Pick {
     /// The state frame it was read in, as `GET /state` numbers `frame`.
     pub frame: u64,
-    /// `None` where nothing wrote depth: sky, 2D, a translucent surface.
+    /// `None` where nothing wrote depth: sky, 2D, a translucent surface. A
+    /// controller hits geometry, translucent or not.
     pub hit: Option<PickHit>,
     /// For a controller, the `.fun` code that drew it: [`crate::source_pick::pick_json`].
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -713,7 +713,8 @@ export type Pick = {
  */
 frame: number, 
 /**
- * `None` where nothing wrote depth: sky, 2D, a translucent surface.
+ * `None` where nothing wrote depth: sky, 2D, a translucent surface. A
+ * controller hits geometry, translucent or not.
  */
 hit: PickHit | null, 
 /**
