@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, then the drive-in): the island's when on it, or the park town's |
+| `J` | before the next roadside site (the gas station, the drive-in, then the motel): the island's when on it, or the park town's |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -445,17 +445,21 @@ sign and a turning marker, once in its own space. Everything that stands still
 merges into one model (`Model.fromScene`), a draw per texture; the stains, the
 glass and the marker draw apart. `driveIn.fun` is a blank, lit screen and four rows of parked cars
 (`cars.fun`) facing it, with a marquee and a snack bar by the way in.
+`motel.fun` is one room twenty times, on two floors: every door is number 6,
+three stand open, and the picture over each bed is of the motel. Stairs lead to
+the gallery; the pool is locked.
 
 One of each stands by the park town, and `island.mjs` places one of each
 after the parks, and paints their lights into the night map. The gas station
-goes by the parks' rules; no ground is flat enough for the drive-in, so only
-its front is level and the rest is retained. Their lights burn at any hour, but
+goes by the parks' rules; no ground is flat enough for the drive-in or the motel,
+so only their fronts are level and the rest is retained. Their lights burn at any hour, but
 light what is round them only at night. Rebuild their textures (and hand-drawn
 lettering) with:
 
 ```sh
 node examples/liminal-office/gasStation.mjs
 node examples/liminal-office/driveIn.mjs
+node examples/liminal-office/motel.mjs
 ```
 
 ### The sky

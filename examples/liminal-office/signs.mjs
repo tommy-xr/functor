@@ -45,6 +45,9 @@ const LETTERS = {
   R: [[[0, 6], [0, 0], [2.4, 0], ...arc(2.4, 1.6, 1.6, 1.6, -90, 90), [0, 3.2]], [[2.2, 3.2], [4, 6]]],
   " ": [],
   T: [[[0, 0], [4, 0]], [[2, 0], [2, 6]]],
+  V: [[[0, 0], [2, 6], [4, 0]]],
+  Y: [[[0, 0], [2, 2.8], [4, 0]], [[2, 2.8], [2, 6]]],
+  6: [[[3.4, 0], [0.5, 3], ...arc(2, 4.1, 1.9, 1.9, -150, 210)]],
 };
 // Seven segments, all of a nought but the middle bar.
 const NOUGHT = [[[0.4, 0], [3.6, 0]], [[4, 0.4], [4, 2.6]], [[4, 3.4], [4, 5.6]], [[0.4, 6], [3.6, 6]], [[0, 3.4], [0, 5.6]], [[0, 0.4], [0, 2.6]]];
@@ -94,3 +97,10 @@ export const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
 export const face = (u, v) => (0.80 + 0.10 * Math.cos(v * Math.PI * 6)) * (1 - 0.22 * fbm(u, v, 4, 51) - 0.2 * runs(u, v, 24, 52) - 0.15 * smooth(0.8, 1, v));
 export const sign = (name, w, h, ground, ink, d, weight) => write(name, w, h, (x, y, u, v) =>
   mix(ground, ink, smooth(weight + 0.8, weight - 0.8, d(x, y))).map((c) => c * face(u, v)), true);
+// Neon on a dark board: a white-hot line in its colour's halo, `on` 0..1.
+// `over(x, y, rgb)` draws on the board first.
+export const neon = (name, w, h, colour, d, weight, { on = 1, over = (x, y, rgb) => rgb } = {}) => write(name, w, h, (x, y) => {
+  const halo = on * 0.55 * Math.exp(-Math.max(0, d(x, y) - weight) / (weight * 2.6));
+  const tube = smooth(weight + 0.8, weight - 0.8, d(x, y));
+  return mix(over(x, y, [0.045, 0.04, 0.06]).map((b, c) => clamp(b + halo * colour[c])), colour.map((c) => 0.12 + on * (0.33 + 0.55 * c)), tube);
+}, true);

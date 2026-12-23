@@ -341,6 +341,15 @@
     "captureAtFrame": 30
   },
   {
+    "name": "liminal-office-motel",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "motel.script",
+    "captureAtFrame": 30
+  },
+  {
     "name": "liminal-office-plaza-night",
     "debugRender": null,
     "targets": [

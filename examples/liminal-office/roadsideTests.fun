@@ -5,16 +5,17 @@ let v = Vec3.make
 let all = List.append(Roadside.island, Roadside.town)
 let every = (f: (Kit.Placed) => bool): bool => all |> List.all(f)
 
-// A tilted beam as the ground sees it.
-let footprint = (b: Parks.Turned): Parks.Turned => { b with d: b.d * Math.abs(Math.cos(b.tilt)) + b.h * Math.abs(Math.sin(b.tilt)) }
+// The upright box round a tilted beam.
+let upright = (b: Parks.Turned): Parks.Turned =>
+  let (c, s) = (Math.abs(Math.cos(b.tilt)), Math.abs(Math.sin(b.tilt))) in { b with d: b.d * c + b.h * s, h: b.h * c + b.d * s }
 // Whether a player (a capsule's radius) at (x, z) in a site's space touches
-// something taller than a step.
-let blocked = (kind: Kit.Kind, x: float, z: float): bool => kind.solids |> List.any((b) =>
-  b.y + b.h / 2.0 > 0.2 && Parks.blocking(0.35, { x0: x, z0: z, x1: x, z1: z }, footprint(b)))
+// something taller than a step, and not over their head.
+let blocked = (kind: Kit.Kind, x: float, z: float): bool => kind.solids |> List.map(upright) |> List.any((b) =>
+  b.y + b.h / 2.0 > 0.2 && b.y - b.h / 2.0 < 1.8 && Parks.blocking(0.35, { x0: x, z0: z, x1: x, z1: z }, b))
 // The view of one is clear; everything solid stands inside its plot, so it
 // is solid only near it.
 expect every((s) => let (x, z, _, _) = s.kind.view in not blocked(s.kind, x, z))
-expect every((s) => s.kind.solids |> List.all((b) => let r = ParkTests.boundsOf(footprint(b)) in
+expect every((s) => s.kind.solids |> List.all((b) => let r = ParkTests.boundsOf(upright(b)) in
   let (w, d) = (s.kind.size.w / 2.0 + 0.001, s.kind.size.d / 2.0 + 0.001) in r.x0 >= 0.0 - w && r.x1 <= w && r.z0 >= 0.0 - d && r.z1 <= d))
 expect every((s) => List.length(s.kind.lights) <= 4.0)
 // The island has what the town has, in J's order; no two share a name.

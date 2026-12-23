@@ -4,7 +4,7 @@
 //
 //   node examples/liminal-office/driveIn.mjs
 import { hash } from "./noise.mjs";
-import { clamp, face, fbm, mix, runs, smooth, word, write } from "./signs.mjs";
+import { face, fbm, mix, neon, runs, smooth, word, write } from "./signs.mjs";
 
 // The screen, lit by nothing in particular: 14 × 7 sheets, a few aged apart
 // from the rest, one gone; streaks from the top; dimmer to its corners.
@@ -16,12 +16,7 @@ write("drive-screen.png", 512, 256, (x, y, u, v) => {
   return [k * 0.93, k * 0.97, k];
 }, true);
 
-// Neon on a dark board: a white-hot line in its colour's halo.
-const neon = (name, w, h, colour, d, weight) => write(name, w, h, (x, y) => {
-  const halo = 0.55 * Math.exp(-Math.max(0, d(x, y) - weight) / (weight * 2.6));
-  const tube = smooth(weight + 0.8, weight - 0.8, d(x, y));
-  return mix([0.045, 0.04, 0.06].map((b, c) => clamp(b + halo * colour[c])), colour.map((c) => 0.45 + 0.55 * c), tube);
-}, true);
+// Its neon.
 neon("drive-starlite.png", 512, 128, [1, 0.25, 0.55], word("STARLITE", 256, 30, 11), 3.4);
 neon("drive-snacks.png", 256, 64, [1, 0.62, 0.22], word("SNACKS", 128, 16, 5.4), 2);
 

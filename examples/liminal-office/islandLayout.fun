@@ -281,8 +281,9 @@ let parkLamps = [
 let sites = [
   { name: "island-gas", kind: "station", x: 183.384, y: 17.19, z: 81.54, yaw: 90.0 },
   { name: "island-drive", kind: "drive", x: -151.621, y: 16.776, z: -41.743, yaw: 270.0 },
+  { name: "island-motel", kind: "motel", x: 220.788, y: 17.939, z: 175.407, yaw: 90.0 },
 ]
-let sinkOf = { station: 0.217, drive: 0.754 }
+let sinkOf = { station: 0.217, drive: 0.754, motel: 0.769 }
 let siteLamps = [
   { x: 178.384, y: 4.841, z: 85.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
   { x: 178.384, y: 4.841, z: 77.54, r: 1.0, g: 0.98, b: 0.9, intensity: 1.5, range: 17.0 },
@@ -292,6 +293,10 @@ let siteLamps = [
   { x: -137.621, y: 6.527, z: -41.743, r: 0.75, g: 0.82, b: 1.0, intensity: 1.3, range: 26.0 },
   { x: -134.121, y: 5.027, z: -52.743, r: 1.0, g: 0.5, b: 0.65, intensity: 0.9, range: 13.0 },
   { x: -133.121, y: 2.427, z: -31.743, r: 1.0, g: 0.86, b: 0.62, intensity: 1.1, range: 11.0 },
+  { x: 207.288, y: 7.69, z: 166.407, r: 1.0, g: 0.36, b: 0.6, intensity: 1.2, range: 20.0 },
+  { x: 214.788, y: 2.39, z: 185.907, r: 0.2, g: 0.85, b: 1.0, intensity: 1.3, range: 12.0 },
+  { x: 225.288, y: 4.59, z: 175.407, r: 1.0, g: 0.72, b: 0.42, intensity: 2.6, range: 30.0 },
+  { x: 234.288, y: 3.79, z: 171.407, r: 1.0, g: 0.76, b: 0.46, intensity: 1.0, range: 7.0 },
 ]
 // The pyramids in the sky (sky.fun): `y` is the tip's height, `size` scales
 // one 23 m across; each turns `spin` degrees a second from `yaw`, and bobs
