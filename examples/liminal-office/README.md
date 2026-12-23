@@ -46,6 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
+| `J` | before the gas station: the island's when on it, or the park town's |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -433,6 +434,20 @@ heightmap changes. Paths and paving have no collider, so the feet sink up to
 that far into them. It paints the parks' lawns (`lawn` in each biome: snowed
 over, watered in the desert) and the plaza's ground into the albedo, and the
 parks' lamps into the night map; outside them the maps are unchanged.
+
+### The gas station
+
+`gasStation.fun` builds a lit canopy over four pumps, a shut shop, a price
+sign and a turning marker, once in its own space. Everything that stands still
+merges into one model (`Model.fromScene`), a draw per texture; the stains, the
+glass and the marker draw apart. One stands east of the block in the park
+town, and `island.mjs` places one after the parks, by their rules, and paints
+its lights into the night map. Its lights burn at any hour, but light what is
+round them only at night. Rebuild its textures (and hand-drawn lettering) with:
+
+```sh
+node examples/liminal-office/gasStation.mjs
+```
 
 ### The sky
 

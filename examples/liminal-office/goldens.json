@@ -323,6 +323,15 @@
     "captureAtFrame": 30
   },
   {
+    "name": "liminal-office-gas-station",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "gas-station.script",
+    "captureAtFrame": 30
+  },
+  {
     "name": "liminal-office-plaza-night",
     "debugRender": null,
     "targets": [

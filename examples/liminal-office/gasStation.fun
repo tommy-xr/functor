@@ -247,5 +247,6 @@ let solidReach = 20.0
 let bodiesNear = (ps: List<Placement>, at: Input.point3): List<Physics.body> =>
   ps |> List.filter((p) => fromPlot(p, at.x, at.z) < solidReach) |> List.map((p) => Physics.memo(p.name, p, bodiesOf))
 
-// The view of the town's from the road (game.fun, J): (x, z, yaw, pitch).
-let view = let w = toWorld(townStation, v(1.0, 0.0, -25.0)) in (Vec3.x(w), Vec3.z(w), -0.16 + townStation.yaw * Math.pi / 180.0, 0.06)
+// The view of `p` from the road (game.fun, J): (x, z, yaw, pitch).
+let viewOf = (p: Placement): (float, float, float, float) =>
+  let w = toWorld(p, v(1.0, 0.0, -25.0)) in (Vec3.x(w), Vec3.z(w), p.yaw * Math.pi / 180.0 - 0.16, 0.06)

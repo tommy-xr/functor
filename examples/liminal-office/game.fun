@@ -189,18 +189,24 @@ let houseViews = Suburb.views |> List.map((e) =>
 // origin, unturned.
 let parkViews = Parks.views |> List.map((e) =>
   let (x, z, yaw, pitch) = e in { copy: 0.0, x: x, level: 0.0, z: z, yaw: yaw, pitch: pitch })
-// The park town's eleventh: its gas station (J).
-let stationView = let (x, z, yaw, pitch) = GasStation.view in { copy: 0.0, x: x, level: 0.0, z: z, yaw: yaw, pitch: pitch }
 let viewsOf = (town: float): List<View> =>
   if town == Block.towersTown then towerViews else if town == Block.cinemaTown then cinemaViews
   else if town == Block.mallTown then mallViews else if town == Block.suburbTown then houseViews
-  else if town == Block.parkTown then List.append([stationView], parkViews) else views
+  else if town == Block.parkTown then parkViews else views
 // The parks drawn and solid: the park town's, or the island's.
 let parksOf = (model): List<Parks.Placement> =>
   if model.island then Parks.islandParks else if model.town == Block.parkTown then Parks.townParks else []
 // The gas stations drawn and solid: the park town's, or the island's.
 let stationsOf = (model): List<GasStation.Placement> =>
   if model.island then [GasStation.islandStation] else if model.town == Block.parkTown then [GasStation.townStation] else []
+// The view `goto` asks for: one of the town's, or (J) before the gas
+// station, a little above its ground.
+let atStation = 11.0
+let viewAsked = (model): Option.t<View> =>
+  if model.goto != atStation then List.nth(model.goto - 1.0, viewsOf(model.town))
+  else stationsOf(model) |> List.head |> Option.map((p) =>
+    let (x, z, yaw, pitch) = GasStation.viewOf(p) in
+    { copy: 0.0, x: x, level: (if model.island then p.y + 0.3 else 0.0) / OfficeLayout.storey, z: z, yaw: yaw, pitch: pitch })
 // Views 9 and 0 are in the block (or the grid you're in).
 let inBlock = (n: float): bool => n > 8.0
 
@@ -349,8 +355,8 @@ let input = (model, key, isDown: bool) =>
       { model with island: false, town: if leaving then 0.0 else Block.suburbTown, goto: if leaving then 1.0 else 9.0 }
     // Into the park town at its park's gate, or back to the office's entrance.
     | Key.R => { model with island: false, town: if model.town == Block.parkTown then 0.0 else Block.parkTown, goto: 1.0 }
-    // Before the park town's gas station.
-    | Key.J => { model with island: false, town: Block.parkTown, goto: 11.0 }
+    // Before a gas station: the island's when on it, or the park town's.
+    | Key.J => { model with town: if model.island then model.town else Block.parkTown, goto: atStation }
     | Key.K => { model with k: nextK(model.k) }
     | Key.I => toggleIsland(model)
     | Key.V => { model with biome: Math.mod(model.biome + 1.0, List.length(Island.biomes)) }
@@ -430,7 +436,7 @@ let tick = (model, dt: float, tts: float) =>
   // Last frame's bodies read back, then regrouped for this frame's solid copies.
   let debris = Debris.observed(model.stir > 0.0, model.debris) in
   let stir = Math.max(0.0, model.stir - 1.0) in
-  match List.nth(model.goto - 1.0, viewsOf(model.town)) with
+  match viewAsked(model) with
   | Option.Some(view) =>
     let t = if inBlock(model.goto) && model.town == 0.0 then 1.0 else model.town in
     // The park town's views are in the world (copy 0's space).
