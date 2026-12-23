@@ -123,7 +123,7 @@ let hallwayScene: Scene.t = Scene.group([
   Kit.steel(grey(0.56), trolleys |> List.concatMap((t) => on(t, trolleyFrame))), Kit.painted(grey(0.05), trolleys |> List.concatMap((t) => on(t, trolleyWheels))),
   Kit.painted(c(0.72, 0.76, 0.74), trolleys |> List.concatMap((t) => on(t, [box(0.0, 0.69, 0.0, 0.68, 0.10, 1.9), box(0.0, 0.79, 0.68, 0.50, 0.09, 0.34)]))),
   Kit.glowing(c(0.80, 0.94, 0.92), Kit.flagged(true, panels)), Kit.painted(grey(0.34), Kit.flagged(false, panels)),
-  Scene.quad() |> Scene.scaleXYZ(0.42, 0.28, 1.0) |> Scene.rotateY(90deg) |> Scene.emissiveTexture(Asset.texture("hos-26.png")) |> Scene.translate(v(0.0 - hallway.x + 0.015, 1.75, wardDoor - 0.95))])
+  Kit.pictureAt(90deg, Asset.texture("hos-26.png"), 0.0 - hallway.x + 0.015, 1.75, wardDoor - 0.95, 0.42, 0.28)])
 
 // ---- Room 26 -----------------------------------------------------------------------------------------------------
 
@@ -188,7 +188,7 @@ let nurseryScene: Scene.t = Scene.group([
   Kit.painted(c(0.90, 0.90, 0.86), parts |> List.concatMap((p) => p.sheet)), Kit.painted(c(0.86, 0.60, 0.62), parts |> List.concatMap((p) => p.cover)),
   // A card on the end of each, to the door; only yours is filled in.
   Kit.painted(c(0.90, 0.88, 0.80), cots |> List.map((e) => box(e.x - e.long / 2.0 - 0.02, if e.yours then 0.50 else 0.80, e.z, 0.012, if e.yours then 0.26 else 0.10, if e.yours then 0.56 else 0.20))),
-  Scene.group(mine |> List.map((e) => Scene.quad() |> Scene.scaleXYZ(0.52, 0.24, 1.0) |> Scene.rotateY(-90deg) |> Scene.emissiveTexture(Asset.texture("hos-you.png")) |> Scene.translate(v(e.x - e.long / 2.0 - 0.032, 0.63, e.z)))),
+  Scene.group(mine |> List.map((e) => Kit.pictureAt(-90deg, Asset.texture("hos-you.png"), e.x - e.long / 2.0 - 0.032, 0.63, e.z, 0.52, 0.24))),
   Kit.painted(grey(0.20), [box(hallway.x + 0.1, cotWindow.sill - 0.04, 3.4, 0.30, 0.05, 4.1)]),
   Kit.steel(grey(0.6), mine |> List.map((e) => box(e.x - 0.5, 1.9, e.z, 0.02, tall - 1.9, 0.02))),
   Kit.glowing(c(1.0, 0.86, 0.72), [box(4.0, tall - 0.03, 2.8, 0.6, 0.03, 0.6), box(7.0, tall - 0.03, 2.8, 0.6, 0.03, 0.6)])])
@@ -246,7 +246,7 @@ let outScene: Scene.t = Scene.group([
   Kit.painted(c(0.40, 0.05, 0.04), [box(0.0, canopy.h + 0.10, canopy.z0 - 0.05, 5.0, 0.5, 0.10)]), Kit.picture(Asset.texture("hos-emergency.png"), 0.0, canopy.h + 0.35, canopy.z0 - 0.11, 4.9, 0.46),
   Kit.glowing(c(1.0, 0.97, 0.88), [-3.6, 0.0, 3.6] |> List.concatMap((x) => [-18.4, -14.6] |> List.map((z) => box(x, canopy.h - 0.03, z, 1.1, 0.03, 0.5)))),
   // Doors slid open either side, their frames.
-  Kit.steel(grey(0.36), List.append(sides |> List.map((s) => box(s * (door.x + 0.05), 0.0, front - 0.15, 0.10, door.h, 0.36)), [box(0.0, door.h, front - 0.15, 2.0 * door.x + 0.2, 0.12, 0.36)])),
+  Kit.steel(grey(0.36), Kit.doorframe(door.x, door.h, front - 0.15, 0.36)),
   Kit.painted(c(0.80, 0.80, 0.76), List.append(vanBody, vanCab)), Kit.painted(c(0.60, 0.08, 0.05), sides |> List.map((s) => box(van.x + 1.085 * s, 1.1, van.z + 0.55, 0.012, 0.22, 3.9))),
   Kit.painted(c(0.76, 0.76, 0.72), vanDoors), Kit.covered(Rounds.drum, Kit.paintTexture, 3.0, grey(0.07), vanWheels),
   Kit.painted(c(0.52, 0.62, 0.60), [box(van.x - 0.72, 0.58, van.z + 0.4, 0.5, 0.42, 2.6), box(van.x + 0.80, 0.58, van.z + 0.2, 0.40, 1.5, 1.6)]), Kit.glowing(c(0.90, 1.0, 0.98), [box(van.x, 2.55, van.z + 0.5, 0.4, 0.03, 1.8)]),

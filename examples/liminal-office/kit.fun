@@ -14,6 +14,9 @@ let shell = (gap: float, lintel: float, x: float, z0: float, z1: float, t: float
   [-1.0, 1.0] |> List.concatMap((s) => [
     box(s * (x + t / 2.0), 0.0, (z0 + z1) / 2.0, t, high, z1 - z0),
     box(s * (x + t + gap) / 2.0, 0.0, z0 - t / 2.0, x + t - gap, high, t)]))
+// A frame proud of a doorway like that, `t` from front to back about `z`.
+let doorframe = (gap: float, lintel: float, z: float, t: float): List<Parks.Turned> => [box(0.0, lintel - 0.02, z, 2.0 * gap + 0.2, 0.14, t),
+  ..[-1.0, 1.0] |> List.map((s) => box(s * (gap + 0.04), 0.0, z, 0.12, lintel - 0.02, t))]
 // Of things each with a flag, those whose flag is `on`.
 let flagged = (on: bool, es) => es |> List.filter((e) => let (flag, _) = e in flag == on) |> List.map((e) => let (_, x) = e in x)
 // A bar `w` square from `a` to `b`.
@@ -94,9 +97,10 @@ let concreteTexture = Asset.texture("gas-concrete.png")
 let steel = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(steelTexture, 3.0, tint, bs)
 let concrete = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(concreteTexture, 4.5, tint, bs)
 let clad = (f: Finishes.Finish, tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(f.texture, f.tile, tint, bs)
-// A lit picture `w` × `h` about (x, y, z), facing south.
-let picture = (tex: Asset.Texture, x: float, y: float, z: float, w: float, h: float): Scene.t =>
-  Scene.quad() |> Scene.scaleXYZ(w, h, 1.0) |> Scene.rotateY(180deg) |> Scene.emissiveTexture(tex) |> Scene.translate(v(x, y, z))
+// A lit picture `w` × `h` about (x, y, z), turned `yaw` from facing north; and one facing south.
+let pictureAt = (yaw: Angle.t, tex: Asset.Texture, x: float, y: float, z: float, w: float, h: float): Scene.t =>
+  Scene.quad() |> Scene.scaleXYZ(w, h, 1.0) |> Scene.rotateY(yaw) |> Scene.emissiveTexture(tex) |> Scene.translate(v(x, y, z))
+let picture = (tex: Asset.Texture, x: float, y: float, z: float, w: float, h: float): Scene.t => pictureAt(180deg, tex, x, y, z, w, h)
 // Stains `w` × `d` on the ground, and `w` × `h` hanging from `y` down a south face.
 let stains = (tex: Asset.Texture, is: List<Instance.t>): Scene.t => Scene.quad() |> Scene.multiply(tex) |> Scene.instanced(is)
 let laid = (x: float, y: float, z: float, w: float, d: float, yaw: float): Instance.t =>
