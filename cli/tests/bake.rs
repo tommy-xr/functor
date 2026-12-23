@@ -154,6 +154,106 @@ fn bakes_write_a_lightmap_and_a_mesh() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Only the named jobs bake, and only when their inputs or settings changed.
+#[test]
+fn unchanged_jobs_are_skipped() {
+    let job = |name: &str, scale: &str| {
+        format!(
+            r#"{{ name: "{name}", mesh: floorData, lights: lights, albedo: [Color.rgb(0.8, 0.8, 0.8)], scale: {scale} }}"#
+        )
+    };
+    let bakes = |b: &str| format!("let bakes = [{}, {}]", job("a", "1.0"), job("b", b));
+    let dir = project("skip", &bakes("1.0"));
+    let fast = [
+        "--ao-samples",
+        "4",
+        "--gi-samples",
+        "4",
+        "--texels-per-meter",
+        "8",
+    ];
+    let run = |extra: &[&str]| bake(&dir, &[&fast[..], extra].concat());
+    let edit = |b: &str, more: &str| {
+        std::fs::write(
+            dir.join("game.fun"),
+            format!("{FLOOR}{}\n{more}\n", bakes(b)),
+        )
+        .unwrap()
+    };
+    let says = |out: &str, expected: [&str; 2]| {
+        for text in expected {
+            assert!(out.contains(text), "{text}: {out}");
+        }
+    };
+
+    let err = run(&["c"]).unwrap_err();
+    assert!(err.contains("`bakes` has no `c`; it has: a, b"), "{err}");
+    let out = run(&["a"]).unwrap();
+    assert!(out.contains("baked `a`") && !out.contains("`b`"), "{out}");
+    assert!(!dir.join("baked/b.png").exists());
+    says(&run(&[]).unwrap(), ["unchanged `a`", "baked `b`"]);
+
+    // An edit that changes no job skips both; one that does bakes its job.
+    edit("1.0", "// a comment\nlet other = 1.0");
+    says(&run(&[]).unwrap(), ["unchanged `a`", "unchanged `b`"]);
+    edit("2.0", "");
+    says(&run(&[]).unwrap(), ["unchanged `a`", "baked `b`"]);
+    says(&run(&["--seed", "1"]).unwrap(), ["baked `a`", "baked `b`"]);
+
+    // Another bake's mesh, or a cut-off lightmap, is no bake.
+    std::fs::write(dir.join("baked/a.mesh.bin"), b"other").unwrap();
+    says(
+        &run(&["--seed", "1"]).unwrap(),
+        ["baked `a`", "unchanged `b`"],
+    );
+    let png = std::fs::read(dir.join("baked/b.png")).unwrap();
+    std::fs::write(dir.join("baked/b.png"), &png[..png.len() - 40]).unwrap();
+    says(
+        &run(&["--seed", "1"]).unwrap(),
+        ["unchanged `a`", "baked `b`"],
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A floor meeting a wall: direct light, shadow edges, occlusion and a bounce.
+/// Means, not bytes, since `sin` and `cos` differ a little between platforms.
+#[test]
+fn a_changed_baker_bumps_its_version() {
+    let dir = project(
+        "pin",
+        r#"let corner = { floorData with
+  positions: Bytes.fromF32le([-1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, -1.0, -1.0, 0.0, -1.0,
+    -1.0, 0.0, -1.0, 1.0, 0.0, -1.0, 1.0, 2.0, -1.0, -1.0, 2.0, -1.0]),
+  normals: Bytes.fromF32le([0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+    0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]),
+  triangles: Bytes.fromU32le([0.0, 1.0, 2.0, 0.0, 2.0, 3.0, 4.0, 5.0, 6.0, 4.0, 6.0, 7.0]) }
+let bakes = [{ name: "corner", mesh: corner, lights: lights, albedo: [Color.rgb(0.8, 0.4, 0.2)], scale: 1.0 }]"#,
+    );
+    bake(&dir, &["--texels-per-meter", "8"]).unwrap();
+    let png = std::fs::read(dir.join("baked/corner.png")).unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&png))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size()];
+    reader.next_frame(&mut pixels).unwrap();
+    let mean = |c: usize| {
+        let values: Vec<_> = pixels
+            .iter()
+            .skip(c)
+            .step_by(4)
+            .map(|&v| f64::from(v))
+            .collect();
+        values.iter().sum::<f64>() / values.len() as f64
+    };
+    let means = [0, 1, 2, 3].map(mean);
+    let pinned = [38.61, 37.04, 36.70, 49.80];
+    assert!(
+        means.iter().zip(pinned).all(|(m, p)| (m - p).abs() < 0.2),
+        "the same job bakes differently ({means:?}, was {pinned:?}): bump BAKE_VERSION, then these"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
 #[test]
 fn bad_bakes_and_flags_are_errors() {
     let cases: [(&str, &str, &[&str], &str); 10] = [

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use crate::light::Light;
-use crate::lightmap::{read_mesh, unwrap, unwrapped_source, UnwrapOptions};
+use crate::lightmap::{read_mesh, unwrap, unwrapped_source, write_mesh, UnwrapOptions};
 use crate::model::{ModelData, ModelSource};
 
 use super::bytes::{ByteView, FunctorLangBytes};
@@ -103,6 +103,19 @@ pub struct BakeJob {
     pub lights: Vec<Light>,
     pub albedo: Vec<[f32; 3]>,
     pub scale: f32,
+}
+
+impl BakeJob {
+    /// A digest of everything the job bakes: its mesh, lights, albedo and
+    /// scale (not its name). Two jobs with one key bake the same lightmap
+    /// under the same settings.
+    pub fn key(&self) -> String {
+        let mut bytes = write_mesh(&self.mesh);
+        // `Debug` tells every float apart; JSON writes the non-finite as null.
+        let rest = format!("{:?}", (&self.lights, &self.albedo, self.scale));
+        bytes.extend(rest.into_bytes());
+        crate::push_cache::sha256_hex(&bytes)
+    }
 }
 
 /// The jobs in a `List<Lightmap.bakeJob>` value (`functor bake`'s `bakes`),
