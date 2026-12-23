@@ -215,6 +215,45 @@ fn unchanged_jobs_are_skipped() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// A floor meeting a wall: direct light, shadow edges, occlusion and a bounce.
+/// Means, not bytes, since `sin` and `cos` differ a little between platforms.
+#[test]
+fn a_changed_baker_bumps_its_version() {
+    let dir = project(
+        "pin",
+        r#"let corner = { floorData with
+  positions: Bytes.fromF32le([-1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, -1.0, -1.0, 0.0, -1.0,
+    -1.0, 0.0, -1.0, 1.0, 0.0, -1.0, 1.0, 2.0, -1.0, -1.0, 2.0, -1.0]),
+  normals: Bytes.fromF32le([0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+    0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]),
+  triangles: Bytes.fromU32le([0.0, 1.0, 2.0, 0.0, 2.0, 3.0, 4.0, 5.0, 6.0, 4.0, 6.0, 7.0]) }
+let bakes = [{ name: "corner", mesh: corner, lights: lights, albedo: [Color.rgb(0.8, 0.4, 0.2)], scale: 1.0 }]"#,
+    );
+    bake(&dir, &["--texels-per-meter", "8"]).unwrap();
+    let png = std::fs::read(dir.join("baked/corner.png")).unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&png))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size()];
+    reader.next_frame(&mut pixels).unwrap();
+    let mean = |c: usize| {
+        let values: Vec<_> = pixels
+            .iter()
+            .skip(c)
+            .step_by(4)
+            .map(|&v| f64::from(v))
+            .collect();
+        values.iter().sum::<f64>() / values.len() as f64
+    };
+    let means = [0, 1, 2, 3].map(mean);
+    let pinned = [38.61, 37.04, 36.70, 49.80];
+    assert!(
+        means.iter().zip(pinned).all(|(m, p)| (m - p).abs() < 0.2),
+        "the same job bakes differently ({means:?}, was {pinned:?}): bump BAKE_VERSION, then these"
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
 #[test]
 fn bad_bakes_and_flags_are_errors() {
     let cases: [(&str, &str, &[&str], &str); 10] = [

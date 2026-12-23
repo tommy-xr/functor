@@ -10,8 +10,9 @@ use std::time::Instant;
 use functor_runtime_common::functor_lang_prelude::lightmap::bake_jobs;
 use functor_runtime_common::functor_lang_prelude::FunctorHost;
 use functor_runtime_common::lightmap::{
-    bake_mesh, digest, write_mesh, BakeOptions, UnwrapOptions, BAKE_VERSION,
+    bake_mesh, write_mesh, BakeOptions, UnwrapOptions, BAKE_VERSION,
 };
+use functor_runtime_common::push_cache::sha256_hex;
 
 use crate::output::{emit, Event};
 
@@ -126,7 +127,7 @@ pub fn execute(
                 &lightmap.rgba8(job.scale),
                 &made,
                 &key,
-                &digest(&mesh),
+                &sha256_hex(&mesh),
                 job.scale,
             )?,
         ));
@@ -180,7 +181,7 @@ fn is_current(png: &Path, bin: &Path, key: &str, made: &str) -> bool {
     has("functor-bake-key", key)
         && has("functor-bake-settings", made)
         && has("functor-bake-version", &BAKE_VERSION.to_string())
-        && std::fs::read(bin).is_ok_and(|mesh| has("functor-bake-mesh", &digest(&mesh)))
+        && std::fs::read(bin).is_ok_and(|mesh| has("functor-bake-mesh", &sha256_hex(&mesh)))
 }
 
 /// An RGBA8 PNG with the baker's version, settings, job key, mesh digest and

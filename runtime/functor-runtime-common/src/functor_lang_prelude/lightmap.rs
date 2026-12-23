@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use crate::light::Light;
-use crate::lightmap::{digest, read_mesh, unwrap, write_mesh, unwrapped_source, UnwrapOptions};
+use crate::lightmap::{read_mesh, unwrap, unwrapped_source, write_mesh, UnwrapOptions};
 use crate::model::{ModelData, ModelSource};
 
 use super::bytes::{ByteView, FunctorLangBytes};
@@ -114,7 +114,7 @@ impl BakeJob {
         // `Debug` tells every float apart; JSON writes the non-finite as null.
         let rest = format!("{:?}", (&self.lights, &self.albedo, self.scale));
         bytes.extend(rest.into_bytes());
-        digest(&bytes)
+        crate::push_cache::sha256_hex(&bytes)
     }
 }
 
