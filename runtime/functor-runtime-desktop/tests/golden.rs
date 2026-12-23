@@ -34,9 +34,12 @@
 //! display's HiDPI scale and the references only match the machine that made
 //! them.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use common::functor_bin;
 use serde::Deserialize;
 
 // A pixel "differs" if any channel is off by more than this (0-255). Absorbs
@@ -119,27 +122,6 @@ fn load_scenarios() -> Vec<Scenario> {
         }
     }
     scenarios
-}
-
-/// Path to the `functor` CLI binary, next to this test binary
-/// (`target/<profile>/functor`, alongside `target/<profile>/deps/golden-*`).
-/// Post-E3 there is a single binary: the golden captures drive it via
-/// `functor ... run native`, so the CLI must be built first
-/// (`cargo build --bin functor`; `npm run test:golden` does this).
-fn functor_bin() -> PathBuf {
-    let exe = std::env::current_exe().expect("locate test binary");
-    let target_dir = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("target/<profile> dir");
-    let name = if cfg!(windows) { "functor.exe" } else { "functor" };
-    let bin = target_dir.join(name);
-    assert!(
-        bin.exists(),
-        "functor CLI not found at {} — build it first (`cargo build --bin functor`)",
-        bin.display()
-    );
-    bin
 }
 
 /// Render `scenario`'s sample at its fixed time or scripted frame (plus any
