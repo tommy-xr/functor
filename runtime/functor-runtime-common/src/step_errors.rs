@@ -80,7 +80,8 @@ pub struct ErrorLog {
     this_step: u64,
     /// Errors input hooks raised since then: the next step's.
     between: u64,
-    /// Errors hooks read on demand raised ([`Self::record_aside`]): no step's.
+    /// Errors no step has: from hooks read on demand ([`Self::record_aside`])
+    /// and input a seek discarded.
     aside: u64,
     steps: u64,
     first_step_ok: Option<bool>,
@@ -112,12 +113,14 @@ impl ErrorLog {
         self.frame = frame;
     }
 
-    /// A seek or rewind shows another frame: the latest step's errors aren't
-    /// its. Only redrawing it can fail now.
-    pub fn show_frame(&mut self) {
+    /// A seek or rewind shows `frame`: the latest step's errors aren't its.
+    /// Only redrawing it can fail now.
+    pub fn show_frame(&mut self, frame: u64) {
         self.first_step_ok = self.first_step_ok();
+        self.frame = frame;
         self.this_step = 0;
-        self.between = 0;
+        // Input it discarded reaches no step.
+        self.aside += std::mem::take(&mut self.between);
         self.prev_failed = false;
         self.run = None;
     }
@@ -285,6 +288,26 @@ pub fn lines(error: &StepError) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn showing_a_frame_leaves_only_its_redraw_to_fail() {
+        let mut log = ErrorLog::default();
+        // Input discarded before the first step isn't the first step's.
+        log.record_between("input", "game.fun:5:1", "no key");
+        log.show_frame(0);
+        assert!(!log.failing());
+        log.begin_step(1);
+        assert_eq!(log.first_step_ok(), Some(true));
+
+        log.begin_step(9);
+        log.record("tick", "game.fun:3:5", "no field");
+        log.show_frame(4);
+        assert_eq!(log.failing_error(), None);
+        log.record("draw", "game.fun:9:1", "no field");
+        let error = log.failing_error().unwrap();
+        assert_eq!((error.entry.as_str(), error.frame), ("draw", 4), "the frame shown");
+        assert_eq!(log.first_step_ok(), Some(true));
+    }
 
     #[test]
     fn failing_follows_the_latest_step() {

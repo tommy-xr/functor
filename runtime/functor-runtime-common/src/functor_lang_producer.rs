@@ -1154,8 +1154,8 @@ impl Reporter {
     }
 
     /// A seek or rewind landed ([`crate::step_errors::ErrorLog::show_frame`]).
-    pub fn show_frame(&mut self) {
-        self.errors.show_frame();
+    pub fn show_frame(&mut self, frame: u64) {
+        self.errors.show_frame(frame);
     }
 
     /// The program's per-frame errors.
@@ -1344,6 +1344,16 @@ impl Reporter {
         let text = message.strip_prefix("[functor-lang] ").unwrap_or(&message);
         self.errors.record("effects", "", text);
         self.log_repeating(message);
+    }
+
+    /// Record + report a `draw` that returned `got`, not a frame: like one
+    /// that raised, it leaves the last good frame showing. The logged line.
+    pub fn draw_not_a_frame(&mut self, stage: &str, got: &str) -> String {
+        let message = format!("must return Frame.create(camera, scene), got {got}");
+        self.errors.record(stage, "", &message);
+        let line = format!("[functor-lang] {stage} {message}");
+        self.log_repeating(line.clone());
+        line
     }
 
     /// Emit `line` through the rate-limiting gate.
@@ -1678,7 +1688,7 @@ impl FrameCtx<'_> {
                 *self.prev_tts,
             );
             self.reporter.discard_invariant();
-            self.reporter.show_frame();
+            self.reporter.show_frame(self.recorder.shown_frame());
             self.reporter.invariant_branched(self.recorder.shown_frame());
             self.resync_invariant();
             self.deferred_queries.clear();
@@ -1713,7 +1723,7 @@ impl FrameCtx<'_> {
             self.next.clear();
             self.deferred_queries.clear();
             self.reporter.discard_invariant();
-            self.reporter.show_frame();
+            self.reporter.show_frame(self.recorder.shown_frame());
             self.resync_invariant();
         }
         result

@@ -3429,7 +3429,11 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             for frame in failure_gif::frames_shown(failing, oldest) {
                 ensure_operation_active(target, deadline)?;
                 seek(frame).await?;
-                (png, _) = self.capture_png(url).await?;
+                let step_error;
+                (png, step_error) = self.capture_png(url).await?;
+                if let Some(error) = step_error {
+                    return Err(format!("frame {frame} can't be drawn: {error}"));
+                }
                 let full = png.clone();
                 images.push(blocking(move || failure_gif::shrink_png(&full)).await?);
             }

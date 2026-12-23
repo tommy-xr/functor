@@ -1930,11 +1930,9 @@ impl Game for FunctorLangGame {
         match self.session.call(self.names.draw, args, &mut FunctorHost) {
             Ok(value) => match frame_value(&value) {
                 Some(frame) => self.last_frame = frame.clone(),
-                None => self.reporter.report_once(format!(
-                    "[functor-lang] {} must return Frame.create(camera, scene), got {}",
-                    self.names.draw,
-                    value.kind_name()
-                )),
+                None => {
+                    self.reporter.draw_not_a_frame(self.names.draw, value.kind_name());
+                }
             },
             Err(err) => self.reporter.frame_error(self.names.draw, &err),
         }

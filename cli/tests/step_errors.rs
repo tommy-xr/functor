@@ -264,8 +264,11 @@ fn capturing_a_failing_game_fails() {
         "Scene.cube())",
         r#"Scene.memo("cube", Vec3.make(0.0, 0.0, 0.0), (at) => Scene.cube()))"#,
     ));
+    let no_frame = capture(&format!("{}let draw = (model, tts: float) => 42.0\n", GAME.split("let draw").next().unwrap()));
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!((healthy.0, healthy.2), (Some(0), true), "{}", healthy.1);
     assert_eq!((failing.0, failing.2), (Some(1), true), "{}", failing.1);
     assert!(failing.1.contains("the game was failing when captured: draw at "), "{}", failing.1);
+    assert_eq!(no_frame.0, Some(1), "{}", no_frame.1);
+    assert!(no_frame.1.contains("draw: must return Frame.create"), "{}", no_frame.1);
 }

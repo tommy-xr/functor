@@ -4859,7 +4859,10 @@ Escape again to quit"
                             }
                             req => req,
                         };
-                        let seeks = matches!(req, debug_server::DebugRequest::Seek(..));
+                        let seeks = matches!(
+                            req,
+                            debug_server::DebugRequest::Seek(..) | debug_server::DebugRequest::Rewind(..)
+                        );
                         let fixed_sample = clock.is_fixed_time() && input_script.is_none();
                         let state_input = if fixed_sample {
                             fixed_input_snapshot.clone()
@@ -4960,7 +4963,7 @@ Escape again to quit"
                             );
                         }
                         // Like `/camera`: a `/capture` that follows reads the
-                        // frame sought, not this one.
+                        // frame sought or rewound to, not this one.
                         if seeks {
                             break;
                         }

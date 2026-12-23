@@ -970,7 +970,8 @@ pub async fn request(
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// As [`request`], the body as bytes (a `/capture`'s PNG).
+/// As [`request`], the body as bytes (a `/capture`'s PNG). A capture of a
+/// failing game is an error: its picture may be stale.
 pub async fn request_bytes(
     url: &str,
     method: &str,
@@ -989,7 +990,18 @@ pub async fn request_bytes(
         let text = String::from_utf8_lossy(&body);
         return Err(format!("{what}: {status}: {}", text.trim()));
     }
+    if let Some(error) = step_error(&head) {
+        return Err(format!("{what}: the game is failing: {error}"));
+    }
     Ok(body)
+}
+
+/// The error a `/capture` response's head names, if the game was failing.
+fn step_error(head: &str) -> Option<&str> {
+    head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case(crate::link::STEP_ERROR_HEADER).then(|| value.trim())
+    })
 }
 
 /// As [`request`], but the response's head and body whatever its status.
@@ -1223,6 +1235,13 @@ fn transport_request(call: &TransportCall) -> (&'static str, String) {
 mod tests {
     use super::*;
     use functor_app_core::protocol::GameInput;
+
+    #[test]
+    fn a_failing_games_capture_is_read_from_its_head() {
+        let head = "HTTP/1.1 200 OK\r\nX-Functor-Step-Error: draw at game.fun:3:7: no field";
+        assert_eq!(step_error(head), Some("draw at game.fun:3:7: no field"));
+        assert_eq!(step_error("HTTP/1.1 200 OK\r\nContent-Type: image/png"), None);
+    }
 
     /// Every `GameInput` the app posts reads back as the debug server's
     /// `InputCommand` with the same fields: the hand mirror cannot drift.

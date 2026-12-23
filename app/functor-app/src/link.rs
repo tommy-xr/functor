@@ -1729,14 +1729,15 @@ fn desktop_output(send: Vec<Vec<u8>>) -> functor_device_link::Output<desktop::Ev
 
 /// Request headers the debug runtime reads.
 const REQUEST_HEADERS: [HeaderName; 3] = [header::CONTENT_TYPE, header::ACCEPT, header::ORIGIN];
+/// The runtime's `STEP_ERROR_HEADER`; its crate is only a dev-dependency.
+pub(crate) const STEP_ERROR_HEADER: &str = "x-functor-step-error";
 /// Response headers passed back.
 const RESPONSE_HEADERS: [HeaderName; 5] = [
     header::CONTENT_TYPE,
     header::CACHE_CONTROL,
     header::ACCESS_CONTROL_ALLOW_ORIGIN,
     header::VARY,
-    // The runtime's `STEP_ERROR_HEADER`; its crate is only a dev-dependency.
-    HeaderName::from_static("x-functor-step-error"),
+    HeaderName::from_static(STEP_ERROR_HEADER),
 ];
 
 /// One device's tunnel port.
@@ -1880,8 +1881,8 @@ mod tests {
 
     #[test]
     fn a_captures_step_error_header_passes_back() {
-        let name = functor_runtime_common::debug_protocol::STEP_ERROR_HEADER;
-        assert!(RESPONSE_HEADERS.contains(&HeaderName::from_static(name)));
+        assert_eq!(STEP_ERROR_HEADER, functor_runtime_common::debug_protocol::STEP_ERROR_HEADER);
+        assert!(RESPONSE_HEADERS.contains(&HeaderName::from_static(STEP_ERROR_HEADER)));
     }
 
     #[test]

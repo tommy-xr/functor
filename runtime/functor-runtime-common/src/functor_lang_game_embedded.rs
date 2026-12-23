@@ -1432,13 +1432,8 @@ impl GameProducer for FunctorLangEmbeddedGame {
                     self.platform.set_draw_overlay(None);
                 }
                 None => {
-                    let rendered = format!(
-                        "[functor-lang] {} must return Frame.create(camera, scene), got {}",
-                        self.names.draw,
-                        value.kind_name()
-                    );
+                    let rendered = self.reporter.draw_not_a_frame(self.names.draw, value.kind_name());
                     self.platform.set_draw_overlay(Some(&rendered));
-                    self.reporter.report_once(rendered);
                 }
             },
             Err(err) => {
@@ -2403,6 +2398,21 @@ else Option.None\n"
                 assert_eq!(failing(&game), None, "{hook}, rewind {rewind}");
             }
         }
+    }
+
+    /// A `draw` that returns something else fails its step, as one that
+    /// raises does.
+    #[test]
+    fn a_draw_that_returns_no_frame_is_a_step_error() {
+        let source = format!("{}\nlet draw = (model, tts) => 42.0\n", BOOT.split("let draw").next().unwrap());
+        let mut game =
+            FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
+                .expect("loads");
+        let ft = frame_time(0.016, 0.016);
+        game.tick(ft.clone());
+        let _ = game.render(ft);
+        let error = game.step_errors().unwrap().failing_error().expect("failing").to_string();
+        assert!(error.starts_with("draw: must return Frame.create(camera, scene), got "), "{error}");
     }
 
     /// A reset starts the running program over: its `init`, no step errors,
