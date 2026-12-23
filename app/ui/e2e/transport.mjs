@@ -398,7 +398,7 @@ async function until(debugUrl, test) {
 }
 
 /**
- * Extrapolate (D38) on examples/platformer with the jump weakened to 8.0:
+ * Look ahead (D38) on examples/platformer with the jump weakened to 8.0:
  * paused before a recorded run and jump, the switch draws the path that falls
  * into the gap; an edit to 16.0 landing while paused peeks at the arc that
  * clears it, then the view goes back to the switch (off). The arc's region,
@@ -466,6 +466,15 @@ async function extrapolate(browser) {
     const drawn = await difference(page, plain, weak);
     const weakArc = await difference(page, plain, weak, arc);
     await shot(page, "extrapolate-weak");
+    // With APP_UI_SHOTS, the window on both sides of the knob, then back.
+    if (shots) {
+      const box = await bar.locator(".transport-rail").boundingBox();
+      await page.mouse.click(box.x + box.width * 0.5, box.y + box.height / 2);
+      await settle();
+      await shot(page, "extrapolate-middle");
+      await bar.getByRole("slider", { name: "Selected frame" }).press("Home");
+      await until(debugUrl, (s) => s.frame === s.clock.recorded.oldest);
+    }
     // Off: back to the plain frame.
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "false");

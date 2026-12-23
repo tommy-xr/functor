@@ -97,9 +97,10 @@ pub(crate) fn draft_pr(items: &[Item], run: u64) -> Option<&str> {
 /// line (the line for the ear without its mark), cut short. They show plain
 /// text, so `**bold**` and code marks go.
 pub(crate) fn headline(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let plain = |line: &str| line.replace("**", "").replace('`', "").trim().to_string();
+    let line = text.lines().map(str::trim).find(|l| !plain(l).is_empty())?;
     let line = strip_mark(line).filter(|s| !s.is_empty()).unwrap_or(line);
-    Some(crate::activity::cut(&line.replace("**", "").replace('`', "")))
+    Some(crate::activity::cut(&plain(line)))
 }
 
 /// `line` after its `Spoken:` mark, whatever its case or emphasis
@@ -300,6 +301,8 @@ It bounces slower now. A third sentence is not said.";
         let reply = "The game is on **frame 1842**, in `tick`.\nMore.";
         assert_eq!(headline(reply).as_deref(), Some("The game is on frame 1842, in tick."));
         assert_eq!(headline("**Spoken:** It is **red**.").as_deref(), Some("It is red."));
+        assert_eq!(headline("```\nlet x = 1\n```").as_deref(), Some("let x = 1"));
+        assert_eq!(headline("```\n```"), None);
     }
 
     #[test]

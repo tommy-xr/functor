@@ -2011,6 +2011,18 @@ blockquote {
   cursor: default;
 }
 
+/* The bar's bubbles: a button's tip and a mark's name. */
+.transport-button[data-tip]::after,
+.transport-detail {
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-bar);
+  font-size: 12px;
+}
+
 /* Tips, shown on hover and keyboard focus after a short dwell; above the
    button, as the bar sits under the game. */
 .transport-button[data-tip]::after {
@@ -2019,13 +2031,6 @@ blockquote {
   z-index: 3;
   bottom: calc(100% + 7px);
   left: 0;
-  padding: 5px 9px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-m);
-  color: var(--text);
-  background: var(--surface-2);
-  box-shadow: var(--shadow-bar);
-  font-size: 12px;
   font-weight: 400;
   opacity: 0;
   visibility: hidden;
@@ -2103,11 +2108,22 @@ blockquote {
 }
 
 .transport-past {
-  background: repeating-linear-gradient(90deg, var(--tl-accent) 0 2px, transparent 2px 7px);
+  --window: var(--tl-accent);
 }
 
 .transport-future {
-  background: repeating-linear-gradient(90deg, var(--tl-future) 0 2px, transparent 2px 7px);
+  --window: var(--tl-future);
+}
+
+.transport-rail > :is(.transport-past, .transport-future) {
+  background:
+    repeating-linear-gradient(90deg, var(--window) 0 6px, transparent 6px 10px) center / 100% 4px no-repeat,
+    color-mix(in srgb, var(--window) 28%, transparent);
+}
+
+/* The window reads over a quieter line. */
+.transport-rail:has(.transport-future) .transport-recorded {
+  opacity: 0.35;
 }
 
 /* Rightmost on the bar: its tip opens leftward. */
@@ -2120,6 +2136,7 @@ blockquote {
 .transport-extrapolate.on,
 .transport-extrapolate.on:hover:not(:disabled) {
   background: color-mix(in srgb, var(--tl-future) 22%, transparent);
+  box-shadow: inset 0 0 0 1px var(--tl-future);
   color: color-mix(in srgb, var(--tl-future) 45%, white);
 }
 
@@ -2156,7 +2173,7 @@ blockquote {
   --mark: var(--tl-reload);
   position: absolute;
   z-index: 1;
-  top: -3px;
+  top: -5px;
   width: 18px;
   height: 16px;
   margin-left: -9px;
@@ -2177,15 +2194,17 @@ blockquote {
   box-shadow: 0 0 0 2px var(--bg);
 }
 
+/* Under a reload beside it: the reload matters more. */
 .transport-mark.input {
   --mark: var(--tl-input);
+  z-index: 0;
 }
 
 .transport-mark.reload-error {
   --mark: var(--tl-reload-error);
 }
 
-.transport-mark.active::after {
+.transport-mark:is(.active, :focus-visible)::after {
   outline: 2px solid white;
 }
 
@@ -2224,14 +2243,7 @@ blockquote {
   z-index: 3;
   bottom: calc(100% + 6px);
   max-width: min(280px, 80vw);
-  padding: 5px 9px;
   transform: translateX(-50%);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-m);
-  color: var(--text);
-  background: var(--surface-2);
-  box-shadow: var(--shadow-bar);
-  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5007,6 +5019,11 @@ g.avatar-eyes {
   box-sizing: border-box;
   padding-inline: var(--edge);
   background: linear-gradient(transparent, #090c12e6 45%);
+}
+
+/* A mark's name shows over the message box. */
+.game-first .transport:has(.transport-detail) {
+  z-index: 3;
 }
 .game-first .point-button {
   top: auto;

@@ -219,7 +219,7 @@ export function TransportBar({
         type="button"
         className={`transport-button transport-extrapolate${transport.extrapolate ? " on" : ""}${peek.peeking ? " peeking" : ""}`}
         data-tip="Draw where things were and where they are going"
-        aria-label={compact ? "Look ahead" : undefined}
+        aria-label="Look ahead"
         aria-pressed={transport.extrapolate}
         disabled={!online || !extrapolates}
         onClick={() => {
