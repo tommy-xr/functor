@@ -58,6 +58,8 @@ let covered = (shape: Scene.t, tex: Asset.Texture, tile: float, tint: Color.t, b
   shape |> Scene.litWorldTexture(tex, tile) |> Scene.instanced(bs |> List.map((b) => Parks.instanceOf(b) |> Instance.tint(tint)))
 let skinned = (tex: Asset.Texture, tile: float, tint: Color.t, bs: List<Parks.Turned>): Scene.t => covered(Scene.cube(), tex, tile, tint, bs)
 let steelTexture = Asset.texture("gas-steel.png")
+// White paint gone grey, with no joints to cut across a curve (telescope.mjs).
+let paintTexture = Asset.texture("telescope-dish.png")
 let concreteTexture = Asset.texture("gas-concrete.png")
 let steel = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(steelTexture, 3.0, tint, bs)
 let concrete = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => skinned(concreteTexture, 4.5, tint, bs)
@@ -89,8 +91,9 @@ let graded = (size: Plot, sink: float): List<Parks.Turned> =>
 type Lamp = { x: float, y: float, z: float, r: float, g: float, b: float, intensity: float, range: float }
 // A kind of site, in its own space (x east, z north, its front to the
 // south): its plot, all that stands still as one model, what draws apart, what
-// moves (by `tts`), what you'd bump into, its lights, those of them that move
-// (by `tts`; the night map holds a steady one, its `fire`), and a view of it
+// moves (by `tts`), what you'd bump into, its lights, one that moves (by
+// `tts`; the night map holds a steady one, its `fire`) or hangs far over it, and a
+// view of it
 // as (x, z, yaw, pitch).
 type Kind = {
   size: Plot,

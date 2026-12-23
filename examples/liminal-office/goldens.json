@@ -377,13 +377,22 @@
     "captureAtFrame": 48
   },
   {
+    "name": "liminal-office-needle",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "needle.script",
+    "captureAtFrame": 54
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 50
+    "captureAtFrame": 56
   },
   {
     "name": "liminal-office-plaza-night",

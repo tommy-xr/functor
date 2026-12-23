@@ -36,7 +36,7 @@ let lean = 0.122 // radians
 let leans = 0.0 - feed * Math.sin(lean)
 let height = dish.y + feed * Math.cos(lean)
 let dishModel: Model.t = Model.fromScene(Scene.group([
-  Rounds.clad(bowl(1.0, 0.0), grey(0.62), once), Kit.covered(bowl(-1.0, -0.22), Asset.texture("telescope-dish.png"), 11.0, grey(0.92), once),
+  Rounds.clad(bowl(1.0, 0.0), grey(0.62), once), Kit.covered(bowl(-1.0, -0.22), Kit.paintTexture, 11.0, grey(0.92), once),
   Kit.steel(grey(0.46), List.append(ribs(18.0, 0.2, 0.2), hoops(0.16, 0.24, [0.2, 0.42, 0.64]))),
   Kit.steel(grey(0.52), hoops(0.34, -0.1, [0.0])),
   // Its panels' seams.
