@@ -307,7 +307,7 @@ function LiveGame({
   const visible = usePageVisible();
   const [frame, setFrame] = useState<Size | null>(null);
   const dpr = window.devicePixelRatio || 1;
-  const settled = useGameSize(debugUrl, request, noGpu || compact);
+  const settled = useGameSize(debugUrl, request, noGpu || compact, surface);
   const url = !noGpu && visible && settled ? streamUrl(debugUrl, streamSize(settled.box, dpr)) : null;
 
   // `src` is set here rather than rendered, so the old stream's request is
@@ -716,11 +716,16 @@ function useBoxSize(el: RefObject<HTMLElement | null>): Size | null {
  * `keep` (the mini view takes its shape from the game). Returns the last box
  * the game answered for, to open its stream at: the browser reports a
  * stream's size from its first frame alone, so that one must have the new
- * shape. With it, the size the game took, known before the app's own poll
- * reports it, so a click in between lands where it points; null from a
- * runtime that can't resize.
+ * shape. With it, the size the game took until the app's own poll reports it
+ * (`surface`), so a click in between lands where it points; null after, as
+ * another page may resize the game, and from a runtime that can't resize.
  */
-function useGameSize(debugUrl: string, box: Size | null, keep: boolean): { box: Size; size: [number, number] | null } | null {
+function useGameSize(
+  debugUrl: string,
+  box: Size | null,
+  keep: boolean,
+  surface: [number, number] | null,
+): { box: Size; size: [number, number] | null } | null {
   const [settled, setSettled] = useState<{ debugUrl: string; box: Size; size: [number, number] | null } | null>(null);
   useEffect(() => {
     if (!box || box.w < 1 || box.h < 1) return;
@@ -738,6 +743,10 @@ function useGameSize(debugUrl: string, box: Size | null, keep: boolean): { box: 
       });
     return () => gone.abort();
   }, [debugUrl, box, keep]);
+  const polled = settled?.size != null && settled.size[0] === surface?.[0] && settled.size[1] === surface[1];
+  useEffect(() => {
+    if (polled) setSettled((s) => s && { ...s, size: null });
+  }, [polled]);
   return settled?.debugUrl === debugUrl ? settled : null;
 }
 
