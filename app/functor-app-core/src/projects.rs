@@ -289,7 +289,9 @@ pub fn discover(start: &Path) -> AppState {
     let projects = projects_from_manifests(&root, read_manifests(&root));
     let mut state = AppState::new(&root, start, projects);
     if let Some(path) = &state.active {
-        state.files = read_project_files(&project_dir(&root, path));
+        let dir = project_dir(&root, path);
+        state.files = read_project_files(&dir);
+        state.assets = crate::assets::read_assets(&dir);
     }
     state
 }

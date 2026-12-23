@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use functor_app_core::creation::NewProjectRequest;
 
+use functor_app_core::assets::read_assets;
 use functor_app_core::projects::read_project_files;
 use functor_app_core::protocol::ServerMsg;
 use functor_app_core::transport::{enqueue, PausedBy};
@@ -45,6 +46,8 @@ pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 pub(crate) const TAIL_LINES: usize = 20;
 /// Between checks of an ended session's project files for a change.
 const SOURCE_POLL: Duration = Duration::from_millis(500);
+/// Between reads of the active project's file and asset lists.
+const FILES_POLL: Duration = Duration::from_millis(500);
 /// How long a layout change waits to be written, so a burst (a splitter
 /// stepped by key) is one write.
 const LAYOUT_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -86,6 +89,8 @@ pub struct Driver {
     templates: Arc<Mutex<Option<(SystemTime, TemplateList)>>>,
     /// The device link, once started.
     pub link: Option<crate::link::Hub>,
+    /// Reads the active project's files again as they change.
+    watch: Option<AbortOnDrop>,
     /// Takes tasks' path evidence.
     evidence: crate::evidence::Worker,
     /// Games being stopped on headsets, by tunnel, until one answers.
@@ -174,6 +179,7 @@ impl Driver {
             opened: Arc::default(),
             templates: Arc::default(),
             link: None,
+            watch: None,
             unloads: HashMap::new(),
             router: None,
         }
@@ -276,9 +282,9 @@ impl Driver {
                     let _ = events.send(Event::Session { id, event });
                 });
             }
-            Command::ListFiles { path, dir } => {
-                let files = read_project_files(&dir);
-                let _ = self.events.send(Event::Files { path, dir, files });
+            Command::WatchFiles { path, dir } => {
+                let watch = tokio::spawn(watch_files(path, dir, self.events.clone()));
+                self.watch = Some(AbortOnDrop(watch));
             }
             Command::OpenFolder { id, path } => {
                 let (home, opened, events) =
@@ -916,6 +922,33 @@ async fn supervise_mirror(id: u64, mut child: Child, events: UnboundedSender<Eve
     send(SessionEvent::MirrorFailed { reason });
 }
 
+/// Sends project `path`'s files and assets, then again each time they change.
+/// A change is sent once two reads agree on it: a file being replaced is
+/// gone for a moment, which would close its tab.
+async fn watch_files(path: String, dir: PathBuf, events: UnboundedSender<Event>) {
+    let read = || (read_project_files(&dir), read_assets(&dir));
+    let send = |(files, assets)| {
+        let (path, dir) = (path.clone(), dir.clone());
+        events.send(Event::Files { path, dir, files, assets })
+    };
+    let mut sent = read();
+    let mut last = sent.clone();
+    if send(sent.clone()).is_err() {
+        return;
+    }
+    loop {
+        tokio::time::sleep(FILES_POLL).await;
+        let now = read();
+        if now == last && now != sent {
+            if send(now.clone()).is_err() {
+                return;
+            }
+            sent = now.clone();
+        }
+        last = now;
+    }
+}
+
 /// `dir`'s project files and their modification times: any edit, addition
 /// or removal changes it.
 fn source_stamp(dir: &Path) -> Vec<(String, Option<SystemTime>)> {
@@ -1223,6 +1256,29 @@ fn transport_request(call: &TransportCall) -> (&'static str, String) {
 mod tests {
     use super::*;
     use functor_app_core::protocol::GameInput;
+
+    #[tokio::test]
+    async fn a_watched_project_is_listed_again_when_its_files_or_assets_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        std::fs::write(dir.join("game.fun"), "let init = 0\n").unwrap();
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let _watch = AbortOnDrop(tokio::spawn(watch_files("p".into(), dir.clone(), tx)));
+        let mut listed = async || match events.recv().await {
+            Some(Event::Files { files, assets, .. }) => {
+                (files, assets.into_iter().map(|a| a.name).collect::<Vec<_>>())
+            }
+            other => panic!("not a listing: {other:?}"),
+        };
+        assert_eq!(listed().await, (vec!["game.fun".into()], vec![]));
+        let manifest = dir.join("assets.fun");
+        std::fs::write(&manifest, "let a = Asset.model(\"a.glb\")\n").unwrap();
+        let files = vec!["assets.fun".to_string(), "game.fun".into()];
+        assert_eq!(listed().await, (files.clone(), vec!["a".into()]));
+        // The same files, another asset.
+        std::fs::write(&manifest, "let b = Asset.sound(\"b.ogg\")\n").unwrap();
+        assert_eq!(listed().await, (files, vec!["b".into()]));
+    }
 
     /// Every `GameInput` the app posts reads back as the debug server's
     /// `InputCommand` with the same fields: the hand mirror cannot drift.

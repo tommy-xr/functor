@@ -88,6 +88,10 @@ active: string | null,
  */
 files: Array<string>, 
 /**
+ * The active project's assets, as its `assets.fun` lists them.
+ */
+assets: Array<Asset>, 
+/**
  * The repo's checkout; `None` outside git.
  */
 git: GitInfo | null, 
@@ -229,6 +233,18 @@ devices: Devices,
  * The shell can ask a model where speech goes (D29); else the fixed rule decides.
  */
 router: boolean, };
+
+export type Asset = { 
+/**
+ * Its constant: game code says `Assets.<name>`.
+ */
+name: string, kind: AssetKind, 
+/**
+ * A file in the project, or a URL.
+ */
+locator: string, };
+
+export type AssetKind = "model" | "texture" | "sound";
 
 /**
  * A headset on a USB cable (task 2.4). Pairing over it needs no code: the
