@@ -92,6 +92,8 @@ async function mic(browser, width, height) {
   const page = await browser.newPage({ viewport: { width, height } });
   // A tone for the microphone: headless Chromium's fake device never answers here.
   await page.addInitScript(() => {
+    // about:blank has none.
+    if (!navigator.mediaDevices) return;
     navigator.mediaDevices.getUserMedia = async () => {
       const context = new AudioContext();
       const tone = context.createOscillator();
