@@ -341,7 +341,7 @@ pub fn input_log<G: GameProducer + ?Sized>(game: &G, from: u64) -> crate::debug_
     use crate::debug_protocol::{InputLog, InputLogStep, TimelineMark};
     let generation = game.scene_timeline_generation();
     let Some((lo, hi)) = game.scene_frame_range() else {
-        return InputLog { generation, ..InputLog::default() };
+        return InputLog { generation, branches: game.scene_branches(), ..InputLog::default() };
     };
     let steps = (from.max(lo + 1)..=hi + 1)
         .filter_map(|frame| {
@@ -373,6 +373,7 @@ pub fn input_log<G: GameProducer + ?Sized>(game: &G, from: u64) -> crate::debug_
         .collect();
     InputLog {
         generation,
+        branches: game.scene_branches(),
         oldest: lo + 1,
         newest: hi + 1,
         steps,
@@ -553,6 +554,11 @@ pub trait GameProducer {
     /// destructive branch or reload can replace frame-indexed timeline data.
     fn scene_timeline_generation(&self) -> u64 {
         0
+    }
+
+    /// See [`crate::debug_protocol::InputLog::branches`].
+    fn scene_branches(&self) -> Vec<u64> {
+        Vec::new()
     }
 
     /// Successful loaded-program revision. Safe plain-data reloads intentionally
@@ -838,6 +844,15 @@ pub trait GameProducer {
     /// replay journal (a compiled/replay producer has no source to trace).
     fn inspector_trace(&mut self, _paused: bool) -> String {
         "{\"paused\":false,\"sources\":[],\"invocations\":[]}".to_string()
+    }
+
+    /// `POST /pick` with a controller: what `pointer` is on in the last frame
+    /// drawn, and the code that drew it. Runs `draw` again.
+    fn pick_source(
+        &mut self,
+        _pointer: crate::source_pick::Pointer,
+    ) -> Result<crate::debug_protocol::Pick, String> {
+        Err("this producer has no .fun source to pick".to_string())
     }
 
     /// The shell delivered debug-injected input (`POST /input`) while the clock

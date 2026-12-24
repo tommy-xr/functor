@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import type { AppState, ClientMsg, View as TabView } from "./generated/protocol";
+import { AssetsPane } from "./AssetsPane";
+import { ScenesPane } from "./ScenesPane";
 import { Canvas, type CanvasProps } from "./Canvas";
-import { ChatDock } from "./Chat";
+import { ChatDock, type Mention } from "./Chat";
 import { DevicesPane, PairPrompt } from "./Devices";
 import { autoOpen, mayOpen, WORDS } from "./devices-model";
 import { basename, pickHarness } from "./chat-model";
@@ -18,10 +20,10 @@ import { TransportContext } from "./TransportBar";
 import { choiceKey, chosenTask, currentTask, needsYou } from "./tasks-model";
 
 
-const VIEWS = ["explorer", "tasks", "devices"] as const;
+const VIEWS = ["explorer", "assets", "scenes", "tasks", "devices"] as const;
 type View = (typeof VIEWS)[number];
 
-const VIEW_LABELS: Record<View, string> = { explorer: "Files", tasks: "Tasks", devices: "Devices" };
+const VIEW_LABELS: Record<View, string> = { explorer: "Files", assets: "Assets", scenes: "Scenes", tasks: "Tasks", devices: "Devices" };
 
 export function App() {
   const {
@@ -84,6 +86,14 @@ export function App() {
     // Stacked under the game, it must not scroll the pins away.
     composer({ preventScroll: true }),
   );
+  // An asset's name goes into the message being written.
+  const [mention, setMention] = useState<Mention | null>(null);
+  const mentionInChat = (text: string) => {
+    setMention((m) => ({ text, seq: (m?.seq ?? 0) + 1 }));
+    composer({ preventScroll: true });
+    // Stacked, it is below: focus alone would show the text without Send.
+    document.querySelector(".composer-wrap")?.scrollIntoView({ block: "nearest" });
+  };
   const newTask = () => {
     setSelected(null);
     composer();
@@ -117,6 +127,8 @@ export function App() {
         <Rail view={view} onSelect={(v) => setView(overGame && v === view ? null : v)} waiting={needsYou(state?.tasks ?? [], state?.active ?? null)} />
         <div className="panes">
           {view === "explorer" && <ExplorerPane {...folder} />}
+          {view === "assets" && <AssetsPane state={state} onMention={mentionInChat} />}
+          {view === "scenes" && <ScenesPane state={state} online={online} send={send} />}
           {view === "tasks" && (
             <TasksPane
               state={state}
@@ -168,6 +180,7 @@ export function App() {
             onViewDiff={viewDiff}
             onOpenTask={(task) => openTask(task, false)}
             choseAt={choseAt}
+            mention={mention}
           />
         </div>
       </div>

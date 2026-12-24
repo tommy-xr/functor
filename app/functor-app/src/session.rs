@@ -7,7 +7,7 @@
 //! folders (`folders`); and tasks' changes (`changes::Git`).
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use functor_app_core::creation::NewProjectRequest;
 
+use functor_app_core::assets::parse_assets;
 use functor_app_core::projects::read_project_files;
 use functor_app_core::protocol::ServerMsg;
 use functor_app_core::transport::{enqueue, PausedBy};
@@ -31,6 +32,7 @@ use tokio::task::JoinHandle;
 
 use crate::agent::{AbortOnDrop, Agents, Runner, ViewRoute};
 use crate::changes::Git;
+use crate::scenes::Recorder;
 
 /// Between `/state` polls (`?model=0`, so the model is never serialized);
 /// shorter while a page shows the transport bar, for a smooth playhead.
@@ -45,6 +47,8 @@ pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 pub(crate) const TAIL_LINES: usize = 20;
 /// Between checks of an ended session's project files for a change.
 const SOURCE_POLL: Duration = Duration::from_millis(500);
+/// Between reads of the active project's file and asset lists.
+const FILES_POLL: Duration = Duration::from_millis(500);
 /// How long a layout change waits to be written, so a burst (a splitter
 /// stepped by key) is one write.
 const LAYOUT_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -86,6 +90,8 @@ pub struct Driver {
     templates: Arc<Mutex<Option<(SystemTime, TemplateList)>>>,
     /// The device link, once started.
     pub link: Option<crate::link::Hub>,
+    /// Reads the active project's files again as they change.
+    watch: Option<AbortOnDrop>,
     /// Takes tasks' path evidence.
     evidence: crate::evidence::Worker,
     /// Games being stopped on headsets, by tunnel, until one answers.
@@ -130,6 +136,10 @@ struct Live {
     tunnel: Option<String>,
     /// Its mirror child (`functor run native --mirror`), killed with this.
     mirror: Option<AbortOnDrop>,
+    /// The input of the scene it is replaying to.
+    scene: Option<PathBuf>,
+    /// Collects its input, for a scene; none for a headset's.
+    recorder: Option<Recorder>,
 }
 
 impl Live {
@@ -139,6 +149,10 @@ impl Live {
         events: &UnboundedSender<Event>,
     ) -> &UnboundedSender<SessionCall> {
         let id = self.id;
+        if self.recorder.is_none() && self.tunnel.is_none() {
+            let (url, scene) = (debug_url.clone(), self.scene.take());
+            self.recorder = Some(Recorder::start(id, url, scene, events.clone()));
+        }
         self.poster
             .get_or_insert_with(|| post_calls(id, debug_url, events.clone()))
     }
@@ -174,6 +188,7 @@ impl Driver {
             opened: Arc::default(),
             templates: Arc::default(),
             link: None,
+            watch: None,
             unloads: HashMap::new(),
             router: None,
         }
@@ -211,11 +226,58 @@ impl Driver {
 
     pub async fn run(&mut self, command: Command) {
         match command {
-            Command::StartSession { id, dir, display } => {
-                let mut args = vec!["run", "native"];
-                args.extend(display.flags());
-                args.extend(["--debug-port", "0"]);
-                self.start(id, &dir, &args, None)
+            Command::StartSession {
+                id,
+                dir,
+                display,
+                scene,
+            } => {
+                let log = scene.map(|scene| crate::scenes::log_file(&self.home, &dir, &scene));
+                let mut args = vec!["run".as_ref(), "native".as_ref()];
+                args.extend(display.flags().iter().map(OsStr::new));
+                args.extend(["--debug-port", "0"].map(OsStr::new));
+                if let Some(log) = &log {
+                    // It pauses there itself.
+                    args.retain(|a| *a != "--paused");
+                    args.extend(["--replay-input".as_ref(), log.as_os_str()]);
+                }
+                self.start(id, &dir, &args, None);
+                if let Some(live) = self.live.as_mut().filter(|l| l.id == id) {
+                    live.scene = log;
+                }
+            }
+            Command::SaveScene {
+                session,
+                debug_url,
+                path,
+                dir,
+                name,
+            } => {
+                let live = self.live.as_ref().filter(|l| l.id == session);
+                let save = live.and_then(|l| l.recorder.as_ref()).map(|recorder| {
+                    recorder.save(debug_url, self.home.clone(), dir.clone(), name)
+                });
+                let (home, events) = (self.home.clone(), self.events.clone());
+                tokio::spawn(async move {
+                    let saved = match save {
+                        Some(save) => save.await,
+                        None => Err("the game stopped before it was saved".into()),
+                    };
+                    let _ = events.send(scenes_event(&home, path, dir, saved, true));
+                });
+            }
+            Command::RenameScene {
+                path,
+                dir,
+                id,
+                name,
+            } => {
+                let done = crate::scenes::rename(&self.home, &dir, &id, name);
+                let _ = self.events.send(scenes_event(&self.home, path, dir, done, false));
+            }
+            Command::DeleteScene { path, dir, id } => {
+                let done = crate::scenes::delete(&self.home, &dir, &id);
+                let _ = self.events.send(scenes_event(&self.home, path, dir, done, false));
             }
             Command::StartHeadset {
                 id,
@@ -227,7 +289,7 @@ impl Driver {
                 if let Some(unload) = self.unloads.remove(&tunnel) {
                     unload.abort();
                 }
-                let args = ["run", "vr", "--device-url", tunnel.as_str()];
+                let args = ["run", "vr", "--device-url", tunnel.as_str()].map(OsStr::new);
                 self.start(id, &dir, &args, Some(tunnel.clone()));
                 if mirror {
                     self.start_mirror(id, &dir, &tunnel);
@@ -276,9 +338,11 @@ impl Driver {
                     let _ = events.send(Event::Session { id, event });
                 });
             }
-            Command::ListFiles { path, dir } => {
-                let files = read_project_files(&dir);
-                let _ = self.events.send(Event::Files { path, dir, files });
+            Command::WatchFiles { path, dir } => {
+                let scenes = scenes_event(&self.home, path.clone(), dir.clone(), Ok(()), false);
+                let _ = self.events.send(scenes);
+                let watch = tokio::spawn(watch_files(path, dir, self.events.clone()));
+                self.watch = Some(AbortOnDrop(watch));
             }
             Command::OpenFolder { id, path } => {
                 let (home, opened, events) =
@@ -298,6 +362,8 @@ impl Driver {
                 let Some((git, highest)) = taken else {
                     return;
                 };
+                // The new folder may hold no project to watch instead.
+                self.watch = None;
                 self.git = git.map(Arc::new);
                 self.runs.set_git(self.git.clone());
                 self.next_task = self.next_task.max(highest + 1);
@@ -438,6 +504,7 @@ impl Driver {
                 project,
                 baseline,
                 tree,
+                surface,
             } => match self.git.clone() {
                 Some(git) => self.evidence.take(crate::evidence::Job {
                     task,
@@ -446,6 +513,7 @@ impl Driver {
                     project,
                     baseline,
                     tree,
+                    surface,
                 }),
                 None => {
                     let reason = "changes are tracked only in a git repository".to_string();
@@ -650,7 +718,7 @@ impl Driver {
 
     /// Spawns `functor -d <dir> <args>`; `tunnel` when it runs the game on
     /// a headset.
-    fn start(&mut self, id: u64, dir: &Path, args: &[&str], tunnel: Option<String>) {
+    fn start(&mut self, id: u64, dir: &Path, args: &[&OsStr], tunnel: Option<String>) {
         let send = |event| {
             let _ = self.events.send(Event::Session { id, event });
         };
@@ -698,6 +766,8 @@ impl Driver {
             poster: None,
             tunnel,
             mirror: None,
+            scene: None,
+            recorder: None,
         });
     }
 
@@ -779,6 +849,23 @@ async fn unload(tunnel: String) {
                 return eprintln!("functor-app: cannot stop the game on the headset: {why}");
             }
         }
+    }
+}
+
+/// Project `path`'s scenes in `dir`, after `done`; or why that failed.
+fn scenes_event(
+    home: &Path,
+    path: String,
+    dir: PathBuf,
+    done: Result<(), String>,
+    saved: bool,
+) -> Event {
+    let result = done.map(|()| crate::scenes::list(home, &dir));
+    Event::Scenes {
+        path,
+        dir,
+        result,
+        saved,
     }
 }
 
@@ -914,6 +1001,55 @@ async fn supervise_mirror(id: u64, mut child: Child, events: UnboundedSender<Eve
         Err(e) => format!("the mirror stopped: {e}"),
     };
     send(SessionEvent::MirrorFailed { reason });
+}
+
+/// Readings, reported once two in a row agree on a change: a file being
+/// replaced is gone for a moment, which would close its tab.
+struct Settling<T> {
+    reported: T,
+    last: T,
+}
+
+impl<T: Clone + PartialEq> Settling<T> {
+    fn read(&mut self, now: T) -> Option<T> {
+        let news = now == self.last && now != self.reported;
+        if news {
+            self.reported = now.clone();
+        }
+        self.last = now;
+        news.then(|| self.last.clone())
+    }
+}
+
+/// Sends project `path`'s files and assets, then again each time they change.
+async fn watch_files(path: String, dir: PathBuf, events: UnboundedSender<Event>) {
+    // Off the runtime's thread: a slow disk must not hold up the page.
+    let read = || {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let manifest = crate::files::read_project_file(&dir, "assets.fun");
+            let assets = manifest.map(|text| parse_assets(&text));
+            (read_project_files(&dir), assets.unwrap_or_default())
+        })
+    };
+    let send = |(files, assets)| {
+        let (path, dir) = (path.clone(), dir.clone());
+        events.send(Event::Files { path, dir, files, assets })
+    };
+    let Ok(first) = read().await else { return };
+    let mut settling = Settling {
+        reported: first.clone(),
+        last: first.clone(),
+    };
+    let mut news = Some(first);
+    loop {
+        if news.is_some_and(|n| send(n).is_err()) {
+            return;
+        }
+        tokio::time::sleep(FILES_POLL).await;
+        let Ok(now) = read().await else { return };
+        news = settling.read(now);
+    }
 }
 
 /// `dir`'s project files and their modification times: any edit, addition
@@ -1203,7 +1339,8 @@ fn transport_request(call: &TransportCall) -> (&'static str, String) {
         // `cancel` pauses at the current time; `set` would need it read first.
         // The bar's pauses are the user's (`clock.paused_by`).
         TransportCall::Pause => time(serde_json::json!({"type": "cancel", "by": "user"})),
-        TransportCall::Resume => time(serde_json::json!({"type": "resume"})),
+        // `Timeline::call` answers a LetGo with a Resume or nothing.
+        TransportCall::Resume | TransportCall::LetGo { .. } => time(serde_json::json!({"type": "resume"})),
         // One step of the web timeline's 60 Hz.
         TransportCall::Step => {
             time(serde_json::json!({"type": "advance", "dts": 1.0 / 60.0, "by": "user"}))
@@ -1223,6 +1360,37 @@ fn transport_request(call: &TransportCall) -> (&'static str, String) {
 mod tests {
     use super::*;
     use functor_app_core::protocol::GameInput;
+
+    #[test]
+    fn a_reading_is_reported_once_it_settles() {
+        let mut files = Settling { reported: 1, last: 1 };
+        // Gone for one reading, then back: nothing happened.
+        assert_eq!([0, 1, 1].map(|n| files.read(n)), [None; 3]);
+        assert_eq!([0, 0, 0].map(|n| files.read(n)), [None, Some(0), None]);
+    }
+
+    #[tokio::test]
+    async fn a_watched_project_is_listed_again_when_its_files_or_assets_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        std::fs::write(dir.join("game.fun"), "let init = 0\n").unwrap();
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let _watch = AbortOnDrop(tokio::spawn(watch_files("p".into(), dir.clone(), tx)));
+        let mut listed = async || match events.recv().await {
+            Some(Event::Files { files, assets, .. }) => {
+                (files, assets.into_iter().map(|a| a.name).collect::<Vec<_>>())
+            }
+            other => panic!("not a listing: {other:?}"),
+        };
+        assert_eq!(listed().await, (vec!["game.fun".into()], vec![]));
+        let manifest = dir.join("assets.fun");
+        std::fs::write(&manifest, "let a = Asset.model(\"a.glb\")\n").unwrap();
+        let files = vec!["assets.fun".to_string(), "game.fun".into()];
+        assert_eq!(listed().await, (files.clone(), vec!["a".into()]));
+        // The same files, another asset.
+        std::fs::write(&manifest, "let b = Asset.sound(\"b.ogg\")\n").unwrap();
+        assert_eq!(listed().await, (files, vec!["b".into()]));
+    }
 
     /// Every `GameInput` the app posts reads back as the debug server's
     /// `InputCommand` with the same fields: the hand mirror cannot drift.
@@ -1350,6 +1518,7 @@ mod tests {
             label: "W down".into(),
         };
         let log = InputLog {
+            branches: vec![],
             generation: 1,
             oldest: 3,
             newest: 5,

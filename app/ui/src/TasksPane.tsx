@@ -20,15 +20,17 @@ export function useNow(ms = 30_000): number {
   return now;
 }
 
-/** A task's title renamed in place: Enter or leaving the field saves, Escape does not. */
-export function RenameInput({ task, send, className = "", onDone }: { task: Task; send: Send; className?: string; onDone: () => void }) {
+type RenameProps = { label: string; value: string; maxLength: number; className?: string; onRename: (name: string) => void; onDone: () => void };
+
+/** A name changed in place: Enter or leaving the field saves, Escape does not. */
+export function RenameInput({ label, value, maxLength, className = "", onRename, onDone }: RenameProps) {
   const cancel = useRef(false);
   return (
     <input
       className={`task-rename ${className}`}
-      aria-label="Task title"
-      defaultValue={task.title}
-      maxLength={120}
+      aria-label={label}
+      defaultValue={value}
+      maxLength={maxLength}
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
       onKeyDown={(e) => {
@@ -37,11 +39,16 @@ export function RenameInput({ task, send, className = "", onDone }: { task: Task
       }}
       onBlur={(e) => {
         const next = e.currentTarget.value.split(/\s+/).filter(Boolean).join(" ");
-        if (!cancel.current && next && next !== task.title) send({ type: "rename_task", task: task.id, title: next });
+        if (!cancel.current && next && next !== value) onRename(next);
         onDone();
       }}
     />
   );
+}
+
+export function RenameTask({ task, send, className = "", onDone }: { task: Task; send: Send; className?: string; onDone: () => void }) {
+  const rename = (title: string) => send({ type: "rename_task", task: task.id, title });
+  return <RenameInput label="Task title" value={task.title} maxLength={120} className={className} onRename={rename} onDone={onDone} />;
 }
 
 /**
@@ -257,7 +264,7 @@ function TaskRow({
     <li className={`task-row${selected ? " task-row-selected" : ""}`} data-testid="task-row">
       <div className="task-row-line">
         {renaming ? (
-          <RenameInput
+          <RenameTask
             task={task}
             send={send}
             onDone={() => {

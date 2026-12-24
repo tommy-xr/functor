@@ -27,6 +27,7 @@ import {
   usageText,
   viewPhrase,
   walkTo,
+  withMention,
   type Snapshot,
 } from "./chat-model";
 import { AgentCard } from "./AgentCard";
@@ -79,7 +80,11 @@ type Props = {
   onOpenTask: (task: number) => void;
   /** When (ms) the user last chose a task. */
   choseAt: { readonly current: number };
+  /** Text to add to the draft, once per `seq`. */
+  mention: Mention | null;
 };
+
+export type Mention = { text: string; seq: number };
 
 /** Chosen this recently, a task is being read: a spoken request does not switch away from it. */
 const READING_MS = 10_000;
@@ -259,6 +264,7 @@ export function ChatDock({
   onViewDiff,
   onOpenTask,
   choseAt,
+  mention,
 }: Props) {
   const online = conn === "open" && state !== null;
   const active = state?.active ?? null;
@@ -297,6 +303,10 @@ export function ChatDock({
     setShownNotice(null);
     // Only a new acceptance settles a send.
   }, [accepted]);
+  // Before the next key: it would otherwise type over the name.
+  useLayoutEffect(() => {
+    if (mention) setDraft((d) => withMention(d, mention.text));
+  }, [mention]);
   // A refusal while a send is pending answers it; others (a stop racing the run's end) are not news.
   useEffect(() => {
     if (!notice || !pending) return;
