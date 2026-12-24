@@ -876,8 +876,8 @@ bay, and an EXIT at the lower one's east end.
   Posters say SMILE, STAY and FIT IN; the floor plan by the way in says you
   are in every room of it. They are not in the bake, nor is
   what's on the walls (`mallFittings.fun`): one merged model a cell,
-  lit by a lamp to each place they stand (`Shoppers.lamps`) and one in the
-  court. `node examples/liminal-office/shoppers.mjs` draws the signs.
+  lit by a lamp to each place they stand (`Shoppers.lamps`), one in the court,
+  and four to a service corridor when you're behind the shops. `node examples/liminal-office/shoppers.mjs` draws the signs.
 
 Views in the mall: `1` the lot, `2` the court, `3` the south gallery, `4` the
 escalators' foot, `5` down into the court from the north gallery, `6` the

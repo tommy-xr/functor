@@ -145,15 +145,20 @@ let models: List<(float, Model.t)> = List.range(List.length(cells))
 let scene: Scene.t = Scene.group(List.append([Fittings.prints(MallFittings.prints) |> Scene.inCells([westHall])], models |> List.map((e) => let (i, m) = e in Scene.modelOf(m) |> Scene.inCells([i]))))
 // What lights them, in the mall's space: the bake holds the building's own.
 // One in the court, long enough to reach the halls either end; and one to
-// each place they stand and four to a service corridor, by its level, under its ceiling and on the side you
+// each place they stand, by its level, under its ceiling and on the side you
 // come from. game.fun takes those nearest the eye, of its own level's.
 let lampAt = (x: float, y: float, z: float, range: float): Kit.Lamp => { x: x, y: y, z: z, r: 1.0, g: 0.97, b: 0.84, intensity: 0.9, range: range }
 let courtLamp = lampAt(41.0, 8.2, 18.2, 42.0)
-let lamps: List<(float, Kit.Lamp)> = List.flatten([
-  [0.0, 1.0] |> List.concatMap((level) => [9.5, 28.5, 47.5, 66.5] |> List.map((x) => (level, { lampAt(x, level * storey + 2.4, exitAt, 13.0) with intensity: 0.6 }))),
+let lamps: List<(float, Kit.Lamp)> = List.append(
   bays |> List.map((b) => (b.level, { lampAt(b.at, b.level * storey + 3.6, shopZ0 + 3.0, 10.0) with intensity: if b.fit == Screens then 0.5 else 0.9 })),
   [(0.0, { lampAt(14.0, 3.4, 21.0, 14.0) with g: 0.80, b: 0.56 }), (0.0, lampAt(66.0, 3.4, 21.0, 13.0)), (0.0, lampAt(41.0, 3.6, 4.0, 9.0)),
-   (1.0, lampAt(33.5, 8.1, 11.6, 9.5)), (1.0, lampAt(47.0, 8.1, 11.6, 9.5)), (1.0, lampAt(35.0, 8.1, 30.6, 9.5)), (1.0, lampAt(48.0, 8.1, 30.6, 9.5))]])
+   (1.0, lampAt(33.5, 8.1, 11.6, 9.5)), (1.0, lampAt(47.0, 8.1, 11.6, 9.5)), (1.0, lampAt(35.0, 8.1, 30.6, 9.5)), (1.0, lampAt(48.0, 8.1, 30.6, 9.5))])
+// And a service corridor's. From the concourse you can't see it, so they'd only
+// take slots there: they come on past the shops' backs.
+let corridorLamps: List<(float, Kit.Lamp)> = [0.0, 1.0] |> List.concatMap((level) => [9.5, 28.5, 47.5, 66.5] |> List.map((x) => (level, { lampAt(x, level * storey + 2.4, exitAt, 13.0) with intensity: 0.6 })))
+let lampsFrom = (at: Vec3.t): List<Kit.Lamp> =>
+  let level = if Vec3.y(at) > storey then 1.0 else 0.0 in
+  (if Vec3.z(at) > stockZ0 then List.append(corridorLamps, lamps) else lamps) |> List.filter((e) => let (on, _) = e in on == level) |> List.map((e) => let (_, l) = e in l)
 let solids: List<Parks.Turned> = List.flatten([
   everyone |> List.map(Mannequins.solid),
   [boardBox],

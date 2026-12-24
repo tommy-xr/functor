@@ -7,10 +7,10 @@ let line = (cell: float, s: Layout.Side): float => MallInterior.runOf(cell, s).l
 let raised = (level: float, p: Fittings.Parts): Fittings.Parts => p |> Fittings.mapped(List.map((b) => b |> Kit.shift(0.0, level * storey, 0.0)))
 
 // The service corridor: conduit and two pipes down its north wall, sockets off it,
-// a pair of breaker panels, a sprinkler main; at the way out, buttons and an extinguisher.
+// a pair of breaker panels, a sprinkler main; at the far end, an extinguisher and an alarm.
 let corridor = (level: float): Fittings.Parts =>
   let north = line(serviceOf(level), Layout.North) in
-  let (west, east) = (footprint.x0 + 0.4, footprint.x1 - 0.4) in
+  let (west, east) = (line(serviceOf(level), Layout.West), line(serviceOf(level), Layout.East)) in
   Fittings.all([
     // Facing south, its `u` is -x.
     Fittings.on(Fittings.facingSouth(north), List.flatten([
@@ -36,5 +36,5 @@ let waiting = Fittings.all([
   vents([(63.0, 16.2), (63.0, 25.8), (69.0, 16.2), (69.0, 25.8)]), Fittings.smoke(66.0, ceiling, 21.0)])
 
 let held: List<(float, Fittings.Parts)> = [(serviceOf(0.0), corridor(0.0)), (serviceOf(1.0), corridor(1.0)), (westHall, eating), (eastHall, waiting)]
-// Boots, over the food court's ceiling. They stop above the place kept for you, and start from no wall.
-let prints = Fittings.climb(Fittings.facingEast(line(westHall, Layout.West)), -18.5, ceiling, 0.0, ceiling, 11.2)
+// Boots, over the food court's ceiling: none come up the wall to it. They stop above the seat kept for you.
+let prints = Fittings.climb(Fittings.facingEast(line(westHall, Layout.West)), -18.5, ceiling, 0.0, ceiling, 11.9)

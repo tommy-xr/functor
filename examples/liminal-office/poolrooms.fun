@@ -313,7 +313,7 @@ let solids: List<Parks.Turned> = List.flatten([
   // Wells you can walk on, and round the wide one, which you come up through.
   lids |> List.filter((b) => b != lidOver(wide)), brim, roofRail |> List.map((r) => r.solid), loungers |> List.map((l) => Parks.turned(l.x, l.z, top, top + 0.55, 0.7, 1.9, l.yaw)), shades |> List.map((e) => let (x, z) = e in box(x, top, z, 0.12, 2.0, 0.12)),
   // The rails and the lamp in the water; the bench; the bed.
-  handrails, inWater, [box(-1.42, 0.0, -15.0, 0.42, 0.47, 2.6), box(0.95, bottom, 21.1, 1.6, 0.6, 2.1), box(-0.24, bottom, 21.92, 0.44, 0.9, 0.40)]])
+  handrails, inWater |> List.take(1.0), [box(-1.42, 0.0, -15.0, 0.42, 0.47, 2.6), box(0.95, bottom, 21.1, 1.6, 0.6, 2.1), box(-0.24, bottom, 21.92, 0.44, 0.9, 0.40)]])
 // All are under its roof: island.mjs keeps them off the grass.
 let indoors = 4.0
 let lights: List<Kit.Lamp> = [

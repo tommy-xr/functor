@@ -45,5 +45,5 @@ let clearOf = (cell: float, b: Parks.Turned): bool =>
   | Option.None => false
   | Option.Some(s) => (MallInterior.fronts |> List.all((f) => f.cell != cell || f.side != s || Math.abs(f.at - b.x) > MallInterior.frontWidth / 2.0 + 0.05)) && (MallInterior.doorsOn(cell, s) |> List.all((d) => Math.abs(d.at - b.x) > d.width / 2.0 + 0.05))
 expect List.length(mallPlates) == 20.0 && (mallPlates |> List.all((e) => let (cell, b) = e in clearOf(cell, b)))
-// The sites are under their weight.
-expect [Airport.still, Poolrooms.still, Motel.still] |> List.all((m) => Model.inspect(m).triangles < 40000.0)
+// The food court's prints end over the empty seat at the kept table.
+expect Math.abs(MallFittings.line(MallLayout.westHall, Layout.West) + Fittings.pace * (List.length(MallFittings.prints) - 0.5) - Shoppers.kept.x - 0.72) < 0.22

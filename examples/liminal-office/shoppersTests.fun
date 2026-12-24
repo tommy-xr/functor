@@ -34,3 +34,6 @@ expect Shoppers.posters |> List.all((e) =>
 // What it all weighs: under 160,000 triangles, under 28,000 in any cell.
 let weights = Shoppers.models |> List.map((e) => let (_, m) = e in Model.inspect(m).triangles)
 expect List.sum(weights) < 160000.0 && (weights |> List.all((n) => n < 28000.0))
+// From the concourse no corridor's lamp is offered, so none takes a slot; behind the shops they are.
+expect [(41.0, 21.0), (41.0, 30.0), (33.0, 38.0)] |> List.all((e) => let (x, z) = e in List.length(Shoppers.lampsFrom(Vec3.make(x, 1.65, z))) == List.length(Shoppers.lamps |> List.filter((e) => let (on, _) = e in on == 0.0)))
+expect List.any((l: Kit.Lamp) => l.z > MallLayout.serviceZ0, Shoppers.lampsFrom(Vec3.make(20.0, 1.65, 46.8)))

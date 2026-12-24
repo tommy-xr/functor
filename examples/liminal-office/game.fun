@@ -78,9 +78,8 @@ let courtLight = (eye: Vec3.t, copies: List<Block.Copy>): List<Light.t> =>
   copies |> List.concatMap((c) => shopperLights(c, eye, [Shoppers.courtLamp])) |> List.map((e) => let (_, light) = e in light)
 let copyLights = (o: Hours.Outdoor, eye: Vec3.t, c: Block.Copy): List<(Vec3.t, Light.t)> =>
   let at = Block.toLocal(c, eye) in
-  let level = if Vec3.y(at) > MallLayout.storey then 1.0 else 0.0 in
   let within = c.archetype == "mall" && Vec3.z(at) > MallLayout.court.z0 && Block.fromFootprint(MallLayout.footprint, at) == 0.0 in
-  List.append(shopperLights(c, eye, Shoppers.lamps |> List.filter((e) => let (on, _) = e in on == level) |> List.map((e) => let (_, l) = e in l)),
+  List.append(shopperLights(c, eye, Shoppers.lampsFrom(at)),
     if within then [] else pointLights(o, c))
 // The flashlight (none, or one spot) goes third: the island's colormap
 // terrain is lit only by the first unbaked spot within the first 8 lights,
