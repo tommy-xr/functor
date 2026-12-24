@@ -46,13 +46,24 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     ahead.setAttribute("aria-pressed", String(on));
     game?.scrub.setPreview({ enabled: on, seconds: AHEAD_SECONDS, rate: 3, mode: 3 });
   };
-  const pause = () => {
-    if (game && !game.scrub.paused()) game.scrub.togglePause();
+  // The game takes a toggle on its next frame. Until then a second one would
+  // undo the first, so go by what was asked for.
+  let asked: boolean | null = null;
+  const isPaused = () => {
+    const paused = game?.scrub.paused() ?? false;
+    if (paused === asked) asked = null;
+    return asked ?? paused;
   };
-  const resume = () => {
-    if (!game?.scrub.paused()) return;
-    dropLater();
+  const toggle = (paused: boolean) => {
+    if (!game || isPaused() === paused) return;
+    asked = paused;
     game.scrub.togglePause();
+  };
+  const pause = () => toggle(true);
+  const resume = () => {
+    if (!isPaused()) return;
+    dropLater();
+    toggle(false);
   };
 
   // Playing on from an earlier moment drops what was recorded after it.
@@ -62,12 +73,12 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   };
 
   play.onclick = () => {
-    if (!game?.scrub.paused()) return pause();
+    if (!isPaused()) return pause();
     resume();
     onPlay();
   };
   step.onclick = () => {
-    if (game?.scrub.paused()) game.scrub.step();
+    if (isPaused()) game?.scrub.step();
     else pause();
   };
   ahead.onclick = () => {
@@ -84,7 +95,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     if (!game) return;
     const [from = 0, to = 0] = Array.from(game.scrub.range());
     const now = game.scrub.frame();
-    const paused = game.scrub.paused();
+    const paused = isPaused();
     const key = [from, to, now, paused, looking, marks.length].join();
     if (key === drawn || to <= from) return;
     drawn = key;
@@ -102,6 +113,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     range.min = String(from);
     range.max = String(end);
     range.value = String(now);
+    range.setAttribute("aria-valuetext", clock.textContent!);
     dots.replaceChildren(
       ...marks
         .filter(({ frame }) => frame >= from && frame <= to)

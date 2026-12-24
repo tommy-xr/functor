@@ -49,13 +49,6 @@ button {
 a {
   color: inherit;
 }
-.unseen {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
 iframe {
   position: absolute;
   inset: 0;
@@ -466,6 +459,16 @@ h3 {
 }
 .raised .talk {
   margin-bottom: var(--lift);
+}
+/* So that a click on the game reaches the page and lowers the code. */
+.raised .game iframe {
+  pointer-events: none;
+}
+/* No room for Gyro beside the lifted code: the conversation needs it. */
+@media (max-height: 860px) and (min-width: 901px) {
+  .raised :is(.seat, .visitor) {
+    display: none;
+  }
 }
 
 /* Gyro comes in from outside the game: its own picture on black, screened over

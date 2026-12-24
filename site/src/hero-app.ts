@@ -16,6 +16,7 @@
 
 import type { EditorView } from "@codemirror/view";
 import { createMiniEditor } from "./mini-editor.js";
+import { delay } from "./live-game.js";
 import { PlayerBridge } from "./player-bridge.js";
 
 /** The status dot's three states — also its `data-state` attribute value. */
@@ -85,7 +86,6 @@ const PREVIEW_SECONDS = 1.3;
 const PREVIEW_RATE = 8;
 const PREVIEW_MODE_BOTH = 3;
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const nextPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 // The script remains the source of truth for both the deterministic desktop

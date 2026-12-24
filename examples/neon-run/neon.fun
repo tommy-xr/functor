@@ -22,7 +22,6 @@ let part = (solid) => solid |> Solid.toScene |> Scene.scale(1000.0)
 let front = (depth: float, bevel: float, profile) =>
   profile |> Solid.extrudeWith({ top: Solid.Bevel(bevel), bottom: Solid.Bevel(bevel) }, depth)
     |> Solid.translate(Vec3.make(0.0, 0.0, 0.0 - depth / 2.0)) |> Solid.rotateX(90deg) |> part
-let ballAt = (r: float, x: float, y: float, z: float) => Solid.sphere(r) |> Solid.translate(Vec3.make(x, 0.0 - z, y))
 /// A straight tapered bar between two points. A cone, not a hull of balls: hulls
 /// of every glow shell took most of a minute to build.
 let rod = (r0: float, a, r1: float, b) =>
@@ -89,7 +88,7 @@ let mark = (mood: Mood, t: float) =>
 let cell = 2.0
 let gridTint = rgb(0.30, 0.05, 0.30)
 let floorTint = rgb(0.030, 0.016, 0.060)
-let steps = (from: float, to_: float) => List.range((to_ - from) / cell) |> List.map((i) => from + i * cell)
+let steps = (from: float, to_: float, step: float) => List.range((to_ - from) / step) |> List.map((i) => from + i * step)
 let grid =
   let line = (x: float, z: float, turn) =>
     let away = Math.sqrt(x * x / 3.2 + z * z) / 13.0 in
@@ -100,7 +99,7 @@ let grid =
       |> Instance.tint(Color.rgb(mix(gridTint.r, floorTint.r), mix(gridTint.g, floorTint.g), mix(gridTint.b, floorTint.b)))] in
   let set = (y: float, turn, dx: float, dz: float) =>
     Scene.cube() |> Scene.scaleXYZ(1.0, 0.002, cell) |> Scene.emissive(Color.rgb(1.0, 1.0, 1.0))
-      |> Scene.instanced(steps(-24.0, 24.0) |> List.map((x) => steps(-14.0, 8.0) |> List.map((z) => line(x + dx, z + dz, turn)) |> List.flatten) |> List.flatten)
+      |> Scene.instanced(steps(-24.0, 24.0, cell) |> List.map((x) => steps(-14.0, 8.0, cell) |> List.map((z) => line(x + dx, z + dz, turn)) |> List.flatten) |> List.flatten)
       |> at(0.0, y, 0.0) in
   Scene.group([set(0.0, 0deg, 0.0, 1.0), set(0.001, 90deg, 1.0, 0.0)])
 let floor = Scene.group([
@@ -125,24 +124,7 @@ let assemble = (p: Parts): Scene.t =>
 
 let point = (v): Input.point3 => { x: Vec3.x(v), y: Vec3.y(v), z: Vec3.z(v) }
 let up = Vec3.make(0.0, 1.0, 0.0)
-let along = (k: float, dir, from) => from |> Vec3.add(dir |> Vec3.scale(k))
-let level = (v) => Vec3.make(Vec3.x(v), 0.0, Vec3.z(v))
 let pose = (position, forward, top, node) => node |> Scene.atPose({ position: point(position), forward: point(forward), up: point(top) })
-/// Stand an agent on the ground at `spot`, turned to the camera at `eye`.
-/// `landed` runs 0 to 1 as it flies in.
-let perch = (p: Parts, mood: Mood, t: float, size: float, landed: float, spot, eye) =>
-  let toEye = eye |> Vec3.sub(spot) |> Vec3.normalize in
-  let front = toEye |> level |> Vec3.normalize in
-  let ease = 1.0 - Math.pow(1.0 - landed, 3.0) in
-  let foot = spot |> along((1.0 - ease) * 1.9, up) in
-  let k = scale * size * (0.15 + 0.85 * ease) in
-  // The head tips a little toward a camera above it.
-  let face = front |> Vec3.add(up |> Vec3.scale(0.35 * Vec3.y(toEye))) in
-  Scene.group([
-    p.base |> Scene.scale(k) |> pose(foot, front, up),
-    p.head |> Scene.rotateZ(deg(p.lean)) |> Scene.scale(k) |> pose(foot |> along(p.reach * k, up), face, up),
-    mark(mood, t) |> Scene.scale(scale * size * ease) |> pose(spot |> along(0.012, up), up, front)])
-
 let scale = 0.022
 let stand = (agent: (Mood, float) => Scene.t, mood: Mood, t: float, x, z, size, turn) =>
   Scene.group([agent(mood, t) |> Scene.rotateY(deg(turn)), mark(mood, t) |> Scene.rotateX(-90deg) |> at(0.0, 0.5, 0.0)]) |> Scene.scale(scale * size) |> at(x, 0.0, z)

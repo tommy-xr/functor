@@ -280,6 +280,12 @@ const playerFrame = (page) => {
   await page.keyboard.press("Escape");
   check("Escape lowers the code", await page.locator("#stage.raised").count() === 0);
 
+  // A ramp of the visitor's own, too low to clear the gap.
+  await type("let ramps = []", "let ramps = [{ at: -6.0, run: 1.0, rise: 0.1 }]");
+  await page.waitForFunction(() => window.__landing.game().source().includes("at: -6.0"), null, { timeout: 15000 });
+  await page.mouse.click(400, 260);
+  check("clicking the game lowers the code", await page.locator("#stage.raised").count() === 0);
+
   await log.getByRole("button", { name: "Comment on the game" }).click();
   const slid = await page.evaluate(() => {
     document.querySelector("#visitor").scrollIntoView();
@@ -292,12 +298,13 @@ const playerFrame = (page) => {
   check("pointing at the gap writes the comment", (await box.textContent()).includes("Put a ramp here."));
   await box.getByRole("button", { name: "Send" }).click();
   await page.waitForFunction(() => document.querySelector("#log").textContent.includes("I'm Gyro"), null, { timeout: 40000 });
-  check("landing introduces Gyro when it arrives", true);
+  check("landing introduces Gyro, whose own game is running", await page.evaluate(() =>
+    document.querySelector("#visitor.in iframe")?.contentWindow.__scrub.frame() > 5));
   // Scrolling away mid-request must neither stall it nor pull the page back.
   // The second game loads meanwhile, so the reply can be slow.
   await page.evaluate(() => window.scrollTo({ top: 1100, behavior: "instant" }));
   await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 60000 });
-  check("the request changes the running game's code", (await source()).includes("rise: 1.2"));
+  check("the request changes the running game's code", (await source()).includes("rise: 1.2 }]"));
   check("the change shows in the code", (await page.locator(".written").count()) === 2);
   const at = await page.evaluate(() => scrollY);
   check("a request finishes off screen without moving the page", at === 1100, `at ${at}`);
@@ -323,7 +330,37 @@ const playerFrame = (page) => {
   await page.waitForFunction(() => window.__landing.game().source().includes("rise: 1.6"), null, { timeout: 15000 });
   await log.getByRole("button", { name: "Undo" }).click();
   await box.getByRole("button", { name: "Send" }).waitFor({ timeout: 20000 });
-  check("Undo takes the ramp out again", (await source()).includes("let ramps = []"));
+  check("Undo puts the visitor's own ramp back", (await source()).includes("let ramps = [{ at: -6.0"));
+
+  await box.getByRole("button", { name: "Send" }).click();
+  await log.getByRole("button", { name: "Keep it" }).click({ timeout: 40000 });
+  check("Keep it keeps the change and offers the next request",
+    (await source()).includes("let towers = 13.0") && (await box.textContent()).includes("Put a ramp here."));
+
+  // Undo keys while Gyro types must not move the text under it.
+  await box.getByRole("button", { name: "Send" }).click();
+  // From inside the page: the typing is over within a second.
+  const midway = await page.evaluate(() => new Promise((done) => {
+    const poll = setInterval(() => {
+      if (!document.querySelector(".written")) return;
+      clearInterval(poll);
+      const mac = navigator.platform.startsWith("Mac");
+      const { editor } = window.__landing;
+      editor.focus();
+      editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", keyCode: 90, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+      document.execCommand("insertText", false, "x");
+      done(!editor.state.doc.toString().includes("rise: 1.2 }]"));
+    }, 10);
+  }));
+  await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 30000 });
+  check("typing and undo wait while Gyro types", midway && await page.evaluate(() => {
+    const code = window.__landing.editor.state.doc.toString();
+    return code.includes("\nlet ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]\nlet towers = 13.0\n") && code === window.__landing.game().source();
+  }), `midway ${midway}`);
+  await page.locator("#reset").click();
+  await page.waitForFunction(() => window.__landing.game().source().includes("let towers = 0.0"), null, { timeout: 15000 });
+  check("Reset starts the conversation over",
+    await log.getByRole("button", { name: "Comment on the game" }).isVisible() && (await log.locator(".change").count()) === 0);
 
   await page.locator("#steps button").nth(2).click();
   check("a step shows its own still", await page.locator("#stills > div").nth(2).evaluate((el) => el.classList.contains("on")));

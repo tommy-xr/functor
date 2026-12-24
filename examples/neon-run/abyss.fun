@@ -36,10 +36,9 @@ let line = (within: float, x: float, z: float, dx: float, dz: float) =>
   [Instance.at(Vec3.make(mx, (y0 + y1) / 2.0 + 0.03, mz)) |> Instance.scaleXYZ(w, w, len + 0.01)
     |> Instance.rotateX(Angle.radians(0.0 - Math.atan2(y1 - y0, bar))) |> Instance.rotateY(if dx > 0.0 then 90deg else 0deg)
     |> Instance.tint(Color.rgb(tint.r + dark.r, tint.g + dark.g, tint.b + dark.b))]
-let every = (from: float, to_: float, step: float) => List.range((to_ - from) / step) |> List.map((i) => from + i * step)
 let lines = (within: float, x0: float, x1: float, z0: float, z1: float) => List.append(
-  every(x0, x1 + 1.0, 1.0) |> List.map((x) => every(z0, z1, bar) |> List.map((z) => line(within, x, z, 0.0, bar)) |> List.flatten) |> List.flatten,
-  every(z0, z1 + 1.0, 1.0) |> List.map((z) => every(x0, x1, bar) |> List.map((x) => line(within, x, z, bar, 0.0)) |> List.flatten) |> List.flatten)
+  Neon.steps(x0, x1 + 1.0, 1.0) |> List.map((x) => Neon.steps(z0, z1, bar) |> List.map((z) => line(within, x, z, 0.0, bar)) |> List.flatten) |> List.flatten,
+  Neon.steps(z0, z1 + 1.0, 1.0) |> List.map((z) => Neon.steps(x0, x1, bar) |> List.map((x) => line(within, x, z, bar, 0.0)) |> List.flatten) |> List.flatten)
 // Twice as many lines fade in where the floor falls away fastest.
 let grid = Scene.cube() |> Scene.emissive(Color.rgb(1.0, 1.0, 1.0))
   |> Scene.instanced(List.append(lines(99.0, -17.0, 17.0, -11.0, 7.0), lines(3.5, -3.5, 3.5, -3.5, 3.5)))
