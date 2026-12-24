@@ -126,9 +126,9 @@ async function run(browser, width, height) {
     await expect(pane.getByRole("button", { name: "Start from The far ledge" })).toBeVisible();
     await shot(page, `scenes-${width}`);
 
+    await page.goto("about:blank"); // Not left retrying a stopped app.
     await stopServer(server);
     server = await startServer(0, { dir, gpu: GPU, home: server.home });
-    await page.goto("about:blank");
     await page.goto(server.url);
     await openView(page, "Scenes");
     await expect(cards).toHaveCount(2);
