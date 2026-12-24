@@ -240,11 +240,30 @@ let outScene: Scene.t = Scene.group([
   // A tank and the lift's house.
   Kit.concrete(grey(0.46), [box(6.2, top, 2.6, 4.0, 2.8, 3.6)]), Kit.painted(grey(0.30), sides |> List.concatMap((s) => [box(0.0, top, s * (half.z - 0.15), 2.0 * half.x, 0.9, 0.3), box(s * (half.x - 0.15), top, 0.0, 0.3, 0.9, 2.0 * half.z - 0.6)]))])
 
+// ---- What's on the walls ---------------------------------------------------------------------------------
+
+let fourth: Fittings.Parts = Fittings.all([
+  Fittings.on(Fittings.facingSouth(corridor.z), [Fittings.outlet(-3.4, 0.3), Fittings.outlet(3.4, 0.3), Fittings.outlet(7.6, 0.3), Fittings.thermostat(-6.8), Fittings.alarm(-7.4)]),
+  Fittings.on(Fittings.facingNorth(0.0 - corridor.z), [Fittings.outlet(-7.6, 0.3), Fittings.outlet(-0.4, 0.3), Fittings.extinguisher(7.2), Fittings.switch(7.8, 1.2)]),
+  ..[-10.6, -3.6, 3.4] |> List.concatMap((x) => [Fittings.vent(x, clear, 0.0, 0.4), Fittings.smoke(x + 1.9, clear, 0.0)])])
+let fittings: Fittings.Parts = Fittings.all([
+  Fittings.all(fourths |> List.map((k) => fourth |> Fittings.mapped((bs) => raised(up(k), bs)))),
+  // Your room's, either side of the bed and by the door, and its air.
+  Fittings.on(Fittings.facingEast(thick - half.x + 0.15), [Fittings.outlet(0.0 - bed.z - 1.5, 0.35), Fittings.outlet(1.5 - bed.z, 0.35)]) |> Fittings.mapped((bs) => raised(up(mine.k), bs)),
+  Fittings.on(Fittings.facingNorth(corridor.z + 0.2), [Fittings.switch(mine.door + 1.15, 1.2), Fittings.thermostat(mine.door + 1.45), Fittings.grille(mine.door, 2.35, 0.9, 0.3)]) |> Fittings.mapped((bs) => raised(up(mine.k), bs)),
+  // The lobby's.
+  Fittings.on(Fittings.facingNorth(thick - half.z), [Fittings.switch(1.8, 1.2), Fittings.alarm(2.2), Fittings.outlet(5.0, 0.3), Fittings.outlet(-5.6, 0.3)]),
+  Fittings.vent(-5.0, lid, -4.6, 0.5), Fittings.vent(4.0, lid, -4.6, 0.5), Fittings.smoke(0.0, lid, -4.0)])
+// Boots, up the corridor's end wall and along its ceiling. Each time you get to
+// four they've come further; by the last they're nearly at the stairs.
+let printsTo = (k: float): float => 0.6 + 4.8 * k
+let prints = fourths |> List.concatMap((k) => Fittings.climb(Fittings.facingEast(corridor.x0 + 0.1), 0.5, up(k), 0.0, up(k) + clear, printsTo(k)))
+
 // ---- The site ------------------------------------------------------------------------------------------------
 
-let still: Model.t = Model.fromScene(Scene.group([shellScene, floorsScene, cartScene, roomScene, lobbyScene, outScene]))
+let still: Model.t = Model.fromScene(Scene.group([shellScene, floorsScene, cartScene, roomScene, lobbyScene, outScene, Fittings.scene(fittings)]))
 let marks: Scene.t = Scene.group([
-  Kit.clad(Finishes.asphalt, grey(0.36), yard),
+  Kit.clad(Finishes.asphalt, grey(0.36), yard), Fittings.prints(prints),
   Kit.stains(Asset.texture("gas-shade.png"), [Kit.laid(0.0, apron + 0.006, 0.0 - half.z - 0.5, 2.0 * half.x + 1.0, 2.4, 0.0)]),
   Glass.panesOf([Kit.hung(window.x, up(mine.k) + window.head, half.z - thick / 2.0, window.w, window.head - window.sill)])])
 let moving = (tts: float): Scene.t => Kit.painted(brass, leavesAt(tts))

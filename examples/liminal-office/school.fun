@@ -246,9 +246,24 @@ let outScene: Scene.t = Scene.group([
   Kit.painted(c(0.52, 0.14, 0.12), busSeats |> List.filter((e) => let (x, z) = e in noise(x + 3.0 * z) > 0.4) |> List.map((e) => let (x, z) = e in Parks.turned(x + 0.15, z, 1.02, 1.36, 0.32, 0.16, 0.3))), Kit.painted(c(0.14, 0.24, 0.46), busSeats |> List.filter((e) => let (x, z) = e in noise(x + 3.0 * z) <= 0.4) |> List.map((e) => let (x, z) = e in Parks.turned(x - 0.12, z, 1.02, 1.36, 0.32, 0.16, -0.2))),
   Kit.glowing(c(1.0, 0.86, 0.60), [box(bus.x, 2.63, busMid, 0.24, 0.03, long - 2.0)]), Kit.glowing(c(1.0, 0.95, 0.80), sides |> List.map((s) => box(bus.x + 0.75 * s, 0.86, bus.z0 - 0.77, 0.22, 0.22, 0.05)))])
 
+// ---- What's on the walls ---------------------------------------------------------------------------------
+
+let fittings: Fittings.Parts = Fittings.all([
+  // Over the lockers, conduit and the heating's pipes; and four gashes in their doors.
+  Fittings.on(Fittings.facingWest(hallway.x), [Fittings.conduit([(lobby.z1 + 0.2, 2.45), (hallway.z1, 2.45)]), Fittings.switch(smallDoor + 0.85, 1.4), Fittings.alarm(smallDoor - 0.85)]),
+  Fittings.on(Fittings.facingEast(0.0 - hallway.x), [Fittings.switch(0.85 - classDoor, 1.4), Fittings.thermostat(0.0 - classDoor - 0.85)]),
+  { Fittings.none with metal: List.range(8.0) |> List.map((k) => box(0.06 - hallway.x, 2.56, lobby.z1 + 1.2 + 2.2 * k, 0.12, 0.31, 0.03)),
+    round: [2.62, 2.80] |> List.map((y) => Kit.bar(0.07, v(0.12 - hallway.x, y, lobby.z1 + 0.2), v(0.12 - hallway.x, y, hallway.z1))) },
+  Fittings.on(Fittings.facingWest(hallway.x - deep - 0.004), [Fittings.gashes(9.9, 1.40, 1.25)]),
+  Fittings.smoke(-0.9, tall, 1.4), Fittings.smoke(-0.9, tall, 9.0),
+  Fittings.on(Fittings.facingNorth(front), [Fittings.extinguisher(1.9), Fittings.switch(-1.7, 1.4)]),
+  Fittings.on(Fittings.facingEast(class.x0), [Fittings.outlet(-2.0, 0.35), Fittings.outlet(-8.6, 0.35), Fittings.grille(-5.4, 2.4, 0.9, 0.36)]), Fittings.on(Fittings.facingWest(0.0 - hallway.x - 0.2), [Fittings.switch(classDoor - 0.85, 1.4), Fittings.outlet(4.0, 0.35)]),
+  Fittings.on(Fittings.facingWest(hall.x), [Fittings.outlet(14.1, 0.35), Fittings.grille(19.0, 4.6, 1.4, 0.6)]), Fittings.on(Fittings.facingEast(0.0 - hall.x), [Fittings.outlet(-14.1, 0.35), Fittings.grille(-19.0, 4.6, 1.4, 0.6)]),
+  Fittings.on(Fittings.facingNorth(hall.z0), [Fittings.switch(1.5, 1.4), Fittings.alarm(1.9)])])
+
 // ---- The site ------------------------------------------------------------------------------------------------------------
 
-let still: Model.t = Model.fromScene(Scene.group([shellScene, chalkScene, hallwayScene, classScene, infantsScene, hallScene, outScene]))
+let still: Model.t = Model.fromScene(Scene.group([shellScene, chalkScene, hallwayScene, classScene, infantsScene, hallScene, outScene, Fittings.scene(fittings)]))
 let marks: Scene.t = Scene.group([
   Kit.clad(Finishes.asphalt, grey(0.36), yard),
   Kit.stains(Asset.texture("gas-shade.png"), [Kit.laid(bus.x, apron + 0.01, busMid, 3.4, long + 1.4, 0.0), Kit.laid(0.0, apron + 0.012, front - 0.6, 2.0 * half + 1.0, 2.6, 0.0)]),

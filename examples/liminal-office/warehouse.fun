@@ -239,13 +239,36 @@ let lampsScene: Scene.t = Scene.group([
   Kit.painted(grey(0.08), lamps |> List.map((e) => let (_, p) = e in box(Vec3.x(p), Vec3.y(p) + 0.5, Vec3.z(p), 0.03, hall.h - Vec3.y(p) - 0.5, 0.03))),
   Kit.glowing(c(0.94, 1.0, 0.86), bulbs(true)), Kit.painted(grey(0.28), bulbs(false))])
 
+// ---- What's on the walls ------------------------------------------------------------------------------------------
+
+let trunk = 3.11
+// The crane's west-facing runway: conduit stops under it.
+let runway = bridge.y - 0.24
+let fittings: Fittings.Parts = Fittings.all([
+  Fittings.on(Fittings.facingWest(hall.x), [Fittings.conduit([(-7.0, trunk), (17.0, trunk), (17.0, hall.h)]), Fittings.boxed(-7.0, 0.5, trunk), Fittings.boxed(7.4, 0.5, trunk), Fittings.boxed(17.0, 0.5, trunk), Fittings.extinguisher(10.4), Fittings.downpipe(21.5, 9.3)]),
+  Fittings.on(Fittings.facingEast(part + 0.1), [Fittings.panel(-10.4, 0.9, hall.h), Fittings.panel(-11.2, 0.9, hall.h), Fittings.conduit([(-14.9, 1.2), (-14.9, trunk), (-11.38, trunk)]), Fittings.switch(-14.9, 1.2),
+    Fittings.boxed(-4.6, 0.5, hall.h), Fittings.boxed(5.0, 0.5, hall.h), Fittings.alarm(-17.7), Fittings.grille(-7.4, 5.6, 1.2, 0.7)]),
+  Fittings.on(Fittings.facingWest(part - 0.1), [Fittings.panel(4.0, 0.9, runway), Fittings.boxed(6.2, 0.5, runway), Fittings.switch(14.9, 1.2), Fittings.conduit([(14.9, 1.2), (14.9, runway)]), Fittings.alarm(17.7)]),
+  Fittings.on(Fittings.facingSouth(hall.z1), [Fittings.boxed(-10.6, 0.5, hall.h), Fittings.grille(-15.0, 2.6, 1.4, 0.8), Fittings.boxed(3.0, 0.5, walk.y - 0.08), Fittings.boxed(11.0, 0.5, walk.y - 0.08)]),
+  // The open dock's buttons, wired to its roll.
+  Fittings.on(Fittings.facingNorth(hall.z0), [Fittings.buttons(-6.7, 1.3, dock.high + 0.4), Fittings.conduit([(-6.7, dock.high + 0.4), (dock.b + 0.2, dock.high + 0.4)]), Fittings.boxed(10.0, 0.5, hall.h)]),
+  // Outside, over the brick: the buttons' wire goes up behind the sign.
+  Fittings.on(Fittings.facingSouth(hall.z0 - 0.2), [Fittings.panel(-4.6, 1.12, hall.h - 0.5), Fittings.grille(-7.6, 2.4, 1.6, 0.9), Fittings.buttons(6.3, 1.3, 5.95)]),
+  Fittings.on(Fittings.facingSouth(hall.z0 - 0.28), [Fittings.downpipe(21.6, 9.0), Fittings.downpipe(-21.6, 9.0)]),
+  Fittings.duct(0.62, hall.h, v(21.1, 7.3, -13.4), v(21.1, 7.3, 21.4)),
+  Fittings.sprinklers(hall.h, v(17.4, 8.6, -13.8), v(17.4, 8.6, 21.8)), Fittings.sprinklers(hall.h, v(-3.4, 8.6, -13.8), v(-3.4, 8.6, 21.8)),
+  // In the side of a container, on the aisle.
+  Fittings.on({ x: -7.202, z: -1.4, yaw: 0.0 - Math.pi / 2.0 }, [Fittings.gashes(0.0, 1.95, 1.5)])])
+// From the last crate to the wall, and up.
+let prints = Fittings.climb(Fittings.facingWest(hall.x), last.z + 0.9, apron + 0.012, hall.x - last.x - 1.9, hall.h, 5.0)
+
 // ---- The site ------------------------------------------------------------------------------------------------
 
-let still: Model.t = Model.fromScene(Scene.group([buildingScene, cratesScene([carried, ..crates]), cansScene, walksScene, liftScene, craneScene, otherScene, lampsScene,
+let still: Model.t = Model.fromScene(Scene.group([buildingScene, cratesScene([carried, ..crates]), cansScene, walksScene, liftScene, craneScene, otherScene, lampsScene, Fittings.scene(fittings),
   Kit.concrete(c(0.34, 0.35, 0.34), [box(0.0, 0.0, mid, 2.0 * hall.x, apron + 0.01, deep)]),
   Kit.painted(c(0.50, 0.39, 0.07), [-11.4, -7.6] |> List.map((x) => box(x, 0.0, -4.0, 0.10, apron + 0.018, 19.0)))]))
 let marks: Scene.t = Scene.group([
-  Kit.clad(Finishes.asphalt, grey(0.32), yard), stencils,
+  Kit.clad(Finishes.asphalt, grey(0.32), yard), stencils, Fittings.prints(prints),
   Kit.stains(Asset.texture("ware-you.png"), [Instance.at(named) |> Instance.scaleXYZ(0.84, 0.2625, 1.0) |> Instance.rotateX(Angle.radians(0.0 - lean.tilt))]),
   Kit.stains(Asset.texture("ware-form.png"), [Instance.at(v(last.x, last.h / 2.0, last.z + 0.084)) |> Instance.scaleXYZ(0.86, 2.12, 1.0)]),
   Kit.stains(Asset.texture("gas-shade.png"), [Kit.laid(0.0, apron + 0.008, hall.z0 - 0.2, 2.0 * hall.x, 3.6, 0.0), Kit.laid(17.5, apron + 0.009, -19.4, 7.4, 3.8, 0.0)]),

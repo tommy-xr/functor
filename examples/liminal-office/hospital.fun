@@ -256,9 +256,29 @@ let outScene: Scene.t = Scene.group([
   Kit.steel(grey(0.42), [box(-6.0, roof, 4.0, 2.4, 1.2, 1.8), box(5.4, roof, 9.0, 1.6, 0.9, 1.6)]),
   Kit.painted(grey(0.05), [box(8.6, 1.0, front - 0.33, 1.6, 1.6, 0.08)]), Kit.picture(Asset.texture("hos-h.png"), 8.6, 1.8, front - 0.39, 1.5, 1.5)])
 
+// ---- What's on the walls ---------------------------------------------------------------------------------
+
+let fittings: Fittings.Parts = Fittings.all([
+  Fittings.on(Fittings.facingWest(hallway.x), [Fittings.outlet(0.4, 0.35), Fittings.switch(7.5, 1.2), Fittings.extinguisher(8.2), Fittings.soap(11.2), Fittings.outlet(11.2, 0.35), Fittings.alarm(14.3)]),
+  Fittings.on(Fittings.facingEast(0.0 - hallway.x), [Fittings.soap(-0.4), Fittings.outlet(-4.4, 0.35), Fittings.thermostat(-4.0), Fittings.panel(-8.0, 1.0, tall), Fittings.alarm(-11.6), Fittings.outlet(-12.0, 0.35)]),
+  Fittings.vent(0.0, tall, 0.1, 0.6), Fittings.vent(0.0, tall, 6.1, 0.6), Fittings.vent(0.0, tall, 12.1, 0.6), Fittings.smoke(0.0, tall, 3.1), Fittings.smoke(0.0, tall, 9.1),
+  // The ward's, at the bed's head and by the door; the nursery's.
+  Fittings.on(Fittings.facingSouth(ward.z1), [Fittings.bedhead(5.6, 1.72), Fittings.outlet(3.0, 0.35)]),
+  Fittings.on(Fittings.facingWest(ward.x1), [Fittings.switch(9.5, 1.2), Fittings.soap(9.1), Fittings.outlet(6.4, 0.35)]), Fittings.on(Fittings.facingEast(ward.x0), [Fittings.grille(-6.2, 2.3, 0.9, 0.4), Fittings.outlet(-8.4, 0.35)]),
+  Fittings.vent(-5.6, tall, 7.2, 0.6), Fittings.smoke(-3.4, tall, 7.2),
+  Fittings.on(Fittings.facingWest(nursery.x1), [Fittings.outlet(2.2, 0.35), Fittings.outlet(5.4, 0.35), Fittings.grille(3.8, 2.3, 0.9, 0.4), Fittings.thermostat(6.6)]), Fittings.smoke(5.6, tall, 4.0),
+  // The waiting room's.
+  Fittings.on(Fittings.facingNorth(front), [Fittings.switch(1.9, 1.2), Fittings.alarm(2.3), Fittings.outlet(6.4, 0.35), Fittings.outlet(-6.4, 0.35)]),
+  Fittings.on(Fittings.facingWest(half), [Fittings.outlet(-7.0, 0.35), Fittings.extinguisher(-5.0), Fittings.grille(-8.6, 2.3, 1.2, 0.4)]), Fittings.on(Fittings.facingEast(0.0 - half), [Fittings.outlet(7.0, 0.35), Fittings.grille(8.6, 2.3, 1.2, 0.4)]),
+  Fittings.vent(0.0, tall, -7.9, 0.6), Fittings.smoke(0.0, tall, -5.6),
+  // The theatre's: air down both sides, and gas and power on the tiles.
+  Fittings.all(sides |> List.map((s) => Fittings.duct(0.46, theatre.h, v(s * 6.9, 5.7, theatre.z0 + 0.3), v(s * 6.9, 5.7, theatre.z1 - 0.2)))),
+  Fittings.on(Fittings.facingWest(theatre.x - 0.03), [Fittings.bedhead(20.2, 1.45), Fittings.outlet(17.0, 0.5), Fittings.outlet(22.8, 0.5)]), Fittings.on(Fittings.facingEast(0.03 - theatre.x), [Fittings.panel(-17.2, 0.9, theatre.h), Fittings.outlet(-21.6, 0.5)]),
+  Fittings.on(Fittings.facingSouth(front - thick), [Fittings.downpipe(10.7, 3.9), Fittings.downpipe(-10.7, 3.9)])])
+
 // ---- The site ------------------------------------------------------------------------------------------------------------------
 
-let still: Model.t = Model.fromScene(Scene.group([shellScene, linesScene, waitScene, hallwayScene, wardScene, nurseryScene, theatreScene, outScene]))
+let still: Model.t = Model.fromScene(Scene.group([shellScene, linesScene, waitScene, hallwayScene, wardScene, nurseryScene, theatreScene, outScene, Fittings.scene(fittings)]))
 let marks: Scene.t = Scene.group([
   Kit.clad(Finishes.asphalt, grey(0.36), yard),
   Kit.stains(Asset.texture("gas-shade.png"), [Kit.laid(van.x, apron + 0.01, van.z - 0.6, 3.0, 6.4, 0.0), Kit.laid(0.0, apron + 0.008, front - 0.6, 2.0 * half + 1.0, 2.6, 0.0)]),
