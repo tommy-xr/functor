@@ -15,6 +15,9 @@ let firstRow = School.rowsOf |> List.map((e) => let (_, z) = e in z)
 expect firstRow |> List.all((z) => z > -24.0 && z < School.mark.z - 0.6)
 expect List.any((z) => School.mark.z - z < 1.2, firstRow) && (Rounds.pairs(firstRow) |> List.all((e) => let (a, b) = e in b - a < School.hop + 0.05))
 expect School.squares |> List.all((e) => let (x, z) = e in clear(ground, x, z, x, z))
+// Nor does the floor at the door cover any of it.
+expect School.squares |> List.all((e) => let (x, z) = e in let line = School.lineOf(x, z - 0.25, x, z + 0.25) in
+  line.z + line.d / 2.0 < School.front || line.y > School.floor)
 // Every desk in the class faces away from the board, and one's yours.
 expect List.length(School.places) == 16.0 && (School.places |> List.all((p) => p.yaw == 0.0 && p.z - p.out > School.class.z0))
 expect List.length(School.places |> List.filter((p) => p.x == School.yourDesk.x && p.z == School.yourDesk.z)) == 1.0

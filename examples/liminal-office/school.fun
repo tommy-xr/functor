@@ -70,7 +70,7 @@ let rowsOf = List.range(87.0) |> List.map((k) => (k, -23.4 + 0.52 * k))
 let squares = rowsOf |> List.concatMap((e) => let (k, z) = e in if Math.mod(k, 3.0) == 2.0 then [(-0.27, z), (0.27, z)] else [(0.0, z)])
 // Paint flat on the ground, the size of each box from above, at its middle's height.
 let flat = (tint: Color.t, bs: List<Parks.Turned>): Scene.t => Scene.plane() |> Scene.lit(tint) |> Scene.instanced(bs |> List.map(Parks.instanceOf))
-let lineOf = (x0: float, z0: float, x1: float, z1: float): Parks.Turned => box((x0 + x1) / 2.0, if z0 < front then apron else floor, (z0 + z1) / 2.0, Math.abs(x1 - x0) + 0.035, 0.012, Math.abs(z1 - z0) + 0.035)
+let lineOf = (x0: float, z0: float, x1: float, z1: float): Parks.Turned => box((x0 + x1) / 2.0, if z1 > front then floor else apron, (z0 + z1) / 2.0, Math.abs(x1 - x0) + 0.035, 0.012, Math.abs(z1 - z0) + 0.035)
 // (A square's far side is the next one's near side, but for a pair's.)
 let chalkScene: Scene.t = flat(c(0.86, 0.86, 0.80), List.append(
   squares |> List.concatMap((e) => let (x, z) = e in
