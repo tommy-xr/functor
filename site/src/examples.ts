@@ -121,6 +121,20 @@ export const exampleEntryPath = (id: string): string =>
 export const EXAMPLES: Example[] = [
   { id: "hero", label: "Neon grid", source: "site/examples/hero.fun" },
   { id: "orbit", label: "Orbit", source: "site/examples/orbit.fun" },
+  // The landing page's game. moods.fun and visitor.fun are Gyro alone, for the page.
+  {
+    id: "neon-run",
+    label: "Neon run",
+    source: "examples/neon-run/game.fun",
+    siblings: [
+      { source: "examples/neon-run/neon.fun", output: "examples/neon-run/neon.fun" },
+      { source: "examples/neon-run/abyss.fun", output: "examples/neon-run/abyss.fun" },
+    ],
+    siteFiles: ["gyro", "moods", "visitor"].map((name) => {
+      const file = `examples/neon-run/${name}.fun`;
+      return { source: file, output: file };
+    }),
+  },
   // Single-file + a CORS-friendly CDN model (jsDelivr mirror of BabylonJS/Assets),
   // so the rigged character streams and animates in the single-buffer sandbox.
   { id: "batteries", label: "Animation blend", source: "site/examples/batteries.fun" },
@@ -301,7 +315,7 @@ export const EXAMPLES: Example[] = [
       { source: "examples/platformer/hero-atlas.png", output: "hero-atlas.png" },
     ],
     siteFiles: [
-      // The landing hero replays this exact desktop verification drive behind
+      // The demo hero replays this exact desktop verification drive behind
       // its boot loader. It is site orchestration, not a runtime game asset.
       { source: "examples/platformer/jump.script", output: "examples/platformer.jump.script" },
     ],
