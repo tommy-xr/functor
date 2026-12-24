@@ -21,12 +21,19 @@ export function ReviewSettings({
   const setting = reviewSetting(state);
   const [model, setModel] = useState(setting.model ?? "");
   const [instructions, setInstructions] = useState(setting.instructions ?? "");
-  // The last setting sent, or the core's: a change made before the core answers builds on the one before it.
-  const latest = useRef(setting);
+  // Fields sent that the core has not answered yet: a save is of the whole
+  // setting, so the next one carries them.
+  const sent = useRef<Partial<ReviewSetting>>({});
+  useEffect(() => void (sent.current = {}), [state?.active]);
+  useEffect(() => {
+    const waiting = Object.entries(sent.current).filter(([field, value]) => setting[field as keyof ReviewSetting] !== value);
+    sent.current = Object.fromEntries(waiting);
+  }, [setting.on, setting.model, setting.instructions]);
   const save = (change: Partial<ReviewSetting>) => {
-    const next = { ...latest.current, ...change };
-    if (JSON.stringify(next) === JSON.stringify(latest.current)) return;
-    latest.current = next;
+    const latest = { ...setting, ...sent.current };
+    const next = { ...latest, ...change };
+    if (JSON.stringify(next) === JSON.stringify(latest)) return;
+    sent.current = { ...sent.current, ...change };
     // Reviews run on Claude: no agent is saved, so a stored one never blocks a save.
     onChange({ ...next, harness: null });
   };
@@ -38,10 +45,9 @@ export function ReviewSettings({
   }, [open]);
   // The fields follow the saved setting each time the panel opens.
   useEffect(() => {
-    latest.current = setting;
     setModel(setting.model ?? "");
     setInstructions(setting.instructions ?? "");
-  }, [open, state?.active, setting.on, setting.model, setting.instructions]);
+  }, [open, setting.model, setting.instructions]);
   const text = (value: string) => value.trim() || null;
   const editable = online && setting.on;
   return (
