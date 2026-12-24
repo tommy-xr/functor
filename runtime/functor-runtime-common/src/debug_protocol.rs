@@ -423,7 +423,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/time",
-        description: "clock control — {\"type\":\"set\",\"tts\":2.0} (pause) | {\"type\":\"advance\",\"dts\":0.016,\"frames\":1} (queue that many steps; advances accumulate) | {\"type\":\"cancel\"} (drop queued steps, stay paused) | {\"type\":\"resume\"}; optional \"by\":\"agent\"|\"user\" says who asks, reported as /state's clock.paused_by; optional \"input\":[…] delivers /input events just before the command, in one request (400 if one is refused; the rest and the command still apply) — 409 while --fixed-time pins the clock",
+        description: "clock control — {\"type\":\"set\",\"tts\":2.0} (pause) | {\"type\":\"advance\",\"dts\":0.016,\"frames\":1} (queue that many steps; advances accumulate) | {\"type\":\"cancel\"} (drop queued steps, stay paused) | {\"type\":\"resume\"}; optional \"by\":\"agent\"|\"user\" says who asks, reported as /state's clock.paused_by — 409 while --fixed-time pins the clock; optional \"input\":[…] delivers /input events just before the command, in one request (400 if one is refused, 409 if the command is: the rest still apply)",
     },
     DebugRoute {
         method: "POST",

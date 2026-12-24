@@ -482,16 +482,21 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 return runtime_gone(&mut stream, cors_origin);
             }
             let timed = recv(resp_rx);
-            let refused = inputs.into_iter().find_map(|rx| recv(rx).ok()?.err());
+            // Each input was answered before the command, or never will be.
+            let refused = inputs.into_iter().find_map(|rx| match rx.try_recv() {
+                Ok(answer) => answer.err(),
+                Err(_) => Some("no answer".to_string()),
+            });
+            let timed = timed.map(|timed| timed.map(|()| refused));
             match timed {
-                Ok(Ok(())) if refused.is_some() => respond_text(
+                Ok(Ok(Some(refused))) => respond_text(
                     &mut stream,
                     cors_origin,
                     400,
                     "Bad Request",
-                    &refused.unwrap(),
+                    &format!("the command was applied; input refused: {refused}"),
                 ),
-                Ok(Ok(())) => respond_text(&mut stream, cors_origin, 200, "OK", "ok"),
+                Ok(Ok(None)) => respond_text(&mut stream, cors_origin, 200, "OK", "ok"),
                 // The runtime CANNOT honor this command in its current mode
                 // (a `--fixed-time` pin). Silently answering `ok` to a no-op is
                 // the bug this replaces: a stepping harness then waits forever
@@ -1985,7 +1990,7 @@ Content-Length: {}\r\n\r\n{body}",
         assert_eq!(server.join().unwrap(), Some(()));
         let response = client.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{response}");
-        assert!(response.ends_with("unknown key: Nope"));
+        assert!(response.ends_with("the command was applied; input refused: unknown key: Nope"));
     }
 
     /// `?model=0` asks the runtime for a state without the model; absent or

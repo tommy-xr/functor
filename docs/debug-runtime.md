@@ -652,9 +652,12 @@ anything is queued, so direct debug clients cannot move simulation time
 backwards.
 
 Any command may carry `"input": [‥]` (protocol v65): [`POST /input`](#post-input)
-events, delivered in order just before it. An answer waits for a frame, so an
+events, delivered in order before it. An answer waits for a frame, so an
 `/input` then an `advance` steps every other frame; together they step every
-one. A refused event is a 400 naming it: the others and the command still apply.
+one (a pointer edge over a shown overlay still takes a frame of its own). On a
+paused clock no step runs between them. A malformed event refuses the whole
+request. Otherwise the rest still applies: a 400 names an event the game
+refused, and a 409 refuses only the command, so don't send the input again.
 
 **Advances accumulate.** Each queued step runs exactly once, in order: `n`
 advances always run `n` model steps, whenever they arrive relative to a frame.
