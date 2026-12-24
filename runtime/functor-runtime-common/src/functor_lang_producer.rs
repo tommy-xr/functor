@@ -1011,6 +1011,13 @@ pub enum SpanSource {
 }
 
 impl SpanSource {
+    pub fn project(&self) -> Option<&SourceMap> {
+        match self {
+            SpanSource::Project(map) => Some(map),
+            SpanSource::Single { .. } => None,
+        }
+    }
+
     /// The source `span` covers.
     fn text(&self, span: Span) -> Option<&str> {
         let (src, base) = match self {
@@ -1136,6 +1143,10 @@ impl Reporter {
     /// Swap the source rendered against — a hot reload / push replaced it.
     pub fn set_source(&mut self, source: SpanSource) {
         self.source = source;
+    }
+
+    pub fn source(&self) -> &SpanSource {
+        &self.source
     }
 
     /// Clear the dedupe slots: a reload starts a fresh error stream. The

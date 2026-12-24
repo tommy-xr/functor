@@ -144,7 +144,7 @@ export function Canvas(props: CanvasProps) {
     const pane = windowPanes(layout).find((p) => p.id === props.window);
     return (
       <main className="canvas canvas-window" ref={main} aria-label="Canvas">
-        <GameHost state={state} online={props.online} send={send}>
+        <GameHost state={state} online={props.online} send={send} notice={props.notice}>
           <div className="canvas-body">
             {pane ? (
               <NodeView node={{ kind: "pane", ...pane }} ctx={ctx} />
@@ -163,7 +163,7 @@ export function Canvas(props: CanvasProps) {
       {placement === "window" && <WindowNote ctx={ctx} />}
       {layout && (layout.agent.restore || ctx.agentTabs.size > 0) && <AgentBar ctx={ctx} restorable={!!layout.agent.restore} />}
       {layout && layout.windows.length > 0 && <WindowsBar ctx={ctx} panes={windowPanes(layout)} />}
-      <GameHost state={state} online={props.online} send={send}>
+      <GameHost state={state} online={props.online} send={send} notice={props.notice}>
         <div className="canvas-body">
           {home ? <HomeView pane={home} ctx={ctx} /> : layout?.root ? <NodeView key={nodeId(layout.root)} node={layout.root} ctx={ctx} /> : <EmptyCanvas ctx={ctx} />}
         </div>
@@ -318,7 +318,19 @@ function useShortcuts(
  */
 const GameSlotContext = createContext<(el: HTMLElement, on: boolean) => void>(() => {});
 
-function GameHost({ state, online, send, children }: { state: AppState | null; online: boolean; send: Send; children: ReactNode }) {
+function GameHost({
+  state,
+  online,
+  send,
+  notice,
+  children,
+}: {
+  state: AppState | null;
+  online: boolean;
+  send: Send;
+  notice: Notice | null;
+  children: ReactNode;
+}) {
   const [host] = useState(() => {
     const el = document.createElement("div");
     el.className = "game-host";
@@ -351,7 +363,7 @@ function GameHost({ state, online, send, children }: { state: AppState | null; o
   return (
     <GameSlotContext.Provider value={claim}>
       {children}
-      {slot && createPortal(<GameView state={state} online={online} send={send} />, host)}
+      {slot && createPortal(<GameView state={state} online={online} send={send} notice={notice} />, host)}
     </GameSlotContext.Provider>
   );
 }

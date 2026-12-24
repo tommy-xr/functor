@@ -13,7 +13,8 @@
 // server with the same inputs on the same steps each time, then paused on
 // frame 5, before the jump:
 // - 8.0 → 16.0: both paths are taken, match the goldens, and only the new
-//   one arcs over the gap; the user's session stays on its frame.
+//   one arcs over the gap; the user's session stays on its frame. Then both
+//   are looked at over the game, and the change is kept from there.
 // - a comment: the paths are the same, so none show; the page says so.
 // - a broken baseline the agent fixes: none show; the page says why.
 //
@@ -28,6 +29,8 @@ import {
   clock,
   difference,
   FUNCTOR,
+  fromView,
+  gameHome,
   git,
   openView,
   ROOT,
@@ -178,6 +181,22 @@ async function stored(browser) {
       await expect(dialog).toHaveCount(0);
     }
 
+    // The game in a window of its own has the bar, but no message to point for.
+    if (FUNCTOR) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("about:blank");
+      await page.goto(server.url);
+      await page.getByRole("button", { name: "Back to game" }).click();
+      await expect(page.getByTestId("review-bar")).toBeVisible({ timeout: 20_000 });
+      const [win] = await Promise.all([page.waitForEvent("popup"), fromView(page, "Pop out")]);
+      await win.getByTestId("review-bar").getByRole("button", { name: "Both", exact: true }).click();
+      await expect(win.getByTestId("compare-pictures").locator("img")).toHaveCount(2);
+      await expect(win.getByRole("button", { name: "Point", exact: true })).toHaveCount(0);
+      await shot(win, "compare-window");
+      await win.getByRole("button", { name: "Dock back" }).click();
+      await expect.poll(() => win.isClosed()).toBe(true);
+    }
+
     // A reason recorded instead: none on the card, the reason on the page.
     // Off the page first, so it does not try to reconnect to the stopped app.
     await page.goto("about:blank");
@@ -237,6 +256,193 @@ async function run(browser, fixture, prepare = () => {}) {
   return { server, page, task: task(), took };
 }
 
+/**
+ * The change over the game itself: its pictures, taken at the view's own
+ * shape, in the game's place; the game held while they show, and back when
+ * it moves; then kept from there.
+ */
+async function compare(page, task) {
+  const view = page.getByTestId("game-view");
+  const bar = page.getByTestId("review-bar");
+  const pictures = page.getByTestId("compare-pictures");
+  const side = (name) => bar.getByRole("group", { name: "Compare" }).getByRole("button", { name, exact: true });
+  const transport = page.getByRole("group", { name: "Transport" });
+  await expect(side("Game")).toHaveAttribute("aria-pressed", "true");
+  await expect(pictures).toHaveCount(0);
+  await shot(page, "compare-game-1440");
+
+  await transport.getByRole("button", { name: "Play" }).click();
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  await side("Before").click();
+  await expect(transport.getByRole("button", { name: "Play" }), "the game waits").toBeVisible();
+  for (const [name, files] of [
+    ["Before", [task.evidence.state.before]],
+    ["Both", [task.evidence.state.after, task.evidence.state.before]],
+    ["After", [task.evidence.state.after]],
+  ]) {
+    await side(name).click();
+    await expect.poll(() => pictures.locator("img").evaluateAll((els) => els.map((i) => i.naturalWidth > 0 && i.src.split("/").at(-1).split("?")[0]))).toEqual(files);
+    await shot(page, `compare-${name.toLowerCase()}-1440`);
+  }
+  const box = await view.boundingBox();
+  const shape = await pictures.locator("img").evaluate((i) => i.naturalWidth / i.naturalHeight);
+  expect(Math.abs(shape - box.width / box.height), "the pictures have the game's shape").toBeLessThan(0.01);
+
+  // Escape lets the game go on, wherever the focus is (WebKit gives a clicked button none).
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("Escape");
+  await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  // Back and in again before the clock says it went on: still held, still looking.
+  await side("Before").click();
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  await page.evaluate(() => {
+    const [game, before] = document.querySelectorAll(".compare-bar .segmented button");
+    game.click();
+    requestAnimationFrame(() => before.click());
+  });
+  await page.waitForTimeout(1500);
+  await expect(pictures).toBeVisible();
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  // A dialog's Escape is its own.
+  await page.locator(".chat").getByTestId("paths-card").getByRole("button").click();
+  await expect(page.getByTestId("paths-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("paths-dialog")).toHaveCount(0);
+  await expect(pictures).toBeVisible();
+  // So is a menu's.
+  await gameHome(page).click();
+  await expect(page.getByRole("menu", { name: "View" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: "View" })).toHaveCount(0);
+  await expect(pictures).toBeVisible();
+  // The next one, on the menu's button, is the pictures'.
+  await page.keyboard.press("Escape");
+  await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  await side("Before").click();
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  // A drawer that leaves the bar no room lets the game go on.
+  const files = page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Files" });
+  await page.setViewportSize({ width: 800, height: 560 });
+  await expect(pictures).toBeVisible();
+  await files.click();
+  await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  await files.click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Play and a step go back too.
+  await side("After").click();
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  await page.waitForTimeout(300);
+  await transport.getByRole("button", { name: "Step one frame forward" }).click();
+  await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Play" }), "a step leaves it paused").toBeVisible();
+  // Paused by the user, it stays so.
+  await side("After").click();
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Escape");
+  await expect(pictures).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  await side("Both").click();
+  await expect(pictures).toBeVisible();
+  // Long enough for a stray clock message to have closed it.
+  await page.waitForTimeout(700);
+  await expect(pictures).toBeVisible();
+  await transport.getByRole("button", { name: "Play" }).click();
+  await expect(pictures).toHaveCount(0);
+
+  // Pointing, too, it is out of the way.
+  await page.getByRole("button", { name: "Point", exact: true }).click();
+  await expect(page.getByTestId("point-layer")).toBeVisible();
+  await expect(side("Game")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(side("Game")).toBeVisible();
+
+  // Paused, a click would not start play.
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+
+  // A pin holds the game too: taking it away leaves the pictures, and closing them lets it go on.
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  // The platformer is all sprites, which a pick can't hit: answered here.
+  const hit = { position: [0, 0, 0], normal: [0, 1, 0] };
+  await page.route("**/pick", (r) => r.fulfill({ json: { frame: 1, hit }, headers: { "access-control-allow-origin": "*" } }));
+  await page.getByRole("button", { name: "Point", exact: true }).click();
+  await page.getByTestId("point-layer").click({ position: { x: 400, y: 520 } });
+  await expect(page.locator(".chip-pin")).toHaveCount(1);
+  await side("Both").click();
+  await page.locator(".chip-pin button").click();
+  await expect(page.locator(".chip-pin")).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(pictures).toBeVisible();
+  await side("Game").click();
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+
+  // Scrubbed as Before holds it, the game shows and stays where it was put:
+  // before it has even stopped, Before then pressed again at once, let go of
+  // before the page knows of the scrub, or dragged from the newest frame.
+  for (const how of ["at once", "again", "let go", "from newest"]) {
+    const early = how === "at once" || how === "again";
+    if (!early) {
+      await side("Before").click();
+      await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+      await page.waitForTimeout(300);
+    }
+    await page.evaluate((how) => {
+      const [game, before] = document.querySelectorAll(".compare-bar .segmented button");
+      const rail = document.querySelector(".transport-rail");
+      const box = rail.getBoundingClientRect();
+      rail.setPointerCapture = () => {};
+      rail.hasPointerCapture = () => true;
+      const at = (type, share) =>
+        rail.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: box.left + box.width * share, clientY: box.top + 4 }),
+        );
+      if (how === "at once" || how === "again") before.click();
+      at("pointerdown", how === "from newest" ? 1 : 0.02);
+      if (how === "from newest") at("pointermove", 0.02);
+      if (how === "let go") game.click();
+      if (how !== "again") return;
+      new MutationObserver((_, o) => {
+        if (document.querySelector(".compare-pictures")) return;
+        o.disconnect();
+        before.click();
+      }).observe(document.querySelector(".compare"), { childList: true });
+    }, how);
+    await page.waitForTimeout(700);
+    if (how !== "again") await expect(pictures).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(pictures).toHaveCount(0);
+    await page.waitForTimeout(700);
+    await expect(transport.getByRole("button", { name: "Play" }), `scrubbed ${how}, it stays put`).toBeVisible();
+    // One Play is enough, also from the pictures.
+    await side("Before").click();
+    await page.waitForTimeout(300);
+    await transport.getByRole("button", { name: "Play" }).click();
+    await expect(pictures).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  }
+
+  // Playing, the bar is out of the way.
+  await view.click({ position: { x: box.width / 2, y: box.height / 2 } });
+  await expect(side("Game")).toBeHidden();
+  await page.keyboard.press("Meta+Escape");
+  await expect(side("Game")).toBeVisible();
+
+  await side("Both").click();
+  await bar.getByRole("button", { name: "Revert" }).click();
+  await expect(bar.getByRole("group", { name: "Confirm revert" })).toBeVisible();
+  await shot(page, "compare-revert-1440");
+  await bar.getByRole("button", { name: "Cancel" }).click();
+  await bar.getByRole("button", { name: "Keep change" }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Pause" }), "kept, the game goes on").toBeVisible();
+  await expect(page.locator(".chat").getByTestId("review-card")).toHaveCount(0);
+}
+
 async function gpu(browser) {
   if (!GPU || !FUNCTOR) {
     console.log("SKIPPED: paths on hidden sessions — set FUNCTOR_APP_GPU=1 and FUNCTOR_BIN to a functor built from this checkout");
@@ -268,6 +474,7 @@ async function gpu(browser) {
       await expect(paths).toBeVisible();
       await expect(paths).toContainText("Predicted from frame 5, replaying the same 121 recorded input steps.");
       await shot(page, "paths-run-1440");
+      await compare(page, task);
     } finally {
       await page.close();
       await stopServer(server);

@@ -88,6 +88,14 @@ active: string | null,
  */
 files: Array<string>, 
 /**
+ * The active project's assets, as its `assets.fun` lists them.
+ */
+assets: Array<Asset>, 
+/**
+ * The active project's saved moments.
+ */
+scenes: Scenes, 
+/**
  * The repo's checkout; `None` outside git.
  */
 git: GitInfo | null, 
@@ -230,6 +238,18 @@ devices: Devices,
  */
 router: boolean, };
 
+export type Asset = { 
+/**
+ * Its constant: game code says `Assets.<name>`.
+ */
+name: string, kind: AssetKind, 
+/**
+ * A file in the project, or a URL.
+ */
+locator: string, };
+
+export type AssetKind = "model" | "texture" | "sound";
+
 /**
  * A headset on a USB cable (task 2.4). Pairing over it needs no code: the
  * cable and the user's adb authorisation are the trust.
@@ -297,7 +317,7 @@ result: string, ok: boolean, };
 /**
  * UI → core.
  */
-export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, 
+export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "save_scene" } | { "type": "open_scene", id: string, } | { "type": "rename_scene", id: string, name: string, } | { "type": "delete_scene", id: string, } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, 
 /**
  * Where in the game it points.
  */
@@ -992,6 +1012,34 @@ detail?: UsageDetail,
  */
 started: boolean, };
 
+export type Scene = { 
+/**
+ * The shell's, naming its files; its picture is `/scene/<id>.png`.
+ */
+id: string, name: string, 
+/**
+ * The recorded frame it shows: 60 to a second of play.
+ */
+frame: number, saved_ms: number, };
+
+/**
+ * The session replaying its way to a scene.
+ */
+export type SceneOpening = { id: string, session: number, };
+
+/**
+ * The project's scenes, and what is happening to them.
+ */
+export type Scenes = { 
+/**
+ * Newest first.
+ */
+list: Array<Scene>, saving: boolean, opening: SceneOpening | null, 
+/**
+ * Why the last save, open or change did not happen.
+ */
+error: string | null, };
+
 /**
  * How much of the user's own setup an agent run reads (D39): instructions,
  * skills, memory and settings. The app's permissions apply at every level;
@@ -1253,7 +1301,7 @@ revision: number, };
 /**
  * What the bar asks of the session.
  */
-export type TransportCall = { "type": "pause" } | { "type": "resume" } | { "type": "step" } | { "type": "seek", frame: number, id: number, } | { "type": "extrapolate", on: boolean, } | { "type": "peek", on: boolean, };
+export type TransportCall = { "type": "pause" } | { "type": "resume" } | { "type": "let_go", seek: number, } | { "type": "step" } | { "type": "seek", frame: number, id: number, } | { "type": "extrapolate", on: boolean, } | { "type": "peek", on: boolean, };
 
 export type Usage = { 
 /**

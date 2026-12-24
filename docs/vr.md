@@ -1031,7 +1031,8 @@ to test a game's use of it. Both controller poses and
 the identity head pose appear in `/state.input.xr`, including under
 `--headless`. An `--input-script` can therefore drive the same emulated
 controller levels for deterministic captures without adding a desktop-only
-game API.
+game API. `POST /pick {"hand":"right"}` finds the code that drew what a
+controller points at (`docs/debug-runtime.md`).
 
 For a floor-locked game (`Xr.floorLocked(true)`) the emulated head stands
 `--xr-eye-height` metres above the floor (default 1.6), with the hands lifted

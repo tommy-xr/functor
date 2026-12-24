@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import type { PointedAt, Transport } from "./generated/protocol";
+import type { PointedAt, Transport, TransportCall } from "./generated/protocol";
 import type { Send } from "./socket";
 
 /** A spot picked in the game: what the agent is told, and where on the picture (0..1, of that `aspect`) its pin goes. */
@@ -13,72 +13,106 @@ export type Pin = { at: PointedAt; x: number; y: number; aspect: number };
 export type Pointing = {
   pins: Pin[];
   picking: boolean;
-  start: () => void;
+  /** Null where no composer shares the page to take a pin (a pane in its own window). */
+  start: (() => void) | null;
   cancel: () => void;
   add: (pin: Pin) => void;
   remove: (index: number) => void;
+  /** A change's pictures are looked at in the game's place (`ReviewBar`), which holds it still too. */
+  comparing: boolean;
+  compare: (on: boolean) => void;
   /** A message carrying these went: they go, any placed since stay. */
   sent: (pins: Pin[]) => void;
 };
 
-/** Null where no composer shares the page (the game in its own window). */
 export const PointingContext = createContext<Pointing | null>(null);
 export const usePointingAt = () => useContext(PointingContext);
 
-/** `session` names the game pointed at: another one drops the pins. `onPinned` runs as one lands. */
-export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: () => void): Pointing {
-  const [pins, setPins] = useState<Pin[]>([]);
-  const [picking, setPicking] = useState(false);
-  // The pause pointing asked for, ours to end; `frame` once the game confirms it.
-  const held = useRef<{ frame: number | null } | null>(null);
-  // Our resume went, and the clock has not shown it yet.
-  const resuming = useRef(false);
-  const cancel = useCallback(() => setPicking(false), []);
+/**
+ * Holds `session`'s game still while `wanted`, from `hold()` on, and lets it
+ * go on after, unless it moved meanwhile. A game the user paused is left
+ * alone. `onPlayed`: it plays again though held.
+ */
+function useHold(session: string | null, transport: Transport | null, wanted: boolean, send: Send, onPlayed: () => void): () => void {
+  // The pause this asked for, its own to end: `frame` once the game confirms
+  // it, `seek` the last one asked for before it.
+  const held = useRef<{ frame: number | null; seek: number } | null>(null);
+  // The `seek` its resume went after, until the clock shows it.
+  const resuming = useRef<number | null>(null);
+  const latest = useRef({ send, onPlayed });
+  latest.current = { send, onPlayed };
+  const ask = (call: TransportCall) => latest.current.send({ type: "transport", call });
   useEffect(() => {
     held.current = null;
-    resuming.current = false;
-    setPins([]);
-    setPicking(false);
+    resuming.current = null;
   }, [session]);
   useEffect(() => {
     // No clock while disconnected: what is held waits for it.
     if (!transport?.clock) return;
     const hold = held.current;
     if (!transport.paused) {
-      // Pointed again as it resumed: now there is something to pause.
-      const again = resuming.current && picking;
-      resuming.current = false;
-      if (again && send({ type: "transport", call: { type: "pause" } })) held.current = { frame: null };
+      // Wanted again as it resumed: now there is something to pause.
+      const again = resuming.current !== null && wanted;
+      resuming.current = null;
+      if (again && ask({ type: "pause" })) held.current = { frame: null, seek: transport.seek };
       if (held.current?.frame === null) return;
-      // Played meanwhile: a later pause is not ours, and a moving picture takes no pin.
+      // Played meanwhile: a later pause is not ours.
       held.current = null;
-      setPicking(false);
+      if (wanted) latest.current.onPlayed();
       return;
     }
+    // Sought since: the core let that resume drop.
+    if (resuming.current !== transport.seek) resuming.current = null;
     if (!hold) return;
     hold.frame ??= transport.frame;
-    // Stepped or scrubbed since: resuming there would drop the recorded future unasked.
-    if (hold.frame !== transport.frame) held.current = null;
-    else if (!picking && !pins.length && send({ type: "transport", call: { type: "resume" } })) {
+    // Stepped or scrubbed since, or stopped by a scrub: it is where the user put it.
+    const behind = transport.recorded !== null && transport.frame < transport.recorded[1];
+    if (behind || hold.frame !== transport.frame || hold.seek !== transport.seek) held.current = null;
+    else if (!wanted && ask({ type: "let_go", seek: hold.seek })) {
       held.current = null;
-      resuming.current = true;
+      resuming.current = hold.seek;
     }
-  }, [transport, picking, pins.length, send]);
+  }, [transport, wanted]);
+  return () => {
+    if (transport?.clock && !transport.paused && ask({ type: "pause" })) held.current = { frame: null, seek: transport.seek };
+  };
+}
+
+/** `session` names the game pointed at: another one drops the pins. `onPinned` runs as one lands; null, none can be placed. */
+export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: (() => void) | null): Pointing {
+  const [pins, setPins] = useState<Pin[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const cancel = useCallback(() => setPicking(false), []);
+  // A moving picture takes no pin, and is what is looked at.
+  const played = () => {
+    setPicking(false);
+    setComparing(false);
+  };
+  const hold = useHold(session, transport, picking || pins.length > 0 || comparing, send, played);
+  useEffect(() => {
+    setPins([]);
+    setPicking(false);
+    setComparing(false);
+  }, [session]);
 
   const start = () => {
     if (!transport?.clock) return;
     setPicking(true);
-    if (transport.paused) return;
-    if (send({ type: "transport", call: { type: "pause" } })) held.current = { frame: null };
+    hold();
+  };
+  const compare = (on: boolean) => {
+    setComparing(on);
+    if (on) hold();
   };
   const add = (pin: Pin) => {
     setPins((p) => [...p, pin]);
     setPicking(false);
-    onPinned();
+    onPinned?.();
   };
   const remove = (index: number) => setPins((p) => p.filter((_, i) => i !== index));
   const sent = useCallback((gone: Pin[]) => setPins((p) => p.filter((pin) => !gone.includes(pin))), []);
-  return { pins, picking, start, cancel, add, remove, sent };
+  return { pins, picking, start: onPinned && start, cancel, add, remove, comparing, compare, sent };
 }
 
 /** What is drawn at `x`, `y` (0..1) of the session's picture, or why it can't be pointed at. */

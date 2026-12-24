@@ -278,7 +278,7 @@ mod tests {
             r.message
         );
         assert_eq!(s.active.as_deref(), Some(B));
-        assert!(commands.iter().any(|c| matches!(c, Command::ListFiles { path, .. } if path == B)));
+        assert!(commands.iter().any(|c| matches!(c, Command::WatchFiles { path, .. } if path == B)));
         assert!(commands.iter().any(
             |c| matches!(c, Command::StartSession { dir, display: Display::Hidden, .. } if dir.ends_with(B))
         ));

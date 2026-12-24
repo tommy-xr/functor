@@ -11,6 +11,7 @@ use crate::agent_view::{
     agent_view, app_context, auto_apply, prune_highlight, publish_review, refresh_contexts,
     step_clicked, AppContext, Highlight, ViewReply, ViewRequest,
 };
+use crate::assets::Asset;
 use crate::changes::Change;
 use crate::cli::CliProblem;
 use crate::creation::{
@@ -30,6 +31,7 @@ use crate::review::{
     brief, default_model, review_harness, Review, ReviewEvent, ReviewSetting, ReviewSpec,
     ReviewState,
 };
+use crate::scenes::{self, Scene, Scenes};
 use crate::session::{Display, Mirror, Pointer, Session, SessionEvent, SessionMode, SessionStatus};
 use crate::tasks::{
     apply, derive_status, end_run, has_change, renamed, stop_run, title, AgentEvent, Harness,
@@ -55,6 +57,10 @@ pub struct AppState {
     /// The active project's loadable `.fun`/`.funi` files and `functor.json`,
     /// sorted ([`crate::projects::project_files`]).
     pub files: Vec<String>,
+    /// The active project's assets, as its `assets.fun` lists them.
+    pub assets: Vec<Asset>,
+    /// The active project's saved moments.
+    pub scenes: Scenes,
     /// The repo's checkout; `None` outside git.
     pub git: Option<GitInfo>,
     /// The repo root is a git work tree, so tasks' changes are tracked
@@ -279,6 +285,8 @@ impl AppState {
             projects,
             active,
             files: Vec::new(),
+            assets: Vec::new(),
+            scenes: Scenes::default(),
             git: None,
             tracks_changes: false,
             session: None,
@@ -354,11 +362,20 @@ pub enum Event {
         id: u64,
         event: SessionEvent,
     },
-    /// Project `path`'s files in `dir`, as `ListFiles` read them.
+    /// Project `path`'s files and assets in `dir`, as `WatchFiles` read them.
     Files {
         path: String,
         dir: PathBuf,
         files: Vec<String>,
+        assets: Vec<Asset>,
+    },
+    /// Project `path`'s scenes in `dir` (`WatchFiles`, and each scene
+    /// command), or why one failed; `saved`: this answers a `SaveScene`.
+    Scenes {
+        path: String,
+        dir: PathBuf,
+        result: Result<Vec<Scene>, String>,
+        saved: bool,
     },
     /// The shell's reading of `folder` (as asked) for `OpenFolder`: the
     /// workspace as the shell loads it (repo root, projects, active project
@@ -499,6 +516,28 @@ pub enum Command {
         id: u64,
         dir: PathBuf,
         display: Display,
+        /// Replay to this scene, instead of opening on frame 0.
+        scene: Option<String>,
+    },
+    /// Keep session `session`'s moment as a scene of project `path`; answers
+    /// with `Event::Scenes`, as the next two do.
+    SaveScene {
+        session: u64,
+        debug_url: String,
+        path: String,
+        dir: PathBuf,
+        name: String,
+    },
+    RenameScene {
+        path: String,
+        dir: PathBuf,
+        id: String,
+        name: String,
+    },
+    DeleteScene {
+        path: String,
+        dir: PathBuf,
+        id: String,
     },
     /// Spawn `functor -d <dir> run vr --device-url <tunnel>`: the game on a
     /// paired headset, pushed through its tunnel, which is then the
@@ -538,8 +577,10 @@ pub enum Command {
         debug_url: String,
         from: u64,
     },
-    /// Read project `path`'s files in `dir`, answering with `Event::Files`.
-    ListFiles { path: String, dir: PathBuf },
+    /// Read project `path`'s files and assets in `dir`, answering with
+    /// `Event::Files` now and whenever they change, until the next
+    /// `WatchFiles`; its scenes too, once (`Event::Scenes`).
+    WatchFiles { path: String, dir: PathBuf },
     /// Read the folder `path` names as a workspace, answering with
     /// `Event::Opened` with the same `id`.
     OpenFolder { id: u64, path: String },
@@ -632,13 +673,15 @@ pub enum Command {
     /// Take task `task`'s path evidence (D38): its moment replayed under
     /// project `project`'s files (repo-relative, at `dir`) in `baseline` and
     /// in `tree`, answering with `Event::Evidence`. A later one for the task
-    /// replaces it.
+    /// replaces it. The captures take the size of `surface`, the game as the
+    /// user sees it now.
     TakeEvidence {
         task: u64,
         dir: PathBuf,
         project: String,
         baseline: String,
         tree: String,
+        surface: Option<[u32; 2]>,
     },
     /// Remove these evidence files (`EvidenceState::Shown`'s).
     DropEvidence { files: Vec<String> },
@@ -796,6 +839,18 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             let live = state.session.as_ref().is_some_and(|s| s.status.is_live());
             (!live && start(&mut state, &mut commands), true)
         }
+        Event::Client(
+            msg @ (ClientMsg::SaveScene
+            | ClientMsg::OpenScene { .. }
+            | ClientMsg::RenameScene { .. }
+            | ClientMsg::DeleteScene { .. }),
+        ) => (scenes::client(&mut state, msg, &mut commands), true),
+        Event::Scenes {
+            path,
+            dir,
+            result,
+            saved,
+        } => (scenes::listed(&mut state, &path, dir, result, saved), false),
         Event::Client(ClientMsg::StopSession) => (stop(&mut state, &mut commands), true),
         Event::Client(ClientMsg::SetHarness { harness }) => {
             (set_harness(&mut state, harness, &mut commands), true)
@@ -1102,13 +1157,19 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         }
         // A listing for a project switched away from (or another
         // workspace's of the same path) is dropped.
-        Event::Files { path, dir, files } => {
+        Event::Files {
+            path,
+            dir,
+            files,
+            assets,
+        } => {
             let root = Path::new(&state.repo_root);
             if state.active.as_ref() != Some(&path) || project_dir(root, &path) != dir {
                 return (state, commands);
             }
-            let listed = state.files != files;
+            let listed = state.files != files || state.assets != assets;
             state.files = files;
+            state.assets = assets;
             // Tabs of files that are gone close; an empty listing is an
             // unreadable directory (a project has its functor.json), not that.
             let pruned = !state.files.is_empty() && prune(&mut state, &path, &mut commands);
@@ -1563,6 +1624,8 @@ fn opened(
         projects,
         active,
         files,
+        assets,
+        scenes,
         git,
         tracks_changes,
         tasks,
@@ -1630,6 +1693,8 @@ fn opened(
         projects,
         active,
         files,
+        assets,
+        scenes,
         git,
         tracks_changes,
         tasks,
@@ -1648,6 +1713,7 @@ fn opened(
         asked: BTreeMap::new(),
         ..std::mem::replace(state, AppState::none())
     };
+    watch_files(state, commands);
     remember_active(state, commands);
     // Speech waiting on the router was said to the old folder's game.
     for (u, _) in std::mem::take(&mut state.routing) {
@@ -1901,10 +1967,6 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
     if state.active.as_ref() == Some(&path) || !state.projects.iter().any(|p| p.path == path) {
         return false;
     }
-    commands.push(Command::ListFiles {
-        dir: project_dir(Path::new(&state.repo_root), &path),
-        path: path.clone(),
-    });
     let headset = headset_game(state).map(str::to_owned);
     state.headset_on_start = None;
     // A carry lasts while its project is open: back to its own placement.
@@ -1915,7 +1977,10 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
     }
     // Cleared, so the old project's files never show under the new name.
     state.files.clear();
+    state.assets.clear();
+    state.scenes = Scenes::default();
     state.active = Some(path);
+    watch_files(state, commands);
     remember_active(state, commands);
     carry_headset(state, headset);
     // The session follows the active project.
@@ -1924,6 +1989,16 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
         start(state, commands);
     }
     true
+}
+
+/// Has the shell read the active project's files, now and as they change.
+fn watch_files(state: &AppState, commands: &mut Vec<Command>) {
+    if let Some(path) = &state.active {
+        commands.push(Command::WatchFiles {
+            path: path.clone(),
+            dir: project_dir(Path::new(&state.repo_root), path),
+        });
+    }
 }
 
 /// The headset the active project's game is placed on, if it is.
@@ -2027,7 +2102,8 @@ fn restart_live(state: &mut AppState, commands: &mut Vec<Command>) {
 /// Starts a session for the active project; false when there is none.
 /// Placed in a pane, its Game tab opens in the focused pane if it is not
 /// open: a live session in a pane always has its tab (see `layout_op`).
-fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+pub(crate) fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+    state.scenes.opening = None;
     let Some(path) = state.active.clone() else {
         return false;
     };
@@ -2051,7 +2127,12 @@ fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
         mirror: None,
     });
     match Display::new(placement.session_mode(), state.no_gpu) {
-        Some(display) => commands.push(Command::StartSession { id, dir, display }),
+        Some(display) => commands.push(Command::StartSession {
+            id,
+            dir,
+            display,
+            scene: None,
+        }),
         None => {
             state.headset_waits = Some(id);
             start_headset(state, commands);
@@ -2108,7 +2189,8 @@ the game here."
 }
 
 /// Stops the session, killing a live child; false when already stopped.
-fn stop(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+pub(crate) fn stop(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+    state.scenes.opening = None;
     let Some(session) = &mut state.session else {
         return false;
     };
@@ -3380,9 +3462,15 @@ fn on_change(
 /// asking the shell for the captures when they are due.
 fn refresh_evidence(state: &mut AppState, id: u64, commands: &mut Vec<Command>) -> bool {
     let root = PathBuf::from(&state.repo_root);
+    let surface = match state.session.as_ref().map(|s| &s.status) {
+        Some(SessionStatus::Running { surface, .. }) => *surface,
+        _ => None,
+    };
     let Some(task) = state.tasks.iter_mut().find(|t| t.id == id) else {
         return false;
     };
+    // The session is the active project's.
+    let surface = surface.filter(|_| state.active.as_ref() == Some(&task.project));
     let evidence::Next::Set { evidence, take } = evidence::next(task) else {
         return false;
     };
@@ -3393,6 +3481,7 @@ fn refresh_evidence(state: &mut AppState, id: u64, commands: &mut Vec<Command>) 
             project: task.project.clone(),
             baseline: baseline.clone(),
             tree: e.tree.clone(),
+            surface,
         });
     }
     drop_files(std::mem::replace(&mut task.evidence, evidence), commands);
@@ -3824,6 +3913,12 @@ fn on_session(
                 _ => false,
             };
         }
+        (SessionEvent::SceneReached(result), _) => {
+            // Already over if the game ended on the way.
+            if state.scenes.opening.take().is_some() {
+                state.scenes.error = result.err();
+            }
+        }
         (SessionEvent::InputLog(result), SessionStatus::Running { timeline, .. }) => {
             timeline.reading = false;
             if let Ok(page) = result {
@@ -3835,6 +3930,7 @@ fn on_session(
         (SessionEvent::Exited { reason }, SessionStatus::Running { .. }) => {
             session.status = SessionStatus::Exited { reason };
             session.pid = None;
+            state.scenes.opening = None;
         }
         (
             SessionEvent::Exited { reason } | SessionEvent::StartFailed { reason },
@@ -3842,6 +3938,7 @@ fn on_session(
         ) => {
             session.status = SessionStatus::Failed { reason };
             session.pid = None;
+            state.scenes.opening = None;
         }
         // A fix to a game that failed to load starts it again (D37).
         (SessionEvent::SourceChanged, SessionStatus::Failed { .. }) => {
@@ -3889,7 +3986,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn with_session(id: u64, pid: Option<u32>, status: SessionStatus) -> AppState {
+    pub(crate) fn with_session(id: u64, pid: Option<u32>, status: SessionStatus) -> AppState {
         AppState {
             session: Some(Session {
                 id,
@@ -3961,6 +4058,7 @@ pub(crate) mod tests {
             id,
             dir: PathBuf::from(format!("/repo/{project}")),
             display,
+            scene: None,
         }
     }
 
@@ -3970,7 +4068,7 @@ pub(crate) mod tests {
         Event::Client(msg)
     }
 
-    fn session(id: u64, event: SessionEvent) -> Event {
+    pub(crate) fn session(id: u64, event: SessionEvent) -> Event {
         Event::Session { id, event }
     }
 
@@ -3996,7 +4094,7 @@ pub(crate) mod tests {
     }
 
     fn list_b() -> Command {
-        Command::ListFiles {
+        Command::WatchFiles {
             path: "examples/b".to_string(),
             dir: PathBuf::from("/repo/examples/b"),
         }
@@ -4026,6 +4124,7 @@ pub(crate) mod tests {
             path: path.to_string(),
             dir: PathBuf::from(format!("/repo/{path}")),
             files: files.iter().map(|f| f.to_string()).collect(),
+            assets: Vec::new(),
         }
     }
 
@@ -4059,7 +4158,24 @@ pub(crate) mod tests {
         assert_eq!(commands, vec![broadcast(&next)]);
         // The same listing again changes nothing.
         let (again, commands) = update(next.clone(), files("examples/b", &["b.fun"]));
-        assert_eq!((again, commands), (next, vec![]));
+        assert_eq!((again, commands), (next.clone(), vec![]));
+        // Assets changing alone is news.
+        let asset = Asset {
+            name: "xbot".into(),
+            kind: crate::assets::AssetKind::Model,
+            locator: "Xbot.glb".into(),
+        };
+        let imported = Event::Files {
+            path: "examples/b".into(),
+            dir: PathBuf::from("/repo/examples/b"),
+            files: vec!["b.fun".into()],
+            assets: vec![asset.clone()],
+        };
+        let (next, commands) = update(next, imported);
+        assert_eq!(next.assets, [asset]);
+        assert_eq!(commands, vec![broadcast(&next)]);
+        // The next project starts with none of them.
+        assert!(update(next, switch("examples/a")).0.assets.is_empty());
     }
 
     #[test]
@@ -6691,6 +6807,7 @@ pub(crate) mod tests {
                 project: "examples/a".to_string(),
                 baseline: "tree-1".to_string(),
                 tree: "now-2".to_string(),
+                surface: None,
             }]
         );
         assert_eq!(
@@ -6714,10 +6831,31 @@ pub(crate) mod tests {
             .iter()
             .any(|c| matches!(c, Command::SaveTask { .. })));
 
-        // A new measurement takes them again; the old captures go.
+        // A new measurement takes them again, at the running game's size; the
+        // old captures go.
+        let s = AppState {
+            session: with_session(1, Some(9), running(Some(3))).session,
+            ..s
+        };
         let (s, commands) = update(s, change(1, "tree-1", one_file(5)));
-        assert_eq!(takes(&commands).len(), 1);
+        assert!(matches!(
+            takes(&commands)[..],
+            [Command::TakeEvidence {
+                surface: Some(SURFACE),
+                ..
+            }]
+        ));
         assert_eq!(drops(&commands), [["a-before.png", "a-after.png"]]);
+        // Not another project's game's.
+        let elsewhere = AppState {
+            active: Some("examples/b".to_string()),
+            ..s.clone()
+        };
+        let (_, commands) = update(elsewhere, change(1, "tree-1", one_file(6)));
+        assert!(matches!(
+            takes(&commands)[..],
+            [Command::TakeEvidence { surface: None, .. }]
+        ));
         let (s, _) = update(s, taken("now-5", captures("b")));
 
         // Keeping ends the review: the moment and the captures go.
@@ -7505,6 +7643,10 @@ pub(crate) mod tests {
             vec![
                 Command::StopSession { id: 1 },
                 Command::UseWorkspace { id: 0 },
+                Command::WatchFiles {
+                    path: ".".into(),
+                    dir: PathBuf::from("/other"),
+                },
                 Command::SaveRecents {
                     recents: expected.recents.clone()
                 },
@@ -7520,6 +7662,7 @@ pub(crate) mod tests {
                 id: 2,
                 dir: PathBuf::from("/other"),
                 display: Display::Headless,
+                scene: None,
             }
         );
     }
@@ -7696,6 +7839,7 @@ pub(crate) mod tests {
             path: "examples/a".into(),
             dir: PathBuf::from("/old/examples/a"),
             files: vec!["x.fun".into()],
+            assets: Vec::new(),
         };
         let (next, commands) = update(state(), stale);
         assert_eq!(next, state());
@@ -7850,6 +7994,7 @@ pub(crate) mod tests {
             id: 1,
             dir: PathBuf::from("/games/Space-Race"),
             display: Display::Hidden,
+            scene: None,
         }));
         // The task waits for the game, so the agent's tools attach to it.
         let reserve = Command::ReserveTask {
