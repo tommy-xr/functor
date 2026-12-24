@@ -372,7 +372,7 @@ function LiveGame({
           setFrame((f) => (f?.w === w && f.h === h ? f : { w, h }));
         }}
       />
-      {pointing && rect && url && transport?.clock && (
+      {pointing?.start && rect && url && transport?.clock && (
         <PointLayer pointing={pointing} debugUrl={debugUrl} rect={rect} frame={paused ? transport.frame : null} online={online} />
       )}
       {!(review && pointing) && banner}
@@ -481,7 +481,7 @@ function PointLayer({
         disabled={!online}
         title="Point at something in the game for your next message"
         onMouseDown={own}
-        onClick={picking ? cancel : start}
+        onClick={picking ? cancel : start!}
       >
         <Icon name="point" />
         Point

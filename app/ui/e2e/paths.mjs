@@ -29,6 +29,7 @@ import {
   clock,
   difference,
   FUNCTOR,
+  fromView,
   gameHome,
   git,
   openView,
@@ -180,6 +181,22 @@ async function stored(browser) {
       await expect(dialog).toHaveCount(0);
     }
 
+    // The game in a window of its own has the bar, but no message to point for.
+    if (FUNCTOR) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("about:blank");
+      await page.goto(server.url);
+      await page.getByRole("button", { name: "Back to game" }).click();
+      await expect(page.getByTestId("review-bar")).toBeVisible({ timeout: 20_000 });
+      const [win] = await Promise.all([page.waitForEvent("popup"), fromView(page, "Pop out")]);
+      await win.getByTestId("review-bar").getByRole("button", { name: "Both", exact: true }).click();
+      await expect(win.getByTestId("compare-pictures").locator("img")).toHaveCount(2);
+      await expect(win.getByRole("button", { name: "Point", exact: true })).toHaveCount(0);
+      await shot(win, "compare-window");
+      await win.getByRole("button", { name: "Dock back" }).click();
+      await expect.poll(() => win.isClosed()).toBe(true);
+    }
+
     // A reason recorded instead: none on the card, the reason on the page.
     // Off the page first, so it does not try to reconnect to the stopped app.
     await page.goto("about:blank");
@@ -299,6 +316,12 @@ async function compare(page, task) {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu", { name: "View" })).toHaveCount(0);
   await expect(pictures).toBeVisible();
+  // The next one, on the menu's button, is the pictures'.
+  await page.keyboard.press("Escape");
+  await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  await side("Before").click();
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
   // A drawer that leaves the bar no room lets the game go on.
   const files = page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Files" });
   await page.setViewportSize({ width: 800, height: 560 });
@@ -357,21 +380,33 @@ async function compare(page, task) {
   await side("Game").click();
   await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
 
-  // Scrubbed before the game has even stopped: the game shows, and stays where it was put.
-  await page.evaluate(() => {
-    document.querySelectorAll(".compare-bar .segmented button")[1].click();
-    const rail = document.querySelector(".transport-rail");
-    const box = rail.getBoundingClientRect();
-    const at = { bubbles: true, button: 0, pointerId: 1, clientX: box.left + box.width * 0.02, clientY: box.top + 4 };
-    rail.setPointerCapture = () => {};
-    rail.dispatchEvent(new PointerEvent("pointerdown", at));
-  });
-  await expect(pictures).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(700);
-  await expect(transport.getByRole("button", { name: "Play" }), "a scrubbed game stays put").toBeVisible();
-  await transport.getByRole("button", { name: "Play" }).click();
-  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  // Scrubbed before the game has even stopped, the game shows and stays where
+  // it was put, also when Before is pressed again at once.
+  for (const again of [false, true]) {
+    await page.evaluate((again) => {
+      const before = document.querySelectorAll(".compare-bar .segmented button")[1];
+      before.click();
+      const rail = document.querySelector(".transport-rail");
+      const box = rail.getBoundingClientRect();
+      const at = { bubbles: true, button: 0, pointerId: 1, clientX: box.left + box.width * 0.02, clientY: box.top + 4 };
+      rail.setPointerCapture = () => {};
+      rail.dispatchEvent(new PointerEvent("pointerdown", at));
+      if (!again) return;
+      new MutationObserver((_, o) => {
+        if (document.querySelector(".compare-pictures")) return;
+        o.disconnect();
+        before.click();
+      }).observe(document.querySelector(".compare"), { childList: true });
+    }, again);
+    if (again) await page.waitForTimeout(700);
+    else await expect(pictures).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(pictures).toHaveCount(0);
+    await page.waitForTimeout(700);
+    await expect(transport.getByRole("button", { name: "Play" }), "a scrubbed game stays put").toBeVisible();
+    await transport.getByRole("button", { name: "Play" }).click();
+    await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  }
 
   // Playing, the bar is out of the way.
   await view.click({ position: { x: box.width / 2, y: box.height / 2 } });

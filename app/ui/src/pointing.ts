@@ -13,7 +13,8 @@ export type Pin = { at: PointedAt; x: number; y: number; aspect: number };
 export type Pointing = {
   pins: Pin[];
   picking: boolean;
-  start: () => void;
+  /** Null where no composer shares the page to take a pin (a pane in its own window). */
+  start: (() => void) | null;
   cancel: () => void;
   add: (pin: Pin) => void;
   remove: (index: number) => void;
@@ -24,7 +25,6 @@ export type Pointing = {
   sent: (pins: Pin[]) => void;
 };
 
-/** Null where no composer shares the page (the game in its own window). */
 export const PointingContext = createContext<Pointing | null>(null);
 export const usePointingAt = () => useContext(PointingContext);
 
@@ -34,9 +34,8 @@ export const usePointingAt = () => useContext(PointingContext);
  * alone. `onPlayed`: it plays again though held.
  */
 function useHold(session: string | null, transport: Transport | null, wanted: boolean, send: Send, onPlayed: () => void): () => void {
-  // The pause this asked for, its own to end; `frame` once the game confirms
-  // it, `seek` the last one asked for before it.
-  const held = useRef<{ frame: number | null; seek: number } | null>(null);
+  // The pause this asked for, its own to end; `frame` once the game confirms it.
+  const held = useRef<{ frame: number | null } | null>(null);
   // Its resume went, and the clock has not shown it yet.
   const resuming = useRef(false);
   const latest = useRef({ send, onPlayed });
@@ -54,7 +53,7 @@ function useHold(session: string | null, transport: Transport | null, wanted: bo
       // Wanted again as it resumed: now there is something to pause.
       const again = resuming.current && wanted;
       resuming.current = false;
-      if (again && ask("pause")) held.current = { frame: null, seek: transport.seek };
+      if (again && ask("pause")) held.current = { frame: null };
       if (held.current?.frame === null) return;
       // Played meanwhile: a later pause is not ours.
       held.current = null;
@@ -63,20 +62,22 @@ function useHold(session: string | null, transport: Transport | null, wanted: bo
     }
     if (!hold) return;
     hold.frame ??= transport.frame;
-    // Stepped or scrubbed since: resuming there would drop the recorded future unasked.
-    if (hold.frame !== transport.frame || hold.seek !== transport.seek) held.current = null;
+    // Stepped or scrubbed since, or it stopped on a seek: resuming behind the
+    // newest step would drop the recorded future unasked.
+    const behind = transport.recorded !== null && transport.frame < transport.recorded[1];
+    if (behind || hold.frame !== transport.frame) held.current = null;
     else if (!wanted && ask("resume")) {
       held.current = null;
       resuming.current = true;
     }
   }, [transport, wanted]);
   return () => {
-    if (transport?.clock && !transport.paused && ask("pause")) held.current = { frame: null, seek: transport.seek };
+    if (transport?.clock && !transport.paused && ask("pause")) held.current = { frame: null };
   };
 }
 
-/** `session` names the game pointed at: another one drops the pins. `onPinned` runs as one lands. */
-export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: () => void): Pointing {
+/** `session` names the game pointed at: another one drops the pins. `onPinned` runs as one lands; null, none can be placed. */
+export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: (() => void) | null): Pointing {
   const [pins, setPins] = useState<Pin[]>([]);
   const [picking, setPicking] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -105,11 +106,11 @@ export function usePointing(session: string | null, transport: Transport | null,
   const add = (pin: Pin) => {
     setPins((p) => [...p, pin]);
     setPicking(false);
-    onPinned();
+    onPinned?.();
   };
   const remove = (index: number) => setPins((p) => p.filter((_, i) => i !== index));
   const sent = useCallback((gone: Pin[]) => setPins((p) => p.filter((pin) => !gone.includes(pin))), []);
-  return { pins, picking, start, cancel, add, remove, comparing, compare, sent };
+  return { pins, picking, start: onPinned && start, cancel, add, remove, comparing, compare, sent };
 }
 
 /** What is drawn at `x`, `y` (0..1) of the session's picture, or why it can't be pointed at. */
