@@ -1,4 +1,4 @@
-// What's on the walls of the kit's buildings (fittings.fun), from their
+// What's on the walls of the kit's buildings (fittings.fun), mostly from their
 // layouts: sockets along the clear lengths of wall, a switch inside a room's
 // door, vents and smoke alarms overhead, and what an archetype adds.
 //
@@ -102,6 +102,8 @@ let topOf = (l: Layout, i: float): float => if Building.isStairFoot(l, i) then l
 let lampFeeds = (l: Layout, i: float): List<Fitted> => l.lamps |> List.filter((q) => q.room == i) |> List.map((q) =>
   hung(l, i, q.side, q.at, (q.y + topOf(l, i)) / 2.0, (u) => Fittings.conduit([(u, q.y + 0.1), (u, topOf(l, i))])))
 
+// What to do about a fire.
+let fireBy = (l: Layout, i: float, s: Side, a: float): List<Fitted> => [hung(l, i, s, a, 1.2, Fittings.extinguisher), hung(l, i, s, a + 0.45, 1.3, Fittings.alarm)]
 // Turned over: what's low on room `i`'s walls is as far from the ceiling.
 let overturned = (l: Layout, i: float, fs: List<Fitted>): List<Fitted> =>
   let base = Building.baseOf(l, Building.roomAt(l, i)) in
@@ -120,8 +122,7 @@ let office: List<Fitted> =
     lampFeeds(l, 11.0), lampFeeds(l, 12.0),
     // The stairwell's breakers; by each corridor's stair door, what to do about a fire.
     [12.2, 13.0] |> List.map((x) => hung(l, 11.0, North, x, 1.4, (u) => Fittings.panel(u, 0.9, topOf(l, 11.0)))),
-    [(2.0, East, 22.2), (14.0, South, 17.9)] |> List.concatMap((e) => let (i, s, a) = e in
-      [hung(l, i, s, a, 1.2, Fittings.extinguisher), hung(l, i, s, a + 0.45, 1.3, Fittings.alarm)]),
+    fireBy(l, 2.0, East, 22.2), fireBy(l, 14.0, South, 17.9),
     [hung(l, 5.0, West, 5.0, 1.5, Fittings.thermostat), hung(l, 13.0, East, 5.0, 1.5, Fittings.thermostat)],
   ])
 let house: List<Fitted> =
@@ -131,6 +132,41 @@ let house: List<Fitted> =
     // The den's breakers, and the heating upstairs.
     [hung(l, 5.0, East, 11.4, 1.4, (u) => Fittings.panel(u, 0.9, l.ceiling)), hung(l, 7.0, North, 3.0, 1.5, Fittings.thermostat)],
   ])
+
+// A tower's typical floor, in its bake's space (rooms 1 to 8), and its ground
+// floor, in the ends' (0 to 7). The stair's head on the roof goes bare.
+// Between the lifts, the one button: down, on every floor.
+let lifts = (l: Layout, i: float): List<Fitted> => [12.8, 14.4] |> List.map((x) => hung(l, i, North, x, 1.1, (u) =>
+  { Fittings.none with metal: [Kit.box(u, 1.0, 0.006, 0.11, 0.22, 0.012)], dark: [Kit.box(u, 1.07, 0.015, 0.045, 0.045, 0.014)] }))
+let towerFloor: List<Fitted> =
+  let l = TowerLayout.typical in
+  List.flatten([
+    List.range(TowerLayout.cellsPerFloor) |> List.concatMap((j) => roomOf(l, Tower.typicalFirst + j)), lifts(l, 2.0), fireBy(l, 3.0, North, 11.0),
+    [hung(l, 5.0, North, 12.4, 1.4, (u) => Fittings.panel(u, 0.9, l.ceiling))]])
+let towerGround: List<Fitted> =
+  let l = TowerLayout.ends in
+  List.flatten([List.range(TowerLayout.cellsPerFloor) |> List.concatMap((j) => roomOf(l, j)), lifts(l, 3.0), fireBy(l, 1.0, North, 11.0)])
+
+// The cinema's by hand: its walls carry columns and posters its layout doesn't.
+let cinema: List<Fitted> =
+  let l = CinemaLayout.layout in
+  let sockets = (i: float, s: Side, xs: List<float>): List<Fitted> => xs |> List.map((a) => hung(l, i, s, a, 0.35, (u) => Fittings.outlet(u, 0.35))) in
+  // The service corridors, 3 m high: what everything out front runs on.
+  let feed = 2.7 in
+  let run = (i: float, s: Side, a: float, b: float, boxes: List<float>): List<Fitted> => List.append(
+    [hung(l, i, s, (a + b) / 2.0, 1.5, (u) => let h = (b - a) / 2.0 in Fittings.conduit([(u - h, feed), (u + h, feed)]))],
+    boxes |> List.map((x) => hung(l, i, s, x, 0.6, (u) => Fittings.boxed(u, 0.6, feed)))) in
+  List.flatten([
+    sockets(CinemaLayout.lobby, West, [2.0, 14.0]), sockets(CinemaLayout.lobby, South, [18.0, 41.0]), sockets(CinemaLayout.lobby, East, [6.0]), sockets(CinemaLayout.lobby, North, [22.0, 28.0, 34.0]),
+    [hung(l, CinemaLayout.lobby, South, 28.1, 1.2, (u) => Fittings.switch(u, 1.2))], fireBy(l, CinemaLayout.lobby, East, 9.6),
+    sockets(CinemaLayout.corridorB, South, [25.5, 33.5, 41.5]), fireBy(l, CinemaLayout.corridorB, North, 25.1),
+    run(CinemaLayout.serviceN, West, 18.12, 37.5, [21.0, 28.0, 34.0]), run(CinemaLayout.serviceW, North, 0.16, 14.8, [3.0, 9.0]),
+    [24.6, 25.4, 26.2] |> List.map((z) => hung(l, CinemaLayout.serviceN, West, z, 1.4, (u) => Fittings.panel(u, 0.9, feed))),
+    fireBy(l, CinemaLayout.serviceN, East, 24.4),
+  ])
+// In auditorium 3 somebody has walked up to the screen, and on up it.
+let cinemaPrints = Fittings.prints(Fittings.climb(Fittings.facingNorth(Vec3.z(pointOn(innerOf(CinemaLayout.layout, CinemaLayout.east), South, 0.0, 0.0, 0.03))), 36.3, 0.0, 4.2, 3.4, 0.0))
+  |> Scene.inCells([CinemaLayout.east])
 
 // ---- Drawing ---------------------------------------------------------------------
 
@@ -156,19 +192,19 @@ let palette = Texture.fromPixels(strip(List.length(finishes), 1.0, finishes))
 // What the night bake's ambient leaves in a room with no lamp.
 let ambient = 0.035
 // The light on a fitting: its wall's, some of it bounced; one overhead has the floor's.
-let lightOf = (l: Layout, day: bool, f: Fitted): (float, float, float) =>
+let lightOf = (l: Layout, ambient: float, day: bool, f: Fitted): (float, float, float) =>
   let n = if Vec3.y(f.out) == 0.0 then f.out else v(0.0, 1.0, 0.0) in
   Debris.lightOn(l, f.cell, f.at, day, ambient, (to) => Math.max(0.3, Vec3.dot(n, to)))
 // The light on each of `fs`, a column each, by which way a face looks: down,
 // out, up. Half of it: the lightmap's scale is the bake's.
-let lightOn = (l: Layout, day: bool, fs: List<Fitted>): Asset.Texture =>
-  let lit = fs |> List.map((f) => lightOf(l, day, f)) in
+let lightOn = (l: Layout, ambient: float, day: bool, fs: List<Fitted>): Asset.Texture =>
+  let lit = fs |> List.map((f) => lightOf(l, ambient, day, f)) in
   Texture.fromPixels(strip(List.length(fs), 3.0, [0.6, 0.85, 1.0] |> List.concatMap((k) => lit |> List.map((e) =>
     let (r, g, b) = e in let s = k / Building.bakeScale in (r * s, g * s, b * s)))))
 
-// A cell's fittings, by night and by day.
-type Drawn = { night: List<Scene.t>, day: List<Scene.t> }
-let cellOf = (l: Layout, i: float, fs: List<Fitted>): Drawn =>
+// A room's fittings, by night and by day, and the cells they're in.
+type Drawn = { cells: List<float>, night: Scene.t, day: Scene.t }
+let roomDrawn = (l: Layout, ambient: float, i: float, fs: List<Fitted>): Drawn =>
   let n = List.length(fs) in
   let faces = fs |> List.indexedMap((k, f) => facesOf(f) |> List.map((s) => { k: k, swatch: s.swatch, q: { o: s.o, a: s.a, b: s.b } })) |> List.flatten in
   let each = (xs: List<float>): List<float> => List.flatten([xs, xs, xs, xs]) in
@@ -180,23 +216,39 @@ let cellOf = (l: Layout, i: float, fs: List<Fitted>): Drawn =>
       each([(f.k + 0.5) / n, (1.5 + Math.round(Vec3.y(Building.normalOf(f.q)))) / 3.0]))),
     triangles: Building.quadTriangles(List.length(faces)),
     groups: [{ first: 0.0, count: 2.0 * List.length(faces), texture: Option.Some(palette), unlit: false, emissive: 0.0 }],
-    lightmap: Option.Some({ texture: lightOn(l, false, fs), scale: Building.bakeScale, floor: Color.rgb(0.0, 0.0, 0.0) }) }) in
+    lightmap: Option.Some({ texture: lightOn(l, ambient, false, fs), scale: Building.bakeScale, floor: Color.rgb(0.0, 0.0, 0.0) }) }) in
   // A stairwell's rise past its foot, into the cell over it.
-  let night = Scene.modelOf(model) |> Scene.inCells([i, ..l.flights |> List.filter((q) => q.lower == i) |> List.map((q) => q.upper)]) in
-  { night: [night], day: [night |> Scene.withLightmap(lightOn(l, true, fs))] }
-let drawnOf = (l: Layout, fs: List<Fitted>): Drawn =>
-  let cells = List.range(List.length(l.rooms)) |> List.map((i) => (i, fs |> List.filter((f) => f.cell == i))) |> List.filter((e) => let (i, own) = e in not List.isEmpty(own))
-    |> List.map((e) => let (i, own) = e in cellOf(l, i, own)) in
-  { night: cells |> List.concatMap((c) => c.night), day: cells |> List.concatMap((c) => c.day) }
-let officeDrawn = drawnOf(OfficeLayout.layout, office)
-let houseDrawn = drawnOf(HouseLayout.layout, house)
+  let night = Scene.modelOf(model) in
+  { cells: [i, ..l.flights |> List.filter((q) => q.lower == i) |> List.map((q) => q.upper)], night: night, day: night |> Scene.withLightmap(lightOn(l, ambient, true, fs)) }
+let drawnOf = (l: Layout, ambient: float, fs: List<Fitted>): List<Drawn> =>
+  List.range(List.length(l.rooms)) |> List.map((i) => (i, fs |> List.filter((f) => f.cell == i))) |> List.filter((e) => let (i, own) = e in not List.isEmpty(own))
+    |> List.map((e) => let (i, own) = e in roomDrawn(l, ambient, i, own))
+let officeDrawn = drawnOf(OfficeLayout.layout, ambient, office)
+let houseDrawn = drawnOf(HouseLayout.layout, ambient, house)
+let floorDrawn = drawnOf(TowerLayout.typical, ambient, towerFloor)
+let groundDrawn = drawnOf(TowerLayout.ends, ambient, towerGround)
+// The cinema's lamps aren't in its layout: an even light, bright in the
+// service corridors' white tile.
+let inService = (f: Fitted): bool => f.cell == CinemaLayout.serviceN || f.cell == CinemaLayout.serviceW
+let cinemaDrawn = List.append(drawnOf(CinemaLayout.layout, 0.8, cinema |> List.filter(inService)),
+  drawnOf(CinemaLayout.layout, Debris.baseFor("cinema"), cinema |> List.filter((f) => not inService(f))))
 // Kept on the GPU, as the interiors are (archetypes.fun).
-let resident = Scene.keepResident(Scene.group(List.flatten([officeDrawn.night, officeDrawn.day, houseDrawn.night, houseDrawn.day])))
+let resident = Scene.keepResident(Scene.group([officeDrawn, houseDrawn, floorDrawn, groundDrawn, cinemaDrawn] |> List.flatten |> List.concatMap((d) => [d.night, d.day])))
+
+let placed = (day: bool, ds: List<Drawn>): List<Scene.t> => ds |> List.map((d) => (if day then d.day else d.night) |> Scene.inCells(d.cells))
+// A tower of `n` typical floors: the one floor's, `n` times over the ground's.
+let towerScenes = (n: float, day: bool): List<Scene.t> => List.append(placed(day, groundDrawn),
+  List.range(n) |> List.concatMap((k) => floorDrawn |> List.map((d) =>
+    (if day then d.day else d.night) |> Scene.translate(v(0.0, k * TowerLayout.storey, 0.0))
+      |> Scene.inCells(d.cells |> List.take(1.0) |> List.map((i) => Tower.cellOf(k + 1.0, i - Tower.typicalFirst))))))
 // What archetype `name`'s interiors draw.
 let scenesFor = (name: string, day: bool): List<Scene.t> =>
-  let d = match name with
-    | "office" => officeDrawn
-    | "house-ochre" => houseDrawn
-    | "house-magenta" => houseDrawn
-    | _ => { night: [], day: [] } in
-  if day then d.day else d.night
+  match name with
+  | "office" => placed(day, officeDrawn)
+  | "house-ochre" => placed(day, houseDrawn)
+  | "house-magenta" => placed(day, houseDrawn)
+  | "tower-8" => towerScenes(8.0, day)
+  | "tower-12" => towerScenes(12.0, day)
+  | "tower-16" => towerScenes(16.0, day)
+  | "cinema" => [cinemaPrints, ..placed(day, cinemaDrawn)]
+  | _ => []

@@ -532,13 +532,15 @@ you; in the door works they go up beside the doors to the lit one at the top. In
 the poolrooms a lamp stands lit in the water, plugged in under it. The food
 store's sockets grow with its shelves. `fittings.mjs` makes the print.
 
-`roomFittings.fun` puts them in the offices and houses, from their layouts: a
-socket or more to each clear length of wall, a switch inside a room's door, vents and
-smoke alarms overhead, conduit up from the stairwell's lamps. They aren't baked.
-Each room's are one model with a lightmap of its own, a texel a fitting, holding
-the light the room's lamps leave there, so the flashlight finds them as it does the
-walls. Upstairs, 207 was put together the other way up: its sockets are by the
-ceiling and its vent is in the floor.
+`roomFittings.fun` puts them in the offices, houses and towers, from their
+layouts: a socket or more to each clear length of wall, a switch inside a room's
+door, vents and smoke alarms overhead, conduit up from the stairwell's lamps. They
+aren't baked. Each room's are one model with a lightmap of its own, a texel a
+fitting, holding the light the room's lamps leave there, so the flashlight finds
+them as it does the walls. Upstairs, 207 was put together the other way up: its
+sockets are by the ceiling and its vent is in the floor. In the towers the lifts
+have one button, down, on every floor. The cinema's are placed by hand; in
+auditorium 3 boot prints go up to the screen, and on up it.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
