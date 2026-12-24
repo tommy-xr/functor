@@ -88,6 +88,11 @@ pub struct Task {
     pub model: Option<String>,
     /// The agent's session, from its `started`; a follow-up resumes it.
     pub session_id: Option<String>,
+    /// The transcript's length when the user last pressed Stop: what they
+    /// asked before it no longer stands ([`crate::queue::prompt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub called_off: Option<usize>,
     /// The run in flight.
     pub run: Option<Run>,
     /// Waiting its turn in its project's queue (D30): lower goes first. A
@@ -874,6 +879,7 @@ mod tests {
             harness: Harness::Claude,
             model: None,
             session_id: None,
+            called_off: None,
             run: Some(Run {
                 id: 0,
                 ..Default::default()

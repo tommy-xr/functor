@@ -1220,6 +1220,9 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             (sent, false)
         }
         Event::Client(ClientMsg::StopTask { task }) => {
+            if let Some(t) = state.tasks.iter_mut().find(|t| t.id == task && t.run.is_some()) {
+                t.called_off = Some(t.transcript.len());
+            }
             (stop_task(&mut state, task, &mut commands), false)
         }
         Event::Client(ClientMsg::MoveQueued { task, to }) => {
@@ -2636,6 +2639,7 @@ fn create_task(
         scope: scope.unwrap_or_default().for_harness(harness),
         model: None,
         session_id: None,
+        called_off: None,
         run: None,
         queued: Some(queue::last_place(&state.tasks)),
         baseline: None,
@@ -5584,6 +5588,11 @@ pub(crate) mod tests {
         let run = spec(&commands);
         assert_eq!(run.resume, None);
         assert_eq!(run.message, format!("first\n\n{}\n\nred", queue::LATER));
+        // Stopped by the user instead, the request no longer stands.
+        let (stopped, _) = update(s.clone(), client(ClientMsg::StopTask { task: 1 }));
+        let sent = spec(&update(stopped, send(1, "what is there?")).1).message.clone();
+        assert!(sent.starts_with(&format!("first\n\n{}", queue::CALLED_OFF)), "{sent}");
+        assert!(sent.ends_with("\n\nwhat is there?"), "{sent}");
         // Nor after a resume that failed before it answered.
         let failed = AgentEvent::Finished { ok: false, summary: None };
         let usage = AgentEvent::Usage { input: 0, output: 0 };

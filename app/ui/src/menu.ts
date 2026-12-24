@@ -49,7 +49,7 @@ export function useMenu() {
     const place = () => fit(wrapper, pop);
     place();
     // What it holds can grow while it is open.
-    const grown = new ResizeObserver(place);
+    const grown = new ResizeObserver(() => requestAnimationFrame(place));
     grown.observe(pop);
     window.addEventListener("resize", place);
     return () => {

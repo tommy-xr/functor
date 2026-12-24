@@ -151,6 +151,11 @@ async function gameFirst(browser, width, height) {
     await setup.click();
     await inWindow(page, page.getByRole("dialog", { name: "Instruction scope" }));
     await shot(page, `gamefirst-setup-${width}`);
+    // It grows while open (a refused path's reason): still inside.
+    const setupPanel = page.getByRole("dialog", { name: "Instruction scope" });
+    await setupPanel.evaluate((el) => el.append(Object.assign(document.createElement("div"), { style: "height: 900px; flex: none" })));
+    await expect.poll(() => setupPanel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await inWindow(page, setupPanel);
     await page.keyboard.press("Escape");
 
     // From Mini, a split and its own window.
