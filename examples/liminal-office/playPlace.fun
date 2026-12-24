@@ -331,8 +331,8 @@ let outScene: Scene.t = Scene.group([
 // ---- On its walls ----------------------------------------------------------------------------------
 
 let fittings: Fittings.Parts = Fittings.all([
-  Fittings.on(Fittings.facingEast(split + thick / 2.0), [Fittings.outlet(-2.6, 0.45)]), Fittings.on(Fittings.facingSouth(backZ - thick / 2.0), [Fittings.outlet(-4.0, 1.22), Fittings.outlet(-8.4, 1.22)]),
-  Fittings.on(Fittings.facingEast(split + thick / 2.0), [Fittings.switch(-4.3, 1.4), Fittings.alarm(-4.0)])])
+  Fittings.on(Fittings.facingEast(split + thick / 2.0), [Fittings.outlet(-2.6, 0.45), Fittings.switch(-4.3, 1.4), Fittings.alarm(-4.0)]),
+  Fittings.on(Fittings.facingSouth(backZ - thick / 2.0), [Fittings.outlet(-4.0, 1.22), Fittings.outlet(-8.4, 1.22)])])
 
 // ---- The site ------------------------------------------------------------------------------------------
 

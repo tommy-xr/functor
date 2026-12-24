@@ -60,7 +60,6 @@ let frontScene: Scene.t = Scene.group([
     List.append(windows |> List.map((w) => Kit.box(w.x, 5.5, frontZ - 0.7, 0.55, 0.3, 0.55)), sides |> List.map((s) => Kit.box(s * 2.4, 7.8, frontZ - 1.0, 0.55, 0.3, 0.55)))),
   Kit.glowing(c(1.0, 0.88, 0.62), List.append(windows |> List.filter((w) => w.on) |> List.map((w) => Kit.box(w.x, 5.34, frontZ - 0.7, 0.24, 0.04, 0.24)), sides |> List.map((s) => Kit.box(s * 2.4, 7.64, frontZ - 1.0, 0.24, 0.04, 0.24)))),
 ])
-let dado = sides |> List.map((s) => Kit.box(s * (hall.x - 0.02), 0.0, mid, 0.04, 1.5, deep))
 let buildingScene: Scene.t = Scene.group([
   frontScene,
   Kit.clad(Finishes.splitface, c(0.42, 0.24, 0.19), outer),
@@ -71,7 +70,7 @@ let buildingScene: Scene.t = Scene.group([
   // The coping, and a painted dado inside.
   Kit.painted(c(0.52, 0.48, 0.42), [Kit.box(0.0, hall.h - 0.16, hall.z0 - thick, 2.0 * (hall.x + thick) + 0.3, 0.24, 0.3), ..sides |> List.map((s) => Kit.box(s * (door.x + 0.13), 0.0, hall.z0 - 0.2, 0.3, door.h, 0.56))]),
   Kit.painted(c(0.52, 0.48, 0.42), [Kit.box(0.0, door.h - 0.05, hall.z0 - 0.2, 2.0 * door.x + 0.56, 0.32, 0.56)]),
-  Kit.painted(c(0.20, 0.30, 0.26), List.append(dado, sides |> List.concatMap((s) => [Kit.box(s * (hall.x + door.x + 0.28) / 2.0, 0.0, hall.z0 + 0.02, hall.x - door.x - 0.28, 1.5, 0.04)]))),
+  Kit.painted(c(0.20, 0.30, 0.26), sides |> List.concatMap((s) => [Kit.box(s * (hall.x - 0.02), 0.0, mid, 0.04, 1.5, deep), Kit.box(s * (hall.x + door.x + 0.28) / 2.0, 0.0, hall.z0 + 0.02, hall.x - door.x - 0.28, 1.5, 0.04)])),
   // The shutter, rolled up inside.
   Rounds.drums(grey(0.42), [Kit.bar(0.6, v(0.0 - door.x - 0.3, door.h + 0.5, hall.z0 + 0.4), v(door.x + 0.3, door.h + 0.5, hall.z0 + 0.4))]),
   Kit.covered(chimney, Finishes.splitface.texture, Finishes.splitface.tile, c(0.40, 0.22, 0.17), [Kit.box(stackAt.x, 0.0, stackAt.z, 2.0 * stackAt.r, stackAt.h, 2.0 * stackAt.r)]),
@@ -202,20 +201,20 @@ let sideScene: Scene.t = Scene.group([
 
 // ---- On its walls ----------------------------------------------------------------------------------
 
-// Down a side: conduit, sockets off it, breaker panels. (A dado stands 4 cm out.)
+// Down a side: conduit, sockets off it, breaker panels, a grille. The dado's painted round them.
 let down = (w: Fittings.Wall, s: float): Fittings.Parts => Fittings.on(w, List.flatten([
-  [Fittings.conduit([(s * hall.z0, 3.6), (s * hall.z1, 3.6)]), Fittings.panel(s * -12.6, 0.9, 3.6), Fittings.panel(s * -11.8, 0.9, 3.6), Fittings.extinguisher(s * -10.4)],
+  [Fittings.conduit([(s * hall.z0, 3.6), (s * hall.z1, 3.6)]), Fittings.panel(s * -12.6, 0.9, 3.6), Fittings.panel(s * -11.8, 0.9, 3.6), Fittings.extinguisher(s * -10.4), Fittings.grille(s * 12.0, 5.2, 2.4, 1.2)],
   [-6.0, 2.0, 10.0, 18.0, 25.0] |> List.map((z) => Fittings.boxed(s * z, 1.1, 3.6))]))
 let extract = 15.6
 let fittings: Fittings.Parts = Fittings.all([
-  down(Fittings.facingWest(hall.x - 0.04), 1.0), down(Fittings.facingEast(0.04 - hall.x), -1.0),
-  Fittings.on(Fittings.facingWest(hall.x), [Fittings.grille(12.0, 5.2, 2.4, 1.2)]), Fittings.on(Fittings.facingEast(0.0 - hall.x), [Fittings.grille(-12.0, 5.2, 2.4, 1.2)]),
+  down(Fittings.facingWest(hall.x), 1.0), down(Fittings.facingEast(0.0 - hall.x), -1.0),
   // What works the shutter.
-  Fittings.on(Fittings.facingNorth(hall.z0 + 0.04), [Fittings.buttons(3.4, 1.35, door.h + 0.5), Fittings.alarm(3.9), Fittings.extinguisher(4.4)]),
+  Fittings.on(Fittings.facingNorth(hall.z0), [Fittings.buttons(3.4, 1.35, door.h + 0.5), Fittings.conduit([(3.4, door.h + 0.5), (door.x + 0.3, door.h + 0.5)]), Fittings.alarm(3.9), Fittings.extinguisher(4.4)]),
   // Ducts over the stacks, each hung from a bearer under the roof's beams.
   Fittings.all(sides |> List.map((s) => Fittings.duct(0.7, bearer, v(s * extract, 7.0, hall.z0), v(s * extract, 7.0, hall.z1)))),
   { Fittings.none with dark: sides |> List.map((s) => Kit.box(s * extract, bearer, mid, 0.14, 0.16, deep)) },
-  Fittings.on(Fittings.facingEast(hall.x + thick), [Fittings.downpipe(10.0, hall.h), Fittings.downpipe(-7.0, hall.h)]), Fittings.on(Fittings.facingWest(0.0 - hall.x - thick), [Fittings.downpipe(-10.0, hall.h), Fittings.downpipe(7.0, hall.h), Fittings.panel(-6.0, 0.9, 3.6)])])
+  // Outside, the pipes come down from the roof's valleys.
+  Fittings.on(Fittings.facingEast(hall.x + thick), [Fittings.downpipe(7.2, hall.h), Fittings.downpipe(-10.4, hall.h)]), Fittings.on(Fittings.facingWest(0.0 - hall.x - thick), [Fittings.downpipe(-7.2, hall.h), Fittings.downpipe(10.4, hall.h), Fittings.panel(-6.0, 0.9, hall.h)])])
 // Boots, up the end wall beside the doors, as far as the one with its light on.
 let prints = Fittings.climb(Fittings.facingSouth(face), -4.36, apron + 0.02, 1.8, 6.2, 0.0)
 

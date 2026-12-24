@@ -192,7 +192,7 @@ let fittings: Fittings.Parts = Fittings.all([
   // The bedroom's: whoever is in the bed is plugged in.
   Fittings.on(Fittings.facingSouth(room.z1 - 0.05), [Fittings.outlet(-2.0, 0.45), Fittings.outlet(0.75, 0.45)]), Fittings.smoke(0.0, ceiling, roomMid),
   { Fittings.none with dark: Rounds.run(0.016, [v(bed.x + 0.29, 0.80, sat), v(bed.x + 0.80, 0.60, sat + 0.05), v(2.0, 0.16, sat + 0.12), v(2.0, 0.44, room.z1 - 0.07)]) },
-  Fittings.on(Fittings.facingSouth(frontZ), [Fittings.panel(-6.0, 0.9, 4.0), Fittings.downpipe(14.6, top), Fittings.downpipe(-14.6, top), Fittings.grille(8.0, 3.0, 2.4, 1.0)])])
+  Fittings.on(Fittings.facingSouth(frontZ), [Fittings.panel(-6.0, 0.9, top), Fittings.downpipe(14.6, top), Fittings.downpipe(-14.6, top), Fittings.grille(8.0, 3.0, 2.4, 1.0)])])
 
 // ---- The site --------------------------------------------------------------------------------------------
 

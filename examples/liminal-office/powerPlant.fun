@@ -184,7 +184,7 @@ let lined = hall.x - 0.06
 let upTo = Fittings.mapped(List.map(inRoom))
 // Between the ribs down a side: air, sockets by the pool, and panels by the way in.
 let down = (w: Fittings.Wall, s: float): Fittings.Parts => Fittings.on(w, List.flatten([
-  [Fittings.panel(s * -12.3, 0.9, 6.0), Fittings.grille(s * -7.0, 4.5, 1.8, 0.8), upTo(Fittings.extinguisher(s * -1.6)), upTo(Fittings.alarm(s * -1.2))],
+  [Fittings.panel(s * -12.3, 0.9, hall.h), Fittings.grille(s * -7.0, 4.5, 1.8, 0.8), upTo(Fittings.extinguisher(s * -1.6)), upTo(Fittings.alarm(s * -1.2))],
   [-0.6, 5.8, 12.2, 18.6] |> List.map((z) => Fittings.grille(s * z, 5.4, 1.8, 0.8)), [0.4, 6.6, 17.4] |> List.map((z) => Fittings.outlet(s * z, deck + 0.4))]))
 let fittings: Fittings.Parts = Fittings.all([
   down(Fittings.facingWest(lined), 1.0), down(Fittings.facingEast(0.0 - lined), -1.0),
