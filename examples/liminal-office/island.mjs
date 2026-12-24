@@ -549,6 +549,34 @@ const placeParks = (props, spec) => {
   }));
   return { parks: placed, lamps };
 };
+// Pyramids hung upside down in the sky (sky.fun): a flock over the town, well
+// above its roofs, and larger ones over the rest of the land. Each hangs
+// `lift` clear of the highest ground under it, at the bottom of its bob. Placed last,
+// so nothing else moves.
+const SKY_TOWN = { count: 8, ring: { from: 35, to: 150 }, apart: 62, size: [0.8, 1.7], lift: [34, 66] };
+const SKY_WILD = { count: 18, ring: null, apart: 190, size: [1.0, 2.8], lift: [30, 90] };
+// sky.fun's half-diagonal and the spike under its tip, at size 1; its bob.
+const SKY_RADIUS = 16.5;
+const SKY_SPIKE = 0.7;
+const SKY_BOB = 0.8;
+const placeSky = () => {
+  const placed = [];
+  for (const kind of [SKY_TOWN, SKY_WILD]) {
+    const want = placed.length + kind.count;
+    for (let k = 0; k < 4000 && placed.length < want; k += 1) {
+      const id = 400000 + 10000 * placed.length + k;
+      const [x, z] = candidate(id, kind.ring);
+      const size = lerp(...kind.size, rand(id, 2));
+      const r = SKY_RADIUS * size;
+      if (inland(x, z) < 40 || !apart(placed, x, z, kind.apart)) continue;
+      const under = siteSamples({ x, z, yaw: 0, w: 2 * r, d: 2 * r }, 0).map(([sx, sz]) => ground(sx, sz));
+      const y = Math.max(PAD_Y, ...under) + SKY_SPIKE * size + SKY_BOB + lerp(...kind.lift, rand(id, 3));
+      placed.push({ x, y, z, size, yaw: 360 * rand(id, 4), spin: (rand(id, 5) < 0.5 ? -1 : 1) * lerp(1.2, 2.6, rand(id, 6)), phase: 2 * Math.PI * rand(id, 7) });
+    }
+    if (placed.length !== want) throw new Error(`placed ${placed.length} of ${want} sky pyramids: loosen the ring or the spacing`);
+  }
+  return placed;
+};
 // What a texel's ground is under the parks: (lawn, paved) weights, over a
 // texel's feather at the edge.
 const parkWeights = (parks, x, z) => {
@@ -810,6 +838,7 @@ const main = () => {
   checkProps(props);
   const lights = streetLights();
   const parks = placeParks(props, parkSpec());
+  const sky = placeSky();
   const pixels = Buffer.alloc(SAMPLES * SAMPLES * 2);
   levels.forEach((l, k) => pixels.writeUInt16BE(l, k * 2));
   const png = encodePng(SAMPLES, SAMPLES, 16, 0, pixels);
@@ -864,6 +893,12 @@ ${parks.parks.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x
 ]
 let parkLamps = [
 ${parks.lamps.map((l) => `  { x: ${num(l.x)}, y: ${num(l.y)}, z: ${num(l.z)}, r: ${num(l.r)}, g: ${num(l.g)}, b: ${num(l.b)}, intensity: ${num(l.intensity)}, range: ${num(l.range)} },`).join("\n")}
+]
+// The pyramids in the sky (sky.fun): \`y\` is the tip's height, \`size\` scales
+// one 23 m across; each turns \`spin\` degrees a second from \`yaw\`, and bobs
+// from \`phase\`.
+let sky = [
+${sky.map((p) => `  { x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, size: ${num(p.size)}, yaw: ${num(p.yaw)}, spin: ${num(p.spin)}, phase: ${num(p.phase)} },`).join("\n")}
 ]
 let light = {
 ${["day", "night"].map((k) => {
