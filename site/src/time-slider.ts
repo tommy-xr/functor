@@ -131,7 +131,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     const [from = 0, to = 0] = Array.from(game.scrub.range());
     const now = game.scrub.frame();
     const paused = isPaused();
-    const key = [from, to, now, paused, looking, marks.length].join();
+    const key = [from, to, now, paused, looking, marks.length, marks.at(-1)?.color].join();
     if (key === drawn || to <= from) return;
     drawn = key;
     const end = looking ? Math.max(to, now + AHEAD_FRAMES) : to;
@@ -168,7 +168,8 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     },
     mark(color) {
       dropLater();
-      marks.push({ frame: moment(), color });
+      const frame = moment();
+      marks = [...marks.filter((mark) => mark.frame !== frame), { frame, color }];
     },
     look,
     resume: () => resume(),

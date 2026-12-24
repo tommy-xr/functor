@@ -463,6 +463,20 @@ const playerFrame = (page) => {
     await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
   }
 
+  // A definition the visitor renamed can't be put back, so the card doesn't say it was.
+  const flat = await code();
+  await box.getByRole("button", { name: "Send" }).click();
+  await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 40000 });
+  await type("let ramps = ", "let jumps = ");
+  await log.getByRole("button", { name: "Undo" }).click();
+  check("Undo doesn't claim to take out a renamed change", (await log.locator(".change").last().textContent()).endsWith("No longer in the code"));
+  await type(await code(), flat);
+  await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
+  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
+    await box.getByRole("button", { name: "Send" }).click();
+    await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
+  }
+
   // Undo keys while Gyro types must not move the text under it.
   await box.getByRole("button", { name: "Send" }).click();
   // From inside the page: the typing is over within a second.

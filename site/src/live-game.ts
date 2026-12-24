@@ -108,7 +108,7 @@ export const mountGame = async (
     if (
       message?.type === "functor-lang-console" &&
       message.level === "error" &&
-      /^\[functor-lang\] \w+ error at /.test(message.message)
+      /^\[functor-lang\] .+? error at /.test(message.message)
     ) {
       logged = message.message;
       onError();

@@ -247,8 +247,8 @@ const definition = ({ was }: PreparedRequest) => {
   return found && { from: found.index!, text: found[0] };
 };
 
-/** Code without its comments and spacing. */
-const bare = (code: string) => code.replace(/\/\/.*/g, "").replace(/\s+/g, "");
+/** Code without its comments and spacing, except inside strings. */
+const bare = (code: string) => code.replace(/("[^"\n]*")|\/\/.*|\s+/g, "$1");
 
 const lock = (on: boolean) => {
   writing = on;
@@ -603,12 +603,12 @@ const review = (request: PreparedRequest, before: string) => {
   text.append(note);
   const finish = (keep: boolean) => {
     // The visitor may have taken it out in the code already.
-    const now = bare(definition(request)?.text ?? "");
-    if (["", bare(before), bare(request.was)].includes(now)) keep = false;
+    const found = definition(request);
+    if (!found || [before, request.was].map(bare).includes(bare(found.text))) keep = false;
     const focused = card.contains(document.activeElement);
     undo.remove();
     keepIt.remove();
-    note.textContent = keep ? "Kept" : "Undone";
+    note.textContent = keep ? "Kept" : found ? "Undone" : "No longer in the code";
     if (keep) kept.add(request);
     clearWritten();
     doing.textContent = "Listening";
