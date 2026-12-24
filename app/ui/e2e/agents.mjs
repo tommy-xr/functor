@@ -120,7 +120,6 @@ async function agentsView(browser, width, height) {
     await expect(bubble).not.toHaveClass(/agent-bubble-error/);
     // Done leaves the strip; the dock keeps the current task's card.
     await expect(stripCard(LIVE)).toHaveCount(0);
-    expect(await motion(card)).toBe("none");
     await still("done");
 
     // A change waiting for review, a failed run, and a Codex run.

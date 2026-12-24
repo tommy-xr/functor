@@ -189,7 +189,7 @@ pub fn prompt(task: &Task, speak: bool) -> String {
     fn user(i: &Item) -> Option<&Item> {
         matches!(i, Item::User { .. }).then_some(i)
     }
-    let messages: Vec<&Item> = match task.session_id {
+    let messages: Vec<&Item> = match task.resumable() {
         None => task.transcript.iter().filter_map(user).collect(),
         Some(_) => {
             let mut trailing: Vec<_> = task.transcript.iter().rev().map_while(user).collect();
@@ -402,6 +402,7 @@ mod tests {
         assert_eq!(prompt(&t, false), format!("one\n\n{LATER}\n\ntwo"));
         // With a session to resume: only what came after its last run.
         t.session_id = Some("s".to_string());
+        t.transcript.insert(1, Item::Agent { text: "On it".into(), partial: false });
         assert_eq!(prompt(&t, false), "two");
     }
 

@@ -919,7 +919,7 @@ steps: Array<RequestReached>, outcome: RequestOutcome | null,
  */
 ended: number | null, };
 
-export type RequestOutcome = { "kind": "answered", text: string, } | { "kind": "changed", reload: RequestReload, } | { "kind": "needs_you" } | { "kind": "done" } | { "kind": "cancelled" } | { "kind": "failed", at: RequestStep, reason: string, };
+export type RequestOutcome = { "kind": "answered", text: string, } | { "kind": "changed", reload: RequestReload, } | { "kind": "needs_you" } | { "kind": "done" } | { "kind": "cancelled" } | { "kind": "stopped" } | { "kind": "failed", at: RequestStep, reason: string, };
 
 export type RequestReached = { step: RequestStep, at: number, };
 

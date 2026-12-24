@@ -2879,7 +2879,7 @@ fn start_run(state: &mut AppState, id: u64, commands: &mut Vec<Command>) {
         dir: project_dir(&root, &task.project),
         repo_root: root.clone(),
         message: prompt,
-        resume: task.session_id.clone(),
+        resume: task.resumable().map(str::to_string),
         functor_repo: state.functor_repo.as_ref().map(PathBuf::from),
         snapshot: tracks && task.baseline.is_none(),
         baseline: task.baseline.clone().filter(|_| tracks),
@@ -5085,6 +5085,10 @@ pub(crate) mod tests {
         }
     }
 
+    fn said_text(text: &str) -> AgentEvent {
+        AgentEvent::Text { text: text.to_string() }
+    }
+
     pub(crate) fn finished() -> AgentEvent {
         AgentEvent::Finished {
             ok: true,
@@ -5574,6 +5578,18 @@ pub(crate) mod tests {
     fn a_busy_project_steers_its_run_and_queues_new_tasks() {
         let (s, _) = update(state(), new_task("first"));
         let (s, _) = update(s, agent(1, 0, started("sess-1")));
+        // Before the agent has answered, there is no conversation to resume:
+        // the next run starts fresh, told both messages.
+        let (early, commands) = update(s.clone(), send(1, "red"));
+        let run = spec(&commands);
+        assert_eq!(run.resume, None);
+        assert_eq!(run.message, format!("first\n\n{}\n\nred", queue::LATER));
+        // Nor after a resume that failed before it answered.
+        let failed = AgentEvent::Finished { ok: false, summary: None };
+        let (early, _) = update(early, agent(1, 2, failed));
+        let (early, _) = update(early, ended(1, 2));
+        assert_eq!(spec(&update(early, send(1, "again")).1).resume, None);
+        let (s, _) = update(s, agent(1, 0, said_text("On it")));
         let (s, commands) = update(s, send(1, "more"));
         let stop = commands
             .iter()
@@ -5585,9 +5601,9 @@ pub(crate) mod tests {
         let run = spec(&commands);
         assert_eq!(
             (run.run, run.message.as_str(), run.resume.as_deref()),
-            (2, "more", Some("sess-1"))
+            (3, "more", Some("sess-1"))
         );
-        assert_eq!(task(&s, 1).transcript[1], Item::Stopped);
+        assert_eq!(task(&s, 1).transcript[2], Item::Stopped);
 
         let (s, commands) = update(s, nth_task(2, "second"));
         assert!(!commands.iter().any(|c| matches!(c, Command::StartRun(_))));
@@ -5622,8 +5638,8 @@ pub(crate) mod tests {
         assert_eq!(commands.len(), 3, "{commands:?}");
         assert_eq!(task(&s, 3).transcript.len(), 2);
         // The next one starts as the run ends; a follow-up on the first waits.
-        let (s, _) = update(s, agent(1, 2, finished()));
-        let (done, _) = update(s.clone(), ended(1, 2));
+        let (s, _) = update(s, agent(1, 3, finished()));
+        let (done, _) = update(s.clone(), ended(1, 3));
         assert!(task(&done, 2).run.is_some());
         let (_, commands) = update(done, send(1, "again"));
         assert_eq!(
@@ -9097,6 +9113,7 @@ pub(crate) mod tests {
         assert_eq!(task(&fresh, 3).run.as_ref().map(|r| r.id), Some(1));
         assert!(commands.contains(&Command::StopRun { task: 3, run: 0 }));
         let (s, _) = update(s, agent(3, 0, started("sess-1")));
+        let (s, _) = update(s, agent(3, 0, said_text("On it")));
         // Steered, then steered again before that run's agent started.
         let (quick, _) = update(s.clone(), said("red", 8));
         let (_, commands) = update(quick, said("and round", 9));
@@ -9116,9 +9133,9 @@ pub(crate) mod tests {
         assert_eq!(spec(&commands).resume.as_deref(), Some("sess-1"));
         assert_eq!(stages(&commands), [(6, Stage::Working)]);
         let t = task(&s, 3);
-        assert_eq!(t.transcript[1], Item::Stopped);
+        assert_eq!(t.transcript[2], Item::Stopped);
         assert_eq!(
-            t.transcript[2],
+            t.transcript[3],
             Item::User {
                 text: "bigger".to_string(),
                 spoken: Some(Spoken { route: Some("Steered “make a ball”".into()), ..spoken() }),
@@ -9259,7 +9276,7 @@ pub(crate) mod tests {
     /// it can no longer move.
     #[test]
     fn a_decision_moves_while_it_can_be_undone() {
-        let (s, _) = update(routing(), said("bigger", 5));
+        let (s, _) = update(update(routing(), agent(3, 0, said_text("On it"))).0, said("bigger", 5));
         let (s, commands) = answered(s, 5, Ok(Choice::Steer { task: 3 }));
         assert_eq!(spec(&commands).task, 3);
         let id = s.routes[0].id;
@@ -9273,22 +9290,22 @@ pub(crate) mod tests {
             to: Destination::New,
         });
         let (cut, commands) = update(s.clone(), early);
-        assert!(commands.contains(&Command::StopRun { task: 3, run: 2 }));
-        assert_eq!(task(&cut, 3).transcript.len(), 4);
-        assert_eq!(task(&cut, 3).run.as_ref().map(|r| r.id), Some(3), "not the cut run's id");
+        assert!(commands.contains(&Command::StopRun { task: 3, run: 3 }));
+        assert_eq!(task(&cut, 3).transcript.len(), 5);
+        assert_eq!(task(&cut, 3).run.as_ref().map(|r| r.id), Some(4), "not the cut run's id");
         assert_eq!(spec(&commands).message, RESUMED);
         assert_eq!(stages(&commands), []);
-        let (s, _) = update(s, agent(3, 2, started("sess-1")));
+        let (s, _) = update(s, agent(3, 3, started("sess-1")));
 
         let to_new = client(ClientMsg::MoveUtterance {
             id,
             to: Destination::New,
         });
         let (moved, commands) = update(s.clone(), to_new.clone());
-        assert!(commands.contains(&Command::StopRun { task: 3, run: 2 }));
+        assert!(commands.contains(&Command::StopRun { task: 3, run: 3 }));
         let run = spec(&commands);
         assert_eq!((run.message.as_str(), run.resume.as_deref()), (RETRACTED, Some("sess-1")));
-        assert_eq!(route_of(&moved, 3, 2).as_deref(), Some("Moved to a new task."));
+        assert_eq!(route_of(&moved, 3, 3).as_deref(), Some("Moved to a new task."));
         let (moved, commands) = reserved(moved, commands, 7);
         assert_eq!(task(&moved, 7).status, TaskStatus::Queued);
         assert_eq!(
@@ -9312,11 +9329,11 @@ pub(crate) mod tests {
         let mut tracked_s = s.clone();
         tracked_s.tracks_changes = true;
         let (moved, _) = update(tracked_s, to_new.clone());
-        assert!(route_of(&moved, 3, 2).unwrap().ends_with("stays in this task’s change."));
+        assert!(route_of(&moved, 3, 3).unwrap().ends_with("stays in this task’s change."));
 
         // The steered run ended: closed.
-        let (s, _) = update(s, agent(3, 2, finished()));
-        let (s, _) = update(s, ended(3, 2));
+        let (s, _) = update(s, agent(3, 3, finished()));
+        let (s, _) = update(s, ended(3, 3));
         assert!(s.routes.is_empty());
         let (_, commands) = update(s, to_new);
         assert_eq!(commands, rejected("that message can no longer be moved"));

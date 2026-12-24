@@ -383,6 +383,18 @@ pub enum Item {
     },
 }
 
+impl Task {
+    /// The session the next run resumes. Claude names one as it starts but
+    /// saves it only once the agent has begun to answer: one cut before that
+    /// cannot be resumed, so the next run starts fresh.
+    pub fn resumable(&self) -> Option<&str> {
+        let began = self.transcript.iter().any(|i| {
+            !matches!(i, Item::User { .. } | Item::Stopped | Item::Finished { ok: false, .. })
+        });
+        self.session_id.as_deref().filter(|_| began)
+    }
+}
+
 /// The app's mirror of `mis-agent`'s `AgentEvent` (which has no TS types),
 /// limited to what a transcript shows. Same JSON shape.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -62,6 +62,7 @@ export function requestLine(r: Request, activity: Activity | null, now: number):
         : "Changed"
       : o.kind === "needs_you" ? "Changed: keep or revert it"
       : o.kind === "done" ? "Done"
+      : o.kind === "stopped" ? "You stopped it"
       : o.kind === "cancelled" ? "Cancelled in the headset"
       : `${FAILED_AT[o.at]}: ${firstLine(o.reason, Infinity)}`;
     return { done, now: text, slow: null, failed: o.kind === "failed" };
