@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AppState, ReviewSetting } from "./generated/protocol";
 import { useMenu } from "./menu";
 import { modelHint, reviewSetting } from "./review-model";
@@ -21,30 +21,13 @@ export function ReviewSettings({
   const setting = reviewSetting(state);
   const [model, setModel] = useState(setting.model ?? "");
   const [instructions, setInstructions] = useState(setting.instructions ?? "");
-  // Fields sent in the last second: a save is of the whole setting, so one
-  // made before the core answers carries them. No longer, as it may refuse them.
-  const sent = useRef<Partial<ReviewSetting>>({});
-  useEffect(() => void (sent.current = {}), [state?.active]);
-  const save = (change: Partial<ReviewSetting>) => {
-    const latest = { ...setting, ...sent.current };
-    const next = { ...latest, ...change };
-    if (JSON.stringify(next) === JSON.stringify(latest)) return;
-    const now = (sent.current = { ...sent.current, ...change });
-    setTimeout(() => sent.current === now && (sent.current = {}), 1000);
-    // Reviews run on Claude: no agent is saved, so a stored one never blocks a save.
-    onChange({ ...next, harness: null });
-  };
-  // Closing the panel removes a field without a blur: what was typed is saved.
-  const wasOpen = useRef(open);
-  useEffect(() => {
-    if (wasOpen.current && !open) save({ model: text(model), instructions: text(instructions) });
-    wasOpen.current = open;
-  }, [open]);
   // The fields follow the saved setting each time the panel opens.
   useEffect(() => {
     setModel(setting.model ?? "");
     setInstructions(setting.instructions ?? "");
   }, [open, setting.model, setting.instructions]);
+  // Reviews run on Claude: no agent is saved, so a stored one never blocks a save.
+  const save = (change: Partial<ReviewSetting>) => onChange({ ...setting, harness: null, ...change });
   const text = (value: string) => value.trim() || null;
   const editable = online && setting.on;
   return (
@@ -82,7 +65,7 @@ export function ReviewSettings({
                 disabled={!editable}
                 spellCheck={false}
                 onChange={(e) => setModel(e.target.value)}
-                onBlur={() => save({ model: text(model) })}
+                onBlur={() => text(model) !== setting.model && save({ model: text(model) })}
               />
             </label>
             <label className="review-field">
@@ -94,7 +77,7 @@ export function ReviewSettings({
                 placeholder="Optional: added to the review's instructions, e.g. a skill to follow"
                 disabled={!editable}
                 onChange={(e) => setInstructions(e.target.value)}
-                onBlur={() => save({ instructions: text(instructions) })}
+                onBlur={() => text(instructions) !== setting.instructions && save({ instructions: text(instructions) })}
               />
             </label>
           </details>
