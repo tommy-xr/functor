@@ -263,7 +263,7 @@ async function compare(page, task) {
     ["After", [task.evidence.state.after]],
   ]) {
     await side(name).click();
-    await expect.poll(() => pictures.locator("img").evaluateAll((els) => els.map((i) => i.complete && i.src.split("/").at(-1).split("?")[0]))).toEqual(files);
+    await expect.poll(() => pictures.locator("img").evaluateAll((els) => els.map((i) => i.naturalWidth > 0 && i.src.split("/").at(-1).split("?")[0]))).toEqual(files);
     await shot(page, `compare-${name.toLowerCase()}-1440`);
   }
   const box = await view.boundingBox();
@@ -275,7 +275,34 @@ async function compare(page, task) {
   await page.keyboard.press("Escape");
   await expect(pictures).toHaveCount(0);
   await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
-  // So do Play and a step, each its own way.
+  // Back and in again before the clock says it went on: still held, still looking.
+  await side("Before").click();
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  await page.evaluate(() => {
+    const [game, before] = document.querySelectorAll(".compare-bar .segmented button");
+    game.click();
+    requestAnimationFrame(() => before.click());
+  });
+  await page.waitForTimeout(1500);
+  await expect(pictures).toBeVisible();
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  // A dialog's Escape is its own.
+  await page.locator(".chat").getByTestId("paths-card").getByRole("button").click();
+  await expect(page.getByTestId("paths-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("paths-dialog")).toHaveCount(0);
+  await expect(pictures).toBeVisible();
+  // A drawer that leaves the bar no room lets the game go on.
+  const files = page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Files" });
+  await page.setViewportSize({ width: 800, height: 560 });
+  await expect(pictures).toBeVisible();
+  await files.click();
+  await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  await files.click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Play and a step go back too.
   await side("After").click();
   await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
   await page.waitForTimeout(300);

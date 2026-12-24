@@ -3469,6 +3469,8 @@ fn refresh_evidence(state: &mut AppState, id: u64, commands: &mut Vec<Command>) 
     let Some(task) = state.tasks.iter_mut().find(|t| t.id == id) else {
         return false;
     };
+    // The session is the active project's.
+    let surface = surface.filter(|_| state.active.as_ref() == Some(&task.project));
     let evidence::Next::Set { evidence, take } = evidence::next(task) else {
         return false;
     };
@@ -6844,6 +6846,16 @@ pub(crate) mod tests {
             }]
         ));
         assert_eq!(drops(&commands), [["a-before.png", "a-after.png"]]);
+        // Not another project's game's.
+        let elsewhere = AppState {
+            active: Some("examples/b".to_string()),
+            ..s.clone()
+        };
+        let (_, commands) = update(elsewhere, change(1, "tree-1", one_file(6)));
+        assert!(matches!(
+            takes(&commands)[..],
+            [Command::TakeEvidence { surface: None, .. }]
+        ));
         let (s, _) = update(s, taken("now-5", captures("b")));
 
         // Keeping ends the review: the moment and the captures go.

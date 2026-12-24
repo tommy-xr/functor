@@ -5,6 +5,7 @@ import type { Task, Transport } from "./generated/protocol";
 import { ReviewActions } from "./DiffView";
 import { alt } from "./PathEvidence";
 import { LEGEND, momentPhrase, type Shown } from "./paths-model";
+import { useHold } from "./pointing";
 import { evidenceUrl, type Notice, type Send } from "./socket";
 import { untitled } from "./tasks-model";
 
@@ -26,6 +27,7 @@ export function ReviewBar({
   task,
   pictures,
   elsewhere,
+  session,
   transport,
   send,
   online,
@@ -36,6 +38,8 @@ export function ReviewBar({
   pictures: Shown;
   /** Not the chat's task, so the bar names it. */
   elsewhere: boolean;
+  /** Names the game it holds still. */
+  session: string;
   transport: Transport | null;
   send: Send;
   online: boolean;
@@ -45,43 +49,35 @@ export function ReviewBar({
 }) {
   const [side, setSide] = useState<Side>("game");
   const looking = side !== "game";
-  // Null while the game can't be read, which moves nothing.
-  const clock = transport?.clock ? transport : null;
-  const paused = !!clock?.paused;
-  const frame = clock?.frame;
-  // The frame the game stopped on; null until it has.
-  const held = useRef<number | null>(null);
-  // This paused it, so this lets it go on.
-  const resumes = useRef(false);
-  const letGo = () => {
-    if (resumes.current) send({ type: "transport", call: { type: "resume" } });
-    resumes.current = false;
-  };
-  useEffect(() => letGo, []);
+  const close = () => setSide("game");
+  const hold = useHold(session, transport, looking, send, close);
+  // Stepped or scrubbed, it is the game that is looked at again.
+  const seen = useRef<number | null>(null);
   useEffect(() => {
-    if (!looking) held.current = null;
-    else if (frame === undefined) return;
-    else if (held.current === null) held.current = paused ? frame : null;
-    else if (!paused || frame !== held.current) {
-      resumes.current = false;
-      setSide("game");
-    }
-  }, [looking, paused, frame]);
+    if (!looking) seen.current = null;
+    if (!looking || !transport?.clock) return;
+    if (!transport.paused) seen.current = null;
+    else if (seen.current === null) seen.current = transport.frame;
+    else if (transport.frame !== seen.current) close();
+  }, [looking, transport]);
   const look = (to: Side) => {
-    if (to === "game") letGo();
-    else if (!looking && !paused) {
-      resumes.current = true;
-      send({ type: "transport", call: { type: "pause" } });
-    }
+    if (to !== "game" && !looking) hold();
     setSide(to);
   };
-  // On the window: WebKit doesn't focus a clicked button.
+  // On the window: WebKit doesn't focus a clicked button. An open dialog takes its own.
   useEffect(() => {
     if (!looking) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && look("game");
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && close();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [looking]);
+  // Where the layout has no room for the bar, there would be no way back.
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => entry!.contentRect.width === 0 && close());
+    observer.observe(bar.current!);
+    return () => observer.disconnect();
+  }, []);
   const from = momentPhrase(task);
   return (
     // The view under this starts play on a press.
@@ -95,6 +91,7 @@ export function ReviewBar({
         </div>
       )}
       <div
+        ref={bar}
         className="compare-bar"
         role="group"
         aria-label={`Review “${untitled(task)}”`}

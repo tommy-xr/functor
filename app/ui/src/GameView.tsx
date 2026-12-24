@@ -380,6 +380,7 @@ function LiveGame({
         <ReviewBar
           key={`${review.task.id} ${review.pictures.after}`}
           {...review}
+          session={debugUrl}
           transport={transport}
           send={send}
           online={online}

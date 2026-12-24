@@ -5240,11 +5240,8 @@ g.avatar-eyes {
 }
 /* No room beside a drawer: the conversation's card has the same buttons. */
 @media (max-width: 960px) {
-  .game-first:has(.panes > .pane) :is(.compare-bar, .compare-pictures, .compare-says) {
-    visibility: hidden;
-  }
-  .game-first:has(.panes > .pane) .game:not(.game-captured) .point-button {
-    visibility: visible;
+  .game-first:has(.panes > .pane) .compare-bar {
+    display: none;
   }
 }
 .game-first :is(.agent-bar, .windows-bar) {

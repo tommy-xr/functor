@@ -288,7 +288,7 @@ struct Side {
 /// Replays `log` (`steps` long) in a hidden session of the project at
 /// `dir`, shows `frame` and captures it with the predicted path drawn. With
 /// `check`, the game's state there must be that one: the replay reproduced
-/// the run. The capture is of `surface`'s size, or the session's own.
+/// the run. The capture is of `surface`'s size, or the session's own without one.
 async fn replay(
     functor: &Path,
     dir: &Path,
@@ -389,9 +389,8 @@ async fn replay(
         );
     }
     if let Some([width, height]) = surface {
-        // Refused (a size out of range), the session's own size still shows the path.
         let size = json!({ "width": width, "height": height }).to_string();
-        let _ = request(&url, "POST", "/surface", &[], &size).await;
+        request(&url, "POST", "/surface", &[], &size).await?;
     }
     let scene = json_of(&request(&url, "GET", "/scene", &[], "").await?)?;
     request(

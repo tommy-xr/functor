@@ -25,51 +25,70 @@ export type Pointing = {
 export const PointingContext = createContext<Pointing | null>(null);
 export const usePointingAt = () => useContext(PointingContext);
 
-/** `session` names the game pointed at: another one drops the pins. `onPinned` runs as one lands. */
-export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: () => void): Pointing {
-  const [pins, setPins] = useState<Pin[]>([]);
-  const [picking, setPicking] = useState(false);
-  // The pause pointing asked for, ours to end; `frame` once the game confirms it.
+/**
+ * Holds `session`'s game still while `wanted`, from `hold()` on, and lets it
+ * go on after, unless it moved meanwhile. A game the user paused is left
+ * alone. `onPlayed`: it plays again though held.
+ */
+export function useHold(session: string | null, transport: Transport | null, wanted: boolean, send: Send, onPlayed: () => void): () => void {
+  // The pause this asked for, its own to end; `frame` once the game confirms it.
   const held = useRef<{ frame: number | null } | null>(null);
-  // Our resume went, and the clock has not shown it yet.
+  // Its resume went, and the clock has not shown it yet.
   const resuming = useRef(false);
-  const cancel = useCallback(() => setPicking(false), []);
+  const latest = useRef({ send, onPlayed });
+  latest.current = { send, onPlayed };
+  const ask = (type: "pause" | "resume") => latest.current.send({ type: "transport", call: { type } });
   useEffect(() => {
     held.current = null;
     resuming.current = false;
-    setPins([]);
-    setPicking(false);
   }, [session]);
   useEffect(() => {
     // No clock while disconnected: what is held waits for it.
     if (!transport?.clock) return;
     const hold = held.current;
     if (!transport.paused) {
-      // Pointed again as it resumed: now there is something to pause.
-      const again = resuming.current && picking;
+      // Wanted again as it resumed: now there is something to pause.
+      const again = resuming.current && wanted;
       resuming.current = false;
-      if (again && send({ type: "transport", call: { type: "pause" } })) held.current = { frame: null };
+      if (again && ask("pause")) held.current = { frame: null };
       if (held.current?.frame === null) return;
-      // Played meanwhile: a later pause is not ours, and a moving picture takes no pin.
+      // Played meanwhile: a later pause is not ours.
       held.current = null;
-      setPicking(false);
+      if (wanted) latest.current.onPlayed();
       return;
     }
     if (!hold) return;
     hold.frame ??= transport.frame;
     // Stepped or scrubbed since: resuming there would drop the recorded future unasked.
     if (hold.frame !== transport.frame) held.current = null;
-    else if (!picking && !pins.length && send({ type: "transport", call: { type: "resume" } })) {
+    else if (!wanted && ask("resume")) {
       held.current = null;
       resuming.current = true;
     }
-  }, [transport, picking, pins.length, send]);
+  }, [transport, wanted]);
+  // Gone while holding.
+  useEffect(() => () => void (held.current && ask("resume")), []);
+  return () => {
+    if (transport?.clock && !transport.paused && ask("pause")) held.current = { frame: null };
+  };
+}
+
+/** `session` names the game pointed at: another one drops the pins. `onPinned` runs as one lands. */
+export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: () => void): Pointing {
+  const [pins, setPins] = useState<Pin[]>([]);
+  const [picking, setPicking] = useState(false);
+  const cancel = useCallback(() => setPicking(false), []);
+  // A moving picture takes no pin.
+  const hold = useHold(session, transport, picking || pins.length > 0, send, cancel);
+  useEffect(() => {
+    setPins([]);
+    setPicking(false);
+  }, [session]);
 
   const start = () => {
     if (!transport?.clock) return;
     setPicking(true);
-    if (transport.paused) return;
-    if (send({ type: "transport", call: { type: "pause" } })) held.current = { frame: null };
+    hold();
   };
   const add = (pin: Pin) => {
     setPins((p) => [...p, pin]);
