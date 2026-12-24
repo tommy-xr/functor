@@ -504,6 +504,19 @@ fn apply_window_mouse_button_edge(
     }
 }
 
+/// [`functor_runtime_common::protocol::release_stale_input`], where the game runs.
+fn release_stale_input(
+    sim: &mut SimDriver,
+    held_keys: &mut BTreeSet<InputKey>,
+    held_buttons: MouseButtons,
+    unseen_keys: &BTreeSet<InputKey>,
+) {
+    let (held, unseen) = (held_keys.clone(), unseen_keys.clone());
+    held_keys.extend(sim.call(move |g| {
+        functor_runtime_common::protocol::release_stale_input(g, &held, held_buttons, &unseen)
+    }));
+}
+
 fn refresh_fixed_input_levels(
     snapshot: &mut InputSnapshot,
     held_keys: &BTreeSet<InputKey>,
@@ -2125,6 +2138,10 @@ fn run_headless(
                     events,
                 );
             }
+            // A script says itself what is held.
+            if sub.dts > 0.0 && input_script.is_none() && clock.take_input_stale() {
+                release_stale_input(&mut sim, &mut held_keys, held_buttons, &BTreeSet::new());
+            }
             if caps.samples_input {
                 let snapshot = desktop_input_snapshot(
                     &held_keys,
@@ -2669,6 +2686,8 @@ Escape releases while captured"
         // GLFW event stream and the debug server's POST /input. Generic and
         // serializable, unlike the game model (which is Debug text only).
         let mut held_keys: BTreeSet<InputKey> = BTreeSet::new();
+        // Down, but pressed while paused: the game was not sent the press.
+        let mut unseen_keys: BTreeSet<InputKey> = BTreeSet::new();
         // Held mouse buttons — the level complement of the `mouseButton`
         // edges, sampled into `Input.snapshot.mouse.buttons`.
         let mut held_buttons = MouseButtons::default();
@@ -3372,6 +3391,7 @@ Escape again to quit"
                         // pre-existing passthrough, but not while a field is
                         // focused.
                         let was_held = held_keys.remove(&k);
+                        unseen_keys.remove(&k);
                         if !ignore_user_input
                             && (was_held
                                 || (k == InputKey::Unknown
@@ -3509,6 +3529,7 @@ Escape again to quit"
                         );
                         last_detached_cursor = None;
                         debug_held_keys.clear();
+                        unseen_keys.clear();
                         escape_armed = false;
                         // A button held at focus-loss may never get its release
                         // (alt-tab), which would leave egui holding a stuck
@@ -3558,6 +3579,9 @@ Escape again to quit"
                     // so resuming doesn't deliver it all as one jump.
                     glfw::WindowEvent::CursorPos(x, y) if cursor_captured && ignore_user_input => {
                         captured_pointer.capture((x, y));
+                    }
+                    glfw::WindowEvent::Key(key, _, Action::Press, _) if clock.is_paused() => {
+                        unseen_keys.insert(map_key(key));
                     }
                     _ if ignore_user_input => {}
                     // While a webview field is focused, key presses drive the
@@ -3690,6 +3714,7 @@ Escape again to quit"
                 // A replayed step must end at its recorded clock, or the
                 // run it shows is not the recorded one.
                 let mut recorded = None;
+                let mut driven = input_script.is_some();
                 if let Some(replay) = replay_input.as_mut().filter(|_| sub.dts > 0.0) {
                     if let Some((tts, events, sampled)) = replay.steps.get(replay.next) {
                         if sub.tts != *tts {
@@ -3710,10 +3735,15 @@ Escape again to quit"
                             events,
                         );
                         recorded = sampled.clone();
+                        driven = true;
                         replay.next += 1;
                     } else {
                         replay.past = true;
                     }
+                }
+                // A script or a recording says itself what is held.
+                if sub.dts > 0.0 && !driven && clock.take_input_stale() {
+                    release_stale_input(&mut sim, &mut held_keys, held_buttons, &unseen_keys);
                 }
                 if caps.samples_input || sim.is_threaded() {
                     // As recorded, whatever this window's size or gamepad.

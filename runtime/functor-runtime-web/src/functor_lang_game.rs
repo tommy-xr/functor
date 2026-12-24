@@ -457,6 +457,7 @@ pub fn drain_input(
     game: &mut dyn GameProducer,
     snapshot: &mut functor_runtime_common::InputSnapshot,
     edges: &mut functor_runtime_common::InputEdges,
+    unseen_keys: &mut std::collections::BTreeSet<functor_runtime_common::Key>,
     deliver: bool,
     recover_releases: bool,
 ) {
@@ -467,6 +468,11 @@ pub fn drain_input(
                 if let Some(key) = functor_runtime_common::Key::from_i32(code)
                     .filter(|key| *key != functor_runtime_common::Key::Unknown)
                 {
+                    if !is_down {
+                        unseen_keys.remove(&key);
+                    } else if !deliver && recover_releases {
+                        unseen_keys.insert(key);
+                    }
                     if is_down && deliver {
                         functor_runtime_common::apply_key_transition_to_snapshot(
                             snapshot, edges, key, true, true,
