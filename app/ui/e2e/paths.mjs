@@ -246,6 +246,8 @@ async function run(browser, fixture, prepare = () => {}) {
   // Pictures arriving leave a question being answered alone.
   const bar = page.getByTestId("review-bar");
   await bar.getByRole("button", { name: "Revert" }).click();
+  await expect(bar.getByRole("group", { name: "Confirm revert" })).toBeVisible();
+  expect(app.state.tasks[0].evidence?.state.kind, "still being taken").not.toBe("shown");
   const task = () => app.state.tasks.find((t) => t.id === 1);
   await expect.poll(() => task()?.evidence?.state.kind, { timeout: 70_000 }).not.toBe("taking");
   await expect.poll(() => task()?.evidence?.state.kind).toBeTruthy();
