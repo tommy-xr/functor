@@ -346,6 +346,7 @@ const playerFrame = (page) => {
   await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 60000 });
   check("the request changes the running game's code", (await source()).includes("rise: 1.2 }]"));
   check("the change shows in the code", (await page.locator(".written").count()) === 2);
+  check("the constants need no scrolling to change", await page.evaluate(() => window.__landing.editor.scrollDOM.scrollTop) === 0);
   const at = await page.evaluate(() => scrollY);
   check("a request finishes off screen without moving the page", at === 1100, `at ${at}`);
   await page.waitForFunction(() => document.querySelector("#game iframe").style.display === "none", null, { timeout: 8000 });
@@ -372,6 +373,7 @@ const playerFrame = (page) => {
   await page.locator("#oops").waitFor({ timeout: 15000 });
   await log.getByRole("button", { name: "Undo" }).click();
   await box.getByRole("button", { name: "Send" }).waitFor({ timeout: 20000 });
+  await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
   check("Undo puts the visitor's own ramp back, even over a mistake",
     (await source()).includes("let ramps = [{ at: -6.0") && await page.locator("#oops").isHidden());
   const undoKey = async (times) => {
@@ -381,11 +383,10 @@ const playerFrame = (page) => {
   };
   check("the undo key brings back what Undo took out", (await undoKey(1)).includes("rise: "));
   await page.keyboard.press("ControlOrMeta+Shift+z");
-  await page.waitForFunction(() => window.__landing.game().source() === window.__landing.editor.state.doc.toString(), null, { timeout: 15000 });
+  check("redo takes it out again", (await undoKey(0)).includes("let ramps = [{ at: -6.0"));
 
   await box.getByRole("button", { name: "Send" }).click();
   await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
-  check("the constants need no scrolling to change", await page.evaluate(() => window.__landing.editor.scrollDOM.scrollTop) === 0);
   await log.getByRole("button", { name: "Keep it" }).click();
   // A mistake elsewhere in the code: Send shows it instead of starting.
   await type("speed = 5.0", "speed = ");
@@ -397,6 +398,31 @@ const playerFrame = (page) => {
   await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
   check("Keep it keeps the change and offers the next request",
     (await source()).includes("let towers = 13.0") && (await box.textContent()).includes("Put a ramp here."));
+
+  // A mistake elsewhere doesn't stop Undo.
+  await box.getByRole("button", { name: "Send" }).click();
+  await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 40000 });
+  await type("speed = 5.0", "speed = ");
+  await page.locator("#oops").waitFor({ timeout: 15000 });
+  await log.getByRole("button", { name: "Undo" }).click();
+  await type("speed = ", "speed = 5.0");
+  await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
+  check("Undo works with a mistake elsewhere", (await source()).includes("let ramps = [{ at: -6.0")
+    && (await log.locator(".change").last().textContent()).endsWith("Undone") && await log.getByRole("button").count() === 0);
+  // The visitor undoes Gyro's change with the keys, then presses Keep it.
+  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
+    await box.getByRole("button", { name: "Send" }).click();
+    await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
+  }
+  await box.getByRole("button", { name: "Send" }).click();
+  await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
+  await undoKey(1);
+  await log.getByRole("button", { name: "Keep it" }).click();
+  check("Keep it doesn't claim a change that is gone", (await log.locator(".change").last().textContent()).endsWith("Undone"));
+  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
+    await box.getByRole("button", { name: "Send" }).click();
+    await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
+  }
 
   // Undo keys while Gyro types must not move the text under it.
   await box.getByRole("button", { name: "Send" }).click();
@@ -424,6 +450,7 @@ const playerFrame = (page) => {
     await log.getByRole("button", { name: "Comment on the game" }).isVisible() && (await log.locator(".change").count()) === 0 && (await page.locator("#visitor.in").count()) === 0);
 
   await type("speed = 5.0", "speed = 7.0");
+  await page.waitForFunction(() => window.__landing.game().source().includes("speed = 7.0") && document.querySelector("#more").href.includes("#code="), null, { timeout: 15000 });
   await page.locator("#more").click();
   await page.waitForURL(/sandbox\.html#code=/, { timeout: 15000 });
   await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("speed = 7.0"), null, { timeout: 30000 });
@@ -469,12 +496,14 @@ const playerFrame = (page) => {
   check("a phone shows the change and its buttons", await seen(".written", ".change"));
   await phone.setViewportSize({ width: 844, height: 390 });
   await phone.waitForTimeout(300);
-  await phone.setViewportSize({ width: 390, height: 660 });
-  await phone.waitForTimeout(300);
-  check("turning the phone keeps the buttons in the conversation", await phone.evaluate(() => {
+  const inside = () => phone.evaluate(() => {
     const [card, log] = ["#log .change", "#log"].map((name) => document.querySelector(name).getBoundingClientRect());
     return card.top >= log.top && card.bottom <= log.bottom + 1;
-  }));
+  });
+  check("a phone on its side keeps the buttons in the conversation", await inside());
+  await phone.setViewportSize({ width: 390, height: 660 });
+  await phone.waitForTimeout(300);
+  check("turning the phone back keeps them there", await inside());
   await phone.locator("#log").getByRole("button", { name: "Keep it", exact: true }).click();
   check("a phone shows the next request's Send button", await seen("#composer .btn"));
   await phone.close();

@@ -15,6 +15,8 @@ export interface MiniEditorOptions {
   /** Fires on every document edit (undo/redo included). */
   onChange?: (source: string) => void;
   extensions?: Extension;
+  /** Tab indents. Off where a keyboard user has to get past the editor. */
+  tabIndents?: boolean;
 }
 
 export const createMiniEditor = ({
@@ -22,10 +24,11 @@ export const createMiniEditor = ({
   doc = "",
   onChange,
   extensions: extra = [],
+  tabIndents = true,
 }: MiniEditorOptions): EditorView => {
   const extensions: Extension[] = [
     history(),
-    keymap.of([indentWithTab, ...historyKeymap]),
+    keymap.of([...(tabIndents ? [indentWithTab] : []), ...historyKeymap]),
     functorLangLanguage,
     synthwaveEditorTheme,
     extra,
@@ -34,7 +37,7 @@ export const createMiniEditor = ({
     extensions.push(
       EditorView.updateListener.of((update) => {
         if (update.docChanged) onChange(update.state.doc.toString());
-      })
+      }),
     );
   }
   return new EditorView({ parent, doc, extensions });

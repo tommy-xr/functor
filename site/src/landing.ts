@@ -45,7 +45,7 @@ const RAMP: PreparedRequest = {
   ask: "Put a ramp here.",
   title: "Ramp added",
   plan: "A ramp right before the edge, so you leave it going up.",
-  done: "Done. It clears the gap now.",
+  done: "Done. The ramp is in.",
   was: "let ramps = []",
   to: "let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]",
   spot: [-1.4, 1, 0.65],
@@ -174,6 +174,9 @@ const showStatus = (problem: string) => {
   status.textContent = problem ? "Last good version running" : "Running";
   oops.hidden = !problem;
   oops.textContent = problem;
+  // The message takes room from the code: keep the line being typed in view.
+  if (problem && editor.hasFocus)
+    editor.dispatch({ effects: EditorView.scrollIntoView(editor.state.selection.main.head) });
   if (!problem && blocked) offer(current);
 };
 
@@ -185,7 +188,10 @@ const runCode = async (): Promise<string> => {
   const result = await game.push(editor.state.doc.toString());
   const at = result.message.match(/:(\d+):\d+: (.*)/);
   const problem = result.ok ? "" : at ? `Line ${at[1]}: ${at[2]}` : result.message;
-  if (mine === pushes) showStatus(problem);
+  if (mine === pushes) {
+    showStatus(problem);
+    if (!problem) void linkSandbox(game.source());
+  }
   return problem;
 };
 
@@ -193,6 +199,7 @@ const runCode = async (): Promise<string> => {
 const locked = new Compartment();
 const editor = createMiniEditor({
   parent: get("#editor"),
+  tabIndents: false,
   onChange: (source) => {
     reset.hidden = source === original;
     if (writing) return;
@@ -428,6 +435,8 @@ const pointAt = (on: boolean) => {
   point.hidden = !on;
   for (const frame of picture.querySelectorAll("iframe")) frame.inert = on;
 };
+const EDIT = "Or edit the code yourself";
+const RUN_FIRST = "Run the game to change its code";
 const welcome = () => {
   current = RAMP;
   pointAt(false);
@@ -435,7 +444,7 @@ const welcome = () => {
     element("p", "hello", "The F keeps falling into the gap. Show an agent where to put a ramp."),
     comment,
   );
-  compose("Or edit the code yourself");
+  compose(game ? EDIT : startsAlone ? "Loading the game" : RUN_FIRST);
 };
 
 const pointing = () => {
@@ -569,6 +578,9 @@ const review = (request: PreparedRequest, before: string) => {
   const note = element("small", "", "game.fun");
   text.append(note);
   const finish = (keep: boolean) => {
+    // The visitor may have undone it from the keyboard already.
+    const now = definition(request)?.text;
+    if (now !== request.to && (now === before || now === request.was)) keep = false;
     const focused = card.contains(document.activeElement);
     undo.remove();
     keepIt.remove();
@@ -583,17 +595,11 @@ const review = (request: PreparedRequest, before: string) => {
   };
   const undo = button({
     label: "Undo",
-    act: async () => {
+    act: () => {
       if (busy) return;
-      setBusy(true);
       const found = definition(request);
       if (found) splice(found.from, found.from + found.text.length, before);
-      const problem = found ? await runCode() : "It isn't in the code any more.";
-      setBusy(false);
-      if (problem) {
-        note.textContent = `That didn't work. ${problem}`;
-        return;
-      }
+      void runCode();
       time.mark(AGENT);
       finish(false);
     },
@@ -607,31 +613,26 @@ const review = (request: PreparedRequest, before: string) => {
   compose("Drag the slider back, or try Look ahead");
 };
 
-/** The sandbox, with the visitor's version of the game in the link. */
-const openSandbox = async () => {
-  let link = SANDBOX;
-  if (editor.state.doc.toString() !== original) {
+/** Point the sandbox link at the visitor's version of the game. */
+let links = 0;
+const linkSandbox = async (source: string) => {
+  const more = get<HTMLAnchorElement>("#more");
+  const mine = ++links;
+  let link = "sandbox.html?example=neon-run";
+  if (source !== original) {
     try {
-      const siblings = ["neon", "abyss"].map(async (name) => ({
-        path: `${name}.fun`,
-        source: await (await fetch(`examples/neon-run/${name}.fun`)).text(),
-      }));
-      const files = [
-        { path: "game.fun", source: editor.state.doc.toString() },
-        ...(await Promise.all(siblings)),
-      ];
+      const siblings = ["neon", "abyss"].map(async (name) => {
+        const response = await fetch(`examples/neon-run/${name}.fun`);
+        if (!response.ok) throw new Error(`${name}.fun: ${response.status}`);
+        return { path: `${name}.fun`, source: await response.text() };
+      });
+      const files = [{ path: "game.fun", source }, ...(await Promise.all(siblings))];
       link = `sandbox.html${await encodeShare({ files })}`;
     } catch (error) {
-      console.error("landing: opening the original game instead", error);
+      console.error("landing: the sandbox link opens the original game", error);
     }
   }
-  location.href = link;
-};
-const SANDBOX = "sandbox.html?example=neon-run";
-get("#more").onclick = (event) => {
-  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-  event.preventDefault();
-  void openSandbox();
+  if (mine === links) more.href = link;
 };
 
 /** Offer a request that isn't in the game yet, or hand over. */
@@ -640,7 +641,7 @@ const next = (last: PreparedRequest) => {
   const request = left.find((other) => other !== last) ?? left[0];
   if (request) return offer(request);
   compose("Your turn", [
-    { label: "Open it in the sandbox", primary: true, act: () => void openSandbox() },
+    { label: "Open it in the sandbox", primary: true, act: () => get("#more").click() },
   ]);
 };
 
@@ -714,7 +715,7 @@ const start = async () => {
   hero.classList.remove("loading");
   if (!game) {
     status.textContent = "";
-    return;
+    return compose(RUN_FIRST);
   }
   time.attach(game);
   timeBar.inert = false;
@@ -722,11 +723,13 @@ const start = async () => {
   lock(false);
   showStatus("");
   comment.disabled = false;
+  compose(EDIT);
   hero.classList.add("live");
   const focused =
     [run, document.body].includes(document.activeElement as HTMLElement) && !startsAlone;
   if (focused) comment.focus({ preventScroll: true });
-  if (phone.matches) show(comment);
+  const { top, bottom } = stage.getBoundingClientRect();
+  if (phone.matches && top < innerHeight && bottom > 0) show(comment);
   watch(stage, "200px", (visible) => {
     onScreen = visible;
     showGames();

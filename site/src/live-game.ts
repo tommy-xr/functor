@@ -90,8 +90,12 @@ export const mountGame = async (
     if (event.source !== frame.contentWindow) return;
     const message = asPlayerMessage(event.data);
     if (message?.type !== "functor-lang-set-source-result" || message.id === undefined) return;
-    waiting.get(message.id)?.(message);
-    waiting.delete(message.id);
+    // The game skips to the newest of several edits, so this answers the older ones too.
+    for (const [id, done] of waiting) {
+      if (id > message.id) continue;
+      done(message);
+      waiting.delete(id);
+    }
   });
 
   return {

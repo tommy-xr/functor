@@ -439,6 +439,8 @@ h3 {
 }
 .oops {
   flex: none;
+  max-height: 60px;
+  overflow: auto;
   padding: 8px 14px;
   border-top: 1px solid #f28b8255;
   background: #3a1418;
