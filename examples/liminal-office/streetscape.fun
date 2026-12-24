@@ -611,9 +611,7 @@ let collidersOf = (p: Props): List<Building.Collider> => p.solid |> List.indexed
   { tag: $"prop-{k}", shape: Physics.box(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0), at: v((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0, (b.z0 + b.z1) / 2.0) })
 let dressed = (st: Exterior.Street, p: Props): Exterior.Street =>
   let t = Facade.trimmed(st, { plain: p.plain, skinned: p.skinned, fine: p.fine }) in
-  // A house's gables draw beside its side.
-  let side = if List.isEmpty(st.gables) then t.streetSide else Scene.group([t.streetSide, Exterior.gablesOf(st.gables)]) in
-  { t with streetSide: side, dressing: dressingOf(p.decals), lampColliders: List.flatten([t.lampColliders, collidersOf(p)]) }
+  { t with dressing: dressingOf(p.decals), lampColliders: List.flatten([t.lampColliders, collidersOf(p)]) }
 
 // ---- Shared dressing -----------------------------------------------------------------
 

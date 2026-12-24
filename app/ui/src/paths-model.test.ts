@@ -29,7 +29,7 @@ test("the page says why there is no pair, and nothing when there is one or no co
   );
 });
 
-test("the game reviews a waiting change: the chat's own, else one with pictures", () => {
+test("the game reviews a waiting change: the chat's own, else the first", () => {
   const shown: Evidence["state"] = { kind: "shown", before: "a", after: "b" };
   const waiting = (id: number, project = "a", state = shown, kind = "ready_for_review") =>
     ({ ...task(taken, state), id, project, status: { kind } }) as Task;
@@ -40,7 +40,7 @@ test("the game reviews a waiting change: the chat's own, else one with pictures"
   assert.equal(compared(3, waiting(1)), 1);
   const same: Evidence["state"] = { kind: "same" };
   assert.equal(compared(1, waiting(1, "b"), waiting(2, "a", same), waiting(3, "a", shown, "kept")), 2);
-  assert.equal(compared(null, waiting(1, "a", same), waiting(2)), 2);
+  assert.equal(compared(null, waiting(1, "a", same), waiting(2)), 1);
   assert.equal(compared(1, waiting(1, "a", same), waiting(2)), 1);
   assert.equal(compared(1, waiting(1, "b"), waiting(3, "a", shown, "kept")), null);
 });

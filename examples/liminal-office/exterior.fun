@@ -147,8 +147,10 @@ type Grid = { night: Scene.t, day: Scene.t }
 // and the neon and the shades, which glow. `extraBoxes` (lit, among
 // `streetBoxes`), `extraSkinned` (among `skinned`) and `beaconBoxes` (red)
 // are an archetype's own, on top of the kit's, and kept on shells, whose
-// massing is `wall`; `siding` colours a shell's canopy, and `gables` (a
-// house's) are pitched roofs in a finish. `lobbyLight` is where the lobby's
+// massing is `wall`, its walls up to `wallTop`; `siding` colours a shell's
+// canopy, `slopes` (a house's roofs) are tilted boxes in a finish, a shell's
+// `shellSlopes`, and
+// `shellTrim` draws on shells only. `lobbyLight` is where the lobby's
 // light spills out.
 // `dressing` (signs and window dressing, streetscape.fun) draws on the
 // street side only.
@@ -177,7 +179,10 @@ type Street = {
   skinned: List<(Box, Finishes.Surface)>,
   extraSkinned: List<(Box, Finishes.Surface)>,
   siding: Color.t,
-  gables: List<(Box, Finishes.Surface)>,
+  slopes: List<(Slope, Finishes.Surface)>,
+  shellSlopes: List<(Slope, Finishes.Surface)>,
+  shellTrim: List<(Box, Finishes.Surface)>,
+  wallTop: float,
   dressing: Grid,
 }
 // Lit boxes as instances of one white cube, tinted.
@@ -188,8 +193,13 @@ let instancedOf = (boxes: List<(Box, Color.t)>): Scene.t =>
 let instanceOf = (b: Box): Instance.t =>
   Instance.trs(v((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0, (b.z0 + b.z1) / 2.0), 0deg, b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0)
 // A street side's lit and textured boxes: a draw, and one per finish.
-let sideOf = (plain: List<(Box, Color.t)>, skinned: List<(Box, Finishes.Surface)>): Scene.t =>
-  Scene.group([instancedOf(plain), Finishes.instancedBy(skinned |> List.map((e) => let (b, f) = e in (instanceOf(b), f)))])
+let sideOf = (plain: List<(Box, Color.t)>, skinned: List<(Box, Finishes.Surface)>): Scene.t => slopedSideOf(plain, skinned, [])
+// With slopes, on the same draws.
+let slopedSideOf = (plain: List<(Box, Color.t)>, skinned: List<(Box, Finishes.Surface)>, slopes: List<(Slope, Finishes.Surface)>): Scene.t =>
+  Scene.group([instancedOf(plain), Finishes.instancedBy(List.flatten([
+    skinned |> List.map((e) => let (b, f) = e in (instanceOf(b), f)),
+    slopes |> List.map((e) => let (s, f) = e in (slopeInstance(v(s.x, s.y, s.z), s), f)),
+  ]))])
 // The street side with the facade's outer half in `wall`.
 let streetOf = (l: Layout): Street => streetWith(l, precastWall)
 let streetWith = (l: Layout, wall: Finishes.Surface): Street =>
@@ -220,7 +230,7 @@ let streetWith = (l: Layout, wall: Finishes.Surface): Street =>
     // Inside the entrance, at head height.
     lobbyLight: (let e = entranceOf(l) in v((e.lo + e.hi) / 2.0, 2.0, l.footprint.z0 + 0.9)),
     extraBoxes: [], beaconBoxes: [], grid: Option.None,
-    wall: wall, skinned: skinned, extraSkinned: [], siding: concrete, gables: [],
+    wall: wall, skinned: skinned, extraSkinned: [], siding: concrete, slopes: [], shellSlopes: [], shellTrim: [], wallTop: l.facadeHeight,
     dressing: { night: Scene.group([]), day: Scene.group([]) } }
 
 // The building's street side, in its own space, with the neon and the lamp
@@ -245,16 +255,12 @@ let shadeColor = (lamps: float): Color.t => Hours.color(Hours.mix(shadeByDay, so
 let shadeByDay: Hours.Rgb = { r: 110.0 / 255.0, g: 110.0 / 255.0, b: 116.0 / 255.0 }
 let sodiumGlow: Hours.Rgb = { r: 255.0 / 255.0, g: 190.0 / 255.0, b: 110.0 / 255.0 }
 
-// A gable: a cube turned 45° about its long axis (z), scaled to fill box
-// `b`, ridge at the top; its lower half sinks into what it sits on. As an
-// instance, `gableTemplate` scaled by `gableScale(b)`.
-let gableTemplate = Scene.cube() |> Scene.rotateZ(45deg)
-let gableScale = (b: Box): Vec3.t => v((b.x1 - b.x0) / Math.sqrt(2.0), (b.y1 - b.y0) / Math.sqrt(2.0), b.z1 - b.z0)
-let gableInstance = (b: Box): Instance.t =>
-  let s = gableScale(b) in
-  Instance.trs(v((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0, (b.z0 + b.z1) / 2.0), 0deg, Vec3.x(s), Vec3.y(s), Vec3.z(s))
-let gablesOf = (gs: List<(Box, Finishes.Surface)>): Scene.t =>
-  Finishes.drawnAs(gableTemplate, Finishes.groupedBy(gs |> List.map((e) => let (b, f) = e in (gableInstance(b), f))))
+// A tilted box (a roof slope, a rake board) centred on (x, y, z): w × h × d,
+// pitched about x then rolled about z, in radians.
+type Slope = { x: float, y: float, z: float, w: float, h: float, d: float, pitch: float, roll: float }
+// `s` as an instance of the unit cube, its centre at `at`.
+let slopeInstance = (at: Vec3.t, s: Slope): Instance.t =>
+  Instance.at(at) |> Instance.scaleXYZ(s.w, s.h, s.d) |> Instance.rotateX(Angle.radians(s.pitch)) |> Instance.rotateZ(Angle.radians(s.roll))
 
 // ---- The ground ------------------------------------------------------------------
 

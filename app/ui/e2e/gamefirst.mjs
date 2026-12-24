@@ -4,6 +4,7 @@
 // and FUNCTOR_BIN built from this checkout.
 //
 // APP_UI_SHOTS=<dir> saves each state.
+import { appendFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
 import { FUNCTOR, ROOT, fromView, gameHome, reopen, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
 
@@ -216,7 +217,8 @@ async function gameFirst(browser, width, height) {
 
 /** A change that is ready leaves the game in full view, the way to its code and to keep it over it. */
 async function ready(browser) {
-  const server = await startServer(0, { dir: tempProject("examples/counter"), gpu: true, fakeAgent: `${ROOT}app/ui/e2e/fixtures/present.jsonl` });
+  const dir = tempProject("examples/counter");
+  const server = await startServer(0, { dir, gpu: true, fakeAgent: `${ROOT}app/ui/e2e/fixtures/decision-hard.jsonl` });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = watchErrors(page);
   const bar = page.getByTestId("review-bar");
@@ -226,17 +228,25 @@ async function ready(browser) {
     await composer.fill("Count by two");
     await composer.press("Enter");
     await expect(page.getByTestId("task-status")).toHaveText("Ready for review", { timeout: 30_000 });
-    await expect(page.getByTestId("walkthrough").locator(".walk-count")).toHaveText("2 steps");
+    await expect(page.getByTestId("walkthrough").locator(".walk-count")).toHaveText("3 steps");
     await expect(page.locator(".app")).toHaveClass(/game-first/);
     await expect(bar.getByRole("button", { name: "Keep change" })).toBeVisible();
     await shot(page, "gamefirst-ready");
     await bar.getByRole("button", { name: "Show code" }).click();
     await expect(page.getByTestId("game-view")).toBeVisible();
     await expect(page.getByTestId("diff-view")).toContainText("count: m.count + 2.0");
-    // Beside it, the change's tab has the buttons.
-    await expect(bar.getByRole("button", { name: "Keep change" })).toBeHidden();
+    // In a pane, the bar is clear of Point.
+    const [over, point] = [await bar.locator(".compare-bar").boundingBox(), await page.getByRole("button", { name: "Point", exact: true }).boundingBox()];
+    expect(over.y).toBeGreaterThanOrEqual(point.y + point.height);
     await shot(page, "gamefirst-ready-code");
     await page.getByRole("button", { name: "Back to game" }).click();
+    // An edit since is measured as Revert asks, and leaves its question open.
+    appendFileSync(`${dir}/game.fun`, "// mine\n");
+    await bar.getByRole("button", { name: "Revert" }).click();
+    const question = bar.getByRole("group", { name: "Confirm revert" });
+    await expect(page.getByTestId("review-card")).toContainText("+3");
+    await expect(question).toBeVisible();
+    await question.getByRole("button", { name: "Cancel" }).click();
     await bar.getByRole("button", { name: "Keep change" }).click();
     await expect(bar).toHaveCount(0);
     expect(errors, "console errors").toEqual([]);

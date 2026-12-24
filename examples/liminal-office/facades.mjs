@@ -155,23 +155,6 @@ const FINISHES = {
       return 0.86 + 0.08 * (r / h) + 0.03 * (fbm(x, y, n, 8, 81) - 0.5) + 0.02 * (hash(x >> 4, y, 83) - 0.5);
     },
   },
-  // Houses' gables: asphalt shingles, 14 cm courses (eight per 1.12 m
-  // repeat) of 28 cm tabs staggered by half a tab: slots between the tabs,
-  // a shadow along each course's edge, a tone per tab and granules.
-  shingles: {
-    size: 128,
-    texel: (x, y, n) => {
-      const h = n / 8;
-      const w = n / 4;
-      const course = Math.floor(y / h);
-      const u = (x + (course % 2) * (w / 2)) % n;
-      const r = y % h;
-      if (r >= h - 2) return 0.45;
-      if (u % w < 2 && r > h / 3) return 0.42;
-      const tone = 0.08 * (hash(Math.floor(u / w), course, 91) - 0.5);
-      return 0.8 + tone + 0.12 * (hash(x, y, 93) - 0.5);
-    },
-  },
   // Roads and lots: worn asphalt. Pale aggregate in dark binder, broad oil and
   // wear mottling, and hairline cracks (where a warped noise crosses its
   // middle) that come and go, some of them tarred over.

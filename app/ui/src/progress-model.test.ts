@@ -70,6 +70,11 @@ test("the dock shows the newest request here, a while after it ends", () => {
   const ended = { ...typed, outcome: { kind: "done" } as const, ended: 1000 };
   assert.equal(shownRequest(state([ended]), 7, 5000)?.id, 2);
   assert.equal(shownRequest(state([ended]), 7, 20_000), null);
+  // A change to review, until it is decided.
+  const review = { ...typed, outcome: { kind: "needs_you" } as const, ended: 1000 };
+  const at = (kind: string) => ({ ...state([review]), tasks: [{ id: 7, status: { kind } }] }) as unknown as AppState;
+  assert.equal(shownRequest(at("ready_for_review"), 7, 5000)?.id, 2);
+  assert.equal(shownRequest(at("kept"), 7, 5000), null);
 });
 
 test("a spoken request's task shows unless that would switch under the user", () => {

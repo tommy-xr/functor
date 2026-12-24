@@ -82,13 +82,16 @@ export function requestLine(r: Request, activity: Activity | null, now: number):
  * The request the dock shows for the active project: the newest one still
  * running or ended within `SHOWN_MS`, in the current task, or not in a task
  * yet. One said in a headset that went to another task shows too: the
- * dock then offers to switch to it.
+ * dock then offers to switch to it. A change kept or reverted since has
+ * nothing left to say.
  */
 export function shownRequest(state: AppState | null, current: number | null, now: number): Request | null {
   if (!state?.active) return null;
+  const decided = (r: Request) =>
+    r.outcome?.kind === "needs_you" && ["kept", "reverted"].includes(state.tasks.find((t) => t.id === r.task)?.status.kind ?? "");
   const recent = (r: Request) => r.ended === null || now - r.ended < SHOWN_MS;
   const here = (r: Request) => r.task === null || r.task === current || r.headset !== null;
-  const mine = state.requests.filter((r) => r.project === state.active && recent(r) && here(r));
+  const mine = state.requests.filter((r) => r.project === state.active && recent(r) && here(r) && !decided(r));
   return mine.at(-1) ?? null;
 }
 

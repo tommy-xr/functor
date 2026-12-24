@@ -406,7 +406,7 @@ function LiveGame({
       {!(review && pointing) && banner}
       {review && pointing && (
         <ReviewBar
-          key={`${review.task.id} ${review.pictures?.after}`}
+          key={review.task.id}
           {...review}
           pointing={pointing}
           transport={transport}

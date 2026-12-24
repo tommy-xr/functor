@@ -471,8 +471,15 @@ impl Layout {
                 if self.home && view == View::Game {
                     return Ok(false);
                 }
-                if target == Target::Side && self.find(&view).is_none() {
+                let found = self.find(&view).map(|(pane, _)| pane);
+                let popped_out = found.is_some_and(|pane| !self.in_main(pane));
+                if target == Target::Side && self.home && !popped_out {
                     self.leave_home();
+                    // Beside the game, so not from behind it in its own pane.
+                    if found.is_some() && found == self.focus {
+                        let to = self.side_pane(false).expect("a side pane unless stacked");
+                        self.move_view(&view, to, usize::MAX);
+                    }
                 }
                 self.open(view.clone(), target);
                 // One in a window of its own leaves the main window as it is.
@@ -2542,6 +2549,19 @@ mod tests {
         assert_eq!(serde_json::from_str::<Layout>(&json).unwrap(), l);
         assert!(apply(&mut l, LayoutOp::ShowPanes));
         assert_eq!(l, behind());
+    }
+
+    #[test]
+    fn a_view_opened_to_the_side_from_home_leaves_the_game_in_sight() {
+        // From the game's own pane, another pane, or not open yet.
+        for name in ["a.fun", "b.fun", "c.fun"] {
+            let mut l = behind();
+            apply(&mut l, LayoutOp::Home);
+            assert!(apply(&mut l, open(file(name), Target::Side)));
+            let shown: Vec<_> = l.panes().iter().map(|p| p.tabs[p.active].clone()).collect();
+            assert!(!l.home);
+            assert_eq!(shown, [View::Game, file(name)]);
+        }
     }
 
     #[test]
