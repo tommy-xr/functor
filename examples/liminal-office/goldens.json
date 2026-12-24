@@ -600,5 +600,14 @@
     ],
     "inputScript": "cave.script",
     "captureAtFrame": 300
+  },
+  {
+    "name": "liminal-office-church",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "church.script",
+    "captureAtFrame": 300
   }
 ]

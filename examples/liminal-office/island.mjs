@@ -842,7 +842,7 @@ const placeSmalls = (props, parks, pylons, roads) => {
 // ---- Lone things ---------------------------------------------------------------------
 //
 // The two staircases (staircases.fun), the spring, the cave and the boulders
-// (geology.fun), after all else: each on the best of many spots. The ground is within
+// (geology.fun), and the church (church.fun), after all else: each on the best of many spots. The ground is within
 // `flat` of level from before its plot to `level` and may fall away `drop` behind that,
 // not rise. No tree stands within 5 m of `clear`: its way in, and `J`'s view.
 const openness = (p) => ringOf(p, 40).reduce((sum, h) => sum - Math.abs(h - p.y), 0) / 16;
@@ -856,6 +856,7 @@ const FORMATIONS = [
   { kind: "spring", level: 17.5, flat: 0.8, clear: [[0, -22]], drop: 0.8, road: [35, 200], trees: 4, score: openness },
   { kind: "cave", level: -8, flat: 0.4, clear: [[0, -16], [0, -20]], drop: 1.8, road: [35, 200], trees: 3, score: openness },
 ];
+const CHURCHES = [{ kind: "church", level: 17, flat: 0.55, clear: [[0, -20], [0, -24]], drop: 0.55, road: [45, 200], trees: 4, score: openness }];
 // The boulders: `w` their plot's side, and most of them as they'd fall.
 const PILES = { jumble: 7, split: 6, perched: 5, stack: 4, table: 5, line: 8, someone: 3 };
 const BOULDERS = ["jumble", "stack", "split", "jumble", "perched", "jumble", "someone", "split", "table", "jumble", "stack", "jumble", "line", "split", "perched", "jumble", "someone", "split", "jumble", "stack", "table", "jumble"];
@@ -907,7 +908,8 @@ const placeWild = (props, parks, pylons, roads, smalls) => {
   // Anywhere open, the highest of a few spots.
   const boulders = place(BOULDERS.map((kind) => ({ kind, many: true, w: PILES[kind], d: PILES[kind], level: PILES[kind] / 2, flat: 0.3, drop: 0.3, clear: [], road: [14, 160], trees: 5, score: (p) => p.y })),
     { first: 820000, tries: 1500, gap: 70, clearOf: 18, plots: [...plots, ...stairs, ...formations] });
-  return { stairs, formations, boulders };
+  const churches = place(CHURCHES.map(sized("church.fun")), { first: 900000, tries: 40000, gap: 200, clearOf: 35, plots: [...plots, ...stairs, ...formations, ...boulders] });
+  return { stairs, formations, boulders, churches };
 };
 // islandLayout.fun's, back in the terrain's space.
 const committedRoads = () => {
@@ -1195,7 +1197,7 @@ const main = () => {
   // The roads may have moved the ground by one a hair.
   for (const p of [...props.trees, ...props.rocks]) p.y = ground(p.x, p.z);
   const smalls = placeSmalls(props, parks, power.pylons, roads);
-  const { stairs, formations, boulders } = placeWild(props, parks, power.pylons, roads, smalls);
+  const { stairs, formations, boulders, churches } = placeWild(props, parks, power.pylons, roads, smalls);
   generate();
   const s = survey();
   checkProps(props);
@@ -1299,6 +1301,10 @@ ${formations.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x 
 ]
 let boulders = [
 ${boulders.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)} },`).join("\n")}
+]
+// The church (church.fun), on the highest ground under it.
+let churches = [
+${churches.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)} },`).join("\n")}
 ]
 let light = {
 ${["day", "night"].map((k) => {

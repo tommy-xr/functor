@@ -547,6 +547,10 @@ let boulders = [
   { name: "island-table-1", kind: "table", x: 161.796, y: 16.372, z: -68.188, yaw: 160.224 },
   { name: "island-jumble-7", kind: "jumble", x: 269.283, y: 17.046, z: 180.532, yaw: 77.477 },
 ]
+// The church (church.fun), on the highest ground under it.
+let churches = [
+  { name: "island-church", kind: "church", x: -326.358, y: 16.153, z: 679.621, yaw: 103.351 },
+]
 let light = {
   day: { ambient: { r: 0.7, g: 0.72, b: 0.78 }, sun: { r: 1.0, g: 0.94, b: 0.82 }, intensity: 1.5, direction: { x: 0.42, y: -0.87, z: 0.27 } },
   night: { ambient: { r: 0.09, g: 0.08, b: 0.14 }, sun: { r: 0.35, g: 0.38, b: 0.55 }, intensity: 0.6, direction: { x: 0.3, y: -0.8, z: 0.5 } },

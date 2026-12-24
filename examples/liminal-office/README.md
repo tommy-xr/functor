@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, the warehouse, on the island the small buildings, the two staircases, the spring and the cave, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, the warehouse, on the island the small buildings, the two staircases, the spring, the cave and the church, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -570,6 +570,7 @@ node examples/liminal-office/school.mjs
 node examples/liminal-office/hotel.mjs
 node examples/liminal-office/lighthouse.mjs
 node examples/liminal-office/warehouse.mjs
+node examples/liminal-office/church.mjs
 node examples/liminal-office/fittings.mjs
 node examples/liminal-office/pylons.mjs
 ```
@@ -631,6 +632,18 @@ down, and only its colour is deep: 26 rings, pale to nearly black, with the
 poolrooms' ripples sliding over them. You can walk up to its lip, and all the way in
 to the door. `island.mjs` places them last (`FORMATIONS`, `BOULDERS`), on level open
 ground. `J` goes to the spring and the cave after the staircases.
+
+### The church
+
+`church.fun` is a small white country church, upside down and alone on the island:
+the roof ploughed into the ground, the red front door, its steps and its mat overhead,
+roots and earth still on the foundation. It is built the right way up and turned over
+(`over`, `turnOver`). Everything round it is the right way up (the path, a lit
+signboard, the graves), but for one headstone, the one with flowers. Plank steps go up
+to the vent in the back gable; inside you walk on the vaulted ceiling, the lamps
+standing up on their chains, the pews and altar overhead and the candles burning
+downwards. One pew is on the floor, facing the altar. `island.mjs` places it last of
+all (`CHURCHES`), and `J` goes to it after the cave.
 
 ### The sky
 
