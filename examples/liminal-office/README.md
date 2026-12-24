@@ -331,8 +331,8 @@ measured on a headset (`config` still requests 120 Hz).
 ### Colormaps and biomes
 
 The terrain is unlit: `Terrain.colormap` cross-fades a baked day map and
-night map by the hour (`1 − daylight`), with one tiled detail texture near
-the eye (`Terrain.colormapDetail`: a 2–3 m tile, gone by 80 m). The
+night map by the hour (`1 − daylight`), with four tiled ground materials
+near the eye (`Terrain.materials`, gone by 80 m), weighted by a splat map. The
 `Terrain.layered` bands show only until the maps stream in. `island.mjs`
 paints the maps from what it already computes per sample, 1024² over the
 2 km (2 m a texel, one texel per odd sample):
@@ -342,6 +342,10 @@ paints the maps from what it already computes per sample, 1024² over the
   scree above the treeline, rock on steep faces, snow from the snow line,
   wet and dry sand at the beach. Dirt rings the pad and follows tracks out
   to the town groves and the south beach; the pad itself is road.
+- **Splat**, painted with the albedo: the biome's own ground (meadow, hills,
+  lawns), dirt (gravel, scree, tracks, round the pad), rock (steep faces) and
+  the town's asphalt (the pad). Snow caps, beaches and the plaza have none:
+  they show the bare colormap.
 - **Day**: albedo × (ambient + sun · N·L) × horizon occlusion (8
   directions to ~350 m) × a soft blob under every tree and rock. The sun is
   60° up, so slopes facing away still read under the flashlight.
@@ -354,26 +358,31 @@ paints the maps from what it already computes per sample, 1024² over the
 baked with; on the island `Hours.islandOutdoorAt` lights the props and
 buildings with those, so they match the ground.
 
-| biome | palette | detail |
+| biome | palette | own ground |
 | --- | --- | --- |
 | grass (default) | dry meadow, dirt, sand, grey rock and scree, snow on the crest | meadow grass |
 | snow | snow, with rock on slopes and dark shingle at the beach | stomped snow |
 | desert | cracked hardpan on the flats, rippled sand on the hills, warm gravel and red rock | rippled sand |
 
-Each pair is 1024² RGB: 0.6–0.7 MB for day, 0.4 MB for night as PNG.
+Each pair is 1024² RGB: 0.6–0.7 MB for day, 0.4 MB for night as PNG; the
+splat map is RGBA in 16 steps a channel, 0.15 MB.
 `island-normal.png` (0.6 MB) is shared. On the GPU a map is 5.3 MiB with
-mips, so a biome is 10.7 MiB for its pair plus 4 MiB for the normal map
-(no mips). 2048² would quarter a texel to 1 m² for 4× the memory (42.7 MiB
-for a pair); at 2 m the detail texture already carries the near ground, so
+mips, so a biome is 10.7 MiB for its pair, plus its splat map and layers,
+plus 4 MiB for the normal map (no mips). 2048² would quarter a texel to 1 m² for 4× the memory (42.7 MiB
+for a pair); at 2 m the materials already carry the near ground, so
 it isn't worth it yet.
 
-The engine takes one detail texture per terrain, so each biome uses its
-dominant ground's. Detail textures, CC0, downscaled to 512²:
+The materials add brightness only, so the colormap keeps its hue. The
+asphalt is the streets' own (`facade-asphalt.png`). The others are CC0,
+downscaled to 512² (the engine wants a terrain's layers one size):
 `detail-grass.jpg` is Poly Haven's
 [forrest_ground_01](https://polyhaven.com/a/forrest_ground_01) by Rob Tuytel;
 `detail-snow.jpg` is ambientCG's
 [Snow006](https://ambientcg.com/view?id=Snow006); `detail-sand.jpg` is
-ambientCG's [Ground098](https://ambientcg.com/view?id=Ground098).
+ambientCG's [Ground098](https://ambientcg.com/view?id=Ground098);
+`detail-dirt.jpg` is ambientCG's
+[Ground067](https://ambientcg.com/view?id=Ground067) and `detail-rock.jpg` its
+[Rock032](https://ambientcg.com/view?id=Rock032).
 
 ### The flashlight
 
