@@ -408,6 +408,16 @@ are ignored — declare Frame.withWebPage on the main frame",
     let Views { inside, through } = Views::of(frame, camera.eye);
     // One shadow map, filled from this frame's own scene and lights.
     let shadow_of = |drawn: &Frame| shadow.filter(|_| std::ptr::eq(drawn, frame));
+    // A non-sRGB surface stores the authored clear as-is (the epilogue encodes
+    // only shader writes); an sRGB surface (Quest) encodes it in hardware, so
+    // decode it here. Either way the surface holds the authored color.
+    let background_of = |drawn: &Frame| {
+        if shell_encode {
+            drawn.resolved_clear_color()
+        } else {
+            crate::color_space::srgb_to_linear3(drawn.resolved_clear_color())
+        }
+    };
 
     // Main (forward) pass into the bound framebuffer, at the viewport's
     // sub-rectangle (x,y default to 0 = full window). The scissor clips the clear
@@ -428,15 +438,7 @@ are ignored — declare Frame.withWebPage on the main frame",
             viewport.height as i32,
         );
         gl.enable(glow::SCISSOR_TEST);
-        // A non-sRGB surface stores the authored clear as-is (the epilogue
-        // encodes only shader writes); an sRGB surface (Quest) decodes it here
-        // and the hardware encodes it back — either way the surface holds the
-        // authored color.
-        let [r, g, b] = if shell_encode {
-            inside.resolved_clear_color()
-        } else {
-            crate::color_space::srgb_to_linear3(inside.resolved_clear_color())
-        };
+        let [r, g, b] = background_of(inside);
         // A passthrough frame over a composited camera feed clears to
         // transparent black: geometry then writes premultiplied color + alpha
         // (opaque = 1), and the compositor shows the feed wherever alpha < 1.
@@ -460,16 +462,11 @@ are ignored — declare Frame.withWebPage on the main frame",
                     "[portal] a frame seen through Frame.withPortal casts no shadows",
                 );
             }
-            let background = if shell_encode {
-                seen.resolved_clear_color()
-            } else {
-                crate::color_space::srgb_to_linear3(seen.resolved_clear_color())
-            };
             scene_context.portal_mask(gl, shader_version).draw(
                 gl,
                 opening,
                 layer,
-                background,
+                background_of(seen),
                 &main_projection,
                 &camera.view_matrix(),
                 camera.eye.into(),

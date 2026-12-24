@@ -12,6 +12,7 @@ use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
 use crate::cells::{flat_convex, inside_edges};
+use crate::gpu_counters::gpu_counters;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
 use crate::Frame;
@@ -230,7 +231,9 @@ impl PortalMask {
         let program = ShaderProgram::link(gl, &vertex, &fragment);
         unsafe {
             let vao = gl.create_vertex_array().expect("portal mask: create vao");
+            gpu_counters().vao_created();
             let vbo = gl.create_buffer().expect("portal mask: create vbo");
+            gpu_counters().buffer_created();
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
             gl.vertex_attrib_pointer_f32(0, 4, glow::FLOAT, false, 0, 0);
@@ -265,11 +268,7 @@ impl PortalMask {
         if triangles.is_empty() {
             return;
         }
-        let bytes: Vec<u8> = triangles
-            .iter()
-            .flat_map(|c| [c.x, c.y, c.z, c.w])
-            .flat_map(f32::to_ne_bytes)
-            .collect();
+        let bytes = crate::terrain_renderer::slice_bytes(&triangles);
         let fill = |far: bool| unsafe {
             self.program.use_program(gl);
             self.program.set_uniform_1f(gl, &self.far, if far { 1.0 } else { 0.0 });
@@ -279,7 +278,8 @@ impl PortalMask {
         };
         unsafe {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STREAM_DRAW);
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
+            gpu_counters().uploaded(bytes.len());
             gl.enable(glow::STENCIL_TEST);
             // Mark and paint where no nearer opening already is.
             gl.stencil_func(glow::ALWAYS, layer, 0xff);
