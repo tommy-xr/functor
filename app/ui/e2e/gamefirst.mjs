@@ -21,7 +21,7 @@ async function inWindow(page, pop) {
   const bar = await page.locator(".titlebar").boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(width);
-  expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+  expect(box.y).toBeGreaterThanOrEqual(Math.max(0, bar.y + bar.height));
   expect(box.y + box.height).toBeLessThanOrEqual(height);
 }
 
@@ -108,8 +108,7 @@ async function gameFirst(browser, width, height) {
     await gameHome(page).click();
     const menu = page.getByRole("menu", { name: "View" });
     await expect(menu.getByRole("menuitem")).toHaveText(["Mini", "Own window", /^Split right/, "Split down", "Pop out"]);
-    const box = await menu.boundingBox();
-    expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, "menu on the page").toBe(true);
+    await inWindow(page, menu);
     await menu.getByRole("menuitem", { name: "Pop out" }).hover();
     await shot(page, `gamefirst-view-${width}`);
     await page.keyboard.press("Escape");
@@ -151,6 +150,7 @@ async function gameFirst(browser, width, height) {
     const setup = page.getByRole("button", { name: "Setup", exact: true });
     await setup.click();
     await inWindow(page, page.getByRole("dialog", { name: "Instruction scope" }));
+    await shot(page, `gamefirst-setup-${width}`);
     await page.keyboard.press("Escape");
 
     // From Mini, a split and its own window.
@@ -179,6 +179,11 @@ async function gameFirst(browser, width, height) {
     await expect(explorer).toBeVisible();
     await page.getByRole("button", { name: "View", exact: true }).click();
     await inWindow(page, page.getByRole("menu", { name: "View" }));
+    await shot(page, `gamefirst-view-700-${height}`);
+    await page.keyboard.press("Escape");
+    // Scrolled down to the message box, the title bar is off the top.
+    await setup.click();
+    await inWindow(page, page.getByRole("dialog", { name: "Instruction scope" }));
     expect(errors, "console errors").toEqual([]);
     console.log(`ok: game first at ${width}×${height}`);
   } finally {

@@ -383,14 +383,20 @@ pub enum Item {
     },
 }
 
+impl Item {
+    /// The agent answered: its session holds what was said before this.
+    pub fn answers(&self) -> bool {
+        matches!(self, Item::Agent { .. } | Item::Tool { .. } | Item::Finished { ok: true, .. })
+    }
+}
+
 impl Task {
     /// The session the next run resumes. Claude names one as it starts but
     /// saves it only once the agent has begun to answer: one cut before that
-    /// cannot be resumed, so the next run starts fresh.
+    /// cannot be resumed, so the next run starts fresh. A failed resume adds
+    /// a failure, and usage of 0, but no answer.
     pub fn resumable(&self) -> Option<&str> {
-        let began = self.transcript.iter().any(|i| {
-            !matches!(i, Item::User { .. } | Item::Stopped | Item::Finished { ok: false, .. })
-        });
+        let began = self.transcript.iter().any(Item::answers);
         self.session_id.as_deref().filter(|_| began)
     }
 }

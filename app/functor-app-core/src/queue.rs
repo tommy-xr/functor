@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::state::{RESUMED, RETRACTED};
 use crate::tasks::{has_change, pointing, Item, Task};
 use crate::voice;
 
@@ -182,21 +183,22 @@ from an earlier one, the later one wins; if one drops the request, change nothin
 
 /// What the agent is sent as `task`'s run starts: the messages it has not
 /// seen, in order. With no session to resume that is every one (D30: the
-/// request and all said since, so a change of mind is honoured); else
-/// those after its last run (a run cut before its agent started leaves no
-/// `Stopped`, so its messages are sent again).
+/// request and all said since, so a change of mind is honoured); else those
+/// after its last answer: a run cut before it answered saved nothing.
 pub fn prompt(task: &Task, speak: bool) -> String {
-    fn user(i: &Item) -> Option<&Item> {
-        matches!(i, Item::User { .. }).then_some(i)
-    }
-    let messages: Vec<&Item> = match task.resumable() {
-        None => task.transcript.iter().filter_map(user).collect(),
-        Some(_) => {
-            let mut trailing: Vec<_> = task.transcript.iter().rev().map_while(user).collect();
-            trailing.reverse();
-            trailing
-        }
+    let seen = match task.resumable() {
+        None => 0,
+        Some(_) => task.transcript.iter().rposition(Item::answers).map_or(0, |i| i + 1),
     };
+    let mut messages: Vec<&Item> = Vec::new();
+    for item in &task.transcript[seen..] {
+        match item {
+            // The user moved the message before it elsewhere: unseen, it was never said.
+            Item::User { text, .. } if text == RETRACTED && messages.pop().is_some() => {}
+            Item::User { .. } => messages.push(item),
+            _ => {}
+        }
+    }
     let said = |item: &&Item| {
         let Item::User { text, spoken, points } = item else {
             return String::new();
@@ -211,7 +213,8 @@ pub fn prompt(task: &Task, speak: bool) -> String {
         }
     };
     let prompt = match &messages[..] {
-        [] => String::new(),
+        // The one unseen message was moved elsewhere.
+        [] => RESUMED.to_string(),
         [one] => said(one),
         [first, rest @ ..] => {
             let rest: Vec<String> = rest.iter().map(said).collect();
@@ -403,6 +406,12 @@ mod tests {
         // With a session to resume: only what came after its last run.
         t.session_id = Some("s".to_string());
         t.transcript.insert(1, Item::Agent { text: "On it".into(), partial: false });
+        assert_eq!(prompt(&t, false), "two");
+        // A run cut before it answered saved nothing: its message goes again.
+        t.transcript.extend([Item::Stopped, user("three")]);
+        assert_eq!(prompt(&t, false), format!("two\n\n{LATER}\n\nthree"));
+        // One moved elsewhere unheard is left out.
+        t.transcript.extend([Item::Stopped, user(RETRACTED)]);
         assert_eq!(prompt(&t, false), "two");
     }
 

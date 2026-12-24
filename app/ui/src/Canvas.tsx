@@ -1220,8 +1220,8 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
       <p>{away ? "The game is in another window" : "Nothing open"}</p>
       <div className="empty-actions">
         {away && (
-          <button type="button" className="button button-primary" disabled={!online} onClick={() => op({ type: "dock", window: away.id })}>
-            Bring it back
+          <button type="button" className="button button-primary" disabled={!online} onClick={() => op({ type: "dock", window: away.id }) && op({ type: "open", view: { kind: "game" }, target: focused })}>
+            Dock back
           </button>
         )}
         {/* In Mini or its own window the game has its own Start game. */}
