@@ -482,8 +482,8 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 return runtime_gone(&mut stream, cors_origin);
             }
             let timed = recv(resp_rx);
-            // Each input was answered before the command, or never will be. One
-            // not named here was delivered.
+            // Each input is answered before the command. One not named here was
+            // delivered; one without an answer may still be, after a stall.
             let refused = inputs.into_iter().enumerate().filter_map(|(i, rx)| {
                 match rx.try_recv() {
                     Ok(answer) => answer.err().map(|why| format!("input {i} refused: {why}")),

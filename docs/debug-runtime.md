@@ -661,7 +661,7 @@ or working through a batch, may take a step first. A malformed event refuses the
 request. Otherwise the rest still applies: a 400 means the command did, a 409 (an
 invalid `dts` too) refuses only the command, and a 500 is one that got no answer.
 Each names the events, counted from 0, that were refused or got no answer; the
-others were delivered, so don't send them again.
+others were delivered. Send none of them again: what got no answer may still arrive.
 
 **Advances accumulate.** Each queued step runs exactly once, in order: `n`
 advances always run `n` model steps, whenever they arrive relative to a frame.
