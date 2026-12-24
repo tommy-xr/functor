@@ -6,6 +6,7 @@ import { Decoration, EditorView } from "@codemirror/view";
 import { delayWhile, mountGame } from "./live-game.js";
 import type { LiveGame } from "./live-game.js";
 import { createMiniEditor } from "./mini-editor.js";
+import { encodeShare } from "./share-link.js";
 import { mountTimeSlider } from "./time-slider.js";
 
 const get = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -206,12 +207,9 @@ const editor = createMiniEditor({
     locked.of(EditorState.readOnly.of(true)),
   ],
 });
-/** Change the code as the page, leaving the visitor's own undo history alone. */
+/** Change the code as the page. The visitor can undo it like their own typing. */
 const splice = (from: number, to: number, insert: string) =>
-  editor.dispatch({
-    changes: { from, to, insert },
-    annotations: Transaction.addToHistory.of(false),
-  });
+  editor.dispatch({ changes: { from, to, insert } });
 
 /** The definition a request changes, however the visitor has edited it since. */
 const definition = ({ was }: PreparedRequest) => {
@@ -230,11 +228,9 @@ const lock = (on: boolean) => {
   editor.dispatch({ effects: locked.reconfigure(on ? EditorState.readOnly.of(true) : []) });
 };
 
-/** Type `to` in place of the request's definition and run it, or put the old one back. */
-const write = async (
-  request: PreparedRequest,
-  to: string,
-): Promise<{ problem: string; before: string }> => {
+/** Type the request's change and run it, or put back what was there. */
+const write = async (request: PreparedRequest): Promise<{ problem: string; before: string }> => {
+  const { to } = request;
   const found = definition(request);
   if (!found) {
     const name = request.was.split(" = ")[0];
@@ -316,15 +312,10 @@ const say = (text: string, name = "") => {
   settleLog();
 };
 
-type Action = { label: string; primary?: boolean; act: (() => void) | string };
+type Action = { label: string; primary?: boolean; act: () => void };
 const button = ({ label, primary, act }: Action) => {
-  const control = element(
-    typeof act === "string" ? "a" : "button",
-    `btn ${primary ? "go" : "line"}`,
-    label,
-  );
-  if (typeof act === "string") (control as HTMLAnchorElement).href = act;
-  else control.onclick = act;
+  const control = element("button", `btn ${primary ? "go" : "line"}`, label);
+  control.onclick = act;
   return control;
 };
 
@@ -548,9 +539,7 @@ const make = async (request: PreparedRequest) => {
   await beat(1000);
   // The visitor may have broken the code since; then leave it alone.
   const broken = await runCode();
-  const { problem, before } = broken
-    ? { problem: broken, before: "" }
-    : await write(request, request.to);
+  const { problem, before } = broken ? { problem: broken, before: "" } : await write(request);
   await delayWhile(500);
   plan(PLAIN);
   aim(null);
@@ -597,10 +586,9 @@ const review = (request: PreparedRequest, before: string) => {
     act: async () => {
       if (busy) return;
       setBusy(true);
-      setWorking(true);
-      note.textContent = "Putting it back";
-      const { problem } = await write(request, before);
-      setWorking(false);
+      const found = definition(request);
+      if (found) splice(found.from, found.from + found.text.length, before);
+      const problem = found ? await runCode() : "It isn't in the code any more.";
       setBusy(false);
       if (problem) {
         note.textContent = `That didn't work. ${problem}`;
@@ -619,13 +607,40 @@ const review = (request: PreparedRequest, before: string) => {
   compose("Drag the slider back, or try Look ahead");
 };
 
+/** The sandbox, with the visitor's version of the game in the link. */
+const openSandbox = async () => {
+  let link = SANDBOX;
+  if (editor.state.doc.toString() !== original) {
+    try {
+      const siblings = ["neon", "abyss"].map(async (name) => ({
+        path: `${name}.fun`,
+        source: await (await fetch(`examples/neon-run/${name}.fun`)).text(),
+      }));
+      const files = [
+        { path: "game.fun", source: editor.state.doc.toString() },
+        ...(await Promise.all(siblings)),
+      ];
+      link = `sandbox.html${await encodeShare({ files })}`;
+    } catch (error) {
+      console.error("landing: opening the original game instead", error);
+    }
+  }
+  location.href = link;
+};
+const SANDBOX = "sandbox.html?example=neon-run";
+get("#more").onclick = (event) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  void openSandbox();
+};
+
 /** Offer a request that isn't in the game yet, or hand over. */
 const next = (last: PreparedRequest) => {
   const left = REQUESTS.filter((request) => !kept.has(request));
   const request = left.find((other) => other !== last) ?? left[0];
   if (request) return offer(request);
   compose("Your turn", [
-    { label: "Open the sandbox", primary: true, act: "sandbox.html?example=neon-run" },
+    { label: "Open it in the sandbox", primary: true, act: () => void openSandbox() },
   ]);
 };
 
@@ -673,7 +688,10 @@ const setWorking = (now: boolean) => {
 const showCode = (source: string) => {
   original = source;
   writing = true;
-  splice(0, editor.state.doc.length, source);
+  editor.dispatch({
+    changes: { from: 0, to: editor.state.doc.length, insert: source },
+    annotations: Transaction.addToHistory.of(false),
+  });
   writing = false;
   showNumbers();
 };

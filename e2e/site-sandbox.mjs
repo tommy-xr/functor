@@ -374,6 +374,14 @@ const playerFrame = (page) => {
   await box.getByRole("button", { name: "Send" }).waitFor({ timeout: 20000 });
   check("Undo puts the visitor's own ramp back, even over a mistake",
     (await source()).includes("let ramps = [{ at: -6.0") && await page.locator("#oops").isHidden());
+  const undoKey = async (times) => {
+    await page.evaluate(() => window.__landing.editor.focus());
+    for (let i = 0; i < times; i++) await page.keyboard.press("ControlOrMeta+z");
+    return page.evaluate(() => window.__landing.editor.state.doc.toString());
+  };
+  check("the undo key brings back what Undo took out", (await undoKey(1)).includes("rise: "));
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.waitForFunction(() => window.__landing.game().source() === window.__landing.editor.state.doc.toString(), null, { timeout: 15000 });
 
   await box.getByRole("button", { name: "Send" }).click();
   await log.getByRole("button", { name: "Keep it" }).click({ timeout: 40000 });
@@ -412,6 +420,14 @@ const playerFrame = (page) => {
   await page.waitForFunction(() => window.__landing.game().source().includes("let towers = 0.0"), null, { timeout: 15000 });
   check("Reset starts the conversation over",
     await log.getByRole("button", { name: "Comment on the game" }).isVisible() && (await log.locator(".change").count()) === 0 && (await page.locator("#visitor.in").count()) === 0);
+
+  await type("speed = 5.0", "speed = 7.0");
+  await page.locator("#more").click();
+  await page.waitForURL(/sandbox\.html#code=/, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("speed = 7.0"), null, { timeout: 30000 });
+  check("the sandbox opens the visitor's version", true);
+  await page.goto(BASE);
+  await page.waitForSelector(".hero.live", { timeout: 60000 });
 
   await page.locator("#steps button").nth(2).click();
   check("a step shows its own still", await page.locator("#stills > div").nth(2).evaluate((el) => el.classList.contains("on")));
