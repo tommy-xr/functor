@@ -3755,8 +3755,9 @@ Escape again to quit"
                         ),
                     conn_commands: args.net_transport != NetTransportArg::Embedder,
                 },
-                // A capture renders the exact frame it names.
-                lockstep || capture_due,
+                // A capture renders the exact frame it names; a replay's sounds
+                // must not arrive after it.
+                lockstep || capture_due || replaying,
             );
             if capture_due {
                 capture_seq = Some(sim.posted());

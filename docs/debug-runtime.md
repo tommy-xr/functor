@@ -928,9 +928,10 @@ then seeks, extrapolates and captures each (D38).
 Retention is the time-travel window (up to 900 steps), so poll with `from` = the
 last step you hold + 1; `oldest > from` means steps were lost. A changed
 `generation` means history was replaced (a rewind, a project load): steps
-from before it don't continue. `branches` (protocol v63) says where, for each
+from before it may not continue. `branches` (protocol v63) says where, for each
 of the latest generations, newest last: the last step it shares with the one
-before it, `0` for none. `e2e/xr-fixture.mjs` records and replays this
+before it, `0` for none. Keep steps up to the lowest of those since your last
+read, or none if it lists fewer than you missed. `e2e/xr-fixture.mjs` records and replays this
 as XR fixtures.
 
 ### `POST /seek` — scrub without branching (protocol v37)

@@ -490,7 +490,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/input-log",
-        description: "recorded sampled input — ?from=N returns {generation, oldest, newest, steps: [{frame, tts, dts, input, marks, events}]}: each retained step from state frame N on (default: all), `input` the sampled snapshot it consumed (null for a game without sampledInput), `marks` its recorded edge events as [{kind, label}], `events` the same events as replay data (`run native --replay-input`); frames as GET /state numbers them",
+        description: "recorded sampled input — ?from=N returns {generation, branches, oldest, newest, steps: [{frame, tts, dts, input, marks, events}]}: each retained step from state frame N on (default: all), `input` the sampled snapshot it consumed (null for a game without sampledInput), `marks` its recorded edge events as [{kind, label}], `events` the same events as replay data (`run native --replay-input`); frames as GET /state numbers them",
     },
     DebugRoute {
         method: "POST",

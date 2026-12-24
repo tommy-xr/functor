@@ -45,6 +45,7 @@ struct Step {
 struct Log {
     generation: u64,
     /// The last step each recent generation shares with the one before it.
+    #[serde(default)]
     branches: Vec<u64>,
     oldest: u64,
     newest: u64,
@@ -231,23 +232,21 @@ fn same_moment(before: &Value, after: &Value) -> bool {
         true => 0..=0,
         false => 0..=PICTURE_STEPS,
     };
-    same("generation") && frame(after).checked_sub(frame(before)).is_some_and(|n| ran.contains(&n))
+    same("generation") && same("program_revision") && frame(after).checked_sub(frame(before)).is_some_and(|n| ran.contains(&n))
 }
 
 fn cannot_save(e: std::io::Error) -> String {
     format!("the scene could not be saved: {e}")
 }
 
-/// Waits until the game at `url` is paused on `frame` (or on its failed
-/// `invariant`), then lets go of the keys and buttons the input left down:
-/// nobody is holding them now.
+/// Waits until the game at `url` is paused on `frame`, then lets go of the
+/// keys and buttons the input left down: nobody is holding them now.
 async fn reach(url: &str, frame: u64) -> Result<(), String> {
     let (mut at, mut moved) = (0, tokio::time::Instant::now());
     loop {
         if let Ok(polled) = poll_state(url).await {
             let clock = polled.clock.unwrap_or_default();
-            let invariant = clock.paused_by == Some(functor_app_core::transport::PausedBy::Invariant);
-            if clock.paused && (polled.frame >= frame || invariant) {
+            if clock.paused && polled.frame >= frame {
                 break;
             }
             if polled.frame != at {
@@ -332,8 +331,10 @@ pub fn delete(home: &Path, dir: &Path, id: &str) -> Result<(), String> {
     if !is_id(id) {
         return Err("not a scene".into());
     }
-    gone(std::fs::remove_dir_all(crate::store::scenes_dir(home, dir).join(id)))
-        .and_then(|()| gone(std::fs::remove_file(picture_file(home, id))))
+    let scene = gone(std::fs::remove_dir_all(crate::store::scenes_dir(home, dir).join(id)));
+    let picture = gone(std::fs::remove_file(picture_file(home, id)));
+    scene
+        .and(picture)
         .map_err(|e| format!("the scene could not be deleted: {e}"))
 }
 
@@ -410,6 +411,9 @@ mod tests {
         assert!(same_moment(&at(9, true, 0), &at(9, true, 0)));
         assert!(same_moment(&at(9, false, 0), &at(14, false, 0)));
         assert!(same_moment(&at(9, false, 0), &at(14, true, 0)));
+        let mut edited = at(9, true, 0);
+        edited["clock"]["program_revision"] = json!(1);
+        assert!(!same_moment(&at(9, true, 0), &edited));
         // Stepped, scrubbed or branched meanwhile.
         assert!(!same_moment(&at(9, true, 0), &at(10, true, 0)));
         assert!(!same_moment(&at(900, false, 0), &at(14, true, 0)));

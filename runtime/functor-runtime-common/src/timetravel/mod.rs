@@ -1519,6 +1519,7 @@ mod tests {
         assert_eq!(rec.current_scene_frame_tts(), Some(2.0));
         assert_eq!(rec.next_frame(), 3);
         assert_ne!(rec.generation(), generation);
+        assert_eq!(rec.branches().last(), Some(&3), "state frame 3 is the one kept");
         assert!(rec
             .seek_scene_to(1, &mut model, &mut physics, &mut physics_frame, false)
             .is_ok());

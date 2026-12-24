@@ -224,15 +224,16 @@ async function heard(browser) {
     await openView(page, "Scenes");
     await expect(save).toBeEnabled({ timeout: 60_000 });
     await fire(30);
+    await fire(30);
     await settled();
     const { played } = (await get()).audio;
     await save.click();
     await expect(pane.getByRole("listitem")).toHaveCount(1);
     const there = await open("Scene 1");
-    expect(there.audio).toMatchObject({ played: 0, dropped: 1 });
+    expect(there.audio).toMatchObject({ played: 0, dropped: 2 });
     await fire(30);
     // Without a sound device, nothing is ever played.
-    await expect.poll(async () => (await get()).audio.played).toBe(played);
+    await expect.poll(async () => (await get()).audio.played).toBe(played ? 1 : 0);
     console.log(played ? "ok  heard again" : "ok  no sound device");
   } finally {
     await page.close();
