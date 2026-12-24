@@ -417,7 +417,12 @@ async function compare(page, task) {
     await expect(pictures).toHaveCount(0);
     await page.waitForTimeout(700);
     await expect(transport.getByRole("button", { name: "Play" }), `scrubbed ${how}, it stays put`).toBeVisible();
+    // One Play is enough, also from the pictures.
+    await side("Before").click();
+    await page.waitForTimeout(300);
     await transport.getByRole("button", { name: "Play" }).click();
+    await expect(pictures).toHaveCount(0);
+    await page.waitForTimeout(500);
     await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
   }
 

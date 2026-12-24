@@ -65,8 +65,9 @@ function useHold(session: string | null, transport: Transport | null, wanted: bo
     if (resuming.current !== transport.seek) resuming.current = null;
     if (!hold) return;
     hold.frame ??= transport.frame;
-    // Stepped or scrubbed since: it is where the user put it.
-    if (hold.frame !== transport.frame || hold.seek !== transport.seek) held.current = null;
+    // Stepped or scrubbed since, or stopped by a scrub: it is where the user put it.
+    const behind = transport.recorded !== null && transport.frame < transport.recorded[1];
+    if (behind || hold.frame !== transport.frame || hold.seek !== transport.seek) held.current = null;
     else if (!wanted && ask({ type: "let_go", seek: hold.seek })) {
       held.current = null;
       resuming.current = hold.seek;
