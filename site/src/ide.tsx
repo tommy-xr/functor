@@ -512,6 +512,7 @@ const sharing = createShareController({
 // stays false until the reader changes something, so the project already in
 // this browser is still there if they reload without the link.
 const openShared = (carried: ShareProject) => {
+  sharing.abandon();
   persist = false;
   project = { active: ENTRY, files: entryFirst(carried.files, ENTRY) };
   // The incoming module space is a different program: the last-good completion

@@ -245,6 +245,22 @@ const link = async (mark, page) => {
   await comes(page, () => window.__sandbox?.source());
   const hero = await (await fetch(`${BASE}/examples/hero.fun`)).text();
   check((await source(page)) === hero, "Share right after a pick shares the picked sample");
+
+  // Picking yet another sample drops that Share.
+  const shared = () => page.evaluate(() => window.location.hash.includes("code="));
+  await page.selectOption("#example-picker", "counter");
+  await page.selectOption("#example-picker", "hero");
+  await page.click("#share");
+  await page.selectOption("#example-picker", "counter");
+  await sleep(2500);
+  check(!(await shared()), "a pick after Share drops it");
+
+  // So does a sample that can't be fetched: the page still holds the old one.
+  await page.route("**/examples/primitives.fun", (route) => route.fulfill({ status: 500 }));
+  await page.selectOption("#example-picker", "primitives");
+  await page.click("#share");
+  await sleep(1500);
+  check(!(await shared()), "Share doesn't pass off the old sample as one that failed to load");
   await page.close();
 }
 

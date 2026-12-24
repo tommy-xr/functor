@@ -486,12 +486,12 @@ const playerParams = (
 // load claims a new one, and a fetch that finishes after a newer load started
 // is ignored — a slow earlier response must not overwrite a newer selection.
 let loadToken = 0;
-// The example on its way in, if any.
-let opening = Promise.resolve();
-/** Share what the page is showing, once it has finished loading that. */
-const shareOpened = (): Promise<void> => {
+// The last load, and whether it worked.
+let opening = Promise.resolve(true);
+/** Share what the page is showing, once that has loaded. Picking another drops it. */
+const shareOpened = async () => {
   const seen = opening;
-  return seen.then(() => (seen === opening ? sharing.shareLink() : shareOpened()));
+  if ((await seen.catch(() => false)) && seen === opening) await sharing.shareLink();
 };
 
 // The picker row a URL-carried project occupies. The value is `__inline` from
@@ -642,7 +642,7 @@ const loadShared = (project_: ShareProject, label: string, reset = false) => {
   sharing.checkAssets();
 };
 
-const loadExample = async (id: string, reset = false) => {
+const loadExample = async (id: string, reset = false): Promise<boolean> => {
   const token = ++loadToken;
   const example = EXAMPLES.find((candidate) => candidate.id === id);
   const files = [
@@ -652,7 +652,7 @@ const loadExample = async (id: string, reset = false) => {
   const assetFiles = example?.assets ?? [];
   const resourcePaths = [...files, ...assetFiles.map(({ output }) => output)];
   const responses = await Promise.all(resourcePaths.map((file) => fetch(file)));
-  if (token !== loadToken) return; // a newer load superseded this one
+  if (token !== loadToken) return false; // a newer load superseded this one
   const failed = responses.findIndex((response) => !response.ok);
   if (failed !== -1) {
     setStatus(
@@ -660,7 +660,7 @@ const loadExample = async (id: string, reset = false) => {
       "✖ error",
       `cannot fetch ${resourcePaths[failed]}: HTTP ${responses[failed].status}`
     );
-    return;
+    return false;
   }
   const sources = await Promise.all(
     responses.slice(0, files.length).map((response) => response.text())
@@ -671,7 +671,7 @@ const loadExample = async (id: string, reset = false) => {
       new Uint8Array(await response.arrayBuffer()),
     ])
   );
-  if (token !== loadToken) return;
+  if (token !== loadToken) return false;
   // A fresh iframe (fresh model: init runs) rather than a hot-swap push, so
   // switching examples resets state; the project-waiting handshake boots it.
   setDoc(
@@ -694,6 +694,7 @@ const loadExample = async (id: string, reset = false) => {
   };
   bootPanes();
   sharing.checkAssets();
+  return true;
 };
 
 // Load the picked row. The URL follows, so a reload opens the same thing: an
@@ -704,6 +705,7 @@ const selectExample = (value: string, reset = false) => {
   if (value === SHARED_OPTION) {
     // That option only exists once a fragment has been decoded into `shared`.
     writeLoadedUrl(null);
+    opening = Promise.resolve(true);
     loadShared(shared!.project, shared!.label, reset);
     return;
   }
@@ -802,18 +804,18 @@ createRoot(statusBarHost).render(
 // chat client that broke the URL) says why and falls back to an example rather
 // than leaving the page empty.
 if (fragmentKind) {
-  void decodeShare(window.location.hash).then((carried) => {
+  opening = decodeShare(window.location.hash).then((carried) => {
     if (carried) {
       loadShared(carried, fragmentKind === "code" ? "shared link" : "docs snippet");
-      return;
+      return true;
     }
     const message = `the #${fragmentKind}= fragment is not a valid project — loading an example instead`;
     statusBar.appendOutput("error", message);
     setStatus("error", "✖ error", message);
-    loadExample(initialExample);
+    return loadExample(initialExample);
   });
 } else {
-  loadExample(initialExample);
+  opening = loadExample(initialExample);
 }
 
 // Test seam for the headless e2e (e2e/site-sandbox.mjs): set the buffer and
