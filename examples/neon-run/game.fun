@@ -43,13 +43,15 @@ let input = (m: Model, key, isDown): Model =>
 
 let tick = (was: Model, dt, tts): Model =>
   let m = { was with t: was.t + dt, spin: was.spin + speed * dt / radius } in
-  let x = m.x + speed * dt in
+  // Below the deck, the far slab stops the ball.
+  let x = if m.y < deck - 0.12 && m.x + speed * dt + radius > gapTo then m.x else m.x + speed * dt in
   let floorNow = ground(m.x) in
   let floorNext = ground(x) in
   // Out of sight below the floor: wait a moment, then start again.
   if m.y < -0.9 then (if m.t - m.fell < 0.7 then m else { m with x: startX, y: deck, vy: 0.0 })
   else if x > endX then { m with x: startX, y: deck, vy: 0.0 }
-  else if Math.abs(m.y - floorNow) < 0.005 && floorNext >= floorNow then { m with x: x, y: floorNext, vy: (floorNext - floorNow) / dt }
+  // On the floor, or a ramp just appeared under it: follow the floor.
+  else if m.y >= deck - 0.005 && m.y < floorNow + 0.005 && floorNext >= floorNow then { m with x: x, y: floorNext, vy: (floorNext - floorNow) / dt }
   else
     let vy = m.vy - gravity * dt in
     let y = m.y + vy * dt in
@@ -123,22 +125,23 @@ let tower = (i: float) =>
     Scene.group(lit)]) |> at(x, 0.0, -13.0 - 2.0 * Math.abs(Math.sin(i * 2.1)))
 
 // Gyro: what it is asked to do, and where.
+// `planned` is the ramp the landing page adds (site/src/landing.ts).
 let planned: Ramp = { at: -2.6, run: 1.6, rise: 0.9 }
 let eye = Vec3.make(0.4, 3.0, 8.6)
 let look = Vec3.make(0.4, 1.9, 0.0)
-let gyro = (m: Model) =>
+let gyro = (m: Model, tts) =>
   if m.who == 0.0 then none else
   let mood = if m.who == 4.0 then Pleased else if m.who == 3.0 then Focused else Curious in
-  let landed = Math.clamp(0.0, 1.0, (m.t - m.since) / 1.1) in
+  let landed = Math.clamp01((m.t - m.since) / 1.1) in
   let place = if m.spot == 0.0 then Vec3.make(-3.5, deck, -0.5) else if m.spot == 1.0 then Vec3.make(5.2, deck, -0.5) else Vec3.make(3.6, deck, -0.5) in
   Scene.group([
-    perch(Gyro.parts(mood, m.t), mood, m.t, 0.92, landed, place, eye) |> Scene.castShadows(false),
+    perch(Gyro.parts(mood, tts), mood, tts, 0.92, landed, place, eye) |> Scene.castShadows(false),
     (if m.spot == 0.0 && (m.who == 2.0 || m.who == 3.0) then ribs(planned, pink) else none)])
 
 let draw = (m: Model, tts) =>
   Frame.createLit(Camera3D.lookAt(eye, look), Scene.group([
     floor, legs, Scene.group(List.range(towers) |> List.map(tower)),
     slab(-14.0, gapFrom), slab(gapTo, 15.0),
-    Scene.group(ramps |> List.map(ramp)), (if m.y < -0.9 then none else marble(m)), gyro(m)]),
+    Scene.group(ramps |> List.map(ramp)), (if m.y < -0.9 then none else marble(m)), gyro(m, tts)]),
     lights([Light.point(Vec3.make(m.x, m.y + 0.9, 0.9), times(if m.y < 0.0 then 0.0 else 1.0, amber), 1.1, 2.4)]))
     |> Frame.withFog(Fog.linear(12.0, 52.0, horizon)) |> Frame.withSkyGradient(zenith)

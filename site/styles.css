@@ -1328,6 +1328,15 @@ a:hover {
   font-size: 0.8rem;
 }
 
+/* Functor Lang code blocks (src/docs.ts). */
+.tok-k { color: var(--pink); }
+.tok-t { color: var(--amber); }
+.tok-n { color: #b7a9e0; }
+.tok-c { color: #6c6685; font-style: italic; }
+.tok-s { color: var(--green); }
+.tok-a { color: var(--amber); }
+.tok-o { color: var(--text-dim); }
+
 /* A status tag, set inline in manual prose and headings. */
 .docs-main .tag {
   display: inline-block;

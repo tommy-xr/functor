@@ -251,8 +251,15 @@ const playerFrame = (page) => {
   await box.getByRole("button", { name: "Send" }).click();
   await page.waitForFunction(() => document.querySelector("#say-text").textContent.includes("I'm Gyro"), null, { timeout: 20000 });
   check("landing introduces Gyro when it arrives", true);
-  await box.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
+  // Scrolling away mid-request must neither stall it nor pull the page back.
+  // The second game loads meanwhile, so the reply can be slow.
+  await page.evaluate(() => window.scrollTo(0, 1100));
+  await page.waitForFunction(() => scrollY === 1100);
+  await box.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 60000 });
   check("the request changes the running game's code", (await source()).includes("let ramps = [{ at:"));
+  const at = await page.evaluate(() => scrollY);
+  check("a request finishes off screen without moving the page", at === 1100, `at ${at}`);
+  await page.evaluate(() => window.scrollTo(0, 0));
 
   await page.locator(".ahead").click();
   await page.waitForFunction(() => window.__landing.game().scrub.paused(), null, { timeout: 8000 });
@@ -1241,6 +1248,11 @@ for (const example of examples) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await page.goto(`${BASE}/manual/`);
   const highlighted = await page.locator("pre.functor-lang span.tok-k").count();
+  const coloured = await page
+    .locator("pre.functor-lang span.tok-k")
+    .first()
+    .evaluate((el) => getComputedStyle(el).color !== getComputedStyle(el.closest("pre")).color);
+  check("manual keywords have their own colour", coloured);
   const tryButtons = await page.locator("a.try-button").count();
   check("manual highlights Functor Lang blocks", highlighted > 10, `${highlighted} keyword spans`);
   check("manual offers try-it buttons", tryButtons >= 4, `${tryButtons} buttons`);

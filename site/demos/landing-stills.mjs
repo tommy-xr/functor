@@ -12,6 +12,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = resolve(process.argv[2] ?? join(ROOT, "site/media/landing"));
 const PORT = Number(process.env.FUNCTOR_SITE_PORT ?? 8126);
 const BASE = `http://127.0.0.1:${PORT}`;
+// The landing page's first request (src/landing.ts).
 const RAMP = ["let ramps = []", "let ramps = [{ at: -2.6, run: 1.6, rise: 0.9 }]"];
 
 mkdirSync(OUT, { recursive: true });
@@ -90,11 +91,11 @@ const GAME = ["examples/neon_run.fun", ["neon", "gyro"], { width: 1440, height: 
 await scene(...GAME, async (game) => {
   await game.playTo(119);
   await game.shoot("fall");
-  await game.look(true);
-  await game.seek(78);
-  await game.shoot("ahead-before");
   await game.edit(RAMP);
-  await game.shoot("ahead-after");
+  await game.seek(78);
+  await game.shoot("back");
+  await game.look(true);
+  await game.shoot("ahead");
   await game.look(false);
   await game.playTo(122);
   await game.shoot("kept");

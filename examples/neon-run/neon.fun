@@ -95,7 +95,7 @@ let grid =
     let away = Math.sqrt(x * x / 3.2 + z * z) / 13.0 in
     if away >= 1.0 then [] else
     let k = Math.pow(1.0 - away, 1.5) in
-    let mix = (l: float, f: float) => f + (l - f) * k in
+    let mix = (l: float, f: float) => Math.lerp(l, k, f) in
     [Instance.at(Vec3.make(x, 0.0, z)) |> Instance.rotateY(turn) |> Instance.scaleXYZ(0.018 + 0.05 * away, 1.0, 1.0)
       |> Instance.tint(Color.rgb(mix(gridTint.r, floorTint.r), mix(gridTint.g, floorTint.g), mix(gridTint.b, floorTint.b)))] in
   let set = (y: float, turn, dx: float, dz: float) =>

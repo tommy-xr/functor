@@ -49,6 +49,13 @@ button {
 a {
   color: inherit;
 }
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 iframe {
   position: absolute;
   inset: 0;
@@ -188,7 +195,8 @@ h3 {
   position: relative;
   height: calc(100svh - var(--bar) - var(--next));
   min-height: 560px;
-  max-height: 1100px;
+  /* Wide enough for Gyro's spots at either side. */
+  max-height: min(1100px, 72vw);
   overflow: hidden;
   background: #0f0a1c;
 }
@@ -781,7 +789,7 @@ footer a:hover {
   color: var(--text);
 }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   h1 {
     text-wrap: wrap;
   }

@@ -3,12 +3,13 @@
 
 import type { LiveGame } from "./live-game.js";
 
-const icon = (paths: string) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+const icon = (paths: string) =>
+  `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 const PLAY = icon('<path d="M7 4.5v15l12-7.5z"/>');
 const PAUSE = icon('<path d="M8 5v14M16 5v14"/>');
 const STEP = icon('<path d="M6 5l9 7-9 7zM19 5v14"/>');
 const AHEAD = icon(
-  '<circle cx="5" cy="17" r="2.6"/><path d="M8.5 12.5h.01M12 9.2h.01M16 8.6h.01M20 11h.01" stroke-width="3"/>'
+  '<circle cx="5" cy="17" r="2.6"/><path d="M8.5 12.5h.01M12 9.2h.01M16 8.6h.01M20 11h.01" stroke-width="3"/>',
 );
 
 const AHEAD_SECONDS = 1.4;
@@ -17,7 +18,7 @@ const AHEAD_FRAMES = AHEAD_SECONDS * 60;
 export interface TimeSlider {
   attach(game: LiveGame): void;
   /** Put a dot on the slider at the current moment. */
-  mark(color: string, label: string): void;
+  mark(color: string): void;
   look(on: boolean): void;
   resume(): void;
 }
@@ -37,7 +38,7 @@ export const mountTimeSlider = (el: HTMLElement, beforeLook: () => Promise<void>
 
   let game: LiveGame | null = null;
   let looking = false;
-  let marks: { frame: number; color: string; label: string }[] = [];
+  let marks: { frame: number; color: string }[] = [];
   let drawn = "";
 
   const look = (on: boolean) => {
@@ -82,7 +83,11 @@ export const mountTimeSlider = (el: HTMLElement, beforeLook: () => Promise<void>
     const at = (frame: number) => `${(100 * (frame - from)) / (end - from)}%`;
     play.innerHTML = paused ? PLAY : PAUSE;
     play.setAttribute("aria-label", paused ? "Play" : "Pause");
-    clock.textContent = !paused ? "Live" : to - now > 5 ? `${((to - now) / 60).toFixed(1)} s ago` : "Paused";
+    clock.textContent = !paused
+      ? "Live"
+      : to - now > 5
+        ? `${((to - now) / 60).toFixed(1)} s ago`
+        : "Paused";
     past.style.width = knob.style.left = soon.style.left = at(now);
     soon.style.width = looking ? `${(100 * AHEAD_FRAMES) / (end - from)}%` : "0";
     range.min = String(from);
@@ -91,14 +96,13 @@ export const mountTimeSlider = (el: HTMLElement, beforeLook: () => Promise<void>
     dots.replaceChildren(
       ...marks
         .filter(({ frame }) => frame >= from && frame <= to)
-        .map(({ frame, color, label }) => {
+        .map(({ frame, color }) => {
           const dot = document.createElement("i");
           dot.className = "dot";
-          dot.title = label;
           dot.style.left = at(frame);
           dot.style.background = color;
           return dot;
-        })
+        }),
     );
   };
 
@@ -107,10 +111,10 @@ export const mountTimeSlider = (el: HTMLElement, beforeLook: () => Promise<void>
       if (!game) draw();
       game = next;
     },
-    mark(color, label) {
+    mark(color) {
       const frame = game?.scrub.frame() ?? 0;
       // Playing on from an earlier moment drops what was recorded after it.
-      marks = [...marks.filter((mark) => mark.frame <= frame), { frame, color, label }];
+      marks = [...marks.filter((mark) => mark.frame <= frame), { frame, color }];
     },
     look,
     resume,

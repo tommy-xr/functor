@@ -37,10 +37,11 @@
             <button class="target" id="target" aria-label="The edge of the gap"></button>
           </div>
           <i class="pin" id="pin" hidden></i>
-          <div class="say glass" id="say" role="status" hidden>
+          <div class="say glass" id="say" hidden>
             <span id="say-text"></span><code id="say-code" hidden></code>
           </div>
         </div>
+        <p class="unseen" id="announce" role="status"></p>
         <div class="intro">
           <h1>Game development from an alternate timeline.</h1>
           <p>
@@ -85,19 +86,19 @@
             <li>
               <button aria-expanded="false">
                 <strong>Go back</strong>
-                <span>Drag the slider to just before the jump. Look ahead draws where the ball was headed with the old code.</span>
+                <span>Drag the slider to just before the jump. Everything is where it was at that moment.</span>
               </button>
             </li>
             <li class="agent">
               <button aria-expanded="false">
                 <strong>Look ahead</strong>
-                <span>The same moment with the new code. You can see the jump works before the ball gets there.</span>
+                <span>The path is drawn into the picture. You can see the jump works before the ball gets there.</span>
               </button>
             </li>
             <li>
               <button aria-expanded="false">
                 <strong>Keep it or undo</strong>
-                <span>Read what changed if you want to. Undo puts every file back.</span>
+                <span>Read what changed if you want to, then keep it or put it back.</span>
               </button>
             </li>
           </ol>
@@ -112,12 +113,12 @@
               <p class="glass"><code>let ramps = [{ at: -2.6, run: 1.6, rise: 0.9 }]</code></p>
             </div>
             <div>
-              <img src="media/landing/ahead-before.jpg" alt="The ball's predicted path dropping into the gap" width="1440" height="900" loading="lazy" />
-              <p class="glass">Before the change, it falls in.</p>
+              <img src="media/landing/back.jpg" alt="The ball back on the track, just before the ramp" width="1440" height="900" loading="lazy" />
+              <p class="glass">1.5 seconds ago.</p>
             </div>
             <div>
-              <img src="media/landing/ahead-after.jpg" alt="The ball's predicted path going up the ramp and over the gap" width="1440" height="900" loading="lazy" />
-              <p class="glass">After, it lands on the far side.</p>
+              <img src="media/landing/ahead.jpg" alt="The ball's predicted path going up the ramp and over the gap" width="1440" height="900" loading="lazy" />
+              <p class="glass">It lands on the far side.</p>
             </div>
             <div>
               <img src="media/landing/kept.jpg" alt="The ball in the air above the gap" width="1440" height="900" loading="lazy" />
@@ -159,7 +160,7 @@
           src="media/landing/app.png"
           width="1440"
           height="900"
-          alt="The Functor app: a platformer fills the window, paused in mid-jump, with its past and future path drawn into the picture"
+          alt="The Functor app: a platformer fills the window, paused in mid-jump, with its recorded path drawn into the picture"
           loading="lazy"
         />
         <div class="facts">
@@ -172,7 +173,7 @@
           </div>
           <div>
             <h3>Keep it or put it back</h3>
-            <p>Each request is one change, with a summary and the lines that changed.</p>
+            <p>Each task is one change, with a summary and the lines that changed.</p>
           </div>
           <div>
             <h3>Your files stay yours</h3>
@@ -236,7 +237,7 @@
         <div>
           <h3>Judge it with the headset on</h3>
           <p>
-            Pair a Quest and your project runs there over Wi-Fi. Save a file and it reloads around
+            New, and still early. Pair a Quest and your project runs there over Wi-Fi. Save a file and it reloads around
             you. <a href="manual/app/#headset">How to set it up</a>
           </p>
         </div>

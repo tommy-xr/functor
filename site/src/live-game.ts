@@ -33,16 +33,26 @@ export interface LiveGame {
 // The runtime's key code for Num0; the other digits follow it.
 const NUM0 = 34;
 const BOOT_TIMEOUT_MS = 40000;
-const PUSH_TIMEOUT_MS = 8000;
+// Long, because a slow computer still applies the change after we give up.
+const PUSH_TIMEOUT_MS = 30000;
 
 export const delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
+/** Wait `ms`, not counting time while `stopped`. A hidden tab always stops the game. */
+export const delayWhile = async (ms: number, stopped: () => boolean = () => false) => {
+  for (let left = ms; left > 0;) {
+    const from = performance.now();
+    await delay(Math.min(left, 100));
+    if (!document.hidden && !stopped()) left -= performance.now() - from;
+  }
+};
 
 /** Mounts the game filling `el`, and resolves once it is running. */
 export const mountGame = async (
   el: HTMLElement,
   title: string,
   entry: string,
-  siblings: string[]
+  siblings: string[],
 ): Promise<LiveGame> => {
   const query = new URLSearchParams({
     game: entry,
@@ -62,9 +72,10 @@ export const mountGame = async (
     const response = await fetch(entry);
     if (!response.ok) throw new Error(`${entry}: ${response.status}`);
     source = await response.text();
-    const deadline = performance.now() + BOOT_TIMEOUT_MS;
+    let late = false;
+    void delayWhile(BOOT_TIMEOUT_MS).then(() => (late = true));
     while (!((scrubOf()?.frame() ?? 0) > 5)) {
-      if (performance.now() > deadline) throw new Error("the game did not start");
+      if (late) throw new Error("the game did not start");
       await delay(80);
     }
   } catch (error) {
@@ -96,15 +107,20 @@ export const mountGame = async (
     async push(next) {
       const id = ++lastId;
       const message: SetSource = { type: "functor-lang-set-source", source: next, id };
-      const result = await Promise.race([
+      return Promise.race([
         new Promise<SetSourceResult>((done) => {
-          waiting.set(id, done);
+          waiting.set(id, (reply) => {
+            // Even a reply that comes too late says what is running.
+            if (reply.ok) source = next;
+            done(reply);
+          });
           frame.contentWindow?.postMessage(message, "*");
         }),
-        delay(PUSH_TIMEOUT_MS).then(() => ({ ok: false, message: "The game did not answer." })),
+        delayWhile(PUSH_TIMEOUT_MS).then(() => ({
+          ok: false,
+          message: "The game did not answer.",
+        })),
       ]);
-      if (result.ok) source = next;
-      return result;
     },
     show(visible) {
       frame.style.display = visible ? "" : "none";

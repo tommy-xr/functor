@@ -49,7 +49,7 @@ let parts = (mood: Mood, t: float): Parts =>
     | Stuck => { a: 38.0, b: 64.0, c: 70.0, lean: 15.0, sag: -3.0, sleepy: 0.35 }) in
   let w = power(mood, t) in
   // They shoot out, hold, and slide back, again and again.
-  let out = if mood == Waiting then Math.clamp(0.0, 1.0, 0.6 + 0.9 * Math.sin(t * 2.6)) else 0.0 in
+  let out = if mood == Waiting then Math.clamp01(0.6 + 0.9 * Math.sin(t * 2.6)) else 0.0 in
   let one = lamp(mood, cyan) in
   let two = lamp(mood, pink) in
   let face = (match mood with

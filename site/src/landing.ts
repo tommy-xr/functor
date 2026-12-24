@@ -1,12 +1,12 @@
 // The landing page: the live game on the first screen with its three prepared
 // requests, the loop in stills, and Gyro.
 
-import { delay, mountGame } from "./live-game.js";
+import { delay, delayWhile, mountGame } from "./live-game.js";
 import type { LiveGame } from "./live-game.js";
 import { mountTimeSlider } from "./time-slider.js";
 
 const get = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
-const small = matchMedia("(max-width: 760px)");
+const small = matchMedia("(max-width: 900px)");
 // Phones and reduced motion get a still and a button that starts the game.
 const startsAlone = !small.matches && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -120,8 +120,14 @@ const place = () => {
   say.style.top = `${Math.min(height * (small.matches ? 0.68 : 0.715), floor - say.offsetHeight)}px`;
 };
 
+// Screen readers follow along here: the bubble and the box come and go.
+const announce = (text: string) => {
+  get("#announce").textContent = text;
+};
+
 const speak = (text: string, code = "") => {
   say.hidden = !text;
+  if (text) announce(text);
   get("#say-text").textContent = text;
   get("#say-code").textContent = code;
   get("#say-code").hidden = !code;
@@ -145,7 +151,8 @@ const showAsk = (text: string, actions: Action[] = [], pinned = false) => {
     return control;
   });
   ask.replaceChildren(line, ...controls);
-  if (focused) (controls.at(-1) ?? ask).focus();
+  if (busy) announce(text);
+  if (focused) (controls.at(-1) ?? ask).focus({ preventScroll: true });
 };
 
 // The first request is the visitor's to place: press Comment, then click the
@@ -169,10 +176,12 @@ point.onclick = (event) => {
   const at = target.getBoundingClientRect();
   const off = Math.hypot(
     event.clientX - (at.left + at.width / 2),
-    event.clientY - (at.top + at.height / 2)
+    event.clientY - (at.top + at.height / 2),
   );
   if (event.target !== target && off > at.width * 1.5) {
-    showAsk("This demo knows one spot: the ring at the edge", [{ label: "Cancel", act: welcome }]);
+    const hint = "This demo knows one spot: the ring at the edge";
+    showAsk(hint, [{ label: "Cancel", act: welcome }]);
+    announce(hint);
     return;
   }
   point.hidden = true;
@@ -189,72 +198,89 @@ const offer = (request: PreparedRequest, showOthers: boolean) => {
   pin.hidden = false;
   place();
   showAsk(request.ask, [{ label: "Send", primary: true, act: () => void make(request) }], true);
-  const others = showOthers ? REQUESTS.filter((other) => other !== request && !kept.has(other)) : [];
+  const others = showOthers
+    ? REQUESTS.filter((other) => other !== request && !kept.has(other))
+    : [];
   more.replaceChildren(
     ...others.map((other) => {
       const button = document.createElement("button");
       button.textContent = other.ask;
       button.onclick = () => offer(other, true);
       return button;
-    })
+    }),
   );
 };
 
+// The story waits while the visitor holds the game paused.
+const beat = (ms: number) => delayWhile(ms, () => game?.scrub.paused() ?? false);
+
 const make = async (request: PreparedRequest) => {
   if (!game || busy) return;
-  busy = true;
+  setBusy(true);
   more.replaceChildren();
   time.look(false);
   time.resume();
-  time.mark(YOU, "You asked");
+  time.mark(YOU);
   showAsk("An agent is on its way");
   game.key(request.arrive);
-  await delay(1300);
+  await beat(1300);
   if (!introduced) {
     introduced = true;
     speak("Hi, I'm Gyro, the agent on this page. I change the code when you ask.");
     showAsk("Gyro is looking at your comment");
-    await delay(3200);
+    await beat(3200);
   }
   speak(request.plan);
   // Only the ramp has an outline to propose.
   if (request.arrive === 1) game.key(PROPOSE);
-  await delay(2300);
+  await beat(2300);
   game.key(BUILD);
   showAsk("Changing the code");
   const diff = `- ${request.was}\n+ ${request.to}`;
   speak("Writing it.", diff);
-  await delay(1500);
+  await beat(1500);
   const result = await game.push(game.source().replace(request.was, request.to));
   if (!result.ok) {
     speak(`That didn't work: ${result.message}`);
     showAsk("The game is as it was", [
-      { label: "Try again", primary: true, act: () => settle(request, false) },
+      {
+        label: "Try again",
+        primary: true,
+        act: () => {
+          setBusy(false);
+          game?.key(LEAVE);
+          offer(request, true);
+        },
+      },
     ]);
     return;
   }
-  time.mark(AGENT, "The code changed");
+  time.mark(AGENT);
   game.key(DONE);
   pin.hidden = true;
   speak(request.done, diff);
-  showAsk("Drag the slider back, or try Look ahead", [
+  review(request, "Drag the slider back, or try Look ahead");
+};
+
+const review = (request: PreparedRequest, text: string) =>
+  showAsk(text, [
     { label: "Undo", act: () => void undo(request) },
     { label: "Keep it", primary: true, act: () => settle(request, true) },
   ]);
-};
 
 const undo = async (request: PreparedRequest) => {
   if (!game || !busy) return;
   showAsk("Putting it back");
   const result = await game.push(game.source().replace(request.to, request.was));
-  if (result.ok) time.mark(AGENT, "Put back");
-  settle(request, !result.ok);
+  if (!result.ok) return review(request, `That didn't work: ${result.message}`);
+  time.mark(AGENT);
+  settle(request, false);
 };
 
 /** Gyro leaves, and the next request is offered. */
 const settle = (request: PreparedRequest, keep: boolean) => {
   if (!busy) return;
-  busy = false;
+  setBusy(false);
   if (keep) kept.add(request);
   time.look(false);
   time.resume();
@@ -266,35 +292,59 @@ const settle = (request: PreparedRequest, keep: boolean) => {
   current = null;
   pin.hidden = true;
   more.replaceChildren();
-  showAsk("Your turn. This game is open in the sandbox.", [
+  showAsk("Your turn. Open this game in the sandbox and change its code.", [
     { label: "Open the sandbox", primary: true, act: "sandbox.html?example=neon-run" },
   ]);
 };
 
-/** Draw a game only while it is on screen. */
-const showWhenVisible = (el: HTMLElement, live: LiveGame) =>
-  new IntersectionObserver(([entry]) => live.show(entry!.isIntersecting), {
-    rootMargin: "200px",
-  }).observe(el);
-
-const start = async () => {
-  run.disabled = true;
-  run.textContent = "Loading the game";
+/** Run a game in `el`; if it fails, `button` offers another try. */
+const startGame = async (
+  el: HTMLElement,
+  button: HTMLButtonElement,
+  title: string,
+  entry: string,
+): Promise<LiveGame | null> => {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Loading";
   try {
-    game = await mountGame(stage, "Neon run, a live game", "examples/neon_run.fun", [
+    const live = await mountGame(el, title, entry, [
       "examples/neon-run/neon.fun",
       "examples/neon-run/gyro.fun",
     ]);
+    button.hidden = true;
+    return live;
   } catch (error) {
-    console.error("landing: the game did not start", error);
-    run.disabled = false;
-    run.textContent = "The game didn't start. Try again";
-    return;
+    console.error(`landing: ${title} did not start`, error);
+    button.disabled = false;
+    button.hidden = false;
+    button.textContent = `It didn't start. ${label}`;
+    return null;
   }
+};
+
+const watch = (el: HTMLElement, margin: string, seen: (visible: boolean) => void) =>
+  new IntersectionObserver(([entry]) => seen(entry!.isIntersecting), {
+    rootMargin: margin,
+  }).observe(el);
+
+// A game off screen stops drawing, but not in the middle of a request.
+let onScreen = true;
+const setBusy = (now: boolean) => {
+  busy = now;
+  game?.show(onScreen || busy);
+};
+
+const start = async () => {
+  game = await startGame(stage, run, "Neon run, a live game", "examples/neon_run.fun");
+  if (!game) return;
   time.attach(game);
   hero.classList.add("live");
   welcome();
-  showWhenVisible(stage, game);
+  watch(stage, "200px", (visible) => {
+    onScreen = visible;
+    setBusy(busy);
+  });
 };
 run.onclick = () => void start();
 window.addEventListener("resize", place);
@@ -330,34 +380,22 @@ moods.forEach((button, chosen) => {
 });
 
 const startGyro = async () => {
-  crewRun.disabled = true;
-  try {
-    gyro = await mountGame(crew, "Gyro, live", "examples/neon-run/moods.fun", [
-      "examples/neon-run/neon.fun",
-      "examples/neon-run/gyro.fun",
-    ]);
-  } catch (error) {
-    console.error("landing: Gyro did not start", error);
-    crewRun.disabled = false;
-    return;
-  }
+  const live = await startGame(crew, crewRun, "Gyro, live", "examples/neon-run/moods.fun");
+  if (!live) return;
+  gyro = live;
   crew.classList.add("live");
-  crewRun.hidden = true;
   gyro.key(mood + 1);
-  showWhenVisible(crew, gyro);
+  watch(crew, "200px", live.show);
 };
 crewRun.onclick = () => void startGyro();
 if (startsAlone) {
   crewRun.hidden = true;
-  const near = new IntersectionObserver(
-    ([entry]) => {
-      if (!entry!.isIntersecting) return;
-      near.disconnect();
-      void startGyro();
-    },
-    { rootMargin: "400px" }
-  );
-  near.observe(crew);
+  let started = false;
+  watch(crew, "400px", (near) => {
+    if (!near || started) return;
+    started = true;
+    void startGyro();
+  });
 }
 
 // A menu link to a section of this page leaves the phone menu open over it: close it.
