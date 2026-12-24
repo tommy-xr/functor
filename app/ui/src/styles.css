@@ -3377,6 +3377,18 @@ blockquote {
   font-weight: 600;
 }
 
+/* Beyond the one choice most people make. */
+.review-more > summary {
+  padding: 4px 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.review-more > summary ~ * {
+  margin-top: 10px;
+}
+
 .review-help {
   margin: 0;
   color: var(--muted);

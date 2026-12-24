@@ -61,8 +61,9 @@ async function scopeView(browser, width, height) {
   const dock = page.locator(".chat");
   const input = dock.getByLabel("Message the agent");
   const toggle = dock.getByRole("button", { name: /^(Setup|Project only|Isolated)$/ });
-  const panel = dock.getByRole("dialog", { name: "Instruction scope" });
+  const panel = dock.getByRole("dialog", { name: "Setup" });
   const level = (name) => panel.getByRole("radio", { name: new RegExp(`^${name}`) });
+  const more = () => panel.getByText("Advanced").click();
   // Disabled when the chat is already on a new task (after a reopen, say).
   const newTask = async () => {
     const button = dock.getByRole("button", { name: "New task", exact: true });
@@ -83,9 +84,14 @@ async function scopeView(browser, width, height) {
     await shot(page, `scope-composer-${width}`);
     await toggle.click();
     await expect(level("Yours and the project's")).toBeChecked();
-    await expect(panel).toContainText("nor the permission rules and hooks in your user settings");
-    await expect(panel).toContainText("a shell command your settings allow is denied");
     await shot(page, `scope-panel-${width}`);
+    // The rest is a click away.
+    const detail = panel.getByText("nor the permission rules and hooks in your user settings");
+    await expect(detail).toBeHidden();
+    await more();
+    await expect(detail).toBeVisible();
+    await expect(panel.getByText("a shell command your settings allow is denied")).toBeVisible();
+    await shot(page, `scope-advanced-${width}`);
 
     // A new task reads less, and the runner gets that level.
     await level("Isolated").check();
@@ -98,7 +104,7 @@ async function scopeView(browser, width, height) {
     await expect(toggle).toHaveText("Isolated");
     await toggle.click();
     await expect(level("Yours and the project's")).toBeDisabled();
-    await expect(panel).toContainText("A task keeps the level it started with");
+    await expect(panel).toContainText("A task keeps the choice it started with");
     await shot(page, `scope-kept-${width}`);
     await page.keyboard.press("Escape");
     await newTask();
@@ -109,6 +115,7 @@ async function scopeView(browser, width, height) {
     const repoField = panel.getByLabel(/^Functor repo/);
     const reason = panel.locator(".reason");
     await toggle.click();
+    await more();
     await expect(repoField).toHaveValue("");
     await repoField.fill(`${checkout}/nope`);
     await repoField.press("Enter");
@@ -119,6 +126,7 @@ async function scopeView(browser, width, height) {
     await expect(panel).toBeHidden();
     await expect.poll(() => app.state?.functor_repo, PHASE).toBe(checkout);
     await toggle.click();
+    await more();
     await expect(repoField).toHaveValue(checkout);
     await expect(reason).toHaveCount(0);
     await shot(page, `scope-functor-${width}`);
@@ -130,6 +138,7 @@ async function scopeView(browser, width, height) {
 
     // The project's default, kept across a restart.
     await toggle.click();
+    await more();
     await panel.getByLabel("Project default").selectOption("project");
     await expect(level("The project's only")).toBeChecked();
     // Off the page first, so it does not try to reconnect to the stopped app.
@@ -146,6 +155,7 @@ async function scopeView(browser, width, height) {
     // The checkout is app-wide and kept too; cleared, runs get one folder.
     await expect.poll(() => seen.folders.at(-1)?.at(-1), PHASE).toBe(checkout);
     await toggle.click();
+    await more();
     await expect(repoField).toHaveValue(checkout);
     await repoField.fill("");
     await repoField.press("Enter");
@@ -171,7 +181,8 @@ async function scopeView(browser, width, height) {
 
     // The review's panel: isolated, as a fact.
     await dock.getByRole("button", { name: /^Review (on|off)$/ }).click();
-    await expect(dock.getByRole("dialog", { name: "Review settings" })).toContainText("a review always runs isolated");
+    await dock.getByRole("dialog", { name: "Review settings" }).getByText("Advanced").click();
+    await expect(dock.getByRole("dialog", { name: "Review settings" }).getByText("always runs isolated")).toBeVisible();
     await shot(page, `scope-review-${width}`);
     await page.keyboard.press("Escape");
 

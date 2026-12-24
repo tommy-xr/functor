@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Harness, Scope } from "./generated/protocol";
 import { Icon } from "./Icon";
 import { useMenu } from "./menu";
-import { CODEX_NOTE, FUNCTOR_REPO_HELP, KEPT_NOTE, LIMITS_NOTE, SCOPE_WORDS, SCOPES, scopesFor } from "./scope-model";
+import { CODEX_NOTE, FUNCTOR_REPO_HELP, KEPT_NOTE, LIMITS_NOTE, PROJECT_NOTE, SCOPE_WORDS, SCOPES, scopesFor } from "./scope-model";
 
 /**
  * Beside the agent picker: how much of the user's own setup a task reads
@@ -63,15 +63,15 @@ export function ScopeSettings({
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
-        title={`How much of your own setup the agent reads: ${SCOPE_WORDS[scope].name}`}
+        title={`What the agent reads: ${SCOPE_WORDS[scope].name}`}
         onClick={() => setOpen((o) => !o)}
       >
         {SCOPE_WORDS[scope].short}
       </button>
       {open && (
-        <div className="review-panel scope-panel" role="dialog" aria-label="Instruction scope">
+        <div className="review-panel scope-panel" role="dialog" aria-label="Setup">
           <fieldset className="scope-levels">
-            <legend>What this task reads</legend>
+            <legend>What the agent reads</legend>
             {SCOPES.map((s) => (
               <label key={s} className={`scope-level${allowed.includes(s) ? "" : " scope-off"}`}>
                 <input
@@ -91,42 +91,47 @@ export function ScopeSettings({
           </fieldset>
           {!pickable && <p className="review-help scope-note">{KEPT_NOTE}</p>}
           {pickable && harness === "codex" && <p className="review-help scope-note">{CODEX_NOTE}</p>}
-          <label className="review-field">
-            <span>New tasks in this project</span>
-            <span className="switcher model-picker">
-              <select
-                aria-label="Project default"
-                value={projectDefault}
+          {/* Open on a refused checkout, whose reason is in it. */}
+          <details className="review-more" ref={(el) => void (el && functorRepoError && (el.open = true))}>
+            <summary>Advanced</summary>
+            <label className="review-field">
+              <span>New tasks in this project</span>
+              <span className="switcher model-picker">
+                <select
+                  aria-label="Project default"
+                  value={projectDefault}
+                  disabled={!online}
+                  onChange={(e) => onDefault(e.target.value as Scope)}
+                >
+                  {SCOPES.map((s) => (
+                    <option key={s} value={s}>
+                      {SCOPE_WORDS[s].name}
+                    </option>
+                  ))}
+                </select>
+                <Icon name="chevron" />
+              </span>
+            </label>
+            <p className="review-help">{PROJECT_NOTE}</p>
+            <p className="review-help">{LIMITS_NOTE}</p>
+            <label className="review-field">
+              <span>
+                Functor repo <code>functor_repo</code>
+              </span>
+              <input
+                className="text-input mono"
+                value={repo}
+                placeholder="A Functor checkout, e.g. ~/code/functor"
                 disabled={!online}
-                onChange={(e) => onDefault(e.target.value as Scope)}
-              >
-                {SCOPES.map((s) => (
-                  <option key={s} value={s}>
-                    {SCOPE_WORDS[s].name}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevron" />
-            </span>
-          </label>
-          <p className="review-help">{LIMITS_NOTE}</p>
-          <label className="review-field">
-            <span>
-              Functor repo <code>functor_repo</code>
-            </span>
-            <input
-              className="text-input mono"
-              value={repo}
-              placeholder="A Functor checkout, e.g. ~/code/functor"
-              disabled={!online}
-              spellCheck={false}
-              onChange={(e) => setRepo(e.target.value)}
-              onBlur={saveRepo}
-              onKeyDown={(e) => e.key === "Enter" && saveRepo()}
-            />
-          </label>
-          {functorRepoError && <p className="reason">{functorRepoError}</p>}
-          <p className="review-help">{FUNCTOR_REPO_HELP}</p>
+                spellCheck={false}
+                onChange={(e) => setRepo(e.target.value)}
+                onBlur={saveRepo}
+                onKeyDown={(e) => e.key === "Enter" && saveRepo()}
+              />
+            </label>
+            {functorRepoError && <p className="reason">{functorRepoError}</p>}
+            <p className="review-help">{FUNCTOR_REPO_HELP}</p>
+          </details>
         </div>
       )}
     </div>

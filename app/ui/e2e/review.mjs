@@ -119,10 +119,12 @@ async function off(browser, size) {
     const toggle = page.locator(".chat").getByRole("button", { name: "Review on" });
     await toggle.click();
     const panel = page.getByRole("dialog", { name: "Review settings" });
+    await expect(panel.getByLabel("Model")).toBeHidden();
+    await panel.getByText("Advanced").click();
     await expect(panel.getByLabel("Model")).toHaveAttribute("placeholder", "sonnet (default)");
     await shot(page, `review-settings-${size[0]}`);
     // It shows the core's setting: unchecked once the core has it.
-    const on = panel.getByLabel("Prepare a separate review");
+    const on = panel.getByLabel("Review each change separately");
     await on.click();
     await expect(on).not.toBeChecked();
     await expect(page.locator(".chat").getByRole("button", { name: "Review off" })).toBeVisible();
