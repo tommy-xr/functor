@@ -295,7 +295,13 @@ impl MaterialDescription {
                     context,
                     scene_context,
                 );
-                let mut emissive_material = EmissiveMaterial::create(*color, use_texture);
+                let mip_bias = if self.samples_render_target() {
+                    crate::render_target::MIP_BIAS
+                } else {
+                    0.0
+                };
+                let mut emissive_material =
+                    EmissiveMaterial::create(*color, use_texture, mip_bias);
                 emissive_material.initialize(&context);
                 emissive_material
             }
@@ -364,7 +370,7 @@ impl MaterialDescription {
                     context,
                     scene_context,
                 );
-                let mut material = EmissiveMaterial::create(*color, use_texture);
+                let mut material = EmissiveMaterial::create(*color, use_texture, 0.0);
                 material.initialize(&context);
                 material
             }
@@ -372,7 +378,7 @@ impl MaterialDescription {
                 color,
                 fresnel: None,
             } => {
-                let mut material = EmissiveMaterial::create(*color, false);
+                let mut material = EmissiveMaterial::create(*color, false, 0.0);
                 material.initialize(&context);
                 material
             }

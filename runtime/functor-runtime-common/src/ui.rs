@@ -997,7 +997,7 @@ in this frame; only the first declaration is rendered"
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, previous_fbo);
         }
-        scene_context.finish_render_target_write(&pass.target.id);
+        scene_context.finish_render_target_write(gl, &pass.target.id);
     }
 }
 

@@ -642,5 +642,5 @@ fn draw(
             }
         }
     }
-    scene.finish_render_target_write(&pass.target.id);
+    scene.finish_render_target_write(gl, &pass.target.id);
 }
