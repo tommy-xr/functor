@@ -121,6 +121,15 @@ async function scopeView(browser, width, height) {
     await repoField.fill(`${checkout}/nope`);
     await repoField.press("Enter");
     await expect(reason).toHaveText(`${checkout}/nope: it does not exist`);
+    // Reopened, its reason shows; closed by hand, Advanced stays closed.
+    await page.keyboard.press("Escape");
+    await toggle.click();
+    await expect(reason).toBeVisible();
+    await more();
+    await level("Isolated").check();
+    await level("Yours and the project's").check();
+    await expect(reason).toBeHidden();
+    await more();
     // Clicking away closes the panel, which saves what was typed.
     await repoField.fill(checkout);
     await page.locator(".titlebar").click();

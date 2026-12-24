@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AppState, ReviewSetting } from "./generated/protocol";
 import { useMenu } from "./menu";
 import { modelHint, reviewSetting } from "./review-model";
@@ -21,6 +21,13 @@ export function ReviewSettings({
   const setting = reviewSetting(state);
   const [model, setModel] = useState(setting.model ?? "");
   const [instructions, setInstructions] = useState(setting.instructions ?? "");
+  // Closing the panel removes a field without a blur: what was typed is saved.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const typed = { model: text(model), instructions: text(instructions) };
+    if (wasOpen.current && !open && (typed.model !== setting.model || typed.instructions !== setting.instructions)) save(typed);
+    wasOpen.current = open;
+  }, [open]);
   // The fields follow the saved setting each time the panel opens.
   useEffect(() => {
     setModel(setting.model ?? "");
@@ -49,12 +56,12 @@ export function ReviewSettings({
             <input type="checkbox" checked={setting.on} disabled={!online} onChange={(e) => save({ on: e.target.checked })} />
             Review each change separately
           </label>
-          <p className="review-help">A second agent, which cannot change anything, checks each change before you decide.</p>
+          <p className="review-help">Claude checks each change in the background and cannot edit it. You can decide without waiting.</p>
           <details className="review-more">
             <summary>Advanced</summary>
             <p className="review-help">
-              It writes the change's summary, evidence and things to note; off, the working agent's own report is shown. It is always
-              Claude (Codex reviews cannot be held read-only yet) and always runs isolated: it reads none of your setup or the project's.
+              It writes the change's summary, evidence and things to note; off, the working agent's own report is shown. It is Claude for every
+              task (Codex reviews cannot be held read-only yet) and always runs isolated: it reads none of your setup or the project's.
             </p>
             <label className="review-field">
               <span>Model</span>

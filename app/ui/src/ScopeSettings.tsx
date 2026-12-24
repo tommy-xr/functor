@@ -53,6 +53,11 @@ export function ScopeSettings({
     if (wasOpen.current && !open) saveRepo();
     wasOpen.current = open;
   }, [open]);
+  // A refused checkout's reason is under Advanced: shown when it comes, or the panel opens.
+  const more = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (open && functorRepoError) more.current!.open = true;
+  }, [open, functorRepoError]);
   // The field follows the saved checkout each time the panel opens, or it is saved.
   useEffect(() => setRepo(functorRepo ?? ""), [open, functorRepo]);
   return (
@@ -91,9 +96,9 @@ export function ScopeSettings({
           </fieldset>
           {!pickable && <p className="review-help scope-note">{KEPT_NOTE}</p>}
           {pickable && harness === "codex" && <p className="review-help scope-note">{CODEX_NOTE}</p>}
-          {/* Open on a refused checkout, whose reason is in it. */}
-          <details className="review-more" ref={(el) => void (el && functorRepoError && (el.open = true))}>
+          <details className="review-more" ref={more}>
             <summary>Advanced</summary>
+            <p className="review-help">{PROJECT_NOTE}</p>
             <label className="review-field">
               <span>New tasks in this project</span>
               <span className="switcher model-picker">
@@ -112,7 +117,6 @@ export function ScopeSettings({
                 <Icon name="chevron" />
               </span>
             </label>
-            <p className="review-help">{PROJECT_NOTE}</p>
             <p className="review-help">{LIMITS_NOTE}</p>
             <label className="review-field">
               <span>

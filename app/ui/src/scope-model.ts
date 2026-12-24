@@ -11,17 +11,17 @@ export const SCOPE_WORDS: Record<Scope, { name: string; short: string; help: str
   user_and_project: {
     name: "Yours and the project's",
     short: "Setup",
-    help: "Your instructions, skills and memory too, as in your terminal.",
+    help: "Your instructions, skills, memory and permissions too, as in your terminal.",
   },
   project: {
     name: "The project's only",
     short: "Project only",
-    help: "Leaves out your own instructions, skills and permissions.",
+    help: "Leaves out your own instructions, skills, memory, tools and permissions.",
   },
   isolated: {
     name: "Isolated",
     short: "Isolated",
-    help: "Only what the app tells it. Uses the fewest tokens.",
+    help: "None of your setup or the project's, permissions included. The fewest tokens.",
   },
 };
 
