@@ -1647,6 +1647,14 @@ impl Game for FunctorLangGame {
         self.recorder.program_revision()
     }
 
+    fn held_input(&self) -> functor_runtime_common::InputSnapshot {
+        self.recorder.held_input(&self.next)
+    }
+
+    fn set_releases(&mut self, releases: Vec<functor_runtime_common::RecordedInput>) {
+        self.recorder.set_releases(releases);
+    }
+
     fn current_scene_tts(&self) -> Option<f64> {
         self.recorder.current_scene_frame_tts()
     }

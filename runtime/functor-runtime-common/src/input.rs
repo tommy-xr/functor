@@ -285,6 +285,26 @@ impl InputEdges {
 }
 
 impl InputSnapshot {
+    /// Count `releases` among this step's edges.
+    pub fn add_releases(&mut self, releases: &[RecordedInput]) {
+        for release in releases {
+            match release {
+                RecordedInput::Key { code, .. } => {
+                    let key = Key::from_i32(*code).unwrap_or(Key::Unknown);
+                    if let Err(at) = self.released_keys.binary_search(&key) {
+                        self.released_keys.insert(at, key);
+                    }
+                }
+                RecordedInput::MouseButton { button, .. } => {
+                    if let Some(button) = MouseButton::from_i32(*button) {
+                        self.mouse.released.set(button, true);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Remove already-consumed edge fields while preserving continuously
     /// sampled levels and poses.
     pub fn clear_edges(&mut self) {
