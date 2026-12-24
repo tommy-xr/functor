@@ -108,7 +108,7 @@ fn app_compat_answers_the_apps_check_on_stdout_alone() {
     assert!(out.status.success());
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
     let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(answer["app_protocol"].as_u64() >= Some(1), "{answer}");
+    assert!(answer["app_protocol"].as_u64() >= Some(2), "{answer}");
     assert!(answer["version"].is_string(), "{answer}");
     assert!(answer["debug_protocol"].is_u64(), "{answer}");
     // Hidden from the help.
