@@ -582,5 +582,23 @@
     ],
     "inputScript": "crystal.script",
     "captureAtFrame": 100
+  },
+  {
+    "name": "liminal-office-spring",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "spring.script",
+    "captureAtFrame": 300
+  },
+  {
+    "name": "liminal-office-cave",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "cave.script",
+    "captureAtFrame": 300
   }
 ]

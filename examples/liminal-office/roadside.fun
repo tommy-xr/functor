@@ -40,7 +40,11 @@ let island = placedOf(kinds, Island.lift, IslandLayout.sites)
 let scattered = placedOf(Outbuildings.kinds, Island.lift, IslandLayout.outbuildings)
 // The two staircases (staircases.fun), out in the wild.
 let staircases = placedOf(Staircases.kinds, Island.lift, IslandLayout.staircases)
-let onIsland = List.flatten([island, scattered, staircases])
-// Those to draw, light and bump into from (x, z): a small one or a staircase only within `seen`.
+// The spring and the cave; and the boulders, too many for `J` (geology.fun).
+let formations = placedOf(Geology.kinds, Island.lift, IslandLayout.formations)
+let boulders = placedOf(Geology.piles, Island.lift, IslandLayout.boulders)
+let onIsland = List.flatten([island, scattered, staircases, formations])
+let lone = List.flatten([boulders, formations, staircases, scattered])
+// Those to draw, light and bump into from (x, z): only the sites from farther than `seen`.
 let seen = 300.0
-let nearTo = (x: float, z: float): List<Kit.Placed> => List.append(List.append(staircases, scattered) |> List.filter((s) => Math.hypot(s.at.x - x, s.at.z - z) < seen), island)
+let nearTo = (x: float, z: float): List<Kit.Placed> => List.append(lone |> List.filter((s) => Math.hypot(s.at.x - x, s.at.z - z) < seen), island)

@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, the warehouse, on the island the small buildings and the two staircases, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, the warehouse, on the island the small buildings, the two staircases, the spring and the cave, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -604,8 +604,24 @@ hall, carpeted, in among the firs: its lamp is lit, there's a light on in the
 cupboard under it, and a pair of slippers on the landing faces the drop. The
 other is concrete, four flights and 12.6 m up off an open hill, to a doormat, a
 doorbell and a porch light. You can climb both, and walk off the end.
-`island.mjs` places them after everything else (`STAIRS`), each climbing the way
+`island.mjs` places them after the small buildings (`STAIRS`), each climbing the way
 the land falls. `J` goes to them after the small buildings.
+
+### Geology
+
+`geology.fun` is what the ground itself has done, or somebody has done with it. A
+blue spring, lit from underneath, has laid its banks down in steps inside a ring of
+hoodoos; it has a swimming pool's ladder, and there's a towel by it, folded. A cave
+bends out of sight and ends at a front door, its light on, seven papers on the mat's
+far side; the mailbox is out by the way in, its flag up. And 22 lots of boulders
+stand in the open, big enough to get behind. Most lie as they fell. Some are stacked,
+set out by size, or laid across two others, and two are as tall as you.
+
+The terrain can't be cut, so the spring stands on it, its floor under half a metre
+down, and only its colour is deep: 26 rings, pale to nearly black, with the
+poolrooms' ripples sliding over them. You can walk up to its lip, and all the way in
+to the door. `island.mjs` places them last (`FORMATIONS`, `BOULDERS`), on level open
+ground. `J` goes to the spring and the cave after the staircases.
 
 ### The sky
 

@@ -518,6 +518,35 @@ let staircases = [
   { name: "island-hall", kind: "hall", x: -186.763, y: 15.108, z: 791.893, yaw: 351.235 },
   { name: "island-climb", kind: "climb", x: 428.661, y: 28.53, z: 353.654, yaw: 27.123 },
 ]
+// The spring, the cave and the boulders (geology.fun), each on the highest ground under it.
+let formations = [
+  { name: "island-spring", kind: "spring", x: -256.644, y: 15.394, z: 693.815, yaw: 167.589 },
+  { name: "island-cave", kind: "cave", x: -145.045, y: 14.566, z: 863.627, yaw: 261.372 },
+]
+let boulders = [
+  { name: "island-jumble-0", kind: "jumble", x: -482.548, y: 17.868, z: 560.964, yaw: 276.562 },
+  { name: "island-stack-0", kind: "stack", x: -561.258, y: 24.583, z: 547.375, yaw: 24.128 },
+  { name: "island-split-0", kind: "split", x: 331.338, y: 52.736, z: 773.672, yaw: 42.825 },
+  { name: "island-jumble-1", kind: "jumble", x: -409.754, y: 17.975, z: 532.523, yaw: 46.6 },
+  { name: "island-perched-0", kind: "perched", x: 350.652, y: 22.611, z: 291.611, yaw: 341.5 },
+  { name: "island-jumble-2", kind: "jumble", x: -400.473, y: 17.303, z: 722.65, yaw: 324.643 },
+  { name: "island-someone-0", kind: "someone", x: 381.772, y: 43.533, z: 676.994, yaw: 306.539 },
+  { name: "island-split-1", kind: "split", x: 159.255, y: 18.553, z: 188.943, yaw: 125.962 },
+  { name: "island-table-0", kind: "table", x: 77.851, y: 17.953, z: 213.664, yaw: 196.771 },
+  { name: "island-jumble-3", kind: "jumble", x: -220.124, y: 17.886, z: 58.146, yaw: 84.411 },
+  { name: "island-stack-1", kind: "stack", x: 92.594, y: 17.718, z: 134.348, yaw: 247.495 },
+  { name: "island-jumble-4", kind: "jumble", x: 411.529, y: 25.679, z: 385.583, yaw: 286.069 },
+  { name: "island-line-0", kind: "line", x: -568.074, y: 29.551, z: 668.234, yaw: 208.062 },
+  { name: "island-split-2", kind: "split", x: 237.637, y: 18.447, z: 117.243, yaw: 1.65 },
+  { name: "island-perched-1", kind: "perched", x: 217.631, y: 17.519, z: 42.671, yaw: 266.488 },
+  { name: "island-jumble-5", kind: "jumble", x: 202.725, y: 16.33, z: -59.391, yaw: 171.945 },
+  { name: "island-someone-1", kind: "someone", x: 436.46, y: 32.682, z: 477.058, yaw: 192.739 },
+  { name: "island-split-3", kind: "split", x: -66.754, y: 16.723, z: 190.866, yaw: 48.645 },
+  { name: "island-jumble-6", kind: "jumble", x: -13.98, y: 13.915, z: -212.802, yaw: 163.185 },
+  { name: "island-stack-2", kind: "stack", x: 275.976, y: 19.653, z: 284.837, yaw: 197.384 },
+  { name: "island-table-1", kind: "table", x: 202.792, y: 18.111, z: 253.955, yaw: 119.047 },
+  { name: "island-jumble-7", kind: "jumble", x: 457.019, y: 16.562, z: 87.381, yaw: 73.233 },
+]
 let light = {
   day: { ambient: { r: 0.7, g: 0.72, b: 0.78 }, sun: { r: 1.0, g: 0.94, b: 0.82 }, intensity: 1.5, direction: { x: 0.42, y: -0.87, z: 0.27 } },
   night: { ambient: { r: 0.09, g: 0.08, b: 0.14 }, sun: { r: 0.35, g: 0.38, b: 0.55 }, intensity: 0.6, direction: { x: 0.3, y: -0.8, z: 0.5 } },

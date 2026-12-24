@@ -11,7 +11,7 @@ let grey = Kit.grey
 // A skin through `rings`, closed at its last ring, and at its first if
 // `both`. Each ring has as many points, turning counterclockwise as seen from
 // the last ring's side.
-let skin = (both: bool, rings: List<List<Vec3.t>>): Scene.t =>
+let capped = (low: bool, high: bool, rings: List<List<Vec3.t>>): Scene.t =>
   let n = rings |> List.head |> Option.map((r) => List.length(r)) |> Option.defaultValue(0.0) in
   let last = (List.length(rings) - 1.0) * n in
   // `Mesh` is z up; its scene turns that to y up.
@@ -19,7 +19,8 @@ let skin = (both: bool, rings: List<List<Vec3.t>>): Scene.t =>
   let around = (k: float) => Math.mod(k + 1.0, n) in
   let sides = List.range(List.length(rings) - 1.0) |> List.concatMap((i) => List.range(n) |> List.map((k) =>
     [i * n + k, i * n + around(k), (i + 1.0) * n + around(k), (i + 1.0) * n + k])) in
-  Mesh.fromPolygons(positions, List.flatten([sides, [List.range(n) |> List.map((k) => last + k)], if both then [List.range(n) |> List.reverse] else []])) |> Mesh.toScene
+  Mesh.fromPolygons(positions, List.flatten([sides, if high then [List.range(n) |> List.map((k) => last + k)] else [], if low then [List.range(n) |> List.reverse] else []])) |> Mesh.toScene
+let skin = (both: bool, rings: List<List<Vec3.t>>): Scene.t => capped(both, true, rings)
 let loft = (rings: List<List<Vec3.t>>): Scene.t => skin(true, rings)
 
 // The body's section at z: a sill at `low`, a waist, and shoulders at `belt`.

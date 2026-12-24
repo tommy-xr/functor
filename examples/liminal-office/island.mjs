@@ -839,52 +839,75 @@ const placeSmalls = (props, parks, pylons, roads) => {
   if (placed.length !== SMALLS.length) throw new Error(`placed ${placed.length} of ${SMALLS.length} small buildings: loosen the relief`);
   return placed;
 };
-// ---- The two staircases --------------------------------------------------------------
+// ---- Lone things ---------------------------------------------------------------------
 //
-// staircases.fun's, after all else: each on the best of many spots, a walk from a
-// road. The ground is level from before its plot to its foot (`level`) and may fall
-// away behind it, not rise. No tree stands within 5 m of `clear`: its way in, and `J`'s view.
+// The two staircases (staircases.fun), the spring, the cave and the boulders
+// (geology.fun), after all else: each on the best of many spots. The ground is within
+// `flat` of level from before its plot to `level` and may fall away `drop` behind that,
+// not rise. No tree stands within 5 m of `clear`: its way in, and `J`'s view.
+const openness = (p) => ringOf(p, 40).reduce((sum, h) => sum - Math.abs(h - p.y), 0) / 16;
 const STAIRS = [
   // In among the trees: the more round it the better.
-  { kind: "hall", size: "hallSize", level: -2.4, clear: [[0, -4], [0, -8], [3.2, -6]], drop: 0.7, road: [40, 120], trees: 1.6, score: (p, trees) => trees.filter((t) => Math.hypot(t.x - p.x, t.z - p.z) < 18).length },
+  { kind: "hall", level: -2.4, clear: [[0, -4], [0, -8], [3.2, -6]], drop: 0.7, road: [40, 120], trees: 1.6, score: (p, trees) => trees.filter((t) => Math.hypot(t.x - p.x, t.z - p.z) < 18).length },
   // In the open, where the land falls away.
-  { kind: "climb", size: "climbSize", level: -13.6, clear: [], drop: 2.6, road: [40, 170], trees: 9, score: (p) => p.y - ringOf(p, 70).reduce((sum, h) => sum + h, 0) / 16 },
+  { kind: "climb", level: -13.6, clear: [], drop: 2.6, road: [40, 170], trees: 9, score: (p) => p.y - ringOf(p, 70).reduce((sum, h) => sum + h, 0) / 16 },
 ];
+const FORMATIONS = [
+  { kind: "spring", level: 17.5, flat: 2.0, clear: [[0, -22]], drop: 2.3, road: [35, 200], trees: 4, score: openness },
+  { kind: "cave", level: 12, flat: 1.6, clear: [[0, -16], [0, -20]], drop: 1.8, road: [35, 200], trees: 3, score: openness },
+];
+// The boulders: `w` their plot's side, and most of them as they'd fall.
+const PILES = { jumble: 7, split: 6, perched: 5, stack: 4, table: 5, line: 8, someone: 3 };
+const BOULDERS = ["jumble", "stack", "split", "jumble", "perched", "jumble", "someone", "split", "table", "jumble", "stack", "jumble", "line", "split", "perched", "jumble", "someone", "split", "jumble", "stack", "table", "jumble"];
 const ringOf = (p, r) => Array.from({ length: 16 }, (_, k) => ground(p.x + r * Math.cos((k * Math.PI) / 8), p.z + r * Math.sin((k * Math.PI) / 8)));
 // The way the ground falls at (x, z), as a yaw: a staircase climbs out over it.
 const downhill = (x, z) => ((Math.atan2(ground(x - 4, z) - ground(x + 4, z), ground(x, z - 4) - ground(x, z + 4)) * 180) / Math.PI + 360) % 360;
-const placeStairs = (props, parks, pylons, roads, smalls) => {
-  const text = source("staircases.fun");
-  const plots = [...parks.sites, ...parks.parks, ...smalls];
+// `specs` in turn, each `gap` from the others and `clearOf` off every other plot: `tries` spots each, from id `first`.
+const placeLone = (specs, { first, gap, clearOf, plots, tries }, props, pylons, roads) => {
   // (`fromPaving` only looks nearby.)
   const off = (x, z) => Math.min(...roads.flatMap((r) => r.ps.map(([px, , pz]) => Math.hypot(px - x, pz - z))));
   const placed = [];
-  STAIRS.forEach((kind, n) => {
-    const { w, d } = fields(line(text, new RegExp(`^let ${kind.size}: Kit.Plot = \\{(.*)\\}$`, "m")));
+  specs.forEach((kind, n) => {
+    const { w, d } = kind;
     let best = null;
-    for (let k = 0; k < 20000; k += 1) {
-      const id = 700000 + 20000 * n + k;
+    for (let k = 0; k < tries; k += 1) {
+      const id = first + tries * n + k;
       const [x, z] = candidate(id, { from: 150, to: 900 });
-      const p = { kind: kind.kind, name: `island-${kind.kind}`, x, z, yaw: downhill(x, z), w, d };
+      if (inland(x, z) < 50 || !apart(placed, x, z, gap)) continue;
       const far = off(x, z);
-      if (far < kind.road[0] || far > kind.road[1] || inland(x, z) < 50 || !apart(placed, x, z, 200)) continue;
-      if (!plots.every((q) => outside(q, x, z) >= 45 + d / 2) || !pylons.every((t) => outside(p, t.x, t.z) >= TOWER)) continue;
+      if (far < kind.road[0] || far > kind.road[1]) continue;
+      const p = { kind: kind.kind, name: `island-${kind.kind}${kind.many ? `-${placed.filter((q) => q.kind === kind.kind).length}` : ""}`, x, z, yaw: downhill(x, z), w, d };
+      if (!plots.every((q) => outside(q, x, z) >= clearOf + d / 2) || !pylons.every((t) => outside(p, t.x, t.z) >= TOWER)) continue;
       if (!E2E_SPOTS.every(([sx, sz]) => outside(p, sx - CENTRE.x, sz - CENTRE.z) >= 40)) continue;
       if (!props.trees.every((t) => outside(p, t.x, t.z) >= kind.trees) || !props.rocks.every((t) => outside(p, t.x, t.z) >= 3)) continue;
       const at = (lx, lz) => turn(p.yaw, lx, lz).map((v, k) => v + (k ? z : x));
       if (!kind.clear.map(([lx, lz]) => at(lx, lz)).every(([cx, cz]) => apart(props.trees, cx, cz, 5))) continue;
+      // Its corners, edges and middle first: most spots are too steep.
+      const rough = [-0.5, 0, 0.5].flatMap((j) => [-0.5, 0, 0.5].map((i) => ground(...at(i * w, j * d))));
+      if (Math.max(...rough) - Math.min(...rough) > kind.drop + 0.02) continue;
       const { inner } = smallSamples(p);
       const long = kind.level + d / 2 + 1;
       const foot = steps(long).flatMap((lz) => steps(w).map((lx) => ground(...at(lx, lz + kind.level - long / 2))));
       p.y = Math.max(...foot);
-      if (p.y - Math.min(...foot) > 0.2 || !inner.every(([ix, iz]) => p.y - ground(ix, iz) > -0.02 && p.y - ground(ix, iz) < kind.drop)) continue;
+      if (p.y - Math.min(...foot) > (kind.flat ?? 0.2) || !inner.every(([ix, iz]) => p.y - ground(ix, iz) > -0.02 && p.y - ground(ix, iz) < kind.drop)) continue;
       p.score = kind.score(p, props.trees);
       if (!best || p.score > best.score) best = p;
     }
-    if (!best) throw new Error(`nowhere for the ${kind.kind} staircase: loosen its road or drop`);
+    if (!best) throw new Error(`nowhere for ${kind.kind} (${n}): loosen its road or drop`);
     placed.push(best);
   });
   return placed;
+};
+const placeWild = (props, parks, pylons, roads, smalls) => {
+  const sized = (file) => (kind) => ({ ...fields(line(source(file), new RegExp(`^let ${kind.kind}Size: Kit.Plot = \\{(.*)\\}$`, "m"))), ...kind });
+  const plots = [...parks.sites, ...parks.parks, ...smalls];
+  const place = (specs, where) => placeLone(specs, where, props, pylons, roads);
+  const stairs = place(STAIRS.map(sized("staircases.fun")), { first: 700000, tries: 20000, gap: 200, clearOf: 45, plots });
+  const formations = place(FORMATIONS.map(sized("geology.fun")), { first: 760000, tries: 20000, gap: 200, clearOf: 45, plots: [...plots, ...stairs] });
+  // Anywhere open, the highest of a few spots.
+  const boulders = place(BOULDERS.map((kind) => ({ kind, many: true, w: PILES[kind], d: PILES[kind], level: PILES[kind] / 2, flat: 0.5, drop: 0.6, clear: [], road: [14, 160], trees: 5, score: (p) => p.y })),
+    { first: 820000, tries: 300, gap: 70, clearOf: 18, plots: [...plots, ...stairs, ...formations] });
+  return { stairs, formations, boulders };
 };
 // islandLayout.fun's, back in the terrain's space.
 const committedRoads = () => {
@@ -1172,7 +1195,7 @@ const main = () => {
   // The roads may have moved the ground by one a hair.
   for (const p of [...props.trees, ...props.rocks]) p.y = ground(p.x, p.z);
   const smalls = placeSmalls(props, parks, power.pylons, roads);
-  const stairs = placeStairs(props, parks, power.pylons, roads, smalls);
+  const { stairs, formations, boulders } = placeWild(props, parks, power.pylons, roads, smalls);
   generate();
   const s = survey();
   checkProps(props);
@@ -1269,6 +1292,13 @@ ${smalls.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CE
 // The two staircases (staircases.fun), \`y\` the ground at each one's foot.
 let staircases = [
 ${stairs.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)} },`).join("\n")}
+]
+// The spring, the cave and the boulders (geology.fun), each on the highest ground under it.
+let formations = [
+${formations.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)} },`).join("\n")}
+]
+let boulders = [
+${boulders.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)} },`).join("\n")}
 ]
 let light = {
 ${["day", "night"].map((k) => {

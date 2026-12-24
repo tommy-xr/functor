@@ -31,8 +31,8 @@ expect Staircases.kinds |> List.all((e) => let (_, k) = e in
   (k.solids |> List.map(RoadsideTests.upright) |> List.all((b) => Math.abs(b.x) + b.w / 2.0 <= k.size.w / 2.0 && Math.abs(b.z) + b.d / 2.0 <= k.size.d / 2.0))
   && (k.lights |> List.all((l) => Math.abs(l.x) < k.size.w / 2.0 && Math.abs(l.z) < k.size.d / 2.0)) && List.length(k.lights) <= 2.0
   && Model.inspect(k.still).triangles < 15000.0 && (let (x, z, _, _) = k.view in not RoadsideTests.blocked(k, x, z)))
-// You see them from 250 m off; J goes to the sites first, and to them last.
+// You see them from 250 m off; J goes to the sites first, and to them after the small buildings.
 expect Roadside.staircases |> List.all((s) => Roadside.nearTo(s.at.x + 250.0, s.at.z) |> List.any((o) => o.at.name == s.at.name))
 let names = (sites: List<Kit.Placed>): List<string> => sites |> List.map((s) => s.at.name)
 expect (names(Roadside.onIsland) |> List.take(List.length(Roadside.island))) == names(Roadside.island)
-expect (names(Roadside.onIsland) |> List.reverse |> List.take(2.0) |> List.reverse) == names(Roadside.staircases)
+expect (names(Roadside.onIsland) |> List.drop(List.length(Roadside.island) + List.length(Roadside.scattered)) |> List.take(2.0)) == names(Roadside.staircases)
