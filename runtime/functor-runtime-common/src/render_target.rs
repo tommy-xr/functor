@@ -6,6 +6,10 @@ use crate::scene3d::{Scene3D, SceneObject};
 
 pub const DEFAULT_RENDER_TARGET_SIZE: u32 = 512;
 
+/// Added to the mip level a screen samples: half a level sharper, which keeps
+/// text crisp and most of the mips' steadiness.
+pub(crate) const MIP_BIAS: f32 = -0.5;
+
 /// Frames a changed retained pass may be put off before it renders anyway.
 pub const RETAINED_MAX_WAIT: u64 = 2;
 
@@ -49,10 +53,9 @@ impl RenderTargetDescriptor {
 /// sample the *read* texture while the pass writes the other one, then the
 /// pair swaps — so a scene that samples its own target (a monitor visible to
 /// its own camera) sees last frame's image instead of a GL feedback loop. The
-/// texture recipe follows `ShadowMap::new` (single declared mip level for
-/// macOS completeness), but sRGB (this is color — writes hardware-encode,
-/// reads hardware-decode; see `crate::color_space`) and with LINEAR filtering
-/// — an albedo, not a depth map.
+/// textures are sRGB (this is color — writes hardware-encode, reads
+/// hardware-decode; see `crate::color_space`) and mipmapped: a pane of text
+/// seen small or at a slant shimmers without.
 pub struct RenderTargetBuffers {
     fbos: [glow::Framebuffer; 2],
     textures: [glow::Texture; 2],
@@ -221,15 +224,13 @@ impl RenderTargetBuffers {
                 gl.tex_parameter_i32(
                     glow::TEXTURE_2D,
                     glow::TEXTURE_MIN_FILTER,
-                    glow::LINEAR as i32,
+                    glow::LINEAR_MIPMAP_LINEAR as i32,
                 );
                 gl.tex_parameter_i32(
                     glow::TEXTURE_2D,
                     glow::TEXTURE_MAG_FILTER,
                     glow::LINEAR as i32,
                 );
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_BASE_LEVEL, 0);
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, 0);
                 gl.tex_parameter_i32(
                     glow::TEXTURE_2D,
                     glow::TEXTURE_WRAP_S,
@@ -269,6 +270,7 @@ impl RenderTargetBuffers {
                 crate::color_space::set_srgb_write(gl, true);
                 gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
                 crate::color_space::set_srgb_write(gl, false);
+                crate::texture::build_mips(gl, crate::texture::DEFAULT_ANISOTROPY);
 
                 fbos[i] = Some(fbo);
                 textures[i] = Some(texture);
@@ -301,9 +303,15 @@ impl RenderTargetBuffers {
         self.fbos[1 - self.read_index]
     }
 
-    /// Publish the just-written buffer: subsequent reads sample it.
-    pub fn swap(&mut self) {
+    /// Publish the just-written buffer, its mips made from it: subsequent
+    /// reads sample it.
+    pub fn publish(&mut self, gl: &glow::Context) {
         self.read_index = 1 - self.read_index;
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.read_texture()));
+            gl.generate_mipmap(glow::TEXTURE_2D);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+        }
     }
 
     /// Free the GL objects (used when a target is recreated at a new size).

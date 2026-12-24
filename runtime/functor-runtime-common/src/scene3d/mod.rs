@@ -2024,9 +2024,9 @@ frame: correct, but each bind re-uploads (atlas {})",
     }
 
     /// Publish a finished target pass: readers now sample the new image.
-    pub fn finish_render_target_write(&self, id: &str) {
+    pub fn finish_render_target_write(&self, gl: &glow::Context, id: &str) {
         if let Some(buffers) = self.render_targets.borrow_mut().get_mut(id) {
-            buffers.swap();
+            buffers.publish(gl);
         }
     }
 
