@@ -336,6 +336,9 @@ pub enum LayoutOp {
     Restore,
     /// Closes every tab the agent opened ([`AgentLayout::tabs`]).
     CloseAgentTabs,
+    /// Keeps the views as the agent arranged them: nothing to restore, and
+    /// its tabs are the user's.
+    KeepAgentViews,
     /// "Let the agent arrange views" on or off.
     AgentArranges {
         on: bool,
@@ -538,6 +541,11 @@ impl Layout {
                     self.agent.tabs.clear();
                     self.agent.restore_run = None;
                 }
+            }
+            LayoutOp::KeepAgentViews => {
+                self.agent.restore = None;
+                self.agent.restore_run = None;
+                self.agent.tabs.clear();
             }
             LayoutOp::CloseAgentTabs => {
                 for view in std::mem::take(&mut self.agent.tabs) {
@@ -2269,6 +2277,20 @@ mod tests {
         ));
         assert!(apply(&mut l, LayoutOp::ClosePane { pane: 3 }) || l.panes().len() == 1);
         assert_eq!(l.agent.restore, None, "{}", crate::print_layout(&l));
+    }
+
+    #[test]
+    fn keeping_the_agents_views_leaves_the_layout_and_nothing_to_restore() {
+        let mut l = layout(pane(1, &[file("a.fun")], 0), 1);
+        agent(&mut l, file("b.fun"), false);
+        let shown = crate::print_layout(&l);
+        assert!(apply(&mut l, LayoutOp::KeepAgentViews));
+        assert_eq!(crate::print_layout(&l), shown);
+        assert_eq!(l.agent, AgentLayout::default());
+        // The run's next change can be restored to what was kept.
+        let kept = l.clone();
+        agent(&mut l, file("c.fun"), false);
+        assert_eq!(l.agent.restore.as_deref(), Some(&kept));
     }
 
     #[test]

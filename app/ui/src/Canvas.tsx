@@ -230,8 +230,8 @@ function useStackedReport(main: RefObject<HTMLElement | null>, online: boolean, 
 
 /**
  * Shown while the agent has arranged views: "Restore my layout" (back to
- * before its first change) and "Close agent tabs". It floats, so it never
- * moves what the user is reading.
+ * before its first change), "Close agent tabs", and × to keep them. It
+ * floats, so it never moves what the user is reading.
  */
 function AgentBar({ ctx, restorable }: { ctx: Ctx; restorable: boolean }) {
   const keep = (e: { preventDefault: () => void }) => e.preventDefault();
@@ -249,6 +249,17 @@ function AgentBar({ ctx, restorable }: { ctx: Ctx; restorable: boolean }) {
           Close agent tabs
         </button>
       )}
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Keep these views"
+        title="Keep these views"
+        disabled={!ctx.online}
+        onMouseDown={keep}
+        onClick={() => ctx.op({ type: "keep_agent_views" })}
+      >
+        <Icon name="cross" />
+      </button>
     </div>
   );
 }
@@ -1202,12 +1213,19 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
   const [picking, setPicking] = useState(false);
   const focused = { kind: "focused" } as const;
   const runOn = runOnChoices(state);
+  // The game's pane, popped out: starting it here would show nothing.
+  const away = windowPanes(ctx.layout).find((p) => p.tabs.some((t) => t.kind === "game"));
   return (
     <div className="placeholder empty-canvas">
-      <p>Nothing open</p>
+      <p>{away ? "The game is in another window" : "Nothing open"}</p>
       <div className="empty-actions">
+        {away && (
+          <button type="button" className="button button-primary" disabled={!online} onClick={() => op({ type: "dock", window: away.id })}>
+            Bring it back
+          </button>
+        )}
         {/* In Mini or its own window the game has its own Start game. */}
-        {tabbed(ctx.placement) && (
+        {!away && tabbed(ctx.placement) && (
           <button
             type="button"
             className={`button${runOn.length ? "" : " button-primary"}`}

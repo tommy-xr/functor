@@ -1,6 +1,6 @@
 // The agent cards (D34), end to end against the fake agent: one Claude run
 // walks through thinking, working (two calls at once), waiting on a question,
-// a refused command (red until the next message) and done, in the dock and
+// a refused command (red until the run ends well) and done, in the dock and
 // the Tasks pane's strip; then a change waiting for review, a failed run and
 // a Codex run side by side. A card opens its task; nothing moves while
 // nothing runs, nor under reduced motion. Runs at 1440×900 and 700×900.
@@ -106,16 +106,18 @@ async function agentsView(browser, width, height) {
 
     await expect(bubble.locator(".agent-line")).toHaveText("running curl functor.games", PHASE);
     await expect(bubble).not.toHaveClass(/agent-bubble-error/);
-    // Refused: red, and it stays.
+    // Refused: red while it runs.
     await expect(bubble).toHaveClass(/agent-bubble-error/, PHASE);
-    await expect(bubble).toHaveText("Claude requested permissions to use Bas…");
+    await expect(bubble).toHaveText("not allowed: running curl functor.games");
     await expect(stance).toHaveText("Thinking");
     // A warning does not blink.
     expect(await motion(card)).toBe("none");
     await still("error");
 
+    // It ended well without the command: nothing is left to approve.
     await expect(stance).toHaveText("Done", PHASE);
-    await expect(bubble).toHaveClass(/agent-bubble-error/);
+    await expect(bubble).toHaveText("done");
+    await expect(bubble).not.toHaveClass(/agent-bubble-error/);
     // Done leaves the strip; the dock keeps the current task's card.
     await expect(stripCard(LIVE)).toHaveCount(0);
     expect(await motion(card)).toBe("none");

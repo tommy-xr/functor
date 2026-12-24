@@ -1470,12 +1470,6 @@ blockquote {
   opacity: 0.6;
 }
 
-.np-preview {
-  height: 64px;
-  border-radius: var(--radius-l) var(--radius-l) 0 0;
-  background: var(--sunk);
-}
-
 .np-card-text {
   display: flex;
   flex-direction: column;
@@ -3468,17 +3462,28 @@ blockquote {
   position: absolute;
   z-index: 2;
   left: 18px;
-  bottom: 18px;
+  /* Clear of a game pane's transport bar. */
+  bottom: 84px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 12px;
+  padding: 2px 4px 2px 12px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface-2);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
   font-size: 12px;
   color: var(--muted);
+}
+
+.agent-bar .icon-button {
+  width: 32px;
+  height: 32px;
+}
+
+.agent-bar .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .agent-bar .agent-dot {

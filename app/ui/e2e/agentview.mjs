@@ -207,6 +207,11 @@ async function readingPlace(browser) {
     await expect(page.getByTestId("code-mark")).toHaveAttribute("data-lines", "2-3");
     expect(await scroller.evaluate((el) => el.scrollTop)).toBe(300);
     expect(await tab.evaluate((el) => document.activeElement === el)).toBe(true);
+    // Kept: the bar goes, the views stay.
+    const kept = await tabs(page);
+    await page.getByRole("button", { name: "Keep these views" }).click();
+    await expect(page.getByTestId("agent-bar")).toHaveCount(0);
+    expect(await tabs(page)).toEqual(kept);
     expect(errors, "console errors (reading)").toEqual([]);
     console.log("ok: agent views keep the reader's place");
   } finally {
