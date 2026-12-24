@@ -530,6 +530,15 @@
     "captureAtFrame": 144
   },
   {
+    "name": "liminal-office-warehouse",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "warehouse.script",
+    "captureAtFrame": 150
+  },
+  {
     "name": "liminal-office-stairs-hall",
     "debugRender": null,
     "targets": [
@@ -554,7 +563,7 @@
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 152
+    "captureAtFrame": 158
   },
   {
     "name": "liminal-office-plaza-night",

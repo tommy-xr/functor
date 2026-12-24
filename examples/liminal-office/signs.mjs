@@ -59,7 +59,7 @@ const LETTERS = {
 };
 // Seven segments, all of a nought but the middle bar.
 const NOUGHT = [[[0.4, 0], [3.6, 0]], [[4, 0.4], [4, 2.6]], [[4, 3.4], [4, 5.6]], [[0.4, 6], [3.6, 6]], [[0, 3.4], [0, 5.6]], [[0, 0.4], [0, 2.6]]];
-const toSegment = (x, y, [ax, ay], [bx, by]) => {
+export const toSegment = (x, y, [ax, ay], [bx, by]) => {
   const [dx, dy] = [bx - ax, by - ay];
   const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1));
   return Math.hypot(x - ax - t * dx, y - ay - t * dy);

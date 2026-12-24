@@ -1,4 +1,4 @@
-# The island (I), then J 42 times: the staircase out of a hall at midnight.
+# The island (I), then J 43 times: the staircase out of a hall at midnight.
 # The golden captures frame 300, its maps streamed in and the walker landed.
 2 i down
 4 i up
@@ -86,3 +86,5 @@
 168 j up
 170 j down
 172 j up
+174 j down
+176 j up

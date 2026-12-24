@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, on the island the small buildings and the two staircases, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, the warehouse, on the island the small buildings and the two staircases, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
@@ -515,6 +515,11 @@ trolley nearer each time. The fourth time, one door is open.
 telescopes along the rail all face the land, and the board at the gate counts tonight's
 sightings: no ships, and you. You can climb to the lamp. It goes round, but each time it
 stops on the pier. In the park town, where there's no sea, its feet are in the ground.
+`warehouse.fun` is a removals firm's. One bay is stacked with crates and containers, a
+crate swinging on the crane: somebody's whole house, its rooms stencilled on the crates.
+A fall of them shuts the aisle, so the way on is round; from the catwalks you look down on
+both bays. The other is empty but for the last crate, stood open under a lamp. Its lid says YOU, and its
+padding is cut to fit.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
@@ -549,6 +554,7 @@ node examples/liminal-office/hospital.mjs
 node examples/liminal-office/school.mjs
 node examples/liminal-office/hotel.mjs
 node examples/liminal-office/lighthouse.mjs
+node examples/liminal-office/warehouse.mjs
 node examples/liminal-office/pylons.mjs
 ```
 

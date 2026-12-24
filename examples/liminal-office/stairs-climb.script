@@ -1,4 +1,4 @@
-# The island (I), then J 43 times: the concrete staircase at midnight.
+# The island (I), then J 44 times: the concrete staircase at midnight.
 # The golden captures frame 300, its maps streamed in and the walker landed.
 2 i down
 4 i up
@@ -88,3 +88,5 @@
 172 j up
 174 j down
 176 j up
+178 j down
+180 j up
