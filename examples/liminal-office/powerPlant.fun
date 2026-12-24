@@ -178,9 +178,27 @@ let homeScene: Scene.t = Scene.group([
   Kit.painted(c(0.40, 0.14, 0.15), [-0.42, -0.30] |> List.map((x) => inRoom(Kit.box(home.x + x, 0.03, 21.32, 0.095, 0.05, 0.27)))),
 ])
 
+// ---- On its walls ----------------------------------------------------------------------------------
+
+let lined = hall.x - 0.06
+let upTo = Fittings.mapped(List.map(inRoom))
+// Between the ribs down a side: air, sockets by the pool, and panels by the way in.
+let down = (w: Fittings.Wall, s: float): Fittings.Parts => Fittings.on(w, List.flatten([
+  [Fittings.panel(s * -12.3, 0.9, 6.0), Fittings.grille(s * -7.0, 4.5, 1.8, 0.8), upTo(Fittings.extinguisher(s * -1.6)), upTo(Fittings.alarm(s * -1.2))],
+  [-0.6, 5.8, 12.2, 18.6] |> List.map((z) => Fittings.grille(s * z, 5.4, 1.8, 0.8)), [0.4, 6.6, 17.4] |> List.map((z) => Fittings.outlet(s * z, deck + 0.4))]))
+let fittings: Fittings.Parts = Fittings.all([
+  down(Fittings.facingWest(lined), 1.0), down(Fittings.facingEast(0.0 - lined), -1.0),
+  Fittings.all(sides |> List.map((s) => Fittings.duct(0.7, hall.h, v(10.6 * s, 9.65, hall.z0 + 0.06), v(10.6 * s, 9.65, hall.z1 - 0.06)))),
+  Fittings.on(Fittings.facingNorth(hall.z0 + 0.06), [Fittings.switch(2.1, 1.3), Fittings.alarm(2.5), Fittings.extinguisher(3.1)]),
+  // The set is plugged into the controls.
+  Fittings.on(Fittings.facingSouth(boardZ - 0.85), [Fittings.outlet(-0.95, deck + 0.30)]),
+  { Fittings.none with dark: Rounds.run(0.016, [v(set.x + 0.5, deck + 0.20, set.z + 0.23), v(set.x + 0.62, deck + 0.03, set.z + 0.28), v(0.95, deck + 0.03, boardZ - 0.93), v(0.95, deck + 0.29, boardZ - 0.87)]) },
+  Fittings.on(Fittings.facingEast(hall.x + thick), [Fittings.downpipe(12.0, top), Fittings.downpipe(-23.0, top), Fittings.grille(4.0, 4.0, 2.4, 1.2)]),
+  Fittings.on(Fittings.facingWest(0.0 - hall.x - thick), [Fittings.downpipe(-12.0, top), Fittings.downpipe(23.0, top), Fittings.grille(-4.0, 4.0, 2.4, 1.2)])])
+
 // ---- The site --------------------------------------------------------------------------------------------
 
-let still: Model.t = Model.fromScene(Scene.group([hallScene, towerScene, bathScene, poolsideScene, lockerScene, controlScene, homeScene,
+let still: Model.t = Model.fromScene(Scene.group([hallScene, towerScene, bathScene, poolsideScene, lockerScene, controlScene, homeScene, Fittings.scene(fittings),
   Kit.clad(Finishes.tiles, c(0.40, 0.46, 0.46), [Kit.box(0.0, 0.0, (hall.z0 + edge) / 2.0, 2.0 * hall.x, apron + 0.02, edge - hall.z0)])]))
 let marks: Scene.t = Scene.group([
   Kit.clad(Finishes.asphalt, grey(0.36), yard),

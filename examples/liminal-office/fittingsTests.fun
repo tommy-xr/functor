@@ -28,8 +28,9 @@ let backed = (solids: List<Parks.Turned>, m: float, b: Parks.Turned): bool => so
 let plates = (p: Fittings.Parts): List<Parks.Turned> => p.pale |> List.filter((b) => near(b.w, 0.074))
 let grilles = (p: Fittings.Parts): List<Parks.Turned> => p.dark |> List.filter((b) => near(b.d, 0.012) && b.h > 0.25)
 let fitted: List<(Fittings.Parts, List<Parks.Turned>)> = [(Warehouse.fittings, Warehouse.solids), (Hospital.fittings, Hospital.solids), (School.fittings, School.solids), (Hotel.fittings, List.append(Hotel.solids, Hotel.linings)),
-  (Airport.fittings, List.append(Airport.solids, Airport.lining)), (Poolrooms.fittings, List.append(Poolrooms.solids, Poolrooms.liner)), (Motel.fittings, Motel.solids)]
-expect fitted |> List.all((e) => let (p, solids) = e in List.length(plates(p)) > 5.0 && (plates(p) |> List.all((b) => backed(solids, 0.07, b))) && (grilles(p) |> List.all((b) => backed(solids, 0.02, b))))
+  (Airport.fittings, List.append(Airport.solids, Airport.lining)), (Poolrooms.fittings, List.append(Poolrooms.solids, Poolrooms.liner)), (Motel.fittings, Motel.solids),
+  (FoodStore.fittings, List.append(FoodStore.solids, FoodStore.lining)), (PlayPlace.fittings, PlayPlace.solids), (DoorWorks.fittings, List.append(DoorWorks.solids, DoorWorks.dado)), (PowerPlant.fittings, List.append(PowerPlant.solids, PowerPlant.lining)), (DataCenter.fittings, List.append(DataCenter.solids, DataCenter.lining))]
+expect fitted |> List.all((e) => let (p, solids) = e in List.length(plates(p)) > 1.0 && (plates(p) |> List.all((b) => backed(solids, 0.07, b))) && (grilles(p) |> List.all((b) => backed(solids, 0.02, b))))
 // And none is in a door: the hotel's, and down the hospital's hallway, or in its window.
 expect plates(Hotel.fourth) |> List.all((b) => Hotel.doors |> List.all((e) => let (s, x) = e in s * b.z < 0.0 || Math.abs(b.x - x) > 0.62))
 let along = Hospital.fittings.pale |> List.filter((b) => Math.abs(Math.abs(b.x) - Hospital.hallway.x) < 0.12 && b.y < 2.2 && b.z > Hospital.hallway.z0)

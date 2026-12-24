@@ -5,6 +5,7 @@
 //
 // One site (kit.fun), all one model. foodStore.mjs makes its signs and packets.
 
+let v = Vec3.make
 let c = Color.rgb
 let grey = Kit.grey
 let noise = Furniture.noise
@@ -167,10 +168,31 @@ let coldScene: Scene.t = Scene.group([
   pack(c(1.0, 1.0, 1.0), [carton]), Kit.painted(c(0.92, 0.92, 0.90), [Kit.box(carton.x, fridge.floor + 0.20, carton.z, 0.095, 0.025, 0.055), Kit.box(carton.x, fridge.floor + 0.225, carton.z, 0.095, 0.035, 0.012)]),
 ])
 
+// ---- On its walls ----------------------------------------------------------------------------------
+
+// The sockets grow with the shelves.
+let socketAt = (z: float): Fittings.Parts =>
+  let s = sizeAt(z) in Fittings.outlet(0.0, 0.35) |> Fittings.mapped(List.map((b) => Kit.box(z + b.x * s, (b.y - b.h / 2.0) * s, b.z * s, b.w * s, b.h * s, b.d * s)))
+// Down a side: conduit over the freezers, a drop to every other one.
+let down = (w: Fittings.Wall, s: float): Fittings.Parts => Fittings.on(w, List.flatten([
+  [Fittings.conduit([(s * (hall.z0 + 0.06), 3.0), (s * (hall.z1 - 0.06), 3.0)]), Fittings.extinguisher(s * -11.9), Fittings.alarm(s * -11.4), Fittings.grille(s * 9.0 - 0.8, 4.6, 1.6, 0.8)],
+  List.range(5.0) |> List.map((k) => let z = s * (-4.4 + 5.4 * k) in Fittings.conduit([(z, 3.0), (z, 2.2)]))]))
+let lined = hall.x - 0.06
+let fittings: Fittings.Parts = Fittings.all([
+  down(Fittings.facingWest(lined), 1.0), down(Fittings.facingEast(0.0 - lined), -1.0),
+  Fittings.on(Fittings.facingWest(lined), [Fittings.panel(-9.4, 0.9, 3.0), Fittings.panel(-8.6, 0.9, 3.0), socketAt(-7.4), socketAt(19.6), socketAt(24.6)]),
+  Fittings.on({ Fittings.facingEast(0.0 - lined) with z: -7.4 }, [Fittings.outlet(0.0, 0.35)]), Fittings.on(Fittings.facingSouth(hall.z1 - 0.06), [Fittings.panel(5.2, 0.9, 5.0), Fittings.grille(-8.0, 4.4, 2.0, 0.9)]),
+  // Under the tubes: ducts by the tills, and a sprinkler main over the freezers.
+  Fittings.duct(0.6, hall.h - 0.34, v(0.0 - lined, 6.7, -10.9), v(lined, 6.7, -10.9)), Fittings.duct(0.6, hall.h - 0.34, v(0.0 - lined, 6.7, -0.8), v(lined, 6.7, -0.8)),
+  Fittings.sprinklers(hall.h - 0.34, v(-11.8, 7.0, hall.z0 + 0.06), v(-11.8, 7.0, hall.z1 - 0.06)), Fittings.sprinklers(hall.h - 0.34, v(11.8, 7.0, hall.z0 + 0.06), v(11.8, 7.0, hall.z1 - 0.06)),
+  // Outside.
+  Fittings.on(Fittings.facingSouth(hall.z0 - thick), [Fittings.panel(11.6, 0.9, top), Fittings.downpipe(-12.8, top)]),
+  Fittings.on(Fittings.facingEast(hall.x + thick), [Fittings.downpipe(-6.0, top), Fittings.downpipe(-22.0, top), Fittings.grille(-14.0, 3.2, 2.0, 1.0)]), Fittings.on(Fittings.facingWest(0.0 - hall.x - thick), [Fittings.downpipe(6.0, top), Fittings.downpipe(22.0, top), Fittings.grille(14.0, 3.2, 2.0, 1.0)])])
+
 // ---- The site ------------------------------------------------------------------------------------------
 
 let bayLines = sides |> List.concatMap((s) => List.range(4.0) |> List.map((k) => Kit.box(s * (1.3 + spaces.wide * k), 0.0, spaces.z, 0.1, apron + 0.006, spaces.long)))
-let still: Model.t = Model.fromScene(Scene.group([storeScene, goodsScene, tillScene, trolleyScene, coldScene, Kit.painted(grey(0.62), bayLines),
+let still: Model.t = Model.fromScene(Scene.group([storeScene, goodsScene, tillScene, trolleyScene, coldScene, Fittings.scene(fittings), Kit.painted(grey(0.62), bayLines),
   Kit.clad(Finishes.tiles, c(0.66, 0.66, 0.60), [Kit.box(0.0, 0.0, mid, 2.0 * hall.x, floor, deep + 0.8)])]))
 let marks: Scene.t = Scene.group([
   Kit.concrete(c(0.24, 0.24, 0.25), yard),

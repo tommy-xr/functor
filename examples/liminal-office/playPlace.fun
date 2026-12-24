@@ -328,10 +328,16 @@ let outScene: Scene.t = Scene.group([
   Kit.painted(red, [speaker]), Kit.glowing(c(1.0, 0.86, 0.5), [Kit.box(speaker.x, 0.9, speaker.z + 0.205, 0.36, 0.36, 0.01)]),
 ])
 
+// ---- On its walls ----------------------------------------------------------------------------------
+
+let fittings: Fittings.Parts = Fittings.all([
+  Fittings.on(Fittings.facingEast(split + thick / 2.0), [Fittings.outlet(-2.6, 0.45)]), Fittings.on(Fittings.facingSouth(backZ - thick / 2.0), [Fittings.outlet(-4.0, 1.22), Fittings.outlet(-8.4, 1.22)]),
+  Fittings.on(Fittings.facingEast(split + thick / 2.0), [Fittings.switch(-4.3, 1.4), Fittings.alarm(-4.0)])])
+
 // ---- The site ------------------------------------------------------------------------------------------
 
 let tiles = Kit.box((west + east) / 2.0, 0.0, (z0 + z1) / 2.0, east - west, floor, z1 - z0)
-let still: Model.t = Model.fromScene(Scene.group([houseScene, playScene, benchScene, partyScene, dineScene, outScene, Kit.clad(Finishes.tiles, c(0.62, 0.48, 0.38), [tiles])]))
+let still: Model.t = Model.fromScene(Scene.group([houseScene, playScene, benchScene, partyScene, dineScene, outScene, Fittings.scene(fittings), Kit.clad(Finishes.tiles, c(0.62, 0.48, 0.38), [tiles])]))
 // A pane on a wall's face that way: 0 is north, a quarter turn east.
 let pane = (yaw: float, b: Parks.Turned): Instance.t =>
   Instance.at(v(b.x + 0.1 * Math.sin(yaw), b.y, b.z + 0.1 * Math.cos(yaw))) |> Instance.scaleXYZ(Math.max(b.w, b.d), b.h, 1.0) |> Instance.rotateY(Angle.radians(yaw))

@@ -174,9 +174,29 @@ let coolerScene: Scene.t = Scene.group([
   Kit.covered(Rounds.drum, Kit.paintTexture, 3.0, grey(0.48), pipes),
 ])
 
+// ---- On its walls ----------------------------------------------------------------------------------
+
+let lined = hall.x - 0.06
+// Down a side: what all of it runs on.
+let down = (w: Fittings.Wall, s: float): Fittings.Parts => Fittings.on(w, List.flatten([
+  [Fittings.conduit([(s * (hall.z0 + 0.06), 3.0), (s * (hall.z1 - 0.06), 3.0)]), Fittings.extinguisher(s * -12.6), Fittings.alarm(s * -12.1)],
+  [-9.0, -8.2, -7.4, 6.0, 6.8, 7.6] |> List.map((z) => Fittings.panel(s * z, 0.9, 3.0)), [-3.0, 3.0, 12.0, 21.0] |> List.map((z) => Fittings.boxed(s * z, 0.45, 3.0)),
+  [0.0, 15.0, 24.0] |> List.map((z) => Fittings.grille(s * z, 0.4, 1.8, 0.9))]))
+// Along the hallway's bare lengths of wall, a socket in the skirting's shadow.
+let socketed = (s: float): List<Fittings.Parts> => bare |> List.filter((m) => m.s == s) |> List.map((m) => Fittings.outlet(s * (pairZ(m.j) + 0.42), 0.36))
+let fittings: Fittings.Parts = Fittings.all([
+  down(Fittings.facingWest(lined), 1.0), down(Fittings.facingEast(0.0 - lined), -1.0),
+  Fittings.all(sides |> List.map((s) => Fittings.sprinklers(hall.h, v(13.4 * s, 4.1, hall.z0 + 0.06), v(13.4 * s, 4.1, hall.z1 - 0.06)))),
+  Fittings.on(Fittings.facingNorth(hall.z0 + 0.06), [Fittings.switch(1.7, 1.2), Fittings.switch(1.9, 1.2), Fittings.thermostat(2.3)]),
+  Fittings.on(Fittings.facingWest(half), socketed(1.0)), Fittings.on(Fittings.facingEast(0.0 - half), socketed(-1.0)),
+  // The bedroom's: whoever is in the bed is plugged in.
+  Fittings.on(Fittings.facingSouth(room.z1 - 0.05), [Fittings.outlet(-2.0, 0.45), Fittings.outlet(0.75, 0.45)]), Fittings.smoke(0.0, ceiling, roomMid),
+  { Fittings.none with dark: Rounds.run(0.016, [v(bed.x + 0.29, 0.80, sat), v(bed.x + 0.80, 0.60, sat + 0.05), v(2.0, 0.16, sat + 0.12), v(2.0, 0.44, room.z1 - 0.07)]) },
+  Fittings.on(Fittings.facingSouth(frontZ), [Fittings.panel(-6.0, 0.9, 4.0), Fittings.downpipe(14.6, top), Fittings.downpipe(-14.6, top), Fittings.grille(8.0, 3.0, 2.4, 1.0)])])
+
 // ---- The site --------------------------------------------------------------------------------------------
 
-let still: Model.t = Model.fromScene(Scene.group([buildingScene, aisleScene, hallwayScene, bedScene, entryScene, coolerScene,
+let still: Model.t = Model.fromScene(Scene.group([buildingScene, aisleScene, hallwayScene, bedScene, entryScene, coolerScene, Fittings.scene(fittings),
   Kit.clad(Finishes.tiles, c(0.60, 0.62, 0.62), [Kit.box(0.0, 0.0, mid, 2.0 * hall.x, apron + 0.02, deep)])]))
 let marks: Scene.t = Scene.group([
   Kit.concrete(c(0.38, 0.38, 0.38), yard),
