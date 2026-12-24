@@ -522,13 +522,15 @@ both bays. The other is empty but for the last crate, stood open under a lamp. I
 padding is cut to fit.
 
 `fittings.fun` is what's on the walls of the hospital, the school, the hotel, the
-warehouse, the airport, the poolrooms, the motel and (`mallFittings.fun`) the
+warehouse, the airport, the poolrooms, the motel, the food store, the play place,
+the door works, the power plant, the data center and (`mallFittings.fun`) the
 mall: outlets, switches, panels, conduit, grilles, ducts. It also has two things
 that shouldn't be there, used sparingly: boot prints that go up a wall and over
 the ceiling, and gashes. In the hotel the prints have come further along the
 ceiling each time you get to four; in the mall they stop over the seat kept for
-you. In the poolrooms a lamp stands lit in the water, plugged in under it.
-`fittings.mjs` makes the print.
+you; in the door works they go up beside the doors to the lit one at the top. In
+the poolrooms a lamp stands lit in the water, plugged in under it. The food
+store's sockets grow with its shelves. `fittings.mjs` makes the print.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the

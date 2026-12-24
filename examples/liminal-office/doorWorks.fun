@@ -217,7 +217,7 @@ let fittings: Fittings.Parts = Fittings.all([
   { Fittings.none with dark: sides |> List.map((s) => Kit.box(s * extract, bearer, mid, 0.14, 0.16, deep)) },
   Fittings.on(Fittings.facingEast(hall.x + thick), [Fittings.downpipe(10.0, hall.h), Fittings.downpipe(-7.0, hall.h)]), Fittings.on(Fittings.facingWest(0.0 - hall.x - thick), [Fittings.downpipe(-10.0, hall.h), Fittings.downpipe(7.0, hall.h), Fittings.panel(-6.0, 0.9, 3.6)])])
 // Boots, up the end wall beside the doors, as far as the one with its light on.
-let prints = Fittings.climb(Fittings.facingSouth(face), -4.25, apron + 0.02, 1.8, 6.2, 0.0)
+let prints = Fittings.climb(Fittings.facingSouth(face), -4.36, apron + 0.02, 1.8, 6.2, 0.0)
 
 // ---- The site ----------------------------------------------------------------------------------------
 
