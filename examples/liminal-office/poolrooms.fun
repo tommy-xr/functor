@@ -235,14 +235,15 @@ let curl = List.range(13.0) |> List.map((k) =>
 let lampScene: Scene.t = Scene.group([
   Rounds.drums(c(0.30, 0.22, 0.10), [Kit.bar(0.34, v(lampAt.x, shallow, lampAt.z), v(lampAt.x, shallow + 0.04, lampAt.z)), Kit.bar(0.035, v(lampAt.x, shallow, lampAt.z), v(lampAt.x, 3.24, lampAt.z))]),
   Rounds.turned(12.0, [(0.24, 0.0), (0.15, 0.30)]) |> Scene.emissive(c(1.0, 0.76, 0.42)) |> Scene.translate(v(lampAt.x, 3.10, lampAt.z)),
-  Kit.painted(grey(0.03), Rounds.run(0.02, List.append(curl, [v(lampAt.x, shallow + 0.02, lampAt.z), v(-9.0, shallow + 0.02, -1.5), v(-9.83, shallow + 0.02, -1.35), v(-9.83, deck + 0.037, -1.35), v(-10.17, deck + 0.037, -1.35)]))
+  Kit.painted(grey(0.03), Rounds.run(0.02, List.append(curl, [v(lampAt.x, shallow + 0.02, lampAt.z), v(-9.0, shallow + 0.02, -1.5), v(-9.83, shallow + 0.02, plug.z - 0.15), v(-9.83, deck + 0.037, plug.z - 0.15), v(-10.17, deck + 0.037, plug.z - 0.15)]))
     |> List.append([box(plug.x, deck, plug.z, 0.11, 0.07, 0.085), box(plug.x - 0.06, deck + 0.005, plug.z, 0.014, 0.06, 0.072)])),
   Kit.steel(grey(0.75), sides |> List.map((s) => box(plug.x - 0.092, deck + 0.024, plug.z + 0.019 * s, 0.052, 0.022, 0.007)))])
 // A rail either side of the steps down from each end, clear of the float.
 let handrails = [(pool.z0, 1.0), (pool.z1, -1.0)] |> List.concatMap((e) => let (z, s) = e in sides |> List.concatMap((x) =>
   Rounds.run(0.045, [v(1.62 * x, deck, z - 0.40 * s), v(1.62 * x, deck + 0.90, z - 0.40 * s), v(1.62 * x, deck + 0.90, z), v(1.62 * x, deck + 0.43, z + 0.70 * s), v(1.62 * x, shallow, z + 0.70 * s)])))
+let lampBox = box(lampAt.x, shallow, lampAt.z, 0.34, 1.75, 0.34)
 // What of these stands in the water, in the float's way: the lamp, the rails' feet.
-let inWater = List.append([box(lampAt.x, shallow, lampAt.z, 0.34, 1.75, 0.34)], [pool.z0 + 0.70, pool.z1 - 0.70] |> List.concatMap((z) => sides |> List.map((x) => box(1.62 * x, shallow, z, 0.05, 1.2, 0.05))))
+let inWater = [lampBox, ..[pool.z0 + 0.70, pool.z1 - 0.70] |> List.concatMap((z) => sides |> List.map((x) => box(1.62 * x, shallow, z, 0.05, 1.2, 0.05)))]
 let fittings: Fittings.Parts = Fittings.all([
   // The halls' air; drains.
   Fittings.on(Fittings.facingWest(half - 0.04), [Fittings.grille(-6.4, 4.7, 1.2, 0.5), Fittings.grille(5.3, 4.7, 1.2, 0.5), Fittings.outlet(-8.4, deck + 0.4), Fittings.grille(12.0, 7.0, 1.6, 0.6), Fittings.grille(19.0, 7.0, 1.6, 0.6)]),
@@ -318,7 +319,7 @@ let solids: List<Parks.Turned> = List.flatten([
   // Wells you can walk on, and round the wide one, which you come up through.
   lids |> List.filter((b) => b != lidOver(wide)), brim, roofRail |> List.map((r) => r.solid), loungers |> List.map((l) => Parks.turned(l.x, l.z, top, top + 0.55, 0.7, 1.9, l.yaw)), shades |> List.map((e) => let (x, z) = e in box(x, top, z, 0.12, 2.0, 0.12)),
   // The rails and the lamp in the water; the bench; the bed.
-  handrails, inWater |> List.take(1.0), [box(-1.42, 0.0, -15.0, 0.42, 0.47, 2.6), box(0.95, bottom, 21.1, 1.6, 0.6, 2.1), box(-0.24, bottom, 21.92, 0.44, 0.9, 0.40)]])
+  handrails, [lampBox], [box(-1.42, 0.0, -15.0, 0.42, 0.47, 2.6), box(0.95, bottom, 21.1, 1.6, 0.6, 2.1), box(-0.24, bottom, 21.92, 0.44, 0.9, 0.40)]])
 // All are under its roof: island.mjs keeps them off the grass.
 let indoors = 4.0
 let lights: List<Kit.Lamp> = [

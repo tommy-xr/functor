@@ -26,6 +26,8 @@ expect clear(above, 0.0, 7.0, 0.0, 10.4)
 // Wading, from the steps to the foot of the stair up.
 let wading = level(Poolrooms.shallow)
 expect clear(wading, 0.0, -5.2, -5.2, -5.2) && clear(wading, -5.2, -5.2, -5.2, -0.4) && clear(wading, 0.0, 4.2, -5.2, 4.2) && clear(wading, -5.2, 4.2, -5.2, -0.4)
+// The lamp in the water stops you.
+expect not clear(wading, -8.3, 0.6, -8.3, -2.6) && clear(wading, -9.3, 0.6, -9.3, -2.6)
 // Along the bottom of the deep end, in at the bedroom door, and up to the lamp.
 let sunk = level(Poolrooms.bottom)
 expect clear(sunk, 0.0, 15.2, 0.0, 19.4) && not clear(sunk, 1.6, 17.0, 1.6, 19.4)
