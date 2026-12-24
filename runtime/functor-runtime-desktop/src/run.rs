@@ -1008,6 +1008,11 @@ pub struct Args {
     #[arg(long, value_enum, default_value_t = NetTransportArg::Sockets)]
     net_transport: NetTransportArg,
 
+    /// Fail the game's `Effect.httpGet`/`httpPost` requests without sending
+    /// them, as a replay must: the run it repeats sent them already.
+    #[arg(long)]
+    offline: bool,
+
     /// Write a PNG of the rendered frame to this path, then exit. The capture
     /// happens on the first frame after --capture-time seconds of wall-clock
     /// time, so assets have a chance to load. Implies --hidden.
@@ -1413,19 +1418,23 @@ fn record_haptics(snapshot: &SimSnapshot) {
 /// commands ([`FrameRequest::conn_commands`] is false): they stay in the shared
 /// queue until the debug server's `GET /net/outbound` takes them, so no socket
 /// is ever opened. The HTTP half is untouched either way: `Effect.http` is not
-/// connection traffic and has no coordinator to route it.
+/// connection traffic and has no coordinator to route it. Without a client
+/// (`--offline`) each request fails unsent.
 fn dispatch_net_ws(
     snapshot: &mut SimSnapshot,
     net_tx: &std::sync::mpsc::Sender<net_dispatch::NetResult>,
-    http_client: &reqwest::Client,
+    http_client: Option<&reqwest::Client>,
     ws_manager: &mut ws_host::WsManager,
 ) {
     for cmd in std::mem::take(&mut snapshot.net_commands) {
         functor_runtime_common::net::note_http_issued();
         let tx = net_tx.clone();
-        let client = http_client.clone();
+        let client = http_client.cloned();
         tokio::spawn(async move {
-            let result = net_dispatch::perform_http(&client, cmd).await;
+            let result = match client {
+                Some(client) => net_dispatch::perform_http(&client, cmd).await,
+                None => net_dispatch::refuse_http(cmd),
+            };
             // The same counted hand-off `ws_host` uses: an HTTP
             // response is inbound network work like any other.
             functor_runtime_common::net::send_inbound(&tx, result);
@@ -2040,6 +2049,7 @@ fn run_headless(
     script_dt: f32,
     display_hz: Option<f32>,
     net_transport: NetTransportArg,
+    offline: bool,
     sim_thread: String,
     // `/state.pointer`: the game's mouse is captured by its policy.
     mouse_capture: bool,
@@ -2182,7 +2192,8 @@ fn run_headless(
             .expect("an inline frame always yields a snapshot");
         clock.pause_on_invariant(snapshot.invariant_failures);
         scene_context.queue_terrain_requests(std::mem::take(&mut snapshot.terrain_requests));
-        dispatch_net_ws(&mut snapshot, &net_tx, &http_client, &mut ws_manager);
+        let client = (!offline).then_some(&http_client);
+        dispatch_net_ws(&mut snapshot, &net_tx, client, &mut ws_manager);
         mic.dispatch(&mut snapshot);
         for cmd in &snapshot.audio_commands {
             functor_runtime_common::audio::record_one_shot(cmd, false);
@@ -2460,6 +2471,7 @@ sockets)."
             args.script_dt,
             args.display_hz,
             args.net_transport,
+            args.offline,
             sim_thread,
             args.mouse_capture && args.cursor == CursorPolicyArg::Captured,
         );
@@ -3826,7 +3838,8 @@ Escape again to quit"
                 scene_context.queue_terrain_requests(std::mem::take(&mut fresh.terrain_requests));
                 // Perform the HTTP + WebSocket commands this frame's tick queued
                 // (shared with the headless loop).
-                dispatch_net_ws(&mut fresh, &net_tx, &http_client, &mut ws_manager);
+                let client = (!args.offline).then_some(&http_client);
+                dispatch_net_ws(&mut fresh, &net_tx, client, &mut ws_manager);
                 mic.dispatch(&mut fresh);
                 audio_commands = std::mem::take(&mut fresh.audio_commands);
                 record_haptics(&fresh);

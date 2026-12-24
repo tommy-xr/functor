@@ -332,12 +332,13 @@ impl Game {
         check: Option<&Value>,
     ) -> Result<Self, String> {
         let (frame, steps) = (to.kept.frame, to.kept.log["newest"].as_u64().unwrap_or(0));
-        // No sockets: their traffic stays in the session (`embedder`), unsent.
+        // Nothing is sent: sockets' traffic stays in the session (`embedder`),
+        // and requests fail.
         let mut child = tokio::process::Command::new(functor)
             .arg("-d")
             .arg(dir)
             .args(["run", "native", "--hidden", "--preview-presence", "1"])
-            .args(["--net-transport", "embedder"])
+            .args(["--net-transport", "embedder", "--offline"])
             .arg("--replay-input")
             .arg(to.work.0.join(INPUT))
             .args(["--debug-port", "0"])
@@ -418,6 +419,9 @@ impl Game {
                  moment (randomness, the clock or files can do that), so its paths could mislead"
                     .into(),
             );
+        }
+        if made_requests(&state) {
+            return Err("it makes network requests, which a replay does not send".into());
         }
         if let Some([width, height]) = to.surface.map(capture_size) {
             let size = json!({ "width": width, "height": height }).to_string();
