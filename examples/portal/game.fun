@@ -62,9 +62,11 @@ let init: Model = { x: -1.3, z: -4.5, yaw: 0.28, inside: false, walk: 0.0, straf
 
 // In the doorway, clear of its jambs.
 let between = (x: float): bool => Math.abs(x) < doorway.half - reach
+let byDoor = (x: float, z: float): bool => // its open leaf
+  Math.abs(x - doorway.half) < reach && z > -2.0 * doorway.half - reach && z < 0.0
 let free = (m: Model, x: float, z: float): bool =>
   if m.inside then Math.abs(x) < hall.half - reach && z < hall.depth - reach && (z > reach || between(x))
-  else Math.abs(x) > shed.half + reach || z < -reach || z > shed.depth + reach || (between(x) && z < reach)
+  else not byDoor(x, z) && (Math.abs(x) > shed.half + reach || z < -reach || z > shed.depth + reach || (between(x) && z < reach))
 // A step from `m`, and the space it ends in: the door's plane, z = 0, is where they swap.
 let step = (m: Model, x: float, z: float): Model =>
   if not free(m, x, z) then m

@@ -201,7 +201,7 @@ impl RenderTargetBuffers {
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth_rbo));
             gl.renderbuffer_storage(
                 glow::RENDERBUFFER,
-                glow::DEPTH24_STENCIL8,
+                glow::DEPTH_COMPONENT24,
                 width as i32,
                 height as i32,
             );
@@ -255,7 +255,7 @@ impl RenderTargetBuffers {
                 );
                 gl.framebuffer_renderbuffer(
                     glow::FRAMEBUFFER,
-                    glow::DEPTH_STENCIL_ATTACHMENT,
+                    glow::DEPTH_ATTACHMENT,
                     glow::RENDERBUFFER,
                     Some(depth_rbo),
                 );

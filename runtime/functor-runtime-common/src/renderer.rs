@@ -474,6 +474,7 @@ are ignored — declare Frame.withWebPage on the main frame",
                 &camera.view_matrix(),
                 camera.eye.into(),
                 |clipped| {
+                    scene_context.through_opening.set(true);
                     forward_pass(
                         gl,
                         shader_version,
@@ -505,7 +506,8 @@ are ignored — declare Frame.withWebPage on the main frame",
                         Some(clipped),
                         false,
                         shell_encode,
-                    )
+                    );
+                    scene_context.through_opening.set(false);
                 },
             );
         }

@@ -132,6 +132,9 @@ pub struct SceneContext {
     // primitives (shared, never swept) return at once. Terrain still draws.
     portal_visible: RefCell<Option<Vec<bool>>>,
     portal_hidden: Cell<bool>,
+    // Drawing a frame seen through a `Frame.withPortal` opening: the eye is
+    // not in that space, so its `Scene.cells` can't be walked from it.
+    pub(crate) through_opening: Cell<bool>,
     // Inside `Scene.keepResident`: `portal_hidden` is set too, and terrain,
     // which a hidden cell still draws, is skipped.
     resident_only: Cell<bool>,
@@ -942,6 +945,7 @@ impl SceneContext {
             )),
             portal_visible: RefCell::new(None),
             portal_hidden: Cell::new(false),
+            through_opening: Cell::new(false),
             resident_only: Cell::new(false),
             poses: RefCell::new(HashMap::new()),
             main_shadow: Cell::new(None),
@@ -1636,8 +1640,8 @@ frame: correct, but each bind re-uploads (atlas {})",
 
     /// The cells visible through portals from this pass's eye, for a
     /// `Scene.cells` node at `world`. `None` (draw all) with culling off,
-    /// for an orthographic view (no eye point), or with the eye in no cell
-    /// and no exterior portal.
+    /// for an orthographic view (no eye point), through an opening
+    /// (`through_opening`), or with the eye in no cell and no exterior portal.
     fn walk_cells(
         &self,
         cells: &crate::cells::Cells,
@@ -1645,7 +1649,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         view: &Matrix4<f32>,
         world: &Matrix4<f32>,
     ) -> Option<Vec<bool>> {
-        if !self.cull.get() || projection.w.w != 0.0 {
+        if !self.cull.get() || projection.w.w != 0.0 || self.through_opening.get() {
             return None;
         }
         let view_world = view * world;

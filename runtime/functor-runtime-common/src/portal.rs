@@ -111,17 +111,17 @@ impl Opening {
 
     /// `projection` with its near plane moved onto the opening, so nothing on
     /// the eye's side of it draws (Lengyel's oblique near plane; x, y and w
-    /// are unchanged). As is for an eye closer than the near plane, which
-    /// already clips that side, and for a projection with no eye point.
+    /// are unchanged). As is for a projection with no eye point, and for an
+    /// eye within `MIN_NEAR`: a nearer plane leaves too little depth
+    /// precision far off (at 1 cm, 24 bits still tell 1.5 cm apart at 50 m).
     fn clipped(
         &self,
         projection: &Matrix4<f32>,
         view: &Matrix4<f32>,
         eye: Vector3<f32>,
     ) -> Matrix4<f32> {
-        let near = projection.w.z / (projection.z.z - 1.0);
-        let distance = self.distance(eye);
-        if projection.w.w != 0.0 || distance <= near {
+        const MIN_NEAR: f32 = 0.01;
+        if projection.w.w != 0.0 || self.distance(eye) <= MIN_NEAR {
             return *projection;
         }
         let (Some(view_inverse), Some(inverse)) = (view.invert(), projection.invert()) else {
@@ -374,13 +374,15 @@ mod tests {
             ([0.0, 1.0, 3.0], [0.0, 1.0, 0.0]),
             ([2.0, 1.6, 1.0], [0.0, 1.0, 0.0]),
             ([-0.4, 1.6, 0.25], [0.3, 0.4, -4.0]),
+            // Within the near plane, looking along the door.
+            ([-0.4, 1.0, 0.05], [0.6, 0.7, 0.0]),
         ] {
             let (projection, view) = camera(eye, target);
             let (plain, clipped) = (
                 projection * view,
                 door.clipped(&projection, &view, eye.into()) * view,
             );
-            for z in [0.2, 0.01, -0.01, -3.0, -400.0] {
+            for z in [0.2, 0.02, -0.02, -3.0, -400.0] {
                 let at = p(0.2, 0.7, z).extend(1.0);
                 let (a, b) = (plain * at, clipped * at);
                 assert!((a.x - b.x).abs() + (a.y - b.y).abs() + (a.w - b.w).abs() < 1e-4);
@@ -394,8 +396,8 @@ mod tests {
     }
 
     #[test]
-    fn an_eye_within_the_near_plane_keeps_its_projection() {
-        let eye = [0.0, 1.0, 0.5 * NEAR];
+    fn an_eye_at_the_opening_keeps_its_projection() {
+        let eye = [0.0, 1.0, 0.005];
         let (projection, view) = camera(eye, [0.0, 1.0, -1.0]);
         assert_eq!(door().clipped(&projection, &view, eye.into()), projection);
     }

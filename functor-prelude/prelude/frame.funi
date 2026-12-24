@@ -38,13 +38,17 @@ let withRenderTarget : (RenderTarget.t, t, t) => t
 ///   else garden(model) |> Frame.withPortal(door, hall(model))
 /// ```
 ///
-/// On a headset each eye switches as it passes the opening, so leaning through
-/// looks right. Physics knows nothing of openings: declare the bodies of the
+/// On a headset each eye switches as it passes the opening on the straight line
+/// from this frame's camera, so leaning through looks right. Walking well past
+/// it in the room, with the camera left outside, does not. Physics knows nothing of openings: declare the bodies of the
 /// space the player is in.
 ///
 /// Limits: up to 255 openings, and none seen through another; the other
 /// frame's portals, render, UI and web page targets, sprite layers and shadows
-/// don't draw (declare targets on the main frame); perspective cameras only.
+/// don't draw (declare targets on the main frame), nor its real or stand-in
+/// room; perspective cameras only. A frame inside a render target shows none.
+/// `Frame.withRoomOcclusion` doesn't hide an opening behind a real wall, and
+/// picking stops at it. `Scene.cells` seen through one draws every cell.
 /// An opening in view costs its whole scene, even behind a wall, so leave out
 /// the ones the player can't see.
 let withPortal : (List<Vec3.t>, t, t) => t

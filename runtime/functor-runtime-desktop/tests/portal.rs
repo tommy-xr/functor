@@ -7,6 +7,9 @@
 //!   background inside the opening, this one's outside it; what stands in front
 //!   covers it, what is behind it here and before it there is not seen; from
 //!   behind there is no opening.
+//! - `nothing_before_it_shows_to_an_eye_beside_it`: nor aslant from within the
+//!   near plane.
+//! - `its_cells_are_all_drawn`: the eye may stand in one of them by accident.
 //! - `nearer_openings_cover_farther_ones`, in either order.
 //! - `an_eye_through_it_is_in_the_other_frame`: a stereo eye past the opening
 //!   sees the other frame, and this one back through it.
@@ -21,11 +24,12 @@
 use std::sync::Arc;
 
 use functor_runtime_common::asset::AssetCache;
+use functor_runtime_common::cells::{Cell, Cells, CellsData, Plane};
 use functor_runtime_common::math::Angle;
 use functor_runtime_common::portal::Opening;
 use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::{
-    render_frame, Camera, DebugRenderMode, Fog, Frame, FrameTime, MaterialDescription, Scene3D,
+    render_frame, Camera, CellsNode, DebugRenderMode, Fog, Frame, FrameTime, MaterialDescription, Scene3D,
     SceneContext, SceneObject, Viewport,
 };
 use glow::HasContext;
@@ -48,6 +52,10 @@ fn main() {
     println!("test onto_the_same_frame_it_is_invisible ... ok");
     it_shows_only_what_lies_beyond(&gl);
     println!("test it_shows_only_what_lies_beyond ... ok");
+    nothing_before_it_shows_to_an_eye_beside_it(&gl);
+    println!("test nothing_before_it_shows_to_an_eye_beside_it ... ok");
+    its_cells_are_all_drawn(&gl);
+    println!("test its_cells_are_all_drawn ... ok");
     nearer_openings_cover_farther_ones(&gl);
     println!("test nearer_openings_cover_farther_ones ... ok");
     an_eye_through_it_is_in_the_other_frame(&gl);
@@ -291,6 +299,44 @@ fn it_shows_only_what_lies_beyond(gl: &Gl) {
     // Turned the other way it isn't there.
     let away = Frame::with_portal(near.clone(), opening(0.0, 0.0).reversed(), beyond(&camera));
     assert_eq!(gl.draw(&away, &camera), gl.draw(&near, &camera));
+}
+
+fn nothing_before_it_shows_to_an_eye_beside_it(gl: &Gl) {
+    // 5 cm off the opening, looking along it at a post 1-3 cm before it.
+    let camera = camera([-0.9, 0.0, 0.05], [0.3, 0.0, 0.0]);
+    let post = cube(WHITE, [0.0, 0.0, 0.02], [0.02, 9.0, 0.02]);
+    let seen = frame(&camera, BLUE, vec![post]);
+    let through = gl.draw(&seen, &camera);
+    assert!(through.chunks(4).any(|p| p[..3] == WHITE), "the post is in view");
+    let both = Frame::with_portal(frame(&camera, BLACK, vec![]), opening(0.0, 0.0), seen);
+    let through = gl.draw(&both, &camera);
+    assert!(through.chunks(4).any(|p| p[..3] == BLUE), "the opening is in view");
+    assert!(!through.chunks(4).any(|p| p[..3] == WHITE), "the post shows");
+}
+
+fn its_cells_are_all_drawn(gl: &Gl) {
+    // A cell about the eye and one beyond the opening, not joined.
+    let camera = camera([0.0, 0.0, 4.0], [0.0, 0.0, 0.0]);
+    let slab = |z0: f32, z1: f32| Cell {
+        planes: [([1.0, 0.0, 0.0], 9.0), ([-1.0, 0.0, 0.0], 9.0), ([0.0, 1.0, 0.0], 9.0),
+            ([0.0, -1.0, 0.0], 9.0), ([0.0, 0.0, 1.0], -z0), ([0.0, 0.0, -1.0], z1)]
+        .map(|(n, d)| Plane { n, d })
+        .to_vec(),
+    };
+    let cells = Cells::new(CellsData {
+        cells: vec![slab(1.0, 9.0), slab(-9.0, -1.0)],
+        ..Default::default()
+    });
+    let node = |obj| Scene3D { obj, xform: cgmath::Matrix4::from_scale(1.0) };
+    let far = node(SceneObject::Cells(
+        CellsNode::In(vec![1]),
+        vec![cube(RED, [0.0, 0.0, -4.0], [1.0; 3])],
+    ));
+    let scene = node(SceneObject::Cells(CellsNode::Walk(Arc::new(cells.unwrap())), vec![far]));
+    let seen = frame(&camera, BLUE, vec![scene]);
+    assert_eq!(at(&gl.draw(&seen, &camera), 0.0, 0.0), BLUE, "walked from the eye");
+    let both = Frame::with_portal(frame(&camera, BLACK, vec![]), opening(0.0, 0.0), seen);
+    assert_eq!(at(&gl.draw(&both, &camera), 0.0, 0.0), RED);
 }
 
 fn nearer_openings_cover_farther_ones(gl: &Gl) {
