@@ -391,7 +391,7 @@ const playerFrame = (page) => {
     return page.evaluate(() => window.__landing.editor.state.doc.toString());
   };
   check("the undo key brings back what Undo took out", (await undoKey(1)).includes("rise: "));
-  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.keyboard.press("ControlOrMeta+Shift+Z");
   check("redo takes it out again", (await undoKey(0)).includes("let ramps = [{ at: -6.0"));
 
   await box.getByRole("button", { name: "Send" }).click();
