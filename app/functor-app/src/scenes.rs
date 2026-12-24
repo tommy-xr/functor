@@ -290,7 +290,7 @@ async fn reach(url: &str, frame: u64) -> Result<(), String> {
 }
 
 /// Releases everything `state` (`GET /state`) holds down.
-fn releases(state: &Value) -> Vec<GameInput> {
+pub(crate) fn releases(state: &Value) -> Vec<GameInput> {
     let input = &state["input"];
     let keys = input["held_keys"].as_array().into_iter().flatten();
     let keys = keys.filter_map(Value::as_str).map(|key| GameInput::Key {
