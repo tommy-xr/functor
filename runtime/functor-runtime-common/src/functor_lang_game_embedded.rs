@@ -1224,6 +1224,10 @@ impl GameProducer for FunctorLangEmbeddedGame {
         self.recorder.program_revision()
     }
 
+    fn held_input(&self) -> (std::collections::BTreeSet<crate::Key>, crate::MouseButtons) {
+        self.recorder.held_input(&self.next)
+    }
+
     fn current_scene_tts(&self) -> Option<f64> {
         self.recorder.current_scene_frame_tts()
     }
@@ -3103,6 +3107,68 @@ let draw = (model, tts) =>
             game.recorded_inputs_at(1).as_slice(),
             [crate::RecordedInput::Snapshot(recorded)] if recorded.mouse.x == 10
         ));
+    }
+
+    /// A key held in the frame play resumes from, but not now, is let go: in
+    /// the model, in the step's edges, and in the log a replay reads.
+    #[test]
+    fn resuming_releases_what_is_no_longer_held() {
+        let source = r#"
+let init = { walking: false, firing: false }
+let input = (model, key, isDown) =>
+  if key == Key.W then { model with walking: isDown } else model
+let mouseButton = (model, button, isDown) => { model with firing: isDown }
+let tick = (model, dt, tts) => model
+let draw = (model, tts) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 1.0, -3.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.cube())
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), source.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("game loads");
+        let (w, left) = (crate::Key::W, crate::MouseButton::Left);
+        let step = |game: &mut FunctorLangEmbeddedGame, n: f32| {
+            game.tick(frame_time(n / 60.0, 1.0 / 60.0));
+        };
+        game.key_event(w as i32, true);
+        game.mouse_button(left as i32, true);
+        step(&mut game, 1.0);
+        game.key_event(w as i32, false);
+        game.mouse_button(left as i32, false);
+        step(&mut game, 2.0);
+        assert_eq!(game.held_input(), Default::default());
+
+        game.seek_scene_to(0).expect("frame zero remains seekable");
+        assert_eq!(game.held_input().0, std::collections::BTreeSet::from([w]));
+
+        // Still holding W: only the button is let go.
+        let mut edges = crate::InputEdges::default();
+        let held = std::collections::BTreeSet::from([w]);
+        let none = crate::MouseButtons::default();
+        crate::protocol::release_stale_input(&mut game, &held, none, &mut edges);
+        assert!(game.state_debug().contains("walking: true"), "{}", game.state_debug());
+        assert!(game.state_debug().contains("firing: false"), "{}", game.state_debug());
+
+        // Not holding it: W is let go too, once.
+        for _ in 0..2 {
+            crate::protocol::release_stale_input(&mut game, &Default::default(), none, &mut edges);
+        }
+        step(&mut game, 2.0);
+        assert!(game.state_debug().contains("walking: false"), "{}", game.state_debug());
+        let mut stepped = crate::InputSnapshot::default();
+        edges.apply_to(&mut stepped);
+        assert_eq!(stepped.released_keys, vec![w]);
+        assert!(stepped.mouse.released.left);
+        assert_eq!(
+            game.recorded_inputs_at(1),
+            vec![
+                crate::RecordedInput::MouseButton { button: left as i32, is_down: false },
+                crate::RecordedInput::Key { code: w as i32, is_down: false },
+            ]
+        );
     }
 
     /// `GET /input-log` numbers steps as `/state` numbers `frame`, with the

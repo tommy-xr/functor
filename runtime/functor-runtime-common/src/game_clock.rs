@@ -100,6 +100,8 @@ pub struct GameClock {
     /// The producer's `invariant` failure count last seen by
     /// [`Self::pause_on_invariant`].
     invariant_failures: u64,
+    /// See [`Self::take_input_stale`].
+    input_stale: bool,
 }
 
 impl GameClock {
@@ -115,7 +117,16 @@ impl GameClock {
             fixed_time,
             started: false,
             invariant_failures: 0,
+            input_stale: false,
         }
+    }
+
+    /// Whether the clock has paused or moved to another frame since the last
+    /// step, so what the game believes is held may no longer be. True once;
+    /// the shell asks before running steps, and then calls
+    /// [`crate::protocol::release_stale_input`].
+    pub fn take_input_stale(&mut self) -> bool {
+        std::mem::take(&mut self.input_stale)
     }
 
     /// Take the next queued step's `dts`, if any.
@@ -222,6 +233,7 @@ impl GameClock {
         // Paused, nothing advances; paused before the first frame (a
         // `--paused` launch), the bootstrap below still runs once.
         if self.paused && self.started {
+            self.input_stale = true;
             return Vec::new();
         }
         let mut frames = Vec::new();
@@ -516,12 +528,27 @@ past the {MAX_QUEUED_STEPS} step cap. Advance in smaller batches, or POST \
     /// branch resumes from a scrubbed frame's recorded time (docs/time-travel.md).
     pub fn rebase(&mut self, tts: f32) {
         self.game_time = tts;
+        self.input_stale = true;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_goes_stale_over_a_pause_or_a_jump() {
+        let mut clock = GameClock::new(None);
+        clock.fixed_frames(FIXED_DT);
+        assert!(!clock.take_input_stale(), "playing on keeps it");
+        clock.pause();
+        clock.fixed_frames(FIXED_DT);
+        clock.resume();
+        assert!(clock.take_input_stale(), "a pause");
+        assert!(!clock.take_input_stale(), "once");
+        clock.rebase(0.0);
+        assert!(clock.take_input_stale(), "a rewind");
+    }
 
     #[test]
     fn step_frames_drains_in_fixed_chunks_and_holds() {

@@ -504,6 +504,29 @@ fn apply_window_mouse_button_edge(
     }
 }
 
+fn steps_time(sub_frames: &[FrameTime]) -> bool {
+    sub_frames.iter().any(|sub| sub.dts > 0.0)
+}
+
+/// [`functor_runtime_common::protocol::release_stale_input`], where the game runs.
+fn release_stale_input(
+    sim: &mut SimDriver,
+    held_keys: &BTreeSet<InputKey>,
+    held_buttons: MouseButtons,
+    edges: &mut InputEdges,
+) {
+    let (held_keys, mut released) = (held_keys.clone(), edges.clone());
+    *edges = sim.call(move |g| {
+        functor_runtime_common::protocol::release_stale_input(
+            g,
+            &held_keys,
+            held_buttons,
+            &mut released,
+        );
+        released
+    });
+}
+
 fn refresh_fixed_input_levels(
     snapshot: &mut InputSnapshot,
     held_keys: &BTreeSet<InputKey>,
@@ -2110,6 +2133,9 @@ fn run_headless(
         }
         deliver_net_ws(&mut sim, &net_rx, &ws_rx);
         mic.deliver(&mut sim);
+        if steps_time(&sub_frames) && clock.take_input_stale() {
+            release_stale_input(&mut sim, &held_keys, held_buttons, &mut input_edges);
+        }
         for sub in &sub_frames {
             if let Some(events) = input_script
                 .as_ref()
@@ -3673,6 +3699,9 @@ Escape again to quit"
             // names — scripted playback is exactly one fixed step per render frame,
             // so that index stays deterministic.
             let mut capture_due = false;
+            if steps_time(&sub_frames) && clock.take_input_stale() {
+                release_stale_input(&mut sim, &held_keys, held_buttons, &mut input_edges);
+            }
             for sub in &sub_frames {
                 if let Some(script) = input_script.as_ref() {
                     if let Some(events) = script.get(&frame_count) {

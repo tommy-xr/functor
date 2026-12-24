@@ -35,7 +35,7 @@ mod model;
 mod physics;
 mod requests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use functor_lang::Value;
 
@@ -852,6 +852,12 @@ impl SceneRecorder {
     /// in-flight frame work that must not cross the branch (pending events —
     /// the reload discipline).
     ///
+    /// What the game was last told is held, at the frame shown and with
+    /// `pending` (input since then) delivered.
+    pub fn held_input(&self, pending: &[Entry]) -> (BTreeSet<crate::Key>, crate::MouseButtons) {
+        self.log.held_through(self.current_scene_frame(), pending)
+    }
+
     /// Input injected while parked (debug `POST /input`) already updated the
     /// live `model`; the input log records it on the branch's first frame, so
     /// the branch keeps it ([`Restore::Resume`]) rather than restoring the

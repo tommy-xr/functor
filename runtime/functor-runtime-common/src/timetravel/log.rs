@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{retention_floor, Frame};
 use crate::functor_lang_prelude::EffectValue;
 use super::requests::Arrival;
-use crate::input::RecordedInput;
+use crate::input::{Key, MouseButton, MouseButtons, RecordedInput};
 
 /// One occurrence on the timeline: the `ordinal`-th effect op of rendered
 /// `frame`, on the branch `epoch` (the recorder's generation). Ops queued
@@ -202,6 +202,43 @@ impl FrameLog {
                 || self
                     .recorded_range()
                     .is_some_and(|(lo, hi)| lo == 0 && hi >= frame))
+    }
+
+    /// The keys and mouse buttons the game was last told are down, once every
+    /// frame through `frame` and then `pending` have been delivered.
+    pub(super) fn held_through(
+        &self,
+        frame: Option<Frame>,
+        pending: &[Entry],
+    ) -> (BTreeSet<Key>, MouseButtons) {
+        let recorded = frame.into_iter().flat_map(|f| self.events.range(..=f));
+        let mut keys = BTreeSet::new();
+        let mut buttons = MouseButtons::default();
+        for entry in recorded.flat_map(|(_, entries)| entries).chain(pending) {
+            match entry.input() {
+                Some(RecordedInput::Key { code, is_down }) => {
+                    if let Some(key) = Key::from_i32(*code) {
+                        if *is_down {
+                            keys.insert(key);
+                        } else {
+                            keys.remove(&key);
+                        }
+                    }
+                }
+                Some(RecordedInput::MouseButton { button, is_down }) => {
+                    if let Some(button) = MouseButton::from_i32(*button) {
+                        buttons.set(button, *is_down);
+                    }
+                }
+                // Levels, whole: covers events aged out of the log.
+                Some(RecordedInput::Snapshot(snapshot)) => {
+                    keys = snapshot.held_keys.iter().copied().collect();
+                    buttons = snapshot.mouse.buttons;
+                }
+                _ => {}
+            }
+        }
+        (keys, buttons)
     }
 
     fn has_snapshot_at(&self, frame: Frame) -> bool {

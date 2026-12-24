@@ -256,6 +256,30 @@ pub fn seek_to_state_frame<G: GameProducer + ?Sized>(
     })
 }
 
+/// Tell the game about keys and mouse buttons it still thinks are down but
+/// that are not held now. A shell calls this before the first step after a
+/// pause, seek or rewind: a key let go while paused, or held only in the frame
+/// play resumes from, never sent its release. The releases are logged like any
+/// input, so a replay delivers them too.
+pub fn release_stale_input<G: GameProducer + ?Sized>(
+    game: &mut G,
+    held_keys: &std::collections::BTreeSet<crate::Key>,
+    held_buttons: crate::MouseButtons,
+    edges: &mut crate::InputEdges,
+) {
+    let (told_keys, told_buttons) = game.held_input();
+    for key in told_keys.difference(held_keys) {
+        edges.key_transition(*key, true, false);
+        game.key_event(*key as i32, false);
+    }
+    for button in crate::MouseButton::ALL {
+        if told_buttons.is_down(button) && !held_buttons.is_down(button) {
+            edges.mouse_transition(button, true, false);
+            game.mouse_button(button as i32, false);
+        }
+    }
+}
+
 /// `GET /state`'s `clock`: `paused` and `paused_by` from the shell's clock,
 /// the rest from the producer's recorder, numbered as
 /// [`GameProducer::state_frame`].
@@ -566,6 +590,12 @@ pub trait GameProducer {
     /// still invalidate because the code that computes the future changed.
     fn scene_program_revision(&self) -> u64 {
         0
+    }
+
+    /// The keys and mouse buttons the game was last told are down, at the
+    /// frame the scene sits on. See [`release_stale_input`].
+    fn held_input(&self) -> (std::collections::BTreeSet<crate::Key>, crate::MouseButtons) {
+        Default::default()
     }
 
     /// The recorded `tts` of the frame the scene currently sits on (the scrubbed

@@ -1714,6 +1714,14 @@ async fn run_async() -> Result<(), JsValue> {
                 );
             }
 
+            if sub_frames.iter().any(|sub| sub.dts > 0.0) && clock.take_input_stale() {
+                functor_runtime_common::protocol::release_stale_input(
+                    &mut **game,
+                    &input_snapshot.held_keys.iter().copied().collect(),
+                    input_snapshot.mouse.buttons,
+                    &mut input_edges,
+                );
+            }
             for sub in &sub_frames {
                 // Scripted browser demos queue edges against authoritative
                 // fixed-step frames. Admit each edge immediately before its

@@ -97,6 +97,10 @@ on both the desktop runner and the web/VSCode preview. Exercised by
   input arrives with that frame); a plain-data reload keeps it in the live
   model, not the paused frame's snapshot (an unsafe reload seeds its new
   generation from the live model). A seek or rewind discards it.
+- **Playing on lets go of what is no longer held.** Before the first step after
+  a pause, seek or rewind, the shell releases every key and mouse button the
+  game was last told is down but that isn't held now
+  (`protocol::release_stale_input`). The releases are logged like any input.
 - **`tts` is a game clock, not a wall clock.** Both shells own a shared
   `GameClock` (`functor_runtime_common::game_clock`) that produces each frame's
   `FrameTime`. Live, it ACCUMULATES the real frame delta (`game_time += dts`);

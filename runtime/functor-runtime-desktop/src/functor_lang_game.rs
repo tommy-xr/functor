@@ -1647,6 +1647,10 @@ impl Game for FunctorLangGame {
         self.recorder.program_revision()
     }
 
+    fn held_input(&self) -> (std::collections::BTreeSet<functor_runtime_common::Key>, functor_runtime_common::MouseButtons) {
+        self.recorder.held_input(&self.next)
+    }
+
     fn current_scene_tts(&self) -> Option<f64> {
         self.recorder.current_scene_frame_tts()
     }
