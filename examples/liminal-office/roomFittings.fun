@@ -43,38 +43,35 @@ let overhead = (l: Layout, i: float, x: float, z: float, make: (float, float, fl
   let base = Building.baseOf(l, Building.roomAt(l, i)) in
   { cell: i, at: v(x, base + 1.0, z), out: v(0.0, -1.0, 0.0), parts: make(x, base + l.ceiling, z) }
 
-// What stands along a wall, as spans: its doors, and the plates on it.
-type Span = { lo: float, hi: float }
+// What stands along a wall, floor up: its doors, and the plates on it.
 let plateWidth = (s: Sign): float =>
   match s with
   | LiftDoor => 1.1
   | ShutDoor => 0.9
   | Niche => 1.4
   | _ => 0.0
-let taken = (l: Layout, i: float, s: Side): List<Span> => List.append(
+let taken = (l: Layout, i: float, s: Side): List<Building.Hole> => List.append(
   l.fixtures |> List.filter((f) => f.room == i && f.side == s && plateWidth(f.sign) > 0.0)
-    |> List.map((f) => { lo: f.at - plateWidth(f.sign) / 2.0, hi: f.at + plateWidth(f.sign) / 2.0 }),
-  Building.doorHolesIn(l, i, s) |> List.map((h) => { lo: h.lo, hi: h.hi }))
+    |> List.map((f) => { lo: f.at - plateWidth(f.sign) / 2.0, hi: f.at + plateWidth(f.sign) / 2.0, bottom: 0.0, top: 0.0 }),
+  Building.doorHolesIn(l, i, s) |> List.map((h) => { h with top: 0.0 }))
 // The clear lengths between them.
-let clear = (l: Layout, i: float, s: Side): List<Span> =>
+let clear = (l: Layout, i: float, s: Side): List<Building.Piece> =>
   let r = innerOf(l, i) in
   let (lo, hi) = if s == North || s == South then (r.x0, r.x1) else (r.z0, r.z1) in
-  let (at, out) = taken(l, i, s) |> List.sortBy((h) => h.lo) |> List.fold((acc, h) =>
-    let (from, got) = acc in (Math.max(from, h.hi), List.append([{ lo: from, hi: h.lo }], got)), (lo, [])) in
-  List.append([{ lo: at, hi: hi }], out) |> List.filter((q) => q.hi > q.lo)
+  Building.pieces(lo, hi, 0.0, taken(l, i, s) |> List.sortBy((h) => h.lo))
 
 // ---- What ------------------------------------------------------------------------
 
-// A socket about every 4.5 m of clear wall, but not by a stair.
+// A socket to each clear length of wall, one more for every 4.5 m past the first, but not by a stair.
 let spacing = 4.5
 let socketsIn = (l: Layout, i: float): List<Fitted> => Portals.sides |> List.concatMap((s) =>
-  clear(l, i, s) |> List.filter((q) => q.hi - q.lo > 1.6) |> List.concatMap((q) =>
-    let n = Math.max(1.0, Math.floor((q.hi - q.lo) / spacing)) in
-    List.range(n) |> List.map((k) => hung(l, i, s, q.lo + (q.hi - q.lo) * (k + 0.5) / n, 0.35, (u) => Fittings.outlet(u, 0.35)))))
+  clear(l, i, s) |> List.filter((q) => q.u1 - q.u0 > 1.6) |> List.concatMap((q) =>
+    let n = Math.max(1.0, Math.floor((q.u1 - q.u0) / spacing)) in
+    List.range(n) |> List.map((k) => hung(l, i, s, q.u0 + (q.u1 - q.u0) * (k + 0.5) / n, 0.35, (u) => Fittings.outlet(u, 0.35)))))
 // A switch by the first of room `i`'s doors with wall enough beside it.
 let switchIn = (l: Layout, i: float): List<Fitted> => Portals.sides |> List.concatMap((s) =>
   let free = clear(l, i, s) in
-  let fits = (a: float): bool => free |> List.any((q) => a > q.lo + 0.15 && a < q.hi - 0.10) in
+  let fits = (a: float): bool => free |> List.any((q) => a > q.u0 + 0.15 && a < q.u1 - 0.10) in
   Building.doorHolesIn(l, i, s) |> List.filter((h) => h.hi - h.lo < 1.3) |> List.concatMap((h) => [h.hi + 0.2, h.lo - 0.2])
     |> List.filter(fits) |> List.map((a) => hung(l, i, s, a, 1.2, (u) => Fittings.switch(u, 1.2)))) |> List.take(1.0)
 // Overhead: a vent in the middle of a room with panels, a smoke alarm in a
@@ -95,10 +92,8 @@ let roomOf = (l: Layout, i: float): List<Fitted> =>
   match kind with
   | Stair => switchIn(l, i)
   | StairHall => switchIn(l, i)
-  | LiftLobby => ceilingIn(l, i)
   | Corridor => List.append(ceilingIn(l, i), socketsIn(l, i))
   | Outside => []
-  | Roof => []
   | _ => List.flatten([socketsIn(l, i), switchIn(l, i), ceilingIn(l, i)])
 
 // How high room `i`'s walls go: a stair's foot, to the ceiling of the floor over it.

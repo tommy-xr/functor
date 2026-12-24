@@ -44,5 +44,10 @@ expect RoomFittings.office |> List.any((f) => f.cell == RoomFittings.wrongRoom &
 // A few thousand triangles, a model to a room.
 let faces = (fs: List<RoomFittings.Fitted>): float => fs |> List.concatMap(RoomFittings.facesOf) |> List.length
 expect 2.0 * faces(RoomFittings.office) < 12000.0 && 2.0 * faces(RoomFittings.house) < 5000.0
-expect List.length(RoomFittings.scenesFor("office", true)) == List.length(RoomFittings.scenesFor("office", false))
+// None faces its wall, and by day they're under another light.
+expect List.append(RoomFittings.office, RoomFittings.house) |> List.all((f) => RoomFittings.facesOf(f) |> List.all((s) => Vec3.dot(f.out, s.a |> Vec3.cross(s.b) |> Vec3.normalize) > -0.99))
+expect not Scene.equals(Scene.group(RoomFittings.scenesFor("office", true)), Scene.group(RoomFittings.scenesFor("office", false)))
+// The vents and smoke alarms are clear of the ceiling's panels.
+expect List.append(RoomFittings.office |> List.map((f) => (OfficeLayout.layout, f)), RoomFittings.house |> List.map((f) => (HouseLayout.layout, f)))
+  |> List.all((e) => let (l, f) = e in Vec3.y(f.out) == 0.0 || (Building.roomAt(l, f.cell).panels |> List.all((p) => Math.abs(p.x - Vec3.x(f.at)) > 0.9 || Math.abs(p.z - Vec3.z(f.at)) > 0.9)))
 expect List.isEmpty(RoomFittings.scenesFor("mall", false))
