@@ -4041,6 +4041,10 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         assert!(error.contains("1 connection(s) open"), "{error}");
 
         game.seek_scene_to(0).expect("scrubbing still works");
+        game.set_releases(vec![crate::RecordedInput::Key {
+            code: crate::Key::W as i32,
+            is_down: false,
+        }]);
         game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
         assert_eq!(game.current_scene_frame(), Some(0), "still scrubbed");
         assert_eq!(game.scene_frame_range(), Some((0, 2)), "nothing recorded or cut");
@@ -4048,6 +4052,7 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         game.seek_scene_to(2).expect("seek newest");
         game.tick(frame_time(4.0 / 60.0, 1.0 / 60.0));
         assert_eq!(game.scene_frame_range(), Some((0, 3)), "resumed at the newest frame");
+        assert_eq!(game.recorded_inputs_at(3), vec![], "a refused resume's release is dropped");
 
         game.net_push_disconnected("ws://fake".to_string(), 1);
         game.rewind_scene_to(0).expect("disconnected: the rewind branches");

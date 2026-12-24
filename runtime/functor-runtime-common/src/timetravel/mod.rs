@@ -852,7 +852,10 @@ impl SceneRecorder {
     /// The keys and mouse buttons the game was last told are down, at the frame
     /// shown and with `pending` (input since then) delivered.
     pub fn held_input(&self, pending: &[Entry]) -> crate::InputSnapshot {
-        let prefix = self.replay_prefix.iter().flat_map(|(_, entries)| entries);
+        // Only where the log still follows on from it.
+        let whole = self.log.recorded_range().is_none_or(|(oldest, _)| oldest == 0);
+        let prefix = self.replay_prefix.iter().filter(|_| whole);
+        let prefix = prefix.flat_map(|(_, entries)| entries);
         let shown = self.current_scene_frame();
         let recorded = shown.into_iter().flat_map(|f| self.log.events.range(..=f));
         let mut entries: Vec<&RecordedInput> = Vec::new();
@@ -890,7 +893,7 @@ impl SceneRecorder {
     }
 
     /// Releases for the next step that plays to deliver, replacing any set
-    /// before: a refused resume keeps them for the next try.
+    /// before.
     pub fn set_releases(&mut self, releases: Vec<RecordedInput>) {
         self.releases = releases;
     }

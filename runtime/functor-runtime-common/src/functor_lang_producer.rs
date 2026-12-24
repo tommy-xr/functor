@@ -1621,6 +1621,8 @@ impl FrameCtx<'_> {
                     *self.delivered_asset_progress = None;
                 }
                 Err(refused) => {
+                    // Not kept: they would be old by the next try.
+                    self.recorder.take_releases();
                     self.reporter.report_once(format!("[functor-lang] {refused}"));
                     return false;
                 }
@@ -1636,8 +1638,15 @@ impl FrameCtx<'_> {
             false => Vec::new(),
         };
         for event in &releases {
-            self.replay_input(event.clone(), &[], &[]);
-            self.next.push(Entry::Input(event.clone()));
+            let hook = match event {
+                RecordedInput::Key { .. } => self.names.input,
+                _ => self.names.mouse_button,
+            };
+            // As live input: only what a hook hears is logged.
+            if self.session.global(hook).is_some() {
+                self.replay_input(event.clone(), &[], &[]);
+                self.next.push(Entry::Input(event.clone()));
+            }
         }
         self.deliver_parked();
         self.deliver_job_results();
@@ -2245,17 +2254,19 @@ impl FrameCtx<'_> {
         ui_handlers: &[UiHandler],
         webview_handlers: &[UiHandler],
     ) {
-        let (entry, args) = match event {
+        let (from, entry, args) = match event {
             RecordedInput::Key { code, is_down } => {
                 let Some(key_value) = crate::key_input_value(code) else {
                     return; // unrecognized code / Key::Unknown — dropped, like live.
                 };
                 (
+                    Provenance::Input,
                     self.names.input,
                     vec![self.model.clone(), key_value, Value::Bool(is_down)],
                 )
             }
             RecordedInput::MouseMove { x, y } => (
+                Provenance::MouseMove,
                 self.names.mouse_move,
                 vec![
                     self.model.clone(),
@@ -2264,6 +2275,7 @@ impl FrameCtx<'_> {
                 ],
             ),
             RecordedInput::MouseWheel { delta } => (
+                Provenance::MouseWheel,
                 self.names.mouse_wheel,
                 vec![self.model.clone(), Value::Number(delta as f64)],
             ),
@@ -2272,6 +2284,7 @@ impl FrameCtx<'_> {
                     return; // unrecognized code / Unknown — dropped, like live.
                 };
                 (
+                    Provenance::MouseButton,
                     self.names.mouse_button,
                     vec![self.model.clone(), button_value, Value::Bool(is_down)],
                 )
@@ -2295,6 +2308,10 @@ impl FrameCtx<'_> {
         };
         if self.session.global(entry).is_none() {
             return;
+        }
+        // A dry run is not part of the last real frame's trace.
+        if !self.suppress_outbound {
+            journal_push(entry, &args, from);
         }
         match self.session.call(entry, args, &mut FunctorHost) {
             Ok(returned) => self.absorb(returned),

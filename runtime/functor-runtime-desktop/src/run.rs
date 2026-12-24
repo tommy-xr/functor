@@ -504,10 +504,6 @@ fn apply_window_mouse_button_edge(
     }
 }
 
-fn steps_time(sub_frames: &[FrameTime]) -> bool {
-    sub_frames.iter().any(|sub| sub.dts > 0.0)
-}
-
 /// [`functor_runtime_common::protocol::release_stale_input`], where the game runs.
 fn release_stale_input(
     sim: &mut SimDriver,
@@ -2127,9 +2123,6 @@ fn run_headless(
         }
         deliver_net_ws(&mut sim, &net_rx, &ws_rx);
         mic.deliver(&mut sim);
-        if steps_time(&sub_frames) && clock.take_input_stale() {
-            release_stale_input(&mut sim, &mut held_keys, held_buttons, &BTreeSet::new());
-        }
         for sub in &sub_frames {
             if let Some(events) = input_script
                 .as_ref()
@@ -2144,6 +2137,10 @@ fn run_headless(
                     &mut input_edges,
                     events,
                 );
+            }
+            // A script says itself what is held.
+            if sub.dts > 0.0 && input_script.is_none() && clock.take_input_stale() {
+                release_stale_input(&mut sim, &mut held_keys, held_buttons, &BTreeSet::new());
             }
             if caps.samples_input {
                 let snapshot = desktop_input_snapshot(
@@ -3700,9 +3697,6 @@ Escape again to quit"
             // names — scripted playback is exactly one fixed step per render frame,
             // so that index stays deterministic.
             let mut capture_due = false;
-            if steps_time(&sub_frames) && clock.take_input_stale() {
-                release_stale_input(&mut sim, &mut held_keys, held_buttons, &unseen_keys);
-            }
             for sub in &sub_frames {
                 if let Some(script) = input_script.as_ref() {
                     if let Some(events) = script.get(&frame_count) {
@@ -3720,6 +3714,7 @@ Escape again to quit"
                 // A replayed step must end at its recorded clock, or the
                 // run it shows is not the recorded one.
                 let mut recorded = None;
+                let mut driven = input_script.is_some();
                 if let Some(replay) = replay_input.as_mut().filter(|_| sub.dts > 0.0) {
                     if let Some((tts, events, sampled)) = replay.steps.get(replay.next) {
                         if sub.tts != *tts {
@@ -3740,10 +3735,15 @@ Escape again to quit"
                             events,
                         );
                         recorded = sampled.clone();
+                        driven = true;
                         replay.next += 1;
                     } else {
                         replay.past = true;
                     }
+                }
+                // A script or a recording says itself what is held.
+                if sub.dts > 0.0 && !driven && clock.take_input_stale() {
+                    release_stale_input(&mut sim, &mut held_keys, held_buttons, &unseen_keys);
                 }
                 if caps.samples_input || sim.is_threaded() {
                     // As recorded, whatever this window's size or gamepad.

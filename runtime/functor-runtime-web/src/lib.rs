@@ -1717,16 +1717,6 @@ async fn run_async() -> Result<(), JsValue> {
                 );
             }
 
-            if sub_frames.iter().any(|sub| sub.dts > 0.0) && clock.take_input_stale() {
-                let again = functor_runtime_common::protocol::release_stale_input(
-                    &mut **game,
-                    &input_snapshot.held_keys.iter().copied().collect(),
-                    input_snapshot.mouse.buttons,
-                    &unseen_keys,
-                );
-                input_snapshot.held_keys.extend(again);
-                input_snapshot.held_keys.sort();
-            }
             for sub in &sub_frames {
                 // Scripted browser demos queue edges against authoritative
                 // fixed-step frames. Admit each edge immediately before its
@@ -1743,6 +1733,16 @@ async fn run_async() -> Result<(), JsValue> {
                         !suspended,
                         recover_suppressed_releases(&clock),
                     );
+                }
+                if sub.dts > 0.0 && clock.take_input_stale() {
+                    let again = functor_runtime_common::protocol::release_stale_input(
+                        &mut **game,
+                        &input_snapshot.held_keys.iter().copied().collect(),
+                        input_snapshot.mouse.buttons,
+                        &unseen_keys,
+                    );
+                    input_snapshot.held_keys.extend(again);
+                    input_snapshot.held_keys.sort();
                 }
                 if game.samples_input() {
                     input_edges.apply_to(&mut input_snapshot);
