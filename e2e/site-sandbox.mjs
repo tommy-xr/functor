@@ -423,9 +423,19 @@ const playerFrame = (page) => {
     await box.getByRole("button", { name: "Send" }).click();
     await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
   }
+  // On a slow machine: a second passes every time the page reads the clock.
+  await page.evaluate(() => {
+    const now = Date.now;
+    let late = 0;
+    Date.now = () => now() + 1000 * late++;
+    window.__onTime = () => (Date.now = now);
+  });
   await box.getByRole("button", { name: "Send" }).click();
   await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
-  await undoKey(1);
+  await page.evaluate(() => window.__onTime());
+  const beforeUndo = await source();
+  check("one undo takes back all that Gyro typed, however slowly",
+    beforeUndo.includes("rise: 1.2 }]") && /^let ramps = \[(\]|\{ at: -6)/m.test(await undoKey(1)));
   await log.getByRole("button", { name: "Keep it" }).click();
   check("Keep it doesn't claim a change that is gone", (await log.locator(".change").last().textContent()).endsWith("Undone"));
   for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {

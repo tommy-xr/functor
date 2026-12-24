@@ -220,9 +220,13 @@ const editor = createMiniEditor({
     locked.of(EditorState.readOnly.of(true)),
   ],
 });
-/** Change the code as the page. The visitor can undo it like their own typing. */
-const splice = (from: number, to: number, insert: string) =>
-  editor.dispatch({ changes: { from, to, insert } });
+/**
+ * Change the code as the page. The visitor can undo it like their own typing.
+ * Undo joins changes made at about the same time: dating several alike makes
+ * them one step, however slowly they run.
+ */
+const splice = (from: number, to: number, insert: string, dated = Date.now()) =>
+  editor.dispatch({ changes: { from, to, insert }, annotations: Transaction.time.of(dated) });
 
 /** The definition a request changes, however the visitor has edited it since. */
 const definition = ({ was }: PreparedRequest) => {
@@ -255,9 +259,10 @@ const write = async (request: PreparedRequest): Promise<{ problem: string; befor
   showLine(from, request);
   lock(true);
   status.textContent = "Gyro is typing";
-  splice(from + same, from + text.length, "");
+  const began = Date.now();
+  splice(from + same, from + text.length, "", began);
   for (let end = same; end < to.length; end += 2) {
-    splice(from + end, from + end, to.slice(end, end + 2));
+    splice(from + end, from + end, to.slice(end, end + 2), began);
     editor.dispatch({ effects: setWritten.of({ from, to: from + Math.min(end + 2, to.length) }) });
     if (where === "code") aim(caret(from + end));
     await delayWhile(65);
