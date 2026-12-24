@@ -13,7 +13,8 @@
 // server with the same inputs on the same steps each time, then paused on
 // frame 5, before the jump:
 // - 8.0 → 16.0: both paths are taken, match the goldens, and only the new
-//   one arcs over the gap; the user's session stays on its frame.
+//   one arcs over the gap; the user's session stays on its frame. Then both
+//   are looked at over the game, and the change is kept from there.
 // - a comment: the paths are the same, so none show; the page says so.
 // - a broken baseline the agent fixes: none show; the page says why.
 //
@@ -237,6 +238,66 @@ async function run(browser, fixture, prepare = () => {}) {
   return { server, page, task: task(), took };
 }
 
+/**
+ * The change over the game itself: its pictures, taken at the view's own
+ * shape, in the game's place; the game held while they show, and back when
+ * it moves; then kept from there.
+ */
+async function compare(page, task) {
+  const view = page.getByTestId("game-view");
+  const bar = page.getByTestId("review-bar");
+  const pictures = page.getByTestId("compare-pictures");
+  const side = (name) => bar.getByRole("group", { name: "Compare" }).getByRole("button", { name, exact: true });
+  const transport = page.getByRole("group", { name: "Transport" });
+  await expect(side("Game")).toHaveAttribute("aria-pressed", "true");
+  await expect(pictures).toHaveCount(0);
+  await shot(page, "compare-game-1440");
+
+  await transport.getByRole("button", { name: "Play" }).click();
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  await side("Before").click();
+  await expect(transport.getByRole("button", { name: "Play" }), "the game waits").toBeVisible();
+  for (const [name, files] of [
+    ["Before", [task.evidence.state.before]],
+    ["Both", [task.evidence.state.after, task.evidence.state.before]],
+    ["After", [task.evidence.state.after]],
+  ]) {
+    await side(name).click();
+    await expect.poll(() => pictures.locator("img").evaluateAll((els) => els.map((i) => i.complete && i.src.split("/").at(-1).split("?")[0]))).toEqual(files);
+    await shot(page, `compare-${name.toLowerCase()}-1440`);
+  }
+  const box = await view.boundingBox();
+  const shape = await pictures.locator("img").evaluate((i) => i.naturalWidth / i.naturalHeight);
+  expect(Math.abs(shape - box.width / box.height), "the pictures have the game's shape").toBeLessThan(0.01);
+
+  // Escape, Play and a step each go back to the game.
+  await page.keyboard.press("Escape");
+  await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  await side("Both").click();
+  await expect(pictures).toBeVisible();
+  // Long enough for a stray clock message to have closed it.
+  await page.waitForTimeout(700);
+  await expect(pictures).toBeVisible();
+  await transport.getByRole("button", { name: "Play" }).click();
+  await expect(pictures).toHaveCount(0);
+
+  // Playing, the bar is out of the way.
+  await view.click({ position: { x: box.width / 2, y: box.height / 2 } });
+  await expect(side("Game")).toBeHidden();
+  await page.keyboard.press("Meta+Escape");
+  await expect(side("Game")).toBeVisible();
+
+  await side("Both").click();
+  await bar.getByRole("button", { name: "Revert" }).click();
+  await expect(bar.getByRole("group", { name: "Confirm revert" })).toBeVisible();
+  await shot(page, "compare-revert-1440");
+  await bar.getByRole("button", { name: "Cancel" }).click();
+  await bar.getByRole("button", { name: "Keep change" }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(page.locator(".chat").getByTestId("review-card")).toHaveCount(0);
+}
+
 async function gpu(browser) {
   if (!GPU || !FUNCTOR) {
     console.log("SKIPPED: paths on hidden sessions — set FUNCTOR_APP_GPU=1 and FUNCTOR_BIN to a functor built from this checkout");
@@ -268,6 +329,7 @@ async function gpu(browser) {
       await expect(paths).toBeVisible();
       await expect(paths).toContainText("Predicted from frame 5, replaying the same 121 recorded input steps.");
       await shot(page, "paths-run-1440");
+      await compare(page, task);
     } finally {
       await page.close();
       await stopServer(server);

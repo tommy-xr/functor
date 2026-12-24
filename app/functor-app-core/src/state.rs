@@ -673,13 +673,15 @@ pub enum Command {
     /// Take task `task`'s path evidence (D38): its moment replayed under
     /// project `project`'s files (repo-relative, at `dir`) in `baseline` and
     /// in `tree`, answering with `Event::Evidence`. A later one for the task
-    /// replaces it.
+    /// replaces it. The captures take the size of `surface`, the game as the
+    /// user sees it now.
     TakeEvidence {
         task: u64,
         dir: PathBuf,
         project: String,
         baseline: String,
         tree: String,
+        surface: Option<[u32; 2]>,
     },
     /// Remove these evidence files (`EvidenceState::Shown`'s).
     DropEvidence { files: Vec<String> },
@@ -3460,6 +3462,10 @@ fn on_change(
 /// asking the shell for the captures when they are due.
 fn refresh_evidence(state: &mut AppState, id: u64, commands: &mut Vec<Command>) -> bool {
     let root = PathBuf::from(&state.repo_root);
+    let surface = match state.session.as_ref().map(|s| &s.status) {
+        Some(SessionStatus::Running { surface, .. }) => *surface,
+        _ => None,
+    };
     let Some(task) = state.tasks.iter_mut().find(|t| t.id == id) else {
         return false;
     };
@@ -3473,6 +3479,7 @@ fn refresh_evidence(state: &mut AppState, id: u64, commands: &mut Vec<Command>) 
             project: task.project.clone(),
             baseline: baseline.clone(),
             tree: e.tree.clone(),
+            surface,
         });
     }
     drop_files(std::mem::replace(&mut task.evidence, evidence), commands);
@@ -6798,6 +6805,7 @@ pub(crate) mod tests {
                 project: "examples/a".to_string(),
                 baseline: "tree-1".to_string(),
                 tree: "now-2".to_string(),
+                surface: None,
             }]
         );
         assert_eq!(
@@ -6821,9 +6829,20 @@ pub(crate) mod tests {
             .iter()
             .any(|c| matches!(c, Command::SaveTask { .. })));
 
-        // A new measurement takes them again; the old captures go.
+        // A new measurement takes them again, at the running game's size; the
+        // old captures go.
+        let s = AppState {
+            session: with_session(1, Some(9), running(Some(3))).session,
+            ..s
+        };
         let (s, commands) = update(s, change(1, "tree-1", one_file(5)));
-        assert_eq!(takes(&commands).len(), 1);
+        assert!(matches!(
+            takes(&commands)[..],
+            [Command::TakeEvidence {
+                surface: Some(SURFACE),
+                ..
+            }]
+        ));
         assert_eq!(drops(&commands), [["a-before.png", "a-after.png"]]);
         let (s, _) = update(s, taken("now-5", captures("b")));
 

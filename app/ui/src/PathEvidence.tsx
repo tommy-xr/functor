@@ -3,9 +3,9 @@ import type { EvidenceState, Task } from "./generated/protocol";
 import { momentPhrase, pathsNote } from "./paths-model";
 import { evidenceUrl } from "./socket";
 
-type Shown = Extract<EvidenceState, { kind: "shown" }>;
+export type Shown = Extract<EvidenceState, { kind: "shown" }>;
 
-const alt = (side: "before" | "after", from: string | null) =>
+export const alt = (side: "before" | "after", from: string | null) =>
   `Predicted path ${side} the change${from ? `, from ${from}` : ""}`;
 
 /**

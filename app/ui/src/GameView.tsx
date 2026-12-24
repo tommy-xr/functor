@@ -30,8 +30,10 @@ import {
 } from "./game-view";
 import { Icon } from "./Icon";
 import { placementOf } from "./layout-model";
+import { toCompare } from "./paths-model";
 import { pick, usePointingAt, type Pointing } from "./pointing";
-import type { Send } from "./socket";
+import { ReviewBar } from "./ReviewBar";
+import type { Notice, Send } from "./socket";
 import { TransportBar, useTransport } from "./TransportBar";
 
 
@@ -49,7 +51,7 @@ const nativePointer = (lock: boolean) =>
 const RELEASE_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Esc" : "Meta+Esc";
 
 /** The Game tab: the session's state in one line, or its live frames. */
-export function GameView({ state, online, send }: { state: AppState | null; online: boolean; send: Send }) {
+export function GameView({ state, online, send, notice }: { state: AppState | null; online: boolean; send: Send; notice: Notice | null }) {
   const status = state?.session?.status ?? { kind: "stopped" };
   const layout = state?.active ? state.layouts[state.active] : null;
   if (placementOf(layout) === "headset") {
@@ -60,6 +62,7 @@ export function GameView({ state, online, send }: { state: AppState | null; onli
   if (status.kind === "running") {
     // Replaying to it: input now would change where it lands.
     if (state!.scenes.opening) return <GameMessage text="Getting to the scene…" />;
+    const compact = placementOf(layout) === "mini";
     return (
       <LiveGame
         debugUrl={status.debug_url}
@@ -68,7 +71,10 @@ export function GameView({ state, online, send }: { state: AppState | null; onli
         noGpu={state!.no_gpu}
         online={online}
         send={send}
-        compact={placementOf(state?.active ? state.layouts[state.active] : null) === "mini"}
+        compact={compact}
+        // Mini has no room for it.
+        review={compact ? null : toCompare(state!)}
+        notice={notice}
       />
     );
   }
@@ -291,6 +297,8 @@ function LiveGame({
   online,
   send,
   compact,
+  review,
+  notice,
 }: {
   debugUrl: string;
   surface: [number, number] | null;
@@ -299,6 +307,8 @@ function LiveGame({
   online: boolean;
   send: Send;
   compact: boolean;
+  review: ReturnType<typeof toCompare>;
+  notice: Notice | null;
 }) {
   const { transport, marks } = useTransport();
   const paused = !!transport?.clock && transport.paused;
@@ -363,6 +373,16 @@ function LiveGame({
       <span className="game-banner" role="status" hidden={pointing?.picking}>
         {paused ? "Paused" : capture.captured ? `${RELEASE_KEYS} to release` : "Click to play"}
       </span>
+      {review && (
+        <ReviewBar
+          key={`${review.task.id} ${review.pictures.after}`}
+          {...review}
+          transport={transport}
+          send={send}
+          online={online}
+          notice={notice}
+        />
+      )}
     </div>
     {transport?.clock && visible && (
       <TransportBar

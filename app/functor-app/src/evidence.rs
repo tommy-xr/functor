@@ -90,6 +90,8 @@ pub struct Job {
     pub project: String,
     pub baseline: String,
     pub tree: String,
+    /// The size of the user's game, for captures that line up with it.
+    pub surface: Option<[u32; 2]>,
 }
 
 /// Takes captures one job at a time, off the core loop; a job for a task
@@ -228,7 +230,7 @@ async fn pair(
     ] {
         let dir = work.0.join(name);
         materialize(job, tree, &dir).await?;
-        let side = replay(functor, &dir, (&log, &kept.log), moment, check)
+        let side = replay(functor, &dir, (&log, &kept.log), moment, check, job.surface)
             .await
             .map_err(|e| {
                 format!(
@@ -286,13 +288,14 @@ struct Side {
 /// Replays `log` (`steps` long) in a hidden session of the project at
 /// `dir`, shows `frame` and captures it with the predicted path drawn. With
 /// `check`, the game's state there must be that one: the replay reproduced
-/// the run.
+/// the run. The capture is of `surface`'s size, or the session's own.
 async fn replay(
     functor: &Path,
     dir: &Path,
     (log, recorded): (&Path, &Value),
     (frame, steps): (u64, u64),
     check: Option<&Value>,
+    surface: Option<[u32; 2]>,
 ) -> Result<Side, String> {
     // No sockets: their traffic stays in the session (`embedder`), unsent.
     let mut child = tokio::process::Command::new(functor)
@@ -384,6 +387,11 @@ async fn replay(
              moment (randomness, the clock or files can do that), so its paths could mislead"
                 .into(),
         );
+    }
+    if let Some([width, height]) = surface {
+        // Refused (a size out of range), the session's own size still shows the path.
+        let size = json!({ "width": width, "height": height }).to_string();
+        let _ = request(&url, "POST", "/surface", &[], &size).await;
     }
     let scene = json_of(&request(&url, "GET", "/scene", &[], "").await?)?;
     request(

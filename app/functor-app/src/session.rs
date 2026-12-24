@@ -504,6 +504,7 @@ impl Driver {
                 project,
                 baseline,
                 tree,
+                surface,
             } => match self.git.clone() {
                 Some(git) => self.evidence.take(crate::evidence::Job {
                     task,
@@ -512,6 +513,7 @@ impl Driver {
                     project,
                     baseline,
                     tree,
+                    surface,
                 }),
                 None => {
                     let reason = "changes are tracked only in a git repository".to_string();
