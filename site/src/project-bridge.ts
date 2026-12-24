@@ -24,7 +24,7 @@ export class ProjectBridge {
   readonly iframe: HTMLIFrameElement;
   private readonly onReloading: () => void;
   private readonly onLive: () => void;
-  private readonly onResult: (ok: boolean, message: string) => void;
+  private readonly onResult: BridgeOptions["onResult"];
   private readonly debounceMs: number;
   private readonly errorGraceMs: number;
 
@@ -93,7 +93,7 @@ export class ProjectBridge {
     clearTimeout(this.errorTimer);
     if (ok || !this.ran) {
       // Nothing is running behind a failed BOOT, so that error can't wait.
-      this.onResult(ok, message);
+      this.onResult(ok, message, !ok);
     } else {
       this.onLive();
       this.errorTimer = setTimeout(() => this.onResult(false, message), this.errorGraceMs);

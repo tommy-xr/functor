@@ -31,7 +31,12 @@ const check = (ok, what, detail = "") => {
 const build = spawnSync("node", ["site/build.mjs"], { cwd: ROOT, stdio: "inherit" });
 if (build.status !== 0) process.exit(build.status ?? 1);
 
-if (await fetch(BASE).then(() => true, () => false)) {
+if (
+  await fetch(BASE).then(
+    () => true,
+    () => false
+  )
+) {
   console.error(`port ${PORT} is already in use — kill the process on it first`);
   process.exit(1);
 }
@@ -40,7 +45,14 @@ const server = spawn("node", ["site/serve.mjs", "--port", String(PORT)], {
   stdio: "ignore",
 });
 process.on("exit", () => server.kill());
-for (let i = 0; !(await fetch(BASE).then(() => true, () => false)); i++) {
+for (
+  let i = 0;
+  !(await fetch(BASE).then(
+    () => true,
+    () => false
+  ));
+  i++
+) {
   if (i > 50) throw new Error("site server never came up");
   await sleep(200);
 }
@@ -59,8 +71,7 @@ const comes = (page, fn, arg = null, timeout = 40000) =>
   );
 const live = (page) =>
   comes(page, () => (window.__sandbox ?? window.__ide)?.status().state === "live");
-const holds = (page, text) =>
-  comes(page, (t) => window.__sandbox?.source().includes(t), text);
+const holds = (page, text) => comes(page, (t) => window.__sandbox?.source().includes(t), text);
 const source = (page) => page.evaluate(() => window.__sandbox.source());
 const type = async (page, text) => {
   await page.click(".cm-content");
@@ -109,10 +120,18 @@ const link = async (mark, page) => {
   check(await comes(page, (t) => window.__sandbox.source() === t, original), "Reset resets");
   await undo(page);
   check((await source(page)).startsWith("// again"), "Reset can be undone");
+  await row(sibling);
+  await page.click("#reset");
+  await comes(page, (t) => window.__sandbox.source() === t, original);
+  await undo(page);
+  check((await source(page)).startsWith("// again"), "also from another file");
 
   await page.locator("#example-picker").dispatchEvent("pointerdown");
   await page.selectOption("#example-picker", "platformer");
-  check(await comes(page, () => window.__sandbox.files().active.includes("platformer")), "a picked sample loads");
+  check(
+    await comes(page, () => window.__sandbox.files().active.includes("platformer")),
+    "a picked sample loads"
+  );
   await live(page);
   const platformer = await source(page);
   await undo(page, 3);
@@ -144,21 +163,28 @@ const link = async (mark, page) => {
 
 // --- 3 and 4. Share links in one tab. ----------------------------------------
 {
-  const page = await open("sandbox.html");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(await link("first", "sandbox.html"));
+  check(await holds(page, "// first"), "a share link opens");
   await live(page);
-  await page.evaluate((url) => (window.location.href = url), await link("first", "sandbox.html"));
-  check(await holds(page, "// first"), "a link pasted into an open sandbox opens");
-  await page.evaluate((url) => (window.location.href = url), await link("second", "sandbox.html"));
-  check(await holds(page, "// second"), "so does the next one");
-  await live(page);
-
   await page.selectOption("#example-picker", "platformer");
   await comes(page, () => window.__sandbox.files().active.includes("platformer"));
   check(!page.url().includes("#code="), "picking a sample drops the link from the URL");
   await page.selectOption("#example-picker", "__inline");
-  check(await holds(page, "// second"), "the shared project can be picked again");
+  check(
+    await comes(page, () => window.__sandbox.source().includes("// first"), null, 8000),
+    "the shared project can be picked again"
+  );
   await page.reload();
-  check(await holds(page, "// second"), "and a reload keeps it");
+  check(
+    await comes(page, () => window.__sandbox?.source().includes("// first"), null, 8000),
+    "and a reload keeps it"
+  );
+  await page.evaluate((url) => (window.location.href = url), await link("second", "sandbox.html"));
+  check(
+    await comes(page, () => window.__sandbox?.source().includes("// second"), null, 8000),
+    "another link opens in the same tab"
+  );
 
   await page.goto(`${BASE}/sandbox.html?example=platformer`);
   await live(page);
@@ -177,6 +203,7 @@ const link = async (mark, page) => {
 {
   const page = await open("ide.html");
   check(await live(page), "the IDE loads");
+  page.on("dialog", (dialog) => dialog.accept());
   await page.click(".file-row >> text=palette.fun");
   await undo(page, 3);
   check(
@@ -195,6 +222,12 @@ const link = async (mark, page) => {
   );
   const { message } = await page.evaluate(() => window.__ide.status());
   check(message.includes("palette.fun"), "and says where", message);
+  await page.click(".statusbar >> text=output");
+  await sleep(300);
+  const said = await page.evaluate(
+    () => document.body.innerText.split("cannot load palette.fun").length - 1
+  );
+  check(said === 1, "once in the Output panel", `${said} times`);
   await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet sky = 0.2\n"));
   check(await live(page), "fixing it runs the game");
   const game = page.frames().find((frame) => frame.url().includes("player.html"));
@@ -204,6 +237,29 @@ const link = async (mark, page) => {
       return !panel || panel.style.display === "none";
     }),
     "with no error left over it"
+  );
+
+  // The same, with the fix typed while the broken program is still loading.
+  await page.evaluate(() => window.__ide.setActiveSource("let glow =\n"));
+  await comes(page, () => window.__ide.status().state === "error");
+  let asked;
+  const loading = new Promise((resolve) => (asked = resolve));
+  await page.route("**/*.wasm", async (route) => {
+    asked();
+    await sleep(2500);
+    await route.continue();
+  });
+  await page.reload();
+  await loading;
+  await comes(page, () => window.__ide);
+  await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet sky = 0.2\n"));
+  check(await live(page), "a fix typed while it loads runs too");
+  await page.unroute("**/*.wasm");
+
+  await page.evaluate((url) => (window.location.href = url), await link("linked", "ide.html"));
+  check(
+    await comes(page, () => window.__ide?.files()[0].source.includes("// linked"), null, 8000),
+    "a share link opens in an open IDE"
   );
   await page.close();
 }

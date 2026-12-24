@@ -23,6 +23,7 @@
 import { createRoot } from "react-dom/client";
 import { EditorView, keymap } from "@codemirror/view";
 import { StateEffect } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 import { startCompletion, acceptCompletion, closeCompletion } from "@codemirror/autocomplete";
 import {
   createEditorKeybindingsController,
@@ -266,7 +267,7 @@ const bridge = new ProjectBridge(frame, {
     dismissBootLoader();
     setStatus("live", "● live");
   },
-  onResult: (ok, message) => {
+  onResult: (ok, message, failedLoad) => {
     dismissBootLoader();
     if (ok) {
       // The runtime's status line ("reloaded … model preserved") stays
@@ -278,7 +279,7 @@ const bridge = new ProjectBridge(frame, {
     // Failed reloads also land in the Output panel — the pill is transient,
     // the panel keeps the history. (Successes already arrive there via the
     // runtime's own "[functor-lang] reloaded …" console line.)
-    if (!ok) statusBar.appendOutput("error", message);
+    if (!ok && !failedLoad) statusBar.appendOutput("error", message);
   },
 });
 
@@ -404,8 +405,8 @@ onDiagnostics((diags) => {
 };
 
 // Load a fresh file set (example switch, inline load, reset): `files[0]` is the
-// entry and becomes the editor's buffer. A RESET of the open file can be undone;
-// anything else starts that file's undo steps afresh.
+// entry and becomes the editor's buffer. A RESET is one more edit to the entry,
+// so it can be undone there; its siblings' edits are gone.
 const setDoc = (
   files: ProjectFile[],
   { assets = [], reset = false }: { assets?: [string, Uint8Array][]; reset?: boolean } = {}
@@ -415,14 +416,19 @@ const setDoc = (
   // Wholesale document replacement (example switch, inline load, reset): drop
   // the wasm completion cache so the previous program's candidates can't leak.
   resetIntel();
-  const undoable = reset && active === files[0].path;
+  const edited = project[0];
   project = files;
+  const open = active;
   active = files[0].path; // a fresh load always opens the entry
   assetSources = assets;
   publishFiles();
   programmaticEdit = true;
-  if (undoable) {
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: files[0].source } });
+  if (reset && edited?.path === active) {
+    if (open !== active) fileHistory.show(view, active, edited.source);
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: files[0].source },
+      annotations: isolateHistory.of("full"), // never one step with the last keystrokes
+    });
   } else {
     fileHistory.show(view, active, files[0].source);
   }

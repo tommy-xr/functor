@@ -617,9 +617,9 @@ export function initMultiplayerPanes({
     const bridge = new ProjectBridge(pane.iframe, {
       onReloading: () => setPaneState(pane, "busy"),
       onLive: () => setPaneState(pane, "live"),
-      onResult: (ok, message) => {
+      onResult: (ok, message, failedLoad) => {
         setPaneState(pane, ok ? "live" : "error", message);
-        if (!ok) statusBar.appendOutput("error", `[${pane.id}] ${message}`);
+        if (!ok && !failedLoad) statusBar.appendOutput("error", `[${pane.id}] ${message}`);
       },
       signal: pane.scope.signal,
     });

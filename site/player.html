@@ -852,6 +852,11 @@
           const panel = inlineProject && document.getElementById("functor-lang-error");
           if (panel) {
             bootFailed = true;
+            // Edited since: that program isn't the one to report on.
+            if (pushQueue.length) {
+              window.location.reload();
+              return;
+            }
             postResult(bootId, false, panel.textContent.split("\n\n").slice(1).join("\n\n"));
             return;
           }

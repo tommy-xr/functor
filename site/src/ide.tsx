@@ -355,7 +355,7 @@ const bridge = new ProjectBridge(els.player, {
     dismissBootLoader();
     setStatus("live", "● live");
   },
-  onResult: (ok, message) => {
+  onResult: (ok, message, failedLoad) => {
     dismissBootLoader();
     if (ok) {
       // the runtime's "model preserved" note, reachable on hover
@@ -366,7 +366,7 @@ const bridge = new ProjectBridge(els.player, {
     // Failed reloads also land in the Output panel — the pill is transient,
     // the panel keeps the history. (Successes already arrive there via the
     // runtime's own "[functor-lang] reloaded …" console line.)
-    if (!ok) statusBar.appendOutput("error", message);
+    if (!ok && !failedLoad) statusBar.appendOutput("error", message);
   },
 });
 
