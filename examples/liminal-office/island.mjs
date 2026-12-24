@@ -526,6 +526,8 @@ const SITES = [
   { name: "island-hospital", kind: "hospital", file: "hospital.fun", near: { x: -704, z: 608, by: 2 }, relief: 7, front: 0.4 },
   { name: "island-school", kind: "school", file: "school.fun", near: { x: 648, z: 432, by: 2 }, relief: 9, front: 0.45 },
   { name: "island-hotel", kind: "hotel", file: "hotel.fun", near: { x: 8, z: 1128, by: 2 }, relief: 7, front: 0.4 },
+  // (`shore`: its front stands this high over the sea, and the rest goes out over it.)
+  { name: "island-pier", kind: "pier", file: "lighthouse.fun", near: { x: -854, z: 240, by: 3 }, front: 0.4, shore: 4 },
 ];
 if (new Set(SITES.map((s) => s.kind)).size < SITES.length) throw new Error("`sinkOf` holds one site of each kind");
 // A site's plot and lights, as its module writes them: each number plain, or
@@ -606,15 +608,16 @@ const placeParks = (props, spec) => {
       const facing = (Math.atan2(x - PAD_MIDDLE.x, z - PAD_MIDDLE.z) * 180) / Math.PI;
       const yaw = (((Math.round(facing / 90) * 90) % 360) + 360) % 360;
       const p = { ...kind, x, z, yaw, w: size.w, d: size.d, size };
-      if (inland(x, z) < (kind.near ? 0 : 60) + radius || !placed.every((q) => Math.hypot(q.x - x, q.z - z) >= radius + q.radius + PARK_GAP)) continue;
+      if ((!kind.shore && inland(x, z) < (kind.near ? 0 : 60) + radius) || !placed.every((q) => Math.hypot(q.x - x, q.z - z) >= radius + q.radius + PARK_GAP)) continue;
       if (![...props.trees, ...props.rocks].every((t) => outside(p, t.x, t.z) >= PARK_CLEAR)) continue;
       if (!E2E_SPOTS.every(([sx, sz]) => outside(p, sx - CENTRE.x, sz - CENTRE.z) >= E2E_CLEAR)) continue;
       const inner = siteSamples(p, 0);
       if (!inner.every(([sx, sz]) => fromPad(sx, sz) >= PARK_PAD && toTrack(sx, sz) >= PARK_CLEAR)) continue;
       const hs = groundsUnder(p, MARGIN);
-      if (Math.max(...hs) - Math.min(...hs) > kind.relief) continue;
+      if (Math.max(...hs) - Math.min(...hs) > kind.relief) continue; // (No limit for one off the shore.)
       const under = inner.map(([sx, sz]) => ground(sx, sz));
-      const [lo, hi] = [Math.min(...under), Math.max(...under)];
+      const [lo, hi] = [Math.min(...under), kind.shore ?? Math.max(...under)];
+      if (Math.max(...under) > hi) continue;
       if (kind.front && !frontSamples(p).every(([sx, sz]) => hi - ground(sx, sz) <= kind.front)) continue;
       placed.push({ ...p, radius, y: hi, sink: hi - lo + 0.05, relief: Math.max(...hs) - Math.min(...hs) });
       break;

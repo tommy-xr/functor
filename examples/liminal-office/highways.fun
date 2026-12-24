@@ -79,7 +79,7 @@ let stretch = 32.0
 type Stretch = { middle: Vec3.t, drawn: Model.t }
 // On one stretch of the loop, clear of any junction, the dashes drift off to the
 // right, over the edge line, and stop; a while later they're back in the middle.
-let strays = { from: 1480.0, over: 44.0, until: 1550.0 }
+let strays = { from: 1600.0, over: 44.0, until: 1670.0 }
 let strayAt = (r: Road, k: float): float =>
   if r.name != "loop" || k < strays.from || k > strays.from + strays.over then 0.0 else let t = (k - strays.from) / strays.over in 0.0 - 4.3 * t * t
 let missing = (r: Road, k: float): bool => r.name == "loop" && k >= strays.from + strays.over && k < strays.until

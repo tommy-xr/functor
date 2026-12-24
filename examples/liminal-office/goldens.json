@@ -521,13 +521,22 @@
     "captureAtFrame": 138
   },
   {
+    "name": "liminal-office-lighthouse",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "lighthouse.script",
+    "captureAtFrame": 144
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [
       "native"
     ],
     "inputScript": "pylons.script",
-    "captureAtFrame": 146
+    "captureAtFrame": 152
   },
   {
     "name": "liminal-office-plaza-night",
