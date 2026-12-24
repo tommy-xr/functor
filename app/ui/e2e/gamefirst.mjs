@@ -61,7 +61,11 @@ async function gameFirst(browser, width, height) {
     await expect(log).toHaveCount(0);
     await shot(page, `gamefirst-open-${width}`);
 
-    // The drawer opens and closes from the rail, and a reload keeps it.
+    // The drawer opens and closes from the rail, or closes on Escape, and a reload keeps it.
+    await rail.click();
+    await expect(explorer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(explorer).toHaveCount(0);
     await rail.click();
     await expect(explorer).toBeVisible();
     expect(new URL(page.url()).hash).toBe("#explorer");

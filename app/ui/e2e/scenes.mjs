@@ -134,6 +134,11 @@ async function run(browser, width, height) {
     await expect(cards).toHaveCount(2);
     await pane.getByRole("button", { name: "Delete Scene 2" }).click();
     await shot(page, `scenes-delete-${width}`);
+    // Escape answers the question, and leaves the view it is in.
+    await page.keyboard.press("Escape");
+    await expect(pane.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+    await expect(cards).toHaveCount(2);
+    await pane.getByRole("button", { name: "Delete Scene 2" }).click();
     await pane.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toContainText("The far ledge");

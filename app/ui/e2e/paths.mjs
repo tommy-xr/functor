@@ -269,6 +269,9 @@ async function compare(page, task) {
   const transport = page.getByRole("group", { name: "Transport" });
   await expect(side("Game")).toHaveAttribute("aria-pressed", "true");
   await expect(pictures).toBeHidden();
+  await expect
+    .poll(() => pictures.locator("img").evaluateAll((els) => els.map((i) => i.complete && i.naturalWidth > 0)), "loaded before they are asked for")
+    .toEqual([true, true]);
   await shot(page, "compare-game-1440");
 
   await transport.getByRole("button", { name: "Play" }).click();

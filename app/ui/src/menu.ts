@@ -15,7 +15,8 @@ const closers: { close: () => void }[] = [];
 window.addEventListener("keydown", (e) => {
   const top = closers.at(-1);
   // A menu, a captured game and a dialog take their own; a search with text clears first.
-  if (e.key !== "Escape" || e.defaultPrevented || !top || document.querySelector("dialog[open], [aria-modal=true]")) return;
+  // ⌘Esc only lets go of the game.
+  if (e.key !== "Escape" || e.metaKey || e.defaultPrevented || !top || document.querySelector("dialog[open], [aria-modal=true]")) return;
   if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
   e.preventDefault();
   top.close();
