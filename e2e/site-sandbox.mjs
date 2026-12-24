@@ -253,13 +253,14 @@ const playerFrame = (page) => {
   check("landing introduces Gyro when it arrives", true);
   // Scrolling away mid-request must neither stall it nor pull the page back.
   // The second game loads meanwhile, so the reply can be slow.
-  await page.evaluate(() => window.scrollTo(0, 1100));
-  await page.waitForFunction(() => scrollY === 1100);
+  await page.evaluate(() => window.scrollTo({ top: 1100, behavior: "instant" }));
   await box.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 60000 });
   check("the request changes the running game's code", (await source()).includes("let ramps = [{ at:"));
   const at = await page.evaluate(() => scrollY);
   check("a request finishes off screen without moving the page", at === 1100, `at ${at}`);
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForFunction(() => document.querySelector("#game iframe").style.display === "none", null, { timeout: 8000 });
+  check("the finished game stops drawing off screen", true);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
 
   await page.locator(".ahead").click();
   await page.waitForFunction(() => window.__landing.game().scrub.paused(), null, { timeout: 8000 });

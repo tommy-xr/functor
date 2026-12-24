@@ -23,14 +23,13 @@ export interface TimeSlider {
   resume(): void;
 }
 
-/** `beforeLook` runs before Look ahead pauses a running game. */
-export const mountTimeSlider = (el: HTMLElement, beforeLook: () => Promise<void>): TimeSlider => {
+export const mountTimeSlider = (el: HTMLElement): TimeSlider => {
   el.innerHTML = `<button class="btn play"></button>
     <button class="btn step" aria-label="Forward one frame">${STEP}</button>
     <span class="clock"></span>
     <div class="track"><i class="past"></i><i class="soon"></i><span class="dots"></span>
       <input type="range" step="1" aria-label="Go back in time" /><i class="knob"></i></div>
-    <button class="btn ahead" aria-pressed="false">${AHEAD}<span>Look ahead</span></button>`;
+    <button class="btn ahead" aria-label="Look ahead" aria-pressed="false">${AHEAD}<span>Look ahead</span></button>`;
   const get = <T extends HTMLElement>(selector: string) => el.querySelector<T>(selector)!;
   const [play, step, ahead, clock] = [get(".play"), get(".step"), get(".ahead"), get(".clock")];
   const [past, soon, knob, dots] = [get(".past"), get(".soon"), get(".knob"), get(".dots")];
@@ -58,11 +57,8 @@ export const mountTimeSlider = (el: HTMLElement, beforeLook: () => Promise<void>
     if (game?.scrub.paused()) game.scrub.step();
     else pause();
   };
-  ahead.onclick = async () => {
-    if (!looking && game && !game.scrub.paused()) {
-      await beforeLook();
-      pause();
-    }
+  ahead.onclick = () => {
+    if (!looking) pause();
     look(!looking);
   };
   range.oninput = () => {

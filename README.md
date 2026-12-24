@@ -81,8 +81,8 @@ see [docs/mcp.md](docs/mcp.md) for the full tool surface, or
 
 No install needed:
 
-- **[functor.games](https://functor.games)** — the landing page's hero is a live
-  Functor Lang scene you can edit in place (the GIF above).
+- **[functor.games](https://functor.games)** — the landing page is a live game:
+  point at the gap, ask for a ramp, and watch the code change.
 - **[functor.games/sandbox](https://functor.games/sandbox)** — a full
   in-browser sandbox: edit a `.fun`, watch it hot-reload, and scrub the timeline.
 

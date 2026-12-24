@@ -137,6 +137,8 @@ let gyro = (m: Model, tts) =>
   Scene.group([
     perch(Gyro.parts(mood, tts), mood, tts, 0.92, landed, place, eye) |> Scene.castShadows(false),
     (if m.spot == 0.0 && (m.who == 2.0 || m.who == 3.0) then ribs(planned, pink) else none)])
+  // Look ahead leaves instances alone, so it draws the ball's path and one Gyro.
+  |> Scene.instanced([Instance.at(Vec3.make(0.0, 0.0, 0.0))])
 
 let draw = (m: Model, tts) =>
   Frame.createLit(Camera3D.lookAt(eye, look), Scene.group([

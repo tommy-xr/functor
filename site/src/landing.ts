@@ -1,7 +1,7 @@
 // The landing page: the live game on the first screen with its three prepared
 // requests, the loop in stills, and Gyro.
 
-import { delay, delayWhile, mountGame } from "./live-game.js";
+import { delayWhile, mountGame } from "./live-game.js";
 import type { LiveGame } from "./live-game.js";
 import { mountTimeSlider } from "./time-slider.js";
 
@@ -86,13 +86,7 @@ let busy = false;
 let introduced = false;
 const kept = new Set<PreparedRequest>();
 
-const time = mountTimeSlider(get("#time"), async () => {
-  // Look ahead would draw Gyro many times over, so it steps out first.
-  if (current && busy) {
-    game?.key(LEAVE);
-    await delay(90);
-  }
-});
+const time = mountTimeSlider(get("#time"));
 
 // Project through the game's camera: eye (0.4, 3, 8.6), looking at (0.4, 1.9, 0), 45° tall.
 const project = ([x, y, z]: PreparedRequest["spot"]): [left: number, top: number] => {
@@ -122,7 +116,9 @@ const place = () => {
 
 // Screen readers follow along here: the bubble and the box come and go.
 const announce = (text: string) => {
-  get("#announce").textContent = text;
+  const line = document.createElement("p");
+  line.textContent = text;
+  get("#announce").append(line);
 };
 
 const speak = (text: string, code = "") => {
@@ -189,7 +185,9 @@ point.onclick = (event) => {
   ask.querySelector("button")!.focus({ preventScroll: true });
 };
 window.addEventListener("keydown", ({ key }) => {
-  if (key === "Escape" && !point.hidden) welcome();
+  if (key !== "Escape" || point.hidden) return;
+  welcome();
+  ask.querySelector("button")!.focus({ preventScroll: true });
 });
 
 const offer = (request: PreparedRequest, showOthers: boolean) => {
@@ -216,7 +214,8 @@ const beat = (ms: number) => delayWhile(ms, () => game?.scrub.paused() ?? false)
 
 const make = async (request: PreparedRequest) => {
   if (!game || busy) return;
-  setBusy(true);
+  busy = true;
+  setWorking(true);
   more.replaceChildren();
   time.look(false);
   time.resume();
@@ -240,6 +239,7 @@ const make = async (request: PreparedRequest) => {
   speak("Writing it.", diff);
   await beat(1500);
   const result = await game.push(game.source().replace(request.was, request.to));
+  setWorking(false);
   if (!result.ok) {
     speak(`That didn't work: ${result.message}`);
     showAsk("The game is as it was", [
@@ -247,7 +247,7 @@ const make = async (request: PreparedRequest) => {
         label: "Try again",
         primary: true,
         act: () => {
-          setBusy(false);
+          busy = false;
           game?.key(LEAVE);
           offer(request, true);
         },
@@ -271,7 +271,9 @@ const review = (request: PreparedRequest, text: string) =>
 const undo = async (request: PreparedRequest) => {
   if (!game || !busy) return;
   showAsk("Putting it back");
+  setWorking(true);
   const result = await game.push(game.source().replace(request.to, request.was));
+  setWorking(false);
   if (!result.ok) return review(request, `That didn't work: ${result.message}`);
   time.mark(AGENT);
   settle(request, false);
@@ -280,7 +282,7 @@ const undo = async (request: PreparedRequest) => {
 /** Gyro leaves, and the next request is offered. */
 const settle = (request: PreparedRequest, keep: boolean) => {
   if (!busy) return;
-  setBusy(false);
+  busy = false;
   if (keep) kept.add(request);
   time.look(false);
   time.resume();
@@ -304,7 +306,7 @@ const startGame = async (
   title: string,
   entry: string,
 ): Promise<LiveGame | null> => {
-  const label = button.textContent;
+  const label = (button.dataset.label ??= button.textContent!);
   button.disabled = true;
   button.textContent = "Loading";
   try {
@@ -328,11 +330,12 @@ const watch = (el: HTMLElement, margin: string, seen: (visible: boolean) => void
     rootMargin: margin,
   }).observe(el);
 
-// A game off screen stops drawing, but not in the middle of a request.
+// A game off screen stops drawing, but not while Gyro is working on it.
 let onScreen = true;
-const setBusy = (now: boolean) => {
-  busy = now;
-  game?.show(onScreen || busy);
+let working = false;
+const setWorking = (now: boolean) => {
+  working = now;
+  game?.show(onScreen || working);
 };
 
 const start = async () => {
@@ -343,7 +346,7 @@ const start = async () => {
   welcome();
   watch(stage, "200px", (visible) => {
     onScreen = visible;
-    setBusy(busy);
+    setWorking(working);
   });
 };
 run.onclick = () => void start();
