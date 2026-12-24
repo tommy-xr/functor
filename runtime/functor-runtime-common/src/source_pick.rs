@@ -743,7 +743,12 @@ impl<'a> Walk<'a> {
         test: impl Fn(Vector3<f64>, Vector3<f64>) -> Option<(f64, f64)>,
     ) {
         // Flattened to a line or a point: it draws no pixels.
-        let Some(inverse) = world.cast::<f64>().and_then(|m| thickened(m).invert()) else {
+        // A sprite has no depth to lose, so losing any axis leaves it no pixels.
+        let world = world.cast::<f64>().map(|m| match self.layer {
+            Some(_) => m,
+            None => thickened(m),
+        });
+        let Some(inverse) = world.and_then(|m| m.invert()) else {
             return;
         };
         let origin = inverse.transform_point(self.origin);

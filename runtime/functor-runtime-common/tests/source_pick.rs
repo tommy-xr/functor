@@ -442,6 +442,19 @@ Sprite.square(red, 3.0) |> Sprite.opacity(0.0)])",
     assert_eq!(out["behind"].as_array().unwrap().len(), 1, "invisible");
 }
 
+/// A sprite squashed to a line draws nothing, so what is under it is hit.
+#[test]
+fn a_collapsed_sprite_is_not_hit() {
+    let out = pick_sprite(
+        "",
+        "0.0",
+        "Sprite.group([Sprite.circle(red, 1.0), Sprite.square(red, 2.0) |> Sprite.scaleXY(0.0, 1.0)])",
+        (0.0, 0.0),
+    );
+    assert_eq!(out["hit"]["shape"], "circle", "{out:#}");
+    assert_eq!(out["behind"], serde_json::json!([]));
+}
+
 #[test]
 fn every_kind_of_sprite_is_exact() {
     let corners = "[{ x: -1.0, y: -1.0 }, { x: 1.0, y: -1.0 }, { x: 0.0, y: 1.0 }]";
