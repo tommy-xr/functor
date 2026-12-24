@@ -11,8 +11,11 @@ import type { EditorView } from "@codemirror/view";
 export interface FileHistory {
   /** `basicSetup`, with its undo history made swappable. */
   setup: Extension;
-  /** Replace the buffer with `path`'s text, and the undo steps with its own. */
-  show(view: EditorView, path: string, source: string): void;
+  /**
+   * Replace the buffer with `path`'s text, and the undo steps with its own:
+   * the ones it was closed with, or none if it is a `fresh` project's.
+   */
+  show(view: EditorView, path: string, source: string, fresh?: boolean): void;
   /** Drop the steps kept for a closed file, or for all of them. */
   forget(path?: string): void;
 }
@@ -30,14 +33,14 @@ export const createFileHistory = (): FileHistory => {
       ),
       steps.of(history()),
     ],
-    show(view, path, source) {
+    show(view, path, source, fresh = false) {
       if (open !== null) {
         left.set(open, { text: view.state.doc, steps: view.state.field(historyField) });
       }
       open = path;
       // Undo steps only fit the exact text they were recorded on.
       const text = view.state.toText(source);
-      const kept = left.get(path);
+      const kept = fresh ? null : left.get(path);
       const fits = kept?.text.eq(text) ? kept : null;
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: text },

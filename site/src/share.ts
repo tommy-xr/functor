@@ -176,8 +176,8 @@ export const createShareController = ({
     flash = window.setTimeout(() => share.set(SHARE_IDLE), FLASH_MS);
   };
 
-  // A generation counter, not a cancellation: a probe or a link started under
-  // the previous project must not paint its verdict over this one.
+  // A generation counter, not a cancellation: a probe that started under the
+  // previous project must not paint its verdict over this one.
   let probe = 0;
   const checkAssets = () => {
     const token = ++probe;
@@ -190,16 +190,19 @@ export const createShareController = ({
     });
   };
 
+  // The same for links: only the last one asked for reports back.
+  let link = 0;
   const abandon = () => {
-    probe += 1;
+    link += 1;
   };
 
   const shareLink = async () => {
-    const token = probe;
+    const token = ++link;
     let url: string;
     try {
       url = await shareHref(project(), href());
     } catch (error) {
+      if (token !== link) return;
       // Too large, or a project the codec refuses. The Output panel keeps the
       // reason after the button calms down.
       const message = error instanceof Error ? error.message : String(error);
@@ -207,11 +210,12 @@ export const createShareController = ({
       flashShare({ label: "✖ can't share", tone: "error", detail: message });
       return;
     }
-    if (token !== probe) return;
+    if (token !== link) return;
     // No navigation, and the other hash params survive — which is also what
     // makes the address bar a real fallback when the clipboard says no.
     window.history.replaceState(null, "", url);
     const copied = await copyLink(url);
+    if (token !== link) return;
     flashShare(
       copied
         ? { label: "✓ copied", tone: "ok", detail: url }

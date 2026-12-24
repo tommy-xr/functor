@@ -335,9 +335,9 @@ window.addEventListener("message", (event) => {
 // opened buffer's hash (openFile below calls it after setDoc).
 wireLiveTrace(view, statusBar, els.player, langReady);
 
-const setDoc = (source: string) => {
+const setDoc = (source: string, fresh = false) => {
   programmaticEdit = true;
-  fileHistory.show(view, project.active, source);
+  fileHistory.show(view, project.active, source, fresh);
   programmaticEdit = false;
   // Wholesale document replacement (file switch, delete, e2e seam): the
   // outgoing file's decorations are meaningless on this buffer — drop them now
@@ -518,7 +518,7 @@ const openShared = (carried: ShareProject) => {
   // cache would otherwise keep offering the outgoing one's members.
   resetIntel();
   publishFiles();
-  setDoc(activeFile()!.source);
+  setDoc(activeFile()!.source, true);
   fileHistory.forget(); // another project's files
   restart(); // a fresh iframe, so the shared program runs its OWN init
   sharing.checkAssets();

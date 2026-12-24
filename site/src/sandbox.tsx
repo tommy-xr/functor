@@ -430,7 +430,7 @@ const setDoc = (
       annotations: isolateHistory.of("full"), // never one step with the last keystrokes
     });
   } else {
-    fileHistory.show(view, active, files[0].source);
+    fileHistory.show(view, active, files[0].source, true);
   }
   fileHistory.forget(); // the other files hold nothing of the reader's now
   programmaticEdit = false;
@@ -486,6 +486,13 @@ const playerParams = (
 // load claims a new one, and a fetch that finishes after a newer load started
 // is ignored — a slow earlier response must not overwrite a newer selection.
 let loadToken = 0;
+// The example on its way in, if any.
+let opening = Promise.resolve();
+/** Share what the page is showing, once it has finished loading that. */
+const shareOpened = (): Promise<void> => {
+  const seen = opening;
+  return seen.then(() => (seen === opening ? sharing.shareLink() : shareOpened()));
+};
 
 // The picker row a URL-carried project occupies. The value is `__inline` from
 // the days when `#src=` was the only such fragment — it is an internal id (the
@@ -702,7 +709,7 @@ const selectExample = (value: string, reset = false) => {
   }
   writeLoadedUrl(value);
   updateClientsStore();
-  loadExample(value, reset);
+  opening = loadExample(value, reset);
 };
 
 const resetExample = () => selectExample(picker.getSnapshot().selected, true);
@@ -771,7 +778,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     onReset={resetExample}
     onClients={selectClients}
     onPicked={() => mp?.focus()}
-    onShare={sharing.shareLink}
+    onShare={() => void shareOpened()}
   />
 );
 // The one thing a link can't promise (share.ts): a strip above the editor, so
