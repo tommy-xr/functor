@@ -3,7 +3,8 @@
 // door, vents and smoke alarms overhead, and what an archetype adds.
 //
 // Not in the bake. Each cell's are one model on a lightmap of their own, a
-// texel a fitting: the light its room's lamps leave there (debris.fun), so
+// texel a fitting: the light its room's lamps leave there (debris.fun; in
+// the cinema an even one), so
 // the flashlight finds them as it does the wall.
 
 open Layout
@@ -133,7 +134,7 @@ let house: List<Fitted> =
     [hung(l, 5.0, East, 11.4, 1.4, (u) => Fittings.panel(u, 0.9, l.ceiling)), hung(l, 7.0, North, 3.0, 1.5, Fittings.thermostat)],
   ])
 
-// Between the lifts, the one button: down, on every floor.
+// Between the lifts, a call button in each gap: only down, on every floor.
 let lifts = (l: Layout, i: float): List<Fitted> => [12.8, 14.4] |> List.map((x) => hung(l, i, North, x, 1.1, (u) =>
   { Fittings.none with metal: [Kit.box(u, 1.0, 0.006, 0.11, 0.22, 0.012)], dark: [Kit.box(u, 1.07, 0.015, 0.05, 0.05, 0.014)],
     pale: [-0.014, 0.014] |> List.map((k) => Kit.bar(0.006, v(u + k, 1.103, 0.022), v(u, 1.087, 0.022))) }))
@@ -166,7 +167,7 @@ let cinema: List<Fitted> =
     fireBy(l, CinemaLayout.serviceN, East, 24.4),
   ])
 // In auditorium 3 somebody has walked up to the screen, and on up it.
-let cinemaPrints = Fittings.prints(Fittings.climb(Fittings.facingNorth(Vec3.z(pointOn(innerOf(CinemaLayout.layout, CinemaLayout.east), South, 0.0, 0.0, 0.03))), 36.3, 0.0, 4.2, 3.4, 0.0))
+let cinemaPrints = Fittings.prints(Fittings.climb(Fittings.facingNorth(innerOf(CinemaLayout.layout, CinemaLayout.east).z0 + 0.03), 36.3, 0.0, 4.2, 3.4, 0.0))
   |> Scene.inCells([CinemaLayout.east])
 
 // ---- Drawing ---------------------------------------------------------------------
