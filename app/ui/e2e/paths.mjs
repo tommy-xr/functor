@@ -15,7 +15,7 @@
 // - 8.0 → 16.0: both paths are taken, match the goldens, and only the new
 //   one arcs over the gap; the user's session stays on its frame. Then both
 //   are looked at over the game, and the change is kept from there.
-// - a comment: the paths are the same, so none show; the page says so.
+// - a comment, 20 s into the game: the paths are the same, so none show; the page says so.
 // - a broken baseline the agent fixes: none show; the page says why.
 //
 //   npm run test:app-ui
@@ -76,10 +76,12 @@ async function advance(url, frames) {
 /**
  * The same run every time: Right held from step 1, a jump on step 11
  * (short of the edge) that falls in at 8.0, Right let go on step 112, long
- * after a 16.0 jump lands; then back to frame 5, before the jump.
+ * after a 16.0 jump lands; then back to frame 5, before the jump. All of it
+ * after `idle` steps of nothing.
  */
-async function play(url) {
+async function play(url, idle) {
   const key = (key, down) => post(url, "/input", { type: "key", key, down });
+  if (idle) await advance(url, idle);
   await key("Right", true);
   await advance(url, 10);
   await key("Up", true);
@@ -88,8 +90,8 @@ async function play(url) {
   await advance(url, 100);
   await key("Right", false);
   await advance(url, 10);
-  await post(url, "/seek", { frame: 5 });
-  await expect.poll(async () => (await clock(url)).frame).toBe(5);
+  await post(url, "/seek", { frame: idle + 5 });
+  await expect.poll(async () => (await clock(url)).frame).toBe(idle + 5);
 }
 
 /** Opens the only task's page from the Tasks pane, on its Captures tab (the change waits). */
@@ -220,11 +222,11 @@ async function stored(browser) {
 }
 
 /**
- * One run on a hidden session: the game played and paused on frame 5,
+ * One run on a hidden session: the game played, `idle` steps in, and paused on frame 5 of that,
  * `prepare(dir)` (an edit before asking), then `fixture`'s run; resolves with
  * the task once its paths are settled, the server and the page.
  */
-async function run(browser, fixture, prepare = () => {}) {
+async function run(browser, fixture, prepare = () => {}, idle = 0) {
   const dir = platformer();
   const server = await startServer(0, { dir, gpu: true, fakeAgent: `${FIXTURES}/${fixture}` });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -233,7 +235,7 @@ async function run(browser, fixture, prepare = () => {}) {
   await page.goto(server.url);
   await expect(page.getByRole("group", { name: "Transport" })).toBeVisible({ timeout: 60_000 });
   const debugUrl = app.state.session.status.debug_url;
-  await play(debugUrl);
+  await play(debugUrl, idle);
   prepare(dir);
   await page.waitForTimeout(300);
   const log = async () => (await (await fetch(`${debugUrl}/input-log`)).json()).steps.map((s) => [s.frame, s.events]);
@@ -490,14 +492,16 @@ async function gpu(browser) {
       await stopServer(server);
     }
   }
-  // A comment: the paths are the same, so none show.
+  // A comment: the paths are the same, so none show. A run longer than the
+  // game's own 15 s of input is replayed too.
   {
-    const { server, page, task } = await run(browser, "paths-note.jsonl");
+    const { server, page, task } = await run(browser, "paths-note.jsonl", undefined, 1200);
     try {
+      expect(task.moment).toEqual({ kind: "taken", frame: 1205, steps: 1321 });
       expect(task.evidence.state).toEqual({ kind: "same" });
       await expect(page.locator(".chat").getByTestId("paths-card")).toHaveCount(0);
       await openTask(page);
-      await expect(page.getByTestId("paths-note")).toContainText("The change moves nothing on the predicted path from frame 5");
+      await expect(page.getByTestId("paths-note")).toContainText("The change moves nothing on the predicted path from frame 1205");
     } finally {
       await page.close();
       await stopServer(server);

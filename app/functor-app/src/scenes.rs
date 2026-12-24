@@ -42,7 +42,7 @@ struct Step {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Log {
+pub struct Log {
     generation: u64,
     /// The last step each recent generation shares with the one before it.
     #[serde(default)]
@@ -52,9 +52,12 @@ struct Log {
     steps: Vec<Step>,
 }
 
+/// A session's recording, shared with whoever saves from it.
+pub type Input = Arc<Mutex<Recording>>;
+
 /// The game's steps from its first, with none missing.
 #[derive(Default)]
-struct Recording {
+pub struct Recording {
     steps: Vec<Step>,
     generation: Option<u64>,
     /// The next frame to read.
@@ -99,12 +102,9 @@ impl Recording {
 
     /// The steps leading to `frame`, or why they cannot be replayed.
     fn upto(&self, frame: u64) -> Result<Vec<Step>, String> {
-        if frame == 0 {
-            return Err("the game has not started: play to the moment first".into());
-        }
         let Some(steps) = self.steps.get(..frame as usize) else {
             return Err(if self.steps.len() == MAX_STEPS {
-                "only the first 5 minutes of a game can be saved: restart it and play to the moment"
+                "only the first 5 minutes of a game are kept: restart it and play to the moment"
             } else {
                 "some of the input that led here was missed: restart the game and play to the moment"
             }
@@ -130,9 +130,28 @@ async fn read_log(url: &str, from: u64) -> Result<Log, String> {
     serde_json::from_str(&body).map_err(|e| format!("GET /input-log: {e}"))
 }
 
+/// The input of the game at `url` from its first step to `frame`, or to its
+/// newest without one, as a replay takes it. `state` is the game's
+/// (`GET /state`), read just before.
+pub async fn input_to(input: &Input, url: &str, state: &Value, frame: Option<u64>) -> Result<Log, String> {
+    let mut recording = input.lock().await;
+    recording.read(url).await?;
+    if state["clock"]["generation"].as_u64() != recording.generation {
+        return Err("the game went back in time as it was saved: try again".into());
+    }
+    let newest = frame.unwrap_or(recording.next - 1);
+    Ok(Log {
+        generation: 0,
+        branches: vec![],
+        oldest: 1,
+        newest,
+        steps: recording.upto(newest)?,
+    })
+}
+
 /// Collects a session's input until dropped.
 pub struct Recorder {
-    recording: Arc<Mutex<Recording>>,
+    recording: Input,
     _task: AbortOnDrop,
 }
 
@@ -140,7 +159,7 @@ impl Recorder {
     /// For session `id` at `url`. With `log`, the scene it is replaying,
     /// reports when it gets there, and carries on from that input.
     pub fn start(id: u64, url: String, log: Option<PathBuf>, events: UnboundedSender<Event>) -> Self {
-        let recording: Arc<Mutex<Recording>> = Arc::default();
+        let recording = Input::default();
         let kept = recording.clone();
         let task = tokio::spawn(async move {
             if let Some(log) = log {
@@ -163,6 +182,11 @@ impl Recorder {
         }
     }
 
+    /// What it has collected, and goes on collecting.
+    pub fn input(&self) -> Input {
+        self.recording.clone()
+    }
+
     /// Saves the moment shown as a scene of the project at `dir`.
     pub fn save(
         &self,
@@ -183,27 +207,16 @@ impl Recorder {
                 return Err("the game made network requests, which can't be replayed".into());
             }
             let frame = state["frame"].as_u64().unwrap_or(0);
-            let steps = {
-                let mut recording = recording.lock().await;
-                recording.read(&url).await?;
-                if state["clock"]["generation"].as_u64() != recording.generation {
-                    return Err("the game went back in time as it was saved: try again".into());
-                }
-                recording.upto(frame)?
-            };
+            if frame == 0 {
+                return Err("the game has not started: play to the moment first".into());
+            }
+            let log = input_to(&recording, &url, &state, Some(frame)).await?;
             let id = uuid::Uuid::new_v4().simple().to_string();
             let scene = Scene {
                 id,
                 name,
                 frame,
                 saved_ms: crate::server::wall_ms(),
-            };
-            let log = Log {
-                generation: 0,
-                branches: vec![],
-                oldest: 1,
-                newest: frame,
-                steps,
             };
             // The scene last: it is listed once that is there.
             let saved = crate::store::save_private(&picture_file(&home, &scene.id), &picture)
@@ -424,7 +437,7 @@ mod tests {
     #[test]
     fn only_a_whole_run_of_replayable_input_is_saved() {
         let mut r = Recording::default();
-        assert!(r.upto(0).is_err());
+        assert_eq!(r.upto(0).unwrap().len(), 0);
         r.take(page(0, 1..=3), true);
         // 4 was missed: up to 3 is still whole.
         r.take(page(0, 5..=8), false);

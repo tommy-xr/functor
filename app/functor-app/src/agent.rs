@@ -20,6 +20,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::changes::Git;
+use crate::scenes::Input;
 
 /// The env var `functor mcp --http` reads its bearer token from.
 const TOKEN_ENV: &str = "FUNCTOR_MCP_TOKEN";
@@ -432,7 +433,8 @@ impl Runner {
         }
     }
 
-    pub fn start(&mut self, spec: RunSpec) {
+    /// Starts `spec`; `input` is what was collected of the game's input.
+    pub fn start(&mut self, spec: RunSpec, input: Input) {
         self.live.retain(|_, live| !live.task.is_finished());
         let (cancel, cancelled) = oneshot::channel();
         let run = spec.run;
@@ -442,7 +444,7 @@ impl Runner {
         let moment = crate::store::moment_file(&self.home, &spec.dir, spec.task);
         let task = tokio::spawn(run_task(
             spec,
-            moment,
+            (moment, input),
             self.cli.path(),
             self.agents.clone(),
             self.git.clone(),
@@ -492,7 +494,7 @@ impl Runner {
 #[allow(clippy::too_many_arguments)]
 async fn run_task(
     spec: RunSpec,
-    moment: PathBuf,
+    (moment, input): (PathBuf, Input),
     functor: Found,
     agents: Agents,
     git: Option<Arc<Git>>,
@@ -517,7 +519,7 @@ async fn run_task(
         let moment = async {
             match (&spec.attach, spec.moment) {
                 (_, false) => None,
-                (Some(url), true) => Some(crate::evidence::take_moment(url, &moment).await),
+                (Some(url), true) => Some(crate::evidence::take_moment(url, &input, &moment).await),
                 (None, true) => Some(functor_app_core::evidence::Moment::Missing {
                     reason: "the game was not running when the task started".to_string(),
                 }),
@@ -1488,7 +1490,7 @@ mod tests {
             views,
             home,
         );
-        runner.start(RunSpec {
+        let spec = RunSpec {
             task: 1,
             run: 1,
             harness: Harness::Claude,
@@ -1507,7 +1509,8 @@ mod tests {
                 ".",
             ),
             scope: Default::default(),
-        });
+        };
+        runner.start(spec, Input::default());
         let pid = loop {
             if let Ok(text) = std::fs::read_to_string(&pid_file) {
                 break text.trim().parse::<u32>().unwrap();
