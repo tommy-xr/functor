@@ -114,3 +114,5 @@ expect let out = walkZ(deep, -10.0) in not out.inside && Math.abs(out.z + 1.0) <
 expect let m = walkZ({ init with x: 0.0, z: 4.0 }, -10.0) in not m.inside && m.z > shed.depth
 expect let m = walkZ({ init with x: 1.0, z: -1.0 }, 10.0) in not m.inside && m.z < 0.0
 expect walkZ(deep, 40.0).z < hall.depth
+// Nor through the open door.
+expect List.range(40.0) |> List.fold((at, _) => step(at, at.x - 0.05, at.z), { init with x: 1.5, z: -0.5 }) |> ((m) => m.x > doorway.half)
