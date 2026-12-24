@@ -243,10 +243,15 @@ async function run(browser, fixture, prepare = () => {}) {
   await input.press("Enter");
   await expect(page.locator(".chat").getByTestId("review-card")).toBeVisible({ timeout: 30_000 });
   const ended = Date.now();
+  // Pictures arriving leave a question being answered alone.
+  const bar = page.getByTestId("review-bar");
+  await bar.getByRole("button", { name: "Revert" }).click();
   const task = () => app.state.tasks.find((t) => t.id === 1);
   await expect.poll(() => task()?.evidence?.state.kind, { timeout: 70_000 }).not.toBe("taking");
   await expect.poll(() => task()?.evidence?.state.kind).toBeTruthy();
   const took = (Date.now() - ended) / 1000;
+  await page.waitForTimeout(300);
+  await bar.getByRole("group", { name: "Confirm revert" }).getByRole("button", { name: "Cancel" }).click();
   // The user's session: still on its frame, paused, its inputs untouched.
   const after = { clock: await clock(debugUrl), log: await log() };
   expect(after.clock.frame, "the user's frame").toBe(before.clock.frame);

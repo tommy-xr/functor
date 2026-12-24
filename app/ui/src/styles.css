@@ -1674,6 +1674,11 @@ blockquote {
   gap: 8px;
 }
 
+/* The conversation's three fit one row. */
+.chat .review-buttons .button {
+  padding-inline: 12px;
+}
+
 .review-confirm {
   max-width: 560px;
   padding: 10px 12px;
@@ -2111,13 +2116,9 @@ blockquote {
   text-align: center;
 }
 
-/* In a pane, under Point. With nothing to compare, the change's own tab and
-   the conversation have its buttons. */
+/* In a pane, under Point. */
 .pane-box .compare {
   padding-top: 52px;
-}
-.app:not(.game-first) .compare-bar:not(:has(.segmented)) {
-  display: none;
 }
 
 /* Under the pictures, the live game's own controls mean nothing. */

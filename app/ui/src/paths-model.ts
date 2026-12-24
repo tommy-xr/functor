@@ -17,8 +17,8 @@ export function momentPhrase(task: Task): string | null {
 }
 
 /**
- * The change to review over the game: the chat's own task's, else one with
- * pictures to compare, else any waiting.
+ * The change to review over the game: the chat's own task's, else the first
+ * waiting. Not one with pictures first: theirs arrive while a button is reached for.
  */
 export function toReview(state: AppState): { task: Task; pictures: Shown | null; elsewhere: boolean } | null {
   const current = chosenTask(state);
@@ -28,7 +28,7 @@ export function toReview(state: AppState): { task: Task; pictures: Shown | null;
     const evidence = task.evidence?.state;
     const pictures = evidence?.kind === "shown" ? evidence : null;
     if (task.id === current) return { task, pictures, elsewhere: false };
-    if (!found || (pictures && !found.pictures)) found = { task, pictures, elsewhere: true };
+    found ??= { task, pictures, elsewhere: true };
   }
   return found;
 }
