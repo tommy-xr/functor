@@ -2507,7 +2507,16 @@ a:hover {
   font-size: 0.78rem;
 }
 
-.api-item > p:last-child {
+/* A name like `Physics.applyImpulseAtPoint` is wider than a phone. */
+#api-reference :is(h3, p, li) {
+  overflow-wrap: anywhere;
+}
+
+#api-reference pre {
+  overflow-wrap: normal;
+}
+
+.api-item > :last-child {
   margin-bottom: 0;
 }
 

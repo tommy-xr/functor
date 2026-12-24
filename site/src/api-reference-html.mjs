@@ -15,24 +15,53 @@ const escapeAttr = (value) => escapeText(value).replace(/"/g, "&quot;");
 
 export const slug = (name) => `api-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 
-// `` `code` `` spans inside a paragraph, mirroring the client renderer.
-const inlineProse = (prose) =>
-  prose
-    .split(/(`[^`\n]+`)/)
-    .map((part) =>
-      // Shape-tested, not just delimiter-tested: a bare ``` `` ``` in prose is
-      // literal backticks, not an empty code span.
-      /^`[^`\n]+`$/.test(part)
-        ? `<code>${escapeText(part.slice(1, -1))}</code>`
-        : escapeText(part),
-    )
-    .join("");
+// Inline Markdown: `` `code` ``, **bold** and *italic*. Bold can hold code, and
+// a `*` inside code is just a star, so code spans step aside while the stars
+// are read. A bare ``` `` ``` is literal backticks, not an empty code span.
+const inlineProse = (prose) => {
+  const spans = [];
+  return escapeText(prose)
+    .replace(/`([^`\n]+)`/g, (_, code) => `\0${spans.push(code) - 1}\0`)
+    .replace(/\*\*(\S(?:.*?\S)?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^\s*](?:[^*]*[^\s*])?)\*/g, "<em>$1</em>")
+    .replace(/\0(\d+)\0/g, (_, index) => `<code>${spans[index]}</code>`);
+};
 
-const prose = (text) =>
-  text
-    .split(/\n\s*\n/)
-    .map((paragraph) => `<p>${inlineProse(paragraph.replace(/\n/g, " "))}</p>`)
-    .join("\n");
+const codeBlock = (lines) => `<pre><code>${escapeText(lines.join("\n"))}</code></pre>`;
+
+// The Markdown the `.funi` docs use: paragraphs, `-` lists, and code that is
+// either fenced or indented by four spaces.
+const prose = (text) => {
+  const lines = text.split("\n");
+  const out = [];
+  while (lines.length > 0) {
+    const line = lines.shift();
+    if (line.trim() === "") continue;
+    if (line.startsWith("```")) {
+      const end = lines.findIndex((next) => next.startsWith("```"));
+      if (end < 0) throw new Error(`unclosed code fence in API docs: ${text}`);
+      out.push(codeBlock(lines.splice(0, end)));
+      lines.shift(); // the closing fence
+      continue;
+    }
+    // The rest of this block: up to a blank line or whatever starts another.
+    const rest = (starts) => {
+      const end = lines.findIndex((next) => next.trim() === "" || starts.test(next));
+      return lines.splice(0, end < 0 ? lines.length : end);
+    };
+    if (line.startsWith("    ")) {
+      out.push(codeBlock([line, ...rest(/^ {0,3}\S/)].map((code) => code.slice(4))));
+    } else if (line.startsWith("- ")) {
+      const entry = [line.slice(2), ...rest(/^(- |```)/)].map((part) => part.trim()).join(" ");
+      const li = `<li>${inlineProse(entry)}</li>`;
+      if (out.at(-1)?.endsWith("</ul>")) out.push(out.pop().replace(/<\/ul>$/, `${li}</ul>`));
+      else out.push(`<ul>${li}</ul>`);
+    } else {
+      out.push(`<p>${inlineProse([line, ...rest(/^(- |```)/)].join(" "))}</p>`);
+    }
+  }
+  return out.join("\n");
+};
 
 const item = (entry) => {
   const id = slug(entry.qualified_name);
@@ -56,7 +85,7 @@ const module_ = (module) => {
   const id = slug(module.name);
   const entries = `${module.items.length} ${module.items.length === 1 ? "entry" : "entries"}`;
   return [
-    `<section class="api-module" id="${escapeAttr(id)}" data-group="${escapeAttr(module.group ?? "engine")}" data-category="${escapeAttr(categoryKey(module))}" data-search="${escapeAttr(`${module.name} ${module.category ?? ""} ${module.docs}`.toLowerCase())}">`,
+    `<section class="api-module" id="${escapeAttr(id)}" data-group="${escapeAttr(module.group ?? "engine")}" data-category="${escapeAttr(categoryKey(module))}" data-search="${escapeAttr(`${module.name} ${module.category ?? ""}`.toLowerCase())}" data-docs="${escapeAttr(module.docs.toLowerCase())}">`,
     `<h2><span>${escapeText(module.name)}</span><span class="api-module-count">${entries}</span></h2>`,
     prose(module.docs),
     `<div class="api-items">`,

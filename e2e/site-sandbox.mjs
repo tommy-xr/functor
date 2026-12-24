@@ -1257,6 +1257,34 @@ for (const example of examples) {
     inlineCode.includes("Texture.t") && inlineCode.includes("Asset.Texture"),
     inlineCode.join(", ")
   );
+  const markdown = await page.evaluate(() => {
+    const root = document.querySelector("#api-reference").cloneNode(true);
+    const count = (selector) => root.querySelectorAll(selector).length;
+    const counts = { pre: count("pre:not(.api-declaration)"), li: count("li"), strong: count("strong") };
+    for (const code of root.querySelectorAll("code")) code.remove();
+    return { ...counts, left: root.textContent.match(/.{0,20}(```|\*\*).{0,20}/g) };
+  });
+  check(
+    "API reference renders code blocks, lists and bold",
+    markdown.pre > 40 && markdown.li > 30 && markdown.strong > 2 && !markdown.left,
+    JSON.stringify(markdown)
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+  check("API reference fits a phone", wide === 390, `${wide}px wide`);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // `Vec3`'s introduction mentions pipelines; most of its functions don't.
+  await page.locator("#api-search").fill("pipeline reads");
+  const mentioned = await page.evaluate(() => {
+    const section = document.querySelector("#api-vec3");
+    const items = [...section.querySelectorAll(".api-item")];
+    return { shown: !section.hidden, items: items.filter((item) => !item.hidden).length };
+  });
+  check(
+    "a word in a module's introduction shows it without all its declarations",
+    mentioned.shown && mentioned.items === 0,
+    JSON.stringify(mentioned)
+  );
   await page.locator("#api-search").fill("Scene.rotateY");
   const visibleDeclarations = await page.locator(".api-item:visible").count();
   const targetVisible = await page.locator("#api-scene-rotatey:visible").count();
