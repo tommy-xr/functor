@@ -94,7 +94,8 @@ export function GameView({ state, online, send, notice }: { state: AppState | nu
         // Mini has no room for it.
         review={compact ? null : toReview(state!)}
         notice={notice}
-        scene={scene}
+        // Not there after all: its picture would say it is.
+        scene={state!.scenes.error ? null : scene}
       />
     );
   }
@@ -348,6 +349,12 @@ function LiveGame({
   const url = !noGpu && visible && settled ? streamUrl(debugUrl, streamSize(settled.box, dpr)) : null;
 
   const held = useRef<HTMLCanvasElement>(null);
+  // As with the held frame: the scene's picture must not pass for a game that never draws.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, []);
 
   // `src` is set here rather than rendered, so the old stream's request is
   // aborted (by removing `src`) before a new one opens, and on unmount. The
@@ -384,7 +391,7 @@ function LiveGame({
   const pointing = usePointingAt();
   const banner = (
     // Not known yet whether it is paused: a banner now would change at once.
-    <span className="game-banner" role="status" hidden={pointing?.picking || !transport}>
+    <span className="game-banner" role="status" hidden={pointing?.picking || (!transport && !late && !capture.captured)}>
       {paused ? "Paused" : capture.captured ? `${RELEASE_KEYS} to release` : "Click to play"}
     </span>
   );
@@ -404,7 +411,7 @@ function LiveGame({
           <p>Frames need a GPU session</p>
         </div>
       )}
-      {scene && !frame && <img className="game-scene" src={scene} alt="" decoding="sync" />}
+      {scene && !frame && !late && <img className="game-scene" src={scene} alt="" decoding="sync" />}
       <canvas ref={held} className="game-held" hidden aria-hidden="true" style={place} />
       <img
         ref={img}
@@ -418,7 +425,10 @@ function LiveGame({
           setDrawn(e.currentTarget.getAttribute("src"));
           held.current!.hidden = true;
         }}
-        onError={() => (held.current!.hidden = true)}
+        onError={() => {
+          held.current!.hidden = true;
+          setLate(true);
+        }}
       />
       {pointing?.start && rect && url && transport?.clock && (
         <PointLayer pointing={pointing} debugUrl={debugUrl} rect={rect} frame={paused ? transport.frame : null} online={online} />

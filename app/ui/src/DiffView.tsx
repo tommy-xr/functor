@@ -206,7 +206,7 @@ export function ReviewActions({
   useEscape(confirming, () => setConfirming(false));
   const [since, setSince] = useState(Infinity);
   const files = hasChange(task) ? totals(task.change).files : 0;
-  const busy = !online || task.reverting || task.run !== null;
+  const busy = !online || task.run !== null;
   const act = (type: "keep_change" | "revert_change") => {
     setSince(notice?.seq ?? 0);
     setConfirming(false);

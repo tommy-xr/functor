@@ -1677,7 +1677,8 @@ blockquote {
 /* As tall as the buttons it stands in for. */
 .review-busy {
   margin: 0;
-  padding: 7px 12px;
+  padding: 0 12px;
+  line-height: 36px;
   color: var(--text);
 }
 
