@@ -347,9 +347,14 @@ const link = async (mark, page) => {
   await slow.goto(url);
   await slow.click("#share");
   await comes(slow, () => window.__ide?.files()[0].source.includes("// slow link"));
-  await sleep(1500);
+  const shared = await comes(slow, () =>
+    /copied|copy/.test(document.querySelector("#share").textContent)
+  );
   const carried = await decodeShare(new URL(slow.url()).hash);
-  check(carried.files[0].source.includes("// slow link"), "Share waits for the link being opened");
+  check(
+    shared && carried.files[0].source.includes("// slow link"),
+    "Share waits for the link being opened"
+  );
   await slow.close();
 }
 
