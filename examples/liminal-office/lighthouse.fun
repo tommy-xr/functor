@@ -116,8 +116,10 @@ let treads = List.range(stepsIn - 1.0) |> List.map((k) =>
   Rounds.set(climbed(y) + Math.pi / 18.0, mid + 0.02, box(0.0, y - 0.22, 0.0, 0.94, 0.22, 2.0 * (inner - mid) + 0.04)) |> onRock)
 // Up the middle, thick enough to keep you where the steps are wide; the lamp's stand; and the lamp.
 let post = box(rock.x, deck, rock.z, 0.9, top - deck + 0.9, 0.9)
-let stand = box(rock.x, top + 0.9, rock.z, 0.5, 0.4, 0.5)
-let glass = box(rock.x, top + 1.3, rock.z, 1.2, 1.3, 1.2)
+// (High enough that its beam goes over whoever's out on the gallery.)
+let bulb = top + 2.6
+let stand = box(rock.x, top + 0.9, rock.z, 0.5, bulb - top - 0.9, 0.5)
+let glass = box(rock.x, bulb, rock.z, 1.2, 1.3, 1.2)
 // The lamp room's floor: from the top step round to where the stairs below need the height.
 let floorTurn = 1.9
 let boards = 7.0
@@ -131,7 +133,7 @@ let gallery = 4.3
 let ledge = ringOf(bearings, gallery, top - 0.18, top)
 let ringRails = (n: float, r: float, y: float, gone: (float) => bool): List<Kit.Railing> => Rounds.around(n) |> List.filter((a) => not gone(a)) |> List.map((a) => Kit.railing(at(r, y, a - Math.pi / n), at(r, y, a + Math.pi / n)))
 let topRails = ringRails(round, gallery - 0.1, top, (_) => false)
-let eaves = top + 3.1
+let eaves = bulb + 1.8
 // Slits up the north side, where the stairs go by: at the feet of whoever's there, `y`.
 let slits = List.range(storeys) |> List.map((k) => (deck + storey * (k + 0.4), outerAt(k)))
 let leaf = Parks.turned(rock.x + 0.95, rock.z - outerAt(0.0) - 0.42, deck, deck + 2.2, 0.06, 0.9, 0.35)
@@ -149,7 +151,7 @@ let towerScene: Scene.t = Scene.group([
   Kit.painted(c(0.10, 0.20, 0.18), [leaf]), Kit.glowing(c(1.0, 0.82, 0.54), [box(0.0, 3.1, 32.6, 0.18, 0.2, 0.18)]), Kit.painted(grey(0.06), [box(0.0, 3.3, 32.6, 0.24, 0.05, 0.24), box(0.0, 3.35, 32.6, 0.03, 0.3, 0.03)]),
   Kit.painted(c(0.62, 0.48, 0.08), [Rounds.set(Math.pi - 0.75, inner - 0.08, box(0.0, deck + 0.75, 0.0, 0.46, 0.95, 0.16)) |> onRock, Rounds.set(Math.pi - 0.75, inner - 0.11, box(0.0, deck + 1.68, 0.0, 0.26, 0.24, 0.22)) |> onRock]),
   // The lamp's glass, on its post.
-  Rounds.turned(12.0, [(0.36, 1.3), (0.62, 1.65), (0.70, 1.95), (0.62, 2.25), (0.30, 2.6)]) |> Scene.emissive(c(1.0, 0.95, 0.78)) |> Scene.translate(v(rock.x, top, rock.z))])
+  Rounds.turned(12.0, [(0.36, 0.0), (0.62, 0.35), (0.70, 0.65), (0.62, 0.95), (0.30, 1.3)]) |> Scene.emissive(c(1.0, 0.95, 0.78)) |> Scene.translate(v(rock.x, bulb, rock.z))])
 
 // ---- What it stands on ---------------------------------------------------------------------------------------
 
@@ -175,12 +177,14 @@ let tube = (r0: float, r1: float, z0: float, z1: float): Scene.t =>
   Mesh.fromPolygons(Bytes.fromF32le(List.append(ring(r1, z1), ring(r0, z0)) |> List.concatMap((p) => [Vec3.x(p), 0.0 - Vec3.z(p), Vec3.y(p)])), List.range(n) |> List.map((k) => let j = Math.mod(k + 1.0, n) in [k, j, n + j, n + k])) |> Mesh.toScene
 let reach = 96.0
 let lengths = 4.0
+let beamR = (z: float): float => Math.lerp(3.4, (z - 0.6) / reach, 0.5)
+let droop = 1.5
 let beam: Scene.t = Scene.group(List.range(lengths) |> List.concatMap((k) =>
   let (a, b) = (k / lengths, (k + 1.0) / lengths) in
   let fade = Math.pow(1.0 - (a + b) / 2.0, 1.6) in
   // (One inside another: brightest down the middle.)
-  [1.0, 0.72, 0.44] |> List.map((s) => tube(s * Math.lerp(3.4, a, 0.5), s * Math.lerp(3.4, b, 0.5), 0.6 + reach * a, 0.6 + reach * b) |> Scene.additive(c(0.066 * fade, 0.063 * fade, 0.05 * fade)))))
-let lens = v(rock.x, top + 1.95, rock.z)
+  [1.0, 0.72, 0.44] |> List.map((s) => let (z0, z1) = (0.6 + reach * a, 0.6 + reach * b) in tube(s * beamR(z0), s * beamR(z1), z0, z1) |> Scene.additive(c(0.066 * fade, 0.063 * fade, 0.05 * fade)))))
+let lens = v(rock.x, bulb + 0.65, rock.z)
 // A rowing boat, its bow to the north, a lantern on a pole at its stern.
 let berth = { x: 2.3, z: rock.z + rock.r + 3.6 }
 let boat: Model.t = Model.fromScene(Scene.group([
@@ -190,7 +194,7 @@ let boat: Model.t = Model.fromScene(Scene.group([
   Kit.painted(grey(0.06), [box(0.0, -0.1, -1.38, 0.05, 1.3, 0.05), box(0.0, 1.18, -1.38, 0.22, 0.04, 0.22), box(0.0, 1.46, -1.38, 0.20, 0.06, 0.20)]), Kit.glowing(c(1.0, 0.70, 0.30), [box(0.0, 1.22, -1.38, 0.16, 0.24, 0.16)])]))
 let riding = (tts: float): float => sea + 0.10 + 0.05 * Math.sin(0.9 * tts)
 let moving = (tts: float): Scene.t => Scene.group([
-  beam |> Scene.rotateX(1.5deg) |> Scene.rotateY(Angle.radians(lampAt(tts))) |> Scene.translate(lens),
+  beam |> Scene.rotateX(Angle.degrees(droop)) |> Scene.rotateY(Angle.radians(lampAt(tts))) |> Scene.translate(lens),
   Scene.modelOf(boat) |> Scene.rotateZ(Angle.radians(0.03 * Math.sin(0.7 * tts))) |> Scene.rotateY(Angle.radians(0.12 + 0.04 * Math.sin(0.4 * tts))) |> Scene.translate(v(berth.x, riding(tts), berth.z))])
 
 // ---- The site ------------------------------------------------------------------------------------------------------
@@ -220,7 +224,7 @@ let live = (tts: float, eye: Vec3.t): List<Kit.Lamp> =>
   // Outside, that; and round the back, the boat's lantern. Each fades as you go through the door.
   let up = Vec3.y(eye) > top in
   let (within, without) = if up then (1.0, 0.0) else (1.0 - Math.smoothstep(inner, outerAt(0.0), out), Math.smoothstep(outerAt(0.0), outerAt(0.0) + 2.0, out)) in
-  [{ x: rock.x, y: Math.min(top + 1.95, Vec3.y(eye) + 1.4), z: rock.z, r: 1.0, g: 0.86, b: 0.62, intensity: 0.8 * within, range: 7.0 },
+  [{ x: rock.x, y: Math.min(Vec3.y(lens), Vec3.y(eye) + 1.4), z: rock.z, r: 1.0, g: 0.86, b: 0.62, intensity: 0.8 * within, range: 7.0 },
     { x: berth.x, y: sea + 1.6, z: berth.z - 1.4, r: 1.0, g: 0.72, b: 0.36, intensity: 1.6 * without * Math.clamp(0.0, 1.0, 0.0 - dz / 3.0), range: 11.0 },
     { x: Vec3.x(eye) + 5.0 * dx / out, y: Vec3.y(eye) + 3.5, z: Vec3.z(eye) + 5.0 * dz / out, r: 1.0, g: 0.96, b: 0.82, intensity: 2.4 * without * caught(tts, eye), range: 16.0 }] |> List.filter((l) => l.intensity > 0.0)
 let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: moving, solids: solids, lights: lights, live: live, view: (-1.2, -48.6, 0.03, 0.14) }

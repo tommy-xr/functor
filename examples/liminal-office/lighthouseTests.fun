@@ -48,3 +48,6 @@ expect Lighthouse.down.treads |> List.any((b) => b.y < Lighthouse.sea - 0.5)
 expect [0.0, 1.0, 3.4, 15.5, 18.0] |> List.all((t) => Lighthouse.caught(t, Vec3.make(0.0, 2.0, 0.0)) == 1.0)
 expect Lighthouse.caught(Lighthouse.watch.stop + Lighthouse.watch.turn / 2.0, Vec3.make(0.0, 2.0, 0.0)) == 0.0
 expect Lighthouse.caught(Lighthouse.watch.stop + Lighthouse.watch.turn / 2.0, Vec3.make(0.0, 2.0, 60.0)) == 1.0
+// Out on the gallery it goes over your head.
+let under = (z: float): float => Vec3.y(Lighthouse.lens) - z * Math.tan(Lighthouse.droop * Math.pi / 180.0) - Lighthouse.beamR(z)
+expect List.range(11.0) |> List.all((k) => under(0.1 * k * Lighthouse.gallery) > Lighthouse.top + 2.1)
