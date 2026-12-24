@@ -281,6 +281,11 @@ const playerFrame = (page) => {
   check("Escape lowers the code", await page.locator("#stage.raised").count() === 0);
 
   await log.getByRole("button", { name: "Comment on the game" }).click();
+  const slid = await page.evaluate(() => {
+    document.querySelector("#visitor").scrollIntoView();
+    return document.querySelector("#hero").scrollLeft;
+  });
+  check("nothing scrolls the page sideways to where Gyro waits", slid === 0, `slid ${slid}`);
   await page.locator("#point").click({ position: { x: 600, y: 60 } });
   check("landing says where to point after a miss", (await box.textContent()).includes("the ring"));
   await page.locator("#target").click();

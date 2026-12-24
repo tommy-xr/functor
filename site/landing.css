@@ -200,7 +200,8 @@ h3 {
   height: calc(100svh - var(--bar) - var(--next));
   min-height: 640px;
   max-height: 1000px;
-  overflow: hidden;
+  /* Gyro waits off to the right; nothing may scroll there. */
+  overflow: clip;
   background: radial-gradient(90% 70% at 40% 45%, #1a0b2e, #07060f 75%);
 }
 .intro {
