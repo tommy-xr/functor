@@ -297,6 +297,9 @@ async function compare(page, task) {
   await page.keyboard.press("Escape");
   await expect(side("Game")).toBeVisible();
 
+  // Paused, a click would not start play.
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+
   // Playing, the bar is out of the way.
   await view.click({ position: { x: box.width / 2, y: box.height / 2 } });
   await expect(side("Game")).toBeHidden();
