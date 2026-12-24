@@ -384,7 +384,9 @@ const playerFrame = (page) => {
   await page.waitForFunction(() => window.__landing.game().source() === window.__landing.editor.state.doc.toString(), null, { timeout: 15000 });
 
   await box.getByRole("button", { name: "Send" }).click();
-  await log.getByRole("button", { name: "Keep it" }).click({ timeout: 40000 });
+  await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
+  check("the constants need no scrolling to change", await page.evaluate(() => window.__landing.editor.scrollDOM.scrollTop) === 0);
+  await log.getByRole("button", { name: "Keep it" }).click();
   // A mistake elsewhere in the code: Send shows it instead of starting.
   await type("speed = 5.0", "speed = ");
   await page.locator("#oops").waitFor({ timeout: 15000 });

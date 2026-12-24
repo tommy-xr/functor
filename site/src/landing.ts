@@ -239,7 +239,7 @@ const write = async (request: PreparedRequest): Promise<{ problem: string; befor
   const { from, text } = found;
   let same = 0;
   while (same < Math.min(text.length, to.length) && text[same] === to[same]) same++;
-  showLine(from);
+  showLine(from, request);
   lock(true);
   status.textContent = "Gyro is typing";
   splice(from + same, from + text.length, "");
@@ -260,12 +260,12 @@ const write = async (request: PreparedRequest): Promise<{ problem: string; befor
 };
 const clearWritten = () => editor.dispatch({ effects: setWritten.of(null) });
 
-/** Scroll the code only if the line at `from` isn't in view with the one after it. */
-const showLine = (from: number) => {
+/** Scroll the code only if the request's change won't fit in view at `from`. */
+const showLine = (from: number, { to }: PreparedRequest) => {
   const { top, height } = editor.lineBlockAt(from);
   const view = editor.scrollDOM;
   const above = top + editor.documentPadding.top - view.scrollTop;
-  if (above < 0 || above + 2 * height > view.clientHeight)
+  if (above < 0 || above + to.split("\n").length * height > view.clientHeight)
     view.scrollTop = top - view.clientHeight / 3;
 };
 /** Where the text at `at` is, on the stage. */
@@ -533,7 +533,7 @@ const make = async (request: PreparedRequest) => {
   aim(null);
   doing.textContent = "Editing game.fun";
   const found = definition(request);
-  if (found) showLine(found.from);
+  if (found) showLine(found.from, request);
   follow(code);
   go("code");
   await beat(1000);
