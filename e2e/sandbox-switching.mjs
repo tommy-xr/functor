@@ -260,6 +260,10 @@ const link = async (mark, page) => {
   await page.selectOption("#example-picker", "primitives");
   await page.click("#share");
   await sleep(1500);
+  check(
+    (await page.textContent("#share")).includes("can't share"),
+    "Share says so when the sample failed to load"
+  );
   check(!(await shared()), "Share doesn't pass off the old sample as one that failed to load");
   await page.close();
 }

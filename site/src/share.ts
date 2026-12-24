@@ -139,6 +139,7 @@ export interface ShareController {
   checkAssets: () => void;
   /** What was open is being replaced: a link still being made is not its link. */
   abandon: () => void;
+  refuse: (detail: string) => void;
 }
 
 export interface ShareControllerOptions {
@@ -190,6 +191,9 @@ export const createShareController = ({
     });
   };
 
+  /** Say on the button why there is no link. */
+  const refuse = (detail: string) => flashShare({ label: "✖ can't share", tone: "error", detail });
+
   // The same for links: only the last one asked for reports back.
   let link = 0;
   const abandon = () => {
@@ -207,7 +211,7 @@ export const createShareController = ({
       // reason after the button calms down.
       const message = error instanceof Error ? error.message : String(error);
       onOutput("error", message);
-      flashShare({ label: "✖ can't share", tone: "error", detail: message });
+      refuse(message);
       return;
     }
     if (token !== link) return;
@@ -228,5 +232,5 @@ export const createShareController = ({
     checkAssets();
   };
 
-  return { shareLink, checkAssets, abandon };
+  return { shareLink, checkAssets, abandon, refuse };
 };

@@ -491,7 +491,10 @@ let opening = Promise.resolve(true);
 /** Share what the page is showing, once that has loaded. Picking another drops it. */
 const shareOpened = async () => {
   const seen = opening;
-  if ((await seen.catch(() => false)) && seen === opening) await sharing.shareLink();
+  const loaded = await seen.catch(() => false);
+  if (seen !== opening) return;
+  if (loaded) await sharing.shareLink();
+  else sharing.refuse("the sample didn't load, so there is nothing to share yet");
 };
 
 // The picker row a URL-carried project occupies. The value is `__inline` from
@@ -805,6 +808,7 @@ createRoot(statusBarHost).render(
 // than leaving the page empty.
 if (fragmentKind) {
   opening = decodeShare(window.location.hash).then((carried) => {
+    if (loadToken) return false; // a sample was picked meanwhile
     if (carried) {
       loadShared(carried, fragmentKind === "code" ? "shared link" : "docs snippet");
       return true;
