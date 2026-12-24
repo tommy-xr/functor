@@ -841,12 +841,13 @@ const placeSmalls = (props, parks, pylons, roads) => {
 // ---- The two staircases --------------------------------------------------------------
 //
 // staircases.fun's, after all else: each on the best of many spots, a walk from a
-// road. The ground is level round its foot and may fall away behind it, not rise.
+// road. The ground is level from before its plot to its foot (`level`) and may fall
+// away behind it, not rise. No tree stands within 5 m of `clear`: its way in, and `J`'s view.
 const STAIRS = [
   // In among the trees: the more round it the better.
-  { kind: "hall", size: "hallSize", drop: 0.7, road: [40, 120], trees: 1.6, score: (p, trees) => trees.filter((t) => Math.hypot(t.x - p.x, t.z - p.z) < 18).length },
+  { kind: "hall", size: "hallSize", level: -2.4, clear: [[0, -4], [0, -8], [3.2, -6]], drop: 0.7, road: [40, 120], trees: 1.6, score: (p, trees) => trees.filter((t) => Math.hypot(t.x - p.x, t.z - p.z) < 18).length },
   // In the open, where the land falls away.
-  { kind: "climb", size: "climbSize", drop: 2.6, road: [40, 170], trees: 9, score: (p) => p.y - ringOf(p, 70).reduce((sum, h) => sum + h, 0) / 16 },
+  { kind: "climb", size: "climbSize", level: -13.6, clear: [], drop: 2.6, road: [40, 170], trees: 9, score: (p) => p.y - ringOf(p, 70).reduce((sum, h) => sum + h, 0) / 16 },
 ];
 const ringOf = (p, r) => Array.from({ length: 16 }, (_, k) => ground(p.x + r * Math.cos((k * Math.PI) / 8), p.z + r * Math.sin((k * Math.PI) / 8)));
 // The way the ground falls at (x, z), as a yaw: a staircase climbs out over it.
@@ -854,6 +855,7 @@ const downhill = (x, z) => ((Math.atan2(ground(x - 4, z) - ground(x + 4, z), gro
 const placeStairs = (props, parks, pylons, roads, smalls) => {
   const text = source("staircases.fun");
   const plots = [...parks.sites, ...parks.parks, ...smalls];
+  // (`fromPaving` only looks nearby.)
   const off = (x, z) => Math.min(...roads.flatMap((r) => r.ps.map(([px, , pz]) => Math.hypot(px - x, pz - z))));
   const placed = [];
   STAIRS.forEach((kind, n) => {
@@ -868,10 +870,13 @@ const placeStairs = (props, parks, pylons, roads, smalls) => {
       if (!plots.every((q) => outside(q, x, z) >= 45 + d / 2) || !pylons.every((t) => outside(p, t.x, t.z) >= TOWER)) continue;
       if (!E2E_SPOTS.every(([sx, sz]) => outside(p, sx - CENTRE.x, sz - CENTRE.z) >= 40)) continue;
       if (!props.trees.every((t) => outside(p, t.x, t.z) >= kind.trees) || !props.rocks.every((t) => outside(p, t.x, t.z) >= 3)) continue;
-      const { inner, front } = smallSamples(p);
-      const foot = front.map(([fx, fz]) => ground(fx, fz));
+      const at = (lx, lz) => turn(p.yaw, lx, lz).map((v, k) => v + (k ? z : x));
+      if (!kind.clear.map(([lx, lz]) => at(lx, lz)).every(([cx, cz]) => apart(props.trees, cx, cz, 5))) continue;
+      const { inner } = smallSamples(p);
+      const long = kind.level + d / 2 + 1;
+      const foot = steps(long).flatMap((lz) => steps(w).map((lx) => ground(...at(lx, lz + kind.level - long / 2))));
       p.y = Math.max(...foot);
-      if (p.y - Math.min(...foot) > 0.15 || !inner.every(([ix, iz]) => p.y - ground(ix, iz) > -0.02 && p.y - ground(ix, iz) < kind.drop)) continue;
+      if (p.y - Math.min(...foot) > 0.2 || !inner.every(([ix, iz]) => p.y - ground(ix, iz) > -0.02 && p.y - ground(ix, iz) < kind.drop)) continue;
       p.score = kind.score(p, props.trees);
       if (!best || p.score > best.score) best = p;
     }

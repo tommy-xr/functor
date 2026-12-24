@@ -3,9 +3,9 @@
 // of slippers faces the drop. The other is a town's, concrete, four flights up
 // off an open field to a doormat, a doorbell and a porch light.
 //
-// Built as the roadside sites are (kit.fun), fronts to the south, but for a
-// pad: they stand straight on the ground, which may fall `reach` behind the
-// foot. island.mjs places them (`staircases`).
+// Built as the roadside sites are (kit.fun), fronts to the south, but with no
+// plot laid: they stand straight on the ground, which may fall `reach` behind
+// the foot. island.mjs places them (`staircases`).
 
 let v = Vec3.make
 let c = Color.rgb
@@ -39,7 +39,7 @@ let hallRails = sides |> List.concatMap((s) => let x = s * (hall.half - 0.03) in
   [Kit.railing(v(x, hall.rise, hall.foot), v(x, hallTop, hallHead)), Kit.railing(v(x, hallTop, hallHead), v(x, hallTop, hallEnd))])
 // Under the steps, each a box back to the landing, and the landing.
 let hallBody = List.append([box(0.0, 0.0 - reach, (hall.foot + hallEnd) / 2.0, 0.92, reach, hallEnd - hall.foot), box(0.0, 0.0, (hallHead + hallEnd) / 2.0, 0.92, hallTop - 0.035, hall.land)],
-  hallSteps |> List.map((k) => box(0.0, k * hall.rise, (hallZ(k) + hallHead) / 2.0, 0.92, hall.rise, hallHead - hallZ(k))))
+  hallSteps |> List.map((k) => box(0.0, k * hall.rise - 0.035, (hallZ(k) + hallHead) / 2.0, 0.92, hall.rise, hallHead - hallZ(k))))
 // A panel's moulding on side `s`, `z0` to `z1`, up to `y1`.
 let moulding = (s: float, z0: float, z1: float, y0: float, y1: float): List<Parks.Turned> =>
   let x = s * 0.467 in
@@ -55,10 +55,10 @@ let hallStill = Scene.group([
   Kit.clad(Finishes.stucco, cream, hallBody),
   // Panelled sides, the string along the steps, and the balusters, two to a tread.
   Kit.painted(cream, List.flatten([
-    sides |> List.concatMap((s) => panels |> List.concatMap((p) => let (z0, z1) = p in let y = hallLine(z0) - 0.42 in if y < 0.3 then [] else moulding(s, z0, z1, 0.16, y))),
+    sides |> List.concatMap((s) => panels |> List.concatMap((p) => let (z0, z1) = p in let y = hallLine(z0) - 0.42 in moulding(s, z0, z1, 0.16, y))),
     moulding(-1.0, cupboard.z0, cupboard.z1, 0.16, cupboard.y), moulding(-1.0, cupboard.z0, cupboard.z1, cupboard.y + 0.16, hallTop - 0.2),
     moulding(1.0, cupboard.z0, cupboard.z1, cupboard.y + 0.16, hallTop - 0.2),
-    sides |> List.map((s) => box(s * 0.468, 0.0 - reach, (hall.foot + hallEnd) / 2.0, 0.02, reach + 0.10, hallEnd - hall.foot)),
+    [box(0.0, 0.0 - reach, (hall.foot + hallEnd) / 2.0, 0.956, reach + 0.03, hallEnd - hall.foot)],
     sides |> List.map((s) => Parks.beam(v(s * 0.472, hall.rise - 0.23, hall.foot + 0.12), v(s * 0.472, hallTop - 0.23, hallHead + 0.12), 0.026, 0.15)),
     sides |> List.concatMap((s) => hallSteps |> List.concatMap((k) => [0.05, 0.185] |> List.concatMap((dz) =>
       let (z, y) = (hallZ(k) + dz, (k + 1.0) * hall.rise) in
@@ -67,7 +67,7 @@ let hallStill = Scene.group([
     sides |> List.concatMap((s) => List.range(6.0) |> List.map((k) => box(s * 0.47, hallTop, hallHead + 0.18 + 0.145 * k, 0.024, railUp, 0.024))),
     // The cupboard's door: a leaf in a frame.
     [box(0.474, 0.06, (cupboard.z0 + cupboard.z1) / 2.0, 0.02, cupboard.y - 0.10, cupboard.z1 - cupboard.z0 - 0.06)],
-    [cupboard.z0 - 0.02, cupboard.z1 + 0.02] |> List.map((z) => box(0.476, 0.0, z, 0.034, cupboard.y + 0.05, 0.07)), [box(0.476, cupboard.y + 0.0, (cupboard.z0 + cupboard.z1) / 2.0, 0.034, 0.07, cupboard.z1 - cupboard.z0 + 0.11)]])),
+    [cupboard.z0 - 0.02, cupboard.z1 + 0.02] |> List.map((z) => box(0.476, 0.0, z, 0.034, cupboard.y + 0.05, 0.07)), [box(0.476, cupboard.y, (cupboard.z0 + cupboard.z1) / 2.0, 0.034, 0.07, cupboard.z1 - cupboard.z0 + 0.11)]])),
   Kit.glowing(c(1.0, 0.74, 0.36), [box(0.466, 0.035, (cupboard.z0 + cupboard.z1) / 2.0, 0.012, cupboard.y - 0.045, cupboard.z1 - cupboard.z0 - 0.03)]),
   // Oak: treads, the landing's boards, torn off where the house was, and the rails and posts.
   Kit.clad(Finishes.stucco, oak, List.flatten([
@@ -78,12 +78,12 @@ let hallStill = Scene.group([
       Parks.beam(v(s * 0.47, hall.rise + railUp, hall.foot), v(s * 0.47, hallTop + railUp, hallHead), 0.062, 0.05), box(s * 0.47, hallTop + railUp - 0.025, (hallHead + hallEnd) / 2.0, 0.062, 0.05, hall.land),
       box(s * 0.47, 0.0, hall.foot, 0.095, hall.rise + 1.08, 0.095), box(s * 0.47, hallTop - 0.3, hallHead, 0.095, 1.38, 0.095), box(s * 0.47, hallTop - 0.3, hallEnd - 0.05, 0.095, 1.38, 0.095)])])),
   Rounds.balls(oak, List.append([box(0.47, hall.rise + 1.07, hall.foot, 0.13, 0.13, 0.13)], sides |> List.concatMap((s) => [hallHead, hallEnd - 0.05] |> List.map((z) => box(s * 0.47, hallTop + 1.07, z, 0.13, 0.13, 0.13))))),
-  // The runner, its borders, and a rod to each step.
+  // The runner; then the lamp, the cupboard's knob and a rod to each step.
   Kit.skinned(Asset.texture("hot-carpet.png"), 0.6, c(0.86, 0.80, 0.78), List.flatten([
     hallSteps |> List.concatMap((k) => [box(0.0, (k + 1.0) * hall.rise, hallZ(k) + hall.going / 2.0 - 0.016, 0.60, 0.010, hall.going + 0.036), box(0.0, k * hall.rise + 0.01, hallZ(k) - 0.004, 0.60, hall.rise - 0.04, 0.012)]),
     [box(0.0, hallTop, (hallHead + hallEnd) / 2.0 - 0.03, 0.60, 0.010, hall.land), box(0.0, hallTop - hall.rise + 0.01, hallHead - 0.004, 0.60, hall.rise - 0.04, 0.012)]])),
   Kit.painted(brass, List.append([box(Vec3.x(globe), hall.rise + 1.07, hall.foot, 0.10, 0.05, 0.10), box(Vec3.x(globe), hall.rise + 1.12, hall.foot, 0.03, 0.18, 0.03), box(Vec3.x(globe), hall.rise + 1.29, hall.foot, 0.11, 0.03, 0.11)],
-    List.append([box(0.49, 0.92, cupboard.z0 + 0.10, 0.05, 0.05, 0.05)], List.range(hall.steps - 1.0) |> List.map((k) => box(0.0, (k + 1.0) * hall.rise + 0.008, hallZ(k + 1.0) - 0.018, 0.70, 0.016, 0.016))))),
+    List.append([box(0.49, 0.92, cupboard.z0 + 0.10, 0.05, 0.05, 0.05)], hallSteps |> List.map((k) => box(0.0, (k + 1.0) * hall.rise + 0.008, hallZ(k + 1.0) - 0.018, 0.70, 0.016, 0.016))))),
   Rounds.ball |> Scene.emissive(c(1.0, 0.84, 0.56)) |> Scene.instanced([Parks.instanceOf(box(Vec3.x(globe), Vec3.y(globe) - 0.13, Vec3.z(globe), 0.25, 0.26, 0.25))]),
   // The slippers: a sole, a toe, and what lines them.
   Kit.painted(c(0.20, 0.13, 0.08), onSlippers([box(0.0, 0.0, 0.0, 0.092, 0.018, 0.25)])),
@@ -91,7 +91,7 @@ let hallStill = Scene.group([
   Kit.painted(c(0.60, 0.52, 0.40), onSlippers([box(0.0, 0.018, -0.055, 0.074, 0.008, 0.12)])),
 ])
 let fromHall: Kit.Kind = { size: hallSize, still: Model.fromScene(hallStill), marks: Scene.group([]), moving: (_) => Scene.group([]),
-  solids: List.flatten([[hallWalk, box(0.0, hallTop - 0.2, (hallHead + hallEnd) / 2.0, 1.0, 0.2, hall.land)], hallBody |> List.filter((b) => b.y + b.h / 2.0 < hallTop - 0.1), hallRails |> List.map((r) => r.solid)]),
+  solids: List.flatten([[hallWalk, box(0.0, 0.0 - reach, (hallHead + hallEnd) / 2.0, 1.0, reach + hallTop, hall.land)], hallBody, hallRails |> List.map((r) => r.solid)]),
   lights: [
     { x: Vec3.x(globe), y: Vec3.y(globe), z: Vec3.z(globe) - 0.25, r: 1.0, g: 0.76, b: 0.44, intensity: 1.5, range: 8.0 },
     { x: 0.95, y: 0.5, z: (cupboard.z0 + cupboard.z1) / 2.0, r: 1.0, g: 0.70, b: 0.36, intensity: 0.5, range: 3.0 },
@@ -112,24 +112,24 @@ let climbEnd = headOf(climb.flights - 1.0) + climb.last
 let everyFlight = List.range(climb.flights)
 let climbWalks = everyFlight |> List.map((k) => walk(climb.wide, climb.rise, climb.going, climb.steps, k * storey, footOf(k)))
 let landings = everyFlight |> List.map((k) => box(0.0, (k + 1.0) * storey - 0.24, headOf(k) + longOf(k) / 2.0, climb.wide, 0.24, longOf(k)))
-// What holds each up: a wall across, under the middle of it.
+// The slab under each flight.
+let soffits = everyFlight |> List.map((k) => Parks.beam(v(0.0, k * storey - 0.10, footOf(k) + 0.02), v(0.0, (k + 1.0) * storey - climb.rise - 0.10, headOf(k) + 0.02), climb.wide - 0.02, 0.20))
+// What holds each landing up: a wall across. The last landing hangs out past its own.
 let piers = everyFlight |> List.map((k) => box(0.0, 0.0 - reach, headOf(k) + 0.7, 1.5, reach + (k + 1.0) * storey - 0.24, 0.34))
 let climbRails = sides |> List.concatMap((s) => let x = s * (climb.wide / 2.0 - 0.07) in everyFlight |> List.concatMap((k) =>
   [Kit.railing(v(x, k * storey + climb.rise, footOf(k)), v(x, (k + 1.0) * storey, headOf(k))), Kit.railing(v(x, (k + 1.0) * storey, headOf(k)), v(x, (k + 1.0) * storey, headOf(k) + longOf(k)))]))
 let eachStep = everyFlight |> List.concatMap((k) => List.range(climb.steps - 1.0) |> List.map((j) => (k * storey + (j + 1.0) * climb.rise, footOf(k) + j * climb.going, j)))
 // Paving before it, sloped down to the ground.
-let pad = [box(0.0, 0.0 - reach, climb.foot - 0.4, climb.wide + 0.5, reach + 0.02, 1.0), Kit.ramp(v(0.0, -0.42, climb.foot - 2.3), v(0.0, 0.02, climb.foot - 0.88), climb.wide + 0.5)]
+let pad = Kit.graded({ w: climb.wide + 0.5, d: 2.4 }, reach) |> List.map((b) => Kit.shift(0.0, 0.0, climb.foot - 1.1, b))
 // At the top: the porch light on its post, and the bell on its own.
 let porch = { x: 1.0, z: climbEnd - 0.12, y: climbTop + 2.25 }
 let bell = { x: -0.72, z: climbEnd - 0.10 }
 let milk = [(0.62, 0.42), (0.74, 0.36)]
 let climbStill = Scene.group([
   Kit.clad(Finishes.stucco, grey(0.46), List.flatten([pad, landings,
-    eachStep |> List.map((e) => let (y, z, _) = e in box(0.0, y - climb.rise - 0.03, z + climb.going / 2.0, climb.wide, climb.rise + 0.03, climb.going + 0.004)),
-    // The slab under them.
-    everyFlight |> List.map((k) => Parks.beam(v(0.0, k * storey - 0.10, footOf(k) + 0.02), v(0.0, (k + 1.0) * storey - climb.rise - 0.10, headOf(k) + 0.02), climb.wide - 0.02, 0.20))])),
+    eachStep |> List.map((e) => let (y, z, _) = e in box(0.0, y - climb.rise - 0.03, z + climb.going / 2.0, climb.wide, climb.rise + 0.03, climb.going + 0.004)), soffits])),
   Kit.concrete(grey(0.40), piers),
-  Kit.painted(c(0.40, 0.31, 0.07), eachStep |> List.map((e) => let (y, z, _) = e in box(0.0, y - 0.03, z + 0.024, climb.wide - 0.3, 0.032, 0.055))),
+  Kit.painted(c(0.40, 0.31, 0.07), List.append(everyFlight |> List.map((k) => ((k + 1.0) * storey, headOf(k), 0.0)), eachStep) |> List.map((e) => let (y, z, _) = e in box(0.0, y - 0.03, z + 0.022, climb.wide - 0.3, 0.038, 0.055))),
   Kit.steel(grey(0.46), climbRails |> List.concatMap((r) => r.bars)),
   // Lamps in the risers, all the way up.
   Kit.glowing(c(1.0, 0.86, 0.60), eachStep |> List.concatMap((e) => let (y, z, j) = e in if Math.mod(j, 4.0) != 2.0 then [] else sides |> List.map((s) => box(s * 0.92, y - 0.115, z - 0.003, 0.15, 0.045, 0.012)))),
@@ -148,7 +148,7 @@ let climbStill = Scene.group([
 let offStreet: Kit.Kind = { size: climbSize, still: Model.fromScene(climbStill),
   marks: Kit.stains(Asset.texture("motel-grime.png"), everyFlight |> List.map((k) => Kit.hung(0.0, (k + 1.0) * storey - 0.24, headOf(k) + 0.52, 1.5, 1.5 + 0.4 * k))),
   moving: (_) => Scene.group([]),
-  solids: List.flatten([pad, climbWalks, landings, piers, climbRails |> List.map((r) => r.solid), [box(porch.x, climbTop, porch.z, 0.1, 2.4, 0.1), box(bell.x, climbTop, bell.z, 0.1, 1.2, 0.1)]]),
+  solids: List.flatten([pad, climbWalks, soffits, landings, piers, climbRails |> List.map((r) => r.solid), [box(porch.x, climbTop, porch.z, 0.1, 2.4, 0.1), box(bell.x, climbTop, bell.z, 0.1, 1.2, 0.1)]]),
   lights: [
     { x: porch.x - 0.34, y: porch.y, z: porch.z - 0.4, r: 1.0, g: 0.78, b: 0.48, intensity: 1.8, range: 12.0 },
     { x: 0.0, y: 1.3, z: climb.foot, r: 1.0, g: 0.82, b: 0.56, intensity: 0.7, range: 7.0 },

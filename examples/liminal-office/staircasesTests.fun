@@ -2,7 +2,7 @@
 
 let v = Vec3.make
 let clear = RoadsideTests.clearWalk
-let at = (y: float, solids: List<Parks.Turned>): List<Parks.Turned> => RoadsideTests.inTheWay(y, solids)
+let at = RoadsideTests.inTheWay
 let hall = Staircases.fromHall
 let climb = Staircases.offStreet
 
@@ -24,10 +24,15 @@ let offEnd = (k: Kit.Kind, y: float, z: float, end: float, x: float): bool =>
   clear(there, 0.0, z, 0.0, end + 1.0) && ([-1.0, 1.0] |> List.all((s) => not clear(there, 0.0, z, s * x, z)))
 expect offEnd(hall, Staircases.hallTop, Staircases.hallHead + 0.6, Staircases.hallEnd, 1.4)
 expect offEnd(climb, Staircases.climbTop, Staircases.headOf(3.0) + 1.0, Staircases.climbEnd, 2.4)
+// Nor from the ground into the hall's back, its cupboard, or its other side.
+expect let ground = at(0.0, hall.solids) in [(0.0, 4.0), (2.0, Staircases.hallHead + 0.5), (-2.0, Staircases.hallHead + 0.5)] |> List.all((e) => let (x, z) = e in not clear(ground, x, z, 0.0, Staircases.hallHead + 0.5))
 // Its own: solid within its plot, lit from there, and small enough for the headset.
 expect Staircases.kinds |> List.all((e) => let (_, k) = e in
   (k.solids |> List.map(RoadsideTests.upright) |> List.all((b) => Math.abs(b.x) + b.w / 2.0 <= k.size.w / 2.0 && Math.abs(b.z) + b.d / 2.0 <= k.size.d / 2.0))
   && (k.lights |> List.all((l) => Math.abs(l.x) < k.size.w / 2.0 && Math.abs(l.z) < k.size.d / 2.0)) && List.length(k.lights) <= 2.0
   && Model.inspect(k.still).triangles < 15000.0 && (let (x, z, _, _) = k.view in not RoadsideTests.blocked(k, x, z)))
-// You see them coming.
-expect Roadside.staircases |> List.all((s) => Roadside.nearTo(s.at.x, s.at.z) |> List.any((o) => o.at.name == s.at.name))
+// You see them from 250 m off; J goes to the sites first, and to them last.
+expect Roadside.staircases |> List.all((s) => Roadside.nearTo(s.at.x + 250.0, s.at.z) |> List.any((o) => o.at.name == s.at.name))
+let names = (sites: List<Kit.Placed>): List<string> => sites |> List.map((s) => s.at.name)
+expect (names(Roadside.onIsland) |> List.take(List.length(Roadside.island))) == names(Roadside.island)
+expect (names(Roadside.onIsland) |> List.reverse |> List.take(2.0) |> List.reverse) == names(Roadside.staircases)
