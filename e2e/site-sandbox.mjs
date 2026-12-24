@@ -428,7 +428,13 @@ const playerFrame = (page) => {
     const now = Date.now;
     let late = 0;
     Date.now = () => now() + 1000 * late++;
-    window.__onTime = () => (Date.now = now);
+    // And the visitor keeps clicking in the code.
+    const { editor } = window.__landing;
+    const clicks = setInterval(() => document.querySelector(".written") && editor.dispatch({ selection: { anchor: late % 50 } }), 30);
+    window.__onTime = () => {
+      Date.now = now;
+      clearInterval(clicks);
+    };
   });
   await box.getByRole("button", { name: "Send" }).click();
   await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
@@ -438,6 +444,19 @@ const playerFrame = (page) => {
     beforeUndo.includes("rise: 1.2 }]") && /^let ramps = \[(\]|\{ at: -6)/m.test(await undoKey(1)));
   await log.getByRole("button", { name: "Keep it" }).click();
   check("Keep it doesn't claim a change that is gone", (await log.locator(".change").last().textContent()).endsWith("Undone"));
+  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
+    await box.getByRole("button", { name: "Send" }).click();
+    await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
+  }
+
+  // However the visitor lays the change out, Undo takes all of it.
+  await box.getByRole("button", { name: "Send" }).click();
+  await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 40000 });
+  await type("let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]", "let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }\n] // my ramp");
+  const code = () => page.evaluate(() => window.__landing.editor.state.doc.toString());
+  const reshaped = (await code()).includes("}\n] // my ramp\nlet towers");
+  await log.getByRole("button", { name: "Undo" }).click();
+  check("Undo takes out a change laid out differently", reshaped && !(await code()).includes("] // my ramp"));
   for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
     await box.getByRole("button", { name: "Send" }).click();
     await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
@@ -468,9 +487,27 @@ const playerFrame = (page) => {
   check("Reset starts the conversation over",
     await log.getByRole("button", { name: "Comment on the game" }).isVisible() && (await log.locator(".change").count()) === 0 && (await page.locator("#visitor.in").count()) === 0);
 
+  // Play straight after dragging back plays from there.
+  const back = await page.evaluate(() => {
+    const range = document.querySelector(".track input");
+    range.value = String(Number(range.max) - 120);
+    range.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector(".play").click();
+    return Number(range.value);
+  });
+  const playsOn = await page.waitForFunction((back) => {
+    const { scrub } = window.__landing.game();
+    return !scrub.paused() && scrub.frame() > back + 5 && scrub.frame() < back + 100;
+  }, back, { timeout: 8000 }).then(() => true, () => false);
+  check("Play right after dragging back plays from there", playsOn);
+
+  await type("gravity = 9.8", 'gravity = "strong"');
+  await page.locator("#status").getByText("Stopped").waitFor({ timeout: 15000 });
+  check("a game that stops moving says why", (await page.locator("#oops").textContent()).includes("needs numbers"), await page.locator("#oops").textContent());
+  await type('gravity = "strong"', "gravity = 9.8");
+  await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
   await type("speed = 5.0", "speed = 7.0");
-  await page.waitForFunction(() => window.__landing.game().source().includes("speed = 7.0") && document.querySelector("#more").href.includes("#code="), null, { timeout: 15000 });
-  await page.locator("#more").click();
+  await page.locator("#more").click(); // at once: the link must already have the edit
   await page.waitForURL(/sandbox\.html#code=/, { timeout: 15000 });
   await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("speed = 7.0"), null, { timeout: 30000 });
   check("the sandbox opens the visitor's version", true);
@@ -488,7 +525,7 @@ const playerFrame = (page) => {
   check("landing page has no errors", errors.length === 0, errors.join("; "));
   await page.close();
 
-  const phone = await gpu.newPage({ viewport: { width: 390, height: 660 } });
+  const phone = await gpu.newPage({ viewport: { width: 390, height: 660 }, hasTouch: true, isMobile: true });
   await phone.goto(BASE);
   await phone.waitForLoadState("networkidle");
   check("phones load no game by themselves", (await phone.locator("iframe").count()) === 0);
@@ -517,7 +554,7 @@ const playerFrame = (page) => {
   await phone.waitForTimeout(300);
   const inside = () => phone.evaluate(() => {
     const [card, log] = ["#log .change", "#log"].map((name) => document.querySelector(name).getBoundingClientRect());
-    return card.top >= log.top && card.bottom <= log.bottom + 1;
+    return card.top >= log.top && card.bottom <= log.bottom + 1 && card.top >= 0 && card.bottom <= innerHeight;
   });
   check("a phone on its side keeps the buttons in the conversation", await inside());
   await phone.setViewportSize({ width: 390, height: 660 });

@@ -6,6 +6,7 @@ import { Decoration, EditorView } from "@codemirror/view";
 import { delayWhile, mountGame } from "./live-game.js";
 import type { LiveGame } from "./live-game.js";
 import { createMiniEditor } from "./mini-editor.js";
+import type { ProjectFile } from "./protocol.js";
 import { encodeShare } from "./share-link.js";
 import { mountTimeSlider } from "./time-slider.js";
 
@@ -177,7 +178,7 @@ const explain = (message: string) => {
 const showStatus = (problem: string) => {
   status.classList.toggle("bad", !!problem);
   // Code that loads can still fail as it runs.
-  const stopped = game?.error().includes(" draw error ");
+  const stopped = / (draw|tick) error /.test(game?.error() ?? "");
   status.textContent = !problem ? "Running" : stopped ? "Stopped" : "Last good version running";
   oops.hidden = !problem;
   oops.textContent = problem;
@@ -196,19 +197,26 @@ const runCode = async (): Promise<string> => {
   const problem = explain(result.ok ? game.error() : result.message);
   if (mine === pushes) {
     showStatus(problem);
-    if (!problem) void linkSandbox(game.source());
   }
   return problem;
 };
 
-// Until the game runs, and while Gyro types, the visitor can neither edit nor undo.
+// Until the game runs, and while Gyro types, the visitor can neither edit nor
+// undo. Nor move the cursor: that would split Gyro's typing into two undo steps.
 const locked = new Compartment();
+const LOCK = [
+  EditorState.readOnly.of(true),
+  EditorState.transactionFilter.of((change) =>
+    change.selection && !change.docChanged ? [] : change,
+  ),
+];
 const editor = createMiniEditor({
   parent: get("#editor"),
   tabIndents: false,
   onChange: (source) => {
     reset.hidden = source === original;
     if (writing) return;
+    void linkSandbox(source);
     clearTimeout(typed);
     typed = window.setTimeout(async () => {
       if (!(await runCode())) time.mark(YOU);
@@ -217,7 +225,7 @@ const editor = createMiniEditor({
   extensions: [
     written,
     EditorView.contentAttributes.of({ "aria-label": "game.fun, the running game's code" }),
-    locked.of(EditorState.readOnly.of(true)),
+    locked.of(LOCK),
   ],
 });
 /**
@@ -234,15 +242,19 @@ const definition = ({ was }: PreparedRequest) => {
   const found = editor.state.doc
     .toString()
     .match(
-      new RegExp(`^${name.replace(" ", " +")} *(:[^=\\n]*)?=.*(\\n([ \\t]+.*|[\\])}]+$))*`, "m"),
+      new RegExp(`^${name.replace(" ", " +")} *(:[^=\\n]*)?=.*(\\n([ \\t]+.*|[\\])}].*))*`, "m"),
     );
   return found && { from: found.index!, text: found[0] };
 };
 
+/** Code without its comments and spacing. */
+const bare = (code: string) => code.replace(/\/\/.*/g, "").replace(/\s+/g, "");
+
 const lock = (on: boolean) => {
   writing = on;
   clearTimeout(typed);
-  editor.dispatch({ effects: locked.reconfigure(on ? EditorState.readOnly.of(true) : []) });
+  editor.dispatch({ effects: locked.reconfigure(on ? LOCK : []) });
+  if (!on) void linkSandbox(editor.state.doc.toString());
 };
 
 /** Type the request's change and run it, or put back what was there. */
@@ -516,14 +528,15 @@ const beat = (ms: number) => {
 const make = async (request: PreparedRequest) => {
   if (!game || busy) return;
   setBusy(true);
+  setWorking(true); // before anything slow: off screen, the game would stop
+  show(box);
   if (await runCode()) {
+    setWorking(false);
     setBusy(false);
     blocked = true;
     composer.querySelector("p")!.textContent = "Fix the mistake in the code first";
     return;
   }
-  setWorking(true);
-  show(box);
   time.look(false);
   time.resume();
   time.mark(YOU);
@@ -589,9 +602,9 @@ const review = (request: PreparedRequest, before: string) => {
   const note = element("small", "", "game.fun");
   text.append(note);
   const finish = (keep: boolean) => {
-    // The visitor may have undone it from the keyboard already.
-    const now = definition(request)?.text;
-    if (now !== request.to && (now === before || now === request.was)) keep = false;
+    // The visitor may have taken it out in the code already.
+    const now = bare(definition(request)?.text ?? "");
+    if (["", bare(before), bare(request.was)].includes(now)) keep = false;
     const focused = card.contains(document.activeElement);
     undo.remove();
     keepIt.remove();
@@ -626,20 +639,25 @@ const review = (request: PreparedRequest, before: string) => {
 
 /** Point the sandbox link at the visitor's version of the game. */
 let links = 0;
+let siblings: Promise<ProjectFile[]> | null = null;
+const loadSiblings = () =>
+  Promise.all(
+    ["neon", "abyss"].map(async (name) => {
+      const response = await fetch(`examples/neon-run/${name}.fun`);
+      if (!response.ok) throw new Error(`${name}.fun: ${response.status}`);
+      return { path: `${name}.fun`, source: await response.text() };
+    }),
+  );
 const linkSandbox = async (source: string) => {
   const more = get<HTMLAnchorElement>("#more");
   const mine = ++links;
   let link = "sandbox.html?example=neon-run";
   if (source !== original) {
     try {
-      const siblings = ["neon", "abyss"].map(async (name) => {
-        const response = await fetch(`examples/neon-run/${name}.fun`);
-        if (!response.ok) throw new Error(`${name}.fun: ${response.status}`);
-        return { path: `${name}.fun`, source: await response.text() };
-      });
-      const files = [{ path: "game.fun", source }, ...(await Promise.all(siblings))];
+      const files = [{ path: "game.fun", source }, ...(await (siblings ??= loadSiblings()))];
       link = `sandbox.html${await encodeShare({ files })}`;
     } catch (error) {
+      siblings = null;
       console.error("landing: the sandbox link opens the original game", error);
     }
   }

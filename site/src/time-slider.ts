@@ -62,16 +62,32 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     waited = 0;
     game.scrub.togglePause();
   };
-  const pause = () => toggle(true);
+  // The game also takes a seek on a later frame, and pauses as it does. Playing
+  // on waits for that.
+  let sought: number | null = null;
+  let since = 0;
+  let playNext = false;
+  const moment = () => sought ?? game?.scrub.frame() ?? 0;
+  const arrive = () => {
+    if (sought === null || (game!.scrub.frame() !== sought && ++since < 20)) return;
+    sought = null;
+    if (playNext) toggle(false);
+    playNext = false;
+  };
+  const pause = () => {
+    playNext = false;
+    toggle(true);
+  };
   const resume = () => {
     if (!isPaused()) return;
     dropLater();
-    toggle(false);
+    if (sought === null) toggle(false);
+    else playNext = true;
   };
 
   // Playing on from an earlier moment drops what was recorded after it.
   const dropLater = () => {
-    const now = game?.scrub.frame() ?? 0;
+    const now = moment();
     marks = marks.filter(({ frame }) => frame <= now);
   };
 
@@ -90,7 +106,9 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   };
   range.oninput = () => {
     pause();
-    game?.scrub.seek(Number(range.value));
+    sought = Number(range.value);
+    since = 0;
+    game?.scrub.seek(sought);
   };
 
   // Only on a change: replacing the icon under a held press loses the click.
@@ -108,6 +126,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     // Counted in frames: a slow computer needs longer to take the toggle.
     waited++;
     if (!game) return;
+    arrive();
     const [from = 0, to = 0] = Array.from(game.scrub.range());
     const now = game.scrub.frame();
     const paused = isPaused();
@@ -148,7 +167,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     },
     mark(color) {
       dropLater();
-      marks.push({ frame: game?.scrub.frame() ?? 0, color });
+      marks.push({ frame: moment(), color });
     },
     look,
     resume,

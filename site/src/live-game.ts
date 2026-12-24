@@ -42,9 +42,16 @@ const PUSH_TIMEOUT_MS = 30000;
 
 export const delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
-/** Wait `ms`, not counting time while `stopped`. A hidden tab always stops the game. */
-export const delayWhile = async (ms: number, stopped: () => boolean = () => false) => {
-  for (let left = ms; left > 0;) {
+/**
+ * Wait `ms`, or until `over`, not counting time while `stopped`. A hidden tab
+ * always stops the game.
+ */
+export const delayWhile = async (
+  ms: number,
+  stopped: () => boolean = () => false,
+  over: () => boolean = () => false,
+) => {
+  for (let left = ms; left > 0 && !over();) {
     const from = performance.now();
     await delay(Math.min(left, 100));
     if (!document.hidden && !stopped()) left -= performance.now() - from;
@@ -73,7 +80,7 @@ export const mountGame = async (
 
   let source = "";
   try {
-    const response = await fetch(entry);
+    const response = await fetch(entry, { signal: AbortSignal.timeout(BOOT_TIMEOUT_MS) });
     if (!response.ok) throw new Error(`${entry}: ${response.status}`);
     source = await response.text();
     let late = false;
@@ -88,15 +95,23 @@ export const mountGame = async (
   }
   const scrub = scrubOf()!;
 
+  let logged = "";
+  let onError = () => {};
   let lastId = 0;
   const waiting = new Map<number, (result: SetSourceResult) => void>();
   window.addEventListener("message", (event) => {
     if (event.source !== frame.contentWindow) return;
     const message = asPlayerMessage(event.data);
+    // Only a failing draw reaches the engine's panel. The rest it just logs.
+    if (message?.type === "functor-lang-console" && / error at /.test(message.message)) {
+      logged = message.message;
+      onError();
+    }
     if (message?.type !== "functor-lang-set-source-result" || message.id === undefined) return;
     // The game skips to the newest of several edits, so this answers the older ones too.
     for (const [id, done] of waiting) {
       if (id > message.id) continue;
+      if (message.ok) logged = "";
       done(message);
       waiting.delete(id);
     }
@@ -125,7 +140,11 @@ export const mountGame = async (
           });
           frame.contentWindow?.postMessage(message, "*");
         }),
-        delayWhile(PUSH_TIMEOUT_MS).then(() => ({
+        delayWhile(
+          PUSH_TIMEOUT_MS,
+          () => false,
+          () => !waiting.has(id),
+        ).then(() => ({
           ok: false,
           message: "The game did not answer.",
         })),
@@ -133,9 +152,10 @@ export const mountGame = async (
     },
     error() {
       const panel = frame.contentDocument?.getElementById("functor-lang-error");
-      return panel && panel.style.display !== "none" ? panel.textContent! : "";
+      return panel && panel.style.display !== "none" ? panel.textContent! : logged;
     },
     onError(seen) {
+      onError = seen;
       const { head, body } = frame.contentDocument!;
       const style = document.createElement("style");
       style.textContent = "#functor-lang-error { visibility: hidden }";
