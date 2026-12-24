@@ -185,6 +185,8 @@ const STAIRS_ONLY = `(if p.cell == 2.0 || (p.cell >= 8.0 && Math.mod(p.cell, 8.0
 // The tower-8's cell models, and how many are stairwell cells (tests.fun pins both).
 const TOWER8_MODELS = 88;
 const TOWER8_STAIRS = 10;
+// Its rooms' fittings, a model a room (roomFittingsTests.fun pins it), drawn in both variants.
+const TOWER8_FITTINGS = 70;
 
 async function cullCounts(game, variant) {
   const project = await (await fetch(`${game.base}/project`)).json();
@@ -206,8 +208,9 @@ async function culling(game) {
   await game.view(3);
   await game.step(3);
   const corridor = (await game.state()).cells;
-  check(TOWER8_MODELS - corridor.hidden <= 2 * PER_FLOOR,
-    `corridor view: ${TOWER8_MODELS - corridor.hidden} cells draw, at most two floors' (${2 * PER_FLOOR})`);
+  const inCorridor = TOWER8_MODELS + TOWER8_FITTINGS - corridor.hidden;
+  check(inCorridor > 0 && inCorridor <= 4 * PER_FLOOR,
+    `corridor view: ${inCorridor} models draw, at most two floors' rooms and fittings (${4 * PER_FLOOR})`);
   // View 6: floor 6's landing in the nearest tower (the last climbed, 8
   // floors), down the well.
   await game.view(6);
@@ -216,16 +219,16 @@ async function culling(game) {
     `well view: on floor 6's landing, only its tower active (copy ${m.copy}, cell ${m.cell}, active ${JSON.stringify(m.active)})`);
   const all = await cullCounts(game, null);
   const stairs = await cullCounts(game, STAIRS_ONLY);
-  const drawn = TOWER8_MODELS - all.hidden;
-  const stairsDrawn = TOWER8_STAIRS - stairs.hidden;
+  const drawn = TOWER8_MODELS + TOWER8_FITTINGS - all.hidden;
+  const stairsDrawn = TOWER8_STAIRS + TOWER8_FITTINGS - stairs.hidden;
   check(all.hidden - stairs.hidden === TOWER8_MODELS - TOWER8_STAIRS,
     `well view: every non-stair cell hidden (${all.hidden} hidden in all, ${stairs.hidden} stairwell cells hidden; ${drawn} drawn)`);
-  check(drawn === stairsDrawn && stairsDrawn <= 8, `well view: ${stairsDrawn} stairwell cells draw, at most 8 (${all.visible} cells reached)`);
+  check(drawn === stairsDrawn && stairsDrawn > 0 && stairsDrawn <= 16, `well view: ${stairsDrawn} models draw, at most 8 stairwells' and their fittings (16) (${all.visible} cells reached)`);
   await cullCounts(game, null);
   for (let i = 0; i < 2; i++) await game.hold("k", 1); // 1 → 2 → 4
   m = await game.model();
   check(m.k === 4 && m.uncovered === 0, `culling: back at K 4, uncovered ${m.uncovered}`);
-  return { well: { hidden: all.hidden, drawn, reached: all.visible }, corridor: { hidden: corridor.hidden, drawn: TOWER8_MODELS - corridor.hidden } };
+  return { well: { hidden: all.hidden, drawn, reached: all.visible }, corridor: { hidden: corridor.hidden, drawn: inCorridor } };
 }
 
 const frameStats = (game) => game.log().split("\n").filter((l) => l.includes('"frame_stats"')).map((l) => JSON.parse(l));
