@@ -26,6 +26,10 @@ export interface LiveGame {
   key(...digits: number[]): void;
   /** Hot reload the entry file, keeping the game's state. */
   push(source: string): Promise<{ ok: boolean; message: string }>;
+  /** What the game is failing on, or "". */
+  error(): string;
+  /** Hide the game's own error panel and report each change to it instead. */
+  onError(seen: () => void): void;
   /** Stop drawing while the game is off screen. */
   show(visible: boolean): void;
 }
@@ -117,11 +121,6 @@ export const mountGame = async (
           waiting.set(id, (reply) => {
             // Even a reply that comes too late says what is running.
             if (reply.ok) source = next;
-            // The page explains a rejected edit itself.
-            else
-              frame.contentDocument
-                ?.getElementById("functor-lang-error")
-                ?.style.setProperty("display", "none");
             done(reply);
           });
           frame.contentWindow?.postMessage(message, "*");
@@ -131,6 +130,20 @@ export const mountGame = async (
           message: "The game did not answer.",
         })),
       ]);
+    },
+    error() {
+      const panel = frame.contentDocument?.getElementById("functor-lang-error");
+      return panel && panel.style.display !== "none" ? panel.textContent! : "";
+    },
+    onError(seen) {
+      const { head, body } = frame.contentDocument!;
+      const style = document.createElement("style");
+      style.textContent = "#functor-lang-error { visibility: hidden }";
+      head.append(style);
+      new MutationObserver((changes) => {
+        const panel = body.querySelector("#functor-lang-error");
+        if (panel && changes.some(({ target }) => target === panel || target === body)) seen();
+      }).observe(body, { childList: true, subtree: true, attributeFilter: ["style"] });
     },
     show(visible) {
       frame.style.display = visible ? "" : "none";

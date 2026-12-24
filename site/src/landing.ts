@@ -169,9 +169,16 @@ let typed = 0;
 // Send waits for the visitor to fix a mistake.
 let blocked = false;
 
+/** The engine's message as a line number and a reason. */
+const explain = (message: string) => {
+  const at = message.match(/:(\d+):\d+: (.*)/);
+  return at ? `Line ${at[1]}: ${at[2]}` : message;
+};
 const showStatus = (problem: string) => {
   status.classList.toggle("bad", !!problem);
-  status.textContent = problem ? "Last good version running" : "Running";
+  // Code that loads can still fail as it runs.
+  const stopped = game?.error().includes(" draw error ");
+  status.textContent = !problem ? "Running" : stopped ? "Stopped" : "Last good version running";
   oops.hidden = !problem;
   oops.textContent = problem;
   // The message takes room from the code: keep the line being typed in view.
@@ -186,8 +193,7 @@ const runCode = async (): Promise<string> => {
   clearTimeout(typed);
   const mine = ++pushes;
   const result = await game.push(editor.state.doc.toString());
-  const at = result.message.match(/:(\d+):\d+: (.*)/);
-  const problem = result.ok ? "" : at ? `Line ${at[1]}: ${at[2]}` : result.message;
+  const problem = explain(result.ok ? game.error() : result.message);
   if (mine === pushes) {
     showStatus(problem);
     if (!problem) void linkSandbox(game.source());
@@ -718,6 +724,7 @@ const start = async () => {
     return compose(RUN_FIRST);
   }
   time.attach(game);
+  game.onError(() => writing || showStatus(explain(game!.error())));
   timeBar.inert = false;
   if (original !== game.source()) showCode(game.source());
   lock(false);

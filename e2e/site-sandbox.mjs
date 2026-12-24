@@ -299,10 +299,19 @@ const playerFrame = (page) => {
   check("a mistake is explained while the last good version runs",
     /^Line \d+: /.test(await page.locator("#oops").textContent()) && (await source()).includes("speed = 6.0"),
     await page.locator("#oops").textContent());
-  check("a mistake doesn't cover the game", await page.evaluate(() =>
-    document.querySelector("#game iframe").contentDocument.querySelector("#functor-lang-error")?.checkVisibility()) === false);
+  const covered = () => page.evaluate(() =>
+    document.querySelector("#game iframe").contentDocument.querySelector("#functor-lang-error")?.checkVisibility({ visibilityProperty: true }));
+  check("a mistake doesn't cover the game", (await covered()) === false);
+  // Loads, then fails as it draws.
+  await type("speed = ", "speed = 6.0");
+  await type("towers = 0.0", 'towers = "tall"');
+  await page.locator("#status").getByText("Stopped").waitFor({ timeout: 15000 });
+  check("a game that fails as it runs says so under the code",
+    /^Line \d+: /.test(await page.locator("#oops").textContent()) && (await covered()) === false,
+    await page.locator("#oops").textContent());
   await page.locator("#reset").click();
   await page.waitForFunction(() => window.__landing.game().source().includes("speed = 5.0"), null, { timeout: 15000 });
+  await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
   check("Reset brings the first code back", await page.locator("#reset").isHidden() && await page.locator("#oops").isHidden());
 
   // A ramp of the visitor's own, too low to clear the gap.
