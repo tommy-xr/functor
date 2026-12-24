@@ -339,7 +339,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, previous_fbo);
         }
-        scene_context.finish_render_target_write(&pass.target.id);
+        scene_context.finish_render_target_write(gl, &pass.target.id);
         scene_context.record_target_pass(&pass.target.id, &pass.frame, stamp);
     }
 
@@ -812,7 +812,7 @@ pub fn render_composited_frames_with_view(
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, previous_fbo);
         }
-        scene_context.finish_render_target_write(&id);
+        scene_context.finish_render_target_write(gl, &id);
         textures.push(
             scene_context
                 .render_target_read_texture(&id)
