@@ -17,6 +17,9 @@ export type Pointing = {
   cancel: () => void;
   add: (pin: Pin) => void;
   remove: (index: number) => void;
+  /** A change's pictures are looked at in the game's place (`ReviewBar`), which holds it still too. */
+  comparing: boolean;
+  compare: (on: boolean) => void;
   /** A message carrying these went: they go, any placed since stay. */
   sent: (pins: Pin[]) => void;
 };
@@ -30,9 +33,10 @@ export const usePointingAt = () => useContext(PointingContext);
  * go on after, unless it moved meanwhile. A game the user paused is left
  * alone. `onPlayed`: it plays again though held.
  */
-export function useHold(session: string | null, transport: Transport | null, wanted: boolean, send: Send, onPlayed: () => void): () => void {
-  // The pause this asked for, its own to end; `frame` once the game confirms it.
-  const held = useRef<{ frame: number | null } | null>(null);
+function useHold(session: string | null, transport: Transport | null, wanted: boolean, send: Send, onPlayed: () => void): () => void {
+  // The pause this asked for, its own to end; `frame` once the game confirms
+  // it, `seek` the last one asked for before it.
+  const held = useRef<{ frame: number | null; seek: number } | null>(null);
   // Its resume went, and the clock has not shown it yet.
   const resuming = useRef(false);
   const latest = useRef({ send, onPlayed });
@@ -50,7 +54,7 @@ export function useHold(session: string | null, transport: Transport | null, wan
       // Wanted again as it resumed: now there is something to pause.
       const again = resuming.current && wanted;
       resuming.current = false;
-      if (again && ask("pause")) held.current = { frame: null };
+      if (again && ask("pause")) held.current = { frame: null, seek: transport.seek };
       if (held.current?.frame === null) return;
       // Played meanwhile: a later pause is not ours.
       held.current = null;
@@ -60,16 +64,14 @@ export function useHold(session: string | null, transport: Transport | null, wan
     if (!hold) return;
     hold.frame ??= transport.frame;
     // Stepped or scrubbed since: resuming there would drop the recorded future unasked.
-    if (hold.frame !== transport.frame) held.current = null;
+    if (hold.frame !== transport.frame || hold.seek !== transport.seek) held.current = null;
     else if (!wanted && ask("resume")) {
       held.current = null;
       resuming.current = true;
     }
   }, [transport, wanted]);
-  // Gone while holding.
-  useEffect(() => () => void (held.current && ask("resume")), []);
   return () => {
-    if (transport?.clock && !transport.paused && ask("pause")) held.current = { frame: null };
+    if (transport?.clock && !transport.paused && ask("pause")) held.current = { frame: null, seek: transport.seek };
   };
 }
 
@@ -77,18 +79,28 @@ export function useHold(session: string | null, transport: Transport | null, wan
 export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: () => void): Pointing {
   const [pins, setPins] = useState<Pin[]>([]);
   const [picking, setPicking] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const cancel = useCallback(() => setPicking(false), []);
-  // A moving picture takes no pin.
-  const hold = useHold(session, transport, picking || pins.length > 0, send, cancel);
+  // A moving picture takes no pin, and is what is looked at.
+  const played = () => {
+    setPicking(false);
+    setComparing(false);
+  };
+  const hold = useHold(session, transport, picking || pins.length > 0 || comparing, send, played);
   useEffect(() => {
     setPins([]);
     setPicking(false);
+    setComparing(false);
   }, [session]);
 
   const start = () => {
     if (!transport?.clock) return;
     setPicking(true);
     hold();
+  };
+  const compare = (on: boolean) => {
+    setComparing(on);
+    if (on) hold();
   };
   const add = (pin: Pin) => {
     setPins((p) => [...p, pin]);
@@ -97,7 +109,7 @@ export function usePointing(session: string | null, transport: Transport | null,
   };
   const remove = (index: number) => setPins((p) => p.filter((_, i) => i !== index));
   const sent = useCallback((gone: Pin[]) => setPins((p) => p.filter((pin) => !gone.includes(pin))), []);
-  return { pins, picking, start, cancel, add, remove, sent };
+  return { pins, picking, start, cancel, add, remove, comparing, compare, sent };
 }
 
 /** What is drawn at `x`, `y` (0..1) of the session's picture, or why it can't be pointed at. */

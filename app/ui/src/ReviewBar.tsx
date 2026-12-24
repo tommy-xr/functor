@@ -5,7 +5,7 @@ import type { Task, Transport } from "./generated/protocol";
 import { ReviewActions } from "./DiffView";
 import { alt } from "./PathEvidence";
 import { LEGEND, momentPhrase, type Shown } from "./paths-model";
-import { useHold } from "./pointing";
+import type { Pointing } from "./pointing";
 import { evidenceUrl, type Notice, type Send } from "./socket";
 import { untitled } from "./tasks-model";
 
@@ -27,7 +27,7 @@ export function ReviewBar({
   task,
   pictures,
   elsewhere,
-  session,
+  pointing,
   transport,
   send,
   online,
@@ -38,8 +38,7 @@ export function ReviewBar({
   pictures: Shown;
   /** Not the chat's task, so the bar names it. */
   elsewhere: boolean;
-  /** Names the game it holds still. */
-  session: string;
+  pointing: Pointing;
   transport: Transport | null;
   send: Send;
   online: boolean;
@@ -47,27 +46,29 @@ export function ReviewBar({
   /** The live game's own line, under the bar. */
   banner: ReactNode;
 }) {
-  const [side, setSide] = useState<Side>("game");
-  const looking = side !== "game";
-  const close = () => setSide("game");
-  const hold = useHold(session, transport, looking, send, close);
+  const { comparing: looking, compare } = pointing;
+  const [chosen, setChosen] = useState<Side>("game");
+  const side = looking ? chosen : "game";
+  const close = () => compare(false);
+  useEffect(() => close, []);
   // Stepped or scrubbed, it is the game that is looked at again.
-  const seen = useRef<number | null>(null);
+  const seen = useRef<{ frame: number | null; seek: number } | null>(null);
   useEffect(() => {
     if (!looking) seen.current = null;
     if (!looking || !transport?.clock) return;
-    if (!transport.paused) seen.current = null;
-    else if (seen.current === null) seen.current = transport.frame;
-    else if (transport.frame !== seen.current) close();
+    seen.current ??= { frame: null, seek: transport.seek };
+    if (!transport.paused) seen.current.frame = null;
+    else seen.current.frame ??= transport.frame;
+    if (transport.seek !== seen.current.seek || (transport.paused && transport.frame !== seen.current.frame)) close();
   }, [looking, transport]);
   const look = (to: Side) => {
-    if (to !== "game" && !looking) hold();
-    setSide(to);
+    setChosen(to);
+    if (looking !== (to !== "game")) compare(!looking);
   };
-  // On the window: WebKit doesn't focus a clicked button. An open dialog takes its own.
+  // On the window: WebKit doesn't focus a clicked button. An open dialog or menu takes its own.
   useEffect(() => {
     if (!looking) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && close();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && close();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [looking]);

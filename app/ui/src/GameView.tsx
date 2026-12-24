@@ -375,12 +375,12 @@ function LiveGame({
       {pointing && rect && url && transport?.clock && (
         <PointLayer pointing={pointing} debugUrl={debugUrl} rect={rect} frame={paused ? transport.frame : null} online={online} />
       )}
-      {!review && banner}
-      {review && (
+      {!(review && pointing) && banner}
+      {review && pointing && (
         <ReviewBar
           key={`${review.task.id} ${review.pictures.after}`}
           {...review}
-          session={debugUrl}
+          pointing={pointing}
           transport={transport}
           send={send}
           online={online}

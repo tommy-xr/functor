@@ -29,6 +29,7 @@ import {
   clock,
   difference,
   FUNCTOR,
+  gameHome,
   git,
   openView,
   ROOT,
@@ -292,6 +293,12 @@ async function compare(page, task) {
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("paths-dialog")).toHaveCount(0);
   await expect(pictures).toBeVisible();
+  // So is a menu's.
+  await gameHome(page).click();
+  await expect(page.getByRole("menu", { name: "View" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: "View" })).toHaveCount(0);
+  await expect(pictures).toBeVisible();
   // A drawer that leaves the bar no room lets the game go on.
   const files = page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Files" });
   await page.setViewportSize({ width: 800, height: 560 });
@@ -309,6 +316,13 @@ async function compare(page, task) {
   await transport.getByRole("button", { name: "Step one frame forward" }).click();
   await expect(pictures).toHaveCount(0);
   await expect(transport.getByRole("button", { name: "Play" }), "a step leaves it paused").toBeVisible();
+  // Paused by the user, it stays so.
+  await side("After").click();
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Escape");
+  await expect(pictures).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
   await side("Both").click();
   await expect(pictures).toBeVisible();
   // Long enough for a stray clock message to have closed it.
@@ -327,6 +341,38 @@ async function compare(page, task) {
   // Paused, a click would not start play.
   await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
 
+  // A pin holds the game too: taking it away leaves the pictures, and closing them lets it go on.
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  // The platformer is all sprites, which a pick can't hit: answered here.
+  const hit = { position: [0, 0, 0], normal: [0, 1, 0] };
+  await page.route("**/pick", (r) => r.fulfill({ json: { frame: 1, hit }, headers: { "access-control-allow-origin": "*" } }));
+  await page.getByRole("button", { name: "Point", exact: true }).click();
+  await page.getByTestId("point-layer").click({ position: { x: 400, y: 520 } });
+  await expect(page.locator(".chip-pin")).toHaveCount(1);
+  await side("Both").click();
+  await page.locator(".chip-pin button").click();
+  await expect(page.locator(".chip-pin")).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await expect(pictures).toBeVisible();
+  await side("Game").click();
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+
+  // Scrubbed before the game has even stopped: the game shows, and stays where it was put.
+  await page.evaluate(() => {
+    document.querySelectorAll(".compare-bar .segmented button")[1].click();
+    const rail = document.querySelector(".transport-rail");
+    const box = rail.getBoundingClientRect();
+    const at = { bubbles: true, button: 0, pointerId: 1, clientX: box.left + box.width * 0.02, clientY: box.top + 4 };
+    rail.setPointerCapture = () => {};
+    rail.dispatchEvent(new PointerEvent("pointerdown", at));
+  });
+  await expect(pictures).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(700);
+  await expect(transport.getByRole("button", { name: "Play" }), "a scrubbed game stays put").toBeVisible();
+  await transport.getByRole("button", { name: "Play" }).click();
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+
   // Playing, the bar is out of the way.
   await view.click({ position: { x: box.width / 2, y: box.height / 2 } });
   await expect(side("Game")).toBeHidden();
@@ -340,6 +386,7 @@ async function compare(page, task) {
   await bar.getByRole("button", { name: "Cancel" }).click();
   await bar.getByRole("button", { name: "Keep change" }).click();
   await expect(bar).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Pause" }), "kept, the game goes on").toBeVisible();
   await expect(page.locator(".chat").getByTestId("review-card")).toHaveCount(0);
 }
 

@@ -28,6 +28,7 @@ export function useMenu() {
   }, [open]);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
+      e.preventDefault();
       setOpen(false);
       ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
       return;

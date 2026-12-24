@@ -388,7 +388,7 @@ async fn replay(
                 .into(),
         );
     }
-    if let Some([width, height]) = surface {
+    if let Some([width, height]) = surface.map(capture_size) {
         let size = json!({ "width": width, "height": height }).to_string();
         request(&url, "POST", "/surface", &[], &size).await?;
     }
@@ -406,6 +406,13 @@ async fn replay(
         png,
         camera: scene["camera"].clone(),
     })
+}
+
+/// `surface`, smaller in its shape where `/surface` would refuse it: a side
+/// outside 64–4096.
+fn capture_size(surface: [u32; 2]) -> [u32; 2] {
+    let scale = (4096.0 / f64::from(surface[0].max(surface[1]))).min(1.0);
+    surface.map(|side| ((f64::from(side) * scale).round() as u32).clamp(64, 4096))
 }
 
 /// A temporary directory, removed when dropped.
@@ -431,6 +438,13 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captures_take_the_games_size_or_its_shape_when_too_large() {
+        assert_eq!(capture_size([1440, 861]), [1440, 861]);
+        assert_eq!(capture_size([5120, 1440]), [4096, 1152]);
+        assert_eq!(capture_size([5120, 40]), [4096, 64]);
+    }
 
     #[test]
     fn only_its_own_names_are_captures() {
