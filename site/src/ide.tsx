@@ -508,6 +508,9 @@ const sharing = createShareController({
   href: () => window.location.href,
 });
 
+// The project in the page's link, until it is open or refused. Share waits for it.
+let linked = Promise.resolve();
+
 // Open a project that arrived in a `#code=` link. It is NOT saved: `persist`
 // stays false until the reader changes something, so the project already in
 // this browser is still there if they reload without the link.
@@ -537,7 +540,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     runtimeTarget={runtimeTarget}
     onDownload={download}
     onRestart={restart}
-    onShare={sharing.shareLink}
+    onShare={() => void linked.then(sharing.shareLink)}
   />
 );
 // The one thing a link can't promise (share.ts): a strip above the editor.
@@ -587,7 +590,7 @@ sharing.checkAssets();
 // always boots the one entry, with no `module=`/`prefix=`).
 reloadOnNewLink();
 if (new URLSearchParams(window.location.hash.slice(1)).has("code")) {
-  void decodeShare(window.location.hash).then((carried) => {
+  linked = decodeShare(window.location.hash).then((carried) => {
     if (!carried) {
       setStatus("error", "✖ error", "this share link doesn't carry a valid project");
       return;

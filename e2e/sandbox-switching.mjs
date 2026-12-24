@@ -15,7 +15,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
-import { encodeShare } from "../site/src/share-link.ts";
+import { decodeShare, encodeShare } from "../site/src/share-link.ts";
 
 const PORT = Number(process.env.FUNCTOR_SWITCHING_PORT ?? 8131);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -332,6 +332,25 @@ const link = async (mark, page) => {
     "a share link opens in an open IDE"
   );
   await page.close();
+
+  // Share pressed while a link is still being read shares that link's project.
+  const slow = await browser.newPage();
+  slow.on("dialog", (dialog) => dialog.accept());
+  await slow.addInitScript(() => {
+    const read = ReadableStreamDefaultReader.prototype.read;
+    ReadableStreamDefaultReader.prototype.read = async function () {
+      await new Promise((done) => setTimeout(done, 1500));
+      return read.call(this);
+    };
+  });
+  const url = await link("slow link", "ide.html");
+  await slow.goto(url);
+  await slow.click("#share");
+  await comes(slow, () => window.__ide?.files()[0].source.includes("// slow link"));
+  await sleep(1500);
+  const carried = await decodeShare(new URL(slow.url()).hash);
+  check(carried.files[0].source.includes("// slow link"), "Share waits for the link being opened");
+  await slow.close();
 }
 
 await browser.close();
