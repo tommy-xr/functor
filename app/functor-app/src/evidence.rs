@@ -295,12 +295,13 @@ async fn replay(
     check: Option<&Value>,
     surface: Option<[u32; 2]>,
 ) -> Result<Side, String> {
-    // No sockets: their traffic stays in the session (`embedder`), unsent.
+    // Nothing is sent: sockets' traffic stays in the session (`embedder`),
+    // and requests fail.
     let mut child = tokio::process::Command::new(functor)
         .arg("-d")
         .arg(dir)
         .args(["run", "native", "--hidden", "--preview-presence", "1"])
-        .args(["--net-transport", "embedder"])
+        .args(["--net-transport", "embedder", "--offline"])
         .arg("--replay-input")
         .arg(log)
         .args(["--debug-port", "0"])
@@ -381,6 +382,9 @@ async fn replay(
              moment (randomness, the clock or files can do that), so its paths could mislead"
                 .into(),
         );
+    }
+    if made_requests(&state) {
+        return Err("it makes network requests, which a replay does not send".into());
     }
     if let Some([width, height]) = surface.map(capture_size) {
         let size = json!({ "width": width, "height": height }).to_string();

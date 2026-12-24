@@ -117,9 +117,10 @@ impl Recording {
         if steps.iter().any(|s| s.dts != 1.0 / 60.0) {
             return Err("the game was stepped by hand, which can't be replayed".into());
         }
-        // Its code changed on the way: a replay would give the steps without
-        // it whatever its own window has.
-        if steps.iter().any(|s| s.input.is_some() != steps[0].input.is_some()) {
+        // The code took it up on the way: a replay would give the steps before
+        // that whatever its own window has.
+        let takes = |s: &Step| s.input.is_some();
+        if steps.last().is_some_and(takes) && !steps.iter().all(takes) {
             return Err("the game only took sampledInput for part of the run, which can't be replayed".into());
         }
         let replays = |e: &Value| {
@@ -463,6 +464,8 @@ mod tests {
         r.steps[1].events.clear();
         assert!(r.upto(2).is_ok());
         assert!(r.upto(3).unwrap_err().contains("sampledInput"));
+        r.steps.swap(1, 2);
+        assert!(r.upto(3).is_ok(), "dropped on the way, no step wants it");
         r.steps[0].dts = 0.5;
         assert!(r.upto(1).unwrap_err().contains("by hand"));
         r.steps = (1..=MAX_STEPS as u64).map(step).collect();
