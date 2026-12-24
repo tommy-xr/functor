@@ -481,9 +481,6 @@ async function versions(page, app) {
   await bar.getByRole("button", { name: "Play both" }).click();
   await expect(bar.getByRole("button", { name: "Play both" })).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => app.state.compare?.state.kind).toBe("running");
-  const urlB = app.state.compare.state.before;
-  const tr = []; const iv = setInterval(async () => { try { const s = await get(urlB, "/state"); tr.push([s.frame, s.model.x, s.model.rightHeld, s.errors?.last?.[0]?.message]); } catch {} }, 40);
-  setTimeout(() => { clearInterval(iv); console.log("TR", JSON.stringify(tr)); }, 1500);
   await started();
   await expect(transport).toBeHidden();
   // Right and a jump, stopped in the air: the new one is higher.
@@ -499,7 +496,6 @@ async function versions(page, app) {
   await expect(controls.getByRole("button", { name: "Play both" })).toBeVisible();
   await page.waitForTimeout(200);
   const [old, now] = await both("/state");
-  console.log("TR", JSON.stringify(tr)); console.log("DBG", JSON.stringify([old.model, now.model, old.frame, old.input.held_keys]), JSON.stringify((await both("/input-log")).map((l) => l.steps.filter((s) => s.events.length).map((s) => [s.frame, s.events]))));
   expect(old.frame, "on the same step").toBe(now.frame);
   expect(old.frame, "played on").toBeGreaterThan(5 + 15);
   expect(now.model.y, "the change shows").toBeGreaterThan(old.model.y);
@@ -525,6 +521,7 @@ async function versions(page, app) {
   await controls.getByRole("button", { name: "From the start" }).click();
   await expect.poll(async () => (await both("/state?model=0"))[0].frame).toBeLessThan(old.frame);
   await expect(controls.getByRole("button", { name: "Pause both" })).toBeVisible();
+  await expect.poll(async () => (await both("/state")).map((s) => s.frame > 5 && s.model.rightHeld), "nobody holds the run's keys").toEqual([false, false]);
 
   // Left, both are gone and the user's game is where it was.
   const [gone] = [app.state.compare.state.before];

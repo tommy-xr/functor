@@ -93,9 +93,9 @@ async fn play(
         playing,
     };
     let (playing_now, paused_now) = (running(true), running(false));
-    let mut input = VecDeque::new();
     // Nobody holds what the recorded run left down.
-    input.extend(crate::scenes::releases(&json_of(&body)?).into_iter().map(SessionCall::Input));
+    let releases = crate::scenes::releases(&json_of(&body)?).into_iter().map(SessionCall::Input);
+    let mut input: VecDeque<_> = releases.clone().collect();
     let mut playing = true;
     report(playing_now.clone());
     let mut refused = 0;
@@ -135,6 +135,7 @@ async fn play(
             if back.is_err() {
                 return Ok(true);
             }
+            input = releases.clone().collect();
         }
         let now = Instant::now();
         owed = (owed + (now - at).as_secs_f64() * HZ).min(MOST_STEPS);
@@ -170,11 +171,13 @@ async fn play(
     }
 }
 
-/// Posts `body` to both, each answering once a frame of its own has it.
+/// Posts `body` to both, each answering once a frame of its own has it: one's
+/// refusal does not keep it from the other.
 async fn post(games: &[Game; 2], path: &str, body: &str) -> Result<(), String> {
     let one = |game: &Game| {
         let url = game.url.clone();
         async move { request(&url, "POST", path, &[], body).await }
     };
-    tokio::try_join!(one(&games[0]), one(&games[1])).map(|_| ())
+    let (before, after) = tokio::join!(one(&games[0]), one(&games[1]));
+    before.and(after).map(|_| ())
 }
