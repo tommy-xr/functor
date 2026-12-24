@@ -26,6 +26,19 @@ pub enum ClientMsg {
     /// Check the `functor` the app runs again (Try again on its problem).
     CheckCli,
     StopSession,
+    /// Keep the moment the game shows, to start from again.
+    SaveScene,
+    /// Restart the game, replaying to scene `id`.
+    OpenScene {
+        id: String,
+    },
+    RenameScene {
+        id: String,
+        name: String,
+    },
+    DeleteScene {
+        id: String,
+    },
     /// Forwarded to a running session; dropped otherwise. Not answered.
     Input {
         input: GameInput,

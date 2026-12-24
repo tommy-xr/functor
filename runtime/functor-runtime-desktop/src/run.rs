@@ -587,12 +587,12 @@ fn apply_scripted_events(
                     sim.mouse_move(*x, *y);
                 }
             }
-            // Listed rather than `_`, so adding a scriptable line shape (e.g.
-            // wheel motion) has to be wired here instead of compiling to a
-            // silent no-op. `parse_input_script` has no touch line shape yet,
-            // so `Touch` is unreachable here.
-            RecordedInput::MouseWheel { .. }
-            | RecordedInput::Touch { .. }
+            RecordedInput::MouseWheel { delta } => sim.mouse_wheel(*delta),
+            // Listed rather than `_`, so adding a scriptable line shape has to
+            // be wired here instead of compiling to a silent no-op.
+            // `parse_input_script` has no touch line shape yet, so `Touch` is
+            // unreachable here.
+            RecordedInput::Touch { .. }
             | RecordedInput::Snapshot(_)
             | RecordedInput::UiEvent(_)
             | RecordedInput::WebviewEvent(_) => {}
@@ -751,18 +751,21 @@ fn reject_unmatched_button_releases(
     Ok(())
 }
 
-/// A `--replay-input` log: each step's recorded clock and events.
+/// A `--replay-input` log: each step's recorded clock, events and sampled
+/// snapshot.
 struct ReplayInput {
-    steps: Vec<(f32, Vec<RecordedInput>)>,
+    steps: Vec<(f32, Vec<RecordedInput>, Option<InputSnapshot>)>,
     /// Steps fed so far.
     next: usize,
     /// Whether its steps are queued on the clock.
     queued: bool,
+    /// Whether the game has played on past them.
+    past: bool,
 }
 
 /// Reads a `--replay-input` file: every step from the first, each one fixed
-/// step long, with only events this shell feeds (keys, mouse buttons,
-/// pointer moves). Anything else is refused: a partial replay would show a
+/// step long, with only events this shell feeds (keys, mouse buttons, the
+/// wheel, pointer moves). Anything else is refused: a partial replay would show a
 /// run that never happened.
 fn parse_replay_input(path: &str) -> Result<ReplayInput, String> {
     use functor_runtime_common::debug_protocol::InputLog;
@@ -793,16 +796,18 @@ fn parse_replay_input(path: &str) -> Result<ReplayInput, String> {
                 RecordedInput::Key { .. }
                     | RecordedInput::MouseButton { .. }
                     | RecordedInput::MouseMove { .. }
+                    | RecordedInput::MouseWheel { .. }
             )
         }) {
             return Err(format!("{path}: step {frame}: cannot replay {event:?}"));
         }
-        steps.push((step.tts, step.events));
+        steps.push((step.tts, step.events, step.input));
     }
     Ok(ReplayInput {
         steps,
         next: 0,
         queued: false,
+        past: false,
     })
 }
 
@@ -2779,11 +2784,7 @@ Escape releases while captured"
         // the game before the next tick (like net results). The player is `mut`
         // so the listener can be updated from each frame's camera.
         let (audio_tx, audio_rx) = std::sync::mpsc::channel::<u64>();
-        // A `--replay-input` run is silent: it re-runs steps already heard.
-        let mut audio_player = match replay_input {
-            Some(_) => None,
-            None => audio::AudioPlayer::new(audio_tx, asset_cache.clone()),
-        };
+        let mut audio_player = audio::AudioPlayer::new(audio_tx, asset_cache.clone());
 
         // Xreal head tracking: a background thread owns the TCP stream +
         // sensor fusion; the loop reads the latest orientation each frame and
@@ -2858,6 +2859,10 @@ Escape releases while captured"
             if input_script.is_some() {
                 clock.step(args.script_dt);
             }
+            // Replayed steps are silent, having been heard already.
+            let replaying = replay_input
+                .as_ref()
+                .is_some_and(|r| !r.queued || r.next < r.steps.len());
             // `--replay-input`'s steps, queued once frame 0 (the bootstrap a
             // paused launch runs) has run; they drain up to 8 a frame.
             if let Some(replay) = replay_input.as_mut().filter(|r| !r.queued && frame_count > 0) {
@@ -3666,8 +3671,9 @@ Escape again to quit"
                 }
                 // A replayed step must end at its recorded clock, or the
                 // run it shows is not the recorded one.
+                let mut recorded = None;
                 if let Some(replay) = replay_input.as_mut().filter(|_| sub.dts > 0.0) {
-                    if let Some((tts, events)) = replay.steps.get(replay.next) {
+                    if let Some((tts, events, sampled)) = replay.steps.get(replay.next) {
                         if sub.tts != *tts {
                             eprintln!(
                                 "error: --replay-input: step {} ends at {} s, recorded at {tts} s",
@@ -3685,11 +3691,17 @@ Escape again to quit"
                             &mut input_edges,
                             events,
                         );
+                        recorded = sampled.clone();
                         replay.next += 1;
+                    } else {
+                        replay.past = true;
                     }
                 }
                 if caps.samples_input || sim.is_threaded() {
-                    if clock.is_fixed_time() && input_script.is_none() {
+                    // As recorded, whatever this window's size or gamepad.
+                    if let Some(snapshot) = recorded {
+                        sim.sampled_input(snapshot);
+                    } else if clock.is_fixed_time() && input_script.is_none() {
                         input_edges.apply_to(&mut fixed_input_snapshot);
                         sim.sampled_input(fixed_input_snapshot.clone());
                     } else {
@@ -3723,6 +3735,9 @@ Escape again to quit"
             // Kept PRISTINE: the debug server's GET /scene serves this frame, and
             // it must reflect exactly what the game's `draw` produced — the
             // trajectory overlay goes on a render-only copy below.
+            // A replay's looping sounds start when it is played on from: one
+            // only looked at stays silent.
+            let ambience = replay_input.as_ref().is_none_or(|r| r.past);
             let show_game_ui = !detached_camera.is_detached() || debug_presentation.show_game_ui;
             let fresh = sim.frame(
                 FrameRequest {
@@ -3730,7 +3745,7 @@ Escape again to quit"
                     alpha,
                     ui: show_game_ui,
                     webview: show_game_ui,
-                    audio_scene: audio_player.is_some(),
+                    audio_scene: audio_player.is_some() && ambience,
                     // A superset of `diagnostics.physics` below, which also
                     // depends on the drawn frame.
                     physics_lines: (detached_camera.is_detached() && debug_presentation.physics)
@@ -3740,8 +3755,9 @@ Escape again to quit"
                         ),
                     conn_commands: args.net_transport != NetTransportArg::Embedder,
                 },
-                // A capture renders the exact frame it names.
-                lockstep || capture_due,
+                // A capture renders the exact frame it names; a replay's sounds
+                // must not arrive after it.
+                lockstep || capture_due || replaying,
             );
             if capture_due {
                 capture_seq = Some(sim.posted());
@@ -4069,8 +4085,8 @@ Escape again to quit"
             }
             for cmd in audio_commands {
                 match &audio_player {
-                    Some(player) => player.handle(cmd),
-                    None => functor_runtime_common::audio::record_one_shot(&cmd, false),
+                    Some(player) if !replaying => player.handle(cmd),
+                    _ => functor_runtime_common::audio::record_one_shot(&cmd, false),
                 }
             }
 
@@ -5369,7 +5385,8 @@ mod tests {
                 .to_string()
         };
         let key = serde_json::json!([{"Key": {"code": 30, "is_down": true}}]);
-        let ok = write_tmp("replay-ok.json", &log(1, vec![step(1, key.clone()), step(2, serde_json::json!([]))]));
+        let wheel = serde_json::json!([{"MouseWheel": {"delta": 1}}]);
+        let ok = write_tmp("replay-ok.json", &log(1, vec![step(1, key.clone()), step(2, wheel)]));
         let replay = parse_replay_input(ok.to_str().unwrap()).unwrap();
         assert_eq!(replay.steps.len(), 2);
         assert_eq!(
@@ -5380,6 +5397,7 @@ mod tests {
             }]
         );
         assert_eq!(replay.steps[1].0, FIXED_DT * 2.0);
+        assert_eq!(replay.steps[1].2, None);
         // Nothing recorded: a launch paused on frame 0.
         let empty = write_tmp("replay-empty.json", &log(0, vec![]));
         assert!(parse_replay_input(empty.to_str().unwrap()).unwrap().steps.is_empty());
@@ -5393,7 +5411,7 @@ mod tests {
                 s["dts"] = serde_json::json!(0.5);
                 s
             }]),
-            log(1, vec![step(1, serde_json::json!([{"MouseWheel": {"delta": 1}}]))]),
+            log(1, vec![step(1, serde_json::json!([{"UiEvent": {"slot": 0, "kind": "Clicked"}}]))]),
         ];
         for (i, text) in bad.iter().enumerate() {
             let file = write_tmp(&format!("replay-bad-{i}.json"), text);

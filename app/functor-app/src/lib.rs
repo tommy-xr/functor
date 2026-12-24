@@ -17,6 +17,7 @@ mod reply;
 #[cfg(target_os = "macos")]
 mod popouts;
 mod router;
+mod scenes;
 mod server;
 mod session;
 mod store;

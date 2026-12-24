@@ -58,6 +58,8 @@ export function GameView({ state, online, send }: { state: AppState | null; onli
   }
   // Shown only in a pane or Mini, so a running session is a hidden one.
   if (status.kind === "running") {
+    // Replaying to it: input now would change where it lands.
+    if (state!.scenes.opening) return <GameMessage text="Getting to the scene…" />;
     return (
       <LiveGame
         debugUrl={status.debug_url}

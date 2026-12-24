@@ -149,8 +149,8 @@ npm run package:app                    # Functor.app</pre>
           <h2>The workbench</h2>
           <p>
             The game fills the window, with everything else floating over it. A rail on the left
-            opens <strong>Files</strong>, <strong>Assets</strong>, <strong>Tasks</strong> and
-            <strong>Devices</strong>;
+            opens <strong>Files</strong>, <strong>Assets</strong>,
+            <strong>Scenes</strong>, <strong>Tasks</strong> and <strong>Devices</strong>;
             the conversation with the agent is on the right, and you type to it at the bottom.
             In a narrow window they stack instead.
           </p>
@@ -242,6 +242,27 @@ npm run package:app                    # Functor.app</pre>
             the files beside its code and ask the agent to import them
             (<code>functor import</code>). After that, starting the game imports files you add;
             when you remove one, import again.
+          </p>
+
+          <h3>Scenes</h3>
+          <p>
+            A scene is a moment of the game to come back to: the boss at half health, the jump
+            you are tuning. Play to it, open <strong>Scenes</strong> and press
+            <strong>Save this moment</strong>. Click its picture later and the game starts over
+            on your latest code, replays the keys and mouse that led there, and pauses.
+          </p>
+          <p>
+            Since it replays your input, a scene follows your changes: raise the jump and it may
+            land somewhere else. So may a game that depends on chance, the clock, saved data or
+            other players, as only your input is replayed.
+          </p>
+          <p>
+            Some moments can't be saved yet: more than five minutes in, or after the game has
+            fetched something from the web, you have used its own on-screen buttons, or its clock
+            was stepped by hand at another speed. You can save while the game is in the app or in
+            its own window, and open a scene while it is in the app; games on a headset have no
+            scenes yet. Scenes are kept by the app, on this computer,
+            not in your project.
           </p>
         </section>
 

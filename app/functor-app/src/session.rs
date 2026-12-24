@@ -7,7 +7,7 @@
 //! folders (`folders`); and tasks' changes (`changes::Git`).
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -32,6 +32,7 @@ use tokio::task::JoinHandle;
 
 use crate::agent::{AbortOnDrop, Agents, Runner, ViewRoute};
 use crate::changes::Git;
+use crate::scenes::Recorder;
 
 /// Between `/state` polls (`?model=0`, so the model is never serialized);
 /// shorter while a page shows the transport bar, for a smooth playhead.
@@ -135,6 +136,10 @@ struct Live {
     tunnel: Option<String>,
     /// Its mirror child (`functor run native --mirror`), killed with this.
     mirror: Option<AbortOnDrop>,
+    /// The input of the scene it is replaying to.
+    scene: Option<PathBuf>,
+    /// Collects its input, for a scene; none for a headset's.
+    recorder: Option<Recorder>,
 }
 
 impl Live {
@@ -144,6 +149,10 @@ impl Live {
         events: &UnboundedSender<Event>,
     ) -> &UnboundedSender<SessionCall> {
         let id = self.id;
+        if self.recorder.is_none() && self.tunnel.is_none() {
+            let (url, scene) = (debug_url.clone(), self.scene.take());
+            self.recorder = Some(Recorder::start(id, url, scene, events.clone()));
+        }
         self.poster
             .get_or_insert_with(|| post_calls(id, debug_url, events.clone()))
     }
@@ -217,11 +226,58 @@ impl Driver {
 
     pub async fn run(&mut self, command: Command) {
         match command {
-            Command::StartSession { id, dir, display } => {
-                let mut args = vec!["run", "native"];
-                args.extend(display.flags());
-                args.extend(["--debug-port", "0"]);
-                self.start(id, &dir, &args, None)
+            Command::StartSession {
+                id,
+                dir,
+                display,
+                scene,
+            } => {
+                let log = scene.map(|scene| crate::scenes::log_file(&self.home, &dir, &scene));
+                let mut args = vec!["run".as_ref(), "native".as_ref()];
+                args.extend(display.flags().iter().map(OsStr::new));
+                args.extend(["--debug-port", "0"].map(OsStr::new));
+                if let Some(log) = &log {
+                    // It pauses there itself.
+                    args.retain(|a| *a != "--paused");
+                    args.extend(["--replay-input".as_ref(), log.as_os_str()]);
+                }
+                self.start(id, &dir, &args, None);
+                if let Some(live) = self.live.as_mut().filter(|l| l.id == id) {
+                    live.scene = log;
+                }
+            }
+            Command::SaveScene {
+                session,
+                debug_url,
+                path,
+                dir,
+                name,
+            } => {
+                let live = self.live.as_ref().filter(|l| l.id == session);
+                let save = live.and_then(|l| l.recorder.as_ref()).map(|recorder| {
+                    recorder.save(debug_url, self.home.clone(), dir.clone(), name)
+                });
+                let (home, events) = (self.home.clone(), self.events.clone());
+                tokio::spawn(async move {
+                    let saved = match save {
+                        Some(save) => save.await,
+                        None => Err("the game stopped before it was saved".into()),
+                    };
+                    let _ = events.send(scenes_event(&home, path, dir, saved, true));
+                });
+            }
+            Command::RenameScene {
+                path,
+                dir,
+                id,
+                name,
+            } => {
+                let done = crate::scenes::rename(&self.home, &dir, &id, name);
+                let _ = self.events.send(scenes_event(&self.home, path, dir, done, false));
+            }
+            Command::DeleteScene { path, dir, id } => {
+                let done = crate::scenes::delete(&self.home, &dir, &id);
+                let _ = self.events.send(scenes_event(&self.home, path, dir, done, false));
             }
             Command::StartHeadset {
                 id,
@@ -233,7 +289,7 @@ impl Driver {
                 if let Some(unload) = self.unloads.remove(&tunnel) {
                     unload.abort();
                 }
-                let args = ["run", "vr", "--device-url", tunnel.as_str()];
+                let args = ["run", "vr", "--device-url", tunnel.as_str()].map(OsStr::new);
                 self.start(id, &dir, &args, Some(tunnel.clone()));
                 if mirror {
                     self.start_mirror(id, &dir, &tunnel);
@@ -283,6 +339,8 @@ impl Driver {
                 });
             }
             Command::WatchFiles { path, dir } => {
+                let scenes = scenes_event(&self.home, path.clone(), dir.clone(), Ok(()), false);
+                let _ = self.events.send(scenes);
                 let watch = tokio::spawn(watch_files(path, dir, self.events.clone()));
                 self.watch = Some(AbortOnDrop(watch));
             }
@@ -658,7 +716,7 @@ impl Driver {
 
     /// Spawns `functor -d <dir> <args>`; `tunnel` when it runs the game on
     /// a headset.
-    fn start(&mut self, id: u64, dir: &Path, args: &[&str], tunnel: Option<String>) {
+    fn start(&mut self, id: u64, dir: &Path, args: &[&OsStr], tunnel: Option<String>) {
         let send = |event| {
             let _ = self.events.send(Event::Session { id, event });
         };
@@ -706,6 +764,8 @@ impl Driver {
             poster: None,
             tunnel,
             mirror: None,
+            scene: None,
+            recorder: None,
         });
     }
 
@@ -787,6 +847,23 @@ async fn unload(tunnel: String) {
                 return eprintln!("functor-app: cannot stop the game on the headset: {why}");
             }
         }
+    }
+}
+
+/// Project `path`'s scenes in `dir`, after `done`; or why that failed.
+fn scenes_event(
+    home: &Path,
+    path: String,
+    dir: PathBuf,
+    done: Result<(), String>,
+    saved: bool,
+) -> Event {
+    let result = done.map(|()| crate::scenes::list(home, &dir));
+    Event::Scenes {
+        path,
+        dir,
+        result,
+        saved,
     }
 }
 
@@ -1438,6 +1515,7 @@ mod tests {
             label: "W down".into(),
         };
         let log = InputLog {
+            branches: vec![],
             generation: 1,
             oldest: 3,
             newest: 5,

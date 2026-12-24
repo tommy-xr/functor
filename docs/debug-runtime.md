@@ -901,7 +901,7 @@ record a worn session over `adb forward` and replay it on desktop through
 `POST /input` + `/time advance`.
 
 ```jsonc
-{"generation": 0, "oldest": 1, "newest": 3,
+{"generation": 0, "branches": [], "oldest": 1, "newest": 3,
  "steps": [{"frame": 3, "tts": 0.05, "dts": 0.016666668, "input": {"held_keys": [], "xr": {...}, ...},
             "marks": [{"kind": "key-down", "label": "Right down"}],
             "events": [{"Key": {"code": 30, "is_down": true}}]}]}
@@ -916,17 +916,22 @@ events but its snapshot, every mouse move included, as replay data.
 `run native --replay-input <file>` replays a saved body under the project
 it runs, which may be different code: it starts as `--paused` does, runs each
 step at its fixed 1/60 s with its events fed before its tick (as
-`--input-script` feeds a frame's), then pauses on the last step. Each step
+`--input-script` feeds a frame's) and its recorded `input` given to
+`sampledInput` as it was, then pauses on the last step. Its steps are
+silent, and looping sounds start once it is played on from there. Each step
 must end at its recorded `tts`, or the run exits with an error. It refuses a
 log whose first steps are gone, a step that was not one fixed step, and
-events it cannot feed yet (the wheel, touches, UI and webview events). The
+events it cannot feed yet (touches, UI and webview events). The
 desktop app replays a session's log this way under a task's old and new code,
 then seeks, extrapolates and captures each (D38).
 
 Retention is the time-travel window (up to 900 steps), so poll with `from` = the
 last step you hold + 1; `oldest > from` means steps were lost. A changed
 `generation` means history was replaced (a rewind, a project load): steps
-from before it don't continue. `e2e/xr-fixture.mjs` records and replays this
+from before it may not continue. `branches` (protocol v63) says where, for each
+of the latest generations, newest last: the last step it shares with the one
+before it, `0` for none. Keep steps up to the lowest of those since your last
+read, or none if it lists fewer than you missed. `e2e/xr-fixture.mjs` records and replays this
 as XR fixtures.
 
 ### `POST /seek` — scrub without branching (protocol v37)
