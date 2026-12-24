@@ -477,11 +477,13 @@ const playerFrame = (page) => {
     await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
   }
 
-  // An indented definition right below is the visitor's own.
-  await type("let towers", "  let extra = 42.0\nlet towers");
+  // Local names are part of the change. An indented definition right below is the visitor's own.
+  await type((await code()).match(/^let ramps[^]*?(?=^let towers)/m)[0],
+    "let ramps =\n  let mine = 0.6 in\n  [{ at: -6.0, run: 1.0, rise: mine }]\n  let extra = 42.0\n");
   await box.getByRole("button", { name: "Send" }).click();
   await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 40000 });
   check("Gyro leaves an indented definition below alone", /rise: 1\.2 \}\]\n  let extra = 42\.0/.test(await code()));
+  check("Gyro replaces a definition with local names whole", !(await code()).includes("let mine"));
   await type(await code(), flat);
   await log.getByRole("button", { name: "Undo" }).click();
   for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {

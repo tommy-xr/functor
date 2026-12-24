@@ -236,14 +236,17 @@ const editor = createMiniEditor({
 const splice = (from: number, to: number, insert: string, dated = Date.now()) =>
   editor.dispatch({ changes: { from, to, insert }, annotations: Transaction.time.of(dated) });
 
-/** The definition a request changes, however the visitor has edited it since. */
+/**
+ * The definition a request changes, however the visitor has edited it since. An indented `let`
+ * belongs to it only after a `=` or an `in`; otherwise it is the next definition.
+ */
 const definition = ({ was }: PreparedRequest) => {
   const name = was.split(" = ")[0];
   const found = editor.state.doc
     .toString()
     .match(
       new RegExp(
-        `^${name.replace(" ", " +")} *(:[^=\\n]*)?=.*(\\n(?![ \\t]*let\\b)([ \\t]+.*|[\\])}].*))*`,
+        `^${name.replace(" ", " +")} *(:[^=\\n]*)?=.*(\\n(?:(?<=(=|\\bin)[ \\t]*(//.*)?\\n)|(?![ \\t]*let\\b))([ \\t]+.*|[\\])}].*))*`,
         "m",
       ),
     );
@@ -251,7 +254,7 @@ const definition = ({ was }: PreparedRequest) => {
 };
 
 /** Code without its comments and spacing, except inside strings. */
-const bare = (code: string) => code.replace(/("[^"\n]*")|\/\/.*|\s+/g, "$1");
+const bare = (code: string) => code.replace(/("(?:[^"\\]|\\[^])*")|\/\/.*|\s+/g, "$1");
 
 const lock = (on: boolean) => {
   writing = on;
@@ -357,7 +360,8 @@ const show = (el: HTMLElement) => el.scrollIntoView({ block: "nearest" });
 /** The same while Gyro works, unless the visitor has scrolled on. */
 const follow = (el: HTMLElement) => {
   const { top, bottom } = stage.getBoundingClientRect();
-  if (phone.matches && top < innerHeight && bottom > innerHeight / 4) show(el);
+  const visible = Math.min(bottom, innerHeight) - Math.max(top, 0);
+  if (phone.matches && visible > innerHeight / 4) show(el);
 };
 
 /** Fill the box under the conversation, keeping keyboard focus in it. */
