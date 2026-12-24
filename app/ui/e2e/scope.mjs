@@ -84,6 +84,7 @@ async function scopeView(browser, width, height) {
     await shot(page, `scope-composer-${width}`);
     await toggle.click();
     await expect(level("Yours and the project's")).toBeChecked();
+    await page.waitForTimeout(200); // Eased in.
     await shot(page, `scope-panel-${width}`);
     // The rest is a click away.
     const detail = panel.getByText("nor the permission rules and hooks in your user settings");
