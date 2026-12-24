@@ -407,14 +407,17 @@ async fn replay(
 }
 
 /// Whether the steps the `replayed` game still holds (its last 15 s) were
-/// given what `recorded`, the whole run, has for them.
+/// given what `recorded`, the whole run, has for them. A run that took
+/// `sampledInput` for only some steps never matches: what it did there may be
+/// further back than the replay holds.
 fn same_input(replayed: &Value, recorded: &Value) -> bool {
     fn steps(log: &Value) -> Vec<(Option<u64>, &Value)> {
         let steps = log["steps"].as_array().into_iter().flatten();
         steps.map(|s| (s["frame"].as_u64(), &s["input"])).collect()
     }
     let (held, all) = (steps(replayed), steps(recorded));
-    held.is_empty() == all.is_empty() && all.ends_with(&held)
+    let took = all.iter().filter(|(_, input)| !input.is_null()).count();
+    (took == 0 || took == all.len()) && held.is_empty() == all.is_empty() && all.ends_with(&held)
 }
 
 /// `surface`, smaller in its shape where `/surface` would refuse it: a side
@@ -468,6 +471,14 @@ mod tests {
         assert!(!same_input(&run, &log(&["b", "c"])));
         assert!(!same_input(&log(&[]), &run));
         assert!(same_input(&log(&[]), &log(&[])));
+        // `sampledInput` dropped on the way, before the steps still held.
+        let mut dropped = run.clone();
+        dropped["steps"][1]["input"] = Value::Null;
+        dropped["steps"][2]["input"] = Value::Null;
+        let mut held = dropped.clone();
+        held["steps"].as_array_mut().unwrap().remove(0);
+        assert!(!same_input(&held, &dropped));
+        assert!(same_input(&held, &held));
     }
 
     #[test]
