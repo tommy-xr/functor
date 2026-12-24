@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import type { Task, Transport } from "./generated/protocol";
 import { ReviewActions } from "./DiffView";
 import { alt } from "./PathEvidence";
+import { useEscape } from "./menu";
 import { LEGEND, momentPhrase, type Shown } from "./paths-model";
 import type { Pointing } from "./pointing";
 import { evidenceUrl, type Notice, type Send } from "./socket";
@@ -49,6 +50,9 @@ export function ReviewBar({
   const { comparing: looking, compare } = pointing;
   const [chosen, setChosen] = useState<Side>("game");
   const side = looking ? chosen : "game";
+  // A picture that failed counts: its description shows in its place.
+  const [settled, setSettled] = useState(0);
+  const settle = () => setSettled((n) => n + 1);
   const close = () => compare(false);
   useEffect(() => close, []);
   // Stepped or scrubbed, it is the game that is looked at again.
@@ -65,13 +69,7 @@ export function ReviewBar({
     setChosen(to);
     if (looking !== (to !== "game")) compare(!looking);
   };
-  // On the window: WebKit doesn't focus a clicked button. An open dialog or menu takes its own.
-  useEffect(() => {
-    if (!looking) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [looking]);
+  useEscape(looking, close);
   // Where the layout has no room for the bar, there would be no way back.
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -83,14 +81,18 @@ export function ReviewBar({
   return (
     // The view under this starts play on a press.
     <div className="compare" data-testid="review-bar" onMouseDown={(e: MouseEvent) => e.stopPropagation()}>
-      {looking && (
-        <div className="compare-pictures" data-testid="compare-pictures">
-          {side !== "before" && <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} />}
-          {side !== "after" && (
-            <img className={side === "both" ? "paths-faint" : undefined} src={evidenceUrl(pictures.before)} alt={alt("before", from)} />
-          )}
-        </div>
-      )}
+      {/* Loaded before they can be asked for, so a side shows at once, never black. */}
+      <div className="compare-pictures" data-testid="compare-pictures" hidden={!looking}>
+        <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} decoding="sync" hidden={side === "before"} onLoad={settle} onError={settle} />
+        <img
+          className={side === "both" ? "paths-faint" : undefined}
+          src={evidenceUrl(pictures.before)}
+          alt={alt("before", from)}
+          decoding="sync"
+          hidden={side === "after"}
+          onLoad={settle} onError={settle}
+        />
+      </div>
       <div
         ref={bar}
         className="compare-bar"
@@ -100,7 +102,7 @@ export function ReviewBar({
         {elsewhere && <span className="compare-title">{untitled(task)}</span>}
         <div className="segmented" role="group" aria-label="Compare">
           {SIDES.map((s) => (
-            <button key={s.side} type="button" aria-pressed={side === s.side} disabled={!online} onClick={() => look(s.side)}>
+            <button key={s.side} type="button" aria-pressed={side === s.side} disabled={!online || (s.side !== "game" && settled < 2)} onClick={() => look(s.side)}>
               {s.label}
             </button>
           ))}

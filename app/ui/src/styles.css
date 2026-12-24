@@ -1844,6 +1844,11 @@ blockquote {
   pointer-events: none;
 }
 
+/* The last frame while a new stream opens. */
+.game-held {
+  position: absolute;
+}
+
 .game-message {
   display: flex;
   flex-direction: column;
@@ -2107,7 +2112,7 @@ blockquote {
 }
 
 /* Under the pictures, the live game's own controls mean nothing. */
-.game:has(.compare-pictures) :is(.point-button, .point-pins),
+.game:has(.compare-pictures:not([hidden])) :is(.point-button, .point-pins),
 .game-captured .compare-bar,
 .game:has(.point-layer) .compare {
   visibility: hidden;
@@ -5292,5 +5297,28 @@ g.avatar-eyes {
     /* Leaving Point its corner. */
     width: min(620px, 100% - var(--drawer-end) - 106px);
     margin-left: calc(var(--drawer-end) - 4px);
+  }
+}
+
+/* What a click opens eases in. */
+@media (prefers-reduced-motion: no-preference) {
+  .drawer-opening.game-first .panes > .pane {
+    animation: open-drawer 0.16s ease-out;
+  }
+  .menu,
+  .review-panel,
+  .modal-backdrop {
+    animation: open-fade 0.12s ease-out;
+  }
+}
+@keyframes open-drawer {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+@keyframes open-fade {
+  from {
+    opacity: 0;
   }
 }

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEscape } from "./menu";
 import type { AppState, FileDiff, Task, TaskStatus } from "./generated/protocol";
 import {
   collapse,
@@ -202,6 +203,7 @@ export function ReviewActions({
   onViewDiff?: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  useEscape(confirming, () => setConfirming(false));
   const [since, setSince] = useState(Infinity);
   const files = hasChange(task) ? totals(task.change).files : 0;
   const busy = !online || task.reverting || task.run !== null;
