@@ -329,7 +329,10 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 65 adds `input` to `POST /time`'s body: events delivered just before the
 /// command, in the same request, so a client can step a game with input once a
 /// frame. An earlier runtime ignores it.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 65;
+///
+/// 66: `POST /pick` takes `"source": true` with `x` and `y` and answers with
+/// the code that drew what is there. An earlier runtime refuses the field.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 66;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -1402,6 +1405,11 @@ pub enum PickCommand {
 pub struct PickPoint {
     pub x: f32,
     pub y: f32,
+    /// Also find the code that drew it ([`Pick::source`], v66): runs `draw`
+    /// once more, so only when asked.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub source: bool,
 }
 
 /// Along a controller's aim (real, emulated or injected): the latest sample, which can be newer
@@ -1437,7 +1445,8 @@ pub struct Pick {
     /// `None` where nothing wrote depth: sky, 2D, a translucent surface. A
     /// controller hits geometry, translucent or not.
     pub hit: Option<PickHit>,
-    /// For a controller, the `.fun` code that drew it: [`crate::source_pick::pick_json`].
+    /// The `.fun` code that drew it, for a controller or where asked for:
+    /// [`crate::source_pick::pick_json`]. Its `error` says why there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
     pub source: Option<serde_json::Value>,
@@ -2806,7 +2815,7 @@ mod tests {
         let pick = |json: &str| serde_json::from_str::<PickCommand>(json);
         assert_eq!(
             pick(r#"{"x":0.5,"y":0.25}"#).unwrap(),
-            PickCommand::Point(PickPoint { x: 0.5, y: 0.25 })
+            PickCommand::Point(PickPoint { x: 0.5, y: 0.25, source: false })
         );
         assert_eq!(
             pick(r#"{"hand":"left"}"#).unwrap(),

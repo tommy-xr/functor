@@ -770,6 +770,19 @@ null for the sky and 2D sprites. `Scene.opacity` subtrees and blend materials
 write no depth, so the pick goes through them to what is behind; so does UI drawn
 over the scene.
 
+Add `"source": true` (protocol v66) for the `.fun` code that drew what is there, in
+`source`:
+
+```sh
+curl -s -X POST $H/pick -d '{"x":0.5,"y":0.6,"source":true}'
+# {"frame":212,"hit":{…},"source":{"hit":{"shape":"plane","source":{"file":"game.fun","line":31,"in":"draw",…},…},"behind":[…],"skipped":[…]}}
+```
+
+This runs `draw` once more and holds the picture meanwhile, as a controller's pick does
+(below); `source` has the same shape. `source.error` says why there is no code: the
+debug camera is detached, the game moved on (pause first), or what is drawn in front
+can't be traced.
+
 `400` for a point outside the picture, and without a single rendered view:
 `--headless`, side-by-side stereo and the headset (for `x` and `y`).
 

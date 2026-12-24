@@ -14,7 +14,7 @@ use std::time::Instant;
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::debug_protocol::{PickCommand, PickHand};
 use functor_runtime_common::net::DeliveredEvent;
-use functor_runtime_common::source_pick::Pointer;
+use functor_runtime_common::source_pick::{self, Pointer};
 use functor_runtime_common::viewer::{camera_frustum_lines, DebugCamera, DebugPresentation};
 use functor_runtime_common::{
     Frame, FrameTime, GameClock, InputEdges, InputSnapshot, MouseButtons, MouseSnapshot,
@@ -4377,11 +4377,20 @@ Escape again to quit"
                 );
             }
             for (at, resp) in picks.drain(..) {
+                let frame = snapshot.state_frame();
                 let hit = functor_runtime_common::pick::read(&gl, &view_camera, viewport, [at.x, at.y]);
-                let _ = resp.send(hit.map(|hit| functor_runtime_common::debug_protocol::Pick {
-                    frame: snapshot.state_frame(),
-                    hit,
-                    source: None,
+                let _ = resp.send(hit.map(|hit| {
+                    let source = at.source.then(|| {
+                        let found = if detached_camera.is_detached() {
+                            Err("the debug camera is on".to_string())
+                        } else {
+                            let size = (viewport.width as f32, viewport.height as f32);
+                            let at = (at.x * size.0, at.y * size.1);
+                            sim.call(move |g| g.pick_source(Pointer::Screen { at, size }))
+                        };
+                        source_pick::source_seen(hit, frame, found)
+                    });
+                    functor_runtime_common::debug_protocol::Pick { frame, hit, source }
                 }));
             }
             if !args.stereo_sbs && !debug_lines.is_empty() {
