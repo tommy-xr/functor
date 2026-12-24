@@ -470,6 +470,23 @@ blockquote {
   white-space: nowrap;
 }
 
+.asset {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.asset-name,
+.asset-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.asset-file {
+  color: var(--faint);
+  font-size: 11px;
+}
+
 .file-side {
   flex: none;
   width: 26px;
