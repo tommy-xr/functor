@@ -6,6 +6,7 @@ mod agent;
 mod changes;
 mod cli;
 mod creation;
+mod compare;
 mod evidence;
 mod feedback;
 mod files;
