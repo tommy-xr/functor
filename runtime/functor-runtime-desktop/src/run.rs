@@ -759,6 +759,8 @@ struct ReplayInput {
     next: usize,
     /// Whether its steps are queued on the clock.
     queued: bool,
+    /// Whether the game has played on past them.
+    past: bool,
 }
 
 /// Reads a `--replay-input` file: every step from the first, each one fixed
@@ -805,6 +807,7 @@ fn parse_replay_input(path: &str) -> Result<ReplayInput, String> {
         steps,
         next: 0,
         queued: false,
+        past: false,
     })
 }
 
@@ -2781,11 +2784,7 @@ Escape releases while captured"
         // the game before the next tick (like net results). The player is `mut`
         // so the listener can be updated from each frame's camera.
         let (audio_tx, audio_rx) = std::sync::mpsc::channel::<u64>();
-        // A `--replay-input` run is silent: it re-runs steps already heard.
-        let mut audio_player = match replay_input {
-            Some(_) => None,
-            None => audio::AudioPlayer::new(audio_tx, asset_cache.clone()),
-        };
+        let mut audio_player = audio::AudioPlayer::new(audio_tx, asset_cache.clone());
 
         // Xreal head tracking: a background thread owns the TCP stream +
         // sensor fusion; the loop reads the latest orientation each frame and
@@ -2860,6 +2859,10 @@ Escape releases while captured"
             if input_script.is_some() {
                 clock.step(args.script_dt);
             }
+            // Replayed steps are silent, having been heard already.
+            let replaying = replay_input
+                .as_ref()
+                .is_some_and(|r| !r.queued || r.next < r.steps.len());
             // `--replay-input`'s steps, queued once frame 0 (the bootstrap a
             // paused launch runs) has run; they drain up to 8 a frame.
             if let Some(replay) = replay_input.as_mut().filter(|r| !r.queued && frame_count > 0) {
@@ -3690,6 +3693,8 @@ Escape again to quit"
                         );
                         recorded = sampled.clone();
                         replay.next += 1;
+                    } else {
+                        replay.past = true;
                     }
                 }
                 if caps.samples_input || sim.is_threaded() {
@@ -3730,6 +3735,9 @@ Escape again to quit"
             // Kept PRISTINE: the debug server's GET /scene serves this frame, and
             // it must reflect exactly what the game's `draw` produced — the
             // trajectory overlay goes on a render-only copy below.
+            // A replay's looping sounds start when it is played on from: one
+            // only looked at stays silent.
+            let ambience = replay_input.as_ref().is_none_or(|r| r.past);
             let show_game_ui = !detached_camera.is_detached() || debug_presentation.show_game_ui;
             let fresh = sim.frame(
                 FrameRequest {
@@ -3737,7 +3745,7 @@ Escape again to quit"
                     alpha,
                     ui: show_game_ui,
                     webview: show_game_ui,
-                    audio_scene: audio_player.is_some(),
+                    audio_scene: audio_player.is_some() && ambience,
                     // A superset of `diagnostics.physics` below, which also
                     // depends on the drawn frame.
                     physics_lines: (detached_camera.is_detached() && debug_presentation.physics)
@@ -4076,8 +4084,8 @@ Escape again to quit"
             }
             for cmd in audio_commands {
                 match &audio_player {
-                    Some(player) => player.handle(cmd),
-                    None => functor_runtime_common::audio::record_one_shot(&cmd, false),
+                    Some(player) if !replaying => player.handle(cmd),
+                    _ => functor_runtime_common::audio::record_one_shot(&cmd, false),
                 }
             }
 

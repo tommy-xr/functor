@@ -1631,6 +1631,10 @@ impl Game for FunctorLangGame {
         self.recorder.generation()
     }
 
+    fn scene_branches(&self) -> Vec<u64> {
+        self.recorder.branches().to_vec()
+    }
+
     fn scene_program_revision(&self) -> u64 {
         self.recorder.program_revision()
     }

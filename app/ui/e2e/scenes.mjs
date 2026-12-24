@@ -9,7 +9,7 @@
 //
 // All of it needs FUNCTOR_APP_GPU=1; without, the view says scenes need one.
 // APP_UI_SHOTS=<dir> saves stills.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { FUNCTOR, openView, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors, watchState } from "./app.mjs";
@@ -116,7 +116,7 @@ async function run(browser, width, height) {
     writeFileSync(game, readFileSync(game, "utf8").replace("let runSpeed = 8.0", "let runSpeed = 5.0"));
     const slower = await open("Scene 1");
     expect(slower.frame).toBe(1200);
-    expect(slower.model).not.toEqual(first.model);
+    expect(slower.model.x, "not as far, from -6").toBeLessThan(again.model.x - 0.5);
     const drawn = () => pane.locator("img").evaluateAll((all) => all.map((i) => i.complete && i.naturalWidth > 0));
     await expect.poll(drawn).toEqual([true, true]);
 
@@ -190,11 +190,62 @@ async function aimed(browser) {
   }
 }
 
+/** Every key press is a shot, and heard. */
+const SHOTS = `
+let init = { shots: 0.0 }
+let input = (model, key, isDown) =>
+  if isDown then ({ model with shots: model.shots + 1.0 }, Effect.play(Assets.laser)) else model
+let tick = (model, dt, tts) => model
+let draw = (model, tts) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 2.0, -6.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.cube())
+`;
+
+/** Silent on its way to the scene, and heard again once played on from there. */
+async function heard(browser) {
+  const dir = tempProject("examples/asteroids"); // For its sounds.
+  rmSync(join(dir, "font.fun"));
+  rmSync(join(dir, "lib.fun"));
+  writeFileSync(join(dir, "game.fun"), SHOTS);
+  const server = await startServer(0, { dir, gpu: true });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 700 } });
+  const { pane, save, get, post, settled, open } = driver(page);
+  /** Plays on `frames`, firing on the first. */
+  const fire = async (frames) => {
+    const to = (await get()).frame + frames;
+    await post("/input", { type: "key", key: "space", down: true });
+    await post("/time", { type: "advance", dts: 1 / 60, frames });
+    await expect.poll(async () => (await get()).frame).toBe(to);
+    await post("/input", { type: "key", key: "space", down: false });
+  };
+  try {
+    await page.goto(server.url);
+    await openView(page, "Scenes");
+    await expect(save).toBeEnabled({ timeout: 60_000 });
+    await fire(30);
+    await settled();
+    const { played } = (await get()).audio;
+    await save.click();
+    await expect(pane.getByRole("listitem")).toHaveCount(1);
+    const there = await open("Scene 1");
+    expect(there.audio).toMatchObject({ played: 0, dropped: 1 });
+    await fire(30);
+    // Without a sound device, nothing is ever played.
+    await expect.poll(async () => (await get()).audio.played).toBe(played);
+    console.log(played ? "ok  heard again" : "ok  no sound device");
+  } finally {
+    await page.close();
+    await stopServer(server);
+  }
+}
+
 const browser = await chromium.launch();
 try {
   await run(browser, 1440, 900);
   await run(browser, 700, 900);
   if (GPU) await aimed(browser);
+  if (GPU) await heard(browser);
 } finally {
   await browser.close();
 }

@@ -124,6 +124,10 @@ fn act(state: &mut AppState, msg: ClientMsg, commands: &mut Vec<Command>) -> Res
         }
         ClientMsg::DeleteScene { id } => {
             known(state, &id)?;
+            // The game is reading its input.
+            if state.scenes.opening.as_ref().is_some_and(|o| o.id == id) {
+                return Err("the game is on its way to that scene: delete it once it is there".into());
+            }
             commands.push(Command::DeleteScene { path, dir, id });
         }
         _ => unreachable!("not a scene message"),
@@ -227,6 +231,8 @@ mod tests {
         assert!(commands.iter().any(
             |c| matches!(c, Command::StartSession { id: 2, scene: Some(id), .. } if id == "x")
         ));
+        let (_, commands) = update(s.clone(), said(ClientMsg::DeleteScene { id: "x".into() }));
+        assert!(!commands.iter().any(|c| matches!(c, Command::DeleteScene { .. })));
         // The old game's end is not the new one's.
         let (s, _) = update(s, session(1, SessionEvent::Exited { reason: "killed".into() }));
         assert!(s.scenes.opening.is_some());

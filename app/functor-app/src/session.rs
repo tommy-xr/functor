@@ -1515,6 +1515,7 @@ mod tests {
             label: "W down".into(),
         };
         let log = InputLog {
+            branches: vec![],
             generation: 1,
             oldest: 3,
             newest: 5,

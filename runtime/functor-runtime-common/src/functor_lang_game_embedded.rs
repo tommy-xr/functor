@@ -1207,6 +1207,10 @@ impl GameProducer for FunctorLangEmbeddedGame {
         self.recorder.generation()
     }
 
+    fn scene_branches(&self) -> Vec<u64> {
+        self.recorder.branches().to_vec()
+    }
+
     fn scene_program_revision(&self) -> u64 {
         self.recorder.program_revision()
     }
@@ -2404,6 +2408,7 @@ else Option.None\n"
         assert_eq!((log.state().count, log.failing()), (0, false));
         assert_eq!(log.pushed_first_step_ok(), None, "no push describes a reset");
         assert_ne!(game.scene_timeline_generation(), generation);
+        assert_eq!(game.scene_branches().last(), Some(&0), "nothing is shared across a reset");
         assert_eq!(game.project_sources().unwrap()[0].1, grown, "the code is kept");
 
         step(&mut game, 1);
@@ -3076,6 +3081,8 @@ let draw = (model, tts) =>
             })
         );
         assert_ne!(branched.generation, clock.generation);
+        // It shares frame 1 with the history it left.
+        assert_eq!(crate::protocol::input_log(&game, 1).branches, [1]);
         assert_eq!(game.state_frame(), Some(2));
     }
 

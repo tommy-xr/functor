@@ -70,6 +70,10 @@ pub enum ReloadHistory {
 /// recorder (docs/time-travel.md T1).
 pub const DEFAULT_HISTORY_FRAMES: usize = 900;
 
+/// Generations whose branch point is kept: more than a client polling the
+/// input log misses between reads.
+const BRANCHES_KEPT: usize = 32;
+
 /// Default [`SceneRecorder::job_bytes_cap`].
 const JOB_BYTES_CAP: usize = 256 << 20;
 
@@ -203,6 +207,9 @@ pub struct SceneRecorder {
     /// this to rebuild from authoritative input history instead of guessing a
     /// branch from range movement.
     generation: u64,
+    /// The last state frame each recent generation shares with the one before
+    /// it, newest last.
+    branches: Vec<u64>,
     /// Successful program swaps, including plain-data reloads that deliberately
     /// keep the same timeline generation. Preview caches key on this revision:
     /// a code edit changes extrapolation even when frame/range state does not.
@@ -243,6 +250,7 @@ impl SceneRecorder {
             job_payloads: BTreeMap::new(),
             job_bytes_cap: JOB_BYTES_CAP,
             generation: 0,
+            branches: Vec::new(),
             program_revision: 0,
             counterfactual_replay: false,
             scrub_pos: None,
@@ -372,7 +380,7 @@ impl SceneRecorder {
             return ReloadHistory::Preserved;
         };
         self.tts_history = History::unbounded();
-        self.generation = self.generation.wrapping_add(1);
+        self.next_generation(frame + 1);
 
         let anchor = FrameEnd {
             model: rebound_model,
@@ -430,6 +438,21 @@ impl SceneRecorder {
     /// Monotonic revision for destructive branch/reload boundaries.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Starts a generation that shares its steps up to state frame `shared`
+    /// with this one.
+    fn next_generation(&mut self, shared: u64) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.branches.len() == BRANCHES_KEPT {
+            self.branches.remove(0);
+        }
+        self.branches.push(shared);
+    }
+
+    /// See `InputLog::branches`.
+    pub fn branches(&self) -> &[u64] {
+        &self.branches
     }
 
     /// Monotonic successful-code-swap revision. Unlike [`Self::generation`], a
@@ -898,7 +921,9 @@ game can scrub but not branch; seek to the newest frame to resume, or disconnect
     pub fn renewed(&self) -> SceneRecorder {
         let mut recorder = SceneRecorder::new();
         *recorder.requests.jobs_mut() = self.requests.jobs().renewed();
-        recorder.generation = self.generation.wrapping_add(1);
+        recorder.generation = self.generation;
+        recorder.branches = self.branches.clone();
+        recorder.next_generation(0);
         recorder
     }
 
@@ -1053,7 +1078,7 @@ game can scrub but not branch; seek to the newest frame to resume, or disconnect
         self.log.truncate_from(frame + 1);
         self.clock_history.truncate_from(frame + 1);
         self.rendered_frame = frame + 1;
-        self.generation = self.generation.wrapping_add(1);
+        self.next_generation(frame + 1);
         self.epoch += 1;
         self.set_scrub(None);
         let clamped = if frame == target {

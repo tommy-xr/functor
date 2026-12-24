@@ -24,6 +24,8 @@ const READ_EVERY: Duration = Duration::from_secs(1);
 /// stand still on the way.
 const REACH_POLL: Duration = Duration::from_millis(50);
 const REACH_STALL: Duration = Duration::from_secs(30);
+/// How far a playing game may run on while its picture is taken.
+const PICTURE_STEPS: u64 = 60;
 /// Five minutes of play: a scene further in would be slow to start from.
 const MAX_STEPS: usize = 5 * 60 * 60;
 
@@ -42,6 +44,8 @@ struct Step {
 #[derive(Serialize, Deserialize)]
 struct Log {
     generation: u64,
+    /// The last step each recent generation shares with the one before it.
+    branches: Vec<u64>,
     oldest: u64,
     newest: u64,
     steps: Vec<Step>,
@@ -71,11 +75,18 @@ impl Recording {
     /// Adds `page`'s steps. `replaced`: it is the game's whole window, which
     /// continues what was kept before it.
     fn take(&mut self, page: Log, replaced: bool) {
+        // A scene's own steps are the replay's first generation.
+        let missed = page.generation.saturating_sub(self.generation.unwrap_or(0)) as usize;
         self.generation = Some(page.generation);
         self.next = page.newest + 1;
         if replaced {
-            let first = page.steps.first().map_or(1, |s| s.frame);
-            self.steps.truncate(first as usize - 1);
+            let first = page.steps.first().map_or(1, |s| s.frame) as usize;
+            // Only what every generation since the last read still shares.
+            let shared = match page.branches.len().checked_sub(missed) {
+                Some(from) => page.branches[from..].iter().min().map_or(usize::MAX, |s| *s as usize),
+                None => 0,
+            };
+            self.steps.truncate(shared.min(first - 1));
         }
         for step in page.steps {
             // After a gap nothing fits, so what is kept stays whole.
@@ -161,10 +172,12 @@ impl Recorder {
     ) -> impl std::future::Future<Output = Result<(), String>> + 'static {
         let recording = self.recording.clone();
         async move {
-            // First, so that it is no later than the moment.
+            let before = read_state(&url).await?;
             let picture = request_bytes(&url, "POST", "/capture", &[], "").await?;
-            let state = request(&url, "GET", "/state?model=0", &[], "").await?;
-            let state: Value = serde_json::from_str(&state).map_err(|e| format!("GET /state: {e}"))?;
+            let state = read_state(&url).await?;
+            if !same_moment(&before, &state) {
+                return Err("the game moved as it was saved: try again".into());
+            }
             if crate::evidence::made_requests(&state) {
                 return Err("the game made network requests, which can't be replayed".into());
             }
@@ -186,17 +199,39 @@ impl Recorder {
             };
             let log = Log {
                 generation: 0,
+                branches: vec![],
                 oldest: 1,
                 newest: frame,
                 steps,
             };
-            crate::store::save_private(&picture_file(&home, &scene.id), &picture)
-                .map_err(cannot_save)?;
-            crate::store::save_json(&log_file(&home, &dir, &scene.id), &log).map_err(cannot_save)?;
-            // Last: a scene is listed once this is there.
-            crate::store::save_json(&scene_file(&home, &dir, &scene.id), &scene).map_err(cannot_save)
+            // The scene last: it is listed once that is there.
+            let saved = crate::store::save_private(&picture_file(&home, &scene.id), &picture)
+                .and_then(|()| crate::store::save_json(&log_file(&home, &dir, &scene.id), &log))
+                .and_then(|()| crate::store::save_json(&scene_file(&home, &dir, &scene.id), &scene));
+            saved.map_err(|e| {
+                let _ = delete(&home, &dir, &scene.id);
+                cannot_save(e)
+            })
         }
     }
+}
+
+async fn read_state(url: &str) -> Result<Value, String> {
+    let state = request(url, "GET", "/state?model=0", &[], "").await?;
+    serde_json::from_str(&state).map_err(|e| format!("GET /state: {e}"))
+}
+
+/// Whether a picture taken between two `GET /state`s shows the second: the
+/// same frame if the game stood still, moments before it if it played on.
+fn same_moment(before: &Value, after: &Value) -> bool {
+    let frame = |state: &Value| state["frame"].as_u64().unwrap_or(0);
+    let still = |state: &Value| state["clock"]["paused"] == true;
+    let same = |key: &str| before["clock"][key] == after["clock"][key];
+    let ran = match still(before) && still(after) {
+        true => 0..=0,
+        false => 0..=PICTURE_STEPS,
+    };
+    same("generation") && frame(after).checked_sub(frame(before)).is_some_and(|n| ran.contains(&n))
 }
 
 fn cannot_save(e: std::io::Error) -> String {
@@ -224,8 +259,7 @@ async fn reach(url: &str, frame: u64) -> Result<(), String> {
         }
         tokio::time::sleep(REACH_POLL).await;
     }
-    let state = request(url, "GET", "/state?model=0", &[], "").await?;
-    for input in releases(&serde_json::from_str(&state).unwrap_or_default()) {
+    for input in releases(&read_state(url).await?) {
         let body = serde_json::to_string(&input).expect("GameInput serializes");
         request(url, "POST", "/input", &[], &body).await?;
     }
@@ -318,9 +352,15 @@ mod tests {
         }
     }
 
+    /// Every generation but the first branched after step `shared`.
+    fn branched(shared: u64, page: Log) -> Log {
+        Log { branches: vec![shared; page.generation as usize], ..page }
+    }
+
     fn page(generation: u64, frames: std::ops::RangeInclusive<u64>) -> Log {
         Log {
             generation,
+            branches: vec![],
             oldest: *frames.start(),
             newest: *frames.end(),
             steps: frames.map(step).collect(),
@@ -338,11 +378,43 @@ mod tests {
         r.take(page(0, 4..=6), false);
         assert_eq!((frames(&r), r.next), ((1..=6).collect(), 7));
         // Rewound to 4 and played on, the game holding only 3 onwards.
-        r.take(page(1, 3..=5), true);
+        r.take(branched(3, page(1, 3..=5)), true);
         assert_eq!(frames(&r), [1, 2, 3, 4, 5]);
         // Reset.
-        r.take(Log { generation: 2, oldest: 0, newest: 0, steps: vec![] }, true);
+        r.take(Log { generation: 2, branches: vec![3, 0], oldest: 0, newest: 0, steps: vec![] }, true);
         assert_eq!((frames(&r), r.next), (vec![], 1));
+    }
+
+    #[test]
+    fn a_restart_missed_until_its_first_steps_are_gone_is_a_gap() {
+        for (page, kept) in [
+            (branched(0, page(1, 101..=1000)), 0),    // Reset.
+            (branched(50, page(1, 101..=1000)), 50),  // Rewound to 50.
+            (Log { branches: vec![0, 1100], ..page(2, 101..=1200) }, 0), // Reset, then rewound.
+            (page(40, 101..=1000), 0),                // More than the game remembers.
+            (branched(100, page(1, 101..=1000)), 1000),
+        ] {
+            let mut r = Recording::default();
+            r.take(super::tests::page(0, 1..=1200), true);
+            r.take(page, true);
+            assert_eq!(r.steps.len(), kept);
+            assert_eq!(r.upto(1000).is_ok(), kept == 1000);
+        }
+    }
+
+    #[test]
+    fn a_picture_is_of_the_moment_saved() {
+        let at = |frame: u64, paused: bool, generation: u64| {
+            json!({"frame": frame, "clock": {"paused": paused, "generation": generation}})
+        };
+        assert!(same_moment(&at(9, true, 0), &at(9, true, 0)));
+        assert!(same_moment(&at(9, false, 0), &at(14, false, 0)));
+        assert!(same_moment(&at(9, false, 0), &at(14, true, 0)));
+        // Stepped, scrubbed or branched meanwhile.
+        assert!(!same_moment(&at(9, true, 0), &at(10, true, 0)));
+        assert!(!same_moment(&at(900, false, 0), &at(14, true, 0)));
+        assert!(!same_moment(&at(9, false, 0), &at(500, true, 0)));
+        assert!(!same_moment(&at(9, false, 0), &at(14, false, 1)));
     }
 
     #[test]
