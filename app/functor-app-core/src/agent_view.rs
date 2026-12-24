@@ -546,7 +546,7 @@ fn handle(
             commands.push(save(&root, task));
             broadcast_items(commands, task, vec![task.transcript.len() - 1]);
             let then = match arranges {
-                true if layout.home => "the game stays in full view when this run ends, and its steps open when the user clicks them",
+                true if layout.game_fills() => "the game stays in full view when this run ends, and its steps open when the user clicks them",
                 true => "its first step opens beside the user's work when this run ends",
                 false => "the user has turned off \"Let the agent arrange views\", so it opens only when they click it",
             };
@@ -802,7 +802,7 @@ pub(crate) fn auto_apply(
         .user_layout_at
         .is_none_or(|at| state.clock.saturating_sub(at) >= AUTO_QUIET_MS);
     let layout = state.layouts.get(&project).cloned().unwrap_or_default();
-    if !quiet || !layout.agent.arranges || layout.home || state.active.as_deref() != Some(project.as_str()) {
+    if !quiet || !layout.agent.arranges || layout.game_fills() || state.active.as_deref() != Some(project.as_str()) {
         return false;
     }
     if available(state, &project, id, &first.view).is_err() {
@@ -1314,14 +1314,17 @@ mod tests {
 
     #[test]
     fn at_the_end_of_the_run_a_game_that_fills_the_window_stays() {
-        let mut s = running();
-        let home = Layout::initial();
-        assert!(home.home);
-        s.layouts.insert(A.to_string(), home.clone());
-        let (s, _) = update(s, present(vec![step("The rule", game_fun(None))]));
-        let (s, _) = ended(s);
-        assert_eq!(layout(&s), &home);
-        assert_eq!(walkthrough(&s).2, None, "its card waits at the start");
+        // With no other view open, or in front of them.
+        let mut front = user_layout();
+        front.apply(LayoutOp::Home, |_| Ok(())).unwrap();
+        for fills in [Layout::initial(), front] {
+            let mut s = running();
+            s.layouts.insert(A.to_string(), fills.clone());
+            let (s, _) = update(s, present(vec![step("The rule", game_fun(None))]));
+            let (s, _) = ended(s);
+            assert_eq!(layout(&s), &fills);
+            assert_eq!(walkthrough(&s).2, None, "its card waits at the start");
+        }
     }
 
     #[test]

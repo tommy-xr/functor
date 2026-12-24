@@ -870,6 +870,14 @@ impl Layout {
         self.home = true;
     }
 
+    /// Whether the game is all the main window shows: in front of the other
+    /// views, or with none open.
+    pub fn game_fills(&self) -> bool {
+        let panes = self.panes();
+        let alone = matches!(panes[..], [Pane { tabs, .. }] if tabs[..] == [View::Game]);
+        self.game.placement == Placement::Pane && (self.home || alone)
+    }
+
     /// The panes come forward with the game still in sight, for what opens
     /// beside it.
     fn leave_home(&mut self) {
