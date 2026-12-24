@@ -44,6 +44,7 @@ use crate::scene3d::{
     ModelHandle, Scene3D, SceneObject, Shape, CUBE_BOUNDS, PLANE_BOUNDS, QUAD_BOUNDS,
 };
 use crate::terrain::{hydrated_heightmap, TerrainDescription};
+use crate::viewer::DebugCamera;
 use crate::texture::digesting;
 use crate::timetravel::fnv1a;
 use crate::{Camera, Frame, TrackingPose, WorldRay, XrInputSnapshot};
@@ -984,9 +985,14 @@ fn triangle(o: Vector3<f64>, d: Vector3<f64>, [a, b, c]: [Vector3<f64>; 3]) -> O
 
 /// What points at the scene.
 #[derive(Clone, Copy, Debug)]
-pub enum Pointer {
+pub enum Pointer<'a> {
     /// A surface point: top-left origin, `size` in the same units.
-    Screen { at: (f32, f32), size: (f32, f32) },
+    Screen {
+        at: (f32, f32),
+        size: (f32, f32),
+        /// What the surface shows the frame through, detached or not.
+        view: &'a DebugCamera,
+    },
     /// A controller: its `aim` and the `head`, relative to the
     /// reference the frame was rendered with. `Input.snapshot`'s are, unless
     /// that reference moved since the sample. A hand or tool
@@ -999,13 +1005,13 @@ pub enum Pointer {
     },
 }
 
-impl Pointer {
+impl Pointer<'_> {
     /// A tracked hand's aim in `xr`, or why there is none.
     pub fn from_hand(
         xr: &XrInputSnapshot,
         hand: Hand,
         feed_composited: bool,
-    ) -> Result<Pointer, String> {
+    ) -> Result<Pointer<'static>, String> {
         let (name, controller) = match hand {
             Hand::Left => ("left", &xr.left),
             Hand::Right => ("right", &xr.right),
@@ -1081,23 +1087,23 @@ pub fn pick_json(
     let miss = |error: &str| json!({ "hit": null, "error": error });
     // `ray`, with its near and far, is `None` where only 2D layers can be hit.
     let (camera, from, ray, feed_composited) = match pointer {
-        Pointer::Screen { at, size } => {
+        Pointer::Screen { at, size, view } => {
             if !((0.0..size.0).contains(&at.0) && (0.0..size.1).contains(&at.1)) {
                 return miss("the point is outside the surface");
             }
-            let ray = authored.to_world_ray(at.0, at.1, size.0, size.1).map(|ray| {
+            let seen = view.camera(authored);
+            let ray = seen.to_world_ray(at.0, at.1, size.0, size.1).map(|ray| {
                 // The clip planes are depths along the gaze, not along this ray.
-                let gaze =
-                    (Vector3::from(authored.target) - Vector3::from(authored.eye)).normalize();
+                let gaze = (Vector3::from(seen.target) - Vector3::from(seen.eye)).normalize();
                 let direction = Vector3::from(ray.direction).cast::<f64>().expect("finite");
                 let slant = gaze.cast::<f64>().expect("finite").dot(direction);
-                (ray, authored.near as f64 / slant, authored.far as f64 / slant)
+                (ray, seen.near as f64 / slant, seen.far as f64 / slant)
             });
             // The 2D layers draw by their own cameras.
             if ray.is_none() && tagged.frame.sprite_layers.is_empty() {
                 return miss("the camera is degenerate");
             }
-            (authored.clone(), authored.eye, ray, false)
+            (seen.clone(), seen.eye, ray, false)
         }
         Pointer::Controller {
             aim,
@@ -1157,10 +1163,12 @@ pub fn pick_json(
     // 2D layers draw over the scene, each in list order with no depth: the
     // last one drawn is on top. They lie on the surface, out of a hand's reach.
     for (i, layer) in tagged.frame.sprite_layers.iter().enumerate() {
-        let Pointer::Screen { at, size } = pointer else {
+        let Pointer::Screen { at, size, view } = pointer else {
             break;
         };
-        let Some([x, y]) = layer.camera.to_world(at.0, at.1, size.0, size.1) else {
+        let camera = view.sprite_cameras().and_then(|cameras| cameras.get(i));
+        let camera = camera.unwrap_or(&layer.camera);
+        let Some([x, y]) = camera.to_world(at.0, at.1, size.0, size.1) else {
             continue;
         };
         walk.layer = Some(i);

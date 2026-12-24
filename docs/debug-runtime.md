@@ -788,6 +788,21 @@ surfaces too. 2D layers are flat on the screen, so a controller never hits them.
 tracked, before the first frame after a load, reload, reset, seek or rewind, and with no
 controllers at all.
 
+In the browser there is no route: a page on the same origin as the player, like the
+sandbox, calls its `__pick` with a click's `clientX` and `clientY` in the player's page:
+
+```js
+const { hit, source, error } = iframe.contentWindow.__pick(x, y);
+// source.hit.source: { file: "game.fun", line: 31, col: 5, in: "draw", code: "Scene.cube() |> …" }
+```
+
+The answer is `POST /pick`'s for a controller, seen through the detached camera when
+there is one. 2D layers are hit too, before the scene they cover: `source.hit.layer`
+says which, `position` is then in its camera's units and `distance` is 0. `file` is
+the name alone, `game.fun` for the sandbox's `examples/pong/game.fun`. `error`
+stands in for the route's `400`. Model files are always in `skipped`, as a browser
+keeps no copy to test, and UI over the scene isn't hit.
+
 ### `POST /surface` — a hidden session's size (protocol v62)
 
 A hidden session starts at 800×600. This gives it the shape of whatever shows
