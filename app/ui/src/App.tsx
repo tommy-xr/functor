@@ -51,7 +51,14 @@ export function App() {
   const wide = useWide();
   const overGame = wide && homePane(state?.active ? state.layouts[state.active] : null) !== null;
   const view = chosenView ?? (state && !overGame ? "explorer" : null);
-  useEscape(overGame && chosenView !== null, () => setView(null));
+  // Only a drawer that was closed slides in, not one a layout change shows again.
+  const [opening, setOpening] = useState(false);
+  const closeDrawer = () => {
+    // The keyboard goes back to the button that opened it.
+    if (document.activeElement?.closest(".panes > .pane")) document.querySelector<HTMLElement>(".rail [aria-pressed=true]")?.focus();
+    setView(null);
+  };
+  useEscape(overGame && chosenView, closeDrawer);
   const online = conn === "open" && state !== null;
   // The chat's current task (`null`: a new one) is the core's, per project,
   // so the dock, the Tasks pane and every window agree. Until the core has
@@ -114,6 +121,10 @@ export function App() {
   useWindowMenu(state, send);
   useWindows(wantedWindows(state?.active ?? null, state?.active ? state.layouts[state.active] : null), online, send);
   const pairing = usePairPrompt(state);
+  const selectView = (v: View) => {
+    setOpening(overGame && view === null);
+    setView(overGame && v === view ? null : v);
+  };
   const showDevices = () => {
     setView("devices");
     pairing.show();
@@ -122,12 +133,12 @@ export function App() {
     <TransportContext.Provider value={{ transport, marks }}>
     <PointingContext.Provider value={pointing}>
     {/* Behind a modal, nothing takes focus or clicks. */}
-    <div className={overGame ? "app game-first" : "app"} inert={!!state?.new_project || pairing.request !== null}>
+    <div className={`app${overGame ? " game-first" : ""}${opening ? " drawer-opening" : ""}`} inert={!!state?.new_project || pairing.request !== null}>
       <TitleBar state={state} conn={conn} online={online} send={send} deferred={pairing.deferred} onHeadset={showDevices} />
       {state?.cli_problem && <CliBanner problem={state.cli_problem} checking={state.cli_checking} online={online} send={send} />}
       <div className="workspace">
-        <Rail view={view} onSelect={(v) => setView(overGame && v === view ? null : v)} waiting={needsYou(state?.tasks ?? [], state?.active ?? null)} />
-        <div className="panes">
+        <Rail view={view} onSelect={selectView} waiting={needsYou(state?.tasks ?? [], state?.active ?? null)} />
+        <div className="panes" onAnimationEnd={(e) => e.animationName === "open-drawer" && setOpening(false)}>
           {view === "explorer" && <ExplorerPane {...folder} />}
           {view === "assets" && <AssetsPane state={state} onMention={mentionInChat} />}
           {view === "scenes" && <ScenesPane state={state} online={online} send={send} />}

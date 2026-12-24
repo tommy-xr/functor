@@ -423,6 +423,35 @@ async function gameViewGpu(browser) {
     await expect.poll(() => openStreams(port)).toBe(1);
     await expect(img).toBeVisible();
     await fills("resized");
+
+    // While a new stream opens, its last frame covers the view; gone once the
+    // stream draws, or fails.
+    const heldFrame = view.locator(".game-held");
+    await expect(heldFrame).toBeHidden();
+    const covered = () =>
+      view.evaluate((el) => {
+        const c = el.querySelector(".game-held");
+        const [box, over] = [el.getBoundingClientRect(), c.getBoundingClientRect()];
+        return over.left <= box.left + 1 && over.top <= box.top + 1 && over.right >= box.right - 1 && over.bottom >= box.bottom - 1;
+      });
+    for (const [width, fails] of [[1000, false], [1100, true]]) {
+      let answer;
+      const asked = new Promise((r) => (answer = r));
+      await page.route("**/stream?*", async (route) => {
+        await asked;
+        await (fails ? route.abort() : route.continue());
+      });
+      await page.setViewportSize({ width, height: 760 });
+      await expect(heldFrame).toBeVisible();
+      await expect.poll(covered).toBe(true);
+      expect(await spread(page, await view.screenshot()), "the held frame's luminance spread").toBeGreaterThan(10);
+      answer();
+      await expect(heldFrame).toBeHidden();
+      await page.unroute("**/stream?*");
+    }
+    errors.length = 0; // The stream cut above.
+    await page.setViewportSize({ width: 1200, height: 760 });
+    await fills("after a failed stream");
     if (SHOTS) {
       await page.setViewportSize({ width: 700, height: 900 });
       await expect.poll(async () => Number((await requested())?.w)).toBeLessThan(700);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { useEscape } from "./menu";
+import { isEscape, useEscape } from "./menu";
 import type { AppState, Item, Task } from "./generated/protocol";
 import { AgentStrip } from "./AgentCard";
 import { TaskBadge } from "./DiffView";
@@ -35,11 +35,12 @@ export function RenameInput({ label, value, maxLength, className = "", onRename,
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        const escape = isEscape(e.nativeEvent);
+        if (escape) {
           cancel.current = true;
           e.preventDefault();
         }
-        if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+        if (e.key === "Enter" || escape) e.currentTarget.blur();
       }}
       onBlur={(e) => {
         const next = e.currentTarget.value.split(/\s+/).filter(Boolean).join(" ");
@@ -241,7 +242,7 @@ function TaskRow({
 }) {
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  useEscape(confirming, () => setConfirming(false));
+  useEscape(confirming, () => cancelDelete());
   // A refusal that arrives after this row's delete was sent shows under it.
   const [since, setSince] = useState(Infinity);
   const main = useRef<HTMLButtonElement>(null);
@@ -252,6 +253,10 @@ function TaskRow({
   const when = relativeTime(task.updated_at, now);
   const refusal = notice && notice.seq > since ? notice.reason : null;
   const back = () => setTimeout(() => main.current?.focus());
+  const cancelDelete = () => {
+    setConfirming(false);
+    back();
+  };
   const open = (e: MouseEvent) => onOpen(task.id, e.altKey || e.metaKey);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Enter" && (e.altKey || e.metaKey)) {
@@ -397,10 +402,7 @@ function TaskRow({
               type="button"
               className="button button-small"
               autoFocus
-              onClick={() => {
-                setConfirming(false);
-                back();
-              }}
+              onClick={cancelDelete}
             >
               {block ? "OK" : "Cancel"}
             </button>

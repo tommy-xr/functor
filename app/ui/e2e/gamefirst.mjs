@@ -36,6 +36,7 @@ async function gameFirst(browser, width, height) {
   const log = page.getByRole("log", { name: "Conversation" });
   const transport = page.getByRole("group", { name: "Transport" });
   const fold = page.getByRole("button", { name: "Conversation", exact: true });
+  const setup = page.getByRole("button", { name: "Setup", exact: true });
   /** The view spans the window from the title bar down. */
   const fills = async () => {
     const bar = await page.locator(".titlebar").boundingBox();
@@ -64,8 +65,21 @@ async function gameFirst(browser, width, height) {
     // The drawer opens and closes from the rail, or closes on Escape, and a reload keeps it.
     await rail.click();
     await expect(explorer).toBeVisible();
+    await expect(page.locator(".drawer-opening"), "slid in").toHaveCount(0);
+    // A menu opened over it closes first, though nothing in it has the focus; ⌘Esc closes neither.
+    await setup.click();
+    const scope = page.getByRole("dialog", { name: "Instruction scope" });
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Meta+Escape");
+    await expect(scope).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(scope).toHaveCount(0);
+    await expect(explorer).toBeVisible();
+    // From inside it, the keyboard goes back to its button.
+    await explorer.getByRole("button", { name: "game.fun", exact: true }).focus();
     await page.keyboard.press("Escape");
     await expect(explorer).toHaveCount(0);
+    await expect(rail).toBeFocused();
     await rail.click();
     await expect(explorer).toBeVisible();
     expect(new URL(page.url()).hash).toBe("#explorer");
@@ -151,7 +165,6 @@ async function gameFirst(browser, width, height) {
     await fills();
 
     // Setup is taller than a small window: inside it, scrolling.
-    const setup = page.getByRole("button", { name: "Setup", exact: true });
     await setup.click();
     await inWindow(page, page.getByRole("dialog", { name: "Instruction scope" }));
     await shot(page, `gamefirst-setup-${width}`);
