@@ -648,16 +648,18 @@ command without `by` keep one already recorded. Older runtimes ignore the
 field.
 
 `advance.dts` must be finite and positive; invalid values are rejected before
-anything is queued, so direct debug clients cannot move simulation time
+a step is queued, so direct debug clients cannot move simulation time
 backwards.
 
 Any command may carry `"input": [‥]` (protocol v65): [`POST /input`](#post-input)
 events, delivered in order before it. An answer waits for a frame, so an
 `/input` then an `advance` steps every other frame; together they step every
 one (a pointer edge over a shown overlay still takes a frame of its own). On a
-paused clock no step runs between them. A malformed event refuses the whole
+paused clock with no steps queued, none runs between them; one that is running,
+or working through a batch, may take a step first. A malformed event refuses the whole
 request. Otherwise the rest still applies: a 400 names an event the game
-refused, and a 409 refuses only the command, so don't send the input again.
+refused, and a 409 (an invalid `dts` too) refuses only the command, so don't send the
+input again.
 
 **Advances accumulate.** Each queued step runs exactly once, in order: `n`
 advances always run `n` model steps, whenever they arrive relative to a frame.

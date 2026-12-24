@@ -487,24 +487,26 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 Ok(answer) => answer.err(),
                 Err(_) => Some("no answer".to_string()),
             });
-            let timed = timed.map(|timed| timed.map(|()| refused));
-            match timed {
-                Ok(Ok(Some(refused))) => respond_text(
+            let refused = refused.map(|why| format!("input refused: {why}"));
+            match (timed, refused) {
+                (Ok(Ok(())), Some(refused)) => respond_text(
                     &mut stream,
                     cors_origin,
                     400,
                     "Bad Request",
-                    &format!("the command was applied; input refused: {refused}"),
+                    &format!("the command was applied; {refused}"),
                 ),
-                Ok(Ok(None)) => respond_text(&mut stream, cors_origin, 200, "OK", "ok"),
+                (Ok(Ok(())), None) => respond_text(&mut stream, cors_origin, 200, "OK", "ok"),
                 // The runtime CANNOT honor this command in its current mode
                 // (a `--fixed-time` pin). Silently answering `ok` to a no-op is
                 // the bug this replaces: a stepping harness then waits forever
                 // for a frame that will never come.
-                Ok(Err(message)) => {
+                (Ok(Err(message)), refused) => {
+                    let message = [Some(message), refused].into_iter().flatten();
+                    let message = message.collect::<Vec<_>>().join("; ");
                     respond_text(&mut stream, cors_origin, 409, "Conflict", &message)
                 }
-                Err(_) => respond_text(
+                (Err(_), _) => respond_text(
                     &mut stream,
                     cors_origin,
                     500,
