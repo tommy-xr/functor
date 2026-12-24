@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { AppState, Compare, Device, Mirror, Pointer, SceneOpening } from "./generated/protocol";
-import { useBoxSize, useCapture } from "./game-capture";
+import { RELEASE_KEYS, RESIZE_DEBOUNCE_MS, useBoxSize, useCapture, useDebounced, useStream } from "./game-capture";
 import {
   coverRect,
   fitRect,
@@ -30,11 +30,9 @@ import { TransportBar, useTransport } from "./TransportBar";
 import { VersionsBar } from "./Versions";
 
 
-const RESIZE_DEBOUNCE_MS = 200;
 /** How long the last frame stands in for a new stream's first. */
 const HOLD_MS = 5000;
 
-const RELEASE_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Esc" : "Meta+Esc";
 
 /** The Game tab: the session's state in one line, or its live frames. */
 export function GameView({ state, online, send, notice }: { state: AppState | null; online: boolean; send: Send; notice: Notice | null }) {
@@ -169,12 +167,7 @@ function MirrorGame({
   const dpr = window.devicePixelRatio || 1;
   const url = debugUrl && visible && request ? streamUrl(debugUrl, { w: request.w * dpr, h: request.h * dpr }) : null;
 
-  useEffect(() => {
-    const el = img.current!;
-    if (!url) return;
-    el.src = url;
-    return () => el.removeAttribute("src");
-  }, [url]);
+  useStream(img, url);
 
   // The rate and the view to park cameras from, read while the view shows.
   useEffect(() => {
@@ -444,7 +437,7 @@ function LiveGame({
         extrapolates={!noGpu}
       />
     )}
-    {versions && pointing?.comparing && <VersionsBar versions={versions} online={online} send={send} />}
+    {versions && pointing?.comparing === "both" && <VersionsBar versions={versions} online={online} send={send} />}
     </div>
   );
 }
@@ -568,21 +561,6 @@ function useGameSize(
     if (polled) setSettled((s) => s && { ...s, size: null });
   }, [polled]);
   return settled?.debugUrl === debugUrl ? settled : null;
-}
-
-/** `value`, first at once and then only after it has held still for `ms`. */
-function useDebounced<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    if (settled === null) {
-      setSettled(value);
-      return;
-    }
-    const t = setTimeout(() => setSettled(value), ms);
-    return () => clearTimeout(t);
-    // Only a new value restarts the wait.
-  }, [value, ms]);
-  return settled;
 }
 
 function usePageVisible(): boolean {

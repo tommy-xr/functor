@@ -95,15 +95,14 @@ pub(crate) fn report(state: &mut AppState, id: u64, now: CompareState) -> bool {
     }
 }
 
-/// Whether the comparison still has its change, its project, a game to go
-/// back to, and a page to show it.
+/// Whether the comparison still has its change, its project and a game to go
+/// back to.
 fn wanted(state: &AppState, compare: &Compare) -> bool {
     let running = matches!(
         state.session.as_ref().map(|s| &s.status),
         Some(SessionStatus::Running { .. })
     );
     running
-        && state.transport_watched
         && state.tasks.iter().any(|t| {
             t.id == compare.task
                 && state.active.as_ref() == Some(&t.project)
@@ -144,13 +143,12 @@ mod tests {
         }
     }
 
-    /// Task 1's change waiting, over a running game a page shows.
+    /// Task 1's change waiting, over a running game.
     fn waiting() -> AppState {
         let mut s = reviewed(change());
         s.session = with_session(1, None, SessionStatus::Starting).session;
         let url = "http://127.0.0.1:1".to_string();
-        let (s, _) = update(s, session(1, SessionEvent::Listening { debug_url: url }));
-        update(s, client(ClientMsg::WatchTransport { on: true })).0
+        update(s, session(1, SessionEvent::Listening { debug_url: url })).0
     }
 
     fn started() -> AppState {
@@ -178,12 +176,11 @@ mod tests {
     }
 
     #[test]
-    fn it_ends_with_the_review_the_game_or_the_page() {
+    fn it_ends_when_asked_or_with_the_review_or_the_game() {
         for over in [
             ClientMsg::StopCompare,
             ClientMsg::KeepChange { task: 1 },
             ClientMsg::StopSession,
-            ClientMsg::WatchTransport { on: false },
         ] {
             let (s, commands) = update(started(), client(over.clone()));
             assert_eq!(s.compare, None, "{over:?}");

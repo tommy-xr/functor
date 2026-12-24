@@ -29,6 +29,9 @@ const nativePointer = (lock: boolean) =>
 
 type Point = { x: number; y: number };
 
+export const RELEASE_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Esc" : "Meta+Esc";
+export const RESIZE_DEBOUNCE_MS = 200;
+
 /**
  * Click-to-capture input. While captured, keys and mouse go to the session
  * (moves and wheel coalesced to one per animation frame), and a
@@ -279,4 +282,29 @@ export function useBoxSize(el: RefObject<HTMLElement | null>): Size | null {
     return () => observer.disconnect();
   }, [el]);
   return size;
+}
+
+/** `value`, first at once and then only after it has held still for `ms`. */
+export function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    if (settled === null) {
+      setSettled(value);
+      return;
+    }
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+    // Only a new value restarts the wait.
+  }, [value, ms]);
+  return settled;
+}
+
+/** Shows `url`'s stream in `img`: set here rather than rendered, so the last one's request is aborted first, and on unmount. */
+export function useStream(img: RefObject<HTMLImageElement | null>, url: string | null) {
+  useEffect(() => {
+    const el = img.current!;
+    if (!url) return;
+    el.src = url;
+    return () => el.removeAttribute("src");
+  }, [img, url]);
 }

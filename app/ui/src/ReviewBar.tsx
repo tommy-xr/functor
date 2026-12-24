@@ -53,19 +53,26 @@ export function ReviewBar({
 }) {
   const { comparing: looking, compare } = pointing;
   const [chosen, setChosen] = useState<Side>("game");
-  const played = versions?.task === task.id ? versions : null;
-  const side = !looking ? "game" : played ? "play" : chosen;
+  const played = looking === "both" && versions?.task === task.id ? versions : null;
+  const side = !looking ? "game" : looking === "both" ? "play" : chosen;
   // A picture that failed counts: its description shows in its place.
   const pair = pictures?.after ?? null;
   const [settled, setSettled] = useState({ pair, count: 0 });
   const settle = () => setSettled((s) => ({ pair, count: s.pair === pair ? s.count + 1 : 1 }));
   const ready = settled.pair === pair && settled.count >= 2;
   const close = () => compare(false);
-  useEffect(() => close, [pair]);
-  // The two games last as long as they are looked at, and the look as long as they do.
-  const playing = played !== null;
-  useEffect(() => (playing ? close : undefined), [playing]);
-  useEffect(() => (playing && looking ? () => void send({ type: "stop_compare" }) : undefined), [playing, looking]);
+  useEffect(() => close, []);
+  // Pictures arriving leave the two games playing.
+  useEffect(() => {
+    if (side !== "play") close();
+  }, [pair]);
+  // The two games last as long as they are looked at, and the look as long as
+  // they do; refused, they never start.
+  const playing = side === "play";
+  useEffect(() => (playing ? () => void send({ type: "stop_compare" }) : undefined), [playing]);
+  useEffect(() => {
+    if (playing && !played) close();
+  }, [played === null, notice?.seq]);
   // Stepped or scrubbed, it is the game that is looked at again.
   const seen = useRef<{ frame: number | null; seek: number } | null>(null);
   useEffect(() => {
@@ -78,12 +85,11 @@ export function ReviewBar({
   }, [looking, transport]);
   const look = (to: Side) => {
     setChosen(to);
-    if (side === "play") send({ type: "stop_compare" });
-    if (looking !== (to !== "game")) compare(!looking);
+    const wanted = to === "game" ? false : "pictures";
+    if (looking !== wanted) compare(wanted);
   };
   const play = () => {
-    if (!looking) compare(true);
-    send({ type: "start_compare", task: task.id });
+    if (send({ type: "start_compare", task: task.id })) compare("both");
   };
   useEscape(looking, close);
   // Where the layout has no room for the bar, there would be no way back.
@@ -114,7 +120,7 @@ export function ReviewBar({
           />
         </div>
       )}
-      {played && looking && <Versions versions={played} online={online} send={send} />}
+      {played && <Versions versions={played} online={online} send={send} />}
       <div
         ref={bar}
         className="compare-bar"
@@ -135,10 +141,10 @@ export function ReviewBar({
           <button
             type="button"
             className="button button-compact"
-            aria-pressed={side === "play"}
+            aria-pressed={playing}
             disabled={!online}
             title="Play the game before and after the change at once, with the same input"
-            onClick={side === "play" ? close : play}
+            onClick={playing ? close : play}
           >
             Play both
           </button>
@@ -148,7 +154,7 @@ export function ReviewBar({
       {!looking && banner}
       {looking && (
         <p className="compare-says" role="status">
-          {played ? versionsSay(played, moment) : `${SIDES.find((s) => s.side === side)?.says} From frame ${moment}.`}
+          {playing ? versionsSay(played?.state ?? { kind: "starting" }, moment) : `${SIDES.find((s) => s.side === side)?.says} From frame ${moment}.`}
         </p>
       )}
     </div>

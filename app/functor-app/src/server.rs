@@ -265,6 +265,8 @@ async fn run(
         let on = watching.values().any(|w| *w);
         Event::Client(ClientMsg::WatchTransport { on })
     };
+    // The client playing a change both ways: only it ends that, or its going.
+    let mut comparing = None;
     loop {
         let (events, from, mut answer) = tokio::select! {
             biased;
@@ -305,6 +307,9 @@ async fn run(
                     watching.insert(id, on);
                     (vec![watch_msg(&watching)], Some(id), None)
                 }
+                Input::Client { id, msg: ClientMsg::StopCompare } if comparing != Some(id) => {
+                    (vec![], Some(id), None)
+                }
                 Input::Client { id, msg } => {
                     if let ClientMsg::Input { input } = &msg {
                         track(held.entry(id).or_default(), input);
@@ -316,6 +321,9 @@ async fn run(
                     let releases = held.remove(&id).unwrap_or_default();
                     let releases = releases.into_iter().map(|input| Event::Client(ClientMsg::Input { input }));
                     let mut events: Vec<Event> = releases.collect();
+                    if comparing == Some(id) {
+                        events.push(Event::Client(ClientMsg::StopCompare));
+                    }
                     if stacked.remove(&id).is_some() {
                         events.push(stacked_msg(&stacked));
                     }
@@ -338,6 +346,9 @@ async fn run(
             state.now = wall_ms();
             (state, commands) = update(state, event);
             for command in commands {
+                if matches!(command, Command::StartCompare { .. }) {
+                    comparing = from;
+                }
                 match command {
                     Command::ViewReply(reply) => {
                         if let Some(answer) = answer.take() {

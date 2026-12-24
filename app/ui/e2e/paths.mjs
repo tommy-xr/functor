@@ -490,10 +490,11 @@ async function versions(page, app, url) {
   await page.waitForTimeout(150);
   await page.keyboard.down("ArrowUp");
   await page.waitForTimeout(200);
+  await expect(view.getByRole("status")).toHaveText(/Esc to release/);
   await shot(page, "versions-playing-1440");
   await page.keyboard.press("Meta+Escape");
   await controls.getByRole("button", { name: "Pause both" }).click();
-  await expect(controls.getByRole("button", { name: "Play both" })).toBeVisible();
+  await expect(controls.getByRole("button", { name: "Resume both" })).toBeVisible();
   await page.waitForTimeout(200);
   const [old, now] = await both("/state");
   expect(old.frame, "on the same step").toBe(now.frame);
@@ -517,18 +518,40 @@ async function versions(page, app, url) {
   await page.mouse.up();
   expect(Number(await line.getAttribute("aria-valuenow"))).toBeGreaterThan(55);
 
+  // On again: they play, and a click plays them.
+  await controls.getByRole("button", { name: "Resume both" }).click();
+  await expect(controls.getByRole("button", { name: "Pause both" })).toBeVisible();
+  await expect.poll(async () => (await both("/state?model=0"))[1].frame).toBeGreaterThan(now.frame + 30);
+  await view.click({ position: { x: 300, y: 500 } });
+  await expect(view).toHaveClass(/game-captured/);
+  await page.keyboard.press("Meta+Escape");
+
   // Back to the moment, playing.
   await controls.getByRole("button", { name: "From the start" }).click();
   await expect.poll(async () => (await both("/state?model=0"))[0].frame).toBeLessThan(old.frame);
+  // Further on than the games can go back: reopened there.
+  const was = app.state.compare.state.before;
+  await expect.poll(async () => (await both("/state?model=0"))[0].frame, { timeout: 40_000 }).toBeGreaterThan(5 + 905);
+  await controls.getByRole("button", { name: "From the start" }).click();
+  await expect.poll(() => app.state.compare.state.before ?? was, { timeout: 30_000 }).not.toBe(was);
+  expect((await both("/state?model=0"))[1].frame, "the moment").toBeLessThan(5 + 120);
   await expect(controls.getByRole("button", { name: "Pause both" })).toBeVisible();
   await expect.poll(async () => (await both("/state")).map((s) => s.frame > 5 && s.model.rightHeld), "nobody holds the run's keys").toEqual([false, false]);
 
-  // Another window shows the user's game, and leaves the two playing.
+  // Another window shows the user's game, and leaves the two playing: its pictures and its going too.
   const other = await page.context().browser().newPage();
   await other.goto(url);
   await expect(other.getByRole("group", { name: "Transport" })).toBeVisible();
+  const its = other.getByTestId("review-bar").getByRole("group", { name: "Compare" });
+  await its.getByRole("button", { name: "Before" }).click();
+  await expect(other.getByTestId("compare-pictures")).toBeVisible();
+  await expect(other.getByRole("group", { name: "Transport" })).toBeVisible();
+  await its.getByRole("button", { name: "Game" }).click();
   await expect(other.getByTestId("versions")).toHaveCount(0);
+  const { id } = app.state.compare;
   await other.close();
+  await page.waitForTimeout(300);
+  expect(app.state.compare?.id, "still the first window's").toBe(id);
   await controls.getByRole("button", { name: "Pause both" }).click();
   await page.setViewportSize({ width: 700, height: 900 });
   await page.waitForTimeout(500);
@@ -536,14 +559,34 @@ async function versions(page, app, url) {
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // Left, both are gone and the user's game is where it was.
-  const [gone] = [app.state.compare.state.before];
+  const { before: oldUrl, after: newUrl } = app.state.compare.state;
   await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press("Escape");
   await expect(view).toHaveCount(0);
   await expect(transport).toBeVisible();
-  await expect.poll(() => fetch(`${gone}/state?model=0`).then(() => "up", () => "gone")).toBe("gone");
+  const up = (url) => fetch(`${url}/state?model=0`).then(() => true, () => false);
+  await expect.poll(() => Promise.all([oldUrl, newUrl].map(up))).toEqual([false, false]);
   const after = await clock(own);
   expect([after.frame, after.paused]).toEqual([before.frame, before.paused]);
+
+  // A picture chosen meanwhile shows in their place.
+  const sides = bar.getByRole("group", { name: "Compare" });
+  await bar.getByRole("button", { name: "Play both" }).click();
+  await started();
+  await sides.getByRole("button", { name: "Before" }).click();
+  await expect.poll(() => app.state.compare).toBe(null);
+  await page.waitForTimeout(200);
+  await expect(sides.getByRole("button", { name: "Before" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("compare-pictures")).toBeVisible();
+  await sides.getByRole("button", { name: "Game" }).click();
+
+  // The window playing them gone, so are they.
+  const gone = await page.context().browser().newPage();
+  await gone.goto(url);
+  await gone.getByTestId("review-bar").getByRole("button", { name: "Play both" }).click();
+  await expect.poll(() => app.state.compare?.state.kind).toBe("running");
+  await gone.close();
+  await expect.poll(() => app.state.compare).toBe(null);
 
   // Mini has no room for it, so it ends.
   await bar.getByRole("button", { name: "Play both" }).click();

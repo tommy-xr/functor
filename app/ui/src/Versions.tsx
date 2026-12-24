@@ -1,8 +1,8 @@
 // A change played against the code before it (`AppState::compare`): two games
 // given the same input on the same steps, one picture with a line between them.
-import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { Compare, CompareCall } from "./generated/protocol";
-import { useBoxSize, useCapture } from "./game-capture";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import type { Compare, CompareCall, CompareState } from "./generated/protocol";
+import { RELEASE_KEYS, RESIZE_DEBOUNCE_MS, useBoxSize, useCapture, useDebounced, useStream } from "./game-capture";
 import { fitRect, streamSize, streamUrl, type Size } from "./game-view";
 import { Icon } from "./Icon";
 import type { Send } from "./socket";
@@ -23,8 +23,14 @@ export function Versions({ versions, online, send }: { versions: Compare; online
   const rect = box && frame ? fitRect(box, frame, box) : null;
   const both = useCallback<Send>((msg) => send(msg.type === "input" ? { type: "compare", call: msg } : msg), [send]);
   const surface = running?.surface ?? null;
-  const { captured, locked, handlers } = useCapture(both, area, rect, surface, running?.pointer ?? "visible", !running?.playing);
-  const size = box && streamSize(box, window.devicePixelRatio || 1);
+  const { captured, locked, release, handlers } = useCapture(both, area, rect, surface, running?.pointer ?? "visible", !running?.playing);
+  // Paused from another window, or cut off.
+  const playing = online && !!running?.playing;
+  useEffect(() => {
+    if (!playing) release();
+  }, [playing, release]);
+  const settled = useDebounced(box, RESIZE_DEBOUNCE_MS);
+  const size = settled && streamSize(settled, window.devicePixelRatio || 1);
   const urls = running && size ? SIDES.map((side) => streamUrl(running[side], size)!) : [];
   const shown = urls.length > 0 && urls.every((url) => drawn.includes(url));
 
@@ -60,14 +66,11 @@ export function Versions({ versions, online, send }: { versions: Compare; online
         style={rect ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h } : { inset: 0 }}
       >
         {urls.map((url, i) => (
-          <img
-            key={url}
-            src={url}
-            alt=""
-            draggable={false}
+          <Stream
+            key={SIDES[i]}
+            url={url}
             style={i === 1 ? { clipPath: `inset(0 0 0 ${line}%)` } : undefined}
-            onLoad={(e) => {
-              const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+            onLoad={({ naturalWidth: w, naturalHeight: h }) => {
               setFrame((f) => (f?.w === w && f.h === h ? f : { w, h }));
               setDrawn((d) => (d.includes(url) ? d : [...d.slice(-1), url]));
             }}
@@ -92,12 +95,23 @@ export function Versions({ versions, online, send }: { versions: Compare; online
           </div>
         )}
       </div>
+      {captured && (
+        <span className="game-banner" role="status">
+          {RELEASE_KEYS} to release
+        </span>
+      )}
     </div>
   );
 }
 
+function Stream({ url, style, onLoad }: { url: string; style: CSSProperties | undefined; onLoad: (img: HTMLImageElement) => void }) {
+  const img = useRef<HTMLImageElement>(null);
+  useStream(img, url);
+  return <img ref={img} alt="" draggable={false} style={style} onLoad={(e) => onLoad(e.currentTarget)} />;
+}
+
 /** What the two games are doing, in words. */
-export function versionsSay({ state }: Compare, from: number | null): string {
+export function versionsSay(state: CompareState, from: number | null): string {
   switch (state.kind) {
     case "starting":
       return `Starting both versions${from === null ? "" : ` from frame ${from}`}…`;
@@ -119,8 +133,8 @@ export function VersionsBar({ versions, online, send }: { versions: Compare; onl
       <button
         type="button"
         className="transport-button"
-        data-tip={playing ? "Pause both" : "Play both"}
-        aria-label={playing ? "Pause both" : "Play both"}
+        data-tip={playing ? "Pause both" : "Resume both"}
+        aria-label={playing ? "Pause both" : "Resume both"}
         disabled={!online || !running}
         onClick={() => call({ type: playing ? "pause" : "play" })}
       >

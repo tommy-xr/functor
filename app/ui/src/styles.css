@@ -2218,6 +2218,14 @@ blockquote {
   touch-action: none;
 }
 
+.game .versions .game-banner {
+  position: absolute;
+  top: var(--edge);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 /* Playing, only the line is in the way. */
 .versions.game-captured ~ .compare-bar,
 .versions.game-captured ~ .compare-says {

@@ -101,8 +101,8 @@ async fn play(
     let mut refused = 0;
     let (mut owed, mut at) = (0.0, Instant::now());
     loop {
-        let was = playing;
-        let mut restart = false;
+        // Played from here: once paused, or from the moment again.
+        let (mut resumed, mut restart) = (false, false);
         loop {
             let call = match playing {
                 true => match calls.try_recv() {
@@ -116,7 +116,10 @@ async fn play(
                 },
             };
             match call {
-                CompareCall::Play => playing = true,
+                CompareCall::Play => {
+                    resumed |= !playing;
+                    playing = true;
+                }
                 CompareCall::Pause => {
                     playing = false;
                     report(paused_now.clone());
@@ -125,14 +128,16 @@ async fn play(
                 CompareCall::Input { input: i } => enqueue(&mut input, SessionCall::Input(i)),
             }
         }
-        if playing != was || restart {
+        if resumed || restart {
             (owed, at) = (0.0, Instant::now());
             report(playing_now.clone());
         }
         if restart {
             let seek = json!({ "frame": frame }).to_string();
-            let back = post(games, "/seek", &seek).await;
-            if back.is_err() {
+            post(games, "/seek", &seek).await?;
+            // Out of reach, it lands on the oldest frame there is.
+            let state = request(&games[0].url, "GET", "/state?model=0", &[], "").await?;
+            if json_of(&state)?["frame"] != frame {
                 return Ok(true);
             }
             input = releases.clone().collect();

@@ -273,7 +273,9 @@ async fn pair(
     functor: &Path,
     home: &Path,
 ) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
-    let [old, new] = Replay::new(job, home).await?.open(functor).await?;
+    // Holds the games' files until both are captured.
+    let replay = Replay::new(job, home).await?;
+    let [old, new] = replay.open(functor).await?;
     let (before, after) = tokio::try_join!(old.capture(), new.capture())?;
     if before.camera != after.camera {
         return Err("the camera differs between the old and new code at that moment".into());
