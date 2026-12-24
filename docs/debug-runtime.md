@@ -651,6 +651,11 @@ field.
 anything is queued, so direct debug clients cannot move simulation time
 backwards.
 
+Any command may carry `"input": [‥]` (protocol v65): [`POST /input`](#post-input)
+events, delivered in order just before it. An answer waits for a frame, so an
+`/input` then an `advance` steps every other frame; together they step every
+one. A refused event is a 400 naming it: the others and the command still apply.
+
 **Advances accumulate.** Each queued step runs exactly once, in order: `n`
 advances always run `n` model steps, whenever they arrive relative to a frame.
 A single advance is therefore one observable stepped frame — step, read

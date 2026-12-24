@@ -325,7 +325,11 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 64: `POST /pick` takes `{"hand":"right"}` ([`PickHand`]) and answers with
 /// the code that drew the hit ([`Pick::source`]). An earlier headset refuses
 /// every pick.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 64;
+///
+/// 65 adds `input` to `POST /time`'s body: events delivered just before the
+/// command, in the same request, so a client can step a game with input once a
+/// frame. An earlier runtime ignores it.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 65;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -419,7 +423,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/time",
-        description: "clock control — {\"type\":\"set\",\"tts\":2.0} (pause) | {\"type\":\"advance\",\"dts\":0.016,\"frames\":1} (queue that many steps; advances accumulate) | {\"type\":\"cancel\"} (drop queued steps, stay paused) | {\"type\":\"resume\"}; optional \"by\":\"agent\"|\"user\" says who asks, reported as /state's clock.paused_by — 409 while --fixed-time pins the clock",
+        description: "clock control — {\"type\":\"set\",\"tts\":2.0} (pause) | {\"type\":\"advance\",\"dts\":0.016,\"frames\":1} (queue that many steps; advances accumulate) | {\"type\":\"cancel\"} (drop queued steps, stay paused) | {\"type\":\"resume\"}; optional \"by\":\"agent\"|\"user\" says who asks, reported as /state's clock.paused_by; optional \"input\":[…] delivers /input events just before the command, in one request (400 if one is refused; the rest and the command still apply) — 409 while --fixed-time pins the clock",
     },
     DebugRoute {
         method: "POST",
@@ -1326,14 +1330,18 @@ fn one_frame() -> u32 {
     1
 }
 
-/// `POST /time`'s body: a [`TimeCommand`], and who sends it (v52).
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+/// `POST /time`'s body: a [`TimeCommand`], who sends it (v52), and the input
+/// it comes with (v65).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct TimeRequest {
     #[serde(flatten)]
     pub command: TimeCommand,
     /// Recorded as the cause when the command pauses.
     #[serde(default)]
     pub by: Option<PausedBy>,
+    /// `POST /input` events, delivered in order just before the command.
+    #[serde(default)]
+    pub input: Vec<InputCommand>,
 }
 
 /// A coupled model-and-physics rewind sent through `POST /rewind`.
@@ -2606,13 +2614,22 @@ mod tests {
                     frames: 2
                 },
                 by: Some(PausedBy::Agent),
+                input: vec![],
             }
+        );
+        assert_eq!(
+            request(r#"{"type":"advance","dts":0.016,"input":[{"type":"key","key":"W","down":true}]}"#).input,
+            [InputCommand::Key {
+                key: "W".into(),
+                down: true
+            }]
         );
         assert_eq!(
             request(r#"{"by":"user","type":"cancel"}"#),
             TimeRequest {
                 command: TimeCommand::Cancel,
                 by: Some(PausedBy::User),
+                input: vec![],
             }
         );
         assert_eq!(
@@ -2620,6 +2637,7 @@ mod tests {
             TimeRequest {
                 command: TimeCommand::Set { tts: 2.0 },
                 by: None,
+                input: vec![],
             }
         );
         assert!(serde_json::from_str::<TimeRequest>(r#"{"type":"resume","by":"robot"}"#).is_err());
