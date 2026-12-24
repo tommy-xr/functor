@@ -806,7 +806,8 @@ keeps no copy to test.
 
 Not told apart: a sprite's image or text is hit where it is transparent, UI and the preview's
 ghosts are not hit, and under a detached camera terrain is hit even where it isn't
-drawn (it is only drawn in the game camera's view).
+drawn (it is only drawn in the game camera's view). Terrain lost entirely in
+fog is hit too.
 
 ### `POST /surface` — a hidden session's size (protocol v62)
 
