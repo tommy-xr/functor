@@ -62,6 +62,8 @@ export function GameView({ state, online, send, notice }: { state: AppState | nu
   const from = useRef<SceneOpening | null>(null);
   const opening = state?.scenes.opening ?? null;
   if (opening) from.current = opening;
+  // Not there after all: its picture would say it is.
+  else if (state?.scenes.error) from.current = null;
   const scene = from.current && from.current.session === state?.session?.id ? sceneUrl(from.current.id) : null;
   const layout = state?.active ? state.layouts[state.active] : null;
   if (placementOf(layout) === "headset") {
@@ -94,8 +96,7 @@ export function GameView({ state, online, send, notice }: { state: AppState | nu
         // Mini has no room for it.
         review={compact ? null : toReview(state!)}
         notice={notice}
-        // Not there after all: its picture would say it is.
-        scene={state!.scenes.error ? null : scene}
+        scene={scene}
       />
     );
   }

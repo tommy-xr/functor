@@ -63,6 +63,7 @@ function driver(page) {
     await expect.poll(() => app.state.scenes.opening, { timeout: 60_000 }).toBe(null);
     await expect(page.getByTestId("game-view").getByRole("status")).toHaveText("Paused");
     await expect(page.locator(".game-scene")).toHaveCount(0);
+    await expect(page.getByTestId("game-view").locator("img"), "the game's own").toBeVisible();
     const seen = await page.evaluate(() => (cancelAnimationFrame(window.arrivingRaf), window.arriving));
     expect(seen.filter((f) => !f.picture).length, "frames with no picture").toBeLessThan(4);
     expect(seen.map((f) => f.says).filter((s, i, all) => s && s !== all[i - 1])).toEqual(["Paused", "Getting to the scene…", "Paused"]);
