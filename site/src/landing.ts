@@ -216,7 +216,7 @@ const editor = createMiniEditor({
   onChange: (source) => {
     reset.hidden = source === original;
     if (writing) return;
-    void linkSandbox(source);
+    linking = linkSandbox(source);
     clearTimeout(typed);
     typed = window.setTimeout(async () => {
       if (!(await runCode())) time.mark(YOU);
@@ -254,7 +254,7 @@ const lock = (on: boolean) => {
   writing = on;
   clearTimeout(typed);
   editor.dispatch({ effects: locked.reconfigure(on ? LOCK : []) });
-  if (!on) void linkSandbox(editor.state.doc.toString());
+  if (!on) linking = linkSandbox(editor.state.doc.toString());
 };
 
 /** Type the request's change and run it, or put back what was there. */
@@ -639,6 +639,17 @@ const review = (request: PreparedRequest, before: string) => {
 
 /** Point the sandbox link at the visitor's version of the game. */
 let links = 0;
+let linking = Promise.resolve();
+// Packing the code takes a moment. A click meanwhile waits for it.
+get("#more").addEventListener("click", (event) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  const open = (seen: Promise<void>): unknown =>
+    seen.then(() =>
+      seen === linking ? location.assign(get<HTMLAnchorElement>("#more").href) : open(linking),
+    );
+  void open(linking);
+});
 let siblings: Promise<ProjectFile[]> | null = null;
 const loadSiblings = () =>
   Promise.all(

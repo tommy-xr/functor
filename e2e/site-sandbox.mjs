@@ -442,6 +442,7 @@ const playerFrame = (page) => {
   const beforeUndo = await source();
   check("one undo takes back all that Gyro typed, however slowly",
     beforeUndo.includes("rise: 1.2 }]") && /^let ramps = \[(\]|\{ at: -6)/m.test(await undoKey(1)));
+  await type("let ramps = [", "let ramps =  [ // nothing of Gyro's\n  ");
   await log.getByRole("button", { name: "Keep it" }).click();
   check("Keep it doesn't claim a change that is gone", (await log.locator(".change").last().textContent()).endsWith("Undone"));
   for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
@@ -507,9 +508,18 @@ const playerFrame = (page) => {
   await type('gravity = "strong"', "gravity = 9.8");
   await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
   await type("speed = 5.0", "speed = 7.0");
-  await page.locator("#more").click(); // at once: the link must already have the edit
+  // At once, on a computer slow to pack the code: the link must have the edit.
+  await page.evaluate(() => {
+    const pack = Response.prototype.arrayBuffer;
+    Response.prototype.arrayBuffer = async function () {
+      await new Promise((done) => setTimeout(done, 1500));
+      return pack.call(this);
+    };
+  });
+  await type("speed = 7.0", "speed = 7.5");
+  await page.locator("#more").click();
   await page.waitForURL(/sandbox\.html#code=/, { timeout: 15000 });
-  await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("speed = 7.0"), null, { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("speed = 7.5"), null, { timeout: 30000 });
   check("the sandbox opens the visitor's version", true);
   await page.goto(BASE);
   await page.waitForSelector(".hero.live", { timeout: 60000 });
@@ -530,7 +540,7 @@ const playerFrame = (page) => {
   await phone.waitForLoadState("networkidle");
   check("phones load no game by themselves", (await phone.locator("iframe").count()) === 0);
   check("the phone page does not scroll sideways", await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await phone.getByRole("button", { name: "Run the game here" }).click();
+  await phone.getByRole("button", { name: "Run the game here" }).tap();
   await phone.waitForSelector(".hero.live", { timeout: 60000 });
   check("phones start the game on request", true);
   const seen = (...names) => phone.waitForFunction((names) => names.every((name) => {
@@ -542,10 +552,10 @@ const playerFrame = (page) => {
       (name === ".written" || right <= innerWidth + slack);
   }), names, { timeout: 60000, polling: 30 }).then(() => true, () => false);
   check("a phone shows the Comment button once the game runs", await seen("#log .btn"));
-  await phone.getByRole("button", { name: "Comment on the game" }).click();
-  await phone.locator("#target").click();
+  await phone.getByRole("button", { name: "Comment on the game" }).tap();
+  await phone.locator("#target").tap();
   check("a phone shows the comment's Send button", await seen("#composer .btn"));
-  await phone.locator("#composer").getByRole("button", { name: "Send" }).click();
+  await phone.locator("#composer").getByRole("button", { name: "Send" }).tap();
   check("a phone shows the game, the line and Gyro while Gyro types",
     await seen("#box", ".written", "#visitor") && (await phone.locator("#doing").textContent()) === "Editing game.fun");
   await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
@@ -560,7 +570,7 @@ const playerFrame = (page) => {
   await phone.setViewportSize({ width: 390, height: 660 });
   await phone.waitForTimeout(300);
   check("turning the phone back keeps them there", await inside());
-  await phone.locator("#log").getByRole("button", { name: "Keep it", exact: true }).click();
+  await phone.locator("#log").getByRole("button", { name: "Keep it", exact: true }).tap();
   check("a phone shows the next request's Send button", await seen("#composer .btn"));
   await phone.close();
   await gpu.close();

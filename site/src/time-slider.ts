@@ -65,24 +65,27 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   // The game also takes a seek on a later frame, and pauses as it does. Playing
   // on waits for that.
   let sought: number | null = null;
-  let since = 0;
-  let playNext = false;
+  let playNext: (() => void) | null = null;
   const moment = () => sought ?? game?.scrub.frame() ?? 0;
   const arrive = () => {
-    if (sought === null || (game!.scrub.frame() !== sought && ++since < 20)) return;
+    if (sought === null || game!.scrub.view().requestedFrame !== null) return;
     sought = null;
-    if (playNext) toggle(false);
-    playNext = false;
+    playNext?.();
+    playNext = null;
   };
   const pause = () => {
-    playNext = false;
+    playNext = null;
     toggle(true);
   };
-  const resume = () => {
+  const resume = (playing = () => {}) => {
     if (!isPaused()) return;
     dropLater();
-    if (sought === null) toggle(false);
-    else playNext = true;
+    const play = () => {
+      toggle(false);
+      playing();
+    };
+    if (sought === null) play();
+    else playNext = play;
   };
 
   // Playing on from an earlier moment drops what was recorded after it.
@@ -93,8 +96,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
 
   play.onclick = () => {
     if (!isPaused()) return pause();
-    resume();
-    onPlay();
+    resume(onPlay);
   };
   step.onclick = () => {
     if (isPaused()) game?.scrub.step();
@@ -107,7 +109,6 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   range.oninput = () => {
     pause();
     sought = Number(range.value);
-    since = 0;
     game?.scrub.seek(sought);
   };
 
@@ -170,6 +171,6 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
       marks.push({ frame: moment(), color });
     },
     look,
-    resume,
+    resume: () => resume(),
   };
 };

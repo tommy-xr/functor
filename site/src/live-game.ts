@@ -13,6 +13,8 @@ export interface Scrub {
   /** Oldest and newest recorded frame; empty before the first one. */
   range(): ArrayLike<number>;
   seek(frame: number): void;
+  /** `requestedFrame`: a seek the game hasn't taken yet. */
+  view(): { requestedFrame: number | null };
   setPreview(preview: { enabled: boolean; seconds: number; rate: number; mode: number }): void;
   /** `frame` counts from now. */
   scheduleKeyInputs(inputs: { frame: number; code: number; isDown: boolean }[]): boolean;
@@ -80,11 +82,11 @@ export const mountGame = async (
 
   let source = "";
   try {
+    let late = false;
+    void delayWhile(BOOT_TIMEOUT_MS).then(() => (late = true));
     const response = await fetch(entry, { signal: AbortSignal.timeout(BOOT_TIMEOUT_MS) });
     if (!response.ok) throw new Error(`${entry}: ${response.status}`);
     source = await response.text();
-    let late = false;
-    void delayWhile(BOOT_TIMEOUT_MS).then(() => (late = true));
     while (!((scrubOf()?.frame() ?? 0) > 5)) {
       if (late) throw new Error("the game did not start");
       await delay(80);
@@ -103,7 +105,11 @@ export const mountGame = async (
     if (event.source !== frame.contentWindow) return;
     const message = asPlayerMessage(event.data);
     // Only a failing draw reaches the engine's panel. The rest it just logs.
-    if (message?.type === "functor-lang-console" && / error at /.test(message.message)) {
+    if (
+      message?.type === "functor-lang-console" &&
+      message.level === "error" &&
+      /^\[functor-lang\] \w+ error at /.test(message.message)
+    ) {
       logged = message.message;
       onError();
     }
