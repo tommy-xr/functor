@@ -216,7 +216,7 @@ fn a_moved_definition_that_keeps_its_code_is_reused() {
 #[test]
 fn a_changed_input_file_evaluates_its_readers_only() {
     let level = "let a = T.slow(Text.length(T.read(\"a.txt\")))\nlet b = T.slow(Text.length(T.read(\"b.txt\")))\n";
-    let files = [("game.fun", "let x = 1.0\n"), ("level.fun", level)];
+    let files = [("game.fun", "let sum = () => Level.a + Level.b\n"), ("level.fun", level)];
     let mut host = TestHost::default();
     host.files.insert("a.txt".into(), "aaa".into());
     host.files.insert("b.txt".into(), "bb".into());
@@ -229,7 +229,7 @@ fn a_changed_input_file_evaluates_its_readers_only() {
     assert_eq!(num(&second, "Level.a"), 10.0);
     assert_eq!(num(&second, "Level.b"), 4.0);
     // A file that appears counts as a change too.
-    let reader = [("game.fun", "let x = 1.0\n"), ("level.fun", "let c = T.read(\"c.txt\")\n")];
+    let reader = [("game.fun", "let text = () => Level.c\n"), ("level.fun", "let c = T.read(\"c.txt\")\n")];
     let (third, _) = load(&reader, &mut host, Some(&second));
     host.files.insert("c.txt".into(), "new".into());
     let (fourth, _) = load(&reader, &mut host, Some(&third));
@@ -391,7 +391,7 @@ fn values_the_entry_cannot_reach_are_not_evaluated() {
     let sources = sources.iter().map(|(path, src)| (PathBuf::from(path), src.to_string())).collect();
     let project = load_sources_with_bundled_modules(sources, &[BundledModule::interface("T", T)]).ok().unwrap();
     let records = session.records().unwrap().clone();
-    let adopted = Session::load_adopting(&project.module, &mut host, HashMap::new(), records).ok().unwrap();
+    let adopted = Session::load_adopting(&project.module, &mut host, HashMap::new(), records, None).ok().unwrap();
     assert_eq!(host.live_calls, 2, "Level.spare alone");
     assert!(adopted.global("LevelTests.fixture").is_none());
 }
@@ -403,4 +403,35 @@ fn a_value_behind_a_function_the_entry_calls_is_evaluated() {
     let game = "let init = 0.0\nlet tick = (m, dt, tts) => Level.at(m)\n";
     let (session, _) = load(&[("game.fun", game), ("level.fun", level)], &mut host, None);
     assert_eq!(num(&session, "Level.table"), 1.0);
+}
+
+#[test]
+fn a_reload_keeps_evaluating_what_the_program_reached() {
+    let mut host = TestHost::default();
+    let ai = "let speed = T.live()\nlet chase = (x) => x + speed\nlet flee = (x) => 0.0 - x\n";
+    let game = |act: &str| format!("let init = Ai.{act}\nlet tick = (m, dt, tts) => m\n");
+    let files = |game: &str| vec![(PathBuf::from("game.fun"), game.to_string()), (PathBuf::from("ai.fun"), ai.to_string())];
+    let (first, _) = load(&[("game.fun", &game("chase")), ("ai.fun", ai)], &mut host, None);
+
+    // The model may still hold `Ai.chase`, which reads `Ai.speed`.
+    let edited = game("flee");
+    let (second, _) = load(&[("game.fun", &edited), ("ai.fun", ai)], &mut host, Some(&first));
+    assert!(second.global("Ai.speed").is_some());
+
+    // So does adopting a worker's load that never saw the first.
+    let (fresh, _) = load(&[("game.fun", &edited), ("ai.fun", ai)], &mut host, None);
+    assert!(fresh.global("Ai.speed").is_none());
+    let project = load_sources_with_bundled_modules(files(&edited), &[BundledModule::interface("T", T)]).ok().unwrap();
+    let records = fresh.records().unwrap().clone();
+    let adopted = Session::load_adopting(&project.module, &mut host, HashMap::new(), records, Some(&second)).ok().unwrap();
+    assert!(adopted.global("Ai.speed").is_some());
+}
+
+#[test]
+fn a_siblings_config_is_evaluated_though_nothing_names_it() {
+    let mut host = TestHost::default();
+    let adapter = "let rate = 80.0\nlet config = rate\nlet spare = 1.0\n";
+    let (session, _) = load(&[("game.fun", "let init = 0.0\n"), ("adapter.fun", adapter)], &mut host, None);
+    assert_eq!(num(&session, "Adapter.config"), 80.0);
+    assert!(session.global("Adapter.spare").is_none());
 }

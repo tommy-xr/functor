@@ -20,7 +20,9 @@
 //!
 //! A load also skips the values nothing in the entry file reaches — a sibling
 //! test module's fixtures, another role's file. They still parse and check, and
-//! `functor test` evaluates them.
+//! `functor test` evaluates them. What a load reached, later reloads still
+//! evaluate: a function kept in the model may read it after an edit drops the
+//! entry's last mention of it.
 
 use crate::ir::{Def, Expr, ExprKind, Module, Pattern, PatternKind, StringPart};
 use crate::ast::TypeName;
@@ -86,8 +88,9 @@ struct DefRecord {
 pub struct Records {
     units: u64,
     defs: HashMap<String, DefRecord>,
-    /// Values the load didn't evaluate: nothing in the entry reaches them.
-    skipped: HashSet<String>,
+    /// The defs the program reaches, now or in an earlier load; the load
+    /// skipped every other value. `None`: it skipped nothing.
+    reached: Option<HashSet<String>>,
 }
 
 const _: () = {
@@ -96,9 +99,20 @@ const _: () = {
 };
 
 impl Records {
-    /// Whether the load left `def` unevaluated.
-    pub fn skipped(&self, def: &str) -> bool {
-        self.skipped.contains(def)
+    /// Whether a load evaluates `def`: a function, or a value it reaches.
+    pub(crate) fn evaluates(&self, def: &Def) -> bool {
+        let function = matches!(def.value.kind, ExprKind::Lambda { .. });
+        function || self.reached.as_ref().map_or(true, |reached| reached.contains(&def.name))
+    }
+
+    /// Reach what `running` did too: this load, on a worker, may not have had
+    /// the running program to carry on from.
+    pub(crate) fn carry_on_from(&mut self, module: &Module, running: &Records) {
+        let (Some(here), Some(before)) = (&self.reached, &running.reached) else { return };
+        if !before.is_subset(here) {
+            let index = CodeIndex::new(module);
+            self.reached = Some(reached(&index.shapes, here.iter().chain(before).map(String::as_str)));
+        }
     }
 
     /// Whether `def`'s last evaluation read project files.
@@ -160,14 +174,11 @@ impl<'p> Planner<'p> {
         for shape in shapes.values_mut() {
             shape.refs.extend(unit_refs.iter().cloned());
         }
-        let skipped = match &module.entry_defs {
-            Some(entry) => {
-                let reached = reached(&shapes, entry.iter().chain(&unit_refs).map(String::as_str));
-                let values = module.defs.iter().filter(|def| !matches!(def.value.kind, ExprKind::Lambda { .. }));
-                values.map(|def| &def.name).filter(|name| !reached.contains(*name)).cloned().collect()
-            }
-            None => HashSet::new(),
-        };
+        let reached = module.roots.as_ref().map(|roots| {
+            let before = previous.and_then(|(_, records)| records.reached.as_ref());
+            let names = roots.iter().chain(&unit_refs).chain(before.into_iter().flatten());
+            reached(&shapes, names.map(String::as_str))
+        });
         let positions = module
             .defs
             .iter()
@@ -183,7 +194,7 @@ impl<'p> Planner<'p> {
             records: Records {
                 units,
                 defs: HashMap::new(),
-                skipped,
+                reached,
             },
             stats: ReuseStats::default(),
         };

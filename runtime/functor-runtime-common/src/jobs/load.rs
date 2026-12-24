@@ -41,7 +41,14 @@ pub struct Evaluated {
 impl Evaluated {
     /// `module`'s session, from these values: `module` must be the project
     /// the job compiled. Defs that couldn't cross evaluate here, on `host`.
-    pub fn adopt(self, module: &Module, host: &mut dyn Host, costs: &mut Costs) -> Result<(Session, ReuseStats), RunFailure> {
+    /// `running`: the session this one replaces, on a reload.
+    pub fn adopt(
+        self,
+        module: &Module,
+        host: &mut dyn Host,
+        costs: &mut Costs,
+        running: Option<&Session>,
+    ) -> Result<(Session, ReuseStats), RunFailure> {
         costs.merge(self.took);
         for (name, ms) in &self.main_only {
             if *ms > SLOW_MAIN_ONLY_MS {
@@ -53,7 +60,7 @@ heavy data into a plain-data top-level value"
             }
         }
         let values = self.values.into_iter().map(|(name, v)| (name, v.to_value())).collect();
-        let session = Session::load_adopting(module, host, values, self.records)?;
+        let session = Session::load_adopting(module, host, values, self.records, running)?;
         Ok((session, self.stats))
     }
 }
@@ -370,7 +377,7 @@ fn evaluate(request: &Request, previous: Option<&Session>) -> (Outcome, Option<S
         if matches!(def.value.kind, ExprKind::Lambda { .. }) {
             continue;
         }
-        // (None: skipped, as nothing in the entry reaches it.)
+        // (None: skipped, as the program doesn't reach it.)
         let Some(value) = session.global(&def.name) else { continue };
         match Shareable::from_value(&value) {
             Ok(shared) => {

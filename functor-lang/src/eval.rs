@@ -881,7 +881,7 @@ impl Session {
     /// evaluating again (rules: [`crate::reuse`]). `types` is each def's
     /// checked type ([`crate::reuse::def_types`]). The session records what
     /// it evaluated, so pass it as `previous` next time; with `previous`
-    /// `None` (a cold start) every def evaluates.
+    /// `None` (a cold start) every def the program reaches evaluates.
     pub fn load_reusing(
         module: &Module,
         host: &mut dyn Host,
@@ -960,14 +960,19 @@ impl Session {
 
     /// Load `module` from a load of the same module elsewhere (the engine's
     /// load job, on a worker): each def `values` holds is taken as is, and
-    /// the rest (functions, values that couldn't cross) evaluate here.
-    /// `records` are that load's, so the next reload reuses as it would have.
+    /// the rest that load reached (functions, values that couldn't cross)
+    /// evaluate here. `records` are that load's, so the next reload reuses as
+    /// it would have. `running`: the session this one replaces, on a reload.
     pub fn load_adopting(
         module: &Module,
         host: &mut dyn Host,
         mut values: HashMap<String, Value>,
-        records: Records,
+        mut records: Records,
+        running: Option<&Session>,
     ) -> Result<Session, RunFailure> {
+        if let Some(running) = running.and_then(Session::records) {
+            records.carry_on_from(module, running);
+        }
         let mut interp = Interp {
             globals: HashMap::new(),
             mut_slots: HashMap::new(),
@@ -985,7 +990,7 @@ impl Session {
         };
         let mut adopt = || -> Result<(), RunError> {
             interp.load_unit_operators(module)?;
-            for def in module.defs.iter().filter(|def| !records.skipped(&def.name)) {
+            for def in module.defs.iter().filter(|def| records.evaluates(def)) {
                 let value = match values.remove(&def.name) {
                     Some(value) => value,
                     None => interp.eval(&def.value, &Env::empty())?,
@@ -1355,7 +1360,7 @@ impl Interp<'_> {
     ) -> Result<(), RunError> {
         let total = module.defs.len();
         for (index, def) in module.defs.iter().enumerate() {
-            if planner.records.skipped(&def.name) {
+            if !planner.records.evaluates(def) {
                 continue;
             }
             let value = match planner.reuse(def) {

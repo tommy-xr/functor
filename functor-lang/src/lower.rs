@@ -462,7 +462,7 @@ are project-wide, like constructors)"
             expects,
             units,
             unit_ops,
-            entry_defs: None,
+            roots: None,
         },
         bases,
         lowerer.deps,

@@ -789,7 +789,7 @@ impl FunctorLangGame {
             Outcome::Evaluated(mut evaluated) => {
                 take_file_reads();
                 let mut file_reads = std::mem::take(&mut evaluated.file_reads);
-                match evaluated.adopt(&project.module, &mut FunctorHost, &mut self.costs) {
+                match evaluated.adopt(&project.module, &mut FunctorHost, &mut self.costs, previous.then_some(&self.session)) {
                     Ok((session, reuse)) => {
                         file_reads.extend(take_file_reads());
                         contract(path, names, project.module, project.sources, session, reuse, file_reads)
@@ -2964,7 +2964,7 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         let mut game = FunctorLangGame::create(entry.to_str().expect("utf-8 path"));
 
         // Push an entry variant distinguishable from the disk one.
-        let pushed = format!("{BASE}let probe = 2.0\n");
+        let pushed = format!("{BASE}let probe = 2.0\nlet k = Tuning.k\n");
         game.reload_source(&pushed).expect("push should load");
         assert_eq!(
             game.session.global("probe").expect("probe").to_string(),

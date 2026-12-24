@@ -407,7 +407,7 @@ fn adopt(
 ) -> Result<Loaded, String> {
     use crate::jobs::load::Outcome;
     match outcome {
-        Outcome::Evaluated(evaluated) => match evaluated.adopt(&compiled.project.module, &mut FunctorHost, costs) {
+        Outcome::Evaluated(evaluated) => match evaluated.adopt(&compiled.project.module, &mut FunctorHost, costs, previous) {
             Ok((session, reuse)) => finish(compiled, session, reuse),
             Err(f) => Err(format!(
                 "cannot load {}",
@@ -2104,7 +2104,7 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
 ";
         let files = |speed: f64| {
             vec![
-                ("game.fun".to_string(), format!("{BOOT}\nlet speed = {speed:?}\nlet size = Level.size\n")),
+                ("game.fun".to_string(), format!("{BOOT}\nlet speed = {speed:?}\nlet size = Level.size\nlet cast = Level.probe\n")),
                 ("level.fun".to_string(), LEVEL.to_string()),
             ]
         };
@@ -2119,7 +2119,7 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         let (data, probe) = (global(&game, "Level.data"), global(&game, "Level.probe"));
 
         let status = game.reload_project(&files(2.0)).expect("reloads");
-        assert!(status.contains("reused 4 of 6 bindings"), "{status}");
+        assert!(status.contains("reused 4 of 7 bindings"), "{status}");
         assert!(same(&data, &global(&game, "Level.data")), "an unchanged read is kept");
         assert!(!same(&probe, &global(&game, "Level.probe")), "a live read never is");
 
