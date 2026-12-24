@@ -242,7 +242,10 @@ const definition = ({ was }: PreparedRequest) => {
   const found = editor.state.doc
     .toString()
     .match(
-      new RegExp(`^${name.replace(" ", " +")} *(:[^=\\n]*)?=.*(\\n([ \\t]+.*|[\\])}].*))*`, "m"),
+      new RegExp(
+        `^${name.replace(" ", " +")} *(:[^=\\n]*)?=.*(\\n(?![ \\t]*let\\b)([ \\t]+.*|[\\])}].*))*`,
+        "m",
+      ),
     );
   return found && { from: found.index!, text: found[0] };
 };
@@ -352,7 +355,10 @@ const button = ({ label, primary, act }: Action) => {
 /** On a phone the next thing to look at can be off screen. */
 const show = (el: HTMLElement) => el.scrollIntoView({ block: "nearest" });
 /** The same while Gyro works, unless the visitor has scrolled on. */
-const follow = (el: HTMLElement) => phone.matches && onScreen && show(el);
+const follow = (el: HTMLElement) => {
+  const { top, bottom } = stage.getBoundingClientRect();
+  if (phone.matches && top < innerHeight && bottom > innerHeight / 4) show(el);
+};
 
 /** Fill the box under the conversation, keeping keyboard focus in it. */
 const compose = (text: string, actions: Action[] = [], request = 0) => {

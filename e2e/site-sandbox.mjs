@@ -477,6 +477,18 @@ const playerFrame = (page) => {
     await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
   }
 
+  // An indented definition right below is the visitor's own.
+  await type("let towers", "  let extra = 42.0\nlet towers");
+  await box.getByRole("button", { name: "Send" }).click();
+  await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 40000 });
+  check("Gyro leaves an indented definition below alone", /rise: 1\.2 \}\]\n  let extra = 42\.0/.test(await code()));
+  await type(await code(), flat);
+  await log.getByRole("button", { name: "Undo" }).click();
+  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
+    await box.getByRole("button", { name: "Send" }).click();
+    await log.getByRole("button", { name: "Undo" }).click({ timeout: 40000 });
+  }
+
   // Undo keys while Gyro types must not move the text under it.
   await box.getByRole("button", { name: "Send" }).click();
   // From inside the page: the typing is over within a second.
@@ -586,6 +598,15 @@ const playerFrame = (page) => {
   check("turning the phone back keeps them there", await inside());
   await phone.locator("#log").getByRole("button", { name: "Keep it", exact: true }).tap();
   check("a phone shows the next request's Send button", await seen("#composer .btn"));
+  // Reading on while Gyro works must not end with a jump back.
+  await phone.locator("#composer").getByRole("button", { name: "Send" }).tap();
+  await phone.locator("#doing").getByText("Looking").waitFor({ timeout: 15000 });
+  const readingAt = () => phone.evaluate(() => Math.round(document.querySelector("#how").getBoundingClientRect().top));
+  await phone.evaluate(() => document.querySelector("#how").scrollIntoView({ behavior: "instant" }));
+  const reading = await readingAt();
+  await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
+  await phone.waitForTimeout(700);
+  check("a phone stays where the visitor scrolled to", Math.abs((await readingAt()) - reading) < 3, `${reading} -> ${await readingAt()}`);
   await phone.close();
   await gpu.close();
 }
