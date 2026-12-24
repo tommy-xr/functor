@@ -92,7 +92,11 @@ export function useMenu() {
     if (!open) return;
     ref.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
     const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      if (ref.current?.contains(e.target as Node)) return;
+      // A field in it saves on blur, which one removed never gets.
+      const field = document.activeElement;
+      if (field instanceof HTMLElement && ref.current?.contains(field)) field.blur();
+      setOpen(false);
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);

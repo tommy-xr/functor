@@ -69,7 +69,7 @@ async function gameFirst(browser, width, height) {
     await expect(page.locator(".drawer-opening"), "slid in").toHaveCount(0);
     // A menu opened over it closes first, though nothing in it has the focus; ⌘Esc closes neither.
     await setup.click();
-    const scope = page.getByRole("dialog", { name: "Instruction scope" });
+    const scope = page.getByRole("dialog", { name: "Setup" });
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press("Meta+Escape");
     await expect(scope).toBeVisible();
@@ -167,10 +167,10 @@ async function gameFirst(browser, width, height) {
 
     // Setup is taller than a small window: inside it, scrolling.
     await setup.click();
-    await inWindow(page, page.getByRole("dialog", { name: "Instruction scope" }));
+    await inWindow(page, page.getByRole("dialog", { name: "Setup" }));
     await shot(page, `gamefirst-setup-${width}`);
     // It grows while open (a refused path's reason): still inside.
-    const setupPanel = page.getByRole("dialog", { name: "Instruction scope" });
+    const setupPanel = page.getByRole("dialog", { name: "Setup" });
     await setupPanel.evaluate((el) => el.append(Object.assign(document.createElement("div"), { style: "height: 900px; flex: none" })));
     await expect.poll(() => setupPanel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     await inWindow(page, setupPanel);
@@ -206,7 +206,7 @@ async function gameFirst(browser, width, height) {
     await page.keyboard.press("Escape");
     // Scrolled down to the message box, the title bar is off the top.
     await setup.click();
-    await inWindow(page, page.getByRole("dialog", { name: "Instruction scope" }));
+    await inWindow(page, page.getByRole("dialog", { name: "Setup" }));
     expect(errors, "console errors").toEqual([]);
     console.log(`ok: game first at ${width}×${height}`);
   } finally {
