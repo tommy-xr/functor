@@ -504,6 +504,7 @@ impl Driver {
                 project,
                 baseline,
                 tree,
+                surface,
             } => match self.git.clone() {
                 Some(git) => self.evidence.take(crate::evidence::Job {
                     task,
@@ -512,6 +513,7 @@ impl Driver {
                     project,
                     baseline,
                     tree,
+                    surface,
                 }),
                 None => {
                     let reason = "changes are tracked only in a git repository".to_string();
@@ -1337,7 +1339,8 @@ fn transport_request(call: &TransportCall) -> (&'static str, String) {
         // `cancel` pauses at the current time; `set` would need it read first.
         // The bar's pauses are the user's (`clock.paused_by`).
         TransportCall::Pause => time(serde_json::json!({"type": "cancel", "by": "user"})),
-        TransportCall::Resume => time(serde_json::json!({"type": "resume"})),
+        // `Timeline::call` answers a LetGo with a Resume or nothing.
+        TransportCall::Resume | TransportCall::LetGo { .. } => time(serde_json::json!({"type": "resume"})),
         // One step of the web timeline's 60 Hz.
         TransportCall::Step => {
             time(serde_json::json!({"type": "advance", "dts": 1.0 / 60.0, "by": "user"}))

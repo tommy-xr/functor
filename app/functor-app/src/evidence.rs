@@ -90,6 +90,8 @@ pub struct Job {
     pub project: String,
     pub baseline: String,
     pub tree: String,
+    /// The size of the user's game, for captures that line up with it.
+    pub surface: Option<[u32; 2]>,
 }
 
 /// Takes captures one job at a time, off the core loop; a job for a task
@@ -228,7 +230,7 @@ async fn pair(
     ] {
         let dir = work.0.join(name);
         materialize(job, tree, &dir).await?;
-        let side = replay(functor, &dir, (&log, &kept.log), moment, check)
+        let side = replay(functor, &dir, (&log, &kept.log), moment, check, job.surface)
             .await
             .map_err(|e| {
                 format!(
@@ -286,13 +288,14 @@ struct Side {
 /// Replays `log` (`steps` long) in a hidden session of the project at
 /// `dir`, shows `frame` and captures it with the predicted path drawn. With
 /// `check`, the game's state there must be that one: the replay reproduced
-/// the run.
+/// the run. The capture is of `surface`'s size, or the session's own without one.
 async fn replay(
     functor: &Path,
     dir: &Path,
     (log, recorded): (&Path, &Value),
     (frame, steps): (u64, u64),
     check: Option<&Value>,
+    surface: Option<[u32; 2]>,
 ) -> Result<Side, String> {
     // No sockets: their traffic stays in the session (`embedder`), unsent.
     let mut child = tokio::process::Command::new(functor)
@@ -385,6 +388,10 @@ async fn replay(
                 .into(),
         );
     }
+    if let Some([width, height]) = surface.map(capture_size) {
+        let size = json!({ "width": width, "height": height }).to_string();
+        request(&url, "POST", "/surface", &[], &size).await?;
+    }
     let scene = json_of(&request(&url, "GET", "/scene", &[], "").await?)?;
     request(
         &url,
@@ -399,6 +406,13 @@ async fn replay(
         png,
         camera: scene["camera"].clone(),
     })
+}
+
+/// `surface`, smaller in its shape where `/surface` would refuse it: a side
+/// outside 64–4096.
+fn capture_size(surface: [u32; 2]) -> [u32; 2] {
+    let scale = (4096.0 / f64::from(surface[0].max(surface[1]))).min(1.0);
+    surface.map(|side| ((f64::from(side) * scale).round() as u32).clamp(64, 4096))
 }
 
 /// A temporary directory, removed when dropped.
@@ -424,6 +438,13 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captures_take_the_games_size_or_its_shape_when_too_large() {
+        assert_eq!(capture_size([1440, 861]), [1440, 861]);
+        assert_eq!(capture_size([5120, 1440]), [4096, 1152]);
+        assert_eq!(capture_size([5120, 40]), [4096, 64]);
+    }
 
     #[test]
     fn only_its_own_names_are_captures() {
