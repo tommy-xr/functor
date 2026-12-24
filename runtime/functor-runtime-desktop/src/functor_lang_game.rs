@@ -50,6 +50,7 @@ use functor_runtime_common::functor_lang_producer::{
 use functor_runtime_common::inspector::{build_trace_doc, inspector_sources, InspectorSource};
 use functor_runtime_common::physics;
 use functor_runtime_common::runtime_settings::{GameConfig, GameSettings};
+use functor_runtime_common::source_pick::{self, Drawn, Pointer};
 use functor_runtime_common::timetravel::{Arrival, Entry, SceneRecorder};
 use functor_runtime_common::ui::View;
 use functor_runtime_common::webview::HtmlNode;
@@ -205,6 +206,9 @@ pub struct FunctorLangGame {
     /// The last successfully drawn frame, kept so a bad draw shows the last
     /// good picture instead of a blank.
     last_frame: Frame,
+    /// What `last_frame` was drawn from, for [`Game::pick_source`]. `None`
+    /// once a reload, reset, seek or rewind replaced it.
+    last_draw: Option<Drawn>,
     /// Per-frame error reporting (dedupe + stderr sink + project-span
     /// rendering) — shared with the web producer (`functor_lang_producer::Reporter`).
     reporter: Reporter,
@@ -711,6 +715,7 @@ impl FunctorLangGame {
             asset_progress: None,
             delivered_asset_progress: None,
             last_frame: empty_frame(),
+            last_draw: None,
             reporter: Reporter::new(SpanSource::Project(loaded.sources), report_to_stderr),
             last_frame_journal: Vec::new(),
             journal_ring: std::collections::VecDeque::new(),
@@ -1145,6 +1150,7 @@ program plays until it lands"
         self.names = loaded.names;
         self.module = loaded.module;
         self.session = loaded.session;
+        self.last_draw = None;
         self.has_input = loaded.has_input;
         self.has_sampled_input = loaded.has_sampled_input;
         self.pending_sampled_input = None;
@@ -1284,6 +1290,7 @@ program plays until it lands"
         self.recorder.set_job_program(job_program);
         self.next.clear();
         self.last_frame = empty_frame();
+        self.last_draw = None;
         self.reporter.reset();
         self.reporter.forget_invariant();
         self.frames = 0;
@@ -1596,6 +1603,7 @@ impl Game for FunctorLangGame {
             // inspector reports the rewound frame with no invocations (PR2).
             self.last_frame_journal.clear();
             self.cached_trace = None;
+            self.last_draw = None;
         }
         result
     }
@@ -1735,6 +1743,7 @@ impl Game for FunctorLangGame {
             // target) — PR2, like `rewind_scene_to`.
             self.last_frame_journal.clear();
             self.cached_trace = None;
+            self.last_draw = None;
         }
         result
     }
@@ -1933,7 +1942,15 @@ impl Game for FunctorLangGame {
         );
         match self.session.call(self.names.draw, args, &mut FunctorHost) {
             Ok(value) => match frame_value(&value) {
-                Some(frame) => self.last_frame = frame.clone(),
+                Some(frame) => {
+                    self.last_frame = frame.clone();
+                    self.last_draw = Some(Drawn {
+                        model: self.model.clone(),
+                        tts,
+                        alpha,
+                        frame: self.recorder.shown_frame(),
+                    });
+                }
                 None => self.reporter.report_once(format!(
                     "[functor-lang] {} must return Frame.create(camera, scene), got {}",
                     self.names.draw,
@@ -2115,6 +2132,20 @@ impl Game for FunctorLangGame {
 
     fn settle_invariant(&mut self) {
         self.reporter.settle_invariant_shown(&self.recorder);
+    }
+
+    fn pick_source(
+        &mut self,
+        pointer: Pointer,
+    ) -> Result<functor_runtime_common::debug_protocol::Pick, String> {
+        source_pick::pick_drawn(
+            self.last_draw.as_ref(),
+            &self.module,
+            &self.session,
+            self.names.draw,
+            self.reporter.source().project(),
+            pointer,
+        )
     }
 
     /// The paused-inspector trace (visual-debugger PR2). When NOT paused, a
@@ -3071,6 +3102,60 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         let model = game.state_debug();
         assert!(model.contains("speed"), "{model}");
         assert!(!model.contains("n:"), "{model}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pick replays the drawn model, not the live one, and is refused from a
+    /// reload, reset, seek or rewind until the next draw.
+    #[test]
+    fn a_pick_reads_the_last_draw() {
+        use functor_runtime_common::TrackingPose;
+        // The cube is ahead of the controller only at n = 2.
+        const GAME: &str = "let init = { n: 0.0 }\n\
+             let tick = (m, dt, tts) => { m with n: m.n + 1.0 }\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),\n\
+             Scene.cube() |> Scene.translate(Vec3.make((m.n - 2.0) * 50.0, 0.0, 0.0)))\n";
+        let dir = std::env::temp_dir().join(format!("functor-lang-game-test-{}-pick", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp project dir");
+        let entry = dir.join("game.fun");
+        std::fs::write(&entry, GAME).expect("write game");
+        let mut game = FunctorLangGame::create(entry.to_str().expect("utf-8 path"));
+        let time = FrameTime { tts: 0.0, dts: 0.016 };
+        let pointer = Pointer::Controller {
+            aim: TrackingPose::IDENTITY,
+            head: TrackingPose::IDENTITY,
+            feed_composited: false,
+        };
+        let line = |game: &mut FunctorLangGame| {
+            let source = game.pick_source(pointer)?.source.unwrap();
+            Ok::<_, String>(source["hit"]["source"]["line"].as_u64())
+        };
+        let refused = |game: &mut FunctorLangGame| {
+            assert!(line(game).unwrap_err().contains("nothing drawn"));
+            game.render(FrameTime { tts: 0.0, dts: 0.016 });
+            line(game).unwrap();
+        };
+        refused(&mut game);
+
+        game.tick(time.clone());
+        game.tick(time.clone());
+        game.render(time.clone());
+        game.tick(time.clone());
+        let live = game.state_json();
+        assert_eq!(line(&mut game), Ok(Some(4)));
+        assert_eq!(game.state_json(), live);
+
+        let first = game.recorder.scene_frame_range().expect("recorded frames").0;
+        game.seek_scene_to(first).expect("seeks");
+        refused(&mut game);
+        game.rewind_scene_to(first).expect("rewinds");
+        refused(&mut game);
+        game.reload_source(&GAME.replace("cube", "sphere")).expect("reloads");
+        refused(&mut game);
+        game.reset().expect("resets");
+        refused(&mut game);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -719,28 +719,46 @@ export type Pick = {
  */
 frame: number, 
 /**
- * `None` where nothing wrote depth: sky, 2D, a translucent surface.
+ * `None` where nothing wrote depth: sky, 2D, a translucent surface. A
+ * controller hits geometry, translucent or not.
  */
-hit: PickHit | null, };
+hit: PickHit | null, 
+/**
+ * For a controller, the `.fun` code that drew it: [`crate::source_pick::pick_json`].
+ */
+source?: unknown, };
 
 /**
- * A point of the rendered picture, sent through `POST /pick`: 0..1 from its
- * top left, so a scaled `/stream` or `/capture` needs no pixel sizes.
+ * What to point with, sent through `POST /pick`: a point where there is one
+ * picture, or a controller.
  */
-export type PickCommand = { x: number, y: number, };
+export type PickCommand = PickPoint | PickHand;
+
+/**
+ * Along a controller's aim (real, emulated or injected): the latest sample, which can be newer
+ * than the last step's `sampledInput`.
+ */
+export type PickHand = { hand: HapticHand, };
 
 /**
  * The surface drawn at a picked point, in world space.
  */
 export type PickHit = { position: [number, number, number], 
 /**
- * Unit, facing the viewer. `None` when no neighbouring pixel shows a surface.
+ * Unit, facing the viewer. `None` when no neighbouring pixel shows a
+ * surface, and for a controller.
  */
 normal: [number, number, number] | null, 
 /**
- * From the view's eye.
+ * From the view's eye, or the controller.
  */
 distance: number, };
+
+/**
+ * A point of the rendered picture: 0..1 from its top left, so a scaled
+ * `/stream` or `/capture` needs no pixel sizes.
+ */
+export type PickPoint = { x: number, y: number, };
 
 /**
  * `GET /state`'s `pointer` (v45): whether the game takes the mouse captured

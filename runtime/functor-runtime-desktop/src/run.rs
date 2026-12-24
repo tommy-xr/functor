@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use functor_runtime_common::asset::AssetCache;
+use functor_runtime_common::debug_protocol::{PickCommand, PickHand};
 use functor_runtime_common::net::DeliveredEvent;
+use functor_runtime_common::source_pick::Pointer;
 use functor_runtime_common::viewer::{camera_frustum_lines, DebugCamera, DebugPresentation};
 use functor_runtime_common::{
     Frame, FrameTime, GameClock, InputEdges, InputSnapshot, MouseButtons, MouseSnapshot,
@@ -1421,6 +1423,10 @@ fn dispatch_net_ws(
     }
 }
 
+/// `POST /pick` with a hand, when nothing stands in for the controllers.
+const NO_CONTROLLERS: &str = "no controllers: start with --emulate-xr, or inject one: \
+POST /input {\"type\":\"xr\",\"right\":{\"aim\":{\"position\":[0,0,0]}}}";
+
 /// Refusal both embedder-transport endpoints answer under the default socket
 /// transport. Draining there would steal the real dispatcher's commands and
 /// delivering there would inject events no peer sent — so this is a 409, not a
@@ -1771,10 +1777,22 @@ fn service_debug_request(
             ));
         }
         // The windowed loop answers this itself (from the frame it draws).
-        debug_server::DebugRequest::Pick(_, resp) => {
+        debug_server::DebugRequest::Pick(PickCommand::Point(_), resp) => {
             let _ = resp.send(Err(
                 "no rendered view to pick in; run with --hidden instead of --headless".to_string(),
             ));
+        }
+        debug_server::DebugRequest::Pick(PickCommand::Hand(PickHand { hand }), resp) => {
+            let pick = state_input.xr.ok_or(NO_CONTROLLERS.to_string()).and_then(|mut xr| {
+                // As in `view_camera`: only a floor-locked game's view has the
+                // head, so only its billboards turn to it.
+                if !sim.caps().xr_floor_locked {
+                    xr.head = None;
+                }
+                let pointer = Pointer::from_hand(&xr, hand, false)?;
+                sim.call(move |g| g.pick_source(pointer))
+            });
+            let _ = resp.send(pick);
         }
         // The windowed loop answers this itself (it holds the window).
         debug_server::DebugRequest::Surface(_, resp) => {
@@ -2816,7 +2834,7 @@ Escape releases while captured"
         let mut stream_tap: Option<FrameTapOwner> = None;
         // `POST /pick`s the next frame answers.
         let mut picks: Vec<(
-            functor_runtime_common::debug_protocol::PickCommand,
+            functor_runtime_common::debug_protocol::PickPoint,
             std::sync::mpsc::Sender<Result<functor_runtime_common::debug_protocol::Pick, String>>,
         )> = Vec::new();
         // Whether the producer was last told it is watched (`set_watched`):
@@ -4315,6 +4333,7 @@ Escape again to quit"
                 let _ = resp.send(hit.map(|hit| functor_runtime_common::debug_protocol::Pick {
                     frame: snapshot.state_frame(),
                     hit,
+                    source: None,
                 }));
             }
             if !args.stereo_sbs && !debug_lines.is_empty() {
@@ -4801,7 +4820,7 @@ Escape again to quit"
                             }
                             // `POST /pick`: overlays have drawn over this
                             // frame's depth, so the next frame answers.
-                            debug_server::DebugRequest::Pick(command, resp) => {
+                            debug_server::DebugRequest::Pick(PickCommand::Point(command), resp) => {
                                 let inside = |v: f32| (0.0..=1.0).contains(&v);
                                 if args.stereo_sbs || args.composite_demo != CompositeDemoArg::Off {
                                     let _ = resp.send(Err("no single rendered view to pick in".to_string()));

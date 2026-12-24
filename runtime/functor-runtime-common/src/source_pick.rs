@@ -22,16 +22,20 @@ use cgmath::{
 use functor_lang::ir::Module;
 use functor_lang::project::SourceMap;
 use functor_lang::{EnteredCall, Host, HostReturn, RunError, Session, Span, Value};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::anim::{default_skinning_transforms, rig_skinning_transforms, AnimExpr};
 use crate::animation::Animation;
 use crate::asset::gltf_externals;
 use crate::asset::pipelines::{HeightmapData, ModelPipeline};
+use crate::debug_protocol::{Pick, PickHit};
 use crate::functor_lang_prelude::{
     frame_value, physics_scene_value, restore_ui_handlers, take_ui_handlers, without_memos,
     FunctorHost, FunctorLangFrame, FunctorLangScene, PrimingScope,
 };
+use crate::functor_lang_producer::draw_args;
+use crate::haptics::Hand;
 use crate::model::{Model, Skeleton};
 use crate::physics::{SteppedPhysics, DEFAULT_WORLD};
 use crate::render::VertexPositionTextureSkinned;
@@ -42,7 +46,7 @@ use crate::scene3d::{
 use crate::terrain::{hydrated_heightmap, TerrainDescription};
 use crate::texture::digesting;
 use crate::timetravel::fnv1a;
-use crate::{Camera, Frame, TrackingPose, WorldRay};
+use crate::{Camera, Frame, TrackingPose, WorldRay, XrInputSnapshot};
 
 /// One running function: where it was called, and from which call.
 struct CallFrame {
@@ -533,7 +537,9 @@ impl<'a> Walk<'a> {
         // decode the file.
         let decode = || {
             let bytes = read_now(&terrain.heightmap)?;
-            Some(Arc::new(HeightmapData::decode(&bytes)))
+            // As for a model: a bad file must not take the game down.
+            let heights = std::panic::catch_unwind(|| HeightmapData::decode(&bytes));
+            Some(Arc::new(heights.ok()?))
         };
         let Some(heights) = hydrated_heightmap(&terrain.source()).or_else(|| {
             let heightmaps = &mut self.heightmaps;
@@ -709,11 +715,13 @@ fn address<L>(leaf: &L) -> (*const (), *const ()) {
 /// download. A click neither waits for a transfer nor starts one.
 #[cfg(not(target_arch = "wasm32"))]
 fn read_now(path: &str) -> Option<Vec<u8>> {
-    use crate::io::{is_remote_path, read_local_asset, remote_cached};
-    match is_remote_path(path) {
-        true => remote_cached(path),
-        false => read_local_asset(path, crate::storage::project_reader().as_deref()).ok(),
+    if crate::io::is_remote_path(path) {
+        return crate::io::remote_cached(path);
     }
+    std::fs::read(path).ok().or_else(|| {
+        crate::debug_protocol::validate_project_asset_path(path).ok()?;
+        Some(crate::storage::project_reader()?.peek(path)?.to_vec())
+    })
 }
 
 /// A browser has none at hand.
@@ -916,7 +924,7 @@ fn triangle(o: Vector3<f64>, d: Vector3<f64>, [a, b, c]: [Vector3<f64>; 3]) -> O
 pub enum Pointer {
     /// A surface point: top-left origin, `size` in the same units.
     Screen { at: (f32, f32), size: (f32, f32) },
-    /// A headset's controller: its `aim` and the `head`, relative to the
+    /// A controller: its `aim` and the `head`, relative to the
     /// reference the frame was rendered with. `Input.snapshot`'s are, unless
     /// that reference moved since the sample. A hand or tool
     /// the game draws there can be the `hit`, with the target in `behind`.
@@ -926,6 +934,73 @@ pub enum Pointer {
         /// The camera feed is showing, so a stand-in room isn't drawn.
         feed_composited: bool,
     },
+}
+
+impl Pointer {
+    /// A tracked hand's aim in `xr`, or why there is none.
+    pub fn from_hand(
+        xr: &XrInputSnapshot,
+        hand: Hand,
+        feed_composited: bool,
+    ) -> Result<Pointer, String> {
+        let (name, controller) = match hand {
+            Hand::Left => ("left", &xr.left),
+            Hand::Right => ("right", &xr.right),
+        };
+        let aim = controller
+            .aim
+            .ok_or_else(|| format!("the {name} controller isn't tracked"))?;
+        Ok(Pointer::Controller {
+            aim,
+            head: xr.head.unwrap_or(TrackingPose::IDENTITY),
+            feed_composited,
+        })
+    }
+}
+
+/// What a frame was drawn from: what comes after it may change the live model.
+pub struct Drawn {
+    pub model: Value,
+    pub tts: f64,
+    pub alpha: f32,
+    /// The state frame it showed.
+    pub frame: u64,
+}
+
+/// `POST /pick`'s answer: what `pointer` is on in the `drawn` frame of the
+/// running program.
+pub fn pick_drawn(
+    drawn: Option<&Drawn>,
+    module: &Module,
+    session: &Session,
+    draw: &str,
+    sources: Option<&SourceMap>,
+    pointer: Pointer,
+) -> Result<Pick, String> {
+    let (drawn, sources) = drawn.zip(sources).ok_or("nothing drawn since the last load, reset, seek or rewind")?;
+    let args = draw_args(session, draw, drawn.model.clone(), drawn.tts, drawn.alpha);
+    let tagged = tagged_frame(module, session, draw, args)
+        .map_err(|error| format!("{draw}: {}", error.message))?;
+    pick_answer(drawn.frame, pick_json(&tagged, module, sources, pointer, drawn.tts as f32))
+}
+
+/// `POST /pick`'s answer from [`pick_json`]'s.
+fn pick_answer(frame: u64, source: serde_json::Value) -> Result<Pick, String> {
+    if let Some(error) = source["error"].as_str() {
+        return Err(error.to_string());
+    }
+    let hit = &source["hit"];
+    let position = <[f32; 3]>::deserialize(&hit["position"]).ok();
+    let hit = position.zip(hit["distance"].as_f64()).map(|(position, distance)| PickHit {
+        position,
+        normal: None,
+        distance: distance as f32,
+    });
+    Ok(Pick {
+        frame,
+        hit,
+        source: Some(source),
+    })
 }
 
 /// What a pointer is on, as JSON: `hit` (nearest, or null), `behind` (what it
