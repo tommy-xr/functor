@@ -523,7 +523,7 @@ that shouldn't be there, used sparingly: boot prints that go up a wall and over
 the ceiling, and gashes. In the hotel the prints have come further along the
 ceiling each time you get to four; in the mall they stop over the seat kept for
 you; in the door works they go up beside the doors to the lit one at the top. In
-the poolrooms a lamp stands lit in the water, plugged in under it. The food
+the poolrooms a lamp stands lit in the water, its plug lying on the deck. The food
 store's sockets grow with its shelves. `fittings.mjs` makes the print.
 
 `roomFittings.fun` puts them in the offices, houses and towers, from their
