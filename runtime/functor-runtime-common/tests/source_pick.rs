@@ -549,8 +549,13 @@ Sprite.square(Color.rgb(1.0, 0.0, 0.0), 1.0))";
     let out = pick(&project, (400.0, 300.0));
     assert_eq!(out["hit"]["shape"], "square", "{out:#}");
     assert_eq!(out["behind"], json!([]));
-    let out = pick(&single(draw), (400.0, 300.0));
-    assert!(out["error"].is_string(), "{out:#}");
+    // Nothing to hit without one, nor anywhere off the surface.
+    for out in [
+        pick(&single(draw), (400.0, 300.0)),
+        pick(&project, (-1.0, 300.0)),
+    ] {
+        assert!(out["error"].is_string(), "{out:#}");
+    }
 }
 
 /// `draw` reads the live world, which the replay reads again, unstepped.

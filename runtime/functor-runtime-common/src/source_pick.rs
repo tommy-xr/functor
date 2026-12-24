@@ -1079,29 +1079,25 @@ pub fn pick_json(
 ) -> serde_json::Value {
     let authored: &Camera = &tagged.frame.camera;
     let miss = |error: &str| json!({ "hit": null, "error": error });
-    let (camera, from, ray, near, far, feed_composited) = match pointer {
+    // `ray`, with its near and far, is `None` where only 2D layers can be hit.
+    let (camera, from, ray, feed_composited) = match pointer {
         Pointer::Screen { at, size } => {
-            let (ray, near, far) = match authored.to_world_ray(at.0, at.1, size.0, size.1) {
-                Some(ray) => {
-                    // The clip planes are depths along the gaze, not along this ray.
-                    let gaze =
-                        (Vector3::from(authored.target) - Vector3::from(authored.eye)).normalize();
-                    let direction = Vector3::from(ray.direction).cast::<f64>().expect("finite");
-                    let slant = gaze.cast::<f64>().expect("finite").dot(direction);
-                    let (near, far) = (authored.near as f64 / slant, authored.far as f64 / slant);
-                    (ray, near, far)
-                }
-                None if tagged.frame.sprite_layers.is_empty() => {
-                    return miss("the point is outside the surface, or the camera is degenerate");
-                }
-                // The 2D layers still draw, by their own cameras: an empty range
-                // hits nothing in the scene under them.
-                None => {
-                    let (origin, direction) = ([0.0; 3], [0.0, 0.0, 1.0]);
-                    (WorldRay { origin, direction }, 0.0, -1.0)
-                }
-            };
-            (authored.clone(), authored.eye, ray, near, far, false)
+            if !((0.0..size.0).contains(&at.0) && (0.0..size.1).contains(&at.1)) {
+                return miss("the point is outside the surface");
+            }
+            let ray = authored.to_world_ray(at.0, at.1, size.0, size.1).map(|ray| {
+                // The clip planes are depths along the gaze, not along this ray.
+                let gaze =
+                    (Vector3::from(authored.target) - Vector3::from(authored.eye)).normalize();
+                let direction = Vector3::from(ray.direction).cast::<f64>().expect("finite");
+                let slant = gaze.cast::<f64>().expect("finite").dot(direction);
+                (ray, authored.near as f64 / slant, authored.far as f64 / slant)
+            });
+            // The 2D layers draw by their own cameras.
+            if ray.is_none() && tagged.frame.sprite_layers.is_empty() {
+                return miss("the camera is degenerate");
+            }
+            (authored.clone(), authored.eye, ray, false)
         }
         Pointer::Controller {
             aim,
@@ -1122,23 +1118,17 @@ pub fn pick_json(
             // Billboards turn to the head. The clip planes are the eyes', so they
             // don't bound what a hand points at.
             let viewer = authored.compose_tracked_view(rig, head);
-            (
-                viewer,
-                hand.position,
-                ray,
-                0.0,
-                f64::INFINITY,
-                feed_composited,
-            )
+            let ray = Some((ray, 0.0, f64::INFINITY));
+            (viewer, hand.position, ray, feed_composited)
         }
     };
     let mut walk = Walk {
         tags: &tagged.tags,
         view: camera.view_matrix(),
-        origin: Point3::from(ray.origin).cast::<f64>().expect("finite"),
-        direction: Vector3::from(ray.direction).cast::<f64>().expect("finite"),
-        near,
-        far,
+        origin: Point3::new(0.0, 0.0, 0.0),
+        direction: Vector3::zero(),
+        near: 0.0,
+        far: f64::INFINITY,
         tts,
         path: Vec::new(),
         facing: false,
@@ -1150,14 +1140,20 @@ pub fn pick_json(
         models: HashMap::new(),
         heightmaps: HashMap::new(),
     };
-    // The room first, as drawn: it keeps what it ties.
-    if let Some(room) = tagged.frame.drawn_stand_in_room(feed_composited) {
-        walk.node(room, &Matrix4::identity());
+    if let Some((ray, near, far)) = ray {
+        walk.origin = Point3::from(ray.origin).cast::<f64>().expect("finite");
+        walk.direction = Vector3::from(ray.direction).cast::<f64>().expect("finite");
+        (walk.near, walk.far) = (near, far);
+        // The room first, as drawn: it keeps what it ties.
+        if let Some(room) = tagged.frame.drawn_stand_in_room(feed_composited) {
+            walk.node(room, &Matrix4::identity());
+        }
+        walk.node(&tagged.frame.scene, &Matrix4::identity());
     }
-    walk.node(&tagged.frame.scene, &Matrix4::identity());
     walk.hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     // Farthest first, so what draws over the rest goes on the end.
-    let mut hits: Vec<_> = walk.hits.drain(..).rev().collect();
+    let mut hits = std::mem::take(&mut walk.hits);
+    hits.reverse();
     // 2D layers draw over the scene, each in list order with no depth: the
     // last one drawn is on top. They lie on the surface, out of a hand's reach.
     for (i, layer) in tagged.frame.sprite_layers.iter().enumerate() {
