@@ -433,8 +433,8 @@ impl Runner {
         }
     }
 
-    /// Starts `spec`; `input` is what was collected of the game's input.
-    pub fn start(&mut self, spec: RunSpec, input: Input) {
+    /// Starts `spec`; `input` is what was collected of the game's input, if anything was.
+    pub fn start(&mut self, spec: RunSpec, input: Option<Input>) {
         self.live.retain(|_, live| !live.task.is_finished());
         let (cancel, cancelled) = oneshot::channel();
         let run = spec.run;
@@ -444,7 +444,8 @@ impl Runner {
         let moment = crate::store::moment_file(&self.home, &spec.dir, spec.task);
         let task = tokio::spawn(run_task(
             spec,
-            (moment, input),
+            moment,
+            input,
             self.cli.path(),
             self.agents.clone(),
             self.git.clone(),
@@ -494,7 +495,8 @@ impl Runner {
 #[allow(clippy::too_many_arguments)]
 async fn run_task(
     spec: RunSpec,
-    (moment, input): (PathBuf, Input),
+    moment: PathBuf,
+    input: Option<Input>,
     functor: Found,
     agents: Agents,
     git: Option<Arc<Git>>,
@@ -519,7 +521,7 @@ async fn run_task(
         let moment = async {
             match (&spec.attach, spec.moment) {
                 (_, false) => None,
-                (Some(url), true) => Some(crate::evidence::take_moment(url, &input, &moment).await),
+                (Some(url), true) => Some(crate::evidence::take_moment(url, input, &moment).await),
                 (None, true) => Some(functor_app_core::evidence::Moment::Missing {
                     reason: "the game was not running when the task started".to_string(),
                 }),
@@ -1510,7 +1512,7 @@ mod tests {
             ),
             scope: Default::default(),
         };
-        runner.start(spec, Input::default());
+        runner.start(spec, None);
         let pid = loop {
             if let Ok(text) = std::fs::read_to_string(&pid_file) {
                 break text.trim().parse::<u32>().unwrap();

@@ -443,7 +443,7 @@ impl Driver {
             }
             Command::StartRun(spec) => {
                 let recorder = self.live.as_ref().and_then(|l| l.recorder.as_ref());
-                self.runs.start(*spec, recorder.map(Recorder::input).unwrap_or_default());
+                self.runs.start(*spec, recorder.map(Recorder::input));
             }
             Command::StopRun { task, run } => self.runs.stop(task, run).await,
             Command::StartReview(spec) => self.runs.start_review(*spec),

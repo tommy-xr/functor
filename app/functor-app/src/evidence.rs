@@ -17,7 +17,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::changes::Git;
 use crate::cli::Cli;
-use crate::scenes::Input;
+use crate::scenes::{input_to, Input, MISSED};
 use crate::session::{poll_state, request, request_bytes};
 
 /// The most one pair of captures may take: replaying the longest run kept
@@ -37,26 +37,29 @@ struct Kept {
 
 /// Reads the game's moment from the session at `debug_url` and keeps it as
 /// `file`: what both paths replay. `input` is what was collected of its
-/// input; empty, only what the game still holds. Only reads the session.
-pub async fn take_moment(debug_url: &str, input: &Input, file: &Path) -> Moment {
+/// input: none for a headset's, whose own window is all there is. Only reads
+/// the session.
+pub async fn take_moment(debug_url: &str, input: Option<Input>, file: &Path) -> Moment {
     let missing = |reason: String| Moment::Missing { reason };
-    let read = async {
-        let state: Value = json_of(&request(debug_url, "GET", "/state", &[], "").await?)?;
-        Ok::<_, String>(state)
-    };
-    let state = match read.await {
+    let read = request(debug_url, "GET", "/state", &[], "").await;
+    let state = match read.and_then(|state| json_of(&state)) {
         Ok(state) => state,
         Err(e) => return missing(format!("the game could not be read ({e})")),
     };
     if made_requests(&state) {
         return missing("the game made network requests, which a replay would send again".into());
     }
-    let log = match crate::scenes::input_to(input, debug_url, &state, None).await {
+    // What the user rewound past is part of the run.
+    let steps = state["clock"]["recorded"]["newest"].as_u64().unwrap_or(0);
+    let headset = input.is_none();
+    let log = match input_to(&input.unwrap_or_default(), debug_url, &state, steps).await {
         Ok(log) => json!(log),
+        Err(reason) if headset && reason == MISSED => {
+            return missing("a game on a headset keeps only its last 15 s of input".into())
+        }
         Err(reason) => return missing(reason),
     };
     let frame = state["frame"].as_u64().unwrap_or(0);
-    let steps = log["newest"].as_u64().unwrap_or(0);
     let kept = Kept {
         frame,
         model: state["model"].clone(),
@@ -402,11 +405,12 @@ async fn replay(
 /// Whether the steps the `replayed` game still holds (its last 15 s) were
 /// given what `recorded`, the whole run, has for them.
 fn same_input(replayed: &Value, recorded: &Value) -> bool {
-    let steps = |log: &Value| log["steps"].as_array().cloned().unwrap_or_default();
+    fn steps(log: &Value) -> Vec<(Option<u64>, &Value)> {
+        let steps = log["steps"].as_array().into_iter().flatten();
+        steps.map(|s| (s["frame"].as_u64(), &s["input"])).collect()
+    }
     let (held, all) = (steps(replayed), steps(recorded));
-    let from = all.len().checked_sub(held.len());
-    let given = |steps: &[Value]| steps.iter().map(|s| s["input"].clone()).collect::<Vec<_>>();
-    from.is_some_and(|from| given(&held) == given(&all[from..]))
+    held.is_empty() == all.is_empty() && all.ends_with(&held)
 }
 
 /// `surface`, smaller in its shape where `/surface` would refuse it: a side
@@ -449,12 +453,17 @@ mod tests {
 
     #[test]
     fn a_long_replay_is_checked_by_the_steps_it_still_holds() {
-        let log = |keys: &[&str]| json!({"steps": keys.iter().map(|k| json!({"input": k})).collect::<Vec<_>>()});
+        let log = |keys: &[&str]| {
+            let steps = keys.iter().map(|k| json!({"frame": k.as_bytes()[0], "input": k}));
+            json!({"steps": steps.collect::<Vec<_>>()})
+        };
         let run = log(&["a", "b", "c"]);
         assert!(same_input(&run, &run));
         assert!(same_input(&log(&["b", "c"]), &run));
         assert!(!same_input(&log(&["a", "b"]), &run));
         assert!(!same_input(&run, &log(&["b", "c"])));
+        assert!(!same_input(&log(&[]), &run));
+        assert!(same_input(&log(&[]), &log(&[])));
     }
 
     #[test]

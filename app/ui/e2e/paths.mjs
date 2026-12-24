@@ -77,11 +77,16 @@ async function advance(url, frames) {
  * The same run every time: Right held from step 1, a jump on step 11
  * (short of the edge) that falls in at 8.0, Right let go on step 112, long
  * after a 16.0 jump lands; then back to frame 5, before the jump. All of it
- * after `idle` steps of nothing.
+ * after `idle` steps, moved a little at the start of them.
  */
 async function play(url, idle) {
   const key = (key, down) => post(url, "/input", { type: "key", key, down });
-  if (idle) await advance(url, idle);
+  if (idle) {
+    await key("Right", true);
+    await advance(url, 15);
+    await key("Right", false);
+    await advance(url, idle - 15);
+  }
   await key("Right", true);
   await advance(url, 10);
   await key("Up", true);

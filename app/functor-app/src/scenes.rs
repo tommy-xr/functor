@@ -35,6 +35,7 @@ struct Step {
     frame: u64,
     tts: f32,
     dts: f32,
+    #[serde(default)]
     events: Vec<Value>,
     /// What `sampledInput` was given (the window's size and gamepad included),
     /// as text; none for a game without it.
@@ -54,6 +55,9 @@ pub struct Log {
 
 /// A session's recording, shared with whoever saves from it.
 pub type Input = Arc<Mutex<Recording>>;
+
+/// Why a run with a gap cannot be replayed.
+pub const MISSED: &str = "some of the input that led there was missed";
 
 /// The game's steps from its first, with none missing.
 #[derive(Default)]
@@ -104,9 +108,9 @@ impl Recording {
     fn upto(&self, frame: u64) -> Result<Vec<Step>, String> {
         let Some(steps) = self.steps.get(..frame as usize) else {
             return Err(if self.steps.len() == MAX_STEPS {
-                "only the first 5 minutes of a game are kept: restart it and play to the moment"
+                "only the first 5 minutes of a game are kept"
             } else {
-                "some of the input that led here was missed: restart the game and play to the moment"
+                MISSED
             }
             .into());
         };
@@ -130,22 +134,21 @@ async fn read_log(url: &str, from: u64) -> Result<Log, String> {
     serde_json::from_str(&body).map_err(|e| format!("GET /input-log: {e}"))
 }
 
-/// The input of the game at `url` from its first step to `frame`, or to its
-/// newest without one, as a replay takes it. `state` is the game's
-/// (`GET /state`), read just before.
-pub async fn input_to(input: &Input, url: &str, state: &Value, frame: Option<u64>) -> Result<Log, String> {
+/// The input of the game at `url` from its first step to `frame`, as a replay
+/// takes it, or why there is none. `state` is the game's (`GET /state`), read
+/// just before.
+pub async fn input_to(input: &Input, url: &str, state: &Value, frame: u64) -> Result<Log, String> {
     let mut recording = input.lock().await;
-    recording.read(url).await?;
+    recording.read(url).await.map_err(|e| format!("the game could not be read ({e})"))?;
     if state["clock"]["generation"].as_u64() != recording.generation {
-        return Err("the game went back in time as it was saved: try again".into());
+        return Err("the game went back in time as its input was read".into());
     }
-    let newest = frame.unwrap_or(recording.next - 1);
     Ok(Log {
         generation: 0,
         branches: vec![],
         oldest: 1,
-        newest,
-        steps: recording.upto(newest)?,
+        newest: frame,
+        steps: recording.upto(frame)?,
     })
 }
 
@@ -210,7 +213,8 @@ impl Recorder {
             if frame == 0 {
                 return Err("the game has not started: play to the moment first".into());
             }
-            let log = input_to(&recording, &url, &state, Some(frame)).await?;
+            let log = input_to(&recording, &url, &state, frame).await;
+            let log = log.map_err(|e| format!("{e}: restart the game and play to the moment"))?;
             let id = uuid::Uuid::new_v4().simple().to_string();
             let scene = Scene {
                 id,
