@@ -441,7 +441,10 @@ impl Driver {
                     .open(self.home.join("voice.log"));
                 let _ = log.and_then(|mut f| writeln!(f, "{line}"));
             }
-            Command::StartRun(spec) => self.runs.start(*spec),
+            Command::StartRun(spec) => {
+                let recorder = self.live.as_ref().and_then(|l| l.recorder.as_ref());
+                self.runs.start(*spec, recorder.map(Recorder::input));
+            }
             Command::StopRun { task, run } => self.runs.stop(task, run).await,
             Command::StartReview(spec) => self.runs.start_review(*spec),
             Command::StopReview { task, run } => self.runs.stop_review(task, run),

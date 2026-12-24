@@ -35,6 +35,7 @@ struct Step {
     frame: u64,
     tts: f32,
     dts: f32,
+    #[serde(default)]
     events: Vec<Value>,
     /// What `sampledInput` was given (the window's size and gamepad included),
     /// as text; none for a game without it.
@@ -42,7 +43,7 @@ struct Step {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Log {
+pub struct Log {
     generation: u64,
     /// The last step each recent generation shares with the one before it.
     #[serde(default)]
@@ -52,9 +53,15 @@ struct Log {
     steps: Vec<Step>,
 }
 
+/// A session's recording, shared with whoever saves from it.
+pub type Input = Arc<Mutex<Recording>>;
+
+/// Why a run with a gap cannot be replayed.
+pub const MISSED: &str = "some of the input that led there was missed";
+
 /// The game's steps from its first, with none missing.
 #[derive(Default)]
-struct Recording {
+pub struct Recording {
     steps: Vec<Step>,
     generation: Option<u64>,
     /// The next frame to read.
@@ -99,19 +106,21 @@ impl Recording {
 
     /// The steps leading to `frame`, or why they cannot be replayed.
     fn upto(&self, frame: u64) -> Result<Vec<Step>, String> {
-        if frame == 0 {
-            return Err("the game has not started: play to the moment first".into());
-        }
         let Some(steps) = self.steps.get(..frame as usize) else {
             return Err(if self.steps.len() == MAX_STEPS {
-                "only the first 5 minutes of a game can be saved: restart it and play to the moment"
+                "only the first 5 minutes of a game are kept"
             } else {
-                "some of the input that led here was missed: restart the game and play to the moment"
+                MISSED
             }
             .into());
         };
         if steps.iter().any(|s| s.dts != 1.0 / 60.0) {
             return Err("the game was stepped by hand, which can't be replayed".into());
+        }
+        // Its code changed on the way: a replay would give the steps without
+        // it whatever its own window has.
+        if steps.iter().any(|s| s.input.is_some() != steps[0].input.is_some()) {
+            return Err("the game only took sampledInput for part of the run, which can't be replayed".into());
         }
         let replays = |e: &Value| {
             ["Key", "MouseButton", "MouseMove", "MouseWheel"]
@@ -130,9 +139,27 @@ async fn read_log(url: &str, from: u64) -> Result<Log, String> {
     serde_json::from_str(&body).map_err(|e| format!("GET /input-log: {e}"))
 }
 
+/// The input of the game at `url` from its first step to `frame`, as a replay
+/// takes it, or why there is none. `state` is the game's (`GET /state`), read
+/// just before.
+pub async fn input_to(input: &Input, url: &str, state: &Value, frame: u64) -> Result<Log, String> {
+    let mut recording = input.lock().await;
+    recording.read(url).await.map_err(|e| format!("the game could not be read ({e})"))?;
+    if state["clock"]["generation"].as_u64() != recording.generation {
+        return Err("the game went back in time as its input was read".into());
+    }
+    Ok(Log {
+        generation: 0,
+        branches: vec![],
+        oldest: 1,
+        newest: frame,
+        steps: recording.upto(frame)?,
+    })
+}
+
 /// Collects a session's input until dropped.
 pub struct Recorder {
-    recording: Arc<Mutex<Recording>>,
+    recording: Input,
     _task: AbortOnDrop,
 }
 
@@ -140,7 +167,7 @@ impl Recorder {
     /// For session `id` at `url`. With `log`, the scene it is replaying,
     /// reports when it gets there, and carries on from that input.
     pub fn start(id: u64, url: String, log: Option<PathBuf>, events: UnboundedSender<Event>) -> Self {
-        let recording: Arc<Mutex<Recording>> = Arc::default();
+        let recording = Input::default();
         let kept = recording.clone();
         let task = tokio::spawn(async move {
             if let Some(log) = log {
@@ -148,8 +175,10 @@ impl Recorder {
                 let text = std::fs::read_to_string(&log).unwrap_or_default();
                 let steps = serde_json::from_str(&text).map_or(vec![], |log: Log| log.steps);
                 let frame = steps.len() as u64;
-                kept.lock().await.steps = steps;
-                let event = SessionEvent::SceneReached(reach(&url, frame).await);
+                let reached = reach(&url, frame).await;
+                // Only now: read on the way, the game has fewer of them.
+                *kept.lock().await = Recording { steps, ..Default::default() };
+                let event = SessionEvent::SceneReached(reached);
                 let _ = events.send(Event::Session { id, event });
             }
             loop {
@@ -161,6 +190,11 @@ impl Recorder {
             recording,
             _task: AbortOnDrop(task),
         }
+    }
+
+    /// What it has collected, and goes on collecting.
+    pub fn input(&self) -> Input {
+        self.recording.clone()
     }
 
     /// Saves the moment shown as a scene of the project at `dir`.
@@ -183,27 +217,17 @@ impl Recorder {
                 return Err("the game made network requests, which can't be replayed".into());
             }
             let frame = state["frame"].as_u64().unwrap_or(0);
-            let steps = {
-                let mut recording = recording.lock().await;
-                recording.read(&url).await?;
-                if state["clock"]["generation"].as_u64() != recording.generation {
-                    return Err("the game went back in time as it was saved: try again".into());
-                }
-                recording.upto(frame)?
-            };
+            if frame == 0 {
+                return Err("the game has not started: play to the moment first".into());
+            }
+            let log = input_to(&recording, &url, &state, frame).await;
+            let log = log.map_err(|e| format!("{e}: try again, or restart the game and play to the moment"))?;
             let id = uuid::Uuid::new_v4().simple().to_string();
             let scene = Scene {
                 id,
                 name,
                 frame,
                 saved_ms: crate::server::wall_ms(),
-            };
-            let log = Log {
-                generation: 0,
-                branches: vec![],
-                oldest: 1,
-                newest: frame,
-                steps,
             };
             // The scene last: it is listed once that is there.
             let saved = crate::store::save_private(&picture_file(&home, &scene.id), &picture)
@@ -424,7 +448,7 @@ mod tests {
     #[test]
     fn only_a_whole_run_of_replayable_input_is_saved() {
         let mut r = Recording::default();
-        assert!(r.upto(0).is_err());
+        assert_eq!(r.upto(0).unwrap().len(), 0);
         r.take(page(0, 1..=3), true);
         // 4 was missed: up to 3 is still whole.
         r.take(page(0, 5..=8), false);
@@ -435,6 +459,10 @@ mod tests {
         r.steps[1].events = vec![json!({"UiEvent": {"slot": 0, "kind": "Clicked"}})];
         assert!(r.upto(1).is_ok());
         assert!(r.upto(3).unwrap_err().contains("buttons"));
+        r.steps[2].input = Some(RawValue::from_string("{}".into()).unwrap());
+        r.steps[1].events.clear();
+        assert!(r.upto(2).is_ok());
+        assert!(r.upto(3).unwrap_err().contains("sampledInput"));
         r.steps[0].dts = 0.5;
         assert!(r.upto(1).unwrap_err().contains("by hand"));
         r.steps = (1..=MAX_STEPS as u64).map(step).collect();
