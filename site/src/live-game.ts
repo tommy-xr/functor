@@ -117,10 +117,10 @@ export const mountGame = async (
           });
           frame.contentWindow?.postMessage(message, "*");
         }),
-        delayWhile(PUSH_TIMEOUT_MS).then(() => {
-          waiting.delete(id);
-          return { ok: false, message: "The game did not answer." };
-        }),
+        delayWhile(PUSH_TIMEOUT_MS).then(() => ({
+          ok: false,
+          message: "The game did not answer.",
+        })),
       ]);
     },
     show(visible) {

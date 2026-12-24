@@ -328,12 +328,24 @@ const playerFrame = (page) => {
   // Undo takes out the visitor's version of the change too.
   await type("rise: 1.2", "rise: 1.6");
   await page.waitForFunction(() => window.__landing.game().source().includes("rise: 1.6"), null, { timeout: 15000 });
+  await type("rise: 1.6", "rise: ");
+  await page.locator("#oops").waitFor({ timeout: 15000 });
   await log.getByRole("button", { name: "Undo" }).click();
   await box.getByRole("button", { name: "Send" }).waitFor({ timeout: 20000 });
-  check("Undo puts the visitor's own ramp back", (await source()).includes("let ramps = [{ at: -6.0"));
+  check("Undo puts the visitor's own ramp back, even over a mistake",
+    (await source()).includes("let ramps = [{ at: -6.0") && await page.locator("#oops").isHidden());
 
   await box.getByRole("button", { name: "Send" }).click();
   await log.getByRole("button", { name: "Keep it" }).click({ timeout: 40000 });
+  // A mistake elsewhere in the code: Send shows it instead of starting.
+  await type("speed = 5.0", "speed = ");
+  await page.locator("#oops").waitFor({ timeout: 15000 });
+  await page.keyboard.press("Escape");
+  await box.getByRole("button", { name: "Send" }).click();
+  await page.locator("#stage.raised").waitFor({ timeout: 5000 });
+  check("Send lifts code that has a mistake in it", await box.getByRole("button", { name: "Send" }).isVisible());
+  await type("speed = ", "speed = 5.0");
+  await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
   check("Keep it keeps the change and offers the next request",
     (await source()).includes("let towers = 13.0") && (await box.textContent()).includes("Put a ramp here."));
 
@@ -360,7 +372,7 @@ const playerFrame = (page) => {
   await page.locator("#reset").click();
   await page.waitForFunction(() => window.__landing.game().source().includes("let towers = 0.0"), null, { timeout: 15000 });
   check("Reset starts the conversation over",
-    await log.getByRole("button", { name: "Comment on the game" }).isVisible() && (await log.locator(".change").count()) === 0);
+    await log.getByRole("button", { name: "Comment on the game" }).isVisible() && (await log.locator(".change").count()) === 0 && (await page.locator("#visitor.in").count()) === 0);
 
   await page.locator("#steps button").nth(2).click();
   check("a step shows its own still", await page.locator("#stills > div").nth(2).evaluate((el) => el.classList.contains("on")));

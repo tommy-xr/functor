@@ -49,14 +49,17 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   // The game takes a toggle on its next frame. Until then a second one would
   // undo the first, so go by what was asked for.
   let asked: boolean | null = null;
+  let askedAt = 0;
   const isPaused = () => {
     const paused = game?.scrub.paused() ?? false;
-    if (paused === asked) asked = null;
+    // A seek still on its way can win; then show what the game does.
+    if (paused === asked || performance.now() - askedAt > 500) asked = null;
     return asked ?? paused;
   };
   const toggle = (paused: boolean) => {
     if (!game || isPaused() === paused) return;
     asked = paused;
+    askedAt = performance.now();
     game.scrub.togglePause();
   };
   const pause = () => toggle(true);

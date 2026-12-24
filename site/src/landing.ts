@@ -62,7 +62,7 @@ const REQUESTS: PreparedRequest[] = [
     ask: "Make it feel like the moon.",
     title: "Less gravity",
     plan: "Less gravity, so it hangs in the air.",
-    done: "Gravity is down to 5.",
+    done: "Gravity is now 5.",
     was: "let gravity = 9.8",
     to: "let gravity = 5.0",
     spot: [4.5, 1, 0.65],
@@ -211,7 +211,9 @@ const definition = ({ was }: PreparedRequest) => {
   const name = was.split(" = ")[0];
   const found = editor.state.doc
     .toString()
-    .match(new RegExp(`^${name.replace(" ", " +")} *=.*(\\n[ \\t]+.*)*`, "m"));
+    .match(
+      new RegExp(`^${name.replace(" ", " +")} *(:[^=\\n]*)?=.*(\\n([ \\t]+.*|[\\])}]+$))*`, "m"),
+    );
   return found && { from: found.index!, text: found[0] };
 };
 
@@ -256,12 +258,15 @@ const clearWritten = () => editor.dispatch({ effects: setWritten.of(null) });
 
 const code = get("#code");
 const raised = () => stage.classList.contains("raised");
+// On a phone the lifted code covers the game and the conversation.
+const coverGame = () => {
+  for (const el of [box, talk]) el.inert = raised() && small.matches;
+};
 const raise = (up: boolean) => {
   stage.classList.toggle("raised", up);
   get("#raise").setAttribute("aria-expanded", String(up));
   if (!up && editor.hasFocus) get("#raise").focus({ preventScroll: true });
-  // On a phone the code covers them.
-  for (const el of [box, talk]) el.inert = up && small.matches;
+  coverGame();
   // The conversation has just been made shorter, or taller.
   setTimeout(settleLog, 420);
 };
@@ -282,7 +287,12 @@ reset.onclick = () => {
   splice(0, editor.state.doc.length, original);
   pin.hidden = true;
   time.look(false);
+  visiting?.key(LISTENING);
+  visitor.classList.remove("in");
+  seat.hidden = true;
+  go("away");
   welcome();
+  if (!small.matches) log.querySelector<HTMLElement>(".btn")!.focus({ preventScroll: true });
 };
 
 // ---- the conversation
@@ -387,6 +397,7 @@ const aim = (on: boolean) => {
     line.setAttribute(name, String(value));
 };
 window.addEventListener("resize", () => {
+  coverGame();
   const aiming = !beam.hasAttribute("hidden");
   aim(false);
   place();
@@ -466,9 +477,12 @@ const beat = (ms: number) => {
 
 const make = async (request: PreparedRequest) => {
   if (!game || busy) return;
-  // The visitor has a mistake to fix first: show it.
-  if (!oops.hidden) return raise(true);
   setBusy(true);
+  // The visitor has a mistake to fix first: show it.
+  if (await runCode()) {
+    setBusy(false);
+    return raise(true);
+  }
   setWorking(true);
   raise(false);
   time.look(false);
@@ -499,12 +513,18 @@ const make = async (request: PreparedRequest) => {
   if (request === RAMP) plan(PLANNED);
   await beat(1600);
   // On a phone the code covers the game, so show it only while it changes.
+  // Lifting the code on a phone takes the focus away.
+  const focused = composer.contains(document.activeElement);
   if (small.matches) {
     raise(true);
     // Not `beat`: Play is under the code.
     await delayWhile(500);
   }
-  const { problem, before } = await write(request, request.to);
+  // The visitor may have broken the code since; then leave it alone.
+  const broken = await runCode();
+  const { problem, before } = broken
+    ? { problem: broken, before: "" }
+    : await write(request, request.to);
   if (small.matches) {
     await delayWhile(900);
     raise(false);
@@ -516,7 +536,7 @@ const make = async (request: PreparedRequest) => {
   setBusy(false);
   if (problem) {
     gyro?.key(LISTENING);
-    say(`That didn't work, so I put it back. ${problem}`);
+    say(`I couldn't change it, so the code is as you had it. ${problem}`);
     offer(request);
     return;
   }
@@ -525,6 +545,8 @@ const make = async (request: PreparedRequest) => {
   pin.hidden = true;
   say(request.done);
   review(request, before);
+  if (focused && [document.body, composer].includes(document.activeElement as HTMLElement))
+    log.querySelector<HTMLElement>(".change:last-child .go")!.focus({ preventScroll: true });
 };
 
 /** The change, to keep or to swap for what was there `before`. */
@@ -568,9 +590,7 @@ const review = (request: PreparedRequest, before: string) => {
   card.append(text, undo, keepIt);
   log.append(card);
   settleLog();
-  const waiting = composer.contains(document.activeElement);
   compose("Drag the slider back, or try Look ahead");
-  if (waiting) keepIt.focus({ preventScroll: true });
 };
 
 /** Offer a request that isn't in the game yet, or hand over. */
