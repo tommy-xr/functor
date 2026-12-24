@@ -117,6 +117,9 @@
 /// (`Scene.facing`), emitted only by them; `mono` on its layout
 /// (`Scene.textMono`), omitted when false.
 ///
+/// Also: openings onto another frame — `Frame.portals` (`Frame.withPortal`),
+/// omitted when empty, so other frames keep their shape.
+///
 /// v24: UI meters and disabled subtrees — the [`crate::ui::View`] variants
 /// `Progress` (`Ui.progress`) and `Disabled` (`Ui.disabled(true, …)`). Trees
 /// without them keep their v23 shape.

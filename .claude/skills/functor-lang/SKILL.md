@@ -2051,6 +2051,15 @@ cockpit panel. Display-only for now: interactive widgets render, but their
 handlers are ignored (a one-time warning says so). Runs on every shell —
 native, web, and VR.
 
+**Openings onto another space**: `frame |> Frame.withPortal(corners, other)`
+shows the frame `other` (own scene, lights, fog, sky; same camera and
+coordinates) through a flat, convex polygon, from the side its corners run
+counter-clockwise on. A room can so be bigger than its building. To walk
+through, keep which space the camera is in in the model, swap the two frames in
+the step it passes the opening, and use `List.reverse(corners)` for the way
+back. Physics ignores openings: declare the bodies of the player's space. One
+level deep; no shadows in `other`. See `examples/portal`.
+
 **Web pages on world screens** (experimental, Quest only):
 `frame |> Frame.withWebPage(target, { url: url, pointer: at, pressed: down, scroll: speed })`
 shows a live http(s) page on a render target, its size the page's. `pointer`
