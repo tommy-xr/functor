@@ -142,6 +142,8 @@ fn descendants(pid: u32) -> Vec<Proc> {
         found.extend(
             sys.processes()
                 .iter()
+                // Linux lists a process's threads as its children too.
+                .filter(|(_, p)| p.thread_kind().is_none())
                 .filter(|(_, p)| p.parent() == Some(parent) && p.status() != ProcessStatus::Zombie)
                 .map(|(pid, _)| *pid),
         );

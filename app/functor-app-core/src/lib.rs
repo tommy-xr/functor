@@ -6,6 +6,7 @@
 pub mod activity;
 pub mod agent_switch;
 pub mod agent_view;
+pub mod assets;
 pub mod changes;
 pub mod cli;
 pub mod creation;

@@ -290,3 +290,8 @@ export function atBottom(el: { scrollTop: number; scrollHeight: number; clientHe
 export function switchLine(sw: AgentSwitch | null): { to: string; task: string } | null {
   return sw && { to: sw.to, task: sw.title || "Untitled task" };
 }
+
+/** `draft` with `text` added as its own word, ready to type on. */
+export function withMention(draft: string, text: string): string {
+  return `${draft}${draft === "" || /\s$/.test(draft) ? "" : " "}${text} `;
+}

@@ -11,6 +11,7 @@ use crate::agent_view::{
     agent_view, app_context, auto_apply, prune_highlight, publish_review, refresh_contexts,
     step_clicked, AppContext, Highlight, ViewReply, ViewRequest,
 };
+use crate::assets::Asset;
 use crate::changes::Change;
 use crate::cli::CliProblem;
 use crate::creation::{
@@ -55,6 +56,8 @@ pub struct AppState {
     /// The active project's loadable `.fun`/`.funi` files and `functor.json`,
     /// sorted ([`crate::projects::project_files`]).
     pub files: Vec<String>,
+    /// The active project's assets, as its `assets.fun` lists them.
+    pub assets: Vec<Asset>,
     /// The repo's checkout; `None` outside git.
     pub git: Option<GitInfo>,
     /// The repo root is a git work tree, so tasks' changes are tracked
@@ -279,6 +282,7 @@ impl AppState {
             projects,
             active,
             files: Vec::new(),
+            assets: Vec::new(),
             git: None,
             tracks_changes: false,
             session: None,
@@ -354,11 +358,12 @@ pub enum Event {
         id: u64,
         event: SessionEvent,
     },
-    /// Project `path`'s files in `dir`, as `ListFiles` read them.
+    /// Project `path`'s files and assets in `dir`, as `WatchFiles` read them.
     Files {
         path: String,
         dir: PathBuf,
         files: Vec<String>,
+        assets: Vec<Asset>,
     },
     /// The shell's reading of `folder` (as asked) for `OpenFolder`: the
     /// workspace as the shell loads it (repo root, projects, active project
@@ -538,8 +543,9 @@ pub enum Command {
         debug_url: String,
         from: u64,
     },
-    /// Read project `path`'s files in `dir`, answering with `Event::Files`.
-    ListFiles { path: String, dir: PathBuf },
+    /// Read project `path`'s files and assets in `dir`, answering with
+    /// `Event::Files` now and whenever they change, until the next `WatchFiles`.
+    WatchFiles { path: String, dir: PathBuf },
     /// Read the folder `path` names as a workspace, answering with
     /// `Event::Opened` with the same `id`.
     OpenFolder { id: u64, path: String },
@@ -1102,13 +1108,19 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         }
         // A listing for a project switched away from (or another
         // workspace's of the same path) is dropped.
-        Event::Files { path, dir, files } => {
+        Event::Files {
+            path,
+            dir,
+            files,
+            assets,
+        } => {
             let root = Path::new(&state.repo_root);
             if state.active.as_ref() != Some(&path) || project_dir(root, &path) != dir {
                 return (state, commands);
             }
-            let listed = state.files != files;
+            let listed = state.files != files || state.assets != assets;
             state.files = files;
+            state.assets = assets;
             // Tabs of files that are gone close; an empty listing is an
             // unreadable directory (a project has its functor.json), not that.
             let pruned = !state.files.is_empty() && prune(&mut state, &path, &mut commands);
@@ -1563,6 +1575,7 @@ fn opened(
         projects,
         active,
         files,
+        assets,
         git,
         tracks_changes,
         tasks,
@@ -1630,6 +1643,7 @@ fn opened(
         projects,
         active,
         files,
+        assets,
         git,
         tracks_changes,
         tasks,
@@ -1648,6 +1662,7 @@ fn opened(
         asked: BTreeMap::new(),
         ..std::mem::replace(state, AppState::none())
     };
+    watch_files(state, commands);
     remember_active(state, commands);
     // Speech waiting on the router was said to the old folder's game.
     for (u, _) in std::mem::take(&mut state.routing) {
@@ -1901,10 +1916,6 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
     if state.active.as_ref() == Some(&path) || !state.projects.iter().any(|p| p.path == path) {
         return false;
     }
-    commands.push(Command::ListFiles {
-        dir: project_dir(Path::new(&state.repo_root), &path),
-        path: path.clone(),
-    });
     let headset = headset_game(state).map(str::to_owned);
     state.headset_on_start = None;
     // A carry lasts while its project is open: back to its own placement.
@@ -1915,7 +1926,9 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
     }
     // Cleared, so the old project's files never show under the new name.
     state.files.clear();
+    state.assets.clear();
     state.active = Some(path);
+    watch_files(state, commands);
     remember_active(state, commands);
     carry_headset(state, headset);
     // The session follows the active project.
@@ -1924,6 +1937,16 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
         start(state, commands);
     }
     true
+}
+
+/// Has the shell read the active project's files, now and as they change.
+fn watch_files(state: &AppState, commands: &mut Vec<Command>) {
+    if let Some(path) = &state.active {
+        commands.push(Command::WatchFiles {
+            path: path.clone(),
+            dir: project_dir(Path::new(&state.repo_root), path),
+        });
+    }
 }
 
 /// The headset the active project's game is placed on, if it is.
@@ -3996,7 +4019,7 @@ pub(crate) mod tests {
     }
 
     fn list_b() -> Command {
-        Command::ListFiles {
+        Command::WatchFiles {
             path: "examples/b".to_string(),
             dir: PathBuf::from("/repo/examples/b"),
         }
@@ -4026,6 +4049,7 @@ pub(crate) mod tests {
             path: path.to_string(),
             dir: PathBuf::from(format!("/repo/{path}")),
             files: files.iter().map(|f| f.to_string()).collect(),
+            assets: Vec::new(),
         }
     }
 
@@ -4059,7 +4083,24 @@ pub(crate) mod tests {
         assert_eq!(commands, vec![broadcast(&next)]);
         // The same listing again changes nothing.
         let (again, commands) = update(next.clone(), files("examples/b", &["b.fun"]));
-        assert_eq!((again, commands), (next, vec![]));
+        assert_eq!((again, commands), (next.clone(), vec![]));
+        // Assets changing alone is news.
+        let asset = Asset {
+            name: "xbot".into(),
+            kind: crate::assets::AssetKind::Model,
+            locator: "Xbot.glb".into(),
+        };
+        let imported = Event::Files {
+            path: "examples/b".into(),
+            dir: PathBuf::from("/repo/examples/b"),
+            files: vec!["b.fun".into()],
+            assets: vec![asset.clone()],
+        };
+        let (next, commands) = update(next, imported);
+        assert_eq!(next.assets, [asset]);
+        assert_eq!(commands, vec![broadcast(&next)]);
+        // The next project starts with none of them.
+        assert!(update(next, switch("examples/a")).0.assets.is_empty());
     }
 
     #[test]
@@ -7505,6 +7546,10 @@ pub(crate) mod tests {
             vec![
                 Command::StopSession { id: 1 },
                 Command::UseWorkspace { id: 0 },
+                Command::WatchFiles {
+                    path: ".".into(),
+                    dir: PathBuf::from("/other"),
+                },
                 Command::SaveRecents {
                     recents: expected.recents.clone()
                 },
@@ -7696,6 +7741,7 @@ pub(crate) mod tests {
             path: "examples/a".into(),
             dir: PathBuf::from("/old/examples/a"),
             files: vec!["x.fun".into()],
+            assets: Vec::new(),
         };
         let (next, commands) = update(state(), stale);
         assert_eq!(next, state());
