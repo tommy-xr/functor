@@ -65,9 +65,7 @@ export function ReviewBar({
   // The two games last as long as they are looked at, and the look as long as they do.
   const playing = played !== null;
   useEffect(() => (playing ? close : undefined), [playing]);
-  useEffect(() => {
-    if (playing && !looking) send({ type: "stop_compare" });
-  }, [playing, looking]);
+  useEffect(() => (playing && looking ? () => void send({ type: "stop_compare" }) : undefined), [playing, looking]);
   // Stepped or scrubbed, it is the game that is looked at again.
   const seen = useRef<{ frame: number | null; seek: number } | null>(null);
   useEffect(() => {
@@ -80,7 +78,7 @@ export function ReviewBar({
   }, [looking, transport]);
   const look = (to: Side) => {
     setChosen(to);
-    if (playing) send({ type: "stop_compare" });
+    if (side === "play") send({ type: "stop_compare" });
     if (looking !== (to !== "game")) compare(!looking);
   };
   const play = () => {
@@ -138,9 +136,9 @@ export function ReviewBar({
             type="button"
             className="button button-compact"
             aria-pressed={side === "play"}
-            disabled={!online || playing}
+            disabled={!online}
             title="Play the game before and after the change at once, with the same input"
-            onClick={play}
+            onClick={side === "play" ? close : play}
           >
             Play both
           </button>

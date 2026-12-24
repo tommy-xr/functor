@@ -444,7 +444,7 @@ function LiveGame({
         extrapolates={!noGpu}
       />
     )}
-    {versions && <VersionsBar versions={versions} online={online} send={send} />}
+    {versions && pointing?.comparing && <VersionsBar versions={versions} online={online} send={send} />}
     </div>
   );
 }

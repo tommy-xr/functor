@@ -2176,8 +2176,9 @@ blockquote {
 
 .versions-line b {
   position: absolute;
-  bottom: 14px;
-  right: 14px;
+  top: 50%;
+  right: 32px;
+  transform: translateY(-50%);
   padding: 3px 10px;
   border-radius: var(--radius-l);
   background: rgba(14, 18, 23, 0.85);
@@ -2188,7 +2189,14 @@ blockquote {
 
 .versions-line .after {
   right: auto;
-  left: 14px;
+  left: 32px;
+}
+
+/* Playing, out of the way: nothing covers the bottom then. */
+.versions.game-captured .versions-line b {
+  top: auto;
+  bottom: 14px;
+  transform: none;
 }
 
 .versions-line button {
