@@ -59,6 +59,9 @@ pub async fn take_moment(debug_url: &str, input: Option<Input>, file: &Path) -> 
         }
         Err(reason) => return missing(reason),
     };
+    if part_sampled(&log) {
+        return missing("the game only took sampledInput for part of the run, which can't be replayed".into());
+    }
     let frame = state["frame"].as_u64().unwrap_or(0);
     let kept = Kept {
         frame,
@@ -69,6 +72,14 @@ pub async fn take_moment(debug_url: &str, input: Option<Input>, file: &Path) -> 
         return missing(format!("the moment could not be kept ({e})"));
     }
     Moment::Taken { frame, steps }
+}
+
+/// Whether only some of `log`'s steps took `sampledInput`: what it did there
+/// may be further back than a replay can be checked (`same_input`).
+fn part_sampled(log: &Value) -> bool {
+    let steps = log["steps"].as_array().into_iter().flatten();
+    let (without, with): (Vec<_>, Vec<_>) = steps.partition(|s| s["input"].is_null());
+    !with.is_empty() && !without.is_empty()
 }
 
 /// Whether the game in `state` (`GET /state`) made network requests, which a
@@ -407,17 +418,14 @@ async fn replay(
 }
 
 /// Whether the steps the `replayed` game still holds (its last 15 s) were
-/// given what `recorded`, the whole run, has for them. A run that took
-/// `sampledInput` for only some steps never matches: what it did there may be
-/// further back than the replay holds.
+/// given what `recorded`, the whole run, has for them.
 fn same_input(replayed: &Value, recorded: &Value) -> bool {
     fn steps(log: &Value) -> Vec<(Option<u64>, &Value)> {
         let steps = log["steps"].as_array().into_iter().flatten();
         steps.map(|s| (s["frame"].as_u64(), &s["input"])).collect()
     }
     let (held, all) = (steps(replayed), steps(recorded));
-    let took = all.iter().filter(|(_, input)| !input.is_null()).count();
-    (took == 0 || took == all.len()) && held.is_empty() == all.is_empty() && all.ends_with(&held)
+    held.is_empty() == all.is_empty() && all.ends_with(&held)
 }
 
 /// `surface`, smaller in its shape where `/surface` would refuse it: a side
@@ -459,6 +467,15 @@ mod tests {
     }
 
     #[test]
+    fn a_run_sampled_for_only_some_steps_has_no_moment() {
+        let log = |inputs: [Value; 3]| json!({"steps": inputs.map(|input| json!({"input": input}))});
+        assert!(!part_sampled(&log([json!({}), json!({}), json!({})])));
+        assert!(!part_sampled(&log([Value::Null, Value::Null, Value::Null])));
+        assert!(part_sampled(&log([json!({}), Value::Null, Value::Null])), "dropped");
+        assert!(part_sampled(&log([Value::Null, json!({}), json!({})])), "taken up");
+    }
+
+    #[test]
     fn a_long_replay_is_checked_by_the_steps_it_still_holds() {
         let log = |keys: &[&str]| {
             let steps = keys.iter().map(|k| json!({"frame": k.as_bytes()[0], "input": k}));
@@ -471,14 +488,6 @@ mod tests {
         assert!(!same_input(&run, &log(&["b", "c"])));
         assert!(!same_input(&log(&[]), &run));
         assert!(same_input(&log(&[]), &log(&[])));
-        // `sampledInput` dropped on the way, before the steps still held.
-        let mut dropped = run.clone();
-        dropped["steps"][1]["input"] = Value::Null;
-        dropped["steps"][2]["input"] = Value::Null;
-        let mut held = dropped.clone();
-        held["steps"].as_array_mut().unwrap().remove(0);
-        assert!(!same_input(&held, &dropped));
-        assert!(same_input(&held, &held));
     }
 
     #[test]
