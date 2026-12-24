@@ -52,10 +52,9 @@ const prose = (text) => {
     if (line.startsWith("    ")) {
       out.push(codeBlock([line, ...rest(/^ {0,3}\S/)].map((code) => code.slice(4))));
     } else if (line.startsWith("- ")) {
-      const entry = [line.slice(2), ...rest(/^(- |```)/)].map((part) => part.trim()).join(" ");
-      const li = `<li>${inlineProse(entry)}</li>`;
-      if (out.at(-1)?.endsWith("</ul>")) out.push(out.pop().replace(/<\/ul>$/, `${li}</ul>`));
-      else out.push(`<ul>${li}</ul>`);
+      const entries = [line, ...rest(/^```/)].join("\n").slice(2).split("\n- ");
+      const items = entries.map((entry) => `<li>${inlineProse(entry.replace(/\s+/g, " "))}</li>`);
+      out.push(`<ul>${items.join("")}</ul>`);
     } else {
       out.push(`<p>${inlineProse([line, ...rest(/^(- |```)/)].join(" "))}</p>`);
     }
@@ -63,12 +62,21 @@ const prose = (text) => {
   return out.join("\n");
 };
 
+// What a search finds: the words as read, without fences, backticks or bold.
+const searchable = (text) =>
+  escapeAttr(
+    text
+      .replace(/^```.*$/gm, "")
+      .replace(/`|\*\*/g, "")
+      .replace(/\s+/g, " ")
+      .toLowerCase(),
+  );
+
 const item = (entry) => {
   const id = slug(entry.qualified_name);
-  const search =
-    `${entry.qualified_name} ${entry.name} ${entry.kind} ${entry.declaration} ${entry.docs}`.toLowerCase();
+  const search = `${entry.qualified_name} ${entry.name} ${entry.kind} ${entry.declaration} ${entry.docs}`;
   return [
-    `<article class="api-item" id="${escapeAttr(id)}" data-search="${escapeAttr(search)}">`,
+    `<article class="api-item" id="${escapeAttr(id)}" data-search="${searchable(search)}">`,
     `<h3><a href="#${escapeAttr(id)}" title="Link to ${escapeAttr(entry.qualified_name)}">${escapeText(entry.qualified_name)}</a>` +
       `<span class="api-kind api-kind-${escapeAttr(entry.kind)}">${escapeText(entry.kind)}</span></h3>`,
     `<pre class="api-declaration"><code>${escapeText(entry.declaration)}</code></pre>`,
@@ -85,7 +93,7 @@ const module_ = (module) => {
   const id = slug(module.name);
   const entries = `${module.items.length} ${module.items.length === 1 ? "entry" : "entries"}`;
   return [
-    `<section class="api-module" id="${escapeAttr(id)}" data-group="${escapeAttr(module.group ?? "engine")}" data-category="${escapeAttr(categoryKey(module))}" data-search="${escapeAttr(`${module.name} ${module.category ?? ""}`.toLowerCase())}" data-docs="${escapeAttr(module.docs.toLowerCase())}">`,
+    `<section class="api-module" id="${escapeAttr(id)}" data-group="${escapeAttr(module.group ?? "engine")}" data-category="${escapeAttr(categoryKey(module))}" data-search="${searchable(`${module.name} ${module.category ?? ""}`)}" data-docs="${searchable(module.docs)}">`,
     `<h2><span>${escapeText(module.name)}</span><span class="api-module-count">${entries}</span></h2>`,
     prose(module.docs),
     `<div class="api-items">`,

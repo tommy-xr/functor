@@ -1258,36 +1258,62 @@ for (const example of examples) {
     inlineCode.join(", ")
   );
   const markdown = await page.evaluate(() => {
+    const code = (id) => document.querySelector(`#${id} pre:not(.api-declaration)`)?.textContent;
     const root = document.querySelector("#api-reference").cloneNode(true);
-    const count = (selector) => root.querySelectorAll(selector).length;
-    const counts = { pre: count("pre:not(.api-declaration)"), li: count("li"), strong: count("strong") };
-    for (const code of root.querySelectorAll("code")) code.remove();
-    return { ...counts, left: root.textContent.match(/.{0,20}(``|\*\*).{0,20}/g) };
+    for (const part of root.querySelectorAll("code")) part.remove();
+    return {
+      fenced: code("api-scene-multiply"),
+      indented: code("api-sprite-text"),
+      bullets: document.querySelectorAll("#api-scene-multiply li").length,
+      bold: document.querySelector("#api-vec3 > p strong")?.textContent,
+      left: root.textContent.match(/.{0,20}(``|\*\*).{0,20}/g),
+    };
   });
   check(
     "API reference renders code blocks, lists and bold",
-    markdown.pre >= 20 && markdown.li >= 20 && markdown.strong > 0 && !markdown.left,
+    /^let glass = Scene.group\(\[\n  Scene.quad\(\)/.test(markdown.fenced) &&
+      markdown.indented?.startsWith("Text.fixed(") &&
+      markdown.bullets === 5 &&
+      markdown.bold === "opaque" &&
+      !markdown.left,
     JSON.stringify(markdown)
   );
   await page.setViewportSize({ width: 390, height: 844 });
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth);
-  check("API reference fits a phone", wide === 390, `${wide}px wide`);
-  await page.setViewportSize({ width: 1280, height: 800 });
-  // `Vec3`'s introduction mentions pipelines; most of its functions don't.
-  await page.locator("#api-search").fill("pipeline reads");
-  const mentioned = await page.evaluate(() => {
-    const section = document.querySelector("#api-vec3");
-    const items = [...section.querySelectorAll(".api-item")];
-    return { shown: !section.hidden, items: items.filter((item) => !item.hidden).length };
+  const phone = await page.evaluate(() => {
+    const code = document.querySelector("#api-lightmap-bakejob pre:not(.api-declaration)");
+    code.scrollLeft = 50;
+    return { wide: document.documentElement.scrollWidth, scrolled: code.scrollLeft };
   });
   check(
-    "a word in a module's introduction shows it without all its declarations",
+    "API reference fits a phone, and long code scrolls in its box",
+    phone.wide === 390 && phone.scrolled === 50,
+    JSON.stringify(phone)
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const found = async (query, section) => {
+    await page.locator("#api-search").fill(query);
+    return page.evaluate((section) => {
+      const items = [...document.querySelectorAll(`${section} .api-item`)];
+      return {
+        shown: !document.querySelector(section).hidden,
+        items: items.filter((item) => !item.hidden).length,
+        of: items.length,
+      };
+    }, section);
+  };
+  // Only `Vec3`'s introduction says so, with "opaque" in bold.
+  const mentioned = await found("vectors are opaque", "#api-vec3");
+  check(
+    "words in a module's introduction show it without all its declarations",
     mentioned.shown && mentioned.items === 0,
     JSON.stringify(mentioned)
   );
-  await page.locator("#api-search").fill("vec3");
-  const named = await page.evaluate(() => document.querySelectorAll("#api-vec3 .api-item[hidden]").length);
-  check("a module's name shows all its declarations", named === 0, `${named} hidden`);
+  const named = await found("math & geometry", "#api-vec3");
+  check(
+    "a category's name shows all its declarations",
+    named.of > 5 && named.items === named.of,
+    JSON.stringify(named)
+  );
   await page.locator("#api-search").fill("Scene.rotateY");
   const visibleDeclarations = await page.locator(".api-item:visible").count();
   const targetVisible = await page.locator("#api-scene-rotatey:visible").count();
