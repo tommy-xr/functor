@@ -464,7 +464,7 @@ async function compare(page, task) {
  * The change played against the code before it: two games from the moment,
  * given the same input on the same steps, over the user's own, which waits.
  */
-async function versions(page, app) {
+async function versions(page, app, url) {
   const bar = page.getByTestId("review-bar");
   const view = page.getByTestId("versions");
   const controls = page.getByRole("group", { name: "Both versions" });
@@ -523,6 +523,18 @@ async function versions(page, app) {
   await expect(controls.getByRole("button", { name: "Pause both" })).toBeVisible();
   await expect.poll(async () => (await both("/state")).map((s) => s.frame > 5 && s.model.rightHeld), "nobody holds the run's keys").toEqual([false, false]);
 
+  // Another window shows the user's game, and leaves the two playing.
+  const other = await page.context().browser().newPage();
+  await other.goto(url);
+  await expect(other.getByRole("group", { name: "Transport" })).toBeVisible();
+  await expect(other.getByTestId("versions")).toHaveCount(0);
+  await other.close();
+  await controls.getByRole("button", { name: "Pause both" }).click();
+  await page.setViewportSize({ width: 700, height: 900 });
+  await page.waitForTimeout(500);
+  await shot(page, "versions-paused-700");
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   // Left, both are gone and the user's game is where it was.
   const [gone] = [app.state.compare.state.before];
   await page.evaluate(() => document.activeElement.blur());
@@ -532,6 +544,16 @@ async function versions(page, app) {
   await expect.poll(() => fetch(`${gone}/state?model=0`).then(() => "up", () => "gone")).toBe("gone");
   const after = await clock(own);
   expect([after.frame, after.paused]).toEqual([before.frame, before.paused]);
+
+  // Mini has no room for it, so it ends.
+  await bar.getByRole("button", { name: "Play both" }).click();
+  await expect.poll(() => app.state.compare?.state.kind).toBe("starting");
+  await shot(page, "versions-starting-1440");
+  await fromView(page, "Mini");
+  await expect.poll(() => app.state.compare).toBe(null);
+  await expect(transport).toBeVisible();
+  await page.getByTestId("mini").getByRole("button", { name: "Dock" }).click();
+  await expect(bar).toBeVisible();
 }
 
 async function gpu(browser) {
@@ -565,7 +587,7 @@ async function gpu(browser) {
       await expect(paths).toBeVisible();
       await expect(paths).toContainText("Predicted from frame 5, replaying the same 121 recorded input steps.");
       await shot(page, "paths-run-1440");
-      await versions(page, app);
+      await versions(page, app, server.url);
       await compare(page, task);
     } finally {
       await page.close();

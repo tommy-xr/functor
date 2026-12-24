@@ -864,7 +864,8 @@ blockquote {
   color: var(--text);
 }
 
-.segmented button[aria-pressed="true"] {
+.segmented button[aria-pressed="true"],
+.compare-bar > .button[aria-pressed="true"] {
   background: var(--selected);
   color: var(--text);
 }
