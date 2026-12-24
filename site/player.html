@@ -774,6 +774,8 @@
       const pushQueue = [];
       const netQueue = []; // embedder net events that arrived before the producer
       let booted = false; // inline: has the first valid project kicked off boot()?
+      let bootId; // inline: that project's push id
+      let bootFailed = false; // inline: that project didn't load, so nothing is running
       let wasmReady = false;
 
       window.addEventListener("message", (event) => {
@@ -819,12 +821,20 @@
             return;
           }
           booted = true;
+          bootId = typeof data.id === "number" ? data.id : undefined;
           window.__functorLangProjectSources = data.files;
           // Only to satisfy run_async's entry guard; the sources come from
           // __functorLangProjectSources above, so this path is never fetched.
           window.__functorLangGamePath = String(data.files[0].path);
           boot();
           return; // the initial project IS the boot, not a hot-swap push
+        }
+
+        // There is no program to hot-swap into: start over. The fresh page
+        // announces itself and the host sends it the latest files.
+        if (bootFailed) {
+          window.location.reload();
+          return;
         }
 
         // Producer already up → apply now; else queue for replay after it boots.
@@ -837,6 +847,14 @@
       // producer), then replay anything queued during that window.
       const announceWhenReady = () => {
         if (!functor_lang_is_running()) {
+          // The runtime reports a program that didn't load only in its error
+          // panel. Tell the host, whose status would otherwise stay "loading…".
+          const panel = inlineProject && document.getElementById("functor-lang-error");
+          if (panel) {
+            bootFailed = true;
+            postResult(bootId, false, panel.textContent.split("\n\n").slice(1).join("\n\n"));
+            return;
+          }
           setTimeout(announceWhenReady, 50);
           return;
         }

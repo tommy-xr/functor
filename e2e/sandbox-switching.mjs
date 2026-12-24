@@ -1,0 +1,213 @@
+// Switching what an editor page holds — files, samples, share links — must not
+// leave the last thing behind:
+//
+//   1. undo stays inside the file it belongs to, and Reset can be undone;
+//   2. a sample picked with the mouse hands the keyboard to the game;
+//   3. picking a sample and going back to the shared project works, and the URL
+//      follows, so a reload opens what the page shows;
+//   4. a second share link opened in the same tab opens;
+//   5. a program that doesn't load says so, and runs once it is fixed.
+//
+// Run manually (needs the web-runtime wasm bundle):
+//
+//   wasm-pack build runtime/functor-runtime-web --target=web   # once
+//   node e2e/sandbox-switching.mjs
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { chromium } from "@playwright/test";
+import { encodeShare } from "../site/src/share-link.ts";
+
+const PORT = Number(process.env.FUNCTOR_SWITCHING_PORT ?? 8131);
+const BASE = `http://127.0.0.1:${PORT}`;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let failures = 0;
+const check = (ok, what, detail = "") => {
+  console.log(`${ok ? "  ok" : "FAIL"}  ${what}${ok ? "" : ` — ${detail}`}`);
+  if (!ok) failures += 1;
+};
+
+const build = spawnSync("node", ["site/build.mjs"], { cwd: ROOT, stdio: "inherit" });
+if (build.status !== 0) process.exit(build.status ?? 1);
+
+if (await fetch(BASE).then(() => true, () => false)) {
+  console.error(`port ${PORT} is already in use — kill the process on it first`);
+  process.exit(1);
+}
+const server = spawn("node", ["site/serve.mjs", "--port", String(PORT)], {
+  cwd: ROOT,
+  stdio: "ignore",
+});
+process.on("exit", () => server.kill());
+for (let i = 0; !(await fetch(BASE).then(() => true, () => false)); i++) {
+  if (i > 50) throw new Error("site server never came up");
+  await sleep(200);
+}
+
+const browser = await chromium.launch();
+const open = async (path) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${BASE}/${path}`);
+  return page;
+};
+/** Did `fn` become true in the page? */
+const comes = (page, fn, arg = null, timeout = 40000) =>
+  page.waitForFunction(fn, arg, { timeout }).then(
+    () => true,
+    () => false
+  );
+const live = (page) =>
+  comes(page, () => (window.__sandbox ?? window.__ide)?.status().state === "live");
+const holds = (page, text) =>
+  comes(page, (t) => window.__sandbox?.source().includes(t), text);
+const source = (page) => page.evaluate(() => window.__sandbox.source());
+const type = async (page, text) => {
+  await page.click(".cm-content");
+  await page.keyboard.press("ControlOrMeta+Home");
+  await page.keyboard.type(text);
+};
+const undo = async (page, times = 1) => {
+  await page.focus(".cm-content");
+  for (let i = 0; i < times; i++) await page.keyboard.press("ControlOrMeta+z");
+};
+
+const program = (mark) => `// ${mark}
+let init = 0.0
+let tick = (model, dt: float, tts: float) => model + dt
+let draw = (model, tts: float) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 2.0, -6.0), Vec3.make(0.0, 0.5, 0.0)),
+    Scene.sphere() |> Scene.emissive(Color.rgb(0.15, 1.0, 0.85)))
+`;
+const link = async (mark, page) => {
+  const files = [{ path: "game.fun", source: program(mark) }];
+  return `${BASE}/${page}${await encodeShare({ files, entry: "game.fun" })}`;
+};
+
+// --- 1 and 2. A sample with several files. -----------------------------------
+{
+  const page = await open("sandbox.html?example=asteroids");
+  check(await live(page), "asteroids loads");
+  const [entry, sibling] = await page.evaluate(() => window.__sandbox.files().paths);
+  const original = await source(page);
+  await type(page, "// mine\n");
+  const edited = await source(page);
+  const row = (path) => page.click(`.file-row >> text="${path.split("/").pop()}"`);
+
+  await row(sibling);
+  const other = await source(page);
+  await undo(page, 3);
+  check((await source(page)) === other, "undo in a newly opened file leaves it alone");
+  await row(entry);
+  check((await source(page)) === edited, "the edit is still there on return");
+  await undo(page, 3);
+  check((await source(page)) === original, "and its undo steps are too");
+
+  await type(page, "// again\n");
+  await page.click("#reset");
+  check(await comes(page, (t) => window.__sandbox.source() === t, original), "Reset resets");
+  await undo(page);
+  check((await source(page)).startsWith("// again"), "Reset can be undone");
+
+  await page.locator("#example-picker").dispatchEvent("pointerdown");
+  await page.selectOption("#example-picker", "platformer");
+  check(await comes(page, () => window.__sandbox.files().active.includes("platformer")), "a picked sample loads");
+  await live(page);
+  const platformer = await source(page);
+  await undo(page, 3);
+  check((await source(page)) === platformer, "undo doesn't bring back the last sample");
+
+  await page.locator("#example-picker").dispatchEvent("pointerdown");
+  await page.selectOption("#example-picker", "asteroids");
+  await comes(page, () => window.__sandbox.files().active.includes("asteroids"));
+  await live(page);
+  const game = page.frames().find((frame) => frame.url().includes("player.html"));
+  await game.evaluate(() => {
+    window.addEventListener("keydown", (event) => (window.__seen = event.key), true);
+  });
+  await page.keyboard.press("ArrowDown");
+  check(
+    (await game.evaluate(() => window.__seen)) === "ArrowDown" &&
+      (await page.inputValue("#example-picker")) === "asteroids",
+    "after a pick with the mouse, the arrows go to the game"
+  );
+  await page.focus("#example-picker");
+  await page.keyboard.press("Home");
+  await page.selectOption("#example-picker", "platformer");
+  check(
+    await page.evaluate(() => document.activeElement.id === "example-picker"),
+    "a pick by keyboard keeps the picker"
+  );
+  await page.close();
+}
+
+// --- 3 and 4. Share links in one tab. ----------------------------------------
+{
+  const page = await open("sandbox.html");
+  await live(page);
+  await page.evaluate((url) => (window.location.href = url), await link("first", "sandbox.html"));
+  check(await holds(page, "// first"), "a link pasted into an open sandbox opens");
+  await page.evaluate((url) => (window.location.href = url), await link("second", "sandbox.html"));
+  check(await holds(page, "// second"), "so does the next one");
+  await live(page);
+
+  await page.selectOption("#example-picker", "platformer");
+  await comes(page, () => window.__sandbox.files().active.includes("platformer"));
+  check(!page.url().includes("#code="), "picking a sample drops the link from the URL");
+  await page.selectOption("#example-picker", "__inline");
+  check(await holds(page, "// second"), "the shared project can be picked again");
+  await page.reload();
+  check(await holds(page, "// second"), "and a reload keeps it");
+
+  await page.goto(`${BASE}/sandbox.html?example=platformer`);
+  await live(page);
+  await type(page, "// shared edit\n");
+  await page.click("#share");
+  check(await comes(page, () => window.location.hash.includes("code=")), "Share writes the link");
+  await page.click("#reset");
+  await comes(page, () => !window.__sandbox.source().includes("// shared edit"));
+  await page.reload();
+  await live(page);
+  check(!(await source(page)).includes("// shared edit"), "Reset stays reset after a reload");
+  await page.close();
+}
+
+// --- 5. The IDE, reloaded with a program that doesn't parse. -----------------
+{
+  const page = await open("ide.html");
+  check(await live(page), "the IDE loads");
+  await page.click(".file-row >> text=palette.fun");
+  await undo(page, 3);
+  check(
+    await page.evaluate(() => {
+      const palette = window.__ide.files().find((file) => file.path === "palette.fun");
+      return palette.source.includes("let glow");
+    }),
+    "undo in a newly opened IDE file leaves it alone"
+  );
+  await page.evaluate(() => window.__ide.setActiveSource("let glow =\n"));
+  await comes(page, () => window.__ide.status().state === "error");
+  await page.reload();
+  check(
+    await comes(page, () => window.__ide?.status().state === "error"),
+    "a program that doesn't load says so"
+  );
+  const { message } = await page.evaluate(() => window.__ide.status());
+  check(message.includes("palette.fun"), "and says where", message);
+  await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet sky = 0.2\n"));
+  check(await live(page), "fixing it runs the game");
+  const game = page.frames().find((frame) => frame.url().includes("player.html"));
+  check(
+    await game.evaluate(() => {
+      const panel = document.getElementById("functor-lang-error");
+      return !panel || panel.style.display === "none";
+    }),
+    "with no error left over it"
+  );
+  await page.close();
+}
+
+await browser.close();
+console.log(failures ? `${failures} failed` : "all passed");
+process.exit(failures ? 1 : 0);

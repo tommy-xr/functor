@@ -21,7 +21,6 @@
 // stays plain imperative code that publishes to small stores.
 
 import { createRoot } from "react-dom/client";
-import { basicSetup } from "codemirror";
 import { EditorView, keymap } from "@codemirror/view";
 import { StateEffect } from "@codemirror/state";
 import { startCompletion, acceptCompletion, closeCompletion } from "@codemirror/autocomplete";
@@ -30,6 +29,7 @@ import {
   editorIndentWithTab,
 } from "./editor-keybindings.js";
 import type { EditorKeybindings, EditorKeybindingsState } from "./editor-keybindings.js";
+import { createFileHistory } from "./file-history.js";
 import { functorLangLanguage, synthwaveEditorTheme } from "./functor-lang.js";
 import {
   setupLangIntel,
@@ -60,7 +60,7 @@ import { FilePane } from "./components/FilePane.js";
 import type { FileListState } from "./components/FilePane.js";
 import { decodeShare } from "./share-link.js";
 import type { ShareProject, ShareRole } from "./share-link.js";
-import { createShareController } from "./share.js";
+import { createShareController, reloadOnNewLink } from "./share.js";
 import { initMultiplayerPanes, MAX_CLIENTS } from "./mp-panes.js";
 import type { MultiplayerPanes, PaneProgram } from "./mp-panes.js";
 import type { PillState } from "./components/StatusPill.js";
@@ -224,6 +224,8 @@ window.addEventListener("hashchange", () => {
     updateClientsStore();
   }
 });
+reloadOnNewLink();
+
 // The loaded example's whole file set, ENTRY FIRST — the paths are the ones the
 // built site serves, so `file = module` derives the same module names the
 // player used to get by fetching them. The order is load-bearing beyond
@@ -317,12 +319,13 @@ const runtimeTarget = createRuntimeTargetCore({
 // be a redundant reload (and would mislabel a fresh load as a hot reload).
 let programmaticEdit = false;
 const editorKeybindings = createEditorKeybindingsController();
+const fileHistory = createFileHistory();
 
 const view = new EditorView({
   parent: document.getElementById("editor")!,
   extensions: [
     editorKeybindings.extension,
-    basicSetup,
+    fileHistory.setup,
     keymap.of([editorIndentWithTab]),
     functorLangLanguage,
     synthwaveEditorTheme,
@@ -401,19 +404,28 @@ onDiagnostics((diags) => {
 };
 
 // Load a fresh file set (example switch, inline load, reset): `files[0]` is the
-// entry and becomes the editor's buffer.
-const setDoc = (files: ProjectFile[], assets: [string, Uint8Array][] = []) => {
+// entry and becomes the editor's buffer. A RESET of the open file can be undone;
+// anything else starts that file's undo steps afresh.
+const setDoc = (
+  files: ProjectFile[],
+  { assets = [], reset = false }: { assets?: [string, Uint8Array][]; reset?: boolean } = {}
+) => {
   bridge.reset();
   mp?.reset();
   // Wholesale document replacement (example switch, inline load, reset): drop
   // the wasm completion cache so the previous program's candidates can't leak.
   resetIntel();
+  const undoable = reset && active === files[0].path;
   project = files;
   active = files[0].path; // a fresh load always opens the entry
   assetSources = assets;
   publishFiles();
   programmaticEdit = true;
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: files[0].source } });
+  if (undoable) {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: files[0].source } });
+  } else {
+    fileHistory.show(view, active, files[0].source);
+  }
   programmaticEdit = false;
   // …and drop the outgoing program's decorations (the IDE's setDoc does the
   // same): if the incoming source doesn't analyze cleanly, the keep-stale
@@ -434,7 +446,7 @@ const openFile = (path: string) => {
   if (current) current.source = view.state.doc.toString();
   active = path;
   programmaticEdit = true;
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next.source } });
+  fileHistory.show(view, path, next.source);
   programmaticEdit = false;
   publishFiles();
   // A wholesale document replacement: drop the outgoing file's decorations and
@@ -541,10 +553,26 @@ const bootPanes = () => {
 // selecting that row again has to still find it.
 let shared: { project: ShareProject; label: string } | null = null;
 
+// The page's own fragment, kept with `shared`: choosing the shared row again
+// puts it back in the URL, so a reload opens what the page shows.
+const sharedFragment = fragmentKind && hashParams.get(fragmentKind)!;
+
+/** Make the URL name what is loaded: an example, or (null) the shared project. */
+const writeLoadedUrl = (example: string | null) => {
+  const url = new URL(window.location.href);
+  const hash = new URLSearchParams(url.hash.slice(1)); // #clients=N stays
+  hash.delete("src");
+  hash.delete("code");
+  if (example) url.searchParams.set("example", example);
+  else if (fragmentKind) hash.set(fragmentKind, sharedFragment!);
+  url.hash = hash.toString();
+  window.history.replaceState(null, "", url);
+};
+
 // Load a project that arrived IN the URL. The fragment is the storage, so this
 // is a complete load: its file set becomes the editor's, and its declared roles
 // boot the panes.
-const loadShared = (project_: ShareProject, label: string) => {
+const loadShared = (project_: ShareProject, label: string, reset = false) => {
   shared = { project: project_, label };
   const entries = project_.config?.entries;
   const client = entries?.client ? bootRole(entries.client) : null;
@@ -587,7 +615,7 @@ const loadShared = (project_: ShareProject, label: string) => {
     selected: SHARED_OPTION,
   });
   loadToken += 1; // supersede any in-flight example fetch
-  setDoc(files);
+  setDoc(files, { reset });
   setStatus("busy", "◌ loading…");
   bootPanes();
   // A shared multiplayer project keeps the CLIENTS control: its server role is
@@ -599,7 +627,7 @@ const loadShared = (project_: ShareProject, label: string) => {
   sharing.checkAssets();
 };
 
-const loadExample = async (id: string) => {
+const loadExample = async (id: string, reset = false) => {
   const token = ++loadToken;
   const example = EXAMPLES.find((candidate) => candidate.id === id);
   const files = [
@@ -633,10 +661,9 @@ const loadExample = async (id: string) => {
   // switching examples resets state; the project-waiting handshake boots it.
   setDoc(
     files.map((path, index): ProjectFile => ({ path, source: sources[index] })),
-    assets
+    { assets, reset }
   );
   setStatus("busy", "◌ loading…");
-  shared = null;
   const cursorPolicy = example?.cursor ?? pageCursorPolicy;
   boot = {
     module: example?.module,
@@ -654,31 +681,22 @@ const loadExample = async (id: string) => {
   sharing.checkAssets();
 };
 
-const selectExample = (value: string) => {
+// Load the picked row. The URL follows, so a reload opens the same thing: an
+// example drops any project the hash carried, which would otherwise outrank it.
+const selectExample = (value: string, reset = false) => {
   picker.set({ ...picker.getSnapshot(), selected: value });
   if (value === SHARED_OPTION) {
     // That option only exists once a fragment has been decoded into `shared`.
-    loadShared(shared!.project, shared!.label);
+    writeLoadedUrl(null);
+    loadShared(shared!.project, shared!.label, reset);
     return;
   }
-  const url = new URL(window.location.href);
-  url.searchParams.set("example", value);
-  // Drop the URL-carried project from the hash — both forms, since either would
-  // outrank `?example=` on the next reload — but keep #clients=N alive.
-  const hash = new URLSearchParams(window.location.hash.slice(1));
-  hash.delete("src");
-  hash.delete("code");
-  url.hash = hash.toString();
-  window.history.replaceState(null, "", url);
+  writeLoadedUrl(value);
   updateClientsStore();
-  loadExample(value);
+  loadExample(value, reset);
 };
 
-const resetExample = () => {
-  const selected = picker.getSnapshot().selected;
-  if (selected === SHARED_OPTION) loadShared(shared!.project, shared!.label);
-  else loadExample(selected);
-};
+const resetExample = () => selectExample(picker.getSnapshot().selected, true);
 
 // Share: encode the LIVE project — every file with its edits, the entry, the
 // roles (so a shared multiplayer sample reopens with its server pane) and the
@@ -740,9 +758,10 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     clients={clients}
     share={share}
     runtimeTarget={runtimeTarget}
-    onSelect={selectExample}
+    onSelect={(value) => selectExample(value)}
     onReset={resetExample}
     onClients={selectClients}
+    onPicked={() => frame.focus()}
     onShare={sharing.shareLink}
   />
 );

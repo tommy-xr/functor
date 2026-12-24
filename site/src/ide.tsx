@@ -13,7 +13,6 @@
 // imperative code that publishes to small stores.
 
 import { createRoot } from "react-dom/client";
-import { basicSetup } from "codemirror";
 import { EditorView, keymap } from "@codemirror/view";
 import { acceptCompletion, closeCompletion, startCompletion } from "@codemirror/autocomplete";
 import { StateEffect } from "@codemirror/state";
@@ -22,6 +21,7 @@ import {
   editorIndentWithTab,
 } from "./editor-keybindings.js";
 import type { EditorKeybindings, EditorKeybindingsState } from "./editor-keybindings.js";
+import { createFileHistory } from "./file-history.js";
 import { functorLangLanguage, synthwaveEditorTheme } from "./functor-lang.js";
 import {
   setupLangIntel,
@@ -55,7 +55,7 @@ import { zipFiles } from "./zip.js";
 // the IDE's flat module space.
 import { MODULE_FILE, decodeShare } from "./share-link.js";
 import type { ShareProject } from "./share-link.js";
-import { createShareController } from "./share.js";
+import { createShareController, reloadOnNewLink } from "./share.js";
 
 /** The in-memory project: a flat module space plus the open file's path. */
 interface Project {
@@ -251,12 +251,13 @@ const dismissBootLoader = () =>
 
 let programmaticEdit = false;
 const editorKeybindings = createEditorKeybindingsController();
+const fileHistory = createFileHistory();
 
 const view = new EditorView({
   parent: els.editorHost,
   extensions: [
     editorKeybindings.extension,
-    basicSetup,
+    fileHistory.setup,
     keymap.of([editorIndentWithTab]),
     functorLangLanguage,
     synthwaveEditorTheme,
@@ -336,7 +337,7 @@ wireLiveTrace(view, statusBar, els.player, langReady);
 
 const setDoc = (source: string) => {
   programmaticEdit = true;
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
+  fileHistory.show(view, project.active, source);
   programmaticEdit = false;
   // Wholesale document replacement (file switch, delete, e2e seam): the
   // outgoing file's decorations are meaningless on this buffer — drop them now
@@ -581,6 +582,7 @@ sharing.checkAssets();
 // it would silently rename its MODULE and break every sibling that calls into
 // it), and a project with declared ROLES, which the IDE has no seam for (it
 // always boots the one entry, with no `module=`/`prefix=`).
+reloadOnNewLink();
 if (new URLSearchParams(window.location.hash.slice(1)).has("code")) {
   void decodeShare(window.location.hash).then((carried) => {
     if (!carried) {

@@ -110,6 +110,20 @@ export const assetWarning = (missing: string[]): string => {
   );
 };
 
+/**
+ * Opening another link in this tab only changes the hash, which loads nothing by
+ * itself. Reload, so the link opens as it would in a new tab.
+ */
+export const reloadOnNewLink = () => {
+  const carried = (url: string) => {
+    const hash = new URLSearchParams(new URL(url).hash.slice(1));
+    return hash.get("code") ?? hash.get("src");
+  };
+  window.addEventListener("hashchange", (event) => {
+    if (carried(event.oldURL) !== carried(event.newURL)) window.location.reload();
+  });
+};
+
 // --- the control both pages mount --------------------------------------------
 
 /** How long the button holds its confirmation before calming down. */
