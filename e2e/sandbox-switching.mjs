@@ -180,11 +180,14 @@ const link = async (mark, page) => {
     await comes(page, () => window.__sandbox?.source().includes("// first"), null, 8000),
     "and a reload keeps it"
   );
-  await page.evaluate((url) => (window.location.href = url), await link("second", "sandbox.html"));
-  check(
-    await comes(page, () => window.__sandbox?.source().includes("// second"), null, 8000),
-    "another link opens in the same tab"
-  );
+  // Twice: the first may be a full navigation, the second changes only the hash.
+  for (const mark of ["second", "third"]) {
+    await page.evaluate((url) => (window.location.href = url), await link(mark, "sandbox.html"));
+    check(
+      await comes(page, (m) => window.__sandbox?.source().includes(`// ${m}`), mark, 8000),
+      `a ${mark} link opens in the same tab`
+    );
+  }
 
   await page.goto(`${BASE}/sandbox.html?example=platformer`);
   await live(page);
