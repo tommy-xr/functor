@@ -42,6 +42,8 @@ import { TransportBar, useTransport } from "./TransportBar";
 
 const BUTTONS: Record<number, MouseButton> = { 0: "left", 1: "middle", 2: "right" };
 const RESIZE_DEBOUNCE_MS = 200;
+/** How long the last frame stands in for a new stream's first. */
+const HOLD_MS = 5000;
 
 /**
  * The native window locks the pointer itself (WKWebView refuses the Pointer
@@ -321,6 +323,8 @@ function LiveGame({
   const request = useDebounced(box, RESIZE_DEBOUNCE_MS);
   const visible = usePageVisible();
   const [frame, setFrame] = useState<Size | null>(null);
+  /** The stream the last frame came from. */
+  const [drawn, setDrawn] = useState<string | null>(null);
   const dpr = window.devicePixelRatio || 1;
   const settled = useGameSize(debugUrl, request, noGpu || compact, surface);
   const url = !noGpu && visible && settled ? streamUrl(debugUrl, streamSize(settled.box, dpr)) : null;
@@ -334,7 +338,10 @@ function LiveGame({
     const el = img.current!;
     if (!url) return;
     el.src = url;
+    // One that never draws must not pass for the live game.
+    const late = setTimeout(() => (held.current!.hidden = true), HOLD_MS);
     return () => {
+      clearTimeout(late);
       const { naturalWidth: w, naturalHeight: h } = el;
       if (w && held.current) {
         Object.assign(held.current, { width: w, height: h, hidden: false });
@@ -344,10 +351,11 @@ function LiveGame({
     };
   }, [url]);
 
-  // Until the game has taken the view's new shape, its old picture covers the
-  // view: cropped, not a small one jumping about on black.
-  const reshaping = !compact && box !== null && settled !== null && settled.box !== box;
+  // Until the game has taken the view's new shape and drawn it, its old
+  // picture covers the view: cropped, not a small one jumping about on black.
+  const reshaping = settled !== null && ((!compact && settled.box !== box) || drawn !== url);
   const rect = box && frame ? (reshaping ? coverRect(box, frame) : fitRect(box, frame, box)) : null;
+  const place = rect ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h } : undefined;
   const capture = useCapture(send, area, rect ?? (box && { x: 0, y: 0, ...box }), settled?.size ?? surface, pointer, paused);
   const { release } = capture;
   // Offline or paused, input would be dropped or ignored, so the view lets go of it.
@@ -377,18 +385,20 @@ function LiveGame({
           <p>Frames need a GPU session</p>
         </div>
       )}
-      <canvas ref={held} className="game-held" hidden aria-hidden="true" />
+      <canvas ref={held} className="game-held" hidden aria-hidden="true" style={place} />
       <img
         ref={img}
         alt=""
         draggable={false}
         hidden={!url || !rect}
-        style={rect ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h } : undefined}
+        style={place}
         onLoad={(e) => {
           const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
           setFrame((f) => (f?.w === w && f.h === h ? f : { w, h }));
+          setDrawn(e.currentTarget.getAttribute("src"));
           held.current!.hidden = true;
         }}
+        onError={() => (held.current!.hidden = true)}
       />
       {pointing?.start && rect && url && transport?.clock && (
         <PointLayer pointing={pointing} debugUrl={debugUrl} rect={rect} frame={paused ? transport.frame : null} online={online} />

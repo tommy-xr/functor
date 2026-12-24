@@ -50,6 +50,9 @@ export function ReviewBar({
   const { comparing: looking, compare } = pointing;
   const [chosen, setChosen] = useState<Side>("game");
   const side = looking ? chosen : "game";
+  // A picture that failed counts: its description shows in its place.
+  const [settled, setSettled] = useState(0);
+  const settle = () => setSettled((n) => n + 1);
   const close = () => compare(false);
   useEffect(() => close, []);
   // Stepped or scrubbed, it is the game that is looked at again.
@@ -79,16 +82,18 @@ export function ReviewBar({
   return (
     // The view under this starts play on a press.
     <div className="compare" data-testid="review-bar" onMouseDown={(e: MouseEvent) => e.stopPropagation()}>
-      {/* Kept loaded and decoded, so a side shows at once, never black. */}
+      {/* Loaded before they can be asked for, so a side shows at once, never black. */}
       {pictures && (
         <div className="compare-pictures" data-testid="compare-pictures" hidden={!looking}>
-          <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} decoding="sync" hidden={side === "before"} />
+          <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} decoding="sync" hidden={side === "before"} onLoad={settle} onError={settle} />
           <img
             className={side === "both" ? "paths-faint" : undefined}
             src={evidenceUrl(pictures.before)}
             alt={alt("before", from)}
             decoding="sync"
             hidden={side === "after"}
+            onLoad={settle}
+            onError={settle}
           />
         </div>
       )}
@@ -102,7 +107,7 @@ export function ReviewBar({
         {pictures && (
           <div className="segmented" role="group" aria-label="Compare">
             {SIDES.map((s) => (
-              <button key={s.side} type="button" aria-pressed={side === s.side} disabled={!online} onClick={() => look(s.side)}>
+              <button key={s.side} type="button" aria-pressed={side === s.side} disabled={!online || (s.side !== "game" && settled < 2)} onClick={() => look(s.side)}>
                 {s.label}
               </button>
             ))}

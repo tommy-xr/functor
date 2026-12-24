@@ -197,9 +197,9 @@ function RequestCard({ request: r, now, online, send }: { request: PairRequest; 
  */
 function CablePair({ cable: a, online, send }: { cable: Attached; online: boolean; send: Send }) {
   const [confirming, setConfirming] = useState(false);
-  useEscape(confirming, () => setConfirming(false));
-  const held = pairedWith(a);
+    const held = pairedWith(a);
   const other = held?.with === "other" ? held.name : null;
+  useEscape(confirming && other, () => setConfirming(false));
   const pair = (replace: boolean) => {
     setConfirming(false);
     send({ type: "pair_by_cable", serial: a.serial, replace });

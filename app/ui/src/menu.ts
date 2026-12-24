@@ -9,21 +9,27 @@ export function tabTarget(key: string, i: number, n: number): number | null {
     : null;
 }
 
+/** Escape alone: ⌘Esc only lets go of the game, and one that ends an input method's composition is its own. */
+export const isEscape = (e: { key: string; metaKey: boolean; isComposing: boolean; keyCode: number }) =>
+  e.key === "Escape" && !e.metaKey && !e.isComposing && e.keyCode !== 229;
+
 /** What Escape closes, the last opened first. */
 const closers: { close: () => void }[] = [];
 
 window.addEventListener("keydown", (e) => {
   const top = closers.at(-1);
   // A menu, a captured game and a dialog take their own; a search with text clears first.
-  // ⌘Esc only lets go of the game.
-  if (e.key !== "Escape" || e.metaKey || e.defaultPrevented || !top || document.querySelector("dialog[open], [aria-modal=true]")) return;
+  if (!isEscape(e) || e.defaultPrevented || !top || document.querySelector("dialog[open], [aria-modal=true]")) return;
   if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
   e.preventDefault();
   top.close();
 });
 
-/** While `open`, Escape calls `close`, wherever the focus is (WebKit doesn't focus a clicked button). */
-export function useEscape(open: boolean, close: () => void) {
+/**
+ * While `open` is truthy, Escape calls `close`, wherever the focus is (WebKit
+ * doesn't focus a clicked button). Another truthy `open` counts as opened anew.
+ */
+export function useEscape(open: unknown, close: () => void) {
   const live = useRef(close);
   live.current = close;
   useEffect(() => {
@@ -91,12 +97,16 @@ export function useMenu() {
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
+  const close = () => {
+    setOpen(false);
+    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  };
+  useEscape(open, close);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      if (!open) return;
+    // Here too, for a menu inside a dialog, which `useEscape` leaves alone.
+    if (open && isEscape(e.nativeEvent)) {
       e.preventDefault();
-      setOpen(false);
-      ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+      close();
       return;
     }
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
