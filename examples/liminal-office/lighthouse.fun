@@ -44,6 +44,7 @@ let end = rock.z - 5.6
 let deckBox = box(0.0, deck - 0.16, (land + end) / 2.0, wide, 0.16, end - land)
 let slope = Kit.ramp(v(0.0, apron, land - 2.4), v(0.0, deck, land + 0.02), wide)
 let bays = List.range(8.0) |> List.map((k) => land + 4.0 + 8.0 * k)
+let piles = bays |> List.concatMap((z) => sides |> List.map((s) => Parks.beam(v(s * 2.6, bed, z), v(s * 2.0, deck - 0.4, z), 0.30, 0.30)))
 let railX = wide / 2.0 - 0.06
 let rails = List.append(sides |> List.map((s) => Kit.railing(v(s * railX, deck, land), v(s * railX, deck, end))),
   sides |> List.map((s) => Kit.railing(v(s * wide / 2.0, apron, land - 0.2), v(s * (size.w / 2.0 - 0.1), apron, land - 0.2))))
@@ -51,7 +52,7 @@ let rails = List.append(sides |> List.map((s) => Kit.railing(v(s * railX, deck, 
 let lampPosts = List.range(5.0) |> List.map((k) => ((if Math.mod(k, 2.0) == 0.0 then 1.0 else -1.0) * (railX - 0.16), land + 6.0 + 12.0 * k))
 let lampUp = 3.3
 // The telescopes, by the rail; each looks south, at the land.
-let scopes = List.range(5.0) |> List.concatMap((k) => sides |> List.map((s) => (s * 1.85, land + 11.0 + 11.5 * k))) |> List.filter((e) => let (x, z) = e in lampPosts |> List.all((p) => let (lx, lz) = p in Math.hypot(lx - x, lz - z) > 0.8))
+let scopes = List.range(5.0) |> List.concatMap((k) => sides |> List.map((s) => (s * 1.85, land + 11.0 + 11.5 * k)))
 let atScopes = (bs: List<Parks.Turned>): List<Parks.Turned> => scopes |> List.concatMap((e) => let (x, z) = e in bs |> List.map((b) => Kit.shift(x, deck, z, b)))
 let gate = { x: 3.0, z: land - 2.2, h: 4.2 }
 let booth = { x: 6.4, z: -42.0 }
@@ -60,8 +61,7 @@ let pierScene: Scene.t = Scene.group([
   // What holds it up.
   Kit.painted(c(0.13, 0.11, 0.09), List.flatten([
     sides |> List.map((s) => box(s * 1.9, deck - 0.5, (land + end) / 2.0, 0.22, 0.34, end - land)),
-    bays |> List.concatMap((z) => List.append(sides |> List.map((s) => Parks.beam(v(s * 2.6, bed, z), v(s * 2.0, deck - 0.4, z), 0.30, 0.30)),
-      [box(0.0, deck - 0.78, z, wide, 0.28, 0.24), Kit.bar(0.14, v(-2.2, sea + 0.4, z), v(2.05, deck - 0.8, z)), Kit.bar(0.14, v(2.2, sea + 0.4, z), v(-2.05, deck - 0.8, z))]))])),
+    piles, bays |> List.concatMap((z) => [box(0.0, deck - 0.78, z, wide, 0.28, 0.24), Kit.bar(0.14, v(-2.2, sea + 0.4, z), v(2.05, deck - 0.8, z)), Kit.bar(0.14, v(2.2, sea + 0.4, z), v(-2.05, deck - 0.8, z))])])),
   Kit.steel(grey(0.34), rails |> List.concatMap((r) => r.bars)),
   Kit.steel(c(0.10, 0.20, 0.18), lampPosts |> List.concatMap((e) => let (x, z) = e in [box(x, deck, z, 0.10, lampUp, 0.10), box(x, deck, z, 0.24, 0.40, 0.24), box(x, deck + lampUp, z, 0.30, 0.05, 0.30)])),
   Rounds.ballOf(10.0, 6.0) |> Scene.emissive(c(1.0, 0.86, 0.60)) |> Scene.instanced(lampPosts |> List.map((e) => let (x, z) = e in Parks.instanceOf(box(x, deck + lampUp + 0.04, z, 0.42, 0.42, 0.42)))),
@@ -72,7 +72,7 @@ let pierScene: Scene.t = Scene.group([
   Kit.glowing(c(1.0, 0.62, 0.20), atScopes([box(0.0, 1.31, 0.225, 0.05, 0.03, 0.01)])),
   // The gate, its sign, and a ticket booth with its shutter down.
   Kit.steel(c(0.10, 0.20, 0.18), List.append(sides |> List.map((s) => box(gate.x * s, 0.0, gate.z, 0.22, gate.h + 1.5, 0.22)), [box(0.0, gate.h - 0.1, gate.z, 2.0 * gate.x, 0.12, 0.16)])),
-  Kit.painted(grey(0.04), [box(0.0, gate.h + 0.05, gate.z, 5.6, 1.45, 0.14)]), Kit.picture(Asset.texture("pier-sign.png"), 0.0, gate.h + 0.78, gate.z - 0.08, 5.4, 1.35),
+  Kit.painted(grey(0.04), [box(0.0, gate.h, gate.z, 2.0 * gate.x - 0.2, 1.5, 0.14)]), Kit.picture(Asset.texture("pier-sign.png"), 0.0, gate.h + 0.78, gate.z - 0.08, 5.4, 1.35),
   Kit.clad(Finishes.clapboard, c(0.52, 0.60, 0.58), [box(booth.x, 0.0, booth.z, 2.4, 2.5, 2.2)]), Kit.painted(c(0.30, 0.08, 0.07), [box(booth.x, 2.5, booth.z, 2.9, 0.16, 2.7)]),
   Kit.steel(grey(0.44), [box(booth.x, 1.0, booth.z - 1.11, 1.7, 1.1, 0.05)]), Kit.painted(c(0.24, 0.20, 0.16), [box(booth.x, 0.94, booth.z - 1.2, 1.9, 0.06, 0.3)]),
   // The tally.
@@ -85,17 +85,20 @@ let facet = 2.0 * Math.tan(Math.pi / round)
 let outerAt = (k: float): float => 3.75 - 0.18 * k
 let doorHead = 2.25
 let bearings = Rounds.around(round)
-let isDoor = (a: float): bool => Math.abs(a - Math.pi) < 0.01
-let wallOf = (a: float, r: float, y0: float, y1: float): Parks.Turned => Rounds.set(a, (inner + r) / 2.0, box(0.0, y0, 0.0, facet * r, y1 - y0, r - inner)) |> Kit.shift(rock.x, 0.0, rock.z)
+// Some of a ring of wall `r` out, from `y0` to `y1`.
+let ringOf = (bearings: List<float>, r: float, y0: float, y1: float): List<Parks.Turned> => Rounds.facing(bearings, rock.x, rock.z, (inner + r) / 2.0, y0, y1, facet * r, r - inner)
+let onRock = (b: Parks.Turned): Parks.Turned => Kit.shift(rock.x, 0.0, rock.z, b)
 // (The two beside the door are cut back from it, up to its head.)
 let jambs = [-1.0, 1.0] |> List.map((s) =>
-  Rounds.set(Math.pi + s * 2.0 * Math.pi / round, (inner + outerAt(0.0)) / 2.0, box(s * 0.13, deck, 0.0, facet * outerAt(0.0) - 0.26, doorHead, outerAt(0.0) - inner)) |> Kit.shift(rock.x, 0.0, rock.z))
-let isJamb = (a: float): bool => Math.abs(Math.abs(a - Math.pi) - 2.0 * Math.pi / round) < 0.01
-// (The last stops short of the gallery's floor.)
-let storeyOf = (k: float): List<Parks.Turned> => List.append(if k == 0.0 then jambs else [],
-  bearings |> List.map((a) => wallOf(a, outerAt(k), deck + storey * k + (if k == 0.0 && (isDoor(a) || isJamb(a)) then doorHead else 0.0), Math.min(top - 0.02, deck + storey * (k + 1.0)))))
+  Rounds.set(Math.pi + s * 2.0 * Math.pi / round, (inner + outerAt(0.0)) / 2.0, box(s * 0.13, deck - 0.02, 0.0, facet * outerAt(0.0) - 0.26, doorHead + 0.02, outerAt(0.0) - inner)) |> onRock)
+let byDoor = (a: float): bool => Math.abs(a - Math.pi) < 2.0 * Math.pi / round + 0.01
+// (The last stops under the gallery's floor.)
+let storeyOf = (k: float): List<Parks.Turned> =>
+  let (y0, y1) = (deck + storey * k, if k == storeys - 1.0 then top - 0.18 else deck + storey * (k + 1.0)) in
+  if k > 0.0 then ringOf(bearings, outerAt(k), y0, y1)
+  else List.flatten([jambs, ringOf(bearings |> List.filter(byDoor), outerAt(k), deck + doorHead, y1), ringOf(bearings |> List.filter((a) => not byDoor(a)), outerAt(k), deck - 0.02, y1)])
 let walls = List.range(storeys) |> List.map((k) => (Math.mod(k, 2.0) == 1.0, storeyOf(k)))
-// Its stairs: `turnUp` a turn, from just past the door; how high at bearing `a` past the foot.
+// Its stairs: a storey a turn, from just past the door; the bearing they're at by height `y`.
 let foot = Math.pi + 0.75
 let climbed = (y: float): float => foot + 2.0 * Math.pi * (y - deck) / storey
 let mid = 1.45
@@ -107,49 +110,57 @@ let ramps = List.range(pieces) |> List.map((k) =>
   // Each runs on under the next, as they're wedges to one another.
   Kit.ramp(Vec3.lerp(b, if k == 0.0 then 0.0 else -0.35, a), Vec3.lerp(b, if k == pieces - 1.0 then 1.0 else 1.35, a), 2.0 * (inner - mid)))
 let stepsIn = 18.0 * storeys
-let treads = List.range(stepsIn) |> List.map((k) =>
+// (Within a few centimetres of the slope, all along it. The lamp room's floor is the last.)
+let treads = List.range(stepsIn - 1.0) |> List.map((k) =>
   let y = deck + (top - deck) * (k + 1.0) / stepsIn in
-  Rounds.set(climbed(y) - Math.pi / 18.0, mid + 0.02, box(0.0, y - 0.22, 0.0, 0.94, 0.22, 2.0 * (inner - mid) + 0.04)) |> Kit.shift(rock.x, 0.0, rock.z))
-let post = box(rock.x, deck, rock.z, 0.5, top - deck + 1.4, 0.5)
+  Rounds.set(climbed(y) + Math.pi / 18.0, mid + 0.02, box(0.0, y - 0.22, 0.0, 0.94, 0.22, 2.0 * (inner - mid) + 0.04)) |> onRock)
+// Up the middle, thick enough to keep you where the steps are wide; the lamp's stand; and the lamp.
+let post = box(rock.x, deck, rock.z, 0.9, top - deck + 0.9, 0.9)
+let stand = box(rock.x, top + 0.9, rock.z, 0.5, 0.4, 0.5)
+let glass = box(rock.x, top + 1.3, rock.z, 1.2, 1.3, 1.2)
 // The lamp room's floor: from the top step round to where the stairs below need the height.
-let floorTurn = 2.2
+let floorTurn = 1.9
 let boards = 7.0
-let roomFloor = List.range(boards) |> List.map((k) => Rounds.set(foot + floorTurn * (k + 0.5) / boards, mid, box(0.0, top - 0.2, 0.0, 0.98, 0.2, 2.0 * (inner - mid))) |> Kit.shift(rock.x, 0.0, rock.z))
+let roomFloor = List.range(boards) |> List.map((k) => Rounds.set(foot + floorTurn * (k + 0.5) / boards, mid, box(0.0, top - 0.2, 0.0, 0.98, 0.2, 2.0 * (inner - mid))) |> onRock)
 let guard = Kit.railing(at(0.3, top, foot + floorTurn), at(inner, top, foot + floorTurn))
 // The way out on to the gallery, off that floor; the wall's low there, all glass above.
 let wayOut = bearings |> List.sortBy((a) => Math.abs(Math.mod(a - foot - 1.0 + 3.0 * Math.pi, 2.0 * Math.pi) - Math.pi)) |> List.take(1.0)
 let isOut = (a: float): bool => wayOut |> List.any((w) => Math.abs(w - a) < 0.01)
-let parapet = bearings |> List.filter((a) => not isOut(a)) |> List.map((a) => wallOf(a, inner + 0.16, top, top + 0.85))
+let parapet = ringOf(bearings |> List.filter((a) => not isOut(a)), inner + 0.16, top, top + 0.85)
 let gallery = 4.3
-let ledge = bearings |> List.map((a) => wallOf(a, gallery, top - 0.18, top))
+let ledge = ringOf(bearings, gallery, top - 0.18, top)
 let ringRails = (n: float, r: float, y: float, gone: (float) => bool): List<Kit.Railing> => Rounds.around(n) |> List.filter((a) => not gone(a)) |> List.map((a) => Kit.railing(at(r, y, a - Math.pi / n), at(r, y, a + Math.pi / n)))
 let topRails = ringRails(round, gallery - 0.1, top, (_) => false)
 let eaves = top + 3.1
-let slits = List.range(storeys) |> List.map((k) => let y = deck + storey * (k + 0.4) in let a = climbed(y) in (a, y, outerAt(k)))
+// Slits up the north side, where the stairs go by: at the feet of whoever's there, `y`.
+let slits = List.range(storeys) |> List.map((k) => (deck + storey * (k + 0.4), outerAt(k)))
+let leaf = Parks.turned(rock.x + 0.95, rock.z - outerAt(0.0) - 0.42, deck, deck + 2.2, 0.06, 0.9, 0.35)
 let towerScene: Scene.t = Scene.group([
   Kit.painted(c(0.84, 0.82, 0.76), Kit.flagged(false, walls) |> List.flatten), Kit.painted(c(0.56, 0.09, 0.07), Kit.flagged(true, walls) |> List.flatten),
-  Kit.concrete(grey(0.52), treads), Kit.steel(grey(0.40), [post]), Kit.steel(grey(0.36), guard.bars), Kit.painted(grey(0.26), List.append(roomFloor, ledge)),
+  Kit.concrete(grey(0.52), treads), Kit.painted(grey(0.20), [post, stand]), Kit.steel(grey(0.36), guard.bars), Kit.painted(grey(0.26), List.append(roomFloor, ledge)),
   // Brackets under the gallery, its rail, the room's wall and the bars between its panes.
   Kit.painted(grey(0.10), bearings |> List.map((a) => Parks.beam(at(outerAt(4.0) - 0.1, top - 1.0, a), at(gallery - 0.2, top - 0.2, a), 0.12, 0.16))),
   Kit.steel(grey(0.30), topRails |> List.concatMap((r) => r.bars)), Kit.painted(c(0.56, 0.09, 0.07), parapet),
-  Kit.painted(grey(0.08), List.append(bearings |> List.map((a) => let (p, q) = (at(inner + 0.08, top, a + Math.pi / round), at(inner + 0.08, eaves, a + Math.pi / round)) in Kit.bar(0.06, p, q)), bearings |> List.map((a) => wallOf(a, inner + 0.12, eaves - 0.12, eaves)))),
+  Kit.painted(grey(0.08), List.append(bearings |> List.map((a) => let (p, q) = (at(inner + 0.08, top, a + Math.pi / round), at(inner + 0.08, eaves, a + Math.pi / round)) in Kit.bar(0.06, p, q)), ringOf(bearings, inner + 0.12, eaves - 0.12, eaves))),
   Kit.covered(Rounds.turned(round, [(3.1, eaves), (3.0, eaves + 0.16), (1.5, eaves + 1.2), (0.35, eaves + 1.7), (0.35, eaves + 2.1), (0.0, eaves + 2.3)]), Kit.paintTexture, 3.0, c(0.40, 0.07, 0.06), Kit.once |> List.map((b) => Kit.shift(rock.x, 0.0, rock.z, b))),
-  // Slits up the stairs, the night in them.
-  Kit.glowing(c(0.16, 0.11, 0.24), slits |> List.map((e) => let (a, y, r) = e in Rounds.set(a, (inner + r) / 2.0, box(0.0, y + 0.9, 0.0, 0.22, 0.8, r - inner + 0.03)) |> Kit.shift(rock.x, 0.0, rock.z))),
-  // The door, stood open; a coat by it, still wet, and a lamp on a hook.
-  Kit.painted(c(0.10, 0.20, 0.18), [Parks.turned(rock.x + 0.95, rock.z - outerAt(0.0) - 0.42, deck, deck + 2.2, 0.06, 0.9, 0.35)]),
-  Kit.painted(c(0.62, 0.48, 0.08), [Rounds.set(Math.pi - 0.75, inner - 0.12, box(0.0, deck + 0.75, 0.0, 0.46, 0.95, 0.16)) |> Kit.shift(rock.x, 0.0, rock.z), Rounds.set(Math.pi - 0.75, inner - 0.16, box(0.0, deck + 1.68, 0.0, 0.26, 0.24, 0.22)) |> Kit.shift(rock.x, 0.0, rock.z)]),
+  // The slits, the night in them.
+  Kit.glowing(c(0.16, 0.11, 0.24), slits |> List.map((e) => let (y, r) = e in Rounds.set(0.0, (inner + r) / 2.0, box(0.0, y + 0.9, 0.0, 0.22, 0.8, r - inner + 0.03)) |> onRock)),
+  // The door, stood open; a coat by it, still wet; and a lamp under the stairs.
+  Kit.painted(c(0.10, 0.20, 0.18), [leaf]), Kit.glowing(c(1.0, 0.82, 0.54), [box(0.0, 3.1, 32.6, 0.18, 0.2, 0.18)]), Kit.painted(grey(0.06), [box(0.0, 3.3, 32.6, 0.24, 0.05, 0.24), box(0.0, 3.35, 32.6, 0.03, 0.3, 0.03)]),
+  Kit.painted(c(0.62, 0.48, 0.08), [Rounds.set(Math.pi - 0.75, inner - 0.08, box(0.0, deck + 0.75, 0.0, 0.46, 0.95, 0.16)) |> onRock, Rounds.set(Math.pi - 0.75, inner - 0.11, box(0.0, deck + 1.68, 0.0, 0.26, 0.24, 0.22)) |> onRock]),
   // The lamp's glass, on its post.
-  Rounds.turned(12.0, [(0.30, 1.3), (0.62, 1.65), (0.70, 1.95), (0.62, 2.25), (0.30, 2.6)]) |> Scene.emissive(c(1.0, 0.95, 0.78)) |> Scene.translate(v(rock.x, top, rock.z))])
+  Rounds.turned(12.0, [(0.36, 1.3), (0.62, 1.65), (0.70, 1.95), (0.62, 2.25), (0.30, 2.6)]) |> Scene.emissive(c(1.0, 0.95, 0.78)) |> Scene.translate(v(rock.x, top, rock.z))])
 
 // ---- What it stands on ---------------------------------------------------------------------------------------
 
 let rimRails = ringRails(24.0, rock.r - 0.25, deck, (a) => a < 0.01 || Math.abs(a - Math.pi) < 0.3)
 let down = Kit.stairs(v(0.0, sea - 0.8, rock.z + rock.r + 7.2), v(0.0, deck, rock.z + rock.r - 0.15), 1.6, 26.0)
+// The boat's rope, to the steps' rail.
+let mooring = Kit.bar(0.035, v(0.82, -0.55, rock.z + 8.7), v(2.0, sea + 0.40, rock.z + 8.75))
 let rockScene: Scene.t = Scene.group([
   Kit.covered(Rounds.turned(24.0, [(rock.r + 1.2, bed), (rock.r, sea - 1.0), (rock.r, deck - 0.4), (rock.r + 0.15, deck - 0.35), (rock.r + 0.15, deck - 0.015)]), Kit.concreteTexture, 4.5, grey(0.42), Kit.once |> List.map((b) => Kit.shift(rock.x, 0.0, rock.z, b))),
-  Kit.steel(grey(0.34), rimRails |> List.concatMap((r) => r.bars)), Kit.concrete(grey(0.46), down.treads), Kit.steel(grey(0.30), List.append(down.stringers, down.rails |> List.concatMap((r) => r.bars)))])
-let rockSolids = Rounds.standing(rock.x, rock.z, rock.r, deck) |> List.map((b) => { b with y: (deck + sea) / 2.0, h: deck - sea })
+  Kit.steel(grey(0.34), rimRails |> List.concatMap((r) => r.bars)), Kit.painted(c(0.52, 0.44, 0.28), [mooring]), Kit.concrete(grey(0.46), down.treads), Kit.steel(grey(0.30), List.append(down.stringers, down.rails |> List.concatMap((r) => r.bars)))])
+let rockSolids = Rounds.standing(rock.x, rock.z, rock.r, deck) |> List.map((b) => { b with y: (deck + bed) / 2.0, h: deck - bed })
 
 // ---- What moves -------------------------------------------------------------------------------------------------
 
@@ -163,17 +174,17 @@ let tube = (r0: float, r1: float, z0: float, z1: float): Scene.t =>
   // (`Mesh` is z up.)
   Mesh.fromPolygons(Bytes.fromF32le(List.append(ring(r1, z1), ring(r0, z0)) |> List.concatMap((p) => [Vec3.x(p), 0.0 - Vec3.z(p), Vec3.y(p)])), List.range(n) |> List.map((k) => let j = Math.mod(k + 1.0, n) in [k, j, n + j, n + k])) |> Mesh.toScene
 let reach = 96.0
-let lengths = 5.0
+let lengths = 4.0
 let beam: Scene.t = Scene.group(List.range(lengths) |> List.concatMap((k) =>
   let (a, b) = (k / lengths, (k + 1.0) / lengths) in
   let fade = Math.pow(1.0 - (a + b) / 2.0, 1.6) in
-  // (One inside another, so its edge is soft.)
+  // (One inside another: brightest down the middle.)
   [1.0, 0.72, 0.44] |> List.map((s) => tube(s * Math.lerp(3.4, a, 0.5), s * Math.lerp(3.4, b, 0.5), 0.6 + reach * a, 0.6 + reach * b) |> Scene.additive(c(0.066 * fade, 0.063 * fade, 0.05 * fade)))))
 let lens = v(rock.x, top + 1.95, rock.z)
 // A rowing boat, its bow to the north, a lantern on a pole at its stern.
 let berth = { x: 2.3, z: rock.z + rock.r + 3.6 }
 let boat: Model.t = Model.fromScene(Scene.group([
-  Kit.skinned(planks, 2.0, c(0.34, 0.42, 0.44), [box(0.0, -0.12, 0.0, 1.0, 0.08, 2.6), box(0.0, -0.10, -1.45, 1.24, 0.52, 0.07), ..sides |> List.concatMap((s) => [
+  Kit.skinned(planks, 2.0, c(0.34, 0.42, 0.44), [box(0.0, -0.12, -0.05, 1.12, 0.08, 2.74), box(0.0, -0.12, 1.58, 0.56, 0.08, 0.6), box(0.0, -0.10, -1.45, 1.24, 0.52, 0.07), ..sides |> List.concatMap((s) => [
     box(0.58 * s, -0.12, -0.3, 0.06, 0.56, 2.36), Parks.beam(v(0.58 * s, 0.16, 0.85), v(0.04 * s, 0.24, 2.05), 0.06, 0.56)])]),
   Kit.painted(c(0.30, 0.22, 0.14), [box(0.0, 0.20, -0.6, 1.14, 0.05, 0.28), box(0.0, 0.20, 0.5, 1.14, 0.05, 0.28), Parks.beam(v(0.30, 0.30, -1.3), v(0.20, 0.32, 1.1), 0.06, 0.05), Parks.beam(v(-0.28, 0.30, -1.2), v(-0.22, 0.32, 1.2), 0.06, 0.05)]),
   Kit.painted(grey(0.06), [box(0.0, -0.1, -1.38, 0.05, 1.3, 0.05), box(0.0, 1.18, -1.38, 0.22, 0.04, 0.22), box(0.0, 1.46, -1.38, 0.20, 0.06, 0.20)]), Kit.glowing(c(1.0, 0.70, 0.30), [box(0.0, 1.22, -1.38, 0.16, 0.24, 0.16)])]))
@@ -187,7 +198,7 @@ let moving = (tts: float): Scene.t => Scene.group([
 let still: Model.t = Model.fromScene(Scene.group([pierScene, towerScene, rockScene]))
 let marks: Scene.t = Kit.clad(Finishes.asphalt, grey(0.36), yard)
 let solids: List<Parks.Turned> = List.flatten([yard, [deckBox, slope], rails |> List.map((r) => r.solid), rockSolids, rimRails |> List.map((r) => r.solid), [down.ramp], down.rails |> List.map((r) => r.solid),
-  walls |> List.concatMap((e) => let (_, bs) = e in bs), ramps, [post, guard.solid], roomFloor, parapet, ledge, topRails |> List.map((r) => r.solid),
+  walls |> List.concatMap((e) => let (_, bs) = e in bs), ramps, [post, glass, leaf, guard.solid], piles, roomFloor, parapet, ledge, topRails |> List.map((r) => r.solid),
   lampPosts |> List.map((e) => let (x, z) = e in box(x, deck, z, 0.24, lampUp, 0.24)), atScopes([box(0.0, 0.0, 0.0, 0.42, 1.48, 0.60)]),
   sides |> List.map((s) => box(gate.x * s, 0.0, gate.z, 0.22, gate.h, 0.22)), [box(booth.x, 0.0, booth.z, 2.4, 2.5, 2.2), box(-5.3, 0.0, -41.0, 1.72, 2.0, 0.12)]])
 // The first is under its roof: island.mjs keeps it off the grass.
@@ -205,10 +216,11 @@ let caught = (tts: float, eye: Vec3.t): float =>
 let live = (tts: float, eye: Vec3.t): List<Kit.Lamp> =>
   let (dx, dz) = (rock.x - Vec3.x(eye), rock.z - Vec3.z(eye)) in
   let out = Math.hypot(dx, dz) in
-  // Outside, that; and round the back, the boat's lantern.
-  if out < inner || Vec3.y(eye) > top then
-    // On the stairs: a lamp a little above you, up the middle; at the top, the lamp itself.
-    [{ x: rock.x, y: Math.min(top + 1.95, Vec3.y(eye) + 1.4), z: rock.z, r: 1.0, g: 0.86, b: 0.62, intensity: 0.8, range: 7.0 }]
-  else if out > 110.0 || out < outerAt(0.0) then []
-  else [{ x: berth.x, y: sea + 1.6, z: berth.z - 1.4, r: 1.0, g: 0.72, b: 0.36, intensity: 1.6 * Math.clamp(0.0, 1.0, 0.0 - dz / 3.0), range: 11.0 }, { x: Vec3.x(eye) + 5.0 * dx / out, y: Vec3.y(eye) + 3.5, z: Vec3.z(eye) + 5.0 * dz / out, r: 1.0, g: 0.96, b: 0.82, intensity: 2.4 * caught(tts, eye), range: 16.0 }] |> List.filter((l) => l.intensity > 0.0)
+  // On the stairs, a lamp a little above you, up the middle; at the top, the lamp itself.
+  // Outside, that; and round the back, the boat's lantern. Each fades as you go through the door.
+  let up = Vec3.y(eye) > top in
+  let (within, without) = if up then (1.0, 0.0) else (1.0 - Math.smoothstep(inner, outerAt(0.0), out), Math.smoothstep(outerAt(0.0), outerAt(0.0) + 2.0, out)) in
+  [{ x: rock.x, y: Math.min(top + 1.95, Vec3.y(eye) + 1.4), z: rock.z, r: 1.0, g: 0.86, b: 0.62, intensity: 0.8 * within, range: 7.0 },
+    { x: berth.x, y: sea + 1.6, z: berth.z - 1.4, r: 1.0, g: 0.72, b: 0.36, intensity: 1.6 * without * Math.clamp(0.0, 1.0, 0.0 - dz / 3.0), range: 11.0 },
+    { x: Vec3.x(eye) + 5.0 * dx / out, y: Vec3.y(eye) + 3.5, z: Vec3.z(eye) + 5.0 * dz / out, r: 1.0, g: 0.96, b: 0.82, intensity: 2.4 * without * caught(tts, eye), range: 16.0 }] |> List.filter((l) => l.intensity > 0.0)
 let kind: Kit.Kind = { size: size, still: still, marks: marks, moving: moving, solids: solids, lights: lights, live: live, view: (-1.2, -48.6, 0.03, 0.14) }
