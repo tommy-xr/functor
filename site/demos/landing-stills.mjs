@@ -106,6 +106,11 @@ await scene(...GAME, async (game) => {
   await game.playTo(66);
   await game.shoot("build");
 });
+// Shown while the game loads: wider than any screen shows, cropped at the sides.
+await scene(GAME[0], GAME[1], { width: 3000, height: 800 }, async (game) => {
+  await game.playTo(119);
+  await game.shoot("poster");
+});
 await scene("examples/neon-run/moods.fun", ["neon", "gyro"], { width: 1600, height: 1200 }, async (game) => {
   await game.playTo(40);
   await game.shoot("gyro");

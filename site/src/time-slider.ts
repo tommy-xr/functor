@@ -3,12 +3,12 @@
 
 import type { LiveGame } from "./live-game.js";
 
-const icon = (paths: string) =>
+const svg = (paths: string) =>
   `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
-const PLAY = icon('<path d="M7 4.5v15l12-7.5z"/>');
-const PAUSE = icon('<path d="M8 5v14M16 5v14"/>');
-const STEP = icon('<path d="M6 5l9 7-9 7zM19 5v14"/>');
-const AHEAD = icon(
+const PLAY = svg('<path d="M7 4.5v15l12-7.5z"/>');
+const PAUSE = svg('<path d="M8 5v14M16 5v14"/>');
+const STEP = svg('<path d="M6 5l9 7-9 7zM19 5v14"/>');
+const AHEAD = svg(
   '<circle cx="5" cy="17" r="2.6"/><path d="M8.5 12.5h.01M12 9.2h.01M16 8.6h.01M20 11h.01" stroke-width="3"/>',
 );
 
@@ -49,17 +49,17 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   // The game takes a toggle on its next frame. Until then a second one would
   // undo the first, so go by what was asked for.
   let asked: boolean | null = null;
-  let askedAt = 0;
+  let waited = 0;
   const isPaused = () => {
     const paused = game?.scrub.paused() ?? false;
     // A seek still on its way can win; then show what the game does.
-    if (paused === asked || performance.now() - askedAt > 500) asked = null;
+    if (paused === asked || waited > 20) asked = null;
     return asked ?? paused;
   };
   const toggle = (paused: boolean) => {
     if (!game || isPaused() === paused) return;
     asked = paused;
-    askedAt = performance.now();
+    waited = 0;
     game.scrub.togglePause();
   };
   const pause = () => toggle(true);
@@ -93,8 +93,20 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     game?.scrub.seek(Number(range.value));
   };
 
+  // Only on a change: replacing the icon under a held press loses the click.
+  let icon: boolean | null = null;
+  const drawPlay = (paused: boolean) => {
+    if (paused === icon) return;
+    icon = paused;
+    play.innerHTML = paused ? PLAY : PAUSE;
+    play.setAttribute("aria-label", paused ? "Play" : "Pause");
+  };
+  drawPlay(true);
+
   const draw = () => {
     requestAnimationFrame(draw);
+    // Counted in frames: a slow computer needs longer to take the toggle.
+    waited++;
     if (!game) return;
     const [from = 0, to = 0] = Array.from(game.scrub.range());
     const now = game.scrub.frame();
@@ -104,8 +116,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     drawn = key;
     const end = looking ? Math.max(to, now + AHEAD_FRAMES) : to;
     const at = (frame: number) => `${(100 * (frame - from)) / (end - from)}%`;
-    play.innerHTML = paused ? PLAY : PAUSE;
-    play.setAttribute("aria-label", paused ? "Play" : "Pause");
+    drawPlay(paused);
     clock.textContent = !paused
       ? "Live"
       : to - now > 5

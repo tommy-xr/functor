@@ -31,15 +31,15 @@
         <div class="intro">
           <h1>Game development from an alternate timeline.</h1>
           <p>
-            Point at something in your game and say what should change. An agent edits the code
-            while you keep playing. <b>Free</b> and <b>open source</b>.
+            Functor is a <b>free</b>, <b>open source</b> toolkit for making games. Point at
+            something and an agent changes it while you play.
           </p>
         </div>
         <div class="stage" id="stage">
           <div class="box" id="box">
             <div class="game" id="game">
               <img
-                src="media/landing/fall.jpg"
+                src="media/landing/poster.jpg"
                 alt="The Functor F falling into the gap in a neon track, where the floor sinks away"
               />
               <div class="point" id="point" hidden>
@@ -50,14 +50,16 @@
             <div class="time" id="time" role="group" aria-label="Time"></div>
           </div>
           <div class="talk" id="talk">
-            <div class="seat" id="seat" hidden></div>
+            <div class="seat" id="seat" hidden><b>Gyro</b><span id="doing"></span></div>
             <div class="log" id="log" role="log" aria-label="Conversation"></div>
             <div class="composer" id="composer" tabindex="-1" aria-live="polite"></div>
-            <p class="fine">Prepared replies. The game and its code are real.</p>
+            <p class="fine">
+              Scripted replies, live game. <a href="sandbox.html">Do more in the sandbox</a>
+            </p>
           </div>
           <div class="code" id="code">
             <header>
-              <button id="raise" aria-expanded="false" aria-controls="editor">game.fun</button>
+              <span>game.fun</span>
               <button id="reset" hidden>Reset</button>
               <span id="status" role="status"></span>
             </header>

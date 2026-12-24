@@ -236,11 +236,28 @@ const playerFrame = (page) => {
   const gpu = await chromium.launch({
     args: process.platform === "darwin" ? ["--use-angle=metal", "--enable-gpu"] : [],
   });
-  const page = await gpu.newPage({ viewport: { width: 1280, height: 800 } });
+  const page = await gpu.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  const places = () => page.evaluate(async () => {
+    await Promise.all(document.querySelector("#log").getAnimations({ subtree: true }).map((said) => said.finished));
+    return ["#box", "#talk", "#code", "#log .btn", "#time .play"].map((name) => {
+    const { x, y, width, height } = document.querySelector(name).getBoundingClientRect();
+    return [name, ...[x, y, width, height].map(Math.round)].join(" ");
+    }).join("; ");
+  });
+  let release;
+  const held = new Promise((done) => (release = done));
+  await page.route("**/*.wasm", async (route) => { await held; await route.continue(); });
   await page.goto(BASE);
+  await page.waitForFunction(() => window.__landing.editor.state.doc.toString().includes("let ramps = []"), null, { timeout: 15000 });
+  await page.evaluate(() => document.fonts.ready);
+  check("the code can be read, not changed, while the game loads",
+    await page.evaluate(() => window.__landing.editor.state.readOnly && !window.__landing.game()));
+  const loading = await places();
+  release();
   await page.waitForSelector(".hero.live", { timeout: 60000 });
+  check("nothing moves when the game starts", loading === await places(), `${loading} -> ${await places()}`);
   const [log, box] = [page.locator("#log"), page.locator("#composer")];
   const source = () => page.evaluate(() => window.__landing.game().source());
   const type = (from, to) =>
@@ -254,8 +271,8 @@ const playerFrame = (page) => {
   check("landing explains itself before Gyro appears", (await log.textContent()).includes("falling into the gap"));
   check("Gyro loads only once it is asked for", (await page.locator("#visitor iframe").count()) === 0);
   const next = await page.locator(".next").boundingBox();
-  check("landing shows what else is on the page in the first screen", next.y + next.height <= 800, JSON.stringify(next));
-  for (const [what, y] of [["code", 640], ["game", 300]]) {
+  check("landing shows what else is on the page in the first screen", next.y + next.height <= 720, JSON.stringify(next));
+  for (const [what, y] of [["code", 590], ["game", 300]]) {
     const from = await page.evaluate(() => scrollY);
     await page.mouse.move(400, y);
     await page.mouse.wheel(0, 120);
@@ -264,11 +281,19 @@ const playerFrame = (page) => {
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   }
 
+  // A press takes a while; the slider redraws every frame under it.
+  for (const paused of [true, false]) {
+    await page.locator(".play").click({ delay: 200 });
+    await page.waitForFunction((paused) => window.__landing.game().scrub.paused() === paused, paused, { timeout: 5000 }).catch(() => {});
+    check(`a slow press ${paused ? "pauses" : "plays"}`, await page.evaluate(() => window.__landing.game().scrub.paused()) === paused);
+  }
+
   // The code is the visitor's to change, right or wrong.
   await type("speed = 5.0", "speed = 6.0");
   await page.waitForFunction(() => window.__landing.game().source().includes("speed = 6.0"), null, { timeout: 15000 });
   check("typing in the code changes the running game", true);
-  check("typing lifts the code over the game", await page.locator("#stage.raised").count() === 1);
+  check("the code stays under the game while typing", await page.evaluate(() =>
+    document.querySelector(".time").getBoundingClientRect().bottom <= document.querySelector("#code header").getBoundingClientRect().top + 1));
   await type("speed = 6.0", "speed = ");
   await page.locator("#oops").waitFor({ timeout: 15000 });
   check("a mistake is explained while the last good version runs",
@@ -277,14 +302,10 @@ const playerFrame = (page) => {
   await page.locator("#reset").click();
   await page.waitForFunction(() => window.__landing.game().source().includes("speed = 5.0"), null, { timeout: 15000 });
   check("Reset brings the first code back", await page.locator("#reset").isHidden() && await page.locator("#oops").isHidden());
-  await page.keyboard.press("Escape");
-  check("Escape lowers the code", await page.locator("#stage.raised").count() === 0);
 
   // A ramp of the visitor's own, too low to clear the gap.
   await type("let ramps = []", "let ramps = [{ at: -6.0, run: 1.0, rise: 0.1 }]");
   await page.waitForFunction(() => window.__landing.game().source().includes("at: -6.0"), null, { timeout: 15000 });
-  await page.mouse.click(400, 260);
-  check("clicking the game lowers the code", await page.locator("#stage.raised").count() === 0);
 
   await log.getByRole("button", { name: "Comment on the game" }).click();
   const slid = await page.evaluate(() => {
@@ -340,10 +361,9 @@ const playerFrame = (page) => {
   // A mistake elsewhere in the code: Send shows it instead of starting.
   await type("speed = 5.0", "speed = ");
   await page.locator("#oops").waitFor({ timeout: 15000 });
-  await page.keyboard.press("Escape");
   await box.getByRole("button", { name: "Send" }).click();
-  await page.locator("#stage.raised").waitFor({ timeout: 5000 });
-  check("Send lifts code that has a mistake in it", await box.getByRole("button", { name: "Send" }).isVisible());
+  await box.getByText("Fix the mistake").waitFor({ timeout: 5000 });
+  check("Send waits for a mistake in the code", await box.getByRole("button", { name: "Send" }).isVisible());
   await type("speed = ", "speed = 5.0");
   await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
   check("Keep it keeps the change and offers the next request",
@@ -385,7 +405,7 @@ const playerFrame = (page) => {
   check("landing page has no errors", errors.length === 0, errors.join("; "));
   await page.close();
 
-  const phone = await gpu.newPage({ viewport: { width: 390, height: 844 } });
+  const phone = await gpu.newPage({ viewport: { width: 390, height: 660 } });
   await phone.goto(BASE);
   await phone.waitForLoadState("networkidle");
   check("phones load no game by themselves", (await phone.locator("iframe").count()) === 0);
@@ -393,6 +413,23 @@ const playerFrame = (page) => {
   await phone.getByRole("button", { name: "Run the game here" }).click();
   await phone.waitForSelector(".hero.live", { timeout: 60000 });
   check("phones start the game on request", true);
+  const seen = (...names) => phone.waitForFunction((names) => names.every((name) => {
+    const { top, bottom, left, right } = document.querySelector(name)?.getBoundingClientRect() ?? {};
+    // Gyro's picture is mostly margin.
+    const slack = name === "#visitor" ? 24 : 0;
+    return top >= 56 - slack && bottom <= innerHeight + slack && left >= -slack &&
+      // A line of code runs on past the edge.
+      (name === ".written" || right <= innerWidth + slack);
+  }), names, { timeout: 60000, polling: 30 }).then(() => true, () => false);
+  check("a phone shows the Comment button once the game runs", await seen("#log .btn"));
+  await phone.getByRole("button", { name: "Comment on the game" }).click();
+  await phone.locator("#target").click();
+  check("a phone shows the comment's Send button", await seen("#composer .btn"));
+  await phone.locator("#composer").getByRole("button", { name: "Send" }).click();
+  check("a phone shows the game, the line and Gyro while Gyro types",
+    await seen("#box", ".written", "#visitor") && (await phone.locator("#doing").textContent()) === "Editing game.fun");
+  await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
+  check("a phone shows the change and its buttons", await seen(".written", ".change"));
   await phone.close();
   await gpu.close();
 }

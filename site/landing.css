@@ -185,14 +185,13 @@ h3 {
 
 /* First screen: the running game and a conversation about it, over its code. */
 .hero {
-  --stage: min(1240px, calc(100vw - 48px));
-  --lift: 146px;
-  --slide: 0.4s cubic-bezier(0.3, 0.8, 0.3, 1);
+  /* As wide as the header's content. */
+  --stage: calc(100vw - 2 * var(--edge));
   display: flex;
   flex-direction: column;
   height: calc(100svh - var(--bar) - var(--next));
-  min-height: 640px;
-  max-height: 1000px;
+  min-height: 596px;
+  max-height: 1060px;
   /* Gyro waits off to the right; nothing may scroll there. */
   overflow: clip;
   background: radial-gradient(90% 70% at 40% 45%, #1a0b2e, #07060f 75%);
@@ -200,7 +199,7 @@ h3 {
 .intro {
   width: var(--stage);
   margin: 0 auto;
-  padding: 24px 0 18px;
+  padding: clamp(16px, 2.8svh, 30px) 0 clamp(14px, 2.2svh, 24px);
 }
 .intro h1 {
   font-size: clamp(24px, 2.6vw, 42px);
@@ -217,7 +216,7 @@ h3 {
   position: relative;
   flex: 1;
   display: grid;
-  grid-template: minmax(280px, 1fr) 206px / minmax(0, 1fr) 372px;
+  grid-template: minmax(0, 1fr) 218px / minmax(0, 1fr) 372px;
   column-gap: 18px;
   width: var(--stage);
   min-height: 0;
@@ -245,20 +244,29 @@ h3 {
   min-height: 0;
   padding: 0 14px 10px;
   background: var(--panel);
-  transition: margin var(--slide);
 }
-/* Gyro's place, beside the first message. */
+/* Gyro's place, with its name and what it is doing beside it. */
 .seat {
   flex: none;
-  height: 100px;
-  margin-bottom: -58px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 64px;
+  margin: 0 -14px;
+  padding-left: 78px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.3;
 }
-/* Once the conversation scrolls, nothing runs under Gyro. */
-.full .seat {
-  margin-bottom: 0;
+.seat b {
+  font-weight: 600;
+  color: #ff8fd4;
+}
+.seat span {
+  font-size: 15px;
+  color: var(--mute);
 }
 .log {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: auto;
   display: flex;
@@ -355,29 +363,24 @@ h3 {
 }
 .fine {
   margin-top: 7px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--mute);
 }
 
-/* The code lies under both. Clicking it lifts it over the empty floor of the
-   game, and the slider and the conversation move up out of its way. */
+/* The code lies under both, always in view and always editable. */
 .code {
   grid-column: 1 / -1;
   position: relative;
   z-index: 1;
   display: flex;
   flex-direction: column;
-  height: 232px;
+  height: 244px;
   margin: -26px -14px 0;
   padding-top: 26px;
   overflow: hidden;
   border: 1px solid #ffffff24;
   border-radius: 16px;
   background: #080a10;
-  transition:
-    height var(--slide),
-    margin var(--slide),
-    padding var(--slide);
 }
 .code header {
   flex: none;
@@ -387,22 +390,18 @@ h3 {
   height: 38px;
   padding: 0 14px;
   border-bottom: 1px solid #ffffff17;
-  font-size: 14px;
-  cursor: pointer;
-}
-.code header button {
-  padding: 4px 0;
-}
-#raise {
   font: 14px var(--mono);
 }
 #reset {
+  padding: 4px 0;
+  font: 14px var(--sans);
   color: var(--mute);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 #status {
   margin-left: auto;
+  font-family: var(--sans);
   color: var(--you);
 }
 #status.bad {
@@ -425,13 +424,13 @@ h3 {
   scrollbar-color: #ffffff30 #0000;
 }
 .editor .cm-content {
-  padding: 8px 0 24px;
+  padding: 4px 0;
 }
 .editor .cm-line {
   padding: 0 14px;
 }
-/* At rest the wheel scrolls the page, not the code. */
-.stage:not(.raised) .cm-scroller {
+/* Until it is clicked, the wheel scrolls the page and not the code. */
+.editor .cm-editor:not(.cm-focused) .cm-scroller {
   overflow: hidden;
 }
 .editor .written {
@@ -446,31 +445,6 @@ h3 {
   color: #ffc9c4;
   font-size: 14px;
 }
-.raised .code {
-  z-index: 5;
-  height: calc(206px + var(--lift));
-  margin-top: calc(0px - var(--lift));
-  padding-top: 0;
-  border-color: #ffffff55;
-  box-shadow: 0 -10px 70px #000d;
-}
-.raised .time {
-  transform: translateY(calc(0px - var(--lift)));
-}
-.raised .talk {
-  margin-bottom: var(--lift);
-}
-/* So that a click on the game reaches the page and lowers the code. */
-.raised .game iframe {
-  pointer-events: none;
-}
-/* No room for Gyro beside the lifted code: the conversation needs it. */
-@media (max-height: 860px) and (min-width: 901px) {
-  .raised :is(.seat, .visitor) {
-    display: none;
-  }
-}
-
 /* Gyro comes in from outside the game: its own picture on black, screened over
    the page. */
 .visitor {
@@ -523,12 +497,34 @@ h3 {
   opacity: 0;
   transition: opacity 0.6s;
 }
+.game .run {
+  position: absolute;
+  left: 50%;
+  top: 20%;
+  translate: -50% 0;
+  box-shadow: 0 6px 30px #000a;
+}
 .live .game iframe,
 .game.live iframe {
   opacity: 1;
 }
-.hero:not(.live) :is(.time, .pin, .code) {
-  visibility: hidden;
+/* Loading has the finished layout, so nothing jumps when the game starts. */
+.hero:not(.live) .time > * {
+  opacity: 0.45;
+}
+.loading .time::before {
+  content: "";
+  position: absolute;
+  inset: -2px 70% auto 0;
+  height: 2px;
+  background: var(--you);
+  animation: loading 1.3s ease-in-out infinite alternate;
+}
+@keyframes loading {
+  to {
+    left: 70%;
+    right: 0;
+  }
 }
 .pin {
   position: absolute;
@@ -560,6 +556,25 @@ h3 {
   cursor: crosshair;
   animation: ring 1.4s ease-in-out infinite alternate;
 }
+.target::after {
+  content: "Click here";
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  translate: -50% 0;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: var(--you);
+  color: #04242a;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .target::after {
+    content: "Tap here";
+  }
+}
 @keyframes ring {
   to {
     box-shadow: 0 0 0 14px #5ee6f22e;
@@ -585,7 +600,6 @@ h3 {
   background: var(--ink);
   border-top: 1px solid var(--line);
   font-size: 14px;
-  transition: transform var(--slide);
 }
 .time .btn {
   min-height: 36px;
@@ -1011,6 +1025,9 @@ footer a:hover {
     --bar: 56px;
     --edge: 18px;
   }
+  html {
+    scroll-padding-top: calc(var(--bar) + 8px);
+  }
   .site-header {
     flex-wrap: wrap;
     row-gap: 0;
@@ -1054,67 +1071,6 @@ footer a:hover {
   }
   .nav-toggle:checked ~ .site-nav {
     display: flex;
-  }
-  .hero {
-    --stage: calc(100vw - 28px);
-    height: auto;
-    min-height: 0;
-    max-height: none;
-    padding-bottom: 14px;
-  }
-  .intro {
-    padding: 16px 0 14px;
-  }
-  .intro h1 {
-    font-size: 23px;
-  }
-  .intro p {
-    font-size: 16px;
-    line-height: 1.42;
-  }
-  .stage {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .box {
-    height: 272px;
-  }
-  .talk {
-    height: 330px;
-  }
-  .seat {
-    height: 74px;
-    margin-bottom: -46px;
-  }
-  .code {
-    height: 46px;
-    margin: 0;
-    padding: 0;
-  }
-  .code header {
-    height: 44px;
-  }
-  /* Over everything: there is no room beside it. */
-  .raised .code {
-    position: absolute;
-    inset: 0;
-    height: auto;
-    margin: 0;
-  }
-  .raised .time {
-    transform: none;
-  }
-  .raised .talk {
-    margin: 0;
-  }
-  .raised :is(.visitor, .beam) {
-    visibility: hidden;
-  }
-  .visitor {
-    width: 150px;
-    height: 150px;
   }
   .clock {
     display: none;
@@ -1167,6 +1123,63 @@ footer a:hover {
   pre {
     padding-left: 14px;
     font-size: 13px;
+  }
+}
+/* A phone on its side: the game and the conversation fill the screen together. */
+@media (max-height: 640px) {
+  .hero {
+    height: auto;
+    min-height: 0;
+  }
+  .stage {
+    flex: none;
+    grid-template:
+      clamp(250px, calc(100svh - var(--bar) - 28px), 330px) 218px / minmax(0, 1fr)
+      clamp(280px, 34vw, 372px);
+  }
+}
+/* Upright: the game, its code, then the conversation. */
+@media (max-width: 620px), (max-width: 900px) and (orientation: portrait) {
+  .hero {
+    --stage: calc(100vw - 28px);
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    padding-bottom: 12px;
+  }
+  .intro {
+    padding: 14px 0 12px;
+  }
+  .intro h1 {
+    font-size: 23px;
+  }
+  .intro p {
+    margin-top: 6px;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+  .stage {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+  }
+  .box {
+    height: clamp(232px, 34svh, 420px);
+  }
+  .code {
+    order: 1;
+    height: 166px;
+    margin: -20px 0 0;
+    padding-top: 20px;
+    border-radius: 0 0 14px 14px;
+  }
+  .code header {
+    height: 34px;
+  }
+  .talk {
+    order: 2;
+    height: 268px;
+    margin-top: 10px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

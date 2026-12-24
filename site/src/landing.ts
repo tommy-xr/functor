@@ -9,9 +9,9 @@ import { createMiniEditor } from "./mini-editor.js";
 import { mountTimeSlider } from "./time-slider.js";
 
 const get = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
-const small = matchMedia("(max-width: 900px)");
 // Phones and reduced motion get a still and a button that starts the game.
-const startsAlone = !small.matches && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+const phone = matchMedia("(max-width: 900px)");
+const startsAlone = !phone.matches && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const YOU = "#5ee6f2";
 const AGENT = "#ff3db8";
@@ -36,13 +36,15 @@ interface PreparedRequest {
   /** Where the pin goes, in the game's world. */
   spot: Point;
 }
+/** Pixels from the stage's top left. */
+type Spot = [left: number, top: number];
 type Point = [x: number, y: number, z: number];
 
 const RAMP: PreparedRequest = {
   ask: "Put a ramp here.",
-  title: "A ramp before the gap",
+  title: "Ramp added",
   plan: "A ramp right before the edge, so you leave it going up.",
-  done: "The ramp is in. Want more air? Change rise to 1.6.",
+  done: "Done. It clears the gap now.",
   was: "let ramps = []",
   to: "let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]",
   spot: [-1.4, 1, 0.65],
@@ -51,9 +53,9 @@ const REQUESTS: PreparedRequest[] = [
   RAMP,
   {
     ask: "Put a city on the horizon.",
-    title: "A skyline",
+    title: "City added",
     plan: "Towers behind the grid, with some windows lit.",
-    done: "There's your skyline.",
+    done: "Done. There's your skyline.",
     was: "let towers = 0.0",
     to: "let towers = 13.0",
     spot: [6, 0.6, -13],
@@ -62,7 +64,7 @@ const REQUESTS: PreparedRequest[] = [
     ask: "Make it feel like the moon.",
     title: "Less gravity",
     plan: "Less gravity, so it hangs in the air.",
-    done: "Gravity is now 5.",
+    done: "Done. Gravity is now 5.",
     was: "let gravity = 9.8",
     to: "let gravity = 5.0",
     spot: [4.5, 1, 0.65],
@@ -80,9 +82,11 @@ const PLEASED = 3;
 const hero = get("#hero");
 const stage = get("#stage");
 const box = get("#box");
+const code = get("#code");
 const picture = get("#game");
 const talk = get("#talk");
 const seat = get("#seat");
+const doing = get("#doing");
 const log = get("#log");
 const composer = get("#composer");
 const point = get("#point");
@@ -106,7 +110,8 @@ const plan = (key: number) => {
   outline = key;
   game?.key(key);
 };
-const time = mountTimeSlider(get("#time"), () => game?.key(outline));
+const timeBar = get("#time");
+const time = mountTimeSlider(timeBar, () => game?.key(outline));
 
 // Project through the game's camera, which is 45° tall.
 const EYE: Point = [0.8, 4.6, 9.2];
@@ -160,12 +165,15 @@ let original = "";
 let writing = false;
 let pushes = 0;
 let typed = 0;
+// Send waits for the visitor to fix a mistake.
+let blocked = false;
 
 const showStatus = (problem: string) => {
   status.classList.toggle("bad", !!problem);
   status.textContent = problem ? "Last good version running" : "Running";
   oops.hidden = !problem;
   oops.textContent = problem;
+  if (!problem && blocked) offer(current);
 };
 
 /** Run what the editor holds. Resolves to what is wrong with it, or "". */
@@ -180,7 +188,7 @@ const runCode = async (): Promise<string> => {
   return problem;
 };
 
-// While Gyro types, the visitor can neither edit nor undo.
+// Until the game runs, and while Gyro types, the visitor can neither edit nor undo.
 const locked = new Compartment();
 const editor = createMiniEditor({
   parent: get("#editor"),
@@ -195,8 +203,7 @@ const editor = createMiniEditor({
   extensions: [
     written,
     EditorView.contentAttributes.of({ "aria-label": "game.fun, the running game's code" }),
-    // The visitor waits while Gyro types.
-    locked.of([]),
+    locked.of(EditorState.readOnly.of(true)),
   ],
 });
 /** Change the code as the page, leaving the visitor's own undo history alone. */
@@ -220,7 +227,6 @@ const definition = ({ was }: PreparedRequest) => {
 const lock = (on: boolean) => {
   writing = on;
   clearTimeout(typed);
-  if (on) status.textContent = "Gyro is typing";
   editor.dispatch({ effects: locked.reconfigure(on ? EditorState.readOnly.of(true) : []) });
 };
 
@@ -237,13 +243,15 @@ const write = async (
   const { from, text } = found;
   let same = 0;
   while (same < Math.min(text.length, to.length) && text[same] === to[same]) same++;
-  editor.scrollDOM.scrollTop = Math.max(0, editor.lineBlockAt(from).top - 42);
+  showLine(from);
   lock(true);
+  status.textContent = "Gyro is typing";
   splice(from + same, from + text.length, "");
   for (let end = same; end < to.length; end += 2) {
     splice(from + end, from + end, to.slice(end, end + 2));
     editor.dispatch({ effects: setWritten.of({ from, to: from + Math.min(end + 2, to.length) }) });
-    await delayWhile(34);
+    if (where === "code") aim(caret(from + end));
+    await delayWhile(65);
   }
   const problem = await runCode();
   if (problem) splice(from, from + to.length, text);
@@ -256,35 +264,34 @@ const write = async (
 };
 const clearWritten = () => editor.dispatch({ effects: setWritten.of(null) });
 
-const code = get("#code");
-const raised = () => stage.classList.contains("raised");
-// On a phone the lifted code covers the game and the conversation.
-const coverGame = () => {
-  for (const el of [box, talk]) el.inert = raised() && small.matches;
+/** Scroll the code only if the line at `from` isn't in view with the one after it. */
+const showLine = (from: number) => {
+  const { top, height } = editor.lineBlockAt(from);
+  const view = editor.scrollDOM;
+  const above = top + editor.documentPadding.top - view.scrollTop;
+  if (above < 0 || above + 2 * height > view.clientHeight)
+    view.scrollTop = top - view.clientHeight / 3;
 };
-const raise = (up: boolean) => {
-  stage.classList.toggle("raised", up);
-  get("#raise").setAttribute("aria-expanded", String(up));
-  if (!up && editor.hasFocus) get("#raise").focus({ preventScroll: true });
-  coverGame();
-  // The conversation has just been made shorter, or taller.
-  setTimeout(settleLog, 420);
+/** Where the text at `at` is, on the stage. */
+const caret = (at: number): Spot => {
+  const origin = stage.getBoundingClientRect();
+  const found = editor.coordsAtPos(at);
+  if (!found) return [code.offsetLeft + 40, code.offsetTop + 60];
+  return [found.right - origin.left, (found.top + found.bottom) / 2 - origin.top];
 };
-code.querySelector("header")!.onclick = (event) => {
-  if (!reset.contains(event.target as Node)) raise(!raised());
+/** Where there is room for a few lines only, start at the numbers to change. */
+const showNumbers = () => {
+  const { scrollDOM } = editor;
+  scrollDOM.scrollTop =
+    scrollDOM.clientHeight < 130
+      ? editor.lineBlockAt(Math.max(0, original.indexOf("let speed"))).top
+      : 0;
 };
-code.addEventListener("focusin", (event) => {
-  if (editor.dom.contains(event.target as Node)) raise(true);
-});
-// On click, not on press: lowering the code moves the button being pressed.
-for (const el of [box, talk]) el.addEventListener("click", () => raise(false));
-window.addEventListener("keydown", ({ key }) => {
-  if (key === "Escape" && raised()) raise(false);
-});
 // The first code, and the conversation from the start.
 reset.onclick = () => {
   kept.clear();
   splice(0, editor.state.doc.length, original);
+  showNumbers();
   pin.hidden = true;
   time.look(false);
   visiting?.key(LISTENING);
@@ -292,13 +299,12 @@ reset.onclick = () => {
   seat.hidden = true;
   go("away");
   welcome();
-  if (!small.matches) log.querySelector<HTMLElement>(".btn")!.focus({ preventScroll: true });
+  log.querySelector<HTMLElement>(".btn")!.focus({ preventScroll: true });
 };
 
 // ---- the conversation
 
 const settleLog = () => {
-  if (log.scrollHeight > log.clientHeight + 2) talk.classList.add("full");
   log.scrollTop = log.scrollHeight;
 };
 const say = (text: string, name = "") => {
@@ -320,6 +326,11 @@ const button = ({ label, primary, act }: Action) => {
   else control.onclick = act;
   return control;
 };
+
+/** On a phone the next thing to look at can be off screen. */
+const show = (el: HTMLElement) => el.scrollIntoView({ block: "nearest" });
+/** The same while Gyro works, unless the visitor has scrolled on. */
+const follow = (el: HTMLElement) => phone.matches && onScreen && show(el);
 
 /** Fill the box under the conversation, keeping keyboard focus in it. */
 const compose = (text: string, actions: Action[] = [], request = 0) => {
@@ -358,68 +369,73 @@ const loadGyro = () =>
     },
   ));
 
-let where: "away" | "seat" | "game" = "away";
+let where: "away" | "seat" | "game" | "code" = "away";
+// Gyro's centre on the stage, and its size: about 137px tall at 1.
+let gyroAt = { x: 0, y: 0, size: 1 };
 const move = () => {
-  const half = visitor.offsetWidth / 2;
-  const to = (x: number, y: number, size: number) => {
-    visitor.style.transform = `translate(${x - half}px, ${y - half}px) scale(${size})`;
+  const spots = {
+    away: () => ({ x: stage.clientWidth + 500, y: 60, size: 1.3 }),
+    seat: () => ({ x: talk.offsetLeft + 38, y: talk.offsetTop + 34, size: 0.4 }),
+    // Beside the spot, no bigger than the picture has room for.
+    game: () => {
+      const [left, top] = project(current.spot);
+      const size = Math.min(0.95, Math.max(0.5, picture.clientHeight / 330));
+      const x = Math.min(Math.max(left + 150 * size, 90 * size), box.clientWidth - 60 * size);
+      return { x: box.offsetLeft + x, y: Math.max(82 * size, top - 110 * size), size };
+    },
+    // Right of the line it types.
+    code: () => {
+      const [left, top] = caret(definition(current)?.from ?? 0);
+      const x = Math.min(left + 440, code.offsetLeft + code.clientWidth - 40);
+      return { x, y: Math.min(top, stage.clientHeight - 44), size: 0.56 };
+    },
   };
-  const narrow = small.matches;
-  if (where === "away") return to(stage.clientWidth + 500, 120, 1);
-  if (where === "seat")
-    return to(talk.offsetLeft + (narrow ? 42 : 56), talk.offsetTop + (narrow ? 38 : 54), 0.62);
-  const [left, top] = project(current.spot);
-  const x = Math.min(Math.max(left + 150, 120), box.clientWidth - 70);
-  to(
-    box.offsetLeft + x,
-    Math.max(narrow ? 66 : 110, top - (narrow ? 62 : 120)),
-    narrow ? 0.8 : 0.95,
-  );
+  gyroAt = spots[where]();
+  const half = visitor.offsetWidth / 2;
+  const { x, y, size } = gyroAt;
+  visitor.style.transform = `translate(${x - half}px, ${y - half}px) scale(${size})`;
 };
 const go = (to: typeof where) => {
   where = to;
   showGames();
   move();
 };
-const aim = (on: boolean) => {
-  beam.toggleAttribute("hidden", !on);
-  if (!on) return;
-  const [left, top] = project(current.spot);
-  const from = visitor.getBoundingClientRect();
-  const origin = stage.getBoundingClientRect();
+/** Draw Gyro's beam to `at`, or put it out. */
+const aim = (at: Spot | null) => {
+  beam.toggleAttribute("hidden", !at || !visiting);
+  if (!at) return;
   const line = beam.querySelector("line")!;
-  const [x1, y1] = [
-    from.left - origin.left + from.width * 0.36,
-    from.top - origin.top + from.height * 0.52,
-  ];
-  const [x2, y2] = [box.offsetLeft + left + 26, box.offsetTop + top];
-  for (const [name, value] of Object.entries({ x1, y1, x2, y2 }))
-    line.setAttribute(name, String(value));
+  const ends = { x1: gyroAt.x - 34 * gyroAt.size, y1: gyroAt.y, x2: at[0], y2: at[1] };
+  for (const [name, value] of Object.entries(ends)) line.setAttribute(name, String(value));
+};
+const aimAtGame = () => {
+  const [left, top] = project(current.spot);
+  aim([box.offsetLeft + left + 24, box.offsetTop + top]);
 };
 window.addEventListener("resize", () => {
-  coverGame();
-  const aiming = !beam.hasAttribute("hidden");
-  aim(false);
+  // At once, not gliding after the page.
+  visitor.style.transition = "none";
   place();
   move();
-  if (aiming) setTimeout(() => where === "game" && aim(true), 1150);
+  if (where === "game" && !beam.hasAttribute("hidden")) aimAtGame();
+  requestAnimationFrame(() => (visitor.style.transition = ""));
 });
 
 // ---- the story
 
 // The first request is the visitor's to place: press Comment, then click the
 // edge of the gap. Gyro only turns up once it has something to do.
+const comment = button({
+  label: "Comment on the game",
+  primary: true,
+  act: () => pointing(),
+}) as HTMLButtonElement;
 const welcome = () => {
   current = RAMP;
   point.hidden = true;
-  talk.classList.remove("full");
   log.replaceChildren(
-    element(
-      "p",
-      "hello",
-      "It keeps falling into the gap. Show an agent where, and say what to change.",
-    ),
-    button({ label: "Comment on the game", primary: true, act: pointing }),
+    element("p", "hello", "The F keeps falling into the gap. Show an agent where to put a ramp."),
+    comment,
   );
   compose("Or edit the code yourself");
 };
@@ -428,7 +444,8 @@ const pointing = () => {
   void loadGyro();
   point.hidden = false;
   place();
-  log.querySelector(".btn")?.remove();
+  show(box);
+  comment.remove();
   compose("Click the edge of the gap", [{ label: "Cancel", act: cancel }]);
   target.focus({ preventScroll: true });
 };
@@ -449,6 +466,7 @@ point.onclick = (event) => {
   }
   point.hidden = true;
   offer(RAMP);
+  show(composer);
   composer.querySelector("button")!.focus({ preventScroll: true });
 };
 window.addEventListener("keydown", ({ key }) => {
@@ -456,6 +474,7 @@ window.addEventListener("keydown", ({ key }) => {
 });
 
 const offer = (request: PreparedRequest) => {
+  blocked = false;
   current = request;
   pin.hidden = false;
   place();
@@ -466,10 +485,10 @@ const offer = (request: PreparedRequest) => {
 // The story waits while the visitor holds the game paused, and says so.
 const beat = (ms: number) => {
   const line = composer.querySelector("p")!;
-  const doing = line.textContent!;
+  const said = line.textContent!;
   return delayWhile(ms, () => {
     const paused = game?.scrub.paused() ?? false;
-    const text = paused ? "Paused. Press play and Gyro carries on" : doing;
+    const text = paused ? "Paused. Press play and Gyro carries on" : said;
     if (line.textContent !== text) line.textContent = text;
     return paused;
   });
@@ -478,13 +497,14 @@ const beat = (ms: number) => {
 const make = async (request: PreparedRequest) => {
   if (!game || busy) return;
   setBusy(true);
-  // The visitor has a mistake to fix first: show it.
   if (await runCode()) {
     setBusy(false);
-    return raise(true);
+    blocked = true;
+    composer.querySelector("p")!.textContent = "Fix the mistake in the code first";
+    return;
   }
   setWorking(true);
-  raise(false);
+  show(box);
   time.look(false);
   time.resume();
   time.mark(YOU);
@@ -494,44 +514,40 @@ const make = async (request: PreparedRequest) => {
   log.append(mine);
   settleLog();
   compose("Gyro is on its way");
+  const focused = composer.contains(document.activeElement);
   const gyro = await loadGyro();
-  if (where === "away") {
-    visitor.classList.add("in");
-    seat.hidden = false;
-    go("seat");
-    await beat(1500);
-    say("I'm the agent on this page.", "Hi, I'm Gyro.");
-    await beat(1700);
-  }
-  say(request.plan);
-  compose("Gyro is working");
+  const first = where === "away";
+  // In from outside the page, to where the comment points.
+  visitor.classList.add("in");
+  seat.hidden = false;
+  doing.textContent = "Looking at your comment";
   gyro?.key(WORKING);
   go("game");
-  await beat(1150);
-  aim(!!gyro);
+  await beat(1000);
+  compose("Keep playing while Gyro works");
+  say(request.plan, first ? "Hi, I'm Gyro." : "");
+  aimAtGame();
   // Only the ramp has an outline to show first.
   if (request === RAMP) plan(PLANNED);
-  await beat(1600);
-  // On a phone the code covers the game, so show it only while it changes.
-  // Lifting the code on a phone takes the focus away.
-  const focused = composer.contains(document.activeElement);
-  if (small.matches) {
-    raise(true);
-    // Not `beat`: Play is under the code.
-    await delayWhile(500);
-  }
+  await beat(first ? 1800 : 1300);
+  // Then down to the code, to type the change.
+  aim(null);
+  doing.textContent = "Editing game.fun";
+  const found = definition(request);
+  if (found) showLine(found.from);
+  follow(code);
+  go("code");
+  await beat(1000);
   // The visitor may have broken the code since; then leave it alone.
   const broken = await runCode();
   const { problem, before } = broken
     ? { problem: broken, before: "" }
     : await write(request, request.to);
-  if (small.matches) {
-    await delayWhile(900);
-    raise(false);
-  }
+  await delayWhile(500);
   plan(PLAIN);
-  aim(false);
+  aim(null);
   go("seat");
+  doing.textContent = problem ? "Stuck" : "Waiting for your answer";
   setWorking(false);
   setBusy(false);
   if (problem) {
@@ -562,8 +578,7 @@ const review = (request: PreparedRequest, before: string) => {
     note.textContent = keep ? "Kept" : "Undone";
     if (keep) kept.add(request);
     clearWritten();
-    time.look(false);
-    time.resume();
+    doing.textContent = "Listening";
     void gyroLoading?.then((gyro) => gyro?.key(LISTENING));
     next(request);
     if (focused) composer.querySelector<HTMLElement>(".btn")?.focus({ preventScroll: true });
@@ -590,6 +605,8 @@ const review = (request: PreparedRequest, before: string) => {
   card.append(text, undo, keepIt);
   log.append(card);
   settleLog();
+  // On its side a phone fits the game and the conversation, but not the code.
+  follow(innerWidth > innerHeight ? talk : card);
   compose("Drag the slider back, or try Look ahead");
 };
 
@@ -644,23 +661,45 @@ const setWorking = (now: boolean) => {
   showGames();
 };
 
+const showCode = (source: string) => {
+  original = source;
+  writing = true;
+  splice(0, editor.state.doc.length, source);
+  writing = false;
+  showNumbers();
+};
+const ENTRY = "examples/neon_run.fun";
+// The code is there to read while the game loads.
+void fetch(ENTRY)
+  .then((response) => (response.ok ? response.text() : ""))
+  .then(
+    (source) => game || showCode(source),
+    () => {},
+  );
+
 const start = async () => {
-  game = await startGame(picture, run, "Neon run, a live game", "examples/neon_run.fun", [
+  hero.classList.add("loading");
+  status.textContent = "Loading";
+  game = await startGame(picture, run, "Neon run, a live game", ENTRY, [
     "examples/neon-run/neon.fun",
     "examples/neon-run/abyss.fun",
   ]);
-  if (!game) return compose("The page works without it");
+  hero.classList.remove("loading");
+  if (!game) {
+    status.textContent = "";
+    return;
+  }
   time.attach(game);
-  original = game.source();
-  writing = true;
-  splice(0, 0, original);
-  writing = false;
+  timeBar.inert = false;
+  if (original !== game.source()) showCode(game.source());
+  lock(false);
   showStatus("");
+  comment.disabled = false;
   hero.classList.add("live");
   const focused =
     [run, document.body].includes(document.activeElement as HTMLElement) && !startsAlone;
-  welcome();
-  if (focused) log.querySelector<HTMLElement>(".btn")!.focus({ preventScroll: true });
+  if (focused) comment.focus({ preventScroll: true });
+  if (phone.matches) show(comment);
   watch(stage, "200px", (visible) => {
     onScreen = visible;
     showGames();
@@ -671,8 +710,12 @@ const run = button({
   primary: true,
   act: () => void start(),
 }) as HTMLButtonElement;
-log.append(run);
-compose(startsAlone ? "Loading the game" : "Then change it, by asking or by typing");
+run.classList.add("run");
+run.hidden = startsAlone;
+picture.append(run);
+welcome();
+comment.disabled = true;
+timeBar.inert = true;
 visitor.style.transition = "none";
 move();
 requestAnimationFrame(() => requestAnimationFrame(() => (visitor.style.transition = "")));
