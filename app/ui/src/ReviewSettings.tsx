@@ -21,20 +21,27 @@ export function ReviewSettings({
   const setting = reviewSetting(state);
   const [model, setModel] = useState(setting.model ?? "");
   const [instructions, setInstructions] = useState(setting.instructions ?? "");
+  // The last setting sent, or the core's: a change made before the core answers builds on the one before it.
+  const latest = useRef(setting);
+  const save = (change: Partial<ReviewSetting>) => {
+    const next = { ...latest.current, ...change };
+    if (JSON.stringify(next) === JSON.stringify(latest.current)) return;
+    latest.current = next;
+    // Reviews run on Claude: no agent is saved, so a stored one never blocks a save.
+    onChange({ ...next, harness: null });
+  };
   // Closing the panel removes a field without a blur: what was typed is saved.
   const wasOpen = useRef(open);
   useEffect(() => {
-    const typed = { model: text(model), instructions: text(instructions) };
-    if (wasOpen.current && !open && (typed.model !== setting.model || typed.instructions !== setting.instructions)) save(typed);
+    if (wasOpen.current && !open) save({ model: text(model), instructions: text(instructions) });
     wasOpen.current = open;
   }, [open]);
   // The fields follow the saved setting each time the panel opens.
   useEffect(() => {
+    latest.current = setting;
     setModel(setting.model ?? "");
     setInstructions(setting.instructions ?? "");
-  }, [open, setting.model, setting.instructions]);
-  // Reviews run on Claude: no agent is saved, so a stored one never blocks a save.
-  const save = (change: Partial<ReviewSetting>) => onChange({ ...setting, harness: null, ...change });
+  }, [open, state?.active, setting.on, setting.model, setting.instructions]);
   const text = (value: string) => value.trim() || null;
   const editable = online && setting.on;
   return (
@@ -72,7 +79,7 @@ export function ReviewSettings({
                 disabled={!editable}
                 spellCheck={false}
                 onChange={(e) => setModel(e.target.value)}
-                onBlur={() => text(model) !== setting.model && save({ model: text(model) })}
+                onBlur={() => save({ model: text(model) })}
               />
             </label>
             <label className="review-field">
@@ -84,7 +91,7 @@ export function ReviewSettings({
                 placeholder="Optional: added to the review's instructions, e.g. a skill to follow"
                 disabled={!editable}
                 onChange={(e) => setInstructions(e.target.value)}
-                onBlur={() => text(instructions) !== setting.instructions && save({ instructions: text(instructions) })}
+                onBlur={() => save({ instructions: text(instructions) })}
               />
             </label>
           </details>

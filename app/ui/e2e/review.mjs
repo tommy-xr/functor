@@ -131,6 +131,21 @@ async function off(browser, size) {
     await toggle.click();
     await panel.getByText("Advanced").click();
     await expect(panel.getByLabel("Instructions")).toHaveValue("Mind the tests");
+    // Typed, turned off and closed before the core answers: all three hold.
+    await panel.getByLabel("Instructions").fill("Mind the tests twice");
+    await page.evaluate(() => {
+      const dialog = document.querySelector("[aria-label='Review settings']");
+      dialog.querySelector("textarea").blur();
+      dialog.querySelector("input[type=checkbox]").click();
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    await expect(page.locator(".chat").getByRole("button", { name: "Review off" })).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.locator(".chat").getByRole("button", { name: "Review off" }).click();
+    await panel.getByText("Advanced").click();
+    await expect(panel.getByLabel("Instructions")).toHaveValue("Mind the tests twice");
+    await panel.getByLabel("Review each change separately").click();
+    await expect(toggle).toBeVisible();
     // It shows the core's setting: unchecked once the core has it.
     const on = panel.getByLabel("Review each change separately");
     await on.click();
