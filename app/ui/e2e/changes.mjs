@@ -120,9 +120,15 @@ async function review(browser, width, height) {
     await confirm.getByRole("button", { name: "Cancel" }).click();
     await expect(confirm).toHaveCount(0);
     await head.getByRole("button", { name: "Revert", exact: true }).click();
+    // Gone again in a moment, so noted as it shows.
+    await page.evaluate(() => {
+      window.sawBusy = false;
+      new MutationObserver(() => (window.sawBusy ||= document.querySelector(".diff-head .review-busy")?.textContent === "Reverting…")).observe(document.body, { childList: true, subtree: true });
+    });
     await confirm.getByRole("button", { name: "Revert 1 file" }).click();
     await expect(canvas.getByTestId("diff-empty")).toHaveText("The change was reverted. Nothing left to review.");
     await expect(badge).toHaveText("Reverted");
+    expect(await page.evaluate(() => window.sawBusy), "said Reverting…").toBe(true);
     expect(readFileSync(game, "utf8")).toBe(original);
     expect(git(repo, "status", "--porcelain")).toBe("");
     await expect(log.getByTestId("result")).toHaveText(["Done", "Change reverted"]);

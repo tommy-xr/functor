@@ -1674,6 +1674,14 @@ blockquote {
   gap: 8px;
 }
 
+/* As tall as the buttons it stands in for. */
+.review-busy {
+  margin: 0;
+  padding: 0 12px;
+  line-height: 36px;
+  color: var(--text);
+}
+
 /* The conversation's three fit one row. */
 .chat .review-buttons .button {
   padding-inline: 12px;
@@ -1847,6 +1855,13 @@ blockquote {
   position: absolute;
   user-select: none;
   pointer-events: none;
+}
+
+/* A scene's picture, until the game is there. */
+.game .game-scene {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* The last frame while a new stream opens. */

@@ -206,13 +206,20 @@ export function ReviewActions({
   useEscape(confirming, () => setConfirming(false));
   const [since, setSince] = useState(Infinity);
   const files = hasChange(task) ? totals(task.change).files : 0;
-  const busy = !online || task.reverting || task.run !== null;
+  const busy = !online || task.run !== null;
   const act = (type: "keep_change" | "revert_change") => {
     setSince(notice?.seq ?? 0);
     setConfirming(false);
     // A revert names the change it shows: one measured differently since is refused.
     send(type === "keep_change" ? { type, task: task.id } : { type, task: task.id, tree: task.change?.tree ?? "" });
   };
+  if (task.reverting) {
+    return (
+      <p className="review-busy" role="status">
+        Reverting…
+      </p>
+    );
+  }
   const refusal = notice && notice.seq > since ? notice.reason : null;
   if (confirming) {
     return (
@@ -248,7 +255,7 @@ export function ReviewActions({
             setConfirming(true);
           }}
         >
-          {task.reverting ? "Reverting…" : "Revert"}
+          Revert
         </button>
         {onViewDiff && (
           // Clicking keeps the keyboard focus where it was (the composer).
