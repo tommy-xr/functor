@@ -414,7 +414,7 @@ expect Block.activeAt(block, Block.maxActive, [], Block.toWorld(Block.copyAt(1.0
 let look = (c: Block.Copy): Game.CopyLook => { copy: c, neon: 1.0, lamps: 1.0, day: false, active: true, loose: [], broken: [] }
 let local = (c: Block.Copy): Scene.t =>
   Scene.group([Exterior.exteriorAt(street, 1.0, 1.0, false),
-               Scene.cells(level, Scene.group(List.flatten([archetype.night, Glass.glazingOf("office").inside, [Debris.ofCopy(c, l, "office", false, [])]]))),
+               Scene.cells(level, Scene.group(List.flatten([archetype.night, Glass.glazingOf("office").inside, [Debris.ofCopy(c, l, "office", false, [])], RoomFittings.scenesFor("office", false)]))),
                Glass.glazingOf("office").outside])
 expect copies |> List.all((c) => Scene.equals(Game.copyScene(look(c)), Block.sceneOf(c, local(c))))
 

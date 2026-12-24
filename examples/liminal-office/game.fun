@@ -537,7 +537,7 @@ let copyScene = (look: CopyLook): Scene.t =>
     if not look.active then Scene.group([])
     else Scene.cells(a.level, Scene.group(List.flatten([if look.day then a.day else a.night, glass.inside,
                                                         [Debris.ofCopy(look.copy, a.layout, a.name, look.day, look.loose)],
-                                                        if a.name == "mall" then [Shoppers.scene] else []]))) in
+                                                        RoomFittings.scenesFor(a.name, look.day), if a.name == "mall" then [Shoppers.scene] else []]))) in
   let outside = if List.isEmpty(look.broken) then glass.outside else Glass.outsideWithout(a.name, a.layout, look.broken) in
   Block.sceneOf(look.copy, Scene.group([Exterior.exteriorAt(a.street, look.neon, look.lamps, look.day), interiorScene, outside]))
 // The copy named `name`'s loose debris, by candidate tag. Read in `tick`,
