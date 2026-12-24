@@ -487,6 +487,78 @@ blockquote {
   font-size: 11px;
 }
 
+.scene-save {
+  align-self: flex-start;
+}
+
+.scenes {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  align-items: start;
+  gap: 10px;
+}
+
+.scene {
+  border-radius: var(--radius-m);
+}
+
+.scene-card {
+  position: relative;
+}
+
+.scene:hover {
+  background: var(--surface-3);
+}
+
+.scene-open {
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scene-open img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 4px;
+  border-radius: var(--radius-s);
+  background: var(--sunk);
+  object-fit: cover;
+}
+
+/* Clear of the buttons over the corner. */
+.scene-name,
+.scene-when {
+  max-width: calc(100% - 76px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene-when {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.scene-actions {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+}
+
+.scene > .task-rename {
+  width: calc(100% - 8px);
+}
+
 .file-side {
   flex: none;
   width: 26px;

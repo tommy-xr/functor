@@ -55,12 +55,7 @@ pub async fn take_moment(debug_url: &str, file: &Path) -> Moment {
                 .to_string(),
         );
     }
-    // A replay would send them again.
-    let http = &state["http"];
-    if ["pending", "completed", "failed"]
-        .iter()
-        .any(|k| http[k].as_u64().unwrap_or(0) > 0)
-    {
+    if made_requests(&state) {
         return missing("the game made network requests, which a replay would send again".into());
     }
     let kept = Kept {
@@ -72,6 +67,14 @@ pub async fn take_moment(debug_url: &str, file: &Path) -> Moment {
         return missing(format!("the moment could not be kept ({e})"));
     }
     Moment::Taken { frame, steps }
+}
+
+/// Whether the game in `state` (`GET /state`) made network requests, which a
+/// replay would send again.
+pub(crate) fn made_requests(state: &Value) -> bool {
+    ["pending", "completed", "failed"]
+        .iter()
+        .any(|k| state["http"][k].as_u64().unwrap_or(0) > 0)
 }
 
 fn json_of(text: &str) -> Result<Value, String> {
@@ -157,7 +160,7 @@ pub fn is_name(name: &str) -> bool {
     let id = name
         .strip_suffix("-before.png")
         .or_else(|| name.strip_suffix("-after.png"));
-    id.is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    id.is_some_and(crate::store::is_id)
 }
 
 fn withheld(reason: String) -> EvidenceState {

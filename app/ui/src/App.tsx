@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import type { AppState, ClientMsg, View as TabView } from "./generated/protocol";
 import { AssetsPane } from "./AssetsPane";
+import { ScenesPane } from "./ScenesPane";
 import { Canvas, type CanvasProps } from "./Canvas";
 import { ChatDock, type Mention } from "./Chat";
 import { DevicesPane, PairPrompt } from "./Devices";
@@ -19,10 +20,10 @@ import { TransportContext } from "./TransportBar";
 import { choiceKey, chosenTask, currentTask, needsYou } from "./tasks-model";
 
 
-const VIEWS = ["explorer", "assets", "tasks", "devices"] as const;
+const VIEWS = ["explorer", "assets", "scenes", "tasks", "devices"] as const;
 type View = (typeof VIEWS)[number];
 
-const VIEW_LABELS: Record<View, string> = { explorer: "Files", assets: "Assets", tasks: "Tasks", devices: "Devices" };
+const VIEW_LABELS: Record<View, string> = { explorer: "Files", assets: "Assets", scenes: "Scenes", tasks: "Tasks", devices: "Devices" };
 
 export function App() {
   const {
@@ -127,6 +128,7 @@ export function App() {
         <div className="panes">
           {view === "explorer" && <ExplorerPane {...folder} />}
           {view === "assets" && <AssetsPane state={state} onMention={mentionInChat} />}
+          {view === "scenes" && <ScenesPane state={state} online={online} send={send} />}
           {view === "tasks" && (
             <TasksPane
               state={state}

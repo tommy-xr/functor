@@ -409,6 +409,12 @@ export type InputLog = {
  */
 generation: number, 
 /**
+ * For each of the latest generations, newest last: the last step it
+ * shares with the generation before it (0: none; v63). A client that kept
+ * older steps drops those past the lowest since its last read.
+ */
+branches: Array<number>, 
+/**
  * Oldest and newest retained steps; 0 and 0 when none are.
  */
 oldest: number, newest: number, steps: Array<InputLogStep>, };

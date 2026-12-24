@@ -766,13 +766,16 @@ pub const RENAME_CHARS: usize = 120;
 
 /// A title the user typed, spaces collapsed; why it cannot be one.
 pub fn renamed(title: &str) -> Result<String, String> {
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    match title.chars().count() {
-        0 => Err("a task's title cannot be empty".to_string()),
-        n if n > RENAME_CHARS => Err(format!(
-            "a task's title is at most {RENAME_CHARS} characters"
-        )),
-        _ => Ok(title),
+    typed_name(title, "a task's title", RENAME_CHARS)
+}
+
+/// A name the user typed for `what`, spaces collapsed; why it cannot be one.
+pub(crate) fn typed_name(name: &str, what: &str, max: usize) -> Result<String, String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    match name.chars().count() {
+        0 => Err(format!("{what} cannot be empty")),
+        n if n > max => Err(format!("{what} is at most {max} characters")),
+        _ => Ok(name),
     }
 }
 

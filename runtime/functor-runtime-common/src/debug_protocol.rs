@@ -319,9 +319,13 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 62 adds `POST /surface` ([`SurfaceCommand`]): resize a hidden session's
 /// picture. A pre-v62 runtime answers 404.
 ///
-/// 63: `POST /pick` takes `{"hand":"right"}` ([`PickHand`]) and answers with the code that drew the hit ([`Pick::source`]). An earlier
-/// headset refuses every pick.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 63;
+/// 63 adds `branches` on `GET /input-log`: where each recent generation left
+/// the one before it. Additive: an earlier runtime omits it.
+///
+/// 64: `POST /pick` takes `{"hand":"right"}` ([`PickHand`]) and answers with
+/// the code that drew the hit ([`Pick::source`]). An earlier headset refuses
+/// every pick.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 64;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -490,7 +494,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/input-log",
-        description: "recorded sampled input — ?from=N returns {generation, oldest, newest, steps: [{frame, tts, dts, input, marks, events}]}: each retained step from state frame N on (default: all), `input` the sampled snapshot it consumed (null for a game without sampledInput), `marks` its recorded edge events as [{kind, label}], `events` the same events as replay data (`run native --replay-input`); frames as GET /state numbers them",
+        description: "recorded sampled input — ?from=N returns {generation, branches, oldest, newest, steps: [{frame, tts, dts, input, marks, events}]}: each retained step from state frame N on (default: all), `input` the sampled snapshot it consumed (null for a game without sampledInput), `marks` its recorded edge events as [{kind, label}], `events` the same events as replay data (`run native --replay-input`); frames as GET /state numbers them",
     },
     DebugRoute {
         method: "POST",
@@ -1454,6 +1458,11 @@ pub struct InputLog {
     /// Bumps when recorded history may be replaced (a rewind, a reload that
     /// resets it, a project load): steps from before a change don't continue.
     pub generation: u64,
+    /// For each of the latest generations, newest last: the last step it
+    /// shares with the generation before it (0: none; v63). A client that kept
+    /// older steps drops those past the lowest since its last read.
+    #[serde(default)]
+    pub branches: Vec<u64>,
     /// Oldest and newest retained steps; 0 and 0 when none are.
     pub oldest: u64,
     pub newest: u64,
