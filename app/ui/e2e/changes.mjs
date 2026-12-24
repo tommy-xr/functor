@@ -73,8 +73,8 @@ async function review(browser, width, height) {
     await expect(dock.getByRole("menu").getByRole("menuitem")).toContainText(["Ready for review"]);
     await page.keyboard.press("Escape");
 
-    // "View diff" opens the Changes tab at that file, its lines coloured by kind.
-    await change.getByRole("button", { name: "View diff" }).click();
+    // "Show code" opens the Changes tab at that file, its lines coloured by kind.
+    await change.getByRole("button", { name: "Show code" }).click();
     await expect(diffTab).toHaveAttribute("aria-selected", "true");
     const file = canvas.getByRole("region", { name: "examples/counter/game.fun" });
     await expect(file).toBeInViewport();
@@ -167,7 +167,7 @@ async function untracked(browser) {
     await input.fill("Start the count at ten");
     await input.press("Enter");
     await expect(page.getByTestId("task-status")).toHaveText("Done", { timeout: 15_000 });
-    await page.locator(".chat").getByRole("button", { name: "View diff" }).first().click();
+    await page.locator(".chat").getByRole("button", { name: "Show code" }).first().click();
     await expect(page.getByTestId("diff-empty")).toHaveText(
       "This folder is not a git repository, so changes are not tracked.",
     );

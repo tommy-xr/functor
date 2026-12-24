@@ -1,5 +1,5 @@
 // A change waiting for review, over the game: its before and after pictures
-// in the game's place, and Keep / Revert.
+// (when there are some) in the game's place, Keep / Revert and its code.
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Task, Transport } from "./generated/protocol";
 import { ReviewActions } from "./DiffView";
@@ -20,7 +20,7 @@ const SIDES: { side: Side; label: string; says: string }[] = [
 ];
 
 /**
- * Keyed by the change, so a new one starts at the game. The pictures are of
+ * Keyed by the task; other pictures start at the game again. The pictures are of
  * one moment: looking at them holds a playing game, which Game or Escape lets
  * go on; moving the game (Play, a seek) goes back to it too.
  */
@@ -36,7 +36,7 @@ export function ReviewBar({
   banner,
 }: {
   task: Task;
-  pictures: Shown;
+  pictures: Shown | null;
   /** Not the chat's task, so the bar names it. */
   elsewhere: boolean;
   pointing: Pointing;
@@ -51,10 +51,12 @@ export function ReviewBar({
   const [chosen, setChosen] = useState<Side>("game");
   const side = looking ? chosen : "game";
   // A picture that failed counts: its description shows in its place.
-  const [settled, setSettled] = useState(0);
-  const settle = () => setSettled((n) => n + 1);
+  const pair = pictures?.after ?? null;
+  const [settled, setSettled] = useState({ pair, count: 0 });
+  const settle = () => setSettled((s) => ({ pair, count: s.pair === pair ? s.count + 1 : 1 }));
+  const ready = settled.pair === pair && settled.count >= 2;
   const close = () => compare(false);
-  useEffect(() => close, []);
+  useEffect(() => close, [pair]);
   // Stepped or scrubbed, it is the game that is looked at again.
   const seen = useRef<{ frame: number | null; seek: number } | null>(null);
   useEffect(() => {
@@ -77,22 +79,26 @@ export function ReviewBar({
     observer.observe(bar.current!);
     return () => observer.disconnect();
   }, []);
+  const showCode = () => send({ type: "layout", op: { type: "open", view: { kind: "changes", task: task.id }, target: { kind: "side" } } });
   const from = momentPhrase(task);
   return (
     // The view under this starts play on a press.
     <div className="compare" data-testid="review-bar" onMouseDown={(e: MouseEvent) => e.stopPropagation()}>
       {/* Loaded before they can be asked for, so a side shows at once, never black. */}
-      <div className="compare-pictures" data-testid="compare-pictures" hidden={!looking}>
-        <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} decoding="sync" hidden={side === "before"} onLoad={settle} onError={settle} />
-        <img
-          className={side === "both" ? "paths-faint" : undefined}
-          src={evidenceUrl(pictures.before)}
-          alt={alt("before", from)}
-          decoding="sync"
-          hidden={side === "after"}
-          onLoad={settle} onError={settle}
-        />
-      </div>
+      {pictures && (
+        <div key={pair} className="compare-pictures" data-testid="compare-pictures" hidden={!looking}>
+          <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} decoding="sync" hidden={side === "before"} onLoad={settle} onError={settle} />
+          <img
+            className={side === "both" ? "paths-faint" : undefined}
+            src={evidenceUrl(pictures.before)}
+            alt={alt("before", from)}
+            decoding="sync"
+            hidden={side === "after"}
+            onLoad={settle}
+            onError={settle}
+          />
+        </div>
+      )}
       <div
         ref={bar}
         className="compare-bar"
@@ -100,14 +106,16 @@ export function ReviewBar({
         aria-label={`Review “${untitled(task)}”`}
       >
         {elsewhere && <span className="compare-title">{untitled(task)}</span>}
-        <div className="segmented" role="group" aria-label="Compare">
-          {SIDES.map((s) => (
-            <button key={s.side} type="button" aria-pressed={side === s.side} disabled={!online || (s.side !== "game" && settled < 2)} onClick={() => look(s.side)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
-        <ReviewActions task={task} send={send} online={online} notice={notice} />
+        {pictures && (
+          <div className="segmented" role="group" aria-label="Compare">
+            {SIDES.map((s) => (
+              <button key={s.side} type="button" aria-pressed={side === s.side} disabled={!online || (s.side !== "game" && !ready)} onClick={() => look(s.side)}>
+                {s.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <ReviewActions task={task} send={send} online={online} notice={notice} onViewDiff={showCode} />
       </div>
       {!looking && banner}
       {looking && (

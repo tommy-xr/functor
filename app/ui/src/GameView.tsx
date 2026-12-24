@@ -32,7 +32,7 @@ import {
 } from "./game-view";
 import { Icon } from "./Icon";
 import { placementOf } from "./layout-model";
-import { toCompare } from "./paths-model";
+import { toReview } from "./paths-model";
 import { useEscape } from "./menu";
 import { pick, usePointingAt, type Pointing } from "./pointing";
 import { ReviewBar } from "./ReviewBar";
@@ -78,7 +78,7 @@ export function GameView({ state, online, send, notice }: { state: AppState | nu
         send={send}
         compact={compact}
         // Mini has no room for it.
-        review={compact ? null : toCompare(state!)}
+        review={compact ? null : toReview(state!)}
         notice={notice}
       />
     );
@@ -312,7 +312,7 @@ function LiveGame({
   online: boolean;
   send: Send;
   compact: boolean;
-  review: ReturnType<typeof toCompare>;
+  review: ReturnType<typeof toReview>;
   notice: Notice | null;
 }) {
   const { transport, marks } = useTransport();
@@ -406,7 +406,7 @@ function LiveGame({
       {!(review && pointing) && banner}
       {review && pointing && (
         <ReviewBar
-          key={`${review.task.id} ${review.pictures.after}`}
+          key={review.task.id}
           {...review}
           pointing={pointing}
           transport={transport}

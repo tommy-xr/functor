@@ -17,15 +17,16 @@ export function momentPhrase(task: Task): string | null {
 }
 
 /**
- * The change to compare over the game: one waiting for review whose pictures
- * are ready, the chat's own task's first.
+ * The change to review over the game: the chat's own task's, else the first
+ * waiting. Not one with pictures first: theirs arrive while a button is reached for.
  */
-export function toCompare(state: AppState): { task: Task; pictures: Shown; elsewhere: boolean } | null {
+export function toReview(state: AppState): { task: Task; pictures: Shown | null; elsewhere: boolean } | null {
   const current = chosenTask(state);
-  let found: ReturnType<typeof toCompare> = null;
+  let found: ReturnType<typeof toReview> = null;
   for (const task of state.tasks) {
-    const pictures = task.evidence?.state;
-    if (task.project !== state.active || task.status.kind !== "ready_for_review" || pictures?.kind !== "shown") continue;
+    if (task.project !== state.active || task.status.kind !== "ready_for_review") continue;
+    const evidence = task.evidence?.state;
+    const pictures = evidence?.kind === "shown" ? evidence : null;
     if (task.id === current) return { task, pictures, elsewhere: false };
     found ??= { task, pictures, elsewhere: true };
   }

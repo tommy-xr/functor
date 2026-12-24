@@ -1674,6 +1674,11 @@ blockquote {
   gap: 8px;
 }
 
+/* The conversation's three fit one row. */
+.chat .review-buttons .button {
+  padding-inline: 12px;
+}
+
 .review-confirm {
   max-width: 560px;
   padding: 10px 12px;
@@ -2109,6 +2114,11 @@ blockquote {
   color: var(--text);
   font-size: 12px;
   text-align: center;
+}
+
+/* In a pane, under Point. */
+.pane-box .compare {
+  padding-top: 52px;
 }
 
 /* Under the pictures, the live game's own controls mean nothing. */

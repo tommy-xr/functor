@@ -67,13 +67,13 @@ test("groups come in order, newest first, empty ones left out, filtered by title
   ];
   const shape = (q?: string) => groupTasks(tasks, "a", q).map((g) => [g.label, g.tasks.map((t) => t.id)]);
   assert.deepEqual(shape(), [
-    ["Waiting on you", [4, 3]],
+    ["Waiting for you", [4, 3]],
     ["Ready for review", [5]],
     ["In progress", [2]],
     ["Done", [1, 6]],
   ]);
   assert.deepEqual(shape(" ladder "), [
-    ["Waiting on you", [3]],
+    ["Waiting for you", [3]],
     ["Ready for review", [5]],
   ]);
   assert.deepEqual(shape("nothing like it"), []);
