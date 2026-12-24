@@ -1301,11 +1301,12 @@ for (const example of examples) {
       };
     }, section);
   };
-  // Only `Vec3`'s introduction says so, with "opaque" in bold.
+  // Only `Vec3`'s introduction says these, with a word in bold and in italics.
+  const italic = await found("the subject is the last", "#api-vec3");
   const mentioned = await found("vectors are opaque", "#api-vec3");
   check(
     "words in a module's introduction show it without all its declarations",
-    mentioned.shown && mentioned.items === 0,
+    italic.shown && mentioned.shown && mentioned.items === 0,
     JSON.stringify(mentioned)
   );
   const named = await found("math & geometry", "#api-vec3");

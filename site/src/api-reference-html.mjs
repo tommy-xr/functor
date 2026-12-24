@@ -62,12 +62,14 @@ const prose = (text) => {
   return out.join("\n");
 };
 
-// What a search finds: the words as read, without fences, backticks or bold.
+// What a search finds: the words as read, without fences, backticks or stars
+// for emphasis.
 const searchable = (text) =>
   escapeAttr(
     text
       .replace(/^```.*$/gm, "")
       .replace(/`|\*\*/g, "")
+      .replace(/\*([^\s*](?:[^*]*[^\s*])?)\*/g, "$1")
       .replace(/\s+/g, " ")
       .toLowerCase(),
   );
