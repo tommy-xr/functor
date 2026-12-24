@@ -1631,10 +1631,22 @@ impl FrameCtx<'_> {
         let recorded = self.recorder.current_scene_frame().map_or(0, |f| f + 1);
         self.reporter.begin_step(recorded + u64::from(frame_time.dts > 0.0));
         let update = frame_telemetry::span(SimStage::Update);
+        let releases = match frame_time.dts > 0.0 {
+            true => self.recorder.take_releases(),
+            false => Vec::new(),
+        };
+        for event in &releases {
+            self.replay_input(event.clone(), &[], &[]);
+            self.next.push(Entry::Input(event.clone()));
+        }
         self.deliver_parked();
         self.deliver_job_results();
         if let Some(snapshot) = sampled_input {
-            self.deliver_sampled_input(snapshot, true);
+            let mut snapshot = std::borrow::Cow::Borrowed(snapshot);
+            if !releases.is_empty() {
+                snapshot.to_mut().add_releases(&releases);
+            }
+            self.deliver_sampled_input(&snapshot, true);
         }
         self.pump_subscriptions(frame_time.tts as f64);
         drop(update);

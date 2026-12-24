@@ -121,8 +121,8 @@ impl GameClock {
         }
     }
 
-    /// Whether the clock has paused or moved to another frame since the last
-    /// step, so what the game believes is held may no longer be. True once;
+    /// Whether the clock was paused or moved to another frame since this was
+    /// last asked, so what the game believes is held may no longer be. True once;
     /// the shell asks before running steps, and then calls
     /// [`crate::protocol::release_stale_input`].
     pub fn take_input_stale(&mut self) -> bool {
@@ -195,6 +195,7 @@ impl GameClock {
         if let Some(t) = self.fixed_time {
             return vec![FrameTime { dts: 0.0, tts: t }];
         }
+        self.input_stale |= self.paused;
         if !self.pending_steps.is_empty() {
             // Up to MAX_SUBSTEPS queued steps per rendered frame — the same
             // clamp `pending_frames` uses. One advance at a time (all the
@@ -233,7 +234,6 @@ impl GameClock {
         // Paused, nothing advances; paused before the first frame (a
         // `--paused` launch), the bootstrap below still runs once.
         if self.paused && self.started {
-            self.input_stale = true;
             return Vec::new();
         }
         let mut frames = Vec::new();
@@ -344,6 +344,7 @@ impl GameClock {
     /// Toggle the pause state. Resuming continues from `game_time` (NOT wall
     /// clock) — this is what kills the pause→resume jump.
     pub fn toggle_pause(&mut self) {
+        self.input_stale = true;
         self.paused = !self.paused;
         self.paused_by = None;
         self.pending_steps.clear();
@@ -361,6 +362,7 @@ impl GameClock {
     /// Return to live wall-clock accumulation, continuing from the current
     /// `game_time` (debug `POST /time` Resume).
     pub fn resume(&mut self) {
+        self.input_stale = true;
         self.paused = false;
         self.paused_by = None;
         self.pending_steps.clear();
@@ -548,6 +550,11 @@ mod tests {
         assert!(!clock.take_input_stale(), "once");
         clock.rebase(0.0);
         assert!(clock.take_input_stale(), "a rewind");
+        clock.step_frames(3 * MAX_SUBSTEPS as u32);
+        for _ in 0..3 {
+            clock.fixed_frames(FIXED_DT);
+            assert!(clock.take_input_stale(), "each batch of paused steps");
+        }
     }
 
     #[test]

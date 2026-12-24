@@ -1224,8 +1224,12 @@ impl GameProducer for FunctorLangEmbeddedGame {
         self.recorder.program_revision()
     }
 
-    fn held_input(&self) -> (std::collections::BTreeSet<crate::Key>, crate::MouseButtons) {
+    fn held_input(&self) -> crate::InputSnapshot {
         self.recorder.held_input(&self.next)
+    }
+
+    fn set_releases(&mut self, releases: Vec<crate::RecordedInput>) {
+        self.recorder.set_releases(releases);
     }
 
     fn current_scene_tts(&self) -> Option<f64> {
@@ -3141,34 +3145,65 @@ let draw = (model, tts) =>
         step(&mut game, 2.0);
         assert_eq!(game.held_input(), Default::default());
 
+        // Pressed again while paused, W carries on; the button is let go, once
+        // the step runs.
+        let none = Default::default();
+        let buttons = crate::MouseButtons::default();
+        let w_down = std::collections::BTreeSet::from([w]);
         game.seek_scene_to(0).expect("frame zero remains seekable");
-        assert_eq!(game.held_input().0, std::collections::BTreeSet::from([w]));
-
-        // Still holding W: only the button is let go.
-        let mut edges = crate::InputEdges::default();
-        let held = std::collections::BTreeSet::from([w]);
-        let none = crate::MouseButtons::default();
-        crate::protocol::release_stale_input(&mut game, &held, none, &mut edges);
+        let again = crate::protocol::release_stale_input(&mut game, &none, buttons, &w_down);
+        assert_eq!(again, vec![w]);
+        assert!(game.state_debug().contains("firing: true"), "{}", game.state_debug());
+        step(&mut game, 2.0);
         assert!(game.state_debug().contains("walking: true"), "{}", game.state_debug());
         assert!(game.state_debug().contains("firing: false"), "{}", game.state_debug());
 
-        // Not holding it: W is let go too, once.
-        for _ in 0..2 {
-            crate::protocol::release_stale_input(&mut game, &Default::default(), none, &mut edges);
+        // Then let go while paused: W is too, once.
+        for n in [3.0, 4.0] {
+            crate::protocol::release_stale_input(&mut game, &none, buttons, &none);
+            step(&mut game, n);
         }
-        step(&mut game, 2.0);
         assert!(game.state_debug().contains("walking: false"), "{}", game.state_debug());
-        let mut stepped = crate::InputSnapshot::default();
-        edges.apply_to(&mut stepped);
-        assert_eq!(stepped.released_keys, vec![w]);
-        assert!(stepped.mouse.released.left);
-        assert_eq!(
-            game.recorded_inputs_at(1),
-            vec![
-                crate::RecordedInput::MouseButton { button: left as i32, is_down: false },
-                crate::RecordedInput::Key { code: w as i32, is_down: false },
-            ]
-        );
+        let release = |code| crate::RecordedInput::Key { code, is_down: false };
+        assert_eq!(game.recorded_inputs_at(2), vec![release(w as i32)]);
+        assert_eq!(game.recorded_inputs_at(3), vec![]);
+    }
+
+    /// A game that samples input sees the release among the step's edges, and
+    /// one key held since before play began is still known.
+    #[test]
+    fn a_sampled_game_sees_the_release_of_a_stale_key() {
+        let source = r#"
+let init = { released: 0 }
+let sampledInput = (model, snapshot: Input.snapshot) =>
+  { released: model.released + List.length(snapshot.releasedKeys) }
+let tick = (model, dt, tts) => model
+let draw = (model, tts) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 1.0, -3.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.cube())
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), source.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("sampled-input game loads");
+        let held = crate::InputSnapshot {
+            held_keys: vec![crate::Key::W],
+            ..Default::default()
+        };
+        game.sampled_input(&held);
+        game.tick(frame_time(0.0, 0.0));
+        assert_eq!(game.held_input().held_keys, vec![crate::Key::W], "from the bootstrap");
+        game.sampled_input(&held);
+        game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
+        for n in [2.0, 3.0] {
+            let none = Default::default();
+            crate::protocol::release_stale_input(&mut game, &none, Default::default(), &none);
+            game.sampled_input(&crate::InputSnapshot::default());
+            game.tick(frame_time(n / 60.0, 1.0 / 60.0));
+        }
+        assert!(game.state_debug().contains("released: 1"), "{}", game.state_debug());
     }
 
     /// `GET /input-log` numbers steps as `/state` numbers `frame`, with the

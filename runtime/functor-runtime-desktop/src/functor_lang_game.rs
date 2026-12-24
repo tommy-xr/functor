@@ -1647,8 +1647,12 @@ impl Game for FunctorLangGame {
         self.recorder.program_revision()
     }
 
-    fn held_input(&self) -> (std::collections::BTreeSet<functor_runtime_common::Key>, functor_runtime_common::MouseButtons) {
+    fn held_input(&self) -> functor_runtime_common::InputSnapshot {
         self.recorder.held_input(&self.next)
+    }
+
+    fn set_releases(&mut self, releases: Vec<functor_runtime_common::RecordedInput>) {
+        self.recorder.set_releases(releases);
     }
 
     fn current_scene_tts(&self) -> Option<f64> {

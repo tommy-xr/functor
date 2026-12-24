@@ -1401,6 +1401,8 @@ async fn run_async() -> Result<(), JsValue> {
         // rAF can produce zero or several fixed steps. Keep transitions until
         // the first step, then clear them before any catch-up step.
         let mut input_edges = InputEdges::default();
+        // Down, but pressed while paused: the game was not sent the press.
+        let mut unseen_keys = std::collections::BTreeSet::new();
         // let texture_future = async {
         //     let bytes = load_bytes_async("crate.png").await;
         //     sleep(Duration::from_secs(1)).await;
@@ -1677,6 +1679,7 @@ async fn run_async() -> Result<(), JsValue> {
                 &mut **game,
                 &mut input_snapshot,
                 &mut input_edges,
+                &mut unseen_keys,
                 !suspended,
                 recover_suppressed_releases(&clock),
             );
@@ -1715,12 +1718,14 @@ async fn run_async() -> Result<(), JsValue> {
             }
 
             if sub_frames.iter().any(|sub| sub.dts > 0.0) && clock.take_input_stale() {
-                functor_runtime_common::protocol::release_stale_input(
+                let again = functor_runtime_common::protocol::release_stale_input(
                     &mut **game,
                     &input_snapshot.held_keys.iter().copied().collect(),
                     input_snapshot.mouse.buttons,
-                    &mut input_edges,
+                    &unseen_keys,
                 );
+                input_snapshot.held_keys.extend(again);
+                input_snapshot.held_keys.sort();
             }
             for sub in &sub_frames {
                 // Scripted browser demos queue edges against authoritative
@@ -1734,6 +1739,7 @@ async fn run_async() -> Result<(), JsValue> {
                         &mut **game,
                         &mut input_snapshot,
                         &mut input_edges,
+                        &mut unseen_keys,
                         !suspended,
                         recover_suppressed_releases(&clock),
                     );

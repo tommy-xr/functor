@@ -511,20 +511,14 @@ fn steps_time(sub_frames: &[FrameTime]) -> bool {
 /// [`functor_runtime_common::protocol::release_stale_input`], where the game runs.
 fn release_stale_input(
     sim: &mut SimDriver,
-    held_keys: &BTreeSet<InputKey>,
+    held_keys: &mut BTreeSet<InputKey>,
     held_buttons: MouseButtons,
-    edges: &mut InputEdges,
+    unseen_keys: &BTreeSet<InputKey>,
 ) {
-    let (held_keys, mut released) = (held_keys.clone(), edges.clone());
-    *edges = sim.call(move |g| {
-        functor_runtime_common::protocol::release_stale_input(
-            g,
-            &held_keys,
-            held_buttons,
-            &mut released,
-        );
-        released
-    });
+    let (held, unseen) = (held_keys.clone(), unseen_keys.clone());
+    held_keys.extend(sim.call(move |g| {
+        functor_runtime_common::protocol::release_stale_input(g, &held, held_buttons, &unseen)
+    }));
 }
 
 fn refresh_fixed_input_levels(
@@ -2134,7 +2128,7 @@ fn run_headless(
         deliver_net_ws(&mut sim, &net_rx, &ws_rx);
         mic.deliver(&mut sim);
         if steps_time(&sub_frames) && clock.take_input_stale() {
-            release_stale_input(&mut sim, &held_keys, held_buttons, &mut input_edges);
+            release_stale_input(&mut sim, &mut held_keys, held_buttons, &BTreeSet::new());
         }
         for sub in &sub_frames {
             if let Some(events) = input_script
@@ -2695,6 +2689,8 @@ Escape releases while captured"
         // GLFW event stream and the debug server's POST /input. Generic and
         // serializable, unlike the game model (which is Debug text only).
         let mut held_keys: BTreeSet<InputKey> = BTreeSet::new();
+        // Down, but pressed while paused: the game was not sent the press.
+        let mut unseen_keys: BTreeSet<InputKey> = BTreeSet::new();
         // Held mouse buttons — the level complement of the `mouseButton`
         // edges, sampled into `Input.snapshot.mouse.buttons`.
         let mut held_buttons = MouseButtons::default();
@@ -3398,6 +3394,7 @@ Escape again to quit"
                         // pre-existing passthrough, but not while a field is
                         // focused.
                         let was_held = held_keys.remove(&k);
+                        unseen_keys.remove(&k);
                         if !ignore_user_input
                             && (was_held
                                 || (k == InputKey::Unknown
@@ -3535,6 +3532,7 @@ Escape again to quit"
                         );
                         last_detached_cursor = None;
                         debug_held_keys.clear();
+                        unseen_keys.clear();
                         escape_armed = false;
                         // A button held at focus-loss may never get its release
                         // (alt-tab), which would leave egui holding a stuck
@@ -3584,6 +3582,9 @@ Escape again to quit"
                     // so resuming doesn't deliver it all as one jump.
                     glfw::WindowEvent::CursorPos(x, y) if cursor_captured && ignore_user_input => {
                         captured_pointer.capture((x, y));
+                    }
+                    glfw::WindowEvent::Key(key, _, Action::Press, _) if clock.is_paused() => {
+                        unseen_keys.insert(map_key(key));
                     }
                     _ if ignore_user_input => {}
                     // While a webview field is focused, key presses drive the
@@ -3700,7 +3701,7 @@ Escape again to quit"
             // so that index stays deterministic.
             let mut capture_due = false;
             if steps_time(&sub_frames) && clock.take_input_stale() {
-                release_stale_input(&mut sim, &held_keys, held_buttons, &mut input_edges);
+                release_stale_input(&mut sim, &mut held_keys, held_buttons, &unseen_keys);
             }
             for sub in &sub_frames {
                 if let Some(script) = input_script.as_ref() {
