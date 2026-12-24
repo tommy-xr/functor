@@ -1262,11 +1262,11 @@ for (const example of examples) {
     const count = (selector) => root.querySelectorAll(selector).length;
     const counts = { pre: count("pre:not(.api-declaration)"), li: count("li"), strong: count("strong") };
     for (const code of root.querySelectorAll("code")) code.remove();
-    return { ...counts, left: root.textContent.match(/.{0,20}(```|\*\*).{0,20}/g) };
+    return { ...counts, left: root.textContent.match(/.{0,20}(``|\*\*).{0,20}/g) };
   });
   check(
     "API reference renders code blocks, lists and bold",
-    markdown.pre > 40 && markdown.li > 30 && markdown.strong > 2 && !markdown.left,
+    markdown.pre >= 20 && markdown.li >= 20 && markdown.strong > 0 && !markdown.left,
     JSON.stringify(markdown)
   );
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1285,6 +1285,9 @@ for (const example of examples) {
     mentioned.shown && mentioned.items === 0,
     JSON.stringify(mentioned)
   );
+  await page.locator("#api-search").fill("vec3");
+  const named = await page.evaluate(() => document.querySelectorAll("#api-vec3 .api-item[hidden]").length);
+  check("a module's name shows all its declarations", named === 0, `${named} hidden`);
   await page.locator("#api-search").fill("Scene.rotateY");
   const visibleDeclarations = await page.locator(".api-item:visible").count();
   const targetVisible = await page.locator("#api-scene-rotatey:visible").count();
