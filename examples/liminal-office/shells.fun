@@ -25,7 +25,7 @@ type Shell = {
   litBands: List<Exterior.Box>,
   litBoxes: List<(Exterior.Box, Color.t)>,
   skinned: List<(Exterior.Box, Finishes.Surface)>,
-  gables: List<(Exterior.Box, Finishes.Surface)>,
+  slopes: List<(Exterior.Slope, Finishes.Surface)>,
 }
 let shellOf = (a: Archetypes.Archetype): Shell =>
   let l = a.layout in
@@ -38,10 +38,10 @@ let shellOf = (a: Archetypes.Archetype): Shell =>
   let massing = Exterior.box(f.x0 - half, Exterior.street, f.z0 - half, f.x1 + half, s.roofBox.y0, f.z1 + half) in
   let y0 = s.roofBox.y0 in
   let parapet = [
-    Exterior.box(f.x0 - half, y0, f.z0 - half, f.x1 + half, l.facadeHeight, f.z0),
-    Exterior.box(f.x0 - half, y0, f.z1, f.x1 + half, l.facadeHeight, f.z1 + half),
-    Exterior.box(f.x0 - half, y0, f.z0, f.x0, l.facadeHeight, f.z1),
-    Exterior.box(f.x1, y0, f.z0, f.x1 + half, l.facadeHeight, f.z1),
+    Exterior.box(f.x0 - half, y0, f.z0 - half, f.x1 + half, s.wallTop, f.z0),
+    Exterior.box(f.x0 - half, y0, f.z1, f.x1 + half, s.wallTop, f.z1 + half),
+    Exterior.box(f.x0 - half, y0, f.z0, f.x0, s.wallTop, f.z1),
+    Exterior.box(f.x1, y0, f.z0, f.x1 + half, s.wallTop, f.z1),
   ] in
   let opening = (side: Side, level: float, h: Hole): Exterior.Box =>
     let o = half + proud in
@@ -84,8 +84,9 @@ let shellOf = (a: Archetypes.Archetype): Shell =>
       [(massing, s.wall), (s.roofBox, Exterior.roofing), (s.apronBox, Exterior.apronPaving)],
       parapet |> List.map((b) => (b, s.wall)),
       s.extraSkinned,
+      s.shellTrim,
     ]),
-    gables: s.gables }
+    slopes: s.shellSlopes }
 
 // Every archetype's shell, by name, built once.
 let shells: Map<string, Shell> = Map.fromList(Archetypes.all |> List.map((a) => (a.name, shellOf(a))))
@@ -94,27 +95,28 @@ let shellAt = (name: string): Shell =>
   | Option.Some(s) => s
   | Option.None => Binary.invalid($"no archetype {name}")
 
-// Box `b` of copy `c`, centred on it and scaled by `s`.
-let placeScaled = (c: Block.Copy, b: Exterior.Box, s: Vec3.t): Instance.t =>
+// Box `b` of copy `c`, as an instance of the unit cube.
+let place = (c: Block.Copy, b: Exterior.Box): Instance.t =>
   let mid = Vec3.make((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0, (b.z0 + b.z1) / 2.0) in
-  Instance.trs(Block.toWorld(c, mid), Angle.degrees(c.yaw), Vec3.x(s), Vec3.y(s), Vec3.z(s))
-// As an instance of the unit cube.
-let place = (c: Block.Copy, b: Exterior.Box): Instance.t => placeScaled(c, b, Vec3.make(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0))
-// As an instance of `Exterior.gableTemplate`.
-let placeGable = (c: Block.Copy, b: Exterior.Box): Instance.t => placeScaled(c, b, Exterior.gableScale(b))
+  Instance.trs(Block.toWorld(c, mid), Angle.degrees(c.yaw), b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0)
+// A slope of copy `c`.
+let placeSlope = (c: Block.Copy, s: Exterior.Slope): Instance.t =>
+  Exterior.slopeInstance(Block.toWorld(c, Vec3.make(s.x, s.y, s.z)), s) |> Instance.rotateY(Angle.degrees(c.yaw))
 
 // A copy's shell as instances: the lit boxes (tinted), its finished boxes
-// and gables (by finish), and what glows, by colour, so the hour changes a
+// and slopes (by finish), and what glows, by colour, so the hour changes a
 // template's colour, not the instances; and its window grid, placed.
-type Parts = { lit: List<Instance.t>, skinned: List<List<Instance.t>>, gables: List<List<Instance.t>>, neon: List<Instance.t>, shades: List<Instance.t>, openings: List<Instance.t>,
+type Parts = { lit: List<Instance.t>, skinned: List<List<Instance.t>>, neon: List<Instance.t>, shades: List<Instance.t>, openings: List<Instance.t>,
                litBands: List<Instance.t>, beacons: List<Instance.t>, grid: Option.t<Exterior.Grid>, panes: List<Instance.t> }
 let partsOf = (c: Block.Copy): Parts =>
   let shell = shellAt(c.archetype) in
   let street = Block.archetypeOf(c).street in
   {
     lit: shell.litBoxes |> List.map((e) => let (b, color) = e in place(c, b) |> Instance.tint(color)),
-    skinned: Finishes.groupedBy(shell.skinned |> List.map((e) => let (b, f) = e in (place(c, b), f))),
-    gables: Finishes.groupedBy(shell.gables |> List.map((e) => let (b, f) = e in (placeGable(c, b), f))),
+    skinned: Finishes.groupedBy(List.flatten([
+      shell.skinned |> List.map((e) => let (b, f) = e in (place(c, b), f)),
+      shell.slopes |> List.map((e) => let (s, f) = e in (placeSlope(c, s), f)),
+    ])),
     neon: street.neonBoxes |> List.map((b) => place(c, b)),
     shades: street.shadeBoxes |> List.map((b) => place(c, b)),
     openings: shell.openings |> List.map((b) => place(c, b)),
@@ -125,7 +127,7 @@ let partsOf = (c: Block.Copy): Parts =>
   }
 // Every town's copies' parts, by id, built once at load.
 let parts: List<List<Parts>> = Block.towns |> List.map((t) => t.copies |> List.map(partsOf))
-let none = { lit: [], skinned: [], gables: [], neon: [], shades: [], openings: [], litBands: [], beacons: [], grid: Option.None, panes: [] }
+let none = { lit: [], skinned: [], neon: [], shades: [], openings: [], litBands: [], beacons: [], grid: Option.None, panes: [] }
 
 // The openings glow like the lit rooms behind them by night, neutral glass
 // by day; the neon and shades as on the street side. `broken`: (copy name,
@@ -139,7 +141,7 @@ let idleOf = (look: Look): List<float> =>
   List.range(List.length(Block.townAt(look.town).copies)) |> List.filter((id) => not Block.isIn(id, look.active))
 
 // Every idle copy's shell: four instanced cubes for the town, and one per
-// finish (and per gable finish, for houses). A change of the active set
+// finish. A change of the active set
 // only gathers the prebuilt instances (and re-uploads them); a change of
 // hour recolours the templates.
 let white = Color.rgb(1.0, 1.0, 1.0)
@@ -161,9 +163,6 @@ let shellsOf = (look: Look): Scene.t =>
       List.flatten([[cubes((s) => s |> Scene.color(Exterior.beaconRed), (p) => p.beacons)],
         idle |> List.concatMap((p) => p.grid |> Option.map((g) => Exterior.gridAt(look.day, g)) |> Option.toList)])
     else [],
-    // Houses only: their gables.
-    [Finishes.drawnAs(Exterior.gableTemplate, List.range(List.length(Finishes.all)) |> List.map((k) =>
-       idle |> List.concatMap((p) => List.nth(k, p.gables) |> Option.defaultValue([]))))],
     // Their glass, but the broken windows': two draws for the town.
     [Glass.panesOf(idleOf(look) |> List.concatMap((id) =>
       let name = Block.copyIn(Block.townAt(look.town), id).name in

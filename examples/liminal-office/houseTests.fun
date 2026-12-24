@@ -149,14 +149,43 @@ expect unique(List.flatten([tagsOf(house.colliders), tagsOf(house.street.lampCol
 // ---- The street side ---------------------------------------------------------------------
 
 let street = house.street
-let gable = HouseExterior.gableBoxOf(l)
-// The gable's lower half sinks into the facade above the bedrooms'
-// ceilings and the roof slab's underside, and overhangs the side facades;
-// its ends stand inside the front and back facades, which hide its lower
-// half.
-expect gable.y0 >= l.storey + l.ceiling && gable.y0 >= street.roofBox.y0 - 0.0001 && near((gable.y0 + gable.y1) / 2.0, l.facadeHeight)
-expect gable.x0 < f.x0 - street.half && gable.x1 > f.x1 + street.half
-  && gable.z0 > f.z0 - street.half && gable.z0 < f.z0 && gable.z1 < f.z1 + street.half && gable.z1 > f.z1
+// The roof stands on the walls (over every bedroom's ceiling), its slopes
+// meet at the ridge, and it overhangs every side.
+expect HouseExterior.eaveOf(l) >= l.storey + l.ceiling && near(street.wallTop, HouseExterior.eaveOf(l)) && near(street.roofBox.y1, street.wallTop)
+// A slope's own point (u, v) from its centre, across and up it, in the world.
+let onSlope = (s: Exterior.Slope, u: float, h: float) =>
+  let (c, n) = (Math.cos(s.roll), Math.sin(s.roll)) in (s.x + u * c - h * n, s.y + u * n + h * c)
+let west = HouseExterior.along(l, -1.0, 0.0, 0.1, 0.0, 1.0)
+let east = HouseExterior.along(l, 1.0, 0.0, 0.1, 0.0, 1.0)
+expect near(west.x + east.x, f.x0 + f.x1) && near(west.y, east.y) && near(west.roll, 0.0 - east.roll) && west.roll > 0.0
+// The west slope runs from the overhang's edge, through the wall's top.
+expect (
+  let (x, y) = onSlope(west, 0.0 - west.w / 2.0, 0.0) in
+  let (wx, wy) = (f.x0 - street.half, HouseExterior.eaveOf(l)) in
+  x < wx - 0.4 && y < wy && Math.abs((wy - y) / (wx - x) - HouseExterior.pitch) < 0.05)
+// Shingles lie flatter than their deck, so each one's lower edge laps the next.
+expect HouseExterior.coursesOf(l, HouseExterior.ochre, HouseExterior.exposure, -1.0, 0.0, 1.0) |> List.all((c) => let (s, _) = c in s.roll > 0.0 && s.roll < west.roll && s.w > HouseExterior.exposure)
+expect HouseExterior.leanCoursesOf(l, HouseExterior.ochre, HouseExterior.exposure) |> List.all((c) => let (s, _) = c in s.pitch < 0.0 && s.pitch > HouseExterior.leanOf(l).pitch && s.d > HouseExterior.exposure)
+// The porch's lean-to stays under the upstairs sills.
+expect (let s = HouseExterior.leanOf(l) in s.y + s.d / 2.0 * Math.sin(0.0 - s.pitch) + s.h < l.storey + 0.9 - 0.15)
+// A slope placed in a quarter-turned copy matches its box's place there.
+expect Block.suburb.copies |> List.all((c) =>
+  let s = { west with pitch: 0.0, roll: 0.0 } in
+  let b = Exterior.box(s.x - s.w / 2.0, s.y - s.h / 2.0, s.z - s.d / 2.0, s.x + s.w / 2.0, s.y + s.h / 2.0, s.z + s.d / 2.0) in
+  Scene.equals(Scene.cube() |> Scene.instanced([Shells.placeSlope(c, s)]), Scene.cube() |> Scene.instanced([Shells.place(c, b)])))
+expect HouseExterior.guttersOf(l) |> List.any((b) => b.x1 < f.x0 - street.half)
+// Each gable course's top corner stays inside the roof's thickness.
+expect HouseExterior.siding * Math.cos(HouseExterior.angle) < HouseExterior.roofThick
+// Every window has a casing, blind ones a pane; no two on a face touch, nor
+// a door, with their casings and shutters.
+let lights = List.append(HouseExterior.realLights(l), HouseExterior.blindLights(l))
+let doorSpans = (s: Side) => Building.openingsIn(l, 0.0, s) |> List.filter((h) => h.bottom <= 0.0)
+expect lights |> List.all((a) =>
+  let m = if a.side == South then HouseExterior.casing + 0.02 + HouseExterior.shutterWide else HouseExterior.casing in
+  (lights |> List.all((b) => a == b || a.side != b.side || a.y1 < b.y0 || b.y1 < a.y0 || a.lo - m > b.hi + m || b.lo - m > a.hi + m))
+    && (a.y0 > l.storey || (doorSpans(a.side) |> List.all((h) => a.lo - m > h.hi + HouseExterior.casing - 0.0001 || a.hi + m < h.lo - HouseExterior.casing + 0.0001))))
+// Only the magenta house has a light on in its attic.
+expect List.length(Archetypes.houseMagenta.street.shadeBoxes) == List.length(street.shadeBoxes) + 1.0
 // The porch roof clears the front door and the upstairs sills.
 let porchRoof = street.canopyBox
 expect porchRoof.y0 > 2.1 && porchRoof.y1 < l.storey + 0.9
@@ -215,12 +244,16 @@ let sets =
 expect sets |> List.all((e) => let (eye, s) = e in List.length(s) <= Block.maxActive && Block.uncovered(suburb, s, eye) == 0.0)
 expect (List.last(sets) |> Option.map((e) => let (eye, s) = e in Block.isIn(1.0, s))) == Option.Some(true)
 
-// Idle houses draw as shells with their gables; the shells build (a
+// Idle houses draw as shells with their trim and roofs; the shells build (a
 // derivation error would fail this).
 let look = (active: List<float>): Shells.Look => { town: Block.suburbTown, active: active, neon: 1.0, lamps: 1.0, day: false, broken: [] }
 expect List.length(Shells.idleOf(look([1.0]))) == 11.0
 let suburbParts = List.nth(Block.suburbTown, Shells.parts) |> Option.defaultValue([])
-expect List.length(suburbParts) == 12.0 && (suburbParts |> List.all((p) => List.length(List.flatten(p.gables)) == 1.0))
+// Thin enough to draw eleven of: full trim is over 700 boxes.
+expect List.length(street.extraSkinned) + List.length(street.shellSlopes) < 400.0
+expect List.length(street.slopes) > List.length(street.shellSlopes)
+expect [HouseExterior.siding, HouseExterior.shellSiding] |> List.all((course) => HouseExterior.gableEndsOf(l, course) |> List.all((b) => b.x0 < b.x1))
+expect List.length(suburbParts) == 12.0 && (suburbParts |> List.all((p) => List.length(List.flatten(p.skinned)) > List.length(street.extraSkinned) + List.length(street.shellSlopes)))
 expect Scene.equals(Shells.shellsOf(look([])), Shells.shellsOf(look([])))
 // Each of the suburb's views stands in the room it names: the front walk
 // (the porch's strip), the hall, living room, kitchen, landing, corridor,

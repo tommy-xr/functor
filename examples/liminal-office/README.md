@@ -447,13 +447,18 @@ portals. Lamps light it, bake only, one by the porch door.
   niche). Each is its own archetype and bake: the same mesh, its own
   textures and albedo. 512² per bake, about 1 MB resident each: 4.2 MB for
   both palettes, day and night.
-- **Street side** (`houseExterior.fun`): siding up to the eaves, where the
-  gable sits: a cube turned 45° about its long axis, scaled, its lower half
-  sunk into the facade above the bedroom ceilings, its ends just inside
-  the front and back facades so only the upper triangle shows. A porch
-  roof on four posts, two rocking chairs, the porch light's glow, a picket fence with a
-  gate, a path to the road, lawns, a street lamp. Its shell keeps all of
-  that but the facade's holes, gable included (a fifth instanced draw).
+- **Street side** (`houseExterior.fun`): derived from the layout (but
+  the blind windows, placed for this plan). Siding up to the eaves
+  and on into the gables; a pitched roof (tilted boxes, `Exterior.Slope`)
+  with overhangs, rake boards, gutters, downspouts and a chimney; corner
+  boards and a block foundation; every window cased, sashed and, on the
+  front, shuttered. `blindSpots` adds windows no room has: indoors those
+  walls are bare. The magenta house has a light on in an attic nothing
+  leads to. A porch with a shingled lean-to, posts, railings and a deck, two
+  rocking chairs, the porch light's glow, a picket fence with a gate, a path
+  to the road, lawns, a street lamp. Its shell keeps all of that but the
+  facade's holes, the shutters' slats and the balusters, and has plainer
+  casings and shutters and coarser shingles and gables: half the boxes.
 - **The suburb** (`suburb.fun`): twelve houses round a green, three a
   side facing it across a square loop road that every front path meets,
   palettes alternating. Quarter-turn yaws only: a mirrored copy would
