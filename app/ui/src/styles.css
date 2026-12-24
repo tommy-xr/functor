@@ -2111,6 +2111,15 @@ blockquote {
   text-align: center;
 }
 
+/* In a pane, under Point. With nothing to compare, the change's own tab and
+   the conversation have its buttons. */
+.pane-box .compare {
+  padding-top: 52px;
+}
+.app:not(.game-first) .compare-bar:not(:has(.segmented)) {
+  display: none;
+}
+
 /* Under the pictures, the live game's own controls mean nothing. */
 .game:has(.compare-pictures:not([hidden])) :is(.point-button, .point-pins),
 .game-captured .compare-bar,

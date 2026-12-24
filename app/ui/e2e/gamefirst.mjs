@@ -231,8 +231,10 @@ async function ready(browser) {
     await expect(bar.getByRole("button", { name: "Keep change" })).toBeVisible();
     await shot(page, "gamefirst-ready");
     await bar.getByRole("button", { name: "Show code" }).click();
-    await expect(page.getByTestId("diff-view")).toBeVisible();
     await expect(page.getByTestId("game-view")).toBeVisible();
+    await expect(page.getByTestId("diff-view")).toContainText("count: m.count + 2.0");
+    // Beside it, the change's tab has the buttons.
+    await expect(bar.getByRole("button", { name: "Keep change" })).toBeHidden();
     await shot(page, "gamefirst-ready-code");
     await page.getByRole("button", { name: "Back to game" }).click();
     await bar.getByRole("button", { name: "Keep change" }).click();
