@@ -50,6 +50,7 @@ use functor_runtime_common::functor_lang_producer::{
 use functor_runtime_common::inspector::{build_trace_doc, inspector_sources, InspectorSource};
 use functor_runtime_common::physics;
 use functor_runtime_common::runtime_settings::{GameConfig, GameSettings};
+use functor_runtime_common::source_pick::{self, Drawn, Pointer};
 use functor_runtime_common::timetravel::{Arrival, Entry, SceneRecorder};
 use functor_runtime_common::ui::View;
 use functor_runtime_common::webview::HtmlNode;
@@ -205,6 +206,9 @@ pub struct FunctorLangGame {
     /// The last successfully drawn frame, kept so a bad draw shows the last
     /// good picture instead of a blank.
     last_frame: Frame,
+    /// What `last_frame` was drawn from, for [`Game::pick_source`]. `None`
+    /// once a reload, reset, seek or rewind replaced it.
+    last_draw: Option<Drawn>,
     /// Per-frame error reporting (dedupe + stderr sink + project-span
     /// rendering) — shared with the web producer (`functor_lang_producer::Reporter`).
     reporter: Reporter,
@@ -711,6 +715,7 @@ impl FunctorLangGame {
             asset_progress: None,
             delivered_asset_progress: None,
             last_frame: empty_frame(),
+            last_draw: None,
             reporter: Reporter::new(SpanSource::Project(loaded.sources), report_to_stderr),
             last_frame_journal: Vec::new(),
             journal_ring: std::collections::VecDeque::new(),
@@ -1145,6 +1150,7 @@ program plays until it lands"
         self.names = loaded.names;
         self.module = loaded.module;
         self.session = loaded.session;
+        self.last_draw = None;
         self.has_input = loaded.has_input;
         self.has_sampled_input = loaded.has_sampled_input;
         self.pending_sampled_input = None;
@@ -1284,6 +1290,7 @@ program plays until it lands"
         self.recorder.set_job_program(job_program);
         self.next.clear();
         self.last_frame = empty_frame();
+        self.last_draw = None;
         self.reporter.reset();
         self.reporter.forget_invariant();
         self.frames = 0;
@@ -1596,6 +1603,7 @@ impl Game for FunctorLangGame {
             // inspector reports the rewound frame with no invocations (PR2).
             self.last_frame_journal.clear();
             self.cached_trace = None;
+            self.last_draw = None;
         }
         result
     }
@@ -1731,6 +1739,7 @@ impl Game for FunctorLangGame {
             // target) — PR2, like `rewind_scene_to`.
             self.last_frame_journal.clear();
             self.cached_trace = None;
+            self.last_draw = None;
         }
         result
     }
@@ -1929,7 +1938,15 @@ impl Game for FunctorLangGame {
         );
         match self.session.call(self.names.draw, args, &mut FunctorHost) {
             Ok(value) => match frame_value(&value) {
-                Some(frame) => self.last_frame = frame.clone(),
+                Some(frame) => {
+                    self.last_frame = frame.clone();
+                    self.last_draw = Some(Drawn {
+                        model: self.model.clone(),
+                        tts,
+                        alpha,
+                        frame: self.recorder.shown_frame(),
+                    });
+                }
                 None => self.reporter.report_once(format!(
                     "[functor-lang] {} must return Frame.create(camera, scene), got {}",
                     self.names.draw,
@@ -2111,6 +2128,20 @@ impl Game for FunctorLangGame {
 
     fn settle_invariant(&mut self) {
         self.reporter.settle_invariant_shown(&self.recorder);
+    }
+
+    fn pick_source(
+        &mut self,
+        pointer: Pointer,
+    ) -> Result<functor_runtime_common::debug_protocol::Pick, String> {
+        source_pick::pick_drawn(
+            self.last_draw.as_ref(),
+            &self.module,
+            &self.session,
+            self.names.draw,
+            self.reporter.source().project(),
+            pointer,
+        )
     }
 
     /// The paused-inspector trace (visual-debugger PR2). When NOT paused, a

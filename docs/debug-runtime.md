@@ -149,7 +149,7 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 | `POST /clear-push-cache` | forget every file the pushed-file cache holds (protocol v51) |
 | `POST /sync-assets` | finish a sync from a JSON array of current asset paths; uploaded paths absent from the manifest are removed |
 | `POST /camera` | point the shell's debug camera at `{"type":"set","eye":[x,y,z],"target":[x,y,z],"fov":60}` (fov optional), or return to the authored camera with `{"type":"attach"}` — see below (protocol v32) |
-| `POST /pick` | what is drawn at `{"x":0.5,"y":0.5}` of the picture: `{frame, hit: {position, normal, distance}}`, `hit` null where nothing is. On the headset, `{"hand":"right"}` picks where that controller points and adds the code that drew it (protocol v63) — see below (protocol v61) |
+| `POST /pick` | what is drawn at `{"x":0.5,"y":0.5}` of the picture: `{frame, hit: {position, normal, distance}}`, `hit` null where nothing is. `{"hand":"right"}` picks where that controller points and adds the code that drew it (protocol v63) — see below (protocol v61) |
 | `POST /surface` | resize a hidden session's picture: `{"width":1200,"height":700}` — see below (protocol v62) |
 | `POST /preview` | `{"extrapolate":true}` draws the extrapolation into the rendered frame, as the timeline's Extrapolate switch does; `false` stops it — see below (protocol v39) |
 | `GET /input-log` | the recorded sampled input and edge-event `marks` of each retained step from `?from=N` on, numbered as `/state` numbers `frame` — see below (protocol v33; `marks` v37) |
@@ -761,8 +761,8 @@ over the scene.
 `400` for a point outside the picture, and without a single rendered view:
 `--headless`, side-by-side stereo and the headset (for `x` and `y`).
 
-On the headset, point with a controller instead (protocol v63). The answer adds
-the code that drew what it is on:
+Or point with a controller (protocol v63). The answer adds the code that drew
+what it is on:
 
 ```sh
 curl -s -X POST $H/pick -d '{"hand":"right"}'
@@ -770,13 +770,23 @@ curl -s -X POST $H/pick -d '{"hand":"right"}'
 #  "source":{"hit":{"shape":"cube","source":{"file":"game.fun","line":31,"in":"draw",…},…},"behind":[…],"skipped":[…]}}
 ```
 
+The headset uses its real controllers. Desktop needs `--emulate-xr` (both hands
+aim; the mouse moves the right one) or an injected `xr` sample (`POST /input`),
+which wins over both. It reads no pixels, so it works under `--headless`:
+
+```sh
+curl -s -X POST $H/input -d '{"type":"xr","right":{"aim":{"position":[0.2,0.0,0.0]}}}'
+curl -s -X POST $H/pick -d '{"hand":"right"}'
+```
+
 It runs `draw` once more, decodes the scene's model files again and casts the
-controller's ray through them. The headset shows no new frame meanwhile: large
-models can freeze it for a moment. `distance` is from the controller. A hand or tool the game draws
-there can be the hit; the target is then in `behind`, which keeps the nearest four. `skipped` names
-what could not be tested and might be in front. It hits translucent surfaces too. An injected `xr` sample (`POST
-/input`) aims as a hand does. Pause first for an exact match, as above. `400` for a hand that isn't tracked, before the first frame after a load, reset
-or seek, and off the headset.
+controller's ray through them. No new frame shows meanwhile: large models can freeze the
+picture for a moment. `distance` is from the controller. A hand or tool the game draws
+there can be the hit; the target is then in `behind`, which keeps the nearest four.
+`skipped` names what could not be tested and might be in front. It hits translucent
+surfaces too. Pause first for an exact match, as above. `400` for a hand that isn't
+tracked, before the first frame after a load, reset or seek, and with no controllers at
+all.
 
 ### `POST /surface` — a hidden session's size (protocol v62)
 

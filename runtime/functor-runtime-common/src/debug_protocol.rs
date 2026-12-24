@@ -319,8 +319,7 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 62 adds `POST /surface` ([`SurfaceCommand`]): resize a hidden session's
 /// picture. A pre-v62 runtime answers 404.
 ///
-/// 63: `POST /pick` takes `{"hand":"right"}` on the headset ([`PickHand`]) and
-/// answers with the code that drew the hit ([`Pick::source`]). An earlier
+/// 63: `POST /pick` takes `{"hand":"right"}` ([`PickHand`]) and answers with the code that drew the hit ([`Pick::source`]). An earlier
 /// headset refuses every pick.
 pub const DEBUG_PROTOCOL_VERSION: u32 = 63;
 
@@ -481,7 +480,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/pick",
-        description: "what is drawn at a point of the picture — {\"x\":0.5,\"y\":0.5} (0..1 from the top left) returns {frame, hit}: `frame` the state frame picked in, `hit` {position, normal, distance} in world space from the next frame's depth (normal null at a lone pixel), or null where nothing wrote depth (sky, 2D, a translucent surface). Ignores the UI drawn over the scene. On the headset, {\"hand\":\"right\"} picks along that controller's aim instead, and adds `source`: the .fun code that drew the hit, what is `behind` it, and what was `skipped`. 400 for a point outside the picture or without a single rendered view (--headless, side-by-side stereo, the headset), and for a hand off the headset or not tracked",
+        description: "what is drawn at a point of the picture — {\"x\":0.5,\"y\":0.5} (0..1 from the top left) returns {frame, hit}: `frame` the state frame picked in, `hit` {position, normal, distance} in world space from the next frame's depth (normal null at a lone pixel), or null where nothing wrote depth (sky, 2D, a translucent surface). Ignores the UI drawn over the scene. {\"hand\":\"right\"} picks along that controller's aim instead (headset, --emulate-xr or an injected `xr` sample; --headless too), and adds `source`: the .fun code that drew the hit, what is `behind` it, and what was `skipped`. 400 for a point outside the picture or without a single rendered view (--headless, side-by-side stereo, the headset), and for a hand that isn't tracked",
     },
     DebugRoute {
         method: "POST",
@@ -1374,7 +1373,7 @@ pub enum CameraCommand {
 }
 
 /// What to point with, sent through `POST /pick`: a point where there is one
-/// picture, a controller on the headset.
+/// picture, or a controller.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged, expecting = "expected {\"x\", \"y\"} or {\"hand\": \"left\" | \"right\"}")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -1393,7 +1392,7 @@ pub struct PickPoint {
     pub y: f32,
 }
 
-/// Along a headset controller's aim: the latest sample, which can be newer
+/// Along a controller's aim (real, emulated or injected): the latest sample, which can be newer
 /// than the last step's `sampledInput`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

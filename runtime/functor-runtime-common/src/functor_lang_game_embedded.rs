@@ -38,6 +38,7 @@ use crate::inspector::{build_trace_doc, inspector_sources, InspectorSource};
 use crate::physics;
 use crate::protocol::GameProducer;
 use crate::runtime_settings::{GameConfig, GameSettings};
+use crate::source_pick::{self, Drawn};
 use crate::timetravel::{Arrival, Channel, Entry, SceneRecorder};
 use crate::jobs::load::Costs;
 use crate::ui::View;
@@ -235,15 +236,6 @@ pub struct FunctorLangEmbeddedGame {
     /// Whether a heavy reload runs on the loader while the program plays
     /// (an interactive shell); else it runs here.
     background: bool,
-}
-
-/// What a frame was drawn from: what comes after it may change the live model.
-struct Drawn {
-    model: Value,
-    tts: f64,
-    alpha: f32,
-    /// The state frame it showed.
-    frame: u64,
 }
 
 /// A successfully loaded, contract-validated game module (the desktop
@@ -1658,27 +1650,14 @@ impl GameProducer for FunctorLangEmbeddedGame {
         &mut self,
         pointer: crate::source_pick::Pointer,
     ) -> Result<crate::debug_protocol::Pick, String> {
-        let sources = self.reporter.source().project();
-        let (drawn, sources) = self
-            .drawn
-            .as_ref()
-            .filter(|_| !self.loading_new())
-            .zip(sources)
-            .ok_or("the game has not drawn yet")?;
-        let draw = self.names.draw;
-        let args = crate::functor_lang_producer::draw_args(
+        source_pick::pick_drawn(
+            self.drawn.as_ref().filter(|_| !self.loading_new()),
+            &self.module,
             &self.session,
-            draw,
-            drawn.model.clone(),
-            drawn.tts,
-            drawn.alpha,
-        );
-        let tagged = crate::source_pick::tagged_frame(&self.module, &self.session, draw, args)
-            .map_err(|error| format!("{draw}: {}", error.message))?;
-        let tts = drawn.tts as f32;
-        let source =
-            crate::source_pick::pick_json(&tagged, &self.module, sources, pointer, tts);
-        crate::source_pick::pick_answer(drawn.frame, source)
+            self.names.draw,
+            self.reporter.source().project(),
+            pointer,
+        )
     }
 
     fn net_drain_commands(&self) -> String {
@@ -1835,10 +1814,9 @@ let draw = (m, tts, alpha) =>
             },
             ..Default::default()
         };
-        let right = Pointer::from_hand(Some(&xr), Hand::Right, false).unwrap();
-        let untracked = Pointer::from_hand(Some(&xr), Hand::Left, false).unwrap_err();
+        let right = Pointer::from_hand(&xr, Hand::Right, false).unwrap();
+        let untracked = Pointer::from_hand(&xr, Hand::Left, false).unwrap_err();
         assert!(untracked.contains("left"));
-        assert!(Pointer::from_hand(None, Hand::Right, false).is_err());
         let not_drawn = |game: &mut FunctorLangEmbeddedGame| {
             game.pick_source(right).unwrap_err().contains("not drawn")
         };

@@ -1557,8 +1557,13 @@ desktop runtime's --headless/--debug-port path"
             let mut input = debug.input.clone();
             apply_xr_override(&mut input, debug.xr_override.as_ref());
             let feed = scene_context.passthrough_composited();
-            let pointer = Pointer::from_hand(input.xr.as_ref(), hand, feed);
-            let _ = response.send(pointer.and_then(|pointer| sim.call(move |g| g.pick_source(pointer))));
+            let pick = input
+                .xr
+                .as_ref()
+                .ok_or("no tracked controllers: the headset is off or shows its own menu".to_string())
+                .and_then(|xr| Pointer::from_hand(xr, hand, feed))
+                .and_then(|pointer| sim.call(move |g| g.pick_source(pointer)));
+            let _ = response.send(pick);
         }
         DebugRequest::Surface(_, response) => {
             let _ = response.send(Err(

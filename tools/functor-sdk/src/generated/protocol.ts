@@ -724,12 +724,12 @@ source?: unknown, };
 
 /**
  * What to point with, sent through `POST /pick`: a point where there is one
- * picture, a controller on the headset.
+ * picture, or a controller.
  */
 export type PickCommand = PickPoint | PickHand;
 
 /**
- * Along a headset controller's aim: the latest sample, which can be newer
+ * Along a controller's aim (real, emulated or injected): the latest sample, which can be newer
  * than the last step's `sampledInput`.
  */
 export type PickHand = { hand: HapticHand, };

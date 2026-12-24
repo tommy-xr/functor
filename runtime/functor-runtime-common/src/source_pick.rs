@@ -34,6 +34,7 @@ use crate::functor_lang_prelude::{
     frame_value, physics_scene_value, restore_ui_handlers, take_ui_handlers, without_memos,
     FunctorHost, FunctorLangFrame, FunctorLangScene, PrimingScope,
 };
+use crate::functor_lang_producer::draw_args;
 use crate::haptics::Hand;
 use crate::model::{Model, Skeleton};
 use crate::physics::{SteppedPhysics, DEFAULT_WORLD};
@@ -938,11 +939,10 @@ pub enum Pointer {
 impl Pointer {
     /// A tracked hand's aim in `xr`, or why there is none.
     pub fn from_hand(
-        xr: Option<&XrInputSnapshot>,
+        xr: &XrInputSnapshot,
         hand: Hand,
         feed_composited: bool,
     ) -> Result<Pointer, String> {
-        let xr = xr.ok_or("no tracked controllers: the headset is off or shows its own menu")?;
         let (name, controller) = match hand {
             Hand::Left => ("left", &xr.left),
             Hand::Right => ("right", &xr.right),
@@ -958,8 +958,34 @@ impl Pointer {
     }
 }
 
+/// What a frame was drawn from: what comes after it may change the live model.
+pub struct Drawn {
+    pub model: Value,
+    pub tts: f64,
+    pub alpha: f32,
+    /// The state frame it showed.
+    pub frame: u64,
+}
+
+/// `POST /pick`'s answer: what `pointer` is on in the `drawn` frame of the
+/// running program. `None` before it has drawn.
+pub fn pick_drawn(
+    drawn: Option<&Drawn>,
+    module: &Module,
+    session: &Session,
+    draw: &str,
+    sources: Option<&SourceMap>,
+    pointer: Pointer,
+) -> Result<Pick, String> {
+    let (drawn, sources) = drawn.zip(sources).ok_or("the game has not drawn yet")?;
+    let args = draw_args(session, draw, drawn.model.clone(), drawn.tts, drawn.alpha);
+    let tagged = tagged_frame(module, session, draw, args)
+        .map_err(|error| format!("{draw}: {}", error.message))?;
+    pick_answer(drawn.frame, pick_json(&tagged, module, sources, pointer, drawn.tts as f32))
+}
+
 /// `POST /pick`'s answer from [`pick_json`]'s.
-pub(crate) fn pick_answer(frame: u64, source: serde_json::Value) -> Result<Pick, String> {
+fn pick_answer(frame: u64, source: serde_json::Value) -> Result<Pick, String> {
     if let Some(error) = source["error"].as_str() {
         return Err(error.to_string());
     }

@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use functor_runtime_common::asset::AssetCache;
+use functor_runtime_common::debug_protocol::{PickCommand, PickHand};
 use functor_runtime_common::net::DeliveredEvent;
+use functor_runtime_common::source_pick::Pointer;
 use functor_runtime_common::viewer::{camera_frustum_lines, DebugCamera, DebugPresentation};
 use functor_runtime_common::{
     Frame, FrameTime, GameClock, InputEdges, InputSnapshot, MouseButtons, MouseSnapshot,
@@ -1416,8 +1418,9 @@ fn dispatch_net_ws(
     }
 }
 
-/// `POST /pick` with a hand, off the headset.
-const NO_CONTROLLERS: &str = "only the headset picks with a controller";
+/// `POST /pick` with a hand, when nothing stands in for the controllers.
+const NO_CONTROLLERS: &str = "no controllers: start with --emulate-xr, or inject one: \
+POST /input {\"type\":\"xr\",\"right\":{\"aim\":{\"position\":[0,0,0]}}}";
 
 /// Refusal both embedder-transport endpoints answer under the default socket
 /// transport. Draining there would steal the real dispatcher's commands and
@@ -1769,15 +1772,20 @@ fn service_debug_request(
             ));
         }
         // The windowed loop answers this itself (from the frame it draws).
-        debug_server::DebugRequest::Pick(command, resp) => {
-            use functor_runtime_common::debug_protocol::PickCommand;
-            let why = match command {
-                PickCommand::Point(_) => {
-                    "no rendered view to pick in; run with --hidden instead of --headless"
-                }
-                PickCommand::Hand(_) => NO_CONTROLLERS,
-            };
-            let _ = resp.send(Err(why.to_string()));
+        debug_server::DebugRequest::Pick(PickCommand::Point(_), resp) => {
+            let _ = resp.send(Err(
+                "no rendered view to pick in; run with --hidden instead of --headless".to_string(),
+            ));
+        }
+        debug_server::DebugRequest::Pick(PickCommand::Hand(PickHand { hand }), resp) => {
+            // `--fixed-time` samples no injected pose, but a pick can use it.
+            let pick = xr_override
+                .as_ref()
+                .or(state_input.xr.as_ref())
+                .ok_or(NO_CONTROLLERS.to_string())
+                .and_then(|xr| Pointer::from_hand(xr, hand, false))
+                .and_then(|pointer| sim.call(move |g| g.pick_source(pointer)));
+            let _ = resp.send(pick);
         }
         // The windowed loop answers this itself (it holds the window).
         debug_server::DebugRequest::Surface(_, resp) => {
@@ -4794,12 +4802,7 @@ Escape again to quit"
                             }
                             // `POST /pick`: overlays have drawn over this
                             // frame's depth, so the next frame answers.
-                            debug_server::DebugRequest::Pick(command, resp) => {
-                                use functor_runtime_common::debug_protocol::PickCommand;
-                                let PickCommand::Point(command) = command else {
-                                    let _ = resp.send(Err(NO_CONTROLLERS.to_string()));
-                                    continue;
-                                };
+                            debug_server::DebugRequest::Pick(PickCommand::Point(command), resp) => {
                                 let inside = |v: f32| (0.0..=1.0).contains(&v);
                                 if args.stereo_sbs || args.composite_demo != CompositeDemoArg::Off {
                                     let _ = resp.send(Err("no single rendered view to pick in".to_string()));
