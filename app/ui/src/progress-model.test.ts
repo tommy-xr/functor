@@ -37,6 +37,8 @@ test("a request's line moves through its steps, the done ones timed", () => {
   });
   const activity = { stance: "thinking", calls: [], error: null, subagents: [], context: null } as const;
   assert.equal(requestLine(agent, activity, 3000).now, "Thinking…");
+  const stopped = requestLine({ ...agent, outcome: { kind: "stopped" }, ended: 3000 }, activity, 3000);
+  assert.deepEqual([stopped.now, stopped.failed], ["You stopped it", false]);
   const reloaded = { ...agent, outcome: { kind: "changed", reload: "reloaded" } as const, ended: 9600 };
   const done = requestLine(reloaded, null, 9700);
   assert.equal(done.now, "Changed, and the game reloaded");

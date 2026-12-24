@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::state::{RESUMED, RETRACTED};
 use crate::tasks::{has_change, pointing, Item, Task};
 use crate::voice;
 
@@ -180,24 +181,31 @@ pub fn reorder(tasks: &mut [Task], id: u64, to: usize) -> Result<Vec<u64>, Strin
 pub const LATER: &str = "The user added this later, in order. Where a later message differs \
 from an earlier one, the later one wins; if one drops the request, change nothing.";
 
+/// Said after the last message the user stopped before it was answered.
+pub const CALLED_OFF: &str = "(The user then pressed Stop, before you answered. What they asked up \
+to here is called off: do none of it unless a later message asks for it.)";
+
 /// What the agent is sent as `task`'s run starts: the messages it has not
 /// seen, in order. With no session to resume that is every one (D30: the
-/// request and all said since, so a change of mind is honoured); else
-/// those after its last run (a run cut before its agent started leaves no
-/// `Stopped`, so its messages are sent again).
+/// request and all said since, so a change of mind is honoured); else those
+/// after its last answer: a run cut before it answered saved nothing.
 pub fn prompt(task: &Task, speak: bool) -> String {
-    fn user(i: &Item) -> Option<&Item> {
-        matches!(i, Item::User { .. }).then_some(i)
-    }
-    let messages: Vec<&Item> = match task.session_id {
-        None => task.transcript.iter().filter_map(user).collect(),
-        Some(_) => {
-            let mut trailing: Vec<_> = task.transcript.iter().rev().map_while(user).collect();
-            trailing.reverse();
-            trailing
-        }
+    let seen = match task.resumable() {
+        None => 0,
+        Some(_) => task.transcript.iter().rposition(Item::answers).map_or(0, |i| i + 1),
     };
-    let said = |item: &&Item| {
+    let mut messages: Vec<(usize, &Item)> = Vec::new();
+    for (at, item) in task.transcript.iter().enumerate().skip(seen) {
+        match item {
+            // The user moved the message before it elsewhere: unseen, it was never said.
+            Item::User { text, .. } if text == RETRACTED && messages.pop().is_some() => {}
+            Item::User { .. } => messages.push((at, item)),
+            _ => {}
+        }
+    }
+    // The last one asked before the user pressed Stop.
+    let off = messages.iter().rfind(|(at, _)| task.called_off.is_some_and(|off| *at < off)).map(|(at, _)| *at);
+    let said = |(at, item): &(usize, &Item)| {
         let Item::User { text, spoken, points } = item else {
             return String::new();
         };
@@ -205,13 +213,18 @@ pub fn prompt(task: &Task, speak: bool) -> String {
             Some(s) => voice::prompt(text, s),
             None => text.to_string(),
         };
-        match &points[..] {
+        let text = match &points[..] {
             [] => text,
             points => format!("{}\n\n{text}", pointing(points)),
+        };
+        match off == Some(*at) {
+            true => format!("{text}\n\n{CALLED_OFF}"),
+            false => text,
         }
     };
     let prompt = match &messages[..] {
-        [] => String::new(),
+        // The one unseen message was moved elsewhere.
+        [] => RESUMED.to_string(),
         [one] => said(one),
         [first, rest @ ..] => {
             let rest: Vec<String> = rest.iter().map(said).collect();
@@ -219,7 +232,7 @@ pub fn prompt(task: &Task, speak: bool) -> String {
         }
     };
     // Its reply is said aloud (D47): ask for the line to say.
-    match speak && matches!(messages.last(), Some(Item::User { spoken: Some(_), .. })) {
+    match speak && matches!(messages.last(), Some((_, Item::User { spoken: Some(_), .. }))) {
         true => format!("{prompt}\n\n{}", crate::reply::ASK),
         false => prompt,
     }
@@ -241,6 +254,7 @@ mod tests {
             scope: Default::default(),
             model: None,
             session_id: None,
+            called_off: None,
             run: None,
             queued: None,
             baseline: None,
@@ -402,6 +416,19 @@ mod tests {
         assert_eq!(prompt(&t, false), format!("one\n\n{LATER}\n\ntwo"));
         // With a session to resume: only what came after its last run.
         t.session_id = Some("s".to_string());
+        t.transcript.insert(1, Item::Agent { text: "On it".into(), partial: false });
+        assert_eq!(prompt(&t, false), "two");
+        // A run cut before it answered saved nothing: its message goes again.
+        t.transcript.extend([Item::Stopped, user("three")]);
+        assert_eq!(prompt(&t, false), format!("two\n\n{LATER}\n\nthree"));
+        // Stopped by the user, it is there to refer to, not to do.
+        t.called_off = Some(t.transcript.len());
+        t.transcript.extend([Item::Stopped, user("four")]);
+        assert_eq!(prompt(&t, false), format!("two\n\n{LATER}\n\nthree\n\n{CALLED_OFF}\n\nfour"));
+        t.transcript.truncate(t.transcript.len() - 2);
+        t.called_off = None;
+        // One moved elsewhere unheard is left out.
+        t.transcript.extend([Item::Stopped, user(RETRACTED)]);
         assert_eq!(prompt(&t, false), "two");
     }
 

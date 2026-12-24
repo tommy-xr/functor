@@ -13,6 +13,18 @@ if (process.env.FUNCTOR_APP_GPU !== "1" || !FUNCTOR) {
   process.exit(0);
 }
 
+/** `pop` is wholly inside the window, below the title bar. */
+async function inWindow(page, pop) {
+  await expect(pop).toBeVisible();
+  const box = await pop.boundingBox();
+  const { width, height } = page.viewportSize();
+  const bar = await page.locator(".titlebar").boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  expect(box.y).toBeGreaterThanOrEqual(Math.max(0, bar.y + bar.height));
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+}
+
 async function gameFirst(browser, width, height) {
   const server = await startServer(0, { dir: tempProject("examples/primitives"), gpu: true, fakeAgent: `${ROOT}app/ui/e2e/fixtures/chat.jsonl` });
   const page = await browser.newPage({ viewport: { width, height } });
@@ -96,8 +108,7 @@ async function gameFirst(browser, width, height) {
     await gameHome(page).click();
     const menu = page.getByRole("menu", { name: "View" });
     await expect(menu.getByRole("menuitem")).toHaveText(["Mini", "Own window", /^Split right/, "Split down", "Pop out"]);
-    const box = await menu.boundingBox();
-    expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, "menu on the page").toBe(true);
+    await inWindow(page, menu);
     await menu.getByRole("menuitem", { name: "Pop out" }).hover();
     await shot(page, `gamefirst-view-${width}`);
     await page.keyboard.press("Escape");
@@ -135,6 +146,18 @@ async function gameFirst(browser, width, height) {
     await reopen(page, server.url);
     await fills();
 
+    // Setup is taller than a small window: inside it, scrolling.
+    const setup = page.getByRole("button", { name: "Setup", exact: true });
+    await setup.click();
+    await inWindow(page, page.getByRole("dialog", { name: "Instruction scope" }));
+    await shot(page, `gamefirst-setup-${width}`);
+    // It grows while open (a refused path's reason): still inside.
+    const setupPanel = page.getByRole("dialog", { name: "Instruction scope" });
+    await setupPanel.evaluate((el) => el.append(Object.assign(document.createElement("div"), { style: "height: 900px; flex: none" })));
+    await expect.poll(() => setupPanel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await inWindow(page, setupPanel);
+    await page.keyboard.press("Escape");
+
     // From Mini, a split and its own window.
     await fromView(page, "Mini");
     await expect(page.getByTestId("mini")).toBeVisible();
@@ -159,6 +182,13 @@ async function gameFirst(browser, width, height) {
     await expect(explorer).toBeVisible();
     await rail.click();
     await expect(explorer).toBeVisible();
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await inWindow(page, page.getByRole("menu", { name: "View" }));
+    await shot(page, `gamefirst-view-700-${height}`);
+    await page.keyboard.press("Escape");
+    // Scrolled down to the message box, the title bar is off the top.
+    await setup.click();
+    await inWindow(page, page.getByRole("dialog", { name: "Instruction scope" }));
     expect(errors, "console errors").toEqual([]);
     console.log(`ok: game first at ${width}×${height}`);
   } finally {
