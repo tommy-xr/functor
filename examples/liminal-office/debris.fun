@@ -155,17 +155,21 @@ let seedOf = (c: Block.Copy): float => Math.abs(c.x * 3.1 + c.z * 7.7 + c.yaw * 
 // falloff, over the ambient; by day, sky for a room with windows. `base`
 // lifts an archetype whose bake lights aren't the layout's (the cinema's).
 let lightAt = (l: Layout, i: float, p: Vec3.t, day: bool, base: float): (float, float, float) =>
+  lightOn(l, i, p, day, base + 0.1, (to) => Math.max(0.0, Vec3.y(to)))
+// The same on a surface that takes `facing(to)` of a light in direction `to`,
+// over `ambient`.
+let lightOn = (l: Layout, i: float, p: Vec3.t, day: bool, ambient: float, facing: (Vec3.t) => float): (float, float, float) =>
   let room = Building.roomAt(l, i) in
   let y = Building.baseOf(l, room) in
   let falloff = (at: Vec3.t, g: Building.Glow): float =>
     let d = Vec3.length(at |> Vec3.sub(p)) in
     let k = Math.max(0.0, 1.0 - d * d / (g.range * g.range)) in
-    g.intensity * k * k * Math.max(0.0, (Vec3.y(at) - Vec3.y(p)) / Math.max(0.1, d)) in
+    g.intensity * k * k * facing(at |> Vec3.sub(p) |> Vec3.scale(1.0 / Math.max(0.1, d))) in
   let panels = room.panels |> List.filter((q) => q.on) |> List.map((q) => falloff(Building.panelAt(l, y, q), Building.panelGlow)) |> List.sum in
   let lamps = l.lamps |> List.filter((q) => q.room == i) |> List.map((q) => falloff(Building.lampAt(l, q), Building.lampGlow)) |> List.sum in
   let sky = if day && (l.windows |> List.any((w) => w.room == i)) then 0.25 else 0.0 in
   let channel = (panel: float, lamp: float, daylight: float): float =>
-    Math.clamp(0.06, 1.1, base + 0.1 + 1.2 * panel * panels + 1.5 * lamp * lamps + daylight * sky) in
+    Math.clamp(0.0, 1.1, ambient + 1.2 * panel * panels + 1.5 * lamp * lamps + daylight * sky) in
   let pg = Building.panelGlow in
   let lg = Building.lampGlow in
   (channel(pg.r, lg.r, 0.72), channel(pg.g, lg.g, 0.84), channel(pg.b, lg.b, 1.0))

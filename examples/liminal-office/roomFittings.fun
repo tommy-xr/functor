@@ -10,8 +10,9 @@ open Layout
 
 let v = Vec3.make
 
-// A fitting in cell `cell`, in the archetype's space, lit as at `at`.
-type Fitted = { cell: float, at: Vec3.t, parts: Fittings.Parts }
+// A fitting in cell `cell`, in the archetype's space, standing `out` from its
+// surface, lit as at `at`.
+type Fitted = { cell: float, at: Vec3.t, out: Vec3.t, parts: Fittings.Parts }
 
 // ---- Where -------------------------------------------------------------------------
 
@@ -36,11 +37,11 @@ let hung = (l: Layout, i: float, s: Side, a: float, y: float, make: (float) => F
   let r = innerOf(l, i) in
   let base = Building.baseOf(l, Building.roomAt(l, i)) in
   let (wall, along) = wallOf(r, s) in
-  { cell: i, at: pointOn(r, s, a, base + y, 0.1), parts: Fittings.on(wall, [make(along * a)]) |> raised(base) }
+  { cell: i, at: pointOn(r, s, a, base + y, 0.1), out: pointOn(r, s, a, 0.0, 1.0) |> Vec3.sub(pointOn(r, s, a, 0.0, 0.0)), parts: Fittings.on(wall, [make(along * a)]) |> raised(base) }
 // `make(x, y, z)` in room `i`'s ceiling. Its light comes back off the floor.
 let overhead = (l: Layout, i: float, x: float, z: float, make: (float, float, float) => Fittings.Parts): Fitted =>
   let base = Building.baseOf(l, Building.roomAt(l, i)) in
-  { cell: i, at: v(x, base + 1.0, z), parts: make(x, base + l.ceiling, z) }
+  { cell: i, at: v(x, base + 1.0, z), out: v(0.0, -1.0, 0.0), parts: make(x, base + l.ceiling, z) }
 
 // What stands along a wall, as spans: its doors, and the plates on it.
 type Span = { lo: float, hi: float }
@@ -104,13 +105,13 @@ let roomOf = (l: Layout, i: float): List<Fitted> =>
 let topOf = (l: Layout, i: float): float => if Building.isStairFoot(l, i) then l.storey + l.ceiling else l.ceiling
 // Conduit up from each lamp in room `i` to its ceiling.
 let lampFeeds = (l: Layout, i: float): List<Fitted> => l.lamps |> List.filter((q) => q.room == i) |> List.map((q) =>
-  hung(l, i, q.side, q.at, q.y, (u) => Fittings.conduit([(u, q.y + 0.1), (u, topOf(l, i))])))
+  hung(l, i, q.side, q.at, (q.y + topOf(l, i)) / 2.0, (u) => Fittings.conduit([(u, q.y + 0.1), (u, topOf(l, i))])))
 
 // Turned over: what's low on room `i`'s walls is as far from the ceiling.
 let overturned = (l: Layout, i: float, fs: List<Fitted>): List<Fitted> =>
   let base = Building.baseOf(l, Building.roomAt(l, i)) in
   fs |> List.map((f) => if f.cell != i then f else
-    { f with parts: f.parts |> Fittings.mapped(List.map((b) => { b with y: 2.0 * base + l.ceiling - b.y })) })
+    { f with out: v(Vec3.x(f.out), 0.0 - Vec3.y(f.out), Vec3.z(f.out)), parts: f.parts |> Fittings.mapped(List.map((b) => { b with y: 2.0 * base + l.ceiling - b.y })) })
 
 // ---- An archetype's --------------------------------------------------------------
 
@@ -138,21 +139,35 @@ let house: List<Fitted> =
 
 // ---- Drawing ---------------------------------------------------------------------
 
-// The finishes, as Fittings.scene paints them: pale, metal, dark, red, round.
+// The finishes, in Fittings.scene's colours: pale, metal, dark, red, round.
 let finishes = [(0.62, 0.62, 0.62), (0.34, 0.34, 0.34), (0.025, 0.025, 0.025), (0.42, 0.04, 0.03), (0.40, 0.40, 0.40)]
-let boxesOf = (p: Fittings.Parts): List<Furniture.Solid> =>
-  [p.pale, p.metal, p.dark, List.append(p.can, p.red), p.round] |> List.indexedMap((k, bs) => bs |> List.map((b) =>
-    Furniture.part(k, 0.0 - b.w / 2.0, 0.0 - b.h / 2.0, 0.0 - b.d / 2.0, b.w / 2.0, b.h / 2.0, b.d / 2.0)
-      |> ((s) => [s]) |> Furniture.moved((q) => q |> Furniture.tilted(b.tilt * 180.0 / Math.pi) |> Furniture.yawed(b.yaw * 180.0 / Math.pi), v(b.x, b.y, b.z)))) |> List.flatten |> List.flatten
+let degrees = (a: float): float => a * 180.0 / Math.pi
+let boxOf = (k: float, h: float, roll: float, b: Parks.Turned): List<Furniture.Solid> =>
+  [Furniture.part(k, 0.0 - b.w / 2.0, 0.0 - h / 2.0, 0.0 - b.d / 2.0, b.w / 2.0, h / 2.0, b.d / 2.0)]
+    |> Furniture.moved((q) => q |> Furniture.rolled(roll) |> Furniture.tilted(degrees(b.tilt)) |> Furniture.yawed(degrees(b.yaw)), v(b.x, b.y, b.z))
+// A round one is eight-sided: four boxes, an eighth of a turn apart.
+let barOf = (k: float, b: Parks.Turned): List<Furniture.Solid> => List.range(4.0) |> List.concatMap((j) => boxOf(k, 0.414 * b.w, 45.0 * j, b))
+let boxesOf = (p: Fittings.Parts): List<Furniture.Solid> => List.flatten([
+  [p.pale, p.metal, p.dark, p.red] |> List.indexedMap((k, bs) => bs |> List.concatMap((b) => boxOf(k, b.h, 0.0, b))) |> List.flatten,
+  p.can |> List.concatMap((b) => barOf(3.0, b)), p.round |> List.concatMap((b) => barOf(4.0, b))])
+// A fitting's faces, less those to its wall.
+let facesOf = (f: Fitted): List<Furniture.Slab> => boxesOf(f.parts) |> List.concatMap(Furniture.slabsOf)
+  |> List.filter((s) => Vec3.dot(f.out, s.a |> Vec3.cross(s.b) |> Vec3.normalize) > -0.99)
 let strip = (n: float, rows: float, texels: List<(float, float, float)>): Texture.pixels =>
   { width: n, height: rows, format: Texture.Rgb8, colorSpace: Texture.Linear,
     pixels: Bytes.fromU8(texels |> List.concatMap((t) => let (r, g, b) = t in [r, g, b] |> List.map((c) => Math.clamp(0.0, 255.0, Math.round(255.0 * c))))) }
 let palette = Texture.fromPixels(strip(List.length(finishes), 1.0, finishes))
 
+// What the night bake's ambient leaves in a room with no lamp.
+let ambient = 0.035
+// The light on a fitting: its wall's, some of it bounced; one overhead has the floor's.
+let lightOf = (l: Layout, day: bool, f: Fitted): (float, float, float) =>
+  let n = if Vec3.y(f.out) == 0.0 then f.out else v(0.0, 1.0, 0.0) in
+  Debris.lightOn(l, f.cell, f.at, day, ambient, (to) => Math.max(0.3, Vec3.dot(n, to)))
 // The light on each of `fs`, a column each, by which way a face looks: down,
 // out, up. Half of it: the lightmap's scale is the bake's.
 let lightOn = (l: Layout, day: bool, fs: List<Fitted>): Asset.Texture =>
-  let lit = fs |> List.map((f) => Debris.lightAt(l, f.cell, f.at, day, 0.0)) in
+  let lit = fs |> List.map((f) => lightOf(l, day, f)) in
   Texture.fromPixels(strip(List.length(fs), 3.0, [0.6, 0.85, 1.0] |> List.concatMap((k) => lit |> List.map((e) =>
     let (r, g, b) = e in let s = k / Building.bakeScale in (r * s, g * s, b * s)))))
 
@@ -160,7 +175,7 @@ let lightOn = (l: Layout, day: bool, fs: List<Fitted>): Asset.Texture =>
 type Drawn = { night: List<Scene.t>, day: List<Scene.t> }
 let cellOf = (l: Layout, i: float, fs: List<Fitted>): Drawn =>
   let n = List.length(fs) in
-  let faces = fs |> List.indexedMap((k, f) => boxesOf(f.parts) |> List.concatMap(Furniture.slabsOf) |> List.map((s) => { k: k, swatch: s.swatch, q: { o: s.o, a: s.a, b: s.b } })) |> List.flatten in
+  let faces = fs |> List.indexedMap((k, f) => facesOf(f) |> List.map((s) => { k: k, swatch: s.swatch, q: { o: s.o, a: s.a, b: s.b } })) |> List.flatten in
   let each = (xs: List<float>): List<float> => List.flatten([xs, xs, xs, xs]) in
   let model = Model.static({
     positions: Building.positionsOf(faces |> List.map((f) => { mat: 0.0, q: f.q })),
@@ -171,7 +186,8 @@ let cellOf = (l: Layout, i: float, fs: List<Fitted>): Drawn =>
     triangles: Building.quadTriangles(List.length(faces)),
     groups: [{ first: 0.0, count: 2.0 * List.length(faces), texture: Option.Some(palette), unlit: false, emissive: 0.0 }],
     lightmap: Option.Some({ texture: lightOn(l, false, fs), scale: Building.bakeScale, floor: Color.rgb(0.0, 0.0, 0.0) }) }) in
-  let night = Scene.modelOf(model) |> Scene.inCells([i]) in
+  // A stairwell's rise past its foot, into the cell over it.
+  let night = Scene.modelOf(model) |> Scene.inCells([i, ..l.flights |> List.filter((q) => q.lower == i) |> List.map((q) => q.upper)]) in
   { night: [night], day: [night |> Scene.withLightmap(lightOn(l, true, fs))] }
 let drawnOf = (l: Layout, fs: List<Fitted>): Drawn =>
   let cells = List.range(List.length(l.rooms)) |> List.map((i) => (i, fs |> List.filter((f) => f.cell == i))) |> List.filter((e) => let (i, own) = e in not List.isEmpty(own))
@@ -179,6 +195,8 @@ let drawnOf = (l: Layout, fs: List<Fitted>): Drawn =>
   { night: cells |> List.concatMap((c) => c.night), day: cells |> List.concatMap((c) => c.day) }
 let officeDrawn = drawnOf(OfficeLayout.layout, office)
 let houseDrawn = drawnOf(HouseLayout.layout, house)
+// Kept on the GPU, as the interiors are (archetypes.fun).
+let resident = Scene.keepResident(Scene.group(List.flatten([officeDrawn.night, officeDrawn.day, houseDrawn.night, houseDrawn.day])))
 // What archetype `name`'s interiors draw.
 let scenesFor = (name: string, day: bool): List<Scene.t> =>
   let d = match name with

@@ -596,8 +596,8 @@ let draw = (model, tts: float) =>
                       Highways.sceneAt(eye),
                       WayHome.sceneAt(eye, far, o.lamps, way),
                       Sky.scene(eye, far, tts),
-                      Scene.memo("island-ground", { biome: model.biome, night: 1.0 - daylight }, Island.ground), Archetypes.resident, Glass.resident])
-    else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, siteScene, Archetypes.resident, Glass.resident]) in
+                      Scene.memo("island-ground", { biome: model.biome, night: 1.0 - daylight }, Island.ground), Archetypes.resident, Glass.resident, RoomFittings.resident])
+    else Scene.group([town.ground, Roads.paintAt(model.town), buildings, parkScene, siteScene, Archetypes.resident, Glass.resident, RoomFittings.resident]) in
   // On XR the beam follows the right controller, mapped through the camera.
   let (from, dir) = match model.hand with
     | Option.None => (eye |> Vec3.add(v(0.0, -0.25, 0.0)), lookDir(model.yaw, model.pitch))

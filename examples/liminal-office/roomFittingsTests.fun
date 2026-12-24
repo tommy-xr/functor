@@ -2,34 +2,37 @@
 
 open Layout
 
-// Which of room `i`'s inner walls a fitting's spot is by, and how far along;
-// overhead ones have none.
-let sideOf = (l: Layout, f: RoomFittings.Fitted): Option.t<(Side, float)> =>
-  let r = RoomFittings.innerOf(l, f.cell) in
-  let (x, z) = (Vec3.x(f.at), Vec3.z(f.at)) in
-  let by = (a: float, b: float): bool => Math.abs(a - b) < 0.101 in
-  if by(z, r.z1) then Option.Some((North, x)) else if by(z, r.z0) then Option.Some((South, x))
-  else if by(x, r.x1) then Option.Some((East, z)) else if by(x, r.x0) then Option.Some((West, z)) else Option.None
-// Clear of the doors, windows and plates in its wall, at its own height.
-let onWall = (l: Layout, f: RoomFittings.Fitted): bool =>
-  match sideOf(l, f) with
-  | Option.None => true
-  | Option.Some(e) =>
-    let (s, a) = e in
-    let y = Vec3.y(f.at) - Building.baseOf(l, Building.roomAt(l, f.cell)) in
-    (Building.holesIn(l, f.cell, s) |> List.all((h) => a < h.lo - 0.09 || a > h.hi + 0.09 || y < h.bottom - 0.1 || y > h.top + 0.1))
-      && (RoomFittings.taken(l, f.cell, s) |> List.all((q) => a < q.lo - 0.09 || a > q.hi + 0.09 || y > 2.3))
-expect RoomFittings.office |> List.all((f) => onWall(OfficeLayout.layout, f))
-expect RoomFittings.house |> List.all((f) => onWall(HouseLayout.layout, f))
+// Its boxes' reach along its wall, out from it, and up from its floor.
+type Reach = { lo: float, hi: float, near: float, far: float, foot: float, top: float }
+let reachOf = (l: Layout, f: RoomFittings.Fitted): Reach =>
+  let ps = RoomFittings.boxesOf(f.parts) |> List.concatMap(Furniture.cornersOf) in
+  let lo = (g: (Vec3.t) => float) => ps |> List.map(g) |> List.minimum |> Option.defaultValue(0.0) in
+  let hi = (g: (Vec3.t) => float) => ps |> List.map(g) |> List.maximum |> Option.defaultValue(0.0) in
+  let along = if Math.abs(Vec3.x(f.out)) > 0.5 then Vec3.z else Vec3.x in
+  // `at` is 10 cm out from the wall.
+  let out = (p: Vec3.t): float => 0.1 + Vec3.dot(f.out, p |> Vec3.sub(f.at)) in
+  let base = Building.baseOf(l, Building.roomAt(l, f.cell)) in
+  { lo: lo(along), hi: hi(along), near: lo(out), far: hi(out), foot: lo(Vec3.y) - base, top: hi(Vec3.y) - base }
+let sideOf = (f: RoomFittings.Fitted): Side =>
+  if Vec3.x(f.out) > 0.5 then West else if Vec3.x(f.out) < -0.5 then East else if Vec3.z(f.out) > 0.5 then South else North
+let onWalls = (fs: List<RoomFittings.Fitted>): List<RoomFittings.Fitted> => fs |> List.filter((f) => Vec3.y(f.out) == 0.0)
+// Every one is against its own wall, where it was put, and off the doors,
+// windows and plates in it.
+let placed = (l: Layout, f: RoomFittings.Fitted): bool =>
+  let q = reachOf(l, f) in
+  let s = sideOf(f) in
+  let a = if s == North || s == South then Vec3.x(f.at) else Vec3.z(f.at) in
+  q.near > -0.002 && q.near < 0.025 && q.far < 0.25 && a - q.lo < 0.35 && q.hi - a < 0.35 && q.lo < a && q.hi > a && q.foot > 0.0 && q.top < RoomFittings.topOf(l, f.cell) + 0.03
+    && (Building.holesIn(l, f.cell, s) |> List.all((h) => q.hi < h.lo || q.lo > h.hi || q.top < h.bottom || q.foot > h.top))
+    && (RoomFittings.taken(l, f.cell, s) |> List.all((h) => q.hi < h.lo || q.lo > h.hi || q.foot > 2.2))
+expect List.length(onWalls(RoomFittings.office)) > 60.0 && (onWalls(RoomFittings.office) |> List.all((f) => placed(OfficeLayout.layout, f)))
+expect List.length(onWalls(RoomFittings.house)) > 20.0 && (onWalls(RoomFittings.house) |> List.all((f) => placed(HouseLayout.layout, f)))
 
-// Every plate is within a centimetre of its room's walls.
-let flush = (l: Layout, f: RoomFittings.Fitted): bool =>
-  let r = RoomFittings.innerOf(l, f.cell) in
-  f.parts.pale |> List.filter((b) => b.w == 0.074) |> List.all((b) =>
-    [b.x - r.x0, r.x1 - b.x, b.z - r.z0, r.z1 - b.z] |> List.any((d) => d > 0.0 && d < 0.01))
-let sockets = (fs: List<RoomFittings.Fitted>): float => fs |> List.concatMap((f) => f.parts.pale) |> List.filter((b) => b.w == 0.074) |> List.length
-expect sockets(RoomFittings.office) > 60.0 && (RoomFittings.office |> List.all((f) => flush(OfficeLayout.layout, f)))
-expect sockets(RoomFittings.house) > 20.0 && (RoomFittings.house |> List.all((f) => flush(HouseLayout.layout, f)))
+// A lamp lights what's on the wall by it, even level with it; a dark room's
+// take only the bake's ambient.
+let red = (l: Layout, f: RoomFittings.Fitted): float => let (r, g, b) = RoomFittings.lightOf(l, false, f) in r
+expect RoomFittings.lampFeeds(OfficeLayout.layout, 11.0) |> List.all((f) => red(OfficeLayout.layout, f) > 0.12)
+expect RoomFittings.office |> List.filter((f) => f.cell == RoomFittings.wrongRoom) |> List.all((f) => red(OfficeLayout.layout, f) == RoomFittings.ambient)
 
 // Only 207 is the other way up: its sockets by the ceiling, its vent in the floor.
 let highSockets = RoomFittings.office |> List.filter((f) => Vec3.y(f.at) - Building.baseOf(OfficeLayout.layout, Building.roomAt(OfficeLayout.layout, f.cell)) < 0.4
@@ -38,8 +41,8 @@ expect (Building.roomAt(OfficeLayout.layout, RoomFittings.wrongRoom)).name == "2
 expect List.length(highSockets) > 2.0 && (highSockets |> List.all((f) => f.cell == RoomFittings.wrongRoom))
 expect RoomFittings.office |> List.any((f) => f.cell == RoomFittings.wrongRoom && (f.parts.dark |> List.any((b) => b.w > 0.5 && Math.abs(b.y - OfficeLayout.storey) < 0.02)))
 
-// Boxes a building: a few thousand triangles, a model to a room.
-let boxes = (fs: List<RoomFittings.Fitted>): float => fs |> List.concatMap((f) => RoomFittings.boxesOf(f.parts)) |> List.length
-expect 12.0 * boxes(RoomFittings.office) < 12000.0 && 12.0 * boxes(RoomFittings.house) < 5000.0
+// A few thousand triangles, a model to a room.
+let faces = (fs: List<RoomFittings.Fitted>): float => fs |> List.concatMap(RoomFittings.facesOf) |> List.length
+expect 2.0 * faces(RoomFittings.office) < 12000.0 && 2.0 * faces(RoomFittings.house) < 5000.0
 expect List.length(RoomFittings.scenesFor("office", true)) == List.length(RoomFittings.scenesFor("office", false))
 expect List.isEmpty(RoomFittings.scenesFor("mall", false))
