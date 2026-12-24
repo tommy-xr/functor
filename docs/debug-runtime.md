@@ -784,7 +784,7 @@ controller's ray through them. No new frame shows meanwhile: large models can fr
 picture for a moment. `distance` is from the controller. A hand or tool the game draws
 there can be the hit; the target is then in `behind`, which keeps the nearest four.
 `skipped` names what could not be tested and might be in front. It hits translucent
-surfaces too. Pause first for an exact match, as above. `400` for a hand that isn't
+surfaces too. 2D layers are flat on the screen, so a controller never hits them. Pause first for an exact match, as above. `400` for a hand that isn't
 tracked, before the first frame after a load, reload, reset, seek or rewind, and with no
 controllers at all.
 

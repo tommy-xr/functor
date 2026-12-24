@@ -225,6 +225,7 @@ pub mod launch;
 pub mod path;
 pub mod solid;
 mod sprite;
+pub(crate) use sprite::lower_sprite;
 mod texture;
 
 /// A [`Scene3D`] as an opaque Functor Lang value.
