@@ -1,5 +1,5 @@
 // A change waiting for review, over the game: its before and after pictures
-// in the game's place, and Keep / Revert.
+// (when there are some) in the game's place, Keep / Revert and its code.
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Task, Transport } from "./generated/protocol";
 import { ReviewActions } from "./DiffView";
@@ -36,7 +36,7 @@ export function ReviewBar({
   banner,
 }: {
   task: Task;
-  pictures: Shown;
+  pictures: Shown | null;
   /** Not the chat's task, so the bar names it. */
   elsewhere: boolean;
   pointing: Pointing;
@@ -74,21 +74,24 @@ export function ReviewBar({
     observer.observe(bar.current!);
     return () => observer.disconnect();
   }, []);
+  const showCode = () => send({ type: "layout", op: { type: "open", view: { kind: "changes", task: task.id }, target: { kind: "side" } } });
   const from = momentPhrase(task);
   return (
     // The view under this starts play on a press.
     <div className="compare" data-testid="review-bar" onMouseDown={(e: MouseEvent) => e.stopPropagation()}>
       {/* Kept loaded and decoded, so a side shows at once, never black. */}
-      <div className="compare-pictures" data-testid="compare-pictures" hidden={!looking}>
-        <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} decoding="sync" hidden={side === "before"} />
-        <img
-          className={side === "both" ? "paths-faint" : undefined}
-          src={evidenceUrl(pictures.before)}
-          alt={alt("before", from)}
-          decoding="sync"
-          hidden={side === "after"}
-        />
-      </div>
+      {pictures && (
+        <div className="compare-pictures" data-testid="compare-pictures" hidden={!looking}>
+          <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} decoding="sync" hidden={side === "before"} />
+          <img
+            className={side === "both" ? "paths-faint" : undefined}
+            src={evidenceUrl(pictures.before)}
+            alt={alt("before", from)}
+            decoding="sync"
+            hidden={side === "after"}
+          />
+        </div>
+      )}
       <div
         ref={bar}
         className="compare-bar"
@@ -96,14 +99,16 @@ export function ReviewBar({
         aria-label={`Review “${untitled(task)}”`}
       >
         {elsewhere && <span className="compare-title">{untitled(task)}</span>}
-        <div className="segmented" role="group" aria-label="Compare">
-          {SIDES.map((s) => (
-            <button key={s.side} type="button" aria-pressed={side === s.side} disabled={!online} onClick={() => look(s.side)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
-        <ReviewActions task={task} send={send} online={online} notice={notice} />
+        {pictures && (
+          <div className="segmented" role="group" aria-label="Compare">
+            {SIDES.map((s) => (
+              <button key={s.side} type="button" aria-pressed={side === s.side} disabled={!online} onClick={() => look(s.side)}>
+                {s.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <ReviewActions task={task} send={send} online={online} notice={notice} onViewDiff={showCode} />
       </div>
       {!looking && banner}
       {looking && (

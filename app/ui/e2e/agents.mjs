@@ -125,8 +125,8 @@ async function agentsView(browser, width, height) {
     // A change waiting for review, a failed run, and a Codex run.
     await restart("edit.jsonl");
     await ask(REVIEW);
-    await expect(stance).toHaveText("Waiting for you", { timeout: 15_000 });
-    await expect(bubble).toHaveText("change ready for review");
+    await expect(stance).toHaveText("Ready for review", { timeout: 15_000 });
+    await expect(bubble).toHaveText("keep or revert it");
     await restart("fail.jsonl");
     await ask(FAILED);
     await expect(stance).toHaveText("Failed", { timeout: 15_000 });

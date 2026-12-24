@@ -141,12 +141,12 @@ async function conversation(browser, width, height) {
     await expect(log.getByTestId("step")).toHaveCount(5);
     await stop.click();
     await expect(results).toHaveText(["Done", "Done", "Stopped"]);
-    await expect(badge).toHaveText("Waiting on you");
+    await expect(badge).toHaveText("Waiting for you");
     await idle();
 
     // Cards open or focus a view beside the game, and the composer keeps the keyboard.
     await input.fill("half-typed");
-    await log.getByRole("button", { name: "View diff" }).first().click();
+    await log.getByRole("button", { name: "Show code" }).first().click();
     const changes = page.getByRole("tab", { name: /^Changes · / });
     await expect(changes).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".pane-box")).toHaveCount(2);

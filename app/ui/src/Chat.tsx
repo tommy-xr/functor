@@ -616,7 +616,7 @@ function ChatHead({
 /**
  * The end of a conversation whose change waits: the decision page in
  * small (D35) — its size, how deep to look and why, the predicted path —
- * with Keep / Revert, View diff and the way to the page.
+ * with Keep / Revert, Show code and the way to the page.
  */
 function ReviewCard({
   task,
@@ -968,7 +968,7 @@ function ToolCall({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => (isChange ? onViewDiff(file?.path ?? null) : onOpenGame())}
         >
-          {isChange ? "View diff" : "Open in canvas"}
+          {isChange ? "Show code" : "Open in canvas"}
         </button>
       </div>
       {details}

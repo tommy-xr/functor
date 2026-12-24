@@ -60,7 +60,7 @@ export function requestLine(r: Request, activity: Activity | null, now: number):
         : o.reload === "when_back" ? `Changed: it loads when ${headset} is back`
         : o.reload === "waiting" ? `Changed: reloading on ${headset}…`
         : "Changed"
-      : o.kind === "needs_you" ? "Changed: keep or revert it"
+      : o.kind === "needs_you" ? "Ready for review"
       : o.kind === "done" ? "Done"
       : o.kind === "stopped" ? "You stopped it"
       : o.kind === "cancelled" ? "Cancelled in the headset"

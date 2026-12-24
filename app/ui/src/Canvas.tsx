@@ -58,7 +58,7 @@ export type CanvasProps = {
   diffs: ReadonlyMap<number, DiffMsg>;
   fetchDiff: (task: number) => void;
   notice: Notice | null;
-  /** Where "View diff" last asked a task's changes to scroll. */
+  /** Where "Show code" last asked a task's changes to scroll. */
   target: (DiffTarget & { task: number }) | null;
   files: ReadonlyMap<string, FileMsg>;
   fetchFile: (path: string) => void;

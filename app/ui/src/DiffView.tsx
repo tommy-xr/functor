@@ -12,7 +12,7 @@ import {
 import { STATUS_WORDS } from "./chat-model";
 import type { DiffMsg, Notice, Send } from "./socket";
 
-/** A file "View diff" asked to show; `seq` tells repeats apart. */
+/** A file "Show code" asked to show; `seq` tells repeats apart. */
 export type DiffTarget = { path: string | null; seq: number };
 
 /**
@@ -253,7 +253,7 @@ export function ReviewActions({
         {onViewDiff && (
           // Clicking keeps the keyboard focus where it was (the composer).
           <button type="button" className="button" onMouseDown={(e) => e.preventDefault()} onClick={onViewDiff}>
-            View diff
+            Show code
           </button>
         )}
       </div>

@@ -503,7 +503,8 @@ fn handle(
         ));
     }
     *views += 1;
-    let arranges = state.layouts.get(&project).is_none_or(|l| l.agent.arranges);
+    let layout = state.layouts.get(&project).cloned().unwrap_or_default();
+    let arranges = layout.agent.arranges;
     match request {
         ViewRequest::Report { .. } => unreachable!("refused above"),
         ViewRequest::ListProjects | ViewRequest::OpenProject { .. } => {
@@ -545,6 +546,7 @@ fn handle(
             commands.push(save(&root, task));
             broadcast_items(commands, task, vec![task.transcript.len() - 1]);
             let then = match arranges {
+                true if layout.home => "the game stays in full view when this run ends, and its steps open when the user clicks them",
                 true => "its first step opens beside the user's work when this run ends",
                 false => "the user has turned off \"Let the agent arrange views\", so it opens only when they click it",
             };
@@ -686,7 +688,7 @@ fn walkthrough(
 }
 
 /// The user clicked step `step` of the walkthrough at `item`: its view
-/// opens as "View diff" opens one (beside, or focused where it is), then
+/// opens as "Show code" opens one (beside, or focused where it is), then
 /// is highlighted and marked current. Whether the state changed.
 pub(crate) fn step_clicked(
     state: &mut AppState,
@@ -770,7 +772,8 @@ fn mark_current(
 
 /// Run `run` of task `id` ended: the first step of its last walkthrough
 /// opens under the agent's rules, once, if no step of it was shown yet, the
-/// setting is on, its project is open and the user has not changed the
+/// setting is on, its project is open, the game does not fill the window
+/// (the user is looking at what changed) and the user has not changed the
 /// layout in the [`AUTO_QUIET_MS`] before. Whether the state changed.
 pub(crate) fn auto_apply(
     state: &mut AppState,
@@ -798,8 +801,8 @@ pub(crate) fn auto_apply(
     let quiet = state
         .user_layout_at
         .is_none_or(|at| state.clock.saturating_sub(at) >= AUTO_QUIET_MS);
-    let arranges = state.layouts.get(&project).is_none_or(|l| l.agent.arranges);
-    if !quiet || !arranges || state.active.as_deref() != Some(project.as_str()) {
+    let layout = state.layouts.get(&project).cloned().unwrap_or_default();
+    if !quiet || !layout.agent.arranges || layout.home || state.active.as_deref() != Some(project.as_str()) {
         return false;
     }
     if available(state, &project, id, &first.view).is_err() {
@@ -1307,6 +1310,18 @@ mod tests {
         )
         .0;
         assert_eq!(crate::print_layout(layout(&s)), ">#1[game, *file:a.fun]");
+    }
+
+    #[test]
+    fn at_the_end_of_the_run_a_game_that_fills_the_window_stays() {
+        let mut s = running();
+        let home = Layout::initial();
+        assert!(home.home);
+        s.layouts.insert(A.to_string(), home.clone());
+        let (s, _) = update(s, present(vec![step("The rule", game_fun(None))]));
+        let (s, _) = ended(s);
+        assert_eq!(layout(&s), &home);
+        assert_eq!(walkthrough(&s).2, None, "its card waits at the start");
     }
 
     #[test]
