@@ -117,6 +117,11 @@ impl Recording {
         if steps.iter().any(|s| s.dts != 1.0 / 60.0) {
             return Err("the game was stepped by hand, which can't be replayed".into());
         }
+        // Its code changed on the way: a replay would give the steps without
+        // it whatever its own window has.
+        if steps.iter().any(|s| s.input.is_some() != steps[0].input.is_some()) {
+            return Err("the game only took sampledInput for part of the run, which can't be replayed".into());
+        }
         let replays = |e: &Value| {
             ["Key", "MouseButton", "MouseMove", "MouseWheel"]
                 .iter()
@@ -170,8 +175,10 @@ impl Recorder {
                 let text = std::fs::read_to_string(&log).unwrap_or_default();
                 let steps = serde_json::from_str(&text).map_or(vec![], |log: Log| log.steps);
                 let frame = steps.len() as u64;
-                kept.lock().await.steps = steps;
-                let event = SessionEvent::SceneReached(reach(&url, frame).await);
+                let reached = reach(&url, frame).await;
+                // Only now: read on the way, the game has fewer of them.
+                *kept.lock().await = Recording { steps, ..Default::default() };
+                let event = SessionEvent::SceneReached(reached);
                 let _ = events.send(Event::Session { id, event });
             }
             loop {
@@ -214,7 +221,7 @@ impl Recorder {
                 return Err("the game has not started: play to the moment first".into());
             }
             let log = input_to(&recording, &url, &state, frame).await;
-            let log = log.map_err(|e| format!("{e}: restart the game and play to the moment"))?;
+            let log = log.map_err(|e| format!("{e}: try again, or restart the game and play to the moment"))?;
             let id = uuid::Uuid::new_v4().simple().to_string();
             let scene = Scene {
                 id,
@@ -452,6 +459,10 @@ mod tests {
         r.steps[1].events = vec![json!({"UiEvent": {"slot": 0, "kind": "Clicked"}})];
         assert!(r.upto(1).is_ok());
         assert!(r.upto(3).unwrap_err().contains("buttons"));
+        r.steps[2].input = Some(RawValue::from_string("{}".into()).unwrap());
+        r.steps[1].events.clear();
+        assert!(r.upto(2).is_ok());
+        assert!(r.upto(3).unwrap_err().contains("sampledInput"));
         r.steps[0].dts = 0.5;
         assert!(r.upto(1).unwrap_err().contains("by hand"));
         r.steps = (1..=MAX_STEPS as u64).map(step).collect();
