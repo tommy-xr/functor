@@ -403,13 +403,18 @@ fn overlay_owns_primary_press(
 /// shown: the overlay passes sample one pointer state per frame, so a left edge
 /// waits until they've seen the move or edge before it (routing at the new
 /// position, and `move A; down; up; move B` clicks at A). Moves after moves stream.
+/// A `/time` command waits for an edge too: a click on the overlay's own Step or
+/// Pause acts first, so `up; cancel` ends cancelled.
 fn waits_for_overlay_pass(
     req: &debug_server::DebugRequest,
     pointer_moved: bool,
     primary_edged: bool,
     overlay_shown: bool,
 ) -> bool {
-    use debug_server::{DebugRequest::Input, InputCommand};
+    use debug_server::{
+        DebugRequest::{Input, Time},
+        InputCommand,
+    };
     overlay_shown
         && match req {
             Input(InputCommand::MouseButton { button, .. }, _) => {
@@ -417,7 +422,7 @@ fn waits_for_overlay_pass(
                     && functor_runtime_common::MouseButton::from_name(button)
                         == Some(functor_runtime_common::MouseButton::Left)
             }
-            Input(InputCommand::MouseMove { .. }, _) => primary_edged,
+            Input(InputCommand::MouseMove { .. }, _) | Time(..) => primary_edged,
             _ => false,
         }
 }
@@ -5252,6 +5257,16 @@ mod tests {
             "moves stream through"
         );
         assert!(!waits_for_overlay_pass(&move_, false, true, false));
+        let time = debug_server::DebugRequest::Time(
+            serde_json::from_str(r#"{"type":"cancel"}"#).unwrap(),
+            std::sync::mpsc::channel().0,
+        );
+        assert!(
+            waits_for_overlay_pass(&time, false, true, true),
+            "a click on the overlay's Step acts before the command after it"
+        );
+        assert!(!waits_for_overlay_pass(&time, true, false, true));
+        assert!(!waits_for_overlay_pass(&time, false, true, false));
     }
 
     #[test]

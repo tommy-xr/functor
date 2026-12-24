@@ -482,38 +482,27 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 return runtime_gone(&mut stream, cors_origin);
             }
             let timed = recv(resp_rx);
-            // Each input was answered before the command, or never will be.
-            let refused = inputs.into_iter().find_map(|rx| match rx.try_recv() {
-                Ok(answer) => answer.err(),
-                Err(_) => Some("no answer".to_string()),
+            // Each input was answered before the command, or never will be. One
+            // not named here was delivered.
+            let refused = inputs.into_iter().enumerate().filter_map(|(i, rx)| {
+                match rx.try_recv() {
+                    Ok(answer) => answer.err().map(|why| format!("input {i} refused: {why}")),
+                    Err(_) => Some(format!("input {i} got no answer")),
+                }
             });
-            let refused = refused.map(|why| format!("input refused: {why}"));
-            match (timed, refused) {
-                (Ok(Ok(())), Some(refused)) => respond_text(
-                    &mut stream,
-                    cors_origin,
-                    400,
-                    "Bad Request",
-                    &format!("the command was applied; {refused}"),
-                ),
-                (Ok(Ok(())), None) => respond_text(&mut stream, cors_origin, 200, "OK", "ok"),
+            let refused = refused.collect::<Vec<_>>();
+            let (code, reason, said) = match timed {
+                Ok(Ok(())) if refused.is_empty() => (200, "OK", "ok".to_string()),
+                Ok(Ok(())) => (400, "Bad Request", "the command was applied".to_string()),
                 // The runtime CANNOT honor this command in its current mode
                 // (a `--fixed-time` pin). Silently answering `ok` to a no-op is
                 // the bug this replaces: a stepping harness then waits forever
                 // for a frame that will never come.
-                (Ok(Err(message)), refused) => {
-                    let message = [Some(message), refused].into_iter().flatten();
-                    let message = message.collect::<Vec<_>>().join("; ");
-                    respond_text(&mut stream, cors_origin, 409, "Conflict", &message)
-                }
-                (Err(_), _) => respond_text(
-                    &mut stream,
-                    cors_origin,
-                    500,
-                    "Internal Server Error",
-                    "time failed",
-                ),
-            }
+                Ok(Err(message)) => (409, "Conflict", message),
+                Err(_) => (500, "Internal Server Error", "time failed".to_string()),
+            };
+            let said = [vec![said], refused].concat().join("; ");
+            respond_text(&mut stream, cors_origin, code, reason, &said)
         }
         ("POST", "/rewind") => {
             let command = match parse_json::<RewindCommand>(&mut reader, content_length) {
@@ -1992,7 +1981,7 @@ Content-Length: {}\r\n\r\n{body}",
         assert_eq!(server.join().unwrap(), Some(()));
         let response = client.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{response}");
-        assert!(response.ends_with("the command was applied; input refused: unknown key: Nope"));
+        assert!(response.ends_with("the command was applied; input 1 refused: unknown key: Nope"));
     }
 
     /// `?model=0` asks the runtime for a state without the model; absent or
