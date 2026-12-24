@@ -131,6 +131,13 @@ async function off(browser, size) {
     await toggle.click();
     await panel.getByText("Advanced").click();
     await expect(panel.getByLabel("Instructions")).toHaveValue("Mind the tests");
+    // A refused model is not sent again with the next change.
+    await panel.getByLabel("Model").fill("bad name");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(1200);
+    await toggle.click();
+    await panel.getByText("Advanced").click();
+    await expect(panel.getByLabel("Model")).toHaveValue("");
     // Typed, turned off and closed before the core answers: all three hold.
     await panel.getByLabel("Instructions").fill("Mind the tests twice");
     await page.evaluate(() => {

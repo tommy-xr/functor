@@ -21,19 +21,16 @@ export function ReviewSettings({
   const setting = reviewSetting(state);
   const [model, setModel] = useState(setting.model ?? "");
   const [instructions, setInstructions] = useState(setting.instructions ?? "");
-  // Fields sent that the core has not answered yet: a save is of the whole
-  // setting, so the next one carries them.
+  // Fields sent in the last second: a save is of the whole setting, so one
+  // made before the core answers carries them. No longer, as it may refuse them.
   const sent = useRef<Partial<ReviewSetting>>({});
   useEffect(() => void (sent.current = {}), [state?.active]);
-  useEffect(() => {
-    const waiting = Object.entries(sent.current).filter(([field, value]) => setting[field as keyof ReviewSetting] !== value);
-    sent.current = Object.fromEntries(waiting);
-  }, [setting.on, setting.model, setting.instructions]);
   const save = (change: Partial<ReviewSetting>) => {
     const latest = { ...setting, ...sent.current };
     const next = { ...latest, ...change };
     if (JSON.stringify(next) === JSON.stringify(latest)) return;
-    sent.current = { ...sent.current, ...change };
+    const now = (sent.current = { ...sent.current, ...change });
+    setTimeout(() => sent.current === now && (sent.current = {}), 1000);
     // Reviews run on Claude: no agent is saved, so a stored one never blocks a save.
     onChange({ ...next, harness: null });
   };
