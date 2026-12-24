@@ -31,8 +31,8 @@ use crate::asset::gltf_externals;
 use crate::asset::pipelines::{HeightmapData, ModelPipeline};
 use crate::debug_protocol::{Pick, PickHit};
 use crate::functor_lang_prelude::{
-    frame_value, lower_sprite, physics_scene_value, restore_ui_handlers, take_ui_handlers,
-    without_memos, FunctorHost, FunctorLangFrame, FunctorLangScene, PrimingScope,
+    frame_value, lower_sprite, physics_scene_value, restore_ui_handlers, sprite_parts,
+    take_ui_handlers, without_memos, FunctorHost, FunctorLangFrame, FunctorLangScene, PrimingScope,
 };
 use crate::functor_lang_producer::draw_args;
 use crate::haptics::Hand;
@@ -57,62 +57,58 @@ struct CallFrame {
     args: Vec<String>,
 }
 
-/// The host call that built a scene node.
-struct Tag {
+/// A host call that built a scene node or a sprite.
+#[derive(Clone)]
+struct Call {
     /// `Scene.cube`.
     path: String,
     span: Span,
     /// The function that made the call; `None` in a top-level value.
     frame: Option<Rc<CallFrame>>,
-    /// Whether it was handed a scene, so did not make the object itself.
+    /// Whether it was handed a scene or sprite, so did not make the object itself.
     wraps: bool,
+}
+
+impl Call {
     /// Whether it drew all that is below: one sprite is several nodes.
-    whole: bool,
-    /// Keeps the node's address, this tag's key, from being reused.
+    fn whole(&self) -> bool {
+        !self.wraps && self.path.starts_with("Sprite.") && !self.groups()
+    }
+
+    /// Whether it only joins objects: an edit to it changes them all.
+    fn groups(&self) -> bool {
+        matches!(self.path.as_str(), "Scene.group" | "Sprite.group")
+    }
+}
+
+/// The call that built a scene node, and the node: kept so that its address,
+/// this tag's key, isn't reused.
+struct Tag {
+    call: Call,
     _node: Arc<SceneObject>,
 }
 
 type Tags = HashMap<*const SceneObject, Tag>;
-
-/// The host call that built a sprite: plain data, so it gets its nodes, and
-/// this becomes their [`Tag`], only when a frame draws it.
-struct SpriteCall {
-    path: String,
-    span: Span,
-    frame: Option<Rc<CallFrame>>,
-    wraps: bool,
-    /// Keeps the sprite's address, this call's key, from being reused.
-    _sprite: Rc<Vec<Value>>,
-}
 
 /// [`FunctorHost`], tagging each scene it returns.
 #[derive(Default)]
 struct SourceHost {
     frames: Vec<Rc<CallFrame>>,
     tags: Tags,
-    sprites: HashMap<*const Vec<Value>, SpriteCall>,
+    /// The call that built each sprite, by the address of its fields, kept
+    /// likewise. Plain data: it has nodes to tag only once a frame draws it.
+    sprites: HashMap<*const Vec<Value>, (Call, Rc<Vec<Value>>)>,
 }
 
 impl SourceHost {
-    fn tag(
-        &mut self,
-        scene: &mut Scene3D,
-        path: &str,
-        span: Span,
-        frame: Option<Rc<CallFrame>>,
-        wraps: bool,
-    ) {
+    fn tag(&mut self, scene: &mut Scene3D, call: Call) {
         let node = Arc::new(std::mem::replace(
             &mut scene.obj,
             SceneObject::Group(Vec::new()),
         ));
         scene.obj = SceneObject::Shared(node.clone());
         let tag = Tag {
-            path: path.to_string(),
-            span,
-            frame,
-            wraps,
-            whole: !wraps && path.starts_with("Sprite.") && !groups(path),
+            call,
             _node: node.clone(),
         };
         self.tags.insert(Arc::as_ptr(&node), tag);
@@ -123,15 +119,9 @@ impl SourceHost {
     fn layer(&mut self, sprite: &Value) -> Result<Scene3D, String> {
         let sprites = std::mem::take(&mut self.sprites);
         let scene = lower_sprite(sprite, &mut |sprite, mut scene| {
-            let call = sprite_parts(sprite).and_then(|parts| sprites.get(&Rc::as_ptr(parts)));
-            if let Some(call) = call {
-                self.tag(
-                    &mut scene,
-                    &call.path,
-                    call.span,
-                    call.frame.clone(),
-                    call.wraps,
-                );
+            let built = sprite_parts(sprite).and_then(|parts| sprites.get(&Rc::as_ptr(parts)));
+            if let Some((call, _)) = built {
+                self.tag(&mut scene, call.clone());
             }
             scene
         });
@@ -165,9 +155,8 @@ impl SourceHost {
             let Some(tag) = self.tags.get(&key) else {
                 continue;
             };
-            let (path, span, frame) = (tag.path.clone(), tag.span, tag.frame.clone());
-            let wraps = tag.wraps;
-            self.tag(new, &path, span, frame, wraps);
+            let call = tag.call.clone();
+            self.tag(new, call);
         }
     }
 }
@@ -256,15 +245,17 @@ impl Host for SourceHost {
                 return Ok(HostReturn::Apply(apply));
             }
         };
-        if let Some(parts) = sprite_parts(&value) {
-            let call = SpriteCall {
-                path: path.to_string(),
-                span,
-                frame: self.frames.last().cloned(),
-                wraps,
-                _sprite: parts.clone(),
-            };
-            self.sprites.insert(Rc::as_ptr(parts), call);
+        let call = Call {
+            path: path.to_string(),
+            span,
+            frame: self.frames.last().cloned(),
+            wraps,
+        };
+        // Others only pass one on: `Binary.require`.
+        if let (true, Some(parts)) = (path.starts_with("Sprite."), sprite_parts(&value)) {
+            let key = Rc::as_ptr(parts);
+            self.sprites.insert(key, (call, parts.clone()));
+            return Ok(HostReturn::Value(value));
         }
         if let (Some(sprite), Some(frame)) = (drawn, frame_value(&value)) {
             let mut frame = frame.clone();
@@ -287,23 +278,10 @@ impl Host for SourceHost {
                 _ => self.retag(before, &mut scene),
             }
         }
-        self.tag(&mut scene, path, span, self.frames.last().cloned(), wraps);
+        self.tag(&mut scene, call);
         Ok(HostReturn::Value(Value::HostData(Rc::new(
             FunctorLangScene(scene),
         ))))
-    }
-}
-
-/// Whether this call only joins objects: an edit to it changes them all.
-fn groups(path: &str) -> bool {
-    matches!(path, "Scene.group" | "Sprite.group")
-}
-
-/// A sprite's own fields; a copy of the value shares them.
-fn sprite_parts(value: &Value) -> Option<&Rc<Vec<Value>>> {
-    match value {
-        Value::Variant { ctor, args } if ctor.starts_with("Sprite.") => Some(args),
-        _ => None,
     }
 }
 
@@ -489,7 +467,7 @@ impl<'a> Walk<'a> {
         while let SceneObject::Shared(inner) = obj {
             if let Some(tag) = self.tags.get(&Arc::as_ptr(inner)) {
                 self.path.push(tag);
-                tagged = !tag.wraps;
+                tagged = !tag.call.wraps;
             }
             obj = inner;
         }
@@ -786,7 +764,7 @@ impl<'a> Walk<'a> {
             instance: self.instance,
             layer: self.layer,
             tags: self.path.iter().rev().copied().collect(),
-            exact: tagged || self.path.last().is_some_and(|tag| tag.whole),
+            exact: tagged || self.path.last().is_some_and(|tag| tag.call.whole()),
         });
     }
 }
@@ -1103,14 +1081,26 @@ pub fn pick_json(
     let miss = |error: &str| json!({ "hit": null, "error": error });
     let (camera, from, ray, near, far, feed_composited) = match pointer {
         Pointer::Screen { at, size } => {
-            let Some(ray) = authored.to_world_ray(at.0, at.1, size.0, size.1) else {
-                return miss("the point is outside the surface, or the camera is degenerate");
+            let (ray, near, far) = match authored.to_world_ray(at.0, at.1, size.0, size.1) {
+                Some(ray) => {
+                    // The clip planes are depths along the gaze, not along this ray.
+                    let gaze =
+                        (Vector3::from(authored.target) - Vector3::from(authored.eye)).normalize();
+                    let direction = Vector3::from(ray.direction).cast::<f64>().expect("finite");
+                    let slant = gaze.cast::<f64>().expect("finite").dot(direction);
+                    let (near, far) = (authored.near as f64 / slant, authored.far as f64 / slant);
+                    (ray, near, far)
+                }
+                None if tagged.frame.sprite_layers.is_empty() => {
+                    return miss("the point is outside the surface, or the camera is degenerate");
+                }
+                // The 2D layers still draw, by their own cameras: an empty range
+                // hits nothing in the scene under them.
+                None => {
+                    let (origin, direction) = ([0.0; 3], [0.0, 0.0, 1.0]);
+                    (WorldRay { origin, direction }, 0.0, -1.0)
+                }
             };
-            // The clip planes are depths along the gaze, not along this ray.
-            let gaze = (Vector3::from(authored.target) - Vector3::from(authored.eye)).normalize();
-            let direction = Vector3::from(ray.direction).cast::<f64>().expect("finite");
-            let slant = gaze.cast::<f64>().expect("finite").dot(direction);
-            let (near, far) = (authored.near as f64 / slant, authored.far as f64 / slant);
             (authored.clone(), authored.eye, ray, near, far, false)
         }
         Pointer::Controller {
@@ -1166,7 +1156,8 @@ pub fn pick_json(
     }
     walk.node(&tagged.frame.scene, &Matrix4::identity());
     walk.hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    let mut hits = std::mem::take(&mut walk.hits);
+    // Farthest first, so what draws over the rest goes on the end.
+    let mut hits: Vec<_> = walk.hits.drain(..).rev().collect();
     // 2D layers draw over the scene, each in list order with no depth: the
     // last one drawn is on top. They lie on the surface, out of a hand's reach.
     for (i, layer) in tagged.frame.sprite_layers.iter().enumerate() {
@@ -1181,7 +1172,7 @@ pub fn pick_json(
         walk.direction = -Vector3::unit_z();
         (walk.near, walk.far) = (0.0, f64::INFINITY);
         walk.node(&layer.scene, &Matrix4::identity());
-        hits.splice(0..0, walk.hits.drain(..).rev());
+        hits.append(&mut walk.hits);
     }
     walk.skipped.sort();
     walk.skipped.dedup();
@@ -1190,7 +1181,7 @@ pub fn pick_json(
         sources,
         from: Point3::from(from).cast::<f64>().expect("finite"),
     };
-    let mut hits = hits.iter().map(|hit| names.hit(hit));
+    let mut hits = hits.iter().rev().map(|hit| names.hit(hit));
     json!({
         "hit": hits.next(),
         "behind": hits.take(4).collect::<Vec<_>>(),
@@ -1210,14 +1201,14 @@ impl Names<'_> {
         // The object's own expression: the leaf and what the same call wraps
         // around it, up to where it joins others in a group.
         // A piped call's span is its own step, so the whole pipe is their union.
-        let source = hit.tags.first().map(|leaf| {
+        let source = hit.tags.first().map(|Tag { call: leaf, .. }| {
             let mut all = leaf.span;
-            for tag in &hit.tags[1..] {
+            for Tag { call: tag, .. } in &hit.tags[1..] {
                 let same_call = match (&tag.frame, &leaf.frame) {
                     (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                     (a, b) => a.is_none() && b.is_none(),
                 };
-                if !same_call || groups(&tag.path) || !self.joined(all, tag.span) {
+                if !same_call || tag.groups() || !self.joined(all, tag.span) {
                     break;
                 }
                 all = Span::new(all.start.min(tag.span.start), all.end.max(tag.span.end));
@@ -1229,7 +1220,7 @@ impl Names<'_> {
         let mut frames: Vec<&Rc<CallFrame>> = Vec::new();
         let mut made = 0;
         for (i, tag) in hit.tags.iter().enumerate() {
-            let mut next = tag.frame.as_ref();
+            let mut next = tag.call.frame.as_ref();
             while let Some(frame) = next.filter(|f| !frames.iter().any(|seen| Rc::ptr_eq(seen, f)))
             {
                 frames.push(frame);
@@ -1259,8 +1250,8 @@ impl Names<'_> {
         // one of many copies, an edit changes the others too.
         let mut shared = hit.instance.is_some();
         let mut modifiers = Vec::new();
-        for tag in hit.tags.iter().skip(hit.exact as usize) {
-            if groups(&tag.path) {
+        for Tag { call: tag, .. } in hit.tags.iter().skip(hit.exact as usize) {
+            if tag.groups() {
                 shared = true;
                 continue;
             }
@@ -1270,8 +1261,8 @@ impl Names<'_> {
             modifiers.push(out);
         }
         // A sprite by its own name, not the quads it draws as.
-        let sprite = hit.tags.first().filter(|tag| tag.whole);
-        let shape = sprite.map_or(hit.shape, |tag| tag.path.trim_start_matches("Sprite."));
+        let sprite = hit.tags.first().map(|tag| &tag.call).filter(|call| call.whole());
+        let shape = sprite.map_or(hit.shape, |call| call.path.trim_start_matches("Sprite."));
         let distance = match hit.layer {
             Some(_) => 0.0,
             None => (hit.point - self.from).magnitude(),

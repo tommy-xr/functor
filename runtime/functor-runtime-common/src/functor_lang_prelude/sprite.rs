@@ -70,12 +70,17 @@ impl crate::host_registry::FromArg for FunctorLangCamera2D {
     }
 }
 
+/// A sprite's own fields; a copy of the value shares them.
+pub(crate) fn sprite_parts(value: &Value) -> Option<&Rc<Vec<Value>>> {
+    match value {
+        Value::Variant { ctor, args } if ctor.starts_with("Sprite.") => Some(args),
+        _ => None,
+    }
+}
+
 impl crate::host_registry::FromArg for FunctorLangSprite {
     fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
-        if matches!(
-            value,
-            Value::Variant { ctor, .. } if ctor.starts_with("Sprite.")
-        ) {
+        if sprite_parts(value).is_some() {
             Ok(FunctorLangSprite(value.clone()))
         } else {
             Err(RunError {

@@ -537,6 +537,22 @@ fn a_miss_has_no_hit() {
     assert_eq!(out["hit"], Value::Null);
 }
 
+/// Its own camera draws a layer, whatever the 3D one is.
+#[test]
+fn a_broken_3d_camera_leaves_the_layers_over_it() {
+    let draw = "let init = 0.0\nlet draw = (m, tts) =>\n  \
+Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0), Vec3.make(0.0, 0.0, 0.0)), \
+Scene.cube() |> Scene.scale(9.0))";
+    let layer = "|> Frame.with2D(Camera2D.create(8.0, 6.0), \
+Sprite.square(Color.rgb(1.0, 0.0, 0.0), 1.0))";
+    let project = single(&format!("{draw}\n  {layer}\n"));
+    let out = pick(&project, (400.0, 300.0));
+    assert_eq!(out["hit"]["shape"], "square", "{out:#}");
+    assert_eq!(out["behind"], json!([]));
+    let out = pick(&single(draw), (400.0, 300.0));
+    assert!(out["error"].is_string(), "{out:#}");
+}
+
 /// `draw` reads the live world, which the replay reads again, unstepped.
 #[test]
 fn a_body_drawn_from_the_live_world_is_found_where_it_is() {
