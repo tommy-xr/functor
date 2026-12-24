@@ -70,6 +70,14 @@ fn to_method(method: HttpMethod) -> reqwest::Method {
     }
 }
 
+/// The answer to a request `--offline` keeps from being sent.
+pub fn refuse_http(NetCommand::HttpRequest { token, .. }: NetCommand) -> NetResult {
+    NetResult::Error {
+        token: token as i32,
+        message: "requests are off in this session (--offline)".to_string(),
+    }
+}
+
 /// Perform one networking command. Network/transport failures (and body-read
 /// failures) come back as `NetResult::Error`; an HTTP error status (404, 500, …)
 /// is still a `Response` — the game decides what to do with the status.

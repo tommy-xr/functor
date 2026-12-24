@@ -1131,6 +1131,9 @@ what lets a driver route a packet and then step, and know the step saw it.
 `pending_net` therefore stays 0 on this transport — nothing waits in a shell
 channel.
 
+HTTP requests (`Effect.httpGet`/`httpPost`) are still sent; `--offline` fails
+them unsent instead (`Net.Failure`), as a replay of a run should.
+
 `--net-transport embedder` without `--debug-port` is refused at startup: with no
 client there is nothing to drain the queue or deliver into it, so the game's
 network would silently be a black hole with an unbounded backlog behind it.
