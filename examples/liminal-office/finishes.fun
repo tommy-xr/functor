@@ -29,8 +29,6 @@ let splitface = finishOf("splitface", 1.6)
 let fascia = finishOf("fascia", 1.0)
 // Clapboard (houses): 15 cm boards, each lapped over the one below.
 let clapboard = finishOf("clapboard", 1.2)
-// Asphalt shingles (houses' gables): 14 cm courses of staggered tabs.
-let shingles = finishOf("shingles", 1.12)
 
 // Sidewalks: 1.5 m concrete slabs in sawn joints (streetscape.fun).
 let paving = finishOf("paving", 3.0)
@@ -41,7 +39,7 @@ let foliage = finishOf("foliage", 1.6)
 // Lawns.
 let turf = finishOf("turf", 3.0)
 
-let all = [precast, curtain, stucco, tiles, roofing, splitface, fascia, clapboard, shingles, paving, asphalt, foliage, turf]
+let all = [precast, curtain, stucco, tiles, roofing, splitface, fascia, clapboard, paving, asphalt, foliage, turf]
 
 let on = (f: Finish, tint: Color.t): Surface => { finish: f, tint: tint }
 
@@ -50,11 +48,10 @@ let on = (f: Finish, tint: Color.t): Surface => { finish: f, tint: tint }
 let groupedBy = (placed: List<(Instance.t, Surface)>): List<List<Instance.t>> =>
   all |> List.map((f) => placed |> List.filter((e) => let (i, s) = e in s.finish.name == f.name)
     |> List.map((e) => let (i, s) = e in i |> Instance.tint(s.tint)))
-// Each finish's instances (as `groupedBy` gives) of `template` (the unit
-// cube, or a house's gable): a draw per finish present.
-let drawnAs = (template: Scene.t, groups: List<List<Instance.t>>): Scene.t =>
+// Each finish's instances (as `groupedBy` gives) of the unit cube: a draw
+// per finish present.
+let drawn = (groups: List<List<Instance.t>>): Scene.t =>
   Scene.group(all |> List.indexedMap((k, f) => (f, List.nth(k, groups) |> Option.defaultValue([])))
     |> List.filter((e) => let (f, is) = e in List.length(is) > 0.0)
-    |> List.map((e) => let (f, is) = e in template |> Scene.litWorldTexture(f.texture, f.tile) |> Scene.instanced(is)))
-let drawn = (groups: List<List<Instance.t>>): Scene.t => drawnAs(Scene.cube(), groups)
+    |> List.map((e) => let (f, is) = e in Scene.cube() |> Scene.litWorldTexture(f.texture, f.tile) |> Scene.instanced(is)))
 let instancedBy = (placed: List<(Instance.t, Surface)>): Scene.t => drawn(groupedBy(placed))
