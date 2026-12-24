@@ -289,6 +289,7 @@ const showNumbers = () => {
 };
 // The first code, and the conversation from the start.
 reset.onclick = () => {
+  blocked = false;
   kept.clear();
   splice(0, editor.state.doc.length, original);
   showNumbers();
@@ -375,7 +376,7 @@ let gyroAt = { x: 0, y: 0, size: 1 };
 const move = () => {
   const spots = {
     away: () => ({ x: stage.clientWidth + 500, y: 60, size: 1.3 }),
-    seat: () => ({ x: talk.offsetLeft + 38, y: talk.offsetTop + 34, size: 0.4 }),
+    seat: () => ({ x: talk.offsetLeft + 38, y: talk.offsetTop + 29, size: 0.37 }),
     // Beside the spot, no bigger than the picture has room for.
     game: () => {
       const [left, top] = project(current.spot);
@@ -417,6 +418,7 @@ window.addEventListener("resize", () => {
   visitor.style.transition = "none";
   place();
   move();
+  settleLog();
   if (where === "game" && !beam.hasAttribute("hidden")) aimAtGame();
   requestAnimationFrame(() => (visitor.style.transition = ""));
 });
@@ -430,9 +432,14 @@ const comment = button({
   primary: true,
   act: () => pointing(),
 }) as HTMLButtonElement;
+/** The game takes no keys while the visitor points, or it would swallow Escape. */
+const pointAt = (on: boolean) => {
+  point.hidden = !on;
+  for (const frame of picture.querySelectorAll("iframe")) frame.inert = on;
+};
 const welcome = () => {
   current = RAMP;
-  point.hidden = true;
+  pointAt(false);
   log.replaceChildren(
     element("p", "hello", "The F keeps falling into the gap. Show an agent where to put a ramp."),
     comment,
@@ -442,11 +449,12 @@ const welcome = () => {
 
 const pointing = () => {
   void loadGyro();
-  point.hidden = false;
+  pointAt(true);
   place();
-  show(box);
   comment.remove();
-  compose("Click the edge of the gap", [{ label: "Cancel", act: cancel }]);
+  compose("Pick the edge of the gap", [{ label: "Cancel", act: cancel }]);
+  // Under the game on a phone, so this keeps both in view.
+  show(phone.matches ? composer : box);
   target.focus({ preventScroll: true });
 };
 const cancel = () => {
@@ -464,7 +472,7 @@ point.onclick = (event) => {
     compose("This demo knows one spot: the ring at the edge", [{ label: "Cancel", act: cancel }]);
     return;
   }
-  point.hidden = true;
+  pointAt(false);
   offer(RAMP);
   show(composer);
   composer.querySelector("button")!.focus({ preventScroll: true });
@@ -581,6 +589,7 @@ const review = (request: PreparedRequest, before: string) => {
     doing.textContent = "Listening";
     void gyroLoading?.then((gyro) => gyro?.key(LISTENING));
     next(request);
+    follow(composer);
     if (focused) composer.querySelector<HTMLElement>(".btn")?.focus({ preventScroll: true });
   };
   const undo = button({

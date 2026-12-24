@@ -818,7 +818,7 @@ h3 {
   z-index: 3;
   left: max(24px, calc(50vw - 590px));
   top: 13%;
-  width: min(400px, 40vw);
+  width: min(330px, 28vw);
 }
 .crew .copy p {
   margin-top: 14px;
@@ -1090,11 +1090,14 @@ footer a:hover {
   }
   .crew {
     height: auto;
+    overflow: clip;
   }
+  /* Gyro stays in view above the moods. */
   .crew .game {
-    position: relative;
-    aspect-ratio: auto;
-    height: 330px;
+    position: sticky;
+    top: var(--bar);
+    z-index: 4;
+    height: 260px;
   }
   .crew .copy,
   .moods {

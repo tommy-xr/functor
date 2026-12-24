@@ -113,6 +113,11 @@ export const mountGame = async (
           waiting.set(id, (reply) => {
             // Even a reply that comes too late says what is running.
             if (reply.ok) source = next;
+            // The page explains a rejected edit itself.
+            else
+              frame.contentDocument
+                ?.getElementById("functor-lang-error")
+                ?.style.setProperty("display", "none");
             done(reply);
           });
           frame.contentWindow?.postMessage(message, "*");

@@ -299,6 +299,8 @@ const playerFrame = (page) => {
   check("a mistake is explained while the last good version runs",
     /^Line \d+: /.test(await page.locator("#oops").textContent()) && (await source()).includes("speed = 6.0"),
     await page.locator("#oops").textContent());
+  check("a mistake doesn't cover the game", await page.evaluate(() =>
+    document.querySelector("#game iframe").contentDocument.querySelector("#functor-lang-error")?.checkVisibility()) === false);
   await page.locator("#reset").click();
   await page.waitForFunction(() => window.__landing.game().source().includes("speed = 5.0"), null, { timeout: 15000 });
   check("Reset brings the first code back", await page.locator("#reset").isHidden() && await page.locator("#oops").isHidden());
@@ -315,6 +317,23 @@ const playerFrame = (page) => {
   check("nothing scrolls the page sideways to where Gyro waits", slid === 0, `slid ${slid}`);
   await page.locator("#point").click({ position: { x: 600, y: 60 } });
   check("landing says where to point after a miss", (await box.textContent()).includes("the ring"));
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  check("Escape stops pointing from anywhere", await page.locator("#point").isHidden());
+  await log.getByRole("button", { name: "Comment on the game" }).click();
+  await page.locator("#target").click();
+  // Reset has to forget that Send was waiting for a mistake to be fixed.
+  await type("gravity = 9.8", "gravity = ");
+  await page.locator("#oops").waitFor({ timeout: 15000 });
+  await box.getByRole("button", { name: "Send" }).click();
+  await box.getByText("Fix the mistake").waitFor({ timeout: 5000 });
+  await page.locator("#reset").click();
+  await page.locator("#oops").waitFor({ state: "hidden", timeout: 15000 });
+  check("Reset after a mistake starts over",
+    (await box.textContent()) === "Or edit the code yourself" && await page.locator("#pin").isHidden());
+  await type("let ramps = []", "let ramps = [{ at: -6.0, run: 1.0, rise: 0.1 }]");
+  await page.waitForFunction(() => window.__landing.game().source().includes("at: -6.0"), null, { timeout: 15000 });
+  await log.getByRole("button", { name: "Comment on the game" }).click();
   await page.locator("#target").click();
   check("pointing at the gap writes the comment", (await box.textContent()).includes("Put a ramp here."));
   await box.getByRole("button", { name: "Send" }).click();
@@ -430,6 +449,16 @@ const playerFrame = (page) => {
     await seen("#box", ".written", "#visitor") && (await phone.locator("#doing").textContent()) === "Editing game.fun");
   await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 40000 });
   check("a phone shows the change and its buttons", await seen(".written", ".change"));
+  await phone.setViewportSize({ width: 844, height: 390 });
+  await phone.waitForTimeout(300);
+  await phone.setViewportSize({ width: 390, height: 660 });
+  await phone.waitForTimeout(300);
+  check("turning the phone keeps the buttons in the conversation", await phone.evaluate(() => {
+    const [card, log] = ["#log .change", "#log"].map((name) => document.querySelector(name).getBoundingClientRect());
+    return card.top >= log.top && card.bottom <= log.bottom + 1;
+  }));
+  await phone.locator("#log").getByRole("button", { name: "Keep it", exact: true }).click();
+  check("a phone shows the next request's Send button", await seen("#composer .btn"));
   await phone.close();
   await gpu.close();
 }
