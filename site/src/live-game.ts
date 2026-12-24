@@ -23,7 +23,7 @@ export interface LiveGame {
   /** The entry file as it is running now. */
   source(): string;
   /** Press and release a number key. */
-  key(digit: number): void;
+  key(...digits: number[]): void;
   /** Hot reload the entry file, keeping the game's state. */
   push(source: string): Promise<{ ok: boolean; message: string }>;
   /** Stop drawing while the game is off screen. */
@@ -97,12 +97,13 @@ export const mountGame = async (
   return {
     scrub,
     source: () => source,
-    key(digit) {
-      const code = NUM0 + digit;
-      scrub.scheduleKeyInputs([
-        { frame: 1, code, isDown: true },
-        { frame: 3, code, isDown: false },
-      ]);
+    key(...digits) {
+      scrub.scheduleKeyInputs(
+        digits.flatMap((digit, i) => [
+          { frame: 4 * i + 1, code: NUM0 + digit, isDown: true },
+          { frame: 4 * i + 3, code: NUM0 + digit, isDown: false },
+        ]),
+      );
     },
     async push(next) {
       const id = ++lastId;

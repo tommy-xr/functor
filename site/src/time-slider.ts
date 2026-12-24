@@ -23,7 +23,8 @@ export interface TimeSlider {
   resume(): void;
 }
 
-export const mountTimeSlider = (el: HTMLElement): TimeSlider => {
+/** `onPlay` runs when the visitor plays on, perhaps from an earlier moment. */
+export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider => {
   el.innerHTML = `<button class="btn play"></button>
     <button class="btn step" aria-label="Forward one frame">${STEP}</button>
     <span class="clock"></span>
@@ -52,7 +53,18 @@ export const mountTimeSlider = (el: HTMLElement): TimeSlider => {
     if (game?.scrub.paused()) game.scrub.togglePause();
   };
 
-  play.onclick = () => game?.scrub.togglePause();
+  // Playing on from an earlier moment drops what was recorded after it.
+  const dropLater = () => {
+    const now = game?.scrub.frame() ?? 0;
+    marks = marks.filter(({ frame }) => frame <= now);
+  };
+
+  play.onclick = () => {
+    if (!game?.scrub.paused()) return pause();
+    dropLater();
+    resume();
+    onPlay();
+  };
   step.onclick = () => {
     if (game?.scrub.paused()) game.scrub.step();
     else pause();
@@ -108,9 +120,8 @@ export const mountTimeSlider = (el: HTMLElement): TimeSlider => {
       game = next;
     },
     mark(color) {
-      const frame = game?.scrub.frame() ?? 0;
-      // Playing on from an earlier moment drops what was recorded after it.
-      marks = [...marks.filter((mark) => mark.frame <= frame), { frame, color }];
+      dropLater();
+      marks.push({ frame: game?.scrub.frame() ?? 0, color });
     },
     look,
     resume,

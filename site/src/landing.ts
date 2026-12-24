@@ -86,7 +86,10 @@ let busy = false;
 let introduced = false;
 const kept = new Set<PreparedRequest>();
 
-const time = mountTimeSlider(get("#time"));
+// Playing on from an earlier moment drops Gyro's later steps, so repeat them.
+const time = mountTimeSlider(get("#time"), () => {
+  if (current && busy && !working) game?.key(current.arrive, DONE);
+});
 
 // Project through the game's camera: eye (0.4, 3, 8.6), looking at (0.4, 1.9, 0), 45° tall.
 const project = ([x, y, z]: PreparedRequest["spot"]): [left: number, top: number] => {
@@ -247,12 +250,12 @@ const make = async (request: PreparedRequest) => {
         label: "Try again",
         primary: true,
         act: () => {
-          busy = false;
           game?.key(LEAVE);
           offer(request, true);
         },
       },
     ]);
+    busy = false;
     return;
   }
   time.mark(AGENT);
