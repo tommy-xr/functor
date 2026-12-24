@@ -14,7 +14,7 @@
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { ROOT, git, reopen, requireBuilt, shot, startServer, stopServer, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { ROOT, gameHome, git, reopen, requireBuilt, shot, startServer, stopServer, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const FIXTURE = `${ROOT}app/ui/e2e/fixtures/scope.jsonl`;
 const PHASE = { timeout: 10_000 };
@@ -76,7 +76,7 @@ async function scopeView(browser, width, height) {
   };
   try {
     await page.goto(server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
 
     // The project's level: all of the user's setup.
     await expect(toggle).toHaveText("Setup");
@@ -115,7 +115,7 @@ async function scopeView(browser, width, height) {
     await expect(reason).toHaveText(`${checkout}/nope: it does not exist`);
     // Clicking away closes the panel, which saves what was typed.
     await repoField.fill(checkout);
-    await page.getByRole("tab", { name: "Game" }).click();
+    await page.locator(".titlebar").click();
     await expect(panel).toBeHidden();
     await expect.poll(() => app.state?.functor_repo, PHASE).toBe(checkout);
     await toggle.click();
@@ -132,11 +132,13 @@ async function scopeView(browser, width, height) {
     await toggle.click();
     await panel.getByLabel("Project default").selectOption("project");
     await expect(level("The project's only")).toBeChecked();
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(server.port, { dir, fakeAgent: FIXTURE, home: server.home, token: server.token });
     seen = setups(server);
     await reopen(page, server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
     await newTask();
     await expect(toggle).toHaveText("Project only");
     await ask("And now?");

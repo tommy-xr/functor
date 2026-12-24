@@ -74,7 +74,7 @@ async function conversation(browser, width, height) {
     else await expect(log).toContainText("Ask the agent for a change");
     // The game opens on its own (D37), so the agent sees it running.
     await expect(dock.locator(".chips > li")).toHaveText(
-      ["examples/counter", FUNCTOR ? "Game running" : /Game running|No game running/, "Game tab"],
+      ["examples/counter", FUNCTOR ? "Game running" : /Game running|No game running/, "Game"],
       { timeout: 60_000 },
     );
     await expect(send).toBeDisabled();
@@ -176,12 +176,18 @@ async function conversation(browser, width, height) {
     if (SHOTS) await shot(page, `chat-${width}`);
 
     // A restarted server: connection lines, and the transcript fetched again.
+    expect(errors, "console errors").toEqual([]);
+    // Beside them, the game may say it started.
+    const connection = log.locator(".conn-line").filter({ hasText: /connect/i });
     await stopServer(server);
-    await expect(log.locator(".conn-line")).toHaveText(["Connection lost, reconnecting…"]);
+    await expect(connection).toHaveText(["Connection lost, reconnecting…"]);
     server = await startServer(server.port, { dir: PROJECT, fakeAgent: CHAT, home: server.home, token: server.token });
-    await expect(log.locator(".conn-line")).toHaveText(["Connection lost, reconnecting…", "Reconnected"], {
+    await expect(connection).toHaveText(["Connection lost, reconnecting…", "Reconnected"], {
       timeout: 15_000,
     });
+    // The page's refused tries meanwhile are no error.
+    const refused = (e) => /ERR_CONNECTION_REFUSED|WebSocket connection to/.test(e);
+    errors.splice(0, errors.length, ...errors.filter((e) => !refused(e)));
     await expect(results).toHaveCount(4);
 
     // A new task, then switching between the two from the recent list.

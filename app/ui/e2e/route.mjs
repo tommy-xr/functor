@@ -12,7 +12,7 @@
 // Skips without FUNCTOR_BIN (it runs `functor run vr`). APP_UI_SHOTS=<dir>
 // saves the speech setting and the decision before and after the move.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, openView, ROOT, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
+import { FUNCTOR, fromView, openView, ROOT, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
 
 const PROJECT = "examples/counter";
 const SAID = "make the ball red";
@@ -57,7 +57,7 @@ async function routed(browser, width, height) {
     await expect.poll(() => app.state?.model_routes).toEqual([PROJECT]);
     await shot(page, `route-setting-${width}`);
 
-    await page.getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Headset" }).click();
+    await fromView(page, "Quest 3");
     expect(await quest.line("voice 1 w")).toBe("voice 1 working");
     await quest.line("voice 2 t");
 

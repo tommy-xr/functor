@@ -11,8 +11,9 @@ import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   FUNCTOR,
-  openView,
   ROOT,
+  gameHome,
+  openView,
   reopen,
   requireBuilt,
   shot,
@@ -67,7 +68,7 @@ async function setUp(browser, width, height, fakeAgent = FIXTURE) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   await page.goto(server.url);
-  await openView(page, "Explorer");
+  await openView(page, "Files");
   const dock = page.locator(".chat");
   const input = dock.getByLabel("Message the agent");
   await expect(input).toBeEnabled();
@@ -218,7 +219,7 @@ async function readingPlace(browser) {
 async function settingOff(browser) {
   const { server, page, app, errors, input, log } = await setUp(browser, 1440, 900);
   try {
-    await page.getByRole("button", { name: "Open a view here" }).click();
+    await gameHome(page).click();
     await page.getByRole("menuitemcheckbox", { name: "Let the agent arrange views" }).click();
     await expect.poll(() => app.state?.layouts["examples/counter"].agent.arranges).toBe(false);
     await input.fill(ASK);
@@ -226,7 +227,7 @@ async function settingOff(browser) {
     const card = log.getByTestId("walkthrough");
     await expect(card).toBeVisible({ timeout: 15_000 });
     await expect(log.getByTestId("result")).toHaveText(["Done"], { timeout: 15_000 });
-    expect(await tabs(page)).toEqual([["Game"]]);
+    await expect(gameHome(page)).toBeVisible();
     await expect(card.locator(".walk-count")).toHaveText("3 steps");
     await expect(card.getByRole("button", { name: "Start" })).toBeEnabled();
     await expect(page.getByTestId("agent-bar")).toHaveCount(0);

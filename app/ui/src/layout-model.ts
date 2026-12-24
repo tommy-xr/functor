@@ -42,10 +42,23 @@ export function tabbed(placement: Placement): boolean {
   return placement === "pane" || placement === "headset";
 }
 
-/** The game is all the canvas shows: it fills the window and everything else floats over it. */
-export function gameFirst(layout: Layout | null | undefined): boolean {
-  const root = layout?.root;
-  return placementOf(layout) === "pane" && root?.kind === "pane" && root.tabs[root.active]?.kind === "game";
+/**
+ * The pane whose game is all the canvas shows: it fills the window and
+ * everything else floats over it. In front of the other views
+ * (`Layout.home`), or with none open.
+ */
+export function homePane(layout: Layout | null | undefined): Pane | null {
+  const panes = panesOf(layout);
+  const alone = panes.length === 1 && panes[0]!.tabs.length === 1;
+  if (placementOf(layout) !== "pane" || !(layout?.home || alone)) return null;
+  return panes.find((p) => p.tabs.some((t) => t.kind === "game")) ?? null;
+}
+
+/** Whether "Back to game" has somewhere to go. On a headset, home is the Game tab. */
+export function awayFromGame(layout: Layout | null | undefined): boolean {
+  if (!layout || homePane(layout)) return false;
+  const shown = panesOf(layout).some((p) => p.tabs[p.active]?.kind === "game");
+  return !(shown && placementOf(layout) === "headset");
 }
 
 /** The pane with the focus, if any. */
@@ -95,7 +108,7 @@ export function tabTitles(views: View[], tasks: Task[]): Map<string, string> {
   return titles;
 }
 
-export type Shortcut = "close_tab" | "next_tab" | "previous_tab" | "split_right" | "next_pane";
+export type Shortcut = "close_tab" | "next_tab" | "previous_tab" | "split_right" | "next_pane" | "home";
 
 /**
  * Option/Alt + a key by its position (`code`), so the character a layout
@@ -107,6 +120,7 @@ const BINDINGS: { code: string; key: string; action: Shortcut; label: string }[]
   { code: "BracketLeft", key: "[", action: "previous_tab", label: "previous tab" },
   { code: "Backslash", key: "\\", action: "split_right", label: "split right" },
   { code: "KeyO", key: "O", action: "next_pane", label: "next pane" },
+  { code: "KeyG", key: "G", action: "home", label: "to the game and back" },
 ];
 
 type Keys = { code: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };

@@ -200,10 +200,10 @@ export async function openView(page, name) {
   if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
 }
 
-/** Chooses `name` (a project, Open folder…, New project…) from the Explorer's project picker. */
+/** Chooses `name` (a project, Open folder…, New project…) from the Files view's project picker. */
 export async function chooseProject(page, name) {
-  await openView(page, "Explorer");
-  await page.getByRole("complementary", { name: "Explorer" }).getByRole("button", { name: /^Project: / }).click();
+  await openView(page, "Files");
+  await page.getByRole("complementary", { name: "Files" }).getByRole("button", { name: /^Project: / }).click();
   await page.getByRole("menu", { name: "Projects" }).getByRole("menuitem", { name, exact: true }).click();
 }
 
@@ -337,4 +337,15 @@ export function setJump(dir, from, to) {
   const text = readFileSync(file, "utf8");
   if (!text.includes(`let jumpVelocity = ${from}`)) throw new Error(`game.fun has no jumpVelocity = ${from}`);
   writeFileSync(file, text.replace(`let jumpVelocity = ${from}`, `let jumpVelocity = ${to}`));
+}
+
+/** The View menu's button: there while the game fills the window (home), and only then. */
+export function gameHome(page) {
+  return page.getByRole("button", { name: "View", exact: true });
+}
+
+/** Picks `item` (its label) from the View menu. */
+export async function fromView(page, item) {
+  await gameHome(page).click();
+  await page.getByRole("menu", { name: "View" }).locator("button", { has: page.getByText(item, { exact: true }) }).click();
 }

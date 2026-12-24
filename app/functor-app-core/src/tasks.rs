@@ -604,14 +604,17 @@ pub fn end_run(task: &mut Task, error: Option<String>) -> Vec<usize> {
     changed
 }
 
-/// Stops `task`'s run, ending it with `Stopped`.
+/// Stops `task`'s run, ending it with `Stopped`, unless it had finished and
+/// only its process was left to exit: the outcome stands.
 pub fn stop_run(task: &mut Task) -> Vec<usize> {
     let Some(mut run) = task.run.take() else {
         return vec![];
     };
     let mut changed = settle(&mut task.transcript, &mut run);
     changed.extend(flush_usage(&mut task.transcript, &mut run));
-    changed.extend(push(&mut task.transcript, Item::Stopped));
+    if run_outcome(&task.transcript).is_none() {
+        changed.extend(push(&mut task.transcript, Item::Stopped));
+    }
     task.status = derive_status(task);
     changed
 }
@@ -1275,6 +1278,14 @@ mod tests {
             ]
         );
         assert_eq!(task.status, TaskStatus::WaitingOnYou);
+
+        // Stopped once finished, before its process exited: still done.
+        let mut task = running("hi");
+        replay(&mut task, fixture(CLAUDE_GAME_TOOL));
+        let before = task.transcript.clone();
+        assert_eq!(stop_run(&mut task), Vec::<usize>::new());
+        assert_eq!(task.transcript, before);
+        assert_eq!(task.status, TaskStatus::Done);
 
         // Ended without an outcome: failed, with the shell's error.
         let mut task = running("hi");

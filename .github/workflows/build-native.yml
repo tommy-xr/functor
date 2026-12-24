@@ -138,9 +138,10 @@ jobs:
         run: npm run test:package-app
 
       # `functor mcp --http` against the real binary (cargo builds it for the
-      # test; no GPU: its one launched game runs headless).
-      - name: Test MCP over HTTP
-        run: cargo test -p functor-cli --test mcp_http --test default_app
+      # test; no GPU: its one launched game runs headless), and a play-test
+      # failure's replay command.
+      - name: Test MCP over HTTP and play-test replays
+        run: cargo test -p functor-cli --test mcp_http --test default_app --test play_replay
 
       # `POST /pick` with a controller, also headless.
       - name: Test controller picks

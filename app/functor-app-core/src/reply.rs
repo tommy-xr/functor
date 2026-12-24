@@ -94,11 +94,22 @@ pub(crate) fn draft_pr(items: &[Item], run: u64) -> Option<&str> {
 }
 
 /// A reply's headline, as the headset's toast and panel show it: its first
-/// line (the line for the ear without its mark), cut short.
+/// line with words (the line for the ear without its mark), cut short.
 pub(crate) fn headline(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let line = strip_mark(line).filter(|s| !s.is_empty()).unwrap_or(line);
-    Some(crate::activity::cut(line))
+    text.lines()
+        .map(str::trim)
+        .map(|l| strip_mark(l).unwrap_or(l))
+        .filter(|l| !l.starts_with("```"))
+        .map(plain)
+        .find(|l| !l.is_empty())
+        .map(|l| crate::activity::cut(&l))
+}
+
+/// `line` without `**` and code marks; code keeps its own stars (`a/**/b`).
+fn plain(line: &str) -> String {
+    let parts = line.split('`').enumerate();
+    let parts = parts.map(|(i, s)| if i % 2 == 0 { s.replace("**", "") } else { s.to_string() });
+    parts.collect::<String>().trim().to_string()
 }
 
 /// `line` after its `Spoken:` mark, whatever its case or emphasis
@@ -292,6 +303,16 @@ It bounces slower now. A third sentence is not said.";
             spoken(&later, 3, &answered, false).as_deref(),
             Some("I have answered in the conversation.")
         );
+    }
+
+    #[test]
+    fn a_headline_is_plain_text() {
+        let reply = "The game is on **frame 1842**, in `tick`.\nMore.";
+        assert_eq!(headline(reply).as_deref(), Some("The game is on frame 1842, in tick."));
+        assert_eq!(headline("**Spoken:** It is **red**.").as_deref(), Some("It is red."));
+        assert_eq!(headline("```rust\nlet x = 1\n```").as_deref(), Some("let x = 1"));
+        assert_eq!(headline("Spoken: ```rust\n**\n```"), None);
+        assert_eq!(headline("Copied `a/**/*.png`").as_deref(), Some("Copied a/**/*.png"));
     }
 
     #[test]

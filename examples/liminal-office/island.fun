@@ -26,15 +26,24 @@ let terrain =
                      Color.rgb(0.33, 0.31, 0.29), Color.rgb(0.9, 0.9, 0.9), 190.0)
 
 // The biomes island.mjs paints (`--biome`): a pair of baked colormaps (the
-// light is in them: unlit terrain) and one detail texture, a tile `tile` m
-// across that fades out by `detailFade` m. V cycles them.
-type Biome = { name: string, day: Asset.Texture, night: Asset.Texture, detail: Asset.Texture, tile: float }
+// light is in them: unlit terrain), a splat map weighting the ground
+// materials, and the first of those, its own ground (`detail`, a tile
+// `tile` m across). They fade out by `detailFade` m. V cycles them.
+type Biome = { name: string, day: Asset.Texture, night: Asset.Texture, splat: Asset.Texture, detail: Asset.Texture, tile: float }
 let biome = (name: string, detail: string, tile: float): Biome =>
   { name: name, day: Asset.texture($"island-{name}-day.png"), night: Asset.texture($"island-{name}-night.png"),
-    detail: Asset.texture(detail), tile: tile }
+    splat: Asset.texture($"island-{name}-splat.png"), detail: Asset.texture(detail), tile: tile }
 let grass = biome("grass", "detail-grass.jpg", 2.0)
 let biomes = [grass, biome("snow", "detail-snow.jpg", 2.5), biome("desert", "detail-sand.jpg", 3.0)]
 let detailFade = 80.0
+// In island.mjs's splat-channel order: the biome's ground, then dirt, rock
+// and the town's asphalt, which every biome shares.
+let layersOf = (b: Biome) => [
+  Terrain.layer(b.detail, b.tile),
+  Terrain.layer(Asset.texture("detail-dirt.jpg"), 2.5),
+  Terrain.layer(Asset.texture("detail-rock.jpg"), 4.0),
+  Terrain.layer(Finishes.asphalt.texture, Finishes.asphalt.tile),
+]
 let biomeAt = (k: float): Biome => List.nth(k, biomes) |> Option.defaultValue(grass)
 
 // Biome `k`'s ground at `night` (0 by day, 1 by night): its maps cross-faded,
@@ -44,7 +53,7 @@ let shaded = (look: Look) =>
   let b = biomeAt(look.biome) in
   terrain
   |> Terrain.colormap(b.day, b.night, look.night)
-  |> Terrain.colormapDetail(b.detail, b.tile, detailFade)
+  |> Terrain.materials(b.splat, layersOf(b), detailFade)
   |> Terrain.normalMap(Asset.texture("island-normal.png"))
 
 let sea = Scene.plane() |> Scene.scale(2.0 * IslandLayout.size)

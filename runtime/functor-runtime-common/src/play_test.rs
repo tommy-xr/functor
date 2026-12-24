@@ -17,6 +17,8 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
+
 use crate::asset::pipelines::HeightmapData;
 use crate::functor_lang_game_embedded::{FunctorLangEmbeddedGame, NativePlatform};
 use crate::functor_lang_prelude::{EffectRunner, EffectValue, FakeEffects, RealEffects};
@@ -105,7 +107,8 @@ impl Game {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Input {
     Key(Key),
     Button(MouseButton),
@@ -115,7 +118,7 @@ pub enum Input {
 
 /// One thing the player does: `input` from step `at` (the first is 1), held
 /// for `hold` steps (1 for a pointer move or a wheel notch).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Act {
     pub at: u32,
     pub hold: u32,
@@ -171,6 +174,52 @@ pub struct Found {
     pub game: u64,
     pub failure: Failure,
     pub acts: Vec<Act>,
+}
+
+/// [`Replay::version`]: raised when an older file would play differently.
+const REPLAY_VERSION: u32 = 1;
+
+/// A failure's file (`functor test --play --replay`): what [`play`] needs to
+/// reach it again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Replay {
+    version: u32,
+    /// Which game failed, which also seeds its randomness.
+    pub game: u64,
+    /// The step it failed in.
+    pub step: u32,
+    /// What failed, for the reader.
+    pub failure: String,
+    pub acts: Vec<Act>,
+}
+
+impl Replay {
+    pub fn new(found: &Found) -> Replay {
+        Replay {
+            version: REPLAY_VERSION,
+            game: found.game,
+            step: found.failure.step,
+            failure: found.failure.message.clone(),
+            acts: found.acts.clone(),
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("plain data") + "\n"
+    }
+
+    pub fn parse(text: &str) -> Result<Replay, String> {
+        let replay: Replay = serde_json::from_str(text).map_err(|e| format!("not a play-test replay: {e}"))?;
+        if replay.version != REPLAY_VERSION {
+            return Err(format!("replay version {} is not {REPLAY_VERSION}", replay.version));
+        }
+        // A step the game never plays would be dropped without a word.
+        let played = |a: &Act| a.at >= 1 && a.hold >= 1 && a.at <= STEPS && a.hold <= STEPS + 1 - a.at;
+        if let Some(act) = replay.acts.iter().find(|a| !played(a)) {
+            return Err(format!("`{act}`: a game's steps run from 1 to {STEPS}"));
+        }
+        Ok(replay)
+    }
 }
 
 /// Play up to `games` games of [`STEPS`] steps, stopping at the first failure,
@@ -592,5 +641,24 @@ mod tests {
         let tap = |at, hold, key| Act { at, hold, input: Input::Key(key) };
         let acts = vec![tap(1, 3, Key::D), tap(2, 1, Key::A), tap(4, 2, Key::D), tap(7, 9, Key::D), tap(12, 1, Key::A)];
         assert_eq!(cut(acts, 10), [tap(1, 5, Key::D), tap(2, 1, Key::A), tap(7, 4, Key::D)]);
+    }
+
+    #[test]
+    fn a_replay_file_keeps_every_kind_of_input() {
+        let act = |at, input| Act { at, hold: 1, input };
+        let acts = vec![
+            act(1, Input::Key(Key::Space)),
+            act(2, Input::Button(MouseButton::Left)),
+            act(3, Input::Pointer { x: -4, y: 5 }),
+            act(3, Input::Wheel(-1)),
+        ];
+        let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string() };
+        let replay = Replay::new(&Found { game: 7, failure, acts });
+        let text = replay.to_json();
+        assert_eq!(Replay::parse(&text), Ok(replay));
+        for (from, to) in [("\"version\": 1", "\"version\": 2"), ("\"at\": 1", "\"at\": 0"), ("\"at\": 1", "\"at\": 9999"), ("\"hold\": 1", "\"hold\": 1800"), ("Space", "Spice")] {
+            assert!(text.contains(from));
+            assert!(Replay::parse(&text.replace(from, to)).is_err(), "{to}");
+        }
     }
 }

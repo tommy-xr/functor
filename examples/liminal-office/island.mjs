@@ -1,6 +1,6 @@
 // Generate the island the block stands on: a 16-bit heightmap PNG,
 // `islandLayout.fun` (the generated constants the game places it with) and
-// the terrain's colormaps and normal map (see Colormaps). Node built-ins
+// the terrain's colormaps, splat maps and normal map (see Colormaps). Node built-ins
 // only; re-running reproduces every file byte for byte (with the same Node:
 // its zlib does the deflate):
 //
@@ -37,7 +37,7 @@ const PRESETS = {
 // the height snow starts on gentle ground (none above the peak: no snow);
 // `lawn` a park's mown grass (snowed over in the snow biome; watered in the
 // desert).
-// island.fun pairs each with its detail texture.
+// island.fun pairs each with its ground texture.
 const BIOMES = {
   grass: {
     lush: [0.33, 0.36, 0.21], dry: [0.42, 0.4, 0.27], hill: [0.4, 0.39, 0.25], gravel: [0.4, 0.37, 0.31],
@@ -692,7 +692,15 @@ const horizon = (si, sj, h0) => {
   return 1 + (ao * ao - 1) * 0.6;
 };
 
-// The biome's albedo (linear) at a texel, from the ground there: `part` is
+// The ground materials a splat map's channels weight, in island.fun's layer
+// order. Where the weights sum below 1 the bare colormap shows through.
+const GROUND = 0;
+const DIRT = 1;
+const ROCK = 2;
+const ASPHALT = 3;
+const BARE = -1;
+
+// The biome's albedo (linear) and material weights at a texel, from the ground there: `part` is
 // `islandAt`'s, `track` the distance to the nearest dirt track, the last
 // the parks' (lawn, paved) weights.
 const albedoAt = (b, x, z, h, grade, part, track, [lawn, paved]) => {
@@ -701,32 +709,38 @@ const albedoAt = (b, x, z, h, grade, part, track, [lawn, paved]) => {
   const macro = 0.5 + fbm(x / 160 + 41.3, z / 160 - 12.9, 3);
   const mottle = fbm(x / 30 - 8.1, z / 30 + 27.4, 2);
   let c = mix3(b.lush, b.dry, smoothstep(0.2, 0.8, macro + 0.25 * mottle));
-  c = mix3(c, b.hill, 0.6 * smoothstep(0.05, 0.5, part.hills) * smoothstep(0.35, 0.65, 0.5 + mottle));
-  c = mix3(c, b.gravel, smoothstep(0.3, 0.55, grade + 0.2 * mottle));
+  const splat = [1, 0, 0, 0];
+  // Cover what's there with `t` of a colour and its material.
+  const cover = (colour, material, t) => {
+    c = mix3(c, colour, t);
+    for (let k = 0; k < 4; k += 1) splat[k] = lerp(splat[k], k === material ? 1 : 0, t);
+  };
+  cover(b.hill, GROUND, 0.6 * smoothstep(0.05, 0.5, part.hills) * smoothstep(0.35, 0.65, 0.5 + mottle));
+  cover(b.gravel, DIRT, smoothstep(0.3, 0.55, grade + 0.2 * mottle));
   // Above the treeline scree; steep faces bare rock; snow on gentler ground
   // from the snow line.
-  c = mix3(c, b.scree, smoothstep(TREELINE - 10, TREELINE + 30, h + 25 * mottle));
-  c = mix3(c, b.rock, smoothstep(b.rockGrade - 0.2, b.rockGrade + 0.15, grade + 0.15 * part.mount * mottle));
-  c = mix3(c, b.snow, smoothstep(b.snowLine, b.snowLine + 15, h + 12 * mottle) * (1 - smoothstep(0.6, 1.0, grade)));
+  cover(b.scree, DIRT, smoothstep(TREELINE - 10, TREELINE + 30, h + 25 * mottle));
+  cover(b.rock, ROCK, smoothstep(b.rockGrade - 0.2, b.rockGrade + 0.15, grade + 0.15 * part.mount * mottle));
+  cover(b.snow, BARE, smoothstep(b.snowLine, b.snowLine + 15, h + 12 * mottle) * (1 - smoothstep(0.6, 1.0, grade)));
   // The beach: wet sand at the waterline, dry above (and the seabed).
   const beach = (1 - smoothstep(18, 45, part.s + 30 * mottle)) * (1 - smoothstep(2, 5, h));
-  c = mix3(c, mix3(b.wet, b.sand, smoothstep(0.1, 1.2, h)), beach);
+  cover(mix3(b.wet, b.sand, smoothstep(0.1, 1.2, h)), BARE, beach);
   // The town: dirt around the pad and along the tracks, the road on it.
   const dirt = Math.max(1 - smoothstep(4, 18 + 10 * (mottle + 0.5), pad), 1 - smoothstep(1.4, 3 + 2 * mottle, track));
-  c = mix3(c, b.dirt, dirt);
-  c = mix3(c, b.road, 1 - smoothstep(0, 2, pad));
+  cover(b.dirt, DIRT, dirt);
+  cover(b.road, ASPHALT, 1 - smoothstep(0, 2, pad));
   // The parks: mown lawn, the plaza's paving.
-  c = mix3(c, b.lawn, lawn);
-  c = mix3(c, b.road, paved);
+  cover(b.lawn, GROUND, lawn);
+  cover(b.road, BARE, paved);
   const vary = 0.9 + 0.2 * (0.5 + mottle);
-  return lin(c).map((v) => v * vary);
+  return { albedo: lin(c).map((v) => v * vary), splat };
 };
 
-// Each biome's day and night maps (sRGB RGB8) and the normal map
+// Each biome's day and night maps (sRGB RGB8), its splat map (RGBA8) and the normal map
 // (terrain-local, xyz × 0.5 + 0.5, as `Terrain.normalMap` reads it). The
 // light at a texel is the same for every biome; only the albedo differs.
 const paint = (biomes, props, lights, parks) => {
-  const maps = biomes.map((name) => ({ name, b: BIOMES[name], day: Buffer.alloc(COLORMAP * COLORMAP * 3), night: Buffer.alloc(COLORMAP * COLORMAP * 3) }));
+  const maps = biomes.map((name) => ({ name, b: BIOMES[name], day: Buffer.alloc(COLORMAP * COLORMAP * 3), night: Buffer.alloc(COLORMAP * COLORMAP * 3), splat: Buffer.alloc(COLORMAP * COLORMAP * 4) }));
   const normals = Buffer.alloc(COLORMAP * COLORMAP * 3);
   const sky = ["day", "night"].map((k) => ({
     ambient: lin(LIGHT[k].ambient), sun: radiance(LIGHT[k].sun, LIGHT[k].intensity), toward: unit(LIGHT[k].direction.map((v) => -v)),
@@ -764,10 +778,18 @@ const paint = (biomes, props, lights, parks) => {
       }
       const o = (j * COLORMAP + i) * 3;
       for (const m of maps) {
-        const albedo = albedoAt(m.b, x, z, h, Math.hypot(dx, dz), part, track, park);
+        const { albedo, splat } = albedoAt(m.b, x, z, h, Math.hypot(dx, dz), part, track, park);
         for (let c = 0; c < 3; c += 1) {
           m.day[o + c] = Math.round(clamp(toSrgb(albedo[c] * dayLight[c]), 0, 1) * 255);
           m.night[o + c] = Math.round(clamp(toSrgb(albedo[c] * nightLight[c]), 0, 1) * 255);
+        }
+        // In 15ths: finer steps don't show, and it compresses far better.
+        // Rounding the running sum keeps the four from passing 1.
+        for (let k = 0, sum = 0, done = 0; k < 4; k += 1) {
+          sum += splat[k];
+          const step = Math.round(sum * 15) - done;
+          m.splat[(j * COLORMAP + i) * 4 + k] = step * 17;
+          done += step;
         }
       }
       for (let c = 0; c < 3; c += 1) normals[o + c] = Math.round((n[c] * 0.5 + 0.5) * 255);
@@ -854,9 +876,9 @@ ${["day", "night"].map((k) => {
   writeFileSync(fileURLToPath(new URL("islandLayout.fun", import.meta.url)), fun);
 
   const { maps, normals } = paint(PAINTED, props, [...lights, ...parks.lamps], parks.parks);
-  const sizes = [...maps.flatMap((m) => [[`island-${m.name}-day.png`, m.day], [`island-${m.name}-night.png`, m.night]]), ["island-normal.png", normals]]
-    .map(([name, pixels]) => {
-      const bytes = encodePng(COLORMAP, COLORMAP, 8, 2, pixels);
+  const sizes = [...maps.flatMap((m) => [[`island-${m.name}-day.png`, m.day], [`island-${m.name}-night.png`, m.night], [`island-${m.name}-splat.png`, m.splat, 6]]), ["island-normal.png", normals]]
+    .map(([name, pixels, type = 2]) => {
+      const bytes = encodePng(COLORMAP, COLORMAP, 8, type, pixels);
       writeFileSync(fileURLToPath(new URL(name, import.meta.url)), bytes);
       return `${name} ${bytes.length}`;
     });

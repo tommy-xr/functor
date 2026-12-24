@@ -8,7 +8,7 @@ import { basename, pickHarness } from "./chat-model";
 import { NoProject, ProjectPicker, type FolderProps } from "./Folders";
 import { NewProjectModal } from "./NewProject";
 import { Icon } from "./Icon";
-import { focusedPane, gameFirst, isTyping, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows } from "./layout-model";
+import { awayFromGame, focusedPane, homePane, isTyping, keysFor, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows } from "./layout-model";
 import { runOnChoices, runOnMessages, sessionPill } from "./game-view";
 import { useWindows } from "./windows";
 import { HAS_TOKEN, useAppSocket, type Conn, type Send } from "./socket";
@@ -21,7 +21,7 @@ import { choiceKey, chosenTask, currentTask, needsYou } from "./tasks-model";
 const VIEWS = ["explorer", "tasks", "devices"] as const;
 type View = (typeof VIEWS)[number];
 
-const VIEW_LABELS: Record<View, string> = { explorer: "Explorer", tasks: "Tasks", devices: "Devices" };
+const VIEW_LABELS: Record<View, string> = { explorer: "Files", tasks: "Tasks", devices: "Devices" };
 
 export function App() {
   const {
@@ -46,7 +46,7 @@ export function App() {
   const [chosenView, setView] = useView();
   // Over the game a rail view opens and closes; beside a canvas one always shows.
   const wide = useWide();
-  const overGame = wide && gameFirst(state?.active ? state.layouts[state.active] : null);
+  const overGame = wide && homePane(state?.active ? state.layouts[state.active] : null) !== null;
   const view = chosenView ?? (state && !overGame ? "explorer" : null);
   const online = conn === "open" && state !== null;
   // The chat's current task (`null`: a new one) is the core's, per project,
@@ -319,6 +319,7 @@ function activeProject(state: AppState | null) {
 /** The focused tab, as the composer's context chip names it. */
 function canvasWord(state: AppState | null): string {
   const layout = state?.active ? state.layouts[state.active] : undefined;
+  if (homePane(layout)) return "Game";
   const pane = focusedPane(layout);
   const view = pane?.tabs[pane.active];
   if (!view) return "Nothing open";
@@ -360,6 +361,18 @@ function TitleBar({
         Functor
       </span>
       <span className="title-project">{name ?? (state ? "No folder open" : "")}</span>
+      {awayFromGame(layout) && (
+        <button
+          type="button"
+          className="button button-compact back-to-game"
+          disabled={!online}
+          title={`Fill the window with the game (${keysFor("home", navigator.platform)})${placementOf(layout) === "window" ? ". Restarts a running game" : ""}`}
+          onClick={() => send({ type: "layout", op: { type: "home" } })}
+        >
+          <Icon name="back" />
+          Back to game
+        </button>
+      )}
       {state?.git && (
         <span className="pill mono branch" title={`${state.git.branch} · ${state.git.commit}`}>
           {state.git.branch} · {state.git.commit}
@@ -429,11 +442,12 @@ function Rail({ view, onSelect, waiting }: { view: View | null; onSelect: (v: Vi
         const badge = v === "tasks" && waiting > 0;
         const label = badge ? `${VIEW_LABELS[v]}, ${waiting} need${waiting === 1 ? "s" : ""} you` : VIEW_LABELS[v];
         return (
-          <button key={v} type="button" aria-label={label} title={label} aria-pressed={v === view} onClick={() => onSelect(v)}>
+          <button key={v} type="button" aria-label={label} title={badge ? label : undefined} aria-pressed={v === view} onClick={() => onSelect(v)}>
             <Icon name={v} />
+            <span>{VIEW_LABELS[v]}</span>
             {badge && (
               <span className="rail-badge" aria-hidden="true" data-testid="tasks-badge">
-                {waiting > 99 ? "99+" : waiting}
+                {waiting > 9 ? "9+" : waiting}
               </span>
             )}
           </button>
@@ -448,7 +462,7 @@ function ExplorerPane(props: FolderProps) {
   const openFile = (path: string, side: boolean) =>
     send({ type: "layout", op: { type: "open", view: { kind: "file", path }, target: { kind: side ? "side" : "focused" } } });
   return (
-    <aside className="pane explorer" aria-label="Explorer">
+    <aside className="pane explorer" aria-label="Files">
       <ProjectPicker {...props} />
       <section className="stack">
         <h2 id="files-heading" className="files-heading">

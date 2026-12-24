@@ -2186,7 +2186,8 @@ pub(crate) fn layout_op(state: &mut AppState, op: LayoutOp, commands: &mut Vec<C
         _ => {}
     }
     // The user placed it: no headset takes it on linking.
-    if matches!(op, LayoutOp::Place { .. } | LayoutOp::PlaceOnHeadset { .. }) {
+    let home = op == LayoutOp::Home && !before.game.placement.tabbed();
+    if home || matches!(op, LayoutOp::Place { .. } | LayoutOp::PlaceOnHeadset { .. }) {
         state.headset_on_start = None;
     }
     let restore = op == LayoutOp::Restore;
@@ -4771,6 +4772,7 @@ pub(crate) mod tests {
                 active: 0,
             })),
             focus: Some(1),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -7211,6 +7213,7 @@ pub(crate) mod tests {
                 )),
             }),
             focus: Some(2),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -7219,6 +7222,7 @@ pub(crate) mod tests {
         let theirs = Layout {
             root: Some(pane(1, vec![file("b.fun")])),
             focus: Some(1),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -7243,6 +7247,7 @@ pub(crate) mod tests {
             Layout {
                 root: None,
                 focus: None,
+                home: false,
                 game: Default::default(),
                 agent: Default::default(),
                 windows: Vec::new(),
@@ -8234,6 +8239,15 @@ pub(crate) mod tests {
         let (placed, commands) = update(placed, link(0, true));
         assert_eq!(placed.layouts["examples/a"].game.placement, Placement::Mini);
         assert!(!commands.iter().any(|c| matches!(c, Command::StartHeadset { .. })));
+        // Brought back from its own window with Back to game.
+        let mut away = start();
+        let mut window = Layout::initial();
+        let own = LayoutOp::Place { placement: Placement::Window };
+        window.apply(own, |_| Ok(())).unwrap();
+        away.layouts.insert("examples/a".into(), window);
+        let (home, _) = update(away, client(ClientMsg::Layout { op: LayoutOp::Home }));
+        let (home, _) = update(home, link(0, true));
+        assert_eq!(headset_game(&home), None);
 
         let other = AppState {
             active: Some("examples/b".into()),
