@@ -34,19 +34,18 @@ export function useEscape(open: boolean, close: () => void) {
 }
 
 /** Space kept between a menu and the window's edges, in px. */
-const MARGIN = 8;
+const MARGIN = 12;
 
 /**
  * Keeps an open menu inside the window below the title bar: moved sideways
  * off an edge, and scrolling when it is taller than the room it opens into.
  */
-function fit(wrapper: HTMLElement) {
-  const pop = wrapper.querySelector<HTMLElement>("[role=menu], [role=dialog]");
-  if (!pop) return;
+function fit(wrapper: HTMLElement, pop: HTMLElement) {
   pop.style.maxHeight = pop.style.translate = pop.style.overflowY = "";
   const box = pop.getBoundingClientRect();
   const up = box.bottom <= wrapper.getBoundingClientRect().top + 1;
-  const top = document.querySelector(".titlebar")?.getBoundingClientRect().bottom ?? 0;
+  // Narrow, the page scrolls and takes the title bar with it.
+  const top = Math.max(0, document.querySelector(".titlebar")?.getBoundingClientRect().bottom ?? 0);
   const room = up ? box.bottom - top - MARGIN : innerHeight - box.top - MARGIN;
   // Padding and border count: every element is a border box.
   if (box.height > room) {
@@ -68,10 +67,19 @@ export function useMenu() {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!open) return;
-    const place = () => ref.current && fit(ref.current);
+    const wrapper = ref.current!;
+    const pop = wrapper.querySelector<HTMLElement>("[role=menu], [role=dialog]");
+    if (!pop) return;
+    const place = () => fit(wrapper, pop);
     place();
+    // What it holds can grow while it is open.
+    const grown = new ResizeObserver(() => requestAnimationFrame(place));
+    grown.observe(pop);
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    return () => {
+      grown.disconnect();
+      window.removeEventListener("resize", place);
+    };
   }, [open]);
   useEffect(() => {
     if (!open) return;

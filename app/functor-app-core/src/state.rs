@@ -1220,6 +1220,9 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             (sent, false)
         }
         Event::Client(ClientMsg::StopTask { task }) => {
+            if let Some(t) = state.tasks.iter_mut().find(|t| t.id == task && t.run.is_some()) {
+                t.called_off = Some(t.transcript.len());
+            }
             (stop_task(&mut state, task, &mut commands), false)
         }
         Event::Client(ClientMsg::MoveQueued { task, to }) => {
@@ -2636,6 +2639,7 @@ fn create_task(
         scope: scope.unwrap_or_default().for_harness(harness),
         model: None,
         session_id: None,
+        called_off: None,
         run: None,
         queued: Some(queue::last_place(&state.tasks)),
         baseline: None,
@@ -5584,8 +5588,15 @@ pub(crate) mod tests {
         let run = spec(&commands);
         assert_eq!(run.resume, None);
         assert_eq!(run.message, format!("first\n\n{}\n\nred", queue::LATER));
+        // Stopped by the user instead, the request no longer stands.
+        let (stopped, _) = update(s.clone(), client(ClientMsg::StopTask { task: 1 }));
+        let sent = spec(&update(stopped, send(1, "what is there?")).1).message.clone();
+        assert!(sent.starts_with(&format!("first\n\n{}", queue::CALLED_OFF)), "{sent}");
+        assert!(sent.ends_with("\n\nwhat is there?"), "{sent}");
         // Nor after a resume that failed before it answered.
         let failed = AgentEvent::Finished { ok: false, summary: None };
+        let usage = AgentEvent::Usage { input: 0, output: 0 };
+        let (early, _) = update(early, agent(1, 2, usage));
         let (early, _) = update(early, agent(1, 2, failed));
         let (early, _) = update(early, ended(1, 2));
         assert_eq!(spec(&update(early, send(1, "again")).1).resume, None);
@@ -9303,6 +9314,12 @@ pub(crate) mod tests {
         });
         let (moved, commands) = update(s.clone(), to_new.clone());
         assert!(commands.contains(&Command::StopRun { task: 3, run: 3 }));
+        // The agent had not answered it, so it never heard it.
+        let run = spec(&commands);
+        assert_eq!((run.message.as_str(), run.resume.as_deref()), (RESUMED, Some("sess-1")));
+        // Once it has, it is told to ignore it.
+        let (heard, _) = update(s.clone(), agent(3, 3, said_text("Bigger it is")));
+        let (_, commands) = update(heard, to_new.clone());
         let run = spec(&commands);
         assert_eq!((run.message.as_str(), run.resume.as_deref()), (RETRACTED, Some("sess-1")));
         assert_eq!(route_of(&moved, 3, 3).as_deref(), Some("Moved to a new task."));
@@ -9444,11 +9461,17 @@ pub(crate) mod tests {
         assert_eq!(stages(&commands), [(1, Stage::Failed("boom".to_string()))]);
 
         let stop = client(ClientMsg::StopTask { task: 4 });
-        let (_, commands) = update(voice_task_running(), stop);
+        let (s, commands) = update(voice_task_running(), stop);
         assert_eq!(
             stages(&commands),
             [(1, Stage::Failed("stopped".to_string()))]
         );
+        // The chat says the user stopped it, as for a typed one.
+        assert_eq!(s.requests[0].outcome, Some(crate::progress::Outcome::Stopped));
+        let (s, _) = update(state(), new_task("typed"));
+        let (s, _) = update(s, agent(1, 0, started("sess-1")));
+        let (s, _) = update(s, client(ClientMsg::StopTask { task: 1 }));
+        assert_eq!(s.requests[0].outcome, Some(crate::progress::Outcome::Stopped));
 
         let (s, _) = update(voice_task_running(), agent(4, 0, finished()));
         let (s, commands) = update(AppState { clock: 1_000, ..s }, ended(4, 0));

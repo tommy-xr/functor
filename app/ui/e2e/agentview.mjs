@@ -135,6 +135,13 @@ async function walkthrough(browser, width, height) {
     await expect(card.locator(".walk-count")).toHaveText("Step 3 of 3");
     await expect(page.locator(".pane-box.pane-focused [role=tab][aria-selected=true]")).toHaveText("Game");
     await expect(next).toBeDisabled();
+    // The bar about the views is clear of the game's own controls.
+    const transport = page.getByRole("group", { name: "Transport" });
+    if (await transport.isVisible()) {
+      const [bar, controls] = [await page.getByTestId("agent-bar").boundingBox(), await transport.boundingBox()];
+      expect(bar.y + bar.height <= controls.y || bar.y >= controls.y + controls.height, "the bar clears the transport").toBe(true);
+      await shot(page, `agent-bar-game-${width}`);
+    } else console.log(`SKIPPED (${width}): the bar beside a transport, needs FUNCTOR_BIN`);
     await frame(6);
     await prev.click();
     await expect(card.locator(".walk-count")).toHaveText("Step 2 of 3");

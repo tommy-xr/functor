@@ -128,8 +128,11 @@ async function run(browser, width, height) {
     await expect(main.getByTestId("game-view")).toHaveCount(0);
     // Starting it here would show nothing: the main window offers it back.
     await expect(main.getByRole("button", { name: "Start game" })).toHaveCount(0);
-    await main.getByRole("button", { name: "Bring it back" }).click();
+    await win.getByRole("tab", { name: "game.fun", exact: true }).click();
+    await shot(main, `popout-away-${width}`);
+    await main.locator(".empty-canvas").getByRole("button", { name: "Dock back" }).click();
     await expect.poll(() => win.isClosed()).toBe(true);
+    await expect(main.getByTestId("game-view"), "the game, not the file it was left on").toBeVisible();
     await expect.poll(() => tabs(main)).toEqual([["Game", "game.fun", "functor.json"]]);
     win = await popOut("Game");
     await win.getByRole("tab", { name: "Game", exact: true }).click();

@@ -1170,6 +1170,11 @@ model: string | null,
  */
 session_id: string | null, 
 /**
+ * The transcript's length when the user last pressed Stop: what they
+ * asked before it no longer stands ([`crate::queue::prompt`]).
+ */
+called_off?: number, 
+/**
  * The run in flight.
  */
 run: Run | null, 
