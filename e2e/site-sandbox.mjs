@@ -1257,6 +1257,64 @@ for (const example of examples) {
     inlineCode.includes("Texture.t") && inlineCode.includes("Asset.Texture"),
     inlineCode.join(", ")
   );
+  const markdown = await page.evaluate(() => {
+    const code = (id) => document.querySelector(`#${id} pre:not(.api-declaration)`)?.textContent;
+    const root = document.querySelector("#api-reference").cloneNode(true);
+    for (const part of root.querySelectorAll("code")) part.remove();
+    return {
+      fenced: code("api-scene-multiply"),
+      indented: code("api-sprite-text"),
+      bullets: document.querySelectorAll("#api-scene-multiply li").length,
+      bold: document.querySelector("#api-vec3 > p strong")?.textContent,
+      left: root.textContent.match(/.{0,20}(``|\*\*).{0,20}/g),
+    };
+  });
+  check(
+    "API reference renders code blocks, lists and bold",
+    /^let glass = Scene.group\(\[\n  Scene.quad\(\)/.test(markdown.fenced) &&
+      markdown.indented?.startsWith("Text.fixed(") &&
+      markdown.bullets === 5 &&
+      markdown.bold === "opaque" &&
+      !markdown.left,
+    JSON.stringify(markdown)
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  const phone = await page.evaluate(() => {
+    const code = document.querySelector("#api-lightmap-bakejob pre:not(.api-declaration)");
+    code.scrollLeft = 50;
+    return { wide: document.documentElement.scrollWidth, scrolled: code.scrollLeft };
+  });
+  check(
+    "API reference fits a phone, and long code scrolls in its box",
+    phone.wide === 390 && phone.scrolled === 50,
+    JSON.stringify(phone)
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const found = async (query, section) => {
+    await page.locator("#api-search").fill(query);
+    return page.evaluate((section) => {
+      const items = [...document.querySelectorAll(`${section} .api-item`)];
+      return {
+        shown: !document.querySelector(section).hidden,
+        items: items.filter((item) => !item.hidden).length,
+        of: items.length,
+      };
+    }, section);
+  };
+  // Only `Vec3`'s introduction says these, with a word in bold and in italics.
+  const italic = await found("the subject is the last", "#api-vec3");
+  const mentioned = await found("vectors are opaque", "#api-vec3");
+  check(
+    "words in a module's introduction show it without all its declarations",
+    italic.shown && mentioned.shown && mentioned.items === 0,
+    JSON.stringify(mentioned)
+  );
+  const named = await found("math & geometry", "#api-vec3");
+  check(
+    "a category's name shows all its declarations",
+    named.of > 5 && named.items === named.of,
+    JSON.stringify(named)
+  );
   await page.locator("#api-search").fill("Scene.rotateY");
   const visibleDeclarations = await page.locator(".api-item:visible").count();
   const targetVisible = await page.locator("#api-scene-rotatey:visible").count();
