@@ -507,6 +507,11 @@ let outbuildings = [
   { name: "island-units-2", kind: "units", x: -436.446, y: 16.852, z: 748.532, yaw: 280.393 },
   { name: "island-booth-3", kind: "booth", x: 165.783, y: 15.037, z: 1072.098, yaw: 355.907 },
 ]
+// The two staircases (staircases.fun), `y` the ground at each one's foot.
+let staircases = [
+  { name: "island-hall", kind: "hall", x: -183.565, y: 14.966, z: 805.118, yaw: 343.459 },
+  { name: "island-climb", kind: "climb", x: 418.31, y: 30.282, z: 329.824, yaw: 15.951 },
+]
 let light = {
   day: { ambient: { r: 0.7, g: 0.72, b: 0.78 }, sun: { r: 1.0, g: 0.94, b: 0.82 }, intensity: 1.5, direction: { x: 0.42, y: -0.87, z: 0.27 } },
   night: { ambient: { r: 0.09, g: 0.08, b: 0.14 }, sun: { r: 0.35, g: 0.38, b: 0.55 }, intensity: 0.6, direction: { x: 0.3, y: -0.8, z: 0.5 } },

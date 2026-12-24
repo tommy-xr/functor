@@ -584,6 +584,16 @@ houses, chained, lit inside. `outbuildings.fun` builds one model of each kind
 `island.mjs` places them last (`SMALLS`), so nothing else moves. `J` goes by them
 after the roadside sites.
 
+### The two staircases
+
+`staircases.fun` stands two in the wild that go nowhere. One is out of somebody's
+hall, carpeted, in among the firs: its lamp is lit, there's a light on in the
+cupboard under it, and a pair of slippers on the landing faces the drop. The
+other is concrete, four flights and 12.6 m up off an open hill, to a doormat, a
+doorbell and a porch light. You can climb both, and walk off the end.
+`island.mjs` places them after everything else (`STAIRS`), each climbing the way
+the land falls. `J` goes to them after the small buildings.
+
 ### The sky
 
 Pyramids hang upside down over the island (`sky.fun`): eight over the town,

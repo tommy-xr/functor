@@ -530,6 +530,24 @@
     "captureAtFrame": 144
   },
   {
+    "name": "liminal-office-stairs-hall",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "stairs-hall.script",
+    "captureAtFrame": 300
+  },
+  {
+    "name": "liminal-office-stairs-climb",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "stairs-climb.script",
+    "captureAtFrame": 300
+  },
+  {
     "name": "liminal-office-pylons",
     "debugRender": null,
     "targets": [

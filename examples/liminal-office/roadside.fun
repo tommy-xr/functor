@@ -37,7 +37,9 @@ let town = placedOf(kinds, 0.0, townSites)
 let island = placedOf(kinds, Island.lift, IslandLayout.sites)
 // The small buildings (outbuildings.fun), only there.
 let scattered = placedOf(Outbuildings.kinds, Island.lift, IslandLayout.outbuildings)
-let onIsland = List.append(scattered, island)
-// Those to draw, light and bump into from (x, z): a small one only within `seen`.
+// The two staircases (staircases.fun), out in the wild.
+let staircases = placedOf(Staircases.kinds, Island.lift, IslandLayout.staircases)
+let onIsland = List.flatten([island, scattered, staircases])
+// Those to draw, light and bump into from (x, z): a small one or a staircase only within `seen`.
 let seen = 300.0
-let nearTo = (x: float, z: float): List<Kit.Placed> => List.append(scattered |> List.filter((s) => Math.hypot(s.at.x - x, s.at.z - z) < seen), island)
+let nearTo = (x: float, z: float): List<Kit.Placed> => List.append(List.append(staircases, scattered) |> List.filter((s) => Math.hypot(s.at.x - x, s.at.z - z) < seen), island)
