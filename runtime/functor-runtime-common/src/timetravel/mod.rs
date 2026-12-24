@@ -186,6 +186,8 @@ pub struct SceneRecorder {
     /// frame zero. It can still mutate a valid model, so reconstruction must
     /// replay it (and any input delivered before it) ahead of recorded frames.
     replay_prefix: Option<(FrameTime, Vec<Entry>)>,
+    /// See [`Self::set_releases`].
+    releases: Vec<RecordedInput>,
     /// The frame log (docs/time-travel.md T6, "The event log"; design-systems
     /// §2.4): each rendered frame's input and effect ops, keyed in LOCKSTEP
     /// with the participants.
@@ -243,6 +245,7 @@ impl SceneRecorder {
             tts_history: History::unbounded(),
             clock_history: History::unbounded(),
             replay_prefix: None,
+            releases: Vec::new(),
             log: FrameLog::new(),
             rendered_frame: 0,
             epoch: 0,
@@ -844,6 +847,59 @@ impl SceneRecorder {
                 self.physics.world_frame_history.seek(frame).fixed,
             )
         })
+    }
+
+    /// The keys and mouse buttons the game was last told are down, at the frame
+    /// shown and with `pending` (input since then) delivered.
+    pub fn held_input(&self, pending: &[Entry]) -> crate::InputSnapshot {
+        // Only where the log still follows on from it.
+        let whole = self.log.recorded_range().is_none_or(|(oldest, _)| oldest == 0);
+        let prefix = self.replay_prefix.iter().filter(|_| whole);
+        let prefix = prefix.flat_map(|(_, entries)| entries);
+        let shown = self.current_scene_frame();
+        let recorded = shown.into_iter().flat_map(|f| self.log.events.range(..=f));
+        let mut entries: Vec<&RecordedInput> = Vec::new();
+        for entry in prefix.chain(recorded.flat_map(|(_, entries)| entries)).chain(pending) {
+            entries.extend(entry.input());
+        }
+        // A sample has every level, so nothing before the last one counts.
+        let last = entries.iter().rposition(|e| matches!(e, RecordedInput::Snapshot(_)));
+        let mut held = crate::InputSnapshot::default();
+        let mut edges = crate::InputEdges::default();
+        for entry in &entries[last.unwrap_or(0)..] {
+            match entry {
+                RecordedInput::Snapshot(sample) => {
+                    held.held_keys.clone_from(&sample.held_keys);
+                    held.mouse.buttons = sample.mouse.buttons;
+                }
+                RecordedInput::Key { code, is_down } => {
+                    if let Some(key) = crate::Key::from_i32(*code) {
+                        crate::apply_key_transition_to_snapshot(
+                            &mut held, &mut edges, key, *is_down, false,
+                        );
+                    }
+                }
+                RecordedInput::MouseButton { button, is_down } => {
+                    if let Some(button) = crate::MouseButton::from_i32(*button) {
+                        crate::apply_mouse_transition_to_snapshot(
+                            &mut held, &mut edges, button, *is_down, false,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        held
+    }
+
+    /// Releases for the next step that plays to deliver, replacing any set
+    /// before.
+    pub fn set_releases(&mut self, releases: Vec<RecordedInput>) {
+        self.releases = releases;
+    }
+
+    pub fn take_releases(&mut self) -> Vec<RecordedInput> {
+        std::mem::take(&mut self.releases)
     }
 
     /// If play resumes (`dts > 0`) while parked on an earlier frame, branch the
