@@ -232,30 +232,68 @@ const playerFrame = (page) => {
 
 // --- 1. Landing page: comment, point, watch the running game change. ----------
 {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  // Two games and Look ahead are too slow on the CPU; macOS has a GPU to use.
+  const gpu = await chromium.launch({
+    args: process.platform === "darwin" ? ["--use-angle=metal", "--enable-gpu"] : [],
+  });
+  const page = await gpu.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(BASE);
   await page.waitForSelector(".hero.live", { timeout: 60000 });
-  const box = page.locator("#ask");
+  const [log, box] = [page.locator("#log"), page.locator("#composer")];
   const source = () => page.evaluate(() => window.__landing.game().source());
-  check("landing explains itself before Gyro appears", (await box.textContent()).includes("falls into the gap"));
+  const type = (from, to) =>
+    page.evaluate(([from, to]) => {
+      const { editor } = window.__landing;
+      const at = editor.state.doc.toString().indexOf(from);
+      editor.focus();
+      editor.dispatch({ selection: { anchor: at, head: at + from.length } });
+      document.execCommand("insertText", false, to);
+    }, [from, to]);
+  check("landing explains itself before Gyro appears", (await log.textContent()).includes("falling into the gap"));
+  check("Gyro loads only once it is asked for", (await page.locator("#visitor iframe").count()) === 0);
   const next = await page.locator(".next").boundingBox();
   check("landing shows what else is on the page in the first screen", next.y + next.height <= 800, JSON.stringify(next));
+  for (const [what, y] of [["code", 640], ["game", 300]]) {
+    const from = await page.evaluate(() => scrollY);
+    await page.mouse.move(400, y);
+    await page.mouse.wheel(0, 120);
+    await page.waitForFunction((from) => scrollY > from, from, { timeout: 5000 });
+    check(`the wheel scrolls the page from over the ${what}`, true);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  }
 
-  await box.getByRole("button", { name: "Comment" }).click();
-  await page.locator("#point").click({ position: { x: 900, y: 200 } });
+  // The code is the visitor's to change, right or wrong.
+  await type("speed = 5.0", "speed = 6.0");
+  await page.waitForFunction(() => window.__landing.game().source().includes("speed = 6.0"), null, { timeout: 15000 });
+  check("typing in the code changes the running game", true);
+  check("typing lifts the code over the game", await page.locator("#stage.raised").count() === 1);
+  await type("speed = 6.0", "speed = ");
+  await page.locator("#oops").waitFor({ timeout: 15000 });
+  check("a mistake is explained while the last good version runs",
+    /^Line \d+: /.test(await page.locator("#oops").textContent()) && (await source()).includes("speed = 6.0"),
+    await page.locator("#oops").textContent());
+  await page.locator("#reset").click();
+  await page.waitForFunction(() => window.__landing.game().source().includes("speed = 5.0"), null, { timeout: 15000 });
+  check("Reset brings the first code back", await page.locator("#reset").isHidden() && await page.locator("#oops").isHidden());
+  await page.keyboard.press("Escape");
+  check("Escape lowers the code", await page.locator("#stage.raised").count() === 0);
+
+  await log.getByRole("button", { name: "Comment on the game" }).click();
+  await page.locator("#point").click({ position: { x: 600, y: 60 } });
   check("landing says where to point after a miss", (await box.textContent()).includes("the ring"));
   await page.locator("#target").click();
   check("pointing at the gap writes the comment", (await box.textContent()).includes("Put a ramp here."));
   await box.getByRole("button", { name: "Send" }).click();
-  await page.waitForFunction(() => document.querySelector("#say-text").textContent.includes("I'm Gyro"), null, { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector("#log").textContent.includes("I'm Gyro"), null, { timeout: 40000 });
   check("landing introduces Gyro when it arrives", true);
   // Scrolling away mid-request must neither stall it nor pull the page back.
   // The second game loads meanwhile, so the reply can be slow.
   await page.evaluate(() => window.scrollTo({ top: 1100, behavior: "instant" }));
-  await box.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 60000 });
-  check("the request changes the running game's code", (await source()).includes("let ramps = [{ at:"));
+  await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 60000 });
+  check("the request changes the running game's code", (await source()).includes("rise: 1.2"));
+  check("the change shows in the code", (await page.locator(".written").count()) === 2);
   const at = await page.evaluate(() => scrollY);
   check("a request finishes off screen without moving the page", at === 1100, `at ${at}`);
   await page.waitForFunction(() => document.querySelector("#game iframe").style.display === "none", null, { timeout: 8000 });
@@ -270,9 +308,16 @@ const playerFrame = (page) => {
   await page.keyboard.press("Home");
   await page.waitForFunction((f) => window.__landing.game().scrub.frame() < f, frame, { timeout: 8000 });
   check("the landing slider goes back in time", true);
+  const dots = await page.locator(".track .dot").count();
+  await page.locator(".play").click();
+  await page.waitForFunction(() => !window.__landing.game().scrub.paused() && !document.querySelector(".track .dot"), null, { timeout: 20000 });
+  check("playing on from there drops the later dots", dots > 0, `${dots} before`);
 
-  await box.getByRole("button", { name: "Undo" }).click();
-  await box.getByRole("button", { name: "Send" }).waitFor({ timeout: 15000 });
+  // Undo takes out the visitor's version of the change too.
+  await type("rise: 1.2", "rise: 1.6");
+  await page.waitForFunction(() => window.__landing.game().source().includes("rise: 1.6"), null, { timeout: 15000 });
+  await log.getByRole("button", { name: "Undo" }).click();
+  await box.getByRole("button", { name: "Send" }).waitFor({ timeout: 20000 });
   check("Undo takes the ramp out again", (await source()).includes("let ramps = []"));
 
   await page.locator("#steps button").nth(2).click();
@@ -281,11 +326,12 @@ const playerFrame = (page) => {
   await page.waitForSelector("#gyro-stage.live", { timeout: 60000 });
   await page.waitForFunction(() => getComputedStyle(document.querySelector("#gyro-stage iframe")).opacity === "1");
   check("Gyro runs once it is near the screen", true);
-  check("the first game stops drawing off screen", await page.locator("#game iframe").evaluate((el) => el.style.display === "none"));
+  await page.waitForFunction(() => document.querySelector("#game iframe").style.display === "none", null, { timeout: 8000 });
+  check("the first game stops drawing off screen", true);
   check("landing page has no errors", errors.length === 0, errors.join("; "));
   await page.close();
 
-  const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const phone = await gpu.newPage({ viewport: { width: 390, height: 844 } });
   await phone.goto(BASE);
   await phone.waitForLoadState("networkidle");
   check("phones load no game by themselves", (await phone.locator("iframe").count()) === 0);
@@ -294,6 +340,7 @@ const playerFrame = (page) => {
   await phone.waitForSelector(".hero.live", { timeout: 60000 });
   check("phones start the game on request", true);
   await phone.close();
+  await gpu.close();
 }
 
 // --- 1b. The platformer demo page: the time slider over a staged jump. --------

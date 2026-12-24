@@ -5,6 +5,7 @@
 
 import { EditorView, keymap } from "@codemirror/view";
 import { history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import type { Extension } from "@codemirror/state";
 import { functorLangLanguage, synthwaveEditorTheme } from "./functor-lang.js";
 
 export interface MiniEditorOptions {
@@ -13,18 +14,21 @@ export interface MiniEditorOptions {
   doc?: string;
   /** Fires on every document edit (undo/redo included). */
   onChange?: (source: string) => void;
+  extensions?: Extension;
 }
 
 export const createMiniEditor = ({
   parent,
   doc = "",
   onChange,
+  extensions: extra = [],
 }: MiniEditorOptions): EditorView => {
-  const extensions = [
+  const extensions: Extension[] = [
     history(),
     keymap.of([indentWithTab, ...historyKeymap]),
     functorLangLanguage,
     synthwaveEditorTheme,
+    extra,
   ];
   if (onChange) {
     extensions.push(

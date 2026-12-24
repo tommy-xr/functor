@@ -190,15 +190,320 @@ h3 {
   display: none;
 }
 
-/* First screen: the running game, with the tools floating over it. */
+/* First screen: the running game and a conversation about it, over its code. */
 .hero {
-  position: relative;
+  --stage: min(1240px, calc(100vw - 48px));
+  --lift: 146px;
+  --slide: 0.4s cubic-bezier(0.3, 0.8, 0.3, 1);
+  display: flex;
+  flex-direction: column;
   height: calc(100svh - var(--bar) - var(--next));
-  min-height: 560px;
-  /* Wide enough for Gyro's spots at either side. */
-  max-height: min(1100px, 72vw);
+  min-height: 640px;
+  max-height: 1000px;
+  overflow: hidden;
+  background: radial-gradient(90% 70% at 40% 45%, #1a0b2e, #07060f 75%);
+}
+.intro {
+  width: var(--stage);
+  margin: 0 auto;
+  padding: 24px 0 18px;
+}
+.intro h1 {
+  font-size: clamp(24px, 2.6vw, 42px);
+}
+.intro p {
+  margin-top: 8px;
+  font-size: 18px;
+  color: #cfc3da;
+}
+.intro b {
+  color: #fff;
+}
+.stage {
+  position: relative;
+  flex: 1;
+  display: grid;
+  grid-template: minmax(280px, 1fr) 206px / minmax(0, 1fr) 372px;
+  column-gap: 18px;
+  width: var(--stage);
+  min-height: 0;
+  margin: 0 auto;
+}
+.box,
+.talk {
+  position: relative;
+  z-index: 3;
+  border: 1px solid #ffffff2b;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px #0009;
+}
+.box {
   overflow: hidden;
   background: #0f0a1c;
+}
+.box .game {
+  bottom: 48px;
+}
+
+.talk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 14px 10px;
+  background: var(--panel);
+  transition: margin var(--slide);
+}
+/* Gyro's place, beside the first message. */
+.seat {
+  flex: none;
+  height: 100px;
+  margin-bottom: -58px;
+}
+/* Once the conversation scrolls, nothing runs under Gyro. */
+.full .seat {
+  margin-bottom: 0;
+}
+.log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  scrollbar-width: none;
+  mask: linear-gradient(#0000, #000 14px);
+}
+.log > * {
+  flex: none;
+  animation: said 0.28s ease-out;
+}
+@keyframes said {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.log .hello {
+  padding-top: 4px;
+  font-size: 18px;
+  line-height: 1.45;
+}
+.log > .btn {
+  align-self: flex-start;
+}
+.mine {
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: #1f2731;
+}
+.number {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--you);
+  color: #04242a;
+  font-size: 13px;
+  font-weight: 700;
+}
+.theirs b {
+  color: #ff8fd4;
+  font-weight: 600;
+}
+.change {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid #ffffff24;
+  border-radius: 12px;
+  background: #0b1016;
+}
+.change p {
+  flex: 1;
+  line-height: 1.3;
+}
+.change small {
+  display: block;
+  font-size: 13px;
+  color: var(--mute);
+}
+.change .btn,
+.composer .btn {
+  min-height: 38px;
+  padding: 0 12px;
+}
+.composer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  margin-top: 8px;
+  padding: 6px 7px 6px 14px;
+  border: 1px solid #ffffff2b;
+  border-radius: 12px;
+  background: var(--ink);
+}
+.composer p {
+  flex: 1;
+  line-height: 1.3;
+}
+.composer .dim {
+  color: var(--mute);
+}
+.fine {
+  margin-top: 7px;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+/* The code lies under both. Clicking it lifts it over the empty floor of the
+   game, and the slider and the conversation move up out of its way. */
+.code {
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  height: 232px;
+  margin: -26px -14px 0;
+  padding-top: 26px;
+  overflow: hidden;
+  border: 1px solid #ffffff24;
+  border-radius: 16px;
+  background: #080a10;
+  transition:
+    height var(--slide),
+    margin var(--slide),
+    padding var(--slide);
+}
+.code header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 38px;
+  padding: 0 14px;
+  border-bottom: 1px solid #ffffff17;
+  font-size: 14px;
+  cursor: pointer;
+}
+.code header button {
+  padding: 4px 0;
+}
+#raise {
+  font: 14px var(--mono);
+}
+#reset {
+  color: var(--mute);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#status {
+  margin-left: auto;
+  color: var(--you);
+}
+#status.bad {
+  color: var(--stuck);
+}
+.editor {
+  flex: 1;
+  min-height: 0;
+}
+.editor .cm-editor {
+  height: 100%;
+  background: none;
+  font-size: 13px;
+  outline: 0;
+}
+.editor .cm-scroller {
+  font-family: var(--mono);
+  line-height: 1.65;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff30 #0000;
+}
+.editor .cm-content {
+  padding: 8px 0 24px;
+}
+.editor .cm-line {
+  padding: 0 14px;
+}
+/* At rest the wheel scrolls the page, not the code. */
+.stage:not(.raised) .cm-scroller {
+  overflow: hidden;
+}
+.editor .written {
+  background: #ff3db833;
+  box-shadow: inset 2px 0 0 var(--agent);
+}
+.oops {
+  flex: none;
+  padding: 8px 14px;
+  border-top: 1px solid #f28b8255;
+  background: #3a1418;
+  color: #ffc9c4;
+  font-size: 14px;
+}
+.raised .code {
+  z-index: 5;
+  height: calc(206px + var(--lift));
+  margin-top: calc(0px - var(--lift));
+  padding-top: 0;
+  border-color: #ffffff55;
+  box-shadow: 0 -10px 70px #000d;
+}
+.raised .time {
+  transform: translateY(calc(0px - var(--lift)));
+}
+.raised .talk {
+  margin-bottom: var(--lift);
+}
+
+/* Gyro comes in from outside the game: its own picture on black, screened over
+   the page. */
+.visitor {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  top: 0;
+  width: 210px;
+  height: 210px;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  mask: radial-gradient(closest-side, #000 75%, #0000);
+  opacity: 0;
+  transition: transform 1.1s cubic-bezier(0.3, 0.75, 0.25, 1);
+}
+.visitor.in {
+  opacity: 1;
+}
+.beam {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.beam line {
+  stroke: var(--agent);
+  stroke-width: 3;
+  stroke-dasharray: 2 9;
+  stroke-linecap: round;
+  animation: beam 0.5s linear infinite;
+}
+@keyframes beam {
+  to {
+    stroke-dashoffset: -11;
+  }
 }
 .game {
   position: absolute;
@@ -218,87 +523,8 @@ h3 {
 .game.live iframe {
   opacity: 1;
 }
-.intro {
-  position: absolute;
-  z-index: 4;
-  left: var(--edge);
-  top: 7%;
-  width: min(650px, 46vw);
-  text-shadow: 0 1px 18px #1b0524;
-}
-.intro p {
-  margin-top: 16px;
-  max-width: 26em;
-  font-size: clamp(16px, 2.1vh, 19px);
-  color: #efe6f5;
-}
-.run {
-  position: absolute;
-  z-index: 5;
-  left: 50%;
-  bottom: 40px;
-  transform: translateX(-50%);
-}
-.live .run,
-.hero:not(.live) :is(.dock, .time, .pin, .say) {
-  display: none;
-}
-.dock {
-  position: absolute;
-  z-index: 5;
-  left: 50%;
-  bottom: 58px;
-  transform: translateX(-50%);
-  width: min(700px, calc(100vw - 32px));
-}
-.ask {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px;
-}
-.ask .text {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 8px 12px;
-}
-.pinned::before {
-  content: "1";
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--you);
-  color: #04242a;
-  font-size: 13px;
-  font-weight: 700;
-}
-.more {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 12px 0;
-}
-.more button {
-  padding: 7px 14px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: #ffffff0d;
-  font-size: 15px;
-}
-.more button:hover {
-  border-color: var(--you);
-}
-.fine {
-  padding: 0 12px 6px;
-  font-size: 14px;
-  color: var(--mute);
+.hero:not(.live) :is(.time, .pin, .code) {
+  visibility: hidden;
 }
 .pin {
   position: absolute;
@@ -342,23 +568,6 @@ h3 {
   border-radius: 50%;
   background: var(--you);
 }
-.say {
-  position: absolute;
-  z-index: 4;
-  max-width: 460px;
-  padding: 11px 15px;
-  font-size: 16px;
-  line-height: 1.4;
-  border-color: #ff3db899;
-}
-.say code {
-  display: block;
-  margin-top: 7px;
-  font: 14px var(--mono);
-  color: #ffd0ec;
-  white-space: pre-wrap;
-}
-
 /* The desktop app's time slider (src/time-slider.ts). */
 .time {
   position: absolute;
@@ -372,6 +581,7 @@ h3 {
   background: var(--ink);
   border-top: 1px solid var(--line);
   font-size: 14px;
+  transition: transform var(--slide);
 }
 .time .btn {
   min-height: 36px;
@@ -557,8 +767,8 @@ h3 {
   object-fit: cover;
 }
 .stills .pin {
-  left: 36.4%;
-  top: 64.4%;
+  left: 32.1%;
+  top: 56.5%;
   width: 30px;
   height: 30px;
   margin: -15px;
@@ -842,54 +1052,67 @@ footer a:hover {
     display: flex;
   }
   .hero {
+    --stage: calc(100vw - 28px);
     height: auto;
-    max-height: none;
     min-height: 0;
-    padding-bottom: 20px;
-    background: none;
-  }
-  .game {
-    position: relative;
-    aspect-ratio: 16/10;
+    max-height: none;
+    padding-bottom: 14px;
   }
   .intro {
-    position: static;
-    width: auto;
-    padding: 30px 20px 20px;
+    padding: 16px 0 14px;
   }
-  .run {
-    position: static;
+  .intro h1 {
+    font-size: 23px;
+  }
+  .intro p {
+    font-size: 16px;
+    line-height: 1.42;
+  }
+  .stage {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .box {
+    height: 272px;
+  }
+  .talk {
+    height: 330px;
+  }
+  .seat {
+    height: 74px;
+    margin-bottom: -46px;
+  }
+  .code {
+    height: 46px;
+    margin: 0;
+    padding: 0;
+  }
+  .code header {
+    height: 44px;
+  }
+  /* Over everything: there is no room beside it. */
+  .raised .code {
+    position: absolute;
+    inset: 0;
+    height: auto;
+    margin: 0;
+  }
+  .raised .time {
     transform: none;
-    margin: 0 20px;
   }
-  .dock {
-    position: static;
-    transform: none;
-    width: auto;
-    margin: 0 14px 14px;
+  .raised .talk {
+    margin: 0;
   }
-  .time {
-    position: static;
-    background: none;
+  .raised :is(.visitor, .beam) {
+    visibility: hidden;
+  }
+  .visitor {
+    width: 150px;
+    height: 150px;
   }
   .clock {
-    display: none;
-  }
-  .ask {
-    flex-wrap: wrap;
-  }
-  .ask .text {
-    flex-basis: 100%;
-  }
-  .ask .btn {
-    flex: 1;
-  }
-  .say {
-    max-width: 62vw;
-    padding: 8px 11px;
-    font-size: 14px;
-  }
-  .say code {
     display: none;
   }
   .ahead span {

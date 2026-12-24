@@ -44,13 +44,15 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   const look = (on: boolean) => {
     looking = on;
     ahead.setAttribute("aria-pressed", String(on));
-    game?.scrub.setPreview({ enabled: on, seconds: AHEAD_SECONDS, rate: 5, mode: 3 });
+    game?.scrub.setPreview({ enabled: on, seconds: AHEAD_SECONDS, rate: 3, mode: 3 });
   };
   const pause = () => {
     if (game && !game.scrub.paused()) game.scrub.togglePause();
   };
   const resume = () => {
-    if (game?.scrub.paused()) game.scrub.togglePause();
+    if (!game?.scrub.paused()) return;
+    dropLater();
+    game.scrub.togglePause();
   };
 
   // Playing on from an earlier moment drops what was recorded after it.
@@ -61,7 +63,6 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
 
   play.onclick = () => {
     if (!game?.scrub.paused()) return pause();
-    dropLater();
     resume();
     onPlay();
   };

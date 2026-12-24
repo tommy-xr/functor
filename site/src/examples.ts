@@ -121,16 +121,19 @@ export const exampleEntryPath = (id: string): string =>
 export const EXAMPLES: Example[] = [
   { id: "hero", label: "Neon grid", source: "site/examples/hero.fun" },
   { id: "orbit", label: "Orbit", source: "site/examples/orbit.fun" },
-  // The landing page's game. moods.fun is the page's second scene, Gyro alone.
+  // The landing page's game. moods.fun and visitor.fun are Gyro alone, for the page.
   {
     id: "neon-run",
     label: "Neon run",
     source: "examples/neon-run/game.fun",
     siblings: [
       { source: "examples/neon-run/neon.fun", output: "examples/neon-run/neon.fun" },
-      { source: "examples/neon-run/gyro.fun", output: "examples/neon-run/gyro.fun" },
+      { source: "examples/neon-run/abyss.fun", output: "examples/neon-run/abyss.fun" },
     ],
-    siteFiles: [{ source: "examples/neon-run/moods.fun", output: "examples/neon-run/moods.fun" }],
+    siteFiles: ["gyro", "moods", "visitor"].map((name) => {
+      const file = `examples/neon-run/${name}.fun`;
+      return { source: file, output: file };
+    }),
   },
   // Single-file + a CORS-friendly CDN model (jsDelivr mirror of BabylonJS/Assets),
   // so the rigged character streams and animates in the single-buffer sandbox.

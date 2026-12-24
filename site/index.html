@@ -26,38 +26,47 @@
 
     <main>
       <!-- The game is examples/neon-run, interpreted live by the wasm runtime. The
-           requests are prepared (src/landing.ts); the edits they push are real. -->
+           requests are prepared (src/landing.ts); the edits they make are real. -->
       <section class="hero" id="hero">
-        <div class="game" id="game">
-          <img
-            src="media/landing/fall.jpg"
-            alt="A neon track with a gap in it, and a chrome ball falling into the gap"
-          />
-          <div class="point" id="point" hidden>
-            <button class="target" id="target" aria-label="The edge of the gap"></button>
-          </div>
-          <i class="pin" id="pin" hidden></i>
-          <div class="say glass" id="say" hidden>
-            <span id="say-text"></span><code id="say-code" hidden></code>
-          </div>
-        </div>
-        <div class="unseen" id="announce" role="log"></div>
         <div class="intro">
           <h1>Game development from an alternate timeline.</h1>
           <p>
             Point at something in your game and say what should change. An agent edits the code
-            while you keep playing. Free and open source.
+            while you keep playing. <b>Free</b> and <b>open source</b>.
           </p>
         </div>
-        <button class="btn go run" id="run">Run the game here</button>
-        <div class="dock glass" id="dock">
-          <div class="more" id="more"></div>
-          <div class="ask" id="ask" tabindex="-1"></div>
-          <p class="fine">
-            The requests and replies here are prepared. The game and the code changes are real.
-          </p>
+        <div class="stage" id="stage">
+          <div class="box" id="box">
+            <div class="game" id="game">
+              <img
+                src="media/landing/fall.jpg"
+                alt="The Functor F falling into the gap in a neon track, where the floor sinks away"
+              />
+              <div class="point" id="point" hidden>
+                <button class="target" id="target" aria-label="The edge of the gap"></button>
+              </div>
+              <i class="pin" id="pin" hidden></i>
+            </div>
+            <div class="time" id="time" role="group" aria-label="Time"></div>
+          </div>
+          <div class="talk" id="talk">
+            <div class="seat" id="seat" hidden></div>
+            <div class="log" id="log" role="log" aria-label="Conversation"></div>
+            <div class="composer" id="composer" tabindex="-1"></div>
+            <p class="fine">Prepared replies. The game and its code are real.</p>
+          </div>
+          <div class="code" id="code">
+            <header>
+              <button id="raise" aria-expanded="false" aria-controls="editor">game.fun</button>
+              <button id="reset" hidden>Reset</button>
+              <span id="status" role="status"></span>
+            </header>
+            <div class="editor" id="editor"></div>
+            <p class="oops" id="oops" role="alert" hidden></p>
+          </div>
+          <div class="visitor" id="visitor" aria-hidden="true"></div>
+          <svg class="beam" id="beam" aria-hidden="true" hidden><line /></svg>
         </div>
-        <div class="time" id="time" role="group" aria-label="Time"></div>
       </section>
       <nav class="next" aria-label="On this page">
         <a href="#how">How it works</a>
@@ -86,13 +95,13 @@
             <li>
               <button aria-expanded="false">
                 <strong>Go back</strong>
-                <span>Drag the slider to just before the jump. The ball is where it was at that moment.</span>
+                <span>Drag the slider to just before the jump. The F is where it was at that moment.</span>
               </button>
             </li>
             <li class="agent">
               <button aria-expanded="false">
                 <strong>Look ahead</strong>
-                <span>The path is drawn into the picture. You can see the jump works before the ball gets there.</span>
+                <span>The path is drawn into the picture. You can see the jump works before the F gets there.</span>
               </button>
             </li>
             <li>
@@ -104,24 +113,24 @@
           </ol>
           <div class="stills" id="stills">
             <div class="on">
-              <img src="media/landing/fall.jpg" alt="The ball falling into the gap, with a pin on the edge of the track" width="1440" height="900" loading="lazy" />
+              <img src="media/landing/fall.jpg" alt="The F falling into the gap, with a pin on the edge of the track" width="1440" height="900" loading="lazy" />
               <i class="pin"></i>
               <p class="glass">“Put a ramp here.”</p>
             </div>
             <div>
-              <img src="media/landing/build.jpg" alt="Gyro stands by as a ramp appears at the edge" width="1440" height="900" loading="lazy" />
-              <p class="glass"><code>let ramps = [{ at: -2.6, run: 1.6, rise: 0.9 }]</code></p>
+              <img src="media/landing/build.jpg" alt="The outline of a ramp at the edge of the gap" width="1440" height="900" loading="lazy" />
+              <p class="glass"><code>let ramps = [{ at: -3.2, run: 1.8, rise: 1.2 }]</code></p>
             </div>
             <div>
-              <img src="media/landing/back.jpg" alt="The ball back on the track, just before the ramp" width="1440" height="900" loading="lazy" />
+              <img src="media/landing/back.jpg" alt="The F back on the track, just before the ramp" width="1440" height="900" loading="lazy" />
               <p class="glass">1.5 seconds ago.</p>
             </div>
             <div>
-              <img src="media/landing/ahead.jpg" alt="The ball's predicted path going up the ramp and over the gap" width="1440" height="900" loading="lazy" />
+              <img src="media/landing/ahead.jpg" alt="The F's predicted path going up the ramp and over the gap" width="1440" height="900" loading="lazy" />
               <p class="glass">It lands on the far side.</p>
             </div>
             <div>
-              <img src="media/landing/kept.jpg" alt="The ball in the air above the gap" width="1440" height="900" loading="lazy" />
+              <img src="media/landing/kept.jpg" alt="The F in the air above the gap" width="1440" height="900" loading="lazy" />
               <p class="glass">Kept.</p>
             </div>
           </div>

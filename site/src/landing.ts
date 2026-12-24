@@ -1,8 +1,11 @@
-// The landing page: the live game on the first screen with its three prepared
-// requests, the loop in stills, and Gyro.
+// The landing page: the live game with a conversation about it over its code,
+// the loop in stills, and Gyro.
 
+import { EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { Decoration, EditorView } from "@codemirror/view";
 import { delayWhile, mountGame } from "./live-game.js";
 import type { LiveGame } from "./live-game.js";
+import { createMiniEditor } from "./mini-editor.js";
 import { mountTimeSlider } from "./time-slider.js";
 
 const get = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -13,162 +16,371 @@ const startsAlone = !small.matches && !matchMedia("(prefers-reduced-motion: redu
 const YOU = "#5ee6f2";
 const AGENT = "#ff3db8";
 
+const element = (tag: string, className = "", text = "") => {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
+};
+
 // ---------------------------------------------------------------- first screen
 
-/** One prepared request: Gyro's reply, and the one line of the game it changes. */
+/** One prepared request: Gyro's replies, and the definition of the game it changes. */
 interface PreparedRequest {
   ask: string;
+  title: string;
   plan: string;
   done: string;
   was: string;
   to: string;
-  /** The number key that sends Gyro to the spot. */
-  arrive: number;
-  /** Where Gyro stands (game.fun's `place`), so its words go under it. */
-  gyro: number;
   /** Where the pin goes, in the game's world. */
-  spot: [x: number, y: number, z: number];
+  spot: Point;
 }
+type Point = [x: number, y: number, z: number];
 
+const RAMP: PreparedRequest = {
+  ask: "Put a ramp here.",
+  title: "A ramp before the gap",
+  plan: "A ramp right before the edge should do it. You're going fast enough.",
+  done: "It clears the gap now. Want more air? Change rise to 1.6.",
+  was: "let ramps = []",
+  to: "let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]",
+  spot: [-1.4, 1, 0.65],
+};
 const REQUESTS: PreparedRequest[] = [
-  {
-    ask: "Put a ramp here.",
-    plan: "I'll add a ramp right before the edge. The ball is fast enough to make it.",
-    done: "It clears the gap now.",
-    was: "let ramps = []",
-    to: "let ramps = [{ at: -2.6, run: 1.6, rise: 0.9 }]",
-    arrive: 1,
-    gyro: -3.5,
-    spot: [-1.15, 1, 0.65],
-  },
+  RAMP,
   {
     ask: "Put a city on the horizon.",
-    plan: "Thirteen towers behind the grid, with some windows lit.",
+    title: "A skyline",
+    plan: "Towers behind the grid, with some windows lit.",
     done: "There's your skyline.",
     was: "let towers = 0.0",
     to: "let towers = 13.0",
-    arrive: 5,
-    gyro: 5.2,
-    spot: [4.5, 0.6, -13],
+    spot: [6, 0.6, -13],
   },
   {
     ask: "Make it feel like the moon.",
-    plan: "Less gravity, so the ball hangs in the air.",
-    done: "Gravity is about a third of what it was.",
+    title: "Less gravity",
+    plan: "Less gravity, so it hangs in the air.",
+    done: "Gravity is about half what it was.",
     was: "let gravity = 9.8",
-    to: "let gravity = 3.0",
-    arrive: 6,
-    gyro: 3.6,
-    spot: [3.6, 1, 0.65],
+    to: "let gravity = 5.0",
+    spot: [4.5, 1, 0.65],
   },
 ];
 
-// Keys that set what Gyro is doing (examples/neon-run/game.fun).
-const LEAVE = 0;
-const PROPOSE = 2;
-const BUILD = 3;
-const DONE = 4;
+// Keys that hide and show the planned ramp (examples/neon-run/game.fun).
+const PLAIN = 0;
+const PLANNED = 1;
+// Keys that set Gyro's mood (moods.fun).
+const LISTENING = 1;
+const WORKING = 2;
+const PLEASED = 3;
 
 const hero = get("#hero");
-const stage = get("#game");
-const dock = get("#dock");
-const ask = get("#ask");
-const more = get("#more");
+const stage = get("#stage");
+const box = get("#box");
+const picture = get("#game");
+const talk = get("#talk");
+const seat = get("#seat");
+const log = get("#log");
+const composer = get("#composer");
 const point = get("#point");
 const target = get<HTMLButtonElement>("#target");
 const pin = get("#pin");
-const say = get("#say");
-const run = get<HTMLButtonElement>("#run");
+const visitor = get("#visitor");
+const beam = document.querySelector<SVGElement>("#beam")!;
 
 let game: LiveGame | null = null;
-let current: PreparedRequest | null = null;
+let current = RAMP;
 let busy = false;
-let introduced = false;
 const kept = new Set<PreparedRequest>();
 
-// Playing on from an earlier moment drops Gyro's later steps, so repeat them.
-const time = mountTimeSlider(get("#time"), () => {
-  if (current && busy && !working) game?.key(current.arrive, DONE);
-});
+// Playing on from an earlier moment forgets the outline, so show it again.
+let outline = PLAIN;
+const plan = (key: number) => {
+  outline = key;
+  game?.key(key);
+};
+const time = mountTimeSlider(get("#time"), () => game?.key(outline));
 
-// Project through the game's camera: eye (0.4, 3, 8.6), looking at (0.4, 1.9, 0), 45° tall.
-const project = ([x, y, z]: PreparedRequest["spot"]): [left: number, top: number] => {
-  const [w, h] = [stage.clientWidth, stage.clientHeight];
-  const length = Math.hypot(1.1, 8.6);
-  const [down, away] = [1.1 / length, 8.6 / length];
-  const [dx, dy, dz] = [x - 0.4, y - 3, z - 8.6];
+// Project through the game's camera, which is 45° tall.
+const EYE: Point = [0.8, 4.6, 9.2];
+const LOOK: Point = [0.8, 1.3, 0];
+const project = ([x, y, z]: Point): [left: number, top: number] => {
+  const [w, h] = [picture.clientWidth, picture.clientHeight];
+  const length = Math.hypot(LOOK[1] - EYE[1], LOOK[2] - EYE[2]);
+  const [down, away] = [(EYE[1] - LOOK[1]) / length, (EYE[2] - LOOK[2]) / length];
+  const [dx, dy, dz] = [x - EYE[0], y - EYE[1], z - EYE[2]];
   const scale = (h * 1.2071) / (-dy * down - dz * away);
   return [w / 2 + scale * dx, h / 2 - scale * (dy * away - dz * down)];
 };
 
 const place = () => {
-  if (!current) return;
   const [left, top] = project(current.spot);
   for (const at of [pin, target]) {
     at.style.left = `${left}px`;
     at.style.top = `${top}px`;
   }
-  // Under Gyro, and never behind the request box.
-  const height = stage.clientHeight;
-  const floor = small.matches ? height : dock.offsetTop - 10;
-  const under = project([current.gyro - 1.4, 1, 0.65])[0];
-  const room = stage.clientWidth - say.offsetWidth - 12;
-  say.style.left = `${Math.max(12, Math.min(under, room))}px`;
-  say.style.top = `${Math.min(height * (small.matches ? 0.68 : 0.715), floor - say.offsetHeight)}px`;
 };
 
-// Screen readers follow along here: the bubble and the box come and go.
-const announce = (text: string) => {
-  const line = document.createElement("p");
-  line.textContent = text;
-  get("#announce").append(line);
+// ---- the code
+
+/** Marks what Gyro wrote; `null` clears it. */
+const setWritten = StateEffect.define<{ from: number; to: number } | null>();
+const written = StateField.define({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    let next = marks.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (!effect.is(setWritten)) continue;
+      const { doc } = transaction.state;
+      const range = effect.value;
+      const lines = [];
+      if (range) {
+        const last = doc.lineAt(range.to).number;
+        for (let n = doc.lineAt(range.from).number; n <= last; n++)
+          lines.push(Decoration.line({ class: "written" }).range(doc.line(n).from));
+      }
+      next = Decoration.set(lines);
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const status = get("#status");
+const oops = get("#oops");
+const reset = get("#reset");
+let original = "";
+let writing = false;
+let pushes = 0;
+let typed = 0;
+
+const showStatus = (problem: string) => {
+  status.classList.toggle("bad", !!problem);
+  status.textContent = problem ? "Last good version running" : "Running";
+  oops.hidden = !problem;
+  oops.textContent = problem;
 };
 
-const speak = (text: string, code = "") => {
-  say.hidden = !text;
-  if (text) announce(text);
-  get("#say-text").textContent = text;
-  get("#say-code").textContent = code;
-  get("#say-code").hidden = !code;
-  place();
+/** Run what the editor holds. Resolves to what is wrong with it, or "". */
+const runCode = async (): Promise<string> => {
+  if (!game) return "The game isn't running.";
+  clearTimeout(typed);
+  const mine = ++pushes;
+  const result = await game.push(editor.state.doc.toString());
+  const at = result.message.match(/:(\d+):\d+: (.*)/);
+  const problem = result.ok ? "" : at ? `Line ${at[1]}: ${at[2]}` : result.message;
+  if (mine === pushes) showStatus(problem);
+  return problem;
+};
+
+const editor = createMiniEditor({
+  parent: get("#editor"),
+  onChange: (source) => {
+    reset.hidden = source === original;
+    if (writing) return;
+    clearTimeout(typed);
+    typed = window.setTimeout(async () => {
+      if (!(await runCode())) time.mark(YOU);
+    }, 220);
+  },
+  extensions: [
+    written,
+    EditorView.contentAttributes.of({ "aria-label": "game.fun, the running game's code" }),
+    // The visitor waits while Gyro types.
+    EditorState.changeFilter.of(
+      (change) => !writing || change.annotation(Transaction.addToHistory) === false,
+    ),
+  ],
+});
+/** Change the code as the page, leaving the visitor's own undo history alone. */
+const splice = (from: number, to: number, insert: string) =>
+  editor.dispatch({
+    changes: { from, to, insert },
+    annotations: Transaction.addToHistory.of(false),
+  });
+
+/** The definition a request changes, however the visitor has edited it since. */
+const definition = ({ was }: PreparedRequest) => {
+  const name = was.split(" = ")[0];
+  const found = editor.state.doc.toString().match(new RegExp(`^${name} =.*(\\n[ \\t]+.*)*`, "m"));
+  return found && { from: found.index!, text: found[0] };
+};
+
+/** Type `to` in place of the request's definition, then run it. */
+const write = async (request: PreparedRequest, to: string): Promise<string> => {
+  const found = definition(request);
+  if (!found) return `I can't find ${request.was.split(" = ")[0]} in the code any more.`;
+  const { from, text } = found;
+  let same = 0;
+  while (same < Math.min(text.length, to.length) && text[same] === to[same]) same++;
+  editor.scrollDOM.scrollTop = Math.max(0, editor.lineBlockAt(from).top - 42);
+  writing = true;
+  splice(from + same, from + text.length, "");
+  for (let end = same; end < to.length; end += 2) {
+    splice(from + end, from + end, to.slice(end, end + 2));
+    editor.dispatch({ effects: setWritten.of({ from, to: from + Math.min(end + 2, to.length) }) });
+    await delayWhile(34);
+  }
+  const problem = await runCode();
+  if (problem) splice(from, from + to.length, text);
+  writing = false;
+  if (problem) void runCode();
+  return problem;
+};
+const clearWritten = () => editor.dispatch({ effects: setWritten.of(null) });
+
+const code = get("#code");
+const raised = () => stage.classList.contains("raised");
+const raise = (up: boolean) => {
+  stage.classList.toggle("raised", up);
+  get("#raise").setAttribute("aria-expanded", String(up));
+  if (!up && code.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+  // The conversation has just been made shorter, or taller.
+  setTimeout(settleLog, 420);
+};
+code.querySelector("header")!.onclick = (event) => {
+  if (!reset.contains(event.target as Node)) raise(!raised());
+};
+code.addEventListener("focusin", (event) => {
+  if (editor.dom.contains(event.target as Node)) raise(true);
+});
+for (const el of [box, talk]) el.addEventListener("pointerdown", () => raise(false));
+window.addEventListener("keydown", ({ key }) => {
+  if (key === "Escape" && raised()) raise(false);
+});
+reset.onclick = () => {
+  if (writing) return;
+  kept.clear();
+  splice(0, editor.state.doc.length, original);
+};
+
+// ---- the conversation
+
+const settleLog = () => {
+  if (log.scrollHeight > log.clientHeight + 2) talk.classList.add("full");
+  log.scrollTop = log.scrollHeight;
+};
+const say = (text: string, name = "") => {
+  const line = element("p", "theirs");
+  if (name) line.append(element("b", "", name), " ");
+  line.append(text);
+  log.append(line);
+  settleLog();
 };
 
 type Action = { label: string; primary?: boolean; act: (() => void) | string };
-
-/** Fill the request box, keeping keyboard focus in it. */
-const showAsk = (text: string, actions: Action[] = [], pinned = false) => {
-  const focused = ask.contains(document.activeElement);
-  const line = document.createElement("p");
-  line.className = pinned ? "text pinned" : "text";
-  line.textContent = text;
-  const controls = actions.map(({ label, primary, act }) => {
-    const control = document.createElement(typeof act === "string" ? "a" : "button");
-    control.className = `btn ${primary ? "go" : "line"}`;
-    control.textContent = label;
-    if (typeof act === "string") (control as HTMLAnchorElement).href = act;
-    else control.onclick = act;
-    return control;
-  });
-  ask.replaceChildren(line, ...controls);
-  if (busy) announce(text);
-  if (focused) (controls.at(-1) ?? ask).focus({ preventScroll: true });
+const button = ({ label, primary, act }: Action) => {
+  const control = element(
+    typeof act === "string" ? "a" : "button",
+    `btn ${primary ? "go" : "line"}`,
+    label,
+  );
+  if (typeof act === "string") (control as HTMLAnchorElement).href = act;
+  else control.onclick = act;
+  return control;
 };
+
+/** Fill the box under the conversation, keeping keyboard focus in it. */
+const compose = (text: string, actions: Action[] = [], request = 0) => {
+  const focused = composer.contains(document.activeElement);
+  const controls = actions.map(button);
+  composer.replaceChildren(
+    ...(request ? [element("span", "number", String(request))] : []),
+    element("p", request ? "" : "dim", text),
+    ...controls,
+  );
+  if (focused) (controls.at(-1) ?? composer).focus({ preventScroll: true });
+};
+
+// ---- Gyro, coming in from outside
+
+const SIBLINGS = ["neon", "gyro"].map((name) => `examples/neon-run/${name}.fun`);
+let gyroLoading: Promise<LiveGame | null> | null = null;
+/** Loads once the visitor starts a comment. The page works without the picture. */
+const loadGyro = () =>
+  (gyroLoading ??= mountGame(visitor, "Gyro", "examples/neon-run/visitor.fun", [
+    ...SIBLINGS,
+    "examples/neon-run/moods.fun",
+  ]).catch((error) => {
+    console.error("landing: Gyro did not load", error);
+    return null;
+  }));
+
+let where: "away" | "seat" | "game" = "away";
+const move = () => {
+  const half = visitor.offsetWidth / 2;
+  const to = (x: number, y: number, size: number) => {
+    visitor.style.transform = `translate(${x - half}px, ${y - half}px) scale(${size})`;
+  };
+  const narrow = small.matches;
+  if (where === "away") return to(stage.clientWidth + 500, 120, 1);
+  if (where === "seat")
+    return to(talk.offsetLeft + (narrow ? 42 : 56), talk.offsetTop + (narrow ? 38 : 54), 0.62);
+  const [left, top] = project(current.spot);
+  const x = Math.min(Math.max(left + 150, 120), box.clientWidth - 70);
+  to(
+    box.offsetLeft + x,
+    Math.max(narrow ? 66 : 110, top - (narrow ? 62 : 120)),
+    narrow ? 0.8 : 0.95,
+  );
+};
+const go = (to: typeof where) => {
+  where = to;
+  move();
+};
+const aim = (on: boolean) => {
+  beam.toggleAttribute("hidden", !on);
+  if (!on) return;
+  const [left, top] = project(current.spot);
+  const from = visitor.getBoundingClientRect();
+  const origin = stage.getBoundingClientRect();
+  const line = beam.querySelector("line")!;
+  const [x1, y1] = [
+    from.left - origin.left + from.width * 0.36,
+    from.top - origin.top + from.height * 0.52,
+  ];
+  const [x2, y2] = [box.offsetLeft + left + 26, box.offsetTop + top];
+  for (const [name, value] of Object.entries({ x1, y1, x2, y2 }))
+    line.setAttribute(name, String(value));
+};
+window.addEventListener("resize", () => {
+  place();
+  move();
+  aim(false);
+});
+
+// ---- the story
 
 // The first request is the visitor's to place: press Comment, then click the
 // edge of the gap. Gyro only turns up once it has something to do.
 const welcome = () => {
-  current = REQUESTS[0]!;
+  current = RAMP;
   point.hidden = true;
-  showAsk("The ball falls into the gap. Tell an agent what to change.", [
-    { label: "Comment", primary: true, act: pointing },
-  ]);
+  log.replaceChildren(
+    element(
+      "p",
+      "hello",
+      "It keeps falling into the gap. Show an agent where, and say what to change.",
+    ),
+    button({ label: "Comment on the game", primary: true, act: pointing }),
+  );
+  compose("Or edit the code yourself");
 };
 
 const pointing = () => {
+  void loadGyro();
   point.hidden = false;
   place();
-  showAsk("Click the edge of the gap", [{ label: "Cancel", act: welcome }]);
+  log.querySelector(".btn")?.remove();
+  compose("Click the edge of the gap", [{ label: "Cancel", act: cancel }]);
   target.focus({ preventScroll: true });
+};
+const cancel = () => {
+  welcome();
+  log.querySelector<HTMLElement>(".btn")!.focus({ preventScroll: true });
 };
 
 point.onclick = (event) => {
@@ -178,38 +390,23 @@ point.onclick = (event) => {
     event.clientY - (at.top + at.height / 2),
   );
   if (event.target !== target && off > at.width * 1.5) {
-    const hint = "This demo knows one spot: the ring at the edge";
-    showAsk(hint, [{ label: "Cancel", act: welcome }]);
-    announce(hint);
+    compose("This demo knows one spot: the ring at the edge", [{ label: "Cancel", act: cancel }]);
     return;
   }
   point.hidden = true;
-  offer(REQUESTS[0]!, false);
-  ask.querySelector("button")!.focus({ preventScroll: true });
+  offer(RAMP);
+  composer.querySelector("button")!.focus({ preventScroll: true });
 };
 window.addEventListener("keydown", ({ key }) => {
-  if (key !== "Escape" || point.hidden) return;
-  welcome();
-  ask.querySelector("button")!.focus({ preventScroll: true });
+  if (key === "Escape" && !point.hidden) cancel();
 });
 
-const offer = (request: PreparedRequest, showOthers: boolean) => {
+const offer = (request: PreparedRequest) => {
   current = request;
-  speak("");
   pin.hidden = false;
   place();
-  showAsk(request.ask, [{ label: "Send", primary: true, act: () => void make(request) }], true);
-  const others = showOthers
-    ? REQUESTS.filter((other) => other !== request && !kept.has(other))
-    : [];
-  more.replaceChildren(
-    ...others.map((other) => {
-      const button = document.createElement("button");
-      button.textContent = other.ask;
-      button.onclick = () => offer(other, true);
-      return button;
-    }),
-  );
+  const number = REQUESTS.indexOf(request) + 1;
+  compose(request.ask, [{ label: "Send", primary: true, act: () => void make(request) }], number);
 };
 
 // The story waits while the visitor holds the game paused.
@@ -219,85 +416,111 @@ const make = async (request: PreparedRequest) => {
   if (!game || busy) return;
   busy = true;
   setWorking(true);
-  more.replaceChildren();
+  raise(false);
   time.look(false);
   time.resume();
   time.mark(YOU);
-  showAsk("An agent is on its way");
-  game.key(request.arrive);
-  await beat(1300);
-  if (!introduced) {
-    introduced = true;
-    speak("Hi, I'm Gyro, the agent on this page. I change the code when you ask.");
-    showAsk("Gyro is looking at your comment");
-    await beat(3200);
+  log.querySelector(".hello")?.remove();
+  const mine = element("p", "mine");
+  mine.append(element("span", "number", String(REQUESTS.indexOf(request) + 1)), request.ask);
+  log.append(mine);
+  settleLog();
+  compose("Gyro is on its way");
+  const gyro = await loadGyro();
+  if (where === "away") {
+    visitor.classList.add("in");
+    seat.hidden = false;
+    go("seat");
+    await beat(1500);
+    say("I'm the agent on this page.", "Hi, I'm Gyro.");
+    await beat(1700);
   }
-  speak(request.plan);
-  // Only the ramp has an outline to propose.
-  if (request.arrive === 1) game.key(PROPOSE);
-  await beat(2300);
-  game.key(BUILD);
-  showAsk("Changing the code");
-  const diff = `- ${request.was}\n+ ${request.to}`;
-  speak("Writing it.", diff);
-  await beat(1500);
-  const result = await game.push(game.source().replace(request.was, request.to));
+  say(request.plan);
+  compose("Gyro is working");
+  gyro?.key(WORKING);
+  go("game");
+  await beat(1150);
+  aim(!!gyro);
+  // Only the ramp has an outline to show first.
+  if (request === RAMP) plan(PLANNED);
+  await beat(1600);
+  // On a phone the code covers the game, so show it only while it changes.
+  if (small.matches) {
+    raise(true);
+    await beat(500);
+  }
+  const problem = await write(request, request.to);
+  if (small.matches) {
+    await beat(900);
+    raise(false);
+  }
+  plan(PLAIN);
+  aim(false);
+  go("seat");
   setWorking(false);
-  if (!result.ok) {
-    speak(`That didn't work: ${result.message}`);
-    showAsk("The game is as it was", [
-      {
-        label: "Try again",
-        primary: true,
-        act: () => {
-          game?.key(LEAVE);
-          offer(request, true);
-        },
-      },
-    ]);
-    busy = false;
+  busy = false;
+  if (problem) {
+    gyro?.key(LISTENING);
+    say(`That didn't work, so I put it back. ${problem}`);
+    offer(request);
     return;
   }
+  gyro?.key(PLEASED);
   time.mark(AGENT);
-  game.key(DONE);
   pin.hidden = true;
-  speak(request.done, diff);
-  review(request, "Drag the slider back, or try Look ahead");
+  say(request.done);
+  review(request);
 };
 
-const review = (request: PreparedRequest, text: string) =>
-  showAsk(text, [
-    { label: "Undo", act: () => void undo(request) },
-    { label: "Keep it", primary: true, act: () => settle(request, true) },
-  ]);
-
-const undo = async (request: PreparedRequest) => {
-  if (!game || !busy) return;
-  showAsk("Putting it back");
-  setWorking(true);
-  const result = await game.push(game.source().replace(request.to, request.was));
-  setWorking(false);
-  if (!result.ok) return review(request, `That didn't work: ${result.message}`);
-  time.mark(AGENT);
-  settle(request, false);
+/** The change, to undo or keep. */
+const review = (request: PreparedRequest) => {
+  const card = element("section", "change");
+  const text = element("p", "", request.title);
+  const note = element("small", "", "game.fun");
+  text.append(note);
+  const finish = (keep: boolean) => {
+    undo.remove();
+    keepIt.remove();
+    note.textContent = keep ? "Kept" : "Undone";
+    if (keep) kept.add(request);
+    clearWritten();
+    time.look(false);
+    time.resume();
+    void gyroLoading?.then((gyro) => gyro?.key(LISTENING));
+    next(request);
+    composer.querySelector<HTMLElement>(".btn")?.focus({ preventScroll: true });
+  };
+  const undo = button({
+    label: "Undo",
+    act: async () => {
+      if (busy) return;
+      busy = true;
+      setWorking(true);
+      note.textContent = "Putting it back";
+      const problem = await write(request, request.was);
+      setWorking(false);
+      busy = false;
+      if (problem) {
+        note.textContent = `That didn't work. ${problem}`;
+        return;
+      }
+      time.mark(AGENT);
+      finish(false);
+    },
+  });
+  const keepIt = button({ label: "Keep it", primary: true, act: () => !busy && finish(true) });
+  card.append(text, undo, keepIt);
+  log.append(card);
+  settleLog();
+  compose("Drag the slider back, or try Look ahead");
 };
 
-/** Gyro leaves, and the next request is offered. */
-const settle = (request: PreparedRequest, keep: boolean) => {
-  if (!busy) return;
-  busy = false;
-  if (keep) kept.add(request);
-  time.look(false);
-  time.resume();
-  game?.key(LEAVE);
-  speak("");
-  const left = REQUESTS.filter((other) => !kept.has(other));
-  const next = left.find((other) => other !== request) ?? left[0];
-  if (next) return offer(next, true);
-  current = null;
-  pin.hidden = true;
-  more.replaceChildren();
-  showAsk("Your turn. Open this game in the sandbox and change its code.", [
+/** Offer a request that isn't in the game yet, or hand over. */
+const next = (last: PreparedRequest) => {
+  const left = REQUESTS.filter((request) => !kept.has(request));
+  const request = left.find((other) => other !== last) ?? left[0];
+  if (request) return offer(request);
+  compose("Your turn", [
     { label: "Open the sandbox", primary: true, act: "sandbox.html?example=neon-run" },
   ]);
 };
@@ -308,15 +531,13 @@ const startGame = async (
   button: HTMLButtonElement,
   title: string,
   entry: string,
+  siblings: string[],
 ): Promise<LiveGame | null> => {
   const label = (button.dataset.label ??= button.textContent!);
   button.disabled = true;
   button.textContent = "Loading";
   try {
-    const live = await mountGame(el, title, entry, [
-      "examples/neon-run/neon.fun",
-      "examples/neon-run/gyro.fun",
-    ]);
+    const live = await mountGame(el, title, entry, siblings);
     button.hidden = true;
     return live;
   } catch (error) {
@@ -342,9 +563,17 @@ const setWorking = (now: boolean) => {
 };
 
 const start = async () => {
-  game = await startGame(stage, run, "Neon run, a live game", "examples/neon_run.fun");
+  game = await startGame(picture, run, "Neon run, a live game", "examples/neon_run.fun", [
+    "examples/neon-run/neon.fun",
+    "examples/neon-run/abyss.fun",
+  ]);
   if (!game) return;
   time.attach(game);
+  original = game.source();
+  writing = true;
+  splice(0, 0, original);
+  writing = false;
+  showStatus("");
   hero.classList.add("live");
   welcome();
   watch(stage, "200px", (visible) => {
@@ -352,8 +581,16 @@ const start = async () => {
     setWorking(working);
   });
 };
-run.onclick = () => void start();
-window.addEventListener("resize", place);
+const run = button({
+  label: "Run the game here",
+  primary: true,
+  act: () => void start(),
+}) as HTMLButtonElement;
+log.append(run);
+compose(startsAlone ? "Loading the game" : "Then change it, by asking or by typing");
+visitor.style.transition = "none";
+move();
+requestAnimationFrame(() => requestAnimationFrame(() => (visitor.style.transition = "")));
 if (startsAlone) void start();
 
 // ------------------------------------------------------------- the loop, in stills
@@ -386,7 +623,13 @@ moods.forEach((button, chosen) => {
 });
 
 const startGyro = async () => {
-  const live = await startGame(crew, crewRun, "Gyro, live", "examples/neon-run/moods.fun");
+  const live = await startGame(
+    crew,
+    crewRun,
+    "Gyro, live",
+    "examples/neon-run/moods.fun",
+    SIBLINGS,
+  );
   if (!live) return;
   gyro = live;
   crew.classList.add("live");
@@ -412,4 +655,8 @@ for (const link of document.querySelectorAll<HTMLAnchorElement>('.site-nav a[hre
 }
 
 // Test seam for e2e/site-sandbox.mjs.
-(window as Window & { __landing?: unknown }).__landing = { game: () => game, gyro: () => gyro };
+(window as Window & { __landing?: unknown }).__landing = {
+  game: () => game,
+  gyro: () => gyro,
+  editor,
+};

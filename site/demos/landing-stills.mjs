@@ -13,7 +13,7 @@ const OUT = resolve(process.argv[2] ?? join(ROOT, "site/media/landing"));
 const PORT = Number(process.env.FUNCTOR_SITE_PORT ?? 8126);
 const BASE = `http://127.0.0.1:${PORT}`;
 // The landing page's first request (src/landing.ts).
-const RAMP = ["let ramps = []", "let ramps = [{ at: -2.6, run: 1.6, rise: 0.9 }]"];
+const RAMP = ["let ramps = []", "let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]"];
 
 mkdirSync(OUT, { recursive: true });
 const server = spawn("node", ["site/serve.mjs", "--port", String(PORT)], { cwd: ROOT, stdio: "ignore" });
@@ -62,7 +62,7 @@ const scene = async (entry, siblings, viewport, film) => {
       ),
     look: async (enabled) => {
       await page.evaluate(
-        (on) => window.__scrub.setPreview({ enabled: on, seconds: 1.4, rate: 5, mode: 3 }),
+        (on) => window.__scrub.setPreview({ enabled: on, seconds: 1.4, rate: 3, mode: 3 }),
         enabled
       );
       await page.waitForTimeout(1200);
@@ -87,12 +87,12 @@ const scene = async (entry, siblings, viewport, film) => {
   await page.close();
 };
 
-const GAME = ["examples/neon_run.fun", ["neon", "gyro"], { width: 1440, height: 900 }];
+const GAME = ["examples/neon_run.fun", ["neon", "abyss"], { width: 1440, height: 900 }];
 await scene(...GAME, async (game) => {
   await game.playTo(119);
   await game.shoot("fall");
   await game.edit(RAMP);
-  await game.seek(78);
+  await game.seek(66);
   await game.shoot("back");
   await game.look(true);
   await game.shoot("ahead");
@@ -101,11 +101,9 @@ await scene(...GAME, async (game) => {
   await game.shoot("kept");
 });
 await scene(...GAME, async (game) => {
+  await game.playTo(40);
   await game.press(1);
-  await game.playTo(76);
-  await game.press(3);
-  await game.edit(RAMP);
-  await game.playTo(88);
+  await game.playTo(66);
   await game.shoot("build");
 });
 await scene("examples/neon-run/moods.fun", ["neon", "gyro"], { width: 1600, height: 1200 }, async (game) => {
