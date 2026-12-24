@@ -1301,7 +1301,7 @@ revision: number, };
 /**
  * What the bar asks of the session.
  */
-export type TransportCall = { "type": "pause" } | { "type": "resume" } | { "type": "step" } | { "type": "seek", frame: number, id: number, } | { "type": "extrapolate", on: boolean, } | { "type": "peek", on: boolean, };
+export type TransportCall = { "type": "pause" } | { "type": "resume" } | { "type": "let_go", seek: number, } | { "type": "step" } | { "type": "seek", frame: number, id: number, } | { "type": "extrapolate", on: boolean, } | { "type": "peek", on: boolean, };
 
 export type Usage = { 
 /**

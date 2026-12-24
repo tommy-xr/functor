@@ -380,30 +380,43 @@ async function compare(page, task) {
   await side("Game").click();
   await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
 
-  // Scrubbed before the game has even stopped, the game shows and stays where
-  // it was put, also when Before is pressed again at once.
-  for (const again of [false, true]) {
-    await page.evaluate((again) => {
-      const before = document.querySelectorAll(".compare-bar .segmented button")[1];
-      before.click();
+  // Scrubbed as Before holds it, the game shows and stays where it was put:
+  // before it has even stopped, Before then pressed again at once, let go of
+  // before the page knows of the scrub, or dragged from the newest frame.
+  for (const how of ["at once", "again", "let go", "from newest"]) {
+    const early = how === "at once" || how === "again";
+    if (!early) {
+      await side("Before").click();
+      await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+      await page.waitForTimeout(300);
+    }
+    await page.evaluate((how) => {
+      const [game, before] = document.querySelectorAll(".compare-bar .segmented button");
       const rail = document.querySelector(".transport-rail");
       const box = rail.getBoundingClientRect();
-      const at = { bubbles: true, button: 0, pointerId: 1, clientX: box.left + box.width * 0.02, clientY: box.top + 4 };
       rail.setPointerCapture = () => {};
-      rail.dispatchEvent(new PointerEvent("pointerdown", at));
-      if (!again) return;
+      rail.hasPointerCapture = () => true;
+      const at = (type, share) =>
+        rail.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: box.left + box.width * share, clientY: box.top + 4 }),
+        );
+      if (how === "at once" || how === "again") before.click();
+      at("pointerdown", how === "from newest" ? 1 : 0.02);
+      if (how === "from newest") at("pointermove", 0.02);
+      if (how === "let go") game.click();
+      if (how !== "again") return;
       new MutationObserver((_, o) => {
         if (document.querySelector(".compare-pictures")) return;
         o.disconnect();
         before.click();
       }).observe(document.querySelector(".compare"), { childList: true });
-    }, again);
-    if (again) await page.waitForTimeout(700);
-    else await expect(pictures).toHaveCount(0);
+    }, how);
+    await page.waitForTimeout(700);
+    if (how !== "again") await expect(pictures).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(pictures).toHaveCount(0);
     await page.waitForTimeout(700);
-    await expect(transport.getByRole("button", { name: "Play" }), "a scrubbed game stays put").toBeVisible();
+    await expect(transport.getByRole("button", { name: "Play" }), `scrubbed ${how}, it stays put`).toBeVisible();
     await transport.getByRole("button", { name: "Play" }).click();
     await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
   }

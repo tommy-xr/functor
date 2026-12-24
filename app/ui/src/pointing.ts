@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import type { PointedAt, Transport } from "./generated/protocol";
+import type { PointedAt, Transport, TransportCall } from "./generated/protocol";
 import type { Send } from "./socket";
 
 /** A spot picked in the game: what the agent is told, and where on the picture (0..1, of that `aspect`) its pin goes. */
@@ -34,16 +34,17 @@ export const usePointingAt = () => useContext(PointingContext);
  * alone. `onPlayed`: it plays again though held.
  */
 function useHold(session: string | null, transport: Transport | null, wanted: boolean, send: Send, onPlayed: () => void): () => void {
-  // The pause this asked for, its own to end; `frame` once the game confirms it.
-  const held = useRef<{ frame: number | null } | null>(null);
-  // Its resume went, and the clock has not shown it yet.
-  const resuming = useRef(false);
+  // The pause this asked for, its own to end: `frame` once the game confirms
+  // it, `seek` the last one asked for before it.
+  const held = useRef<{ frame: number | null; seek: number } | null>(null);
+  // The `seek` its resume went after, until the clock shows it.
+  const resuming = useRef<number | null>(null);
   const latest = useRef({ send, onPlayed });
   latest.current = { send, onPlayed };
-  const ask = (type: "pause" | "resume") => latest.current.send({ type: "transport", call: { type } });
+  const ask = (call: TransportCall) => latest.current.send({ type: "transport", call });
   useEffect(() => {
     held.current = null;
-    resuming.current = false;
+    resuming.current = null;
   }, [session]);
   useEffect(() => {
     // No clock while disconnected: what is held waits for it.
@@ -51,28 +52,28 @@ function useHold(session: string | null, transport: Transport | null, wanted: bo
     const hold = held.current;
     if (!transport.paused) {
       // Wanted again as it resumed: now there is something to pause.
-      const again = resuming.current && wanted;
-      resuming.current = false;
-      if (again && ask("pause")) held.current = { frame: null };
+      const again = resuming.current !== null && wanted;
+      resuming.current = null;
+      if (again && ask({ type: "pause" })) held.current = { frame: null, seek: transport.seek };
       if (held.current?.frame === null) return;
       // Played meanwhile: a later pause is not ours.
       held.current = null;
       if (wanted) latest.current.onPlayed();
       return;
     }
+    // Sought since: the core let that resume drop.
+    if (resuming.current !== transport.seek) resuming.current = null;
     if (!hold) return;
     hold.frame ??= transport.frame;
-    // Stepped or scrubbed since, or it stopped on a seek: resuming behind the
-    // newest step would drop the recorded future unasked.
-    const behind = transport.recorded !== null && transport.frame < transport.recorded[1];
-    if (behind || hold.frame !== transport.frame) held.current = null;
-    else if (!wanted && ask("resume")) {
+    // Stepped or scrubbed since: it is where the user put it.
+    if (hold.frame !== transport.frame || hold.seek !== transport.seek) held.current = null;
+    else if (!wanted && ask({ type: "let_go", seek: hold.seek })) {
       held.current = null;
-      resuming.current = true;
+      resuming.current = hold.seek;
     }
   }, [transport, wanted]);
   return () => {
-    if (transport?.clock && !transport.paused && ask("pause")) held.current = { frame: null };
+    if (transport?.clock && !transport.paused && ask({ type: "pause" })) held.current = { frame: null, seek: transport.seek };
   };
 }
 
