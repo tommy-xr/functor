@@ -5220,9 +5220,16 @@ g.avatar-eyes {
 .game-first:has(.panes > .pane) .compare {
   padding-left: calc(var(--drawer-end) + 10px);
 }
+/* No room beside a drawer: the conversation's card has the same buttons. */
+@media (max-width: 960px) {
+  .game-first:has(.panes > .pane) .compare {
+    visibility: hidden;
+  }
+}
 .game-first .game:has(.compare) .game-banner {
-  top: auto;
-  bottom: calc(var(--transport) + 100px);
+  top: calc(var(--edge) + 118px);
+  /* Centred under the bar. */
+  left: calc((100% + var(--rail) + 10px - var(--edge) - var(--panel)) / 2);
 }
 .game-first :is(.agent-bar, .windows-bar) {
   position: absolute;
