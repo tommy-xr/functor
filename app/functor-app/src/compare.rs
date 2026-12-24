@@ -136,9 +136,11 @@ async fn play(
             let seek = json!({ "frame": frame }).to_string();
             post(games, "/seek", &seek).await?;
             // Out of reach, it lands on the oldest frame there is.
-            let state = request(&games[0].url, "GET", "/state?model=0", &[], "").await?;
-            if json_of(&state)?["frame"] != frame {
-                return Ok(true);
+            for game in games.iter() {
+                let state = request(&game.url, "GET", "/state?model=0", &[], "").await?;
+                if json_of(&state)?["frame"] != frame {
+                    return Ok(true);
+                }
             }
             input = releases.clone().collect();
         }
