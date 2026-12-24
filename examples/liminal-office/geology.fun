@@ -82,11 +82,14 @@ let capOf = (s: Spire): Stone =>
 // The pool: its bank is over the water as far out as `bank`. Its edge, `off` out from it, at `y`: round, but not very.
 let pool = { r: 5.0, water: 0.30, bank: 1.54 }
 let shore = (a: float): float => pool.r * (1.0 + 0.10 * Math.sin(2.0 * a + 1.0) + 0.06 * Math.sin(3.0 * a + 0.4) + 0.025 * Math.sin(7.0 * a))
+let outAt = (off: float, y: float, a: float): float =>
+  let up = Math.max(0.0, y) in shore(a) + off * (1.0 + Math.clamp(0.0, 1.0, off / 3.0) * (0.22 * Math.sin(5.0 * a + 3.0 * up) + 0.06 * Math.sin(11.0 * a + 9.0 * up)))
 let shoreAt = (off: float, y: float): List<Vec3.t> => List.range(44.0) |> List.map((j) => let a = 2.0 * Math.pi * j / 44.0 in
-  let lobes = 1.0 + Math.clamp(0.0, 1.0, off / 3.0) * (0.22 * Math.sin(5.0 * a + 3.0 * y) + 0.12 * Math.sin(11.0 * a + 9.0 * y)) in
-  let r = shore(a) + (if off > 0.0 then off * lobes else off) in v(r * Math.cos(a), y, 0.0 - r * Math.sin(a)))
-// The banks it has laid down, in steps, from under the ground up and over into the water.
-let banks = [(4.6, 0.0 - reach), (3.9, 0.02), (3.0, 0.05), (2.92, 0.17), (2.1, 0.20), (2.0, 0.33), (0.9, 0.39), (0.75, 0.47), (0.16, 0.47), (0.0, 0.38), (-0.10, 0.20)]
+  let r = outAt(off, y, a) in v(r * Math.cos(a), y, 0.0 - r * Math.sin(a)))
+// The banks it has laid down: up from under the ground, in steps, and over into the water.
+let skirt = { from: 5.8, low: -0.95 }
+let treads = [(2.92, 0.19), (2.0, 0.33), (0.75, 0.47)]
+let banks = [(6.2, 0.0 - reach), (skirt.from, skirt.low), (2.92, 0.05), (2.92, 0.19), (2.06, 0.20), (2.0, 0.33), (0.85, 0.39), (0.75, 0.47), (0.16, 0.47), (0.0, 0.38), (-0.10, 0.20)]
   |> List.map((e) => let (off, y) = e in shoreAt(off, y))
 // Its floor, falling away to the middle, and its light, deeper the farther in.
 let shades = [v(0.62, 0.95, 0.90), v(0.30, 0.88, 0.95), v(0.10, 0.68, 0.98), v(0.04, 0.46, 0.94), v(0.015, 0.26, 0.76), v(0.005, 0.12, 0.46), v(0.001, 0.03, 0.16)]
@@ -108,7 +111,7 @@ let higher = ripples(pool.water + 0.004, Math.pi / 2.0)
 let slid = (speed: float, tts: float): float => Math.mod(speed * tts, ripple) - ripple / 2.0
 let shine = Cars.capped(false, true, [shoreAt(0.05, pool.water - 0.02), shoreAt(0.04, pool.water + 0.008)]) |> Scene.reflection(c(0.60, 0.88, 1.0), 0.04)
 // Its light in the mist over it: short shafts inside taller.
-let haze = Scene.cylinder() |> Scene.additive(c(0.0012, 0.0055, 0.0085)) |> Scene.instanced([0.3, 0.5, 0.75, 1.0, 1.3, 1.65, 2.05] |> List.map((h) =>
+let haze = Scene.cylinder() |> Scene.additive(c(0.0020, 0.0095, 0.0145)) |> Scene.instanced([0.4, 0.8, 1.3, 1.9] |> List.map((h) =>
   Instance.at(v(0.0, pool.water + h / 2.0, 0.0)) |> Instance.scaleXYZ(2.0 * pool.r - 0.7 * h, h, 2.0 * pool.r - 0.7 * h)))
 
 // On the far side, a swimming pool's ladder over the lip, `ladderAt` its bearing, and
@@ -120,7 +123,7 @@ let byLadder = (parts: List<Parks.Turned>): List<Parks.Turned> => parts |> List.
 let rail = (x: float): List<Vec3.t> => [v(x, 0.10, -0.32), v(x, 1.12, -0.32), v(x, 1.27, -0.24), v(x, 1.33, -0.08), v(x, 1.33, 0.22), v(x, 1.26, 0.38), v(x, 1.12, 0.45), v(x, 0.44, 0.45)]
 let rails = [-0.26, 0.26] |> List.map(rail)
 let ladder = byLadder(List.flatten([rails |> List.concatMap((r) => Rounds.run(0.045, r)), [0.24, 0.50, 0.76] |> List.map((y) => Kit.bar(0.045, v(-0.26, y, -0.32), v(0.26, y, -0.32)))]))
-let treads = byLadder([0.24, 0.50, 0.76] |> List.map((y) => box(0.0, y + 0.012, -0.30, 0.44, 0.022, 0.10)))
+let rungs = byLadder([0.24, 0.50, 0.76] |> List.map((y) => box(0.0, y + 0.012, -0.30, 0.44, 0.022, 0.10)))
 let feet = byLadder([-0.26, 0.26] |> List.map((x) => box(x, 0.46, 0.45, 0.11, 0.025, 0.11)))
 let folds = byLadder([(0.0, 0.40, 0.29), (0.045, 0.385, 0.28), (0.09, 0.39, 0.285)] |> List.map((e) => let (y, w, d) = e in box(0.92, 0.475 + y, 0.42, w, 0.042, d)))
 let stripe = byLadder([box(0.92, 0.607, 0.42, 0.392, 0.004, 0.05), box(0.92, 0.607, 0.50, 0.392, 0.004, 0.02), box(0.92, 0.607, 0.34, 0.392, 0.004, 0.02)])
@@ -135,16 +138,19 @@ let fallen = [stone(0.0, -7.9, 0.25, -7.6, 1.7, 1.1, 1.4, 0.6, 0.2), stone(2.0, 
 let springStill = Scene.group([
   spiresScene(spires), stonesScene(c(0.36, 0.25, 0.19), List.append(fallen, spires |> List.map(capOf))),
   rock(Cars.capped(false, false, banks), c(0.74, 0.62, 0.46), Kit.once), glow,
-  Rounds.drums(steelBright, ladder), Rounds.balls(steelBright, byLadder(rails |> List.concatMap((r) => Rounds.turns(0.045, r)))), Kit.steel(steelBright, feet), Kit.painted(grey(0.10), treads),
+  Rounds.drums(steelBright, ladder), Rounds.balls(steelBright, byLadder(rails |> List.concatMap((r) => Rounds.turns(0.045, r)))), Kit.steel(steelBright, feet), Kit.painted(grey(0.10), rungs),
   Kit.clad(Finishes.turf, c(0.72, 0.70, 0.64), folds), Kit.painted(c(0.10, 0.22, 0.42), stripe),
 ])
 let springLamp = (x: float, z: float, y: float, k: float, range: float): Kit.Lamp => { x: x, y: y, z: z, r: 0.10, g: 0.62, b: 1.0, intensity: k, range: range }
-let treadsUp = [0.19, 0.33, 0.47]
 // What stops you: the water, from the lip in (it's deeper than it looks), the spires and the stones.
 let springSolids = List.flatten([
   Rounds.around(16.0) |> List.map((b) => let r = lip(b) in Parks.turned((r - 1.2) * Math.sin(b), (r - 1.2) * Math.cos(b), 0.0 - reach, 2.4, 2.2, 2.4, b)),
-  Rounds.around(24.0) |> List.concatMap((b) => let r = lip(b) in List.zip(treadsUp, [(2.0, 2.9), (0.8, 2.0), (0.0, 0.8)]) |> List.map((e) => let (span, y) = e in let (from, to) = span in Parks.turned((r + (from + to) / 2.0) * Math.sin(b), (r + (from + to) / 2.0) * Math.cos(b), 0.0 - reach, y, 0.29 * (r + to), to - from, b))),
-  spires |> List.concatMap((s) => [(0.0 - reach, 1.0, 2.2), (1.0, topOf(s), 1.5)] |> List.concatMap((e) => let (y0, y1, w) = e in [0.0, Math.pi / 4.0] |> List.map((a) => Parks.turned(s.x, s.z, y0, y1, 0.84 * w * s.r, 0.84 * w * s.r, a)))),
+  Rounds.around(32.0) |> List.concatMap((b) => let a = b - Math.pi / 2.0 in
+    let (foot, top) = (outAt(skirt.from, skirt.low, a), outAt(2.92, 0.05, a)) in
+    [Kit.ramp(v(0.0, 0.05, 0.0 - top), v(0.0, skirt.low, 0.0 - foot), 0.21 * foot) |> Rounds.set(b + Math.pi, 0.0),
+     ..treads |> List.map((e) => let (off, y) = e in let r = outAt(off, y, a) in Parks.turned(r / 2.0 * Math.sin(b), r / 2.0 * Math.cos(b), 0.0 - reach, y, 0.21 * r, r, b))]),
+  spires |> List.concatMap((s) => [(0.0 - reach, 0.6), (0.6, 1.2), (1.2, 2.4), (2.4, topOf(s))] |> List.concatMap((e) => let (y0, y1) = e in
+    let w = 1.9 * girth(s, (Math.max(0.0, y0) + 0.3) / bed) in [0.0, Math.pi / 4.0] |> List.map((a) => Parks.turned(s.x, s.z, y0, y1, w, w, a)))),
   fallen |> List.map(bulk)])
 let springSize: Kit.Plot = { w: 35.0, d: 35.0 }
 let spring: Kit.Kind = { size: springSize, still: still(springStill), marks: haze,
@@ -175,7 +181,13 @@ let arch = (seed: float, rough: float, x: float, z: float, half: float, high: fl
 let insideN = 17.0
 let inside = List.range(insideN) |> List.map((k) => let t = 1.0 - k / (insideN - 1.0) in arch(200.0 + 17.0 * k, 0.24, midAt(along(t)), along(t), halfAt(t), highAt(t), 0.0))
 let humps = [(-10.3, 2.9, 3.9), (-10.0, 4.3, 4.9), (-8.8, 5.9, 5.3), (-6.6, 7.2, 6.4), (-4.2, 7.6, 5.7), (-1.6, 7.8, 6.6), (1.2, 7.5, 6.0), (3.8, 7.4, 6.9), (6.4, 6.9, 5.9), (8.6, 5.9, 4.6), (10.2, 4.3, 3.0), (11.0, 2.2, 1.0)]
-let outside = humps |> List.indexedMap((k, e) => let (z, half, high) = e in arch(700.0 + 19.0 * k, 0.20, -0.7 * Math.clamp(0.0, 1.0, (z + 10.0) / 4.0), z, half, high, 0.0 - reach))
+let leanAt = (z: float): float => -0.7 * Math.clamp(0.0, 1.0, (z + 10.0) / 4.0)
+let outside = humps |> List.indexedMap((k, e) => let (z, half, high) = e in arch(700.0 + 19.0 * k, 0.20, leanAt(z), z, half, high, 0.0 - reach))
+// Its west and east faces at `z`, about waist high.
+let rockAt = (z: float): (float, float) =>
+  let half = Rounds.pairs(humps) |> List.fold((h, e) => let (p, q) = e in let (z0, h0, _) = p in let (z1, h1, _) = q in
+    if z >= z0 && z <= z1 then h0 + (h1 - h0) * (z - z0) / (z1 - z0) else h, 0.0) in
+  (leanAt(z) - 0.94 * half, leanAt(z) + 0.94 * half)
 let outcrop = Cars.loft(List.append(outside, inside))
 // Stone hanging from its roof, rooted well up in it.
 let spike = Rounds.turned(7.0, [(0.012, -1.0), (0.10, -0.62), (0.20, -0.30), (0.42, 0.0), (0.56, 0.7), (0.62, 1.5)])
@@ -222,11 +234,14 @@ let caveSolids = List.flatten([
   runs |> List.concatMap((e) => let (a, b) = e in sides |> List.map((s) =>
     let wall = (t: float): Vec3.t => v(midAt(along(t)) + s * (0.94 * halfAt(t) + 0.4), 1.3, along(t)) in Parks.beam(wall(a), wall(b), 0.8, 3.4))),
   runs |> List.concatMap((e) => let (a, b) = e in let z = (along(a) + along(b)) / 2.0 in let t = (a + b) / 2.0 in
+    let (w, e) = rockAt(z) in
     let (l, r) = (midAt(z) - halfAt(t) - 0.7, midAt(z) + halfAt(t) + 0.7) in
-    let broad = 6.3 - 2.6 * Math.pow(1.0 - t, 6.0) in
-    [box((l - broad - 0.7) / 2.0, 0.0 - reach, z, Math.max(0.1, l + broad + 0.7), reach + 4.6, along(b) - along(a)), box((r + broad - 0.7) / 2.0, 0.0 - reach, z, Math.max(0.1, broad - 0.7 - r), reach + 4.6, along(b) - along(a)),
+    [box((l + w) / 2.0, 0.0 - reach, z, Math.max(0.1, l - w), reach + 4.2, along(b) - along(a)), box((r + e) / 2.0, 0.0 - reach, z, Math.max(0.1, e - r), reach + 4.2, along(b) - along(a)),
      box(midAt(z), highAt(t) + 0.05, z, 2.0 * halfAt(t) + 1.0, 1.4, along(b) - along(a))]),
-  [box(-0.6, 0.0 - reach, end + 1.3, 11.6, reach + 4.4, 2.6 + 0.3), box(0.0, 0.0 - reach, (mouth + end) / 2.0, 9.6, reach, end - mouth), Kit.ramp(v(0.0, -0.42, -11.9), v(0.0, 0.0, -9.9), 4.2), box(post.x, 0.0, post.z, 0.2, 1.3, 0.5)],
+  sides |> List.map((s) => box(leanAt(mouth) + s * 3.3, 0.0 - reach, mouth - 0.35, 1.5, reach + 3.6, 0.7)),
+  [(end - 0.15, end + 1.5, 4.0), (end + 1.5, end + 2.8, 2.6), (end + 2.8, end + 3.8, 1.2)] |> List.map((e) => let (z0, z1, high) = e in
+    let (w, e) = rockAt((z0 + z1) / 2.0) in box((w + e) / 2.0, 0.0 - reach, (z0 + z1) / 2.0, e - w, reach + high, z1 - z0)),
+  [box(0.0, 0.0 - reach, (mouth + end) / 2.0, 9.6, reach, end - mouth), Kit.ramp(v(0.0, -0.42, -11.9), v(0.0, 0.0, -9.9), 4.2), box(post.x, 0.0, post.z, 0.2, 1.3, 0.5)],
   scree |> List.filter((s) => s.at.y < 2.0) |> List.map(bulk)])
 let cave: Kit.Kind = { size: caveSize, still: still(caveStill), marks: Scene.group([]), moving: (_) => Scene.group([]), solids: caveSolids,
   lights: [{ x: sconce.x - 0.1, y: sconce.y, z: end - 0.75, r: 1.0, g: 0.74, b: 0.42, intensity: 2.0, range: 9.0 }, { x: -2.2, y: 1.5, z: 1.6, r: 1.0, g: 0.62, b: 0.30, intensity: 2.2, range: 9.5 }],
@@ -246,8 +261,8 @@ let piles = [
   ("perched", pile(5.0, 0.22, [stone(1.0, 0.0, 0.25, 0.0, 1.3, 1.3, 1.2, 0.3, 0.0), stone(0.0, 0.15, 1.72, 0.05, 3.3, 2.1, 2.7, 0.9, 0.07)])),
   ("stack", pile(4.0, 0.22, [stone(0.0, 0.0, 0.45, 0.0, 2.7, 1.6, 2.4, 0.2, 0.0), stone(1.0, 0.08, 1.58, 0.04, 1.8, 1.05, 1.7, 1.3, 0.04), stone(3.0, -0.05, 2.40, 0.0, 1.15, 0.85, 1.05, 2.0, -0.03), stone(2.0, 0.02, 3.0, 0.0, 0.6, 0.5, 0.55, 0.7, 0.0)])),
   ("table", pile(5.0, 0.22, [stone(3.0, -1.15, 0.7, 0.0, 1.0, 2.7, 1.7, 0.1, 0.0), stone(1.0, 1.15, 0.7, 0.05, 1.0, 2.7, 1.6, 3.0, 0.0), stone(0.0, 0.0, 2.32, 0.0, 4.0, 0.95, 2.5, 0.03, 0.03)])),
-  ("line", pile(8.0, 0.22, [(-3.0, 1.7), (-1.35, 1.3), (-0.05, 1.0), (0.98, 0.74), (1.76, 0.52)] |> List.indexedMap((k, e) => let (x, w) = e in stone(Math.mod(k, 4.0), x, 0.32 * w, 0.0, w, 1.15 * w, 0.95 * w, 1.7 * k, 0.0)))),
-  ("someone", pile(3.0, 0.06, [stone(1.0, 0.0, 0.26, 0.0, 0.66, 0.74, 0.52, 0.2, 0.0), stone(3.0, 0.01, 0.74, 0.0, 0.52, 0.50, 0.42, 1.2, 0.0), stone(0.0, 0.0, 1.14, 0.01, 0.74, 0.46, 0.44, 0.1, 0.0), stone(2.0, 0.0, 1.50, 0.0, 0.32, 0.42, 0.34, 0.6, 0.0)]))]
+  ("line", pile(8.0, 0.22, [(-3.0, 1.7), (-1.35, 1.3), (-0.05, 1.0), (0.98, 0.74), (1.76, 0.52)] |> List.indexedMap((k, e) => let (x, w) = e in stone(Math.mod(k, 4.0), x, 0.26 * w, 0.0, w, 1.15 * w, 0.95 * w, 1.7 * k, 0.0)))),
+  ("someone", pile(3.0, 0.16, [stone(1.0, 0.0, 0.30, 0.0, 0.66, 1.08, 0.52, 0.2, 0.0), stone(3.0, 0.01, 0.84, 0.0, 0.52, 0.50, 0.42, 1.2, 0.0), stone(0.0, 0.0, 1.24, 0.01, 0.74, 0.46, 0.44, 0.1, 0.0), stone(2.0, 0.0, 1.60, 0.0, 0.32, 0.42, 0.34, 0.6, 0.0)]))]
 
 // By the names island.mjs gives them.
 let kinds: List<(string, Kit.Kind)> = [("spring", spring), ("cave", cave)]

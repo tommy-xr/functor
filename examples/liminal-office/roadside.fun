@@ -45,6 +45,6 @@ let formations = placedOf(Geology.kinds, Island.lift, IslandLayout.formations)
 let boulders = placedOf(Geology.piles, Island.lift, IslandLayout.boulders)
 let onIsland = List.flatten([island, scattered, staircases, formations])
 let lone = List.flatten([boulders, formations, staircases, scattered])
-// Those to draw, light and bump into from (x, z): only the sites from farther than `seen`.
+// Those to draw, light and bump into from (x, z): the sites, and of the rest those within `seen`.
 let seen = 300.0
 let nearTo = (x: float, z: float): List<Kit.Placed> => List.append(lone |> List.filter((s) => Math.hypot(s.at.x - x, s.at.z - z) < seen), island)

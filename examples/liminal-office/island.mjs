@@ -853,8 +853,8 @@ const STAIRS = [
   { kind: "climb", level: -13.6, clear: [], drop: 2.6, road: [40, 170], trees: 9, score: (p) => p.y - ringOf(p, 70).reduce((sum, h) => sum + h, 0) / 16 },
 ];
 const FORMATIONS = [
-  { kind: "spring", level: 17.5, flat: 2.0, clear: [[0, -22]], drop: 2.3, road: [35, 200], trees: 4, score: openness },
-  { kind: "cave", level: 12, flat: 1.6, clear: [[0, -16], [0, -20]], drop: 1.8, road: [35, 200], trees: 3, score: openness },
+  { kind: "spring", level: 17.5, flat: 0.8, clear: [[0, -22]], drop: 0.8, road: [35, 200], trees: 4, score: openness },
+  { kind: "cave", level: -8, flat: 0.4, clear: [[0, -16], [0, -20]], drop: 1.8, road: [35, 200], trees: 3, score: openness },
 ];
 // The boulders: `w` their plot's side, and most of them as they'd fall.
 const PILES = { jumble: 7, split: 6, perched: 5, stack: 4, table: 5, line: 8, someone: 3 };
@@ -905,8 +905,8 @@ const placeWild = (props, parks, pylons, roads, smalls) => {
   const stairs = place(STAIRS.map(sized("staircases.fun")), { first: 700000, tries: 20000, gap: 200, clearOf: 45, plots });
   const formations = place(FORMATIONS.map(sized("geology.fun")), { first: 760000, tries: 20000, gap: 200, clearOf: 45, plots: [...plots, ...stairs] });
   // Anywhere open, the highest of a few spots.
-  const boulders = place(BOULDERS.map((kind) => ({ kind, many: true, w: PILES[kind], d: PILES[kind], level: PILES[kind] / 2, flat: 0.5, drop: 0.6, clear: [], road: [14, 160], trees: 5, score: (p) => p.y })),
-    { first: 820000, tries: 300, gap: 70, clearOf: 18, plots: [...plots, ...stairs, ...formations] });
+  const boulders = place(BOULDERS.map((kind) => ({ kind, many: true, w: PILES[kind], d: PILES[kind], level: PILES[kind] / 2, flat: 0.3, drop: 0.3, clear: [], road: [14, 160], trees: 5, score: (p) => p.y })),
+    { first: 820000, tries: 1500, gap: 70, clearOf: 18, plots: [...plots, ...stairs, ...formations] });
   return { stairs, formations, boulders };
 };
 // islandLayout.fun's, back in the terrain's space.

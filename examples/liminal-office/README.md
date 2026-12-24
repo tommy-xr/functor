@@ -612,9 +612,9 @@ the land falls. `J` goes to them after the small buildings.
 `geology.fun` is what the ground itself has done, or somebody has done with it. A
 blue spring, lit from underneath, has laid its banks down in steps inside a ring of
 hoodoos; it has a swimming pool's ladder, and there's a towel by it, folded. A cave
-bends out of sight and ends at a front door, its light on, seven papers on the mat's
-far side; the mailbox is out by the way in, its flag up. And 22 lots of boulders
-stand in the open, big enough to get behind. Most lie as they fell. Some are stacked,
+bends out of sight and ends at a front door, its light on, seven papers beside the
+mat; the mailbox is out by the way in, its flag up. And 22 lots of boulders
+stand in the open, most big enough to get behind. Most lie as they fell. Some are stacked,
 set out by size, or laid across two others, and two are as tall as you.
 
 The terrain can't be cut, so the spring stands on it, its floor under half a metre
