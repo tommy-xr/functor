@@ -985,7 +985,7 @@ impl Session {
         };
         let mut adopt = || -> Result<(), RunError> {
             interp.load_unit_operators(module)?;
-            for def in &module.defs {
+            for def in module.defs.iter().filter(|def| !records.skipped(&def.name)) {
                 let value = match values.remove(&def.name) {
                     Some(value) => value,
                     None => interp.eval(&def.value, &Env::empty())?,
@@ -1355,6 +1355,9 @@ impl Interp<'_> {
     ) -> Result<(), RunError> {
         let total = module.defs.len();
         for (index, def) in module.defs.iter().enumerate() {
+            if planner.records.skipped(&def.name) {
+                continue;
+            }
             let value = match planner.reuse(def) {
                 Some(value) => value,
                 None => {

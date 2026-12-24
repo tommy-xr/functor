@@ -17,6 +17,10 @@
 //! ([`Value::is_reload_safe_snapshot`]) is reused; every other def evaluates
 //! as before. Functions always re-evaluate: a closure points into the module
 //! that built it, and building one again is cheap anyway.
+//!
+//! A load also skips the values nothing in the entry file reaches — a sibling
+//! test module's fixtures, another role's file. They still parse and check, and
+//! `functor test` evaluates them.
 
 use crate::ir::{Def, Expr, ExprKind, Module, Pattern, PatternKind, StringPart};
 use crate::ast::TypeName;
@@ -82,6 +86,8 @@ struct DefRecord {
 pub struct Records {
     units: u64,
     defs: HashMap<String, DefRecord>,
+    /// Values the load didn't evaluate: nothing in the entry reaches them.
+    skipped: HashSet<String>,
 }
 
 const _: () = {
@@ -90,6 +96,11 @@ const _: () = {
 };
 
 impl Records {
+    /// Whether the load left `def` unevaluated.
+    pub fn skipped(&self, def: &str) -> bool {
+        self.skipped.contains(def)
+    }
+
     /// Whether `def`'s last evaluation read project files.
     pub fn read_files(&self, def: &str) -> bool {
         self.defs
@@ -104,6 +115,19 @@ impl Records {
 struct Shape {
     hash: u64,
     refs: Vec<String>,
+}
+
+/// `names` and every def they reach, transitively.
+fn reached<'a>(shapes: &'a HashMap<String, Shape>, names: impl Iterator<Item = &'a str>) -> HashSet<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut work: Vec<&str> = names.collect();
+    while let Some(at) = work.pop() {
+        let Some(shape) = shapes.get(at) else { continue };
+        if seen.insert(at.to_string()) {
+            work.extend(shape.refs.iter().map(String::as_str));
+        }
+    }
+    seen
 }
 
 /// Decides, def by def, whether a load reuses the previous value, and records
@@ -136,6 +160,14 @@ impl<'p> Planner<'p> {
         for shape in shapes.values_mut() {
             shape.refs.extend(unit_refs.iter().cloned());
         }
+        let skipped = match &module.entry_defs {
+            Some(entry) => {
+                let reached = reached(&shapes, entry.iter().chain(&unit_refs).map(String::as_str));
+                let values = module.defs.iter().filter(|def| !matches!(def.value.kind, ExprKind::Lambda { .. }));
+                values.map(|def| &def.name).filter(|name| !reached.contains(*name)).cloned().collect()
+            }
+            None => HashSet::new(),
+        };
         let positions = module
             .defs
             .iter()
@@ -151,6 +183,7 @@ impl<'p> Planner<'p> {
             records: Records {
                 units,
                 defs: HashMap::new(),
+                skipped,
             },
             stats: ReuseStats::default(),
         };
@@ -326,16 +359,7 @@ impl CodeIndex {
     /// `None` if `name` isn't a def.
     pub fn deps_of(&self, name: &str) -> Option<HashSet<String>> {
         self.shapes.get(name)?;
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut work: Vec<&str> = vec![name];
-        work.extend(self.unit_refs.iter().map(String::as_str));
-        while let Some(at) = work.pop() {
-            let Some(shape) = self.shapes.get(at) else { continue };
-            if seen.insert(at.to_string()) {
-                work.extend(shape.refs.iter().map(String::as_str));
-            }
-        }
-        Some(seen)
+        Some(reached(&self.shapes, self.unit_refs.iter().map(String::as_str).chain([name])))
     }
 
     /// A hash of the code calling `name` runs: each dependency's code and

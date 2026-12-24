@@ -90,6 +90,9 @@ pub struct Module {
     /// a branded `+` to the implementation here) and by the interpreter (which
     /// dispatches on a branded operand value).
     pub unit_ops: Vec<UnitOpDef>,
+    /// In a linked project, the entry file's defs: a running game evaluates
+    /// only the values these reach ([`crate::reuse`]).
+    pub entry_defs: Option<Vec<String>>,
 }
 
 /// One lowered `unit <suffix> = <name>` declaration: the suffix, and the

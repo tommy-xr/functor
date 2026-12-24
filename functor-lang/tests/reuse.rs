@@ -360,3 +360,47 @@ unit aa (==) = (x, y) => true\nunit bb (==) = (x, y) => false\nlet result = A(1.
         cold.global("result").map(|v| v.to_string())
     );
 }
+
+/// A game that reads `Level`; `LevelTests` checks it, and nothing reads that.
+fn tested(scale: &str) -> String {
+    format!("let init = Level.width * {scale}\nlet tick = (m, dt, tts) => m + 1.0\n")
+}
+
+#[test]
+fn values_the_entry_cannot_reach_are_not_evaluated() {
+    let mut host = TestHost::default();
+    let level = "let width = 4.0\nlet spare = T.live()\n";
+    let tests = "let fixture = T.live() + Level.width\nlet doubled = () => fixture * 2.0\nexpect fixture > 0.0\n";
+    let game = tested("1.0");
+    let (session, stats) = load(&[("game.fun", &game), ("level.fun", level), ("levelTests.fun", tests)], &mut host, None);
+    assert_eq!(num(&session, "init"), 4.0);
+    assert_eq!(host.live_calls, 0);
+    assert_eq!(all(&stats), (0, 2), "init and Level.width");
+    assert!(session.global("Level.spare").is_none());
+    assert!(session.global("LevelTests.fixture").is_none());
+    assert!(session.global("LevelTests.doubled").is_some(), "functions stay");
+
+    // An edit that starts reading one evaluates it.
+    let game = tested("Level.spare");
+    let (session, _) = load(&[("game.fun", &game), ("level.fun", level), ("levelTests.fun", tests)], &mut host, Some(&session));
+    assert_eq!(host.live_calls, 1);
+    assert_eq!(num(&session, "Level.spare"), 1.0);
+
+    // And adopting that load elsewhere leaves the same ones out.
+    let sources = [("game.fun", &*game), ("level.fun", level), ("levelTests.fun", tests)];
+    let sources = sources.iter().map(|(path, src)| (PathBuf::from(path), src.to_string())).collect();
+    let project = load_sources_with_bundled_modules(sources, &[BundledModule::interface("T", T)]).ok().unwrap();
+    let records = session.records().unwrap().clone();
+    let adopted = Session::load_adopting(&project.module, &mut host, HashMap::new(), records).ok().unwrap();
+    assert_eq!(host.live_calls, 2, "Level.spare alone");
+    assert!(adopted.global("LevelTests.fixture").is_none());
+}
+
+#[test]
+fn a_value_behind_a_function_the_entry_calls_is_evaluated() {
+    let mut host = TestHost::default();
+    let level = "let table = T.live()\nlet at = (k) => table + k\n";
+    let game = "let init = 0.0\nlet tick = (m, dt, tts) => Level.at(m)\n";
+    let (session, _) = load(&[("game.fun", game), ("level.fun", level)], &mut host, None);
+    assert_eq!(num(&session, "Level.table"), 1.0);
+}

@@ -370,7 +370,8 @@ fn evaluate(request: &Request, previous: Option<&Session>) -> (Outcome, Option<S
         if matches!(def.value.kind, ExprKind::Lambda { .. }) {
             continue;
         }
-        let value = session.global(&def.name).expect("a loaded def has a value");
+        // (None: skipped, as nothing in the entry reaches it.)
+        let Some(value) = session.global(&def.name) else { continue };
         match Shareable::from_value(&value) {
             Ok(shared) => {
                 values.insert(def.name.clone(), shared);

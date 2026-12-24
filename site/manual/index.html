@@ -629,9 +629,10 @@ let tick = (model, dt, tts) =&gt;
           <ul>
             <li>
               <strong>Loading is eager and whole-program.</strong> Every sibling
-              <code>.fun</code> loads, typechecks, and evaluates with the project, referenced or
+              <code>.fun</code> loads and typechecks with the project, referenced or
               not — so a broken scratch file beside your game fails the build. Keep scratch files
-              in their own directory.
+              in their own directory. A running game evaluates only the values its entry reaches,
+              so test fixtures cost it nothing.
             </li>
             <li>
               <strong>A file name must be an identifier.</strong> <code>my-notes.fun</code> is

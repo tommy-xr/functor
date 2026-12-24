@@ -593,7 +593,8 @@ snapshots — no GPU, fully agent-verifiable.
       every `.fun` in the entry file's directory IS a module named by its
       capitalized filename stem (`utils.fun` → `Utils`; stems must be
       identifiers); loading is EAGER (whole-program: unreferenced siblings
-      still load, check, and evaluate). Qualified access needs NO import
+      still load and check; a running game skips the values its entry can't
+      reach). Qualified access needs NO import
       (`Utils.clamp(x)`, `Utils.Circle(…)` in expressions AND patterns,
       `Utils.Shape` in annotations, generics included); `open Utils` brings
       a module in unqualified, with collisions (own names, other opens)

@@ -1160,7 +1160,10 @@ allowed (within one file, definitions may still be mutually recursive)",
         expects: Vec::new(),
         units: Vec::new(),
         unit_ops: Vec::new(),
+        entry_defs: None,
     };
+    let is_entry = |name: &str| name == entry || files.iter().any(|f| f.module == name && f.entry_default.is_some());
+    let mut entry_defs = Vec::new();
     let mut by_module: HashMap<String, Module> = files
         .iter()
         .map(|f| f.module.clone())
@@ -1168,6 +1171,9 @@ allowed (within one file, definitions may still be mutually recursive)",
         .collect();
     for name in &order {
         let module = by_module.remove(name).expect("ordered once");
+        if is_entry(name) {
+            entry_defs.extend(module.defs.iter().map(|def| def.name.clone()));
+        }
         merged.types.extend(module.types);
         merged.defs.extend(module.defs);
         merged.signatures.extend(module.signatures);
@@ -1175,6 +1181,7 @@ allowed (within one file, definitions may still be mutually recursive)",
         merged.units.extend(module.units);
         merged.unit_ops.extend(module.unit_ops);
     }
+    merged.entry_defs = Some(entry_defs);
 
     Ok(Project {
         module: merged,
