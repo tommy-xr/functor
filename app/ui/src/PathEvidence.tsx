@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { EvidenceState, Task } from "./generated/protocol";
-import { momentPhrase, pathsNote } from "./paths-model";
+import type { Task } from "./generated/protocol";
+import { LEGEND, momentPhrase, pathsNote, type Shown } from "./paths-model";
 import { evidenceUrl } from "./socket";
-
-export type Shown = Extract<EvidenceState, { kind: "shown" }>;
 
 export const alt = (side: "before" | "after", from: string | null) =>
   `Predicted path ${side} the change${from ? `, from ${from}` : ""}`;
@@ -39,7 +37,7 @@ export function PathCard({ task }: { task: Task }) {
         <img className="paths-faint" src={evidenceUrl(state.before)} alt={alt("before", from)} />
       </button>
       <figcaption className="paths-caption">
-        <span className="paths-legend">Faint: before the change. Bright: after.</span>
+        <span className="paths-legend">{LEGEND}</span>
         <span>Predicted from {from}. The game's two renders, overlaid.</span>
       </figcaption>
       {open && <PathDialog task={task} state={state} onClose={() => setOpen(false)} />}

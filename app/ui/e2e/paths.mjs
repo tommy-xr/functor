@@ -270,10 +270,18 @@ async function compare(page, task) {
   const shape = await pictures.locator("img").evaluate((i) => i.naturalWidth / i.naturalHeight);
   expect(Math.abs(shape - box.width / box.height), "the pictures have the game's shape").toBeLessThan(0.01);
 
-  // Escape, Play and a step each go back to the game.
+  // Escape lets the game go on, wherever the focus is (WebKit gives a clicked button none).
+  await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press("Escape");
   await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Pause" })).toBeVisible();
+  // So do Play and a step, each its own way.
+  await side("After").click();
   await expect(transport.getByRole("button", { name: "Play" })).toBeVisible();
+  await page.waitForTimeout(300);
+  await transport.getByRole("button", { name: "Step one frame forward" }).click();
+  await expect(pictures).toHaveCount(0);
+  await expect(transport.getByRole("button", { name: "Play" }), "a step leaves it paused").toBeVisible();
   await side("Both").click();
   await expect(pictures).toBeVisible();
   // Long enough for a stray clock message to have closed it.
@@ -281,6 +289,13 @@ async function compare(page, task) {
   await expect(pictures).toBeVisible();
   await transport.getByRole("button", { name: "Play" }).click();
   await expect(pictures).toHaveCount(0);
+
+  // Pointing, too, it is out of the way.
+  await page.getByRole("button", { name: "Point", exact: true }).click();
+  await expect(page.getByTestId("point-layer")).toBeVisible();
+  await expect(side("Game")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(side("Game")).toBeVisible();
 
   // Playing, the bar is out of the way.
   await view.click({ position: { x: box.width / 2, y: box.height / 2 } });

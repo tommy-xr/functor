@@ -340,6 +340,11 @@ function LiveGame({
   }, [visible, online, paused, release]);
 
   const pointing = usePointingAt();
+  const banner = (
+    <span className="game-banner" role="status" hidden={pointing?.picking}>
+      {paused ? "Paused" : capture.captured ? `${RELEASE_KEYS} to release` : "Click to play"}
+    </span>
+  );
 
   return (
     <div className="game-stack">
@@ -370,9 +375,7 @@ function LiveGame({
       {pointing && rect && url && transport?.clock && (
         <PointLayer pointing={pointing} debugUrl={debugUrl} rect={rect} frame={paused ? transport.frame : null} online={online} />
       )}
-      <span className="game-banner" role="status" hidden={pointing?.picking}>
-        {paused ? "Paused" : capture.captured ? `${RELEASE_KEYS} to release` : "Click to play"}
-      </span>
+      {!review && banner}
       {review && (
         <ReviewBar
           key={`${review.task.id} ${review.pictures.after}`}
@@ -381,6 +384,7 @@ function LiveGame({
           send={send}
           online={online}
           notice={notice}
+          banner={banner}
         />
       )}
     </div>

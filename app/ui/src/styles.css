@@ -2074,10 +2074,6 @@ blockquote {
   object-fit: contain;
 }
 
-.compare-pictures .paths-faint {
-  opacity: 0.3;
-}
-
 .compare-bar {
   position: relative;
   display: flex;
@@ -2093,6 +2089,18 @@ blockquote {
   pointer-events: auto;
 }
 
+.compare .game-banner {
+  position: static;
+  transform: none;
+}
+
+.compare-title {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .compare-says {
   position: relative;
   margin: 0;
@@ -2105,8 +2113,9 @@ blockquote {
 }
 
 /* Under the pictures, the live game's own controls mean nothing. */
-.game:has(.compare-pictures) :is(.game-banner, .point-button, .point-pins),
-.game-captured .compare {
+.game:has(.compare-pictures) :is(.point-button, .point-pins),
+.game-captured .compare-bar,
+.game:has(.point-layer) .compare {
   visibility: hidden;
 }
 
@@ -2928,15 +2937,22 @@ blockquote {
   width: 100%;
 }
 
+/* A tall game's picture stays in sight, whole. */
 .paths-overlay img {
   display: block;
   width: 100%;
+  max-height: 320px;
   height: auto;
+  object-fit: contain;
 }
 
 .paths-overlay .paths-faint {
   position: absolute;
   inset: 0;
+}
+
+/* The old path, over the new. */
+.paths-faint {
   opacity: 0.3;
 }
 
@@ -5213,23 +5229,23 @@ g.avatar-eyes {
   top: calc(var(--edge) + 56px);
   bottom: auto;
 }
-/* Between the rail or a drawer and the conversation, under the view's buttons. */
+/* Along the top, between the view's buttons (or a drawer) and the
+   conversation: the pictures' middle stays clear. */
 .game-first .compare {
-  padding: calc(var(--edge) + 56px) calc(var(--panel) + 2 * var(--edge)) 0 calc(var(--edge) + var(--rail) + 10px);
+  --from: 184px;
+  padding: var(--edge) calc(var(--panel) + 2 * var(--edge)) 0 var(--from);
 }
 .game-first:has(.panes > .pane) .compare {
-  padding-left: calc(var(--drawer-end) + 10px);
+  --from: calc(var(--drawer-end) + 10px);
 }
 /* No room beside a drawer: the conversation's card has the same buttons. */
 @media (max-width: 960px) {
-  .game-first:has(.panes > .pane) .compare {
+  .game-first:has(.panes > .pane) :is(.compare-bar, .compare-pictures, .compare-says) {
     visibility: hidden;
   }
-}
-.game-first .game:has(.compare) .game-banner {
-  top: calc(var(--edge) + 118px);
-  /* Centred under the bar. */
-  left: calc((100% + var(--rail) + 10px - var(--edge) - var(--panel)) / 2);
+  .game-first:has(.panes > .pane) .game:not(.game-captured) .point-button {
+    visibility: visible;
+  }
 }
 .game-first :is(.agent-bar, .windows-bar) {
   position: absolute;
