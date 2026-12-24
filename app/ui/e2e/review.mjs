@@ -122,6 +122,7 @@ async function off(browser, size) {
     await expect(panel.getByLabel("Model")).toBeHidden();
     await panel.getByText("Advanced").click();
     await expect(panel.getByLabel("Model")).toHaveAttribute("placeholder", "sonnet (default)");
+    await page.waitForTimeout(200); // Eased in.
     await shot(page, `review-settings-${size[0]}`);
     // It shows the core's setting: unchecked once the core has it.
     const on = panel.getByLabel("Review each change separately");
