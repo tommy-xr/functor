@@ -207,10 +207,27 @@ let poolScene: Scene.t =
       [Kit.box(x, 0.30, z, 0.6, 0.05, 1.2), Parks.beam(v(x, 0.33, z + 0.55), v(x, 0.80, z + 0.95), 0.6, 0.05), Kit.box(x, apron, z - 0.45, 0.56, 0.29, 0.04), Kit.box(x, apron, z + 0.45, 0.56, 0.29, 0.04)])),
   ])
 
+// ---- On its walls -------------------------------------------------------------------------
+
+// By each window, conduit along under the floor above, down to a socket for the
+// air conditioner; and in the rooms that stand open, what's in any.
+let outside = Fittings.on(Fittings.facingSouth(-0.15), [Fittings.conduit([(-2.0, 2.66), (2.0, 2.66)]), Fittings.boxed(-0.2, 0.45, 2.66)])
+let within = (r: Room): Fittings.Parts => Fittings.all([
+  Fittings.on(Fittings.facingNorth(0.15), [Fittings.switch(0.2, 1.2), Fittings.thermostat(0.2)]), Fittings.on(Fittings.facingWest(1.9), [Fittings.outlet(2.3, 0.35), Fittings.outlet(3.4, 0.35), Fittings.grille(2.6, 2.2, 0.7, 0.3)]),
+  Fittings.on(Fittings.facingSouth(5.8), [Fittings.outlet(0.70, 0.70)]), Fittings.smoke(0.0, tall - 0.04, 2.6), Fittings.vent(0.3, tall - 0.04, 1.4, 0.4),
+  // Upstairs, down the inside of the door.
+  if r.y == wing.high then Fittings.on(Fittings.facingEast(openDoor.x + 0.026), [Fittings.gashes(-0.8, 1.52, 0.85)]) else Fittings.none])
+let endAt = long / 2.0 + 0.245
+let fittings: Fittings.Parts = Fittings.all([
+  Fittings.all(rooms |> List.map((r) => (if r.isOpen then Fittings.all([outside, within(r)]) else outside) |> Fittings.mapped(List.map((b) => b |> Kit.shift(r.x, r.y, wing.z))))),
+  // On its ends: the power, the meters' grille, the rain.
+  Fittings.on(Fittings.facingEast(endAt), [Fittings.panel(-12.2, 0.9, 5.6), Fittings.panel(-13.1, 0.9, 5.6), Fittings.downpipe(-16.2, wing.high + tall), Fittings.grille(-14.6, 2.0, 0.9, 0.5)]),
+  Fittings.on(Fittings.facingWest(0.0 - endAt), [Fittings.downpipe(16.2, wing.high + tall), Fittings.boxed(12.4, 0.6, 3.0), Fittings.grille(14.6, 2.0, 0.9, 0.5)])])
+
 // ---- The site ------------------------------------------------------------------------------
 
 let still: Model.t = Model.fromScene(Scene.group([
-  wingScene, signScene, poolScene, poleScene, Scene.group(cars |> List.map(Cars.sceneOf)),
+  wingScene, signScene, poolScene, poleScene, Fittings.scene(fittings), Scene.group(cars |> List.map(Cars.sceneOf)),
   Kit.painted(grey(0.62), bays), Kit.concrete(grey(0.62), stops),
 ]))
 // The asphalt, apart so it shines as the street it meets does. Then dark

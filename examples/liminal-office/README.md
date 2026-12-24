@@ -521,11 +521,12 @@ A fall of them shuts the aisle, so the way on is round; from the catwalks you lo
 both bays. The other is empty but for the last crate, stood open under a lamp. Its lid says YOU, and its
 padding is cut to fit.
 
-`fittings.fun` is what's on the walls of the hospital, the school, the hotel and the
-warehouse: outlets, switches, panels, conduit, grilles, ducts. It also has two things that
+`fittings.fun` is what's on the walls of the hospital, the school, the hotel, the
+warehouse, the airport, the poolrooms and the motel: outlets, switches, panels, conduit, grilles, ducts. It also has two things that
 shouldn't be there, used sparingly: boot prints that go up a wall and over
 the ceiling, and gashes. In the hotel the prints have come
-further along the ceiling each time you get to four. `fittings.mjs` makes the print.
+further along the ceiling each time you get to four. In the poolrooms a lamp stands lit
+in the water, plugged in under it. `fittings.mjs` makes the print.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the

@@ -25,7 +25,8 @@ let from = (at: float, middle: float, long: float): float => Math.max(0.0, Math.
 let backed = (solids: List<Parks.Turned>, m: float, b: Parks.Turned): bool => solids |> List.any((s) => s.yaw == 0.0 && s.tilt == 0.0 && from(b.x, s.x, s.w) < m && from(b.y, s.y, s.h) < m && from(b.z, s.z, s.d) < m)
 let plates = (p: Fittings.Parts): List<Parks.Turned> => p.pale |> List.filter((b) => near(b.w, 0.074))
 let grilles = (p: Fittings.Parts): List<Parks.Turned> => p.dark |> List.filter((b) => near(b.d, 0.012) && b.h > 0.25)
-let fitted: List<(Fittings.Parts, List<Parks.Turned>)> = [(Warehouse.fittings, Warehouse.solids), (Hospital.fittings, Hospital.solids), (School.fittings, School.solids), (Hotel.fittings, List.append(Hotel.solids, Hotel.linings))]
+let fitted: List<(Fittings.Parts, List<Parks.Turned>)> = [(Warehouse.fittings, Warehouse.solids), (Hospital.fittings, Hospital.solids), (School.fittings, School.solids), (Hotel.fittings, List.append(Hotel.solids, Hotel.linings)),
+  (Airport.fittings, List.append(Airport.solids, Airport.lining)), (Poolrooms.fittings, List.append(Poolrooms.solids, Poolrooms.liner)), (Motel.fittings, Motel.solids)]
 expect fitted |> List.all((e) => let (p, solids) = e in List.length(plates(p)) > 5.0 && (plates(p) |> List.all((b) => backed(solids, 0.07, b))) && (grilles(p) |> List.all((b) => backed(solids, 0.02, b))))
 // And none is in a door: the hotel's, and down the hospital's hallway, or in its window.
 expect plates(Hotel.fourth) |> List.all((b) => Hotel.doors |> List.all((e) => let (s, x) = e in s * b.z < 0.0 || Math.abs(b.x - x) > 0.62))

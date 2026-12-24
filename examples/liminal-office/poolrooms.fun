@@ -223,11 +223,38 @@ let roofScene: Scene.t = Scene.group([
   Kit.steel(grey(0.72), List.append(roofRail |> List.concatMap((r) => r.bars), shades |> List.map((e) => let (x, z) = e in box(x, top, z, 0.05, 2.5, 0.05)))),
   Kit.covered(parasol, Kit.paintTexture, 3.0, c(0.80, 0.74, 0.62), shades |> List.map((e) => let (x, z) = e in at(x, top + 2.05, z)))])
 
+// ---- On its walls --------------------------------------------------------------------------------------------------
+
+// A standard lamp out in the water, on; its flex goes to a socket in the pool's side, under it.
+let lampAt = { x: -8.3, z: -1.2 }
+let socketY = 2.02
+let lampScene: Scene.t = Scene.group([
+  Rounds.drums(c(0.30, 0.22, 0.10), [Kit.bar(0.34, v(lampAt.x, shallow, lampAt.z), v(lampAt.x, shallow + 0.04, lampAt.z)), Kit.bar(0.035, v(lampAt.x, shallow, lampAt.z), v(lampAt.x, 3.24, lampAt.z))]),
+  Rounds.turned(12.0, [(0.24, 0.0), (0.15, 0.30)]) |> Scene.emissive(c(1.0, 0.76, 0.42)) |> Scene.translate(v(lampAt.x, 3.10, lampAt.z)),
+  Kit.painted(grey(0.03), Rounds.run(0.014, [v(lampAt.x, shallow + 0.02, lampAt.z), v(-9.0, shallow + 0.02, -1.5), v(-9.7, shallow + 0.02, -1.25), v(-9.86, socketY, -1.2)]) |> List.append([box(-9.875, socketY - 0.02, -1.2, 0.05, 0.04, 0.035)]))])
+let fittings: Fittings.Parts = Fittings.all([
+  Fittings.on(Fittings.facingEast(0.0 - pool.x), [Fittings.outlet(1.2, socketY)]),
+  // The halls' air; a rail either side of the steps down.
+  Fittings.on(Fittings.facingWest(half - 0.04), [Fittings.grille(-6.4, 4.7, 1.2, 0.5), Fittings.grille(5.3, 4.7, 1.2, 0.5), Fittings.outlet(-8.4, deck + 0.4), Fittings.grille(12.0, 7.0, 1.6, 0.6), Fittings.grille(19.0, 7.0, 1.6, 0.6)]),
+  Fittings.on(Fittings.facingEast(0.04 - half), [Fittings.grille(6.4, 4.7, 1.2, 0.5), Fittings.grille(-5.3, 4.7, 1.2, 0.5), Fittings.outlet(8.4, deck + 0.4), Fittings.grille(-12.0, 7.0, 1.6, 0.6), Fittings.grille(-19.0, 7.0, 1.6, 0.6)]),
+  { Fittings.none with round: [(pool.z0, 1.0), (pool.z1, -1.0)] |> List.concatMap((e) => let (z, s) = e in sides |> List.concatMap((x) =>
+      Rounds.pairs([v(1.62 * x, deck, z - 0.40 * s), v(1.62 * x, deck + 0.90, z - 0.40 * s), v(1.62 * x, deck + 0.86, z + 0.20 * s), v(1.62 * x, shallow, z + 1.50 * s)]) |> List.map((e) => let (a, b) = e in Kit.bar(0.045, a, b)))),
+    dark: [(-5.2, -5.0), (5.2, -5.0), (0.0, 4.2), (6.4, 1.2)] |> List.map((e) => let (x, z) = e in box(x, shallow, z, 0.26, 0.006, 0.26)) },
+  // The way in.
+  Fittings.on(Fittings.facingWest(way), [Fittings.switch(-16.5, 1.4), Fittings.extinguisher(-13.3)]), Fittings.on(Fittings.facingEast(0.0 - way), [Fittings.outlet(13.2, 0.55)]), Fittings.vent(0.0, 2.9, -13.1, 0.4),
+  // The bedroom's.
+  Fittings.on(Fittings.facingWest(bed.x - 0.04), [Fittings.outlet(19.4, 0.45)]), Fittings.on(Fittings.facingEast(0.04 - bed.x), [Fittings.thermostat(-19.0)]),
+  Fittings.on(Fittings.facingSouth(bed.z1 - 0.04), [Fittings.outlet(0.62, 0.45)]), Fittings.smoke(0.0, bed.h - 0.02, 19.6),
+  // Outside: its power, what it breathes out, and the rain.
+  Fittings.on(Fittings.facingSouth(front - thick), [Fittings.panel(4.4, 0.9, 3.4), Fittings.grille(-6.0, 3.0, 1.8, 0.9), Fittings.downpipe(11.6, hall.roof), Fittings.downpipe(-11.6, hall.roof)]),
+  Fittings.on(Fittings.facingEast(half + thick), [Fittings.grille(1.0, 3.4, 2.0, 0.9), Fittings.downpipe(-8.4, hall.roof), Fittings.downpipe(-21.6, deepEnd.roof)]),
+  Fittings.on(Fittings.facingWest(0.0 - half - thick), [Fittings.grille(-1.0, 3.4, 2.0, 0.9), Fittings.downpipe(8.4, hall.roof), Fittings.downpipe(21.6, deepEnd.roof)])])
+
 // ---- The site ------------------------------------------------------------------------------------------------------
 
 let still: Model.t = Model.fromScene(Scene.group([
   Kit.clad(Finishes.stucco, c(0.84, 0.85, 0.84), List.append(outer, upper)), tile(0.94, List.flatten([masses, partition, liner])),
-  tile(0.90, List.append(ceilings, [deepLid])), arches, wellScene, floorScene, entryScene, bedScene, roofScene,
+  tile(0.90, List.append(ceilings, [deepLid])), arches, wellScene, floorScene, entryScene, bedScene, roofScene, lampScene, Fittings.scene(fittings),
   Scene.quad() |> Scene.scaleXYZ(1.5, 0.36, 1.0) |> Scene.rotateY(180deg) |> Scene.emissiveTexture(Asset.texture("pool-deep.png")) |> Scene.translate(v(0.0, 4.6, deepEnd.z1 - 0.06))]))
 // Someone wet has walked from the deep end round the hall, as far as the stairs
 // down. Nobody has walked back.

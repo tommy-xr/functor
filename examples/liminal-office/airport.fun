@@ -59,9 +59,10 @@ let mullionsAlong = (z: float, gap: float, half: float, lintel: float): List<Par
 let eave = { z0: hall.z0 - 7.0, z1: hall.z1 + 1.2 }
 let columns = [-18.0, -9.0, 9.0, 18.0] |> List.map((x) => box(x, 0.0, eave.z0 + 1.0, 0.5, hall.h, 0.5))
 let tubes = [-16.0, -10.0, -4.0, 4.0, 10.0, 16.0] |> List.concatMap((x) => List.range(6.0) |> List.map((k) => (noise(5.0 * x + 3.0 * k + 90.0) > 0.25, box(x, hall.h - 0.06, hall.z0 + 2.6 + 3.8 * k, 1.1, 0.05, 1.1))))
+let lining = sides |> List.map((s) => box(s * (hall.x - 0.02), 0.0, mid, 0.04, hall.h, deep))
 let hallScene: Scene.t = Scene.group([
   Kit.clad(Finishes.precast, c(0.60, 0.60, 0.58), sideWalls),
-  Kit.painted(c(0.52, 0.54, 0.54), sides |> List.map((s) => box(s * (hall.x - 0.02), 0.0, mid, 0.04, hall.h, deep))),
+  Kit.painted(c(0.52, 0.54, 0.54), lining),
   Kit.steel(grey(0.32), List.append(mullionsAlong(hall.z0, 0.0, door, 2.6), mullionsAlong(hall.z1, gate.x, gate.half, gate.h))),
   // One roof over it all and the kerb, deep edged.
   Kit.clad(Finishes.fascia, c(0.66, 0.67, 0.66), [box(0.0, hall.h, (eave.z0 + eave.z1) / 2.0, 2.0 * hall.x + 2.4, 1.1, eave.z1 - eave.z0)]),
@@ -334,11 +335,32 @@ let outScene: Scene.t = Scene.group([
   Kit.glowing(c(1.0, 0.06, 0.03), [box(0.0, axis + 5.72, 36.6, 0.14, 0.16, 0.14), box(-13.7, axis - 0.35, 23.2, 0.08, 0.10, 0.18)]), Kit.glowing(c(0.05, 1.0, 0.25), [box(13.7, axis - 0.35, 23.2, 0.08, 0.10, 0.18)]),
 ])
 
+// ---- On its walls ------------------------------------------------------------------------------------------------------------------
+
+let fittings: Fittings.Parts = Fittings.all([
+  // Ducts and a sprinkler main under the roof, between its lamps.
+  Fittings.duct(0.56, hall.h - 0.03, v(-20.6, 5.72, -17.5), v(20.6, 5.72, -17.5)), Fittings.duct(0.56, hall.h - 0.03, v(-20.6, 5.72, -6.1), v(20.6, 5.72, -6.1)),
+  Fittings.sprinklers(hall.h - 0.03, v(-20.6, 6.1, -13.7), v(20.6, 6.1, -13.7)),
+  Fittings.on(Fittings.facingEast(0.04 - hall.x), [Fittings.panel(11.2, 0.9, 5.0), Fittings.conduit([(21.6, 5.0), (-1.7, 5.0)]), Fittings.boxed(19.0, 0.45, 5.0), Fittings.outlet(5.0, 0.35), Fittings.outlet(1.6, 0.35),
+    Fittings.extinguisher(7.6), Fittings.alarm(7.2), Fittings.grille(15.0, 3.6, 1.6, 0.7)]),
+  Fittings.on(Fittings.facingWest(hall.x - 0.04), [Fittings.conduit([(-21.6, 5.0), (1.7, 5.0)]), Fittings.boxed(-20.2, 0.45, 5.0), Fittings.outlet(-6.4, 0.35), Fittings.outlet(-2.0, 0.35),
+    Fittings.switch(-10.4, 1.2), Fittings.switch(-10.6, 1.2), Fittings.extinguisher(-11.6), Fittings.grille(-15.0, 3.6, 1.6, 0.7), Fittings.grille(-4.0, 3.6, 1.6, 0.7)]),
+  // The wall across the hall: the lounge's side, then the desks'.
+  Fittings.on(Fittings.facingNorth(partZ + 0.1), [Fittings.outlet(16.4, 0.35), Fittings.outlet(10.0, 0.35), Fittings.outlet(-9.0, 0.35), Fittings.outlet(-18.0, 0.35), Fittings.extinguisher(3.2), Fittings.alarm(3.6),
+    Fittings.switch(-4.4, 1.2), Fittings.thermostat(-4.8), Fittings.grille(13.0, 2.2, 1.2, 0.45), Fittings.grille(-15.0, 2.2, 1.2, 0.45)]),
+  Fittings.on(Fittings.facingSouth(partZ - 0.1), [Fittings.buttons(9.4, 1.3, wallH), Fittings.boxed(18.6, 0.45, wallH), Fittings.outlet(-7.0, 0.35), Fittings.outlet(-15.0, 0.35)]),
+  // Outside: rain off the roof, and power for the apron.
+  Fittings.on(Fittings.facingEast(hall.x + 0.3), [Fittings.downpipe(-1.4, hall.h), Fittings.downpipe(21.4, hall.h), Fittings.panel(2.2, 0.8, 3.4), Fittings.grille(10.0, 2.6, 2.0, 0.9)]),
+  Fittings.on(Fittings.facingWest(0.0 - hall.x - 0.3), [Fittings.downpipe(1.4, hall.h), Fittings.downpipe(-21.4, hall.h), Fittings.grille(-10.0, 2.6, 2.0, 0.9)])])
+// Boots, up the bridge's end and along its ceiling to the plane: one didn't wait in line.
+let prints = Fittings.climb(Fittings.facingEast(gate.x - wide + 0.05), -13.45, deck, 0.0, deck + tall, 5.6)
+
 // ---- The site ------------------------------------------------------------------------------------------------------------------
 
-let still: Model.t = Model.fromScene(Scene.group([hallScene, checkScene, arrivalScene, secureScene, clockScene, loungeScene, gateScene, planeScene, cabinScene, bridgeScene, outScene,
+let still: Model.t = Model.fromScene(Scene.group([hallScene, checkScene, arrivalScene, secureScene, clockScene, loungeScene, gateScene, planeScene, cabinScene, bridgeScene, outScene, Fittings.scene(fittings),
   Kit.clad(Finishes.tiles, c(0.46, 0.47, 0.46), [box(0.0, 0.0, mid, 2.0 * hall.x, floor, deep)])]))
 let marks: Scene.t = Scene.group([
+  Fittings.prints(prints),
   Kit.concrete(c(0.30, 0.30, 0.31), yard),
   Kit.stains(shade, [Kit.laid(0.0, apron + 0.012, 23.0, 5.0, 34.0, 0.0), Kit.laid(gate.x, apron + 0.013, 9.0, 3.6, 14.0, 0.0), Cars.shadeAt(apron + 0.009, taxi), ..carts |> List.map((e) => let (x, z) = e in Kit.laid(x, apron + 0.009, z, 2.4, 3.4, 0.0))]),
   Kit.stains(Asset.texture("gas-oil.png"), [Kit.laid(2.6, apron + 0.014, 29.0, 1.8, 2.2, 0.4), Kit.laid(3.6, apron + 0.010, -31.8, 1.3, 1.5, 0.9)]),
