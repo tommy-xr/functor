@@ -446,10 +446,13 @@ async function gameViewGpu(browser) {
       await expect.poll(covered).toBe(true);
       expect(await spread(page, await view.screenshot()), "the held frame's luminance spread").toBeGreaterThan(10);
       answer();
-      await expect(heldFrame).toBeHidden();
+      // Well before one that draws nothing is given up on (5 s).
+      await expect(heldFrame).toBeHidden({ timeout: 2000 });
       await page.unroute("**/stream?*");
     }
-    errors.length = 0; // The stream cut above.
+    // The stream cut above.
+    const cut = errors.findIndex((e) => String(e).includes("ERR_FAILED"));
+    if (cut >= 0) errors.splice(cut, 1);
     await page.setViewportSize({ width: 1200, height: 760 });
     await fills("after a failed stream");
     if (SHOTS) {
