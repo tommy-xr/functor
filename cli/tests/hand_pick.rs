@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-// The controllers look down +Z from the origin. A cube is ahead of each
-// emulated hand, a sphere above.
+// The controllers look down +Z from the origin, so their right is -X. A cube is
+// ahead of each emulated hand, a sphere above, a billboard below.
 const GAME: &str = r#"
 let init = 0.0
 let tick = (model, dt: float, tts: float) => model
@@ -20,7 +20,8 @@ let draw = (model, tts: float) =>
     Scene.group([
       Scene.cube() |> at(0.6, 0.0),
       Scene.cube() |> at(-0.6, 0.0),
-      Scene.sphere() |> at(0.0, 3.0)]))
+      Scene.sphere() |> at(0.0, 3.0),
+      Scene.billboard() |> at(0.0, -3.0)]))
 "#;
 
 /// The runtime, killed (and its project removed) on drop.
@@ -92,13 +93,28 @@ Content-Length: {}\r\n\r\n{body}",
         Err(body.to_string())
     }
 
-    /// The `draw` line `hand` points at; null for nothing.
-    fn line(&self, hand: &str) -> Result<Value, String> {
+    /// Aim an injected right controller from `(x, y)`, with the head turned `head`.
+    fn aim(&self, x: f32, y: f32, head: [f32; 4]) {
+        let right = json!({ "aim": { "position": [x, y, 0.0] } });
+        let xr = json!({ "type": "xr", "head": { "orientation": head }, "right": right });
+        self.post("/input", xr).unwrap();
+    }
+
+    /// The `draw` line `hand` points at; `None` for nothing.
+    fn line(&self, hand: &str) -> Result<Option<u64>, String> {
         let pick = self.post("/pick", json!({ "hand": hand }))?;
         let pick: Value = serde_json::from_str(&pick).unwrap();
-        Ok(pick["source"]["hit"]["source"]["line"].clone())
+        let hit = &pick["source"]["hit"];
+        assert_eq!(pick["hit"].is_null(), hit.is_null(), "{pick:#}");
+        Ok((!hit.is_null()).then(|| hit["source"]["line"].as_u64().unwrap()))
     }
 }
+
+const AHEAD: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+const LEFT_CUBE: u64 = 9;
+const RIGHT_CUBE: u64 = 10;
+const SPHERE: u64 = 11;
+const BILLBOARD: u64 = 12;
 
 #[test]
 fn an_injected_controller_picks_the_line_it_points_at() {
@@ -106,22 +122,31 @@ fn an_injected_controller_picks_the_line_it_points_at() {
     let refused = game.line("right").unwrap_err();
     assert!(refused.contains("--emulate-xr") && refused.contains("/input"), "{refused}");
 
-    let aim = |x: f32, y: f32| {
-        let right = json!({ "aim": { "position": [x, y, 0.0] } });
-        game.post("/input", json!({ "type": "xr", "right": right })).unwrap();
-        game.line("right").unwrap()
-    };
-    assert_eq!(aim(0.0, 3.0), 11);
-    assert_eq!(aim(0.0, 20.0), Value::Null);
-    let left = aim(0.6, 0.0);
-    let right = aim(-0.6, 0.0);
-    assert!(left != right && [&left, &right].iter().all(|l| [json!(9), json!(10)].contains(l)));
+    // A billboard faces the view, which has no head here: turning that 90° leaves
+    // the billboard facing the controller.
+    let quarter_turn = [0.0, 0.70710677, 0.0, 0.70710677];
+    for (x, y, head, line) in [
+        (-0.6, 0.0, AHEAD, Some(LEFT_CUBE)),
+        (0.6, 0.0, AHEAD, Some(RIGHT_CUBE)),
+        (0.0, 3.0, AHEAD, Some(SPHERE)),
+        (0.0, -3.0, quarter_turn, Some(BILLBOARD)),
+        (0.0, 20.0, AHEAD, None),
+    ] {
+        game.aim(x, y, head);
+        assert_eq!(game.line("right").unwrap(), line, "from {x}, {y}");
+    }
     assert!(game.line("left").unwrap_err().contains("left"));
 }
 
 #[test]
-fn emulated_controllers_both_pick() {
+fn emulated_controllers_both_pick_until_one_is_injected() {
     let game = Session::launch("hand-pick-emulated", &["--emulate-xr"]);
-    let (left, right) = (game.line("left").unwrap(), game.line("right").unwrap());
-    assert!(left != right && [&left, &right].iter().all(|l| [json!(9), json!(10)].contains(l)));
+    let both = || (game.line("left").unwrap(), game.line("right").unwrap());
+    assert_eq!(both(), (Some(LEFT_CUBE), Some(RIGHT_CUBE)));
+
+    game.aim(0.0, 3.0, AHEAD);
+    assert_eq!(game.line("right").unwrap(), Some(SPHERE));
+    assert!(game.line("left").is_err());
+    game.post("/input", json!({ "type": "xr_clear" })).unwrap();
+    assert_eq!(both(), (Some(LEFT_CUBE), Some(RIGHT_CUBE)));
 }

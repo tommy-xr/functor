@@ -924,7 +924,7 @@ fn triangle(o: Vector3<f64>, d: Vector3<f64>, [a, b, c]: [Vector3<f64>; 3]) -> O
 pub enum Pointer {
     /// A surface point: top-left origin, `size` in the same units.
     Screen { at: (f32, f32), size: (f32, f32) },
-    /// A headset's controller: its `aim` and the `head`, relative to the
+    /// A controller: its `aim` and the `head`, relative to the
     /// reference the frame was rendered with. `Input.snapshot`'s are, unless
     /// that reference moved since the sample. A hand or tool
     /// the game draws there can be the `hit`, with the target in `behind`.
@@ -968,7 +968,7 @@ pub struct Drawn {
 }
 
 /// `POST /pick`'s answer: what `pointer` is on in the `drawn` frame of the
-/// running program. `None` before it has drawn.
+/// running program.
 pub fn pick_drawn(
     drawn: Option<&Drawn>,
     module: &Module,
@@ -977,7 +977,7 @@ pub fn pick_drawn(
     sources: Option<&SourceMap>,
     pointer: Pointer,
 ) -> Result<Pick, String> {
-    let (drawn, sources) = drawn.zip(sources).ok_or("the game has not drawn yet")?;
+    let (drawn, sources) = drawn.zip(sources).ok_or("nothing drawn since the last load, reset, seek or rewind")?;
     let args = draw_args(session, draw, drawn.model.clone(), drawn.tts, drawn.alpha);
     let tagged = tagged_frame(module, session, draw, args)
         .map_err(|error| format!("{draw}: {}", error.message))?;

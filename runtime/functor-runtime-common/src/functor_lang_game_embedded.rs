@@ -1818,7 +1818,7 @@ let draw = (m, tts, alpha) =>
         let untracked = Pointer::from_hand(&xr, Hand::Left, false).unwrap_err();
         assert!(untracked.contains("left"));
         let not_drawn = |game: &mut FunctorLangEmbeddedGame| {
-            game.pick_source(right).unwrap_err().contains("not drawn")
+            game.pick_source(right).unwrap_err().contains("nothing drawn")
         };
         assert!(not_drawn(&mut game));
 

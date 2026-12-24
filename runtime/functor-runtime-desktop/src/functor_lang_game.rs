@@ -3102,6 +3102,60 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A pick replays the drawn model, not the live one, and is refused from a
+    /// reload, reset, seek or rewind until the next draw.
+    #[test]
+    fn a_pick_reads_the_last_draw() {
+        use functor_runtime_common::TrackingPose;
+        // The cube is ahead of the controller only at n = 2.
+        const GAME: &str = "let init = { n: 0.0 }\n\
+             let tick = (m, dt, tts) => { m with n: m.n + 1.0 }\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),\n\
+             Scene.cube() |> Scene.translate(Vec3.make((m.n - 2.0) * 50.0, 0.0, 0.0)))\n";
+        let dir = std::env::temp_dir().join(format!("functor-lang-game-test-{}-pick", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp project dir");
+        let entry = dir.join("game.fun");
+        std::fs::write(&entry, GAME).expect("write game");
+        let mut game = FunctorLangGame::create(entry.to_str().expect("utf-8 path"));
+        let time = FrameTime { tts: 0.0, dts: 0.016 };
+        let pointer = Pointer::Controller {
+            aim: TrackingPose::IDENTITY,
+            head: TrackingPose::IDENTITY,
+            feed_composited: false,
+        };
+        let line = |game: &mut FunctorLangGame| {
+            let source = game.pick_source(pointer)?.source.unwrap();
+            Ok::<_, String>(source["hit"]["source"]["line"].as_u64())
+        };
+        let refused = |game: &mut FunctorLangGame| {
+            assert!(line(game).unwrap_err().contains("nothing drawn"));
+            game.render(FrameTime { tts: 0.0, dts: 0.016 });
+            line(game).unwrap();
+        };
+        refused(&mut game);
+
+        game.tick(time.clone());
+        game.tick(time.clone());
+        game.render(time.clone());
+        game.tick(time.clone());
+        let live = game.state_json();
+        assert_eq!(line(&mut game), Ok(Some(4)));
+        assert_eq!(game.state_json(), live);
+
+        let first = game.recorder.scene_frame_range().expect("recorded frames").0;
+        game.seek_scene_to(first).expect("seeks");
+        refused(&mut game);
+        game.rewind_scene_to(first).expect("rewinds");
+        refused(&mut game);
+        game.reload_source(&GAME.replace("cube", "sphere")).expect("reloads");
+        refused(&mut game);
+        game.reset().expect("resets");
+        refused(&mut game);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A reset starts the running program over: `init`, an empty new
     /// history generation. A broken save on disk doesn't stop it.
     #[test]

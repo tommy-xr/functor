@@ -1778,13 +1778,15 @@ fn service_debug_request(
             ));
         }
         debug_server::DebugRequest::Pick(PickCommand::Hand(PickHand { hand }), resp) => {
-            // `--fixed-time` samples no injected pose, but a pick can use it.
-            let pick = xr_override
-                .as_ref()
-                .or(state_input.xr.as_ref())
-                .ok_or(NO_CONTROLLERS.to_string())
-                .and_then(|xr| Pointer::from_hand(xr, hand, false))
-                .and_then(|pointer| sim.call(move |g| g.pick_source(pointer)));
+            let pick = state_input.xr.ok_or(NO_CONTROLLERS.to_string()).and_then(|mut xr| {
+                // As in `view_camera`: only a floor-locked game's view has the
+                // head, so only its billboards turn to it.
+                if !sim.caps().xr_floor_locked {
+                    xr.head = None;
+                }
+                let pointer = Pointer::from_hand(&xr, hand, false)?;
+                sim.call(move |g| g.pick_source(pointer))
+            });
             let _ = resp.send(pick);
         }
         // The windowed loop answers this itself (it holds the window).
