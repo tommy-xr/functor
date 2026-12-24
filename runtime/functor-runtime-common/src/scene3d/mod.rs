@@ -179,6 +179,8 @@ pub struct SceneContext {
     skybox_program: RefCell<Option<(ShaderProgram, SkyboxUniforms)>>,
     // `Frame.withSkyGradient`'s program, built lazily like the skybox's.
     sky_gradient_program: RefCell<Option<(ShaderProgram, SkyGradientUniforms)>>,
+    // `Frame.withPortal`'s openings; created on first use.
+    portal_mask: std::cell::OnceCell<crate::portal::PortalMask>,
     // The emulated passthrough room's program, built lazily like the skybox's.
     passthrough_room_program: RefCell<Option<(ShaderProgram, RoomUniforms)>>,
     // `Frame.withSurfaceGrid`'s fullscreen program, built lazily likewise.
@@ -978,6 +980,7 @@ impl SceneContext {
             skyboxes: RefCell::new(HashMap::new()),
             skybox_program: RefCell::new(None),
             sky_gradient_program: RefCell::new(None),
+            portal_mask: std::cell::OnceCell::new(),
             passthrough_room_program: RefCell::new(None),
             surface_grid_program: RefCell::new(None),
             room_occlusion_program: RefCell::new(None),
@@ -2561,6 +2564,15 @@ skybox disabled for this set",
             gl.depth_mask(true);
             gl.depth_func(glow::LESS);
         }
+    }
+
+    pub(crate) fn portal_mask(
+        &self,
+        gl: &glow::Context,
+        shader_version: &str,
+    ) -> &crate::portal::PortalMask {
+        self.portal_mask
+            .get_or_init(|| crate::portal::PortalMask::new(gl, shader_version))
     }
 
     /// Draw the stand-in room behind a passthrough frame that has no real feed

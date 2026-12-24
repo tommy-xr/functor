@@ -1495,6 +1495,7 @@ mod tests {
                 }]),
             }],
             web_pages: vec![],
+            portals: vec![],
             fog: Some(crate::fog::Fog::linear(4.0, 30.0, 0.5, 0.6, 0.7)),
             skybox: Some(crate::skybox::SkyboxDescription::new(
                 "px.jpg", "nx.jpg", "py.jpg", "ny.jpg", "pz.jpg", "nz.jpg",

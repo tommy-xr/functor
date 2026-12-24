@@ -129,6 +129,7 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         render_targets,
         ui_targets,
         web_pages,
+        portals,
         fog,
         skybox,
         clear_color,
@@ -152,6 +153,7 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         && *render_targets == b.render_targets
         && *ui_targets == b.ui_targets
         && *web_pages == b.web_pages
+        && *portals == b.portals
         && *fog == b.fog
         && *skybox == b.skybox
         && *clear_color == b.clear_color
@@ -199,7 +201,7 @@ impl RenderTargetBuffers {
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth_rbo));
             gl.renderbuffer_storage(
                 glow::RENDERBUFFER,
-                glow::DEPTH_COMPONENT24,
+                glow::DEPTH24_STENCIL8,
                 width as i32,
                 height as i32,
             );
@@ -253,7 +255,7 @@ impl RenderTargetBuffers {
                 );
                 gl.framebuffer_renderbuffer(
                     glow::FRAMEBUFFER,
-                    glow::DEPTH_ATTACHMENT,
+                    glow::DEPTH_STENCIL_ATTACHMENT,
                     glow::RENDERBUFFER,
                     Some(depth_rbo),
                 );
