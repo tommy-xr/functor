@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useEscape } from "./menu";
 import type { AppState, ClientMsg, View as TabView } from "./generated/protocol";
 import { AssetsPane } from "./AssetsPane";
 import { ScenesPane } from "./ScenesPane";
@@ -50,6 +51,7 @@ export function App() {
   const wide = useWide();
   const overGame = wide && homePane(state?.active ? state.layouts[state.active] : null) !== null;
   const view = chosenView ?? (state && !overGame ? "explorer" : null);
+  useEscape(overGame && chosenView !== null, () => setView(null));
   const online = conn === "open" && state !== null;
   // The chat's current task (`null`: a new one) is the core's, per project,
   // so the dock, the Tasks pane and every window agree. Until the core has

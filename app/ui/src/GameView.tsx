@@ -8,9 +8,11 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import type { AppState, Device, GameInput, Mirror, MouseButton, Pointer } from "./generated/protocol";
 import { Held, keyDown, LockedCursor, wireKey } from "./game-input";
 import {
+  coverRect,
   fitRect,
   gameSize,
   headsetNote,
@@ -31,6 +33,7 @@ import {
 import { Icon } from "./Icon";
 import { placementOf } from "./layout-model";
 import { toCompare } from "./paths-model";
+import { useEscape } from "./menu";
 import { pick, usePointingAt, type Pointing } from "./pointing";
 import { ReviewBar } from "./ReviewBar";
 import type { Notice, Send } from "./socket";
@@ -322,16 +325,29 @@ function LiveGame({
   const settled = useGameSize(debugUrl, request, noGpu || compact, surface);
   const url = !noGpu && visible && settled ? streamUrl(debugUrl, streamSize(settled.box, dpr)) : null;
 
+  const held = useRef<HTMLCanvasElement>(null);
+
   // `src` is set here rather than rendered, so the old stream's request is
-  // aborted (by removing `src`) before a new one opens, and on unmount.
+  // aborted (by removing `src`) before a new one opens, and on unmount. The
+  // last frame is held in its place until the new stream's first.
   useEffect(() => {
     const el = img.current!;
     if (!url) return;
     el.src = url;
-    return () => el.removeAttribute("src");
+    return () => {
+      const { naturalWidth: w, naturalHeight: h } = el;
+      if (w && held.current) {
+        Object.assign(held.current, { width: w, height: h, hidden: false });
+        held.current.getContext("2d")!.drawImage(el, 0, 0);
+      }
+      el.removeAttribute("src");
+    };
   }, [url]);
 
-  const rect = box && frame ? fitRect(box, frame, box) : null;
+  // Until the game has taken the view's new shape, its old picture covers the
+  // view: cropped, not a small one jumping about on black.
+  const reshaping = !compact && box !== null && settled !== null && settled.box !== box;
+  const rect = box && frame ? (reshaping ? coverRect(box, frame) : fitRect(box, frame, box)) : null;
   const capture = useCapture(send, area, rect ?? (box && { x: 0, y: 0, ...box }), settled?.size ?? surface, pointer, paused);
   const { release } = capture;
   // Offline or paused, input would be dropped or ignored, so the view lets go of it.
@@ -361,6 +377,7 @@ function LiveGame({
           <p>Frames need a GPU session</p>
         </div>
       )}
+      <canvas ref={held} className="game-held" hidden aria-hidden="true" />
       <img
         ref={img}
         alt=""
@@ -370,6 +387,7 @@ function LiveGame({
         onLoad={(e) => {
           const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
           setFrame((f) => (f?.w === w && f.h === h ? f : { w, h }));
+          held.current!.hidden = true;
         }}
       />
       {pointing?.start && rect && url && transport?.clock && (
@@ -425,13 +443,8 @@ function PointLayer({
   const [problem, setProblem] = useState<string | null>(null);
   // Out of view, nothing here could end it.
   useEffect(() => cancel, [cancel]);
-  useEffect(() => {
-    setProblem(null);
-    if (!picking) return;
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && cancel();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [picking, cancel]);
+  useEffect(() => setProblem(null), [picking]);
+  useEscape(picking, cancel);
   // The one pick being answered; cancelling drops it.
   const asked = useRef<object | null>(null);
   useEffect(() => () => void (asked.current = null), [picking]);
@@ -730,7 +743,8 @@ function useBoxSize(el: RefObject<HTMLElement | null>): Size | null {
     if (!target) return;
     const observer = new ResizeObserver(([entry]) => {
       const { width: w, height: h } = entry!.contentRect;
-      setSize((s) => (s?.w === w && s.h === h ? s : { w, h }));
+      // Before this frame is painted, or the picture shows a frame at its old place.
+      flushSync(() => setSize((s) => (s?.w === w && s.h === h ? s : { w, h })));
     });
     observer.observe(target);
     return () => observer.disconnect();

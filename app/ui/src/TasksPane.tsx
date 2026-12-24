@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEscape } from "./menu";
 import type { AppState, Item, Task } from "./generated/protocol";
 import { AgentStrip } from "./AgentCard";
 import { TaskBadge } from "./DiffView";
@@ -34,7 +35,10 @@ export function RenameInput({ label, value, maxLength, className = "", onRename,
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
       onKeyDown={(e) => {
-        if (e.key === "Escape") cancel.current = true;
+        if (e.key === "Escape") {
+          cancel.current = true;
+          e.preventDefault();
+        }
         if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
       }}
       onBlur={(e) => {
@@ -237,6 +241,7 @@ function TaskRow({
 }) {
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  useEscape(confirming, () => setConfirming(false));
   // A refusal that arrives after this row's delete was sent shows under it.
   const [since, setSince] = useState(Infinity);
   const main = useRef<HTMLButtonElement>(null);

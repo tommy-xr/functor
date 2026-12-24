@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useEscape } from "./menu";
 import type { AppState, Attached, Device, Devices, MicSetting, PairRequest } from "./generated/protocol";
 import type { Send } from "./socket";
 import { Icon } from "./Icon";
@@ -196,6 +197,7 @@ function RequestCard({ request: r, now, online, send }: { request: PairRequest; 
  */
 function CablePair({ cable: a, online, send }: { cable: Attached; online: boolean; send: Send }) {
   const [confirming, setConfirming] = useState(false);
+  useEscape(confirming, () => setConfirming(false));
   const held = pairedWith(a);
   const other = held?.with === "other" ? held.name : null;
   const pair = (replace: boolean) => {
@@ -278,6 +280,7 @@ function DeviceCard({
   send: Send;
 }) {
   const [confirming, setConfirming] = useState(false);
+  useEscape(confirming, () => setConfirming(false));
   const word = d.state.state;
   const fix = fixFor(d, cable);
   const rows: [string, string][] =

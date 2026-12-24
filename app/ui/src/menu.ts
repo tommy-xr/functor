@@ -9,6 +9,30 @@ export function tabTarget(key: string, i: number, n: number): number | null {
     : null;
 }
 
+/** What Escape closes, the last opened first. */
+const closers: { close: () => void }[] = [];
+
+window.addEventListener("keydown", (e) => {
+  const top = closers.at(-1);
+  // A menu, a captured game and a dialog take their own; a search with text clears first.
+  if (e.key !== "Escape" || e.defaultPrevented || !top || document.querySelector("dialog[open], [aria-modal=true]")) return;
+  if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
+  e.preventDefault();
+  top.close();
+});
+
+/** While `open`, Escape calls `close`, wherever the focus is (WebKit doesn't focus a clicked button). */
+export function useEscape(open: boolean, close: () => void) {
+  const live = useRef(close);
+  live.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const mine = { close: () => live.current() };
+    closers.push(mine);
+    return () => void closers.splice(closers.indexOf(mine), 1);
+  }, [open]);
+}
+
 /** Space kept between a menu and the window's edges, in px. */
 const MARGIN = 8;
 

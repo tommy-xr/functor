@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fitRect, gameSize, headsetChoices, headsetNote, mirrorCamera, mirrorProblem, mirrorRate, pinX, runOnChoices, runOnMessages, sessionPill, streamSize, streamUrl, toSurface } from "./game-view.ts";
+import { coverRect, fitRect, gameSize, headsetChoices, headsetNote, mirrorCamera, mirrorProblem, mirrorRate, pinX, runOnChoices, runOnMessages, sessionPill, streamSize, streamUrl, toSurface } from "./game-view.ts";
 import type { MirrorStats } from "./game-view.ts";
 import type { AppState, Device, Session, Transport } from "./generated/protocol";
 
@@ -215,4 +215,8 @@ test("the mirror says its rate while frames come, and why when they do not", () 
   assert.equal(mirrorRate(tooBig), null);
   assert.match(mirrorProblem(running, tooBig)!, /^No frames from the headset: 413/);
   assert.equal(mirrorProblem({ kind: "failed", reason: "exit status: 1" }, null), "The mirror stopped: exit status: 1");
+});
+
+test("a picture covering a view keeps its shape, cropped and centred", () => {
+  assert.deepEqual(coverRect({ w: 400, h: 800 }, { w: 1600, h: 800 }), { x: -600, y: 0, w: 1600, h: 800 });
 });

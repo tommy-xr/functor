@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import type { Task, Transport } from "./generated/protocol";
 import { ReviewActions } from "./DiffView";
 import { alt } from "./PathEvidence";
+import { useEscape } from "./menu";
 import { LEGEND, momentPhrase, type Shown } from "./paths-model";
 import type { Pointing } from "./pointing";
 import { evidenceUrl, type Notice, type Send } from "./socket";
@@ -65,13 +66,7 @@ export function ReviewBar({
     setChosen(to);
     if (looking !== (to !== "game")) compare(!looking);
   };
-  // On the window: WebKit doesn't focus a clicked button. An open dialog or menu takes its own.
-  useEffect(() => {
-    if (!looking) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && close();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [looking]);
+  useEscape(looking, close);
   // Where the layout has no room for the bar, there would be no way back.
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -83,14 +78,17 @@ export function ReviewBar({
   return (
     // The view under this starts play on a press.
     <div className="compare" data-testid="review-bar" onMouseDown={(e: MouseEvent) => e.stopPropagation()}>
-      {looking && (
-        <div className="compare-pictures" data-testid="compare-pictures">
-          {side !== "before" && <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} />}
-          {side !== "after" && (
-            <img className={side === "both" ? "paths-faint" : undefined} src={evidenceUrl(pictures.before)} alt={alt("before", from)} />
-          )}
-        </div>
-      )}
+      {/* Kept loaded and decoded, so a side shows at once, never black. */}
+      <div className="compare-pictures" data-testid="compare-pictures" hidden={!looking}>
+        <img src={evidenceUrl(pictures.after)} alt={alt("after", from)} decoding="sync" hidden={side === "before"} />
+        <img
+          className={side === "both" ? "paths-faint" : undefined}
+          src={evidenceUrl(pictures.before)}
+          alt={alt("before", from)}
+          decoding="sync"
+          hidden={side === "after"}
+        />
+      </div>
       <div
         ref={bar}
         className="compare-bar"
