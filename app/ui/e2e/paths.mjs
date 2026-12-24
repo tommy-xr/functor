@@ -267,7 +267,7 @@ async function run(browser, fixture, prepare = () => {}, idle = 0) {
   expect(after.clock.paused, "the user's clock is paused").toBe(true);
   expect(after.log, "the user's recorded inputs").toEqual(before.log);
   expect(errors, "console errors").toEqual([]);
-  return { server, page, task: task(), took };
+  return { server, page, app, task: task(), took };
 }
 
 /**
@@ -460,6 +460,83 @@ async function compare(page, task) {
   await expect(page.locator(".chat").getByTestId("review-card")).toHaveCount(0);
 }
 
+/**
+ * The change played against the code before it: two games from the moment,
+ * given the same input on the same steps, over the user's own, which waits.
+ */
+async function versions(page, app) {
+  const bar = page.getByTestId("review-bar");
+  const view = page.getByTestId("versions");
+  const controls = page.getByRole("group", { name: "Both versions" });
+  const transport = page.getByRole("group", { name: "Transport" });
+  const own = app.state.session.status.debug_url;
+  const get = async (url, path) => (await fetch(`${url}${path}`)).json();
+  const both = (path) => Promise.all([app.state.compare.state.before, app.state.compare.state.after].map((url) => get(url, path)));
+  const started = async () => {
+    await expect(view).toHaveClass(/shown/, { timeout: 30_000 });
+    await expect(controls.getByRole("button", { name: "Pause both" })).toBeEnabled();
+  };
+  const before = await clock(own);
+
+  await bar.getByRole("button", { name: "Play both" }).click();
+  await expect(bar.getByRole("button", { name: "Play both" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => app.state.compare?.state.kind).toBe("running");
+  const urlB = app.state.compare.state.before;
+  const tr = []; const iv = setInterval(async () => { try { const s = await get(urlB, "/state"); tr.push([s.frame, s.model.x, s.model.rightHeld, s.errors?.last?.[0]?.message]); } catch {} }, 40);
+  setTimeout(() => { clearInterval(iv); console.log("TR", JSON.stringify(tr)); }, 1500);
+  await started();
+  await expect(transport).toBeHidden();
+  // Right and a jump, stopped in the air: the new one is higher.
+  await view.click({ position: { x: 300, y: 500 } });
+  await expect(bar.getByRole("button", { name: "Keep change" })).toBeHidden();
+  await page.keyboard.down("ArrowRight");
+  await page.waitForTimeout(150);
+  await page.keyboard.down("ArrowUp");
+  await page.waitForTimeout(200);
+  await shot(page, "versions-playing-1440");
+  await page.keyboard.press("Meta+Escape");
+  await controls.getByRole("button", { name: "Pause both" }).click();
+  await expect(controls.getByRole("button", { name: "Play both" })).toBeVisible();
+  await page.waitForTimeout(200);
+  const [old, now] = await both("/state");
+  console.log("TR", JSON.stringify(tr)); console.log("DBG", JSON.stringify([old.model, now.model, old.frame, old.input.held_keys]), JSON.stringify((await both("/input-log")).map((l) => l.steps.filter((s) => s.events.length).map((s) => [s.frame, s.events]))));
+  expect(old.frame, "on the same step").toBe(now.frame);
+  expect(old.frame, "played on").toBeGreaterThan(5 + 15);
+  expect(now.model.y, "the change shows").toBeGreaterThan(old.model.y);
+  await shot(page, "versions-paused-1440");
+  const inputs = (log) => log.steps.map((s) => [s.frame, s.events]);
+  const [oldLog, newLog] = await both("/input-log");
+  expect(inputs(oldLog), "the same input on every step").toEqual(inputs(newLog));
+  expect(inputs(oldLog).filter(([f, e]) => f > 5 && e.length).length, "what was typed reached them").toBeGreaterThanOrEqual(2);
+
+  // The line, by keyboard and by hand.
+  const line = view.getByRole("slider");
+  await line.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(line).toHaveAttribute("aria-valuenow", "48");
+  const box = await line.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 250, box.y + 40, { steps: 4 });
+  await page.mouse.up();
+  expect(Number(await line.getAttribute("aria-valuenow"))).toBeGreaterThan(55);
+
+  // Back to the moment, playing.
+  await controls.getByRole("button", { name: "From the start" }).click();
+  await expect.poll(async () => (await both("/state?model=0"))[0].frame).toBeLessThan(old.frame);
+  await expect(controls.getByRole("button", { name: "Pause both" })).toBeVisible();
+
+  // Left, both are gone and the user's game is where it was.
+  const [gone] = [app.state.compare.state.before];
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  await expect(transport).toBeVisible();
+  await expect.poll(() => fetch(`${gone}/state?model=0`).then(() => "up", () => "gone")).toBe("gone");
+  const after = await clock(own);
+  expect([after.frame, after.paused]).toEqual([before.frame, before.paused]);
+}
+
 async function gpu(browser) {
   if (!GPU || !FUNCTOR) {
     console.log("SKIPPED: paths on hidden sessions — set FUNCTOR_APP_GPU=1 and FUNCTOR_BIN to a functor built from this checkout");
@@ -467,7 +544,7 @@ async function gpu(browser) {
   }
   // 8.0 → 16.0: two paths that differ where the new arc clears the gap.
   {
-    const { server, page, task, took } = await run(browser, "paths-jump.jsonl");
+    const { server, page, app, task, took } = await run(browser, "paths-jump.jsonl");
     try {
       expect(task.moment).toEqual({ kind: "taken", frame: 5, steps: 121 });
       expect(task.evidence.state.kind, JSON.stringify(task.evidence.state)).toBe("shown");
@@ -491,6 +568,7 @@ async function gpu(browser) {
       await expect(paths).toBeVisible();
       await expect(paths).toContainText("Predicted from frame 5, replaying the same 121 recorded input steps.");
       await shot(page, "paths-run-1440");
+      await versions(page, app);
       await compare(page, task);
     } finally {
       await page.close();
