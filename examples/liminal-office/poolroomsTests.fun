@@ -56,11 +56,11 @@ expect List.range(120.0) |> List.all((k) => [0.05, 0.07, 0.08, 0.09] |> List.all
 expect Poolrooms.sheets |> List.all((e) =>
   let (x, z) = (Poolrooms.ripple * e.nx / 2.0, Poolrooms.ripple * e.nz / 2.0) in
   x + most < half + Poolrooms.thick && x - most >= e.x1 - 0.001 && e.z - z + most <= e.z0 && e.z + z - most >= e.z1)
-// The float keeps to its aisle: off the piers, and over no step that comes up to it.
+// The float keeps to its aisle: off the piers, the rails and the lamp, and over no step that comes up to it.
 let reach = Poolrooms.tubeSize.ring + Poolrooms.tubeSize.fat
 let tall = Poolrooms.flights |> List.concatMap(Poolrooms.stepsOf) |> List.filter((b) => b.y + b.h / 2.0 > Poolrooms.water - Poolrooms.tubeSize.fat + 0.03)
 expect List.range(450.0) |> List.all((k) =>
   let (x, z) = Poolrooms.tubeAt(1.4 * k) in
-  z + reach < Poolrooms.pool.z1 && Math.abs(x) + reach < Poolrooms.pool.x && (List.append(tall, Poolrooms.piers) |> List.all((p) => Math.abs(x - p.x) > p.w / 2.0 + reach || Math.abs(z - p.z) > p.d / 2.0 + reach)))
+  z + reach < Poolrooms.pool.z1 && Math.abs(x) + reach < Poolrooms.pool.x && (List.flatten([tall, Poolrooms.piers, Poolrooms.inWater]) |> List.all((p) => Math.abs(x - p.x) > p.w / 2.0 + reach || Math.abs(z - p.z) > p.d / 2.0 + reach)))
 // Every wet foot's on the deck.
 expect List.length(Poolrooms.feet) > 40.0 && (Poolrooms.feet |> List.all((f) => Poolrooms.sheets |> List.all((e) => Math.abs(f.x) > e.x1 + 0.1 || f.z < e.z0 - 0.1 || f.z > e.z1 + 0.1)))

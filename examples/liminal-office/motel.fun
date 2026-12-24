@@ -220,9 +220,9 @@ let within = (r: Room): Fittings.Parts => Fittings.all([
 let endAt = long / 2.0 + 0.245
 let fittings: Fittings.Parts = Fittings.all([
   Fittings.all(rooms |> List.map((r) => (if r.isOpen then Fittings.all([outside, within(r)]) else outside) |> Fittings.mapped(List.map((b) => b |> Kit.shift(r.x, r.y, wing.z))))),
-  // On its ends: the power, the meters' grille, the rain.
-  Fittings.on(Fittings.facingEast(endAt), [Fittings.panel(-12.2, 0.9, 5.6), Fittings.panel(-13.1, 0.9, 5.6), Fittings.downpipe(-16.2, wing.high + tall), Fittings.grille(-14.6, 2.0, 0.9, 0.5)]),
-  Fittings.on(Fittings.facingWest(0.0 - endAt), [Fittings.downpipe(16.2, wing.high + tall), Fittings.boxed(12.4, 0.6, 3.0), Fittings.grille(14.6, 2.0, 0.9, 0.5)])])
+  // On its ends: the power, a vent, the rain.
+  Fittings.on(Fittings.facingEast(endAt), [Fittings.panel(-12.2, 0.9, wing.low + tall), Fittings.panel(-13.1, 0.9, wing.low + tall), Fittings.downpipe(-16.58, wing.high + tall), Fittings.grille(-14.6, 2.0, 0.9, 0.5)]),
+  Fittings.on(Fittings.facingWest(0.0 - endAt), [Fittings.downpipe(16.58, wing.high + tall), Fittings.boxed(12.4, 0.6, wing.low + tall), Fittings.grille(14.6, 2.0, 0.9, 0.5)])])
 
 // ---- The site ------------------------------------------------------------------------------
 

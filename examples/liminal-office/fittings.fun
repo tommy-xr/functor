@@ -79,9 +79,10 @@ let duct = (w: float, top: float, a: Vec3.t, b: Vec3.t): Parts =>
     dark: List.range(n) |> List.map((k) => let p = at((k + 0.5) / n) in box(Vec3.x(p), Vec3.y(p) - w / 2.0 - 0.03, Vec3.z(p), 0.34, 0.06, 0.34)) }
 // A sprinkler main, level from `a` to `b`, a head every three metres, hung from `top`.
 let sprinklers = (top: float, a: Vec3.t, b: Vec3.t): Parts =>
-  let n = Math.floor(Vec3.distance(a, b) / 3.0) in
-  { none with can: [Kit.bar(0.09, a, b)], metal: List.range(n) |> List.concatMap((k) => let p = Vec3.lerp(b, (k + 0.5) / n, a) in
-    [box(Vec3.x(p), Vec3.y(p) - 0.20, Vec3.z(p), 0.025, 0.18, 0.025), box(Vec3.x(p), Vec3.y(p) - 0.21, Vec3.z(p), 0.07, 0.01, 0.07), box(Vec3.x(p), Vec3.y(p), Vec3.z(p) + 0.3, 0.03, top - Vec3.y(p), 0.03)]) }
+  let long = Vec3.distance(a, b) in
+  let n = Math.floor(long / 3.0) in
+  { none with can: [Kit.bar(0.09, a, b)], metal: List.range(n) |> List.concatMap((k) => let p = Vec3.lerp(b, (k + 0.5) / n, a) in let strap = Vec3.lerp(b, (k + 0.5) / n + 0.3 / long, a) in
+    [box(Vec3.x(p), Vec3.y(p) - 0.20, Vec3.z(p), 0.025, 0.18, 0.025), box(Vec3.x(p), Vec3.y(p) - 0.21, Vec3.z(p), 0.07, 0.01, 0.07), box(Vec3.x(strap), Vec3.y(strap), Vec3.z(strap), 0.03, top - Vec3.y(strap), 0.03)]) }
 
 // A thermostat; a soap dispenser, its drip tray under it.
 let thermostat = (u: float): Parts => { none with pale: [box(u, 1.44, 0.014, 0.12, 0.085, 0.028)], dark: [box(u, 1.475, 0.029, 0.07, 0.03, 0.003)] }

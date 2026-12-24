@@ -339,18 +339,18 @@ let outScene: Scene.t = Scene.group([
 
 let fittings: Fittings.Parts = Fittings.all([
   // Ducts and a sprinkler main under the roof, between its lamps.
-  Fittings.duct(0.56, hall.h - 0.03, v(-20.6, 5.72, -17.5), v(20.6, 5.72, -17.5)), Fittings.duct(0.56, hall.h - 0.03, v(-20.6, 5.72, -6.1), v(20.6, 5.72, -6.1)),
-  Fittings.sprinklers(hall.h - 0.03, v(-20.6, 6.1, -13.7), v(20.6, 6.1, -13.7)),
+  Fittings.duct(0.56, hall.h - 0.03, v(0.04 - hall.x, 5.72, -17.5), v(hall.x - 0.04, 5.72, -17.5)), Fittings.duct(0.56, hall.h - 0.03, v(0.04 - hall.x, 5.72, -6.1), v(hall.x - 0.04, 5.72, -6.1)),
+  Fittings.sprinklers(hall.h - 0.03, v(0.04 - hall.x, 6.1, -13.7), v(hall.x - 0.04, 6.1, -13.7)),
   Fittings.on(Fittings.facingEast(0.04 - hall.x), [Fittings.panel(11.2, 0.9, 5.0), Fittings.conduit([(21.6, 5.0), (-1.7, 5.0)]), Fittings.boxed(19.0, 0.45, 5.0), Fittings.outlet(5.0, 0.35), Fittings.outlet(1.6, 0.35),
     Fittings.extinguisher(7.6), Fittings.alarm(7.2), Fittings.grille(15.0, 3.6, 1.6, 0.7)]),
   Fittings.on(Fittings.facingWest(hall.x - 0.04), [Fittings.conduit([(-21.6, 5.0), (1.7, 5.0)]), Fittings.boxed(-20.2, 0.45, 5.0), Fittings.outlet(-6.4, 0.35), Fittings.outlet(-2.0, 0.35),
     Fittings.switch(-10.4, 1.2), Fittings.switch(-10.6, 1.2), Fittings.extinguisher(-11.6), Fittings.grille(-15.0, 3.6, 1.6, 0.7), Fittings.grille(-4.0, 3.6, 1.6, 0.7)]),
-  // The wall across the hall: the lounge's side, then the desks'.
+  // The wall across the hall: the lounge's side, then the desks', with what works the belt.
   Fittings.on(Fittings.facingNorth(partZ + 0.1), [Fittings.outlet(16.4, 0.35), Fittings.outlet(10.0, 0.35), Fittings.outlet(-9.0, 0.35), Fittings.outlet(-18.0, 0.35), Fittings.extinguisher(3.2), Fittings.alarm(3.6),
     Fittings.switch(-4.4, 1.2), Fittings.thermostat(-4.8), Fittings.grille(13.0, 2.2, 1.2, 0.45), Fittings.grille(-15.0, 2.2, 1.2, 0.45)]),
   Fittings.on(Fittings.facingSouth(partZ - 0.1), [Fittings.buttons(9.4, 1.3, wallH), Fittings.boxed(18.6, 0.45, wallH), Fittings.outlet(-7.0, 0.35), Fittings.outlet(-15.0, 0.35)]),
   // Outside: rain off the roof, and power for the apron.
-  Fittings.on(Fittings.facingEast(hall.x + 0.3), [Fittings.downpipe(-1.4, hall.h), Fittings.downpipe(21.4, hall.h), Fittings.panel(2.2, 0.8, 3.4), Fittings.grille(10.0, 2.6, 2.0, 0.9)]),
+  Fittings.on(Fittings.facingEast(hall.x + 0.3), [Fittings.downpipe(-1.4, hall.h), Fittings.downpipe(21.4, hall.h), Fittings.panel(2.2, 0.8, hall.h), Fittings.grille(10.0, 2.6, 2.0, 0.9)]),
   Fittings.on(Fittings.facingWest(0.0 - hall.x - 0.3), [Fittings.downpipe(1.4, hall.h), Fittings.downpipe(-21.4, hall.h), Fittings.grille(-10.0, 2.6, 2.0, 0.9)])])
 // Boots, up the bridge's end and along its ceiling to the plane: one didn't wait in line.
 let prints = Fittings.climb(Fittings.facingEast(gate.x - wide + 0.05), -13.45, deck, 0.0, deck + tall, 5.6)

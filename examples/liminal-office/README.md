@@ -522,11 +522,13 @@ both bays. The other is empty but for the last crate, stood open under a lamp. I
 padding is cut to fit.
 
 `fittings.fun` is what's on the walls of the hospital, the school, the hotel, the
-warehouse, the airport, the poolrooms and the motel: outlets, switches, panels, conduit, grilles, ducts. It also has two things that
-shouldn't be there, used sparingly: boot prints that go up a wall and over
-the ceiling, and gashes. In the hotel the prints have come
-further along the ceiling each time you get to four. In the poolrooms a lamp stands lit
-in the water, plugged in under it. `fittings.mjs` makes the print.
+warehouse, the airport, the poolrooms, the motel and (`mallFittings.fun`) the
+mall: outlets, switches, panels, conduit, grilles, ducts. It also has two things
+that shouldn't be there, used sparingly: boot prints that go up a wall and over
+the ceiling, and gashes. In the hotel the prints have come further along the
+ceiling each time you get to four; in the mall they stop over the seat kept for
+you. In the poolrooms a lamp stands lit in the water, plugged in under it.
+`fittings.mjs` makes the print.
 
 `pylons.fun` is no site but a line: pylons, wires and the light that runs down
 them, always into a park's monolith. `island.mjs` marches the island's from the
@@ -872,7 +874,8 @@ bay, and an EXIT at the lower one's east end.
   to you, at the anchor store's dark door, which is named YOU. In each open
   shop one holds out a hand, and the shops are called SKIN, FACES and HANDS.
   Posters say SMILE, STAY and FIT IN; the floor plan by the way in says you
-  are in every room of it. They are not in the bake: one merged model a cell,
+  are in every room of it. They are not in the bake, nor is
+  what's on the walls (`mallFittings.fun`): one merged model a cell,
   lit by a lamp to each place they stand (`Shoppers.lamps`) and one in the
   court. `node examples/liminal-office/shoppers.mjs` draws the signs.
 

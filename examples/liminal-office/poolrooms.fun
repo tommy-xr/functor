@@ -232,13 +232,17 @@ let lampScene: Scene.t = Scene.group([
   Rounds.drums(c(0.30, 0.22, 0.10), [Kit.bar(0.34, v(lampAt.x, shallow, lampAt.z), v(lampAt.x, shallow + 0.04, lampAt.z)), Kit.bar(0.035, v(lampAt.x, shallow, lampAt.z), v(lampAt.x, 3.24, lampAt.z))]),
   Rounds.turned(12.0, [(0.24, 0.0), (0.15, 0.30)]) |> Scene.emissive(c(1.0, 0.76, 0.42)) |> Scene.translate(v(lampAt.x, 3.10, lampAt.z)),
   Kit.painted(grey(0.03), Rounds.run(0.014, [v(lampAt.x, shallow + 0.02, lampAt.z), v(-9.0, shallow + 0.02, -1.5), v(-9.7, shallow + 0.02, -1.25), v(-9.86, socketY, -1.2)]) |> List.append([box(-9.875, socketY - 0.02, -1.2, 0.05, 0.04, 0.035)]))])
+// A rail either side of the steps down from each end, clear of the float.
+let handrails = [(pool.z0, 1.0), (pool.z1, -1.0)] |> List.concatMap((e) => let (z, s) = e in sides |> List.concatMap((x) =>
+  Rounds.run(0.045, [v(1.62 * x, deck, z - 0.40 * s), v(1.62 * x, deck + 0.90, z - 0.40 * s), v(1.62 * x, deck + 0.90, z), v(1.62 * x, deck + 0.43, z + 0.70 * s), v(1.62 * x, shallow, z + 0.70 * s)])))
+// What of these stands in the water, in the float's way: the lamp, the rails' feet.
+let inWater = List.append([box(lampAt.x, shallow, lampAt.z, 0.34, 1.75, 0.34)], [pool.z0 + 0.70, pool.z1 - 0.70] |> List.concatMap((z) => sides |> List.map((x) => box(1.62 * x, shallow, z, 0.05, 1.2, 0.05))))
 let fittings: Fittings.Parts = Fittings.all([
   Fittings.on(Fittings.facingEast(0.0 - pool.x), [Fittings.outlet(1.2, socketY)]),
-  // The halls' air; a rail either side of the steps down.
+  // The halls' air; drains.
   Fittings.on(Fittings.facingWest(half - 0.04), [Fittings.grille(-6.4, 4.7, 1.2, 0.5), Fittings.grille(5.3, 4.7, 1.2, 0.5), Fittings.outlet(-8.4, deck + 0.4), Fittings.grille(12.0, 7.0, 1.6, 0.6), Fittings.grille(19.0, 7.0, 1.6, 0.6)]),
   Fittings.on(Fittings.facingEast(0.04 - half), [Fittings.grille(6.4, 4.7, 1.2, 0.5), Fittings.grille(-5.3, 4.7, 1.2, 0.5), Fittings.outlet(8.4, deck + 0.4), Fittings.grille(-12.0, 7.0, 1.6, 0.6), Fittings.grille(-19.0, 7.0, 1.6, 0.6)]),
-  { Fittings.none with round: [(pool.z0, 1.0), (pool.z1, -1.0)] |> List.concatMap((e) => let (z, s) = e in sides |> List.concatMap((x) =>
-      Rounds.pairs([v(1.62 * x, deck, z - 0.40 * s), v(1.62 * x, deck + 0.90, z - 0.40 * s), v(1.62 * x, deck + 0.86, z + 0.20 * s), v(1.62 * x, shallow, z + 1.50 * s)]) |> List.map((e) => let (a, b) = e in Kit.bar(0.045, a, b)))),
+  { Fittings.none with round: handrails,
     dark: [(-5.2, -5.0), (5.2, -5.0), (0.0, 4.2), (6.4, 1.2)] |> List.map((e) => let (x, z) = e in box(x, shallow, z, 0.26, 0.006, 0.26)) },
   // The way in.
   Fittings.on(Fittings.facingWest(way), [Fittings.switch(-16.5, 1.4), Fittings.extinguisher(-13.3)]), Fittings.on(Fittings.facingEast(0.0 - way), [Fittings.outlet(13.2, 0.55)]), Fittings.vent(0.0, 2.9, -13.1, 0.4),
@@ -246,9 +250,9 @@ let fittings: Fittings.Parts = Fittings.all([
   Fittings.on(Fittings.facingWest(bed.x - 0.04), [Fittings.outlet(19.4, 0.45)]), Fittings.on(Fittings.facingEast(0.04 - bed.x), [Fittings.thermostat(-19.0)]),
   Fittings.on(Fittings.facingSouth(bed.z1 - 0.04), [Fittings.outlet(0.62, 0.45)]), Fittings.smoke(0.0, bed.h - 0.02, 19.6),
   // Outside: its power, what it breathes out, and the rain.
-  Fittings.on(Fittings.facingSouth(front - thick), [Fittings.panel(4.4, 0.9, 3.4), Fittings.grille(-6.0, 3.0, 1.8, 0.9), Fittings.downpipe(11.6, hall.roof), Fittings.downpipe(-11.6, hall.roof)]),
-  Fittings.on(Fittings.facingEast(half + thick), [Fittings.grille(1.0, 3.4, 2.0, 0.9), Fittings.downpipe(-8.4, hall.roof), Fittings.downpipe(-21.6, deepEnd.roof)]),
-  Fittings.on(Fittings.facingWest(0.0 - half - thick), [Fittings.grille(-1.0, 3.4, 2.0, 0.9), Fittings.downpipe(8.4, hall.roof), Fittings.downpipe(21.6, deepEnd.roof)])])
+  Fittings.on(Fittings.facingSouth(front - thick), [Fittings.panel(4.4, 0.9, hall.roof + rail), Fittings.grille(-6.0, 3.0, 1.8, 0.9), Fittings.downpipe(11.6, hall.roof + rail), Fittings.downpipe(-11.6, hall.roof + rail)]),
+  Fittings.on(Fittings.facingEast(half + thick), [Fittings.grille(1.0, 3.4, 2.0, 0.9), Fittings.downpipe(-8.4, deepEnd.roof), Fittings.downpipe(-21.6, deepEnd.roof)]),
+  Fittings.on(Fittings.facingWest(0.0 - half - thick), [Fittings.grille(-1.0, 3.4, 2.0, 0.9), Fittings.downpipe(8.4, deepEnd.roof), Fittings.downpipe(21.6, deepEnd.roof)])])
 
 // ---- The site ------------------------------------------------------------------------------------------------------
 
@@ -308,8 +312,8 @@ let solids: List<Parks.Turned> = List.flatten([
   yard, outer, upper, masses, partition, [deepLid, landing], ceilings, piers, decks, doorway, floors, [carpet], flights |> List.map(rampOf), under(sunward, 10.0), under(down, 5.0),
   // Wells you can walk on, and round the wide one, which you come up through.
   lids |> List.filter((b) => b != lidOver(wide)), brim, roofRail |> List.map((r) => r.solid), loungers |> List.map((l) => Parks.turned(l.x, l.z, top, top + 0.55, 0.7, 1.9, l.yaw)), shades |> List.map((e) => let (x, z) = e in box(x, top, z, 0.12, 2.0, 0.12)),
-  // The bench; the bed.
-  [box(-1.42, 0.0, -15.0, 0.42, 0.47, 2.6), box(0.95, bottom, 21.1, 1.6, 0.6, 2.1), box(-0.24, bottom, 21.92, 0.44, 0.9, 0.40)]])
+  // The rails and the lamp in the water; the bench; the bed.
+  handrails, inWater, [box(-1.42, 0.0, -15.0, 0.42, 0.47, 2.6), box(0.95, bottom, 21.1, 1.6, 0.6, 2.1), box(-0.24, bottom, 21.92, 0.44, 0.9, 0.40)]])
 // All are under its roof: island.mjs keeps them off the grass.
 let indoors = 4.0
 let lights: List<Kit.Lamp> = [

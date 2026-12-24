@@ -12,6 +12,8 @@ expect every(Fittings.on({ x: 5.0, z: 1.0, yaw: Math.pi / 2.0 }, [Fittings.outle
 // Conduit has an elbow at each turn but its ends.
 let bent = Fittings.conduit([(0.0, 1.0), (0.0, 2.0), (1.0, 2.0)])
 expect (bent.metal |> List.any((b) => near(b.x, 0.0) && near(b.y, 2.0) && near(b.w, 0.044))) && not (bent.metal |> List.any((b) => near(b.y, 1.0) && near(b.w, 0.044)))
+// A main's straps are on it, whichever way it runs.
+expect Fittings.sprinklers(3.0, v(0.0, 2.8, 5.0), v(9.0, 2.8, 5.0)).metal |> List.all((b) => near(b.z, 5.0) && b.x > 0.0 && b.x < 9.0)
 // Prints come to the wall, up it, and over: as many as there are paces.
 let paces = (long: float): float => Math.floor(long / Fittings.pace)
 expect List.length(Fittings.climb({ x: 0.0, z: 0.0, yaw: 0.0 }, 0.0, 0.0, 2.0, 3.0, 4.0)) == paces(2.0) + paces(3.0) + paces(4.0)
@@ -34,3 +36,14 @@ let along = Hospital.fittings.pale |> List.filter((b) => Math.abs(Math.abs(b.x) 
 expect List.length(along) > 6.0 && (along |> List.all((b) => List.append([(1.0, Hospital.nurseryDoor), (-1.0, Hospital.wardDoor)], Hospital.shut) |> List.all((e) => let (s, z) = e in s * b.x < 0.0 || Math.abs(b.z - z) > 0.62)))
 // The theatre's stand clear of its tiles, whose face is 3 cm in from the wall.
 expect plates(Hospital.fittings) |> List.filter((b) => b.z > Hospital.theatre.z0 && b.z < Hospital.theatre.z1) |> List.all((b) => Math.abs(b.x) < Hospital.theatre.x - 0.03)
+// In the mall, plates are on its walls and off its shopfronts and doors.
+let mallPlates = MallFittings.held |> List.concatMap((e) => let (cell, p) = e in plates(p) |> List.map((b) => (cell, b)))
+let clearOf = (cell: float, b: Parks.Turned): bool =>
+  let r = MallInterior.inner(cell) in
+  let side = if Math.abs(b.z - r.z0) < 0.07 then Option.Some(Layout.South) else if Math.abs(b.z - r.z1) < 0.07 then Option.Some(Layout.North) else Option.None in
+  match side with
+  | Option.None => false
+  | Option.Some(s) => (MallInterior.fronts |> List.all((f) => f.cell != cell || f.side != s || Math.abs(f.at - b.x) > MallInterior.frontWidth / 2.0 + 0.05)) && (MallInterior.doorsOn(cell, s) |> List.all((d) => Math.abs(d.at - b.x) > d.width / 2.0 + 0.05))
+expect List.length(mallPlates) == 20.0 && (mallPlates |> List.all((e) => let (cell, b) = e in clearOf(cell, b)))
+// The sites are under their weight.
+expect [Airport.still, Poolrooms.still, Motel.still] |> List.all((m) => Model.inspect(m).triangles < 40000.0)
