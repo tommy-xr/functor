@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import type { AppState, Device, GameInput, Mirror, MouseButton, Pointer } from "./generated/protocol";
+import type { AppState, Device, GameInput, Mirror, MouseButton, Pointer, SceneOpening } from "./generated/protocol";
 import { Held, keyDown, LockedCursor, wireKey } from "./game-input";
 import {
   coverRect,
@@ -36,7 +36,7 @@ import { toReview } from "./paths-model";
 import { useEscape } from "./menu";
 import { pick, usePointingAt, type Pointing } from "./pointing";
 import { ReviewBar } from "./ReviewBar";
-import type { Notice, Send } from "./socket";
+import { sceneUrl, type Notice, type Send } from "./socket";
 import { TransportBar, useTransport } from "./TransportBar";
 
 
@@ -58,15 +58,29 @@ const RELEASE_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Esc" : "Me
 /** The Game tab: the session's state in one line, or its live frames. */
 export function GameView({ state, online, send, notice }: { state: AppState | null; online: boolean; send: Send; notice: Notice | null }) {
   const status = state?.session?.status ?? { kind: "stopped" };
+  // The scene this session was started from: its picture shows until the game's own.
+  const from = useRef<SceneOpening | null>(null);
+  const opening = state?.scenes.opening ?? null;
+  if (opening) from.current = opening;
+  const scene = from.current && from.current.session === state?.session?.id ? sceneUrl(from.current.id) : null;
   const layout = state?.active ? state.layouts[state.active] : null;
   if (placementOf(layout) === "headset") {
     const device = state!.devices.list.find((d) => d.id === layout!.game.headset) ?? null;
     return <HeadsetGame state={state!} device={device} online={online} send={send} />;
   }
+  // Replaying to it: input now would change where it lands.
+  if (opening && scene && (status.kind === "starting" || status.kind === "running")) {
+    return (
+      <div className="game" data-testid="game-view">
+        <img className="game-scene" src={scene} alt="" decoding="sync" />
+        <span className="game-banner" role="status">
+          Getting to the scene…
+        </span>
+      </div>
+    );
+  }
   // Shown only in a pane or Mini, so a running session is a hidden one.
   if (status.kind === "running") {
-    // Replaying to it: input now would change where it lands.
-    if (state!.scenes.opening) return <GameMessage text="Getting to the scene…" />;
     const compact = placementOf(layout) === "mini";
     return (
       <LiveGame
@@ -80,6 +94,7 @@ export function GameView({ state, online, send, notice }: { state: AppState | nu
         // Mini has no room for it.
         review={compact ? null : toReview(state!)}
         notice={notice}
+        scene={scene}
       />
     );
   }
@@ -304,6 +319,7 @@ function LiveGame({
   compact,
   review,
   notice,
+  scene,
 }: {
   debugUrl: string;
   surface: [number, number] | null;
@@ -314,6 +330,8 @@ function LiveGame({
   compact: boolean;
   review: ReturnType<typeof toReview>;
   notice: Notice | null;
+  /** The picture to show until the first frame. */
+  scene: string | null;
 }) {
   const { transport, marks } = useTransport();
   const paused = !!transport?.clock && transport.paused;
@@ -365,7 +383,8 @@ function LiveGame({
 
   const pointing = usePointingAt();
   const banner = (
-    <span className="game-banner" role="status" hidden={pointing?.picking}>
+    // Not known yet whether it is paused: a banner now would change at once.
+    <span className="game-banner" role="status" hidden={pointing?.picking || !transport}>
       {paused ? "Paused" : capture.captured ? `${RELEASE_KEYS} to release` : "Click to play"}
     </span>
   );
@@ -385,6 +404,7 @@ function LiveGame({
           <p>Frames need a GPU session</p>
         </div>
       )}
+      {scene && !frame && <img className="game-scene" src={scene} alt="" decoding="sync" />}
       <canvas ref={held} className="game-held" hidden aria-hidden="true" style={place} />
       <img
         ref={img}
