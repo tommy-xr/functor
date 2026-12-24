@@ -801,7 +801,11 @@ there is one. 2D layers are hit too, before the scene they cover: `source.hit.la
 says which, `position` is then in its camera's units and `distance` is 0. `file` is
 the name alone, `game.fun` for the sandbox's `examples/pong/game.fun`. `error`
 stands in for the route's `400`. Model files are always in `skipped`, as a browser
-keeps no copy to test, and UI over the scene isn't hit.
+keeps no copy to test.
+
+Not told apart: a sprite's image is hit where it is transparent, UI and the preview's
+ghosts are not hit, and under a detached camera terrain is hit even where it isn't
+drawn (it is only drawn in the game camera's view).
 
 ### `POST /surface` — a hidden session's size (protocol v62)
 

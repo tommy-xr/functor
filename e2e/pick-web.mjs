@@ -7,10 +7,8 @@
 //   wasm-pack build runtime/functor-runtime-web --target=web   # once
 //   npm run test:pick-web
 import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { expect, launchSoftwareGL, sleep } from "./wasm-harness.mjs";
+import { ROOT, expect, launchSoftwareGL, sleep } from "./wasm-harness.mjs";
 
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PORT = Number(process.env.FUNCTOR_SITE_PORT ?? 8123);
 const BASE = `http://127.0.0.1:${PORT}`;
 const SOURCE = `let init = 0.0
@@ -27,6 +25,9 @@ let draw = (model, tts: float) =>
 
 const build = spawnSync("node", ["site/build.mjs"], { cwd: ROOT, stdio: "inherit" });
 if (build.status !== 0) process.exit(build.status ?? 1);
+if (await fetch(BASE).then(() => true, () => false)) {
+  throw new Error(`port ${PORT} is taken`);
+}
 const server = spawn("node", ["site/serve.mjs", "--port", String(PORT)], {
   cwd: ROOT,
   stdio: "ignore",
@@ -34,7 +35,6 @@ const server = spawn("node", ["site/serve.mjs", "--port", String(PORT)], {
 const browser = await launchSoftwareGL();
 try {
   for (let i = 0; !(await fetch(BASE).then((r) => r.ok, () => false)); i++) {
-    if (server.exitCode !== null) throw new Error(`port ${PORT} is taken`);
     if (i > 50) throw new Error("site server never came up");
     await sleep(200);
   }
@@ -101,24 +101,23 @@ try {
 
   // Turned away with the shell's camera, the ball is elsewhere on screen, and
   // where it was is empty.
-  await page.evaluate(() => {
-    const scrub = [...document.querySelectorAll("iframe")]
-      .map((frame) => frame.contentWindow.__scrub)
-      .find(Boolean);
-    scrub.toggleDetached();
-  });
   const player = page.frames().find((frame) => frame.url().includes("player.html"));
+  await player.evaluate(() => window.__scrub.toggleDetached());
   await player.waitForFunction(() => window.__scrub.detached());
   await player.evaluate(() => window.__scrub.lookDetached(60, 0));
-  await sleep(300);
-  const turned = await settled(1);
-  expect(Math.abs(turned.at[0] - ball.at[0]) > 50, "the detached camera moved the ball");
+  let turned = await settled(1);
+  const moved = () => Math.abs(turned.at[0] - ball.at[0]) > 50;
+  for (let i = 0; i < 50 && !moved(); i++) {
+    await sleep(100);
+    turned = await settled(1);
+  }
+  expect(moved(), "the detached camera moved the ball");
   expect(turned.pick.source?.hit?.shape === "sphere", "and it is picked where it shows");
   const [left, top] = ball.at;
   const empty = await player.evaluate(([x, y]) => window.__pick(x, y), [left, top]);
   expect(empty.hit === null && !empty.error, "not where the game's camera has it");
   const outside = await player.evaluate(() => window.__pick(-5, -5));
-  expect(!outside.hit, "nothing is outside the canvas");
+  expect(!!outside.error, "a point outside the canvas is an error");
 } finally {
   await browser.close();
   server.kill();
