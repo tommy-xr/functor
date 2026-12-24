@@ -38,15 +38,17 @@ let sunDirection = Vec3.make(0.7, -0.55, 0.45)
 // mist's density and the linear fade's near end (`fogAt`), the frame's
 // ambient and moon-to-sun light, and how strongly the neon and the sodium
 // lamps glow (1 at night).
+// Off the island, a wall facing away from the day's sun gets only the
+// ambient's blue, about a third of a sunlit one's light.
 type Outdoor = { sky: Rgb, zenith: Rgb, mist: float, fogNear: float, ambient: Rgb, sun: Rgb, sunIntensity: float, sunDirection: Vec3.t, neon: float, lamps: float }
 let outdoorAt = (d: float): Outdoor => {
   sky: throughDusk(nightSky, duskSky, daySky, d),
   zenith: throughDusk(nightZenith, duskZenith, dayZenith, d),
   mist: 0.006 |> Math.lerp(0.0025, d),
   fogNear: 35.0 |> Math.lerp(70.0, d),
-  ambient: mix({ r: 0.09, g: 0.08, b: 0.14 }, { r: 1.1, g: 1.12, b: 1.16 }, d),
+  ambient: mix({ r: 0.09, g: 0.08, b: 0.14 }, { r: 0.52, g: 0.58, b: 0.70 }, d),
   sun: mix({ r: 0.35, g: 0.38, b: 0.55 }, { r: 1.0, g: 0.93, b: 0.8 }, d),
-  sunIntensity: 0.6 |> Math.lerp(2.6, d),
+  sunIntensity: 0.6 |> Math.lerp(2.0, d),
   sunDirection: moonDirection |> Vec3.lerp(sunDirection, d),
   neon: 1.0 |> Math.lerp(0.7, d),
   lamps: 1.0 |> Math.lerp(0.0, d),
