@@ -303,7 +303,8 @@ export function ChatDock({
     setShownNotice(null);
     // Only a new acceptance settles a send.
   }, [accepted]);
-  useEffect(() => {
+  // Before the next key: it would otherwise type over the name.
+  useLayoutEffect(() => {
     if (mention) setDraft((d) => withMention(d, mention.text));
   }, [mention]);
   // A refusal while a send is pending answers it; others (a stop racing the run's end) are not news.
