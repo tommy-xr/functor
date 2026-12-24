@@ -118,6 +118,23 @@ try {
   expect(empty.hit === null && !empty.error, "not where the game's camera has it");
   const outside = await player.evaluate(() => window.__pick(-5, -5));
   expect(!!outside.error, "a point outside the canvas is an error");
+
+  // ?fixed-time sizes the drawing buffer once, so a resize stretches the
+  // picture: the same fraction of it is still the same thing.
+  await page.goto(`${BASE}/player.html?game=examples/primitives.fun&fixed-time=0`);
+  await page.waitForFunction(() => window.__pick && !window.__pick(1, 1).error);
+  const across = () =>
+    page.evaluate(() => {
+      const canvas = document.getElementById("canvas");
+      const { left, top, width, height } = canvas.getBoundingClientRect();
+      const { hit } = window.__pick(left + width * 0.2, top + height * 0.7);
+      return { hit: hit?.position.map((n) => n.toFixed(3)).join(), shape: width / height };
+    });
+  const wide = await across();
+  await page.setViewportSize({ width: 600, height: 800 });
+  const narrow = await across();
+  expect(narrow.shape < wide.shape / 1.5, "the canvas changed shape");
+  expect(!!wide.hit && wide.hit === narrow.hit, `a stretched picture is picked as drawn (${narrow.hit})`);
 } finally {
   await browser.close();
   server.kill();
