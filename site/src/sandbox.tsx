@@ -432,6 +432,7 @@ const setDoc = (
   } else {
     fileHistory.show(view, active, files[0].source);
   }
+  fileHistory.forget(); // the other files hold nothing of the reader's now
   programmaticEdit = false;
   // …and drop the outgoing program's decorations (the IDE's setDoc does the
   // same): if the incoming source doesn't analyze cleanly, the keep-stale
@@ -569,6 +570,7 @@ const writeLoadedUrl = (example: string | null) => {
   const hash = new URLSearchParams(url.hash.slice(1)); // #clients=N stays
   hash.delete("src");
   hash.delete("code");
+  url.searchParams.delete("example");
   if (example) url.searchParams.set("example", example);
   else if (fragmentKind) hash.set(fragmentKind, sharedFragment!);
   url.hash = hash.toString();
@@ -691,6 +693,7 @@ const loadExample = async (id: string, reset = false) => {
 // example drops any project the hash carried, which would otherwise outrank it.
 const selectExample = (value: string, reset = false) => {
   picker.set({ ...picker.getSnapshot(), selected: value });
+  sharing.abandon();
   if (value === SHARED_OPTION) {
     // That option only exists once a fragment has been decoded into `shared`.
     writeLoadedUrl(null);
@@ -767,7 +770,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     onSelect={(value) => selectExample(value)}
     onReset={resetExample}
     onClients={selectClients}
-    onPicked={() => frame.focus()}
+    onPicked={() => mp?.focus()}
     onShare={sharing.shareLink}
   />
 );

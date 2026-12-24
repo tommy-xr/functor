@@ -13,6 +13,8 @@ export interface FileHistory {
   setup: Extension;
   /** Replace the buffer with `path`'s text, and the undo steps with its own. */
   show(view: EditorView, path: string, source: string): void;
+  /** Drop the steps kept for a closed file, or for all of them. */
+  forget(path?: string): void;
 }
 
 export const createFileHistory = (): FileHistory => {
@@ -46,6 +48,10 @@ export const createFileHistory = (): FileHistory => {
           fits ? [historyField.init(() => fits.steps), history()] : history()
         ),
       });
+    },
+    forget(path) {
+      if (path) left.delete(path);
+      else left.clear();
     },
   };
 };

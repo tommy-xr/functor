@@ -225,6 +225,8 @@ export interface MultiplayerPanes {
   aggregateStatus(state: PaneState, text: string, detail: string): void;
   setCount(n: number): void;
   count(): number;
+  /** Give the selected pane the keyboard. */
+  focus(): void;
   destroy(): void;
 }
 
@@ -1858,6 +1860,7 @@ export function initMultiplayerPanes({
     },
     setCount,
     count: () => panes.length,
+    focus: () => focusPane(focusedIndex(), true),
     destroy() {
       cancelAnimationFrame(raf);
       viewStrip.hidden = true;

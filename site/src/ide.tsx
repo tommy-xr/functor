@@ -450,6 +450,7 @@ const deleteFile = (path: string) => {
     // linter never reruns, leaving diagnostics/inlays/lenses stale forever.
     refreshIntel(view);
   }
+  fileHistory.forget(path);
   publishFiles();
   schedulePush();
 };
@@ -518,6 +519,7 @@ const openShared = (carried: ShareProject) => {
   resetIntel();
   publishFiles();
   setDoc(activeFile()!.source);
+  fileHistory.forget(); // another project's files
   restart(); // a fresh iframe, so the shared program runs its OWN init
   sharing.checkAssets();
 };

@@ -126,6 +126,7 @@ const link = async (mark, page) => {
   await undo(page);
   check((await source(page)).startsWith("// again"), "also from another file");
 
+  await page.focus("#example-picker");
   await page.locator("#example-picker").dispatchEvent("pointerdown");
   await page.selectOption("#example-picker", "platformer");
   check(
@@ -137,6 +138,7 @@ const link = async (mark, page) => {
   await undo(page, 3);
   check((await source(page)) === platformer, "undo doesn't bring back the last sample");
 
+  await page.focus("#example-picker");
   await page.locator("#example-picker").dispatchEvent("pointerdown");
   await page.selectOption("#example-picker", "asteroids");
   await comes(page, () => window.__sandbox.files().active.includes("asteroids"));
@@ -158,6 +160,32 @@ const link = async (mark, page) => {
     await page.evaluate(() => document.activeElement.id === "example-picker"),
     "a pick by keyboard keeps the picker"
   );
+
+  // Edits taken back before a Reset stay gone after it.
+  await page.selectOption("#example-picker", "asteroids");
+  await comes(page, () => window.__sandbox.files().active.includes("asteroids"));
+  await live(page);
+  await row(sibling);
+  await type(page, "// sibling\n");
+  await undo(page, 3);
+  await page.click("#reset");
+  await comes(page, (path) => window.__sandbox.files().active === path, entry);
+  await row(sibling);
+  await page.focus(".cm-content");
+  await page.keyboard.press("ControlOrMeta+Shift+Z");
+  check(!(await source(page)).includes("// sibling"), "redo doesn't bring back what Reset dropped");
+
+  // With another client selected, that one gets the keyboard.
+  await page.evaluate(() => (window.location.hash = "clients=2"));
+  await comes(page, () => document.querySelectorAll("iframe").length === 2);
+  await page.locator("iframe").nth(1).click();
+  await page.focus("#example-picker");
+  await page.locator("#example-picker").dispatchEvent("pointerdown");
+  await page.selectOption("#example-picker", "platformer");
+  check(
+    await page.evaluate(() => document.activeElement === document.querySelectorAll("iframe")[1]),
+    "with a second client selected, that one gets the keyboard"
+  );
   await page.close();
 }
 
@@ -175,6 +203,7 @@ const link = async (mark, page) => {
     await comes(page, () => window.__sandbox.source().includes("// first"), null, 8000),
     "the shared project can be picked again"
   );
+  check(!page.url().includes("example="), "and the URL names only the link");
   await page.reload();
   check(
     await comes(page, () => window.__sandbox?.source().includes("// first"), null, 8000),
@@ -194,7 +223,11 @@ const link = async (mark, page) => {
   await type(page, "// shared edit\n");
   await page.click("#share");
   check(await comes(page, () => window.location.hash.includes("code=")), "Share writes the link");
-  await page.click("#reset");
+  // Share and Reset in one breath: the link finishes after the Reset.
+  await page.evaluate(() => {
+    document.querySelector("#share").click();
+    document.querySelector("#reset").click();
+  });
   await comes(page, () => !window.__sandbox.source().includes("// shared edit"));
   await page.reload();
   await live(page);
@@ -247,7 +280,8 @@ const link = async (mark, page) => {
   await comes(page, () => window.__ide.status().state === "error");
   let asked;
   const loading = new Promise((resolve) => (asked = resolve));
-  await page.route("**/*.wasm", async (route) => {
+  // The player asks for its runtime once it holds the project: the broken one.
+  await page.route("**/functor_runtime_web_bg.wasm", async (route) => {
     asked();
     await sleep(2500);
     await route.continue();
@@ -257,7 +291,7 @@ const link = async (mark, page) => {
   await comes(page, () => window.__ide);
   await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet sky = 0.2\n"));
   check(await live(page), "a fix typed while it loads runs too");
-  await page.unroute("**/*.wasm");
+  await page.unroute("**/functor_runtime_web_bg.wasm");
 
   await page.evaluate((url) => (window.location.href = url), await link("linked", "ide.html"));
   check(

@@ -137,6 +137,8 @@ export interface ShareController {
    * every LOAD, so the strip describes what is open rather than what used to be.
    */
   checkAssets: () => void;
+  /** What was open is being replaced: a link still being made is not its link. */
+  abandon: () => void;
 }
 
 export interface ShareControllerOptions {
@@ -174,8 +176,8 @@ export const createShareController = ({
     flash = window.setTimeout(() => share.set(SHARE_IDLE), FLASH_MS);
   };
 
-  // A generation counter, not a cancellation: a probe that started under the
-  // previous project must not paint its verdict over this one.
+  // A generation counter, not a cancellation: a probe or a link started under
+  // the previous project must not paint its verdict over this one.
   let probe = 0;
   const checkAssets = () => {
     const token = ++probe;
@@ -188,7 +190,12 @@ export const createShareController = ({
     });
   };
 
+  const abandon = () => {
+    probe += 1;
+  };
+
   const shareLink = async () => {
+    const token = probe;
     let url: string;
     try {
       url = await shareHref(project(), href());
@@ -200,6 +207,7 @@ export const createShareController = ({
       flashShare({ label: "✖ can't share", tone: "error", detail: message });
       return;
     }
+    if (token !== probe) return;
     // No navigation, and the other hash params survive — which is also what
     // makes the address bar a real fallback when the clipboard says no.
     window.history.replaceState(null, "", url);
@@ -216,5 +224,5 @@ export const createShareController = ({
     checkAssets();
   };
 
-  return { shareLink, checkAssets };
+  return { shareLink, checkAssets, abandon };
 };
