@@ -58,9 +58,10 @@ let hallScene: Scene.t = Scene.group(List.flatten([
 
 // ---- Walking ---------------------------------------------------------------------
 
-// (x, z) is where the player's head is; on a headset `head` is its pose in the room.
-type Model = { x: float, z: float, yaw: float, inside: bool, walk: float, strafe: float, turn: float, head: Option.t<Input.pose> }
-let init: Model = { x: -1.3, z: -4.5, yaw: 0.28, inside: false, walk: 0.0, strafe: 0.0, turn: 0.0, head: Option.None }
+// (x, z) is where the player's head is, and `clear` where it last was clear of
+// the walls; on a headset `head` is its pose in the room.
+type Model = { x: float, z: float, yaw: float, inside: bool, walk: float, strafe: float, turn: float, head: Option.t<Input.pose>, clear: Input.point2 }
+let init: Model = { x: -1.3, z: -4.5, yaw: 0.28, inside: false, walk: 0.0, strafe: 0.0, turn: 0.0, head: Option.None, clear: { x: -1.3, y: -4.5 } }
 
 // In the doorway, clear of its jambs.
 let between = (x: float): bool => Math.abs(x) < doorway.half - reach
@@ -72,20 +73,33 @@ let free = (m: Model, x: float, z: float): bool =>
 // `m` at (x, z), in the other space if it went through the doorway, at z = 0.
 let moved = (m: Model, x: float, z: float): Model =>
   let through = m.inside == (m.z >= 0.0) && m.inside != (z >= 0.0) && Math.abs(Math.lerp(x, (0.0 - m.z) / (z - m.z), m.x)) < doorway.half in
-  { m with x: x, z: z, inside: m.inside != through }
-let step = (m: Model, x: float, z: float): Model => if free(m, x, z) then moved(m, x, z) else m
+  let at = { m with x: x, z: z, inside: m.inside != through } in
+  if free(at, x, z) then { at with clear: { x: x, y: z } } else at
+// The thumbstick stops at walls. Your feet may have put you in one: then only back out.
+let step = (m: Model, x: float, z: float): Model =>
+  let off = (x: float, z: float): float => Math.hypot(x - m.clear.x, z - m.clear.y) in
+  if free(m, x, z) || off(x, z) < off(m.x, m.z) then moved(m, x, z) else m
 
-// The camera, at the middle of the play space, that puts the head at (x, z).
-let cameraFrom = (x: float, z: float, yaw: float): Camera3D.t =>
-  Camera3D.firstPerson(v(x, 1.6, z), Angle.radians(yaw), 0deg, 70deg) |> Camera3D.clip(0.05, 100.0)
-let origin = { x: 0.0, y: 1.6, z: 0.0 }
+// On a headset the camera stands on the floor where the view was last centred,
+// and the head is wherever the player has walked to from there.
+let config = Config.create() |> Config.xr(Xr.create() |> Xr.floorLocked(true))
+let eyeHeight = 1.6
+let cameraAt = (x: float, y: float, z: float, yaw: float): Camera3D.t =>
+  Camera3D.firstPerson(v(x, y, z), Angle.radians(yaw), 0deg, 70deg) |> Camera3D.clip(0.05, 100.0)
+// The head from the camera, in the world.
 let headFrom = (yaw: float, head: Option.t<Input.pose>): Input.point3 => match head with
-  | Option.Some(pose) => Camera3D.mapTrackedPose(cameraFrom(0.0, 0.0, yaw), pose).position
-  | Option.None => origin
-// Walking in the room: nothing can stop your feet.
+  | Option.Some(pose) => Camera3D.mapTrackedPose(cameraAt(0.0, 0.0, 0.0, yaw), pose).position
+  | Option.None => { x: 0.0, y: 0.0, z: 0.0 }
+// The camera that puts the head at (x, z).
+let cameraOf = (m: Model): Camera3D.t =>
+  let head = headFrom(m.yaw, m.head) in
+  cameraAt(m.x - head.x, if Option.isSome(m.head) then 0.0 else eyeHeight, m.z - head.z, m.yaw)
+// Walking in the room: nothing can stop your feet. A leap is a recentred view, not a step.
 let follow = (m: Model, head: Option.t<Input.pose>): Model =>
   let (was, now) = (headFrom(m.yaw, m.head), headFrom(m.yaw, head)) in
-  moved({ m with head: head }, m.x + now.x - was.x, m.z + now.z - was.z)
+  let (dx, dz) = (now.x - was.x, now.z - was.z) in
+  let seen = { m with head: head } in
+  if Option.isSome(m.head) && Math.hypot(dx, dz) < 0.5 then moved(seen, m.x + dx, m.z + dz) else seen
 
 let axis = (less: Key.t, more: Key.t, keys: List<Key.t>): float =>
   let on = (k: Key.t): float => if List.any((h) => h == k, keys) then 1.0 else 0.0 in on(more) - on(less)
@@ -106,8 +120,7 @@ let tick = (m: Model, dt: float, tts: float): Model =>
 // ---- Drawing ---------------------------------------------------------------------
 
 let draw = (m: Model, tts: float) =>
-  let head = headFrom(m.yaw, m.head) in
-  let camera = cameraFrom(m.x - head.x, m.z - head.z, m.yaw) in
+  let camera = cameraOf(m) in
   let garden = Frame.createLit(camera, gardenScene, [
       Light.ambient(Color.rgb(0.35, 0.40, 0.50)),
       Light.directional(v(0.5, -1.0, 0.7), Color.rgb(1.0, 0.95, 0.85), 0.9)])
@@ -117,7 +130,7 @@ let draw = (m: Model, tts: float) =>
       [Light.ambient(Color.rgb(0.22, 0.20, 0.15))])) in
   (if m.inside then room |> Frame.withPortal(List.reverse(door), garden)
    else garden |> Frame.withPortal(door, room))
-    |> Frame.withPortalsFrom(v(m.x, head.y, m.z))
+    |> Frame.withPortalsFrom(v(m.x, if Option.isSome(m.head) then headFrom(m.yaw, m.head).y else eyeHeight, m.z))
 
 // ---- Tests -----------------------------------------------------------------------
 
@@ -133,12 +146,29 @@ expect let m = walkZ({ init with x: 1.0, z: -1.0 }, 10.0) in not m.inside && m.z
 expect walkZ(deep, 40.0).z < hall.depth
 // Nor through the open door.
 expect List.range(40.0) |> List.fold((at, _) => step(at, at.x - 0.05, at.z), { init with x: 1.5, z: -0.5 }) |> ((m) => m.x > doorway.half)
-// On your own feet: in at the door and out, the camera staying outside; not in through a wall.
-let ahead = (z: float): Option.t<Input.pose> => Option.Some({ position: { x: 0.0, y: 0.1, z: 0.0 - z }, orientation: { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } })
-let facing = { atDoor with yaw: 0.0 }
-let gone = follow(follow(facing, ahead(0.8)), ahead(1.7))
-expect gone.inside && Math.abs(gone.z - 0.7) < 0.001 && Math.abs(gone.z - headFrom(0.0, gone.head).z + 1.0) < 0.001
-expect let m = follow(gone, ahead(0.9)) in not m.inside && Math.abs(m.z + 0.1) < 0.001
-expect not follow({ facing with x: 0.9 }, ahead(1.7)).inside
-// Turning is about your head, wherever it is in the room.
-expect let m = tick({ gone with turn: 1.0 }, 0.5, 0.0) in m.yaw > 0.5 && m.x == gone.x && m.z == gone.z
+// On your own feet, the view centred at `start`: in at the door and out, the
+// camera staying outside; aslant too, but not through a wall.
+let pose = (right: float, ahead: float): Option.t<Input.pose> =>
+  Option.Some({ position: { x: right, y: 1.7, z: 0.0 - ahead }, orientation: { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } })
+let start = follow({ atDoor with yaw: 0.0 }, pose(0.0, 0.0))
+// Walks to (x, z), facing north, where right is -x.
+let onFoot = (m: Model, x: float, z: float): Model =>
+  let (x0, z0) = (m.x, m.z) in
+  let from = headFrom(0.0, m.head) in
+  List.range(40.0) |> List.fold((at, k) => let t = (k + 1.0) / 40.0 in follow(at, pose(0.0 - from.x - t * (x - x0), from.z + t * (z - z0))), m)
+let near = (a: float, b: float): bool => Math.abs(a - b) < 0.001
+let headOf = (m: Model): Input.point3 => match m.head with
+  | Option.Some(p) => Camera3D.mapTrackedPose(cameraOf(m), p).position
+  | Option.None => { x: m.x, y: eyeHeight, z: m.z }
+let gone = onFoot(start, 0.0, 0.7)
+expect gone.inside && near(gone.z, 0.7) && near(headFrom(0.0, gone.head).z, 1.7)
+expect let m = onFoot(gone, 0.0, -0.1) in not m.inside && near(m.z, -0.1)
+expect not onFoot(onFoot(start, 0.9, -0.5), 0.9, 0.7).inside
+expect follow({ start with x: 0.3, z: -0.05 }, pose(-0.3, 0.2)).inside && not follow({ start with x: 0.6, z: -0.05 }, pose(0.3, 0.2)).inside
+// The camera puts the head where the player is, and turning is about it.
+expect let m = tick({ gone with turn: 1.0 }, 0.5, 0.0) in let h = headOf(m) in m.yaw > 0.5 && near(h.x, gone.x) && near(h.z, gone.z) && near(h.y, 1.7)
+// Recentring, or a headset waking up across the room, moves nobody.
+expect let m = follow(gone, pose(0.0, 0.0)) in m.inside && near(m.z, 0.7) && near(headOf(m).z, 0.7)
+expect let m = follow({ init with head: Option.None }, pose(2.0, 3.0)) in near(m.x, init.x) && near(headOf(m).z, init.z)
+// Leant into a wall, the thumbstick takes you back out, and no farther in.
+expect let m = onFoot(gone, 1.5, 0.7) in step(m, 1.53, 0.7).x == m.x && step(m, 1.47, 0.7).x < 1.48

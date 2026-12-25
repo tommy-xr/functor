@@ -2057,8 +2057,8 @@ coordinates) through a flat, convex polygon, from the side its corners run
 counter-clockwise on. A room can so be bigger than its building. To walk
 through, keep which space the camera is in in the model, swap the two frames in
 the step it passes the opening, and use `List.reverse(corners)` for the way
-back. In VR the camera is the play space's middle: track the head instead, and
-say where it was with `|> Frame.withPortalsFrom(headAt)`. Physics ignores
+back. In VR the player walks away from the camera: track the head instead, and say
+where it was with `|> Frame.withPortalsFrom(headAt)`. Physics ignores
 openings: declare the bodies of the player's space. One level deep; no shadows
 in `other`. See `examples/portal`.
 

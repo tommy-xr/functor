@@ -57,8 +57,8 @@ let withPortal : (List<Vec3.t>, t, t) => t
 /// Say where the player's head was, in the world, when you chose which space
 /// this frame is, instead of at its camera.
 ///
-/// On a headset the camera is the middle of the play space, and the player can
-/// walk metres from it: in at a door, say, with the camera left outside. So
+/// On a headset the camera is where the view was last centred, and the player
+/// can walk metres from it: in at a door, say, with the camera left outside. So
 /// follow the head: map `Input.xr`'s with `Camera3D.mapTrackedPose` each step,
 /// change spaces where it passes an opening, and hand its position over here.
 /// The eyes, a little ahead of that step, then switch on the way from there.

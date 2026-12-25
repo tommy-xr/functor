@@ -453,8 +453,8 @@ mod tests {
 
     #[test]
     fn eyes_switch_on_the_way_from_the_head_wherever_the_camera_is() {
-        // The player has walked in; the camera, their play space's middle, is
-        // still 1 m outside. Now they step back out, eyes ahead of the game.
+        // The player has walked in; the camera, where the view was centred,
+        // is still 1 m outside. Now they step back out, eyes ahead of the game.
         let mut camera = Camera::default();
         camera.eye = [0.0, 1.0, 1.0];
         let outside = Frame::new(camera.clone(), Scene3D::cube());
