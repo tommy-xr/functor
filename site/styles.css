@@ -1195,8 +1195,12 @@ a:hover {
   }
 
   /* The device control, when there is one, is only its light. */
-  .sandbox-page .runtime-target > summary :not(.runtime-target-dot) {
-    display: none;
+  .sandbox-page .runtime-target > summary {
+    gap: 0;
+  }
+
+  .sandbox-page .runtime-target > summary span {
+    font-size: 0;
   }
 
   /* A pane out of sight can fail: its tab says which. */
