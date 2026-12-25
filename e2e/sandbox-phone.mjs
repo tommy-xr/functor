@@ -166,6 +166,7 @@ for (const [source, arrows, others, what] of [
   ['let a = "http://x Key.Q" == s && Key.Space', "", "Space", "text is not code"],
   ["module M {\n  expect f(Key.Q)\n  let g = Key.R\n}", "", "R", "nor is an inner expect"],
   ["match m.touch with | Key.R", "", "R", "a model's own touch field is no touch input"],
+  ["(m, s: Input.snapshot) => s.touch Key.R", "", "", "an annotated snapshot's is"],
 ]) {
   const found = keysOf(source);
   check(found[0] === arrows && found[1] === others, `keys: ${what}`, found.join(" | "));
@@ -218,6 +219,18 @@ const playsByTouch = async () => {
   await heard("Left false,Right true");
   await touch("touchEnd", 0, right);
   await heard("Right false");
+
+  await page.mouse.move(space.x, space.y);
+  await page.mouse.down();
+  await page.mouse.move(195, 200);
+  await page.mouse.up();
+  await heard("Space true,Space false"); // let go over the game, off the pad
+
+  await touch("touchStart", 0, left);
+  await heard("Left true");
+  await page.evaluate(() => window.__sandbox.setSource(`${window.__sandbox.source()}\n`));
+  await heard("Left false"); // an edit rebuilds the buttons under the finger
+  await touch("touchEnd", 0, left);
 
   await page.goto(`${BASE}/sandbox.html?example=flappy`);
   await live(page);

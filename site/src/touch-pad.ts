@@ -1,5 +1,6 @@
 // On-screen keys for touch screens. The keys come from the program itself: every
-// `Key.*` it names (but F-keys and punctuation) gets a button, so an edited or shared game has the right ones.
+// `Key.*` it names (but F-keys and punctuation) gets a button, so an edited or shared game
+// has the right ones.
 // A game that reads `snapshot.touch` handles fingers itself and gets none.
 
 import type { ProjectFile } from "./protocol.js";
@@ -37,7 +38,10 @@ export const padKeys = (sources: string[], names: KeyNames = {}): [PadKey[], Pad
     .replace(/"(?:\\.|[^"\\\n])*"|\/\/.*/g, "")
     // An `expect` may press keys the game ignores.
     .replace(/^([ \t]*)expect\b.*(?:\n(?:\1[ \t)].*|[ \t]*$))*/gm, "");
-  if (/\b(snap\w*|input)\.touch\b/i.test(code)) return [[], []];
+  // The snapshot goes by its usual names, or by its annotation: `s: Input.snapshot`.
+  const named = [...code.matchAll(/\b(\w+)\s*:\s*Input\.snapshot\b/g)].map(([, name]) => name);
+  const snapshot = ["snap\\w*", "input", ...named].join("|");
+  if (new RegExp(`\\b(${snapshot})\\.touch\\b`, "i").test(code)) return [[], []];
 
   const used = new Set(
     [
