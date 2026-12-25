@@ -90,8 +90,9 @@ impl Opening {
         let corners: Vec<Vector4<f32>> =
             self.corners.iter().map(|&p| Vector3::from(p).extend(1.0)).collect();
         let corners = match outer {
-            // One in the same plane isn't beyond it (within rounding).
-            Some(outer) if corners.iter().all(|p| outer.distance(p.truncate()) > -1e-4) => vec![],
+            // One in the same plane isn't beyond it, to the millimetre
+            // `flat_convex` lets a corner be off by.
+            Some(outer) if corners.iter().all(|p| outer.distance(p.truncate()) > -1e-3) => vec![],
             Some(outer) => clip(&corners, |p| -outer.distance(p.truncate())),
             None => corners,
         };
