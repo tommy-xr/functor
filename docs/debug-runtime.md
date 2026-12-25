@@ -779,9 +779,10 @@ curl -s -X POST $H/pick -d '{"x":0.5,"y":0.6,"source":true}'
 ```
 
 This runs `draw` once more and holds the picture meanwhile, as a controller's pick does
-(below); `source` has the same shape. `source.error` says why there is no code: the
-debug camera is detached, the game moved on (pause first), or what is drawn in front
-can't be traced.
+(below); `source` has the same shape. It sees through the detached camera when there is
+one, and finds 2D layers too, as the browser's does (below), where the outer `hit` is
+null or the scene behind. `source.error` says why there is no code: the game moved on
+(pause first), or what is drawn in front can't be traced.
 
 `400` for a point outside the picture, and without a single rendered view:
 `--headless`, side-by-side stereo and the headset (for `x` and `y`).

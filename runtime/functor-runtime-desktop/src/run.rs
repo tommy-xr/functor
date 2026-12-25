@@ -4381,13 +4381,13 @@ Escape again to quit"
                 let hit = functor_runtime_common::pick::read(&gl, &view_camera, viewport, [at.x, at.y]);
                 let _ = resp.send(hit.map(|hit| {
                     let source = at.source.then(|| {
-                        let found = if detached_camera.is_detached() {
-                            Err("the debug camera is on".to_string())
-                        } else {
-                            let size = (viewport.width as f32, viewport.height as f32);
-                            let at = (at.x * size.0, at.y * size.1);
-                            sim.call(move |g| g.pick_source(Pointer::Screen { at, size }))
-                        };
+                        // The same pixel and camera as the depth read.
+                        let [x, y] = functor_runtime_common::pick::pixel(viewport, [at.x, at.y]);
+                        let at = (x as f32 + 0.5, y as f32 + 0.5);
+                        let size = (viewport.width as f32, viewport.height as f32);
+                        let view = detached_camera.drawn_from(&view_camera);
+                        let found = sim
+                            .call(move |g| g.pick_source(Pointer::Screen { at, size, view: &view }));
                         source_pick::source_seen(hit, frame, found)
                     });
                     functor_runtime_common::debug_protocol::Pick { frame, hit, source }
