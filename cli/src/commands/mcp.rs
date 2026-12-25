@@ -8167,6 +8167,51 @@ mod tests {
         );
     }
 
+    // The address comes from the child, and an answer there counts only while
+    // the child lives: after it exits, someone else may hold the port.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_launch_adopts_the_reported_address_only_while_the_child_lives() {
+        let discovery = serde_json::json!({
+            "service": super::DEBUG_PROTOCOL_SERVICE,
+            "protocol_version": super::REQUIRED_PROTOCOL_VERSION,
+        })
+        .to_string();
+        for exits_while_answering in [false, true] {
+            let mut child = tokio::process::Command::new("sleep")
+                .arg("60")
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let pid = child.id().unwrap().to_string();
+            let reply = discovery.clone();
+            let url = fake_runtime(move |_, _| {
+                if exits_while_answering {
+                    let run = |program: &str, args: &[&str]| {
+                        std::process::Command::new(program).args(args).output().unwrap()
+                    };
+                    run("kill", &["-9", &pid]);
+                    // Dead but unreaped (`Z`), or already reaped (no output).
+                    while !matches!(run("ps", &["-o", "stat=", "-p", &pid]).stdout.first(), None | Some(b'Z')) {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                }
+                ("200 OK", reply.clone().into_bytes())
+            })
+            .await;
+            let address = url.strip_prefix("http://").unwrap().parse().unwrap();
+            let (sender, listening) = tokio::sync::oneshot::channel();
+            sender.send(address).unwrap();
+            let launched = FunctorMcp::new().await_runtime(listening, &mut child).await;
+            if exits_while_answering {
+                let error = launched.unwrap_err();
+                assert!(error.contains(&format!("exited before serving {url}")), "{error}");
+            } else {
+                assert_eq!(launched.unwrap().0, address);
+            }
+        }
+    }
+
     #[test]
     fn runtime_args_pass_paused_to_the_runner() {
         use super::runtime_args;
