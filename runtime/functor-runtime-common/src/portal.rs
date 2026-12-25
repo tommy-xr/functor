@@ -174,12 +174,13 @@ pub(crate) struct Views<'a> {
 }
 
 impl<'a> Views<'a> {
-    /// `frame` is the space its own camera is in. An eye that has leaned from
-    /// there through a portal is in the portal's frame already, and sees this
-    /// one back through the opening (one eye of a stereo pair goes first).
+    /// `frame` is the space the player was in at `portals_from`. An eye gone
+    /// from there through a portal is in the portal's frame already, and sees
+    /// this one back through the opening (one eye of a stereo pair goes first).
     pub fn of(frame: &'a Frame, eye: [f32; 3]) -> Views<'a> {
         use std::borrow::Cow;
-        let (from, eye) = (Vector3::from(frame.camera.eye), Vector3::from(eye));
+        let from = frame.portals_from.unwrap_or(frame.camera.eye);
+        let (from, eye) = (Vector3::from(from), Vector3::from(eye));
         match frame.portals.iter().find(|p| p.opening.crossed(from, eye)) {
             Some(portal) => Views {
                 inside: &portal.frame,
@@ -448,5 +449,24 @@ mod tests {
         let mut behind = frame.clone();
         behind.camera.eye = [0.0, 1.0, -2.0];
         assert!(Views::of(&behind, [0.0, 1.0, -2.0]).through.is_empty());
+    }
+
+    #[test]
+    fn eyes_switch_on_the_way_from_the_head_wherever_the_camera_is() {
+        // The player has walked in; the camera, where the view was centred,
+        // is still 1 m outside. Now they step back out, eyes ahead of the game.
+        let mut camera = Camera::default();
+        camera.eye = [0.0, 1.0, 1.0];
+        let outside = Frame::new(camera.clone(), Scene3D::cube());
+        let inside = Frame::new(camera, Scene3D::sphere());
+        let frame = Frame::with_portal(inside, door().reversed(), outside);
+        let out = [0.0, 1.0, 0.02];
+        // Coming from the camera it never passes the opening.
+        assert_eq!(Views::of(&frame, out).inside.scene, Scene3D::sphere());
+        let frame = Frame::with_portals_from(frame, [0.0, 1.0, -0.01]);
+        assert_eq!(Views::of(&frame, out).inside.scene, Scene3D::cube());
+        let still_in = Views::of(&frame, [0.03, 1.0, -0.02]);
+        assert_eq!(still_in.inside.scene, Scene3D::sphere());
+        assert_eq!(still_in.through[0].1.scene, Scene3D::cube());
     }
 }

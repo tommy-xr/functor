@@ -75,6 +75,10 @@ pub struct Frame {
     /// Frames seen through openings in this one (`Frame.withPortal`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub portals: Vec<crate::portal::PortalPass>,
+    /// Where the player stood when the game chose this frame's space
+    /// (`Frame.withPortalsFrom`); the camera's eye when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portals_from: Option<[f32; 3]>,
     /// Frame-level distance fog; its color also drives the pass's clear color.
     #[serde(default)]
     pub fog: Option<Fog>,
@@ -142,6 +146,7 @@ impl Frame {
             ui_targets: vec![],
             web_pages: vec![],
             portals: vec![],
+            portals_from: None,
             fog: None,
             skybox: None,
             clear_color: None,
@@ -261,6 +266,12 @@ impl Frame {
             opening,
             frame: through,
         });
+        frame
+    }
+
+    /// Portals are entered on the way from `point`. Subject-first so it pipes.
+    pub fn with_portals_from(mut frame: Frame, point: [f32; 3]) -> Frame {
+        frame.portals_from = Some(point);
         frame
     }
 

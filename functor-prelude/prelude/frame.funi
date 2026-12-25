@@ -39,9 +39,10 @@ let withRenderTarget : (RenderTarget.t, t, t) => t
 /// ```
 ///
 /// On a headset each eye switches as it passes the opening on the straight line
-/// from this frame's camera, so leaning through looks right. Walking well past
-/// it in the room, with the camera left outside, does not. Physics knows nothing of openings: declare the bodies of the
-/// space the player is in.
+/// from this frame's camera, so leaning through looks right. For players who
+/// walk through on their own feet, follow the head and use `withPortalsFrom`.
+/// Physics knows nothing of openings: declare the bodies of the space the
+/// player is in.
 ///
 /// Limits: up to 255 openings, and none seen through another; the other
 /// frame's portals, render, UI and web page targets, sprite layers and shadows
@@ -53,6 +54,16 @@ let withRenderTarget : (RenderTarget.t, t, t) => t
 /// An opening in view costs its whole scene, even behind a wall, so leave out
 /// the ones the player can't see.
 let withPortal : (List<Vec3.t>, t, t) => t
+/// Say where the player's head was, in the world, when you chose which space
+/// this frame is, instead of at its camera.
+///
+/// On a headset the camera is where the view was last centred, and the player
+/// can walk metres from it: in at a door, say, with the camera left outside. So
+/// follow the head: map `Input.xr`'s with `Camera3D.mapTrackedPose` each step,
+/// change spaces where it passes an opening, and hand its position over here.
+/// The eyes, a little ahead of that step, then switch on the way from there.
+/// `examples/portal` does all of it. The frame is last for piping.
+let withPortalsFrom : (Vec3.t, t) => t
 /// Paint a UI view into a target before rendering the main frame.
 ///
 /// The view is a `Ui.*` tree painted at the target's declared size and read
