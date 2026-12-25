@@ -16,7 +16,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { ROOT, reopen, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
+import { openView, ROOT, reopen, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
 
 const PROJECT = tempProject("examples/counter");
 const WAV = `${ROOT}app/functor-stt/fixtures/jump-twice-as-high.wav`;
@@ -53,6 +53,8 @@ async function spoken(browser, width, height) {
     await expect(dock.getByTestId("spoken")).toHaveCount(0);
     await expect(dock.getByTestId("result")).toBeVisible();
 
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     const file = taskFile(server.home);
     const saved = JSON.parse(readFileSync(file, "utf8"));
@@ -70,7 +72,7 @@ async function spoken(browser, width, height) {
     await shot(page, `voice-spoken-${width}`);
 
     // Its task page: the stages, on one line.
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     const tasks = page.getByRole("complementary", { name: "Tasks" });
     await tasks.getByTestId("task-row").filter({ hasText: SAID }).locator(".task-main").click();
     await expect(page.getByTestId("task-page").getByTestId("voice-timing")).toHaveText(`Spoken: ${STAGES}`);
@@ -90,6 +92,8 @@ async function mic(browser, width, height) {
   const page = await browser.newPage({ viewport: { width, height } });
   // A tone for the microphone: headless Chromium's fake device never answers here.
   await page.addInitScript(() => {
+    // about:blank has none.
+    if (!navigator.mediaDevices) return;
     navigator.mediaDevices.getUserMedia = async () => {
       const context = new AudioContext();
       const tone = context.createOscillator();
@@ -107,7 +111,9 @@ async function mic(browser, width, height) {
     await expect(dock.getByLabel("Message the agent")).toBeEnabled();
     // This build has no speech-to-text: no mic, rather than a dead one.
     await expect(speak).toHaveCount(0);
-    stopServer(server);
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
+    await stopServer(server);
 
     process.env.FUNCTOR_APP_FAKE_TRANSCRIPT = HEARD;
     server = await startServer(0, { dir: PROJECT, fakeAgent: FAIL });
@@ -154,7 +160,7 @@ async function headsetMic(browser, width, height) {
     await page.goto(server.url);
     const input = dock.getByLabel("Message the agent");
     await expect(input).toBeEnabled();
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Devices" }).click();
+    await openView(page, "Devices");
     // Nothing to pick before a headset is paired.
     await expect(devices).toBeVisible();
     await expect(picker).toHaveCount(0);

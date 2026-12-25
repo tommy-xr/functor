@@ -42,6 +42,12 @@ impl<T: Vertex> IndexedMesh<T> {
         IndexedMesh { ora }
     }
 
+    /// `read` its vertices and indices; `None` once a draw has uploaded them.
+    pub(crate) fn with_source<R>(&self, read: impl FnOnce(&[T], &[u32]) -> R) -> Option<R> {
+        let data = self.ora.dehydrated()?;
+        Some(read(&data.vertices, &data.indices))
+    }
+
     /// Hydrate (if needed) and hand back the mesh's GL buffer handles.
     pub(crate) fn buffers(&self, gl: &glow::Context) -> MeshBufferHandles {
         let data = self.ora.get(gl);

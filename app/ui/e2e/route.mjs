@@ -12,7 +12,7 @@
 // Skips without FUNCTOR_BIN (it runs `functor run vr`). APP_UI_SHOTS=<dir>
 // saves the speech setting and the decision before and after the move.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, ROOT, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
+import { FUNCTOR, fromView, openView, ROOT, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
 
 const PROJECT = "examples/counter";
 const SAID = "make the ball red";
@@ -50,14 +50,14 @@ async function routed(browser, width, height) {
     await quest.line("linked ");
 
     // The project's speech goes through the model router.
-    if (!(await devices.isVisible())) await rail.getByRole("button", { name: "Devices" }).click();
+    await openView(page, "Devices");
     const speech = devices.getByTestId("speech-card");
     await speech.getByLabel("Let a model decide where it goes").click();
     await expect(speech.getByLabel("Let a model decide where it goes")).toBeChecked();
     await expect.poll(() => app.state?.model_routes).toEqual([PROJECT]);
     await shot(page, `route-setting-${width}`);
 
-    await page.getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Headset" }).click();
+    await fromView(page, "Quest 3");
     expect(await quest.line("voice 1 w")).toBe("voice 1 working");
     await quest.line("voice 2 t");
 
@@ -72,9 +72,9 @@ async function routed(browser, width, height) {
     await steer.click();
     expect(await quest.line("voice 2 w")).toBe("voice 2 working");
     await expect.poll(() => app.state?.tasks.length).toBe(1);
-    if (!(await pane.isVisible())) await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await pane.getByTestId("task-row").first().locator(".task-main").click();
-    if (width < 1000) await rail.getByRole("button", { name: "Tasks" }).click();
+    if (width < 1000) await openView(page, "Tasks");
     await expect(dock.locator("#chat-heading")).toHaveText(SAID);
     await expect(route).toHaveCount(2);
     await expect(route.last().locator("span")).toHaveText(`Moved: steered “${SAID}”`);

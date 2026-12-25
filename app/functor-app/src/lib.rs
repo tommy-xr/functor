@@ -17,6 +17,7 @@ mod reply;
 #[cfg(target_os = "macos")]
 mod popouts;
 mod router;
+mod scenes;
 mod server;
 mod session;
 mod store;
@@ -642,7 +643,7 @@ async fn run_task(
             return Ok(ExitCode::from(code));
         }
     }
-    let new = driver.new_task(args.prompt, args.harness, args.scope, None);
+    let new = driver.new_task(args.prompt, args.harness, args.scope, Vec::new(), None);
     let started = std::time::Instant::now();
     state.now = server::wall_ms();
     let (next, commands) = update(state, new);

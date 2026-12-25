@@ -1095,6 +1095,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                 out.expects.push(ExpectDef {
                     module,
                     binders,
+                    cases: decl.cases,
                     expr: expr?,
                     span: decl.span,
                 });

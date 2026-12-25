@@ -7,7 +7,7 @@ use crate::creation::{NewProjectRequest, Plan};
 use crate::devices::MicSetting;
 use crate::layout::LayoutOp;
 use crate::review::ReviewSetting;
-use crate::tasks::{Harness, Item, Scope};
+use crate::tasks::{Harness, Item, PointedAt, Scope};
 use crate::transport::{Mark, Transport, TransportCall};
 use crate::AppState;
 
@@ -26,6 +26,19 @@ pub enum ClientMsg {
     /// Check the `functor` the app runs again (Try again on its problem).
     CheckCli,
     StopSession,
+    /// Keep the moment the game shows, to start from again.
+    SaveScene,
+    /// Restart the game, replaying to scene `id`.
+    OpenScene {
+        id: String,
+    },
+    RenameScene {
+        id: String,
+        name: String,
+    },
+    DeleteScene {
+        id: String,
+    },
     /// Forwarded to a running session; dropped otherwise. Not answered.
     Input {
         input: GameInput,
@@ -49,6 +62,10 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         scope: Option<Scope>,
+        /// Where in the game it points.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<PointedAt>>"))]
+        points: Vec<PointedAt>,
     },
     /// A message to `task`: a follow-up continuing its agent session (and
     /// reading what it started with); while it runs, a steer (its run stops
@@ -57,6 +74,10 @@ pub enum ClientMsg {
     SendMessage {
         task: u64,
         message: String,
+        /// Where in the game it points.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<PointedAt>>"))]
+        points: Vec<PointedAt>,
     },
     /// Stop `task`'s run.
     StopTask {

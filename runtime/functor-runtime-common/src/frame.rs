@@ -29,6 +29,21 @@ pub struct UiTargetPass {
     pub view: View,
 }
 
+/// A live web page shown on `target` (`Frame.withWebPage`), on a shell with a
+/// browser (Quest). `pointer` is what points at the page, 0..1 from its top
+/// left; `pressed`, whether it is down; `scroll`, page pixels a second (+ down).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct WebPagePass {
+    pub target: RenderTargetDescriptor,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<[f32; 2]>,
+    #[serde(default)]
+    pub pressed: bool,
+    #[serde(default)]
+    pub scroll: f32,
+}
+
 /// What a game's `draw` returns each frame: a 3D pass plus any ordered 2D
 /// sprite layers. Intentionally a growable record (post-processing etc. can be
 /// added later) so the render boundary signature doesn't churn.
@@ -54,6 +69,16 @@ pub struct Frame {
     /// frames that never use the feature — serialize unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ui_targets: Vec<UiTargetPass>,
+    /// Web pages shown on render targets (`Frame.withWebPage`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub web_pages: Vec<WebPagePass>,
+    /// Frames seen through openings in this one (`Frame.withPortal`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub portals: Vec<crate::portal::PortalPass>,
+    /// Where the player stood when the game chose this frame's space
+    /// (`Frame.withPortalsFrom`); the camera's eye when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portals_from: Option<[f32; 3]>,
     /// Frame-level distance fog; its color also drives the pass's clear color.
     #[serde(default)]
     pub fog: Option<Fog>,
@@ -119,6 +144,9 @@ impl Frame {
             lights: vec![],
             render_targets: vec![],
             ui_targets: vec![],
+            web_pages: vec![],
+            portals: vec![],
+            portals_from: None,
             fog: None,
             skybox: None,
             clear_color: None,
@@ -223,6 +251,27 @@ impl Frame {
     /// id wins (duplicates warn once and are skipped).
     pub fn with_ui_target(mut frame: Frame, target: RenderTargetDescriptor, view: View) -> Frame {
         frame.ui_targets.push(UiTargetPass { target, view });
+        frame
+    }
+
+    /// Show the web page at `url` on `target`. Subject-first so it pipes.
+    pub fn with_web_page(mut frame: Frame, pass: WebPagePass) -> Frame {
+        frame.web_pages.push(pass);
+        frame
+    }
+
+    /// See `through` through `opening`. Subject-first so it pipes.
+    pub fn with_portal(mut frame: Frame, opening: crate::portal::Opening, through: Frame) -> Frame {
+        frame.portals.push(crate::portal::PortalPass {
+            opening,
+            frame: through,
+        });
+        frame
+    }
+
+    /// Portals are entered on the way from `point`. Subject-first so it pipes.
+    pub fn with_portals_from(mut frame: Frame, point: [f32; 3]) -> Frame {
+        frame.portals_from = Some(point);
         frame
     }
 

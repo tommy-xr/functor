@@ -382,6 +382,11 @@ ANY sibling.
 narrow the tests, since `file = module` loads every sibling either way — the
 whole directory's expects run whichever role you name.
 
+`test --play` then plays the entry headlessly with random keyboard and mouse input
+(`functor_runtime_common::play_test`; `--games N`, default 20 of 30 s) until its `invariant` fails or
+an entry point raises an error, and prints the shortest input found that causes it, with a
+`test --play --replay <file>` command that plays it again.
+
 **Verify the language without a GPU:** `cargo run -q -p functor-lang -- run|check|trace|test|parse|ir <file.fun>`
 drives the interpreter/typechecker headlessly (the plain-`functor-lang` prelude, no engine host). See the
 `functor-lang` skill.

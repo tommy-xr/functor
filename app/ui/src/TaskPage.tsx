@@ -11,7 +11,7 @@ import { PairFrames, PathSection } from "./PathEvidence";
 import type { DiffMsg, Notice, Send } from "./socket";
 import { taskPage, usageTable, type RunSteps, type TaskPage as Page } from "./task-page-model";
 import { relativeTime, untitled } from "./tasks-model";
-import { RenameInput, useNow } from "./TasksPane";
+import { RenameTask, useNow } from "./TasksPane";
 import { reviewLines } from "./review-model";
 
 /**
@@ -451,7 +451,7 @@ function Title({ task, id, online, send }: { task: Task; id: string; online: boo
       setEditing(false);
       setTimeout(() => button.current?.focus());
     };
-    return <RenameInput task={task} send={send} className="task-page-rename" onDone={done} />;
+    return <RenameTask task={task} send={send} className="task-page-rename" onDone={done} />;
   }
   return (
     <>

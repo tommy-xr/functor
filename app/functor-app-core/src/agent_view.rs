@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_switch;
 use crate::decision::{style_flags, Check, Report};
-use crate::layout::{LayoutOp, Placed, Placement, Target, View};
+use crate::layout::{Layout, LayoutOp, Placed, Placement, Target, View};
 use crate::projects::check_relative;
 use crate::session::{Session, SessionMode, SessionStatus};
 use crate::state::{
@@ -164,22 +164,41 @@ pub struct PaneContext {
     pub focused: bool,
 }
 
-/// The context for a run in `project` now.
-pub fn app_context(state: &AppState, project: &str) -> AppContext {
-    let session = match &state.session {
+/// The address of `project`'s running game.
+fn running_url(state: &AppState, project: &str) -> Option<String> {
+    match &state.session {
         Some(Session {
             status: SessionStatus::Running { debug_url, .. },
             ..
         }) if state.active.as_deref() == Some(project) => Some(debug_url.clone()),
         _ => None,
-    };
+    }
+}
+
+/// Whether `project`'s game runs and fills the window.
+fn playing_full(state: &AppState, project: &str) -> bool {
+    let fills = state.layouts.get(project).is_none_or(Layout::game_fills);
+    fills && running_url(state, project).is_some()
+}
+
+/// The context for a run in `project` now.
+pub fn app_context(state: &AppState, project: &str) -> AppContext {
+    let session = running_url(state, project);
     let layout = state.layouts.get(project).cloned().unwrap_or_default();
     let pane = |p: &crate::layout::Pane| PaneContext {
         tabs: p.tabs.clone(),
         shown: p.tabs.get(p.active).cloned(),
         focused: layout.focus == Some(p.id),
     };
-    let panes = layout.panes().into_iter().map(pane).collect();
+    let mut panes: Vec<PaneContext> = layout.panes().into_iter().map(pane).collect();
+    // Behind the game, the other tabs are as good as in its pane.
+    if layout.home {
+        panes = vec![PaneContext {
+            tabs: panes.into_iter().flat_map(|p| p.tabs).collect(),
+            shown: Some(View::Game),
+            focused: true,
+        }];
+    }
     let windows = layout.windows.iter().map(|w| pane(&w.pane)).collect();
     AppContext {
         project: project.to_string(),
@@ -496,6 +515,7 @@ fn handle(
     }
     *views += 1;
     let arranges = state.layouts.get(&project).is_none_or(|l| l.agent.arranges);
+    let playing = playing_full(state, &project);
     match request {
         ViewRequest::Report { .. } => unreachable!("refused above"),
         ViewRequest::ListProjects | ViewRequest::OpenProject { .. } => {
@@ -537,6 +557,7 @@ fn handle(
             commands.push(save(&root, task));
             broadcast_items(commands, task, vec![task.transcript.len() - 1]);
             let then = match arranges {
+                true if playing => "the game stays in full view when this run ends, and its steps open when the user clicks them",
                 true => "its first step opens beside the user's work when this run ends",
                 false => "the user has turned off \"Let the agent arrange views\", so it opens only when they click it",
             };
@@ -678,7 +699,7 @@ fn walkthrough(
 }
 
 /// The user clicked step `step` of the walkthrough at `item`: its view
-/// opens as "View diff" opens one (beside, or focused where it is), then
+/// opens as "Show code" opens one (beside, or focused where it is), then
 /// is highlighted and marked current. Whether the state changed.
 pub(crate) fn step_clicked(
     state: &mut AppState,
@@ -762,7 +783,8 @@ fn mark_current(
 
 /// Run `run` of task `id` ended: the first step of its last walkthrough
 /// opens under the agent's rules, once, if no step of it was shown yet, the
-/// setting is on, its project is open and the user has not changed the
+/// setting is on, its project is open, no running game fills the window
+/// (it is what the user is looking at) and the user has not changed the
 /// layout in the [`AUTO_QUIET_MS`] before. Whether the state changed.
 pub(crate) fn auto_apply(
     state: &mut AppState,
@@ -791,7 +813,7 @@ pub(crate) fn auto_apply(
         .user_layout_at
         .is_none_or(|at| state.clock.saturating_sub(at) >= AUTO_QUIET_MS);
     let arranges = state.layouts.get(&project).is_none_or(|l| l.agent.arranges);
-    if !quiet || !arranges || state.active.as_deref() != Some(project.as_str()) {
+    if !quiet || !arranges || playing_full(state, &project) || state.active.as_deref() != Some(project.as_str()) {
         return false;
     }
     if available(state, &project, id, &first.view).is_err() {
@@ -812,7 +834,6 @@ pub(crate) fn auto_apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Layout;
     use crate::projects::{Entries, Project};
     use crate::protocol::{ClientMsg, ServerMsg};
     use crate::state::{update, Event};
@@ -849,6 +870,7 @@ mod tests {
             id: Ok(1),
             message: "make it count by two".to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         };
@@ -1242,6 +1264,7 @@ mod tests {
         let more = Event::Client(ClientMsg::SendMessage {
             task: 1,
             message: "And the other one".into(),
+            points: Vec::new(),
         });
         let (s, _) = update(s, more);
         assert_eq!(s.tasks[0].report, None);
@@ -1283,6 +1306,7 @@ mod tests {
             Event::Client(ClientMsg::SendMessage {
                 task: 1,
                 message: "and?".into(),
+                points: Vec::new(),
             }),
         );
         let run = s.tasks[0].run.as_ref().unwrap().id;
@@ -1296,6 +1320,25 @@ mod tests {
         )
         .0;
         assert_eq!(crate::print_layout(layout(&s)), ">#1[game, *file:a.fun]");
+    }
+
+    #[test]
+    fn at_the_end_of_the_run_a_game_that_fills_the_window_stays() {
+        // With no other view open, or in front of them.
+        let mut front = user_layout();
+        front.apply(LayoutOp::Home, |_| Ok(())).unwrap();
+        for fills in [Layout::initial(), front] {
+            let end = |mut s: AppState| {
+                s.layouts.insert(A.to_string(), fills.clone());
+                let (s, _) = update(s, present(vec![step("The rule", game_fun(None))]));
+                ended(s).0
+            };
+            let s = end(live(running()));
+            assert_eq!(layout(&s), &fills);
+            assert_eq!(walkthrough(&s).2, None, "its card waits at the start");
+            // Stopped, there is nothing there to look at.
+            assert_eq!(walkthrough(&end(running())).2, Some(0));
+        }
     }
 
     #[test]
@@ -1619,6 +1662,7 @@ mod tests {
             Event::Client(ClientMsg::SendMessage {
                 task: 1,
                 message: "more".into(),
+                points: Vec::new(),
             }),
         );
         let run = s.tasks[0].run.as_ref().unwrap().id;

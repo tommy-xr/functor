@@ -1,4 +1,4 @@
-// The landing hero's live code panel: a small editor mounted over a real excerpt
+// The demo hero's live code panel: a small editor mounted over a real excerpt
 // of examples/platformer/game.fun (jump tuning + the world-composition function).
 // Behind the boot loader, the page queues the checked-in jump.script at the
 // browser runtime's fixed-step input boundary, waits for its authoritative
@@ -10,12 +10,13 @@
 // or lint). It NEVER reloads the iframe; every edit is a source push, because
 // state preservation IS the demo.
 //
-// It is NOT on the landing page's critical path: src/hero.ts is the eager entry
+// It is NOT on the page's critical path: src/hero.ts is the eager entry
 // and dynamic-imports this module, so all of it — CodeMirror, the bridge —
 // downloads after the static shell has painted.
 
 import type { EditorView } from "@codemirror/view";
 import { createMiniEditor } from "./mini-editor.js";
+import { delay } from "./live-game.js";
 import { PlayerBridge } from "./player-bridge.js";
 
 /** The status dot's three states — also its `data-state` attribute value. */
@@ -26,7 +27,7 @@ interface HeroStatus {
   message: string;
 }
 
-/** The landing page's e2e seam (driven by e2e/site-sandbox.mjs). */
+/** The page's e2e seam (driven by e2e/site-sandbox.mjs). */
 interface HeroSeam {
   setRegion(src: string): void;
   region: () => string;
@@ -85,11 +86,10 @@ const PREVIEW_SECONDS = 1.3;
 const PREVIEW_RATE = 8;
 const PREVIEW_MODE_BOTH = 3;
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const nextPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 // The script remains the source of truth for both the deterministic desktop
-// capture and this browser staging pass. The landing demo deliberately accepts
+// capture and this browser staging pass. The demo deliberately accepts
 // only the two controls it needs, so an edited script fails loud instead of
 // silently driving a different game.
 const parseJumpScript = (source: string): ScriptedInput[] => {
@@ -141,7 +141,7 @@ const setStatus = (state: HeroState, message = "") => {
   dot.title = message || state;
 };
 
-// The boot loader (static markup in index.html) evaporates only once the card
+// The boot loader (static markup in demo-hero.html) evaporates only once the card
 // has BOTH its pixels and its final shape: the player's ready handshake AND a
 // settled editor panel, which grows the card by its own fixed height.
 //
@@ -425,7 +425,7 @@ void boot().finally(() => {
   dismissBootLoader();
 });
 
-// Test seam for the headless e2e (e2e/site-sandbox.mjs), on the landing window.
+// Test seam for the headless e2e (e2e/site-sandbox.mjs), on the top window.
 (window as Window & { __hero?: HeroSeam }).__hero = {
   setRegion(src) {
     if (editor) {

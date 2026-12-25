@@ -345,6 +345,11 @@ fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 }
 
 impl ProjectReader for DeviceFiles {
+    /// What the renderer loads from, under the path it uses.
+    fn peek(&self, path: &str) -> Option<Arc<[u8]>> {
+        self.pushed.cached_bytes(path)
+    }
+
     fn read(&self, path: &str) -> Result<Arc<[u8]>, ProjectReadError> {
         let mut state = self.lock();
         let entry_dir = state.session.as_ref().map_or("", |s| &s.entry_dir);
@@ -536,6 +541,19 @@ mod tests {
         files.begin(Some(session(2, "")));
         assert!(read(&files, "ss2/a.bin").is_err());
         assert_eq!(paths(&files), [("ss2/a.bin".to_string(), None)]);
+    }
+
+    /// Peeking takes the renderer's path, whatever folder the entry is in,
+    /// and never asks the host for a file.
+    #[test]
+    fn a_peek_answers_only_from_memory() {
+        let pushed = Arc::new(AssetCache::new());
+        pushed.replace_uploaded("models/a.glb", b"abc".to_vec());
+        let files = DeviceFiles::new(pushed, None, DEFAULT_STORE_BYTES);
+        files.begin(Some(session(1, "src/")));
+        assert_eq!(files.peek("models/a.glb").as_deref(), Some(&b"abc"[..]));
+        assert_eq!(files.peek("models/b.glb"), None);
+        assert_eq!(paths(&files), []);
     }
 
     /// After an app restart the store survives: the next session offers the

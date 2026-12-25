@@ -11,7 +11,7 @@ import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { chooseProject, clock, FUNCTOR, git, reopen, requireBuilt, ROOT, shot, startServer, stopServer, tempHome, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { chooseProject, clock, FUNCTOR, git, openView, reopen, requireBuilt, ROOT, shot, startServer, stopServer, tempHome, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 requireBuilt();
 
@@ -51,7 +51,7 @@ async function folders(browser, width, height) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   const titlebar = page.locator(".titlebar");
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
   const field = explorer.getByRole("textbox", { name: "Folder path" });
   // One control: the picker names the project; its menu switches, reopens, opens, creates.
   const picker = explorer.getByRole("button", { name: /^Project: / });
@@ -74,6 +74,7 @@ async function folders(browser, width, height) {
   };
   try {
     await page.goto(server.url);
+    await openView(page, "Files");
     await expect(titlebar).toContainText("counter");
     await expect(picker).toHaveAccessibleName("Project: games/counter");
 
@@ -177,20 +178,27 @@ async function folders(browser, width, height) {
 
     // A reopened page shows the same workspace.
     await reopen(page, server.url);
+    await openView(page, "Files");
     await expect(titlebar).toContainText("counter");
     await expect(picker).toHaveAccessibleName("Project: games/counter");
 
     // Restarted with no -d where there is no project: the most recent opens.
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(0, { dir: null, cwd: empty, home, token: server.token });
     await reopen(page, server.url);
+    await openView(page, "Files");
     await expect(titlebar).toContainText("counter");
     await expect.poll(() => app.state.folder).toBe(join(repo, "games/counter"));
 
     // With nothing to open at all: no folder.
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(0, { dir: null, cwd: empty, token: server.token });
     await reopen(page, server.url);
+    await openView(page, "Files");
     await expect(page.locator(".no-project")).toContainText("No folder open");
     await expect(picker).toHaveAccessibleName("Project: No folder open");
     // Open and new stay in reach from the sidebar too.

@@ -144,7 +144,7 @@ impl HeightmapMesh {
 
 /// Triangle indices for a `rows × cols` grid — a function of the grid size only,
 /// so it's built once per mesh and never re-uploaded.
-fn build_indices(rows: usize, cols: usize) -> Vec<u32> {
+pub(crate) fn build_indices(rows: usize, cols: usize) -> Vec<u32> {
     let mut indices = Vec::with_capacity((rows - 1) * (cols - 1) * 6);
     for r in 0..rows - 1 {
         for c in 0..cols - 1 {

@@ -33,7 +33,7 @@ use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::debug_protocol::{
     CaptureError, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
-    RuntimeView, RuntimeViewport,
+    RuntimeView, RuntimeViewport, PickCommand, PickHand,
 };
 use functor_runtime_common::device_files::DeviceFiles;
 use functor_runtime_common::environment_depth::EnvironmentDepthSource;
@@ -45,6 +45,7 @@ use functor_runtime_common::runtime_settings::FoveationLevel;
 use functor_runtime_common::haptics::{Hand, HapticPulse};
 use functor_runtime_common::net::ws_host;
 use functor_runtime_common::sim_driver::{FrameRequest, SimDriver, SimSnapshot};
+use functor_runtime_common::source_pick::Pointer;
 use functor_runtime_common::{
     rig_reference, Frame, FrameTime, GameClock, InputSnapshot, Key, SceneContext, TrackingPose,
     Viewport, XrControllerSnapshot, XrInputSnapshot,
@@ -60,6 +61,7 @@ mod passthrough;
 mod panel;
 mod passthrough_camera;
 mod voice;
+mod web_page;
 
 /// GLES version to request. Quest 3 supports 3.2.
 /// Display refresh rate to aim for at startup, in Hz.
@@ -362,7 +364,7 @@ impl EyeTarget {
                         (msrtt.renderbuffer_storage)(
                             glow::RENDERBUFFER,
                             samples as i32,
-                            glow::DEPTH_COMPONENT24,
+                            glow::DEPTH24_STENCIL8,
                             width,
                             height,
                         );
@@ -377,7 +379,7 @@ impl EyeTarget {
                         );
                         gl.renderbuffer_storage(
                             glow::RENDERBUFFER,
-                            glow::DEPTH_COMPONENT24,
+                            glow::DEPTH24_STENCIL8,
                             width,
                             height,
                         );
@@ -385,7 +387,7 @@ impl EyeTarget {
                 }
                 gl.framebuffer_renderbuffer(
                     glow::FRAMEBUFFER,
-                    glow::DEPTH_ATTACHMENT,
+                    glow::DEPTH_STENCIL_ATTACHMENT,
                     glow::RENDERBUFFER,
                     Some(depth),
                 );
@@ -1394,7 +1396,11 @@ fn service_debug_request(
                     Ok(())
                 }
                 InputCommand::XrClear => {
-                    debug.xr_override = None;
+                    // The injected sample went into `input`: nothing is live
+                    // until the next frame samples.
+                    if debug.xr_override.take().is_some() {
+                        debug.input.xr = None;
+                    }
                     debug.xr_override_pairs = false;
                     Ok(())
                 }
@@ -1542,6 +1548,28 @@ desktop runtime's --headless/--debug-port path"
                 "the headset's view follows the wearer; POST /camera is desktop-only".to_string(),
             ));
         }
+        DebugRequest::Pick(PickCommand::Point(_), response) => {
+            let _ = response.send(Err(
+                "the headset draws two views; point with {\"hand\":\"right\"}".to_string(),
+            ));
+        }
+        DebugRequest::Pick(PickCommand::Hand(PickHand { hand }), response) => {
+            let mut input = debug.input.clone();
+            apply_xr_override(&mut input, debug.xr_override.as_ref());
+            let feed = scene_context.passthrough_composited();
+            let pick = input
+                .xr
+                .as_ref()
+                .ok_or("no tracked controllers: the headset is off or shows its own menu".to_string())
+                .and_then(|xr| Pointer::from_hand(xr, hand, feed))
+                .and_then(|pointer| sim.call(move |g| g.pick_source(pointer)));
+            let _ = response.send(pick);
+        }
+        DebugRequest::Surface(_, response) => {
+            let _ = response.send(Err(
+                "the headset sets its own picture size; POST /surface is desktop-only".to_string(),
+            ));
+        }
         DebugRequest::Preview(_, response) => {
             let _ = response.send(Err(
                 "the headset draws no extrapolation; POST /preview is desktop-only".to_string(),
@@ -1549,7 +1577,7 @@ desktop runtime's --headless/--debug-port path"
         }
         // Desktop-only for now: the headset would pay for an eye readback
         // per streamed frame inside its frame budget.
-        DebugRequest::Stream(response) => {
+        DebugRequest::Stream(_, response) => {
             let _ = response.send(Err(
                 "GET /stream is desktop-only; use POST /capture on the headset".to_string(),
             ));
@@ -1897,6 +1925,9 @@ pub fn android_main(app: AndroidApp) {
     // `Frame.withUiTarget` passes: constructed lazily on the first frame that
     // declares one, so games without ui targets never build an egui painter.
     let mut ui_target_renderer: Option<functor_runtime_common::ui::UiTargetRenderer> = None;
+    // `Frame.withWebPage`: made for the first frame that shows one.
+    let mut web_pages: Option<web_page::WebPages> = None;
+    let mut web_pages_failed = false;
     // The hot-reload indicator, built on the first reload's frame.
     let mut reload_painter: Option<ReloadIndicatorPainter> = None;
     // The pairing overlay, built the first time it shows.
@@ -2142,6 +2173,9 @@ pub fn android_main(app: AndroidApp) {
         // Service debug requests before the XR session gate. Source reload,
         // state, trace, input, and time control remain useful while the headset
         // dozes; capture reports an honest 503 until rendering resumes.
+        if let Some(pages) = web_pages.as_mut().filter(|_| !session_running) {
+            pages.pause(true);
+        }
         if !session_running || !session_focused {
             debug.input.xr = None;
         }
@@ -2410,6 +2444,9 @@ pub fn android_main(app: AndroidApp) {
         }
 
         if !xr_frame_state.should_render {
+            if let Some(pages) = &mut web_pages {
+                pages.pause(true);
+            }
             // `should_render` controls layer submission, not tracking
             // validity. Keep the freshly sampled input visible to `/state`
             // while honestly declining a framebuffer capture.
@@ -2674,6 +2711,19 @@ images cannot be posed"
                 functor_runtime_common::ui::UiTargetRenderer::new(gl.clone(), "#version 300 es")
             });
             renderer.render(&scene_context, &frame);
+        }
+        if web_pages.is_none() && !web_pages_failed && !frame.web_pages.is_empty() {
+            match web_page::WebPages::new(app.clone(), gl.clone()) {
+                Ok(pages) => web_pages = Some(pages),
+                Err(e) => {
+                    log::error!("web pages are off: {e}");
+                    web_pages_failed = true;
+                }
+            }
+        }
+        if let Some(pages) = &mut web_pages {
+            let hz = debug.display_refresh_rate.as_ref().map_or(72.0, |display| display.current);
+            pages.render(&scene_context, &frame.web_pages, hz);
         }
         // No audio host on device yet: its commands were drained into the
         // snapshot and are dropped with it, so the queue doesn't grow.
@@ -3099,6 +3149,9 @@ images cannot be posed"
         let _ = response.send(Err(CaptureError::Unavailable(
             "capture cancelled because the XR runtime is exiting".to_string(),
         )));
+    }
+    if let Some(pages) = &mut web_pages {
+        pages.close_all();
     }
     sim.quit();
     log::info!("functor oculus runtime exiting");

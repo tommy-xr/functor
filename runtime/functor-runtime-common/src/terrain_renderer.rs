@@ -360,7 +360,7 @@ const COLORMAP_FRAGMENT_SHADER_SOURCE: &str = r#"
         // The flashlight (see `Flashlight`), in world space.
         uniform highp vec3 flashPosition;
         uniform highp vec3 flashDirection; // unit, along the beam
-        uniform float flashRange;
+        uniform highp float flashRange;
         uniform highp float flashConeCos;
         uniform vec3 flashColor; // linear, × intensity
         // Terrain-local normals, xyz × 0.5 + 0.5.

@@ -24,7 +24,8 @@ use crate::color_space::{linear_to_srgb, srgb_to_linear3};
 use crate::light::{cone_falloff, distance_falloff, radiance, Light};
 use crate::model::ModelSource;
 
-/// Bumped when the same inputs would bake different texels.
+/// Bumped when the same inputs would bake different texels (cli/tests/bake.rs
+/// pins a bake to catch that), or `functor bake` skips jobs it should redo.
 pub const BAKE_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy)]

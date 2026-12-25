@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { isEscape, useEscape } from "./menu";
 import type { AppState, Item, Task } from "./generated/protocol";
 import { AgentStrip } from "./AgentCard";
 import { TaskBadge } from "./DiffView";
@@ -20,28 +21,39 @@ export function useNow(ms = 30_000): number {
   return now;
 }
 
-/** A task's title renamed in place: Enter or leaving the field saves, Escape does not. */
-export function RenameInput({ task, send, className = "", onDone }: { task: Task; send: Send; className?: string; onDone: () => void }) {
+type RenameProps = { label: string; value: string; maxLength: number; className?: string; onRename: (name: string) => void; onDone: () => void };
+
+/** A name changed in place: Enter or leaving the field saves, Escape does not. */
+export function RenameInput({ label, value, maxLength, className = "", onRename, onDone }: RenameProps) {
   const cancel = useRef(false);
   return (
     <input
       className={`task-rename ${className}`}
-      aria-label="Task title"
-      defaultValue={task.title}
-      maxLength={120}
+      aria-label={label}
+      defaultValue={value}
+      maxLength={maxLength}
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
       onKeyDown={(e) => {
-        if (e.key === "Escape") cancel.current = true;
-        if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+        const escape = isEscape(e.nativeEvent);
+        if (escape) {
+          cancel.current = true;
+          e.preventDefault();
+        }
+        if (e.key === "Enter" || escape) e.currentTarget.blur();
       }}
       onBlur={(e) => {
         const next = e.currentTarget.value.split(/\s+/).filter(Boolean).join(" ");
-        if (!cancel.current && next && next !== task.title) send({ type: "rename_task", task: task.id, title: next });
+        if (!cancel.current && next && next !== value) onRename(next);
         onDone();
       }}
     />
   );
+}
+
+export function RenameTask({ task, send, className = "", onDone }: { task: Task; send: Send; className?: string; onDone: () => void }) {
+  const rename = (title: string) => send({ type: "rename_task", task: task.id, title });
+  return <RenameInput label="Task title" value={task.title} maxLength={120} className={className} onRename={rename} onDone={onDone} />;
 }
 
 /**
@@ -230,6 +242,7 @@ function TaskRow({
 }) {
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  useEscape(confirming, () => cancelDelete());
   // A refusal that arrives after this row's delete was sent shows under it.
   const [since, setSince] = useState(Infinity);
   const main = useRef<HTMLButtonElement>(null);
@@ -240,6 +253,10 @@ function TaskRow({
   const when = relativeTime(task.updated_at, now);
   const refusal = notice && notice.seq > since ? notice.reason : null;
   const back = () => setTimeout(() => main.current?.focus());
+  const cancelDelete = () => {
+    setConfirming(false);
+    back();
+  };
   const open = (e: MouseEvent) => onOpen(task.id, e.altKey || e.metaKey);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Enter" && (e.altKey || e.metaKey)) {
@@ -257,7 +274,7 @@ function TaskRow({
     <li className={`task-row${selected ? " task-row-selected" : ""}`} data-testid="task-row">
       <div className="task-row-line">
         {renaming ? (
-          <RenameInput
+          <RenameTask
             task={task}
             send={send}
             onDone={() => {
@@ -385,10 +402,7 @@ function TaskRow({
               type="button"
               className="button button-small"
               autoFocus
-              onClick={() => {
-                setConfirming(false);
-                back();
-              }}
+              onClick={cancelDelete}
             >
               {block ? "OK" : "Cancel"}
             </button>

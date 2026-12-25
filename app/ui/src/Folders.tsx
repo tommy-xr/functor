@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import type { AppState, Recent } from "./generated/protocol";
 import { basename } from "./chat-model";
 import { Icon } from "./Icon";
-import { useMenu } from "./menu";
+import { useEscape, useMenu } from "./menu";
 import type { DirsMsg, Send } from "./socket";
 
 export type FolderProps = {
@@ -154,6 +154,11 @@ export function ProjectPicker(props: FolderProps) {
   useEffect(() => setField(0), [state?.folder]);
   const menu = useMenu();
   const focusPicker = () => menu.ref.current?.querySelector("button")?.focus();
+  // Escape puts the folder field away, back to the picker.
+  useEscape(field > 0, () => {
+    setField(0);
+    focusPicker();
+  });
   const projects = state?.projects ?? [];
   const recents = state?.recents ?? [];
   const where = state?.git ? "repo" : "folder";
@@ -227,15 +232,7 @@ export function ProjectPicker(props: FolderProps) {
         )}
       </div>
       {field > 0 && (
-        // Escape puts the field away, back to the picker.
-        <div
-          key={field}
-          onKeyDown={(e) => {
-            if (e.key !== "Escape") return;
-            setField(0);
-            focusPicker();
-          }}
-        >
+        <div key={field}>
           <OpenFolderForm {...props} autoFocus />
         </div>
       )}

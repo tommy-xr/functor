@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Layout, Task, View } from "./generated/protocol";
-import { agentTabs, clampLines, isTyping, keysFor, panesOf, poppedPane, shortcutFor, shortcutHelp, tabTitles, viewKey, wantedWindows, windowPanes } from "./layout-model.ts";
+import type { Layout, Placement, Task, View } from "./generated/protocol";
+import { agentTabs, awayFromGame, clampLines, homePane, isTyping, keysFor, panesOf, poppedPane, shortcutFor, shortcutHelp, tabTitles, viewKey, wantedWindows, windowPanes } from "./layout-model.ts";
 
 const file = (path: string): View => ({ kind: "file", path });
 
@@ -42,6 +42,26 @@ test("panes in order", () => {
   };
   assert.deepEqual(panesOf(layout).map((p) => p.id), [1, 2, 3]);
   assert.deepEqual(panesOf(null), []);
+});
+
+test("the game fills the window alone or in front of the panes, and is away otherwise", () => {
+  const game: View = { kind: "game" };
+  const pane = (tabs: View[], active = 0, id = 1) => ({ kind: "pane" as const, id, tabs, active });
+  const layout = (root: Layout["root"], placement: Placement = "pane", home = false) => ({ root, focus: 1, home, game: { placement } }) as Layout;
+  /** The home pane's id, and whether the game is away. */
+  const at = (l: Layout | null) => [homePane(l)?.id, awayFromGame(l)];
+  assert.deepEqual(at(layout(pane([game]))), [1, false]);
+  assert.deepEqual(at(layout(pane([game, file("a.fun")]))), [undefined, true]);
+  const split = { kind: "split" as const, id: 3, direction: "right" as const, ratio: 500, first: pane([file("a.fun")]), second: pane([game, file("b.fun")], 1, 2) };
+  assert.deepEqual(at(layout(split, "pane", true)), [2, false]);
+  assert.deepEqual(at(layout(split)), [undefined, true]);
+  assert.deepEqual(at(layout(pane([file("a.fun")]), "mini")), [undefined, true]);
+  assert.deepEqual(at(layout(pane([file("a.fun")]))), [undefined, true]);
+  assert.deepEqual(at(layout(null)), [undefined, true]);
+  // On a headset the Game tab is as near as it gets.
+  assert.deepEqual(at(layout(pane([game]), "headset")), [undefined, false]);
+  assert.deepEqual(at(layout(pane([game, file("a.fun")], 1), "headset")), [undefined, true]);
+  assert.deepEqual(at(null), [undefined, false]);
 });
 
 const keys = (code: string, mods: Partial<Record<"altKey" | "ctrlKey" | "metaKey" | "shiftKey", boolean>> = {}) => ({

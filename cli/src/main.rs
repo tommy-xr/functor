@@ -148,7 +148,21 @@ enum Command {
     /// evaluates every `expect` in the entry and its sibling modules,
     /// reporting each failure at its source location. Exits non-zero if any
     /// expect fails. E.g. `functor -d examples/platformer test`.
-    Test,
+    Test {
+        /// Then play the game headlessly with random input (the keys and
+        /// mouse it reads), until its `invariant` fails or an entry point
+        /// raises an error. A failure prints the shortest input found that
+        /// causes it. The same games are played every time.
+        #[arg(long)]
+        play: bool,
+        /// Games to play, of 30 seconds each.
+        #[arg(long, default_value_t = 20, requires = "play", value_parser = clap::value_parser!(u64).range(1..))]
+        games: u64,
+        /// Play the input in this file, which a failure wrote, instead of
+        /// random input: does it still fail?
+        #[arg(long, value_name = "FILE", requires = "play", conflicts_with = "games")]
+        replay: Option<PathBuf>,
+    },
     /// Fuzz time travel headlessly (no GPU): seeded random play, pause,
     /// step, seek, rewind, in-memory hot reload and replay over the entry,
     /// checking after every op that model, physics, clock and every recorder
@@ -244,9 +258,14 @@ enum Command {
     /// Bake lightmaps headlessly (no GPU): evaluates the project's top-level
     /// `let bakes : List<Lightmap.bakeJob>`, unwraps each mesh, lights it
     /// (direct light, shadows, ambient occlusion, bounced light) and writes
-    /// `<name>.png` and `<name>.mesh.bin`. The same flags give the same bytes.
-    /// E.g. `functor -d examples/lightmap-bake bake`.
+    /// `<name>.png` and `<name>.mesh.bin`. The same flags give the same bytes,
+    /// and a job whose files already hold its bake is skipped.
+    /// E.g. `functor -d examples/lightmap-bake bake room`.
     Bake {
+        /// The jobs to bake, by name (default: all).
+        #[arg(value_name = "JOB")]
+        jobs: Vec<String>,
+
         /// The folder to write (default: `baked/` beside the entry file).
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -651,7 +670,7 @@ async fn run(args: &Args) -> io::Result<()> {
     let is_routed = matches!(
         &args.command,
         Command::Build { .. }
-            | Command::Test
+            | Command::Test { .. }
             | Command::Fuzz { .. }
             | Command::Reads
             | Command::Export { .. }
@@ -712,9 +731,26 @@ async fn run(args: &Args) -> io::Result<()> {
             }
             // The typecheck gate runs first so an `expect` failure is
             // unambiguously a RUNTIME failure, never a type error in disguise.
-            Command::Test => {
-                let loaded = project.build(&working_directory_str, false)?;
-                project.test(&loaded)
+            Command::Test { play, games, replay } => {
+                // Playing, like fuzzing, never writes the project or goes online.
+                let loaded = match play {
+                    true => project.build_without_refresh(&working_directory_str, false)?,
+                    false => project.build(&working_directory_str, false)?,
+                };
+                // A replay's exit code is about the replay alone.
+                if replay.is_none() {
+                    project.test(&loaded)?;
+                }
+                match play {
+                    true => commands::play_test::execute(
+                        &project,
+                        &working_directory_str,
+                        *games,
+                        replay.as_deref(),
+                        &repro_command(args, &working_directory_str),
+                    ),
+                    false => Ok(()),
+                }
             }
             Command::Fuzz {
                 seeds,
@@ -780,6 +816,7 @@ async fn run(args: &Args) -> io::Result<()> {
                 project.export(&loaded, parts, output)
             }
             Command::Bake {
+                jobs,
                 output,
                 texels_per_meter,
                 ao_samples,
@@ -796,6 +833,7 @@ async fn run(args: &Args) -> io::Result<()> {
                     &output.clone().unwrap_or_else(|| {
                         functor_runtime_common::storage::project_dir().join("baked")
                     }),
+                    jobs,
                     &commands::bake::Settings {
                         texels_per_meter: *texels_per_meter,
                         ao_samples: *ao_samples,
@@ -879,7 +917,7 @@ async fn run(args: &Args) -> io::Result<()> {
         // Functor Lang (functor.json `"language": "functor-lang"`), routed above. A project that
         // isn't Functor Lang has no build/run/develop/push path.
         Command::Build { .. }
-        | Command::Test
+        | Command::Test { .. }
         | Command::Fuzz { .. }
         | Command::Reads
         | Command::Export { .. }
@@ -954,7 +992,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Init { .. } => "init",
         Command::Docs { .. } => "docs",
         Command::Build { .. } => "build",
-        Command::Test => "test",
+        Command::Test { .. } => "test",
         Command::Fuzz { .. } => "fuzz",
         Command::Reads => "reads",
         Command::Export { .. } => "export",
@@ -970,10 +1008,14 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
+/// `s` as one shell word.
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
 /// `functor -d DIR [--entry E] [--mount M]…`: the prefix that re-runs this
 /// project the same way.
 fn repro_command(args: &Args, working_directory: &str) -> String {
-    let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
     let mut line = format!("functor -d {}", quote(working_directory));
     if let Some(entry) = &args.entry {
         line += &format!(" --entry {}", quote(entry));

@@ -8,7 +8,7 @@ export type Activity = { stance: Stance,
 calls: Array<Call>, 
 /**
  * The last run's error or refusal, one short line; cleared by the
- * user's next message.
+ * user's next message, and a refusal by the run ending well.
  */
 error: string | null, 
 /**
@@ -87,6 +87,14 @@ active: string | null,
  * sorted ([`crate::projects::project_files`]).
  */
 files: Array<string>, 
+/**
+ * The active project's assets, as its `assets.fun` lists them.
+ */
+assets: Array<Asset>, 
+/**
+ * The active project's saved moments.
+ */
+scenes: Scenes, 
 /**
  * The repo's checkout; `None` outside git.
  */
@@ -230,6 +238,18 @@ devices: Devices,
  */
 router: boolean, };
 
+export type Asset = { 
+/**
+ * Its constant: game code says `Assets.<name>`.
+ */
+name: string, kind: AssetKind, 
+/**
+ * A file in the project, or a URL.
+ */
+locator: string, };
+
+export type AssetKind = "model" | "texture" | "sound";
+
 /**
  * A headset on a USB cable (task 2.4). Pairing over it needs no code: the
  * cable and the user's adb authorisation are the trust.
@@ -297,7 +317,15 @@ result: string, ok: boolean, };
 /**
  * UI → core.
  */
-export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, } | { "type": "send_message", task: number, message: string, } | { "type": "stop_task", task: number, } | { "type": "move_queued", task: number, to: number, } | { "type": "start_queued", task: number, } | { "type": "move_utterance", id: number, to: Destination, } | { "type": "get_transcript", task: number, } | { "type": "set_harness", harness: Harness, } | { "type": "set_model_route", on: boolean, } | { "type": "set_scope", scope: Scope, } | { "type": "set_functor_repo", path: string | null, } | { "type": "set_mic", setting: MicSetting, } | { "type": "set_review", setting: ReviewSetting, } | { "type": "get_diff", task: number, } | { "type": "keep_change", task: number, } | { "type": "revert_change", task: number, tree: string, } | { "type": "layout", op: LayoutOp, } | { "type": "get_file", path: string, } | { "type": "open_folder", path: string, } | { "type": "pick_folder" } | { "type": "show_new_project", here: boolean, } | { "type": "close_new_project" } | { "type": "check_new_project", request: NewProjectRequest, } | { "type": "pick_parent" } | { "type": "create_project", request: NewProjectRequest, harness: Harness, } | { "type": "list_dirs", path: string, } | { "type": "remove_recent", path: string, } | { "type": "undo_switch" } | { "type": "dismiss_switch" } | { "type": "walkthrough_step", task: number, item: number, step: number, } | { "type": "clear_highlight", seq: number, } | { "type": "canvas_stacked", stacked: boolean, } | { "type": "select_task", task: number | null, if_unset: boolean, } | { "type": "rename_task", task: number, title: string, } | { "type": "delete_task", task: number, } | { "type": "allow_pairing", request: number, } | { "type": "deny_pairing", request: number, } | { "type": "forget_device", device: string, } | { "type": "pair_by_cable", serial: string, replace: boolean, };
+export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "save_scene" } | { "type": "open_scene", id: string, } | { "type": "rename_scene", id: string, name: string, } | { "type": "delete_scene", id: string, } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, 
+/**
+ * Where in the game it points.
+ */
+points?: Array<PointedAt>, } | { "type": "send_message", task: number, message: string, 
+/**
+ * Where in the game it points.
+ */
+points?: Array<PointedAt>, } | { "type": "stop_task", task: number, } | { "type": "move_queued", task: number, to: number, } | { "type": "start_queued", task: number, } | { "type": "move_utterance", id: number, to: Destination, } | { "type": "get_transcript", task: number, } | { "type": "set_harness", harness: Harness, } | { "type": "set_model_route", on: boolean, } | { "type": "set_scope", scope: Scope, } | { "type": "set_functor_repo", path: string | null, } | { "type": "set_mic", setting: MicSetting, } | { "type": "set_review", setting: ReviewSetting, } | { "type": "get_diff", task: number, } | { "type": "keep_change", task: number, } | { "type": "revert_change", task: number, tree: string, } | { "type": "layout", op: LayoutOp, } | { "type": "get_file", path: string, } | { "type": "open_folder", path: string, } | { "type": "pick_folder" } | { "type": "show_new_project", here: boolean, } | { "type": "close_new_project" } | { "type": "check_new_project", request: NewProjectRequest, } | { "type": "pick_parent" } | { "type": "create_project", request: NewProjectRequest, harness: Harness, } | { "type": "list_dirs", path: string, } | { "type": "remove_recent", path: string, } | { "type": "undo_switch" } | { "type": "dismiss_switch" } | { "type": "walkthrough_step", task: number, item: number, step: number, } | { "type": "clear_highlight", seq: number, } | { "type": "canvas_stacked", stacked: boolean, } | { "type": "select_task", task: number | null, if_unset: boolean, } | { "type": "rename_task", task: number, title: string, } | { "type": "delete_task", task: number, } | { "type": "allow_pairing", request: number, } | { "type": "deny_pairing", request: number, } | { "type": "forget_device", device: string, } | { "type": "pair_by_cable", serial: string, replace: boolean, };
 
 /**
  * Tokens of context in use, of the model's `window`.
@@ -545,7 +573,11 @@ export type Item = { "kind": "user", text: string,
 /**
  * Said aloud in a headset, not typed.
  */
-spoken?: Spoken, } | { "kind": "agent", text: string, partial: boolean, } | { "kind": "tool", name: string, input: JsonValue, result: string | null, 
+spoken?: Spoken, 
+/**
+ * Where in the game the user pointed for it.
+ */
+points?: Array<PointedAt>, } | { "kind": "agent", text: string, partial: boolean, } | { "kind": "tool", name: string, input: JsonValue, result: string | null, 
 /**
  * The harness's id for the call, when it gives one.
  */
@@ -577,6 +609,12 @@ root: Node | null,
  */
 focus: number | null, 
 /**
+ * The game fills the main window in front of the panes, which stay as
+ * they are behind it. Never set when there is nothing behind: a lone
+ * Game tab fills the window anyway.
+ */
+home: boolean, 
+/**
  * Where the game view shows. Absent from layouts saved before it
  * existed, which load as a pane.
  */
@@ -595,7 +633,7 @@ windows: Array<PopOut>, };
  * A change to the layout. Ops naming a pane or split that is gone (another
  * window changed the layout first) change nothing.
  */
-export type LayoutOp = { "type": "open", view: View, target: Target, } | { "type": "move", view: View, pane: number, index: number, } | { "type": "close", view: View, } | { "type": "close_pane", pane: number, } | { "type": "split", pane: number, direction: Direction, } | { "type": "focus", pane: number, } | { "type": "resize", split: number, ratio: number, } | { "type": "reset" } | { "type": "place", placement: Placement, } | { "type": "place_on_headset", device: string, } | { "type": "set_mini", mini: Mini, } | { "type": "restore" } | { "type": "close_agent_tabs" } | { "type": "agent_arranges", on: boolean, } | { "type": "pop_out", pane: number, } | { "type": "dock", window: number, } | { "type": "set_frame", window: number, frame: Frame, };
+export type LayoutOp = { "type": "open", view: View, target: Target, } | { "type": "move", view: View, pane: number, index: number, } | { "type": "close", view: View, } | { "type": "close_pane", pane: number, } | { "type": "split", pane: number, direction: Direction, } | { "type": "focus", pane: number, } | { "type": "home" } | { "type": "show_panes" } | { "type": "resize", split: number, ratio: number, } | { "type": "reset" } | { "type": "place", placement: Placement, } | { "type": "place_on_headset", device: string, } | { "type": "set_mini", mini: Mini, } | { "type": "restore" } | { "type": "close_agent_tabs" } | { "type": "keep_agent_views" } | { "type": "agent_arranges", on: boolean, } | { "type": "pop_out", pane: number, } | { "type": "dock", window: number, } | { "type": "set_frame", window: number, frame: Frame, };
 
 export type LineKind = "hunk" | "context" | "added" | "removed" | "note";
 
@@ -754,6 +792,21 @@ git_init: boolean,
 steps: Array<string>, };
 
 /**
+ * A spot in the game the user pointed at (`POST /pick` on its session), in
+ * world space. A message's points are numbered from 1, as their pins are.
+ * Read from JSON, which has no NaN, so equality is total.
+ */
+export type PointedAt = { position: [number, number, number], 
+/**
+ * Which way the surface there faces, where it shows.
+ */
+normal: [number, number, number] | null, 
+/**
+ * The state frame it was picked in.
+ */
+frame: number, };
+
+/**
  * How a game takes the mouse (debug protocol v45's `/state.pointer`).
  */
 export type Pointer = "captured" | "visible";
@@ -866,7 +919,7 @@ steps: Array<RequestReached>, outcome: RequestOutcome | null,
  */
 ended: number | null, };
 
-export type RequestOutcome = { "kind": "answered", text: string, } | { "kind": "changed", reload: RequestReload, } | { "kind": "needs_you" } | { "kind": "done" } | { "kind": "cancelled" } | { "kind": "failed", at: RequestStep, reason: string, };
+export type RequestOutcome = { "kind": "answered", text: string, } | { "kind": "changed", reload: RequestReload, } | { "kind": "needs_you" } | { "kind": "done" } | { "kind": "cancelled" } | { "kind": "stopped" } | { "kind": "failed", at: RequestStep, reason: string, };
 
 export type RequestReached = { step: RequestStep, at: number, };
 
@@ -958,6 +1011,34 @@ detail?: UsageDetail,
  * The agent reported its start, so it has the run's messages.
  */
 started: boolean, };
+
+export type Scene = { 
+/**
+ * The shell's, naming its files; its picture is `/scene/<id>.png`.
+ */
+id: string, name: string, 
+/**
+ * The recorded frame it shows: 60 to a second of play.
+ */
+frame: number, saved_ms: number, };
+
+/**
+ * The session replaying its way to a scene.
+ */
+export type SceneOpening = { id: string, session: number, };
+
+/**
+ * The project's scenes, and what is happening to them.
+ */
+export type Scenes = { 
+/**
+ * Newest first.
+ */
+list: Array<Scene>, saving: boolean, opening: SceneOpening | null, 
+/**
+ * Why the last save, open or change did not happen.
+ */
+error: string | null, };
 
 /**
  * How much of the user's own setup an agent run reads (D39): instructions,
@@ -1088,6 +1169,11 @@ model: string | null,
  * The agent's session, from its `started`; a follow-up resumes it.
  */
 session_id: string | null, 
+/**
+ * The transcript's length when the user last pressed Stop: what they
+ * asked before it no longer stands ([`crate::queue::prompt`]).
+ */
+called_off?: number, 
 /**
  * The run in flight.
  */
@@ -1220,7 +1306,7 @@ revision: number, };
 /**
  * What the bar asks of the session.
  */
-export type TransportCall = { "type": "pause" } | { "type": "resume" } | { "type": "step" } | { "type": "seek", frame: number, id: number, } | { "type": "extrapolate", on: boolean, } | { "type": "peek", on: boolean, };
+export type TransportCall = { "type": "pause" } | { "type": "resume" } | { "type": "let_go", seek: number, } | { "type": "step" } | { "type": "seek", frame: number, id: number, } | { "type": "extrapolate", on: boolean, } | { "type": "peek", on: boolean, };
 
 export type Usage = { 
 /**

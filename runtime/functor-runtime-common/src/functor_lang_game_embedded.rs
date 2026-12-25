@@ -38,6 +38,7 @@ use crate::inspector::{build_trace_doc, inspector_sources, InspectorSource};
 use crate::physics;
 use crate::protocol::GameProducer;
 use crate::runtime_settings::{GameConfig, GameSettings};
+use crate::source_pick::{self, Drawn};
 use crate::timetravel::{Arrival, Channel, Entry, SceneRecorder};
 use crate::jobs::load::Costs;
 use crate::ui::View;
@@ -159,7 +160,7 @@ pub struct FunctorLangEmbeddedGame {
     options: ShellOptions,
     /// Performs `Effect.*` commands (B6). `RealEffects` is portable: its
     /// clock has a per-target implementation.
-    effect_runner: RealEffects,
+    effect_runner: Box<dyn EffectRunner>,
     /// Physics queries deferred by the frame's pre-step drains, performed
     /// right after the physics step so their taggers answer against the
     /// fresh world ("commands apply at the step; queries answer after it").
@@ -190,6 +191,9 @@ pub struct FunctorLangEmbeddedGame {
     /// The last successfully drawn frame, kept so a bad draw shows the last
     /// good picture instead of a blank.
     last_frame: Frame,
+    /// What `last_frame` was drawn from, for [`GameProducer::pick_source`].
+    /// `None` once a reload, reset, seek or rewind replaced it.
+    drawn: Option<Drawn>,
     /// Per-frame error reporting (dedupe + `log` sink + single-source span
     /// rendering) — shared with the other producers
     /// (`functor_lang_producer::Reporter`).
@@ -468,6 +472,8 @@ impl FunctorLangEmbeddedGame {
         crate::timetravel::fuzz::Hooks {
             input: self.has_input,
             mouse_move: self.has_mouse_move,
+            mouse_wheel: self.has_mouse_wheel,
+            mouse_button: self.has_mouse_button,
             physics: self.has_physics,
         }
     }
@@ -480,7 +486,21 @@ impl FunctorLangEmbeddedGame {
 
     /// Seed `Effect.random`, so a run's answers depend on `seed` alone.
     pub(crate) fn seed_random(&mut self, seed: u64) {
-        self.effect_runner = RealEffects::seeded(seed);
+        self.effect_runner = Box::new(RealEffects::seeded(seed));
+    }
+
+    /// Answer the game's effects with `runner` (play-testing's own world).
+    pub(crate) fn set_effect_runner(&mut self, runner: Box<dyn EffectRunner>) {
+        self.effect_runner = runner;
+    }
+
+    pub(crate) fn has_invariant(&self) -> bool {
+        self.session.global(self.names.invariant).is_some()
+    }
+
+    /// The part of `invariant` the latest settled failure found false.
+    pub(crate) fn invariant_condition(&self) -> Option<&crate::failure_caption::Condition> {
+        self.reporter.invariant_condition()
     }
 
     /// See [`SceneRecorder::reload_may_restart`].
@@ -587,7 +607,7 @@ impl FunctorLangEmbeddedGame {
             has_mouse_button: loaded.has_mouse_button,
             has_subscriptions: loaded.has_subscriptions,
             prev_tts: None,
-            effect_runner: RealEffects::new(),
+            effect_runner: Box::new(RealEffects::new()),
             deferred_queries: Vec::new(),
             pending_events: Vec::new(),
             physics_rt: physics::SteppedPhysics::new(),
@@ -610,6 +630,7 @@ impl FunctorLangEmbeddedGame {
             webview_handlers: Vec::new(),
             options: ShellOptions::new(loaded.config, loaded.settings),
             last_frame: empty_frame(),
+            drawn: None,
             platform,
             loader: Default::default(),
             loading: None,
@@ -682,6 +703,7 @@ impl FunctorLangEmbeddedGame {
         journal_swap(); // discard any partial current-frame journal
         self.reporter
             .set_source(SpanSource::Project(loaded.sources));
+        self.drawn = None;
         self.names = loaded.names;
         self.module = loaded.module;
         self.session = loaded.session;
@@ -812,7 +834,7 @@ impl FunctorLangEmbeddedGame {
         self.last_webview = None;
         self.webview_handlers.clear();
         self.options = ShellOptions::new(loaded.config, loaded.settings);
-        self.effect_runner = RealEffects::new();
+        self.effect_runner = Box::new(RealEffects::new());
         self.deferred_queries.clear();
         self.pending_events.clear();
         self.physics_rt = physics::SteppedPhysics::new();
@@ -821,6 +843,7 @@ impl FunctorLangEmbeddedGame {
         self.recorder.set_job_program(job_program);
         self.next.clear();
         self.last_frame = empty_frame();
+        self.drawn = None;
         self.reporter.reset();
         self.reporter.forget_invariant();
         // A reset is a cold start: the model is `init` again and the world was
@@ -1005,7 +1028,7 @@ plays until it lands",
             physics_rt: &mut self.physics_rt,
             physics_frame: &mut self.physics_frame,
             recorder: &mut self.recorder,
-            effect_runner: &mut self.effect_runner as &mut dyn EffectRunner,
+            effect_runner: &mut *self.effect_runner,
             deferred_queries: &mut self.deferred_queries,
             pending_events: &mut self.pending_events,
             live_conn_keys: &mut self.live_conn_keys,
@@ -1152,6 +1175,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             // keep — report it honestly as empty invocations.
             self.last_frame_journal.clear();
             self.cached_trace = None;
+            self.drawn = None;
         }
         result
     }
@@ -1163,6 +1187,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             // so the trace reflects the scrubbed frame.
             self.last_frame_journal.clear();
             self.cached_trace = None;
+            self.drawn = None;
         }
         result
     }
@@ -1191,8 +1216,20 @@ impl GameProducer for FunctorLangEmbeddedGame {
         self.recorder.generation()
     }
 
+    fn scene_branches(&self) -> Vec<u64> {
+        self.recorder.branches().to_vec()
+    }
+
     fn scene_program_revision(&self) -> u64 {
         self.recorder.program_revision()
+    }
+
+    fn held_input(&self) -> crate::InputSnapshot {
+        self.recorder.held_input(&self.next)
+    }
+
+    fn set_releases(&mut self, releases: Vec<crate::RecordedInput>) {
+        self.recorder.set_releases(releases);
     }
 
     fn current_scene_tts(&self) -> Option<f64> {
@@ -1411,6 +1448,12 @@ impl GameProducer for FunctorLangEmbeddedGame {
             Ok(value) => match frame_value(&value) {
                 Some(frame) => {
                     self.last_frame = frame.clone();
+                    self.drawn = Some(Drawn {
+                        model: self.model.clone(),
+                        tts,
+                        alpha,
+                        frame: self.recorder.shown_frame(),
+                    });
                     // A live draw clears any draw-error overlay: the shell is
                     // rendering again (a transient/first-frame error recovers).
                     self.platform.set_draw_overlay(None);
@@ -1615,6 +1658,20 @@ impl GameProducer for FunctorLangEmbeddedGame {
         json
     }
 
+    fn pick_source(
+        &mut self,
+        pointer: crate::source_pick::Pointer,
+    ) -> Result<crate::debug_protocol::Pick, String> {
+        source_pick::pick_drawn(
+            self.drawn.as_ref().filter(|_| !self.loading_new()),
+            &self.module,
+            &self.session,
+            self.names.draw,
+            self.reporter.source().project(),
+            pointer,
+        )
+    }
+
     fn net_drain_commands(&self) -> String {
         // HttpRequest commands (Effect.httpGet/httpPost), which the shell
         // performs.
@@ -1733,6 +1790,104 @@ let draw = (model, tts, alpha) =>
       Vec3.make(0.0, 0.0, 0.0)),
     Scene.cube())
 "#;
+
+    /// The headset's `POST /pick`: the model, time and alpha of the last frame
+    /// drawn, not `init`'s, and a hand's aim from the sample. The running game
+    /// goes on as if never asked.
+    #[test]
+    fn a_hand_picks_the_code_behind_the_last_frame() {
+        use crate::haptics::Hand;
+        use crate::source_pick::Pointer;
+        use crate::{TrackingPose, XrControllerSnapshot, XrInputSnapshot};
+        // Each is ahead only once `tick` has run, at tts 2, or at alpha 0.5.
+        const GAME: &str = r#"
+type Msg = | Clicked
+let init = { x: 50.0, clicks: 0.0 }
+let tick = (m, dt, tts) => { m with x: m.clicks * 50.0 }
+let update = (m, msg) => { x: 50.0, clicks: m.clicks + 1.0 }
+let ui = (m) => Ui.button("go", Clicked)
+let at = (x, z, shape) => shape |> Scene.translate(Vec3.make(x, 0.0, z))
+let draw = (m, tts, alpha) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.group([
+      Scene.cube() |> at(m.x, 0.0),
+      Scene.sphere() |> at((tts - 2.0) * 50.0, 5.0),
+      Scene.cylinder() |> at((alpha - 0.5) * 50.0, 10.0),
+      Scene.memo("far", 15.0, (z) => Scene.cube() |> at(0.0, z))]))
+"#;
+        let files = vec![("game.fun".to_string(), GAME.to_string())];
+        let mut game =
+            FunctorLangEmbeddedGame::create(files, Box::new(NativePlatform)).expect("loads");
+        let xr = XrInputSnapshot {
+            right: XrControllerSnapshot {
+                aim: Some(TrackingPose::IDENTITY),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let right = Pointer::from_hand(&xr, Hand::Right, false).unwrap();
+        let untracked = Pointer::from_hand(&xr, Hand::Left, false).unwrap_err();
+        assert!(untracked.contains("left"));
+        let not_drawn = |game: &mut FunctorLangEmbeddedGame| {
+            game.pick_source(right).unwrap_err().contains("nothing drawn")
+        };
+        assert!(not_drawn(&mut game));
+
+        let time = frame_time(2.0, 0.1);
+        let seen = |game: &mut FunctorLangEmbeddedGame, frame: &Frame| {
+            let frame = serde_json::to_value(frame).unwrap();
+            (frame, game.state_json(), game.state_frame(), game.model_revision())
+        };
+        game.tick(time.clone());
+        let drawn = game.render_at(time.clone(), 0.5);
+        let before = seen(&mut game, &drawn);
+
+        let pick = game.pick_source(right).unwrap();
+        assert_eq!(Some(pick.frame), game.state_frame());
+        let (hit, source) = (pick.hit.unwrap(), pick.source.unwrap());
+        assert_eq!((hit.position, hit.distance), ([0.0, 0.0, -0.5], 4.5));
+        assert_eq!(source["hit"]["source"]["line"], 12, "{source:#}");
+        let behind = source["behind"].as_array().unwrap();
+        let lines: Vec<_> = behind.iter().map(|b| b["source"]["line"].clone()).collect();
+        assert_eq!(lines, [13, 14, 15], "{source:#}");
+        let away = Pointer::Controller {
+            aim: TrackingPose::new([0.0, 20.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+            head: TrackingPose::IDENTITY,
+            feed_composited: false,
+        };
+        assert_eq!(game.pick_source(away).unwrap().hit, None);
+
+        // The last frame's button still delivers; the next frame is the same.
+        assert_eq!(game.ui_handlers.len(), 1);
+        let again = game.render_at(time.clone(), 0.5);
+        assert_eq!(seen(&mut game, &again), before);
+        game.pick_source(right).unwrap();
+        game.ui_event(crate::ui::UiEvent {
+            slot: 0,
+            kind: crate::ui::UiEventKind::Clicked,
+        });
+        // The click moved the cube, but the picture still shows it ahead.
+        assert_eq!(game.state_json()["x"], 50.0);
+        let pick = game.pick_source(right).unwrap();
+        assert_eq!(pick.source.unwrap()["hit"]["source"]["line"], 12);
+        game.tick(time.clone());
+        assert_eq!(game.state_json()["clicks"], 1.0);
+
+        // A model shown by a seek or a reset has no draw to replay yet.
+        game.render(time.clone());
+        game.pick_source(right).unwrap();
+        game.seek_scene_to(game.current_scene_frame().unwrap()).unwrap();
+        assert!(not_drawn(&mut game));
+        game.render(time.clone());
+        game.pick_source(right).unwrap();
+        game.reload_source(&GAME.replace("Scene.cube()", "Scene.cylinder()")).unwrap();
+        assert!(not_drawn(&mut game));
+        game.render(time);
+        game.pick_source(right).unwrap();
+        game.reset().unwrap();
+        assert!(not_drawn(&mut game));
+    }
 
     /// Loads `data/level.bin` on demand from `tick` until it lands, from
     /// the second frame (so the replay from frame 0 holds the delivery).
@@ -2388,6 +2543,7 @@ else Option.None\n"
         assert_eq!((log.state().count, log.failing()), (0, false));
         assert_eq!(log.pushed_first_step_ok(), None, "no push describes a reset");
         assert_ne!(game.scene_timeline_generation(), generation);
+        assert_eq!(game.scene_branches().last(), Some(&0), "nothing is shared across a reset");
         assert_eq!(game.project_sources().unwrap()[0].1, grown, "the code is kept");
 
         step(&mut game, 1);
@@ -2957,6 +3113,99 @@ let draw = (model, tts) =>
         ));
     }
 
+    /// A key held in the frame play resumes from, but not now, is let go: in
+    /// the model, in the step's edges, and in the log a replay reads.
+    #[test]
+    fn resuming_releases_what_is_no_longer_held() {
+        let source = r#"
+let init = { walking: false, firing: false }
+let input = (model, key, isDown) =>
+  if key == Key.W then { model with walking: isDown } else model
+let mouseButton = (model, button, isDown) => { model with firing: isDown }
+let tick = (model, dt, tts) => model
+let draw = (model, tts) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 1.0, -3.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.cube())
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), source.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("game loads");
+        let (w, left) = (crate::Key::W, crate::MouseButton::Left);
+        let step = |game: &mut FunctorLangEmbeddedGame, n: f32| {
+            game.tick(frame_time(n / 60.0, 1.0 / 60.0));
+        };
+        game.key_event(w as i32, true);
+        game.mouse_button(left as i32, true);
+        step(&mut game, 1.0);
+        game.key_event(w as i32, false);
+        game.mouse_button(left as i32, false);
+        step(&mut game, 2.0);
+        assert_eq!(game.held_input(), Default::default());
+
+        // Pressed again while paused, W carries on; the button is let go, once
+        // the step runs.
+        let none = Default::default();
+        let buttons = crate::MouseButtons::default();
+        let w_down = std::collections::BTreeSet::from([w]);
+        game.seek_scene_to(0).expect("frame zero remains seekable");
+        let again = crate::protocol::release_stale_input(&mut game, &none, buttons, &w_down);
+        assert_eq!(again, vec![w]);
+        assert!(game.state_debug().contains("firing: true"), "{}", game.state_debug());
+        step(&mut game, 2.0);
+        assert!(game.state_debug().contains("walking: true"), "{}", game.state_debug());
+        assert!(game.state_debug().contains("firing: false"), "{}", game.state_debug());
+
+        // Then let go while paused: W is too, once.
+        for n in [3.0, 4.0] {
+            crate::protocol::release_stale_input(&mut game, &none, buttons, &none);
+            step(&mut game, n);
+        }
+        assert!(game.state_debug().contains("walking: false"), "{}", game.state_debug());
+        let release = |code| crate::RecordedInput::Key { code, is_down: false };
+        assert_eq!(game.recorded_inputs_at(2), vec![release(w as i32)]);
+        assert_eq!(game.recorded_inputs_at(3), vec![]);
+    }
+
+    /// A game that samples input sees the release among the step's edges, and
+    /// one key held since before play began is still known.
+    #[test]
+    fn a_sampled_game_sees_the_release_of_a_stale_key() {
+        let source = r#"
+let init = { released: 0 }
+let sampledInput = (model, snapshot: Input.snapshot) =>
+  { released: model.released + List.length(snapshot.releasedKeys) }
+let tick = (model, dt, tts) => model
+let draw = (model, tts) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 1.0, -3.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.cube())
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), source.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("sampled-input game loads");
+        let held = crate::InputSnapshot {
+            held_keys: vec![crate::Key::W],
+            ..Default::default()
+        };
+        game.sampled_input(&held);
+        game.tick(frame_time(0.0, 0.0));
+        assert_eq!(game.held_input().held_keys, vec![crate::Key::W], "from the bootstrap");
+        game.sampled_input(&held);
+        game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
+        for n in [2.0, 3.0] {
+            let none = Default::default();
+            crate::protocol::release_stale_input(&mut game, &none, Default::default(), &none);
+            game.sampled_input(&crate::InputSnapshot::default());
+            game.tick(frame_time(n / 60.0, 1.0 / 60.0));
+        }
+        assert!(game.state_debug().contains("released: 1"), "{}", game.state_debug());
+    }
+
     /// `GET /input-log` numbers steps as `/state` numbers `frame`, with the
     /// clock and the snapshot each consumed.
     #[test]
@@ -3060,6 +3309,8 @@ let draw = (model, tts) =>
             })
         );
         assert_ne!(branched.generation, clock.generation);
+        // It shares frame 1 with the history it left.
+        assert_eq!(crate::protocol::input_log(&game, 1).branches, [1]);
         assert_eq!(game.state_frame(), Some(2));
     }
 
@@ -3790,6 +4041,10 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         assert!(error.contains("1 connection(s) open"), "{error}");
 
         game.seek_scene_to(0).expect("scrubbing still works");
+        game.set_releases(vec![crate::RecordedInput::Key {
+            code: crate::Key::W as i32,
+            is_down: false,
+        }]);
         game.tick(frame_time(1.0 / 60.0, 1.0 / 60.0));
         assert_eq!(game.current_scene_frame(), Some(0), "still scrubbed");
         assert_eq!(game.scene_frame_range(), Some((0, 2)), "nothing recorded or cut");
@@ -3797,6 +4052,7 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         game.seek_scene_to(2).expect("seek newest");
         game.tick(frame_time(4.0 / 60.0, 1.0 / 60.0));
         assert_eq!(game.scene_frame_range(), Some((0, 3)), "resumed at the newest frame");
+        assert_eq!(game.recorded_inputs_at(3), vec![], "a refused resume's release is dropped");
 
         game.net_push_disconnected("ws://fake".to_string(), 1);
         game.rewind_scene_to(0).expect("disconnected: the rewind branches");

@@ -294,6 +294,11 @@ export class FunctorClient {
     );
   }
 
+  /** Show recorded `frame` and pause there; a step or resume plays on from it. */
+  async seek(frame: number): Promise<void> {
+    await this.http.postText("/seek", { frame });
+  }
+
   /** Resume following the wall clock. */
   async resume(): Promise<void> {
     await this.http.postText("/time", { type: "resume" });

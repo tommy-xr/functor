@@ -246,6 +246,7 @@ pub fn print_layout(layout: &Layout) -> String {
         }
     }
     let main = match &layout.root {
+        Some(root) if layout.home => format!("home over {}", node(root, layout.focus)),
         Some(root) => node(root, layout.focus),
         None => "empty".to_string(),
     };
@@ -299,10 +300,11 @@ fn task(t: &Task) -> String {
 /// ```
 pub fn print_item(item: &Item) -> String {
     match item {
-        Item::User { text, spoken: None } => format!("you: {text}"),
+        Item::User { text, spoken: None, .. } => format!("you: {text}"),
         Item::User {
             text,
             spoken: Some(s),
+            ..
         } => format!("you (in {}): {text}", s.headset),
         Item::Agent { text, .. } => format!("agent: {text}"),
         Item::Tool {
@@ -625,6 +627,7 @@ recents: 2
                 }),
             }),
             focus: Some(2),
+            home: false,
             game: GamePlacement::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -649,6 +652,7 @@ recents: 2
             print_layout(&Layout {
                 root: None,
                 focus: None,
+                home: false,
                 game: GamePlacement::default(),
                 agent: Default::default(),
                 windows: Vec::new(),
@@ -757,6 +761,7 @@ recents: 2
             Item::User {
                 text: "What is the count?".into(),
                 spoken: None,
+                points: Vec::new(),
             },
             Item::Tool {
                 name: "mcp__mis__get_state".into(),
@@ -799,6 +804,7 @@ recents: 2
                 harness: Harness::Claude,
                 model: Some("claude-model".into()),
                 session_id: None,
+                called_off: None,
                 run: None,
                 queued: None,
                 baseline: Some("tree".into()),

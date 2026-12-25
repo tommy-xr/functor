@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fitRect, headsetChoices, headsetNote, mirrorCamera, mirrorProblem, mirrorRate, runOnChoices, runOnMessages, sessionPill, streamUrl, toSurface } from "./game-view.ts";
+import { coverRect, fitRect, gameSize, headsetChoices, headsetNote, mirrorCamera, mirrorProblem, mirrorRate, pinX, runOnChoices, runOnMessages, sessionPill, streamSize, streamUrl, toSurface } from "./game-view.ts";
 import type { MirrorStats } from "./game-view.ts";
 import type { AppState, Device, Session, Transport } from "./generated/protocol";
 
@@ -19,6 +19,26 @@ test("a frame smaller than the view is centred, not scaled up", () => {
   // 1600×1200 device pixels at 2× is 800×600 CSS pixels.
   const rect = fitRect({ w: 1000, h: 800 }, { w: 1600, h: 1200 }, { w: 800, h: 600 });
   assert.deepEqual(rect, { x: 100, y: 100, w: 800, h: 600 });
+});
+
+test("the game takes the view's shape, a small view's scaled up", () => {
+  assert.deepEqual(gameSize({ w: 1200.4, h: 700 }), { w: 1200, h: 700 });
+  assert.deepEqual(gameSize({ w: 400, h: 300 }), { w: 800, h: 600 });
+  assert.deepEqual(gameSize({ w: 300, h: 900 }), { w: 600, h: 1800 });
+  // Within what the runtime takes.
+  assert.deepEqual(gameSize({ w: 2048, h: 40 }), { w: 4096, h: 80 });
+});
+
+test("a large view asks for fewer pixels than it has", () => {
+  assert.deepEqual(streamSize({ w: 800, h: 600 }, 2), { w: 1600, h: 1200 });
+  assert.deepEqual(streamSize({ w: 1600, h: 1200 }, 2), { w: 1600, h: 1200 });
+  assert.deepEqual(streamSize({ w: 700, h: 500 }, 1), { w: 700, h: 500 });
+});
+
+test("a pin stays on its spot when the picture changes shape", () => {
+  assert.equal(pinX(0.5, 1, 2), 0.5);
+  assert.equal(pinX(1, 1, 2), 0.75);
+  assert.equal(pinX(0.75, 2, 1), 1);
 });
 
 test("pointer positions map into the game's surface through the letterbox", () => {
@@ -195,4 +215,8 @@ test("the mirror says its rate while frames come, and why when they do not", () 
   assert.equal(mirrorRate(tooBig), null);
   assert.match(mirrorProblem(running, tooBig)!, /^No frames from the headset: 413/);
   assert.equal(mirrorProblem({ kind: "failed", reason: "exit status: 1" }, null), "The mirror stopped: exit status: 1");
+});
+
+test("a picture covering a view keeps its shape, cropped and centred", () => {
+  assert.deepEqual(coverRect({ w: 400, h: 800 }, { w: 1600, h: 800 }), { x: -600, y: 0, w: 1600, h: 800 });
 });

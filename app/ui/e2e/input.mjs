@@ -8,7 +8,7 @@
 // beside the game must not take the user's input (D25).
 // Needs FUNCTOR_BIN (npm run build:cli:debug).
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, RELEASE_HINT, ROOT, requireBuilt, sessionInput, startServer, stopServer, tabs, tempProject, watchErrors, watchState } from "./app.mjs";
+import { FUNCTOR, RELEASE_HINT, ROOT, fromView, requireBuilt, sessionInput, startServer, stopServer, tabs, tempProject, watchErrors, watchState } from "./app.mjs";
 
 requireBuilt();
 if (!FUNCTOR) {
@@ -69,7 +69,7 @@ async function open(browser, project, width, height, { before, ...extra } = {}) 
 /** The game view in a pane, or moved to Mini. */
 async function place(page, where) {
   if (where === "mini") {
-    await page.locator(".pane-bar").getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Mini" }).click();
+    await fromView(page, "Mini");
     await expect(page.getByTestId("mini")).toBeVisible();
     return page.getByTestId("mini").getByTestId("game-view");
   }
@@ -377,7 +377,9 @@ async function placedAway(browser) {
     await page.keyboard.down("KeyW");
     await expect.poll(async () => (await sessionInput(app.state.session.status.debug_url)).held_keys).toEqual(["W"]);
     const id = app.state.session.id;
-    await page.locator(".pane-bar").getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Own window" }).click();
+    // The tools are hidden while playing, so not with the mouse.
+    await page.locator(".pane-menu > button").evaluate((b) => b.click());
+    await page.locator(".pane-menu [role=menuitem]", { hasText: "Own window" }).evaluate((b) => b.click());
     await expect.poll(() => app.state.session.id).toBe(id + 1);
     await page.keyboard.up("KeyW");
     expect(await inputs.take(), tag).toEqual([key("w", true), key("w", false)]);
@@ -451,14 +453,13 @@ async function gpu(browser) {
       const view = page.getByTestId("game-view");
       const img = view.locator("img");
       await expect(img).toBeVisible({ timeout: 60_000 });
-      // A frame of another aspect than the view: letterboxed, so the mapping matters.
       const box = await img.boundingBox();
       const viewBox = await view.boundingBox();
-      expect(Math.abs(box.width / box.height - viewBox.width / viewBox.height), "letterboxed").toBeGreaterThan(0.05);
       await page.mouse.click(viewBox.x + 4, viewBox.y + viewBox.height / 2);
       // The targets' centres: world (5, -1) and (-1, -1) through Camera2D(20×12) at (2, -1), zoom 1.1,
-      // fitted into the 4:3 surface — as fractions of the frame.
-      const at = (wx) => [0.5 + ((wx - 2) * 1.1) / 20, 0.5];
+      // fitted into the view's shape — as fractions of the frame.
+      const wide = Math.max(1, box.width / box.height / (20 / 12));
+      const at = (wx) => [0.5 + ((wx - 2) * 1.1) / 20 / wide, 0.5];
       for (const [wx, index] of [[5, 1], [-1, 0]]) {
         const [fx, fy] = at(wx);
         await page.mouse.move(box.x + fx * box.width, box.y + fy * box.height);

@@ -81,8 +81,8 @@ see [docs/mcp.md](docs/mcp.md) for the full tool surface, or
 
 No install needed:
 
-- **[functor.games](https://functor.games)** — the landing page's hero is a live
-  Functor Lang scene you can edit in place (the GIF above).
+- **[functor.games](https://functor.games)** — the landing page is a live game:
+  point at the gap, ask for a ramp, and watch the code change.
 - **[functor.games/sandbox](https://functor.games/sandbox)** — a full
   in-browser sandbox: edit a `.fun`, watch it hot-reload, and scrub the timeline.
 
@@ -154,9 +154,10 @@ let invariant = (model) => model.health >= 0.0                     // OPTIONAL c
 ```
 
 Tests sit next to the code: `expect` checks an example, `expect forall` checks a property over
-generated inputs (`Gen.float`, `Gen.int`, `Gen.bool`, or every element of a list) and reports
+generated inputs (`Gen.float`, `Gen.int`, `Gen.bool`, `Gen.list`, or every element of a list) and reports
 a simple input that breaks it. `functor -d my-game test` runs them all headlessly — see
-[Tests and contracts](https://functor.games/manual/#testing) in the manual.
+[Tests and contracts](https://functor.games/manual/#testing) in the manual. Add `--play` to have it
+also play the game with random input, looking for a way to break its `invariant`.
 
 ```functor
 expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
@@ -195,6 +196,9 @@ functor -d examples/terrain run native
 
 # The same scale at night: biome terrain, a camera-mounted flashlight, ~370 instanced props
 functor -d examples/night-terrain run native
+
+# A garden shed with a 24 m hall in it: two overlapping spaces joined by its doorway
+functor -d examples/portal run native
 
 # A procedural synthwave city at night: thousands of instanced towers and neon signs
 functor -d examples/neon-city run native

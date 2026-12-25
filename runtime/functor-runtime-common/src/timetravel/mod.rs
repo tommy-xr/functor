@@ -70,6 +70,10 @@ pub enum ReloadHistory {
 /// recorder (docs/time-travel.md T1).
 pub const DEFAULT_HISTORY_FRAMES: usize = 900;
 
+/// Generations whose branch point is kept: more than a client polling the
+/// input log misses between reads.
+const BRANCHES_KEPT: usize = 32;
+
 /// Default [`SceneRecorder::job_bytes_cap`].
 const JOB_BYTES_CAP: usize = 256 << 20;
 
@@ -182,6 +186,8 @@ pub struct SceneRecorder {
     /// frame zero. It can still mutate a valid model, so reconstruction must
     /// replay it (and any input delivered before it) ahead of recorded frames.
     replay_prefix: Option<(FrameTime, Vec<Entry>)>,
+    /// See [`Self::set_releases`].
+    releases: Vec<RecordedInput>,
     /// The frame log (docs/time-travel.md T6, "The event log"; design-systems
     /// §2.4): each rendered frame's input and effect ops, keyed in LOCKSTEP
     /// with the participants.
@@ -203,6 +209,9 @@ pub struct SceneRecorder {
     /// this to rebuild from authoritative input history instead of guessing a
     /// branch from range movement.
     generation: u64,
+    /// The last state frame each recent generation shares with the one before
+    /// it, newest last.
+    branches: Vec<u64>,
     /// Successful program swaps, including plain-data reloads that deliberately
     /// keep the same timeline generation. Preview caches key on this revision:
     /// a code edit changes extrapolation even when frame/range state does not.
@@ -236,6 +245,7 @@ impl SceneRecorder {
             tts_history: History::unbounded(),
             clock_history: History::unbounded(),
             replay_prefix: None,
+            releases: Vec::new(),
             log: FrameLog::new(),
             rendered_frame: 0,
             epoch: 0,
@@ -243,6 +253,7 @@ impl SceneRecorder {
             job_payloads: BTreeMap::new(),
             job_bytes_cap: JOB_BYTES_CAP,
             generation: 0,
+            branches: Vec::new(),
             program_revision: 0,
             counterfactual_replay: false,
             scrub_pos: None,
@@ -372,7 +383,7 @@ impl SceneRecorder {
             return ReloadHistory::Preserved;
         };
         self.tts_history = History::unbounded();
-        self.generation = self.generation.wrapping_add(1);
+        self.next_generation(frame + 1);
 
         let anchor = FrameEnd {
             model: rebound_model,
@@ -430,6 +441,21 @@ impl SceneRecorder {
     /// Monotonic revision for destructive branch/reload boundaries.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Starts a generation that shares its steps up to state frame `shared`
+    /// with this one.
+    fn next_generation(&mut self, shared: u64) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.branches.len() == BRANCHES_KEPT {
+            self.branches.remove(0);
+        }
+        self.branches.push(shared);
+    }
+
+    /// See `InputLog::branches`.
+    pub fn branches(&self) -> &[u64] {
+        &self.branches
     }
 
     /// Monotonic successful-code-swap revision. Unlike [`Self::generation`], a
@@ -823,6 +849,59 @@ impl SceneRecorder {
         })
     }
 
+    /// The keys and mouse buttons the game was last told are down, at the frame
+    /// shown and with `pending` (input since then) delivered.
+    pub fn held_input(&self, pending: &[Entry]) -> crate::InputSnapshot {
+        // Only where the log still follows on from it.
+        let whole = self.log.recorded_range().is_none_or(|(oldest, _)| oldest == 0);
+        let prefix = self.replay_prefix.iter().filter(|_| whole);
+        let prefix = prefix.flat_map(|(_, entries)| entries);
+        let shown = self.current_scene_frame();
+        let recorded = shown.into_iter().flat_map(|f| self.log.events.range(..=f));
+        let mut entries: Vec<&RecordedInput> = Vec::new();
+        for entry in prefix.chain(recorded.flat_map(|(_, entries)| entries)).chain(pending) {
+            entries.extend(entry.input());
+        }
+        // A sample has every level, so nothing before the last one counts.
+        let last = entries.iter().rposition(|e| matches!(e, RecordedInput::Snapshot(_)));
+        let mut held = crate::InputSnapshot::default();
+        let mut edges = crate::InputEdges::default();
+        for entry in &entries[last.unwrap_or(0)..] {
+            match entry {
+                RecordedInput::Snapshot(sample) => {
+                    held.held_keys.clone_from(&sample.held_keys);
+                    held.mouse.buttons = sample.mouse.buttons;
+                }
+                RecordedInput::Key { code, is_down } => {
+                    if let Some(key) = crate::Key::from_i32(*code) {
+                        crate::apply_key_transition_to_snapshot(
+                            &mut held, &mut edges, key, *is_down, false,
+                        );
+                    }
+                }
+                RecordedInput::MouseButton { button, is_down } => {
+                    if let Some(button) = crate::MouseButton::from_i32(*button) {
+                        crate::apply_mouse_transition_to_snapshot(
+                            &mut held, &mut edges, button, *is_down, false,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        held
+    }
+
+    /// Releases for the next step that plays to deliver, replacing any set
+    /// before.
+    pub fn set_releases(&mut self, releases: Vec<RecordedInput>) {
+        self.releases = releases;
+    }
+
+    pub fn take_releases(&mut self) -> Vec<RecordedInput> {
+        std::mem::take(&mut self.releases)
+    }
+
     /// If play resumes (`dts > 0`) while parked on an earlier frame, branch the
     /// timeline from there BEFORE the frame advances. Call at the top of `tick`.
     /// Returns `true` if a branch was committed, so the producer can drop any
@@ -898,7 +977,9 @@ game can scrub but not branch; seek to the newest frame to resume, or disconnect
     pub fn renewed(&self) -> SceneRecorder {
         let mut recorder = SceneRecorder::new();
         *recorder.requests.jobs_mut() = self.requests.jobs().renewed();
-        recorder.generation = self.generation.wrapping_add(1);
+        recorder.generation = self.generation;
+        recorder.branches = self.branches.clone();
+        recorder.next_generation(0);
         recorder
     }
 
@@ -1053,7 +1134,7 @@ game can scrub but not branch; seek to the newest frame to resume, or disconnect
         self.log.truncate_from(frame + 1);
         self.clock_history.truncate_from(frame + 1);
         self.rendered_frame = frame + 1;
-        self.generation = self.generation.wrapping_add(1);
+        self.next_generation(frame + 1);
         self.epoch += 1;
         self.set_scrub(None);
         let clamped = if frame == target {
@@ -1494,6 +1575,7 @@ mod tests {
         assert_eq!(rec.current_scene_frame_tts(), Some(2.0));
         assert_eq!(rec.next_frame(), 3);
         assert_ne!(rec.generation(), generation);
+        assert_eq!(rec.branches().last(), Some(&3), "state frame 3 is the one kept");
         assert!(rec
             .seek_scene_to(1, &mut model, &mut physics, &mut physics_frame, false)
             .is_ok());

@@ -25,10 +25,14 @@
 //! gone — only bounded, immediately-freed CPU scratch remains). The threshold is
 //! set to catch the ~MB/s-class linear leak this test guards.
 
+mod common;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
+
+use common::functor_bin;
 
 /// Fail if RSS trends upward faster than this. The leak this guards against was
 /// ~8 MB/s; a fixed build is flat (measured ~0.02 MB/s of allocator jitter).
@@ -47,24 +51,6 @@ fn repo_root() -> PathBuf {
         .join("../..")
         .canonicalize()
         .expect("resolve repo root")
-}
-
-/// Path to the `functor` CLI binary, next to this test binary
-/// (`target/<profile>/functor`). Build it first (`cargo build --bin functor`).
-fn functor_bin() -> PathBuf {
-    let exe = std::env::current_exe().expect("locate test binary");
-    let target_dir = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("target/<profile> dir");
-    let name = if cfg!(windows) { "functor.exe" } else { "functor" };
-    let bin = target_dir.join(name);
-    assert!(
-        bin.exists(),
-        "functor CLI not found at {} — build it first (`cargo build --bin functor`)",
-        bin.display()
-    );
-    bin
 }
 
 /// Resident-set size of `pid` in KB via `ps`, or `None` if the process is gone.

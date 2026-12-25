@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use functor_runtime_common::asset::AssetCache;
+use functor_runtime_common::debug_protocol::{PickCommand, PickHand};
 use functor_runtime_common::net::DeliveredEvent;
+use functor_runtime_common::source_pick::Pointer;
 use functor_runtime_common::viewer::{camera_frustum_lines, DebugCamera, DebugPresentation};
 use functor_runtime_common::{
     Frame, FrameTime, GameClock, InputEdges, InputSnapshot, MouseButtons, MouseSnapshot,
@@ -502,6 +504,19 @@ fn apply_window_mouse_button_edge(
     }
 }
 
+/// [`functor_runtime_common::protocol::release_stale_input`], where the game runs.
+fn release_stale_input(
+    sim: &mut SimDriver,
+    held_keys: &mut BTreeSet<InputKey>,
+    held_buttons: MouseButtons,
+    unseen_keys: &BTreeSet<InputKey>,
+) {
+    let (held, unseen) = (held_keys.clone(), unseen_keys.clone());
+    held_keys.extend(sim.call(move |g| {
+        functor_runtime_common::protocol::release_stale_input(g, &held, held_buttons, &unseen)
+    }));
+}
+
 fn refresh_fixed_input_levels(
     snapshot: &mut InputSnapshot,
     held_keys: &BTreeSet<InputKey>,
@@ -587,12 +602,12 @@ fn apply_scripted_events(
                     sim.mouse_move(*x, *y);
                 }
             }
-            // Listed rather than `_`, so adding a scriptable line shape (e.g.
-            // wheel motion) has to be wired here instead of compiling to a
-            // silent no-op. `parse_input_script` has no touch line shape yet,
-            // so `Touch` is unreachable here.
-            RecordedInput::MouseWheel { .. }
-            | RecordedInput::Touch { .. }
+            RecordedInput::MouseWheel { delta } => sim.mouse_wheel(*delta),
+            // Listed rather than `_`, so adding a scriptable line shape has to
+            // be wired here instead of compiling to a silent no-op.
+            // `parse_input_script` has no touch line shape yet, so `Touch` is
+            // unreachable here.
+            RecordedInput::Touch { .. }
             | RecordedInput::Snapshot(_)
             | RecordedInput::UiEvent(_)
             | RecordedInput::WebviewEvent(_) => {}
@@ -751,18 +766,21 @@ fn reject_unmatched_button_releases(
     Ok(())
 }
 
-/// A `--replay-input` log: each step's recorded clock and events.
+/// A `--replay-input` log: each step's recorded clock, events and sampled
+/// snapshot.
 struct ReplayInput {
-    steps: Vec<(f32, Vec<RecordedInput>)>,
+    steps: Vec<(f32, Vec<RecordedInput>, Option<InputSnapshot>)>,
     /// Steps fed so far.
     next: usize,
     /// Whether its steps are queued on the clock.
     queued: bool,
+    /// Whether the game has played on past them.
+    past: bool,
 }
 
 /// Reads a `--replay-input` file: every step from the first, each one fixed
-/// step long, with only events this shell feeds (keys, mouse buttons,
-/// pointer moves). Anything else is refused: a partial replay would show a
+/// step long, with only events this shell feeds (keys, mouse buttons, the
+/// wheel, pointer moves). Anything else is refused: a partial replay would show a
 /// run that never happened.
 fn parse_replay_input(path: &str) -> Result<ReplayInput, String> {
     use functor_runtime_common::debug_protocol::InputLog;
@@ -793,16 +811,18 @@ fn parse_replay_input(path: &str) -> Result<ReplayInput, String> {
                 RecordedInput::Key { .. }
                     | RecordedInput::MouseButton { .. }
                     | RecordedInput::MouseMove { .. }
+                    | RecordedInput::MouseWheel { .. }
             )
         }) {
             return Err(format!("{path}: step {frame}: cannot replay {event:?}"));
         }
-        steps.push((step.tts, step.events));
+        steps.push((step.tts, step.events, step.input));
     }
     Ok(ReplayInput {
         steps,
         next: 0,
         queued: false,
+        past: false,
     })
 }
 
@@ -987,6 +1007,11 @@ pub struct Args {
     /// one host process with a readable wire log.
     #[arg(long, value_enum, default_value_t = NetTransportArg::Sockets)]
     net_transport: NetTransportArg,
+
+    /// Fail the game's `Effect.httpGet`/`httpPost` requests without sending
+    /// them, as a replay must: the run it repeats sent them already.
+    #[arg(long)]
+    offline: bool,
 
     /// Write a PNG of the rendered frame to this path, then exit. The capture
     /// happens on the first frame after --capture-time seconds of wall-clock
@@ -1366,7 +1391,7 @@ fn leaves_picture(req: &debug_server::DebugRequest) -> bool {
     matches!(
         req,
         Capture(_)
-            | Stream(_)
+            | Stream(..)
             | State(..)
             | Scene(_)
             | Mirror(_)
@@ -1393,19 +1418,23 @@ fn record_haptics(snapshot: &SimSnapshot) {
 /// commands ([`FrameRequest::conn_commands`] is false): they stay in the shared
 /// queue until the debug server's `GET /net/outbound` takes them, so no socket
 /// is ever opened. The HTTP half is untouched either way: `Effect.http` is not
-/// connection traffic and has no coordinator to route it.
+/// connection traffic and has no coordinator to route it. Without a client
+/// (`--offline`) each request fails unsent.
 fn dispatch_net_ws(
     snapshot: &mut SimSnapshot,
     net_tx: &std::sync::mpsc::Sender<net_dispatch::NetResult>,
-    http_client: &reqwest::Client,
+    http_client: Option<&reqwest::Client>,
     ws_manager: &mut ws_host::WsManager,
 ) {
     for cmd in std::mem::take(&mut snapshot.net_commands) {
         functor_runtime_common::net::note_http_issued();
         let tx = net_tx.clone();
-        let client = http_client.clone();
+        let client = http_client.cloned();
         tokio::spawn(async move {
-            let result = net_dispatch::perform_http(&client, cmd).await;
+            let result = match client {
+                Some(client) => net_dispatch::perform_http(&client, cmd).await,
+                None => net_dispatch::refuse_http(cmd),
+            };
             // The same counted hand-off `ws_host` uses: an HTTP
             // response is inbound network work like any other.
             functor_runtime_common::net::send_inbound(&tx, result);
@@ -1415,6 +1444,10 @@ fn dispatch_net_ws(
         ws_manager.handle(cmd);
     }
 }
+
+/// `POST /pick` with a hand, when nothing stands in for the controllers.
+const NO_CONTROLLERS: &str = "no controllers: start with --emulate-xr, or inject one: \
+POST /input {\"type\":\"xr\",\"right\":{\"aim\":{\"position\":[0,0,0]}}}";
 
 /// Refusal both embedder-transport endpoints answer under the default socket
 /// transport. Draining there would steal the real dispatcher's commands and
@@ -1516,7 +1549,7 @@ fn service_debug_request(
             let _ = resp.send(capture());
         }
         // The windowed loop answers this itself, so only headless gets here.
-        debug_server::DebugRequest::Stream(resp) => {
+        debug_server::DebugRequest::Stream(_, resp) => {
             let _ = resp.send(Err("streaming is unavailable in --headless mode".to_string()));
         }
         debug_server::DebugRequest::Frames(last, resp) => {
@@ -1765,6 +1798,30 @@ fn service_debug_request(
                     .to_string(),
             ));
         }
+        // The windowed loop answers this itself (from the frame it draws).
+        debug_server::DebugRequest::Pick(PickCommand::Point(_), resp) => {
+            let _ = resp.send(Err(
+                "no rendered view to pick in; run with --hidden instead of --headless".to_string(),
+            ));
+        }
+        debug_server::DebugRequest::Pick(PickCommand::Hand(PickHand { hand }), resp) => {
+            let pick = state_input.xr.ok_or(NO_CONTROLLERS.to_string()).and_then(|mut xr| {
+                // As in `view_camera`: only a floor-locked game's view has the
+                // head, so only its billboards turn to it.
+                if !sim.caps().xr_floor_locked {
+                    xr.head = None;
+                }
+                let pointer = Pointer::from_hand(&xr, hand, false)?;
+                sim.call(move |g| g.pick_source(pointer))
+            });
+            let _ = resp.send(pick);
+        }
+        // The windowed loop answers this itself (it holds the window).
+        debug_server::DebugRequest::Surface(_, resp) => {
+            let _ = resp.send(Err(
+                "no picture to resize; run with --hidden instead of --headless".to_string(),
+            ));
+        }
         // The windowed loop answers this itself (it draws the preview).
         debug_server::DebugRequest::Preview(_, resp) => {
             let _ = resp.send(Err(
@@ -1992,6 +2049,7 @@ fn run_headless(
     script_dt: f32,
     display_hz: Option<f32>,
     net_transport: NetTransportArg,
+    offline: bool,
     sim_thread: String,
     // `/state.pointer`: the game's mouse is captured by its policy.
     mouse_capture: bool,
@@ -2090,6 +2148,10 @@ fn run_headless(
                     events,
                 );
             }
+            // A script says itself what is held.
+            if sub.dts > 0.0 && input_script.is_none() && clock.take_input_stale() {
+                release_stale_input(&mut sim, &mut held_keys, held_buttons, &BTreeSet::new());
+            }
             if caps.samples_input {
                 let snapshot = desktop_input_snapshot(
                     &held_keys,
@@ -2130,7 +2192,8 @@ fn run_headless(
             .expect("an inline frame always yields a snapshot");
         clock.pause_on_invariant(snapshot.invariant_failures);
         scene_context.queue_terrain_requests(std::mem::take(&mut snapshot.terrain_requests));
-        dispatch_net_ws(&mut snapshot, &net_tx, &http_client, &mut ws_manager);
+        let client = (!offline).then_some(&http_client);
+        dispatch_net_ws(&mut snapshot, &net_tx, client, &mut ws_manager);
         mic.dispatch(&mut snapshot);
         for cmd in &snapshot.audio_commands {
             functor_runtime_common::audio::record_one_shot(cmd, false);
@@ -2408,6 +2471,7 @@ sockets)."
             args.script_dt,
             args.display_hz,
             args.net_transport,
+            args.offline,
             sim_thread,
             args.mouse_capture && args.cursor == CursorPolicyArg::Captured,
         );
@@ -2634,6 +2698,8 @@ Escape releases while captured"
         // GLFW event stream and the debug server's POST /input. Generic and
         // serializable, unlike the game model (which is Debug text only).
         let mut held_keys: BTreeSet<InputKey> = BTreeSet::new();
+        // Down, but pressed while paused: the game was not sent the press.
+        let mut unseen_keys: BTreeSet<InputKey> = BTreeSet::new();
         // Held mouse buttons — the level complement of the `mouseButton`
         // edges, sampled into `Input.snapshot.mouse.buttons`.
         let mut held_buttons = MouseButtons::default();
@@ -2767,11 +2833,7 @@ Escape releases while captured"
         // the game before the next tick (like net results). The player is `mut`
         // so the listener can be updated from each frame's camera.
         let (audio_tx, audio_rx) = std::sync::mpsc::channel::<u64>();
-        // A `--replay-input` run is silent: it re-runs steps already heard.
-        let mut audio_player = match replay_input {
-            Some(_) => None,
-            None => audio::AudioPlayer::new(audio_tx, asset_cache.clone()),
-        };
+        let mut audio_player = audio::AudioPlayer::new(audio_tx, asset_cache.clone());
 
         // Xreal head tracking: a background thread owns the TCP stream +
         // sensor fusion; the loop reads the latest orientation each frame and
@@ -2801,6 +2863,11 @@ Escape releases while captured"
         let mut rendered_frames: u64 = 0;
         // `GET /stream`'s frame tap, made by the first stream request.
         let mut stream_tap: Option<FrameTapOwner> = None;
+        // `POST /pick`s the next frame answers.
+        let mut picks: Vec<(
+            functor_runtime_common::debug_protocol::PickPoint,
+            std::sync::mpsc::Sender<Result<functor_runtime_common::debug_protocol::Pick, String>>,
+        )> = Vec::new();
         // Whether the producer was last told it is watched (`set_watched`):
         // always in a visible window or a capture run, else while streamed.
         let always_watched = !args.hidden || args.capture_frame.is_some();
@@ -2841,6 +2908,10 @@ Escape releases while captured"
             if input_script.is_some() {
                 clock.step(args.script_dt);
             }
+            // Replayed steps are silent, having been heard already.
+            let replaying = replay_input
+                .as_ref()
+                .is_some_and(|r| !r.queued || r.next < r.steps.len());
             // `--replay-input`'s steps, queued once frame 0 (the bootstrap a
             // paused launch runs) has run; they drain up to 8 a frame.
             if let Some(replay) = replay_input.as_mut().filter(|r| !r.queued && frame_count > 0) {
@@ -3332,6 +3403,7 @@ Escape again to quit"
                         // pre-existing passthrough, but not while a field is
                         // focused.
                         let was_held = held_keys.remove(&k);
+                        unseen_keys.remove(&k);
                         if !ignore_user_input
                             && (was_held
                                 || (k == InputKey::Unknown
@@ -3469,6 +3541,7 @@ Escape again to quit"
                         );
                         last_detached_cursor = None;
                         debug_held_keys.clear();
+                        unseen_keys.clear();
                         escape_armed = false;
                         // A button held at focus-loss may never get its release
                         // (alt-tab), which would leave egui holding a stuck
@@ -3518,6 +3591,9 @@ Escape again to quit"
                     // so resuming doesn't deliver it all as one jump.
                     glfw::WindowEvent::CursorPos(x, y) if cursor_captured && ignore_user_input => {
                         captured_pointer.capture((x, y));
+                    }
+                    glfw::WindowEvent::Key(key, _, Action::Press, _) if clock.is_paused() => {
+                        unseen_keys.insert(map_key(key));
                     }
                     _ if ignore_user_input => {}
                     // While a webview field is focused, key presses drive the
@@ -3649,8 +3725,10 @@ Escape again to quit"
                 }
                 // A replayed step must end at its recorded clock, or the
                 // run it shows is not the recorded one.
+                let mut recorded = None;
+                let mut driven = input_script.is_some();
                 if let Some(replay) = replay_input.as_mut().filter(|_| sub.dts > 0.0) {
-                    if let Some((tts, events)) = replay.steps.get(replay.next) {
+                    if let Some((tts, events, sampled)) = replay.steps.get(replay.next) {
                         if sub.tts != *tts {
                             eprintln!(
                                 "error: --replay-input: step {} ends at {} s, recorded at {tts} s",
@@ -3668,11 +3746,22 @@ Escape again to quit"
                             &mut input_edges,
                             events,
                         );
+                        recorded = sampled.clone();
+                        driven = true;
                         replay.next += 1;
+                    } else {
+                        replay.past = true;
                     }
                 }
+                // A script or a recording says itself what is held.
+                if sub.dts > 0.0 && !driven && clock.take_input_stale() {
+                    release_stale_input(&mut sim, &mut held_keys, held_buttons, &unseen_keys);
+                }
                 if caps.samples_input || sim.is_threaded() {
-                    if clock.is_fixed_time() && input_script.is_none() {
+                    // As recorded, whatever this window's size or gamepad.
+                    if let Some(snapshot) = recorded {
+                        sim.sampled_input(snapshot);
+                    } else if clock.is_fixed_time() && input_script.is_none() {
                         input_edges.apply_to(&mut fixed_input_snapshot);
                         sim.sampled_input(fixed_input_snapshot.clone());
                     } else {
@@ -3706,6 +3795,9 @@ Escape again to quit"
             // Kept PRISTINE: the debug server's GET /scene serves this frame, and
             // it must reflect exactly what the game's `draw` produced — the
             // trajectory overlay goes on a render-only copy below.
+            // A replay's looping sounds start when it is played on from: one
+            // only looked at stays silent.
+            let ambience = replay_input.as_ref().is_none_or(|r| r.past);
             let show_game_ui = !detached_camera.is_detached() || debug_presentation.show_game_ui;
             let fresh = sim.frame(
                 FrameRequest {
@@ -3713,7 +3805,7 @@ Escape again to quit"
                     alpha,
                     ui: show_game_ui,
                     webview: show_game_ui,
-                    audio_scene: audio_player.is_some(),
+                    audio_scene: audio_player.is_some() && ambience,
                     // A superset of `diagnostics.physics` below, which also
                     // depends on the drawn frame.
                     physics_lines: (detached_camera.is_detached() && debug_presentation.physics)
@@ -3723,8 +3815,9 @@ Escape again to quit"
                         ),
                     conn_commands: args.net_transport != NetTransportArg::Embedder,
                 },
-                // A capture renders the exact frame it names.
-                lockstep || capture_due,
+                // A capture renders the exact frame it names; a replay's sounds
+                // must not arrive after it.
+                lockstep || capture_due || replaying,
             );
             if capture_due {
                 capture_seq = Some(sim.posted());
@@ -3745,7 +3838,8 @@ Escape again to quit"
                 scene_context.queue_terrain_requests(std::mem::take(&mut fresh.terrain_requests));
                 // Perform the HTTP + WebSocket commands this frame's tick queued
                 // (shared with the headless loop).
-                dispatch_net_ws(&mut fresh, &net_tx, &http_client, &mut ws_manager);
+                let client = (!args.offline).then_some(&http_client);
+                dispatch_net_ws(&mut fresh, &net_tx, client, &mut ws_manager);
                 mic.dispatch(&mut fresh);
                 audio_commands = std::mem::take(&mut fresh.audio_commands);
                 record_haptics(&fresh);
@@ -4052,8 +4146,8 @@ Escape again to quit"
             }
             for cmd in audio_commands {
                 match &audio_player {
-                    Some(player) => player.handle(cmd),
-                    None => functor_runtime_common::audio::record_one_shot(&cmd, false),
+                    Some(player) if !replaying => player.handle(cmd),
+                    _ => functor_runtime_common::audio::record_one_shot(&cmd, false),
                 }
             }
 
@@ -4276,6 +4370,14 @@ Escape again to quit"
                     viewport,
                     diagnostics.render_mode,
                 );
+            }
+            for (at, resp) in picks.drain(..) {
+                let hit = functor_runtime_common::pick::read(&gl, &view_camera, viewport, [at.x, at.y]);
+                let _ = resp.send(hit.map(|hit| functor_runtime_common::debug_protocol::Pick {
+                    frame: snapshot.state_frame(),
+                    hit,
+                    source: None,
+                }));
             }
             if !args.stereo_sbs && !debug_lines.is_empty() {
                 functor_runtime_common::render_debug_lines(
@@ -4759,6 +4861,47 @@ Escape again to quit"
                                 }
                                 break;
                             }
+                            // `POST /pick`: overlays have drawn over this
+                            // frame's depth, so the next frame answers.
+                            debug_server::DebugRequest::Pick(PickCommand::Point(command), resp) => {
+                                let inside = |v: f32| (0.0..=1.0).contains(&v);
+                                if args.stereo_sbs || args.composite_demo != CompositeDemoArg::Off {
+                                    let _ = resp.send(Err("no single rendered view to pick in".to_string()));
+                                } else if !inside(command.x) || !inside(command.y) {
+                                    let _ = resp.send(Err("x and y must be 0..1 across the picture".to_string()));
+                                } else {
+                                    picks.push((command, resp));
+                                    // Like `/camera`, later requests wait: they
+                                    // could change the frame it reads.
+                                    break;
+                                }
+                                continue;
+                            }
+                            // `POST /surface`: each frame reads the window's
+                            // size, so the next one has it. Like `/camera`,
+                            // later requests wait for that frame.
+                            debug_server::DebugRequest::Surface(command, resp) => {
+                                let sides = functor_runtime_common::debug_protocol::SurfaceCommand::SIDES;
+                                let refused = if !args.hidden {
+                                    Some("this session's window is on screen; its user sizes it".to_string())
+                                } else if args.capture_frame.is_some() || clock.is_fixed_time() {
+                                    Some("a capture or --fixed-time run keeps its size".to_string())
+                                } else if !sides.contains(&command.width) || !sides.contains(&command.height) {
+                                    Some(format!("width and height must be {}..={}", sides.start(), sides.end()))
+                                } else {
+                                    None
+                                };
+                                if let Some(why) = refused {
+                                    let _ = resp.send(Err(why));
+                                    continue;
+                                }
+                                window.set_size(command.width as i32, command.height as i32);
+                                let (width, height) = window.get_size();
+                                let _ = resp.send(Ok(format!("{width}x{height}")));
+                                // This frame's size is no longer the window's.
+                                streamed = true;
+                                break;
+                            }
                             // `POST /preview`: the timeline's Extrapolate switch.
                             // Like `/camera`, later requests wait for the next frame.
                             debug_server::DebugRequest::Preview(command, resp) => {
@@ -4777,12 +4920,12 @@ Escape again to quit"
                                 }));
                                 continue;
                             }
-                            debug_server::DebugRequest::Stream(resp) => {
+                            debug_server::DebugRequest::Stream(params, resp) => {
                                 // A new client gets this frame, even from a
-                                // tap that has it (it would skip it as stale).
+                                // tap that has it, at a size that covers it.
                                 streamed = false;
                                 let tap = stream_tap.get_or_insert_with(Default::default);
-                                let _ = resp.send(Ok(tap.share()));
+                                let _ = resp.send(Ok(tap.join(&params)));
                                 continue;
                             }
                             req => req,
@@ -4892,16 +5035,18 @@ Escape again to quit"
                 }
                 // `GET /stream`: read back only a frame a client asked for (same
                 // point as `/capture`), once; its connection thread encodes it.
-                if let Some(tap) = stream_tap.as_ref().filter(|tap| !streamed && tap.take_request()) {
-                    match functor_runtime_common::frame_capture::read_bound_framebuffer_rgba(
+                if let Some(tap) = stream_tap.as_ref().filter(|tap| !streamed && fb_width > 0 && fb_height > 0 && tap.take_request()) {
+                    let full = (fb_width as u32, fb_height as u32);
+                    let (width, height) = tap.readback_size(full.0, full.1);
+                    match functor_runtime_common::frame_capture::read_bound_framebuffer_scaled(
                         &gl,
-                        fb_width as u32,
-                        fb_height as u32,
+                        full,
+                        (width, height),
                     ) {
                         Ok(rgba) => {
                             tap.publish(StreamFrame {
-                                width: fb_width as u32,
-                                height: fb_height as u32,
+                                width,
+                                height,
                                 rgba,
                                 rendered_frame: rendered_frames,
                                 captured_ms: functor_runtime_common::frame_stream::unix_ms(),
@@ -5302,7 +5447,8 @@ mod tests {
                 .to_string()
         };
         let key = serde_json::json!([{"Key": {"code": 30, "is_down": true}}]);
-        let ok = write_tmp("replay-ok.json", &log(1, vec![step(1, key.clone()), step(2, serde_json::json!([]))]));
+        let wheel = serde_json::json!([{"MouseWheel": {"delta": 1}}]);
+        let ok = write_tmp("replay-ok.json", &log(1, vec![step(1, key.clone()), step(2, wheel)]));
         let replay = parse_replay_input(ok.to_str().unwrap()).unwrap();
         assert_eq!(replay.steps.len(), 2);
         assert_eq!(
@@ -5313,6 +5459,7 @@ mod tests {
             }]
         );
         assert_eq!(replay.steps[1].0, FIXED_DT * 2.0);
+        assert_eq!(replay.steps[1].2, None);
         // Nothing recorded: a launch paused on frame 0.
         let empty = write_tmp("replay-empty.json", &log(0, vec![]));
         assert!(parse_replay_input(empty.to_str().unwrap()).unwrap().steps.is_empty());
@@ -5326,7 +5473,7 @@ mod tests {
                 s["dts"] = serde_json::json!(0.5);
                 s
             }]),
-            log(1, vec![step(1, serde_json::json!([{"MouseWheel": {"delta": 1}}]))]),
+            log(1, vec![step(1, serde_json::json!([{"UiEvent": {"slot": 0, "kind": "Clicked"}}]))]),
         ];
         for (i, text) in bad.iter().enumerate() {
             let file = write_tmp(&format!("replay-bad-{i}.json"), text);

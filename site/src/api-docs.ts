@@ -23,19 +23,23 @@ const filterReference = (): void => {
   const perCategory = new Map<string, number>();
 
   for (const section of referenceRoot.querySelectorAll<HTMLElement>(".api-module")) {
+    // Named by the search: show all of it. Only mentioned in its introduction:
+    // show that, with just the declarations that match themselves.
     const moduleMatches = query && section.dataset.search!.includes(query);
+    const mentioned = query && section.dataset.docs!.includes(query);
     let moduleItems = 0;
     for (const item of section.querySelectorAll<HTMLElement>(".api-item")) {
       const visible = !query || moduleMatches || item.dataset.search!.includes(query);
       item.hidden = !visible;
       if (visible) moduleItems += 1;
     }
-    section.hidden = moduleItems === 0;
+    const shown = moduleItems > 0 || Boolean(mentioned);
+    section.hidden = !shown;
     const navLink = moduleNav.querySelector<HTMLElement>(
       `[data-module="${section.id.slice(4)}"]`
     );
-    if (navLink) navLink.hidden = moduleItems === 0;
-    if (moduleItems > 0) {
+    if (navLink) navLink.hidden = !shown;
+    if (shown) {
       visibleModules += 1;
       visibleItems += moduleItems;
       const group = section.dataset.group ?? "engine";

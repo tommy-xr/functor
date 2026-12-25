@@ -354,7 +354,7 @@ fn conversation(state: &AppState, task: &Task) -> Conversation {
             steps = 0;
         }
         match item {
-            Item::User { text, spoken } => {
+            Item::User { text, spoken, .. } => {
                 push(&mut items, Role::You, spoken.is_some(), text);
                 if let Some(line) = spoken.as_ref().and_then(|s| s.route.as_deref()) {
                     push(&mut items, Role::App, false, line);

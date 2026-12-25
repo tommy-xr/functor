@@ -8,15 +8,20 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
-import type { AppState, Device, GameInput, Mirror, MouseButton, Pointer } from "./generated/protocol";
+import { flushSync } from "react-dom";
+import type { AppState, Device, GameInput, Mirror, MouseButton, Pointer, SceneOpening } from "./generated/protocol";
 import { Held, keyDown, LockedCursor, wireKey } from "./game-input";
 import {
+  coverRect,
   fitRect,
+  gameSize,
   headsetNote,
   MIRROR_CAMERAS,
   mirrorCamera,
   mirrorProblem,
   mirrorRate,
+  pinX,
+  streamSize,
   streamUrl,
   toSurface,
   type HeadsetNote,
@@ -25,13 +30,20 @@ import {
   type Rect,
   type Size,
 } from "./game-view";
+import { Icon } from "./Icon";
 import { placementOf } from "./layout-model";
-import type { Send } from "./socket";
+import { toReview } from "./paths-model";
+import { useEscape } from "./menu";
+import { pick, usePointingAt, type Pointing } from "./pointing";
+import { ReviewBar } from "./ReviewBar";
+import { sceneUrl, type Notice, type Send } from "./socket";
 import { TransportBar, useTransport } from "./TransportBar";
 
 
 const BUTTONS: Record<number, MouseButton> = { 0: "left", 1: "middle", 2: "right" };
 const RESIZE_DEBOUNCE_MS = 200;
+/** How long the last frame stands in for a new stream's first. */
+const HOLD_MS = 5000;
 
 /**
  * The native window locks the pointer itself (WKWebView refuses the Pointer
@@ -44,15 +56,34 @@ const nativePointer = (lock: boolean) =>
 const RELEASE_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Esc" : "Meta+Esc";
 
 /** The Game tab: the session's state in one line, or its live frames. */
-export function GameView({ state, online, send }: { state: AppState | null; online: boolean; send: Send }) {
+export function GameView({ state, online, send, notice }: { state: AppState | null; online: boolean; send: Send; notice: Notice | null }) {
   const status = state?.session?.status ?? { kind: "stopped" };
+  // The scene this session was started from: its picture shows until the game's own.
+  const from = useRef<SceneOpening | null>(null);
+  const opening = state?.scenes.opening ?? null;
+  if (opening) from.current = opening;
+  // Not there after all: its picture would say it is.
+  else if (state?.scenes.error) from.current = null;
+  const scene = from.current && from.current.session === state?.session?.id ? sceneUrl(from.current.id) : null;
   const layout = state?.active ? state.layouts[state.active] : null;
   if (placementOf(layout) === "headset") {
     const device = state!.devices.list.find((d) => d.id === layout!.game.headset) ?? null;
     return <HeadsetGame state={state!} device={device} online={online} send={send} />;
   }
+  // Replaying to it: input now would change where it lands.
+  if (opening && scene && (status.kind === "starting" || status.kind === "running")) {
+    return (
+      <div className="game" data-testid="game-view">
+        <img className="game-scene" src={scene} alt="" decoding="sync" />
+        <span className="game-banner" role="status">
+          Getting to the scene…
+        </span>
+      </div>
+    );
+  }
   // Shown only in a pane or Mini, so a running session is a hidden one.
   if (status.kind === "running") {
+    const compact = placementOf(layout) === "mini";
     return (
       <LiveGame
         debugUrl={status.debug_url}
@@ -61,7 +92,11 @@ export function GameView({ state, online, send }: { state: AppState | null; onli
         noGpu={state!.no_gpu}
         online={online}
         send={send}
-        compact={placementOf(state?.active ? state.layouts[state.active] : null) === "mini"}
+        compact={compact}
+        // Mini has no room for it.
+        review={compact ? null : toReview(state!)}
+        notice={notice}
+        scene={scene}
       />
     );
   }
@@ -284,6 +319,9 @@ function LiveGame({
   online,
   send,
   compact,
+  review,
+  notice,
+  scene,
 }: {
   debugUrl: string;
   surface: [number, number] | null;
@@ -292,6 +330,10 @@ function LiveGame({
   online: boolean;
   send: Send;
   compact: boolean;
+  review: ReturnType<typeof toReview>;
+  notice: Notice | null;
+  /** The picture to show until the first frame. */
+  scene: string | null;
 }) {
   const { transport, marks } = useTransport();
   const paused = !!transport?.clock && transport.paused;
@@ -301,29 +343,59 @@ function LiveGame({
   const request = useDebounced(box, RESIZE_DEBOUNCE_MS);
   const visible = usePageVisible();
   const [frame, setFrame] = useState<Size | null>(null);
+  /** The stream the last frame came from. */
+  const [drawn, setDrawn] = useState<string | null>(null);
   const dpr = window.devicePixelRatio || 1;
-  const url =
-    !noGpu && visible && request
-      ? streamUrl(debugUrl, { w: request.w * dpr, h: request.h * dpr })
-      : null;
+  const settled = useGameSize(debugUrl, request, noGpu || compact, surface);
+  const url = !noGpu && visible && settled ? streamUrl(debugUrl, streamSize(settled.box, dpr)) : null;
+
+  const held = useRef<HTMLCanvasElement>(null);
+  // As with the held frame: the scene's picture must not pass for a game that never draws.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, []);
 
   // `src` is set here rather than rendered, so the old stream's request is
-  // aborted (by removing `src`) before a new one opens, and on unmount.
+  // aborted (by removing `src`) before a new one opens, and on unmount. The
+  // last frame is held in its place until the new stream's first.
   useEffect(() => {
     const el = img.current!;
     if (!url) return;
     el.src = url;
-    return () => el.removeAttribute("src");
+    // One that never draws must not pass for the live game.
+    const late = setTimeout(() => (held.current!.hidden = true), HOLD_MS);
+    return () => {
+      clearTimeout(late);
+      const { naturalWidth: w, naturalHeight: h } = el;
+      if (w && held.current) {
+        Object.assign(held.current, { width: w, height: h, hidden: false });
+        held.current.getContext("2d")!.drawImage(el, 0, 0);
+      }
+      el.removeAttribute("src");
+    };
   }, [url]);
 
-  // The frame's own pixels in CSS pixels cap its size, so it is never scaled up.
-  const rect = box && frame ? fitRect(box, frame, { w: frame.w / dpr, h: frame.h / dpr }) : null;
-  const capture = useCapture(send, area, rect ?? (box && { x: 0, y: 0, ...box }), surface, pointer, paused);
+  // Until the game has taken the view's new shape and drawn it, its old
+  // picture covers the view: cropped, not a small one jumping about on black.
+  const reshaping = settled !== null && ((!compact && settled.box !== box) || drawn !== url);
+  const rect = box && frame ? (reshaping ? coverRect(box, frame) : fitRect(box, frame, box)) : null;
+  const place = rect ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h } : undefined;
+  const capture = useCapture(send, area, rect ?? (box && { x: 0, y: 0, ...box }), settled?.size ?? surface, pointer, paused);
   const { release } = capture;
   // Offline or paused, input would be dropped or ignored, so the view lets go of it.
   useEffect(() => {
     if (!visible || !online || paused) release();
   }, [visible, online, paused, release]);
+
+  const pointing = usePointingAt();
+  const banner = (
+    // Not known yet whether it is paused: a banner now would change at once.
+    <span className="game-banner" role="status" hidden={pointing?.picking || (!transport && !late && !capture.captured)}>
+      {paused ? "Paused" : capture.captured ? `${RELEASE_KEYS} to release` : "Click to play"}
+    </span>
+  );
 
   return (
     <div className="game-stack">
@@ -340,20 +412,41 @@ function LiveGame({
           <p>Frames need a GPU session</p>
         </div>
       )}
+      {scene && !frame && !late && <img className="game-scene" src={scene} alt="" decoding="sync" />}
+      <canvas ref={held} className="game-held" hidden aria-hidden="true" style={place} />
       <img
         ref={img}
         alt=""
         draggable={false}
         hidden={!url || !rect}
-        style={rect ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h } : undefined}
+        style={place}
         onLoad={(e) => {
           const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
           setFrame((f) => (f?.w === w && f.h === h ? f : { w, h }));
+          setDrawn(e.currentTarget.getAttribute("src"));
+          held.current!.hidden = true;
+        }}
+        onError={() => {
+          held.current!.hidden = true;
+          setLate(true);
         }}
       />
-      <span className="game-banner" role="status">
-        {paused ? "Paused" : capture.captured ? `${RELEASE_KEYS} to release` : "Click to play"}
-      </span>
+      {pointing?.start && rect && url && transport?.clock && (
+        <PointLayer pointing={pointing} debugUrl={debugUrl} rect={rect} frame={paused ? transport.frame : null} online={online} />
+      )}
+      {!(review && pointing) && banner}
+      {review && pointing && (
+        <ReviewBar
+          key={review.task.id}
+          {...review}
+          pointing={pointing}
+          transport={transport}
+          send={send}
+          online={online}
+          notice={notice}
+          banner={banner}
+        />
+      )}
     </div>
     {transport?.clock && visible && (
       <TransportBar
@@ -366,6 +459,88 @@ function LiveGame({
       />
     )}
     </div>
+  );
+}
+
+/**
+ * Pointing, over the picture: the button that starts it, the layer that takes
+ * the click, and the pins. A pin shows only on the frame it was placed in
+ * (`frame`, null while the game plays), where it is still on its spot.
+ */
+function PointLayer({
+  pointing,
+  debugUrl,
+  rect,
+  frame,
+  online,
+}: {
+  pointing: Pointing;
+  debugUrl: string;
+  rect: Rect;
+  frame: number | null;
+  online: boolean;
+}) {
+  const { pins, picking, start, cancel, add } = pointing;
+  const [problem, setProblem] = useState<string | null>(null);
+  // Out of view, nothing here could end it.
+  useEffect(() => cancel, [cancel]);
+  useEffect(() => setProblem(null), [picking]);
+  useEscape(picking, cancel);
+  // The one pick being answered; cancelling drops it.
+  const asked = useRef<object | null>(null);
+  useEffect(() => () => void (asked.current = null), [picking]);
+  const onClick = async (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (asked.current) return;
+    const ask = (asked.current = {});
+    const box = e.currentTarget.getBoundingClientRect();
+    const got = await pick(debugUrl, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
+    if (asked.current !== ask) return;
+    asked.current = null;
+    if (typeof got === "string") setProblem(got);
+    else add({ ...got, aspect: box.width / box.height });
+  };
+  // The view under these starts play on a press.
+  const own = (e: ReactMouseEvent) => e.stopPropagation();
+  return (
+    <>
+      <div className="point-pins" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}>
+        {pins.map(
+          (pin, i) =>
+            pin.at.frame === frame && (
+              <span key={i} className="point-pin" data-testid="point-pin" style={{ left: `${pinX(pin.x, pin.aspect, rect.w / rect.h) * 100}%`, top: `${pin.y * 100}%` }}>
+                {i + 1}
+              </span>
+            ),
+        )}
+      </div>
+      {/* Only once the game holds still, so a pin marks the frame clicked. */}
+      {picking && frame !== null && (
+        <div
+          className="point-layer"
+          data-testid="point-layer"
+          style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
+          onMouseDown={own}
+          onClick={(e) => void onClick(e)}
+        />
+      )}
+      {picking && (
+        <span className="game-banner point-banner" role="status">
+          {problem ?? "Click what you mean. Esc to cancel"}
+        </span>
+      )}
+      <button
+        type="button"
+        className="button button-compact point-button"
+        aria-pressed={picking}
+        disabled={!online}
+        title="Point at something in the game for your next message"
+        onMouseDown={own}
+        onClick={picking ? cancel : start!}
+      >
+        <Icon name="point" />
+        Point
+      </button>
+    </>
   );
 }
 
@@ -609,12 +784,52 @@ function useBoxSize(el: RefObject<HTMLElement | null>): Size | null {
     if (!target) return;
     const observer = new ResizeObserver(([entry]) => {
       const { width: w, height: h } = entry!.contentRect;
-      setSize((s) => (s?.w === w && s.h === h ? s : { w, h }));
+      // Before this frame is painted, or the picture shows a frame at its old place.
+      flushSync(() => setSize((s) => (s?.w === w && s.h === h ? s : { w, h })));
     });
     observer.observe(target);
     return () => observer.disconnect();
   }, [el]);
   return size;
+}
+
+/**
+ * Gives the game the shape of `box`, so its picture fills the view, unless
+ * `keep` (the mini view takes its shape from the game). Returns the last box
+ * the game answered for, to open its stream at: the browser reports a
+ * stream's size from its first frame alone, so that one must have the new
+ * shape. With it, the size the game took until the app's own poll reports it
+ * (`surface`), so a click in between lands where it points; null after, as
+ * another page may resize the game, and from a runtime that can't resize.
+ */
+function useGameSize(
+  debugUrl: string,
+  box: Size | null,
+  keep: boolean,
+  surface: [number, number] | null,
+): { box: Size; size: [number, number] | null } | null {
+  const [settled, setSettled] = useState<{ debugUrl: string; box: Size; size: [number, number] | null } | null>(null);
+  useEffect(() => {
+    if (!box || box.w < 1 || box.h < 1) return;
+    if (keep) {
+      setSettled((s) => ({ debugUrl, box, size: s?.debugUrl === debugUrl ? s.size : null }));
+      return;
+    }
+    const gone = new AbortController();
+    const { w: width, h: height } = gameSize(box);
+    void fetch(new URL("/surface", debugUrl), { method: "POST", body: JSON.stringify({ width, height }), signal: gone.signal })
+      .then(async (res) => (res.ok ? /^(\d+)x(\d+)$/.exec(await res.text()) : null))
+      .catch(() => null)
+      .then((took) => {
+        if (!gone.signal.aborted) setSettled({ debugUrl, box, size: took && [Number(took[1]), Number(took[2])] });
+      });
+    return () => gone.abort();
+  }, [debugUrl, box, keep]);
+  const polled = settled?.size != null && settled.size[0] === surface?.[0] && settled.size[1] === surface[1];
+  useEffect(() => {
+    if (polled) setSettled((s) => s && { ...s, size: null });
+  }, [polled]);
+  return settled?.debugUrl === debugUrl ? settled : null;
 }
 
 /** `value`, first at once and then only after it has held still for `ms`. */
