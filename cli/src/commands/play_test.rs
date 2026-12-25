@@ -38,9 +38,12 @@ pub fn execute(
     };
     let sources = read_project_files(&project.entry_path(working_directory)?)?;
     let game = Game::load(sources, project.entry_role()).map_err(Error::other)?;
-    if let (Some(gif), Some(Replay { game: seed, acts, .. })) = (gif, &replay) {
+    if let (Some(gif), Some(Replay { game: seed, acts, failure, .. })) = (gif, &replay) {
         let picture = play_test::picture(&game, *seed, acts).map_err(Error::other)?;
-        let picture = picture.ok_or_else(|| Error::other("the replay no longer fails"))?;
+        // An edit since would show another failure than the one printed.
+        let picture = picture
+            .filter(|picture| picture.message == *failure)
+            .ok_or_else(|| Error::other("the game changed after it failed"))?;
         let gif = std::env::current_dir()?.join(gif);
         // Assets resolve from the project, as in `run native`.
         std::env::set_current_dir(working_directory)?;

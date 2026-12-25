@@ -264,6 +264,8 @@ fn a_failure_no_recorded_step_shows_has_a_picture_if_it_can_be_drawn() {
     for (game, heading, frames) in [
         (format!("let init = 1.0{tick}\nlet invariant = (m) => m < 1.0"), "INVARIANT FAILED AT STEP 0", 1),
         (format!("let init = 1.0\nlet input = (m, key, isDown) => {raise}{tick}"), "ERROR AT STEP 1 (STEP 0 SHOWN)", 1),
+        // `draw` is fine: only `ui` fails.
+        (format!("let init = 1.0{tick}\nlet ui = (m) => {raise}"), "ERROR AT STEP 0", 1),
         // Drawn at step 40, which fails: the last pick that draws is step 37.
         (format!("let init = 1.0{tick}
 let draw = (m, tts) => match (if tts > 0.66 then [m] else []) with
@@ -284,6 +286,25 @@ let draw = (m, tts) => match (if tts > 0.66 then [m] else []) with
         let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
         assert!(picture(&loaded, found.game, &found.acts).is_err_and(|e| e.contains("never drew")));
     }
+}
+
+#[test]
+fn a_failure_in_the_first_step_shows_the_frame_before_it() {
+    // A moves the ball, then S fails before the step is recorded.
+    let game = "let init = 1.0
+let input = (m, key, isDown) => if key == Key.A then 5.0 else if key == Key.S then match [m] with | [] => m else m
+let tick = (m, dt, tts) => m
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), m))";
+    let sources = vec![("game.fun".to_string(), game.to_string())];
+    let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let tap = |key| Act { at: 1, hold: 1, input: Input::Key(key) };
+    let shown = |acts: &[Act]| {
+        let drawn = picture(&game, 1, acts).expect("plays").expect("fails");
+        assert_eq!((drawn.heading.as_str(), drawn.frames.len()), ("ERROR AT STEP 1 (STEP 0 SHOWN)", 1));
+        serde_json::to_string(&drawn.frames[0].0).unwrap()
+    };
+    assert_eq!(shown(&[tap(Key::A), tap(Key::S)]), shown(&[tap(Key::S)]));
 }
 
 #[test]

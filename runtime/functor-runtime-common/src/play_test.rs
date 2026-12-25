@@ -449,14 +449,13 @@ impl<'a> Player<'a> {
         let last = recorded.first().map_or(0, |(frame, ..)| *frame as u32 + 1);
         let mut frames: Vec<_> = recorded.into_iter().rev().map(|(_, frame, time)| (frame, time)).collect();
         if frames.is_empty() {
-            // No step is recorded yet: the model as it stands.
-            let errors = |game: &FunctorLangEmbeddedGame| game.step_errors().map(|e| e.state().count);
-            let (before, time) = (errors(&self.game), FrameTime { dts: 0.0, tts: self.clock.current_tts() });
-            let frame = self.game.render(time);
-            if errors(&self.game) != before {
-                return Err("`draw` never drew a frame".to_string());
+            // No step is recorded yet: the first frame, drawn now if `init` failed.
+            let time = FrameTime { dts: 0.0, tts: 0.0 };
+            if self.game.last_drawn().is_none() {
+                self.game.render(time);
             }
-            frames.push((frame, time));
+            let frame = self.game.last_drawn().ok_or("`draw` never drew a frame")?;
+            frames.push((frame.clone(), time));
         }
         let (what, details) = match failure.kind {
             Kind::Invariant(_) => ("INVARIANT FAILED", self.game.failure_details(newest)),
