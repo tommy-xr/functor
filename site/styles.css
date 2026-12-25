@@ -982,6 +982,80 @@ a:hover {
   }
 }
 
+/* On-screen keys (touch-pad.ts): arrows under one thumb, the rest under the other. */
+.touch-pad {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .touch-pad:not([hidden]) {
+    display: flex;
+    flex: none;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    padding: 10px 12px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .touch-pad > div {
+    display: grid;
+    gap: 6px;
+  }
+
+  .touch-pad > :first-child {
+    grid-template-columns: repeat(3, 56px);
+    grid-template-areas: ". up ." "left down right";
+  }
+
+  .touch-pad > :last-child {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 180px;
+  }
+
+  .touch-pad button {
+    min-width: 56px;
+    height: 52px;
+    padding: 0 10px;
+    font: 0.95rem var(--font-mono);
+    color: var(--text);
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+
+  .touch-pad [data-key="Left"] {
+    grid-area: left;
+  }
+
+  .touch-pad [data-key="Right"] {
+    grid-area: right;
+  }
+
+  .touch-pad [data-key="Up"] {
+    grid-area: up;
+  }
+
+  .touch-pad [data-key="Down"] {
+    grid-area: down;
+  }
+
+  .touch-pad [data-key="Space"] {
+    min-width: 92px;
+    border-color: var(--cyan);
+  }
+
+  .touch-pad button.held {
+    color: var(--bg);
+    background: var(--cyan);
+  }
+}
+
 /* ------------------------------------------------------ sandbox on a phone */
 
 /* One bar, the game, and Game / Code tabs. Upright, Code puts the editor under
@@ -1163,8 +1237,13 @@ a:hover {
     border-top: 1px solid var(--line);
   }
 
-  .sandbox-page .mp-debug {
+  .sandbox-page .mp-debug,
+  .sandbox-page .touch-pad {
     order: 1;
+  }
+
+  .sandbox-page.coding .touch-pad {
+    display: none;
   }
 
   .sandbox-page .mp-chrono .mp-sbtn {
@@ -1275,6 +1354,34 @@ a:hover {
 
   .sandbox-page .file-pane {
     grid-area: 1 / 2;
+  }
+
+  /* Thumbs go either side of the game, not over it. */
+  .sandbox-page .touch-pad {
+    position: absolute;
+    inset: auto 0 54px;
+    padding: 0 10px;
+    pointer-events: none;
+  }
+
+  .touch-pad button {
+    pointer-events: auto;
+  }
+
+  .touch-pad > :first-child {
+    grid-template-columns: repeat(3, 48px);
+  }
+
+  .touch-pad > :last-child {
+    max-width: 156px;
+  }
+
+  .touch-pad button {
+    min-width: 48px;
+  }
+
+  .sandbox-page:not(.coding) .preview-pane:has(.touch-pad:not([hidden])) .mp-stage {
+    margin: 0 166px;
   }
 }
 

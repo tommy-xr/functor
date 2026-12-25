@@ -216,6 +216,9 @@ jobs:
       - name: Run sandbox switching browser tests
         run: npm run test:sandbox-switching
 
+      - name: Run sandbox phone browser tests
+        run: npm run test:sandbox-phone
+
       - name: Run IDE page browser tests
         run: npm run test:ide-page
 
