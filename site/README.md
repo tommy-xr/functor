@@ -1,6 +1,6 @@
 # site/ — functor's website + Functor Lang sandbox + IDE
 
-A fully static site: landing page (whose hero background is `examples/hero.fun`
+A fully static site: landing page (whose first screen is `examples/neon-run`
 interpreted live by the wasm runtime), a hand-authored **manual**, a generated
 **API reference**, a single-file Functor Lang **sandbox**, and a multi-file
 **IDE**. Both editors push edits into the running game over the
@@ -22,6 +22,11 @@ npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox and
   `?project=inline` (the sandbox and the IDE push the whole file set by
   postMessage). Keep its
   input mapping and set-source/set-project seam in sync with that page.
+- `index.html` / `landing.css` / `src/landing.ts` — the landing page. The game's
+  requests and replies are prepared; the edits they push are real. Its stills come
+  from `node site/demos/landing-stills.mjs`.
+- `demo-hero.html` / `src/hero-app.ts` — an unlinked page with the platformer, its
+  code and a recorded jump: `scripts/capture-hero.mjs` records the README GIF there.
 - `sandbox.html` / `src/sandbox.tsx` — the example editor: it fetches the
   selected example's whole file set and pushes it as a project
   (`functor-lang-set-project` via `src/project-bridge.ts`, to a
@@ -51,7 +56,7 @@ npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox and
   and topic guides. Runnable examples link directly into the sandbox.
 - `manual/app/index.html` — the desktop app's manual page, linked from the
   manual's Tooling group. It documents only what is on `main`; its captures are
-  the landing page's (`media/app-*`).
+  `media/app-*`.
 - `docs/index.html` / `src/api-reference-html.mjs` / `src/api-docs.ts` — the API
   reference. `site:build` regenerates gitignored `generated/api-reference.json`
   from the embedded prelude and language standard library (each module carries

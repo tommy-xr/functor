@@ -1,5 +1,5 @@
 // Focused browser coverage for the site's opt-in Vim keybindings (a
-// sandbox/IDE feature — the landing hero's mini-editor deliberately has none):
+// sandbox/IDE feature — the demo hero's mini-editor deliberately has none):
 //
 //   - the standard default does not fetch the Vim chunk;
 //   - opting in through the visible control lazy-loads and persists it;
@@ -7,7 +7,7 @@
 //   - common normal/insert operations work and normal-mode Tab is inert;
 //   - the mode segment colors the status strip by mode (background blocks);
 //   - the IDE keeps the active Vim mode while switching files;
-//   - the landing hero stays Vim-free even with the preference persisted;
+//   - the demo hero stays Vim-free even with the preference persisted;
 //   - opting back out removes Vim and persists Standard.
 
 import { spawn, spawnSync } from "node:child_process";
@@ -93,6 +93,7 @@ try {
   const mobilePage = await mobileContext.newPage();
   await mobilePage.goto(`${BASE}/sandbox.html`);
   await mobilePage.waitForFunction(() => window.__sandbox);
+  await mobilePage.click("[data-view=code]");
   await mobilePage.evaluate(() => window.__sandbox.setKeybindings("vim"));
   await mobilePage.waitForFunction(
     () => window.__sandbox.keybindings().mode === "vim" && !window.__sandbox.keybindings().loading
@@ -260,9 +261,9 @@ try {
   }
 
   // Vim is a sandbox/IDE feature: even with the preference persisted, the
-  // landing hero mounts no control and fetches no adapter chunk — the only
+  // demo hero mounts no control and fetches no adapter chunk — the only
   // hero- assets are the island shell and its (Vim-free) deferred module.
-  await page.goto(BASE);
+  await page.goto(`${BASE}/demo-hero.html`);
   await page.waitForFunction(() => window.__hero);
   await page.locator(".hero-editor .cm-content").waitFor({ state: "visible" });
   check(

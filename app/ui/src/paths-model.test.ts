@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Evidence, Moment, Task } from "./generated/protocol.ts";
-import { momentPhrase, pathsNote } from "./paths-model.ts";
+import type { AppState, Evidence, Moment, Task } from "./generated/protocol.ts";
+import { momentPhrase, pathsNote, toReview } from "./paths-model.ts";
 
 const task = (moment: Moment | null, state: Evidence["state"] | null) =>
   ({ moment, evidence: state && { tree: "t", state } }) as Task;
@@ -27,4 +27,20 @@ test("the page says why there is no pair, and nothing when there is one or no co
     pathsNote(task(taken, { kind: "withheld", reason: "the old code did not load" })),
     "No predicted path: the old code did not load.",
   );
+});
+
+test("the game reviews a waiting change: the chat's own, else the first", () => {
+  const shown: Evidence["state"] = { kind: "shown", before: "a", after: "b" };
+  const waiting = (id: number, project = "a", state = shown, kind = "ready_for_review") =>
+    ({ ...task(taken, state), id, project, status: { kind } }) as Task;
+  const compared = (current: number | null, ...tasks: Task[]) =>
+    toReview({ active: "a", current_task: { a: current }, tasks } as unknown as AppState)?.task.id ?? null;
+  assert.equal(compared(null, waiting(1), waiting(2)), 1);
+  assert.equal(compared(2, waiting(1), waiting(2)), 2);
+  assert.equal(compared(3, waiting(1)), 1);
+  const same: Evidence["state"] = { kind: "same" };
+  assert.equal(compared(1, waiting(1, "b"), waiting(2, "a", same), waiting(3, "a", shown, "kept")), 2);
+  assert.equal(compared(null, waiting(1, "a", same), waiting(2)), 1);
+  assert.equal(compared(1, waiting(1, "a", same), waiting(2)), 1);
+  assert.equal(compared(1, waiting(1, "b"), waiting(3, "a", shown, "kept")), null);
 });

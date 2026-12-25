@@ -20,6 +20,16 @@ struct Depths {
     up: Option<f32>,
 }
 
+/// The pixel at `at` (0..1 across and down the picture), from the top left.
+pub fn pixel(viewport: Viewport, at: [f32; 2]) -> [i32; 2] {
+    let last = |size: u32| (size as i32 - 1).max(0);
+    let (right, bottom) = (last(viewport.width), last(viewport.height));
+    [
+        ((at[0] * viewport.width as f32) as i32).clamp(0, right),
+        ((at[1] * viewport.height as f32) as i32).clamp(0, bottom),
+    ]
+}
+
 /// The surface drawn at `at` (0..1 across and down the picture), or `None`
 /// where nothing wrote depth. Call right after the 3D pass, before overlays.
 pub fn read(
@@ -32,9 +42,9 @@ pub fn read(
     if width == 0 || height == 0 {
         return Err("the picture has no size (a minimized window?)".to_string());
     }
-    let x = ((at[0] * width as f32) as i32).clamp(0, width - 1);
+    let [x, down] = pixel(viewport, at);
     // GL rows run bottom to top.
-    let y = height - 1 - ((at[1] * height as f32) as i32).clamp(0, height - 1);
+    let y = height - 1 - down;
     let depth = |dx: i32, dy: i32| -> Option<f32> {
         let (px, py) = (x + dx, y + dy);
         if px < 0 || py < 0 || px >= width || py >= height {

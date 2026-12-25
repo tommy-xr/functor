@@ -263,8 +263,6 @@ function Gallery({
             className="np-card"
             onClick={() => !disabled && onSelect(t.name)}
           >
-            {/* Templates carry no preview yet. */}
-            <div className="np-preview" aria-hidden="true" />
             <div className="np-card-text">
               <span className="np-card-name">{t.name}</span>
               <span className="np-card-desc">{t.description}</span>

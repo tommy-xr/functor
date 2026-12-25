@@ -344,6 +344,18 @@ impl DebugCamera {
         }
     }
 
+    /// This view with `camera` as its 3D one, for a picture drawn with head
+    /// tracking on top.
+    pub fn drawn_from(&self, camera: &Camera) -> Self {
+        match &self.view {
+            Some(DebugView::Pan2d(_)) => self.clone(),
+            _ => Self {
+                view: Some(DebugView::Fps(camera.clone())),
+                focal_distance: self.focal_distance,
+            },
+        }
+    }
+
     /// Overrides for the main frame's ordered 2D layers, when panning a pure
     /// 2D frame. Mixed frames keep their authored overlay cameras.
     pub fn sprite_cameras(&self) -> Option<&[Camera2D]> {

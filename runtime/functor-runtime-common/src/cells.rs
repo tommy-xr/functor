@@ -150,39 +150,7 @@ impl Cells {
                 return Err(format!("{what} leads back to where it starts"));
             }
             let polygon: Vec<Vector3<f32>> = portal.polygon.iter().map(|&p| v(p)).collect();
-            if polygon.len() < 3 {
-                return Err(format!(
-                    "{what} has {} corners; it needs 3 or more",
-                    polygon.len()
-                ));
-            }
-            if polygon
-                .iter()
-                .any(|p| !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()))
-            {
-                return Err(format!("{what} has a corner that isn't a finite point"));
-            }
-            // Newell's normal: twice the area, pointing the way the corners wind.
-            let newell = (0..polygon.len()).fold(Vector3::new(0.0, 0.0, 0.0), |acc, i| {
-                acc + polygon[i].cross(polygon[(i + 1) % polygon.len()])
-            });
-            if newell.magnitude() < 1e-6 {
-                return Err(format!("{what} has no area"));
-            }
-            let normal = newell.normalize();
-            let center = polygon.iter().sum::<Vector3<f32>>() / polygon.len() as f32;
-            if polygon
-                .iter()
-                .any(|p| normal.dot(p - center).abs() > TOLERANCE)
-            {
-                return Err(format!("{what} isn't flat"));
-            }
-            if !polygon
-                .iter()
-                .all(|&p| inside_edges(&portal.polygon, normal, p))
-            {
-                return Err(format!("{what} isn't convex"));
-            }
+            let normal = flat_convex(&portal.polygon).map_err(|e| format!("{what} {e}"))?;
             // On a face of both cells: corners on one of its planes, inside the rest.
             let face_of = |cell: usize| {
                 let planes = &data.cells[cell].planes;
@@ -315,9 +283,9 @@ impl Cells {
 }
 
 /// A screen rectangle in NDC: `[min x, min y, max x, max y]`.
-type Rect = [f32; 4];
+pub(crate) type Rect = [f32; 4];
 
-const FULL: Rect = [-1.0, -1.0, 1.0, 1.0];
+pub(crate) const FULL: Rect = [-1.0, -1.0, 1.0, 1.0];
 
 /// One portal walk: what it reached, and how.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -481,7 +449,7 @@ fn union(a: Rect, b: Rect) -> Rect {
 }
 
 /// The overlap of two rectangles, if it has area.
-fn intersect(a: Rect, b: Rect) -> Option<Rect> {
+pub(crate) fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let r = [
         a[0].max(b[0]),
         a[1].max(b[1]),
@@ -491,9 +459,43 @@ fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     (r[0] < r[2] && r[1] < r[3]).then_some(r)
 }
 
+/// The unit normal of a flat, convex polygon with area, wound like its
+/// corners; else what is wrong with it.
+pub(crate) fn flat_convex(corners: &[[f32; 3]]) -> Result<Vector3<f32>, String> {
+    if corners.len() < 3 {
+        return Err(format!(
+            "has {} corners; it needs 3 or more",
+            corners.len()
+        ));
+    }
+    if corners.iter().flatten().any(|c| !c.is_finite()) {
+        return Err("has a corner that isn't a finite point".to_string());
+    }
+    let polygon: Vec<Vector3<f32>> = corners.iter().map(|&p| v(p)).collect();
+    // Newell's normal: twice the area, pointing the way the corners wind.
+    let newell = (0..polygon.len()).fold(Vector3::new(0.0, 0.0, 0.0), |acc, i| {
+        acc + polygon[i].cross(polygon[(i + 1) % polygon.len()])
+    });
+    if newell.magnitude() < 1e-6 {
+        return Err("has no area".to_string());
+    }
+    let normal = newell.normalize();
+    let center = polygon.iter().sum::<Vector3<f32>>() / polygon.len() as f32;
+    if polygon
+        .iter()
+        .any(|p| normal.dot(p - center).abs() > TOLERANCE)
+    {
+        return Err("isn't flat".to_string());
+    }
+    if !polygon.iter().all(|&p| inside_edges(corners, normal, p)) {
+        return Err("isn't convex".to_string());
+    }
+    Ok(normal)
+}
+
 /// Whether `p` is inside every edge of the convex `polygon` (wound about
 /// `normal`), within the tolerance. Ignores distance from its plane.
-fn inside_edges(polygon: &[[f32; 3]], normal: Vector3<f32>, p: Vector3<f32>) -> bool {
+pub(crate) fn inside_edges(polygon: &[[f32; 3]], normal: Vector3<f32>, p: Vector3<f32>) -> bool {
     (0..polygon.len()).all(|i| {
         let a = v(polygon[i]);
         let edge = v(polygon[(i + 1) % polygon.len()]) - a;

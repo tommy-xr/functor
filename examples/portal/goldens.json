@@ -1,0 +1,5 @@
+[
+  { "name": "portal-outside", "fixedTime": 1.0, "debugRender": null, "targets": ["native", "wasm"] },
+  { "name": "portal-inside", "debugRender": null, "targets": ["native"],
+    "inputScript": "in.script", "captureAtFrame": 345 }
+]

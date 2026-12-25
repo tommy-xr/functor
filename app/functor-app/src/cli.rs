@@ -14,7 +14,7 @@ use functor_app_core::{CliCause, CliProblem};
 /// The least `app_protocol` this app needs from `functor app-compat`
 /// (the CLI's `APP_PROTOCOL`, `cli/src/commands/app.rs`): raise it with the
 /// CLI's whenever the app starts using something new from it.
-pub const MIN_APP_PROTOCOL: u32 = 1;
+pub const MIN_APP_PROTOCOL: u32 = 3;
 
 /// How long the check may take: a freshly built binary's first start can
 /// wait on the OS's malware scan.
@@ -350,7 +350,7 @@ esac"#;
         // Built meanwhile: Try again finds it fine.
         fake(
             dir.path(),
-            r#"echo '{"app_protocol":1,"version":"x","debug_protocol":1}'"#,
+            r#"echo '{"app_protocol":3,"version":"x","debug_protocol":1}'"#,
         );
         assert_eq!(cli.check().await, None);
         assert_eq!(cli.path(), Ok(path));

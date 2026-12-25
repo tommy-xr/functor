@@ -160,7 +160,7 @@ impl FunctorMcp {
     /// title, an optional note and a view (as in `show_view`) — the changed
     /// file ranges, then the game. It becomes one card in the chat that the
     /// user steps through; when your run ends, its first step opens beside
-    /// their work. Call it once, at the end of a change, with `summary`,
+    /// their work, unless the game fills the window. Call it once, at the end of a change, with `summary`,
     /// `notes` and `evidence`: the user decides from them. Returns at once.
     #[tool]
     async fn present(

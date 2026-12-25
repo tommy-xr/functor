@@ -5,6 +5,7 @@ use glow::HasContext;
 
 use crate::asset::AssetCache;
 use crate::material::BasicMaterial;
+use crate::portal::{Eye, Views};
 use crate::shadow::{self, ShadowMap};
 use crate::{
     BlendMode, Camera, Camera2D, DebugRenderMode, Frame, FrameTime, Light, OpacityStage, RenderContext,
@@ -31,7 +32,8 @@ const TRANSPARENT_DEBUG_ALPHA: f32 = 0.2;
 ///    written *this* frame; a target sampling itself sees *last* frame's.
 /// 2. Shadow pass — render the scene into `shadow_map` from the first
 ///    shadow-casting light (directional or spot), producing `ShadowUniforms`.
-/// 3. Forward pass — clear, then `Scene3D::render` with the lights + shadow map.
+/// 3. Forward pass — clear, each `Frame.withPortal` frame in view into its
+///    opening, then `Scene3D::render` with the lights + shadow map.
 /// 4. Sprite passes — ordered orthographic, alpha-blended layers above 3D.
 ///
 /// Known MVP cost: a shell that calls `render_frame` more than once per game
@@ -248,6 +250,16 @@ are ignored — declare Frame.withUiTarget on the main frame",
             );
         }
 
+        if !pass.frame.portals.is_empty() {
+            scene_context.warn_once(
+                &format!("nested-portal:{}", pass.target.id),
+                &format!(
+                    "[render-target] \"{}\": portals inside a target frame are ignored",
+                    pass.target.id
+                ),
+            );
+        }
+
         if !pass.frame.web_pages.is_empty() {
             scene_context.warn_once(
                 &format!("nested-web:{}", pass.target.id),
@@ -320,6 +332,7 @@ are ignored — declare Frame.withWebPage on the main frame",
             None,
             None,
             None,
+            None,
             false,
             // sRGB attachment — the hardware encodes; the epilogue must not.
             false,
@@ -339,7 +352,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, previous_fbo);
         }
-        scene_context.finish_render_target_write(&pass.target.id);
+        scene_context.finish_render_target_write(gl, &pass.target.id);
         scene_context.record_target_pass(&pass.target.id, &pass.frame, stamp);
     }
 
@@ -391,6 +404,21 @@ are ignored — declare Frame.withWebPage on the main frame",
         frame.fused_room.is_some(),
     );
 
+    // The frame this eye is in, and those it sees through openings.
+    let Views { inside, through } = Views::of(frame, camera.eye);
+    // One shadow map, filled from this frame's own scene and lights.
+    let shadow_of = |drawn: &Frame| shadow.filter(|_| std::ptr::eq(drawn, frame));
+    // A non-sRGB surface stores the authored clear as-is (the epilogue encodes
+    // only shader writes); an sRGB surface (Quest) encodes it in hardware, so
+    // decode it here. Either way the surface holds the authored color.
+    let background_of = |drawn: &Frame| {
+        if shell_encode {
+            drawn.resolved_clear_color()
+        } else {
+            crate::color_space::srgb_to_linear3(drawn.resolved_clear_color())
+        }
+    };
+
     // Main (forward) pass into the bound framebuffer, at the viewport's
     // sub-rectangle (x,y default to 0 = full window). The scissor clips the clear
     // and draws to that sub-rectangle, so several views can share one
@@ -410,24 +438,78 @@ are ignored — declare Frame.withWebPage on the main frame",
             viewport.height as i32,
         );
         gl.enable(glow::SCISSOR_TEST);
-        // A non-sRGB surface stores the authored clear as-is (the epilogue
-        // encodes only shader writes); an sRGB surface (Quest) decodes it here
-        // and the hardware encodes it back — either way the surface holds the
-        // authored color.
-        let [r, g, b] = if shell_encode {
-            frame.resolved_clear_color()
-        } else {
-            crate::color_space::srgb_to_linear3(frame.resolved_clear_color())
-        };
+        let [r, g, b] = background_of(inside);
         // A passthrough frame over a composited camera feed clears to
         // transparent black: geometry then writes premultiplied color + alpha
         // (opaque = 1), and the compositor shows the feed wherever alpha < 1.
-        if frame.passthrough && scene_context.passthrough_composited() {
+        if inside.passthrough && scene_context.passthrough_composited() {
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
         } else {
             gl.clear_color(r, g, b, 1.0);
         }
-        gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        gl.clear_stencil(0);
+        gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT);
+    }
+
+    // Before the main scene, which covers them where it stands in front. The
+    // transparent view blends over one background and resets depth midway: no
+    // openings there.
+    if debug_render_mode != DebugRenderMode::Transparent {
+        let scene = |seen: &Frame, clipped: &Matrix4<f32>| {
+            if !std::ptr::eq(seen, frame) && seen.lights.iter().any(Light::casts_shadows) {
+                scene_context.warn_once(
+                    "portal-shadows",
+                    "[portal] a frame seen through Frame.withPortal casts no shadows",
+                );
+            }
+            scene_context.through_opening.set(true);
+            forward_pass(
+                gl,
+                shader_version,
+                asset_cache.clone(),
+                scene_context,
+                &seen.scene,
+                &seen.lights,
+                camera,
+                frame_time.clone(),
+                debug_render_mode,
+                shadow_of(seen),
+                seen.fog.as_ref(),
+                seen.drawn_skybox(),
+                seen.drawn_sky_gradient(),
+                seen.reflection_sky(),
+                false,
+                seen.fog_cull_distance(),
+                None,
+                None,
+                None,
+                None,
+                viewport.aspect(),
+                viewport.height as f32,
+                lod_view.map_or(&frame.camera, |(camera, _, _, _)| camera),
+                lod_view.map(|(_, projections, _, _)| projections),
+                lod_view.map(|(_, _, projection_scale, _)| projection_scale),
+                lod_view.map(|(_, _, _, viewport_height)| viewport_height),
+                Some(&main_projection),
+                Some(clipped),
+                false,
+                shell_encode,
+            );
+            scene_context.through_opening.set(false);
+        };
+        if !through.is_empty() {
+            scene_context.portal_mask(gl, shader_version).draw(
+                gl,
+                &Eye {
+                    projection: &main_projection,
+                    view: &camera.view_matrix(),
+                    at: camera.eye.into(),
+                    background: &background_of,
+                    scene: &scene,
+                },
+                &through,
+            );
+        }
     }
 
     forward_pass(
@@ -435,25 +517,25 @@ are ignored — declare Frame.withWebPage on the main frame",
         shader_version,
         asset_cache.clone(),
         scene_context,
-        &frame.scene,
-        &frame.lights,
+        &inside.scene,
+        &inside.lights,
         camera,
         frame_time.clone(),
         debug_render_mode,
-        shadow,
-        frame.fog.as_ref(),
-        frame.drawn_skybox(),
-        frame.drawn_sky_gradient(),
-        frame.reflection_sky(),
+        shadow_of(inside),
+        inside.fog.as_ref(),
+        inside.drawn_skybox(),
+        inside.drawn_sky_gradient(),
+        inside.reflection_sky(),
         // The stand-in room, unless the shell composites the real feed.
-        frame.passthrough && !scene_context.passthrough_composited(),
-        frame.fog_cull_distance(),
-        frame.drawn_stand_in_room(scene_context.passthrough_composited()),
-        frame.surface_grid.as_ref().zip(environment_depth),
-        frame.fused_room,
+        inside.passthrough && !scene_context.passthrough_composited(),
+        inside.fog_cull_distance(),
+        inside.drawn_stand_in_room(scene_context.passthrough_composited()),
+        inside.surface_grid.as_ref().zip(environment_depth),
+        inside.fused_room,
         // Only over the real room: elsewhere a hole shows the clear, not it.
         environment_depth
-            .filter(|_| frame.room_occlusion && frame.passthrough && scene_context.passthrough_composited()),
+            .filter(|_| inside.room_occlusion && inside.passthrough && scene_context.passthrough_composited()),
         viewport.aspect(),
         viewport.height as f32,
         lod_view.map_or(&frame.camera, |(camera, _, _, _)| camera),
@@ -461,6 +543,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         lod_view.map(|(_, _, projection_scale, _)| projection_scale),
         lod_view.map(|(_, _, _, viewport_height)| viewport_height),
         Some(&main_projection),
+        None,
         false,
         shell_encode,
     );
@@ -535,6 +618,7 @@ pub(crate) fn render_stand_in_view(
         Some(projection.y.y.abs()),
         Some(height as f32),
         Some(projection),
+        None,
         false,
         true,
     );
@@ -625,6 +709,7 @@ fn render_sprite_layers(
             None,
             None,
             Some(&projection),
+            None,
             // The sprite pass already blends (straight alpha over) — a
             // translucent sprite material must not switch that back off.
             true,
@@ -793,6 +878,7 @@ pub fn render_composited_frames_with_view(
             None,
             None,
             None,
+            None,
             false,
             // Composite inputs render into sRGB attachments — hardware encode.
             false,
@@ -812,7 +898,7 @@ pub fn render_composited_frames_with_view(
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, previous_fbo);
         }
-        scene_context.finish_render_target_write(&id);
+        scene_context.finish_render_target_write(gl, &id);
         textures.push(
             scene_context
                 .render_target_read_texture(&id)
@@ -1004,6 +1090,9 @@ fn forward_pass(
     lod_projection_scale: Option<f32>,
     lod_viewport_height: Option<f32>,
     projection_matrix: Option<&Matrix4<f32>>,
+    // `projection_matrix` with its near plane on the opening this pass draws
+    // through (`crate::portal`): the scene's, but not the sky's.
+    clipped_projection: Option<&Matrix4<f32>>,
     // True when the CALLER has already enabled GL blending for this pass (the
     // 2D sprite pass). See `RenderContext::pass_blends`.
     caller_blends: bool,
@@ -1115,6 +1204,9 @@ fn forward_pass(
         .copied()
         .unwrap_or_else(|| camera.projection_matrix(aspect));
 
+    let sky_projection = projection_matrix;
+    let projection_matrix = clipped_projection.copied().unwrap_or(projection_matrix);
+
     // The skybox draws first, behind everything (it writes no depth); fog
     // does not apply to it — the sky IS the horizon.
     if passthrough_room {
@@ -1125,7 +1217,7 @@ fn forward_pass(
             camera.eye,
         );
     } else if let Some(desc) = skybox {
-        scene_context.draw_skybox(&render_context, desc, &projection_matrix, &view_matrix);
+        scene_context.draw_skybox(&render_context, desc, &sky_projection, &view_matrix);
     }
 
     if let Some(depth) = room_occlusion {
@@ -1199,7 +1291,7 @@ fn forward_pass(
                 &render_context,
                 horizon,
                 zenith,
-                &projection_matrix,
+                &sky_projection,
                 &view_matrix,
             );
         }

@@ -58,7 +58,7 @@ export type CanvasProps = {
   diffs: ReadonlyMap<number, DiffMsg>;
   fetchDiff: (task: number) => void;
   notice: Notice | null;
-  /** Where "View diff" last asked a task's changes to scroll. */
+  /** Where "Show code" last asked a task's changes to scroll. */
   target: (DiffTarget & { task: number }) | null;
   files: ReadonlyMap<string, FileMsg>;
   fetchFile: (path: string) => void;
@@ -144,7 +144,7 @@ export function Canvas(props: CanvasProps) {
     const pane = windowPanes(layout).find((p) => p.id === props.window);
     return (
       <main className="canvas canvas-window" ref={main} aria-label="Canvas">
-        <GameHost state={state} online={props.online} send={send}>
+        <GameHost state={state} online={props.online} send={send} notice={props.notice}>
           <div className="canvas-body">
             {pane ? (
               <NodeView node={{ kind: "pane", ...pane }} ctx={ctx} />
@@ -163,7 +163,7 @@ export function Canvas(props: CanvasProps) {
       {placement === "window" && <WindowNote ctx={ctx} />}
       {layout && (layout.agent.restore || ctx.agentTabs.size > 0) && <AgentBar ctx={ctx} restorable={!!layout.agent.restore} />}
       {layout && layout.windows.length > 0 && <WindowsBar ctx={ctx} panes={windowPanes(layout)} />}
-      <GameHost state={state} online={props.online} send={send}>
+      <GameHost state={state} online={props.online} send={send} notice={props.notice}>
         <div className="canvas-body">
           {home ? <HomeView pane={home} ctx={ctx} /> : layout?.root ? <NodeView key={nodeId(layout.root)} node={layout.root} ctx={ctx} /> : <EmptyCanvas ctx={ctx} />}
         </div>
@@ -230,8 +230,8 @@ function useStackedReport(main: RefObject<HTMLElement | null>, online: boolean, 
 
 /**
  * Shown while the agent has arranged views: "Restore my layout" (back to
- * before its first change) and "Close agent tabs". It floats, so it never
- * moves what the user is reading.
+ * before its first change), "Close agent tabs", and × to keep them. It
+ * floats, so it never moves what the user is reading.
  */
 function AgentBar({ ctx, restorable }: { ctx: Ctx; restorable: boolean }) {
   const keep = (e: { preventDefault: () => void }) => e.preventDefault();
@@ -249,6 +249,17 @@ function AgentBar({ ctx, restorable }: { ctx: Ctx; restorable: boolean }) {
           Close agent tabs
         </button>
       )}
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Keep these views"
+        title="Keep these views"
+        disabled={!ctx.online}
+        onMouseDown={keep}
+        onClick={() => ctx.op({ type: "keep_agent_views" })}
+      >
+        <Icon name="cross" />
+      </button>
     </div>
   );
 }
@@ -318,7 +329,19 @@ function useShortcuts(
  */
 const GameSlotContext = createContext<(el: HTMLElement, on: boolean) => void>(() => {});
 
-function GameHost({ state, online, send, children }: { state: AppState | null; online: boolean; send: Send; children: ReactNode }) {
+function GameHost({
+  state,
+  online,
+  send,
+  notice,
+  children,
+}: {
+  state: AppState | null;
+  online: boolean;
+  send: Send;
+  notice: Notice | null;
+  children: ReactNode;
+}) {
   const [host] = useState(() => {
     const el = document.createElement("div");
     el.className = "game-host";
@@ -351,7 +374,7 @@ function GameHost({ state, online, send, children }: { state: AppState | null; o
   return (
     <GameSlotContext.Provider value={claim}>
       {children}
-      {slot && createPortal(<GameView state={state} online={online} send={send} />, host)}
+      {slot && createPortal(<GameView state={state} online={online} send={send} notice={notice} />, host)}
     </GameSlotContext.Provider>
   );
 }
@@ -686,7 +709,7 @@ function ViewBody({ view, pane, ctx }: { view: View; pane: number; ctx: Ctx }) {
       return <GameSlot />;
     case "file": {
       const h = ctx.highlight;
-      const mark = h?.view.kind === "file" && h.view.path === view.path && h.lines ? { lines: h.lines, seq: h.seq } : null;
+      const mark = h?.view.kind === "file" && h.view.path === view.path && h.lines ? { lines: h.lines, within: h.within, seq: h.seq } : null;
       return (
         <FileView
           path={view.path}
@@ -1190,12 +1213,19 @@ function EmptyCanvas({ ctx }: { ctx: Ctx }) {
   const [picking, setPicking] = useState(false);
   const focused = { kind: "focused" } as const;
   const runOn = runOnChoices(state);
+  // The game's pane, popped out: starting it here would show nothing.
+  const away = windowPanes(ctx.layout).find((p) => p.tabs.some((t) => t.kind === "game"));
   return (
     <div className="placeholder empty-canvas">
-      <p>Nothing open</p>
+      <p>{away ? "The game is in another window" : "Nothing open"}</p>
       <div className="empty-actions">
+        {away && (
+          <button type="button" className="button button-primary" disabled={!online} onClick={() => op({ type: "dock", window: away.id }) && op({ type: "open", view: { kind: "game" }, target: focused })}>
+            Dock back
+          </button>
+        )}
         {/* In Mini or its own window the game has its own Start game. */}
-        {tabbed(ctx.placement) && (
+        {!away && tabbed(ctx.placement) && (
           <button
             type="button"
             className={`button${runOn.length ? "" : " button-primary"}`}

@@ -318,7 +318,21 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// 62 adds `POST /surface` ([`SurfaceCommand`]): resize a hidden session's
 /// picture. A pre-v62 runtime answers 404.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 62;
+///
+/// 63 adds `branches` on `GET /input-log`: where each recent generation left
+/// the one before it. Additive: an earlier runtime omits it.
+///
+/// 64: `POST /pick` takes `{"hand":"right"}` ([`PickHand`]) and answers with
+/// the code that drew the hit ([`Pick::source`]). An earlier headset refuses
+/// every pick.
+///
+/// 65 adds `input` to `POST /time`'s body: events delivered just before the
+/// command, in the same request, so a client can step a game with input once a
+/// frame. An earlier runtime ignores it.
+///
+/// 66: `POST /pick` takes `"source": true` with `x` and `y` and answers with
+/// the code that drew what is there. An earlier runtime refuses the field.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 66;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -407,12 +421,12 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/input",
-        description: "inject input — {\"type\":\"key\",\"key\":\"w\",\"down\":true} | {\"type\":\"mouse_move\",\"x\":0,\"y\":0} | {\"type\":\"mouse_wheel\",\"delta\":1} | {\"type\":\"mouse_button\",\"button\":\"left\",\"down\":true} (edge + held level, like key) | {\"type\":\"ui_event\",\"slot\":0,\"kind\":\"Clicked\"} | {\"type\":\"webview_event\",\"slot\":0,\"kind\":\"Clicked\"} | {\"type\":\"xr\",\"left\":{...},\"right\":{...},\"head\":{...}} (desktop only; level state until the next xr command) | {\"type\":\"xr_clear\"} (drop it, restoring the emulator or no device) | {\"type\":\"gamepad\",\"left_stick\":[0.0,1.0],\"south\":true,...} (desktop only; level state until the next gamepad command) | {\"type\":\"gamepad_clear\"} (drop it, restoring the physical pad or no device) | {\"type\":\"touch\",\"phase\":\"begin\",\"id\":0,\"x\":10,\"y\":20} (evented, like key: phases begin/move/end/cancel fold through the shared touch reducer)",
+        description: "inject input — {\"type\":\"key\",\"key\":\"w\",\"down\":true} | {\"type\":\"mouse_move\",\"x\":0,\"y\":0} | {\"type\":\"mouse_wheel\",\"delta\":1} | {\"type\":\"mouse_button\",\"button\":\"left\",\"down\":true} (edge + held level, like key) | {\"type\":\"ui_event\",\"slot\":0,\"kind\":\"Clicked\"} | {\"type\":\"webview_event\",\"slot\":0,\"kind\":\"Clicked\"} | {\"type\":\"xr\",\"left\":{...},\"right\":{...},\"head\":{...}} (desktop and headset; level state until the next xr command) | {\"type\":\"xr_clear\"} (drop it, restoring the emulator or no device) | {\"type\":\"gamepad\",\"left_stick\":[0.0,1.0],\"south\":true,...} (desktop only; level state until the next gamepad command) | {\"type\":\"gamepad_clear\"} (drop it, restoring the physical pad or no device) | {\"type\":\"touch\",\"phase\":\"begin\",\"id\":0,\"x\":10,\"y\":20} (evented, like key: phases begin/move/end/cancel fold through the shared touch reducer)",
     },
     DebugRoute {
         method: "POST",
         path: "/time",
-        description: "clock control — {\"type\":\"set\",\"tts\":2.0} (pause) | {\"type\":\"advance\",\"dts\":0.016,\"frames\":1} (queue that many steps; advances accumulate) | {\"type\":\"cancel\"} (drop queued steps, stay paused) | {\"type\":\"resume\"}; optional \"by\":\"agent\"|\"user\" says who asks, reported as /state's clock.paused_by — 409 while --fixed-time pins the clock",
+        description: "clock control — {\"type\":\"set\",\"tts\":2.0} (pause) | {\"type\":\"advance\",\"dts\":0.016,\"frames\":1} (queue that many steps; advances accumulate) | {\"type\":\"cancel\"} (drop queued steps, stay paused) | {\"type\":\"resume\"}; optional \"by\":\"agent\"|\"user\" says who asks, reported as /state's clock.paused_by — 409 while --fixed-time pins the clock; optional \"input\":[…] delivers /input events just before the command, in one request (400 if one is refused, 409 if the command is: the rest still apply)",
     },
     DebugRoute {
         method: "POST",
@@ -477,7 +491,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/pick",
-        description: "what is drawn at a point of the picture — {\"x\":0.5,\"y\":0.5} (0..1 from the top left) returns {frame, hit}: `frame` the state frame picked in, `hit` {position, normal, distance} in world space from the next frame's depth (normal null at a lone pixel), or null where nothing wrote depth (sky, 2D, a translucent surface). Ignores the UI drawn over the scene. 400 for a point outside the picture, or without a single rendered view (--headless, side-by-side stereo, the headset)",
+        description: "what is drawn at a point of the picture — {\"x\":0.5,\"y\":0.5} (0..1 from the top left) returns {frame, hit}: `frame` the state frame picked in, `hit` {position, normal, distance} in world space from the next frame's depth (normal null at a lone pixel), or null where nothing wrote depth (sky, 2D, a translucent surface). Ignores the UI drawn over the scene. {\"hand\":\"right\"} picks along that controller's aim instead (headset, --emulate-xr or an injected `xr` sample; --headless too), and adds `source`: the .fun code that drew the hit, what is `behind` it, and what was `skipped`. 400 for a point outside the picture or without a single rendered view (--headless, side-by-side stereo, the headset), and for a hand that isn't tracked",
     },
     DebugRoute {
         method: "POST",
@@ -487,7 +501,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/input-log",
-        description: "recorded sampled input — ?from=N returns {generation, oldest, newest, steps: [{frame, tts, dts, input, marks, events}]}: each retained step from state frame N on (default: all), `input` the sampled snapshot it consumed (null for a game without sampledInput), `marks` its recorded edge events as [{kind, label}], `events` the same events as replay data (`run native --replay-input`); frames as GET /state numbers them",
+        description: "recorded sampled input — ?from=N returns {generation, branches, oldest, newest, steps: [{frame, tts, dts, input, marks, events}]}: each retained step from state frame N on (default: all), `input` the sampled snapshot it consumed (null for a game without sampledInput), `marks` its recorded edge events as [{kind, label}], `events` the same events as replay data (`run native --replay-input`); frames as GET /state numbers them",
     },
     DebugRoute {
         method: "POST",
@@ -1319,14 +1333,18 @@ fn one_frame() -> u32 {
     1
 }
 
-/// `POST /time`'s body: a [`TimeCommand`], and who sends it (v52).
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+/// `POST /time`'s body: a [`TimeCommand`], who sends it (v52), and the input
+/// it comes with (v65).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct TimeRequest {
     #[serde(flatten)]
     pub command: TimeCommand,
     /// Recorded as the cause when the command pauses.
     #[serde(default)]
     pub by: Option<PausedBy>,
+    /// `POST /input` events, delivered in order just before the command.
+    #[serde(default)]
+    pub input: Vec<InputCommand>,
 }
 
 /// A coupled model-and-physics rewind sent through `POST /rewind`.
@@ -1369,14 +1387,38 @@ pub enum CameraCommand {
     Attach,
 }
 
-/// A point of the rendered picture, sent through `POST /pick`: 0..1 from its
-/// top left, so a scaled `/stream` or `/capture` needs no pixel sizes.
+/// What to point with, sent through `POST /pick`: a point where there is one
+/// picture, or a controller.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "expected {\"x\", \"y\"} or {\"hand\": \"left\" | \"right\"}")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum PickCommand {
+    Point(PickPoint),
+    Hand(PickHand),
+}
+
+/// A point of the rendered picture: 0..1 from its top left, so a scaled
+/// `/stream` or `/capture` needs no pixel sizes.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct PickCommand {
+pub struct PickPoint {
     pub x: f32,
     pub y: f32,
+    /// Also find the code that drew it ([`Pick::source`], v66): runs `draw`
+    /// once more, so only when asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub source: bool,
+}
+
+/// Along a controller's aim (real, emulated or injected): the latest sample, which can be newer
+/// than the last step's `sampledInput`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PickHand {
+    pub hand: crate::haptics::Hand,
 }
 
 /// A hidden session's new picture size, sent through `POST /surface`: in
@@ -1395,13 +1437,19 @@ impl SurfaceCommand {
 }
 
 /// `POST /pick`'s answer.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Pick {
     /// The state frame it was read in, as `GET /state` numbers `frame`.
     pub frame: u64,
-    /// `None` where nothing wrote depth: sky, 2D, a translucent surface.
+    /// `None` where nothing wrote depth: sky, 2D, a translucent surface. A
+    /// controller hits geometry, translucent or not.
     pub hit: Option<PickHit>,
+    /// The `.fun` code that drew it, for a controller or where asked for:
+    /// [`crate::source_pick::pick_json`]. Its `error` says why there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
+    pub source: Option<serde_json::Value>,
 }
 
 /// The surface drawn at a picked point, in world space.
@@ -1409,9 +1457,10 @@ pub struct Pick {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PickHit {
     pub position: [f32; 3],
-    /// Unit, facing the viewer. `None` when no neighbouring pixel shows a surface.
+    /// Unit, facing the viewer. `None` when no neighbouring pixel shows a
+    /// surface, and for a controller.
     pub normal: Option<[f32; 3]>,
-    /// From the view's eye.
+    /// From the view's eye, or the controller.
     pub distance: f32,
 }
 
@@ -1426,6 +1475,11 @@ pub struct InputLog {
     /// Bumps when recorded history may be replaced (a rewind, a reload that
     /// resets it, a project load): steps from before a change don't continue.
     pub generation: u64,
+    /// For each of the latest generations, newest last: the last step it
+    /// shares with the generation before it (0: none; v63). A client that kept
+    /// older steps drops those past the lowest since its last read.
+    #[serde(default)]
+    pub branches: Vec<u64>,
     /// Oldest and newest retained steps; 0 and 0 when none are.
     pub oldest: u64,
     pub newest: u64,
@@ -1927,8 +1981,8 @@ pub enum DebugRequest {
     /// Detach or reattach the shell's debug camera. `Err` on runtimes with no
     /// rendered view to override, or for an invalid view.
     Camera(CameraCommand, Sender<Result<String, String>>),
-    /// `POST /pick`: what the next frame draws at a point. `Err` on runtimes
-    /// with no single rendered view.
+    /// `POST /pick`: what is drawn at a point, or where a controller points.
+    /// `Err` on runtimes without the one asked for.
     Pick(PickCommand, Sender<Result<Pick, String>>),
     /// `POST /surface`: resize a hidden session's picture. `Err` where the
     /// size isn't the client's to choose.
@@ -2569,13 +2623,22 @@ mod tests {
                     frames: 2
                 },
                 by: Some(PausedBy::Agent),
+                input: vec![],
             }
+        );
+        assert_eq!(
+            request(r#"{"type":"advance","dts":0.016,"input":[{"type":"key","key":"W","down":true}]}"#).input,
+            [InputCommand::Key {
+                key: "W".into(),
+                down: true
+            }]
         );
         assert_eq!(
             request(r#"{"by":"user","type":"cancel"}"#),
             TimeRequest {
                 command: TimeCommand::Cancel,
                 by: Some(PausedBy::User),
+                input: vec![],
             }
         );
         assert_eq!(
@@ -2583,6 +2646,7 @@ mod tests {
             TimeRequest {
                 command: TimeCommand::Set { tts: 2.0 },
                 by: None,
+                input: vec![],
             }
         );
         assert!(serde_json::from_str::<TimeRequest>(r#"{"type":"resume","by":"robot"}"#).is_err());
@@ -2744,6 +2808,27 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_pick_is_a_point_or_a_hand() {
+        let pick = |json: &str| serde_json::from_str::<PickCommand>(json);
+        assert_eq!(
+            pick(r#"{"x":0.5,"y":0.25}"#).unwrap(),
+            PickCommand::Point(PickPoint { x: 0.5, y: 0.25, source: false })
+        );
+        // As an older runtime reads it.
+        let point = PickPoint { x: 0.5, y: 0.25, source: false };
+        assert_eq!(serde_json::to_string(&point).unwrap(), r#"{"x":0.5,"y":0.25}"#);
+        assert_eq!(
+            pick(r#"{"hand":"left"}"#).unwrap(),
+            PickCommand::Hand(PickHand {
+                hand: crate::haptics::Hand::Left
+            })
+        );
+        for bad in [r#"{"x":0.5}"#, r#"{"hand":"up"}"#, r#"{"hand":"left","x":0,"y":0}"#] {
+            assert!(pick(bad).unwrap_err().to_string().contains("hand"), "{bad}");
+        }
     }
 
     #[test]

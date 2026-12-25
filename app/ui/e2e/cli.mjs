@@ -36,7 +36,7 @@ const OLD = `case "$1" in
   *) echo "error: unrecognized subcommand '$1'" >&2; exit 2 ;;
 esac`;
 // A current one: passes the check; its game never answers (it stays Starting).
-const FIXED = `[ "$1" = app-compat ] && { echo '{"app_protocol":1,"version":"0.0.0-dev","debug_protocol":43}'; exit 0; }
+const FIXED = `[ "$1" = app-compat ] && { echo '{"app_protocol":3,"version":"0.0.0-dev","debug_protocol":43}'; exit 0; }
 exec sleep 60`;
 
 async function check(browser, width, height) {

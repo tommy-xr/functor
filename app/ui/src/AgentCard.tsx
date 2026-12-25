@@ -3,7 +3,7 @@
 // angular and violet; the face shows the stance.
 
 import type { Activity, AppState, Harness, Stance, Subagent, Task } from "./generated/protocol";
-import { bubble, cardLabel, cardTasks, ENGINE_WORDS, room, STANCE_WORDS, subBubble } from "./agent-model";
+import { badge, bubble, cardLabel, cardTasks, ENGINE_WORDS, room, subBubble } from "./agent-model";
 import { Icon } from "./Icon";
 import { untitled } from "./tasks-model";
 
@@ -77,7 +77,7 @@ export function AgentCard({ task, activity, onOpen }: { task: Task; activity: Ac
         <span className="agent-top">
           <span className="agent-title">{untitled(task)}</span>
           <span className="badge agent-stance" data-testid="agent-stance">
-            {STANCE_WORDS[activity.stance]}
+            {badge(task, activity)}
           </span>
         </span>
         <span className={`agent-bubble${b.error ? " agent-bubble-error" : ""}`} data-testid="agent-bubble">

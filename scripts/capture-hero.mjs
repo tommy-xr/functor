@@ -1,8 +1,8 @@
 // scripts/capture-hero.mjs
 //
-// Repeatable capture of the README / functor.games hero GIF + still.
+// Repeatable capture of the README hero GIF + still.
 //
-// This drives the REAL landing hero (site/index.html): the 2D sprite platformer
+// This drives the platformer demo page (site/demo-hero.html): the 2D sprite platformer
 // (examples/platformer/game.fun, served as examples/platformer.fun) running in
 // the player iframe, the shared time-travel scrubber, AND the little code editor
 // mounted over the card — so the GIF shows the game, the source, and a live
@@ -59,8 +59,7 @@ const OUT = resolve(opt("--out", mkdtempSync(join(tmpdir(), "hero-media-"))));
 const PORT = 8123; // site/serve.mjs default
 const BASE = `http://127.0.0.1:${PORT}`;
 
-// The hero stacks single-column below 900px, so the card is nearly full-width
-// (~852px, matching the committed 860px GIF). Capture the card, scale the GIF
+// The card is 852px wide here, matching the committed 860px GIF. Capture the card, scale the GIF
 // to its native width.
 const VIEW = { width: 900, height: 1100 };
 const FPS = 15;
@@ -138,7 +137,7 @@ async function main() {
     }, 80);
   });
 
-  await page.goto(BASE + "/index.html");
+  await page.goto(BASE + "/demo-hero.html");
   const card = page.locator(".hero-card");
   await card.waitFor({ state: "visible" });
 
