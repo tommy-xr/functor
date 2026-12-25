@@ -265,14 +265,14 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
         "type": "stand", "position": hit["position"], "normal": hit["normal"], "mood": "pleased",
     });
     ok(post("/visitor", &stand.to_string()));
-    // Its thread loads it first.
+    // Its thread loads it first: slow in a debug build.
     let started = Instant::now();
     let there = loop {
         let now = picture();
         if differ(&alone, &now) > 200 {
             break now;
         }
-        assert!(started.elapsed() < Duration::from_secs(20), "no visitor came");
+        assert!(started.elapsed() < Duration::from_secs(120), "no visitor came");
     };
     assert!((0..60).any(|_| differ(&there, &picture()) > 20), "it stands still");
     assert_eq!(ok(post("/pick", spot)), picked);
