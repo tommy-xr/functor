@@ -65,16 +65,16 @@ impl Opening {
         Vector3::from(self.normal).dot(p - Vector3::from(self.corners[0]))
     }
 
-    /// Whether going straight from `a` to `b` passes through, front to back.
-    pub fn crossed(&self, a: Vector3<f32>, b: Vector3<f32>) -> bool {
+    /// How far along the way from `a` to `b` (0..1) it passes through, front to
+    /// back. On the plane is both before it and through it: a game may count
+    /// either way, and its other eye still has to follow.
+    pub fn crossed(&self, a: Vector3<f32>, b: Vector3<f32>) -> Option<f32> {
         let (from, to) = (self.distance(a), self.distance(b));
-        from > 0.0
-            && to <= 0.0
-            && inside_edges(
-                &self.corners,
-                self.normal.into(),
-                a + (b - a) * (from / (from - to)),
-            )
+        if from < 0.0 || to > 0.0 || from == to {
+            return None;
+        }
+        let along = from / (from - to);
+        inside_edges(&self.corners, self.normal.into(), a + (b - a) * along).then_some(along)
     }
 
     /// The clip-space triangles of the opening's part beyond `outer`, the one
@@ -90,6 +90,8 @@ impl Opening {
         let corners: Vec<Vector4<f32>> =
             self.corners.iter().map(|&p| Vector3::from(p).extend(1.0)).collect();
         let corners = match outer {
+            // One in the same plane isn't beyond it (within rounding).
+            Some(outer) if corners.iter().all(|p| outer.distance(p.truncate()) > -1e-4) => vec![],
             Some(outer) => clip(&corners, |p| -outer.distance(p.truncate())),
             None => corners,
         };
@@ -199,8 +201,13 @@ impl<'a> Views<'a> {
     pub fn of(frame: &'a Frame, eye: [f32; 3]) -> Views<'a> {
         let from = frame.portals_from.unwrap_or(frame.camera.eye);
         let (from, eye) = (Vector3::from(from), Vector3::from(eye));
-        match frame.portals.iter().find(|p| p.opening.crossed(from, eye)) {
-            Some(portal) => Views {
+        let first = frame
+            .portals
+            .iter()
+            .filter_map(|p| Some((p.opening.crossed(from, eye)?, p)))
+            .min_by(|(a, _), (b, _)| a.total_cmp(b));
+        match first {
+            Some((_, portal)) => Views {
                 inside: &portal.frame,
                 through: std::iter::once((std::borrow::Cow::Owned(portal.opening.reversed()), frame))
                     .chain(facing(&portal.frame, eye))
@@ -439,13 +446,18 @@ mod tests {
     #[test]
     fn it_is_crossed_only_front_to_back_and_inside_its_edges() {
         let door = door();
-        assert!(door.crossed(p(0.0, 1.0, 0.1), p(0.0, 1.0, -0.1)));
-        assert!(!door.crossed(p(0.0, 1.0, -0.1), p(0.0, 1.0, 0.1)));
-        assert!(!door.crossed(p(0.0, 1.0, 0.2), p(0.0, 1.0, 0.1)));
-        assert!(!door.crossed(p(0.8, 1.0, 0.1), p(0.8, 1.0, -0.1)));
+        let crossed = |x: f32, from: f32, to: f32| door.crossed(p(x, 1.0, from), p(x, 1.0, to));
+        assert_eq!(crossed(0.0, 0.1, -0.3), Some(0.25));
+        assert_eq!(crossed(0.0, -0.1, 0.1), None);
+        assert_eq!(crossed(0.0, 0.2, 0.1), None);
+        assert_eq!(crossed(0.8, 0.1, -0.1), None);
+        // From on the plane, but not staying there.
+        assert_eq!(crossed(0.0, 0.0, -0.1), Some(0.0));
+        assert_eq!(crossed(0.0, 0.0, 0.0), None);
         assert!(door
             .reversed()
-            .crossed(p(0.0, 1.0, -0.1), p(0.0, 1.0, 0.1)));
+            .crossed(p(0.0, 1.0, -0.1), p(0.0, 1.0, 0.1))
+            .is_some());
     }
 
     #[test]
