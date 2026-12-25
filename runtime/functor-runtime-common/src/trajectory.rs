@@ -254,11 +254,11 @@ fn sample_leaves_by_path(scene: &Scene3D) -> Leaves<'_> {
 type Leaves<'a> = BTreeMap<Vec<PathSeg>, SampleLeaf<'a>>;
 
 /// How far rounding may drift a thing that stands still.
-const DRIFT: f32 = 1e-3;
+const DRIFT: f32 = 2e-4;
 
-/// The cell of a coarse grid that a position, moved by `by` on each axis, is in.
+/// The grid cell that a position, moved by `by` on each axis, is in.
 fn cell(world: &Matrix4<f32>, by: f32) -> [i32; 3] {
-    [world.w.x, world.w.y, world.w.z].map(|at| ((at + by) * 16.0).floor() as i32)
+    [world.w.x, world.w.y, world.w.z].map(|at| ((at + by) * 256.0).floor() as i32)
 }
 
 /// Whether two leaves look the same and stand in the same place, but for
@@ -1466,7 +1466,7 @@ mod tests {
         // Drift across any edge a grid could have.
         for i in 0..2000 {
             let x = i as f32 * 0.0137;
-            let row: &[&[f32]] = &[&[x - 1.0, x], &[x + 0.0004, x + 1.0]];
+            let row: &[&[f32]] = &[&[x - 1.0, x], &[x + 0.0001, x + 1.0]];
             assert!(tracks(row).is_empty(), "{x}");
         }
         // The list only grows.
