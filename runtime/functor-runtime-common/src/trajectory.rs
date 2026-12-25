@@ -790,6 +790,19 @@ fn strobe_copy(
     }
 }
 
+/// The size of the `c`-th of `count` 3D copies. Each is a little smaller than
+/// the one nearer in time, so where copies share a plane (a sliding slab) the
+/// nearer one covers the rest instead of striping. The past is half a step off,
+/// so the two sides don't share planes either.
+fn copy_size(c: usize, count: usize, side: PreviewSide) -> f32 {
+    let step = (0.05 / count as f32).min(0.005);
+    let half = match side {
+        PreviewSide::Future => 0.0,
+        PreviewSide::Past => 0.5,
+    };
+    1.0 - step * (c as f32 + 1.0 + half)
+}
+
 fn strobe_age(idx: usize, n_future: usize, fade: (f32, f32)) -> f32 {
     let age = if n_future <= 1 {
         0.0
@@ -803,6 +816,14 @@ fn strobe_age(idx: usize, n_future: usize, fade: (f32, f32)) -> f32 {
 /// color-faded by age. Returns `None` when nothing moved. (The strobe consumer
 /// of [`mover_tracks`].)
 pub fn strobe_overlay(tracks: &[MoverTrack], opts: &StrobeOptions) -> Option<Scene3D> {
+    strobe_from_tracks(tracks, opts, PreviewSide::Future)
+}
+
+fn strobe_from_tracks(
+    tracks: &[MoverTrack],
+    opts: &StrobeOptions,
+    side: PreviewSide,
+) -> Option<Scene3D> {
     let mut copies = Vec::new();
     for track in tracks {
         // Future poses only — the live mover is already in the frame.
@@ -822,7 +843,7 @@ pub fn strobe_overlay(tracks: &[MoverTrack], opts: &StrobeOptions) -> Option<Sce
             copies.push(strobe_copy(
                 &track.leaf,
                 track.material.as_ref(),
-                track.worlds[idx],
+                track.worlds[idx] * Matrix4::from_scale(copy_size(c, opts.copies, side)),
                 opts.fade_to,
                 k,
                 StrobeFade::Color,
@@ -1244,7 +1265,7 @@ fn scene_overlays(
         strobe: opts
             .strobe
             .as_ref()
-            .and_then(|strobe| strobe_overlay(&tracks, &strobe.for_side(side))),
+            .and_then(|strobe| strobe_from_tracks(&tracks, &strobe.for_side(side), side)),
     }
 }
 
@@ -2084,7 +2105,7 @@ mod tests {
                 copies: 2,
                 fade_to: [0.0, 0.0, 0.0],
                 fade: (0.8, 0.2),
-                tint: None,
+                ..Default::default()
             },
         )
         .expect("a strobe");
@@ -2096,6 +2117,7 @@ mod tests {
         // Copies at the two future poses: world x = 2 (group) + local.
         assert!((copies[0].xform.w.x - 3.0).abs() < 1e-4);
         assert!((copies[1].xform.w.x - 4.0).abs() < 1e-4);
+        assert!((copies[1].xform.x.x - copy_size(1, 2, PreviewSide::Future)).abs() < 1e-6);
         // Each copy: Group -> Material(faded Lit) -> leaf. The LAST copy fades
         // hardest: k = 0.2 → red channel 1.0 * 0.2.
         let mat = match &copies[1].obj {
@@ -2110,6 +2132,18 @@ mod tests {
                 assert!((color.x - 0.2).abs() < 1e-4, "expected faded red, got {}", color.x);
             }
             _ => panic!("expected a Lit material"),
+        }
+    }
+
+    #[test]
+    fn copies_shrink_with_time_and_never_by_much() {
+        for count in [1, 8, 64] {
+            // Nearest first, each past copy between two future ones.
+            let sizes: Vec<_> = (0..count)
+                .flat_map(|c| [PreviewSide::Future, PreviewSide::Past].map(|side| copy_size(c, count, side)))
+                .collect();
+            assert!(sizes[0] < 1.0 && sizes.windows(2).all(|two| two[0] > two[1]));
+            assert!(sizes[sizes.len() - 1] > 0.94);
         }
     }
 
