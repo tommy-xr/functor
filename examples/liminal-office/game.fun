@@ -25,7 +25,8 @@
 // window and E sets off a blast ahead (debris.fun). VR:
 // the left thumbstick walks and strafes; the right turns and walks; X steps
 // the hour, Y jumps midnight ⇄ noon; B toggles the block, A the island; the
-// right trigger toggles the flashlight, held in the right hand.
+// right trigger toggles the flashlight, held in the right hand. On your own
+// feet, your body follows your head (walker.fun).
 //
 // officeLayout.fun is the office's one layout authority (a layout.fun
 // `Layout`); building.fun derives the mesh, colliders and bake jobs from it,
@@ -250,7 +251,7 @@ let init = {
   // sample: a press is a change.
   padX: false, padY: false, padA: false, padB: false,
   walk: 0.0, strafe: 0.0, turn: 0.0,
-  // In a headset: the head's last pose, and how far it has gone since the last tick.
+  // In a headset: the head's last pose, and how far it went to get there.
   head: Option.None, stride: still,
   // The roadside site J last asked for (counting on, round and round).
   site: -1.0,
@@ -332,13 +333,12 @@ let sampledInput = (model, snap: Input.snapshot) =>
     | Option.Some(xr) => { stick: xr.left.thumbstick, look: xr.right.thumbstick, x: xr.left.primaryPressed, y: xr.left.secondaryPressed, a: xr.right.primaryPressed, b: xr.right.secondaryPressed,
                            trigger: xr.right.trigger > 0.5, hand: xr.right.aim, head: if Option.isSome(xr.head) then xr.head else model.head }
     | Option.None => { stick: still, look: still, x: false, y: false, a: false, b: false, trigger: false, hand: Option.None, head: Option.None }) in
-  let step = Walker.stride(model.yaw, model.head, pad.head) in
   let stepped = if pad.x && not model.padX then nextHour(model.hour) else model.hour in
   let toggled = { model with town: if model.island || not (pad.b && not model.padB) then model.town else toggleBlock(model.town) } in
   { (if pad.a && not model.padA then toggleIsland(toggled) else toggled) with
     hour: if pad.y && not model.padY then dayOrNight(stepped) else stepped,
     padX: pad.x, padY: pad.y, padA: pad.a, padB: pad.b, padTrigger: pad.trigger, hand: pad.hand,
-    head: pad.head, stride: { x: model.stride.x + step.x, y: model.stride.y + step.y },
+    head: pad.head, stride: Walker.stride(model.yaw, model.head, pad.head),
     flashlight: model.flashlight != (pad.trigger && not model.padTrigger),
     // In a headset the head pitches; a tilted camera would tilt the horizon.
     pitch: if snap.xr == Option.None then model.pitch else 0.0,
@@ -486,7 +486,7 @@ let tick = (model, dt: float, tts: float) =>
     let to = Block.toWorld(c, v(view.x, view.level * Block.archetypeOf(c).layout.storey + centreAboveFeet, view.z)) in
     // Solid where the player lands, before the teleport lands.
     let solid = Block.solidAt(Block.townAt(t), observed.solid, to) in
-    ({ observed with goto: 0.0, stride: still, vy: 0.0, overlook: false, yaw: Block.headingToWorld(c, view.yaw), pitch: view.pitch,
+    ({ observed with goto: 0.0, vy: 0.0, overlook: false, yaw: Block.headingToWorld(c, view.yaw), pitch: if Option.isSome(model.head) then 0.0 else view.pitch,
                      town: t, solid: solid, debris: Debris.groupsFor(Block.townAt(t), solid, model.blasted, model.fresh, debris),
                      blasted: [], fresh: [], stir: stir },
      Physics.teleport(playerTag, to))
@@ -496,7 +496,7 @@ let tick = (model, dt: float, tts: float) =>
     let vx = walkSpeed * (model.walk * Math.sin(yaw) - model.strafe * Math.cos(yaw)) in
     let vz = walkSpeed * (model.walk * Math.cos(yaw) + model.strafe * Math.sin(yaw)) in
     let vy = (if Physics.grounded(playerTag) && model.vy <= 0.0 then 0.0 else model.vy) - gravity * dt in
-    ({ observed with goto: 0.0, stride: still, yaw: yaw, vy: vy, debris: Debris.groupsFor(town, observed.solid, model.blasted, model.fresh, debris),
+    ({ observed with goto: 0.0, yaw: yaw, vy: vy, debris: Debris.groupsFor(town, observed.solid, model.blasted, model.fresh, debris),
                      blasted: [], fresh: [], stir: stir },
      Physics.move(playerTag, v(vx * dt + model.stride.x, vy * dt, vz * dt + model.stride.y)))
 

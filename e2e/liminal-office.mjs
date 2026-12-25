@@ -411,6 +411,11 @@ async function xrWalk(game) {
   check(near(wall.x, from.x - 0.78, 0.03), `XR: the corridor's wall stops a walk of 2.5 m at ${(from.x - wall.x).toFixed(2)} m`);
   const back = await headTo(2.5, 2);
   check(near(back.x, wall.x + 0.5, 0.01), `XR: half a metre back is off the wall at once (x ${back.x.toFixed(2)})`);
+  const { yaw } = await game.model();
+  await game.post("/input", { type: "xr", head: { position: [2, 1.65, 0] }, right: { active: true, thumbstick: [1, 0] } });
+  await game.step(30);
+  const turned = await game.model();
+  check(Math.abs(turned.yaw - yaw) > 0.5 && near(turned.at.x, back.x, 0.01) && near(turned.at.z, back.z, 0.01), `XR: turning is about the player (${(turned.yaw - yaw).toFixed(2)} rad)`);
   await game.post("/input", { type: "xr", head: { position: [0, 1.65, 0] } });
   await game.step(3);
   const centred = (await game.model()).at;

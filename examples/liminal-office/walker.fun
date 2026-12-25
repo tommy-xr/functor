@@ -10,8 +10,9 @@ let rigAt = (at: Vec3.t, yaw: float): Camera3D.t => Camera3D.firstPerson(at, Ang
 let headFrom = (yaw: float, pose: Input.pose): Vec3.t =>
   let p = Camera3D.mapTrackedPose(rigAt(v(0.0, 0.0, 0.0), yaw), pose).position in v(p.x, p.y, p.z)
 // How far the head went between two samples, (x, z) in the world. A leap is a
-// view centred again, or a headset waking up: nobody walked.
-let leap = 0.5
+// view centred again, or a headset waking up: nobody walked. (Centred again
+// from nearer than this, it's taken for a step.)
+let leap = 0.25
 let stride = (yaw: float, was: Option.t<Input.pose>, now: Option.t<Input.pose>): Input.point2 =>
   was |> Option.bind((a) => now |> Option.map((b) => headFrom(yaw, b) |> Vec3.sub(headFrom(yaw, a))))
     |> Option.map((d) => if Math.hypot(Vec3.x(d), Vec3.z(d)) < leap then { x: Vec3.x(d), y: Vec3.z(d) } else still)
