@@ -864,7 +864,8 @@ blockquote {
   color: var(--text);
 }
 
-.segmented button[aria-pressed="true"] {
+.segmented button[aria-pressed="true"],
+.compare-bar > .button[aria-pressed="true"] {
   background: var(--selected);
   color: var(--text);
 }
@@ -2136,8 +2137,107 @@ blockquote {
   padding-top: 52px;
 }
 
+/* A change played both ways: two pictures, a line between them. */
+.versions {
+  position: absolute;
+  inset: 0;
+  outline: none;
+  pointer-events: auto;
+}
+
+.versions.shown {
+  background: #000;
+}
+
+.versions:not(.shown) img {
+  opacity: 0;
+}
+
+.versions.game-locked {
+  cursor: none;
+}
+
+.versions-picture {
+  position: absolute;
+}
+
+.versions-picture img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.versions-line {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.versions-line b {
+  position: absolute;
+  top: 50%;
+  right: 32px;
+  transform: translateY(-50%);
+  padding: 3px 10px;
+  border-radius: var(--radius-l);
+  background: rgba(14, 18, 23, 0.85);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.versions-line .after {
+  right: auto;
+  left: 32px;
+}
+
+/* Playing, out of the way: nothing covers the bottom then. */
+.versions.game-captured .versions-line b {
+  top: auto;
+  bottom: 14px;
+  transform: none;
+}
+
+.versions-line button {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #0e1217;
+  cursor: ew-resize;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+
+.game .versions .game-banner {
+  position: absolute;
+  top: var(--edge);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Playing, only the line is in the way. */
+.versions.game-captured ~ .compare-bar,
+.versions.game-captured ~ .compare-says {
+  visibility: hidden;
+}
+
+.game-stack:has(.versions-bar) .transport:not(.versions-bar) {
+  display: none;
+}
+
 /* Under the pictures, the live game's own controls mean nothing. */
-.game:has(.compare-pictures:not([hidden])) :is(.point-button, .point-pins),
+.game:has(.compare-pictures:not([hidden]), .versions) :is(.point-button, .point-pins),
 .game-captured .compare-bar,
 .game:has(.point-layer) .compare {
   visibility: hidden;

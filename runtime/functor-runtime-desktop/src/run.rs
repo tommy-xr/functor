@@ -14,7 +14,7 @@ use std::time::Instant;
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::debug_protocol::{PickCommand, PickHand};
 use functor_runtime_common::net::DeliveredEvent;
-use functor_runtime_common::source_pick::Pointer;
+use functor_runtime_common::source_pick::{self, Pointer};
 use functor_runtime_common::viewer::{camera_frustum_lines, DebugCamera, DebugPresentation};
 use functor_runtime_common::{
     Frame, FrameTime, GameClock, InputEdges, InputSnapshot, MouseButtons, MouseSnapshot,
@@ -403,13 +403,18 @@ fn overlay_owns_primary_press(
 /// shown: the overlay passes sample one pointer state per frame, so a left edge
 /// waits until they've seen the move or edge before it (routing at the new
 /// position, and `move A; down; up; move B` clicks at A). Moves after moves stream.
+/// A `/time` command waits for an edge too: a click on the overlay's own Step or
+/// Pause acts first, so `up; cancel` ends cancelled.
 fn waits_for_overlay_pass(
     req: &debug_server::DebugRequest,
     pointer_moved: bool,
     primary_edged: bool,
     overlay_shown: bool,
 ) -> bool {
-    use debug_server::{DebugRequest::Input, InputCommand};
+    use debug_server::{
+        DebugRequest::{Input, Time},
+        InputCommand,
+    };
     overlay_shown
         && match req {
             Input(InputCommand::MouseButton { button, .. }, _) => {
@@ -417,7 +422,7 @@ fn waits_for_overlay_pass(
                     && functor_runtime_common::MouseButton::from_name(button)
                         == Some(functor_runtime_common::MouseButton::Left)
             }
-            Input(InputCommand::MouseMove { .. }, _) => primary_edged,
+            Input(InputCommand::MouseMove { .. }, _) | Time(..) => primary_edged,
             _ => false,
         }
 }
@@ -4372,11 +4377,20 @@ Escape again to quit"
                 );
             }
             for (at, resp) in picks.drain(..) {
+                let frame = snapshot.state_frame();
                 let hit = functor_runtime_common::pick::read(&gl, &view_camera, viewport, [at.x, at.y]);
-                let _ = resp.send(hit.map(|hit| functor_runtime_common::debug_protocol::Pick {
-                    frame: snapshot.state_frame(),
-                    hit,
-                    source: None,
+                let _ = resp.send(hit.map(|hit| {
+                    let source = at.source.then(|| {
+                        // The same pixel and camera as the depth read.
+                        let [x, y] = functor_runtime_common::pick::pixel(viewport, [at.x, at.y]);
+                        let at = (x as f32 + 0.5, y as f32 + 0.5);
+                        let size = (viewport.width as f32, viewport.height as f32);
+                        let view = detached_camera.drawn_from(&view_camera);
+                        let found = sim
+                            .call(move |g| g.pick_source(Pointer::Screen { at, size, view: &view }));
+                        source_pick::source_seen(hit, frame, found)
+                    });
+                    functor_runtime_common::debug_protocol::Pick { frame, hit, source }
                 }));
             }
             if !args.stereo_sbs && !debug_lines.is_empty() {
@@ -5295,6 +5309,16 @@ mod tests {
             "moves stream through"
         );
         assert!(!waits_for_overlay_pass(&move_, false, true, false));
+        let time = debug_server::DebugRequest::Time(
+            serde_json::from_str(r#"{"type":"cancel"}"#).unwrap(),
+            std::sync::mpsc::channel().0,
+        );
+        assert!(
+            waits_for_overlay_pass(&time, false, true, true),
+            "a click on the overlay's Step acts before the command after it"
+        );
+        assert!(!waits_for_overlay_pass(&time, true, false, true));
+        assert!(!waits_for_overlay_pass(&time, false, true, false));
     }
 
     #[test]

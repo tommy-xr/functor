@@ -13,7 +13,6 @@
 // imperative code that publishes to small stores.
 
 import { createRoot } from "react-dom/client";
-import { basicSetup } from "codemirror";
 import { EditorView, keymap } from "@codemirror/view";
 import { acceptCompletion, closeCompletion, startCompletion } from "@codemirror/autocomplete";
 import { StateEffect } from "@codemirror/state";
@@ -22,6 +21,7 @@ import {
   editorIndentWithTab,
 } from "./editor-keybindings.js";
 import type { EditorKeybindings, EditorKeybindingsState } from "./editor-keybindings.js";
+import { createFileHistory } from "./file-history.js";
 import { functorLangLanguage, synthwaveEditorTheme } from "./functor-lang.js";
 import {
   setupLangIntel,
@@ -55,7 +55,7 @@ import { zipFiles } from "./zip.js";
 // the IDE's flat module space.
 import { MODULE_FILE, decodeShare } from "./share-link.js";
 import type { ShareProject } from "./share-link.js";
-import { createShareController } from "./share.js";
+import { createShareController, reloadOnNewLink } from "./share.js";
 
 /** The in-memory project: a flat module space plus the open file's path. */
 interface Project {
@@ -251,12 +251,13 @@ const dismissBootLoader = () =>
 
 let programmaticEdit = false;
 const editorKeybindings = createEditorKeybindingsController();
+const fileHistory = createFileHistory();
 
 const view = new EditorView({
   parent: els.editorHost,
   extensions: [
     editorKeybindings.extension,
-    basicSetup,
+    fileHistory.setup,
     keymap.of([editorIndentWithTab]),
     functorLangLanguage,
     synthwaveEditorTheme,
@@ -334,9 +335,9 @@ window.addEventListener("message", (event) => {
 // opened buffer's hash (openFile below calls it after setDoc).
 wireLiveTrace(view, statusBar, els.player, langReady);
 
-const setDoc = (source: string) => {
+const setDoc = (source: string, fresh = false) => {
   programmaticEdit = true;
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
+  fileHistory.show(view, project.active, source, fresh);
   programmaticEdit = false;
   // Wholesale document replacement (file switch, delete, e2e seam): the
   // outgoing file's decorations are meaningless on this buffer — drop them now
@@ -354,7 +355,7 @@ const bridge = new ProjectBridge(els.player, {
     dismissBootLoader();
     setStatus("live", "● live");
   },
-  onResult: (ok, message) => {
+  onResult: (ok, message, failedLoad) => {
     dismissBootLoader();
     if (ok) {
       // the runtime's "model preserved" note, reachable on hover
@@ -365,7 +366,7 @@ const bridge = new ProjectBridge(els.player, {
     // Failed reloads also land in the Output panel — the pill is transient,
     // the panel keeps the history. (Successes already arrive there via the
     // runtime's own "[functor-lang] reloaded …" console line.)
-    if (!ok) statusBar.appendOutput("error", message);
+    if (!ok && !failedLoad) statusBar.appendOutput("error", message);
   },
 });
 
@@ -449,6 +450,7 @@ const deleteFile = (path: string) => {
     // linter never reruns, leaving diagnostics/inlays/lenses stale forever.
     refreshIntel(view);
   }
+  fileHistory.forget(path);
   publishFiles();
   schedulePush();
 };
@@ -506,17 +508,22 @@ const sharing = createShareController({
   href: () => window.location.href,
 });
 
+// The project in the page's link, until it is open or refused. Share waits for it.
+let linked = Promise.resolve();
+
 // Open a project that arrived in a `#code=` link. It is NOT saved: `persist`
 // stays false until the reader changes something, so the project already in
 // this browser is still there if they reload without the link.
 const openShared = (carried: ShareProject) => {
+  sharing.abandon();
   persist = false;
   project = { active: ENTRY, files: entryFirst(carried.files, ENTRY) };
   // The incoming module space is a different program: the last-good completion
   // cache would otherwise keep offering the outgoing one's members.
   resetIntel();
   publishFiles();
-  setDoc(activeFile()!.source);
+  setDoc(activeFile()!.source, true);
+  fileHistory.forget(); // another project's files
   restart(); // a fresh iframe, so the shared program runs its OWN init
   sharing.checkAssets();
 };
@@ -533,7 +540,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     runtimeTarget={runtimeTarget}
     onDownload={download}
     onRestart={restart}
-    onShare={sharing.shareLink}
+    onShare={() => void linked.then(sharing.shareLink)}
   />
 );
 // The one thing a link can't promise (share.ts): a strip above the editor.
@@ -581,8 +588,9 @@ sharing.checkAssets();
 // it would silently rename its MODULE and break every sibling that calls into
 // it), and a project with declared ROLES, which the IDE has no seam for (it
 // always boots the one entry, with no `module=`/`prefix=`).
+reloadOnNewLink();
 if (new URLSearchParams(window.location.hash.slice(1)).has("code")) {
-  void decodeShare(window.location.hash).then((carried) => {
+  linked = decodeShare(window.location.hash).then((carried) => {
     if (!carried) {
       setStatus("error", "✖ error", "this share link doesn't carry a valid project");
       return;

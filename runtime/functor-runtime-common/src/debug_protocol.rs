@@ -325,7 +325,14 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 64: `POST /pick` takes `{"hand":"right"}` ([`PickHand`]) and answers with
 /// the code that drew the hit ([`Pick::source`]). An earlier headset refuses
 /// every pick.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 64;
+///
+/// 65 adds `input` to `POST /time`'s body: events delivered just before the
+/// command, in the same request, so a client can step a game with input once a
+/// frame. An earlier runtime ignores it.
+///
+/// 66: `POST /pick` takes `"source": true` with `x` and `y` and answers with
+/// the code that drew what is there. An earlier runtime refuses the field.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 66;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -419,7 +426,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/time",
-        description: "clock control — {\"type\":\"set\",\"tts\":2.0} (pause) | {\"type\":\"advance\",\"dts\":0.016,\"frames\":1} (queue that many steps; advances accumulate) | {\"type\":\"cancel\"} (drop queued steps, stay paused) | {\"type\":\"resume\"}; optional \"by\":\"agent\"|\"user\" says who asks, reported as /state's clock.paused_by — 409 while --fixed-time pins the clock",
+        description: "clock control — {\"type\":\"set\",\"tts\":2.0} (pause) | {\"type\":\"advance\",\"dts\":0.016,\"frames\":1} (queue that many steps; advances accumulate) | {\"type\":\"cancel\"} (drop queued steps, stay paused) | {\"type\":\"resume\"}; optional \"by\":\"agent\"|\"user\" says who asks, reported as /state's clock.paused_by — 409 while --fixed-time pins the clock; optional \"input\":[…] delivers /input events just before the command, in one request (400 if one is refused, 409 if the command is: the rest still apply)",
     },
     DebugRoute {
         method: "POST",
@@ -1326,14 +1333,18 @@ fn one_frame() -> u32 {
     1
 }
 
-/// `POST /time`'s body: a [`TimeCommand`], and who sends it (v52).
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+/// `POST /time`'s body: a [`TimeCommand`], who sends it (v52), and the input
+/// it comes with (v65).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct TimeRequest {
     #[serde(flatten)]
     pub command: TimeCommand,
     /// Recorded as the cause when the command pauses.
     #[serde(default)]
     pub by: Option<PausedBy>,
+    /// `POST /input` events, delivered in order just before the command.
+    #[serde(default)]
+    pub input: Vec<InputCommand>,
 }
 
 /// A coupled model-and-physics rewind sent through `POST /rewind`.
@@ -1394,6 +1405,11 @@ pub enum PickCommand {
 pub struct PickPoint {
     pub x: f32,
     pub y: f32,
+    /// Also find the code that drew it ([`Pick::source`], v66): runs `draw`
+    /// once more, so only when asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub source: bool,
 }
 
 /// Along a controller's aim (real, emulated or injected): the latest sample, which can be newer
@@ -1429,7 +1445,8 @@ pub struct Pick {
     /// `None` where nothing wrote depth: sky, 2D, a translucent surface. A
     /// controller hits geometry, translucent or not.
     pub hit: Option<PickHit>,
-    /// For a controller, the `.fun` code that drew it: [`crate::source_pick::pick_json`].
+    /// The `.fun` code that drew it, for a controller or where asked for:
+    /// [`crate::source_pick::pick_json`]. Its `error` says why there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
     pub source: Option<serde_json::Value>,
@@ -2606,13 +2623,22 @@ mod tests {
                     frames: 2
                 },
                 by: Some(PausedBy::Agent),
+                input: vec![],
             }
+        );
+        assert_eq!(
+            request(r#"{"type":"advance","dts":0.016,"input":[{"type":"key","key":"W","down":true}]}"#).input,
+            [InputCommand::Key {
+                key: "W".into(),
+                down: true
+            }]
         );
         assert_eq!(
             request(r#"{"by":"user","type":"cancel"}"#),
             TimeRequest {
                 command: TimeCommand::Cancel,
                 by: Some(PausedBy::User),
+                input: vec![],
             }
         );
         assert_eq!(
@@ -2620,6 +2646,7 @@ mod tests {
             TimeRequest {
                 command: TimeCommand::Set { tts: 2.0 },
                 by: None,
+                input: vec![],
             }
         );
         assert!(serde_json::from_str::<TimeRequest>(r#"{"type":"resume","by":"robot"}"#).is_err());
@@ -2788,8 +2815,11 @@ mod tests {
         let pick = |json: &str| serde_json::from_str::<PickCommand>(json);
         assert_eq!(
             pick(r#"{"x":0.5,"y":0.25}"#).unwrap(),
-            PickCommand::Point(PickPoint { x: 0.5, y: 0.25 })
+            PickCommand::Point(PickPoint { x: 0.5, y: 0.25, source: false })
         );
+        // As an older runtime reads it.
+        let point = PickPoint { x: 0.5, y: 0.25, source: false };
+        assert_eq!(serde_json::to_string(&point).unwrap(), r#"{"x":0.5,"y":0.25}"#);
         assert_eq!(
             pick(r#"{"hand":"left"}"#).unwrap(),
             PickCommand::Hand(PickHand {

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::changes::FileDiff;
+use crate::compare::CompareCall;
 use crate::creation::{NewProjectRequest, Plan};
 use crate::devices::MicSetting;
 use crate::layout::LayoutOp;
@@ -38,6 +39,15 @@ pub enum ClientMsg {
     },
     DeleteScene {
         id: String,
+    },
+    /// Play `task`'s change against the code before it (`AppState::compare`).
+    StartCompare {
+        task: u64,
+    },
+    StopCompare,
+    /// Done to both of the compared games; dropped without them. Not answered.
+    Compare {
+        call: CompareCall,
     },
     /// Forwarded to a running session; dropped otherwise. Not answered.
     Input {

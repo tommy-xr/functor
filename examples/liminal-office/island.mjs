@@ -37,7 +37,8 @@ const PRESETS = {
 // the height snow starts on gentle ground (none above the peak: no snow);
 // `lawn` a park's mown grass (snowed over in the snow biome; watered in the
 // desert).
-// island.fun pairs each with its ground texture.
+// island.fun pairs each with its ground texture. `snowIsGround` and `sandIsGround`:
+// that texture is snow or sand, so caps or beaches wear it too.
 const BIOMES = {
   grass: {
     lush: [0.33, 0.36, 0.21], dry: [0.42, 0.4, 0.27], hill: [0.4, 0.39, 0.25], gravel: [0.4, 0.37, 0.31],
@@ -49,7 +50,7 @@ const BIOMES = {
     lush: [0.67, 0.69, 0.73], dry: [0.63, 0.65, 0.69], hill: [0.69, 0.7, 0.74], gravel: [0.6, 0.61, 0.64],
     dirt: [0.45, 0.43, 0.41], road: [0.38, 0.37, 0.37], sand: [0.36, 0.35, 0.34], wet: [0.27, 0.27, 0.27],
     scree: [0.6, 0.61, 0.64], rock: [0.32, 0.31, 0.3], snow: [0.72, 0.73, 0.77], rockGrade: 0.65, snowLine: 120,
-    lawn: [0.74, 0.76, 0.8],
+    lawn: [0.74, 0.76, 0.8], snowIsGround: true,
   },
   // Cracked hardpan on the flats, rippled sand on the hills, warm gravel on
   // slopes and scree, red rock; no snow.
@@ -57,7 +58,7 @@ const BIOMES = {
     lush: [0.66, 0.55, 0.42], dry: [0.71, 0.59, 0.43], hill: [0.73, 0.59, 0.42], gravel: [0.55, 0.43, 0.33],
     dirt: [0.56, 0.46, 0.35], road: [0.5, 0.44, 0.37], sand: [0.76, 0.69, 0.55], wet: [0.55, 0.49, 0.38],
     scree: [0.57, 0.45, 0.35], rock: [0.5, 0.37, 0.29], snow: [0.64, 0.54, 0.44], rockGrade: 0.75, snowLine: 1000,
-    lawn: [0.36, 0.42, 0.22],
+    lawn: [0.36, 0.42, 0.22], sandIsGround: true,
   },
 };
 // Run as a script: `[--preset <name>] [--biome <name>]`; without `--biome`
@@ -549,6 +550,34 @@ const placeParks = (props, spec) => {
   }));
   return { parks: placed, lamps };
 };
+// Pyramids hung upside down in the sky (sky.fun): a flock over the town, well
+// above its roofs, and larger ones over the rest of the land. Each hangs
+// `lift` clear of the highest ground under it, at the bottom of its bob. Placed last,
+// so nothing else moves.
+const SKY_TOWN = { count: 8, ring: { from: 35, to: 150 }, apart: 62, size: [0.8, 1.7], lift: [34, 66] };
+const SKY_WILD = { count: 18, ring: null, apart: 190, size: [1.0, 2.8], lift: [30, 90] };
+// sky.fun's half-diagonal and the spike under its tip, at size 1; its bob.
+const SKY_RADIUS = 16.5;
+const SKY_SPIKE = 0.7;
+const SKY_BOB = 0.8;
+const placeSky = () => {
+  const placed = [];
+  for (const kind of [SKY_TOWN, SKY_WILD]) {
+    const want = placed.length + kind.count;
+    for (let k = 0; k < 4000 && placed.length < want; k += 1) {
+      const id = 400000 + 10000 * placed.length + k;
+      const [x, z] = candidate(id, kind.ring);
+      const size = lerp(...kind.size, rand(id, 2));
+      const r = SKY_RADIUS * size;
+      if (inland(x, z) < 40 || !apart(placed, x, z, kind.apart)) continue;
+      const under = siteSamples({ x, z, yaw: 0, w: 2 * r, d: 2 * r }, 0).map(([sx, sz]) => ground(sx, sz));
+      const y = Math.max(PAD_Y, ...under) + SKY_SPIKE * size + SKY_BOB + lerp(...kind.lift, rand(id, 3));
+      placed.push({ x, y, z, size, yaw: 360 * rand(id, 4), spin: (rand(id, 5) < 0.5 ? -1 : 1) * lerp(1.2, 2.6, rand(id, 6)), phase: 2 * Math.PI * rand(id, 7) });
+    }
+    if (placed.length !== want) throw new Error(`placed ${placed.length} of ${want} sky pyramids: loosen the ring or the spacing`);
+  }
+  return placed;
+};
 // What a texel's ground is under the parks: (lawn, paved) weights, over a
 // texel's feather at the edge.
 const parkWeights = (parks, x, z) => {
@@ -721,10 +750,10 @@ const albedoAt = (b, x, z, h, grade, part, track, [lawn, paved]) => {
   // from the snow line.
   cover(b.scree, DIRT, smoothstep(TREELINE - 10, TREELINE + 30, h + 25 * mottle));
   cover(b.rock, ROCK, smoothstep(b.rockGrade - 0.2, b.rockGrade + 0.15, grade + 0.15 * part.mount * mottle));
-  cover(b.snow, BARE, smoothstep(b.snowLine, b.snowLine + 15, h + 12 * mottle) * (1 - smoothstep(0.6, 1.0, grade)));
+  cover(b.snow, b.snowIsGround ? GROUND : BARE, smoothstep(b.snowLine, b.snowLine + 15, h + 12 * mottle) * (1 - smoothstep(0.6, 1.0, grade)));
   // The beach: wet sand at the waterline, dry above (and the seabed).
   const beach = (1 - smoothstep(18, 45, part.s + 30 * mottle)) * (1 - smoothstep(2, 5, h));
-  cover(mix3(b.wet, b.sand, smoothstep(0.1, 1.2, h)), BARE, beach);
+  cover(mix3(b.wet, b.sand, smoothstep(0.1, 1.2, h)), b.sandIsGround ? GROUND : BARE, beach);
   // The town: dirt around the pad and along the tracks, the road on it.
   const dirt = Math.max(1 - smoothstep(4, 18 + 10 * (mottle + 0.5), pad), 1 - smoothstep(1.4, 3 + 2 * mottle, track));
   cover(b.dirt, DIRT, dirt);
@@ -810,6 +839,7 @@ const main = () => {
   checkProps(props);
   const lights = streetLights();
   const parks = placeParks(props, parkSpec());
+  const sky = placeSky();
   const pixels = Buffer.alloc(SAMPLES * SAMPLES * 2);
   levels.forEach((l, k) => pixels.writeUInt16BE(l, k * 2));
   const png = encodePng(SAMPLES, SAMPLES, 16, 0, pixels);
@@ -864,6 +894,12 @@ ${parks.parks.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x
 ]
 let parkLamps = [
 ${parks.lamps.map((l) => `  { x: ${num(l.x)}, y: ${num(l.y)}, z: ${num(l.z)}, r: ${num(l.r)}, g: ${num(l.g)}, b: ${num(l.b)}, intensity: ${num(l.intensity)}, range: ${num(l.range)} },`).join("\n")}
+]
+// The pyramids in the sky (sky.fun): \`y\` is the tip's height, \`size\` scales
+// one 23 m across; each turns \`spin\` degrees a second from \`yaw\`, and bobs
+// from \`phase\`.
+let sky = [
+${sky.map((p) => `  { x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, size: ${num(p.size)}, yaw: ${num(p.yaw)}, spin: ${num(p.spin)}, phase: ${num(p.phase)} },`).join("\n")}
 ]
 let light = {
 ${["day", "night"].map((k) => {
