@@ -698,6 +698,8 @@ h3 {
   position: fixed;
   inset: auto;
   width: 250px;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
   padding: 8px 14px 14px;
   color: var(--text);
   background: var(--panel);

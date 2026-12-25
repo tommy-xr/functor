@@ -381,6 +381,11 @@ const playerFrame = (page) => {
   await menu.getByLabel(/Length/).fill("3");
   asked = await preview();
   check("the path menu sets the length", asked.seconds === 3 && (await menu.locator("span").textContent()) === "3.0 s, 180 frames");
+  await menu.getByLabel("Where it was").check();
+  await menu.getByLabel("Where it will go").uncheck();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowDown");
+  check("Down opens the path menu on what can change", await menu.getByLabel("Where it will go").evaluate((box) => box === document.activeElement));
   await page.keyboard.press("Escape");
   check("Escape closes the path menu", !(await menu.isVisible()) && (await page.locator(".btn.path").evaluate((b) => b === document.activeElement)));
   const frame = await page.evaluate(() => window.__landing.game().scrub.frame());

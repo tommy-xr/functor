@@ -30,8 +30,8 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     <span class="clock"></span>
     <div class="track"><i class="past"></i><i class="soon"></i><span class="dots"></span>
       <input type="range" step="1" aria-label="Go back in time" /><i class="knob"></i></div>
-    <button class="btn path" aria-label="Show path" aria-pressed="false" title="Right-click for options">${PATH}<span>Show path</span></button>
-    <div class="path-menu" popover="manual" role="group" aria-label="Path options">
+    <button class="btn path" aria-label="Show path" aria-pressed="false" aria-haspopup="dialog" aria-expanded="false" title="Right-click, long press or press Down for options">${PATH}<span>Show path</span></button>
+    <div class="path-menu" popover="manual" role="dialog" aria-label="Path options">
       <label><input type="checkbox" name="past" checked />Where it was</label>
       <label><input type="checkbox" name="future" checked />Where it will go</label>
       <label class="length">Length<span></span>
@@ -126,9 +126,12 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   };
   // Set by a long press, whose release must not also press the button.
   let held = false;
-  path.onclick = () => {
-    if (held) held = false;
-    else if (looking) look(false);
+  path.onclick = ({ detail }) => {
+    // A click from the keyboard has no detail, and always counts.
+    const release = held && detail > 0;
+    held = false;
+    if (release) return;
+    if (looking) look(false);
     else showPath();
   };
 
@@ -147,11 +150,17 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     const button = path.getBoundingClientRect();
     const below = button.bottom + 12;
     const fits = below + menu.offsetHeight < innerHeight;
-    menu.style.top = `${fits ? below : button.top - menu.offsetHeight - 12}px`;
-    menu.style.right = `${Math.max(8, innerWidth - button.right)}px`;
-    wasBox.focus();
+    const above = Math.max(8, button.top - menu.offsetHeight - 12);
+    menu.style.top = `${fits ? below : above}px`;
+    menu.style.right = `${Math.max(8, document.documentElement.clientWidth - button.right)}px`;
+    path.setAttribute("aria-expanded", "true");
+    get(".path-menu input:enabled").focus();
   };
-  const closeMenu = () => menu.matches(":popover-open") && menu.hidePopover();
+  const closeMenu = () => {
+    if (!menu.matches(":popover-open")) return;
+    menu.hidePopover();
+    path.setAttribute("aria-expanded", "false");
+  };
   path.oncontextmenu = (event) => {
     event.preventDefault();
     openMenu();
@@ -171,14 +180,28 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     describe();
     showPath();
   };
-  menu.onkeydown = (event) => {
-    if (event.key !== "Escape") return;
-    event.stopPropagation();
+  path.onkeydown = (event) => {
+    if (event.key !== "ArrowDown") return;
+    event.preventDefault();
+    openMenu();
+  };
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !menu.matches(":popover-open")) return;
+    event.preventDefault();
     closeMenu();
     path.focus();
+  });
+  const outside = (target: EventTarget | null) =>
+    !menu.contains(target as Node) && !path.contains(target as Node);
+  // Tabbing out closes it. A press on the menu's own text has no new focus, and
+  // the release of a long press focuses the button.
+  const leave = ({ relatedTarget }: FocusEvent) => {
+    if (relatedTarget && outside(relatedTarget)) closeMenu();
   };
+  menu.addEventListener("focusout", leave);
+  path.addEventListener("focusout", leave);
   document.addEventListener("pointerdown", ({ target }) => {
-    if (!menu.contains(target as Node) && !path.contains(target as Node)) closeMenu();
+    if (outside(target)) closeMenu();
   });
   // A press in the game's frame isn't seen here, but takes the focus.
   addEventListener("blur", closeMenu);
