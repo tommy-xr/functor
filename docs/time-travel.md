@@ -493,8 +493,10 @@ The scene-diff trail/strobe modes follow the same rule for both render families:
 they traverse `Frame.scene` and every anchor `Frame.sprite_layers` scene, then
 draw trail marks or faded copies back into the matching tree. Sprite layers match by
 declaration index and nodes by structural path. When a list shifts, as scenery
-scrolls out of view, a leaf whose exact place still holds its like counts as
-still, so only things that really move leave a path. A future layer-count change
+scrolls out of view, a leaf whose place still holds its like counts as still. (So
+do identical things that step exactly one spacing per sample; animated scenery
+in a shifting list still reads as moving.) A mover's own path ends where its list
+changes length. A future layer-count change
 truncates every 2D track rather than cross-wiring it; same-count layer reordering
 remains a positional-identity limitation until layers have stable ids. Sprite
 copies use each future frame's art/material and fade by alpha, while marker size

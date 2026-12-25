@@ -21,7 +21,7 @@
 //! one host-facing entry point is [`frame_preview`]: one forward-sim, both
 //! consumers.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cgmath::{vec4, Deg, InnerSpace, Matrix4, Quaternion, Rad, SquareMatrix, Vector3, Vector4};
 
@@ -113,7 +113,7 @@ const HEADING_EPS_RADII: f32 = 0.25;
 /// shifted neighbor — a plain despawn TRUNCATES a trail rather than cross-wiring
 /// it onto a different entity. Positional identity still can't distinguish
 /// size-preserving changes (a removal plus an insertion within one sample
-/// interval, or two siblings swapping list positions) — [`next_sample`] settles
+/// interval, or two siblings swapping list positions) — [`pair_leaves`] settles
 /// those by place where it can; the full fix is stable node ids, a known limit.
 type PathSeg = (usize, usize);
 
@@ -140,6 +140,22 @@ struct SampleLeaf<'a> {
 
 struct SampledMoverTrack<'a> {
     samples: Vec<SampleLeaf<'a>>,
+}
+
+impl SampledMoverTrack<'_> {
+    fn to_mover(&self, eps: f32) -> MoverTrack {
+        let anchor = self.samples[0];
+        let start = world_pos(&anchor.world);
+        MoverTrack {
+            leaf: anchor.leaf.clone(),
+            material: anchor.material.cloned(),
+            worlds: self.samples.iter().map(|sample| sample.world).collect(),
+            translated: self
+                .samples
+                .iter()
+                .any(|sample| (world_pos(&sample.world) - start).magnitude2() > eps * eps),
+        }
+    }
 }
 
 fn world_pos(w: &Matrix4<f32>) -> Vector3<f32> {
@@ -169,24 +185,12 @@ fn columns_delta2(a: &Matrix4<f32>, b: &Matrix4<f32>) -> f32 {
 /// (a platformer character falling off the level snaps back to spawn), and that
 /// discontinuity is not a trajectory. Each track is cut at the first per-sample
 /// jump larger than `max_step`, so the preview traces the smooth path up to the
-/// reset instead of streaking across the snap-back. A path that stops matching
-/// mid-window (despawn, or its group changed shape — see [`PathSeg`]) keeps its
-/// track up to that sample.
+/// reset instead of streaking across the snap-back. A leaf that is gone
+/// mid-window (see [`pair_leaves`]) keeps its track up to that sample.
 pub fn mover_tracks(scenes: &[&Scene3D], eps: f32, max_step: f32) -> Vec<MoverTrack> {
     sampled_mover_tracks(scenes, eps, max_step)
-        .into_iter()
-        .map(|SampledMoverTrack { samples }| {
-            let anchor = samples[0];
-            let start = world_pos(&anchor.world);
-            MoverTrack {
-                leaf: anchor.leaf.clone(),
-                material: anchor.material.cloned(),
-                translated: samples
-                    .iter()
-                    .any(|sample| (world_pos(&sample.world) - start).magnitude2() > eps * eps),
-                worlds: samples.iter().map(|sample| sample.world).collect(),
-            }
-        })
+        .iter()
+        .map(|track| track.to_mover(eps))
         .collect()
 }
 
@@ -239,66 +243,79 @@ fn collect_sample_leaves<'a>(
     }
 }
 
-fn sample_leaves_by_path(scene: &Scene3D) -> BTreeMap<Vec<PathSeg>, SampleLeaf<'_>> {
+fn sample_leaves_by_path(scene: &Scene3D) -> Leaves<'_> {
     let mut out = BTreeMap::new();
     let mut path = Vec::new();
     collect_sample_leaves(scene, Matrix4::identity(), None, &mut path, &mut out);
     out
 }
 
-/// One frame's leaves, by path and by exact place.
-struct Sampled<'a> {
-    by_path: BTreeMap<Vec<PathSeg>, SampleLeaf<'a>>,
-    by_place: HashMap<[u32; 16], Vec<SampleLeaf<'a>>>,
+/// One frame's leaves by path.
+type Leaves<'a> = BTreeMap<Vec<PathSeg>, SampleLeaf<'a>>;
+
+/// A position to about a thousandth, so rounding drift doesn't move a leaf.
+fn place(world: &Matrix4<f32>) -> [i32; 3] {
+    [world.w.x, world.w.y, world.w.z].map(|cell| (cell * 1024.0).round() as i32)
 }
 
-/// A transform's bits, with -0 as 0. A still thing's transform is recomputed
-/// from the same numbers every frame, so its bits don't change.
-fn place(world: &Matrix4<f32>) -> [u32; 16] {
-    let cells: &[f32; 16] = world.as_ref();
-    cells.map(|cell| (cell + 0.0).to_bits())
+/// Whether two transforms are the same but for rounding drift.
+fn same_place(a: &Matrix4<f32>, b: &Matrix4<f32>) -> bool {
+    columns_delta2(a, b) < 1e-6
 }
 
-impl<'a> Sampled<'a> {
-    fn new(scene: &'a Scene3D) -> Self {
-        let by_path = sample_leaves_by_path(scene);
-        let mut by_place: HashMap<_, Vec<_>> = HashMap::new();
-        for leaf in by_path.values() {
-            by_place.entry(place(&leaf.world)).or_default().push(*leaf);
-        }
-        Sampled { by_path, by_place }
-    }
-
-    /// Whether something that looks like `leaf` stands exactly where it does.
-    fn has(&self, leaf: &SampleLeaf) -> bool {
-        self.by_place.get(&place(&leaf.world)).is_some_and(|there| {
-            there
-                .iter()
-                .any(|other| other.leaf == leaf.leaf && other.material == leaf.material)
-        })
-    }
-}
-
-/// Where `last`, the leaf at `path` in `before`, is in `now`; `None` once gone.
+/// Which leaf of `now` each leaf of `before` became, by path. One to one.
 ///
-/// The leaf at the same path is it, unless the list shifted. Say `[a, b, c]`
-/// becomes `[b, c, d]` as scenery scrolls out: `b` now has `a`'s path without
-/// having moved. So a leaf whose place is still taken by its like stayed there,
-/// and a leaf that already stood where it stands is not `last` on the move.
-fn next_sample<'a>(
-    path: &[PathSeg],
-    last: &SampleLeaf<'a>,
-    before: &Sampled<'a>,
-    now: &Sampled<'a>,
-) -> Option<SampleLeaf<'a>> {
-    let same_path = now.by_path.get(path);
-    if same_path.is_some_and(|leaf| place(&leaf.world) == place(&last.world)) {
-        return same_path.copied();
+/// Leaves pair by path, unless the list shifted. Say `[a, b, c]` becomes
+/// `[b, c, d]` as scenery scrolls out: `b` now has `a`'s path without having
+/// moved. So whatever kept its place pairs first, and only the rest by path;
+/// `a` finds its path taken, and is gone. A shifted leaf must also look the
+/// same, since many sprites share one transform; one mid-animation doesn't.
+fn pair_leaves<'f>(
+    before: &'f Leaves<'_>,
+    now: &'f Leaves<'_>,
+) -> HashMap<&'f [PathSeg], &'f [PathSeg]> {
+    let mut pairs: HashMap<&[PathSeg], &[PathSeg]> = HashMap::new();
+    let mut moved = Vec::new();
+    for (path, leaf) in before {
+        match now.get(path) {
+            Some(same) if same_place(&same.world, &leaf.world) => {
+                pairs.insert(path, path);
+            }
+            _ => moved.push((path, leaf)),
+        }
     }
-    if now.has(last) {
-        return Some(*last);
+    if moved.is_empty() {
+        return pairs;
     }
-    same_path.filter(|leaf| !before.has(leaf)).copied()
+
+    let mut arrived: HashMap<_, Vec<_>> = HashMap::new();
+    for (path, leaf) in now.iter().filter(|(path, _)| !pairs.contains_key(path.as_slice())) {
+        arrived.entry(place(&leaf.world)).or_default().push((path, leaf));
+    }
+    let mut taken: HashSet<&[PathSeg]> = HashSet::new();
+    moved.retain(|(path, leaf)| {
+        let Some(there) = arrived.get_mut(&place(&leaf.world)) else {
+            return true;
+        };
+        let like = |(_, other): &(_, &SampleLeaf)| {
+            same_place(&other.world, &leaf.world)
+                && other.leaf == leaf.leaf
+                && other.material == leaf.material
+        };
+        let Some(at) = there.iter().position(like) else {
+            return true;
+        };
+        let (shifted, _) = there.remove(at);
+        taken.insert(shifted);
+        pairs.insert(path, shifted);
+        false
+    });
+    for (path, _) in moved {
+        if now.contains_key(path) && !taken.contains(path.as_slice()) {
+            pairs.insert(path, path);
+        }
+    }
+    pairs
 }
 
 fn sampled_mover_tracks<'a>(
@@ -309,18 +326,19 @@ fn sampled_mover_tracks<'a>(
     if scenes.len() < 2 {
         return Vec::new();
     }
-    let frames: Vec<_> = scenes.iter().map(|scene| Sampled::new(scene)).collect();
+    let frames: Vec<_> = scenes.iter().map(|scene| sample_leaves_by_path(scene)).collect();
+    let pairs: Vec<_> = frames.windows(2).map(|two| pair_leaves(&two[0], &two[1])).collect();
     let eps2 = eps * eps;
     let mut tracks = Vec::new();
-    for (path, anchor_leaf) in &frames[0].by_path {
+    for (path, anchor_leaf) in &frames[0] {
         let mut samples = vec![*anchor_leaf];
-        let mut last = *anchor_leaf;
-        for pair in frames.windows(2) {
-            let Some(next) = next_sample(path, &last, &pair[0], &pair[1]) else {
+        let mut path = path.as_slice();
+        for (pairs, frame) in pairs.iter().zip(&frames[1..]) {
+            let Some(next) = pairs.get(path) else {
                 break;
             };
-            samples.push(next);
-            last = next;
+            path = next;
+            samples.push(frame[path]);
         }
         // Cut at the first teleport (respawn/reset) — a trajectory is continuous.
         if let Some(cut) = (1..samples.len()).find(|&i| {
@@ -1232,8 +1250,9 @@ fn sprite_scene_overlays(
     trail_radius: f32,
     side: PreviewSide,
 ) -> SceneOverlays {
+    let sampled = sampled_mover_tracks(scenes, opts.eps, opts.max_step);
     let trail = if opts.trail {
-        let tracks = mover_tracks(scenes, opts.eps, opts.max_step);
+        let tracks: Vec<_> = sampled.iter().map(|track| track.to_mover(opts.eps)).collect();
         trail_from_tracks(
             &tracks,
             opts.strobe.as_ref(),
@@ -1245,7 +1264,6 @@ fn sprite_scene_overlays(
         None
     };
     let strobe = opts.strobe.as_ref().and_then(|strobe| {
-        let sampled = sampled_mover_tracks(scenes, opts.eps, opts.max_step);
         sampled_strobe_overlay(&sampled, &strobe.for_side(side), StrobeFade::Alpha)
     });
     SceneOverlays {
@@ -1411,11 +1429,15 @@ mod tests {
     #[test]
     fn a_list_that_shifts_past_still_things_makes_no_tracks() {
         // Scrolling: the first drops out as another joins at the end.
-        let scroll: &[&[f32]] = &[&[0.0, 1.0, 2.0], &[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0]];
+        let scroll: &[&[f32]] =
+            &[&[0.0, 1.0, 2.0], &[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0], &[3.0, 4.0, 5.0]];
         assert!(tracks(scroll).is_empty());
         // The first leaves later in the window.
         let late: &[&[f32]] = &[&[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0], &[1.0, 2.0, 3.0]];
         assert!(tracks(late).is_empty());
+        // Everything shifts at every sample, one step of rounding off.
+        let twice: &[&[f32]] = &[&[0.0, 1.0], &[1.0000001, 2.0], &[2.0, 3.0]];
+        assert!(tracks(twice).is_empty());
         // The list only grows.
         assert!(tracks(&[&[0.0, 1.0], &[0.0, 1.0, 2.0]]).is_empty());
     }
@@ -1428,6 +1450,15 @@ mod tests {
         assert_eq!(found[0].worlds.iter().map(|w| w.w.x).collect::<Vec<_>>(), [9.0, 9.5, 10.0]);
         // One that waits first still moves later.
         assert_eq!(tracks(&[&[0.0], &[0.0], &[0.5]])[0].worlds.len(), 3);
+        // One leaving a pile of its like, and one passing over its like.
+        let pile = tracks(&[&[5.0, 5.0], &[5.0, 5.5], &[5.0, 6.0]]);
+        assert_eq!((pile.len(), pile[0].worlds.len()), (1, 3));
+        let over = tracks(&[&[5.0, 6.0], &[5.0, 5.0], &[5.0, 4.0]]);
+        assert_eq!((over.len(), over[0].worlds.len()), (1, 3));
+        // Two that swap list positions while still, then move.
+        let swapped = tracks(&[&[0.0, 2.0], &[2.0, 0.0], &[1.5, 0.5]]);
+        assert_eq!(swapped[0].worlds[2].w.x, 0.5);
+        assert_eq!(swapped[1].worlds[2].w.x, 1.5);
         // A row moving together, off its own spacing, is all movers.
         assert_eq!(tracks(&[&[0.0, 1.0], &[0.3, 1.3], &[0.6, 1.6]]).len(), 2);
     }
