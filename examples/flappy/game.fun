@@ -306,6 +306,8 @@ expect press(init).phase == Flying
 expect press(press(init)).vy == flap
 expect hitsGate(gateX(0.0), gateY(0.0)) == false
 expect hitsGate(gateX(3.0), gateY(3.0) + gap / 2.0)
+// The tip of the F touching the rim counts.
+expect hitsGate(gateX(0.0), gateY(0.0) + gap / 2.0 - 0.8)
 expect hitsGate(gateX(0.0) + spacing / 2.0, 9.0) == false
 // Left alone, it falls and stops on the ground.
 expect (
@@ -316,5 +318,9 @@ expect (
 expect press({ init with phase: Crashed, since: 0.1 }).phase == Crashed
 expect press({ init with phase: Crashed, since: 1.0, score: 4.0, best: 7.0 })
   == { init with best: 7.0 }
-// The course can be flown: the autopilot is still going after a minute.
-expect fly(60.0).phase == Flying
+// These numbers can be flown: the autopilot is still going after a minute.
+// It is a simple one, so harder numbers can defeat it.
+expect (
+  let m = fly(60.0) in
+  m.phase == Flying && m.score > 0.0 && m.score == Math.floor((m.x - firstGate) / spacing) + 1.0
+)
