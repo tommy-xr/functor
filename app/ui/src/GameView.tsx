@@ -66,6 +66,7 @@ export function GameView({ state, online, send, notice }: { state: AppState | nu
     return (
       <LiveGame
         debugUrl={status.debug_url}
+        files={state!.files}
         surface={status.surface}
         pointer={status.pointer}
         noGpu={state!.no_gpu}
@@ -288,6 +289,7 @@ function GameMessage({ text, error = false }: { text: string; error?: boolean })
  */
 function LiveGame({
   debugUrl,
+  files,
   surface,
   pointer,
   noGpu,
@@ -300,6 +302,7 @@ function LiveGame({
   scene,
 }: {
   debugUrl: string;
+  files: string[];
   surface: [number, number] | null;
   pointer: Pointer;
   noGpu: boolean;
@@ -410,7 +413,7 @@ function LiveGame({
         }}
       />
       {pointing?.start && rect && url && transport?.clock && (
-        <PointLayer pointing={pointing} debugUrl={debugUrl} rect={rect} frame={paused ? transport.frame : null} online={online} />
+        <PointLayer pointing={pointing} debugUrl={debugUrl} files={files} rect={rect} frame={paused ? transport.frame : null} online={online} />
       )}
       {!(review && pointing) && banner}
       {review && pointing && (
@@ -450,12 +453,15 @@ function LiveGame({
 function PointLayer({
   pointing,
   debugUrl,
+  files,
   rect,
   frame,
   online,
 }: {
   pointing: Pointing;
   debugUrl: string;
+  /** The project's, to find the code of what is clicked in. */
+  files: string[];
   rect: Rect;
   frame: number | null;
   online: boolean;
@@ -473,7 +479,7 @@ function PointLayer({
     if (asked.current) return;
     const ask = (asked.current = {});
     const box = e.currentTarget.getBoundingClientRect();
-    const got = await pick(debugUrl, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
+    const got = await pick(debugUrl, files, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
     if (asked.current !== ask) return;
     asked.current = null;
     if (typeof got === "string") setProblem(got);
