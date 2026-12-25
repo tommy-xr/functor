@@ -29,7 +29,8 @@ type Model = {
 let height = 20.0
 let ceiling = height / 2.0
 let floor = -8.2
-let birdRadius = 0.72
+// A little smaller than the F looks, so a near miss is a miss.
+let birdRadius = 0.9
 let gateWidth = 2.2
 // How far left of centre the F flies, and how far away the first gate is.
 let birdAt = (aspect: float): float => 0.0 - Math.min(height * aspect * 0.22, 6.0)
@@ -56,7 +57,7 @@ let nearestGate = (x: float): float =>
 
 let hitsGate = (x: float, y: float): bool =>
   let i = nearestGate(x) in
-  Math.abs(x - gateX(i)) < gateWidth / 2.0 + birdRadius * 0.8
+  Math.abs(x - gateX(i)) < gateWidth / 2.0 + birdRadius * 0.7
     && Math.abs(y - gateY(i)) > gap / 2.0 - birdRadius
 
 let press = (m: Model): Model =>
@@ -69,10 +70,12 @@ let press = (m: Model): Model =>
     else { init with best: m.best, aspect: m.aspect, sinceTouch: m.sinceTouch }
 
 let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
-  let touched =
+  let (touched, touching) =
     match snapshot.touch with
-    | Option.Some(touch) => not List.isEmpty(touch.pressed)
-    | Option.None => false in
+    | Option.Some(touch) =>
+      (not List.isEmpty(touch.pressed),
+       not (List.isEmpty(touch.touches) && List.isEmpty(touch.released)))
+    | Option.None => (false, false) in
   // Browsers follow a tap with a click. Only the tap counts.
   let clicked = snapshot.mouse.pressed.left && m.sinceTouch > 0.6 in
   let keyed =
@@ -82,14 +85,14 @@ let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
   let seen = {
     m with
       aspect: if wide > 0.0 && tall > 0.0 then wide / tall else m.aspect,
-      sinceTouch: if touched then 0.0 else m.sinceTouch
+      sinceTouch: if touched || touching then 0.0 else m.sinceTouch
   } in
   if touched || clicked || keyed then press(seen) else seen
 
 let tick = (was: Model, dt: float, tts: float): Model =>
   let m = { was with since: was.since + dt, sinceTouch: was.sinceTouch + dt } in
   match m.phase with
-  | Ready => { m with x: m.x, y: 1.0 + 0.35 * Math.sin(m.since * 4.0) }
+  | Ready => { m with y: 1.0 + 0.35 * Math.sin(m.since * 4.0) }
   | Flying =>
     let vy = m.vy - gravity * dt in
     let y = Math.min(ceiling - birdRadius, m.y + vy * dt) in
@@ -127,12 +130,10 @@ let sky = [
 let skyColor = (up: float): Color.t =>
   let above = sky |> List.find((s) => s.up >= up) in
   let below = sky |> List.filter((s) => s.up <= up) |> List.last in
-  match (below, above) with
-  | (a, b) =>
-    let lo = a |> Option.defaultValue({ up: 0.0, r: 0.0, g: 0.0, b: 0.0 }) in
-    let hi = b |> Option.defaultValue(lo) in
-    let t = if hi.up > lo.up then (up - lo.up) / (hi.up - lo.up) else 0.0 in
-    Color.rgb(lo.r + (hi.r - lo.r) * t, lo.g + (hi.g - lo.g) * t, lo.b + (hi.b - lo.b) * t)
+  let lo = below |> Option.defaultValue({ up: 0.0, r: 0.0, g: 0.0, b: 0.0 }) in
+  let hi = above |> Option.defaultValue(lo) in
+  let t = if hi.up > lo.up then (up - lo.up) / (hi.up - lo.up) else 0.0 in
+  Color.rgb(lo.r |> Math.lerp(hi.r, t), lo.g |> Math.lerp(hi.g, t), lo.b |> Math.lerp(hi.b, t))
 // Thin strips, built once: the sky doesn't change. One unit wide, to stretch.
 let strips = 48.0
 let skyStrips =
@@ -171,9 +172,9 @@ let bird = (m: Model): Sprite.t =>
     ])
       |> Sprite.rotate(Angle.radians(0.0 - beat * 0.9)) in
   Sprite.group([
-    markIn(ink) |> Sprite.scale(0.0275) |> Sprite.move(0.1, -0.12),
-    markIn(cyan) |> Sprite.scale(0.0265),
-    wing |> Sprite.move(-0.1, -0.05),
+    markIn(ink) |> Sprite.scale(0.025) |> Sprite.move(0.09, -0.11),
+    markIn(cyan) |> Sprite.scale(0.024),
+    wing |> Sprite.scale(0.9) |> Sprite.move(-0.09, -0.05),
   ])
     |> Sprite.rotate(Angle.degrees(tilt))
 
@@ -212,7 +213,7 @@ let across = (wide: float, step: float, along: float, one: (float) => Sprite.t):
   let count = Math.ceil(wide / step) + 3.0 in
   List.range(count)
     |> List.map((slot) =>
-      let i = first + Math.mod(Math.mod(slot - first, count) + count, count) in
+      let i = first + Math.mod(slot - first, count) in
       one(i) |> Sprite.moveX(i * step))
     |> Sprite.group
 
@@ -235,7 +236,9 @@ let ground = (i: float): Sprite.t =>
     Sprite.rectangle(plum, 1.0, 0.22) |> Sprite.moveY(floor - 0.55),
   ])
 
-let line = (color: Color.t, size: float, y: float, words: string): Sprite.t =>
+// One line of text, made smaller where the window is too narrow for it.
+let line = (m: Model, color: Color.t, most: float, y: float, words: string): Sprite.t =>
+  let size = Math.min(most, height * m.aspect * 0.92 / Text.length(words)) in
   Sprite.group([
     Sprite.text(ink, size, words) |> Sprite.move(size * 0.07, 0.0 - size * 0.09),
     Sprite.text(color, size, words),
@@ -244,21 +247,21 @@ let line = (color: Color.t, size: float, y: float, words: string): Sprite.t =>
     |> Sprite.moveY(y)
 
 let words = (m: Model): Sprite.t =>
-  let score = line(white, 2.4, 7.0, Text.fixed(m.score, 0.0)) in
+  let score = line(m, white, 2.4, 7.0, Text.fixed(m.score, 0.0)) in
   match m.phase with
   | Ready =>
     Sprite.group([
       // Two lines where one won't fit.
-      if height * m.aspect > 24.0 then line(white, 1.5, 6.2, "Flappy Functor")
-      else Sprite.group([line(white, 1.4, 7.4, "Flappy"), line(white, 1.4, 5.4, "Functor")]),
-      line(ice, 0.75, -3.2, "Tap to start"),
+      if height * m.aspect > 24.0 then line(m, white, 1.5, 6.2, "Flappy Functor")
+      else Sprite.group([line(m, white, 1.4, 7.4, "Flappy"), line(m, white, 1.4, 5.4, "Functor")]),
+      line(m, ice, 0.75, -3.2, "Tap to start"),
     ])
   | Flying => score
   | Crashed =>
     Sprite.group([
       score,
-      line(amber, 0.85, 4.8, $"Best {Text.fixed(m.best, 0.0)}"),
-      if m.since > 0.5 then line(ice, 0.75, 1.0, "Tap to try again") else Sprite.blank(),
+      line(m, amber, 0.85, 4.8, $"Best {Text.fixed(m.best, 0.0)}"),
+      if m.since > 0.5 then line(m, ice, 0.75, 1.0, "Tap to try again") else Sprite.blank(),
     ])
 
 // Only the F moves. Each layer behind it is a still picture whose camera flies
@@ -286,7 +289,7 @@ let draw = (m: Model, tts: float): Frame.t =>
     ]))
     |> Frame.with2D(still, words(m))
 
-// Every point is a gate the F has flown through.
+// The F stays in the picture, and the best score is never behind.
 let invariant = (m: Model): bool =>
   m.y <= ceiling && m.y >= floor && m.best >= m.score && m.score >= 0.0
 
@@ -298,6 +301,7 @@ let autopilot = (m: Model): Model =>
 let fly = (seconds: float): Model =>
   List.range(seconds * 60.0) |> List.fold((m, _) => autopilot(m), press(init))
 
+expect invariant(init)
 expect press(init).phase == Flying
 expect press(press(init)).vy == flap
 expect hitsGate(gateX(0.0), gateY(0.0)) == false
@@ -312,5 +316,5 @@ expect (
 expect press({ init with phase: Crashed, since: 0.1 }).phase == Crashed
 expect press({ init with phase: Crashed, since: 1.0, score: 4.0, best: 7.0 })
   == { init with best: 7.0 }
-// The course can be flown: the autopilot gets through 40 gates.
-expect fly(60.0).score >= 40.0
+// The course can be flown: the autopilot is still going after a minute.
+expect fly(60.0).phase == Flying
