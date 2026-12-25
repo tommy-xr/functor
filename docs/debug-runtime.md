@@ -826,7 +826,8 @@ const { hit, source, error } = iframe.contentWindow.__pick(x, y);
 The answer is `POST /pick`'s for a controller, seen through the detached camera when
 there is one. 2D layers are hit too, before the scene they cover: `source.hit.layer`
 says which, `position` is then in its camera's units and `distance` is 0. `file` is
-the name alone, `game.fun` for the sandbox's `examples/pong/game.fun`. One the project
+the name alone, `game.fun` for the sandbox's `examples/pong/game.fun`; `path` is the
+whole one, relative to the project on desktop (`src/game.fun`). One the project
 doesn't have is Functor's own (`PartMR.fun`): the `stack` has the project's call. `error`
 stands in for the route's `400`. Model files are always in `skipped`, as a browser
 keeps no copy to test.

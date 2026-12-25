@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clampLines } from "./layout-model";
+import { lineNow } from "./pointing";
 import type { FileMsg } from "./socket";
 import { renderText } from "./syntax";
 
 /** How often a shown file is read again, so the agent's edits appear. */
 const REFRESH_MS = 2000;
 
-/** Lines to highlight (`[first, last]`, 1-based) and the highlight's `seq`. */
-export type LineMark = { lines: [number, number]; seq: number };
+/** Lines to highlight (`[first, last]`, 1-based), the definition they were in if known, and the highlight's `seq`. */
+export type LineMark = { lines: [number, number]; within?: string | undefined; seq: number };
 
 /**
  * Per file, where its scroller was left and the highlight it last scrolled
@@ -51,7 +52,9 @@ export function FileView({
   // A final newline ends the last line rather than starting another.
   const shown = text === null ? null : text.endsWith("\n") ? text.slice(0, -1) : text;
   const count = shown === null ? 0 : shown === "" ? 1 : shown.split("\n").length;
-  const range = mark && count ? clampLines(mark.lines, count) : null;
+  const now = mark?.within && shown !== null ? lineNow(shown, mark.lines[0], mark.within) : mark?.lines[0];
+  const lines: LineMark["lines"] | null = mark && now ? (now === mark.lines[0] ? mark.lines : [now, now]) : null;
+  const range = lines && count ? clampLines(lines, count) : null;
   // Tokenised once per text: the 2s refresh returns the same string, so React reuses the nodes.
   const code = useMemo(() => (shown === null ? null : renderText(path, shown)), [path, shown]);
 
