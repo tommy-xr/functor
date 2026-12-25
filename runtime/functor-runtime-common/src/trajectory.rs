@@ -21,7 +21,7 @@
 //! one host-facing entry point is [`frame_preview`]: one forward-sim, both
 //! consumers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cgmath::{vec4, Deg, InnerSpace, Matrix4, Quaternion, Rad, SquareMatrix, Vector3, Vector4};
 
@@ -113,113 +113,9 @@ const HEADING_EPS_RADII: f32 = 0.25;
 /// shifted neighbor — a plain despawn TRUNCATES a trail rather than cross-wiring
 /// it onto a different entity. Positional identity still can't distinguish
 /// size-preserving changes (a removal plus an insertion within one sample
-/// interval, or two siblings swapping list positions) — those can alias, and
-/// the real fix is stable node ids, a known limit.
+/// interval, or two siblings swapping list positions) — [`next_sample`] settles
+/// those by place where it can; the full fix is stable node ids, a known limit.
 type PathSeg = (usize, usize);
-
-/// A leaf node of the anchor scene: its world transform, the innermost
-/// enclosing material, and the leaf object itself.
-struct AnchorLeaf {
-    world: Matrix4<f32>,
-    material: Option<MaterialDescription>,
-    leaf: SceneObject,
-}
-
-/// Walk a scene, accumulating world transforms, and record each leaf's matrix.
-fn collect_transforms(
-    scene: &Scene3D,
-    world: Matrix4<f32>,
-    path: &mut Vec<PathSeg>,
-    out: &mut BTreeMap<Vec<PathSeg>, Matrix4<f32>>,
-) {
-    let w = world * scene.xform;
-    match scene.obj.resolved() {
-        SceneObject::Group(children)
-        | SceneObject::Material(_, children)
-        | SceneObject::Opacity(_, children)
-        | SceneObject::Cells(_, children)
-        | SceneObject::CastShadows(_, children)
-        | SceneObject::Facing(children) => {
-            let count = children.len();
-            for (i, child) in children.iter().enumerate() {
-                path.push((i, count));
-                collect_transforms(child, w, path, out);
-                path.pop();
-            }
-        }
-        SceneObject::Geometry(_) | SceneObject::Model(_) | SceneObject::Terrain(_) => {
-            out.insert(path.clone(), w);
-        }
-        // An instanced batch has one outer transform but many internal copies.
-        // The trajectory overlay cannot track or fade those copies
-        // independently, so omitting the node is less misleading than strobing
-        // the entire batch as one leaf.
-        // A resident subtree draws nothing, so the overlay has nothing to track.
-        SceneObject::Instanced { .. } | SceneObject::Resident(_) => {}
-        SceneObject::Shared(_) => unreachable!("resolved"),
-    }
-}
-
-fn transforms_by_path(scene: &Scene3D) -> BTreeMap<Vec<PathSeg>, Matrix4<f32>> {
-    let mut out = BTreeMap::new();
-    let mut path = Vec::new();
-    collect_transforms(scene, Matrix4::identity(), &mut path, &mut out);
-    out
-}
-
-/// Walk the anchor scene and retain owned leaf/material data for public
-/// [`MoverTrack`] values and the legacy 3D strobe.
-fn collect_anchor(
-    scene: &Scene3D,
-    world: Matrix4<f32>,
-    material: Option<&MaterialDescription>,
-    path: &mut Vec<PathSeg>,
-    out: &mut BTreeMap<Vec<PathSeg>, AnchorLeaf>,
-) {
-    let w = world * scene.xform;
-    match scene.obj.resolved() {
-        SceneObject::Group(children)
-        | SceneObject::Opacity(_, children)
-        | SceneObject::Cells(_, children)
-        | SceneObject::CastShadows(_, children)
-        | SceneObject::Facing(children) => {
-            let count = children.len();
-            for (i, child) in children.iter().enumerate() {
-                path.push((i, count));
-                collect_anchor(child, w, material, path, out);
-                path.pop();
-            }
-        }
-        SceneObject::Material(mat, children) => {
-            let count = children.len();
-            for (i, child) in children.iter().enumerate() {
-                path.push((i, count));
-                collect_anchor(child, w, Some(mat), path, out);
-                path.pop();
-            }
-        }
-        SceneObject::Geometry(_) | SceneObject::Model(_) | SceneObject::Terrain(_) => {
-            out.insert(
-                path.clone(),
-                AnchorLeaf {
-                    world: w,
-                    material: material.cloned(),
-                    leaf: scene.obj.resolved().clone(),
-                },
-            );
-        }
-        // A resident subtree draws nothing, so the overlay has nothing to track.
-        SceneObject::Instanced { .. } | SceneObject::Resident(_) => {}
-        SceneObject::Shared(_) => unreachable!("resolved"),
-    }
-}
-
-fn anchor_leaves(scene: &Scene3D) -> BTreeMap<Vec<PathSeg>, AnchorLeaf> {
-    let mut out = BTreeMap::new();
-    let mut path = Vec::new();
-    collect_anchor(scene, Matrix4::identity(), None, &mut path, &mut out);
-    out
-}
 
 /// A mover identified by the scene diff: the leaf object, the material the
 /// renderer shades it with (from the anchor frame), and its world transform at
@@ -277,48 +173,21 @@ fn columns_delta2(a: &Matrix4<f32>, b: &Matrix4<f32>) -> f32 {
 /// mid-window (despawn, or its group changed shape — see [`PathSeg`]) keeps its
 /// track up to that sample.
 pub fn mover_tracks(scenes: &[&Scene3D], eps: f32, max_step: f32) -> Vec<MoverTrack> {
-    if scenes.len() < 2 {
-        return Vec::new();
-    }
-    let anchor = anchor_leaves(scenes[0]);
-    let futures: Vec<_> = scenes[1..].iter().map(|scene| transforms_by_path(scene)).collect();
-    let eps2 = eps * eps;
-    let mut tracks = Vec::new();
-    for (path, anchor_leaf) in &anchor {
-        let mut worlds = vec![anchor_leaf.world];
-        for future in &futures {
-            match future.get(path) {
-                Some(world) => worlds.push(*world),
-                None => break,
+    sampled_mover_tracks(scenes, eps, max_step)
+        .into_iter()
+        .map(|SampledMoverTrack { samples }| {
+            let anchor = samples[0];
+            let start = world_pos(&anchor.world);
+            MoverTrack {
+                leaf: anchor.leaf.clone(),
+                material: anchor.material.cloned(),
+                translated: samples
+                    .iter()
+                    .any(|sample| (world_pos(&sample.world) - start).magnitude2() > eps * eps),
+                worlds: samples.iter().map(|sample| sample.world).collect(),
             }
-        }
-        // Cut at the first teleport (respawn/reset) — a trajectory is continuous.
-        if let Some(cut) = (1..worlds.len())
-            .find(|&i| (world_pos(&worlds[i]) - world_pos(&worlds[i - 1])).magnitude() > max_step)
-        {
-            worlds.truncate(cut);
-        }
-        let p0 = world_pos(&worlds[0]);
-        let translated = worlds
-            .iter()
-            .any(|w| (world_pos(w) - p0).magnitude2() > eps2);
-        // A mover is anything whose world TRANSFORM changes — translation, or
-        // an in-place rotation/scale (which only the strobe can depict).
-        let moved = translated
-            || worlds
-                .iter()
-                .any(|w| columns_delta2(w, &worlds[0]) > eps2);
-        if !moved {
-            continue;
-        }
-        tracks.push(MoverTrack {
-            leaf: anchor_leaf.leaf.clone(),
-            material: anchor_leaf.material.clone(),
-            worlds,
-            translated,
-        });
-    }
-    tracks
+        })
+        .collect()
 }
 
 fn collect_sample_leaves<'a>(
@@ -360,6 +229,10 @@ fn collect_sample_leaves<'a>(
                 },
             );
         }
+        // An instanced batch has one outer transform but many internal copies.
+        // The trajectory overlay cannot track or fade those copies
+        // independently, so omitting the node is less misleading than strobing
+        // the entire batch as one leaf.
         // A resident subtree draws nothing, so the overlay has nothing to track.
         SceneObject::Instanced { .. } | SceneObject::Resident(_) => {}
         SceneObject::Shared(_) => unreachable!("resolved"),
@@ -373,6 +246,61 @@ fn sample_leaves_by_path(scene: &Scene3D) -> BTreeMap<Vec<PathSeg>, SampleLeaf<'
     out
 }
 
+/// One frame's leaves, by path and by exact place.
+struct Sampled<'a> {
+    by_path: BTreeMap<Vec<PathSeg>, SampleLeaf<'a>>,
+    by_place: HashMap<[u32; 16], Vec<SampleLeaf<'a>>>,
+}
+
+/// A transform's bits, with -0 as 0. A still thing's transform is recomputed
+/// from the same numbers every frame, so its bits don't change.
+fn place(world: &Matrix4<f32>) -> [u32; 16] {
+    let cells: &[f32; 16] = world.as_ref();
+    cells.map(|cell| (cell + 0.0).to_bits())
+}
+
+impl<'a> Sampled<'a> {
+    fn new(scene: &'a Scene3D) -> Self {
+        let by_path = sample_leaves_by_path(scene);
+        let mut by_place: HashMap<_, Vec<_>> = HashMap::new();
+        for leaf in by_path.values() {
+            by_place.entry(place(&leaf.world)).or_default().push(*leaf);
+        }
+        Sampled { by_path, by_place }
+    }
+
+    /// Whether something that looks like `leaf` stands exactly where it does.
+    fn has(&self, leaf: &SampleLeaf) -> bool {
+        self.by_place.get(&place(&leaf.world)).is_some_and(|there| {
+            there
+                .iter()
+                .any(|other| other.leaf == leaf.leaf && other.material == leaf.material)
+        })
+    }
+}
+
+/// Where `last`, the leaf at `path` in `before`, is in `now`; `None` once gone.
+///
+/// The leaf at the same path is it, unless the list shifted. Say `[a, b, c]`
+/// becomes `[b, c, d]` as scenery scrolls out: `b` now has `a`'s path without
+/// having moved. So a leaf whose place is still taken by its like stayed there,
+/// and a leaf that already stood where it stands is not `last` on the move.
+fn next_sample<'a>(
+    path: &[PathSeg],
+    last: &SampleLeaf<'a>,
+    before: &Sampled<'a>,
+    now: &Sampled<'a>,
+) -> Option<SampleLeaf<'a>> {
+    let same_path = now.by_path.get(path);
+    if same_path.is_some_and(|leaf| place(&leaf.world) == place(&last.world)) {
+        return same_path.copied();
+    }
+    if now.has(last) {
+        return Some(*last);
+    }
+    same_path.filter(|leaf| !before.has(leaf)).copied()
+}
+
 fn sampled_mover_tracks<'a>(
     scenes: &[&'a Scene3D],
     eps: f32,
@@ -381,21 +309,20 @@ fn sampled_mover_tracks<'a>(
     if scenes.len() < 2 {
         return Vec::new();
     }
-    let samples_by_path: Vec<_> = scenes
-        .iter()
-        .map(|scene| sample_leaves_by_path(scene))
-        .collect();
-    let anchor = &samples_by_path[0];
+    let frames: Vec<_> = scenes.iter().map(|scene| Sampled::new(scene)).collect();
     let eps2 = eps * eps;
     let mut tracks = Vec::new();
-    for (path, anchor_leaf) in anchor {
+    for (path, anchor_leaf) in &frames[0].by_path {
         let mut samples = vec![*anchor_leaf];
-        for future in &samples_by_path[1..] {
-            match future.get(path) {
-                Some(leaf) => samples.push(*leaf),
-                None => break,
-            }
+        let mut last = *anchor_leaf;
+        for pair in frames.windows(2) {
+            let Some(next) = next_sample(path, &last, &pair[0], &pair[1]) else {
+                break;
+            };
+            samples.push(next);
+            last = next;
         }
+        // Cut at the first teleport (respawn/reset) — a trajectory is continuous.
         if let Some(cut) = (1..samples.len()).find(|&i| {
             (world_pos(&samples[i].world) - world_pos(&samples[i - 1].world)).magnitude() > max_step
         }) {
@@ -1466,9 +1393,43 @@ mod tests {
             },
             vec![crate::InstanceData::at([1.0, 2.0, 3.0])],
         );
-        assert!(transforms_by_path(&scene).is_empty());
-        assert!(anchor_leaves(&scene).is_empty());
         assert!(sample_leaves_by_path(&scene).is_empty());
+    }
+
+    fn row(xs: &[f32]) -> Scene3D {
+        Scene3D {
+            obj: SceneObject::Group(xs.iter().map(|x| ball_at(*x, 0.0)).collect()),
+            xform: Matrix4::identity(),
+        }
+    }
+
+    fn tracks(rows: &[&[f32]]) -> Vec<MoverTrack> {
+        let scenes: Vec<_> = rows.iter().map(|xs| row(xs)).collect();
+        mover_tracks(&scenes.iter().collect::<Vec<_>>(), 0.05, 3.0)
+    }
+
+    #[test]
+    fn a_list_that_shifts_past_still_things_makes_no_tracks() {
+        // Scrolling: the first drops out as another joins at the end.
+        let scroll: &[&[f32]] = &[&[0.0, 1.0, 2.0], &[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0]];
+        assert!(tracks(scroll).is_empty());
+        // The first leaves later in the window.
+        let late: &[&[f32]] = &[&[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0], &[1.0, 2.0, 3.0]];
+        assert!(tracks(late).is_empty());
+        // The list only grows.
+        assert!(tracks(&[&[0.0, 1.0], &[0.0, 1.0, 2.0]]).is_empty());
+    }
+
+    #[test]
+    fn a_mover_among_still_things_keeps_its_track() {
+        let rows: &[&[f32]] = &[&[0.0, 1.0, 9.0], &[0.0, 1.0, 9.5], &[0.0, 1.0, 10.0]];
+        let found = tracks(rows);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].worlds.iter().map(|w| w.w.x).collect::<Vec<_>>(), [9.0, 9.5, 10.0]);
+        // One that waits first still moves later.
+        assert_eq!(tracks(&[&[0.0], &[0.0], &[0.5]])[0].worlds.len(), 3);
+        // A row moving together, off its own spacing, is all movers.
+        assert_eq!(tracks(&[&[0.0, 1.0], &[0.3, 1.3], &[0.6, 1.6]]).len(), 2);
     }
 
     #[test]
