@@ -583,7 +583,13 @@ pub struct StrobeOptions {
     /// ([`STROBE_TINT_WEIGHT`]). `None` leaves copies in the mover's own color
     /// — the single-direction behavior.
     pub tint: Option<([f32; 3], f32)>,
+    /// How much smaller the nearest 3D copy is than its mover. Each later one
+    /// shrinks by [`INSET_STEP`] more, so where copies share a plane (a sliding
+    /// slab) the one nearer in time covers the rest instead of striping.
+    pub inset: f32,
 }
+
+const INSET_STEP: f32 = 0.005;
 
 impl StrobeOptions {
     /// This side's copies: same cadence and age-fade, tinted toward the side's
@@ -591,6 +597,11 @@ impl StrobeOptions {
     fn for_side(&self, side: PreviewSide) -> StrobeOptions {
         StrobeOptions {
             tint: Some((side.color(), STROBE_TINT_WEIGHT)),
+            // Half a step apart, so past and future don't share planes either.
+            inset: match side {
+                PreviewSide::Future => INSET_STEP,
+                PreviewSide::Past => INSET_STEP * 1.5,
+            },
             ..self.clone()
         }
     }
@@ -605,6 +616,7 @@ impl Default for StrobeOptions {
             fade_to: [0.1, 0.2, 0.3],
             fade: (0.8, 0.2),
             tint: None,
+            inset: INSET_STEP,
         }
     }
 }
@@ -822,7 +834,7 @@ pub fn strobe_overlay(tracks: &[MoverTrack], opts: &StrobeOptions) -> Option<Sce
             copies.push(strobe_copy(
                 &track.leaf,
                 track.material.as_ref(),
-                track.worlds[idx],
+                track.worlds[idx] * Matrix4::from_scale(1.0 - opts.inset - c as f32 * INSET_STEP),
                 opts.fade_to,
                 k,
                 StrobeFade::Color,
@@ -2084,7 +2096,7 @@ mod tests {
                 copies: 2,
                 fade_to: [0.0, 0.0, 0.0],
                 fade: (0.8, 0.2),
-                tint: None,
+                ..Default::default()
             },
         )
         .expect("a strobe");
@@ -2096,6 +2108,9 @@ mod tests {
         // Copies at the two future poses: world x = 2 (group) + local.
         assert!((copies[0].xform.w.x - 3.0).abs() < 1e-4);
         assert!((copies[1].xform.w.x - 4.0).abs() < 1e-4);
+        // Each is smaller than the last, so copies never share a face.
+        let sizes: Vec<_> = copies.iter().map(|copy| copy.xform.x.x).collect();
+        assert!(1.0 > sizes[0] && sizes[0] > sizes[1] && sizes[1] > 0.95);
         // Each copy: Group -> Material(faded Lit) -> leaf. The LAST copy fades
         // hardest: k = 0.2 → red channel 1.0 * 0.2.
         let mat = match &copies[1].obj {
