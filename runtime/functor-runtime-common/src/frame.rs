@@ -72,6 +72,9 @@ pub struct Frame {
     /// Web pages shown on render targets (`Frame.withWebPage`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub web_pages: Vec<WebPagePass>,
+    /// Frames seen through openings in this one (`Frame.withPortal`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub portals: Vec<crate::portal::PortalPass>,
     /// Frame-level distance fog; its color also drives the pass's clear color.
     #[serde(default)]
     pub fog: Option<Fog>,
@@ -138,6 +141,7 @@ impl Frame {
             render_targets: vec![],
             ui_targets: vec![],
             web_pages: vec![],
+            portals: vec![],
             fog: None,
             skybox: None,
             clear_color: None,
@@ -248,6 +252,15 @@ impl Frame {
     /// Show the web page at `url` on `target`. Subject-first so it pipes.
     pub fn with_web_page(mut frame: Frame, pass: WebPagePass) -> Frame {
         frame.web_pages.push(pass);
+        frame
+    }
+
+    /// See `through` through `opening`. Subject-first so it pipes.
+    pub fn with_portal(mut frame: Frame, opening: crate::portal::Opening, through: Frame) -> Frame {
+        frame.portals.push(crate::portal::PortalPass {
+            opening,
+            frame: through,
+        });
         frame
     }
 

@@ -1328,6 +1328,8 @@ async fn run_async() -> Result<(), JsValue> {
             let attrs = web_sys::WebGlContextAttributes::new();
             attrs.set_antialias(false);
             attrs.set_alpha(false);
+            // `Frame.withPortal` marks its openings there.
+            attrs.set_stencil(true);
             attrs.set_power_preference(web_sys::WebGlPowerPreference::HighPerformance);
             let webgl2_context = canvas
                 .get_context_with_context_options("webgl2", &attrs)

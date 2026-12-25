@@ -3409,6 +3409,7 @@ fn register_frame(reg: &mut crate::host_registry::Registry) {
                 render_targets: vec![],
                 ui_targets: vec![],
                 web_pages: vec![],
+                portals: vec![],
                 fog: None,
                 skybox: None,
                 clear_color: None,
@@ -3432,6 +3433,17 @@ is a Frame.create/createLit(…) rendered into the target each frame, before \
 frame's main pass",
         |target: FunctorLangRenderTarget, target_frame: FunctorLangFrame, frame: FunctorLangFrame| {
             FunctorLangFrame(Frame::with_render_target(frame.0, target.0, target_frame.0))
+        },
+    );
+    reg.fn3(
+        "Frame.withPortal",
+        "Frame.withPortal([corner, …], through, frame) — through is a \
+Frame.create/createLit(…) seen through the opening, from the side its corners \
+run counter-clockwise on",
+        |corners: Vec<FunctorLangVec3>, through: FunctorLangFrame, frame: FunctorLangFrame| {
+            crate::portal::Opening::new(corners.into_iter().map(|c| c.0.into()).collect())
+                .map(|opening| FunctorLangFrame(Frame::with_portal(frame.0, opening, through.0)))
+                .map_err(|e| format!("Frame.withPortal: the opening {e}"))
         },
     );
     reg.fn3(

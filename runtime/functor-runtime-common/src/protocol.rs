@@ -117,6 +117,9 @@
 /// (`Scene.facing`), emitted only by them; `mono` on its layout
 /// (`Scene.textMono`), omitted when false.
 ///
+/// Also: openings onto another frame — `Frame.portals` (`Frame.withPortal`),
+/// omitted when empty, so other frames keep their shape.
+///
 /// v24: UI meters and disabled subtrees — the [`crate::ui::View`] variants
 /// `Progress` (`Ui.progress`) and `Disabled` (`Ui.disabled(true, …)`). Trees
 /// without them keep their v23 shape.
@@ -1495,6 +1498,7 @@ mod tests {
                 }]),
             }],
             web_pages: vec![],
+            portals: vec![],
             fog: Some(crate::fog::Fog::linear(4.0, 30.0, 0.5, 0.6, 0.7)),
             skybox: Some(crate::skybox::SkyboxDescription::new(
                 "px.jpg", "nx.jpg", "py.jpg", "ny.jpg", "pz.jpg", "nz.jpg",

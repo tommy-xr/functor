@@ -19,6 +19,40 @@ let create2D : (Camera2D.t, Sprite.t) => t
 /// `Light.castShadows` there. A scene that samples the very target it is drawn
 /// into sees the previous frame's image. The main frame is last for piping.
 let withRenderTarget : (RenderTarget.t, t, t) => t
+/// See another frame through an opening in this one: a doorway into a room
+/// bigger than its building, or a window onto somewhere else.
+///
+/// The opening is a flat, convex polygon in world space, seen from the side
+/// its corners run counter-clockwise on; from the other side it isn't there.
+/// The other frame shares this frame's camera and coordinates, so the two
+/// spaces overlap. It brings its own scene, lights, fog and sky, and only what
+/// lies beyond the opening draws. The main frame is last for piping.
+///
+/// To walk through, make the main frame the space the camera is in. Track it
+/// in the model, changing it in the step where the camera passes the opening,
+/// and list the corners in reverse for the way back:
+///
+/// ```
+/// let draw = (model, tts) =>
+///   if model.inside then hall(model) |> Frame.withPortal(List.reverse(door), garden(model))
+///   else garden(model) |> Frame.withPortal(door, hall(model))
+/// ```
+///
+/// On a headset each eye switches as it passes the opening on the straight line
+/// from this frame's camera, so leaning through looks right. Walking well past
+/// it in the room, with the camera left outside, does not. Physics knows nothing of openings: declare the bodies of the
+/// space the player is in.
+///
+/// Limits: up to 255 openings, and none seen through another; the other
+/// frame's portals, render, UI and web page targets, sprite layers and shadows
+/// don't draw (declare targets on the main frame), nor its real or stand-in
+/// room; perspective cameras only. A frame inside a render target shows none.
+/// `Frame.withRoomOcclusion` doesn't hide an opening behind a real wall, and
+/// `Scene.cells` seen through one draws every cell. Picking a point on the
+/// screen stops at the opening; picking code goes on through this frame's scene.
+/// An opening in view costs its whole scene, even behind a wall, so leave out
+/// the ones the player can't see.
+let withPortal : (List<Vec3.t>, t, t) => t
 /// Paint a UI view into a target before rendering the main frame.
 ///
 /// The view is a `Ui.*` tree painted at the target's declared size and read
@@ -131,7 +165,7 @@ let with2D : (Camera2D.t, Sprite.t, t) => t
 /// opaque and therefore supports no `==`.
 ///
 /// Compares every part of the frame: camera, scene, lights, render-target
-/// passes, fog, skybox, clear color, passthrough, and 2D layers (all ordered). It also
+/// passes, portals, fog, skybox, clear color, passthrough, and 2D layers (all ordered). It also
 /// distinguishes HOW the frame was built — a `Frame.create2D` frame is never
 /// equal to a 3D frame carrying the same layer through `with2D`. Intended for
 /// inline `expect` tests over `draw` output, NOT for per-frame logic — the
