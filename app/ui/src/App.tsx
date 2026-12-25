@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { useEscape } from "./menu";
-import type { AppState, ClientMsg, View as TabView } from "./generated/protocol";
+import type { AppState, ClientMsg, PointedCode, View as TabView } from "./generated/protocol";
 import { AssetsPane } from "./AssetsPane";
 import { ScenesPane } from "./ScenesPane";
 import { Canvas, type CanvasProps } from "./Canvas";
@@ -89,6 +89,21 @@ export function App() {
     openBeside({ kind: "changes", task: selected });
     setTarget((t) => ({ task: selected, path, seq: (t?.seq ?? 0) + 1 }));
   };
+  // A spot's code. In a narrow window the panes may be scrolled away: once it
+  // shows, it is brought into view.
+  const codeAsked = useRef<string | null>(null);
+  const showCode = useCallback(
+    ({ file, line }: PointedCode) => {
+      if (send({ type: "show_code", path: file, line })) codeAsked.current = file;
+    },
+    [send],
+  );
+  const highlighted = state?.highlight?.seq;
+  useEffect(() => {
+    const path = codeAsked.current;
+    codeAsked.current = null;
+    if (path) document.querySelector(`.code[aria-label=${CSS.escape(path)}]`)?.scrollIntoView({ block: "nearest" });
+  }, [highlighted]);
   const composer = (options?: FocusOptions) => document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Message the agent']")?.focus(options);
   const status = state?.session?.status;
   const pointing = usePointing(status?.kind === "running" ? status.debug_url : null, transport, send, () =>
@@ -191,6 +206,7 @@ export function App() {
             selected={selected}
             onSelect={setSelected}
             onViewDiff={viewDiff}
+            onCode={showCode}
             onOpenTask={(task) => openTask(task, false)}
             choseAt={choseAt}
             mention={mention}

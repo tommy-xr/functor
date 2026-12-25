@@ -726,18 +726,46 @@ pub(crate) fn step_clicked(
     available(state, &project, id, &target)?;
     let view = view_of(&target, id);
     let in_sight = view == View::Game && !placement(state, &project).tabbed();
-    let mut changed = false;
-    if !in_sight {
-        let open = LayoutOp::Open {
-            view: view.clone(),
-            target: Target::Side,
-        };
-        changed = layout_op(state, open, commands);
-        highlight(state, &project, &view, &target);
-    }
+    let changed = !in_sight && open_beside(state, &project, &view, &target, commands);
     state.user_layout_at = Some(state.clock);
     mark_current(state, id, item, step, commands);
     Ok(changed)
+}
+
+/// The user asked for the code of a spot they pointed at: line `line` of the
+/// active project's `path`, beside what they look at. Whether the state changed.
+pub(crate) fn code_clicked(
+    state: &mut AppState,
+    path: String,
+    line: u32,
+    commands: &mut Vec<Command>,
+) -> Result<bool, String> {
+    let project = state.active.clone().ok_or("no project is open")?;
+    let view = View::File { path: path.clone() };
+    let target = ViewTarget::File { path, lines: Some([line, line]) };
+    check_target(state, &project, 0, &target)?;
+    open_beside(state, &project, &view, &target, commands);
+    state.user_layout_at = Some(state.clock);
+    // At least the highlight is new.
+    Ok(true)
+}
+
+/// Opens `view` beside what the user looks at, or shows it where it is open,
+/// with `target`'s lines or file highlighted. Whether the layout changed.
+fn open_beside(
+    state: &mut AppState,
+    project: &str,
+    view: &View,
+    target: &ViewTarget,
+    commands: &mut Vec<Command>,
+) -> bool {
+    let open = LayoutOp::Open {
+        view: view.clone(),
+        target: Target::Side,
+    };
+    let changed = layout_op(state, open, commands);
+    highlight(state, project, view, target);
+    changed
 }
 
 /// Why a walkthrough step cannot be shown now: its file is gone, or its
@@ -1385,6 +1413,24 @@ mod tests {
         let (s, _) = ended(s);
         assert_eq!(walkthrough(&s).2, Some(1));
         assert_eq!(layout(&s), &before);
+    }
+
+    #[test]
+    fn the_code_of_a_spot_opens_beside_at_its_line() {
+        let code = |path: &str, line| {
+            Event::Client(ClientMsg::ShowCode { path: path.to_string(), line })
+        };
+        let (s, _) = update(running(), code("game.fun", 24));
+        let h = s.highlight.clone().unwrap();
+        assert_eq!((h.lines, h.view), (Some([24, 24]), View::File { path: "game.fun".into() }));
+        assert!(layout(&s).find(&View::File { path: "game.fun".into() }).is_some());
+        assert!(layout(&s).agent.tabs.is_empty(), "the user opened it");
+        // Asked again, it scrolls there again.
+        let (again, _) = update(s.clone(), code("game.fun", 24));
+        assert!(again.highlight.unwrap().seq > h.seq);
+        for (path, line) in [("other.fun", 1), ("../game.fun", 1), ("game.fun", 0)] {
+            assert_eq!(update(s.clone(), code(path, line)).0, s, "{path}:{line}");
+        }
     }
 
     #[test]

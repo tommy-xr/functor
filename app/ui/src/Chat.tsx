@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import type { Activity, AppState, Change, Decision, Destination, Harness, Item, PointedAt, Request, Routed, Scope, Task, Usage, VoiceInput } from "./generated/protocol";
+import type { Activity, AppState, Change, Decision, Destination, Harness, Item, PointedAt, PointedCode, Request, Routed, Scope, Task, Usage, VoiceInput } from "./generated/protocol";
 import {
   atBottom,
   clip,
@@ -44,15 +44,16 @@ import type { Accepted, Conn, Notice, Send } from "./socket";
 import { record, recordOn, type Recording } from "./mic";
 import { Icon } from "./Icon";
 import { useMenu } from "./menu";
-import { usePointingAt, type Pin } from "./pointing";
+import { spotName, usePointingAt, type Pin } from "./pointing";
 import { destinations } from "./queue-model";
 import { requestLine, shownRequest, spokenTask } from "./progress-model";
 
 
 const RECENT = 8;
 const NO_PINS: Pin[] = [];
-/** A spot's world coordinates. */
-const spotTitle = (p: PointedAt, i: number) => `${i + 1}: ${p.position.map((n) => n.toFixed(2)).join(", ")} at frame ${p.frame}`;
+/** A spot's code and world coordinates. */
+const spotTitle = (p: PointedAt, i: number) =>
+  `${i + 1}: ${p.code ? `${p.code.file}:${p.code.line}, ` : ""}${p.position.map((n) => n.toFixed(2)).join(", ")} at frame ${p.frame}`;
 
 /** The composer's textarea grows up to this, then scrolls. */
 const MAX_INPUT_PX = 160;
@@ -76,6 +77,7 @@ type Props = {
   onSelect: (task: number | null) => void;
   /** Opens or focuses the current task's Changes tab at `path` (repo-relative), or at its top. */
   onViewDiff: (path: string | null) => void;
+  onCode: ShowCode;
   /** Opens a task (an agent card's click). */
   onOpenTask: (task: number) => void;
   /** When (ms) the user last chose a task. */
@@ -91,14 +93,17 @@ const READING_MS = 10_000;
 
 const NO_FILES: string[] = [];
 
-/** What a walkthrough card needs: which steps can be shown, and a way to show one. */
+/** What a conversation's walkthroughs and spots need: what can be shown, and ways to show it. */
 type Walk = {
   files: readonly string[];
   /** The task still has a change to show. */
   changes: boolean;
   online: boolean;
   onStep: ((item: number, step: number) => void) | null;
+  onCode: ShowCode;
 };
+/** Opens a spot's code beside the game. */
+type ShowCode = (code: PointedCode) => void;
 
 /** A line the dock shows for a connection or session change, at the conversation's length when it happened. */
 type Line = { id: number; project: string | null; task: number | null; at: number; text: string };
@@ -262,6 +267,7 @@ export function ChatDock({
   selected,
   onSelect: setSelected,
   onViewDiff,
+  onCode,
   onOpenTask,
   choseAt,
   mention,
@@ -349,8 +355,9 @@ export function ChatDock({
       changes,
       online,
       onStep: taskId === null ? null : (item, step) => send({ type: "walkthrough_step", task: taskId, item, step }),
+      onCode,
     }),
-    [files, changes, online, taskId, send],
+    [files, changes, online, taskId, send, onCode],
   );
   const agent = dockTask(state, current?.id ?? null);
   const harness: Harness = current?.harness ?? pickHarness(state);
@@ -504,6 +511,7 @@ export function ChatDock({
           canvasWord={canvasWord}
           pins={pins}
           onUnpin={(i) => pointing?.remove(i)}
+          onCode={walk.onCode}
           placeholder={pins.length ? "What should change here?" : running ? "Steer this task" : current ? "Reply in this task" : "Ask for a change, or about the running game"}
         />
       </div>
@@ -827,9 +835,12 @@ const Row = memo(function Row({
         return (
           <div className="msg msg-user">
             {item.points && (
-              <div className="spoken-from" data-testid="pointed" title={item.points.map(spotTitle).join("\n")}>
+              <div className="spoken-from pointed" data-testid="pointed">
                 <Icon name="point" />
-                {item.points.length === 1 ? "Pointing at a spot in the game" : `Pointing at ${item.points.length} spots in the game`}
+                Pointing at
+                {item.points.map((p, i) => (
+                  <Spot key={i} at={p} index={i} online={walk.online} onCode={walk.onCode} />
+                ))}
               </div>
             )}
             {item.text}
@@ -976,6 +987,24 @@ function ToolCall({
   );
 }
 
+/** One spot of a sent message, numbered as its pin was; a click opens its code. */
+function Spot({ at, index, online, onCode }: { at: PointedAt; index: number; online: boolean; onCode: ShowCode }) {
+  const { code } = at;
+  const title = spotTitle(at, index);
+  return (
+    <span className="spot" title={code ? undefined : title}>
+      <span className="point-number">{index + 1}</span>
+      {code ? (
+        <button type="button" className="link-button" title={`Show code\n${title}`} disabled={!online} onClick={() => onCode(code)}>
+          {spotName(at)}
+        </button>
+      ) : (
+        "a spot in the game"
+      )}
+    </span>
+  );
+}
+
 type WalkthroughItem = Extract<Item, { kind: "walkthrough" }>;
 
 /**
@@ -1119,6 +1148,7 @@ function Composer({
   canvasWord,
   pins,
   onUnpin,
+  onCode,
   placeholder,
 }: {
   state: AppState | null;
@@ -1143,6 +1173,7 @@ function Composer({
   /** Spots in the game the message points at. */
   pins: Pin[];
   onUnpin: (index: number) => void;
+  onCode: ShowCode;
   placeholder: string;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
@@ -1185,7 +1216,12 @@ function Composer({
         {pins.map((pin, i) => (
           <li key={i} className="chip chip-pin" data-testid="chip-pin" title={spotTitle(pin.at, i)}>
             <span className="point-number">{i + 1}</span>
-            Spot in the game
+            {spotName(pin.at) ?? "Spot in the game"}
+            {pin.at.code && (
+              <button type="button" className="link-button" aria-label={`Show code of spot ${i + 1}`} disabled={!online} onClick={() => onCode(pin.at.code!)}>
+                Show code
+              </button>
+            )}
             <button type="button" aria-label={`Remove spot ${i + 1}`} onClick={() => onUnpin(i)}>
               ×
             </button>

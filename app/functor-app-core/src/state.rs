@@ -9,7 +9,7 @@ use crate::activity::{activities, Activity};
 use crate::agent_switch::{self, AgentSwitch};
 use crate::agent_view::{
     agent_view, app_context, auto_apply, prune_highlight, publish_review, refresh_contexts,
-    step_clicked, AppContext, Highlight, ViewReply, ViewRequest,
+    code_clicked, step_clicked, AppContext, Highlight, ViewReply, ViewRequest,
 };
 use crate::assets::Asset;
 use crate::changes::Change;
@@ -943,6 +943,12 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         }
         Event::Client(ClientMsg::WalkthroughStep { task, item, step }) => {
             match step_clicked(&mut state, task, item, step, &mut commands) {
+                Ok(changed) => (changed, false),
+                Err(reason) => (reject(&mut commands, reason), false),
+            }
+        }
+        Event::Client(ClientMsg::ShowCode { path, line }) => {
+            match code_clicked(&mut state, path, line, &mut commands) {
                 Ok(changed) => (changed, false),
                 Err(reason) => (reject(&mut commands, reason), false),
             }

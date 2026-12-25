@@ -118,14 +118,48 @@ export function usePointing(session: string | null, transport: Transport | null,
   return { pins, picking, start: onPinned && start, cancel, add, remove, comparing, compare, sent };
 }
 
+type Site = { file: string | null; line: number; in: string | null };
+/** `POST /pick`'s answer, as far as it is used here. */
+export type Picked = {
+  frame: number;
+  hit: Pick<PointedAt, "position" | "normal"> & { distance: number } | null;
+  source?: {
+    hit: { shape: string; distance: number; position: PointedAt["position"]; layer: number | null; source: Site | null; stack: Site[] } | null;
+  };
+};
+
+/** The spot a pick found and the code of the project's `files` that drew it; null for the sky. */
+export function toSpot({ frame, hit, source }: Picked, files: string[]): PointedAt | null {
+  const drawn = source?.hit ?? null;
+  // Writing no depth, a 2D layer or a translucent surface is in front of what did.
+  const front = drawn && (!hit || drawn.distance < hit.distance * 0.98 - 0.05);
+  const at = front ? { position: drawn.position, normal: null } : hit;
+  if (!at) return null;
+  const spot: PointedAt = { position: at.position, normal: at.normal, frame };
+  if (!drawn) return spot;
+  if (drawn.layer !== null) spot.layer = drawn.layer;
+  // Drawn by the engine's own code, it is the project's call into that.
+  for (const site of [drawn.source, ...drawn.stack]) {
+    const file = site?.file && files.find((f) => f === site.file || f.endsWith(`/${site.file}`));
+    if (site && file) return { ...spot, code: { shape: drawn.shape, within: site.in, file, line: site.line } };
+  }
+  return spot;
+}
+
+/** "Cylinder in whiteShapes", or null where its code isn't known. */
+export function spotName({ code }: PointedAt): string | null {
+  if (!code) return null;
+  const shape = code.shape[0].toUpperCase() + code.shape.slice(1);
+  return code.within ? `${shape} in ${code.within}` : shape;
+}
+
 /** What is drawn at `x`, `y` (0..1) of the session's picture, or why it can't be pointed at. */
-export async function pick(debugUrl: string, x: number, y: number): Promise<Omit<Pin, "aspect"> | string> {
+export async function pick(debugUrl: string, files: string[], x: number, y: number): Promise<Omit<Pin, "aspect"> | string> {
   try {
-    const res = await fetch(new URL("/pick", debugUrl), { method: "POST", body: JSON.stringify({ x, y }) });
+    const res = await fetch(new URL("/pick", debugUrl), { method: "POST", body: JSON.stringify({ x, y, source: true }) });
     if (!res.ok) return `Can't point here: ${await res.text()}`;
-    const { frame, hit } = (await res.json()) as { frame: number; hit: { position: PointedAt["position"]; normal: PointedAt["normal"] } | null };
-    if (!hit) return "Nothing solid there. Click an object or a surface.";
-    return { at: { position: hit.position, normal: hit.normal, frame }, x, y };
+    const at = toSpot((await res.json()) as Picked, files);
+    return at ? { at, x, y } : "Nothing there. Click something the game draws.";
   } catch {
     return "The game does not answer.";
   }

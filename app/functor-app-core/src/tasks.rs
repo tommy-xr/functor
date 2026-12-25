@@ -279,7 +279,7 @@ pub struct Spoken {
 /// A spot in the game the user pointed at (`POST /pick` on its session), in
 /// world space. A message's points are numbered from 1, as their pins are.
 /// Read from JSON, which has no NaN, so equality is total.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PointedAt {
     pub position: [f32; 3],
@@ -288,9 +288,36 @@ pub struct PointedAt {
     pub normal: Option<[f32; 3]>,
     /// The state frame it was picked in.
     pub frame: u64,
+    /// The 2D layer it is on, with `position` in that layer's units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub layer: Option<u32>,
+    /// What drew it, where that could be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub code: Option<PointedCode>,
 }
 
 impl Eq for PointedAt {}
+
+/// The code that drew a spot: `shape`, made by definition `within` at `line`
+/// (from 1) of the project's `file`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PointedCode {
+    pub shape: String,
+    pub within: Option<String>,
+    pub file: String,
+    pub line: u32,
+}
+
+impl PointedCode {
+    /// "the cylinder drawn by `whiteShapes` at game.fun:24"
+    fn describe(&self) -> String {
+        let by = self.within.as_ref().map_or(String::new(), |def| format!(" by `{def}`"));
+        format!("the {} drawn{by} at {}:{}", self.shape, self.file, self.line)
+    }
+}
 
 /// A world coordinate or direction as the agent reads it, to the millimetre.
 pub fn coordinates(p: &[f32; 3]) -> String {
@@ -308,12 +335,19 @@ pub fn pointing(points: &[PointedAt]) -> String {
             let facing = p
                 .normal
                 .map_or(String::new(), |n| format!(", on a surface facing {}", coordinates(&n)));
-            format!("[{}] {}{facing}, at frame {}", i + 1, coordinates(&p.position), p.frame)
+            let layer = p.layer.map_or(String::new(), |l| format!(" on 2D layer {l}"));
+            let what = p.code.as_ref().map_or(String::new(), |c| format!("{}, ", c.describe()));
+            let at = coordinates(&p.position);
+            format!("[{}] {what}{at}{layer}{facing}, at frame {}", i + 1, p.frame)
         })
         .collect();
+    let find = match points.iter().all(|p| p.code.is_some()) {
+        true => "",
+        false => "Find what is drawn where no code is named. ",
+    };
     format!(
-        "(Pointing at the running game, in world coordinates: {}. Find what is drawn there; \
-a bare \"this\" or \"here\" means these spots.)",
+        "(Pointing at the running game, in world coordinates: {}. {find}\
+A bare \"this\" or \"here\" means these spots.)",
         spots.join("; ")
     )
 }

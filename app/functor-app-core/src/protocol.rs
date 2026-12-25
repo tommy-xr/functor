@@ -214,6 +214,12 @@ pub enum ClientMsg {
         item: usize,
         step: usize,
     },
+    /// Show the active project's file `path` at `line` (from 1): the code of
+    /// a spot pointed at.
+    ShowCode {
+        path: String,
+        line: u32,
+    },
     /// The user scrolled highlight `seq` (`AppState::highlight`) out of view.
     ClearHighlight {
         seq: u64,

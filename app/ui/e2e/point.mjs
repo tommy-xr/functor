@@ -1,10 +1,12 @@
 // Pointing at the game: Point holds it still, a click on the picture places a
 // numbered pin and a chip in the composer, and the message sent carries the
-// spot's world position. Removing the last pin, Esc or sending lets the game
+// spot's world position and the code that drew it, which Show code opens. A
+// 2D game's sprites can be pointed at too. Removing the last pin, Esc or sending lets the game
 // go on. Needs frames: FUNCTOR_APP_GPU=1 and FUNCTOR_BIN built from this
 // checkout.
 //
 // APP_UI_SHOTS=<dir> saves the pins and the sent message at both widths.
+import { readFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
 import { FUNCTOR, ROOT, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
 
@@ -66,7 +68,7 @@ async function point(browser, width, height) {
     await button.click();
     await paused();
     await click(0.5, 0.01);
-    await expect(banner).toHaveText("Nothing solid there. Click an object or a surface.");
+    await expect(banner).toHaveText("Nothing there. Click something the game draws.");
     await click(0.5, 0.9);
     await expect(pins).toHaveText(["1"]);
     await expect(chips).toHaveCount(1);
@@ -100,10 +102,13 @@ async function point(browser, width, height) {
     await button.click();
     await click(0.3, 0.9);
     await expect(pins).toHaveText(["1", "2"]);
+    // Named after what drew them.
+    await expect(chips).toContainText(["Cylinder in whiteShapes", "Plane in draw"]);
     await composer.fill("Move this over there");
     await shot(page, `point-pins-${width}`);
     await composer.press("Enter");
-    await expect(page.getByTestId("pointed")).toHaveText("Pointing at 2 spots in the game");
+    const pointed = page.getByTestId("pointed");
+    await expect(pointed).toHaveText("Pointing at1Cylinder in whiteShapes2Plane in draw");
     await expect(page.locator(".msg-user")).toContainText("Move this over there");
     await expect(chips).toHaveCount(0);
     await playing();
@@ -117,6 +122,18 @@ async function point(browser, width, height) {
     }
     // The ground faces up.
     expect(points[1].normal[1]).toBeGreaterThan(0.99);
+    const lines = readFileSync(`${ROOT}examples/primitives/game.fun`, "utf8").split("\n");
+    const line = (text) => lines.findIndex((l) => l.includes(text)) + 1;
+    expect(points.map((p) => `${p.code.file}:${p.code.line}`)).toEqual([`game.fun:${line("Scene.cylinder()")}`, `game.fun:${line("Scene.plane()")}`]);
+
+    // From the sent message, each spot its own line.
+    const mark = page.getByTestId("code-mark");
+    for (const [name, text] of [["Plane in draw", "Scene.plane()"], ["Cylinder in whiteShapes", "Scene.cylinder()"]]) {
+      await pointed.getByRole("button", { name }).click();
+      await expect(mark).toHaveAttribute("data-lines", `${line(text)}-${line(text)}`);
+      await expect(mark).toBeInViewport();
+    }
+    await shot(page, `point-code-${width}`);
     expect(errors).toEqual([]);
     console.log(`ok: pointing at ${width}×${height}`);
   } finally {
@@ -125,8 +142,35 @@ async function point(browser, width, height) {
   }
 }
 
+/** Pointing at a 2D game, and Show code from the composer. */
+async function sprites(browser) {
+  const server = await startServer(0, { dir: tempProject("examples/platformer"), gpu: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(server.url);
+    const button = page.getByRole("button", { name: "Point", exact: true });
+    await expect(button).toBeVisible({ timeout: 60_000 });
+    await button.click();
+    const box = await page.getByTestId("point-layer").boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId("chip-pin")).toContainText("Square in hill");
+    await page.getByLabel("Message the agent").fill("Snow on this hill");
+    await page.getByRole("button", { name: "Show code of spot 1" }).click();
+    await expect(page.getByTestId("code-mark")).toBeInViewport();
+    // The message being written is as it was.
+    await expect(page.getByTestId("chip-pin")).toHaveCount(1);
+    await expect(page.getByLabel("Message the agent")).toHaveValue("Snow on this hill");
+    await shot(page, "point-sprite-code");
+    console.log("ok: pointing at a sprite");
+  } finally {
+    await page.close();
+    await stopServer(server);
+  }
+}
+
 const browser = await chromium.launch();
 try {
+  await sprites(browser);
   await point(browser, 1440, 900);
   await point(browser, 700, 900);
 } finally {

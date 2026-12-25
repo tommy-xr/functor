@@ -2827,6 +2827,25 @@ blockquote {
   height: 12px;
 }
 
+.pointed {
+  flex-wrap: wrap;
+}
+
+.spot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.spot .link-button,
+.chip-pin .link-button {
+  font-size: inherit;
+}
+
+.chip-pin .link-button {
+  text-decoration: underline;
+}
+
 /* The agent's Markdown. */
 .md {
   display: flex;
