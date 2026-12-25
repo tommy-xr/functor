@@ -24,7 +24,7 @@ export class ProjectBridge {
   readonly iframe: HTMLIFrameElement;
   private readonly onReloading: () => void;
   private readonly onLive: () => void;
-  private readonly onResult: (ok: boolean, message: string) => void;
+  private readonly onResult: BridgeOptions["onResult"];
   private readonly debounceMs: number;
   private readonly errorGraceMs: number;
 
@@ -32,6 +32,8 @@ export class ProjectBridge {
   // Has a push already BOOTED the current document? The boot push is a load,
   // not a reload — the host's "loading…" stands until the player reports in.
   private booted = false;
+  // Has the current document's program ever run?
+  private ran = false;
   private files: ProjectFile[] | null = null; // latest full file set
   private pushTimer: ReturnType<typeof setTimeout> | undefined;
   private errorTimer: ReturnType<typeof setTimeout> | undefined;
@@ -80,6 +82,7 @@ export class ProjectBridge {
     clearTimeout(this.errorTimer);
     this.waiting = false;
     this.booted = false;
+    this.ran = false;
   }
 
   // Surface a hot-swap result — but hold errors back. A rejected edit keeps the
@@ -88,8 +91,9 @@ export class ProjectBridge {
   // Any success (the usual next keystroke that re-parses) clears it instantly.
   #deliverResult(ok: boolean, message: string): void {
     clearTimeout(this.errorTimer);
-    if (ok) {
-      this.onResult(true, message);
+    if (ok || !this.ran) {
+      // Nothing is running behind a failed BOOT, so that error can't wait.
+      this.onResult(ok, message, !ok);
     } else {
       this.onLive();
       this.errorTimer = setTimeout(() => this.onResult(false, message), this.errorGraceMs);
@@ -129,6 +133,7 @@ export class ProjectBridge {
     if (data.type === "functor-lang-project-waiting") {
       // The player is armed: flush the initial (or any held) project to boot it.
       this.waiting = true;
+      this.ran = false;
       if (this.files) this.#send();
     } else if (data.type === "functor-lang-preview-ready") {
       // Ignore a ready/result from the OUTGOING document — an iframe keeps its
@@ -138,8 +143,9 @@ export class ProjectBridge {
       // project-waiting handshake re-arms us. (Mirrors PlayerBridge's
       // previewReady guard.)
       if (!this.waiting) return;
-      // The boot push carries an id but the boot path sends no result — the
+      // The boot push carries an id but a good boot sends no result — the
       // ready signal is the boot's "ok". Later edits get result messages.
+      this.ran = true;
       this.onLive();
     } else if (data.type === "functor-lang-set-source-result") {
       if (!this.waiting) return;

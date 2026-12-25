@@ -102,7 +102,8 @@ export interface BridgeOptions {
   /** the player is ready with nothing pending (or, for a project, booted) */
   onLive: () => void;
   /** a hot-swap reply came back */
-  onResult: (ok: boolean, message: string) => void;
+  /** `failedLoad`: the program never ran. The runtime has already logged why. */
+  onResult: (ok: boolean, message: string, failedLoad?: boolean) => void;
   debounceMs?: number;
   errorGraceMs?: number;
   /** Aborting detaches the bridge's window listener (for disposable panes). */
