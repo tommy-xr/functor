@@ -44,9 +44,29 @@ function driver(page) {
   /** Starts from `name` and waits until the game is there. */
   const open = async (name) => {
     const before = app.state.session.id;
+    // What the game view shows on the way, each frame.
+    await page.evaluate(() => {
+      const seen = (window.arriving = []);
+      const look = () => {
+        const view = document.querySelector("[data-testid=game-view]");
+        const shows = (el) => el?.complete && el.naturalWidth > 0 && el.offsetWidth > 0;
+        seen.push({
+          picture: !!view && [...view.querySelectorAll("img")].some(shows),
+          says: [...(view?.querySelectorAll("[role=status], .game-message") ?? [])].filter((e) => !e.hidden).map((e) => e.textContent).join(),
+        });
+        window.arrivingRaf = requestAnimationFrame(look);
+      };
+      look();
+    });
     await pane.getByRole("button", { name: `Start from ${name}` }).click();
     await expect.poll(() => app.state.session.id).toBe(before + 1);
     await expect.poll(() => app.state.scenes.opening, { timeout: 60_000 }).toBe(null);
+    await expect(page.getByTestId("game-view").getByRole("status")).toHaveText("Paused");
+    await expect(page.locator(".game-scene")).toHaveCount(0);
+    await expect(page.getByTestId("game-view").locator("img"), "the game's own").toBeVisible();
+    const seen = await page.evaluate(() => (cancelAnimationFrame(window.arrivingRaf), window.arriving));
+    expect(seen.filter((f) => !f.picture).length, "frames with no picture").toBeLessThan(4);
+    expect(seen.map((f) => f.says).filter((s, i, all) => s && s !== all[i - 1])).toEqual(["Paused", "Getting to the scene…", "Paused"]);
     expect(app.state.session.status, app.state.session.status.reason).toMatchObject({ kind: "running" });
     return settled();
   };
@@ -134,6 +154,11 @@ async function run(browser, width, height) {
     await expect(cards).toHaveCount(2);
     await pane.getByRole("button", { name: "Delete Scene 2" }).click();
     await shot(page, `scenes-delete-${width}`);
+    // Escape answers the question, and leaves the view it is in.
+    await page.keyboard.press("Escape");
+    await expect(pane.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
+    await expect(cards).toHaveCount(2);
+    await pane.getByRole("button", { name: "Delete Scene 2" }).click();
     await pane.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toContainText("The far ledge");

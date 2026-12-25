@@ -256,6 +256,34 @@ pub fn seek_to_state_frame<G: GameProducer + ?Sized>(
     })
 }
 
+/// Have the next step let go of every key and mouse button the game still
+/// thinks is down but isn't. A shell calls this before the first step after a
+/// pause, seek or rewind: a key let go while paused, or held only in the frame
+/// play resumes from, never sent its release.
+///
+/// `unseen` are the keys down whose press the game was not sent (pressed while
+/// paused). Returns those it already believes in, for the shell to count as
+/// held: holding W again carries on the walk.
+pub fn release_stale_input<G: GameProducer + ?Sized>(
+    game: &mut G,
+    held_keys: &std::collections::BTreeSet<crate::Key>,
+    held_buttons: crate::MouseButtons,
+    unseen: &std::collections::BTreeSet<crate::Key>,
+) -> Vec<crate::Key> {
+    let told = game.held_input();
+    let stale = told.held_keys.into_iter().filter(|key| !held_keys.contains(key));
+    let (again, released): (Vec<_>, Vec<_>) = stale.partition(|key| unseen.contains(key));
+    let keys = released
+        .into_iter()
+        .map(|key| crate::RecordedInput::Key { code: key as i32, is_down: false });
+    let buttons = crate::MouseButton::ALL
+        .into_iter()
+        .filter(|b| told.mouse.buttons.is_down(*b) && !held_buttons.is_down(*b))
+        .map(|b| crate::RecordedInput::MouseButton { button: b as i32, is_down: false });
+    game.set_releases(keys.chain(buttons).collect());
+    again
+}
+
 /// `GET /state`'s `clock`: `paused` and `paused_by` from the shell's clock,
 /// the rest from the producer's recorder, numbered as
 /// [`GameProducer::state_frame`].
@@ -567,6 +595,15 @@ pub trait GameProducer {
     fn scene_program_revision(&self) -> u64 {
         0
     }
+
+    /// The keys and mouse buttons the game was last told are down, at the
+    /// frame the scene sits on. See [`release_stale_input`].
+    fn held_input(&self) -> crate::InputSnapshot {
+        crate::InputSnapshot::default()
+    }
+
+    /// Deliver these releases at the start of the next step that plays.
+    fn set_releases(&mut self, _releases: Vec<crate::RecordedInput>) {}
 
     /// The recorded `tts` of the frame the scene currently sits on (the scrubbed
     /// frame while dragging, else the newest recorded frame). Shells read this to

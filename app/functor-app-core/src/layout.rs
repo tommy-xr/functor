@@ -336,6 +336,9 @@ pub enum LayoutOp {
     Restore,
     /// Closes every tab the agent opened ([`AgentLayout::tabs`]).
     CloseAgentTabs,
+    /// Keeps the views as the agent arranged them: nothing to restore, and
+    /// its tabs are the user's.
+    KeepAgentViews,
     /// "Let the agent arrange views" on or off.
     AgentArranges {
         on: bool,
@@ -468,8 +471,15 @@ impl Layout {
                 if self.home && view == View::Game {
                     return Ok(false);
                 }
-                if target == Target::Side && self.find(&view).is_none() {
+                let found = self.find(&view).map(|(pane, _)| pane);
+                let popped_out = found.is_some_and(|pane| !self.in_main(pane));
+                if target == Target::Side && self.home && !popped_out {
                     self.leave_home();
+                    // Beside the game, so not from behind it in its own pane.
+                    if found.is_some() && found == self.focus {
+                        let to = self.side_pane(false).expect("a side pane unless stacked");
+                        self.move_view(&view, to, usize::MAX);
+                    }
                 }
                 self.open(view.clone(), target);
                 // One in a window of its own leaves the main window as it is.
@@ -538,6 +548,11 @@ impl Layout {
                     self.agent.tabs.clear();
                     self.agent.restore_run = None;
                 }
+            }
+            LayoutOp::KeepAgentViews => {
+                self.agent.restore = None;
+                self.agent.restore_run = None;
+                self.agent.tabs.clear();
             }
             LayoutOp::CloseAgentTabs => {
                 for view in std::mem::take(&mut self.agent.tabs) {
@@ -860,6 +875,14 @@ impl Layout {
         }
         self.focus = focus.or(self.focus);
         self.home = true;
+    }
+
+    /// Whether the game is all the main window shows: in front of the other
+    /// views, or with none open.
+    pub fn game_fills(&self) -> bool {
+        let panes = self.panes();
+        let alone = matches!(panes[..], [Pane { tabs, .. }] if tabs[..] == [View::Game]);
+        self.game.placement == Placement::Pane && (self.home || alone)
     }
 
     /// The panes come forward with the game still in sight, for what opens
@@ -2272,6 +2295,20 @@ mod tests {
     }
 
     #[test]
+    fn keeping_the_agents_views_leaves_the_layout_and_nothing_to_restore() {
+        let mut l = layout(pane(1, &[file("a.fun")], 0), 1);
+        agent(&mut l, file("b.fun"), false);
+        let shown = crate::print_layout(&l);
+        assert!(apply(&mut l, LayoutOp::KeepAgentViews));
+        assert_eq!(crate::print_layout(&l), shown);
+        assert_eq!(l.agent, AgentLayout::default());
+        // The run's next change can be restored to what was kept.
+        let kept = l.clone();
+        agent(&mut l, file("c.fun"), false);
+        assert_eq!(l.agent.restore.as_deref(), Some(&kept));
+    }
+
+    #[test]
     fn close_agent_tabs_closes_only_the_agents() {
         let mut l = layout(
             split(
@@ -2512,6 +2549,19 @@ mod tests {
         assert_eq!(serde_json::from_str::<Layout>(&json).unwrap(), l);
         assert!(apply(&mut l, LayoutOp::ShowPanes));
         assert_eq!(l, behind());
+    }
+
+    #[test]
+    fn a_view_opened_to_the_side_from_home_leaves_the_game_in_sight() {
+        // From the game's own pane, another pane, or not open yet.
+        for name in ["a.fun", "b.fun", "c.fun"] {
+            let mut l = behind();
+            apply(&mut l, LayoutOp::Home);
+            assert!(apply(&mut l, open(file(name), Target::Side)));
+            let shown: Vec<_> = l.panes().iter().map(|p| p.tabs[p.active].clone()).collect();
+            assert!(!l.home);
+            assert_eq!(shown, [View::Game, file(name)]);
+        }
     }
 
     #[test]

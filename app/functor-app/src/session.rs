@@ -94,6 +94,8 @@ pub struct Driver {
     watch: Option<AbortOnDrop>,
     /// Takes tasks' path evidence.
     evidence: crate::evidence::Worker,
+    /// The change being played against the code before it.
+    compare: Option<crate::compare::Comparison>,
     /// Games being stopped on headsets, by tunnel, until one answers.
     unloads: HashMap<String, JoinHandle<()>>,
     /// Where speech goes, when a model can say (D29).
@@ -178,6 +180,7 @@ impl Driver {
                 home.clone(),
             ),
             evidence: crate::evidence::Worker::new(cli.clone(), home.clone(), events.clone()),
+            compare: None,
             cli,
             events,
             live: None,
@@ -441,7 +444,10 @@ impl Driver {
                     .open(self.home.join("voice.log"));
                 let _ = log.and_then(|mut f| writeln!(f, "{line}"));
             }
-            Command::StartRun(spec) => self.runs.start(*spec),
+            Command::StartRun(spec) => {
+                let recorder = self.live.as_ref().and_then(|l| l.recorder.as_ref());
+                self.runs.start(*spec, recorder.map(Recorder::input));
+            }
             Command::StopRun { task, run } => self.runs.stop(task, run).await,
             Command::StartReview(spec) => self.runs.start_review(*spec),
             Command::StopReview { task, run } => self.runs.stop_review(task, run),
@@ -521,6 +527,35 @@ impl Driver {
                     let _ = self.events.send(Event::Evidence { task, tree, state });
                 }
             },
+            Command::StartCompare {
+                id,
+                task,
+                dir,
+                project,
+                baseline,
+                tree,
+                surface,
+            } => {
+                self.compare = self.git.clone().map(|git| {
+                    let job = crate::evidence::Job {
+                        task,
+                        git,
+                        dir,
+                        project,
+                        baseline,
+                        tree,
+                        surface,
+                    };
+                    let events = self.events.clone();
+                    crate::compare::Comparison::start(id, job, self.cli.clone(), self.home.clone(), events)
+                });
+            }
+            Command::StopCompare => self.compare = None,
+            Command::Compare { call } => {
+                if let Some(compare) = &self.compare {
+                    compare.call(call);
+                }
+            }
             Command::DropEvidence { files } => {
                 let dir = crate::store::evidence_dir(&self.home);
                 for file in files.iter().filter(|f| crate::evidence::is_name(f)) {
@@ -1184,7 +1219,7 @@ pub(crate) async fn poll_state(debug_url: &str) -> Result<Polled, String> {
     parse_state(&body)
 }
 
-fn parse_state(body: &str) -> Result<Polled, String> {
+pub(crate) fn parse_state(body: &str) -> Result<Polled, String> {
     let state: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("GET /state: {e}"))?;
     let frame = state["frame"]

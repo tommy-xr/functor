@@ -53,7 +53,9 @@ const PAGES = [
   "manual/index.html",
   "manual/app/index.html",
   "demo-editor.html",
+  "demo-hero.html",
   "styles.css",
+  "landing.css",
 ];
 
 // Favicons, generated from docs/media/functor-icon.svg by `npm run generate:icons`
@@ -343,7 +345,7 @@ await esbuild.build({
     `${site}src/demo-editor.ts`,
     `${site}src/docs.ts`,
     `${site}src/api-docs.ts`,
-    `${site}src/features.ts`,
+    `${site}src/landing.ts`,
   ],
 });
 
@@ -448,16 +450,16 @@ for (const [name, entry, htmlName] of editorBuilds) {
 // entry whose weight is deferred: src/hero.ts is a ~170-byte eager loader that
 // dynamic-imports src/hero-app.ts, and esbuild only emits that as its own
 // output file when `splitting` is enabled (otherwise it inlines the imported
-// module back into the entry and the landing page pays for it up front again).
+// module back into the entry).
 //
-// A separate call from the editor builds keeps the landing island independent;
+// A separate call from the editor builds keeps this island independent;
 // `chunkNames` is namespaced for the same reason — every split build shares an
 // outdir, so their chunks must not be able to collide.
 //
 // The chunk name is deliberately UNHASHED, like every other output here. A
 // hash would make the (unhashed, therefore cacheable-stale) hero.js point at a
 // filename that no longer exists after a redeploy — a 404 instead of merely
-// old-but-working code — and index.html could not name it in a static
+// old-but-working code — and demo-hero.html could not name it in a static
 // modulepreload. `...bundle` goes FIRST in both calls so a key added to the
 // shared options can never silently override the hero's splitting settings.
 const heroBuild = await esbuild.build({
@@ -476,8 +478,8 @@ if (Object.keys(heroBuild.metafile.inputs).some((input) => input.includes(VIM_AD
   process.exit(1);
 }
 
-// The landing page preloads the deferred island so the tiny loader shell adds
+// demo-hero.html preloads the deferred island so the tiny loader shell adds
 // no serial discovery hop before the editor payload.
-await assertPreloaded(heroBuild, "index.html", "hero.js", ["hero-hero-app.js"]);
+await assertPreloaded(heroBuild, "demo-hero.html", "hero.js", ["hero-hero-app.js"]);
 
 console.log(`site built at ${dist}`);

@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 /// whenever the app starts using something new from the CLI (a flag, a
 /// subcommand, an output it reads). 1: `run native --paused`/`--hidden`,
 /// `run vr --device-url`, `mcp --http`/`--review`/`--app-url`,
-/// `init --list --json` and `run native --replay-input`.
-pub const APP_PROTOCOL: u32 = 1;
+/// `init --list --json` and `run native --replay-input`. 2: `run native
+/// --offline`.
+pub const APP_PROTOCOL: u32 = 2;
 
 /// `functor app-compat`'s answer: one JSON line the app checks before its
 /// first use of this CLI.

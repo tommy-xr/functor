@@ -403,13 +403,18 @@ fn overlay_owns_primary_press(
 /// shown: the overlay passes sample one pointer state per frame, so a left edge
 /// waits until they've seen the move or edge before it (routing at the new
 /// position, and `move A; down; up; move B` clicks at A). Moves after moves stream.
+/// A `/time` command waits for an edge too: a click on the overlay's own Step or
+/// Pause acts first, so `up; cancel` ends cancelled.
 fn waits_for_overlay_pass(
     req: &debug_server::DebugRequest,
     pointer_moved: bool,
     primary_edged: bool,
     overlay_shown: bool,
 ) -> bool {
-    use debug_server::{DebugRequest::Input, InputCommand};
+    use debug_server::{
+        DebugRequest::{Input, Time},
+        InputCommand,
+    };
     overlay_shown
         && match req {
             Input(InputCommand::MouseButton { button, .. }, _) => {
@@ -417,7 +422,7 @@ fn waits_for_overlay_pass(
                     && functor_runtime_common::MouseButton::from_name(button)
                         == Some(functor_runtime_common::MouseButton::Left)
             }
-            Input(InputCommand::MouseMove { .. }, _) => primary_edged,
+            Input(InputCommand::MouseMove { .. }, _) | Time(..) => primary_edged,
             _ => false,
         }
 }
@@ -502,6 +507,19 @@ fn apply_window_mouse_button_edge(
             sim.mouse_button(button as i32, false);
         }
     }
+}
+
+/// [`functor_runtime_common::protocol::release_stale_input`], where the game runs.
+fn release_stale_input(
+    sim: &mut SimDriver,
+    held_keys: &mut BTreeSet<InputKey>,
+    held_buttons: MouseButtons,
+    unseen_keys: &BTreeSet<InputKey>,
+) {
+    let (held, unseen) = (held_keys.clone(), unseen_keys.clone());
+    held_keys.extend(sim.call(move |g| {
+        functor_runtime_common::protocol::release_stale_input(g, &held, held_buttons, &unseen)
+    }));
 }
 
 fn refresh_fixed_input_levels(
@@ -995,6 +1013,11 @@ pub struct Args {
     #[arg(long, value_enum, default_value_t = NetTransportArg::Sockets)]
     net_transport: NetTransportArg,
 
+    /// Fail the game's `Effect.httpGet`/`httpPost` requests without sending
+    /// them, as a replay must: the run it repeats sent them already.
+    #[arg(long)]
+    offline: bool,
+
     /// Write a PNG of the rendered frame to this path, then exit. The capture
     /// happens on the first frame after --capture-time seconds of wall-clock
     /// time, so assets have a chance to load. Implies --hidden.
@@ -1400,19 +1423,23 @@ fn record_haptics(snapshot: &SimSnapshot) {
 /// commands ([`FrameRequest::conn_commands`] is false): they stay in the shared
 /// queue until the debug server's `GET /net/outbound` takes them, so no socket
 /// is ever opened. The HTTP half is untouched either way: `Effect.http` is not
-/// connection traffic and has no coordinator to route it.
+/// connection traffic and has no coordinator to route it. Without a client
+/// (`--offline`) each request fails unsent.
 fn dispatch_net_ws(
     snapshot: &mut SimSnapshot,
     net_tx: &std::sync::mpsc::Sender<net_dispatch::NetResult>,
-    http_client: &reqwest::Client,
+    http_client: Option<&reqwest::Client>,
     ws_manager: &mut ws_host::WsManager,
 ) {
     for cmd in std::mem::take(&mut snapshot.net_commands) {
         functor_runtime_common::net::note_http_issued();
         let tx = net_tx.clone();
-        let client = http_client.clone();
+        let client = http_client.cloned();
         tokio::spawn(async move {
-            let result = net_dispatch::perform_http(&client, cmd).await;
+            let result = match client {
+                Some(client) => net_dispatch::perform_http(&client, cmd).await,
+                None => net_dispatch::refuse_http(cmd),
+            };
             // The same counted hand-off `ws_host` uses: an HTTP
             // response is inbound network work like any other.
             functor_runtime_common::net::send_inbound(&tx, result);
@@ -2027,6 +2054,7 @@ fn run_headless(
     script_dt: f32,
     display_hz: Option<f32>,
     net_transport: NetTransportArg,
+    offline: bool,
     sim_thread: String,
     // `/state.pointer`: the game's mouse is captured by its policy.
     mouse_capture: bool,
@@ -2125,6 +2153,10 @@ fn run_headless(
                     events,
                 );
             }
+            // A script says itself what is held.
+            if sub.dts > 0.0 && input_script.is_none() && clock.take_input_stale() {
+                release_stale_input(&mut sim, &mut held_keys, held_buttons, &BTreeSet::new());
+            }
             if caps.samples_input {
                 let snapshot = desktop_input_snapshot(
                     &held_keys,
@@ -2165,7 +2197,8 @@ fn run_headless(
             .expect("an inline frame always yields a snapshot");
         clock.pause_on_invariant(snapshot.invariant_failures);
         scene_context.queue_terrain_requests(std::mem::take(&mut snapshot.terrain_requests));
-        dispatch_net_ws(&mut snapshot, &net_tx, &http_client, &mut ws_manager);
+        let client = (!offline).then_some(&http_client);
+        dispatch_net_ws(&mut snapshot, &net_tx, client, &mut ws_manager);
         mic.dispatch(&mut snapshot);
         for cmd in &snapshot.audio_commands {
             functor_runtime_common::audio::record_one_shot(cmd, false);
@@ -2443,6 +2476,7 @@ sockets)."
             args.script_dt,
             args.display_hz,
             args.net_transport,
+            args.offline,
             sim_thread,
             args.mouse_capture && args.cursor == CursorPolicyArg::Captured,
         );
@@ -2669,6 +2703,8 @@ Escape releases while captured"
         // GLFW event stream and the debug server's POST /input. Generic and
         // serializable, unlike the game model (which is Debug text only).
         let mut held_keys: BTreeSet<InputKey> = BTreeSet::new();
+        // Down, but pressed while paused: the game was not sent the press.
+        let mut unseen_keys: BTreeSet<InputKey> = BTreeSet::new();
         // Held mouse buttons — the level complement of the `mouseButton`
         // edges, sampled into `Input.snapshot.mouse.buttons`.
         let mut held_buttons = MouseButtons::default();
@@ -3372,6 +3408,7 @@ Escape again to quit"
                         // pre-existing passthrough, but not while a field is
                         // focused.
                         let was_held = held_keys.remove(&k);
+                        unseen_keys.remove(&k);
                         if !ignore_user_input
                             && (was_held
                                 || (k == InputKey::Unknown
@@ -3509,6 +3546,7 @@ Escape again to quit"
                         );
                         last_detached_cursor = None;
                         debug_held_keys.clear();
+                        unseen_keys.clear();
                         escape_armed = false;
                         // A button held at focus-loss may never get its release
                         // (alt-tab), which would leave egui holding a stuck
@@ -3558,6 +3596,9 @@ Escape again to quit"
                     // so resuming doesn't deliver it all as one jump.
                     glfw::WindowEvent::CursorPos(x, y) if cursor_captured && ignore_user_input => {
                         captured_pointer.capture((x, y));
+                    }
+                    glfw::WindowEvent::Key(key, _, Action::Press, _) if clock.is_paused() => {
+                        unseen_keys.insert(map_key(key));
                     }
                     _ if ignore_user_input => {}
                     // While a webview field is focused, key presses drive the
@@ -3690,6 +3731,7 @@ Escape again to quit"
                 // A replayed step must end at its recorded clock, or the
                 // run it shows is not the recorded one.
                 let mut recorded = None;
+                let mut driven = input_script.is_some();
                 if let Some(replay) = replay_input.as_mut().filter(|_| sub.dts > 0.0) {
                     if let Some((tts, events, sampled)) = replay.steps.get(replay.next) {
                         if sub.tts != *tts {
@@ -3710,10 +3752,15 @@ Escape again to quit"
                             events,
                         );
                         recorded = sampled.clone();
+                        driven = true;
                         replay.next += 1;
                     } else {
                         replay.past = true;
                     }
+                }
+                // A script or a recording says itself what is held.
+                if sub.dts > 0.0 && !driven && clock.take_input_stale() {
+                    release_stale_input(&mut sim, &mut held_keys, held_buttons, &unseen_keys);
                 }
                 if caps.samples_input || sim.is_threaded() {
                     // As recorded, whatever this window's size or gamepad.
@@ -3796,7 +3843,8 @@ Escape again to quit"
                 scene_context.queue_terrain_requests(std::mem::take(&mut fresh.terrain_requests));
                 // Perform the HTTP + WebSocket commands this frame's tick queued
                 // (shared with the headless loop).
-                dispatch_net_ws(&mut fresh, &net_tx, &http_client, &mut ws_manager);
+                let client = (!args.offline).then_some(&http_client);
+                dispatch_net_ws(&mut fresh, &net_tx, client, &mut ws_manager);
                 mic.dispatch(&mut fresh);
                 audio_commands = std::mem::take(&mut fresh.audio_commands);
                 record_haptics(&fresh);
@@ -5252,6 +5300,16 @@ mod tests {
             "moves stream through"
         );
         assert!(!waits_for_overlay_pass(&move_, false, true, false));
+        let time = debug_server::DebugRequest::Time(
+            serde_json::from_str(r#"{"type":"cancel"}"#).unwrap(),
+            std::sync::mpsc::channel().0,
+        );
+        assert!(
+            waits_for_overlay_pass(&time, false, true, true),
+            "a click on the overlay's Step acts before the command after it"
+        );
+        assert!(!waits_for_overlay_pass(&time, true, false, true));
+        assert!(!waits_for_overlay_pass(&time, false, true, false));
     }
 
     #[test]

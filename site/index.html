@@ -7,429 +7,273 @@
     <link rel="icon" href="favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <title>functor — a functional toolkit for games</title>
+    <title>Functor: game development from an alternate timeline</title>
     <meta
       name="description"
-      content="Write games as pure functions in Functor Lang — a tiny, interpreted, F#-inspired game language that the Rust runtime runs live on native + WebAssembly, with state-preserving hot-reload and no compile step."
+      content="A free, open-source game engine. Point at something in your running game and say what should change; an agent edits the code while you keep playing. Rewind, look ahead, keep it or undo it."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=JetBrains+Mono:ital,wght@0,400;0,600;1,400&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600&family=JetBrains+Mono:wght@400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="landing.css" />
   </head>
-  <body class="landing-page">
-    <!-- Backdrop: a slow cyan/violet/pink aurora wash. Purely decorative. -->
-    <div class="site-backdrop" aria-hidden="true"></div>
-
+  <body>
     <!--@header-->
     <!--/@header-->
 
-    <!-- The demo card IS the platformer in examples/platformer, interpreted live by
-         the wasm runtime. The landing island records its jump.script behind
-         the loader, then parks immediately before takeoff. -->
-    <section class="hero">
-      <div class="hero-copy">
-        <h1 class="hero-title">FUNCTOR</h1>
-        <p class="hero-tagline">Game development from an alternate timeline.</p>
-        <p class="hero-sub">
-          A free, open-source game engine. Write a game as a few pure functions, or describe a
-          change and watch an agent make it while the game runs.
-        </p>
-        <div class="hero-actions">
-          <a class="button-primary" href="sandbox.html">▶ Open the sandbox</a>
-          <a class="button-pink" href="manual/">Get started</a>
-          <a class="hero-more" href="#app">See the desktop app ↓</a>
+    <main>
+      <!-- The game is examples/neon-run, interpreted live by the wasm runtime. The
+           requests are prepared (src/landing.ts); the edits they make are real. -->
+      <section class="hero" id="hero">
+        <div class="intro">
+          <h1>Game development from an alternate timeline.</h1>
+          <p>
+            Functor is a <b>free</b>, <b>open source</b> toolkit for making games. Point at
+            something and an agent changes it while you play.
+          </p>
         </div>
-      </div>
-      <div class="hero-demo">
-        <div class="hero-card">
-          <!-- The boot loader. Static markup on purpose: it paints on the first
-               frame, long before the editor bundle and the wasm runtime arrive.
-               src/hero.ts dismisses it (`.is-done`); the rest is styles.css. -->
-          <div class="fn-boot" data-fn-boot>
-            <svg class="fn-boot-defs" aria-hidden="true">
-              <symbol id="fn-boot-mark" viewBox="366 163 385 690">
-                <path d="M382 341 545 179H735L615 300H548L382 466Z" />
-                <path d="M382 493 497 380V748L382 837Z" />
-                <path d="M518 426H693L597 522H518Z" />
-              </symbol>
-            </svg>
-            <div class="fn-boot-word" aria-hidden="true">FUNCTOR</div>
-            <div class="fn-boot-stage" aria-hidden="true">
-              <div class="fn-boot-spin">
-            <span class="fn-boot-slice" style="--i:0"><svg><use href="#fn-boot-mark" /></svg></span>
-            <span class="fn-boot-slice" style="--i:1"><svg><use href="#fn-boot-mark" /></svg></span>
-            <span class="fn-boot-slice" style="--i:2"><svg><use href="#fn-boot-mark" /></svg></span>
-            <span class="fn-boot-slice" style="--i:3"><svg><use href="#fn-boot-mark" /></svg></span>
-            <span class="fn-boot-slice" style="--i:4"><svg><use href="#fn-boot-mark" /></svg></span>
-            <span class="fn-boot-slice" style="--i:5"><svg><use href="#fn-boot-mark" /></svg></span>
-            <span class="fn-boot-slice" style="--i:6"><svg><use href="#fn-boot-mark" /></svg></span>
-            <span class="fn-boot-slice" style="--i:7"><svg><use href="#fn-boot-mark" /></svg></span>
-            <span class="fn-boot-slice" style="--i:8"><svg><use href="#fn-boot-mark" /></svg></span>
+        <div class="stage" id="stage">
+          <div class="box" id="box">
+            <div class="game" id="game">
+              <img
+                src="media/landing/poster.jpg"
+                alt="The Functor F falling into the gap in a neon track, where the floor sinks away"
+              />
+              <div class="point" id="point" hidden>
+                <button class="target" id="target" aria-label="The edge of the gap"></button>
               </div>
+              <i class="pin" id="pin" hidden></i>
             </div>
-            <p class="fn-boot-label" role="status">loading<span class="fn-boot-dots"></span></p>
+            <div class="time" id="time" role="group" aria-label="Time"></div>
           </div>
-          <iframe
-            class="hero-scene"
-            src="player.html?game=examples%2Fplatformer.fun&amp;file=examples%2Fplatformer.fun&amp;file=examples%2Fassets.fun&amp;touch=passive"
-            title="live platformer with time-travel extrapolation rendered by functor"
-            allow="pointer-lock"
-          ></iframe>
-          <!-- The landing island mounts a real excerpt of the running game here. -->
-          <div
-            id="hero-editor"
-            class="hero-editor"
-            aria-label="Live excerpt from examples/platformer/game.fun"
-            hidden
-          >
-            <div class="hero-editor-heading">
-              <span class="hero-editor-label">
-                <span class="hero-status" data-hero-status></span>
-                Live excerpt
-              </span>
-              <a
-                class="hero-editor-source"
-                href="sandbox.html?example=platformer"
-                title="Open in the sandbox"
-                ><code>examples/platformer/game.fun</code></a
-              >
-            </div>
-            <div class="hero-editor-code" data-hero-editor></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="loop" id="app">
-      <h2 class="loop-title">Direct the game.<br />Watch it change.</h2>
-      <p class="lede">
-        Run <code>functor</code> in a project and it opens a workbench with your game on one side
-        and a coding agent on the other. The agent can see the running game: its state, its
-        frames, its inputs. So you can talk about what is on screen.
-      </p>
-
-      <div class="feature-media loop-media">
-        <picture>
-          <source media="(prefers-reduced-motion: reduce)" srcset="media/app-loop.png" />
-          <img src="media/app-loop.gif" alt="The desktop app on the platformer: the hero's jump falls into the gap, the game is paused and dragged back to before the run, and its predicted path falls into the gap; a request is typed, the agent edits jumpVelocity in game.fun, the paused game reloads and the predicted path now clears the gap; played again, the jump clears it, and the change is kept" loading="lazy" />
-        </picture>
-      </div>
-
-      <ol class="loop-steps">
-        <li>
-          <h3>Describe it</h3>
-          <p>
-            Say what should change, in plain words.
-            <q>The jump falls short. Make it clear the gap.</q>
-          </p>
-        </li>
-        <li>
-          <h3>The agent edits</h3>
-          <p>
-            It reads the live game state and changes the code. It can press keys, step frames
-            and capture the picture to check.
-          </p>
-        </li>
-        <li>
-          <h3>The game reloads</h3>
-          <p>
-            The running game picks up the new code in place. No rebuild, no restart, and your
-            state survives. Paused, it draws where the game goes next under the new code.
-          </p>
-        </li>
-        <li>
-          <h3>Scrub to check</h3>
-          <p>
-            Pause, step a frame at a time, or drag back along the timeline and watch the moment
-            again.
-          </p>
-        </li>
-        <li>
-          <h3>Keep or revert</h3>
-          <p>
-            Read the diff, then keep the change or revert it. Each task is one change you can
-            undo.
-          </p>
-        </li>
-      </ol>
-
-      <p class="status-line">
-        The app is a preview, on macOS first, and is not in the prebuilt download yet. To try it
-        today, build it from source: <code>npm run build</code>,
-        then <code>./target/release/functor -d &lt;project&gt;</code>.
-        <a href="manual/app/">Read the manual page.</a>
-      </p>
-    </section>
-
-    <div class="feature-rows">
-      <div class="feature-band">
-        <article class="feature-row feature-row-stack">
-          <div class="feature-media">
-            <picture>
-              <source media="(prefers-reduced-motion: reduce)" srcset="media/app-review.png" />
-              <img src="media/app-review.gif" alt="After a run, the walkthrough card steps through the changed line of game.fun, opened beside the game, then the diff, then the game, and Keep change is clicked" loading="lazy" />
-            </picture>
-          </div>
-          <div class="feature-body">
-            <h3>It shows its work</h3>
-            <p>
-              When a run ends, the agent can open the lines it changed beside your work and step
-              you through them. It never moves your cursor or closes your tabs, and one click
-              puts your layout back.
+          <div class="talk" id="talk">
+            <div class="seat" id="seat" hidden><b>Gyro</b><span id="doing"></span></div>
+            <div class="log" id="log" role="log" aria-label="Conversation"></div>
+            <div class="composer" id="composer" tabindex="-1" aria-live="polite"></div>
+            <p class="fine">
+              Scripted replies, live game. <a id="more" href="sandbox.html?example=neon-run">Do more in the sandbox</a>
             </p>
           </div>
-        </article>
-      </div>
-
-      <div class="feature-band">
-        <article class="feature-row">
-          <div class="feature-media">
-            <picture>
-              <source media="(prefers-reduced-motion: reduce)" srcset="media/app-transport.png" />
-              <img src="media/app-transport.gif" alt="The game pane's transport bar: the game is paused mid-jump, walked back and forward a frame at a time, dragged back along the rail past its key marks to before the run, and resumed" loading="lazy" />
-            </picture>
+          <div class="code" id="code">
+            <header>
+              <span>game.fun</span>
+              <button id="reset" hidden>Reset</button>
+              <span id="status" role="status"></span>
+            </header>
+            <div class="editor" id="editor"></div>
+            <p class="oops" id="oops" role="alert" hidden></p>
           </div>
-          <div class="feature-body">
-            <h3>Rewind before you decide</h3>
+          <div class="visitor" id="visitor" aria-hidden="true" inert></div>
+          <svg class="beam" id="beam" aria-hidden="true" hidden><line /></svg>
+        </div>
+      </section>
+      <nav class="next" aria-label="On this page">
+        <a href="#how">How it works</a>
+        <a href="#app">The desktop app</a>
+        <a href="#games">Games to play</a>
+        <a href="#language">The language</a>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+      </nav>
+
+      <section class="part wrap" id="how">
+        <h2>Say it, watch it, check it</h2>
+        <div class="loop">
+          <ol id="steps">
+            <li class="on">
+              <button aria-expanded="true">
+                <strong>Point</strong>
+                <span>Pick the thing you mean. The pin tells the agent the exact spot, so you don't have to describe it.</span>
+              </button>
+            </li>
+            <li class="agent">
+              <button aria-expanded="false">
+                <strong>Watch it change</strong>
+                <span>The agent edits your code and the running game picks it up where it was. Nothing restarts.</span>
+              </button>
+            </li>
+            <li>
+              <button aria-expanded="false">
+                <strong>Go back</strong>
+                <span>Drag the slider to just before the jump. The F is where it was at that moment.</span>
+              </button>
+            </li>
+            <li class="agent">
+              <button aria-expanded="false">
+                <strong>Look ahead</strong>
+                <span>The path is drawn into the picture. You can see the jump works before the F gets there.</span>
+              </button>
+            </li>
+            <li>
+              <button aria-expanded="false">
+                <strong>Keep it or undo</strong>
+                <span>Read what changed if you want to, then keep it or put it back.</span>
+              </button>
+            </li>
+          </ol>
+          <div class="stills" id="stills">
+            <div class="on">
+              <img src="media/landing/fall.jpg" alt="The F falling into the gap, with a pin on the edge of the track" width="1440" height="900" loading="lazy" />
+              <i class="pin"></i>
+              <p class="glass">“Put a ramp here.”</p>
+            </div>
+            <div>
+              <img src="media/landing/build.jpg" alt="The outline of a ramp at the edge of the gap" width="1440" height="900" loading="lazy" />
+              <p class="glass"><code>let ramps = [{ at: -3.2, run: 1.8, rise: 1.2 }]</code></p>
+            </div>
+            <div>
+              <img src="media/landing/back.jpg" alt="The F back on the track, just before the ramp" width="1440" height="900" loading="lazy" />
+              <p class="glass">1.5 seconds ago.</p>
+            </div>
+            <div>
+              <img src="media/landing/ahead.jpg" alt="The F's predicted path going up the ramp and over the gap" width="1440" height="900" loading="lazy" />
+              <p class="glass">It lands on the far side.</p>
+            </div>
+            <div>
+              <img src="media/landing/kept.jpg" alt="The F in the air above the gap" width="1440" height="900" loading="lazy" />
+              <p class="glass">Kept.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="crew">
+        <div class="game" id="gyro-stage">
+          <img src="media/landing/gyro.jpg" alt="Gyro, a gyroscope of chrome rings with an eye at its centre" loading="lazy" />
+        </div>
+        <div class="copy">
+          <h2>This is Gyro</h2>
+          <p>
+            On this page, Gyro stands for the coding agent working on your game. You can tell how
+            it's going from its light.
+          </p>
+          <button class="btn line" id="gyro-run">Run Gyro here</button>
+        </div>
+        <div class="moods" id="moods" role="group" aria-label="Gyro's moods">
+          <button aria-pressed="true">Listening<span>You asked for something and it's having a look.</span></button>
+          <button aria-pressed="false">Working<span>Rings lined up, eye narrowed. It's changing the code.</span></button>
+          <button aria-pressed="false">Pleased<span>It's done, and waiting for you to keep it or undo it.</span></button>
+          <button class="need" aria-pressed="false">Needs you<span>It has a question. The light turns amber until you answer.</span></button>
+          <button class="stuck" aria-pressed="false">Stuck<span>Something failed. It says what, and stops.</span></button>
+        </div>
+      </section>
+
+      <section class="part wrap" id="app">
+        <h2>The desktop app puts your game first</h2>
+        <p class="big">
+          Your project fills the window. The files, the conversation and the time slider float over
+          it, and leave when you play.
+        </p>
+        <img
+          class="shot"
+          src="media/landing/app.png"
+          width="1440"
+          height="900"
+          alt="The Functor app: a platformer fills the window, paused in mid-jump, with its recorded path drawn into the picture"
+          loading="lazy"
+        />
+        <div class="facts">
+          <div>
+            <h3>Bring your own agent</h3>
             <p>
-              The transport bar under the game works like the web player's. Marks on the rail
-              show where you pressed a key and where the code reloaded, so the moment you care
-              about is easy to find again.
+              Claude Code or Codex, with the settings you already use. It can play the game, read
+              its state and look at the picture.
             </p>
           </div>
-        </article>
-      </div>
-    </div>
+          <div>
+            <h3>Keep it or put it back</h3>
+            <p>Each task is one change, with a summary and the lines that changed.</p>
+          </div>
+          <div>
+            <h3>Your files stay yours</h3>
+            <p>A project is a folder of text files. Edit them in any editor.</p>
+          </div>
+        </div>
+        <div class="note">
+          <span>A preview for macOS, built from source for now.</span>
+          <a class="btn line" href="manual/app/#install">How to build it</a>
+          <span>Or let any agent drive a game: <code>functor mcp</code></span>
+        </div>
+      </section>
 
-    <ul class="also">
-      <li>
-        <b>Bring your own agent</b>
-        Claude Code or Codex, running with the settings you already use in the terminal.
-      </li>
-      <li>
-        <b>A task is a conversation</b>
-        Requests are listed as waiting on you, in progress or ready for review. A change waits
-        there until you keep or revert it.
-      </li>
-      <li>
-        <b>The game stays in view</b>
-        Put it in a pane beside the code, shrink it to a corner, or give it its own window.
-      </li>
-      <li>
-        <b>Start from a template</b>
-        Pick a starter or a complete example, describe the game you want, and the first task
-        starts with the project.
-      </li>
-    </ul>
+      <section class="wrap games" id="games">
+        <h2>Play one, then change it</h2>
+        <p class="big">Each opens in the sandbox with its code. Nothing to install.</p>
+        <div class="wall">
+          <a class="large" href="sandbox.html?example=platformer"><img src="media/box-art/platformer.png" alt="" loading="lazy" /><span>Platformer</span></a>
+          <a class="large" href="sandbox.html?example=synthwave"><img src="media/box-art/synthwave.png" alt="" loading="lazy" /><span>Synthwave</span></a>
+          <a href="sandbox.html?example=tetris"><img src="media/box-art/tetris.png" alt="" loading="lazy" /><span>Tetris</span></a>
+          <a href="sandbox.html?example=roguelike"><img src="media/box-art/roguelike.png" alt="" loading="lazy" /><span>Roguelike</span></a>
+          <a href="sandbox.html?example=asteroids"><img src="media/box-art/asteroids.png" alt="" loading="lazy" /><span>Asteroids</span></a>
+          <a href="sandbox.html?example=shooting-range"><img src="media/box-art/shooting-range.png" alt="" loading="lazy" /><span>Shooting range</span></a>
+          <a href="sandbox.html?example=netpong"><img src="media/box-art/netpong.png" alt="" loading="lazy" /><span>Two-player Pong</span></a>
+          <a href="sandbox.html?example=code-garden"><img src="media/box-art/code-garden.png" alt="" loading="lazy" /><span>Code garden</span></a>
+        </div>
+      </section>
 
-    <section class="headset">
-      <div class="feature-row headset-inner">
-        <div class="feature-body">
-          <h3>The same loop, headset on</h3>
+      <section class="part language" id="language">
+        <div class="wrap">
+          <div>
+            <h2>Put the fun in functional programming</h2>
+            <p>
+              A game is a value and a few functions: what the world is, how it moves, how it looks.
+              That is why Functor can rewind it, look ahead, and swap the code while it runs. It is
+              also why an agent can read all of it.
+            </p>
+            <p>The language is small, checked as you type, and never compiled.</p>
+            <p><a class="btn line" href="manual/">Read the manual</a></p>
+          </div>
+          <pre><i>// The whole world is this value.</i>
+<b>let</b> init = { x: 0.0, y: 0.0, vy: 0.0 }
+
+<i>// Sixty times a second, return the next one.</i>
+<b>let</b> tick = (ball, dt, time) =&gt;
+  <b>let</b> vy = ball.vy - gravity * dt <b>in</b>
+  { x: ball.x + speed * dt, y: ball.y + vy * dt, vy: vy }
+
+<i>// And draw it.</i>
+<b>let</b> draw = (ball, time) =&gt;
+  Frame.create(camera, Scene.sphere()
+    |&gt; Scene.translate(Vec3.make(ball.x, ball.y, 0.0)))</pre>
+        </div>
+      </section>
+
+      <section class="part wrap two">
+        <div>
+          <h3>Runs where you play</h3>
+          <p>Windows, macOS, Linux, the browser and Meta Quest, from the same files.</p>
+        </div>
+        <div>
+          <h3>Judge it with the headset on</h3>
           <p>
-            Some changes have to be judged from inside the game. Functor reloads a running game
-            on a Meta Quest the same way it does on the desktop.
-            <a href="manual/app/#headset">How to set it up.</a>
+            New, and still early. Pair a Quest and your project runs there over Wi-Fi. Save a file and it reloads around
+            you. <a href="manual/app/#headset">How to set it up</a>
           </p>
         </div>
-        <ul class="state-list">
-          <li>
-            <span class="tag tag-now">Works today</span>
-            Pair by matching a six-digit code, or with one click over the cable. Then the app
-            runs your project on the headset over Wi-Fi and reloads it every time you save.
-          </li>
-          <li>
-            <span class="tag tag-new">New</span>
-            Hold the right thumbstick and say what should change; a toast in the headset follows
-            the agent to the reload. Not yet used by a person in the headset.
-          </li>
-          <li>
-            <span class="tag tag-soon">Planned</span>
-            A panel inside the headset.
-          </li>
-        </ul>
-      </div>
-    </section>
+      </section>
 
-    <section class="features-section">
-      <h2 class="section-title">What the loop stands on</h2>
-      <div class="feature-rows">
-        <div class="feature-band">
-          <article class="feature-row">
-            <div class="feature-media">
-              <img
-                src="media/feature-instant-feedback.gif"
-                alt="Editing a value in the live editor grows the orbs on screen instantly, with no reload"
-                loading="lazy"
-              />
-            </div>
-            <div class="feature-body">
-              <h3>Instant Feedback</h3>
-              <p>
-                Edit your game while it runs. The runtime swaps your code under the live model. No
-                rebuild, no restart, no losing your place.
-              </p>
-            </div>
-          </article>
+      <section class="end">
+        <h2>Start with a game that already runs</h2>
+        <div>
+          <a class="btn go" href="sandbox.html">Open the sandbox</a>
+          <a class="btn line" href="manual/">Get started</a>
         </div>
+      </section>
+    </main>
 
-        <div class="feature-band">
-          <article class="feature-row">
-            <div class="feature-media">
-              <img
-                src="media/feature-time-travel.gif"
-                alt="Rewinding a physics scene and extrapolating its future along the timeline"
-                loading="lazy"
-              />
-            </div>
-            <div class="feature-body">
-              <h3>Travel Through Time</h3>
-              <p>
-                Rewind while editing, make changes, or extrapolate forward to see how your edits
-                ripple through gameplay.
-              </p>
-            </div>
-          </article>
-        </div>
-
-        <div class="feature-band">
-          <article class="feature-row">
-            <div class="feature-media">
-              <img
-                src="media/feature-introspective.gif"
-                alt="Live values from the running game appearing inline in the code as time scrubs"
-                loading="lazy"
-              />
-            </div>
-            <div class="feature-body">
-              <h3>Introspective</h3>
-              <p>
-                Read the live values moving through your game at any moment. The whole state is
-                plain data, so nothing is hidden from you or from an agent.
-              </p>
-            </div>
-          </article>
-        </div>
-
-        <div class="feature-band">
-          <article class="feature-row">
-            <div class="feature-media">
-              <img
-                src="media/feature-mcp-drive.gif"
-                alt="An MCP client launching a game, pausing it, injecting a keypress, and stepping a jump four frames at a time while reading the model back as JSON"
-                loading="lazy"
-              />
-            </div>
-            <div class="feature-body">
-              <h3>AI Native</h3>
-              <p>
-                The app is one client of an open door. Register <code>functor mcp</code> and any
-                coding agent, in any terminal, can launch, inspect, drive and rewind your game with
-                the same tools.
-              </p>
-            </div>
-          </article>
-        </div>
-
-        <div class="feature-band">
-          <article class="feature-row">
-            <div class="feature-media">
-              <img
-                src="media/feature-batteries.gif"
-                alt="A rigged character streamed from a CDN, animating with an idle/walk/run blend"
-                loading="lazy"
-              />
-            </div>
-            <div class="feature-body">
-              <h3>Batteries Included</h3>
-              <p>
-                Asset management, networking, physics, and spatial audio. In the box, ready to use.
-              </p>
-            </div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="how-it-works">
-      <p class="fun-line">Put the <span class="fun-accent">fun</span> in functional programming.</p>
-      <h2>How does it work?</h2>
-      <p>
-        Functor is a functional language built for game development, inspired by Elm and F#.
-        Pure functions, interpreted, no compilation. It lives in a Rust runtime that does the
-        heavy lifting: graphics and physics. Because a game is plain data and pure functions, it
-        can be reloaded, rewound and read, by you or by an agent.
-      </p>
-    </section>
-
-    <section class="platforms">
-      <h2 class="section-title">Build and run anywhere</h2>
-      <div class="platform-grid">
-        <div class="platform">
-          <div class="platform-icons">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.1 10.2 4v7.1H3zm8.4-1.3L21 2.5v8.6h-9.6zM3 12.9h7.2V20L3 18.9zm8.4 0H21v8.6l-9.6-1.3z"/></svg>
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.05 12.04c-.03-2.6 2.13-3.85 2.22-3.91-1.21-1.77-3.1-2.02-3.77-2.05-1.6-.16-3.13.94-3.94.94-.81 0-2.07-.92-3.4-.9-1.75.03-3.36 1.02-4.26 2.58-1.82 3.16-.47 7.83 1.3 10.4.86 1.25 1.89 2.66 3.24 2.61 1.3-.05 1.79-.84 3.36-.84 1.57 0 2.01.84 3.39.81 1.4-.02 2.29-1.28 3.15-2.54.99-1.46 1.4-2.87 1.42-2.94-.03-.01-2.72-1.04-2.75-4.13zM14.6 4.6c.72-.87 1.2-2.08 1.07-3.28-1.03.04-2.28.69-3.02 1.56-.66.77-1.24 2-1.08 3.18 1.15.09 2.32-.58 3.03-1.46z"/></svg>
-            <svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M12 2c-2.2 0-3.6 1.800-3.6 4.2 0 1.3.2 2.2-.5 3.4C6.6 11.900 5 14.3 5 17c0 1.2.4 2.2 1 3l-1.5 1.2c-.4.3-.2.800.3.800h4.7c.800-.5 1.6-.7 2.5-.7s1.7.2 2.5.7h4.7c.5 0 .7-.5.3-.800L18 20c.6-.800 1-1.800 1-3 0-2.7-1.6-5.100-2.900-7.4-.7-1.2-.5-2.100-.5-3.4C15.6 3.800 14.2 2 12 2zm0 7.5c1.7 0 3.5 3.6 3.5 6.5 0 2-1.5 3.5-3.5 3.5S8.5 18 8.5 16c0-2.900 1.800-6.5 3.5-6.5zM10.5 5.5a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6zm3 0a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6z"/></svg>
-          </div>
-          <h3>Native</h3>
-          <p>Windows · macOS · Linux</p>
-        </div>
-        <div class="platform">
-          <div class="platform-icons">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.9 5.7 3.9 9s-1.4 6.5-3.9 9c-2.5-2.5-3.9-5.7-3.9-9S9.5 5.5 12 3z" /></svg>
-          </div>
-          <h3>Browser</h3>
-          <p>WebAssembly · no install</p>
-        </div>
-        <div class="platform">
-          <div class="platform-icons">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 8.5h15.6c.94 0 1.7.76 1.7 1.7v3.4c0 .94-.76 1.7-1.7 1.7h-3.9c-.53 0-1.03-.25-1.35-.68l-1.03-1.37c-.68-.9-2.06-.9-2.74 0l-1.03 1.37c-.32.43-.82.68-1.35.68H4.2c-.94 0-1.7-.76-1.7-1.7v-3.4c0-.94.76-1.7 1.7-1.7z" /></svg>
-          </div>
-          <h3>VR</h3>
-          <p>Meta Quest</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="cta-band">
-      <h2>Build a game as a pure function.</h2>
-      <p>Nothing to install. Try it in the browser now.</p>
-      <div class="hero-actions">
-        <a class="button-primary" href="sandbox.html">▶ Open the sandbox</a>
-        <a class="button-pink" href="manual/">Get started</a>
-      </div>
-    </section>
-
-    <footer class="landing-footer">
-      <div class="footer-brand">
-        <svg class="wordmark-mark" viewBox="366 163 385 690" fill="currentColor" aria-hidden="true"><path d="M382 341 545 179H735L615 300H548L382 466Z"/><path d="M382 493 497 380V748L382 837Z"/><path d="M518 426H693L597 522H518Z"/></svg>
-        <span>FUNCTOR</span>
-      </div>
-      <nav class="footer-links">
+    <footer>
+      <div class="wrap">
+        <a href="https://github.com/tommy-xr/functor/blob/main/LICENSE">Functor is MIT licensed</a>
         <a href="#app">Desktop app</a>
         <a href="sandbox.html">Sandbox</a>
         <a href="manual/">Manual</a>
         <a href="docs/">API Reference</a>
         <a href="https://github.com/tommy-xr/functor">GitHub</a>
-      </nav>
-      <p class="footer-tagline">
-        Free &amp; open source ·
-        <a href="https://github.com/tommy-xr/functor/blob/main/LICENSE">MIT License</a>
-      </p>
+      </div>
     </footer>
 
-    <!-- The hero island (the mini-editor + the player bridge) is dynamic-imported
-         by assets/hero.js so it never blocks this page's first paint. The
-         preload restores parser-time DISCOVERY of it, so deferring it costs no
-         round-trip: the fetch starts here, in parallel, and the module still
-         executes only after the shell has painted. build.mjs fails the build if
-         this href stops naming the emitted chunk. -->
-    <link rel="modulepreload" href="assets/hero-hero-app.js" />
-    <script type="module" src="assets/hero.js"></script>
-    <script type="module" src="assets/features.js"></script>
+    <script type="module" src="assets/landing.js"></script>
   </body>
 </html>

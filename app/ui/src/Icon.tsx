@@ -25,6 +25,8 @@ const ICONS: Record<string, ReactNode> = {
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />,
   play: <path d="M8 5.5v13l10.5-6.5z" />,
   pause: <path d="M8.5 5v14M15.5 5v14" />,
+  restart: <path d="M5 5v5h5M5.6 10A7.5 7.5 0 1 1 4.5 14" />,
+  wipe: <path d="M9 7l-5 5 5 5M15 7l5 5-5 5" />,
   step: <path d="M6 5l9 7-9 7zM19 5v14" />,
   "look-ahead": (
     <>

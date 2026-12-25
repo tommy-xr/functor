@@ -804,6 +804,7 @@ recents: 2
                 harness: Harness::Claude,
                 model: Some("claude-model".into()),
                 session_id: None,
+                called_off: None,
                 run: None,
                 queued: None,
                 baseline: Some("tree".into()),

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useEscape } from "./menu";
 import { clock } from "./devices-model";
 import type { AppState, Scene } from "./generated/protocol";
 import { Icon } from "./Icon";
@@ -49,6 +50,7 @@ type CardProps = { scene: Scene; opening: boolean; now: number; online: boolean;
 function SceneCard({ scene, opening, now, online, busy, send }: CardProps) {
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  useEscape(confirming, () => setConfirming(false));
   const { id, name } = scene;
   return (
     <li className="scene" aria-busy={opening}>

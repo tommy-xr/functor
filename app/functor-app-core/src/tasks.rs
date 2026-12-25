@@ -88,6 +88,11 @@ pub struct Task {
     pub model: Option<String>,
     /// The agent's session, from its `started`; a follow-up resumes it.
     pub session_id: Option<String>,
+    /// The transcript's length when the user last pressed Stop: what they
+    /// asked before it no longer stands ([`crate::queue::prompt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub called_off: Option<usize>,
     /// The run in flight.
     pub run: Option<Run>,
     /// Waiting its turn in its project's queue (D30): lower goes first. A
@@ -381,6 +386,24 @@ pub enum Item {
         url: String,
         branch: String,
     },
+}
+
+impl Item {
+    /// The agent answered: its session holds what was said before this.
+    pub fn answers(&self) -> bool {
+        matches!(self, Item::Agent { .. } | Item::Tool { .. } | Item::Finished { ok: true, .. })
+    }
+}
+
+impl Task {
+    /// The session the next run resumes. Claude names one as it starts but
+    /// saves it only once the agent has begun to answer: one cut before that
+    /// cannot be resumed, so the next run starts fresh. A failed resume adds
+    /// a failure, and usage of 0, but no answer.
+    pub fn resumable(&self) -> Option<&str> {
+        let began = self.transcript.iter().any(Item::answers);
+        self.session_id.as_deref().filter(|_| began)
+    }
 }
 
 /// The app's mirror of `mis-agent`'s `AgentEvent` (which has no TS types),
@@ -856,6 +879,7 @@ mod tests {
             harness: Harness::Claude,
             model: None,
             session_id: None,
+            called_off: None,
             run: Some(Run {
                 id: 0,
                 ..Default::default()

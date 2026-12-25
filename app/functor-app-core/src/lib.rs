@@ -25,6 +25,7 @@ pub mod queue;
 pub mod reply;
 pub mod route;
 pub mod review;
+pub mod compare;
 pub mod scenes;
 pub mod session;
 pub mod state;

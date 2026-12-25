@@ -186,12 +186,12 @@ async function panes(browser, width, height) {
     expect(await tabs(page)).toEqual([["functor.json", "game.fun"], ["Game"]]);
     await composer.fill("");
 
-    // "View diff" from the chat opens the Changes tab beside, the composer keeping the keyboard.
+    // "Show code" from the chat opens the Changes tab beside, the composer keeping the keyboard.
     await composer.fill("Start the count at ten");
     await composer.press("Enter");
     await expect(page.getByTestId("task-status")).toHaveText("Ready for review", { timeout: 60_000 });
     await composer.fill("a draft");
-    await page.locator(".chat").getByTestId("change-card").getByRole("button", { name: "View diff" }).click();
+    await page.locator(".chat").getByTestId("change-card").getByRole("button", { name: "Show code" }).click();
     const changes = page.getByRole("tab", { name: "Changes · Start the count at ten" });
     await expect(changes).toHaveAttribute("aria-selected", "true");
     await expect(composer).toBeFocused();
