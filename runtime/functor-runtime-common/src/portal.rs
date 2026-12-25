@@ -11,7 +11,7 @@ use cgmath::{InnerSpace, Matrix, Matrix4, SquareMatrix, Vector3, Vector4};
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
-use crate::cells::{flat_convex, inside_edges};
+use crate::cells::{flat_convex, inside_edges, intersect, Rect, FULL};
 use crate::gpu_counters::gpu_counters;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
@@ -279,8 +279,7 @@ impl PortalMask {
     /// counts its own pixels up, and back down once its frame is drawn and its
     /// own depth written there, so its siblings test against that depth.
     pub fn draw(&self, gl: &glow::Context, eye: &Eye, openings: &[Seen]) {
-        let whole = Bounds { min: [-1.0; 2], max: [1.0; 2] };
-        self.draw_within(gl, eye, openings, None, eye.projection, &whole, 0);
+        self.draw_within(gl, eye, openings, None, eye.projection, FULL, 0);
     }
 
     /// `openings` in a frame seen through `outer`, `depth` openings deep: they
@@ -293,7 +292,7 @@ impl PortalMask {
         openings: &[Seen],
         outer: Option<&Opening>,
         projection: &Matrix4<f32>,
-        within: &Bounds,
+        within: Rect,
         depth: i32,
     ) {
         // The stencil's eight bits.
@@ -302,7 +301,7 @@ impl PortalMask {
         }
         for (opening, seen) in openings {
             let triangles = opening.triangles(&(projection * eye.view), outer);
-            let Some(bounds) = Bounds::of(&triangles).and_then(|b| b.and(within)) else {
+            let Some(bounds) = bounds(&triangles).and_then(|b| intersect(b, within)) else {
                 continue;
             };
             unsafe {
@@ -329,7 +328,7 @@ impl PortalMask {
             }
             let clipped = opening.clipped(eye.projection, eye.view, eye.at);
             let deeper: Vec<Seen> = facing(seen, eye.at).collect();
-            self.draw_within(gl, eye, &deeper, Some(&**opening), &clipped, &bounds, depth + 1);
+            self.draw_within(gl, eye, &deeper, Some(&**opening), &clipped, bounds, depth + 1);
             unsafe {
                 gl.enable(glow::STENCIL_TEST);
                 gl.stencil_func(glow::EQUAL, depth + 1, 0xff);
@@ -374,31 +373,14 @@ pub(crate) struct Eye<'a> {
     pub scene: &'a dyn Fn(&Frame, &Matrix4<f32>),
 }
 
-/// A rectangle of the screen, -1..1: an opening clear of the one it is seen
-/// through costs nothing.
-struct Bounds {
-    min: [f32; 2],
-    max: [f32; 2],
-}
-
-impl Bounds {
-    fn of(triangles: &[Vector4<f32>]) -> Option<Bounds> {
-        let mut points = triangles.iter().map(|c| [c.x / c.w, c.y / c.w]);
-        let first = points.next()?;
-        Some(points.fold(Bounds { min: first, max: first }, |b, p| Bounds {
-            min: [b.min[0].min(p[0]), b.min[1].min(p[1])],
-            max: [b.max[0].max(p[0]), b.max[1].max(p[1])],
-        }))
-    }
-
-    fn and(&self, other: &Bounds) -> Option<Bounds> {
-        let of = |f: fn(f32, f32) -> f32, a: [f32; 2], b: [f32; 2]| [f(a[0], b[0]), f(a[1], b[1])];
-        let both = Bounds {
-            min: of(f32::max, self.min, other.min),
-            max: of(f32::min, self.max, other.max),
-        };
-        (both.min[0] < both.max[0] && both.min[1] < both.max[1]).then_some(both)
-    }
+/// The part of the screen `triangles` lie in: an opening clear of the one it is
+/// seen through costs nothing.
+fn bounds(triangles: &[Vector4<f32>]) -> Option<Rect> {
+    let mut points = triangles.iter().map(|c| [c.x / c.w, c.y / c.w]);
+    let [x, y] = points.next()?;
+    Some(points.fold([x, y, x, y], |b, [x, y]| {
+        [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+    }))
 }
 
 #[cfg(test)]
@@ -538,11 +520,11 @@ mod tests {
     #[test]
     fn bounds_meet_only_where_they_overlap() {
         let at = |x: f32, y: f32| Vector4::new(x * 2.0, y * 2.0, 0.0, 2.0);
-        let bounds = |x: f32| Bounds::of(&[at(x, 0.0), at(x + 0.4, 0.0), at(x, 0.4)]).unwrap();
-        let both = bounds(0.0).and(&bounds(0.3)).unwrap();
-        assert!((both.min[0] - 0.3).abs() < 1e-6 && (both.max[0] - 0.4).abs() < 1e-6);
-        assert!(bounds(0.0).and(&bounds(0.5)).is_none());
-        assert!(Bounds::of(&[]).is_none());
+        let of = |x: f32| bounds(&[at(x, 0.0), at(x + 0.4, 0.0), at(x, 0.4)]).unwrap();
+        let both = intersect(of(0.0), of(0.3)).unwrap();
+        assert!((both[0] - 0.3).abs() < 1e-6 && (both[2] - 0.4).abs() < 1e-6);
+        assert!(intersect(of(0.0), of(0.5)).is_none());
+        assert!(bounds(&[]).is_none());
     }
 
     #[test]
