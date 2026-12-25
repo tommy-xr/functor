@@ -229,7 +229,7 @@ const playsByTouch = async () => {
   await touch("touchStart", 0, left);
   await heard("Left true");
   await page.evaluate(() => window.__sandbox.setSource(`${window.__sandbox.source()}\n`));
-  await heard("Left false"); // an edit rebuilds the buttons under the finger
+  await heard("Left false"); // an edit lets go of held keys
   await touch("touchEnd", 0, left);
 
   await page.goto(`${BASE}/sandbox.html?example=flappy`);
