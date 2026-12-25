@@ -283,9 +283,9 @@ impl Cells {
 }
 
 /// A screen rectangle in NDC: `[min x, min y, max x, max y]`.
-type Rect = [f32; 4];
+pub(crate) type Rect = [f32; 4];
 
-const FULL: Rect = [-1.0, -1.0, 1.0, 1.0];
+pub(crate) const FULL: Rect = [-1.0, -1.0, 1.0, 1.0];
 
 /// One portal walk: what it reached, and how.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -449,7 +449,7 @@ fn union(a: Rect, b: Rect) -> Rect {
 }
 
 /// The overlap of two rectangles, if it has area.
-fn intersect(a: Rect, b: Rect) -> Option<Rect> {
+pub(crate) fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let r = [
         a[0].max(b[0]),
         a[1].max(b[1]),
