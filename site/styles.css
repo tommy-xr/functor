@@ -1016,7 +1016,7 @@ a:hover {
   .sandbox-page #client-count,
   .sandbox-page #reset span,
   .sandbox-page #runtime-target:has(> [data-state="off"]:not([open])),
-  .sandbox-page .status-pill:not([data-state="error"]),
+  .sandbox-page .status-pill, /* an error has its strip under the game */
   .sandbox-page .mp-viewseg,
   .sandbox-page .statusbar-view-host {
     display: none;
@@ -1191,24 +1191,8 @@ a:hover {
     box-shadow: inset 0 2px var(--cyan);
   }
 
-  /* An error hangs below the bar: in it, a narrow phone has no room. */
-  .sandbox-page .status-pill {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 8px;
-    background: var(--bg-panel);
-  }
-
-  /* The bar leaves only its error. Vim's command line is in the status bar. */
-  .sandbox-page.typing .site-header {
-    padding: 0;
-    border: 0;
-    box-shadow: none;
-  }
-
-  .sandbox-page.typing .site-header > :not(.sandbox-controls),
-  .sandbox-page.typing .sandbox-controls > :not(.status-pill),
-  .sandbox-page.typing :is(.view-tabs, .mp-chrono, .mp-debug),
+  /* Vim's command line is in the status bar. */
+  .sandbox-page.typing :is(.site-header, .view-tabs, .mp-chrono, .mp-debug),
   .sandbox-page.typing .statusbar:has(.statusbar-vim[hidden]) {
     display: none;
   }

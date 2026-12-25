@@ -418,21 +418,12 @@ for (const [name, width, height] of [
   });
   check(
     (await comes(page, () => window.__sandbox.status().state === "error")) &&
-      (await page.locator("#status").isVisible()),
-    `${name}: a mistake shows in the bar`
-  );
-  const [error, bar, pick] = [
-    await box("#status"),
-    await box(".site-header"),
-    await box("#example-picker"),
-  ];
-  check(
-    error.y >= bar.y + bar.height && error.x + error.width <= width && pick.width >= 90,
-    `${name}: without crowding the bar`,
-    JSON.stringify({ error, bar, pick })
+      (await page.locator(".mp-pane-err").isVisible()) &&
+      !(await page.locator("#status").isVisible()),
+    `${name}: a mistake shows under the game, once`
   );
   await keyboard(height * 0.55);
-  check(await page.locator("#status").isVisible(), `${name}: and stays while typing`);
+  check(await page.locator(".mp-pane-err").isVisible(), `${name}: and stays while typing`);
   const typing = await box("#editor");
   check(
     typing.height > height * 0.2 &&
@@ -458,6 +449,14 @@ for (const [name, width, height] of [
           .length === 1
     ),
     `${name}: a multiplayer game shows one pane`
+  );
+
+  await page.route("**/examples/**/*.fun", (route) => route.fulfill({ status: 404 }));
+  await page.selectOption("#example-picker", "platformer");
+  await comes(page, () => window.__sandbox.status().state === "error");
+  check(
+    await page.locator(".mp-pane-err", { hasText: "cannot fetch" }).isVisible(),
+    `${name}: a sample that can't load says so`
   );
   await page.close();
 }
