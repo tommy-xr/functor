@@ -2064,7 +2064,9 @@ through, keep which space the camera is in in the model, swap the two frames in
 the step it passes the opening, and use `List.reverse(corners)` for the way
 back. In VR the player walks away from the camera: track the head instead, and say
 where it was with `|> Frame.withPortalsFrom(headAt)`. Physics ignores
-openings: declare the bodies of the player's space. One level deep; no shadows
+openings: declare the bodies of the player's space. `other`'s own portals show
+too: for a door to the same room, nest `room(n + 1.0)` in `room(n)` as deep as
+it should show, each copy (scene, lights and door) moved one room on. No shadows
 in `other`. See `examples/portal`.
 
 **Web pages on world screens** (experimental, Quest only):

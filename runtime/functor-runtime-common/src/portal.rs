@@ -11,7 +11,7 @@ use cgmath::{InnerSpace, Matrix, Matrix4, SquareMatrix, Vector3, Vector4};
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
-use crate::cells::{flat_convex, inside_edges};
+use crate::cells::{flat_convex, inside_edges, intersect, Rect, FULL, TOLERANCE};
 use crate::gpu_counters::gpu_counters;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
@@ -65,28 +65,38 @@ impl Opening {
         Vector3::from(self.normal).dot(p - Vector3::from(self.corners[0]))
     }
 
-    /// Whether going straight from `a` to `b` passes through, front to back.
-    pub fn crossed(&self, a: Vector3<f32>, b: Vector3<f32>) -> bool {
+    /// How far along the way from `a` to `b` (0..1) it passes through, front to
+    /// back. On the plane is both before it and through it: a game may count
+    /// either way, and its other eye still has to follow.
+    pub fn crossed(&self, a: Vector3<f32>, b: Vector3<f32>) -> Option<f32> {
         let (from, to) = (self.distance(a), self.distance(b));
-        from > 0.0
-            && to <= 0.0
-            && inside_edges(
-                &self.corners,
-                self.normal.into(),
-                a + (b - a) * (from / (from - to)),
-            )
+        if from < 0.0 || to > 0.0 || from == to {
+            return None;
+        }
+        let along = from / (from - to);
+        inside_edges(&self.corners, self.normal.into(), a + (b - a) * along).then_some(along)
     }
 
-    /// The opening's clip-space triangles, empty when it is out of view. The
-    /// part nearer than the near plane is kept, flattened onto that plane:
-    /// clipped away, an eye stepping through would see past the opening's rim.
-    fn triangles(&self, view_projection: &Matrix4<f32>) -> Vec<Vector4<f32>> {
+    /// The clip-space triangles of the opening's part beyond `outer`, the one
+    /// it is seen through; empty when that is out of view. What is nearer than
+    /// the near plane is kept, flattened onto that plane: clipped away, an eye
+    /// stepping through would see past the opening's rim.
+    fn triangles(
+        &self,
+        view_projection: &Matrix4<f32>,
+        outer: Option<&Opening>,
+    ) -> Vec<Vector4<f32>> {
         const W_MIN: f32 = 1e-5;
-        let ring: Vec<Vector4<f32>> = self
-            .corners
-            .iter()
-            .map(|&p| view_projection * Vector3::from(p).extend(1.0))
-            .collect();
+        let corners: Vec<Vector4<f32>> =
+            self.corners.iter().map(|&p| Vector3::from(p).extend(1.0)).collect();
+        let corners = match outer {
+            // One in the same plane isn't beyond it, to the tolerance
+            // `flat_convex` allows a corner.
+            Some(outer) if corners.iter().all(|p| outer.distance(p.truncate()) > -TOLERANCE) => vec![],
+            Some(outer) => clip(&corners, |p| -outer.distance(p.truncate())),
+            None => corners,
+        };
+        let ring: Vec<Vector4<f32>> = corners.iter().map(|p| view_projection * p).collect();
         // In front of the eye, and inside the four side planes.
         let mut ring = clip(&ring, |c| c.w - W_MIN);
         for side in [
@@ -167,10 +177,22 @@ fn clip(ring: &[Vector4<f32>], side: impl Fn(Vector4<f32>) -> f32) -> Vec<Vector
     kept
 }
 
+/// A frame, and the opening it is seen through.
+pub(crate) type Seen<'a> = (std::borrow::Cow<'a, Opening>, &'a Frame);
+
+/// `frame`'s portals an eye is on the seeing side of.
+fn facing(frame: &Frame, eye: Vector3<f32>) -> impl Iterator<Item = Seen<'_>> {
+    frame
+        .portals
+        .iter()
+        .filter(move |p| p.opening.distance(eye) > 0.0)
+        .map(|p| (std::borrow::Cow::Borrowed(&p.opening), &p.frame))
+}
+
 /// What one eye draws: the frame it is in, and the ones it sees through openings.
 pub(crate) struct Views<'a> {
     pub inside: &'a Frame,
-    pub through: Vec<(std::borrow::Cow<'a, Opening>, &'a Frame)>,
+    pub through: Vec<Seen<'a>>,
 }
 
 impl<'a> Views<'a> {
@@ -178,22 +200,23 @@ impl<'a> Views<'a> {
     /// from there through a portal is in the portal's frame already, and sees
     /// this one back through the opening (one eye of a stereo pair goes first).
     pub fn of(frame: &'a Frame, eye: [f32; 3]) -> Views<'a> {
-        use std::borrow::Cow;
         let from = frame.portals_from.unwrap_or(frame.camera.eye);
         let (from, eye) = (Vector3::from(from), Vector3::from(eye));
-        match frame.portals.iter().find(|p| p.opening.crossed(from, eye)) {
-            Some(portal) => Views {
+        let first = frame
+            .portals
+            .iter()
+            .filter_map(|p| Some((p.opening.crossed(from, eye)?, p)))
+            .min_by(|(a, _), (b, _)| a.total_cmp(b));
+        match first {
+            Some((_, portal)) => Views {
                 inside: &portal.frame,
-                through: vec![(Cow::Owned(portal.opening.reversed()), frame)],
+                through: std::iter::once((std::borrow::Cow::Owned(portal.opening.reversed()), frame))
+                    .chain(facing(&portal.frame, eye))
+                    .collect(),
             },
             None => Views {
                 inside: frame,
-                through: frame
-                    .portals
-                    .iter()
-                    .filter(|p| p.opening.distance(eye) > 0.0)
-                    .map(|p| (Cow::Borrowed(&p.opening), &p.frame))
-                    .collect(),
+                through: facing(frame, eye).collect(),
             },
         }
     }
@@ -250,68 +273,115 @@ impl PortalMask {
         }
     }
 
-    /// Draw `scene` into the part of `opening` in view over a `background`,
-    /// given the projection clipped to it, and leave the opening's depth
-    /// there. `layer` (1..=255) must differ between a pass's openings.
+    /// Draw what one eye sees through `openings`, and through the openings in
+    /// those frames, before the scene that stands around them.
+    ///
+    /// The stencil counts how many openings deep a pixel is. Each opening
+    /// counts its own pixels up, and back down once its frame is drawn and its
+    /// own depth written there, so its siblings test against that depth.
+    pub fn draw(&self, gl: &glow::Context, eye: &Eye, openings: &[Seen]) {
+        self.draw_within(gl, eye, openings, None, eye.projection, FULL, 0);
+    }
+
+    /// `openings` in a frame seen through `outer`, `depth` openings deep: they
+    /// are in its scene, so they take its `projection`.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(
+    fn draw_within(
         &self,
         gl: &glow::Context,
-        opening: &Opening,
-        layer: i32,
-        background: [f32; 3],
+        eye: &Eye,
+        openings: &[Seen],
+        outer: Option<&Opening>,
         projection: &Matrix4<f32>,
-        view: &Matrix4<f32>,
-        eye: Vector3<f32>,
-        scene: impl FnOnce(&Matrix4<f32>),
+        within: Rect,
+        depth: i32,
     ) {
-        let triangles = opening.triangles(&(projection * view));
-        if triangles.is_empty() {
+        // The stencil's eight bits.
+        if depth == 255 {
             return;
         }
-        let bytes = crate::terrain_renderer::slice_bytes(&triangles);
-        let fill = |far: bool| unsafe {
+        for (opening, seen) in openings {
+            let triangles = opening.triangles(&(projection * eye.view), outer);
+            let Some(bounds) = bounds(&triangles).and_then(|b| intersect(b, within)) else {
+                continue;
+            };
+            unsafe {
+                gl.enable(glow::STENCIL_TEST);
+                // Mark and paint where no nearer opening already is.
+                gl.stencil_func(glow::EQUAL, depth, 0xff);
+                gl.stencil_op(glow::KEEP, glow::KEEP, glow::INCR);
+                gl.depth_func(glow::LESS);
+                gl.depth_mask(false);
+                self.program.use_program(gl);
+                self.program
+                    .set_uniform_vec3(gl, &self.color, &(eye.background)(seen).into());
+                self.fill(gl, &triangles, false);
+                // From here on only there. A farther opening may have left its
+                // depth: start from the far plane.
+                gl.stencil_func(glow::EQUAL, depth + 1, 0xff);
+                gl.stencil_op(glow::KEEP, glow::KEEP, glow::KEEP);
+                gl.color_mask(false, false, false, false);
+                gl.depth_mask(true);
+                gl.depth_func(glow::ALWAYS);
+                self.fill(gl, &triangles, true);
+                gl.color_mask(true, true, true, true);
+                gl.depth_func(glow::LESS);
+            }
+            let clipped = opening.clipped(eye.projection, eye.view, eye.at);
+            let deeper: Vec<Seen> = facing(seen, eye.at).collect();
+            self.draw_within(gl, eye, &deeper, Some(&**opening), &clipped, bounds, depth + 1);
+            unsafe {
+                gl.enable(glow::STENCIL_TEST);
+                gl.stencil_func(glow::EQUAL, depth + 1, 0xff);
+                gl.stencil_op(glow::KEEP, glow::KEEP, glow::KEEP);
+            }
+            (eye.scene)(seen, &clipped);
+            unsafe {
+                gl.stencil_op(glow::KEEP, glow::KEEP, glow::DECR);
+                gl.color_mask(false, false, false, false);
+                gl.depth_func(glow::ALWAYS);
+                self.fill(gl, &triangles, false);
+                gl.color_mask(true, true, true, true);
+                gl.depth_func(glow::LESS);
+                gl.disable(glow::STENCIL_TEST);
+            }
+        }
+    }
+
+    /// Draw `triangles` at their own depth, or at the far plane's.
+    fn fill(&self, gl: &glow::Context, triangles: &[Vector4<f32>], far: bool) {
+        let bytes = crate::terrain_renderer::slice_bytes(triangles);
+        unsafe {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
+            gpu_counters().uploaded(bytes.len());
             self.program.use_program(gl);
             self.program.set_uniform_1f(gl, &self.far, if far { 1.0 } else { 0.0 });
             gl.bind_vertex_array(Some(self.vao));
             gl.draw_arrays(glow::TRIANGLES, 0, triangles.len() as i32);
             gl.bind_vertex_array(None);
-        };
-        unsafe {
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
-            gpu_counters().uploaded(bytes.len());
-            gl.enable(glow::STENCIL_TEST);
-            // Mark and paint where no nearer opening already is.
-            gl.stencil_func(glow::ALWAYS, layer, 0xff);
-            gl.stencil_op(glow::KEEP, glow::KEEP, glow::REPLACE);
-            gl.depth_func(glow::LESS);
-            gl.depth_mask(false);
-            self.program.use_program(gl);
-            self.program
-                .set_uniform_vec3(gl, &self.color, &background.into());
-            fill(false);
-            // From here on only there. A farther opening may have left its
-            // depth: start from the far plane.
-            gl.stencil_func(glow::EQUAL, layer, 0xff);
-            gl.stencil_op(glow::KEEP, glow::KEEP, glow::KEEP);
-            gl.color_mask(false, false, false, false);
-            gl.depth_mask(true);
-            gl.depth_func(glow::ALWAYS);
-            fill(true);
-            gl.color_mask(true, true, true, true);
-            gl.depth_func(glow::LESS);
-        }
-        scene(&opening.clipped(projection, view, eye));
-        unsafe {
-            gl.color_mask(false, false, false, false);
-            gl.depth_func(glow::ALWAYS);
-            fill(false);
-            gl.color_mask(true, true, true, true);
-            gl.depth_func(glow::LESS);
-            gl.disable(glow::STENCIL_TEST);
         }
     }
+}
+
+/// The eye openings are drawn for, and how to draw a frame's background and
+/// its scene (given the projection clipped to its opening).
+pub(crate) struct Eye<'a> {
+    pub projection: &'a Matrix4<f32>,
+    pub view: &'a Matrix4<f32>,
+    pub at: Vector3<f32>,
+    pub background: &'a dyn Fn(&Frame) -> [f32; 3],
+    pub scene: &'a dyn Fn(&Frame, &Matrix4<f32>),
+}
+
+/// The part of the screen `triangles` lie in: an opening clear of the one it is
+/// seen through costs nothing.
+fn bounds(triangles: &[Vector4<f32>]) -> Option<Rect> {
+    let mut points = triangles.iter().map(|c| [c.x / c.w, c.y / c.w]);
+    let [x, y] = points.next()?;
+    Some(points.fold([x, y, x, y], |b, [x, y]| {
+        [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+    }))
 }
 
 #[cfg(test)]
@@ -359,13 +429,18 @@ mod tests {
     #[test]
     fn it_is_crossed_only_front_to_back_and_inside_its_edges() {
         let door = door();
-        assert!(door.crossed(p(0.0, 1.0, 0.1), p(0.0, 1.0, -0.1)));
-        assert!(!door.crossed(p(0.0, 1.0, -0.1), p(0.0, 1.0, 0.1)));
-        assert!(!door.crossed(p(0.0, 1.0, 0.2), p(0.0, 1.0, 0.1)));
-        assert!(!door.crossed(p(0.8, 1.0, 0.1), p(0.8, 1.0, -0.1)));
+        let crossed = |x: f32, from: f32, to: f32| door.crossed(p(x, 1.0, from), p(x, 1.0, to));
+        assert_eq!(crossed(0.0, 0.1, -0.3), Some(0.25));
+        assert_eq!(crossed(0.0, -0.1, 0.1), None);
+        assert_eq!(crossed(0.0, 0.2, 0.1), None);
+        assert_eq!(crossed(0.8, 0.1, -0.1), None);
+        // From on the plane, but not staying there.
+        assert_eq!(crossed(0.0, 0.0, -0.1), Some(0.0));
+        assert_eq!(crossed(0.0, 0.0, 0.0), None);
         assert!(door
             .reversed()
-            .crossed(p(0.0, 1.0, -0.1), p(0.0, 1.0, 0.1)));
+            .crossed(p(0.0, 1.0, -0.1), p(0.0, 1.0, 0.1))
+            .is_some());
     }
 
     #[test]
@@ -406,7 +481,7 @@ mod tests {
     /// The share of the screen the opening's triangles cover.
     fn covered(eye: [f32; 3], target: [f32; 3]) -> f32 {
         let (projection, view) = camera(eye, target);
-        let triangles = door().triangles(&(projection * view));
+        let triangles = door().triangles(&(projection * view), None);
         assert!(triangles
             .iter()
             .all(|c| c.w > 0.0 && c.z >= -c.w - 1e-4 * c.w));
@@ -433,6 +508,27 @@ mod tests {
     }
 
     #[test]
+    fn an_opening_seen_through_another_shows_only_beyond_it() {
+        let (projection, view) = camera([0.0, 1.0, 4.0], [0.0, 1.0, 0.0]);
+        let covers = |z: f32| {
+            let mut inner = door();
+            inner.corners.iter_mut().for_each(|c| c[2] = z);
+            !inner.triangles(&(projection * view), Some(&door())).is_empty()
+        };
+        assert!(covers(-1.0) && !covers(1.0));
+    }
+
+    #[test]
+    fn bounds_meet_only_where_they_overlap() {
+        let at = |x: f32, y: f32| Vector4::new(x * 2.0, y * 2.0, 0.0, 2.0);
+        let of = |x: f32| bounds(&[at(x, 0.0), at(x + 0.4, 0.0), at(x, 0.4)]).unwrap();
+        let both = intersect(of(0.0), of(0.3)).unwrap();
+        assert!((both[0] - 0.3).abs() < 1e-6 && (both[2] - 0.4).abs() < 1e-6);
+        assert!(intersect(of(0.0), of(0.5)).is_none());
+        assert!(bounds(&[]).is_none());
+    }
+
+    #[test]
     fn an_eye_leaning_through_is_in_the_other_frame() {
         let mut camera = Camera::default();
         camera.eye = [0.0, 1.0, 0.03];
@@ -445,6 +541,11 @@ mod tests {
         assert_eq!(through.inside.scene, Scene3D::sphere());
         assert_eq!(through.through[0].1.scene, Scene3D::cube());
         assert!(through.through[0].0.distance(p(0.03, 1.0, -0.01)) > 0.0);
+        // It sees what lies through the other frame's openings too.
+        let mut far = frame.clone();
+        let window = Opening::new(vec![[-0.5, 0.0, -9.0], [0.5, 0.0, -9.0], [0.5, 2.0, -9.0]]).unwrap();
+        far.portals[0].frame = Frame::with_portal(far.portals[0].frame.clone(), window, frame.clone());
+        assert_eq!(Views::of(&far, [0.03, 1.0, -0.01]).through.len(), 2);
         // From behind there is no opening.
         let mut behind = frame.clone();
         behind.camera.eye = [0.0, 1.0, -2.0];
