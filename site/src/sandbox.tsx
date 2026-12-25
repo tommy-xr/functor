@@ -158,7 +158,7 @@ const setStatus = (state: PillState["state"], text: string, detail = "") => {
 };
 
 // The boot loader (static markup in sandbox.html) evaporates when the PLAYER
-// reports in — never on any other status change, since an error from, say, a
+// reports in, or none can (the sample didn't load) — never on any other status change, since an error from, say, a
 // bad #src= fragment says nothing about whether the pane has pixels yet. One
 // class toggle; the 620ms evaporate is all CSS.
 const dismissBootLoader = () =>
@@ -658,6 +658,7 @@ const loadExample = async (id: string, reset = false): Promise<boolean> => {
   if (token !== loadToken) return false; // a newer load superseded this one
   const failed = responses.findIndex((response) => !response.ok);
   if (failed !== -1) {
+    dismissBootLoader(); // it would cover the error, and no player is coming
     setStatus(
       "error",
       "✖ error",
@@ -802,6 +803,30 @@ statusBarHost.className = "statusbar";
 createRoot(statusBarHost).render(
   <StatusBar store={statusBar} editorKeybindings={editorKeybindings} />
 );
+
+// A phone shows the game, or the code under a smaller game.
+const viewTabs = document.querySelectorAll<HTMLButtonElement>(".view-tabs button");
+for (const tab of viewTabs) {
+  tab.addEventListener("click", () => {
+    document.body.classList.toggle("coding", tab.dataset.view === "code");
+    for (const other of viewTabs) other.setAttribute("aria-pressed", String(other === tab));
+    if (tab.dataset.view === "game") mp?.focus();
+  });
+}
+
+// An on-screen keyboard covers the page without resizing it, and iOS pans the
+// page under it. Fit the page to what is left, and drop the bars (`.typing`).
+const viewport = window.visualViewport!;
+const fitKeyboard = () => {
+  const { height, offsetTop, scale } = viewport;
+  const zoomed = scale > 1.01; // a pinch shrinks the viewport too
+  const typing = !zoomed && height < document.documentElement.clientHeight * 0.75;
+  document.body.classList.toggle("typing", typing);
+  document.body.style.height = typing ? `${height}px` : "";
+  document.body.style.translate = typing ? `0 ${offsetTop}px` : "";
+};
+viewport.addEventListener("resize", fitKeyboard);
+viewport.addEventListener("scroll", fitKeyboard);
 
 // A fragment wins over `?example=`, but only if it decodes: a mangled link (a
 // chat client that broke the URL) says why and falls back to an example rather

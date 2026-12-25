@@ -111,7 +111,7 @@ export const SandboxControls = ({
         </>
       )}
       <button id="reset" type="button" title="Reload the example (resets the model)" onClick={onReset}>
-        ↺ reset
+        ↺ <span>reset</span>
       </button>
       <ShareButton store={share} onShare={onShare} />
       <div id="runtime-target" className="runtime-target-host">
