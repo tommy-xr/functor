@@ -1380,8 +1380,17 @@ a:hover {
     min-width: 48px;
   }
 
-  .sandbox-page:not(.coding) .preview-pane:has(.touch-pad:not([hidden])) .mp-stage {
-    margin: 0 166px;
+  .sandbox-page:not(.coding) .preview-pane:has(.touch-pad > :first-child > button) .mp-stage {
+    margin-left: 166px;
+  }
+
+  .sandbox-page:not(.coding) .preview-pane:has(.touch-pad > :last-child > button) .mp-stage {
+    margin-right: 166px;
+  }
+
+  /* The camera controls open where the buttons are. */
+  .sandbox-page .mp-debug:not([hidden]) ~ .touch-pad {
+    display: none;
   }
 }
 

@@ -1,5 +1,5 @@
 // On-screen keys for touch screens. The keys come from the program itself: every
-// `Key.*` it names gets a button, so an edited or shared game has the right ones.
+// `Key.*` it names (but F-keys and punctuation) gets a button, so an edited or shared game has the right ones.
 // A game that reads `snapshot.touch` handles fingers itself and gets none.
 
 import type { ProjectFile } from "./protocol.js";
@@ -22,36 +22,36 @@ const ARROWS = [
   { key: "Right", twin: "D", label: "→" },
 ];
 
-const codeOf = (key: string): string =>
-  /^[A-Z]$/.test(key)
-    ? `Key${key}`
-    : key.startsWith("Num")
-      ? `Digit${key.slice(3)}`
-      : /^(Left|Up|Down|Right)$/.test(key)
-        ? `Arrow${key}`
-        : key;
+const codeOf = (key: string): string => {
+  if (/^[A-Z]$/.test(key)) return `Key${key}`;
+  if (key.startsWith("Num")) return `Digit${key.slice(3)}`;
+  if (/^(Left|Up|Down|Right)$/.test(key)) return `Arrow${key}`;
+  if (/^(Shift|Control|Alt)$/.test(key)) return `${key}Left`;
+  return key;
+};
 
 /** The keys a program listens for: arrows, then the rest with Space last. */
 export const padKeys = (sources: string[], names: KeyNames = {}): [PadKey[], PadKey[]] => {
   const code = sources
     .join("\n")
-    .replace(/\/\/.*/g, "")
+    .replace(/"(?:\\.|[^"\\\n])*"|\/\/.*/g, "")
     // An `expect` may press keys the game ignores.
-    .replace(/^expect\b.*(\n[ \t)].*|\n(?=[ \t]*$))*/gm, "");
-  if (/\.touch\b/.test(code)) return [[], []];
+    .replace(/^([ \t]*)expect\b.*(?:\n(?:\1[ \t)].*|[ \t]*$))*/gm, "");
+  if (/\b(snap\w*|input)\.touch\b/i.test(code)) return [[], []];
 
   const used = new Set(
-    [...code.matchAll(/\bKey\.([A-Z]|Num\d|Left|Up|Down|Right|Space|Enter)\b/g)].map(
-      ([, key]) => key
-    )
+    [
+      ...code.matchAll(
+        /\bKey\.([A-Z]|Num\d|Left|Up|Down|Right|Space|Enter|Shift|Control|Alt|Tab|Escape)\b/g
+      ),
+    ].map(([, key]) => key)
   );
   // Only a pair steers: A without D is just a letter.
-  const steers = new Set(
-    ["AD", "WS"].filter((two) => [...two].every((key) => used.has(key))).join("")
-  );
+  const both = (a: string, b: string) => used.has(a) && used.has(b);
+  const twins = both("A", "D") ? "WASD" : both("W", "S") ? "WS" : "";
   const arrows: PadKey[] = [];
   for (const { key, twin, label } of ARROWS) {
-    const twinned = steers.has(twin) || (used.has(key) && used.has(twin));
+    const twinned = twins.includes(twin) && used.has(twin);
     const send = used.has(key) ? key : twinned ? twin : null;
     if (send) arrows.push({ key, code: codeOf(send), label });
     if (twinned) used.delete(twin);
@@ -95,7 +95,10 @@ export const mountTouchPad = (host: HTMLElement, target: () => Window | null) =>
   };
   const under = ({ clientX, clientY }: PointerEvent) =>
     document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>(".touch-pad button") ?? null;
-  pad.addEventListener("pointerdown", (event) => move(event.pointerId, under(event)));
+  pad.addEventListener("pointerdown", (event) => {
+    pad.setPointerCapture(event.pointerId); // so a lift off the pad is heard
+    move(event.pointerId, under(event));
+  });
   pad.addEventListener("pointermove", (event) => {
     if (event.buttons) move(event.pointerId, under(event));
   });
@@ -104,17 +107,23 @@ export const mountTouchPad = (host: HTMLElement, target: () => Window | null) =>
   // Taking the focus would blur the game, and a blurred game lets go of its keys.
   pad.addEventListener("touchstart", (event) => event.preventDefault(), { passive: false });
   pad.addEventListener("mousedown", (event) => event.preventDefault());
+  // A switch or a screen reader clicks without a pointer.
+  pad.addEventListener("click", (event) => {
+    if (event.detail > 0) return;
+    move(-1, (event.target as Element).closest<HTMLElement>("button"));
+    setTimeout(() => move(-1, null), 100);
+  });
 
   let shown = "";
   /** Show the keys `files` listen for, named as the sample names them. */
   return (files: ProjectFile[], names?: KeyNames) => {
+    for (const id of [...fingers.keys()]) move(id, null);
     const groups = padKeys(
       files.map((file) => file.source),
       names
     );
     if (JSON.stringify(groups) === shown) return;
     shown = JSON.stringify(groups);
-    for (const id of [...fingers.keys()]) move(id, null);
     pad.replaceChildren(
       ...groups.map((keys) => {
         const group = document.createElement("div");
@@ -124,7 +133,7 @@ export const mountTouchPad = (host: HTMLElement, target: () => Window | null) =>
           button.textContent = label;
           button.dataset.key = key;
           button.dataset.code = code;
-          if (label.length === 1) button.setAttribute("aria-label", key);
+          if (/[←↑↓→]/.test(label)) button.setAttribute("aria-label", key);
           group.append(button);
         }
         return group;

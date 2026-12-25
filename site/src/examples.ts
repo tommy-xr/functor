@@ -188,7 +188,9 @@ export const EXAMPLES: Example[] = [
     id: "terrain",
     label: "Terrain (stress test)",
     source: "site/examples/terrain.fun",
-    assets: [{ source: "examples/terrain/heightmap.png", output: "heightmap.png" }],
+    assets: [
+      { source: "examples/terrain/heightmap.png", output: "heightmap.png" },
+    ],
   },
   // The night kata: one camera-mounted spot light, fog, biome-banded detail
   // maps, and seeded instanced props stood on the ground by raycasts. Its
@@ -319,7 +321,9 @@ export const EXAMPLES: Example[] = [
     label: "Platformer",
     source: "examples/platformer/game.fun",
     keyNames: { Space: "Jump" },
-    siblings: [{ source: "examples/platformer/assets.fun", output: "examples/assets.fun" }],
+    siblings: [
+      { source: "examples/platformer/assets.fun", output: "examples/assets.fun" },
+    ],
     assets: [
       { source: "examples/platformer/ground.png", output: "ground.png" },
       { source: "examples/platformer/hero-atlas.png", output: "hero-atlas.png" },
@@ -359,7 +363,7 @@ export const EXAMPLES: Example[] = [
     id: "tetris",
     label: "Tetris",
     source: "examples/tetris/game.fun",
-    keyNames: { Space: "Drop", R: "Restart", Z: "↺" },
+    keyNames: { Space: "Drop", R: "Restart", Z: "Turn" },
     gallery: {
       title: "Neon Stack",
       blurb:

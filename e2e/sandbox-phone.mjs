@@ -5,58 +5,13 @@
 //
 //   wasm-pack build runtime/functor-runtime-web --target=web   # once
 //   node e2e/sandbox-phone.mjs
-import { spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { chromium } from "@playwright/test";
 import { encodeShare } from "../site/src/share-link.ts";
+import { padKeys } from "../site/src/touch-pad.ts";
+import { startSite } from "./site-harness.mjs";
 
-const PORT = Number(process.env.FUNCTOR_PHONE_PORT ?? 8135);
-const BASE = `http://127.0.0.1:${PORT}`;
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-let failures = 0;
-const check = (ok, what, detail = "") => {
-  console.log(`${ok ? "  ok" : "FAIL"}  ${what}${ok ? "" : ` — ${detail}`}`);
-  if (!ok) failures += 1;
-};
-
-const build = spawnSync("node", ["site/build.mjs"], { cwd: ROOT, stdio: "inherit" });
-if (build.status !== 0) process.exit(build.status ?? 1);
-
-if (
-  await fetch(BASE).then(
-    () => true,
-    () => false
-  )
-) {
-  console.error(`port ${PORT} is already in use — kill the process on it first`);
-  process.exit(1);
-}
-const server = spawn("node", ["site/serve.mjs", "--port", String(PORT)], {
-  cwd: ROOT,
-  stdio: "ignore",
-});
-process.on("exit", () => server.kill());
-for (
-  let i = 0;
-  !(await fetch(BASE).then(
-    () => true,
-    () => false
-  ));
-  i++
-) {
-  if (i > 50) throw new Error("site server never came up");
-  await sleep(200);
-}
-
-const browser = await chromium.launch();
-/** Did `fn` become true in the page? */
-const comes = (page, fn, arg = null, timeout = 40000) =>
-  page.waitForFunction(fn, arg, { timeout }).then(
-    () => true,
-    () => false
-  );
+const { BASE, browser, check, comes, finish } = await startSite(
+  Number(process.env.FUNCTOR_PHONE_PORT ?? 8135)
+);
 const live = (page) => comes(page, () => window.__sandbox?.status().state === "live");
 
 const fitsPhone = async ([name, width, height]) => {
@@ -146,6 +101,28 @@ const fitsPhone = async ([name, width, height]) => {
     `${name}: a multiplayer game shows one pane`
   );
 
+  await page.goto(`${BASE}/sandbox.html?example=platformer`);
+  await live(page);
+  const [stage, bar] = [await box("#player"), await box(".mp-chrono")];
+  const pads = await Promise.all(["Left", "Right", "Space"].map((key) => box(`[data-key=${key}]`)));
+  check(
+    pads.every(
+      (pad) =>
+        pad.x >= 0 &&
+        pad.x + pad.width <= width &&
+        pad.y + pad.height <= bar.y + 1 &&
+        (pad.y >= stage.y + stage.height ||
+          pad.x + pad.width <= stage.x + 1 ||
+          pad.x >= stage.x + stage.width - 1)
+    ) &&
+      stage.height >= height * 0.6 &&
+      stage.width >= width * 0.5,
+    `${name}: the buttons are on screen and off the game`,
+    JSON.stringify({ stage, bar, pads })
+  );
+  await page.click("[data-view=code]");
+  check(!(await page.locator(".touch-pad").isVisible()), `${name}: Code has no buttons`);
+
   await page.route("**/examples/**/*.fun", (route) => route.fulfill({ status: 404 }));
   await page.goto(`${BASE}/sandbox.html?example=platformer`);
   await comes(page, () => window.__sandbox?.status().state === "error");
@@ -180,6 +157,20 @@ let tick = (m: Model, dt, tts) => m
 let draw = (m: Model, tts) =>
   Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -4.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
 `;
+const keysOf = (source) => padKeys([source]).map((keys) => keys.map(({ key }) => key).join(" "));
+for (const [source, arrows, others, what] of [
+  ["Key.Left Key.Right Key.A Key.B", "Left Right", "A B", "a lone A keeps its button"],
+  ["Key.A Key.D Key.W Key.Left", "Left Up Right", "", "WASD is the arrows"],
+  ["Key.W Key.S Key.Up Key.Down", "Up Down", "", "so are W and S alone"],
+  ["Key.Shift Key.Escape Key.Num1", "", "Escape Num1 Shift", "Shift and Escape count"],
+  ['let a = "http://x Key.Q" == s && Key.Space', "", "Space", "text is not code"],
+  ["module M {\n  expect f(Key.Q)\n  let g = Key.R\n}", "", "R", "nor is an inner expect"],
+  ["match m.touch with | Key.R", "", "R", "a model's own touch field is no touch input"],
+]) {
+  const found = keysOf(source);
+  check(found[0] === arrows && found[1] === others, `keys: ${what}`, found.join(" | "));
+}
+
 const playsByTouch = async () => {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
@@ -235,17 +226,16 @@ const playsByTouch = async () => {
   await live(page);
   check((await labels()) === "← ↑ → Jump", "touch: a sample names its keys", await labels());
   await page.close();
+
+  const desk = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await desk.goto(`${BASE}/sandbox.html?example=platformer`);
+  await live(desk);
+  check(!(await desk.locator(".touch-pad").isVisible()), "touch: a mouse gets no buttons");
+  await desk.close();
 };
 
-await Promise.all([
-  ...[
-    ["narrow", 360, 740],
-    ["upright", 390, 844],
-    ["sideways", 844, 390],
-  ].map(fitsPhone),
-  playsByTouch(),
-]);
+// Two pages at a time: more starve each other of the CPU they draw with.
+await Promise.all([fitsPhone(["narrow", 360, 740]), playsByTouch()]);
+await Promise.all([fitsPhone(["upright", 390, 844]), fitsPhone(["sideways", 844, 390])]);
 
-await browser.close();
-console.log(failures ? `${failures} failed` : "all passed");
-process.exit(failures ? 1 : 0);
+await finish();
