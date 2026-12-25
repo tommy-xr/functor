@@ -443,6 +443,8 @@ for (const [name, width, height] of [
   );
   await keyboard(height);
   check(await page.locator(".view-tabs").isVisible(), `${name}: the tabs come back after typing`);
+  await page.click("#reset"); // the mistake has a strip of its own under the game
+  await live(page);
   await page.click("[data-view=game]");
   check((await box("#player")).height === game.height, `${name}: Game is full size again`);
 
