@@ -843,7 +843,7 @@ fn strobe_from_tracks(
             copies.push(strobe_copy(
                 &track.leaf,
                 track.material.as_ref(),
-                track.worlds[idx] * Matrix4::from_scale(copy_size(c, count, side)),
+                track.worlds[idx] * Matrix4::from_scale(copy_size(c, opts.copies, side)),
                 opts.fade_to,
                 k,
                 StrobeFade::Color,
