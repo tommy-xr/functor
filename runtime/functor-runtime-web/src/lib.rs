@@ -18,6 +18,7 @@ use functor_runtime_common::net::{
     NetCommand,
 };
 use functor_runtime_common::protocol::GameProducer;
+use functor_runtime_common::source_pick::Pointer;
 use functor_runtime_common::texture::{
     RuntimeTexture, Texture2D, TextureData, TextureOptions,
 };
@@ -337,6 +338,31 @@ thread_local! {
 #[wasm_bindgen]
 pub fn functor_lang_is_running() -> bool {
     GAME.with(|g| g.borrow().is_some())
+}
+
+thread_local! {
+    /// The view the last frame was shown through, for [`functor_lang_pick_source`].
+    static SHOWN_VIEW: RefCell<DebugCamera> = RefCell::default();
+}
+
+/// What is drawn at a point of the canvas and the code that drew it, as
+/// `POST /pick`'s JSON, or `{"error"}`. All four in the same units, from the
+/// top left. The page wraps it as `window.__pick`.
+#[wasm_bindgen]
+pub fn functor_lang_pick_source(x: f32, y: f32, width: f32, height: f32) -> String {
+    let picked = SHOWN_VIEW.with_borrow(|view| {
+        let game = GAME.with(|game| game.borrow().clone());
+        let game = game.ok_or("the game is not running yet")?;
+        // Only a call from inside a frame would find it borrowed.
+        let mut game = game.try_borrow_mut().map_err(|_| "a frame is being drawn")?;
+        let (at, size) = ((x, y), (width, height));
+        game.pick_source(Pointer::Screen { at, size, view })
+    });
+    match picked {
+        Ok(pick) => serde_json::json!(pick),
+        Err(error) => serde_json::json!({ "error": error }),
+    }
+    .to_string()
 }
 
 /// Does the live producer define any hook that shell input reaches only while
@@ -2103,6 +2129,7 @@ async fn run_async() -> Result<(), JsValue> {
                 game.scene_timeline_generation(),
             );
             functor_lang_game::publish_detached_camera(detached_camera.is_detached());
+            SHOWN_VIEW.set(detached_camera.clone());
             functor_lang_game::publish_debug_camera_view(
                 detached_camera.mode(),
                 debug_presentation,

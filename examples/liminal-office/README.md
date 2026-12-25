@@ -121,7 +121,7 @@ ramp per corner (a tactile pad), where the towns' crosswalks land; the
 road gets dashed centre lines. The ground, the suburb's road and the lots
 are worn asphalt (hairline cracks, some tarred over), lawns are turf, and
 trees and hedges a leaf finish: a tree is a core box with six smaller ones
-pushed out round it by its seed, so a street's crowns differ. Along the walk:
+pushed out round it by its seed, so the crowns along a building or in a park differ. Along the walk:
 street trees in grates, hedges
 clear of every door and window, planters, benches, bins, bollards, bike
 racks, a payphone, a vending machine whose front glows at night, a tenant
@@ -251,11 +251,13 @@ own translation and yaw, so the GPU holds one office. Per copy:
 
 In the block, interiors pop in and out at the radius, through doors and
 windows still in view: the linear fade only starts at 35 m (night) or 70 m
-(day). Under it lies a ground mist (`Fog.height`, thinning by e every 12.5 m
-up, thicker by night), so roofs and towers stand out of it, and it fades
-into a sky that darkens from the horizon to the zenith
-(`Frame.withSkyGradient`). The mist is the frame's, so a long corridor hazes
-a little too.
+(day). Under it lies a ground mist (`Fog.height`): by night thickest at
+the street, thinning by e every 3.3 m up, so roofs and towers stand out of it; by day a
+haze. It fades into a sky that darkens from the horizon to the zenith
+(`Frame.withSkyGradient`). The fog is the whole frame's, so the mist clears to
+the haze over the last 6 m to a building, or it would fill the rooms. Upstairs
+or on a roof it stays, thinned by the height (`Hours.outInMist`). On ground
+below the street, like the shore, it lies on that ground (`Hours.mistBase`).
 Each town's `reach` (`hours.fun`'s `Reach`, by night and by day) is where its
 fog ends and its far plane: 140 m for the office, the block and the grids.
 
@@ -344,8 +346,9 @@ paints the maps from what it already computes per sample, 1024² over the
   to the town groves and the south beach; the pad itself is road.
 - **Splat**, painted with the albedo: the biome's own ground (meadow, hills,
   lawns), dirt (gravel, scree, tracks, round the pad), rock (steep faces) and
-  the town's asphalt (the pad). Snow caps, beaches and the plaza have none:
-  they show the bare colormap.
+  the town's asphalt (the pad). The plaza has none, nor do snow caps and
+  beaches unless the biome's own ground is snow or sand: they show the bare
+  colormap.
 - **Day**: albedo × (ambient + sun · N·L) × horizon occlusion (8
   directions to ~350 m) × a soft blob under every tree and rock. The sun is
   60° up, so slopes facing away still read under the flashlight.
@@ -431,6 +434,17 @@ that far into them. It paints the parks' lawns (`lawn` in each biome: snowed
 over, watered in the desert) and the plaza's ground into the albedo, and the
 parks' lamps into the night map; outside them the maps are unchanged.
 
+### The sky
+
+Pyramids hang upside down over the island (`sky.fun`): eight over the town,
+34 m or more above the ground, and 18 mostly larger ones over the rest of
+the land. `island.mjs` places them last, each clear of the highest ground
+under it, so nothing else moves. Each turns and bobs on its own clock, a pure
+function of `tts`. They are a backdrop: no colliders.
+
+They share one mesh (stone and its unlit light, under 5,000 triangles): two
+draws for each that shows. Those past the fog aren't drawn.
+
 ## The house
 
 A second archetype, in the same kit: `houseLayout.fun`, 10 × 12 m, two
@@ -475,7 +489,7 @@ by day; dawn 5–8 h, dusk 17–20 h):
   draws either: the day set is the night set under `Scene.withLightmap(day)`,
   built once. One vertex upload, two resident lightmaps.
 - **Outdoors lerps**: sky (the horizon, which is the fog's colour, night →
-  dusk mauve → haze, and a darker zenith), the mist's density, the fog's near
+  dusk mauve → haze, and a darker zenith), the mist, the fog's near
   end, ambient, moon → sun (colour, intensity, direction), neon and lamp glow. The frame's sun and ambient are `Light.baked` at every hour.
 
 The day bake is the night bake plus overcast daylight through the facade's

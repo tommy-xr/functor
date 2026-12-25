@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use functor_runtime_common::source_pick::{pick_project, Pointer};
+use functor_runtime_common::viewer::DebugCamera;
 use functor_runtime_common::TrackingPose;
 
 fn main() {
@@ -44,6 +45,7 @@ fn main() {
         }
         None => TrackingPose::IDENTITY,
     };
+    let attached = DebugCamera::default();
     let (pointer, tts) = match args.get(1).map(String::as_str) {
         Some("--controller") if args.len() < 3 => usage(),
         Some("--controller") => {
@@ -58,7 +60,8 @@ fn main() {
         _ => {
             let at = (number(1, None), number(2, None));
             let size = (number(3, Some(800.0)), number(4, Some(600.0)));
-            (Pointer::Screen { at, size }, number(5, Some(0.0)))
+            let view = &attached;
+            (Pointer::Screen { at, size, view }, number(5, Some(0.0)))
         }
     };
     match pick_project(&project, pointer, tts) {

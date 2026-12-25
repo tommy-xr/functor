@@ -2,7 +2,7 @@
 // on boxes by world position (`Scene.litWorldTexture`), so a box's texels
 // stay square at any scale and copies of one finish draw as one instanced
 // cube. The images are near-white: a surface's tint gives its colour.
-// They're painted offline (facades.mjs): 256² of noise would cost the
+// They're painted offline (facades.mjs): 256² or more of noise would cost the
 // interpreter seconds at load, where the interiors' 32² ones are cheap.
 
 // A finish: its image, repeating every `tile` metres.

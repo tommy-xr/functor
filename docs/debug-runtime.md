@@ -809,9 +809,30 @@ controller's ray through them. No new frame shows meanwhile: large models can fr
 picture for a moment. `distance` is from the controller. A hand or tool the game draws
 there can be the hit; the target is then in `behind`, which keeps the nearest four.
 `skipped` names what could not be tested and might be in front. It hits translucent
-surfaces too. Pause first for an exact match, as above. `400` for a hand that isn't
+surfaces too. 2D layers are flat on the screen, so a controller never hits them. Pause first for an exact match, as above. `400` for a hand that isn't
 tracked, before the first frame after a load, reload, reset, seek or rewind, and with no
 controllers at all.
+
+In the browser there is no route: a page on the same origin as the player, like the
+sandbox, calls its `__pick` with a click's `clientX` and `clientY` in the player's page:
+
+```js
+const { hit, source, error } = iframe.contentWindow.__pick(x, y);
+// source.hit.source: { file: "game.fun", line: 31, col: 5, in: "draw", code: "Scene.cube() |> …" }
+```
+
+The answer is `POST /pick`'s for a controller, seen through the detached camera when
+there is one. 2D layers are hit too, before the scene they cover: `source.hit.layer`
+says which, `position` is then in its camera's units and `distance` is 0. `file` is
+the name alone, `game.fun` for the sandbox's `examples/pong/game.fun`. One the project
+doesn't have is Functor's own (`PartMR.fun`): the `stack` has the project's call. `error`
+stands in for the route's `400`. Model files are always in `skipped`, as a browser
+keeps no copy to test.
+
+Not told apart: a sprite's image or text is hit where it is transparent, UI and the preview's
+ghosts are not hit, and under a detached camera terrain is hit even where it isn't
+drawn (it is only drawn in the game camera's view). Terrain lost entirely in
+fog is hit too.
 
 ### `POST /surface` — a hidden session's size (protocol v62)
 
