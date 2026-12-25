@@ -11,7 +11,7 @@ use cgmath::{InnerSpace, Matrix, Matrix4, SquareMatrix, Vector3, Vector4};
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
-use crate::cells::{flat_convex, inside_edges, intersect, Rect, FULL};
+use crate::cells::{flat_convex, inside_edges, intersect, Rect, FULL, TOLERANCE};
 use crate::gpu_counters::gpu_counters;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
@@ -90,9 +90,9 @@ impl Opening {
         let corners: Vec<Vector4<f32>> =
             self.corners.iter().map(|&p| Vector3::from(p).extend(1.0)).collect();
         let corners = match outer {
-            // One in the same plane isn't beyond it, to the millimetre
-            // `flat_convex` lets a corner be off by.
-            Some(outer) if corners.iter().all(|p| outer.distance(p.truncate()) > -1e-3) => vec![],
+            // One in the same plane isn't beyond it, to the tolerance
+            // `flat_convex` allows a corner.
+            Some(outer) if corners.iter().all(|p| outer.distance(p.truncate()) > -TOLERANCE) => vec![],
             Some(outer) => clip(&corners, |p| -outer.distance(p.truncate())),
             None => corners,
         };
