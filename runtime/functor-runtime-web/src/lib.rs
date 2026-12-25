@@ -1494,10 +1494,12 @@ async fn run_async() -> Result<(), JsValue> {
         let mut preview_mode = functor_runtime_common::PreviewMode::Off;
         let mut preview_window: f32 = 2.0;
         let mut preview_rate: usize = 5;
+        // Whether to draw the recorded past and the simulated future.
+        let mut preview_sides = (true, true);
         const PAUSED_PREVIEW_REUSE_FRAMES: u32 = 30;
         const LIVE_PREVIEW_INTERVAL_MS: f32 = 100.0;
         let mut preview_cache: Option<(
-            (Option<u64>, u32, bool, u64, bool, bool, usize, u32, u64),
+            (Option<u64>, u32, bool, u64, bool, bool, usize, u32, u64, (bool, bool)),
             functor_runtime_common::FramePreview,
         )> = None;
         let mut preview_refresh: u32 = 0;
@@ -1600,6 +1602,9 @@ async fn run_async() -> Result<(), JsValue> {
                     functor_lang_game::ScrubControl::SetPreviewConfig { window, rate } => {
                         preview_window = window.clamp(0.5, 5.0);
                         preview_rate = rate.clamp(1, 30);
+                    }
+                    functor_lang_game::ScrubControl::SetPreviewSides { past, future } => {
+                        preview_sides = (past, future);
                     }
                     functor_lang_game::ScrubControl::SetPreviewPresence(presence) => {
                         preview_presence_override = (presence >= 0.0).then(|| presence.min(1.0));
@@ -1916,6 +1921,7 @@ async fn run_async() -> Result<(), JsValue> {
                     // a reload that rewrites the rings invalidates it even
                     // when frame + program are unchanged.
                     game.scene_timeline_generation(),
+                    preview_sides,
                 );
                 let cache_hit = preview_cache.as_ref().is_some_and(|(k, _)| {
                     if clock.is_paused() {
@@ -1930,6 +1936,7 @@ async fn run_async() -> Result<(), JsValue> {
                             && k.6 == key.6
                             && k.7 == key.7
                             && k.8 == key.8
+                            && k.9 == key.9
                     }
                 });
                 if cache_hit {
@@ -1963,13 +1970,14 @@ async fn run_async() -> Result<(), JsValue> {
                                 copies,
                                 ..Default::default()
                             }),
+                            forward: preview_sides.1,
                             // One SYMMETRIC window: `preview_window` seconds of
                             // recorded past as well as projected future
                             // (docs/time-travel.md T6e). The past side costs one
                             // draw per division with no simulation, and shares
                             // this cache — so live play redraws it on the same
                             // ~10 Hz cadence as the forward sim, never per frame.
-                            backward: true,
+                            backward: preview_sides.0,
                         },
                     );
                     if clock.is_paused() {

@@ -232,7 +232,7 @@ const playerFrame = (page) => {
 
 // --- 1. Landing page: comment, point, watch the running game change. ----------
 {
-  // Two games and Look ahead are slow to draw on the CPU. macOS has a GPU to use; elsewhere
+  // Two games and Show path are slow to draw on the CPU. macOS has a GPU to use; elsewhere
   // (CI) draw a sixteenth of the pixels. The layout stays the same.
   const mac = process.platform === "darwin";
   const gpu = await chromium.launch({ args: mac ? ["--use-angle=metal", "--enable-gpu"] : [] });
@@ -363,9 +363,26 @@ const playerFrame = (page) => {
   check("the finished game stops drawing off screen", true);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
 
-  await page.locator(".ahead").click();
+  await page.locator(".btn.path").click();
   await page.waitForFunction(() => window.__landing.game().scrub.paused(), null, { timeout: 30000 });
-  check("Look ahead pauses the landing game", (await page.locator(".ahead").getAttribute("aria-pressed")) === "true");
+  check("Show path pauses the landing game", (await page.locator(".btn.path").getAttribute("aria-pressed")) === "true");
+  await page.evaluate(() => {
+    const { scrub } = window.__landing.game();
+    const set = scrub.setPreview;
+    scrub.setPreview = (preview) => set((window.__preview = preview));
+  });
+  const preview = () => page.evaluate(() => window.__preview);
+  const menu = page.locator(".path-menu");
+  await page.locator(".btn.path").click({ button: "right" });
+  await menu.getByLabel("Where it was").uncheck();
+  let asked = await preview();
+  check("the path menu turns the past off", asked.enabled && !asked.past && asked.future);
+  check("one direction always stays on", await menu.getByLabel("Where it will go").isDisabled());
+  await menu.getByLabel(/Length/).fill("3");
+  asked = await preview();
+  check("the path menu sets the length", asked.seconds === 3 && (await menu.locator("span").textContent()) === "3.0 s, 180 frames");
+  await page.keyboard.press("Escape");
+  check("Escape closes the path menu", !(await menu.isVisible()) && (await page.locator(".btn.path").evaluate((b) => b === document.activeElement)));
   const frame = await page.evaluate(() => window.__landing.game().scrub.frame());
   await page.locator(".track input").focus();
   await page.keyboard.press("Home");

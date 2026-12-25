@@ -1029,8 +1029,10 @@ pub struct PreviewOptions {
     pub trail: bool,
     /// Emit the scene-space strobe?
     pub strobe: Option<StrobeOptions>,
-    /// Also emit the BACKWARD overlays — the recorded past, reconstructed from
-    /// the producer's history rings (docs/time-travel.md T6e). `window` is
+    /// Emit the FORWARD overlays — the simulated future?
+    pub forward: bool,
+    /// Emit the BACKWARD overlays — the recorded past, reconstructed from
+    /// the producer's history rings (docs/time-travel.md T6e)? `window` is
     /// SYMMETRIC: the same number of seconds back as forward.
     pub backward: bool,
 }
@@ -1413,7 +1415,11 @@ pub fn frame_preview(
 ) -> FramePreview {
     let divisions = opts.divisions.max(1);
     let dt = opts.window / divisions as f32;
-    let futures = game.ghost_frames(divisions, dt, start_tts, script_inputs);
+    let futures = if opts.forward {
+        game.ghost_frames(divisions, dt, start_tts, script_inputs)
+    } else {
+        Vec::new()
+    };
     let future_frames: Vec<&Frame> = futures.iter().map(|(frame, _)| frame).collect();
     let mut preview = side_overlays(anchor, &future_frames, opts, PreviewSide::Future);
     if opts.backward {
@@ -1535,6 +1541,7 @@ mod tests {
                 copies: 2,
                 ..Default::default()
             }),
+            forward: true,
             backward: false,
         }
     }

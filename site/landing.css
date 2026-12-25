@@ -682,10 +682,57 @@ h3 {
   outline-offset: 2px;
   border-radius: 6px;
 }
-.ahead[aria-pressed="true"] {
+.path[aria-pressed="true"] {
   color: #ffd0ec;
   background: #ff3db833;
   box-shadow: inset 0 0 0 1px #ff3db8aa;
+}
+/* A long press opens the menu, not the phone's own. */
+.path {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.path-menu {
+  position: fixed;
+  inset: auto;
+  width: 250px;
+  padding: 8px 14px 14px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px #000a;
+  font-size: 15px;
+}
+.path-menu label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.path-menu input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--agent);
+}
+.path-menu [name="past"] {
+  accent-color: var(--you);
+}
+.path-menu .length {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.path-menu span {
+  margin-left: auto;
+  color: var(--mute);
+}
+.path-menu .length input {
+  width: 100%;
 }
 
 /* What else is on the page, always in view under the game. */
@@ -1077,7 +1124,7 @@ footer a:hover {
   .clock {
     display: none;
   }
-  .ahead span {
+  .path span {
     display: none;
   }
   .loop {

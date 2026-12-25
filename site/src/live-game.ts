@@ -15,7 +15,14 @@ export interface Scrub {
   seek(frame: number): void;
   /** `requestedFrame`: a seek the game hasn't taken yet. */
   view(): { requestedFrame: number | null };
-  setPreview(preview: { enabled: boolean; seconds: number; rate: number; mode: number }): void;
+  setPreview(preview: {
+    enabled: boolean;
+    seconds: number;
+    rate: number;
+    mode: number;
+    past: boolean;
+    future: boolean;
+  }): void;
   /** `frame` counts from now. */
   scheduleKeyInputs(inputs: { frame: number; code: number; isDown: boolean }[]): boolean;
 }
