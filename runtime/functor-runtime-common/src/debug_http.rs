@@ -629,6 +629,27 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             }
             respond_result(&mut stream, cors_origin, recv(resp_rx), "surface")
         }
+        ("POST", "/visitor") => {
+            let command =
+                match parse_json::<debug_protocol::VisitorCommand>(&mut reader, content_length) {
+                    Ok(command) => command,
+                    Err(error) => {
+                        respond_text(
+                            &mut stream,
+                            cors_origin,
+                            400,
+                            "Bad Request",
+                            &format!("bad visitor json: {error}"),
+                        );
+                        return Some(());
+                    }
+                };
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Visitor(command, resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            respond_result(&mut stream, cors_origin, recv(resp_rx), "visitor")
+        }
         ("POST", "/preview") => {
             let command =
                 match parse_json::<debug_protocol::PreviewCommand>(&mut reader, content_length) {

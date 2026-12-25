@@ -332,7 +332,10 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// 66: `POST /pick` takes `"source": true` with `x` and `y` and answers with
 /// the code that drew what is there. An earlier runtime refuses the field.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 66;
+///
+/// 67 adds `POST /visitor` ([`VisitorCommand`]): the agent's character stands
+/// on a spot in the picture, outside the game and its captures.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 67;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -497,6 +500,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "POST",
         path: "/surface",
         description: "resize a hidden session's picture — {\"width\":1200,\"height\":700}, in the points `/state` reports as `input.mouse.surface_width`/`surface_height` (the pixels are that times the display's scale). From the next frame on. 400 for a side outside 64..=4096, a window on screen (its user sizes it), a capture or --fixed-time run, --headless and the headset",
+    },
+    DebugRoute {
+        method: "POST",
+        path: "/visitor",
+        description: "the agent's character, over the game — {\"type\":\"stand\",\"position\":[0,0,3],\"normal\":[0,1,0],\"mood\":\"focused\"} has it come (or move) to stand on that spot, as POST /pick answers it (normal default up; mood: curious, focused, pleased, waiting, stuck); {\"type\":\"leave\"} sends it away. Drawn into the window and /stream only: the model, input log, replay, /pick and /capture never have it. 400 without a single rendered 3D view (--headless, side-by-side stereo, a 2D game, a capture run, the headset)",
     },
     DebugRoute {
         method: "GET",
@@ -1436,6 +1444,34 @@ impl SurfaceCommand {
     pub const SIDES: std::ops::RangeInclusive<u32> = 64..=4096;
 }
 
+/// What the visitor should do, sent through `POST /visitor`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum VisitorCommand {
+    /// Come, or move, to stand on a spot as [`PickHit`] gives it.
+    Stand {
+        position: [f32; 3],
+        /// Which way the surface faces; up where unknown.
+        #[serde(default)]
+        normal: Option<[f32; 3]>,
+        mood: VisitorMood,
+    },
+    Leave,
+}
+
+/// How the visitor looks: its variants are `Neon.Mood`'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum VisitorMood {
+    Curious,
+    Focused,
+    Pleased,
+    Waiting,
+    Stuck,
+}
+
 /// `POST /pick`'s answer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -1999,6 +2035,9 @@ pub enum DebugRequest {
     /// `POST /surface`: resize a hidden session's picture. `Err` where the
     /// size isn't the client's to choose.
     Surface(SurfaceCommand, Sender<Result<String, String>>),
+    /// `POST /visitor`: the agent's character comes, moves or leaves. `Err`
+    /// where the shell has no picture to draw it in.
+    Visitor(VisitorCommand, Sender<Result<String, String>>),
     /// `POST /preview`: draw (or stop drawing) the extrapolation into the
     /// rendered frame. `Err` on runtimes with no rendered view.
     Preview(PreviewCommand, Sender<Result<String, String>>),
@@ -2047,6 +2086,7 @@ impl DebugRequest {
             DebugRequest::Camera(..) => "POST /camera",
             DebugRequest::Pick(..) => "POST /pick",
             DebugRequest::Surface(..) => "POST /surface",
+            DebugRequest::Visitor(..) => "POST /visitor",
             DebugRequest::Preview(..) => "POST /preview",
             DebugRequest::DisplayRefreshRate(..) => "POST /display-refresh-rate",
             DebugRequest::NetOutbound(..) => "GET /net/outbound",
@@ -2878,6 +2918,7 @@ mod tests {
             "POST /camera",
             "POST /pick",
             "POST /surface",
+            "POST /visitor",
             "POST /display-refresh-rate",
             "GET /net/outbound",
             "POST /net/deliver",

@@ -231,6 +231,62 @@ fn a_resized_hidden_session_streams_its_new_shape() {
     assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
 }
 
+/// `POST /visitor` is in the stream, moving though the game is paused, and in
+/// neither `/capture` nor `/pick`; after it leaves, the stream is as before.
+#[test]
+#[ignore = "needs a GL display"]
+fn a_visitor_is_streamed_but_never_captured_or_picked() {
+    let Some(session) = launch("--hidden") else {
+        return;
+    };
+    let post = |path: &str, body: &str| whole(session.port, "POST", path, body);
+    let ok = |answer: String| {
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+        answer.split("\r\n\r\n").nth(1).unwrap().to_string()
+    };
+    let capture = || {
+        let mut answer = vec![];
+        request(session.port, "POST", "/capture", "").read_to_end(&mut answer).unwrap();
+        answer
+    };
+    ok(post("/time", r#"{"type":"set","tts":1.0}"#));
+    let mut stream = BufReader::new(request(session.port, "GET", "/stream", ""));
+    read_head(&mut stream);
+    let mut picture = || read_part(&mut stream).1;
+    // How many pixels two pictures clearly differ in.
+    let differ = |a: &image::RgbImage, b: &image::RgbImage| {
+        a.pixels().zip(b.pixels()).filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 40)).count()
+    };
+    let (alone, captured) = (picture(), capture());
+    let spot = r#"{"x":0.5,"y":0.8}"#;
+    let picked = ok(post("/pick", spot));
+    let hit = serde_json::from_str::<serde_json::Value>(&picked).unwrap()["hit"].clone();
+    let stand = serde_json::json!({
+        "type": "stand", "position": hit["position"], "normal": hit["normal"], "mood": "pleased",
+    });
+    ok(post("/visitor", &stand.to_string()));
+    // Its thread loads it first.
+    let started = Instant::now();
+    let there = loop {
+        let now = picture();
+        if differ(&alone, &now) > 200 {
+            break now;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "no visitor came");
+    };
+    assert!((0..60).any(|_| differ(&there, &picture()) > 20), "it stands still");
+    assert_eq!(ok(post("/pick", spot)), picked);
+    assert!(capture() == captured, "the capture has the visitor");
+
+    ok(post("/visitor", r#"{"type":"leave"}"#));
+    let started = Instant::now();
+    while differ(&alone, &picture()) > 0 {
+        assert!(started.elapsed() < Duration::from_secs(5), "it never left");
+    }
+    let refused = post("/visitor", r#"{"type":"stand","position":[0,0,0],"normal":[0,0,0],"mood":"stuck"}"#);
+    assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
+}
+
 /// A smaller frame is scaled on the GPU: the same picture, the right way up
 /// and in the same colours.
 #[test]
