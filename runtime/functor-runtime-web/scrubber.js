@@ -15,6 +15,7 @@ import {
   functor_lang_scrub_set_preview,
   functor_lang_scrub_set_preview_config,
   functor_lang_scrub_set_preview_presence,
+  functor_lang_scrub_set_preview_sides,
   functor_lang_timeline_events,
   functor_lang_timeline_events_gen,
   functor_lang_ui_wants_keyboard,
@@ -542,6 +543,7 @@ export function mountScrubber({ hidden = false } = {}) {
   // Seam-only presence pin; -1 = "no pin", the runtime eases the overlay in
   // and out itself (see `setPreview`).
   let previewPresence = -1;
+  const previewSides = { past: true, future: true };
 
   let state = createTimelineState();
   let pendingSeek = null;
@@ -1388,14 +1390,15 @@ export function mountScrubber({ hidden = false } = {}) {
       );
     },
     // Accepts the timeline-model preview fields plus `mode` (1 trail /
-    // 2 strobe / 3 both; any other index is Off, per `PreviewMode::from_index`)
-    // and `presence`. Neither has chrome — they are seam-only config — so they
-    // live beside the reducer's state, not in it.
+    // 2 strobe / 3 both; any other index is Off, per `PreviewMode::from_index`),
+    // `past` and `future` (draw that direction?), and `presence`. None has
+    // chrome — they are seam-only config — so they live beside the reducer's
+    // state, not in it.
     //
     // `presence` PINS the overlay's fade (0 = faded out, 1 = fully drawn),
     // skipping the runtime's ease so a script can capture an exact mid-fade
     // frame; a NEGATIVE value clears the pin and resumes easing.
-    setPreview: ({ mode: nextMode, presence: nextPresence, ...preview }) => {
+    setPreview: ({ mode: nextMode, presence: nextPresence, past, future, ...preview }) => {
       // An explicit host push is the real setting; a transient glimpse must not
       // outlive it. Without this the hold would keep reporting `peeking()` and
       // holding the glow over a preview this call already changed.
@@ -1406,6 +1409,11 @@ export function mountScrubber({ hidden = false } = {}) {
       if (nextPresence !== undefined && Number.isFinite(Number(nextPresence))) {
         previewPresence = Number(nextPresence);
         pushPresence();
+      }
+      if (past !== undefined || future !== undefined) {
+        previewSides.past = past ?? previewSides.past;
+        previewSides.future = future ?? previewSides.future;
+        functor_lang_scrub_set_preview_sides(previewSides.past, previewSides.future);
       }
       dispatch({ type: "preview-changed", preview });
       pushPreview();

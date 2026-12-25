@@ -575,7 +575,8 @@ the right edge.
 Both scrubbers grow a mirrored endpoint handle, and **either handle sets the one
 shared window** — drag one side and both resize. The seam is unchanged:
 `setPreview({ enabled, seconds, rate, mode, presence })` still takes one
-`seconds`, now read as the per-side window.
+`seconds`, now read as the per-side window. `past: false` or `future: false`
+leaves that side out.
 
 **Cost.** The past half runs one `draw` per division and never advances the
 *model* — but for a physics game it is not free: restoring a recorded world seeks
