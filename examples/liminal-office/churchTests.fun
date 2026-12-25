@@ -7,12 +7,12 @@ let turned = (bs: List<Parks.Turned>): List<Parks.Turned> => bs |> List.map(Chur
 let lowest = (bs: List<Parks.Turned>): float => bs |> List.map(RoadsideTests.upright) |> List.fold((y, b) => Math.min(y, b.y - b.h / 2.0), 99.0)
 let near = (a: float, b: float): bool => Math.abs(a - b) < 0.001
 
-// One stands on the island, off everything else, and J goes to it last.
+// One stands on the island, off everything else, and J goes to it after the cave.
 expect (Roadside.churches |> List.map((s) => s.at.name)) == ["island-church"]
 expect Roadside.churches |> List.all((s) => List.flatten([Roadside.staircases, Roadside.formations, Roadside.scattered, Roadside.island]) |> List.all((o) => Kit.away(o, s.at.x, s.at.z) > 45.0))
 expect Roadside.churches |> List.all((s) => Roadside.boulders |> List.all((o) => Kit.away(o, s.at.x, s.at.z) > 25.0))
 expect Roadside.churches |> List.all((s) => Highways.roads |> List.all((r) => r.points |> List.all((p) => Math.hypot(Vec3.x(p) - s.at.x, Vec3.z(p) - s.at.z) > r.half + 25.0)))
-expect (Roadside.onIsland |> List.reverse |> List.take(1.0) |> List.map((s) => s.at.name)) == ["island-church"]
+expect (Roadside.onIsland |> List.reverse |> List.drop(1.0) |> List.take(1.0) |> List.map((s) => s.at.name)) == ["island-church"]
 // Turning over twice is as it was; once, a beam's upper end is its lower.
 let beam = Parks.beam(v(1.0, 2.0, 3.0), v(2.0, 5.0, 1.0), 0.2, 0.1)
 expect let b = Church.turnOver(Church.turnOver(beam)) in near(b.x, beam.x) && near(b.y, beam.y) && near(b.yaw, beam.yaw) && near(b.tilt, beam.tilt)

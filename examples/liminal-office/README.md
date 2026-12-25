@@ -46,7 +46,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `E` (on release) | a blast 3 m ahead (short of a wall), at the feet: scatters the debris within 4.5 m |
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
-| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, the warehouse, on the island the small buildings, the two staircases, the spring, the cave and the church, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
+| `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, the warehouse, on the island the small buildings, the two staircases, the spring, the cave, the church and the shed that goes on, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
 | VR on foot | your body follows your head, and stops at walls (`walker.fun`) |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
@@ -644,7 +644,21 @@ signboard, the graves), but for one headstone, the one with flowers. Plank steps
 to the vent in the back gable; inside you walk on the vaulted ceiling, the lamps
 standing up on their chains, the pews and altar overhead and the candles burning
 downwards. One pew is on the floor, facing the altar. `island.mjs` places it last of
-all (`CHURCHES`), and `J` goes to it after the cave.
+all but the shed that goes on (`CHURCHES`), and `J` goes to it after the cave.
+
+### The shed that goes on
+
+`longShed.fun` is a garden shed like the four others, by itself, its door ajar and a light
+on. Walk round it: it's a shed. Inside it is forty metres long: boards and a potting
+shelf as far as it ought to go, then paper and carpet under the same rafters, a pair of
+boots outside every door, and at the end the shed's back wall, its tools on their hooks.
+
+The inside is another space (`Frame.withPortal`) in the same coordinates, and the
+doorway joins the two. `game.fun` keeps `indoors`, changing it on the step the eye passes
+the opening (`isIn`). The island's ground would come up through the hall's floor, so the
+hall's bodies stand 200 m up (`aloft`), and the player's body is up there with them while
+indoors; `playerAt` takes that off again for everything else. On your own feet in a headset
+it works the same.
 
 ### The sky
 

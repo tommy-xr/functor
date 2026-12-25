@@ -45,8 +45,10 @@ let formations = placedOf(Geology.kinds, Island.lift, IslandLayout.formations)
 let boulders = placedOf(Geology.piles, Island.lift, IslandLayout.boulders)
 // The church (church.fun).
 let churches = placedOf(Church.kinds, Island.lift, IslandLayout.churches)
-let onIsland = List.flatten([island, scattered, staircases, formations, churches])
-let lone = List.flatten([churches, boulders, formations, staircases, scattered])
+// The shed that goes on (longShed.fun).
+let longShed: Kit.Placed = { kind: LongShed.kind, at: { IslandLayout.longShed with y: IslandLayout.longShed.y + Island.lift } }
+let onIsland = List.flatten([island, scattered, staircases, formations, churches, [longShed]])
+let lone = List.flatten([[longShed], churches, boulders, formations, staircases, scattered])
 // Those to draw, light and bump into from (x, z): the sites, and of the rest those within `seen`.
 let seen = 300.0
 let nearTo = (x: float, z: float): List<Kit.Placed> => List.append(lone |> List.filter((s) => Math.hypot(s.at.x - x, s.at.z - z) < seen), island)

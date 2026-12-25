@@ -857,6 +857,8 @@ const FORMATIONS = [
   { kind: "cave", level: -8, flat: 0.4, clear: [[0, -16], [0, -20]], drop: 1.8, road: [35, 200], trees: 3, score: openness },
 ];
 const CHURCHES = [{ kind: "church", level: 17, flat: 0.55, clear: [[0, -20], [0, -24]], drop: 0.55, road: [45, 200], trees: 4, score: openness }];
+// The shed that goes on (longShed.fun): by itself, not far off a road.
+const LONG_SHED = [{ kind: "longshed", level: 2.6, flat: 0.3, clear: [[0, -5], [0, -9]], drop: 0.5, road: [22, 70], trees: 4, score: openness }];
 // The boulders: `w` their plot's side, and most of them as they'd fall.
 const PILES = { jumble: 7, split: 6, perched: 5, stack: 4, table: 5, line: 8, someone: 3 };
 const BOULDERS = ["jumble", "stack", "split", "jumble", "perched", "jumble", "someone", "split", "table", "jumble", "stack", "jumble", "line", "split", "perched", "jumble", "someone", "split", "jumble", "stack", "table", "jumble"];
@@ -909,7 +911,8 @@ const placeWild = (props, parks, pylons, roads, smalls) => {
   const boulders = place(BOULDERS.map((kind) => ({ kind, many: true, w: PILES[kind], d: PILES[kind], level: PILES[kind] / 2, flat: 0.3, drop: 0.3, clear: [], road: [14, 160], trees: 5, score: (p) => p.y })),
     { first: 820000, tries: 1500, gap: 70, clearOf: 18, plots: [...plots, ...stairs, ...formations] });
   const churches = place(CHURCHES.map(sized("church.fun")), { first: 900000, tries: 40000, gap: 200, clearOf: 35, plots: [...plots, ...stairs, ...formations, ...boulders] });
-  return { stairs, formations, boulders, churches };
+  const [longShed] = place(LONG_SHED.map(sized("longShed.fun")), { first: 1100000, tries: 40000, gap: 200, clearOf: 35, plots: [...plots, ...stairs, ...formations, ...boulders, ...churches] });
+  return { stairs, formations, boulders, churches, longShed };
 };
 // islandLayout.fun's, back in the terrain's space.
 const committedRoads = () => {
@@ -1197,7 +1200,7 @@ const main = () => {
   // The roads may have moved the ground by one a hair.
   for (const p of [...props.trees, ...props.rocks]) p.y = ground(p.x, p.z);
   const smalls = placeSmalls(props, parks, power.pylons, roads);
-  const { stairs, formations, boulders, churches } = placeWild(props, parks, power.pylons, roads, smalls);
+  const { stairs, formations, boulders, churches, longShed } = placeWild(props, parks, power.pylons, roads, smalls);
   generate();
   const s = survey();
   checkProps(props);
@@ -1306,6 +1309,8 @@ ${boulders.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + 
 let churches = [
 ${churches.map((p) => `  { name: "${p.name}", kind: "${p.kind}", x: ${num(p.x + CENTRE.x)}, y: ${num(p.y)}, z: ${num(p.z + CENTRE.z)}, yaw: ${num(p.yaw)} },`).join("\n")}
 ]
+// The shed that goes on (longShed.fun), on the highest ground under it.
+let longShed = { name: "${longShed.name}", x: ${num(longShed.x + CENTRE.x)}, y: ${num(longShed.y)}, z: ${num(longShed.z + CENTRE.z)}, yaw: ${num(longShed.yaw)} }
 let light = {
 ${["day", "night"].map((k) => {
     const { ambient: a, sun: c, intensity, direction: d } = LIGHT[k];

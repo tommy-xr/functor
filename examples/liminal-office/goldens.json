@@ -609,5 +609,23 @@
     ],
     "inputScript": "church.script",
     "captureAtFrame": 300
+  },
+  {
+    "name": "liminal-office-long-shed",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "longShed.script",
+    "captureAtFrame": 300
+  },
+  {
+    "name": "liminal-office-long-shed-inside",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "longShedInside.script",
+    "captureAtFrame": 520
   }
 ]

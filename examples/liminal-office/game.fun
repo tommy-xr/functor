@@ -257,6 +257,8 @@ let init = {
   site: -1.0,
   // A requested view (1–10), applied by the next tick; 0 for none.
   goto: 0.0,
+  // In the shed that goes on (longShed.fun).
+  indoors: false,
   // Which of `Block.towns`: the office alone, the block, a grid.
   town: 0.0,
   // At most this many interiors draw.
@@ -457,8 +459,12 @@ let stirSteps = 30.0
 
 let gravity = 9.81
 
+// Where the player seems to be: indoors, their body is aloft.
+let playerAt = (model): Input.point3 =>
+  let p = Physics.position(playerTag) in { p with y: p.y - LongShed.aloft(model.indoors) }
+
 let tick = (model, dt: float, tts: float) =>
-  let p = Physics.position(playerTag) in
+  let p = playerAt(model) in
   let eye = eyeOf(model, p) in
   // The copies the last frame drew: that draw ran after the physics step
   // that left the player at `p`, from the model this tick started with.
@@ -486,7 +492,7 @@ let tick = (model, dt: float, tts: float) =>
     let to = Block.toWorld(c, v(view.x, view.level * Block.archetypeOf(c).layout.storey + centreAboveFeet, view.z)) in
     // Solid where the player lands, before the teleport lands.
     let solid = Block.solidAt(Block.townAt(t), observed.solid, to) in
-    ({ observed with goto: 0.0, vy: 0.0, overlook: false, yaw: Block.headingToWorld(c, view.yaw), pitch: if Option.isSome(model.head) then 0.0 else view.pitch,
+    ({ observed with goto: 0.0, indoors: false, vy: 0.0, overlook: false, yaw: Block.headingToWorld(c, view.yaw), pitch: if Option.isSome(model.head) then 0.0 else view.pitch,
                      town: t, solid: solid, debris: Debris.groupsFor(Block.townAt(t), solid, model.blasted, model.fresh, debris),
                      blasted: [], fresh: [], stir: stir },
      Physics.teleport(playerTag, to))
@@ -496,9 +502,11 @@ let tick = (model, dt: float, tts: float) =>
     let vx = walkSpeed * (model.walk * Math.sin(yaw) - model.strafe * Math.cos(yaw)) in
     let vz = walkSpeed * (model.walk * Math.cos(yaw) + model.strafe * Math.sin(yaw)) in
     let vy = (if Physics.grounded(playerTag) && model.vy <= 0.0 then 0.0 else model.vy) - gravity * dt in
-    ({ observed with goto: 0.0, yaw: yaw, vy: vy, debris: Debris.groupsFor(town, observed.solid, model.blasted, model.fresh, debris),
+    let indoors = model.island && LongShed.isIn(Roadside.longShed, model.indoors, eyeOf(model, model.at), eye) in
+    let walked = Physics.move(playerTag, v(vx * dt + model.stride.x, vy * dt, vz * dt + model.stride.y)) in
+    ({ observed with goto: 0.0, indoors: indoors, yaw: yaw, vy: vy, debris: Debris.groupsFor(town, observed.solid, model.blasted, model.fresh, debris),
                      blasted: [], fresh: [], stir: stir },
-     Physics.move(playerTag, v(vx * dt + model.stride.x, vy * dt, vz * dt + model.stride.y)))
+     if indoors == model.indoors then walked else Effect.batch([Physics.teleport(playerTag, v(p.x, p.y + LongShed.aloft(indoors), p.z)), walked]))
 
 // The windows broken in the copy named `name`.
 let brokenIn = (model, name: string): List<float> =>
@@ -522,7 +530,7 @@ let physics = (model) =>
     Parks.bodiesNear(parksOf(model), model.at),
     Kit.bodiesNear(sitesFrom(model, model.at.x, model.at.z), model.at),
     Pylons.bodiesNear(linesOf(model), model.at),
-    if model.island then WayHome.bodiesNear(model.at) else [],
+    if model.island then List.append(WayHome.bodiesNear(model.at), LongShed.bodiesNear(Roadside.longShed, model.indoors, model.at)) else [],
     [Physics.character(playerTag, Physics.capsule(0.6, 0.3),
                        { stepHeight: 0.2, maxSlope: 40deg, snap: 0.2, offset: 0.02 })
        |> Physics.at(spawnAt)],
@@ -559,7 +567,7 @@ let cinemaCopies = Block.towns |> List.map((t) => t.copies |> List.filter((c) =>
 let nearClip = 0.1
 
 let draw = (model, tts: float) =>
-  let p = Physics.position(playerTag) in
+  let p = playerAt(model) in
   let eye = eyeOf(model, p) in
   let daylight = Hours.daylight(model.hour) in
   let o = if model.island then Hours.islandOutdoorAt(daylight) else Hours.outdoorAt(daylight) in
@@ -615,9 +623,12 @@ let draw = (model, tts: float) =>
   let near = nearby |> List.map((e) => let (id, d) = e in Block.copyIn(town, id)) in
   let away = nearby |> List.map((e) => let (id, d) = e in d) |> List.minimum |> Option.defaultValue(town.lightReach) in
   let lights = lightsAmong(o, List.append(near |> List.concatMap((c) => copyLights(o, eye, c)), List.flatten([Kit.lightsOf(o.lamps, sites), Parks.lightsOf(o.lamps, parks), Pylons.lightsOf(o.lamps, lines), if model.island then [WayHome.stopLight(o.lamps)] else [], if crystals(model) then Crystals.lightsOf(o.lamps, model.props) else []])), eye, List.flatten([flashlight, courtLight(eye, near), Kit.liveNear(o.lamps, tts, sites, eye), WayHome.lightsOf(o.lamps, way)])) in
-  Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
+  let frame = Frame.createLit(camera, scene, if baked then lights else lights |> List.append([unbakedLight]))
     |> Frame.withFog(Hours.fogAt(o, Hours.outInMist(away, Vec3.y(eye)), p.y - centreAboveFeet, far))
-    |> Frame.withSkyGradient(Hours.color(o.zenith))
+    |> Frame.withSkyGradient(Hours.color(o.zenith)) in
+  // (Just after a jump, where the player was is nowhere near.)
+  let was = eyeOf(model, model.at) in
+  if model.island then LongShed.through(Roadside.longShed, model.indoors, if Vec3.distance(was, eye) < LongShed.near then was else eye, camera, flashlight, frame) else frame
 
 // Only shown when an archetype's committed bake doesn't match its layout.
 let ui = (model) =>
