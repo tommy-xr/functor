@@ -967,7 +967,7 @@ impl Session {
     /// load job, on a worker): each def `values` holds is taken as is, and
     /// the rest that load reached (functions, values that couldn't cross)
     /// evaluate here. `records` are that load's, so the next reload reuses as
-    /// it would have. `running`: the session this one replaces, on a reload.
+    /// it would have.
     pub fn load_adopting(
         module: &Module,
         host: &mut dyn Host,

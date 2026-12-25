@@ -1175,8 +1175,8 @@ allowed (within one file, definitions may still be mutually recursive)",
         } else {
             // A sibling can supply these to an entry that never names it, but
             // not one with its own `init`: that is another role's entry.
-            let defines = |hook: &str| module.defs.iter().any(|def| def.name == format!("{name}.{hook}"));
-            if !defines("init") {
+            let init = format!("{name}.init");
+            if !module.defs.iter().any(|def| def.name == init) {
                 roots.extend(["config", "settings"].map(|hook| format!("{name}.{hook}")));
             }
         }

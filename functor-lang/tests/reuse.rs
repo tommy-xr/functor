@@ -26,6 +26,8 @@ struct TestHost {
     live_calls: usize,
     reads: Vec<HostInput>,
     volatile: bool,
+    /// Inputs a load checked again.
+    checked: Vec<String>,
 }
 
 struct Opaque;
@@ -83,6 +85,7 @@ impl Host for TestHost {
     }
 
     fn inputs_current(&mut self, inputs: &[HostInput]) -> bool {
+        self.checked.extend(inputs.iter().map(|input| input.key.clone()));
         inputs
             .iter()
             .all(|input| identity(self.files.get(&input.key)) == input.identity)
@@ -442,4 +445,25 @@ fn a_siblings_config_is_evaluated_though_nothing_names_it() {
     let (session, _) = load(&[("game.fun", "let init = 0.0\n"), ("server.fun", server)], &mut host, None);
     assert!(session.global("Server.config").is_none());
     assert_eq!(host.live_calls, 0);
+}
+
+#[test]
+fn a_file_only_a_rejected_load_read_is_not_checked_again() {
+    let mut host = TestHost::default();
+    let data = "let level = T.read(\"level\")\nlet spare = T.read(\"spare\")\n";
+    let reads = |name: &str| format!("let init = Data.{name}\n");
+    let (running, _) = load(&[("game.fun", &reads("level")), ("data.fun", data)], &mut host, None);
+    // A loader's last load, never installed: it read `spare`.
+    let (rejected, _) = load(&[("game.fun", &reads("spare")), ("data.fun", data)], &mut host, None);
+
+    let sources = [("game.fun", reads("level")), ("data.fun", data.to_string())];
+    let sources = sources.into_iter().map(|(path, src)| (PathBuf::from(path), src)).collect();
+    let project = load_sources_with_bundled_modules(sources, &[BundledModule::interface("T", T)]).ok().unwrap();
+    let types = def_types(&project.module, &project.check_with_types().1);
+    let reached = running.records().unwrap().reached();
+    host.checked.clear();
+    let (session, _) =
+        Session::load_watched(&project.module, &mut host, Some(&rejected), reached, types, None, &mut ()).ok().unwrap();
+    assert!(session.global("Data.spare").is_none());
+    assert!(host.checked.is_empty(), "{:?}", host.checked);
 }

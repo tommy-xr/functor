@@ -223,6 +223,7 @@ impl<'p> Planner<'p> {
         let mut candidates: HashMap<&str, Arc<[HostInput]>> = module
             .defs
             .iter()
+            .filter(|def| self.records.evaluates(def))
             .filter_map(|def| Some((def.name.as_str(), same_record(def)?)))
             .collect();
         // Cheap checks first, then a dependency sweep, so host inputs (file

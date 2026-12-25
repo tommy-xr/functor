@@ -303,13 +303,13 @@ fn a_reload_that_newly_reads_a_file_runs_off_the_frame() {
     assert!(run.status.expect("reloads").contains("model preserved"));
 }
 
-/// `slow` puts each push on the loader; `ai.fun` holds what the model's
-/// function reads.
-fn thinking(init: &str, slow: &str, ai: &str) -> Vec<(String, String)> {
+/// Reads a file, which puts each push on the loader; `ai.fun` holds what
+/// the model's function reads. `eye`: a value `draw` uses.
+fn thinking(init: &str, eye: &str, ai: &str) -> Vec<(String, String)> {
     let game = format!(
-        "let slow = {slow}\nlet init = {{ act: {init}, sum: 0.0 }}\nlet tick = (m, dt, tts) => {{ m with sum: m.act(1.0) }}\n\
+        "let eye = {eye}\nlet init = {{ act: {init}, sum: 0.0 }}\nlet tick = (m, dt, tts) => {{ m with sum: m.act(1.0) }}\n\
 let there = File.exists(Path.of(\"level.bin\"))\n\
-let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(slow, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(eye, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
     );
     vec![("game.fun".to_string(), game), ("ai.fun".to_string(), ai.to_string())]
 }
@@ -329,7 +329,7 @@ fn a_function_kept_in_the_model_still_reads_its_values_after_a_reload_off_the_fr
         .expect("loads")
         .load_in_background();
     // The program no longer names `Ai.chase`; the kept model still calls it.
-    reload_off_frame(&mut game, &thinking("Ai.flee", "1.0", &AI.replace("41.0", "71.0"))).expect("reloads");
+    reload_off_frame(&mut game, &thinking("Ai.flee", "0.0", &AI.replace("41.0", "71.0"))).expect("reloads");
     assert!(game.state_debug().contains("sum: 72"), "{}", game.state_debug());
 }
 
@@ -345,5 +345,5 @@ fn a_reload_ignores_what_a_rejected_one_reached() {
     rejected[0].1 = rejected[0].1.replace("let tick = (m, dt, tts) => { m with sum: m.act(1.0) }", "let tick = 1.0");
     reload_off_frame(&mut game, &rejected).expect_err("rejected");
     // `fixture` now fails, but nothing that ran ever read it.
-    reload_off_frame(&mut game, &thinking("Ai.flee", "3.0", &ai("Text.length(1.0)"))).expect("reloads");
+    reload_off_frame(&mut game, &thinking("Ai.flee", "0.0", &ai("Text.length(1.0)"))).expect("reloads");
 }
