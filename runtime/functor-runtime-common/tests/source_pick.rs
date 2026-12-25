@@ -1007,3 +1007,32 @@ Scene.sphere() |> Scene.translate(Vec3.make(9.0, 1.0, 0.0)))\n  \
         assert_eq!(pick_with(&project, pointer)["hit"]["shape"], shape);
     }
 }
+
+/// The picture's own depth has the last word on what is in front.
+#[test]
+fn code_behind_what_the_picture_shows_is_not_named() {
+    use functor_runtime_common::debug_protocol::{Pick, PickHit};
+    use functor_runtime_common::source_pick::source_seen;
+    let at = |distance| PickHit { position: [0.0; 3], normal: None, distance };
+    let found = |hit: serde_json::Value| {
+        Ok(Pick { frame: 7, hit: None, source: Some(serde_json::json!({ "hit": hit })) })
+    };
+    let hit = |shape: &str| found(serde_json::json!({ "distance": 10.0, "shape": shape }));
+    let named = |seen, source| !source_seen(seen, 7, source)["hit"].is_null();
+    assert!(named(Some(at(9.9)), hit("cube")));
+    assert!(named(Some(at(12.0)), hit("cube")), "a translucent surface writes no depth");
+    assert!(named(None, hit("cube")));
+    assert!(!named(Some(at(9.0)), hit("cube")), "something is in front, grass say");
+    assert!(named(Some(at(9.0)), hit("terrain")), "drawn coarser");
+    assert!(!named(Some(at(6.0)), hit("terrain")));
+    let beside_a_model = serde_json::json!({
+        "hit": { "distance": 10.0, "shape": "terrain" }, "skipped": ["model tree.glb"] });
+    let beside_a_model = Pick { frame: 7, hit: None, source: Some(beside_a_model) };
+    assert!(!named(Some(at(9.0)), Ok(beside_a_model)), "that may be the model");
+    // Only something the replay can't test is there; or nothing is.
+    assert!(source_seen(Some(at(6.0)), 7, found(serde_json::Value::Null))["error"].is_string());
+    assert!(source_seen(None, 7, found(serde_json::Value::Null))["error"].is_null());
+    let moved = source_seen(Some(at(10.0)), 8, hit("cube"));
+    assert!(moved["error"].as_str().unwrap().contains("pause"), "{moved}");
+    assert_eq!(source_seen(None, 7, Err("why".into()))["error"], "why");
+}

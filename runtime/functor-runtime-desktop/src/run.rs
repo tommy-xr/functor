@@ -14,7 +14,7 @@ use std::time::Instant;
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::debug_protocol::{PickCommand, PickHand};
 use functor_runtime_common::net::DeliveredEvent;
-use functor_runtime_common::source_pick::Pointer;
+use functor_runtime_common::source_pick::{self, Pointer};
 use functor_runtime_common::viewer::{camera_frustum_lines, DebugCamera, DebugPresentation};
 use functor_runtime_common::{
     Frame, FrameTime, GameClock, InputEdges, InputSnapshot, MouseButtons, MouseSnapshot,
@@ -4377,11 +4377,20 @@ Escape again to quit"
                 );
             }
             for (at, resp) in picks.drain(..) {
+                let frame = snapshot.state_frame();
                 let hit = functor_runtime_common::pick::read(&gl, &view_camera, viewport, [at.x, at.y]);
-                let _ = resp.send(hit.map(|hit| functor_runtime_common::debug_protocol::Pick {
-                    frame: snapshot.state_frame(),
-                    hit,
-                    source: None,
+                let _ = resp.send(hit.map(|hit| {
+                    let source = at.source.then(|| {
+                        // The same pixel and camera as the depth read.
+                        let [x, y] = functor_runtime_common::pick::pixel(viewport, [at.x, at.y]);
+                        let at = (x as f32 + 0.5, y as f32 + 0.5);
+                        let size = (viewport.width as f32, viewport.height as f32);
+                        let view = detached_camera.drawn_from(&view_camera);
+                        let found = sim
+                            .call(move |g| g.pick_source(Pointer::Screen { at, size, view: &view }));
+                        source_pick::source_seen(hit, frame, found)
+                    });
+                    functor_runtime_common::debug_protocol::Pick { frame, hit, source }
                 }));
             }
             if !args.stereo_sbs && !debug_lines.is_empty() {

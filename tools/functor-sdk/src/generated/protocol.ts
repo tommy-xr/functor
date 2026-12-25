@@ -724,7 +724,8 @@ frame: number,
  */
 hit: PickHit | null, 
 /**
- * For a controller, the `.fun` code that drew it: [`crate::source_pick::pick_json`].
+ * The `.fun` code that drew it, for a controller or where asked for:
+ * [`crate::source_pick::pick_json`]. Its `error` says why there is none.
  */
 source?: unknown, };
 
@@ -758,7 +759,12 @@ distance: number, };
  * A point of the rendered picture: 0..1 from its top left, so a scaled
  * `/stream` or `/capture` needs no pixel sizes.
  */
-export type PickPoint = { x: number, y: number, };
+export type PickPoint = { x: number, y: number, 
+/**
+ * Also find the code that drew it ([`Pick::source`], v66): runs `draw`
+ * once more, so only when asked.
+ */
+source?: boolean, };
 
 /**
  * `GET /state`'s `pointer` (v45): whether the game takes the mouse captured

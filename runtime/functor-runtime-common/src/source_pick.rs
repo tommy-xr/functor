@@ -1077,6 +1077,37 @@ fn pick_answer(frame: u64, source: serde_json::Value) -> Result<Pick, String> {
     })
 }
 
+/// [`Pick::source`] for a point of the picture: `source` where the picture's
+/// own depth, `seen`, agrees with it. Something drawn in front that the replay
+/// can't test must not be passed off as the code behind it.
+pub fn source_seen(
+    seen: Option<PickHit>,
+    frame: u64,
+    source: Result<Pick, String>,
+) -> serde_json::Value {
+    let none = |why: &str| json!({ "hit": null, "error": why });
+    let source = match source {
+        Ok(pick) if pick.frame != frame => return none("the game moved on; pause it first"),
+        Ok(pick) => pick.source.unwrap_or_default(),
+        Err(why) => return none(&why),
+    };
+    let covered = seen.is_some_and(|seen| match source["hit"]["distance"].as_f64() {
+        Some(found) => {
+            // Room for curved surfaces and the depth buffer's precision; more for
+            // terrain, drawn coarser far away, unless it could be a skipped model.
+            let tested = source["skipped"].as_array().is_none_or(Vec::is_empty);
+            let terrain = tested && source["hit"]["shape"] == "terrain";
+            let room = if terrain { 0.2 } else { 0.02 };
+            f64::from(seen.distance) < found - (found * room).max(0.05)
+        }
+        None => true,
+    });
+    if covered {
+        return none("what is drawn there can't be traced to its code");
+    }
+    source
+}
+
 /// What a pointer is on, as JSON: `hit` (nearest, or null), `behind` (what it
 /// covers, nearest first) and `skipped` (what this can't test, so might really
 /// be in front). `distance` is from the eye, or from the controller. On a 2D
