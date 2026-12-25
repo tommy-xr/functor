@@ -11,8 +11,8 @@
 // (it is the block's inner markup — see injectHeader).
 //
 // The burger markup is emitted on every page; CSS decides where it shows
-// (styles.css: `.landing-page` opts in at <=620px, `.docs-page` wraps the nav
-// into a scrollable row at <=720px instead).
+// (landing.css and the sandbox show it on phones; `.docs-page` wraps the nav into a
+// scrollable row at <=720px instead).
 
 // The Functor mark — the same art as the favicon and the VS Code file icon
 // (docs/media/functor-icon.svg).

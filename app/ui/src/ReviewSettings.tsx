@@ -47,40 +47,40 @@ export function ReviewSettings({
         <div className="review-panel" role="dialog" aria-label="Review settings">
           <label className="review-on">
             <input type="checkbox" checked={setting.on} disabled={!online} onChange={(e) => save({ on: e.target.checked })} />
-            Prepare a separate review
+            Review each change separately
           </label>
-          <p className="review-help">
-            When a change waits for you, a read-only agent writes its summary, evidence and things to note. Off, the working agent's
-            own report is shown.
-          </p>
-          <p className="review-help">Agent: Claude, for every task. Codex reviews cannot be held read-only yet.</p>
-          <p className="review-help">
-            It reads none of your setup or the project's (instructions, skills, memory, settings): a review always runs isolated.
-          </p>
-          <label className="review-field">
-            <span>Model</span>
-            <input
-              className="text-input"
-              value={model}
-              placeholder={modelHint()}
-              disabled={!editable}
-              spellCheck={false}
-              onChange={(e) => setModel(e.target.value)}
-              onBlur={() => text(model) !== setting.model && save({ model: text(model) })}
-            />
-          </label>
-          <label className="review-field">
-            <span>Instructions</span>
-            <textarea
-              className="text-input"
-              rows={3}
-              value={instructions}
-              placeholder="Optional: added to the review's instructions, e.g. a skill to follow"
-              disabled={!editable}
-              onChange={(e) => setInstructions(e.target.value)}
-              onBlur={() => text(instructions) !== setting.instructions && save({ instructions: text(instructions) })}
-            />
-          </label>
+          <p className="review-help">Claude checks each change in the background and cannot edit it. You can decide without waiting.</p>
+          <details className="review-more">
+            <summary>Advanced</summary>
+            <p className="review-help">
+              It writes the change's summary, evidence and things to note; off, the working agent's own report is shown. It is Claude for every
+              task (Codex reviews cannot be held read-only yet) and always runs isolated: it reads none of your setup or the project's.
+            </p>
+            <label className="review-field">
+              <span>Model</span>
+              <input
+                className="text-input"
+                value={model}
+                placeholder={modelHint()}
+                disabled={!editable}
+                spellCheck={false}
+                onChange={(e) => setModel(e.target.value)}
+                onBlur={() => text(model) !== setting.model && save({ model: text(model) })}
+              />
+            </label>
+            <label className="review-field">
+              <span>Instructions</span>
+              <textarea
+                className="text-input"
+                rows={3}
+                value={instructions}
+                placeholder="Optional: added to the review's instructions, e.g. a skill to follow"
+                disabled={!editable}
+                onChange={(e) => setInstructions(e.target.value)}
+                onBlur={() => text(instructions) !== setting.instructions && save({ instructions: text(instructions) })}
+              />
+            </label>
+          </details>
         </div>
       )}
     </div>

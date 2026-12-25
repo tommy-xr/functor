@@ -752,6 +752,7 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   input:
     step 1: tap Space
     step 3: hold Left for 2 steps
+  replay: functor -d 'my-game' test --play --replay '/tmp/functor-failures/812-play/game-3-x7Kq2a.json'
 ```
 
 - Steps are 1/60 s; step 0 is the first frame, after its zero-`dt` tick, so
@@ -769,6 +770,10 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.
+- The `replay` command plays that input again, without the expects: it exits
+  non-zero while the input still fails, and zero once it doesn't. Then run
+  `test --play` again: other input may reach the same bug. The file is outside
+  the project; copy it somewhere to keep it.
 - With no `invariant`, only runtime errors can fail. State the invariant first.
 
 ## Units: suffixed literals and their operators (`unit`)
@@ -1406,6 +1411,11 @@ logic). `Sprite.t` is the deliberate
 exception — its abstract type hides a private plain-data picture tree, so sprite
 values DO support structural display/equality, snapshots, and hot reload
 (lowering to 3D happens at `Frame.create2D` / `Frame.with2D`).
+
+**To scroll, move the camera, not the world**: `camera |> Camera2D.at(m.x, 0.0)`,
+with one `Frame.with2D` layer per parallax speed. The path preview (Show path)
+draws a ghost of whatever moves, so a world shifted under a fixed camera becomes
+a blur. The same goes for 3D and `Camera3D`.
 
 **`Vec3` in, records out.** Constructors take `Vec3` values, but the live reads
 hand back plain records: `Physics.position`/`linearVelocity` give `Input.point3`,
@@ -2045,6 +2055,19 @@ read it back with `Scene.quad() |> Scene.screen(target)` — a monitor mesh, a
 cockpit panel. Display-only for now: interactive widgets render, but their
 handlers are ignored (a one-time warning says so). Runs on every shell —
 native, web, and VR.
+
+**Openings onto another space**: `frame |> Frame.withPortal(corners, other)`
+shows the frame `other` (own scene, lights, fog, sky; same camera and
+coordinates) through a flat, convex polygon, from the side its corners run
+counter-clockwise on. A room can so be bigger than its building. To walk
+through, keep which space the camera is in in the model, swap the two frames in
+the step it passes the opening, and use `List.reverse(corners)` for the way
+back. In VR the player walks away from the camera: track the head instead, and say
+where it was with `|> Frame.withPortalsFrom(headAt)`. Physics ignores
+openings: declare the bodies of the player's space. `other`'s own portals show
+too: for a door to the same room, nest `room(n + 1.0)` in `room(n)` as deep as
+it should show, each copy (scene, lights and door) moved one room on. No shadows
+in `other`. See `examples/portal`.
 
 **Web pages on world screens** (experimental, Quest only):
 `frame |> Frame.withWebPage(target, { url: url, pointer: at, pressed: down, scroll: speed })`

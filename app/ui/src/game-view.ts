@@ -20,6 +20,13 @@ export function fitRect(box: Size, frame: Size, max: Size): Rect {
   return { x: (box.w - w) / 2, y: (box.h - h) / 2, w, h };
 }
 
+/** `frame`'s rect filling `box`, centred, its aspect kept: what doesn't fit is cropped. */
+export function coverRect(box: Size, frame: Size): Rect {
+  const scale = Math.max(box.w / frame.w, box.h / frame.h);
+  const [w, h] = [frame.w * scale, frame.h * scale];
+  return { x: (box.w - w) / 2, y: (box.h - h) / 2, w, h };
+}
+
 /** The shorter side a game is drawn at, at least: a small view shrinks it whole rather than crowding its UI. */
 const MIN_SIDE = 600;
 

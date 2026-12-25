@@ -37,6 +37,8 @@ test("a request's line moves through its steps, the done ones timed", () => {
   });
   const activity = { stance: "thinking", calls: [], error: null, subagents: [], context: null } as const;
   assert.equal(requestLine(agent, activity, 3000).now, "Thinking…");
+  const stopped = requestLine({ ...agent, outcome: { kind: "stopped" }, ended: 3000 }, activity, 3000);
+  assert.deepEqual([stopped.now, stopped.failed], ["You stopped it", false]);
   const reloaded = { ...agent, outcome: { kind: "changed", reload: "reloaded" } as const, ended: 9600 };
   const done = requestLine(reloaded, null, 9700);
   assert.equal(done.now, "Changed, and the game reloaded");
@@ -68,6 +70,11 @@ test("the dock shows the newest request here, a while after it ends", () => {
   const ended = { ...typed, outcome: { kind: "done" } as const, ended: 1000 };
   assert.equal(shownRequest(state([ended]), 7, 5000)?.id, 2);
   assert.equal(shownRequest(state([ended]), 7, 20_000), null);
+  // A change to review, until it is decided.
+  const review = { ...typed, outcome: { kind: "needs_you" } as const, ended: 1000 };
+  const at = (kind: string) => ({ ...state([review]), tasks: [{ id: 7, status: { kind } }] }) as unknown as AppState;
+  assert.equal(shownRequest(at("ready_for_review"), 7, 5000)?.id, 2);
+  assert.equal(shownRequest(at("kept"), 7, 5000), null);
 });
 
 test("a spoken request's task shows unless that would switch under the user", () => {

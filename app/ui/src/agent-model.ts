@@ -2,7 +2,7 @@
 // card's bubble and stance say. No React, so `node --test` runs them.
 
 import type { Activity, AppState, CallKind, ContextFill, Stance, Subagent, Task } from "./generated/protocol";
-import { tokens } from "./chat-model.ts";
+import { STATUS_WORDS, tokens } from "./chat-model.ts";
 import { newestFirst, untitled } from "./tasks-model.ts";
 
 export const STANCE_WORDS: Record<Stance, string> = {
@@ -12,6 +12,10 @@ export const STANCE_WORDS: Record<Stance, string> = {
   done: "Done",
   failed: "Failed",
 };
+
+/** A card's badge: a change to review by the name it has everywhere, else the stance. */
+export const badge = (task: Task, activity: Activity): string =>
+  activity.stance === "waiting" && task.status.kind === "ready_for_review" ? STATUS_WORDS.ready_for_review : STANCE_WORDS[activity.stance];
 
 export const ENGINE_WORDS: Record<Task["harness"], string> = { claude: "Claude", codex: "Codex" };
 
@@ -29,7 +33,7 @@ export function bubble(task: Task, activity: Activity): Bubble {
   if (call) return { kind: call.kind, text: call.label, count: activity.calls.length, error };
   if (activity.error) return { kind: null, text: activity.error, count: 0, error };
   const text =
-    activity.stance === "waiting" ? (task.status.kind === "ready_for_review" ? "change ready for review" : "your turn")
+    activity.stance === "waiting" ? (task.status.kind === "ready_for_review" ? "keep or revert it" : "your turn")
     : activity.stance === "thinking" ? "thinking"
     : STANCE_WORDS[activity.stance].toLowerCase();
   return { kind: activity.stance === "thinking" ? "thinking" : null, text, count: 0, error };
@@ -78,5 +82,5 @@ export function cardLabel(task: Task, activity: Activity): string {
   const subs = activity.subagents.map((s) => `; subagent “${s.label}”: ${subBubble(s).text}`).join("");
   const r = room(activity.context);
   const context = r ? `; context ${r.percent}% full` : "";
-  return `${ENGINE_WORDS[task.harness]} on “${untitled(task)}”: ${STANCE_WORDS[activity.stance]}. ${b.text}${more}${error}${subs}${context}`;
+  return `${ENGINE_WORDS[task.harness]} on “${untitled(task)}”: ${badge(task, activity)}. ${b.text}${more}${error}${subs}${context}`;
 }

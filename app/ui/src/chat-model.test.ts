@@ -15,6 +15,7 @@ import {
   tokens,
   toolKind,
   usageBefore,
+  withMention,
   type Snapshot,
 } from "./chat-model.ts";
 import type { Item, Task } from "./generated/protocol";
@@ -233,4 +234,10 @@ test("the agent's project switch reads as where it went and the task that asked"
   const noPr = phraseText(stepPhrase("mcp__mis__open_draft_pr", {}, true));
   assert.equal(noPr, "Could not open a draft PR for Functor");
   assert.equal(phrase("mcp__mis__list_projects"), "Listed the projects");
+});
+
+test("a mention is added as its own word", () => {
+  assert.equal(withMention("", "Assets.xbot"), "Assets.xbot ");
+  assert.equal(withMention("make", "Assets.xbot"), "make Assets.xbot ");
+  assert.equal(withMention("make ", "Assets.xbot"), "make Assets.xbot ");
 });

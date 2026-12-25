@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Canvas } from "./Canvas";
 import { tabTitles, viewKey, windowPanes } from "./layout-model";
+import { PointingContext, usePointing } from "./pointing";
 import { useAppSocket } from "./socket";
 import { TransportContext } from "./TransportBar";
 
@@ -18,6 +19,9 @@ export function PopOutPage({ pane }: { pane: number }) {
   useEffect(() => {
     document.title = title ? `${title} — Functor` : "Functor";
   }, [title]);
+  const status = state?.session?.status;
+  // For a change's pictures (`ReviewBar`); a pin has no message here to go into.
+  const pointing = usePointing(status?.kind === "running" ? status.debug_url : null, transport, send, null);
   // Docked from either window: a window a browser page opened closes itself
   // (the macOS window closes it from the main window's list).
   const gone = state !== null && mine === null;
@@ -26,6 +30,7 @@ export function PopOutPage({ pane }: { pane: number }) {
   }, [gone]);
   return (
     <TransportContext.Provider value={{ transport, marks }}>
+      <PointingContext.Provider value={pointing}>
       <div className="app app-window">
         <Canvas
           window={pane}
@@ -45,6 +50,7 @@ export function PopOutPage({ pane }: { pane: number }) {
           onContinue={(task) => send({ type: "select_task", task, if_unset: false })}
         />
       </div>
+      </PointingContext.Provider>
     </TransportContext.Provider>
   );
 }

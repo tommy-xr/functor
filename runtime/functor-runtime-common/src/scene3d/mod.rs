@@ -132,6 +132,9 @@ pub struct SceneContext {
     // primitives (shared, never swept) return at once. Terrain still draws.
     portal_visible: RefCell<Option<Vec<bool>>>,
     portal_hidden: Cell<bool>,
+    // Drawing a frame seen through a `Frame.withPortal` opening: the eye is
+    // not in that space, so its `Scene.cells` can't be walked from it.
+    pub(crate) through_opening: Cell<bool>,
     // Inside `Scene.keepResident`: `portal_hidden` is set too, and terrain,
     // which a hidden cell still draws, is skipped.
     resident_only: Cell<bool>,
@@ -179,6 +182,8 @@ pub struct SceneContext {
     skybox_program: RefCell<Option<(ShaderProgram, SkyboxUniforms)>>,
     // `Frame.withSkyGradient`'s program, built lazily like the skybox's.
     sky_gradient_program: RefCell<Option<(ShaderProgram, SkyGradientUniforms)>>,
+    // `Frame.withPortal`'s openings; created on first use.
+    portal_mask: std::cell::OnceCell<crate::portal::PortalMask>,
     // The emulated passthrough room's program, built lazily like the skybox's.
     passthrough_room_program: RefCell<Option<(ShaderProgram, RoomUniforms)>>,
     // `Frame.withSurfaceGrid`'s fullscreen program, built lazily likewise.
@@ -940,6 +945,7 @@ impl SceneContext {
             )),
             portal_visible: RefCell::new(None),
             portal_hidden: Cell::new(false),
+            through_opening: Cell::new(false),
             resident_only: Cell::new(false),
             poses: RefCell::new(HashMap::new()),
             main_shadow: Cell::new(None),
@@ -978,6 +984,7 @@ impl SceneContext {
             skyboxes: RefCell::new(HashMap::new()),
             skybox_program: RefCell::new(None),
             sky_gradient_program: RefCell::new(None),
+            portal_mask: std::cell::OnceCell::new(),
             passthrough_room_program: RefCell::new(None),
             surface_grid_program: RefCell::new(None),
             room_occlusion_program: RefCell::new(None),
@@ -1633,8 +1640,8 @@ frame: correct, but each bind re-uploads (atlas {})",
 
     /// The cells visible through portals from this pass's eye, for a
     /// `Scene.cells` node at `world`. `None` (draw all) with culling off,
-    /// for an orthographic view (no eye point), or with the eye in no cell
-    /// and no exterior portal.
+    /// for an orthographic view (no eye point), through an opening
+    /// (`through_opening`), or with the eye in no cell and no exterior portal.
     fn walk_cells(
         &self,
         cells: &crate::cells::Cells,
@@ -1642,7 +1649,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         view: &Matrix4<f32>,
         world: &Matrix4<f32>,
     ) -> Option<Vec<bool>> {
-        if !self.cull.get() || projection.w.w != 0.0 {
+        if !self.cull.get() || projection.w.w != 0.0 || self.through_opening.get() {
             return None;
         }
         let view_world = view * world;
@@ -2024,9 +2031,9 @@ frame: correct, but each bind re-uploads (atlas {})",
     }
 
     /// Publish a finished target pass: readers now sample the new image.
-    pub fn finish_render_target_write(&self, id: &str) {
+    pub fn finish_render_target_write(&self, gl: &glow::Context, id: &str) {
         if let Some(buffers) = self.render_targets.borrow_mut().get_mut(id) {
-            buffers.swap();
+            buffers.publish(gl);
         }
     }
 
@@ -2561,6 +2568,15 @@ skybox disabled for this set",
             gl.depth_mask(true);
             gl.depth_func(glow::LESS);
         }
+    }
+
+    pub(crate) fn portal_mask(
+        &self,
+        gl: &glow::Context,
+        shader_version: &str,
+    ) -> &crate::portal::PortalMask {
+        self.portal_mask
+            .get_or_init(|| crate::portal::PortalMask::new(gl, shader_version))
     }
 
     /// Draw the stand-in room behind a passthrough frame that has no real feed
