@@ -11,9 +11,9 @@ import { basename, pickHarness } from "./chat-model";
 import { NoProject, ProjectPicker, type FolderProps } from "./Folders";
 import { NewProjectModal } from "./NewProject";
 import { Icon } from "./Icon";
-import { awayFromGame, focusedPane, homePane, isTyping, keysFor, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows } from "./layout-model";
+import { awayFromGame, focusedPane, homePane, isTyping, keysFor, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows, windowPanes } from "./layout-model";
 import { runOnChoices, runOnMessages, sessionPill } from "./game-view";
-import { useWindows } from "./windows";
+import { showWindow, useWindows } from "./windows";
 import { HAS_TOKEN, useAppSocket, type Conn, type Send } from "./socket";
 import { PointingContext, usePointing } from "./pointing";
 import { TasksPane } from "./TasksPane";
@@ -91,19 +91,28 @@ export function App() {
   };
   // A spot's code. In a narrow window the panes may be scrolled away: once it
   // shows, it is brought into view.
-  const codeAsked = useRef<string | null>(null);
+  const codeAsked = useRef<{ file: string; after: number } | null>(null);
+  const latest = useRef(state);
+  latest.current = state;
   const showCode = useCallback(
-    ({ file, line }: PointedCode) => {
-      if (send({ type: "show_code", path: file, line })) codeAsked.current = file;
+    (code: PointedCode) => {
+      const project = latest.current?.active;
+      if (!project || !send({ type: "show_code", project, code })) return;
+      codeAsked.current = { file: code.file, after: latest.current?.highlight?.seq ?? 0 };
+      // In a window of its own: that one comes forward.
+      const own = windowPanes(latest.current?.layouts[project]).find((p) => p.tabs.some((t) => t.kind === "file" && t.path === code.file));
+      if (own) showWindow(own.id);
     },
     [send],
   );
-  const highlighted = state?.highlight?.seq;
+  const mark = state?.highlight;
   useEffect(() => {
-    const path = codeAsked.current;
+    const asked = codeAsked.current;
+    if (!asked || !mark || mark.seq <= asked.after) return;
     codeAsked.current = null;
-    if (path) document.querySelector(`.code[aria-label=${CSS.escape(path)}]`)?.scrollIntoView({ block: "nearest" });
-  }, [highlighted]);
+    if (mark.view.kind !== "file" || mark.view.path !== asked.file) return;
+    document.querySelector(`.code[aria-label=${CSS.escape(asked.file)}]`)?.scrollIntoView({ block: "nearest" });
+  }, [mark?.seq]);
   const composer = (options?: FocusOptions) => document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Message the agent']")?.focus(options);
   const status = state?.session?.status;
   const pointing = usePointing(status?.kind === "running" ? status.debug_url : null, transport, send, () =>

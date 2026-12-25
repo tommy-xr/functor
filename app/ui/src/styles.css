@@ -4921,8 +4921,15 @@ blockquote {
     display: none;
   }
   /* Stacked, every pane gets a usable height and the canvas scrolls. */
+  .canvas-body {
+    overflow: auto;
+  }
   .split-child {
     flex: 1 0 auto !important;
+  }
+  /* Not a file's own height: it scrolls inside its pane. */
+  .code-scroll {
+    flex-basis: 0;
   }
   .pane-body {
     min-height: 320px;

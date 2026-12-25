@@ -839,7 +839,7 @@ const Row = memo(function Row({
                 <Icon name="point" />
                 Pointing at
                 {item.points.map((p, i) => (
-                  <Spot key={i} at={p} index={i} online={walk.online} onCode={walk.onCode} />
+                  <Spot key={i} at={p} index={i} walk={walk} />
                 ))}
               </div>
             )}
@@ -988,14 +988,15 @@ function ToolCall({
 }
 
 /** One spot of a sent message, numbered as its pin was; a click opens its code. */
-function Spot({ at, index, online, onCode }: { at: PointedAt; index: number; online: boolean; onCode: ShowCode }) {
+function Spot({ at, index, walk }: { at: PointedAt; index: number; walk: Walk }) {
   const { code } = at;
   const title = spotTitle(at, index);
+  const gone = !!code && !walk.files.includes(code.file);
   return (
     <span className="spot" title={code ? undefined : title}>
       <span className="point-number">{index + 1}</span>
       {code ? (
-        <button type="button" className="link-button" title={`Show code\n${title}`} disabled={!online} onClick={() => onCode(code)}>
+        <button type="button" className="link-button" title={gone ? `${code.file} is gone` : `Show code\n${title}`} disabled={!walk.online || gone} onClick={() => walk.onCode(code)}>
           {spotName(at)}
         </button>
       ) : (

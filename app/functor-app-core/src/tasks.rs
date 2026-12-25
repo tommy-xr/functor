@@ -347,7 +347,7 @@ pub fn pointing(points: &[PointedAt]) -> String {
     };
     format!(
         "(Pointing at the running game, in world coordinates: {}. {find}\
-A bare \"this\" or \"here\" means these spots.)",
+Lines are as of then. A bare \"this\" or \"here\" means these spots.)",
         spots.join("; ")
     )
 }

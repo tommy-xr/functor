@@ -461,7 +461,7 @@ mod tests {
             sent.starts_with(
                 "(Pointing at the running game, in world coordinates: [1] (1.000, 0.000, 2.500), on a \
 surface facing (0.000, 1.000, 0.000), at frame 212; [2] the square drawn by `hill` at game.fun:150, (0.000, 3.000, 0.000) on 2D \
-layer 0, at frame 212. Find what is drawn where no code is named."
+layer 0, at frame 212. Find what is drawn where no code is named. Lines are as of then."
             ),
             "{sent}"
         );

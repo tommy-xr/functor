@@ -947,8 +947,8 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
                 Err(reason) => (reject(&mut commands, reason), false),
             }
         }
-        Event::Client(ClientMsg::ShowCode { path, line }) => {
-            match code_clicked(&mut state, path, line, &mut commands) {
+        Event::Client(ClientMsg::ShowCode { project, code }) => {
+            match code_clicked(&mut state, project, code, &mut commands) {
                 Ok(changed) => (changed, false),
                 Err(reason) => (reject(&mut commands, reason), false),
             }

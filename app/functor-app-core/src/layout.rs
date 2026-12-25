@@ -806,6 +806,17 @@ impl Layout {
         }
     }
 
+    /// Where a view to look at beside the game opens: to the side, but from the
+    /// pane next to the game in that pane, as its side is the game.
+    pub(crate) fn beside_game(&self) -> Target {
+        let game = self.find(&View::Game).map(|(pane, _)| pane);
+        let side = self.focus.filter(|_| !self.home).and_then(|pane| self.neighbour(pane));
+        match side {
+            Some(pane) if Some(pane) == game && game != self.focus => Target::Focused,
+            _ => Target::Side,
+        }
+    }
+
     /// Adds `view` last in `pane` and shows it there; the focus stays.
     fn add_shown(&mut self, pane: u64, view: View) {
         let p = self.pane_mut(pane).expect("a pane of the layout");

@@ -14,7 +14,7 @@ use crate::session::{Session, SessionMode, SessionStatus};
 use crate::state::{
     broadcast_items, check_view, layout_op, placement, save, save_layout, AppState, Command,
 };
-use crate::tasks::{has_change, Item};
+use crate::tasks::{has_change, Item, PointedCode};
 
 /// Most view requests one run may make; later ones are refused.
 pub const MAX_VIEW_REQUESTS: u32 = 20;
@@ -122,6 +122,10 @@ pub struct Highlight {
     pub view: View,
     /// A file's lines, `[first, last]`, 1-based.
     pub lines: Option<[u32; 2]>,
+    /// The definition `lines` were in, to find them by after an edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub within: Option<String>,
     /// A changes view's file, relative to the repo root.
     pub file: Option<String>,
     /// New per highlight, so showing the same again scrolls again.
@@ -659,21 +663,24 @@ fn highlight(state: &mut AppState, project: &str, view: &View, target: &ViewTarg
         project: project.to_string(),
         view: view.clone(),
         lines,
+        within: None,
         file,
         seq,
     });
 }
 
 /// Drops the highlight once its tab is not shown in the active project's
-/// canvas (closed, or the user opened something over it).
+/// canvas or a window of its own (closed, or the user opened something over it).
 pub(crate) fn prune_highlight(state: &mut AppState) {
     let Some(h) = &state.highlight else {
         return;
     };
     let shown = state.active.as_ref() == Some(&h.project)
         && state.layouts.get(&h.project).is_some_and(|l| {
+            let windows = l.windows.iter().map(|w| &w.pane);
             l.panes()
-                .iter()
+                .into_iter()
+                .chain(windows)
                 .any(|p| p.tabs.get(p.active) == Some(&h.view))
         });
     if !shown {
@@ -732,25 +739,30 @@ pub(crate) fn step_clicked(
     Ok(changed)
 }
 
-/// The user asked for the code of a spot they pointed at: line `line` of the
-/// active project's `path`, beside what they look at. Whether the state changed.
+/// The user asked for the `code` of a spot they pointed at in `project`: it
+/// shows beside the game. Whether the state changed.
 pub(crate) fn code_clicked(
     state: &mut AppState,
-    path: String,
-    line: u32,
+    project: String,
+    code: PointedCode,
     commands: &mut Vec<Command>,
 ) -> Result<bool, String> {
-    let project = state.active.clone().ok_or("no project is open")?;
-    let view = View::File { path: path.clone() };
-    let target = ViewTarget::File { path, lines: Some([line, line]) };
+    if state.active.as_ref() != Some(&project) {
+        return Err(format!("{} is in another project", code.file));
+    }
+    let view = View::File { path: code.file.clone() };
+    let target = ViewTarget::File { path: code.file, lines: Some([code.line, code.line]) };
     check_target(state, &project, 0, &target)?;
     open_beside(state, &project, &view, &target, commands);
+    if let Some(h) = &mut state.highlight {
+        h.within = code.within;
+    }
     state.user_layout_at = Some(state.clock);
     // At least the highlight is new.
     Ok(true)
 }
 
-/// Opens `view` beside what the user looks at, or shows it where it is open,
+/// Opens `view` beside what the user looks at (never over the game), or shows it where it is open,
 /// with `target`'s lines or file highlighted. Whether the layout changed.
 fn open_beside(
     state: &mut AppState,
@@ -761,7 +773,7 @@ fn open_beside(
 ) -> bool {
     let open = LayoutOp::Open {
         view: view.clone(),
-        target: Target::Side,
+        target: state.layouts.get(project).map_or(Target::Side, Layout::beside_game),
     };
     let changed = layout_op(state, open, commands);
     highlight(state, project, view, target);
@@ -1415,22 +1427,51 @@ mod tests {
         assert_eq!(layout(&s), &before);
     }
 
+    fn code(path: &str, line: u32) -> Event {
+        code_in("examples/a", path, line)
+    }
+
+    fn code_in(project: &str, path: &str, line: u32) -> Event {
+        let (shape, within) = ("cube".to_string(), Some("tree".to_string()));
+        let code = PointedCode { shape, within, file: path.to_string(), line };
+        Event::Client(ClientMsg::ShowCode { project: project.to_string(), code })
+    }
+
     #[test]
-    fn the_code_of_a_spot_opens_beside_at_its_line() {
-        let code = |path: &str, line| {
-            Event::Client(ClientMsg::ShowCode { path: path.to_string(), line })
-        };
-        let (s, _) = update(running(), code("game.fun", 24));
+    fn the_code_of_a_spot_opens_beside_the_game_at_its_line() {
+        let mut s = running();
+        s.files = vec!["game.fun".into(), "trees.fun".into()];
+        let open = LayoutOp::Open { view: View::Game, target: Target::Focused };
+        let (s, _) = update(s, Event::Client(ClientMsg::Layout { op: open }));
+        let (s, _) = update(s, code("game.fun", 24));
         let h = s.highlight.clone().unwrap();
-        assert_eq!((h.lines, h.view), (Some([24, 24]), View::File { path: "game.fun".into() }));
-        assert!(layout(&s).find(&View::File { path: "game.fun".into() }).is_some());
+        assert_eq!((h.lines, h.within.as_deref()), (Some([24, 24]), Some("tree")));
+        assert_eq!(h.view, View::File { path: "game.fun".into() });
         assert!(layout(&s).agent.tabs.is_empty(), "the user opened it");
         // Asked again, it scrolls there again.
         let (again, _) = update(s.clone(), code("game.fun", 24));
         assert!(again.highlight.unwrap().seq > h.seq);
-        for (path, line) in [("other.fun", 1), ("../game.fun", 1), ("game.fun", 0)] {
-            assert_eq!(update(s.clone(), code(path, line)).0, s, "{path}:{line}");
+        // Another file joins the first; the game stays in sight.
+        let (two, _) = update(s.clone(), code("trees.fun", 3));
+        let shown: Vec<_> = layout(&two).panes().iter().map(|p| p.tabs[p.active].clone()).collect();
+        assert_eq!(shown, [View::Game, View::File { path: "trees.fun".into() }]);
+        for refused in [
+            code("other.fun", 1),
+            code("../game.fun", 1),
+            code("game.fun", 0),
+            code_in("examples/b", "game.fun", 1),
+        ] {
+            assert_eq!(update(s.clone(), refused).0, s);
         }
+    }
+
+    #[test]
+    fn code_in_a_window_of_its_own_is_highlighted_there() {
+        let (s, _) = update(running(), code("game.fun", 24));
+        let (pane, _) = layout(&s).find(&View::File { path: "game.fun".into() }).unwrap();
+        let (s, _) = update(s, Event::Client(ClientMsg::Layout { op: LayoutOp::PopOut { pane } }));
+        let (s, _) = update(s, code("game.fun", 30));
+        assert_eq!(s.highlight.unwrap().lines, Some([30, 30]));
     }
 
     #[test]

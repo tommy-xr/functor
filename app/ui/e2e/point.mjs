@@ -100,7 +100,7 @@ async function point(browser, width, height) {
     await click(0.5, 0.5);
     await expect(pins).toHaveText(["1"]);
     await button.click();
-    await click(0.3, 0.9);
+    await click(0.25, 0.7);
     await expect(pins).toHaveText(["1", "2"]);
     // Named after what drew them.
     await expect(chips).toContainText(["Cylinder in whiteShapes", "Plane in draw"]);
@@ -172,6 +172,8 @@ const browser = await chromium.launch();
 try {
   await sprites(browser);
   await point(browser, 1440, 900);
+  // The panes stack.
+  await point(browser, 1200, 750);
   await point(browser, 700, 900);
 } finally {
   await browser.close();

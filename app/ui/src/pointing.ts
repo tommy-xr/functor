@@ -118,32 +118,47 @@ export function usePointing(session: string | null, transport: Transport | null,
   return { pins, picking, start: onPinned && start, cancel, add, remove, comparing, compare, sent };
 }
 
-type Site = { file: string | null; line: number; in: string | null };
+type Site = { path: string; line: number; in: string | null };
+type Drawn = { shape: string; distance: number; position: PointedAt["position"]; layer: number | null; source: Site | null; stack: Site[] };
 /** `POST /pick`'s answer, as far as it is used here. */
 export type Picked = {
   frame: number;
-  hit: Pick<PointedAt, "position" | "normal"> & { distance: number } | null;
-  source?: {
-    hit: { shape: string; distance: number; position: PointedAt["position"]; layer: number | null; source: Site | null; stack: Site[] } | null;
-  };
+  hit: (Pick<PointedAt, "position" | "normal"> & { distance: number }) | null;
+  /** `hit`, nearest, then what is `behind` it; or why there is no code. */
+  source?: { hit: Drawn | null; behind?: Drawn[]; error?: string };
 };
 
-/** The spot a pick found and the code of the project's `files` that drew it; null for the sky. */
-export function toSpot({ frame, hit, source }: Picked, files: string[]): PointedAt | null {
-  const drawn = source?.hit ?? null;
-  // Writing no depth, a 2D layer or a translucent surface is in front of what did.
-  const front = drawn && (!hit || drawn.distance < hit.distance * 0.98 - 0.05);
-  const at = front ? { position: drawn.position, normal: null } : hit;
-  if (!at) return null;
-  const spot: PointedAt = { position: at.position, normal: at.normal, frame };
-  if (!drawn) return spot;
+/** The spot a pick found, and the code of the project's `files` that drew it; null for the sky. */
+export function toSpot({ frame, hit, source }: Picked, files: readonly string[]): PointedAt | null {
+  const found = source?.hit ? [source.hit, ...(source.behind ?? [])] : [];
+  // A picture or text over the scene is hit where it is clear too: there, the scene is meant.
+  const drawn = hit ? found.find((f) => f.layer === null || !/^(image|text)/.test(f.shape)) : found[0];
+  // Found under a picture, it may itself be hidden by something the code isn't known of.
+  if (!drawn || (hit && drawn.distance > hit.distance * 1.02 + 0.05)) {
+    return hit && { position: hit.position, normal: hit.normal, frame };
+  }
+  // A sprite, or glass, is not the surface behind it.
+  const same = hit && drawn.layer === null && Math.abs(hit.distance - drawn.distance) < hit.distance * 0.005 + 0.01;
+  const spot: PointedAt = { position: drawn.position, normal: same ? hit.normal : null, frame };
   if (drawn.layer !== null) spot.layer = drawn.layer;
   // Drawn by the engine's own code, it is the project's call into that.
-  for (const site of [drawn.source, ...drawn.stack]) {
-    const file = site?.file && files.find((f) => f === site.file || f.endsWith(`/${site.file}`));
-    if (site && file) return { ...spot, code: { shape: drawn.shape, within: site.in, file, line: site.line } };
-  }
+  const site = [drawn.source, ...drawn.stack].find((s) => s && files.includes(s.path));
+  if (site) spot.code = { shape: drawn.shape, within: site.in, file: site.path, line: site.line };
   return spot;
+}
+
+/** Line `line` (from 1) of `text`, or where definition `within` starts if an edit moved it from there; null if that is gone. */
+export function lineNow(text: string, line: number, within: string): number | null {
+  const lines = text.split("\n");
+  const indent = (l: string) => l.length - l.trimStart().length;
+  // `Server.step` is `step` in `module Server`.
+  const def = new RegExp(`^\\s*let\\s+${within.split(".").at(-1)}\\b`);
+  const starts = lines.flatMap((l, i) => (def.test(l) ? [i + 1] : []));
+  const holds = (start: number) => {
+    const next = lines.findIndex((l, i) => i >= start && /^\s*(let|type|module|expect|unit|open)\b/.test(l) && indent(l) <= indent(lines[start - 1]));
+    return start <= line && (next < 0 ? line <= lines.length : line <= next);
+  };
+  return starts.some(holds) ? line : (starts[0] ?? null);
 }
 
 /** "Cylinder in whiteShapes", or null where its code isn't known. */
@@ -154,12 +169,15 @@ export function spotName({ code }: PointedAt): string | null {
 }
 
 /** What is drawn at `x`, `y` (0..1) of the session's picture, or why it can't be pointed at. */
-export async function pick(debugUrl: string, files: string[], x: number, y: number): Promise<Omit<Pin, "aspect"> | string> {
+export async function pick(debugUrl: string, files: readonly string[], x: number, y: number): Promise<Omit<Pin, "aspect"> | string> {
   try {
     const res = await fetch(new URL("/pick", debugUrl), { method: "POST", body: JSON.stringify({ x, y, source: true }) });
     if (!res.ok) return `Can't point here: ${await res.text()}`;
-    const at = toSpot((await res.json()) as Picked, files);
-    return at ? { at, x, y } : "Nothing there. Click something the game draws.";
+    const picked = (await res.json()) as Picked;
+    const at = toSpot(picked, files);
+    if (at) return { at, x, y };
+    const why = picked.source?.error;
+    return why ? `Can't point here: ${why}` : "Nothing there. Click something the game draws.";
   } catch {
     return "The game does not answer.";
   }

@@ -8,7 +8,7 @@ use crate::creation::{NewProjectRequest, Plan};
 use crate::devices::MicSetting;
 use crate::layout::LayoutOp;
 use crate::review::ReviewSetting;
-use crate::tasks::{Harness, Item, PointedAt, Scope};
+use crate::tasks::{Harness, Item, PointedAt, PointedCode, Scope};
 use crate::transport::{Mark, Transport, TransportCall};
 use crate::AppState;
 
@@ -214,11 +214,10 @@ pub enum ClientMsg {
         item: usize,
         step: usize,
     },
-    /// Show the active project's file `path` at `line` (from 1): the code of
-    /// a spot pointed at.
+    /// Show the code of a spot pointed at in `project`, if that is still open.
     ShowCode {
-        path: String,
-        line: u32,
+        project: String,
+        code: PointedCode,
     },
     /// The user scrolled highlight `seq` (`AppState::highlight`) out of view.
     ClearHighlight {

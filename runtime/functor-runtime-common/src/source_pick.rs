@@ -1357,6 +1357,7 @@ impl Names<'_> {
             .find(|def| def.span.start <= span.start && span.start < def.span.end);
         json!({
             "file": file.path.file_name().map(|name| name.to_string_lossy()),
+            "path": file.path,
             "line": line,
             "col": col,
             "in": def.map(|def| &def.name),
