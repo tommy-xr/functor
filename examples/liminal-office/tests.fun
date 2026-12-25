@@ -277,7 +277,11 @@ expect Hours.outdoorAt(0.5).sky == Hours.duskSky
 // The sky darkens upward at every hour, and night's mist is the thicker.
 let luma = (c: Hours.Rgb): float => c.r + c.g + c.b
 expect [0.0, 0.5, 1.0] |> List.all((d) => luma(Hours.outdoorAt(d).zenith) < luma(Hours.outdoorAt(d).sky))
-expect night.mist > noon.mist && noon.mist > 0.0
+expect night.mist.density > noon.mist.density && noon.mist == Hours.haze
+// It clears at a building's edge, but not from upstairs; a few metres out it is whole.
+expect Hours.outInMist(0.0, 1.7) == 0.0 && Hours.outInMist(0.0, Hours.mistTop) == 1.0 && Hours.outInMist(Hours.clearing, 1.7) == 1.0
+// It lies at the street, or by the feet on lower ground.
+expect Hours.mistBase(-16.0) == -15.75 && Hours.mistBase(-0.1) == 0.0 && Hours.mistBase(20.0) == 0.0
 
 // ---- The collar ----------------------------------------------------------------
 

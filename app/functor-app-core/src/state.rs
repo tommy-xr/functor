@@ -9,7 +9,7 @@ use crate::activity::{activities, Activity};
 use crate::agent_switch::{self, AgentSwitch};
 use crate::agent_view::{
     agent_view, app_context, auto_apply, prune_highlight, publish_review, refresh_contexts,
-    step_clicked, AppContext, Highlight, ViewReply, ViewRequest,
+    code_clicked, step_clicked, AppContext, Highlight, ViewReply, ViewRequest,
 };
 use crate::assets::Asset;
 use crate::changes::Change;
@@ -31,6 +31,7 @@ use crate::review::{
     brief, default_model, review_harness, Review, ReviewEvent, ReviewSetting, ReviewSpec,
     ReviewState,
 };
+use crate::compare::{self, Compare, CompareCall, CompareState};
 use crate::scenes::{self, Scene, Scenes};
 use crate::session::{Display, Mirror, Pointer, Session, SessionEvent, SessionMode, SessionStatus};
 use crate::tasks::{
@@ -61,6 +62,11 @@ pub struct AppState {
     pub assets: Vec<Asset>,
     /// The active project's saved moments.
     pub scenes: Scenes,
+    /// A change being played against the code before it.
+    pub compare: Option<Compare>,
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub compare_seq: u64,
     /// The repo's checkout; `None` outside git.
     pub git: Option<GitInfo>,
     /// The repo root is a git work tree, so tasks' changes are tracked
@@ -287,6 +293,8 @@ impl AppState {
             files: Vec::new(),
             assets: Vec::new(),
             scenes: Scenes::default(),
+            compare: None,
+            compare_seq: 0,
             git: None,
             tracks_changes: false,
             session: None,
@@ -455,6 +463,8 @@ pub enum Event {
         tree: String,
         state: EvidenceState,
     },
+    /// Comparison `id`'s games now stand so.
+    Compare { id: u64, state: CompareState },
     /// Run `run` of task `task`'s tool server asks to change the view
     /// (`POST /agent/view` with the run's secret) or, from its `review`,
     /// to report; answered with `ViewReply`.
@@ -683,6 +693,19 @@ pub enum Command {
         tree: String,
         surface: Option<[u32; 2]>,
     },
+    /// Play `task`'s change against its baseline in place of any other
+    /// comparison, reporting with `Event::Compare`. Fields as `TakeEvidence`'s.
+    StartCompare {
+        id: u64,
+        task: u64,
+        dir: PathBuf,
+        project: String,
+        baseline: String,
+        tree: String,
+        surface: Option<[u32; 2]>,
+    },
+    StopCompare,
+    Compare { call: CompareCall },
     /// Remove these evidence files (`EvidenceState::Shown`'s).
     DropEvidence { files: Vec<String> },
     /// The answer to the `Event::AgentView` being stepped, for its caller.
@@ -851,6 +874,21 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             result,
             saved,
         } => (scenes::listed(&mut state, &path, dir, result, saved), false),
+        Event::Client(ClientMsg::StartCompare { task }) => {
+            match compare::start(&mut state, task, &mut commands) {
+                Ok(()) => (true, true),
+                Err(reason) => (reject(&mut commands, reason), false),
+            }
+        }
+        Event::Client(ClientMsg::StopCompare) => (compare::end(&mut state, &mut commands), true),
+        // Input comes this way at pointer rate, so it is never answered.
+        Event::Client(ClientMsg::Compare { call }) => {
+            if state.compare.is_some() {
+                commands.push(Command::Compare { call });
+            }
+            return (state, commands);
+        }
+        Event::Compare { id, state: now } => (compare::report(&mut state, id, now), false),
         Event::Client(ClientMsg::StopSession) => (stop(&mut state, &mut commands), true),
         Event::Client(ClientMsg::SetHarness { harness }) => {
             (set_harness(&mut state, harness, &mut commands), true)
@@ -905,6 +943,12 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         }
         Event::Client(ClientMsg::WalkthroughStep { task, item, step }) => {
             match step_clicked(&mut state, task, item, step, &mut commands) {
+                Ok(changed) => (changed, false),
+                Err(reason) => (reject(&mut commands, reason), false),
+            }
+        }
+        Event::Client(ClientMsg::ShowCode { project, code }) => {
+            match code_clicked(&mut state, project, code, &mut commands) {
                 Ok(changed) => (changed, false),
                 Err(reason) => (reject(&mut commands, reason), false),
             }
@@ -1358,6 +1402,7 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         }
     };
     let started = starts && start_ready(&mut state, &mut commands);
+    let settled = compare::settle(&mut state, &mut commands);
     voice::progress(&mut state, &mut commands);
     progress::refresh(&mut state);
     prune_highlight(&mut state);
@@ -1370,6 +1415,7 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
     let routes = route::routes(&state);
     let changed = changed
         || started
+        || settled
         || state.requests != requested
         || state.highlight != highlighted
         || state.activity != activity
@@ -1629,6 +1675,9 @@ fn opened(
         files,
         assets,
         scenes,
+        // Ended with the session, and numbered on.
+        compare: _,
+        compare_seq: _,
         git,
         tracks_changes,
         tasks,
@@ -6430,7 +6479,7 @@ pub(crate) mod tests {
     }
 
     /// Task 1's first run, through its baseline, a change and its end.
-    fn reviewed(with: Change) -> AppState {
+    pub(crate) fn reviewed(with: Change) -> AppState {
         let (s, commands) = update(tracked(), new_task("Make it spin"));
         assert!(spec(&commands).snapshot);
         let (s, _) = update(s, baseline(1, 0, "tree-1"));

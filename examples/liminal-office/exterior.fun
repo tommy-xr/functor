@@ -143,7 +143,7 @@ let apronBoxOf = (l: Layout): Box =>
 type Grid = { night: Scene.t, day: Scene.t }
 
 // The street side's lit boxes, by colour, as instances of one white cube: a
-// single draw; its textured ones (the facade, the roof), a draw per finish;
+// single draw; its textured ones (the facade, the roof, the apron), a draw per finish;
 // and the neon and the shades, which glow. `extraBoxes` (lit, among
 // `streetBoxes`), `extraSkinned` (among `skinned`) and `beaconBoxes` (red)
 // are an archetype's own, on top of the kit's, and kept on shells, whose

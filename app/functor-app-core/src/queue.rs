@@ -242,7 +242,7 @@ pub fn prompt(task: &Task, speak: bool) -> String {
 mod tests {
     use super::*;
     use crate::changes::{Change, FileChange};
-    use crate::tasks::{Harness, PointedAt, Run, Spoken, TaskStatus};
+    use crate::tasks::{Harness, PointedAt, PointedCode, Run, Spoken, TaskStatus};
 
     fn task(id: u64, project: &str) -> Task {
         Task {
@@ -439,20 +439,29 @@ mod tests {
             position,
             normal,
             frame: 212,
+            layer: None,
+            code: None,
         };
+        let code = Some(PointedCode {
+            shape: "square".to_string(),
+            within: Some("hill".to_string()),
+            file: "game.fun".to_string(),
+            line: 150,
+        });
         t.transcript = vec![Item::User {
             text: "move this there".to_string(),
             spoken: None,
             points: vec![
                 point([1.0, -0.0, 2.5], Some([0.0, 1.0, 0.0])),
-                point([0.0, 3.0, 0.0], None),
+                PointedAt { layer: Some(0), code, ..point([0.0, 3.0, 0.0], None) },
             ],
         }];
         let sent = prompt(&t, false);
         assert!(
             sent.starts_with(
                 "(Pointing at the running game, in world coordinates: [1] (1.000, 0.000, 2.500), on a \
-surface facing (0.000, 1.000, 0.000), at frame 212; [2] (0.000, 3.000, 0.000), at frame 212."
+surface facing (0.000, 1.000, 0.000), at frame 212; [2] the square drawn by `hill` at game.fun:150, (0.000, 3.000, 0.000) on 2D \
+layer 0, at frame 212. Find what is drawn where no code is named. Lines are as of then."
             ),
             "{sent}"
         );

@@ -92,6 +92,11 @@ const fpsOf = (spec, measured) =>
  * name how many client panes to seat and how the captured pane is driven.
  */
 const RECIPES = {
+  // Past the second gate. The city, gates and ground all scroll, so it is small.
+  flappy: {
+    backend: "native", dir: "examples/flappy", script: "boxart.script",
+    from: 296, step: 4, frames: 30, gif: { width: 256, height: 160, colors: 48 },
+  },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script
   // has stacked and cleared rows: pieces are landing, not just falling. It ends
   // before frame ~440, where the blind drive finally tops the board out.

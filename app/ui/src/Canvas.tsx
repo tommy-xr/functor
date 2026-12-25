@@ -709,7 +709,7 @@ function ViewBody({ view, pane, ctx }: { view: View; pane: number; ctx: Ctx }) {
       return <GameSlot />;
     case "file": {
       const h = ctx.highlight;
-      const mark = h?.view.kind === "file" && h.view.path === view.path && h.lines ? { lines: h.lines, seq: h.seq } : null;
+      const mark = h?.view.kind === "file" && h.view.path === view.path && h.lines ? { lines: h.lines, within: h.within, seq: h.seq } : null;
       return (
         <FileView
           path={view.path}

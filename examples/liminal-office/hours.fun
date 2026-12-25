@@ -20,7 +20,7 @@ let throughDusk = (night: Rgb, dusk: Rgb, day: Rgb, d: float): Rgb =>
   if d < 0.5 then mix(night, dusk, 2.0 * d) else mix(dusk, day, 2.0 * d - 1.0)
 
 // The sky at the horizon (the fog's colour too): night → dusk mauve → day haze.
-let nightSky = { r: 40.0 / 255.0, g: 25.0 / 255.0, b: 66.0 / 255.0 }
+let nightSky = { r: 68.0 / 255.0, g: 42.0 / 255.0, b: 98.0 / 255.0 }
 let duskSky = { r: 118.0 / 255.0, g: 94.0 / 255.0, b: 126.0 / 255.0 }
 let daySky = { r: 178.0 / 255.0, g: 192.0 / 255.0, b: 204.0 / 255.0 }
 // Straight up: near black → violet → a pale overcast blue.
@@ -34,17 +34,25 @@ let dayZenith = { r: 112.0 / 255.0, g: 140.0 / 255.0, b: 176.0 / 255.0 }
 let moonDirection = Vec3.make(0.3, -0.8, 0.5)
 let sunDirection = Vec3.make(0.7, -0.55, 0.45)
 
+// Mist: its density at the ground, thinning by e every `1 / falloff` m up.
+type Mist = { density: float, falloff: float }
+let mixMist = (a: Mist, b: Mist, t: float): Mist =>
+  { density: a.density |> Math.lerp(b.density, t), falloff: a.falloff |> Math.lerp(b.falloff, t) }
+// By night it is thickest at the street, and what's tall stands out of it; by day, and in ground-floor rooms at any hour, it's a haze.
+let nightMist = { density: 0.0285, falloff: 0.3 }
+let haze = { density: 0.0025, falloff: 0.08 }
+
 // The outdoors at `d` = daylight: the sky's horizon and zenith, the ground
-// mist's density and the linear fade's near end (`fogAt`), the frame's
+// mist and the linear fade's near end (`fogAt`), the frame's
 // ambient and moon-to-sun light, and how strongly the neon and the sodium
 // lamps glow (1 at night).
-// Off the island, a wall facing away from the day's sun gets only the
-// ambient's blue, about a third of a sunlit one's light.
-type Outdoor = { sky: Rgb, zenith: Rgb, mist: float, fogNear: float, ambient: Rgb, sun: Rgb, sunIntensity: float, sunDirection: Vec3.t, neon: float, lamps: float }
+// By day a wall facing away from the sun gets only the ambient's blue, about a
+// quarter of a sunlit one's light.
+type Outdoor = { sky: Rgb, zenith: Rgb, mist: Mist, fogNear: float, ambient: Rgb, sun: Rgb, sunIntensity: float, sunDirection: Vec3.t, neon: float, lamps: float }
 let outdoorAt = (d: float): Outdoor => {
   sky: throughDusk(nightSky, duskSky, daySky, d),
   zenith: throughDusk(nightZenith, duskZenith, dayZenith, d),
-  mist: 0.006 |> Math.lerp(0.0025, d),
+  mist: mixMist(nightMist, haze, d),
   fogNear: 35.0 |> Math.lerp(70.0, d),
   ambient: mix({ r: 0.09, g: 0.08, b: 0.14 }, { r: 0.52, g: 0.58, b: 0.70 }, d),
   sun: mix({ r: 0.35, g: 0.38, b: 0.55 }, { r: 1.0, g: 0.93, b: 0.8 }, d),
@@ -54,10 +62,23 @@ let outdoorAt = (d: float): Outdoor => {
   lamps: 1.0 |> Math.lerp(0.0, d),
 }
 
-// Ground mist, thinning by e every 12.5 m up, so roofs and towers stand out
-// of it; total by `far`, the camera's far plane.
-let mistFalloff = 0.08
-let fogAt = (o: Outdoor, far: float): Fog.t => Fog.height(o.mist, mistFalloff, 0.0, o.fogNear, far, color(o.sky))
+// How far out in the mist an eye `away` m from the nearest building and `up` m
+// over the street is, 0..1. The fog is the whole frame's, so it clears as the
+// eye nears a door, or it would fill the rooms; above `mistTop` it can't, and
+// upstairs windows and roofs look down on it.
+let clearing = 6.0
+let mistTop = 5.0
+let outInMist = (away: float, up: float): float =>
+  Math.max(Math.smoothstep(0.0, clearing, away), Math.smoothstep(2.0, mistTop, up))
+// Where the mist lies for `feet` that far over the street: at the street, or on
+// lower ground (the island's shore, 16 m down), where a base at the street
+// would make it many times thicker. The street's own few cm of dip don't move it.
+let dip = 0.25
+let mistBase = (feet: float): float => Math.min(0.0, feet + dip)
+// The fog for an eye that far `out`: total by `far`, the camera's far plane.
+let fogAt = (o: Outdoor, out: float, feet: float, far: float): Fog.t =>
+  let m = mixMist(haze, o.mist, out) in
+  Fog.height(m.density, m.falloff, mistBase(feet), o.fogNear, far, color(o.sky))
 
 // On the island: the sun or moon and ambient island.mjs baked the ground's
 // colormaps with (a high sun), so live-lit props and buildings match it.

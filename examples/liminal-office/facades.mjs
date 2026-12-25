@@ -159,7 +159,7 @@ const FINISHES = {
   // wear mottling, and hairline cracks (where a warped noise crosses its
   // middle) that come and go, some of them tarred over.
   asphalt: {
-    size: 512,
+    size: 512, // also a terrain layer (island.fun): every layer is this size
     texel: (x, y, n) => {
       const grit = hash(x, y, 101);
       const wear = fbm(x, y, n, 3, 103, 5) - 0.5;

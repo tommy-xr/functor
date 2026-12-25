@@ -332,6 +332,20 @@ export const EXAMPLES: Example[] = [
   // need no sibling/asset plumbing; each mirrors its own functor.json input
   // policy below.
   {
+    id: "flappy",
+    label: "Flappy Functor",
+    source: "examples/flappy/game.fun",
+    // Tapped anywhere, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Flappy Functor",
+      blurb:
+        "Flap through the gates over a neon city. Gravity, the flap and the gap are the first lines of the file, so change them mid-flight.",
+      controls: "Tap, click or Space flaps",
+      order: 0,
+    },
+  },
+  {
     id: "tetris",
     label: "Tetris",
     source: "examples/tetris/game.fun",

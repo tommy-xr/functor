@@ -769,8 +769,9 @@ async function colormaps(game) {
   await game.hold("v", 1);
   await game.hold("v", 1);
   const back = await settled();
+  // Night's mist veils the ground, so snow brightens it only a little.
   const [s, b] = [snow, back].map((png) => meanLuma(png, GROUND));
-  check(biome === 1 && (await game.model()).biome === 0 && s > d + 5 && Math.abs(b - d) < 0.5,
+  check(biome === 1 && (await game.model()).biome === 0 && s > d + 3 && Math.abs(b - d) < 0.5,
     `V cycles the biome: the ground's luma, grass ${d.toFixed(1)} → snow ${s.toFixed(1)} → grass ${b.toFixed(1)}`);
 }
 

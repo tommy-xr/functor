@@ -1,0 +1,29 @@
+# Box art drive (site/demos/box-art.mjs): Space, pressed whenever the F drops
+# below the middle of the next gap.
+
+5 Space down
+7 Space up
+45 Space down
+47 Space up
+80 Space down
+82 Space up
+115 Space down
+117 Space up
+149 Space down
+151 Space up
+184 Space down
+186 Space up
+224 Space down
+226 Space up
+258 Space down
+260 Space up
+290 Space down
+292 Space up
+301 Space down
+303 Space up
+328 Space down
+330 Space up
+363 Space down
+365 Space up
+397 Space down
+399 Space up

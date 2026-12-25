@@ -648,8 +648,20 @@ command without `by` keep one already recorded. Older runtimes ignore the
 field.
 
 `advance.dts` must be finite and positive; invalid values are rejected before
-anything is queued, so direct debug clients cannot move simulation time
+a step is queued, so direct debug clients cannot move simulation time
 backwards.
+
+Any command may carry `"input": [‥]` (protocol v65): [`POST /input`](#post-input)
+events, delivered in order before it. An answer waits for a frame, so an
+`/input` then an `advance` steps every other frame; together they step every
+one (a left-button edge while an overlay is shown still takes a frame of its
+own, so a click on the overlay's Step acts before the command). On a
+paused clock with no steps queued, none runs between them; one that is running,
+or working through a batch, may take a step first. A malformed event refuses the whole
+request. Otherwise the rest still applies: a 400 means the command did, a 409 (an
+invalid `dts` too) refuses only the command, and a 500 is one that got no answer.
+Each names the events, counted from 0, that were refused or got no answer; the
+others were delivered. Send none of them again: what got no answer may still arrive.
 
 **Advances accumulate.** Each queued step runs exactly once, in order: `n`
 advances always run `n` model steps, whenever they arrive relative to a frame.
@@ -758,6 +770,21 @@ null for the sky and 2D sprites. `Scene.opacity` subtrees and blend materials
 write no depth, so the pick goes through them to what is behind; so does UI drawn
 over the scene.
 
+Add `"source": true` (protocol v66) for the `.fun` code that drew what is there, in
+`source`:
+
+```sh
+curl -s -X POST $H/pick -d '{"x":0.5,"y":0.6,"source":true}'
+# {"frame":212,"hit":{…},"source":{"hit":{"shape":"plane","source":{"file":"game.fun","line":31,"in":"draw",…},…},"behind":[…],"skipped":[…]}}
+```
+
+This runs `draw` once more and holds the picture meanwhile, as a controller's pick does
+(below); `source` has the same shape. It sees through the detached camera when there is
+one, and finds 2D layers too, as the browser's does (below), where the outer `hit` is
+null or the scene behind. `source.error` says why there is no code: the game moved on
+(pause first), or what is drawn there can't be traced (grass, a model file that can't
+be read).
+
 `400` for a point outside the picture, and without a single rendered view:
 `--headless`, side-by-side stereo and the headset (for `x` and `y`).
 
@@ -784,9 +811,31 @@ controller's ray through them. No new frame shows meanwhile: large models can fr
 picture for a moment. `distance` is from the controller. A hand or tool the game draws
 there can be the hit; the target is then in `behind`, which keeps the nearest four.
 `skipped` names what could not be tested and might be in front. It hits translucent
-surfaces too. Pause first for an exact match, as above. `400` for a hand that isn't
+surfaces too. 2D layers are flat on the screen, so a controller never hits them. Pause first for an exact match, as above. `400` for a hand that isn't
 tracked, before the first frame after a load, reload, reset, seek or rewind, and with no
 controllers at all.
+
+In the browser there is no route: a page on the same origin as the player, like the
+sandbox, calls its `__pick` with a click's `clientX` and `clientY` in the player's page:
+
+```js
+const { hit, source, error } = iframe.contentWindow.__pick(x, y);
+// source.hit.source: { file: "game.fun", line: 31, col: 5, in: "draw", code: "Scene.cube() |> …" }
+```
+
+The answer is `POST /pick`'s for a controller, seen through the detached camera when
+there is one. 2D layers are hit too, before the scene they cover: `source.hit.layer`
+says which, `position` is then in its camera's units and `distance` is 0. `file` is
+the name alone, `game.fun` for the sandbox's `examples/pong/game.fun`; `path` is the
+whole one, relative to the project on desktop (`src/game.fun`). One the project
+doesn't have is Functor's own (`PartMR.fun`): the `stack` has the project's call. `error`
+stands in for the route's `400`. Model files are always in `skipped`, as a browser
+keeps no copy to test.
+
+Not told apart: a sprite's image or text is hit where it is transparent, UI and the preview's
+ghosts are not hit, and under a detached camera terrain is hit even where it isn't
+drawn (it is only drawn in the game camera's view). Terrain lost entirely in
+fog is hit too.
 
 ### `POST /surface` — a hidden session's size (protocol v62)
 
