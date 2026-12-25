@@ -9,7 +9,7 @@ expect let s = Walker.stride(0.0, at(0.0, 0.0), at(0.0, -0.1)) in near(s.x, 0.0)
 expect let s = Walker.stride(0.0, at(0.0, 0.0), at(0.1, 0.0)) in near(s.x, -0.1) && near(s.y, 0.0)
 expect let s = Walker.stride(Math.pi / 2.0, at(1.0, -2.0), at(1.0, -2.1)) in near(s.x, 0.1) && near(s.y, 0.0)
 // The head's first pose, one lost, and a view centred again are no steps.
-expect [(Option.None, at(2.0, 2.0)), (at(2.0, 2.0), Option.None), (at(2.0, 2.0), at(0.0, 0.0))] |> List.all((e) =>
+expect [(Option.None, at(2.0, 2.0)), (at(2.0, 2.0), Option.None), (at(2.0, 2.0), at(0.0, 0.0)), (at(0.3, 0.0), at(0.0, 0.0))] |> List.all((e) =>
   let (was, now) = e in Walker.stride(0.4, was, now) == Walker.still)
 // The camera is on the floor, where the head comes out at the eye, whichever way the player is turned.
 expect [0.0, 1.0, 4.0] |> List.all((yaw) =>
