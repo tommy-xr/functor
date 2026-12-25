@@ -1412,6 +1412,11 @@ exception — its abstract type hides a private plain-data picture tree, so spri
 values DO support structural display/equality, snapshots, and hot reload
 (lowering to 3D happens at `Frame.create2D` / `Frame.with2D`).
 
+**To scroll, move the camera, not the world**: `camera |> Camera2D.at(m.x, 0.0)`,
+with one `Frame.with2D` layer per parallax speed. The path preview (Show path)
+draws a ghost of whatever moves, so a world shifted under a fixed camera becomes
+a blur. The same goes for 3D and `Camera3D`.
+
 **`Vec3` in, records out.** Constructors take `Vec3` values, but the live reads
 hand back plain records: `Physics.position`/`linearVelocity` give `Input.point3`,
 `Physics.cast` gives the `rayHit` record, and `Input` carries `point2`/`point3`.
