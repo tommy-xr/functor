@@ -322,6 +322,7 @@ test("refuses to mint a link that would not decode", async () => {
     { files: [{ path: "../x.fun", source }] },
     { files: [] },
     { files: [{ path: "main.fun", source }] }, // no boot target
+    { files: [{ path: "game.fun", source: "a".repeat(512 * 1024 + 1) }] }, // too much source
     { files: [{ path: "game.fun", source }], config: { entries: { c: "missing.fun" } } },
   ];
   for (const project of unshareable) {
