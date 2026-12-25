@@ -149,6 +149,7 @@
         functor_lang_is_running,
         functor_lang_scene_frame,
         functor_lang_inspector_trace,
+        functor_lang_pick_source,
         functor_lang_inspector_trace_gen,
         functor_lang_set_source,
         functor_lang_set_project,
@@ -905,6 +906,19 @@
         // part of the frame's visual output); paused clocks drop its
         // interactions runtime-side.
         setupWebview();
+        // For a same-origin host (the sandbox): what a click at this page's
+        // `clientX`/`clientY` is on, and the .fun code that drew it.
+        window.__pick = (clientX, clientY) => {
+          const canvas = document.getElementById("canvas");
+          const { left, top, width, height } = canvas.getBoundingClientRect();
+          // In buffer pixels: under ?fixed-time a resize stretches the picture.
+          return JSON.parse(functor_lang_pick_source(
+            (clientX - left) * canvas.width / width,
+            (clientY - top) * canvas.height / height,
+            canvas.width,
+            canvas.height
+          ));
+        };
         setupInspectorRelay();
         announceWhenReady();
         warnMissingMouseCapture();

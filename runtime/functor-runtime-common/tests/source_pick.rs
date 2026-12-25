@@ -9,7 +9,8 @@ use functor_lang::project::{
 };
 use functor_runtime_common::math::Angle;
 use functor_runtime_common::source_pick::{pick_project, Pointer};
-use functor_runtime_common::{Camera, TrackingPose};
+use functor_runtime_common::viewer::DebugCamera;
+use functor_runtime_common::{Camera, Camera2D, Frame, Scene3D, SpriteLayer, TrackingPose};
 use serde_json::{json, Value};
 
 const SIZE: (f32, f32) = (800.0, 600.0);
@@ -34,7 +35,12 @@ fn on_screen(camera: &Camera, p: [f32; 3]) -> (f32, f32) {
 }
 
 fn pick(project: &Project, at: (f32, f32)) -> Value {
-    pick_with(project, Pointer::Screen { at, size: SIZE })
+    pick_seen(project, at, &DebugCamera::default())
+}
+
+fn pick_seen(project: &Project, at: (f32, f32), view: &DebugCamera) -> Value {
+    let size = SIZE;
+    pick_with(project, Pointer::Screen { at, size, view })
 }
 
 fn pick_with(project: &Project, pointer: Pointer) -> Value {
@@ -548,6 +554,41 @@ fn a_miss_has_no_hit() {
         "Scene.cube() |> Scene.translate(Vec3.make(50.0, 0.0, 0.0))",
     );
     assert_eq!(out["hit"], Value::Null);
+}
+
+/// Seen through the detached camera, the point is on what that shows there.
+#[test]
+fn a_detached_view_is_picked_through() {
+    let red = "Color.rgb(1.0, 0.0, 0.0)";
+    let scene = format!(
+        "let init = 0.0\nlet draw = (m, tts) =>\n  Frame.create(\n    \
+Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),\n    \
+Scene.group([Scene.cube(), Scene.sphere() |> Scene.translate(Vec3.make(20.0, 0.0, 0.0))]))\n"
+    );
+    let sprites = format!(
+        "let init = 0.0\nlet draw = (m, tts) =>\n  \
+Sprite.group([Sprite.square({red}, 1.0), Sprite.circle({red}, 1.0) |> Sprite.moveX(20.0)])\n    \
+|> Frame.create2D(Camera2D.create(8.0, 6.0))\n"
+    );
+    let mut camera = Camera::default();
+    (camera.eye, camera.target) = ([20.0, 0.0, -5.0], [20.0, 0.0, 0.0]);
+    let mut camera_2d = Camera2D::new(8.0, 6.0);
+    camera_2d.center = [20.0, 0.0];
+    let layer = SpriteLayer {
+        camera: camera_2d,
+        scene: Scene3D::cube(),
+    };
+    for (src, there, near, far) in [
+        (scene, Frame::new(camera, Scene3D::cube()), "cube", "sphere"),
+        (sprites, Frame::new_2d(layer), "square", "circle"),
+    ] {
+        let project = single(&src);
+        let mut view = DebugCamera::default();
+        let centre = (SIZE.0 / 2.0, SIZE.1 / 2.0);
+        assert_eq!(pick_seen(&project, centre, &view)["hit"]["shape"], near);
+        assert!(view.detach(&there));
+        assert_eq!(pick_seen(&project, centre, &view)["hit"]["shape"], far);
+    }
 }
 
 /// Its own camera draws a layer, whatever the 3D one is.
