@@ -5,7 +5,7 @@ use glow::HasContext;
 
 use crate::asset::AssetCache;
 use crate::material::BasicMaterial;
-use crate::portal::Views;
+use crate::portal::{Eye, Views};
 use crate::shadow::{self, ShadowMap};
 use crate::{
     BlendMode, Camera, Camera2D, DebugRenderMode, Frame, FrameTime, Light, OpacityStage, RenderContext,
@@ -455,57 +455,59 @@ are ignored — declare Frame.withWebPage on the main frame",
     // transparent view blends over one background and resets depth midway: no
     // openings there.
     if debug_render_mode != DebugRenderMode::Transparent {
-        for (layer, (opening, seen)) in (1..=255).zip(&through) {
-            if !std::ptr::eq(*seen, frame) && seen.lights.iter().any(Light::casts_shadows) {
+        let scene = |seen: &Frame, clipped: &Matrix4<f32>| {
+            if !std::ptr::eq(seen, frame) && seen.lights.iter().any(Light::casts_shadows) {
                 scene_context.warn_once(
                     "portal-shadows",
                     "[portal] a frame seen through Frame.withPortal casts no shadows",
                 );
             }
+            scene_context.through_opening.set(true);
+            forward_pass(
+                gl,
+                shader_version,
+                asset_cache.clone(),
+                scene_context,
+                &seen.scene,
+                &seen.lights,
+                camera,
+                frame_time.clone(),
+                debug_render_mode,
+                shadow_of(seen),
+                seen.fog.as_ref(),
+                seen.drawn_skybox(),
+                seen.drawn_sky_gradient(),
+                seen.reflection_sky(),
+                false,
+                seen.fog_cull_distance(),
+                None,
+                None,
+                None,
+                None,
+                viewport.aspect(),
+                viewport.height as f32,
+                lod_view.map_or(&frame.camera, |(camera, _, _, _)| camera),
+                lod_view.map(|(_, projections, _, _)| projections),
+                lod_view.map(|(_, _, projection_scale, _)| projection_scale),
+                lod_view.map(|(_, _, _, viewport_height)| viewport_height),
+                Some(&main_projection),
+                Some(clipped),
+                false,
+                shell_encode,
+            );
+            scene_context.through_opening.set(false);
+        };
+        if !through.is_empty() {
             scene_context.portal_mask(gl, shader_version).draw(
                 gl,
-                opening,
-                layer,
-                background_of(seen),
-                &main_projection,
-                &camera.view_matrix(),
-                camera.eye.into(),
-                |clipped| {
-                    scene_context.through_opening.set(true);
-                    forward_pass(
-                        gl,
-                        shader_version,
-                        asset_cache.clone(),
-                        scene_context,
-                        &seen.scene,
-                        &seen.lights,
-                        camera,
-                        frame_time.clone(),
-                        debug_render_mode,
-                        shadow_of(seen),
-                        seen.fog.as_ref(),
-                        seen.drawn_skybox(),
-                        seen.drawn_sky_gradient(),
-                        seen.reflection_sky(),
-                        false,
-                        seen.fog_cull_distance(),
-                        None,
-                        None,
-                        None,
-                        None,
-                        viewport.aspect(),
-                        viewport.height as f32,
-                        lod_view.map_or(&frame.camera, |(camera, _, _, _)| camera),
-                        lod_view.map(|(_, projections, _, _)| projections),
-                        lod_view.map(|(_, _, projection_scale, _)| projection_scale),
-                        lod_view.map(|(_, _, _, viewport_height)| viewport_height),
-                        Some(&main_projection),
-                        Some(clipped),
-                        false,
-                        shell_encode,
-                    );
-                    scene_context.through_opening.set(false);
+                &Eye {
+                    projection: &main_projection,
+                    view: &camera.view_matrix(),
+                    at: camera.eye.into(),
+                    background: &background_of,
+                    scene: &scene,
                 },
+                &through,
             );
         }
     }

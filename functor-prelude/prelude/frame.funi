@@ -44,10 +44,13 @@ let withRenderTarget : (RenderTarget.t, t, t) => t
 /// Physics knows nothing of openings: declare the bodies of the space the
 /// player is in.
 ///
-/// Limits: up to 255 openings, and none seen through another; the other
-/// frame's portals, render, UI and web page targets, sprite layers and shadows
-/// don't draw (declare targets on the main frame), nor its real or stand-in
-/// room; perspective cameras only. A frame inside a render target shows none.
+/// The other frame's own portals show through this one, so a room can hold a
+/// door to itself: nest its frame as many times as should be seen, `room(n) =
+/// …|> Frame.withPortal(door, room(n - 1.0))`, each a door farther off.
+///
+/// Limits: the other frame's render, UI and web page targets, sprite layers and
+/// shadows don't draw (declare targets on the main frame), nor its real or
+/// stand-in room; perspective cameras only. A frame inside a render target shows none.
 /// `Frame.withRoomOcclusion` doesn't hide an opening behind a real wall, and
 /// `Scene.cells` seen through one draws every cell. Picking a point on the
 /// screen stops at the opening; picking code goes on through this frame's scene.

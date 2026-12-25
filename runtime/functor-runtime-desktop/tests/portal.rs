@@ -11,6 +11,8 @@
 //!   near plane.
 //! - `its_cells_are_all_drawn`: the eye may stand in one of them by accident.
 //! - `nearer_openings_cover_farther_ones`, in either order.
+//! - `openings_show_through_openings`: what each shows stays inside every
+//!   opening it is seen through, behind what stands in the frames between.
 //! - `an_eye_through_it_is_in_the_other_frame`: a stereo eye past the opening
 //!   sees the other frame, and this one back through it.
 //! - `either_frame_draws_the_same_from_the_head`: `portals_from`, with the
@@ -60,6 +62,8 @@ fn main() {
     println!("test its_cells_are_all_drawn ... ok");
     nearer_openings_cover_farther_ones(&gl);
     println!("test nearer_openings_cover_farther_ones ... ok");
+    openings_show_through_openings(&gl);
+    println!("test openings_show_through_openings ... ok");
     an_eye_through_it_is_in_the_other_frame(&gl);
     println!("test an_eye_through_it_is_in_the_other_frame ... ok");
     either_frame_draws_the_same_from_the_head(&gl);
@@ -267,6 +271,15 @@ fn onto_the_same_frame_it_is_invisible(gl: &Gl) {
                 different <= 40,
                 "{name} from {eye:?}: {different} pixels differ"
             );
+            // And so is one seen through it, with one more through that.
+            let deep = [-3.0, -1.0, 0.0].iter().fold(without.clone(), |seen, &z| {
+                Frame::with_portal(without.clone(), opening(0.3, z), seen)
+            });
+            let different = differing(&gl.draw(&without, &camera), &gl.draw(&deep, &camera));
+            assert!(
+                different <= 120,
+                "{name} from {eye:?}: {different} pixels differ, three deep"
+            );
         }
     }
 }
@@ -365,6 +378,29 @@ fn nearer_openings_cover_farther_ones(gl: &Gl) {
     let deep = frame(&camera, BLACK, vec![cube(BLUE, [0.0, 0.0, -80.0], [90.0, 90.0, 1.0])]);
     let seen = gl.draw(&of([&far, &(near.0, deep)]), &camera);
     assert_eq!(at(&seen, 0.1, 0.0), BLUE);
+}
+
+fn openings_show_through_openings(gl: &Gl) {
+    let camera = camera([0.0, 0.0, 6.0], [0.0, 0.0, 0.0]);
+    let solid = |color, scene| frame(&camera, color, scene);
+    // Where `x` at depth `z` is on the screen.
+    let on = |x: f32, z: f32| x / (6.0 - z) / (camera.fov_radians / 2.0).tan();
+    // Through the opening at 0 a green frame; in that, 2 m on and to the
+    // right, one onto red, a post before it, and one in front of the first.
+    let post = cube(WHITE, [0.5, 0.0, -1.0], [0.1, 9.0, 0.1]);
+    let middle = Frame::with_portal(solid(GREEN, vec![post]), opening(0.6, -2.0), solid(RED, vec![]));
+    let middle = Frame::with_portal(middle, opening(-0.8, 1.0), solid(BLUE, vec![]));
+    let both = Frame::with_portal(solid(BLACK, vec![]), opening(0.0, 0.0), middle.clone());
+    let seen = gl.draw(&both, &camera);
+    assert_eq!(at(&seen, on(0.1, -2.0), 0.0), RED, "two deep");
+    assert_eq!(at(&seen, on(0.5, -1.0), 0.0), WHITE, "a post between");
+    assert_eq!(at(&seen, on(-0.8, 0.0), 0.0), GREEN, "nearer than the first: not there");
+    assert_eq!(at(&seen, on(1.5, -2.0), 0.0), BLACK, "cut off by the first's edge");
+    // A sibling drawn after it, nearer, covers it all; one farther doesn't.
+    let near = Frame::with_portal(both.clone(), opening(0.0, 1.0), solid(BLUE, vec![]));
+    assert_eq!(at(&gl.draw(&near, &camera), on(0.1, -2.0), 0.0), BLUE);
+    let far = Frame::with_portal(both, opening(0.0, -1.0), solid(BLUE, vec![]));
+    assert_eq!(gl.draw(&far, &camera), seen);
 }
 
 fn an_eye_through_it_is_in_the_other_frame(gl: &Gl) {
