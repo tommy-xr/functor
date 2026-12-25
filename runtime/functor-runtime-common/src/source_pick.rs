@@ -396,7 +396,7 @@ pub fn tagged_frame(
             .filter_map(|def| Some((def.name.clone(), live.global(&def.name)?)))
             .filter(|(_, value)| !needs_tags(value))
             .collect();
-        let session = Session::load_adopting(module, &mut host, keep, live.records().cloned().unwrap_or_default(), None)
+        let session = Session::load_adopting(module, &mut host, keep, live.records().cloned().unwrap_or_default())
             .map_err(|failure| failure.error)?;
         session.call(draw, args, &mut host)
     });

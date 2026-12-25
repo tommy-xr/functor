@@ -759,7 +759,7 @@ impl FunctorLangGame {
         let render = |span: functor_lang::Span, message: &str| project.sources.render(span.start, message);
         let view = functor_runtime_common::loading::LoadingView::of_game(&project.module, names.loading, render);
         let mut screen = functor_runtime_common::loading::LoadScreen::new(view);
-        let job = self.loader.start(source, reader);
+        let job = self.loader.start(source, reader, None);
         if job.is_none() {
             screen.fail("the loader thread couldn't start".to_string());
         }
@@ -794,7 +794,7 @@ impl FunctorLangGame {
             Outcome::Evaluated(mut evaluated) => {
                 take_file_reads();
                 let mut file_reads = std::mem::take(&mut evaluated.file_reads);
-                match evaluated.adopt(&project.module, &mut FunctorHost, &mut self.costs, previous.then_some(&self.session)) {
+                match evaluated.adopt(&project.module, &mut FunctorHost, &mut self.costs) {
                     Ok((session, reuse)) => {
                         file_reads.extend(take_file_reads());
                         contract(path, names, project.module, project.sources, session, reuse, file_reads)
@@ -949,7 +949,7 @@ impl FunctorLangGame {
             Attempt::Heavy { project, names, def } => (project, names, def),
         };
         let source = std::sync::Arc::new(functor_runtime_common::jobs::ProgramSource::of(&project.sources));
-        let Some(job) = self.loader.start(source, self.recorder.job_reader()) else {
+        let Some(job) = self.loader.start(source, self.recorder.job_reader(), Some(&self.session)) else {
             return self.finish_now(&path, project, true).map(|l| Reloaded::Now(Box::new(l)));
         };
         let status = format!(

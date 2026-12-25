@@ -391,7 +391,7 @@ fn values_the_entry_cannot_reach_are_not_evaluated() {
     let sources = sources.iter().map(|(path, src)| (PathBuf::from(path), src.to_string())).collect();
     let project = load_sources_with_bundled_modules(sources, &[BundledModule::interface("T", T)]).ok().unwrap();
     let records = session.records().unwrap().clone();
-    let adopted = Session::load_adopting(&project.module, &mut host, HashMap::new(), records, None).ok().unwrap();
+    let adopted = Session::load_adopting(&project.module, &mut host, HashMap::new(), records).ok().unwrap();
     assert_eq!(host.live_calls, 2, "Level.spare alone");
     assert!(adopted.global("LevelTests.fixture").is_none());
 }
@@ -410,7 +410,6 @@ fn a_reload_keeps_evaluating_what_the_program_reached() {
     let mut host = TestHost::default();
     let ai = "let speed = T.live()\nlet chase = (x) => x + speed\nlet flee = (x) => 0.0 - x\n";
     let game = |act: &str| format!("let init = Ai.{act}\nlet tick = (m, dt, tts) => m\n");
-    let files = |game: &str| vec![(PathBuf::from("game.fun"), game.to_string()), (PathBuf::from("ai.fun"), ai.to_string())];
     let (first, _) = load(&[("game.fun", &game("chase")), ("ai.fun", ai)], &mut host, None);
 
     // The model may still hold `Ai.chase`, which reads `Ai.speed`.
@@ -418,13 +417,16 @@ fn a_reload_keeps_evaluating_what_the_program_reached() {
     let (second, _) = load(&[("game.fun", &edited), ("ai.fun", ai)], &mut host, Some(&first));
     assert!(second.global("Ai.speed").is_some());
 
-    // So does adopting a worker's load that never saw the first.
+    // Even after an edit that deletes both, and one that brings back `speed`.
+    let (gone, _) = load(&[("game.fun", &edited), ("ai.fun", "let flee = (x) => 0.0 - x\n")], &mut host, Some(&second));
+    assert!(gone.global("Ai.speed").is_none());
+    let back = "let speed = T.live()\nlet flee = (x) => 0.0 - x\n";
+    let (back, _) = load(&[("game.fun", &edited), ("ai.fun", back)], &mut host, Some(&gone));
+    assert!(back.global("Ai.speed").is_some());
+
+    // A program that never named `chase` skips it.
     let (fresh, _) = load(&[("game.fun", &edited), ("ai.fun", ai)], &mut host, None);
     assert!(fresh.global("Ai.speed").is_none());
-    let project = load_sources_with_bundled_modules(files(&edited), &[BundledModule::interface("T", T)]).ok().unwrap();
-    let records = fresh.records().unwrap().clone();
-    let adopted = Session::load_adopting(&project.module, &mut host, HashMap::new(), records, Some(&second)).ok().unwrap();
-    assert!(adopted.global("Ai.speed").is_some());
 }
 
 #[test]
@@ -434,4 +436,10 @@ fn a_siblings_config_is_evaluated_though_nothing_names_it() {
     let (session, _) = load(&[("game.fun", "let init = 0.0\n"), ("adapter.fun", adapter)], &mut host, None);
     assert_eq!(num(&session, "Adapter.config"), 80.0);
     assert!(session.global("Adapter.spare").is_none());
+
+    // Another role's entry (it has its own `init`) supplies nothing here.
+    let server = "let init = 0.0\nlet config = T.live()\n";
+    let (session, _) = load(&[("game.fun", "let init = 0.0\n"), ("server.fun", server)], &mut host, None);
+    assert!(session.global("Server.config").is_none());
+    assert_eq!(host.live_calls, 0);
 }

@@ -411,7 +411,7 @@ fn adopt(
 ) -> Result<Loaded, String> {
     use crate::jobs::load::Outcome;
     match outcome {
-        Outcome::Evaluated(evaluated) => match evaluated.adopt(&compiled.project.module, &mut FunctorHost, costs, previous) {
+        Outcome::Evaluated(evaluated) => match evaluated.adopt(&compiled.project.module, &mut FunctorHost, costs) {
             Ok((session, reuse)) => finish(compiled, session, reuse),
             Err(f) => Err(format!(
                 "cannot load {}",
@@ -862,7 +862,7 @@ impl FunctorLangEmbeddedGame {
         let compiled = compile(files, &self.role)?;
         let source = std::sync::Arc::new(crate::jobs::ProgramSource::new(files.to_vec()));
         let reader = self.recorder.job_reader();
-        let Some(job) = self.loader.start(source, reader) else {
+        let Some(job) = self.loader.start(source, reader, None) else {
             return self.load_project(files);
         };
         let sources = &compiled.project.sources;
@@ -919,7 +919,7 @@ impl FunctorLangEmbeddedGame {
     /// Run a reload that must evaluate `def` on the loader.
     fn begin_reload(&mut self, compiled: Compiled, files: Vec<(String, String)>, def: &str) -> Result<String, String> {
         let source = std::sync::Arc::new(crate::jobs::ProgramSource::new(files.clone()));
-        let Some(job) = self.loader.start(source, self.recorder.job_reader()) else {
+        let Some(job) = self.loader.start(source, self.recorder.job_reader(), Some(&self.session)) else {
             let started = now_ms();
             let loaded = evaluate_now(compiled, Some(&self.session), &mut self.costs)?;
             return Ok(self.install_reload(files, loaded, started, ""));

@@ -6,7 +6,7 @@
 //! ([`Session::load_adopting`]), evaluating only what couldn't cross
 //! (functions, mostly) itself.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
@@ -41,13 +41,11 @@ pub struct Evaluated {
 impl Evaluated {
     /// `module`'s session, from these values: `module` must be the project
     /// the job compiled. Defs that couldn't cross evaluate here, on `host`.
-    /// `running`: the session this one replaces, on a reload.
     pub fn adopt(
         self,
         module: &Module,
         host: &mut dyn Host,
         costs: &mut Costs,
-        running: Option<&Session>,
     ) -> Result<(Session, ReuseStats), RunFailure> {
         costs.merge(self.took);
         for (name, ms) in &self.main_only {
@@ -60,7 +58,7 @@ heavy data into a plain-data top-level value"
             }
         }
         let values = self.values.into_iter().map(|(name, v)| (name, v.to_value())).collect();
-        let session = Session::load_adopting(module, host, values, self.records, running)?;
+        let session = Session::load_adopting(module, host, values, self.records)?;
         Ok((session, self.stats))
     }
 }
@@ -111,6 +109,8 @@ impl Drop for LoadHandle {
 struct Request {
     source: Arc<ProgramSource>,
     reader: Option<Arc<dyn ProjectReader>>,
+    /// What the running program reached, on a reload.
+    running: Option<HashSet<String>>,
     shared: Arc<Shared>,
 }
 
@@ -123,8 +123,14 @@ pub struct Loader {
 
 impl Loader {
     /// Evaluate `source`'s top-level values on the loader, reading files
-    /// through `reader`. `None` when the thread can't start (the web).
-    pub fn start(&mut self, source: Arc<ProgramSource>, reader: Option<Arc<dyn ProjectReader>>) -> Option<LoadHandle> {
+    /// through `reader`. `running`: the session it will replace, on a reload.
+    /// `None` when the thread can't start (the web).
+    pub fn start(
+        &mut self,
+        source: Arc<ProgramSource>,
+        reader: Option<Arc<dyn ProjectReader>>,
+        running: Option<&Session>,
+    ) -> Option<LoadHandle> {
         if cfg!(target_arch = "wasm32") {
             return None;
         }
@@ -134,7 +140,8 @@ impl Loader {
             None => self.requests.insert(spawn()?),
         };
         // `serve` catches panics, so the thread outlives every request.
-        requests.send(Request { source, reader, shared: shared.clone() }).ok()?;
+        let running = running.and_then(Session::records).and_then(Records::reached).cloned();
+        requests.send(Request { source, reader, running, shared: shared.clone() }).ok()?;
         Some(LoadHandle { shared })
     }
 }
@@ -307,12 +314,13 @@ pub fn load_inline(
     defer: bool,
 ) -> Inline {
     let records = previous.and_then(Session::records);
+    let running = records.and_then(Records::reached);
     let mut watch = Watch::new(None, defer.then_some((&*costs, records)));
     let mut unchecked = Unchecked { host, stopped: false };
     let loaded = if defer {
-        Session::load_watched(module, &mut unchecked, previous, types, None, &mut watch)
+        Session::load_watched(module, &mut unchecked, previous, running, types, None, &mut watch)
     } else {
-        Session::load_watched(module, unchecked.host, previous, types, None, &mut watch)
+        Session::load_watched(module, unchecked.host, previous, running, types, None, &mut watch)
     };
     let Watch { took, heavy, current, .. } = watch;
     let heavy = heavy.or(unchecked.stopped.then_some(current));
@@ -354,6 +362,7 @@ fn evaluate(request: &Request, previous: Option<&Session>) -> (Outcome, Option<S
         &project.module,
         &mut FunctorHost,
         previous,
+        request.running.as_ref(),
         types,
         Some(&request.shared.stop),
         &mut watch,

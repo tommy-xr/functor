@@ -38,7 +38,7 @@ use crate::reuse::{HostInput, Planner, Records, ReuseStats};
 use crate::span::Span;
 use crate::value::{canonicalize_map_entries, Closure, Env, MapKey, Value};
 use crate::RunError;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
@@ -888,16 +888,21 @@ impl Session {
         previous: Option<&Session>,
         types: HashMap<String, String>,
     ) -> Result<(Session, ReuseStats), RunFailure> {
-        Session::load_watched(module, host, previous, types, None, &mut ())
+        let running = previous.and_then(Session::records).and_then(Records::reached);
+        Session::load_watched(module, host, previous, running, types, None, &mut ())
     }
 
     /// [`Session::load_reusing`] for the engine's load job: `watch` hears
     /// of each def as it evaluates and may stop the load ([`LOAD_STOPPED`]),
     /// and evaluation stops with [`CANCELLED`] soon after `stop` is set.
+    /// `running`: what the program this replaces reached
+    /// ([`Records::reached`]). A worker's `previous` may be a load that never
+    /// ran, so it only supplies values.
     pub fn load_watched(
         module: &Module,
         host: &mut dyn Host,
         previous: Option<&Session>,
+        running: Option<&HashSet<String>>,
         types: HashMap<String, String>,
         stop: Option<&AtomicBool>,
         watch: &mut dyn LoadWatch,
@@ -938,7 +943,7 @@ impl Session {
         }
         let units_pure = interp.brand_ops_complete
             && (calls.get() == 0 || probe_inputs.is_some_and(|inputs| inputs.is_empty()));
-        let mut planner = Planner::new(module, previous, types, units_pure, &mut *interp.host);
+        let mut planner = Planner::new(module, previous, running, types, units_pure, &mut *interp.host);
         let loaded = interp
             .eval_defs_reusing(module, &mut planner, &calls, watch)
             .and_then(|_| interp.settle_unit_operators(module));
@@ -967,12 +972,8 @@ impl Session {
         module: &Module,
         host: &mut dyn Host,
         mut values: HashMap<String, Value>,
-        mut records: Records,
-        running: Option<&Session>,
+        records: Records,
     ) -> Result<Session, RunFailure> {
-        if let Some(running) = running.and_then(Session::records) {
-            records.carry_on_from(module, running);
-        }
         let mut interp = Interp {
             globals: HashMap::new(),
             mut_slots: HashMap::new(),

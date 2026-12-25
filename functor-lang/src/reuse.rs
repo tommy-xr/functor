@@ -88,8 +88,9 @@ struct DefRecord {
 pub struct Records {
     units: u64,
     defs: HashMap<String, DefRecord>,
-    /// The defs the program reaches, now or in an earlier load; the load
-    /// skipped every other value. `None`: it skipped nothing.
+    /// The defs the program reaches, now or in an earlier load (deleted ones
+    /// too: an edit may bring them back); the load skipped every other value.
+    /// `None`: it skipped nothing.
     reached: Option<HashSet<String>>,
 }
 
@@ -105,14 +106,10 @@ impl Records {
         function || self.reached.as_ref().map_or(true, |reached| reached.contains(&def.name))
     }
 
-    /// Reach what `running` did too: this load, on a worker, may not have had
-    /// the running program to carry on from.
-    pub(crate) fn carry_on_from(&mut self, module: &Module, running: &Records) {
-        let (Some(here), Some(before)) = (&self.reached, &running.reached) else { return };
-        if !before.is_subset(here) {
-            let index = CodeIndex::new(module);
-            self.reached = Some(reached(&index.shapes, here.iter().chain(before).map(String::as_str)));
-        }
+    /// What the next reload of this program must still evaluate; `None` if
+    /// this load skipped nothing.
+    pub fn reached(&self) -> Option<&HashSet<String>> {
+        self.reached.as_ref()
     }
 
     /// Whether `def`'s last evaluation read project files.
@@ -160,6 +157,7 @@ impl<'p> Planner<'p> {
     pub(crate) fn new(
         module: &Module,
         previous: Option<(&'p HashMap<String, Value>, &'p Records)>,
+        running: Option<&HashSet<String>>,
         types: HashMap<String, String>,
         units_pure: bool,
         host: &mut dyn Host,
@@ -175,9 +173,11 @@ impl<'p> Planner<'p> {
             shape.refs.extend(unit_refs.iter().cloned());
         }
         let reached = module.roots.as_ref().map(|roots| {
-            let before = previous.and_then(|(_, records)| records.reached.as_ref());
-            let names = roots.iter().chain(&unit_refs).chain(before.into_iter().flatten());
-            reached(&shapes, names.map(String::as_str))
+            let before = || running.into_iter().flatten();
+            let names = roots.iter().chain(&unit_refs).chain(before());
+            let mut now = reached(&shapes, names.map(String::as_str));
+            now.extend(before().cloned());
+            now
         });
         let positions = module
             .defs
