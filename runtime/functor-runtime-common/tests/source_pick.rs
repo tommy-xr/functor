@@ -1025,6 +1025,10 @@ fn code_behind_what_the_picture_shows_is_not_named() {
     assert!(!named(Some(at(9.0)), hit("cube")), "something is in front, grass say");
     assert!(named(Some(at(9.0)), hit("terrain")), "drawn coarser");
     assert!(!named(Some(at(6.0)), hit("terrain")));
+    let beside_a_model = serde_json::json!({
+        "hit": { "distance": 10.0, "shape": "terrain" }, "skipped": ["model tree.glb"] });
+    let beside_a_model = Pick { frame: 7, hit: None, source: Some(beside_a_model) };
+    assert!(!named(Some(at(9.0)), Ok(beside_a_model)), "that may be the model");
     // Only something the replay can't test is there; or nothing is.
     assert!(source_seen(Some(at(6.0)), 7, found(serde_json::Value::Null))["error"].is_string());
     assert!(source_seen(None, 7, found(serde_json::Value::Null))["error"].is_null());

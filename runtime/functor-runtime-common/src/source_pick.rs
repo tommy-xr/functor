@@ -1093,9 +1093,11 @@ pub fn source_seen(
     };
     let covered = seen.is_some_and(|seen| match source["hit"]["distance"].as_f64() {
         Some(found) => {
-            // Terrain is drawn coarser far away; else only curved surfaces and
-            // the depth buffer's precision need room.
-            let room = if source["hit"]["shape"] == "terrain" { 0.2 } else { 0.02 };
+            // Room for curved surfaces and the depth buffer's precision; more for
+            // terrain, drawn coarser far away, unless it could be a skipped model.
+            let tested = source["skipped"].as_array().is_none_or(Vec::is_empty);
+            let terrain = tested && source["hit"]["shape"] == "terrain";
+            let room = if terrain { 0.2 } else { 0.02 };
             f64::from(seen.distance) < found - (found * room).max(0.05)
         }
         None => true,
