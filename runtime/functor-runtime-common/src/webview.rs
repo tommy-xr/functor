@@ -24,11 +24,12 @@ use serde::{Deserialize, Serialize};
 /// closures or bytes — so it round-trips as JSON and survives time travel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum HtmlNode {
-    /// A text node. Escaped on serialization (except inside `<style>`).
+    /// A text node. Escaped on serialization, as CSS inside `<style>`.
     Text(String),
     Element {
-        /// Lowercase tag name (`div`, `button`, `style`, ...). Author-controlled;
-        /// the webview renders only what the game emits, there is no untrusted input.
+        /// Tag name (`div`, `button`, `style`, ...), checked by the prelude. A
+        /// game can come from anyone (a share link), and on the web this tree
+        /// becomes part of the page, so nothing in it may become script.
         tag: String,
         /// Plain string attributes in emission order (`class`, `style`, `id`, ...).
         attrs: Vec<(String, String)>,
@@ -67,26 +68,34 @@ fn escape_attr(s: &str, out: &mut String) {
     }
 }
 
+/// Write CSS so that none of it reads as markup: a `<` that could open a tag
+/// becomes the CSS escape `\3C `, which means the same inside a CSS string.
+/// `</` alone isn't enough: inside an `<svg>`, a style's text is parsed as tags.
+fn escape_css(css: &str, out: &mut String) {
+    let mut chars = css.chars().peekable();
+    while let Some(c) = chars.next() {
+        let opens_tag = |next: &char| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?');
+        if c == '<' && chars.peek().is_some_and(opens_tag) {
+            out.push_str("\\3C ");
+        } else {
+            out.push(c);
+        }
+    }
+}
+
 impl HtmlNode {
     /// Serialize the tree to an HTML string — the shared wire format for both
     /// shells. Handler slots become `data-fn-click` / `data-fn-input`
     /// attributes so events can be routed back by walking the bubble chain.
     pub fn to_html(&self) -> String {
         let mut out = String::new();
-        self.write_html(&mut out, false);
+        self.write_html(&mut out);
         out
     }
 
-    fn write_html(&self, out: &mut String, raw_text: bool) {
+    fn write_html(&self, out: &mut String) {
         match self {
-            HtmlNode::Text(text) => {
-                if raw_text {
-                    // Inside <style>: CSS needs `>` selectors etc. verbatim.
-                    out.push_str(text);
-                } else {
-                    escape_text(text, out);
-                }
-            }
+            HtmlNode::Text(text) => escape_text(text, out),
             HtmlNode::Element {
                 tag,
                 attrs,
@@ -113,9 +122,21 @@ impl HtmlNode {
                 if is_void(tag) {
                     return;
                 }
-                let raw = tag == "style";
-                for child in children {
-                    child.write_html(out, raw);
+                if tag.eq_ignore_ascii_case("style") {
+                    // CSS needs `>` selectors and the like as they are. Joined
+                    // first, so a tag can't be split across two text nodes.
+                    let css: String = children
+                        .iter()
+                        .filter_map(|child| match child {
+                            HtmlNode::Text(text) => Some(text.as_str()),
+                            HtmlNode::Element { .. } => None,
+                        })
+                        .collect();
+                    escape_css(&css, out);
+                } else {
+                    for child in children {
+                        child.write_html(out);
+                    }
                 }
                 out.push_str("</");
                 out.push_str(tag);
@@ -176,6 +197,23 @@ mod tests {
             vec![HtmlNode::Text(".a > .b { color: red; }".into())],
         );
         assert_eq!(tree.to_html(), "<style>.a > .b { color: red; }</style>");
+    }
+
+    #[test]
+    fn style_text_cannot_become_markup() {
+        let style = |parts: &[&str]| {
+            let text = parts.iter().map(|t| HtmlNode::Text(t.to_string())).collect();
+            el("style", &[], text).to_html()
+        };
+        assert_eq!(
+            style(&["</style><img src=x>"]),
+            r"<style>\3C /style>\3C img src=x></style>"
+        );
+        assert_eq!(style(&["<", "/STYLE>"]), r"<style>\3C /STYLE></style>");
+        assert_eq!(style(&["<!--<?"]), r"<style>\3C !--\3C ?</style>");
+        // A range query's `<` is not a tag.
+        let query = "@media (400px < width <= 900px) { a { b: c } }";
+        assert_eq!(style(&[query]), format!("<style>{query}</style>"));
     }
 
     #[test]

@@ -5171,11 +5171,23 @@ fn valid_html_name(name: &str) -> bool {
 
 /// Tags that execute or reframe content — never legitimate game UI. The wasm
 /// overlay is a REAL DOM, so `Html.element("script", …)` would otherwise run
-/// code in the host page (game logic has no DOM access by design).
+/// code in the host page (game logic has no DOM access by design). Tag names
+/// ignore case. `animate` and `set` can give an SVG link the `href` that
+/// [`forbidden_attr`] refuses.
 fn forbidden_tag(tag: &str) -> bool {
     matches!(
-        tag,
-        "script" | "iframe" | "object" | "embed" | "link" | "base" | "meta" | "frame" | "frameset"
+        tag.to_ascii_lowercase().as_str(),
+        "script"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "link"
+            | "base"
+            | "meta"
+            | "frame"
+            | "frameset"
+            | "animate"
+            | "set"
     )
 }
 
@@ -5225,8 +5237,8 @@ fn register_html(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Html.text", "Html.text(\"…\")", |text: String| {
         FunctorLangHtmlNode(HtmlNode::Text(text))
     });
-    // A stylesheet: the CSS string is emitted VERBATIM inside <style> (CSS
-    // needs `>` selectors etc.; `Html.text` is escaped).
+    // A stylesheet: the CSS string keeps its `>` selectors etc., but can't
+    // close its <style> or open a tag (`webview::escape_css`).
     reg.fn1("Html.style", "Html.style(\"css…\")", |css: String| {
         FunctorLangHtmlNode(HtmlNode::Element {
             tag: "style".to_string(),
@@ -16110,6 +16122,11 @@ the game dir"
             "Html.element: `div onload=x` is not an allowed tag name \
 (letters/digits/dashes; script-capable tags are refused)"
         );
+        // Tag names ignore case, and `animate`/`set` can add a refused `href`.
+        for bad in ["SCRIPT", "iFrame", "animate", "set"] {
+            let error = run_fail(&format!("let main = () => Html.element(\"{bad}\", [], [])"));
+            assert!(error.contains("not an allowed tag name"), "{bad}: {error}");
+        }
         let _ = take_ui_handlers();
         for bad in ["onerror", "href", "data-fn-click", "srcdoc"] {
             assert_eq!(

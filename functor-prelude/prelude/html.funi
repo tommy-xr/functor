@@ -29,5 +29,8 @@ let p : (List<Attr.t>, List<node>) => node
 ///
 /// Pair it with `Attr.value` and `Attr.onInput`.
 let input : (List<Attr.t>) => node
-/// Create a `style` element containing a raw CSS stylesheet.
+/// Create a `style` element containing a CSS stylesheet.
+///
+/// The CSS can't hold markup: a `<` right before a letter or `/` is written as
+/// its CSS escape. In a range query, put a space after it: `(400px < width)`.
 let style : (string) => node
