@@ -30,7 +30,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     <span class="clock"></span>
     <div class="track"><i class="past"></i><i class="soon"></i><span class="dots"></span>
       <input type="range" step="1" aria-label="Go back in time" /><i class="knob"></i></div>
-    <button class="btn path" aria-label="Show path" aria-pressed="false" aria-haspopup="dialog" aria-expanded="false" title="Right-click, long press or press Down for options">${PATH}<span>Show path</span></button>
+    <button class="btn path" aria-label="Show path" aria-pressed="false" title="Right-click, long press or press Down for options">${PATH}<span>Show path</span></button>
     <div class="path-menu" popover="manual" role="dialog" aria-label="Path options">
       <label><input type="checkbox" name="past" checked />Where it was</label>
       <label><input type="checkbox" name="future" checked />Where it will go</label>
@@ -144,8 +144,7 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   };
   describe();
   const openMenu = () => {
-    if (menu.matches(":popover-open")) return;
-    menu.showPopover();
+    if (!menu.matches(":popover-open")) menu.showPopover();
     // Below the bar, clear of the picture, unless the window ends there.
     const button = path.getBoundingClientRect();
     const below = button.bottom + 12;
@@ -153,13 +152,11 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
     const above = Math.max(8, button.top - menu.offsetHeight - 12);
     menu.style.top = `${fits ? below : above}px`;
     menu.style.right = `${Math.max(8, document.documentElement.clientWidth - button.right)}px`;
-    path.setAttribute("aria-expanded", "true");
     get(".path-menu input:enabled").focus();
   };
   const closeMenu = () => {
     if (!menu.matches(":popover-open")) return;
     menu.hidePopover();
-    path.setAttribute("aria-expanded", "false");
   };
   path.oncontextmenu = (event) => {
     event.preventDefault();
@@ -187,7 +184,8 @@ export const mountTimeSlider = (el: HTMLElement, onPlay: () => void): TimeSlider
   };
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !menu.matches(":popover-open")) return;
-    event.preventDefault();
+    // The page cancels pointing at the game on Escape; this one is the menu's.
+    event.stopPropagation();
     closeMenu();
     path.focus();
   });
