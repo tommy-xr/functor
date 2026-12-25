@@ -28,7 +28,7 @@ let still: Scene.t = Scene.group([
   Kit.painted(Kit.grey(0.03), [box(bulb.x, bulb.y + 0.1, bulb.z, 0.012, high - bulb.y - 0.1, 0.012)]),
   Scene.sphere() |> Scene.scale(0.11) |> Scene.translate(v(bulb.x, bulb.y, bulb.z)) |> Scene.emissive(c(1.0, 0.86, 0.58)),
   Shed.open(1.0) |> Scene.translate(v(0.0, 0.0, apart))])
-let solids: List<Kit.Solid> = List.flatten([Kit.enclosing(half, deep), [Kit.under(box(chair.x, 0.0, chair.z, 0.4, 1.0, 0.4))], Shed.solids(1.0) |> List.map((s) => { s with z0: s.z0 + apart, z1: s.z1 + apart })])
+let solids: List<Kit.Solid> = List.flatten([Kit.enclosing(half, deep), [Kit.under(box(chair.x, 0.0, chair.z, 0.4, 1.0, 0.4))], Shed.solids(1.0) |> List.map((s) => Kit.shifted(0.0, apart, s))])
 // How far round room `n`'s chair has turned: from its back to you, to facing you.
 let turnOf = (n: float): float => 180.0 * (1.0 - Math.min(1.0, n / 6.0))
 let frame = (camera: Camera3D.t, x: float, n: float): Frame.t =>

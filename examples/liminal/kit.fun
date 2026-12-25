@@ -31,20 +31,26 @@ let paper = { texture: Asset.texture("paper.png"), tile: 1.25 }
 let carpet = { texture: Asset.texture("carpet.png"), tile: 2.5 }
 let tiles = { texture: Asset.texture("tile.png"), tile: 1.6 }
 
+// The fourth shed's balls. Drawn a little small: one at rest would show through
+// the ceiling of the room below.
+let ball = 0.24
+let balls = (at: List<Vec3.t>): Scene.t => Scene.sphere() |> Scene.lit(Color.rgb(0.95, 0.22, 0.06)) |> Scene.instanced(at |> List.map((p) => Instance.at(p) |> Instance.scale(0.98 * ball)))
+
 // Every doorway: in the plane z = 0 of its own space, on the floor.
 let door = { half: 0.45, h: 2.0 }
 let thick = 0.08
+// The wall about it, `half` either way and `h` high.
+let front = (half: float, h: float): List<Box> =>
+  [box(0.0, door.h, thick / 2.0, 2.0 * door.half, h - door.h, thick), ..sides |> List.map((s) => box(s * (half + door.half) / 2.0, 0.0, thick / 2.0, half - door.half, h, thick))]
 // Four walls inside a floor `half` either way, from z = 0 to `depth`, `h`
 // high, open at the doorway.
-let walls = (half: float, depth: float, h: float): List<Box> => List.append(
-  [box(0.0, door.h, thick / 2.0, 2.0 * door.half, h - door.h, thick), box(0.0, 0.0, depth + thick / 2.0, 2.0 * (half + thick), h, thick)],
-  sides |> List.concatMap((s) => [
-    box(s * (half + door.half) / 2.0, 0.0, thick / 2.0, half - door.half, h, thick),
-    box(s * (half + thick / 2.0), 0.0, depth / 2.0, thick, h, depth)]))
+let walls = (half: float, depth: float, h: float): List<Box> => List.append(front(half, h),
+  [box(0.0, 0.0, depth + thick / 2.0, 2.0 * (half + thick), h, thick), ..sides |> List.map((s) => box(s * (half + thick / 2.0), 0.0, depth / 2.0, thick, h, depth))])
 
 // A footprint you can't walk into.
 type Solid = { x0: float, x1: float, z0: float, z1: float }
 let under = (b: Box): Solid => { x0: b.x - b.w / 2.0, x1: b.x + b.w / 2.0, z0: b.z - b.d / 2.0, z1: b.z + b.d / 2.0 }
+let shifted = (x: float, z: float, s: Solid): Solid => { x0: s.x0 + x, x1: s.x1 + x, z0: s.z0 + z, z1: s.z1 + z }
 // Those of `walls`, a metre thick.
 let enclosing = (half: float, depth: float): List<Solid> => List.append(
   [{ x0: -half - 1.0, x1: half + 1.0, z0: depth, z1: depth + 1.0 }],

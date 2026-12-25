@@ -23,8 +23,7 @@ let over = 0.2
 let span = half + over
 let slopes = sides |> List.map((s) =>
   let drop = rise * span / half in
-  { box(s * span / 2.0, eave + rise - drop / 2.0, depth / 2.0, Math.hypot(span, drop) + 0.04, 0.06, depth + 2.0 * over) with
-      y: eave + rise - drop / 2.0 + 0.05, roll: 0.0 - s * Math.atan2(drop, span) })
+  { box(s * span / 2.0, eave + rise - drop / 2.0 + 0.02, depth / 2.0, Math.hypot(span, drop) + 0.04, 0.06, depth + 2.0 * over) with roll: 0.0 - s * Math.atan2(drop, span) })
 let frame = [box(0.0, door.h, -0.01, 2.0 * door.half + 0.2, 0.1, 0.06), ..sides |> List.map((s) => box(s * (door.half + 0.05), 0.0, -0.01, 0.1, door.h, 0.06))]
 let corners = sides |> List.map((s) => box(s * (half + 0.02), 0.0, 0.0, 0.12, eave, 0.12))
 // The door's planks and its two ledges, about its hinge; shut, or swung out at a right angle.

@@ -14,7 +14,7 @@ let half = 2.8
 let deep = 6.0
 let high = 3.2
 let hole = { half: 0.8, z: 3.1 }
-let ball = 0.24
+let ball = Kit.ball
 let teal = c(0.60, 0.84, 0.80)
 
 // A floor `t` thick on `y`, with the hole in it.
@@ -35,12 +35,11 @@ let solids: List<Kit.Solid> = [Kit.under(box(0.0, 0.0, hole.z, 2.0 * hole.half -
 let rim = (x: float, y: float, fromAbove: bool): List<Vec3.t> =>
   let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)] |> List.map((e) => let (s, t) = e in v(x + s * hole.half, y, hole.z + t * hole.half)) in
   if fromAbove then corners else List.reverse(corners)
-// The room `up` rooms above, the balls at `at`, for a shed at `x`. Balls are drawn a
-// little small: one at rest would show through the ceiling of the room below.
+// The room `up` rooms above, the balls at `at`, for a shed at `x`.
 let plain = (camera: Camera3D.t, x: float, at: List<Vec3.t>, up: float): Frame.t =>
   let rise = up * high in
-  let balls = at |> List.concatMap((p) => [-1.0, 0.0, 1.0] |> List.map((k) => Instance.at(p |> Vec3.add(v(0.0, (up + k) * high, 0.0))) |> Instance.scale(0.98 * ball))) in
-  Frame.createLit(camera, Scene.group([still |> Scene.translate(v(x, rise, 0.0)), Scene.sphere() |> Scene.lit(c(0.95, 0.22, 0.06)) |> Scene.instanced(balls)]),
+  let balls = at |> List.concatMap((p) => [-1.0, 0.0, 1.0] |> List.map((k) => p |> Vec3.add(v(0.0, (up + k) * high, 0.0)))) in
+  Frame.createLit(camera, Scene.group([still |> Scene.translate(v(x, rise, 0.0)), Kit.balls(balls)]),
     [Light.ambient(c(0.22, 0.27, 0.27)), ..Kit.sides |> List.map((s) => Light.point(v(x + 1.7 * s, rise + high - 0.4, hole.z), c(0.86, 1.0, 0.96), 0.9, 6.0))])
 // And through its hole the next, `more` of them.
 let onward = (camera: Camera3D.t, x: float, at: List<Vec3.t>, step: float, up: float, more: float): Frame.t =>
@@ -55,11 +54,19 @@ let frame = (camera: Camera3D.t, x: float, at: List<Vec3.t>): Frame.t =>
 
 // ---- Physics -----------------------------------------------------------------------
 
+// The room about the hole, the walls about the doorway, and the grass outside,
+// where a ball can roll out.
 let bodies = (x: float): List<Physics.body> =>
   let t = 0.5 in
   List.flatten([holed(0.0 - t, t), holed(high, t), Kit.sides |> List.map((s) => box(s * (half + t / 2.0), 0.0, deep / 2.0, t, high, deep)),
-    [box(0.0, 0.0, 0.0 - t / 2.0, 2.0 * half, high, t), box(0.0, 0.0, deep + t / 2.0, 2.0 * half, high, t)]])
+    Kit.front(half, high),
+    [box(0.0, 0.0 - t, -40.0, 80.0, t, 80.0), box(0.0, 0.0, deep + t / 2.0, 2.0 * half, high, t)]])
     |> List.indexedMap((k, b) => Physics.fixed(Physics.tag($"shaft-{k}"), Physics.box(b.w, b.h, b.d)) |> Physics.at(v(x + b.x, b.y, b.z)) |> Physics.restitution(0.7))
+// The nearest place to `p` for a ball let go in the room at `x`, clear of its walls.
+let within = (x: float, p: Vec3.t): Vec3.t =>
+  let dx = Math.clamp(ball - half, half - ball, Vec3.x(p) - x) in
+  let near = if Math.abs(dx) < Kit.door.half - ball then -1.0 else Kit.thick + ball in
+  v(x + dx, Math.clamp(ball, high - ball, Vec3.y(p)), Math.clamp(near, deep - ball, Vec3.z(p)))
 // Where a ball at height `y` belongs: past one hole, it is in at the other.
 let wrapped = (y: float): float => if y < 0.0 then y + high else if y > high then y - high else y
 expect wrapped(-0.1) == high - 0.1 && wrapped(1.0) == 1.0 && wrapped(high + 0.5) == 0.5

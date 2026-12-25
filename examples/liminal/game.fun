@@ -25,10 +25,10 @@ type Space =
 let sheds = List.zip([InTunnel, InWarehouse, InRoom(0.0), InShaft], Yard.sheds)
 let xOf = (space: Space): float => match space with
   | InYard => 0.0
-  | InTunnel => 9.0
-  | InWarehouse => 3.0
-  | InRoom(_) => -3.0
-  | InShaft => -9.0
+  | InTunnel => Yard.at.tunnel
+  | InWarehouse => Yard.at.warehouse
+  | InRoom(_) => Yard.at.room
+  | InShaft => Yard.at.shaft
 
 // A doorway about (x, z), `inward` if you go through it to the north.
 type Door = { x: float, z: float, inward: bool, to: Space }
@@ -48,7 +48,7 @@ let solidsOf = (space: Space): List<Kit.Solid> =>
     | InWarehouse => (Warehouse.solids, 0.0)
     | InRoom(n) => (Room.solids, n * Room.apart)
     | InShaft => (Shaft.solids, 0.0)) in
-  let x = xOf(space) in solids |> List.map((s) => { x0: s.x0 + x, x1: s.x1 + x, z0: s.z0 + z, z1: s.z1 + z })
+  let x = xOf(space) in solids |> List.map((s) => Kit.shifted(x, z, s))
 
 // ---- Walking -------------------------------------------------------------------------
 
@@ -69,11 +69,12 @@ let init: Model = { x: 0.0, z: -9.5, yaw: 0.0, pitch: 0.0, space: InYard, walk: 
 let reach = 0.25
 let free = (space: Space, x: float, z: float): bool =>
   not (solidsOf(space) |> List.any((s) => x > s.x0 - reach && x < s.x1 + reach && z > s.z0 - reach && z < s.z1 + reach))
+// On a doorway's plane is through it, going in, and still in, coming out.
 // The space someone in `space` is in after going straight from (x0, z0) to (x1, z1).
 let entered = (space: Space, x0: float, z0: float, x1: float, z1: float): Space =>
   doorsOf(space) |> List.find((d) =>
-    let (from, to) = if d.inward then (z0 - d.z, z1 - d.z) else (d.z - z0, d.z - z1) in
-    from < 0.0 && to >= 0.0 && Math.abs(Math.lerp(x1, from / (from - to), x0) - d.x) < door.half)
+    let (from, to) = (z0 - d.z, z1 - d.z) in
+    (if d.inward then from < 0.0 && to >= 0.0 else from >= 0.0 && to < 0.0) && Math.abs(Math.lerp(x1, from / (from - to), x0) - d.x) < door.half)
     |> Option.map((d) => d.to) |> Option.defaultValue(space)
 let moved = (m: Model, x: float, z: float): Model =>
   let at = { m with x: x, z: z, space: entered(m.space, m.x, m.z, x, z) } in
@@ -111,7 +112,7 @@ let mouseMove = (m: Model, x: float, y: float): Model => match m.look with
   | MouseAt(x0, y0) => { m with yaw: m.yaw - 0.003 * (x - x0), pitch: Math.clamp(-1.5, 1.5, m.pitch - 0.003 * (y - y0)), look: MouseAt(x, y) }
 let throwing = (m: Model, from: Vec3.t, along: Vec3.t): Model =>
   if m.space != InShaft then m
-  else { m with next: m.next + 1.0, thrown: List.append([{ id: m.next, from: from |> Vec3.add(along |> Vec3.scale(0.4)), velocity: along |> Vec3.scale(4.0) }], m.thrown) }
+  else { m with next: m.next + 1.0, thrown: List.append([{ id: m.next, from: Shaft.within(xOf(InShaft), from |> Vec3.add(along |> Vec3.scale(0.4))), velocity: along |> Vec3.scale(4.0) }], m.thrown) }
 let ahead = (m: Model): Vec3.t => v(Math.sin(m.yaw) * Math.cos(m.pitch), Math.sin(m.pitch), Math.cos(m.yaw) * Math.cos(m.pitch))
 // The yard; then just inside each shed.
 let views = [(Key.Num1, init), ..List.zip([Key.Num2, Key.Num3, Key.Num4, Key.Num5], sheds) |> List.map((e) => let (shed, key) = e in let (x, space) = shed in (key, { init with x: x, z: 0.4, space: space }))]
@@ -152,19 +153,22 @@ let tick = (m: Model, dt: float, tts: float) =>
   ({ walked with balls: kept, thrown: [] }, Effect.batch(through))
 
 let physics = (m: Model) => Physics.scene(v(0.0, -9.8, 0.0), List.append(m.balls |> List.map((b) =>
-  // Drag, so the endless fall settles at a speed you can watch.
-  Physics.dynamic(ballTag(b), Physics.sphere(Shaft.ball)) |> Physics.at(b.from) |> Physics.velocity(b.velocity) |> Physics.restitution(0.75) |> Physics.linearDamping(if b.id == 0.0 then 2.6 else 0.6) |> Physics.continuous), Shaft.bodies(xOf(InShaft))))
+  let body = Physics.dynamic(ballTag(b), Physics.sphere(Shaft.ball)) |> Physics.at(b.from) |> Physics.velocity(b.velocity) |> Physics.restitution(0.75) |> Physics.continuous in
+  // The endless one has drag, to settle at a speed you can watch, and is a
+  // sensor: a ball thrown at it would knock it off the hole.
+  if b.id == 0.0 then body |> Physics.linearDamping(2.6) |> Physics.sensor else body |> Physics.linearDamping(0.6)), Shaft.bodies(xOf(InShaft))))
 
 // ---- Drawing -------------------------------------------------------------------------
 
 // How many rooms on, or back, you can see.
 let far = 7.0
+let ballsAt = (m: Model): List<Vec3.t> => m.balls |> List.map((b) => Physics.position(ballTag(b)) |> point)
 let alone = (m: Model, camera: Camera3D.t, space: Space): Frame.t => match space with
-  | InYard => Yard.frame(camera)
+  | InYard => Yard.frame(camera, ballsAt(m) |> List.filter((p) => Vec3.z(p) < Shaft.ball))
   | InTunnel => Tunnel.frame(camera, xOf(space), if m.space == InTunnel then m.z else 0.0)
   | InWarehouse => Warehouse.frame(camera, xOf(space))
   | InRoom(n) => Room.frame(camera, xOf(space), n)
-  | InShaft => Shaft.frame(camera, xOf(space), m.balls |> List.map((b) => Physics.position(ballTag(b)) |> point))
+  | InShaft => Shaft.frame(camera, xOf(space), ballsAt(m))
 // `space`, and what its doors lead on to: those going the way `inward`, `more` of them deep.
 let onward = (m: Model, camera: Camera3D.t, space: Space, inward: bool, more: float): Frame.t =>
   if more == 0.0 then alone(m, camera, space)
@@ -193,6 +197,12 @@ expect (deep |> walkTo(-3.0, 1.0)).space == InRoom(0.0) && (deep |> walkTo(-3.0,
 expect let m = before(4.0) |> walkTo(4.0, 2.0) in m.space == InYard && m.z < 0.0
 expect (before(-9.0) |> walkTo(-9.0, 5.0)).z < Shaft.hole.z - Shaft.hole.half
 expect (before(3.0) |> walkTo(3.0, 60.0)).z < Warehouse.deep
+// Stopping right on a doorway, either way.
+expect let m = step(before(-9.0), -9.0, 0.0) in m.space == InShaft && step(m, -9.0, -0.05).space == InYard
+expect let m = step({ before(-9.0) with z: 0.05, space: InShaft }, -9.0, 0.0) in m.space == InShaft && step(m, -9.0, 0.05).space == InShaft
+// Balls start inside the walls, or in the doorway.
+expect let p = Shaft.within(-9.0, v(-9.0 + Shaft.half, 9.0, -0.3)) in near(Vec3.x(p), -9.0 + Shaft.half - Shaft.ball) && Vec3.y(p) < Shaft.high && near(Vec3.z(p), Kit.thick + Shaft.ball)
+expect near(Vec3.z(Shaft.within(-9.0, v(-9.0, 1.6, -0.3))), -0.3)
 // Balls fly only where the hole is.
 expect List.length(throwing(init, eyeOf(init), ahead(init)).thrown) == 1.0
 expect List.length(throwing({ init with space: InShaft }, eyeOf(init), ahead(init)).thrown) == 2.0

@@ -19,9 +19,8 @@ let uprights = (x: float, z: float, d: float, t: float): List<Kit.Box> => Kit.si
 let ribs = List.range(20.0) |> List.map((k) => 6.0 * k + 3.0)
 // A lamp each side, every 8 metres.
 let lamps = List.range(15.0) |> List.map((k) => 8.0 * k + 3.0)
-let wall = (z: float): List<Kit.Box> => [box(0.0, Kit.door.h, z, 2.0 * Kit.door.half, high - Kit.door.h, Kit.thick), ..Kit.sides |> List.map((s) => box(s * (half + Kit.door.half) / 2.0, 0.0, z, half - Kit.door.half, high, Kit.thick))]
 let scene: Scene.t = Scene.group([
-  Kit.clad(Kit.concrete, Kit.grey(0.50), List.flatten([ring(half + 0.15, long / 2.0, long, 0.3), uprights(half + 0.15, long / 2.0, long, 0.3), wall(Kit.thick / 2.0), [box(0.0, 0.0, long, 2.0 * half, high, 0.2)]])),
+  Kit.clad(Kit.concrete, Kit.grey(0.50), List.flatten([ring(half + 0.15, long / 2.0, long, 0.3), uprights(half + 0.15, long / 2.0, long, 0.3), Kit.front(half, high), [box(0.0, 0.0, long, 2.0 * half, high, 0.2)]])),
   Kit.clad(Kit.concrete, Kit.grey(0.36), ribs |> List.concatMap((z) => List.append(ring(half - 0.05, z, 0.35, 0.16), uprights(half - 0.05, z, 0.35, 0.16)))),
   // The road, its kerbs and paint.
   Kit.clad(Kit.roofing, Kit.grey(0.17), [box(0.0, -0.1, long / 2.0, 2.0 * half, 0.1, long)]),
