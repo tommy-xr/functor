@@ -130,6 +130,7 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         ui_targets,
         web_pages,
         portals,
+        portals_from,
         fog,
         skybox,
         clear_color,
@@ -154,6 +155,7 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         && *ui_targets == b.ui_targets
         && *web_pages == b.web_pages
         && *portals == b.portals
+        && *portals_from == b.portals_from
         && *fog == b.fog
         && *skybox == b.skybox
         && *clear_color == b.clear_color

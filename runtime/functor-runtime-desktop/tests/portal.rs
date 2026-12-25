@@ -13,6 +13,8 @@
 //! - `nearer_openings_cover_farther_ones`, in either order.
 //! - `an_eye_through_it_is_in_the_other_frame`: a stereo eye past the opening
 //!   sees the other frame, and this one back through it.
+//! - `either_frame_draws_the_same_from_the_head`: `portals_from`, with the
+//!   camera outside, gives one picture just before and just after the switch.
 //!
 //! Self-skipping like `fog_sky` (needs a GL display; GLFW on the main thread,
 //! so `harness = false`):
@@ -60,6 +62,8 @@ fn main() {
     println!("test nearer_openings_cover_farther_ones ... ok");
     an_eye_through_it_is_in_the_other_frame(&gl);
     println!("test an_eye_through_it_is_in_the_other_frame ... ok");
+    either_frame_draws_the_same_from_the_head(&gl);
+    println!("test either_frame_draws_the_same_from_the_head ... ok");
 }
 
 fn gl_context() -> (glow::Context, glfw::PWindow, glfw::Glfw) {
@@ -382,4 +386,20 @@ fn an_eye_through_it_is_in_the_other_frame(gl: &Gl) {
         &gl.draw(&both, &eye(-0.001)),
     );
     assert!(step <= 200, "stepping through changes {step} pixels");
+}
+
+fn either_frame_draws_the_same_from_the_head(gl: &Gl) {
+    // The camera is 1 m outside; the head, at the opening, is just outside or
+    // just inside, and the eye 1 cm outside, looking away from it.
+    let body = camera([0.0, 0.0, 1.0], [0.0, 0.0, 0.0]);
+    let eye = camera([0.0, 0.0, 0.01], [0.0, 0.0, 3.0]);
+    let outside = frame(&body, BLACK, vec![cube(GREEN, [0.0, 0.0, 9.0], [40.0, 40.0, 1.0])]);
+    let from = |z: f32, frame: Frame| Frame::with_portals_from(frame, [0.0, 0.0, z]);
+    let before = Frame::with_portal(outside.clone(), opening(0.0, 0.0), beyond(&body));
+    let after = Frame::with_portal(beyond(&body), opening(0.0, 0.0).reversed(), outside);
+    let seen = gl.draw(&from(0.02, before), &eye);
+    assert_eq!(at(&seen, 0.0, 0.0), GREEN);
+    assert_eq!(differing(&seen, &gl.draw(&from(-0.01, after.clone()), &eye)), 0);
+    // Judged from the camera, the eye would be left in the other frame.
+    assert_ne!(at(&gl.draw(&after, &eye), 0.0, 0.0), GREEN);
 }

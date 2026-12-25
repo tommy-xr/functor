@@ -3409,6 +3409,7 @@ fn register_frame(reg: &mut crate::host_registry::Registry) {
                 ui_targets: vec![],
                 web_pages: vec![],
                 portals: vec![],
+                portals_from: None,
                 fog: None,
                 skybox: None,
                 clear_color: None,
@@ -3443,6 +3444,14 @@ run counter-clockwise on",
             crate::portal::Opening::new(corners.into_iter().map(|c| c.0.into()).collect())
                 .map(|opening| FunctorLangFrame(Frame::with_portal(frame.0, opening, through.0)))
                 .map_err(|e| format!("Frame.withPortal: the opening {e}"))
+        },
+    );
+    reg.fn2(
+        "Frame.withPortalsFrom",
+        "Frame.withPortalsFrom(point, frame) — point is a Vec3.make(…), where the \
+player's head was when the game chose this frame's space",
+        |point: FunctorLangVec3, frame: FunctorLangFrame| {
+            FunctorLangFrame(Frame::with_portals_from(frame.0, point.0.into()))
         },
     );
     reg.fn3(
