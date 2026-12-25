@@ -158,7 +158,7 @@ const setStatus = (state: PillState["state"], text: string, detail = "") => {
 };
 
 // The boot loader (static markup in sandbox.html) evaporates when the PLAYER
-// reports in — never on any other status change, since an error from, say, a
+// reports in, or none can (the sample didn't load) — never on any other status change, since an error from, say, a
 // bad #src= fragment says nothing about whether the pane has pixels yet. One
 // class toggle; the 620ms evaporate is all CSS.
 const dismissBootLoader = () =>
@@ -658,6 +658,7 @@ const loadExample = async (id: string, reset = false): Promise<boolean> => {
   if (token !== loadToken) return false; // a newer load superseded this one
   const failed = responses.findIndex((response) => !response.ok);
   if (failed !== -1) {
+    dismissBootLoader(); // it would cover the error, and no player is coming
     setStatus(
       "error",
       "✖ error",

@@ -420,7 +420,7 @@ for (const [name, width, height] of [
     (await comes(page, () => window.__sandbox.status().state === "error")) &&
       (await page.locator(".mp-pane-err").isVisible()) &&
       !(await page.locator("#status").isVisible()),
-    `${name}: a mistake shows under the game, once`
+    `${name}: a mistake shows under the game`
   );
   await keyboard(height * 0.55);
   check(await page.locator(".mp-pane-err").isVisible(), `${name}: and stays while typing`);
@@ -452,10 +452,15 @@ for (const [name, width, height] of [
   );
 
   await page.route("**/examples/**/*.fun", (route) => route.fulfill({ status: 404 }));
-  await page.selectOption("#example-picker", "platformer");
-  await comes(page, () => window.__sandbox.status().state === "error");
+  await page.goto(`${BASE}/sandbox.html?example=platformer`);
+  await comes(page, () => window.__sandbox?.status().state === "error");
+  await comes(page, () => getComputedStyle(document.querySelector(".fn-boot")).display === "none");
   check(
-    await page.locator(".mp-pane-err", { hasText: "cannot fetch" }).isVisible(),
+    await page.evaluate(() => {
+      const strip = document.querySelector(".mp-pane-err").getBoundingClientRect();
+      const top = document.elementFromPoint(strip.x + 9, strip.y + 9);
+      return top?.className === "mp-pane-err" && top.textContent.includes("cannot fetch");
+    }),
     `${name}: a sample that can't load says so`
   );
   await page.close();
