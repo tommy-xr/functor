@@ -253,16 +253,18 @@ fn sample_leaves_by_path(scene: &Scene3D) -> Leaves<'_> {
 /// One frame's leaves by path.
 type Leaves<'a> = BTreeMap<Vec<PathSeg>, SampleLeaf<'a>>;
 
-/// A position to about a thousandth, so rounding drift doesn't move a leaf. The
-/// offset keeps round numbers off the edges between cells.
-fn place(world: &Matrix4<f32>) -> [i32; 3] {
-    [world.w.x, world.w.y, world.w.z].map(|at| (at * 1024.0 + 0.3217).floor() as i32)
+/// How far rounding may drift a thing that stands still.
+const DRIFT: f32 = 1e-3;
+
+/// The cell of a coarse grid that a position, moved by `by` on each axis, is in.
+fn cell(world: &Matrix4<f32>, by: f32) -> [i32; 3] {
+    [world.w.x, world.w.y, world.w.z].map(|at| ((at + by) * 16.0).floor() as i32)
 }
 
 /// Whether two leaves look the same and stand in the same place, but for
 /// rounding drift.
 fn unmoved(a: &SampleLeaf, b: &SampleLeaf) -> bool {
-    columns_delta2(&a.world, &b.world) < 1e-6 && a.leaf == b.leaf && a.material == b.material
+    columns_delta2(&a.world, &b.world) < DRIFT * DRIFT && a.leaf == b.leaf && a.material == b.material
 }
 
 /// Which leaf of `now` each leaf of `before` became, by path. One to one.
@@ -292,17 +294,22 @@ fn pair_leaves<'f>(
 
     let mut arrived: HashMap<_, Vec<_>> = HashMap::new();
     for (path, leaf) in now.iter().filter(|(path, _)| !pairs.contains_key(path.as_slice())) {
-        arrived.entry(place(&leaf.world)).or_default().push((path, leaf));
+        arrived.entry(cell(&leaf.world, 0.0)).or_default().push((path, leaf));
     }
     let mut taken: HashSet<&[PathSeg]> = HashSet::new();
     moved.retain(|(path, leaf)| {
-        let Some(there) = arrived.get_mut(&place(&leaf.world)) else {
+        // Usually one cell; more when the leaf is by an edge.
+        let (lo, hi) = (cell(&leaf.world, -DRIFT), cell(&leaf.world, DRIFT));
+        let mut cells = (lo[0]..=hi[0]).flat_map(|x| {
+            (lo[1]..=hi[1]).flat_map(move |y| (lo[2]..=hi[2]).map(move |z| [x, y, z]))
+        });
+        let Some(shifted) = cells.find_map(|cell| {
+            let there = arrived.get_mut(&cell)?;
+            let at = there.iter().position(|(_, other)| unmoved(other, leaf))?;
+            Some(there.swap_remove(at).0)
+        }) else {
             return true;
         };
-        let Some(at) = there.iter().position(|(_, other)| unmoved(other, leaf)) else {
-            return true;
-        };
-        let (shifted, _) = there.remove(at);
         taken.insert(shifted);
         pairs.insert(path, shifted);
         false
@@ -1456,6 +1463,12 @@ mod tests {
             looks(&[(1.0, 0.2), (1.0, 0.3), (2.0, 0.4), (3.0, 0.5)]),
         ];
         assert!(mover_tracks(&[&stacked[0], &stacked[1]], 0.05, 3.0).is_empty());
+        // Drift across any edge a grid could have.
+        for i in 0..2000 {
+            let x = i as f32 * 0.0137;
+            let row: &[&[f32]] = &[&[x - 1.0, x], &[x + 0.0004, x + 1.0]];
+            assert!(tracks(row).is_empty(), "{x}");
+        }
         // The list only grows.
         assert!(tracks(&[&[0.0, 1.0], &[0.0, 1.0, 2.0]]).is_empty());
     }
