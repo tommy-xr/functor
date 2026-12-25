@@ -200,6 +200,10 @@ functor -d examples/night-terrain run native
 # A garden shed with a 24 m hall in it: two overlapping spaces joined by its doorway
 functor -d examples/portal run native
 
+# Four sheds at night: a tunnel, a warehouse, a room inside itself, and a hole in the
+# floor that is the hole in the ceiling (Space throws a ball)
+functor -d examples/liminal run native
+
 # A procedural synthwave city at night: thousands of instanced towers and neon signs
 functor -d examples/neon-city run native
 
