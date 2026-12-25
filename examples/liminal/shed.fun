@@ -38,7 +38,9 @@ let body = Scene.group([
 let open = (side: float): Scene.t => Scene.group([body, leaf |> Scene.rotateY(-90deg) |> Scene.translate(v(side * (door.half + 0.03), 0.0, -0.02))])
 let shut = Scene.group([body, leaf |> Scene.translate(v(door.half, 0.0, 0.02))])
 
+// The open door's, to scale.
+let ajar = (side: float): Kit.Box => box(side * (door.half + 0.03), 0.0, -0.45, 0.05, door.h, 0.9)
 // Its footprint, but for the first steps in at the door; and the open door's.
 let solids = (side: float): List<Kit.Solid> => List.append(
-  [Kit.under(box(0.0, 0.0, (depth + 0.4) / 2.0, 2.0 * door.half, 1.0, depth - 0.4)), Kit.under(box(side * (door.half + 0.03), 0.0, -0.45, 0.05, 1.0, 0.9))],
+  [Kit.under(box(0.0, 0.0, (depth + 0.4) / 2.0, 2.0 * door.half, 1.0, depth - 0.4)), Kit.under(ajar(side))],
   sides |> List.map((s) => Kit.under(box(s * (half + Kit.thick + door.half) / 2.0, 0.0, depth / 2.0, half + Kit.thick - door.half, 1.0, depth))))

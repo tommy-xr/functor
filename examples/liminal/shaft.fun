@@ -54,19 +54,20 @@ let frame = (camera: Camera3D.t, x: float, at: List<Vec3.t>): Frame.t =>
 
 // ---- Physics -----------------------------------------------------------------------
 
-// The room about the hole, the walls about the doorway, and the grass outside,
+// The room about the hole, the walls about the doorway, and its door and the grass outside,
 // where a ball can roll out.
 let bodies = (x: float): List<Physics.body> =>
   let t = 0.5 in
   List.flatten([holed(0.0 - t, t), holed(high, t), Kit.sides |> List.map((s) => box(s * (half + t / 2.0), 0.0, deep / 2.0, t, high, deep)),
     Kit.front(half, high),
-    [box(0.0, 0.0 - t, -40.0, 80.0, t, 80.0), box(0.0, 0.0, deep + t / 2.0, 2.0 * half, high, t)]])
+    [Shed.ajar(Yard.hinge(x)), box(0.0, 0.0 - t, -40.0, 80.0, t, 80.0), box(0.0, 0.0, deep + t / 2.0, 2.0 * half, high, t)]])
     |> List.indexedMap((k, b) => Physics.fixed(Physics.tag($"shaft-{k}"), Physics.box(b.w, b.h, b.d)) |> Physics.at(v(x + b.x, b.y, b.z)) |> Physics.restitution(0.7))
 // The nearest place to `p` for a ball let go in the room at `x`, clear of its walls.
 let within = (x: float, p: Vec3.t): Vec3.t =>
   let dx = Math.clamp(ball - half, half - ball, Vec3.x(p) - x) in
-  let near = if Math.abs(dx) < Kit.door.half - ball then -1.0 else Kit.thick + ball in
-  v(x + dx, Math.clamp(ball, high - ball, Vec3.y(p)), Math.clamp(near, deep - ball, Vec3.z(p)))
+  let inner = Kit.thick + ball in
+  let z = Math.clamp(if Math.abs(dx) < Kit.door.half - ball then -1.0 else inner, deep - ball, Vec3.z(p)) in
+  v(x + dx, Math.clamp(ball, (if z < inner then Kit.door.h else high) - ball, Vec3.y(p)), z)
 // Where a ball at height `y` belongs: past one hole, it is in at the other.
 let wrapped = (y: float): float => if y < 0.0 then y + high else if y > high then y - high else y
 expect wrapped(-0.1) == high - 0.1 && wrapped(1.0) == 1.0 && wrapped(high + 0.5) == 0.5

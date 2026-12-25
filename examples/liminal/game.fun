@@ -202,7 +202,7 @@ expect let m = step(before(-9.0), -9.0, 0.0) in m.space == InShaft && step(m, -9
 expect let m = step({ before(-9.0) with z: 0.05, space: InShaft }, -9.0, 0.0) in m.space == InShaft && step(m, -9.0, 0.05).space == InShaft
 // Balls start inside the walls, or in the doorway.
 expect let p = Shaft.within(-9.0, v(-9.0 + Shaft.half, 9.0, -0.3)) in near(Vec3.x(p), -9.0 + Shaft.half - Shaft.ball) && Vec3.y(p) < Shaft.high && near(Vec3.z(p), Kit.thick + Shaft.ball)
-expect near(Vec3.z(Shaft.within(-9.0, v(-9.0, 1.6, -0.3))), -0.3)
+expect let p = Shaft.within(-9.0, v(-9.0, 2.1, 0.04)) in near(Vec3.z(p), 0.04) && near(Vec3.y(p), Kit.door.h - Shaft.ball)
 // Balls fly only where the hole is.
 expect List.length(throwing(init, eyeOf(init), ahead(init)).thrown) == 1.0
 expect List.length(throwing({ init with space: InShaft }, eyeOf(init), ahead(init)).thrown) == 2.0
