@@ -803,6 +803,27 @@ createRoot(statusBarHost).render(
   <StatusBar store={statusBar} editorKeybindings={editorKeybindings} />
 );
 
+// A phone shows the game, or the code under a smaller game.
+const viewTabs = document.querySelectorAll<HTMLButtonElement>(".view-tabs button");
+for (const tab of viewTabs) {
+  tab.addEventListener("click", () => {
+    document.body.classList.toggle("coding", tab.dataset.view === "code");
+    for (const other of viewTabs) other.setAttribute("aria-pressed", String(other === tab));
+    if (tab.dataset.view === "game") mp?.focus();
+  });
+}
+
+// An on-screen keyboard covers the page without resizing it. Shrink the page to
+// what is left, and drop the bars (`.typing`) so the code and the game fit.
+const viewport = window.visualViewport;
+viewport?.addEventListener("resize", () => {
+  const visible = viewport.height * viewport.scale; // pinch-zoom is not a keyboard
+  const typing = visible < document.documentElement.clientHeight * 0.75;
+  document.body.classList.toggle("typing", typing);
+  document.body.style.height = typing ? `${visible}px` : "";
+  if (typing) window.scrollTo(0, 0);
+});
+
 // A fragment wins over `?example=`, but only if it decodes: a mangled link (a
 // chat client that broke the URL) says why and falls back to an example rather
 // than leaving the page empty.

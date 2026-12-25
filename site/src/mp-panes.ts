@@ -232,6 +232,9 @@ export interface MultiplayerPanes {
 
 const PLAYER_COLORS = ["var(--scrub-p1)", "var(--scrub-p2)", "var(--scrub-p3)", "var(--scrub-p4)"];
 
+/** The sandbox's phone layout; styles.css "sandbox on a phone" has the same query. */
+const PHONE = "(max-width: 760px) and (orientation: portrait), (max-height: 500px)";
+
 /** One clamp for every entry point (the select offers the same range). */
 export const MAX_CLIENTS = 3;
 
@@ -960,6 +963,7 @@ export function initMultiplayerPanes({
     // "Single" is about TILES, not clients: one client plus a server is still
     // a grid, so it keeps its pane headers and the layout toggle.
     const single = allPanes().length === 1;
+    const wasSingle = previewPane.dataset.count === undefined || previewPane.dataset.count === "1";
     previewPane.dataset.count = String(allPanes().length);
     // Grid's column rules need the CLIENT count, which `data-count` (every
     // pane, server included) cannot express: "2 panes" is one client under an
@@ -988,6 +992,8 @@ export function initMultiplayerPanes({
     // strip is a cell like any other, so no structural selector answers it.
     grid.dataset.server = serverPane ? "yes" : "no";
     if (single) setView("tiled", true);
+    // A phone has room for one pane (and no layout buttons).
+    else if (wasSingle && window.matchMedia(PHONE).matches) setView("tabs");
     // An example that dropped its server pane cannot stay in the hub view.
     else if (grid.dataset.view === "network" && !viewAvailable("network")) setView("tiled");
     else if (grid.dataset.view === "network") graph.relayout();

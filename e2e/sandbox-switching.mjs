@@ -8,6 +8,8 @@
 //   4. a second share link opened in the same tab opens;
 //   5. a program that doesn't load says so, and runs once it is fixed.
 //
+// …and that the sandbox fits a phone: a full-size game, the code one tab away.
+//
 // Run manually (needs the web-runtime wasm bundle):
 //
 //   wasm-pack build runtime/functor-runtime-web --target=web   # once
@@ -356,6 +358,96 @@ const link = async (mark, page) => {
     "Share waits for the link being opened"
   );
   await slow.close();
+}
+
+for (const [name, width, height] of [
+  ["upright", 390, 844],
+  ["sideways", 844, 390],
+]) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    hasTouch: true,
+    isMobile: true,
+  });
+  // Playwright has no on-screen keyboard: report what one leaves visible.
+  await page.addInitScript(() => {
+    const real = window.visualViewport.height;
+    Object.defineProperty(window.visualViewport, "height", {
+      get: () => window.__visible ?? real,
+    });
+  });
+  const box = (selector) => page.locator(selector).boundingBox();
+  const keyboard = (visible) =>
+    page.evaluate((to) => {
+      window.__visible = to;
+      window.visualViewport.dispatchEvent(new Event("resize"));
+    }, visible);
+
+  await page.goto(`${BASE}/sandbox.html?example=bounce`);
+  check(await live(page), `${name}: the game runs`);
+  await comes(page, () => getComputedStyle(document.querySelector(".fn-boot")).display === "none");
+  const size = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+  check(size[0] === width && size[1] === width, `${name}: nothing hangs off the side`, `${size}`);
+  const game = await box("#player");
+  check(
+    game.height >= height * 0.72 && game.width >= width * 0.9,
+    `${name}: the game gets the screen`,
+    JSON.stringify(game)
+  );
+  check(
+    !(await page.locator("#runtime-target").isVisible()) &&
+      !(await page.locator("#editor").isVisible()),
+    `${name}: no device panel, no code yet`
+  );
+
+  await page.click(".nav-burger");
+  check(await page.locator(".site-nav").isVisible(), `${name}: the menu opens`);
+  await page.mouse.click(40, height / 2);
+  check(!(await page.locator(".site-nav").isVisible()), `${name}: a press elsewhere closes it`);
+
+  await page.click("[data-view=code]");
+  const [code, small] = [await box("#editor"), await box("#player")];
+  check(
+    code.width >= width * 0.4 && code.height >= height * 0.35 && small.height >= height * 0.2,
+    `${name}: Code shows the editor beside a live game`,
+    JSON.stringify({ code, small })
+  );
+  await page.evaluate(() => {
+    window.__sandbox.setSource(`${window.__sandbox.source()}\nlet = `);
+  });
+  check(
+    (await comes(page, () => window.__sandbox.status().state === "error")) &&
+      (await page.locator("#status").isVisible()),
+    `${name}: a mistake shows in the bar`
+  );
+  await page.click("#reset");
+  await live(page);
+
+  await keyboard(height * 0.55);
+  const typing = await box("#editor");
+  check(
+    typing.y + typing.height <= height * 0.55 + 1 &&
+      !(await page.locator(".view-tabs").isVisible()),
+    `${name}: the code stays above the keyboard`,
+    JSON.stringify(typing)
+  );
+  await keyboard(height);
+  check(await page.locator(".view-tabs").isVisible(), `${name}: the tabs come back after typing`);
+  await page.click("[data-view=game]");
+  check((await box("#player")).height === game.height, `${name}: Game is full size again`);
+
+  await page.goto(`${BASE}/sandbox.html?example=netpong`);
+  await live(page);
+  check(
+    await comes(
+      page,
+      () =>
+        [...document.querySelectorAll(".mp-cell")].filter((cell) => cell.offsetHeight > 0)
+          .length === 1
+    ),
+    `${name}: a multiplayer game shows one pane`
+  );
+  await page.close();
 }
 
 await browser.close();
