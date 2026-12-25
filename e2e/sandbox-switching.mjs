@@ -361,6 +361,7 @@ const link = async (mark, page) => {
 }
 
 for (const [name, width, height] of [
+  ["narrow", 360, 740],
   ["upright", 390, 844],
   ["sideways", 844, 390],
 ]) {
@@ -420,13 +421,22 @@ for (const [name, width, height] of [
       (await page.locator("#status").isVisible()),
     `${name}: a mistake shows in the bar`
   );
-  await page.click("#reset");
-  await live(page);
-
+  const [error, bar, pick] = [
+    await box("#status"),
+    await box(".site-header"),
+    await box("#example-picker"),
+  ];
+  check(
+    error.y >= bar.y + bar.height && error.x + error.width <= width && pick.width >= 90,
+    `${name}: without crowding the bar`,
+    JSON.stringify({ error, bar, pick })
+  );
   await keyboard(height * 0.55);
+  check(await page.locator("#status").isVisible(), `${name}: and stays while typing`);
   const typing = await box("#editor");
   check(
-    typing.y + typing.height <= height * 0.55 + 1 &&
+    typing.height > height * 0.2 &&
+      typing.y + typing.height <= height * 0.55 + 1 &&
       !(await page.locator(".view-tabs").isVisible()),
     `${name}: the code stays above the keyboard`,
     JSON.stringify(typing)

@@ -813,16 +813,19 @@ for (const tab of viewTabs) {
   });
 }
 
-// An on-screen keyboard covers the page without resizing it. Shrink the page to
-// what is left, and drop the bars (`.typing`) so the code and the game fit.
-const viewport = window.visualViewport;
-viewport?.addEventListener("resize", () => {
-  const visible = viewport.height * viewport.scale; // pinch-zoom is not a keyboard
-  const typing = visible < document.documentElement.clientHeight * 0.75;
+// An on-screen keyboard covers the page without resizing it, and iOS pans the
+// page under it. Fit the page to what is left, and drop the bars (`.typing`).
+const viewport = window.visualViewport!;
+const fitKeyboard = () => {
+  const { height, offsetTop, scale } = viewport;
+  const zoomed = scale > 1.01; // a pinch shrinks the viewport too
+  const typing = !zoomed && height < document.documentElement.clientHeight * 0.75;
   document.body.classList.toggle("typing", typing);
-  document.body.style.height = typing ? `${visible}px` : "";
-  if (typing) window.scrollTo(0, 0);
-});
+  document.body.style.height = typing ? `${height}px` : "";
+  document.body.style.translate = typing ? `0 ${offsetTop}px` : "";
+};
+viewport.addEventListener("resize", fitKeyboard);
+viewport.addEventListener("scroll", fitKeyboard);
 
 // A fragment wins over `?example=`, but only if it decodes: a mangled link (a
 // chat client that broke the URL) says why and falls back to an example rather

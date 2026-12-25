@@ -93,6 +93,7 @@ try {
   const mobilePage = await mobileContext.newPage();
   await mobilePage.goto(`${BASE}/sandbox.html`);
   await mobilePage.waitForFunction(() => window.__sandbox);
+  await mobilePage.click("[data-view=code]");
   await mobilePage.evaluate(() => window.__sandbox.setKeybindings("vim"));
   await mobilePage.waitForFunction(
     () => window.__sandbox.keybindings().mode === "vim" && !window.__sandbox.keybindings().loading
