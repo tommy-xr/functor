@@ -21,7 +21,7 @@ use functor_app_core::protocol::ServerMsg;
 use functor_app_core::transport::{enqueue, PausedBy};
 use functor_app_core::{
     listening_url, Command, Event, Harness, Layout, LogPage, Pointer, Polled, PolledClock,
-    Scope, SessionCall, SessionEvent, TransportCall,
+    Scope, SessionCall, SessionEvent, TransportCall, Visit,
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -1367,6 +1367,7 @@ fn post_calls(
                     serde_json::to_string(&input).expect("GameInput serializes"),
                 ),
                 SessionCall::Transport(call) => transport_request(&call),
+                SessionCall::Visitor(visit) => ("/visitor", visitor_request(visit)),
             };
             if let Err(e) = request(&debug_url, "POST", path, &[], &body).await {
                 eprintln!("functor-app: {e}");
@@ -1374,6 +1375,17 @@ fn post_calls(
         }
     });
     tx
+}
+
+/// `POST /visitor`'s body: stand there, or leave.
+fn visitor_request(visit: Option<Visit>) -> String {
+    match visit {
+        Some(Visit { position, normal, mood }) => serde_json::json!({
+            "type": "stand", "position": position, "normal": normal, "mood": mood,
+        }),
+        None => serde_json::json!({"type": "leave"}),
+    }
+    .to_string()
 }
 
 /// The debug server's `POST` route and body for a transport call.
@@ -1681,7 +1693,13 @@ mod tests {
         let pause = SessionCall::Transport(TransportCall::Pause);
         let step = SessionCall::Transport(TransportCall::Step);
         let resume = SessionCall::Transport(TransportCall::Resume);
-        for call in [seek(2), key, seek(3), seek(4), pause, step, resume] {
+        let stand = SessionCall::Visitor(Some(Visit {
+            position: [1.0, 0.0, 2.5],
+            normal: None,
+            mood: "focused",
+        }));
+        let leave = SessionCall::Visitor(None);
+        for call in [seek(2), key, seek(3), seek(4), pause, stand, step, resume, leave] {
             poster.send(call).unwrap();
         }
         poster.send(SessionCall::Poll { after: 5 }).unwrap();
@@ -1702,10 +1720,16 @@ mod tests {
                 wire("POST", "/time", r#"{"by":"user","type":"cancel"}"#),
                 wire(
                     "POST",
+                    "/visitor",
+                    r#"{"mood":"focused","normal":null,"position":[1.0,0.0,2.5],"type":"stand"}"#
+                ),
+                wire(
+                    "POST",
                     "/time",
                     &format!(r#"{{"by":"user","dts":{},"type":"advance"}}"#, 1.0f64 / 60.0)
                 ),
                 wire("POST", "/time", r#"{"type":"resume"}"#),
+                wire("POST", "/visitor", r#"{"type":"leave"}"#),
                 wire("GET", "/state?model=0", ""),
             ]
         );
