@@ -887,8 +887,8 @@ pub trait GameProducer {
         "{\"paused\":false,\"sources\":[],\"invocations\":[]}".to_string()
     }
 
-    /// `POST /pick` with a controller: what `pointer` is on in the last frame
-    /// drawn, and the code that drew it. Runs `draw` again.
+    /// What `pointer` is on in the last frame drawn, and the code that drew it:
+    /// `POST /pick` with a controller, a page's `__pick`. Runs `draw` again.
     fn pick_source(
         &mut self,
         _pointer: crate::source_pick::Pointer,

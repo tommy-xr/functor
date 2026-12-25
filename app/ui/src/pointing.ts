@@ -5,6 +5,9 @@ import type { Send } from "./socket";
 /** A spot picked in the game: what the agent is told, and where on the picture (0..1, of that `aspect`) its pin goes. */
 export type Pin = { at: PointedAt; x: number; y: number; aspect: number };
 
+/** Nothing, its before and after pictures, or both versions played (`Versions`). */
+type Comparing = false | "pictures" | "both";
+
 /**
  * Pointing at the game (`POST /pick`): the pins the next message carries,
  * and whether the next click on the picture places one. The game holds still
@@ -18,9 +21,9 @@ export type Pointing = {
   cancel: () => void;
   add: (pin: Pin) => void;
   remove: (index: number) => void;
-  /** A change's pictures are looked at in the game's place (`ReviewBar`), which holds it still too. */
-  comparing: boolean;
-  compare: (on: boolean) => void;
+  /** What a change shows in the game's place (`ReviewBar`), which holds it still too. */
+  comparing: Comparing;
+  compare: (on: Comparing) => void;
   /** A message carrying these went: they go, any placed since stay. */
   sent: (pins: Pin[]) => void;
 };
@@ -82,14 +85,14 @@ function useHold(session: string | null, transport: Transport | null, wanted: bo
 export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: (() => void) | null): Pointing {
   const [pins, setPins] = useState<Pin[]>([]);
   const [picking, setPicking] = useState(false);
-  const [comparing, setComparing] = useState(false);
+  const [comparing, setComparing] = useState<Comparing>(false);
   const cancel = useCallback(() => setPicking(false), []);
   // A moving picture takes no pin, and is what is looked at.
   const played = () => {
     setPicking(false);
     setComparing(false);
   };
-  const hold = useHold(session, transport, picking || pins.length > 0 || comparing, send, played);
+  const hold = useHold(session, transport, picking || pins.length > 0 || !!comparing, send, played);
   useEffect(() => {
     setPins([]);
     setPicking(false);
@@ -101,7 +104,7 @@ export function usePointing(session: string | null, transport: Transport | null,
     setPicking(true);
     hold();
   };
-  const compare = (on: boolean) => {
+  const compare = (on: Comparing) => {
     setComparing(on);
     if (on) hold();
   };

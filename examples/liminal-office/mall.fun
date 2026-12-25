@@ -118,7 +118,7 @@ let roomOf = (p: Placed): Scene.t => Scene.modelOf(p.model) |> Scene.translate(p
 // Stand-ins for the shops and stockrooms a walk cuts (`minPortal`): their
 // walls, floor and ceiling 5 cm behind the real ones, one unlit dark mesh. A
 // room that draws hides its stand-in; through a cut room's opening it shows
-// instead of the clear colour.
+// instead of the sky.
 let standInPaint = Building.paint(46.0, 43.0, 38.0)
 let standInPalette: MallInterior.Palette =
   { groups: [Building.material(standInPaint, 1.0, true, Building.solid(standInPaint))], slots: [MallInterior.tiledSlot(0.0, 1.0)] }

@@ -225,6 +225,8 @@ export interface MultiplayerPanes {
   aggregateStatus(state: PaneState, text: string, detail: string): void;
   setCount(n: number): void;
   count(): number;
+  /** Give the selected pane the keyboard. */
+  focus(): void;
   destroy(): void;
 }
 
@@ -617,9 +619,9 @@ export function initMultiplayerPanes({
     const bridge = new ProjectBridge(pane.iframe, {
       onReloading: () => setPaneState(pane, "busy"),
       onLive: () => setPaneState(pane, "live"),
-      onResult: (ok, message) => {
+      onResult: (ok, message, failedLoad) => {
         setPaneState(pane, ok ? "live" : "error", message);
-        if (!ok) statusBar.appendOutput("error", `[${pane.id}] ${message}`);
+        if (!ok && !failedLoad) statusBar.appendOutput("error", `[${pane.id}] ${message}`);
       },
       signal: pane.scope.signal,
     });
@@ -1858,6 +1860,7 @@ export function initMultiplayerPanes({
     },
     setCount,
     count: () => panes.length,
+    focus: () => focusPane(focusedIndex(), true),
     destroy() {
       cancelAnimationFrame(raf);
       viewStrip.hidden = true;
