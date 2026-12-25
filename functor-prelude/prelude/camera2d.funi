@@ -10,6 +10,17 @@ type t = host
 let create : (float, float) => t
 
 /// Center a camera at the given world position; the camera is last for piping.
+///
+/// To scroll, move the camera and leave the world where it is: things that
+/// stand still then have no path in the path preview. For parallax, give each
+/// speed its own `Frame.with2D` layer and camera.
+///
+/// ```
+/// let view = Camera2D.create(32.0, 18.0)
+/// let draw = (m, tts) =>
+///   Frame.create2D(view |> Camera2D.at(m.x * 0.3, 0.0), hills)
+///     |> Frame.with2D(view |> Camera2D.at(m.x, 0.0), level(m))
+/// ```
 let at : (float, float, t) => t
 /// Set a positive camera zoom; the camera is last for piping.
 ///
