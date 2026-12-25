@@ -4069,6 +4069,7 @@ Escape again to quit"
                             copies: strobe_copies,
                             ..Default::default()
                         }),
+                        forward: true,
                         // One SYMMETRIC window: `window` seconds of recorded
                         // past as well as projected future
                         // (docs/time-travel.md T6e). The past side costs one

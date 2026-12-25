@@ -644,7 +644,7 @@ const review = (request: PreparedRequest, before: string) => {
   settleLog();
   // On its side a phone fits the game and the conversation, but not the code.
   follow(innerWidth > innerHeight ? talk : card);
-  compose("Drag the slider back, or try Look ahead");
+  compose("Drag the slider back, or try Show path");
 };
 
 /** Point the sandbox link at the visitor's version of the game. */

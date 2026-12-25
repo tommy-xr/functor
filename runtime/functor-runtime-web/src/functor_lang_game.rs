@@ -603,6 +603,12 @@ pub enum ScrubControl {
         window: f32,
         rate: usize,
     },
+    /// Which directions the preview draws: the recorded past, the simulated
+    /// future, or both.
+    SetPreviewSides {
+        past: bool,
+        future: bool,
+    },
     /// PIN the preview overlay's presence (0 = faded out, 1 = fully drawn),
     /// skipping the runtime's fade ease — deterministic mid-fade captures and
     /// demo scripts. A NEGATIVE value clears the pin and resumes easing (the
@@ -1103,6 +1109,13 @@ pub fn functor_lang_scrub_set_preview(mode: u32) {
 #[wasm_bindgen]
 pub fn functor_lang_scrub_set_preview_config(window: f32, rate: usize) {
     push_scrub(ScrubControl::SetPreviewConfig { window, rate });
+}
+
+/// Page → runtime: draw the recorded past, the simulated future, or both
+/// (`window.__scrub.setPreview({ past, future })`).
+#[wasm_bindgen]
+pub fn functor_lang_scrub_set_preview_sides(past: bool, future: bool) {
+    push_scrub(ScrubControl::SetPreviewSides { past, future });
 }
 
 /// Page → runtime: pin the preview overlay's presence, skipping the fade ease

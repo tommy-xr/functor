@@ -2071,6 +2071,56 @@ let draw = (m, tts) =>
         assert!(game.state_debug().contains("len: -1"), "the cancelled route never lands");
     }
 
+    /// Each side of the path preview draws alone: with nothing recorded yet the
+    /// past side is empty, and the future side isn't.
+    #[test]
+    fn the_path_preview_draws_only_the_sides_asked_for() {
+        const MOVER: &str = r#"
+let init = { x: 0.0 }
+let tick = (m, dt, tts) => { x: m.x + dt * 2.0 }
+let draw = (m, tts) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.cube() |> Scene.translate(Vec3.make(m.x, 0.0, 0.0)))
+"#;
+        let mut game = FunctorLangEmbeddedGame::create(
+            vec![("game.fun".to_string(), MOVER.to_string())],
+            Box::new(NativePlatform),
+        )
+        .expect("loads");
+        let step = 1.0 / 60.0;
+        let trail = |game: &FunctorLangEmbeddedGame, frame: &Frame, tts: f32, past, future| {
+            let opts = crate::trajectory::PreviewOptions {
+                divisions: 4,
+                window: 0.5,
+                eps: 0.05,
+                max_step: 3.0,
+                trail: true,
+                strobe: None,
+                forward: future,
+                backward: past,
+            };
+            let preview =
+                crate::trajectory::frame_preview(game, frame, tts as f64, None, &opts);
+            serde_json::to_string(&preview.scene.trail).unwrap()
+        };
+
+        game.tick(frame_time(step, step));
+        let frame = game.render(frame_time(step, step));
+        assert_eq!(trail(&game, &frame, step, true, false), "null");
+        assert_ne!(trail(&game, &frame, step, false, true), "null");
+
+        for i in 2..=60 {
+            game.tick(frame_time(i as f32 * step, step));
+        }
+        let frame = game.render(frame_time(1.0, step));
+        let past = trail(&game, &frame, 1.0, true, false);
+        let future = trail(&game, &frame, 1.0, false, true);
+        let both = trail(&game, &frame, 1.0, true, true);
+        assert_ne!(past, "null");
+        assert!(past != future && both.len() > past.len().max(future.len()));
+    }
+
     #[test]
     fn a_three_parameter_draw_receives_the_presentation_alpha() {
         let mut game = FunctorLangEmbeddedGame::create(
