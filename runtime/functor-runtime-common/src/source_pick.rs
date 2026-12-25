@@ -1091,14 +1091,17 @@ pub fn source_seen(
         Ok(pick) => pick.source.unwrap_or_default(),
         Err(why) => return none(&why),
     };
-    let covered = seen.zip(source["hit"]["distance"].as_f64()).is_some_and(|(seen, found)| {
-        // Room for curved surfaces and the depth buffer's precision.
-        f64::from(seen.distance) < found - (found * 0.02).max(0.05)
+    let covered = seen.is_some_and(|seen| match source["hit"]["distance"].as_f64() {
+        Some(found) => {
+            // Terrain is drawn coarser far away; else only curved surfaces and
+            // the depth buffer's precision need room.
+            let room = if source["hit"]["shape"] == "terrain" { 0.2 } else { 0.02 };
+            f64::from(seen.distance) < found - (found * room).max(0.05)
+        }
+        None => true,
     });
-    // All tested, nearer is only terrain drawn at a coarser level.
-    let untested = source["skipped"].as_array().is_some_and(|s| !s.is_empty());
-    if covered && untested {
-        return none("what is in front there can't be traced to its code");
+    if covered {
+        return none("what is drawn there can't be traced to its code");
     }
     source
 }

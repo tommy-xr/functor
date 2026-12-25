@@ -782,7 +782,8 @@ This runs `draw` once more and holds the picture meanwhile, as a controller's pi
 (below); `source` has the same shape. It sees through the detached camera when there is
 one, and finds 2D layers too, as the browser's does (below), where the outer `hit` is
 null or the scene behind. `source.error` says why there is no code: the game moved on
-(pause first), or what is drawn in front can't be traced.
+(pause first), or what is drawn there can't be traced (grass, a model file that can't
+be read).
 
 `400` for a point outside the picture, and without a single rendered view:
 `--headless`, side-by-side stereo and the headset (for `x` and `y`).

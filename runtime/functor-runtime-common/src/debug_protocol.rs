@@ -1407,7 +1407,7 @@ pub struct PickPoint {
     pub y: f32,
     /// Also find the code that drew it ([`Pick::source`], v66): runs `draw`
     /// once more, so only when asked.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub source: bool,
 }
@@ -2817,6 +2817,9 @@ mod tests {
             pick(r#"{"x":0.5,"y":0.25}"#).unwrap(),
             PickCommand::Point(PickPoint { x: 0.5, y: 0.25, source: false })
         );
+        // As an older runtime reads it.
+        let point = PickPoint { x: 0.5, y: 0.25, source: false };
+        assert_eq!(serde_json::to_string(&point).unwrap(), r#"{"x":0.5,"y":0.25}"#);
         assert_eq!(
             pick(r#"{"hand":"left"}"#).unwrap(),
             PickCommand::Hand(PickHand {

@@ -168,6 +168,7 @@ fn a_point_of_the_picture_picks_the_line_that_drew_it() {
         let pick = game.post("/pick", json!({ "x": x, "y": y, "source": true })).unwrap();
         let pick: Value = serde_json::from_str(&pick).unwrap();
         let (seen, code) = (&pick["hit"], &pick["source"]["hit"]);
+        assert!(pick["source"]["error"].is_null(), "{pick:#}");
         assert_eq!(seen.is_null(), code.is_null(), "{pick:#}");
         let line = code["source"]["line"].as_u64()?;
         for axis in 0..3 {
