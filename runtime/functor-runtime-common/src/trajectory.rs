@@ -178,7 +178,7 @@ fn columns_delta2(a: &Matrix4<f32>, b: &Matrix4<f32>) -> f32 {
 
 /// Diff a scene sequence (index 0 = current, the rest = forward-simulated
 /// futures) into mover tracks — the shared core both the trail and the strobe
-/// consume. A node earns a track only if its world position varies by more than
+/// consume. A node earns a track only if its world transform varies by more than
 /// `eps` across the sequence, so static geometry contributes nothing.
 ///
 /// `max_step` guards against TELEPORTS: a forward-sim can reset/respawn a node
@@ -253,23 +253,25 @@ fn sample_leaves_by_path(scene: &Scene3D) -> Leaves<'_> {
 /// One frame's leaves by path.
 type Leaves<'a> = BTreeMap<Vec<PathSeg>, SampleLeaf<'a>>;
 
-/// A position to about a thousandth, so rounding drift doesn't move a leaf.
+/// A position to about a thousandth, so rounding drift doesn't move a leaf. The
+/// offset keeps round numbers off the edges between cells.
 fn place(world: &Matrix4<f32>) -> [i32; 3] {
-    [world.w.x, world.w.y, world.w.z].map(|cell| (cell * 1024.0).round() as i32)
+    [world.w.x, world.w.y, world.w.z].map(|at| (at * 1024.0 + 0.3217).floor() as i32)
 }
 
-/// Whether two transforms are the same but for rounding drift.
-fn same_place(a: &Matrix4<f32>, b: &Matrix4<f32>) -> bool {
-    columns_delta2(a, b) < 1e-6
+/// Whether two leaves look the same and stand in the same place, but for
+/// rounding drift.
+fn unmoved(a: &SampleLeaf, b: &SampleLeaf) -> bool {
+    columns_delta2(&a.world, &b.world) < 1e-6 && a.leaf == b.leaf && a.material == b.material
 }
 
 /// Which leaf of `now` each leaf of `before` became, by path. One to one.
 ///
 /// Leaves pair by path, unless the list shifted. Say `[a, b, c]` becomes
 /// `[b, c, d]` as scenery scrolls out: `b` now has `a`'s path without having
-/// moved. So whatever kept its place pairs first, and only the rest by path;
-/// `a` finds its path taken, and is gone. A shifted leaf must also look the
-/// same, since many sprites share one transform; one mid-animation doesn't.
+/// moved. So whatever kept its place and look pairs first, and only the rest by
+/// path; `a` finds its path taken, and is gone. The look counts because many
+/// sprites share one place.
 fn pair_leaves<'f>(
     before: &'f Leaves<'_>,
     now: &'f Leaves<'_>,
@@ -278,7 +280,7 @@ fn pair_leaves<'f>(
     let mut moved = Vec::new();
     for (path, leaf) in before {
         match now.get(path) {
-            Some(same) if same_place(&same.world, &leaf.world) => {
+            Some(same) if unmoved(same, leaf) => {
                 pairs.insert(path, path);
             }
             _ => moved.push((path, leaf)),
@@ -297,12 +299,7 @@ fn pair_leaves<'f>(
         let Some(there) = arrived.get_mut(&place(&leaf.world)) else {
             return true;
         };
-        let like = |(_, other): &(_, &SampleLeaf)| {
-            same_place(&other.world, &leaf.world)
-                && other.leaf == leaf.leaf
-                && other.material == leaf.material
-        };
-        let Some(at) = there.iter().position(like) else {
+        let Some(at) = there.iter().position(|(_, other)| unmoved(other, leaf)) else {
             return true;
         };
         let (shifted, _) = there.remove(at);
@@ -1438,6 +1435,27 @@ mod tests {
         // Everything shifts at every sample, one step of rounding off.
         let twice: &[&[f32]] = &[&[0.0, 1.0], &[1.0000001, 2.0], &[2.0, 3.0]];
         assert!(tracks(twice).is_empty());
+        // Unlike things stacked in one place, in a list that shifts.
+        let looks = |leaves: &[(f32, f32)]| Scene3D {
+            obj: SceneObject::Group(
+                leaves
+                    .iter()
+                    .map(|(x, shade)| Scene3D {
+                        obj: SceneObject::Material(
+                            MaterialDescription::emissive(*shade, 0.0, 0.0, 1.0),
+                            vec![ball_at(*x, 0.0)],
+                        ),
+                        xform: Matrix4::identity(),
+                    })
+                    .collect(),
+            ),
+            xform: Matrix4::identity(),
+        };
+        let stacked = [
+            looks(&[(0.0, 0.1), (1.0, 0.2), (1.0, 0.3), (2.0, 0.4)]),
+            looks(&[(1.0, 0.2), (1.0, 0.3), (2.0, 0.4), (3.0, 0.5)]),
+        ];
+        assert!(mover_tracks(&[&stacked[0], &stacked[1]], 0.05, 3.0).is_empty());
         // The list only grows.
         assert!(tracks(&[&[0.0, 1.0], &[0.0, 1.0, 2.0]]).is_empty());
     }
