@@ -473,10 +473,13 @@ impl Layout {
                 }
                 let found = self.find(&view).map(|(pane, _)| pane);
                 let popped_out = found.is_some_and(|pane| !self.in_main(pane));
-                if target == Target::Side && self.home && !popped_out {
-                    self.leave_home();
+                if target == Target::Side && !popped_out {
+                    let game = self.find(&View::Game).map(|(pane, _)| pane);
+                    if self.home {
+                        self.leave_home();
+                    }
                     // Beside the game, so not from behind it in its own pane.
-                    if found.is_some() && found == self.focus {
+                    if found.is_some() && found == self.focus && found == game && view != View::Game {
                         let to = self.side_pane(false).expect("a side pane unless stacked");
                         self.move_view(&view, to, usize::MAX);
                     }
@@ -808,12 +811,20 @@ impl Layout {
 
     /// Where a view to look at beside the game opens: to the side, but from the
     /// pane next to the game in that pane, as its side is the game.
-    pub(crate) fn beside_game(&self) -> Target {
-        let game = self.find(&View::Game).map(|(pane, _)| pane);
-        let side = self.focus.filter(|_| !self.home).and_then(|pane| self.neighbour(pane));
-        match side {
-            Some(pane) if Some(pane) == game && game != self.focus => Target::Focused,
-            _ => Target::Side,
+    /// `view` itself may be a tab behind the game: it moves out of there.
+    pub(crate) fn beside_game(&self, view: &View) -> Target {
+        let pane = |view| self.find(view).map(|(pane, _)| pane);
+        let game = pane(&View::Game);
+        let Some(focus) = self.focus.filter(|_| *view != View::Game && !self.home && game.is_some() && game != self.focus)
+        else {
+            return Target::Side;
+        };
+        if pane(view) == game {
+            Target::Pane { pane: focus }
+        } else if self.neighbour(focus) == game {
+            Target::Focused
+        } else {
+            Target::Side
         }
     }
 

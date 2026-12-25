@@ -108,9 +108,8 @@ export function App() {
   const mark = state?.highlight;
   useEffect(() => {
     const asked = codeAsked.current;
-    if (!asked || !mark || mark.seq <= asked.after) return;
+    if (!asked || !mark || mark.seq <= asked.after || mark.view.kind !== "file" || mark.view.path !== asked.file) return;
     codeAsked.current = null;
-    if (mark.view.kind !== "file" || mark.view.path !== asked.file) return;
     document.querySelector(`.code[aria-label=${CSS.escape(asked.file)}]`)?.scrollIntoView({ block: "nearest" });
   }, [mark?.seq]);
   const composer = (options?: FocusOptions) => document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Message the agent']")?.focus(options);

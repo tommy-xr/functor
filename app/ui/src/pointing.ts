@@ -134,7 +134,7 @@ export function toSpot({ frame, hit, source }: Picked, files: readonly string[])
   // A picture or text over the scene is hit where it is clear too: there, the scene is meant.
   const drawn = hit ? found.find((f) => f.layer === null || !/^(image|text)/.test(f.shape)) : found[0];
   // Found under a picture, it may itself be hidden by something the code isn't known of.
-  if (!drawn || (hit && drawn.distance > hit.distance * 1.02 + 0.05)) {
+  if (!drawn || (hit && drawn !== found[0] && drawn.distance > hit.distance * 1.02 + 0.05)) {
     return hit && { position: hit.position, normal: hit.normal, frame };
   }
   // A sprite, or glass, is not the surface behind it.
@@ -151,9 +151,16 @@ export function toSpot({ frame, hit, source }: Picked, files: readonly string[])
 export function lineNow(text: string, line: number, within: string): number | null {
   const lines = text.split("\n");
   const indent = (l: string) => l.length - l.trimStart().length;
-  // `Server.step` is `step` in `module Server`.
-  const def = new RegExp(`^\\s*let\\s+${within.split(".").at(-1)}\\b`);
-  const starts = lines.flatMap((l, i) => (def.test(l) ? [i + 1] : []));
+  // `Server.step` is `step` in `module Server`; in utils.fun, `Utils.step` is in no module.
+  const [name, module = null] = within.split(".").reverse();
+  const def = new RegExp(`^\\s*let\\s+${name}\\b`);
+  const all = lines.flatMap((l, i) => (def.test(l) ? [i + 1] : []));
+  const moduleOf = (start: number) => lines.slice(0, start).reverse().find((l) => /^(module\b|})/.test(l))?.match(/^module\s+(\w+)/)?.[1] ?? null;
+  const own = all.filter((s) => moduleOf(s) === module);
+  const named = own.length ? own : all.filter((s) => moduleOf(s) === null);
+  // Not a local of that name.
+  const least = Math.min(...named.map((s) => indent(lines[s - 1])));
+  const starts = named.filter((s) => indent(lines[s - 1]) === least);
   const holds = (start: number) => {
     const next = lines.findIndex((l, i) => i >= start && /^\s*(let|type|module|expect|unit|open)\b/.test(l) && indent(l) <= indent(lines[start - 1]));
     return start <= line && (next < 0 ? line <= lines.length : line <= next);

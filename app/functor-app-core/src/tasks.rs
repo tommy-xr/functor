@@ -341,13 +341,14 @@ pub fn pointing(points: &[PointedAt]) -> String {
             format!("[{}] {what}{at}{layer}{facing}, at frame {}", i + 1, p.frame)
         })
         .collect();
-    let find = match points.iter().all(|p| p.code.is_some()) {
-        true => "",
-        false => "Find what is drawn where no code is named. ",
+    let find = match points.iter().filter(|p| p.code.is_some()).count() {
+        0 => "Find what is drawn there. ",
+        n if n < points.len() => "Find what is drawn where no code is named. Lines are as of then. ",
+        _ => "Lines are as of then. ",
     };
     format!(
         "(Pointing at the running game, in world coordinates: {}. {find}\
-Lines are as of then. A bare \"this\" or \"here\" means these spots.)",
+A bare \"this\" or \"here\" means these spots.)",
         spots.join("; ")
     )
 }

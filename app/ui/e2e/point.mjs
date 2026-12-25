@@ -6,7 +6,7 @@
 // checkout.
 //
 // APP_UI_SHOTS=<dir> saves the pins and the sent message at both widths.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
 import { FUNCTOR, ROOT, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
 
@@ -168,8 +168,47 @@ async function sprites(browser) {
   }
 }
 
+/** What another file draws is that file's code, not its caller's; both files' code shows beside the game. */
+async function siblings(browser) {
+  const dir = tempProject("examples/primitives");
+  writeFileSync(`${dir}/trees.fun`, "// A tree.\n\nlet oak = () =>\n  Scene.cube() |> Scene.scale(2.0)\n");
+  writeFileSync(
+    `${dir}/game.fun`,
+    `let init = 0.0
+let tick = (m, dt, tts) => m
+let draw = (m, tts) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 0.0, -6.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.group([Trees.oak(), Scene.plane() |> Scene.scale(9.0) |> Scene.translate(Vec3.make(0.0, -1.0, 0.0))]))
+`,
+  );
+  const server = await startServer(0, { dir, gpu: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(server.url);
+    const button = page.getByRole("button", { name: "Point", exact: true });
+    await expect(button).toBeVisible({ timeout: 60_000 });
+    for (const y of [0.5, 0.65]) {
+      await button.click();
+      const box = await page.getByTestId("point-layer").boundingBox();
+      await page.mouse.click(box.x + box.width * (y === 0.5 ? 0.5 : 0.3), box.y + box.height * y);
+    }
+    await expect(page.getByTestId("chip-pin")).toContainText(["Cube in Trees.oak", "Plane in draw"]);
+    for (const [spot, file, line] of [[1, "trees.fun", 4], [2, "game.fun", 6]]) {
+      await page.getByRole("button", { name: `Show code of spot ${spot}` }).click();
+      await expect(page.getByRole("region", { name: file }).getByTestId("code-mark")).toHaveAttribute("data-lines", `${line}-${line}`);
+      await expect(page.getByTestId("game-view")).toBeInViewport();
+    }
+    console.log("ok: pointing at two files' shapes");
+  } finally {
+    await page.close();
+    await stopServer(server);
+  }
+}
+
 const browser = await chromium.launch();
 try {
+  await siblings(browser);
   await sprites(browser);
   await point(browser, 1440, 900);
   // The panes stack.

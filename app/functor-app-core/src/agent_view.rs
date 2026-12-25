@@ -773,7 +773,7 @@ fn open_beside(
 ) -> bool {
     let open = LayoutOp::Open {
         view: view.clone(),
-        target: state.layouts.get(project).map_or(Target::Side, Layout::beside_game),
+        target: state.layouts.get(project).map_or(Target::Side, |l| l.beside_game(view)),
     };
     let changed = layout_op(state, open, commands);
     highlight(state, project, view, target);
@@ -1453,8 +1453,23 @@ mod tests {
         assert!(again.highlight.unwrap().seq > h.seq);
         // Another file joins the first; the game stays in sight.
         let (two, _) = update(s.clone(), code("trees.fun", 3));
-        let shown: Vec<_> = layout(&two).panes().iter().map(|p| p.tabs[p.active].clone()).collect();
-        assert_eq!(shown, [View::Game, View::File { path: "trees.fun".into() }]);
+        let file = |path: &str| View::File { path: path.into() };
+        let shown = |s: &AppState| -> Vec<View> {
+            layout(s).panes().iter().map(|p| p.tabs[p.active].clone()).collect()
+        };
+        assert_eq!(shown(&two), [View::Game, file("trees.fun")]);
+        // From a tab behind the game too, whichever pane has the focus.
+        let (game, _) = layout(&s).find(&View::Game).unwrap();
+        let (other, _) = layout(&s).find(&file("game.fun")).unwrap();
+        let op = |s, op| update(s, Event::Client(ClientMsg::Layout { op })).0;
+        let behind = LayoutOp::Open { view: file("trees.fun"), target: Target::Pane { pane: game } };
+        let behind = op(s.clone(), behind);
+        for pane in [game, other] {
+            let from = op(behind.clone(), LayoutOp::Focus { pane });
+            let from = op(from, LayoutOp::Open { view: View::Game, target: Target::Focused });
+            let from = op(from, LayoutOp::Focus { pane });
+            assert_eq!(shown(&update(from, code("trees.fun", 3)).0), [View::Game, file("trees.fun")]);
+        }
         for refused in [
             code("other.fun", 1),
             code("../game.fun", 1),
