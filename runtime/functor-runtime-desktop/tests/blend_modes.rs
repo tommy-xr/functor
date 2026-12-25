@@ -3,7 +3,8 @@
 //! sRGB epilogue, so each pixel is the exact linear value:
 //!
 //! - multiply is `dst × src` and additive `dst + src`, over an opaque
-//!   background;
+//!   background; a textured additive adds `color × texel`, so black texels
+//!   leave the background, whatever their alpha;
 //! - within a mode, swapping two overlapping panes' order gives identical
 //!   pixels, and the nearer pane writes no depth (the farther one still
 //!   composes); an opaque wall in front hides a pane;
@@ -28,9 +29,10 @@ use functor_runtime_common::color_space::srgb_to_linear3;
 use functor_runtime_common::math::Angle;
 use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::text_layout::TextLayout;
+use functor_runtime_common::texture::{ColorSpace, PixelData, PixelEncoding};
 use functor_runtime_common::{
     render_frame, Camera, DebugRenderMode, Fog, Frame, FrameTime, InstanceData,
-    MaterialDescription, OutputColorspace, Scene3D, SceneContext, SceneObject, Viewport,
+    MaterialDescription, OutputColorspace, Scene3D, SceneContext, SceneObject, TextureDescription, Viewport,
 };
 use glow::HasContext;
 
@@ -43,6 +45,8 @@ fn main() {
     let h = Harness::new(&gl);
     multiply_and_additive_compose_onto_the_background(&h);
     println!("test multiply_and_additive_compose_onto_the_background ... ok");
+    textured_additive_adds_the_texel(&h);
+    println!("test textured_additive_adds_the_texel ... ok");
     order_within_a_mode_does_not_matter(&h);
     println!("test order_within_a_mode_does_not_matter ... ok");
     reflection_follows_the_fresnel_term(&h);
@@ -81,6 +85,21 @@ fn multiply_and_additive_compose_onto_the_background(h: &Harness) {
         wall(-3.0),
     ]));
     assert_eq!(hidden, h.pixel(&frame(vec![background(), wall(-3.0)])), "pane behind a wall");
+}
+
+fn textured_additive_adds_the_texel(h: &Harness) {
+    let b = linear(BACKGROUND);
+    let tint = [0.5, 0.7, 0.9];
+    let pane = |rgba| frame(vec![background(), plain(additive_texture(tint, rgba), -2.0, 0.0)]);
+    let texel = linear([102.0 / 255.0, 51.0 / 255.0, 153.0 / 255.0]);
+    let want = add(b, mul(linear(tint), texel));
+    // Alpha is ignored: opaque and clear texels add the same light.
+    for alpha in [255, 0] {
+        let got = h.pixel(&pane([102, 51, 153, alpha]));
+        assert_near(got, want, &format!("textured additive, alpha {alpha}"));
+    }
+    let bare = h.pixel(&frame(vec![background()]));
+    assert_eq!(h.pixel(&pane([0, 0, 0, 255])), bare, "a black texel adds nothing");
 }
 
 fn order_within_a_mode_does_not_matter(h: &Harness) {
@@ -133,6 +152,7 @@ fn instanced_panes_match_plain_ones(h: &Harness) {
     for (name, material) in [
         ("multiply", multiply([0.5, 0.7, 0.9])),
         ("additive", additive([0.1, 0.2, 0.3])),
+        ("additive texture", additive_texture([0.5, 0.7, 0.9], [102, 51, 153, 255])),
         ("reflection", reflection([1.0, 1.0, 1.0], 0.3)),
     ] {
         let plain_pixel = h.pixel(&frame(vec![background(), plain(material.clone(), -2.0, 30.0)]));
@@ -161,6 +181,7 @@ fn a_fully_fogged_pane_leaves_the_background(h: &Harness) {
     for (name, material) in [
         ("multiply", multiply([0.2, 0.2, 0.2])),
         ("additive", additive([0.5, 0.5, 0.5])),
+        ("additive texture", additive_texture([1.0; 3], [128, 128, 128, 255])),
         ("reflection", reflection([1.0, 1.0, 1.0], 1.0)),
     ] {
         let got = h.pixel(&fogged(vec![background(), plain(material.clone(), -6.0, 0.0)]));
@@ -278,6 +299,17 @@ fn additive(rgb: [f32; 3]) -> MaterialDescription {
     MaterialDescription::Additive {
         color: vec4(rgb[0], rgb[1], rgb[2], 1.0),
         fresnel: None,
+        texture: None,
+    }
+}
+
+/// An additive whose texture is the one sRGB texel `rgba`.
+fn additive_texture(rgb: [f32; 3], rgba: [u8; 4]) -> MaterialDescription {
+    let pixels = PixelData::new(1, 1, PixelEncoding::Rgba8, ColorSpace::Srgb, &rgba).unwrap();
+    MaterialDescription::Additive {
+        color: vec4(rgb[0], rgb[1], rgb[2], 1.0),
+        fresnel: None,
+        texture: Some(TextureDescription::Data(Arc::new(pixels))),
     }
 }
 
@@ -285,6 +317,7 @@ fn reflection(rgb: [f32; 3], base: f32) -> MaterialDescription {
     MaterialDescription::Additive {
         color: vec4(rgb[0], rgb[1], rgb[2], 1.0),
         fresnel: Some(base),
+        texture: None,
     }
 }
 

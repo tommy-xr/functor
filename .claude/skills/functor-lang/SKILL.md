@@ -1266,7 +1266,9 @@ does and does not fix. The 2D analogue is `Sprite.opacity`.
 
 **Glass is two blend materials, not translucency** — `Scene.multiply(texture)`
 multiplies what is behind by the texture (dirt, smudges, tint: only darkens),
-`Scene.additive(color)` adds a colour (only brightens), and
+`Scene.additive(color)` adds a colour (only brightens;
+`Scene.additiveTexture(color, texture)` adds colour × texture, authored on
+black: glows, flashes, lit haze), and
 `Scene.reflection(color, base)` adds the sky (`Frame.withSkyGradient`, else the
 background colour) along the reflected view ray, scaled by Schlick's fresnel
 (`base` ≈ 0.04 for glass: clear head-on, a mirror at grazing angles). They draw

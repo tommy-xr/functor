@@ -40,6 +40,7 @@
 //! Scene.litWorldTexture(texture, tile, scene)               -> Scene
 //!   (a lit texture box-mapped by world position, every `tile` metres)
 //! Scene.multiply(texture, scene) / Scene.additive(color, scene)
+//! Scene.additiveTexture(color, texture, scene)              -> Scene
 //! Scene.reflection(color, base, scene)                      -> Scene
 //!   (blend materials: multiply / add onto what is drawn; glass)
 //! Scene.emissiveTexture(texture, scene)                     -> Scene
@@ -2907,6 +2908,22 @@ row 0 has {cols} heights, row {r} has {}",
                 MaterialDescription::Additive {
                     color: cgmath::vec4(r, g, b, 1.0),
                     fresnel: None,
+                    texture: None,
+                },
+                scene,
+            )
+        },
+    );
+    reg.fn3(
+        "Scene.additiveTexture",
+        "Scene.additiveTexture(color, texture, scene)",
+        |color: FunctorLangColor, texture: FunctorLangTexture, scene: FunctorLangScene| {
+            let (r, g, b) = color.0;
+            material_scene(
+                MaterialDescription::Additive {
+                    color: cgmath::vec4(r, g, b, 1.0),
+                    fresnel: None,
+                    texture: Some(texture.0),
                 },
                 scene,
             )
@@ -2926,6 +2943,7 @@ row 0 has {cols} heights, row {r} has {}",
                 MaterialDescription::Additive {
                     color: cgmath::vec4(r, g, b, 1.0),
                     fresnel: Some(base as f32),
+                    texture: None,
                 },
                 scene,
             ))
@@ -10078,6 +10096,15 @@ Asset.model(\"shark.glb\") at the data boundary"
             MaterialDescription::Additive {
                 color: cgmath::vec4(0.5, 0.25, 0.0, 1.0),
                 fresnel: None,
+                texture: None,
+            }
+        );
+        assert_eq!(
+            material_of("Scene.additiveTexture(Color.rgb(0.5, 0.25, 0.0), Texture.file(\"flash.png\"))"),
+            MaterialDescription::Additive {
+                color: cgmath::vec4(0.5, 0.25, 0.0, 1.0),
+                fresnel: None,
+                texture: Some(TextureDescription::File("flash.png".into())),
             }
         );
         assert_eq!(
@@ -10085,6 +10112,7 @@ Asset.model(\"shark.glb\") at the data boundary"
             MaterialDescription::Additive {
                 color: cgmath::vec4(1.0, 1.0, 1.0, 1.0),
                 fresnel: Some(0.04),
+                texture: None,
             }
         );
         for base in ["(0.0 - 0.1)", "1.5"] {
