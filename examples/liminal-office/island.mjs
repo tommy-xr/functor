@@ -842,7 +842,7 @@ const placeSmalls = (props, parks, pylons, roads) => {
 // ---- Lone things ---------------------------------------------------------------------
 //
 // The two staircases (staircases.fun), the spring, the cave and the boulders
-// (geology.fun), and the church (church.fun), after all else: each on the best of many spots. The ground is within
+// (geology.fun), the church (church.fun) and the shed that goes on (longShed.fun), after all else: each on the best of many spots. The ground is within
 // `flat` of level from before its plot to `level` and may fall away `drop` behind that,
 // not rise. No tree stands within 5 m of `clear`: its way in, and `J`'s view.
 const openness = (p) => ringOf(p, 40).reduce((sum, h) => sum - Math.abs(h - p.y), 0) / 16;

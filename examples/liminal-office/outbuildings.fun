@@ -173,6 +173,7 @@ let photos: Kit.Kind =
 
 // ---- A shed -------------------------------------------------------------------------------------------------
 
+let shedTrim = c(0.42, 0.40, 0.34)
 // A garden shed, its door ajar: longShed.fun has one just like it.
 let shedShape = { half: 1.4, eave: 1.95, rise: 0.75, z0: -0.6, z1: 1.8, gap: 0.48, lintel: 1.90 }
 let shedWalls = let s = shedShape in Kit.shell(s.gap, s.lintel, s.half - 0.07, s.z0 + 0.035, s.z1 - 0.035, 0.07, s.eave)
@@ -181,7 +182,7 @@ let shedLeaf = Parks.turned(shedShape.gap + 0.40, shedShape.z0 - 0.30, 0.04, 1.8
 let shedOutside: Scene.t = let s = shedShape in Scene.group([
   Kit.clad(Finishes.clapboard, c(0.25, 0.27, 0.22), [shedLeaf, ..shedWalls]), gable(s.half, s.eave, s.rise, s.z0, s.z1) |> Scene.lit(c(0.20, 0.22, 0.18)),
   Kit.clad(Finishes.roofing, c(0.20, 0.17, 0.15), shedRoof),
-  Kit.painted(c(0.42, 0.40, 0.34), List.append(sides |> List.map((k) => box(k * (s.gap + 0.03), 0.0, s.z0 - 0.01, 0.07, 1.95, 0.10)), [box(0.0, 1.90, s.z0 - 0.01, 1.1, 0.08, 0.10)]))])
+  Kit.painted(shedTrim, List.append(sides |> List.map((k) => box(k * (s.gap + 0.03), 0.0, s.z0 - 0.01, 0.07, 1.95, 0.10)), [box(0.0, 1.90, s.z0 - 0.01, 1.1, 0.08, 0.10)]))])
 
 // A child's chair in it, facing the back wall, and the wall counted over.
 let shed: Kit.Kind =

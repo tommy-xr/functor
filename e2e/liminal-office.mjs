@@ -768,6 +768,45 @@ async function island(game) {
   return { night, noon };
 }
 
+// The shed that goes on (longShed.fun): J to it, in at its door, and out again.
+// The body goes 200 m up as it passes; nothing else may notice.
+async function longShed(game) {
+  const [, X, Z] = readFileSync(join(DIR, "islandLayout.fun"), "utf8").match(/^let longShed = \{ name: "[\w-]+", x: (-?[\d.]+), y: -?[\d.]+, z: (-?[\d.]+)/m).map(Number);
+  const off = (m) => Math.hypot(m.at.x - X, m.at.z - Z);
+  await game.hold("i", 1);
+  let m;
+  for (let k = 0; k < 80; k += 1) {
+    await game.hold("j", 1);
+    await game.step(1);
+    m = await game.model();
+    if (off(m) < 10) break;
+  }
+  await game.step(60);
+  // Its front view is 7 m off the middle.
+  check(near(off(await game.model()), 7, 0.1), `J stands before the long shed (${off(await game.model()).toFixed(2)} m)`);
+  const walk = async (steps) => {
+    const [ys, seen] = [[], []];
+    await game.key("w", true);
+    for (let k = 0; k < steps; k += 5) {
+      await game.step(5);
+      const s = await game.model();
+      ys.push(s.at.y);
+      if (seen.at(-1)?.indoors !== s.indoors) seen.push({ indoors: s.indoors, off: off(s), grounded: s.grounded });
+    }
+    await game.key("w", false);
+    await game.step(1);
+    return { rise: Math.max(...ys) - Math.min(...ys), seen, m: await game.model() };
+  };
+  const went = await walk(480);
+  check(went.seen.length === 2 && went.seen[1].indoors && near(went.seen[1].off, 0.6, 0.25) && went.seen[1].grounded, `in at the door ${went.seen[1]?.off.toFixed(2)} m from the shed's middle, on its floor`);
+  check(went.m.indoors && off(went.m) > 9 && went.rise < 0.15, `ten metres on in a shed 2.4 m long (${off(went.m).toFixed(1)} m), the floor level (${went.rise.toFixed(3)} m)`);
+  await game.turn(Math.PI);
+  const back = await walk(480);
+  check(back.seen.length === 2 && !back.m.indoors && near(back.seen[1].off, 0.6, 0.25) && back.m.grounded && back.rise < 0.15, `and out again onto the grass (${off(back.m).toFixed(1)} m off, grounded ${back.m.grounded}, level within ${back.rise.toFixed(3)} m)`);
+  await game.hold("i", 1);
+  await game.step(30);
+}
+
 // At midnight up the street (view 9): the flashlight (L) lights the
 // colormap terrain ahead, and L again puts it out; V cycles the biome. Only
 // the colormaps differ between biomes, so the biome check also shows the
@@ -1031,6 +1070,7 @@ try {
   const draws = await drawCounts(game);
   console.log(`static draws: ${JSON.stringify(draws, null, 1)}`);
   await island(game);
+  await longShed(game);
 
   const unculled = launch(8192, { FUNCTOR_CULL: "0" });
   games.push(unculled);

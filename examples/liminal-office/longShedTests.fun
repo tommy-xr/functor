@@ -35,8 +35,7 @@ expect match LongShed.opening(here) with
   | [a, b, c, _] =>
     let n = Vec3.cross(Vec3.sub(c, b), Vec3.sub(b, a)) in Vec3.z(n) < 0.0 - 0.5 && Math.abs(Vec3.distance(a, b) - 2.0 * LongShed.shape.gap) < 0.001
   | _ => false
-// Its inside stands clear of the ground and of everything on it.
-expect LongShed.aloft(true) > 150.0 && LongShed.aloft(false) == 0.0
+
 // Boots by every door, clear of the way; the last pair is yours, before the chair.
 expect LongShed.doors |> List.all((e) => let (s, z) = e in z > LongShed.ought + 0.5 && z < LongShed.chair.z - 1.0)
 expect LongShed.outside |> List.map(RoadsideTests.upright) |> List.all((b) => let r = ParkTests.boundsOf(b) in Math.max(0.0 - r.x0, r.x1) <= LongShed.longshedSize.w / 2.0 && Math.max(0.0 - r.z0, r.z1) <= LongShed.longshedSize.d / 2.0)

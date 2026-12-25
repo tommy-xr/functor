@@ -628,7 +628,7 @@ let draw = (model, tts: float) =>
     |> Frame.withSkyGradient(Hours.color(o.zenith)) in
   // (Just after a jump, where the player was is nowhere near.)
   let was = eyeOf(model, model.at) in
-  if model.island then LongShed.through(Roadside.longShed, model.indoors, if Vec3.distance(was, eye) < LongShed.near then was else eye, camera, flashlight, frame) else frame
+  if model.island && not model.overlook then LongShed.through(Roadside.longShed, model.indoors, if Vec3.distance(was, eye) < LongShed.near then was else eye, camera, flashlight, frame) else frame
 
 // Only shown when an archetype's committed bake doesn't match its layout.
 let ui = (model) =>
