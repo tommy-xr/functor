@@ -1,7 +1,7 @@
 // A small white country church, upside down: the ridge ploughed into the
 // ground, the front door overhead with its steps and doormat. Everything
-// round it is the right way up, but for one headstone; they all face the
-// church. Somebody has built steps to the vent in the back gable. Inside you
+// round it is the right way up, but for one headstone. Somebody has built
+// steps to the vent in the back gable. Inside you
 // walk on the ceiling, the lamps standing up on their chains and the pews
 // overhead; the candles are lit, and burn down. One pew is on the floor, facing the altar.
 //
@@ -39,9 +39,9 @@ let pitch = (ridge - eave) / half
 let roofY = (x: float): float => ridge - pitch * Math.abs(x)
 let roofX = (y: float): float => (ridge - y) / pitch
 
-// Turned over, its ridge this far in the air.
-let lifted = 0.25
-let height = ridge + lifted
+// Turned over, its ridge this far in the ground.
+let sunk = 0.5
+let height = ridge - sunk
 let over = (s: Scene.t): Scene.t => s |> Scene.rotateZ(180deg) |> Scene.translate(v(0.0, height, 0.0))
 let turnOver = (b: Parks.Turned): Parks.Turned => { b with x: 0.0 - b.x, y: height - b.y, yaw: 0.0 - b.yaw, tilt: 0.0 - b.tilt }
 // What you walk on inside: the ceiling.
@@ -96,12 +96,12 @@ let belfry = Rounds.around(4.0) |> List.concatMap((a) => sides |> List.map((s) =
   Rounds.set(a, tower.w / 2.0 - 0.1, box(s * 1.07, tower.belfry, 0.0, 0.62, tower.top - tower.belfry, 0.18)) |> Kit.shift(0.0, 0.0, tower.z)))
 let dark = box(0.0, tower.belfry, tower.z, tower.w - 0.5, tower.top - tower.belfry, tower.w - 0.5)
 // The foundation, open to the sky once it's over: a ring of stone and the joists across it.
-let footing = List.append(sides |> List.map((s) => box(s * (half - 0.2), 0.0, mid, 0.4, floorAt, long)),
-  [front + 0.2, back - 0.2] |> List.map((z) => box(0.0, 0.0, z, 2.0 * half - 0.8, floorAt, 0.4)))
+let footing = List.append(sides |> List.map((s) => box(s * (half - 0.2), 0.0, mid, 0.4, floorAt - 0.02, long)),
+  [front + 0.2, back - 0.2] |> List.map((z) => box(0.0, 0.0, z, 2.0 * half - 0.8, floorAt - 0.02, 0.4)))
 let joists = List.range(9.0) |> List.map((k) => box(0.0, floorAt - 0.3, front + 1.4 + 1.4 * k, 2.0 * half - 0.8, 0.22, 0.09))
 // The ground it brought with it.
 let clods = List.range(46.0) |> List.map((k) =>
-  let (t, w) = (4.0 * noise(3.0 * k) , 0.35 + 0.55 * noise(7.0 * k + 1.0)) in
+  let (t, w) = (4.0 * noise(3.0 * k) , 0.2 + 0.4 * noise(7.0 * k + 1.0)) in
   let along = 2.0 * noise(5.0 * k + 2.0) - 1.0 in
   let (x, z) = if t < 1.6 then (half - 0.2, along * long / 2.0) else if t < 3.2 then (0.2 - half, along * long / 2.0) else (along * half, if t < 3.6 then back - 0.2 else front + 0.2) in
   { box(x, -0.24 * w, z, w, 0.6 * w, 1.2 * w) with yaw: 6.0 * noise(k + 0.5) })
@@ -130,8 +130,8 @@ let windowsOf = (more: float, thick: float): List<Parks.Turned> => sides |> List
   Parks.turned(s * (half + inner) / 2.0, z, sill - more, sill + pane.h + more, pane.w + 2.0 * more, thick, Math.pi / 2.0)))
 let towerPane = (more: float, thick: float): Parks.Turned => box(0.0, 4.2 - more, face, 0.7 + 2.0 * more, 1.9 + 2.0 * more, thick)
 // Their leads.
-let leads = windowsOf(0.0, 0.34) |> List.concatMap((b) => List.append([{ b with w: 0.035 }],
-  [0.22, 0.42, 0.62] |> List.map((t) => { b with y: b.y + (t - 0.5) * pane.h, h: 0.03 })))
+let leads = [towerPane(0.0, 0.18), ..windowsOf(0.0, 0.34)] |> List.concatMap((b) => List.append([{ b with w: 0.035 }],
+  [0.22, 0.42, 0.62] |> List.map((t) => { b with y: b.y + (t - 0.5) * b.h, h: 0.03 })))
 
 // ---- Inside -------------------------------------------------------------------------------------------
 
@@ -216,34 +216,38 @@ let churchScene: Scene.t = Scene.group([
 // Steps up to the vent, knocked together out of planks.
 let ventZ = back + 0.1
 let deckZ = ventZ + 1.3
-let run = 4.6
-let climb = Kit.stairs(v(0.0, 0.0, deckZ + run), v(0.0, level, deckZ), 1.2, 15.0)
+let run = 3.4
+// They go on down into the ground, which falls away here.
+let below = 0.6
+let climb = Kit.stairs(v(0.0, 0.0 - below, deckZ + run * (1.0 + below / level)), v(0.0, level, deckZ), 1.2, 15.0)
 let deck = box(0.0, level - 0.08, (ventZ + deckZ) / 2.0 - 0.05, 1.3, 0.08, deckZ - ventZ + 0.1)
 let deckRails = sides |> List.map((s) => Kit.railing(v(s * 0.6, level, ventZ + 0.35), v(s * 0.6, level, deckZ)))
 let props = sides |> List.concatMap((s) => [ventZ + 0.5, deckZ, deckZ + 0.5 * run] |> List.map((z) =>
   let top = if z > deckZ then level * (1.0 - (z - deckZ) / run) else level in box(s * 0.56, -0.9, z, 0.09, 0.9 + top - 0.1, 0.09)))
 // A pew, facing the altar: a hymn book open on it.
-let waiting = { z: 1.2, w: 1.5 }
+let waiting = { z: 2.1, w: 1.5 }
 let ownPew = pew(waiting.w) |> List.map((b) => Kit.shift(0.0, level, waiting.z, b))
 let book = sides |> List.map((s) => box(-0.35 + s * 0.075, level + 0.475, waiting.z, 0.145, 0.018, 0.21))
 // Earth heaped along the ridge and where the steeple goes in.
-let heaps = List.append(List.range(9.0) |> List.map((k) => let w = 1.7 + 0.9 * noise(2.0 * k + 1.0) in { box(0.3 * (noise(k) - 0.5), -0.75, front + 0.2 + 1.75 * k, w, 1.35 + 0.2 * noise(k + 5.0), 2.6) with yaw: 0.5 * (noise(k + 2.0) - 0.5) }),
-  Rounds.around(9.0) |> List.map((a) => let w = 1.3 + 0.8 * noise(3.0 * a) in Rounds.set(a, 1.55, box(0.0, -0.7, 0.0, w, 1.05 + 0.35 * noise(a), 1.2)) |> Kit.shift(0.0, 0.0, tower.z)))
+let heaps = List.append(List.range(9.0) |> List.map((k) => let w = 2.6 + 1.2 * noise(2.0 * k + 1.0) in { box(0.3 * (noise(k) - 0.5), -0.75, front + 0.2 + 1.75 * k, w, 1.05 + 0.2 * noise(k + 5.0), 3.2) with yaw: 0.5 * (noise(k + 2.0) - 0.5) }),
+  Rounds.around(9.0) |> List.map((a) => let w = 1.9 + 0.8 * noise(3.0 * a) in Rounds.set(a, 1.5, box(0.0, -0.75, 0.0, w, 0.95 + 0.25 * noise(a), 1.9)) |> Kit.shift(0.0, 0.0, tower.z)))
 // Flagstones up to where the door was.
-let flags = List.range(9.0) |> List.map((k) => { box(0.12 * (noise(k) - 0.5), -0.75, face - 1.5 - 0.68 * k, 0.95 + 0.2 * noise(k + 3.0), 0.79, 0.56) with yaw: 0.16 * (noise(k + 6.0) - 0.5) })
+let flags = List.range(9.0) |> List.map((k) => { box(0.12 * (noise(k) - 0.5), -0.75, face - 1.5 - 0.68 * k, 0.95 + 0.2 * noise(k + 3.0), 0.71, 0.56) with yaw: 0.16 * (noise(k + 6.0) - 0.5) })
 let board = { x: 2.6, z: -15.2, y: 1.0, w: 1.9, h: 1.04 }
-// Headstones in rows, all facing the church; and the odd one.
+// Headstones in rows, all facing the path's end; and the odd one, its point in the ground.
 let stones = [(-7.6, -12.6), (-5.7, -12.4), (-4.2, -12.7), (-7.4, -9.6), (-5.7, -9.4), (6.0, -12.5), (7.7, -12.3), (7.5, -9.5), (-7.5, -6.5), (7.6, -6.4)]
 let odd = (5.8, -9.4)
 let stoneAt = (k: float): Parks.Turned => let (x, z) = List.nth(k, stones) |> Option.defaultValue(odd) in
   { box(x, -0.55, z, 0.62 + 0.14 * noise(k), 1.4 + 0.3 * noise(k + 2.0), 0.13) with yaw: 0.16 * (noise(k + 5.0) - 0.5), tilt: 0.12 * (noise(k + 9.0) - 0.5) }
 let standing = List.range(List.length(stones)) |> List.map(stoneAt)
-let oddOne = let (x, z) = odd in box(x, -0.55, z, 0.70, 1.55, 0.13)
+let oddOne = let (x, z) = odd in box(x, -0.32, z, 0.70, 1.55, 0.13)
 let carved = (b: Parks.Turned, seed: float): List<Parks.Turned> => List.range(3.0) |> List.concatMap((line) =>
   Kit.letters(41.0 * seed + 9.0 * line, if line == 0.0 then 5.0 else 4.0, if line == 0.0 then 0.075 else 0.055, 0.012)
-    |> List.map((t) => { t with z: 0.5 * b.d + 0.002, y: t.y + 0.5 * b.h - 0.34 - 0.15 * line }) |> List.map((t) => { Rounds.set(b.yaw, 0.0, t) with x: b.x + t.x * Math.cos(b.yaw) + t.z * Math.sin(b.yaw), z: b.z + t.z * Math.cos(b.yaw) - t.x * Math.sin(b.yaw), y: b.y + t.y }))
+    |> List.map((t) =>
+      let (y, z) = (t.y + 0.5 * b.h - 0.34 - 0.15 * line, 0.5 * b.d + 0.002) in
+      { t with y: y * Math.cos(b.tilt) - z * Math.sin(b.tilt), z: z * Math.cos(b.tilt) + y * Math.sin(b.tilt), tilt: b.tilt } |> Rounds.set(b.yaw, 0.0) |> Kit.shift(b.x, b.y, b.z)))
 let oddCarved = carved(oddOne, 23.0) |> List.map((t) => { t with x: 2.0 * oddOne.x - t.x, y: 2.0 * oddOne.y - t.y })
-let flowers = List.range(9.0) |> List.map((k) => let a = 0.7 * k in box(oddOne.x + 0.14 * Math.sin(a), 0.10 + 0.05 * noise(k), oddOne.z + 0.36 + 0.08 * Math.cos(a), 0.09, 0.08, 0.09))
+let flowers = List.range(9.0) |> List.map((k) => let a = 0.7 * k in box(oddOne.x + 0.14 * Math.sin(a), -0.20 + 0.05 * noise(k), oddOne.z + 0.30 + 0.08 * Math.cos(a), 0.11, 0.14, 0.11))
 let groundScene: Scene.t = Scene.group([
   Kit.steel(c(0.44, 0.34, 0.22), List.flatten([climb.treads, climb.stringers, [deck], props, climb.rails |> List.concatMap((r) => r.bars), deckRails |> List.concatMap((r) => r.bars)])),
   Kit.steel(oak, ownPew),
@@ -270,7 +274,7 @@ let shellSolids = List.flatten([walls, towerWalls, [box(0.0, tower.belfry, tower
 let indoors: List<Parks.Turned> = List.flatten([
   List.append(shellSolids, lampSolids) |> List.map(turnOver),
   [climb.ramp, deck, box(0.0, level, waiting.z - 0.05, waiting.w + 0.06, 0.95, 0.56), box(board.x, -0.7, board.z, board.w + 0.24, 2.9, 0.14)],
-  climb.rails |> List.map((r) => r.solid), deckRails |> List.map((r) => r.solid), [oddOne, ..standing]])
+  climb.rails |> List.map((r) => r.solid), deckRails |> List.map((r) => r.solid), props, [oddOne, ..standing]])
 let solids: List<Parks.Turned> = List.append(roofDeck |> List.map(turnOver), indoors)
 let lights: List<Kit.Lamp> = [
   { x: 0.0, y: level + hang + 0.3, z: -0.6, r: 1.0, g: 0.80, b: 0.52, intensity: 1.3, range: 11.0 },
@@ -278,5 +282,5 @@ let lights: List<Kit.Lamp> = [
   { x: board.x - 0.6, y: 2.3, z: board.z - 1.2, r: 0.95, g: 0.92, b: 0.80, intensity: 0.8, range: 9.0 },
   { x: 0.0, y: height - Vec3.y(porch) - 0.4, z: Vec3.z(porch) - 0.9, r: 1.0, g: 0.78, b: 0.48, intensity: 1.6, range: 13.0 },
 ]
-let kind: Kit.Kind = { size: churchSize, still: still, marks: Scene.group([]), moving: (_) => Scene.group([]), solids: solids, lights: lights, live: Kit.steady, view: (-1.2, -16.6, 0.12, 0.30) }
+let kind: Kit.Kind = { size: churchSize, still: still, marks: Scene.group([]), moving: (_) => Scene.group([]), solids: solids, lights: lights, live: Kit.steady, view: (-1.2, -16.6, 0.12, 0.24) }
 let kinds: List<(string, Kit.Kind)> = [("church", kind)]
