@@ -7,7 +7,7 @@
 // south side) and drawn where its `Placement` puts it: the park town's
 // (block.fun, R) or the island's (island.mjs, islandLayout.fun). Each draws
 // once per material: a lit instanced cube for everything plain, one per
-// finish (the paths and paving), an unlit cube for the lamp globes, its
+// finish (paving, turf, foliage), an unlit cube for the lamp globes, its
 // signs (streetscape.mjs's atlas: a draw by day, two by night), and the
 // plaza's jets. No shadows; nothing is baked. What you'd bump into (benches,
 // bins, lamp posts, hedges, basin rims, the playground, the pavilion's posts,

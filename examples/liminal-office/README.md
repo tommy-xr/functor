@@ -121,7 +121,7 @@ ramp per corner (a tactile pad), where the towns' crosswalks land; the
 road gets dashed centre lines. The ground, the suburb's road and the lots
 are worn asphalt (hairline cracks, some tarred over), lawns are turf, and
 trees and hedges a leaf finish: a tree is a core box with six smaller ones
-pushed out round it by its seed, so a street's crowns differ. Along the walk:
+pushed out round it by its seed, so the crowns along a building or in a park differ. Along the walk:
 street trees in grates, hedges
 clear of every door and window, planters, benches, bins, bollards, bike
 racks, a payphone, a vending machine whose front glows at night, a tenant
@@ -346,8 +346,9 @@ paints the maps from what it already computes per sample, 1024² over the
   to the town groves and the south beach; the pad itself is road.
 - **Splat**, painted with the albedo: the biome's own ground (meadow, hills,
   lawns), dirt (gravel, scree, tracks, round the pad), rock (steep faces) and
-  the town's asphalt (the pad). Snow caps, beaches and the plaza have none:
-  they show the bare colormap.
+  the town's asphalt (the pad). The plaza has none, nor do snow caps and
+  beaches unless the biome's own ground is snow or sand: they show the bare
+  colormap.
 - **Day**: albedo × (ambient + sun · N·L) × horizon occlusion (8
   directions to ~350 m) × a soft blob under every tree and rock. The sun is
   60° up, so slopes facing away still read under the flashlight.
