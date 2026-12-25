@@ -8,7 +8,7 @@ export type Activity = { stance: Stance,
 calls: Array<Call>, 
 /**
  * The last run's error or refusal, one short line; cleared by the
- * user's next message.
+ * user's next message, and a refusal by the run ending well.
  */
 error: string | null, 
 /**
@@ -95,6 +95,10 @@ assets: Array<Asset>,
  * The active project's saved moments.
  */
 scenes: Scenes, 
+/**
+ * A change being played against the code before it.
+ */
+compare: Compare | null, 
 /**
  * The repo's checkout; `None` outside git.
  */
@@ -317,7 +321,7 @@ result: string, ok: boolean, };
 /**
  * UI → core.
  */
-export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "save_scene" } | { "type": "open_scene", id: string, } | { "type": "rename_scene", id: string, name: string, } | { "type": "delete_scene", id: string, } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, 
+export type ClientMsg = { "type": "get_state" } | { "type": "set_active_project", path: string, } | { "type": "start_session" } | { "type": "check_cli" } | { "type": "stop_session" } | { "type": "save_scene" } | { "type": "open_scene", id: string, } | { "type": "rename_scene", id: string, name: string, } | { "type": "delete_scene", id: string, } | { "type": "start_compare", task: number, } | { "type": "stop_compare" } | { "type": "compare", call: CompareCall, } | { "type": "input", input: GameInput, } | { "type": "transport", call: TransportCall, } | { "type": "watch_transport", on: boolean, } | { "type": "new_task", message: string, harness: Harness, scope?: Scope, 
 /**
  * Where in the game it points.
  */
@@ -325,7 +329,31 @@ points?: Array<PointedAt>, } | { "type": "send_message", task: number, message: 
 /**
  * Where in the game it points.
  */
-points?: Array<PointedAt>, } | { "type": "stop_task", task: number, } | { "type": "move_queued", task: number, to: number, } | { "type": "start_queued", task: number, } | { "type": "move_utterance", id: number, to: Destination, } | { "type": "get_transcript", task: number, } | { "type": "set_harness", harness: Harness, } | { "type": "set_model_route", on: boolean, } | { "type": "set_scope", scope: Scope, } | { "type": "set_functor_repo", path: string | null, } | { "type": "set_mic", setting: MicSetting, } | { "type": "set_review", setting: ReviewSetting, } | { "type": "get_diff", task: number, } | { "type": "keep_change", task: number, } | { "type": "revert_change", task: number, tree: string, } | { "type": "layout", op: LayoutOp, } | { "type": "get_file", path: string, } | { "type": "open_folder", path: string, } | { "type": "pick_folder" } | { "type": "show_new_project", here: boolean, } | { "type": "close_new_project" } | { "type": "check_new_project", request: NewProjectRequest, } | { "type": "pick_parent" } | { "type": "create_project", request: NewProjectRequest, harness: Harness, } | { "type": "list_dirs", path: string, } | { "type": "remove_recent", path: string, } | { "type": "undo_switch" } | { "type": "dismiss_switch" } | { "type": "walkthrough_step", task: number, item: number, step: number, } | { "type": "clear_highlight", seq: number, } | { "type": "canvas_stacked", stacked: boolean, } | { "type": "select_task", task: number | null, if_unset: boolean, } | { "type": "rename_task", task: number, title: string, } | { "type": "delete_task", task: number, } | { "type": "allow_pairing", request: number, } | { "type": "deny_pairing", request: number, } | { "type": "forget_device", device: string, } | { "type": "pair_by_cable", serial: string, replace: boolean, };
+points?: Array<PointedAt>, } | { "type": "stop_task", task: number, } | { "type": "move_queued", task: number, to: number, } | { "type": "start_queued", task: number, } | { "type": "move_utterance", id: number, to: Destination, } | { "type": "get_transcript", task: number, } | { "type": "set_harness", harness: Harness, } | { "type": "set_model_route", on: boolean, } | { "type": "set_scope", scope: Scope, } | { "type": "set_functor_repo", path: string | null, } | { "type": "set_mic", setting: MicSetting, } | { "type": "set_review", setting: ReviewSetting, } | { "type": "get_diff", task: number, } | { "type": "keep_change", task: number, } | { "type": "revert_change", task: number, tree: string, } | { "type": "layout", op: LayoutOp, } | { "type": "get_file", path: string, } | { "type": "open_folder", path: string, } | { "type": "pick_folder" } | { "type": "show_new_project", here: boolean, } | { "type": "close_new_project" } | { "type": "check_new_project", request: NewProjectRequest, } | { "type": "pick_parent" } | { "type": "create_project", request: NewProjectRequest, harness: Harness, } | { "type": "list_dirs", path: string, } | { "type": "remove_recent", path: string, } | { "type": "undo_switch" } | { "type": "dismiss_switch" } | { "type": "walkthrough_step", task: number, item: number, step: number, } | { "type": "show_code", project: string, code: PointedCode, } | { "type": "clear_highlight", seq: number, } | { "type": "canvas_stacked", stacked: boolean, } | { "type": "select_task", task: number | null, if_unset: boolean, } | { "type": "rename_task", task: number, title: string, } | { "type": "delete_task", task: number, } | { "type": "allow_pairing", request: number, } | { "type": "deny_pairing", request: number, } | { "type": "forget_device", device: string, } | { "type": "pair_by_cable", serial: string, replace: boolean, };
+
+/**
+ * The two games being compared, for `task`'s change measured as `tree`.
+ */
+export type Compare = { 
+/**
+ * Told apart from the comparison before it.
+ */
+id: number, task: number, tree: string, state: CompareState, };
+
+/**
+ * What is done to both at once.
+ */
+export type CompareCall = { "type": "play" } | { "type": "pause" } | { "type": "restart" } | { "type": "input", input: GameInput, };
+
+export type CompareState = { "kind": "starting" } | { "kind": "running", 
+/**
+ * The debug servers whose `/stream`s show them.
+ */
+before: string, after: string, 
+/**
+ * The pointer space input is in, and how the game takes the mouse.
+ */
+surface: [number, number], pointer: Pointer, playing: boolean, } | { "kind": "failed", reason: string, };
 
 /**
  * Tokens of context in use, of the model's `window`.
@@ -558,6 +586,10 @@ export type Highlight = { project: string, view: View,
  */
 lines: [number, number] | null, 
 /**
+ * The definition `lines` were in, to find them by after an edit.
+ */
+within?: string, 
+/**
  * A changes view's file, relative to the repo root.
  */
 file: string | null, 
@@ -633,7 +665,7 @@ windows: Array<PopOut>, };
  * A change to the layout. Ops naming a pane or split that is gone (another
  * window changed the layout first) change nothing.
  */
-export type LayoutOp = { "type": "open", view: View, target: Target, } | { "type": "move", view: View, pane: number, index: number, } | { "type": "close", view: View, } | { "type": "close_pane", pane: number, } | { "type": "split", pane: number, direction: Direction, } | { "type": "focus", pane: number, } | { "type": "home" } | { "type": "show_panes" } | { "type": "resize", split: number, ratio: number, } | { "type": "reset" } | { "type": "place", placement: Placement, } | { "type": "place_on_headset", device: string, } | { "type": "set_mini", mini: Mini, } | { "type": "restore" } | { "type": "close_agent_tabs" } | { "type": "agent_arranges", on: boolean, } | { "type": "pop_out", pane: number, } | { "type": "dock", window: number, } | { "type": "set_frame", window: number, frame: Frame, };
+export type LayoutOp = { "type": "open", view: View, target: Target, } | { "type": "move", view: View, pane: number, index: number, } | { "type": "close", view: View, } | { "type": "close_pane", pane: number, } | { "type": "split", pane: number, direction: Direction, } | { "type": "focus", pane: number, } | { "type": "home" } | { "type": "show_panes" } | { "type": "resize", split: number, ratio: number, } | { "type": "reset" } | { "type": "place", placement: Placement, } | { "type": "place_on_headset", device: string, } | { "type": "set_mini", mini: Mini, } | { "type": "restore" } | { "type": "close_agent_tabs" } | { "type": "keep_agent_views" } | { "type": "agent_arranges", on: boolean, } | { "type": "pop_out", pane: number, } | { "type": "dock", window: number, } | { "type": "set_frame", window: number, frame: Frame, };
 
 export type LineKind = "hunk" | "context" | "added" | "removed" | "note";
 
@@ -804,7 +836,21 @@ normal: [number, number, number] | null,
 /**
  * The state frame it was picked in.
  */
-frame: number, };
+frame: number, 
+/**
+ * The 2D layer it is on, with `position` in that layer's units.
+ */
+layer?: number, 
+/**
+ * What drew it, where that could be told.
+ */
+code?: PointedCode, };
+
+/**
+ * The code that drew a spot: `shape`, made by definition `within` at `line`
+ * (from 1) of the project's `file`.
+ */
+export type PointedCode = { shape: string, within: string | null, file: string, line: number, };
 
 /**
  * How a game takes the mouse (debug protocol v45's `/state.pointer`).
@@ -919,7 +965,7 @@ steps: Array<RequestReached>, outcome: RequestOutcome | null,
  */
 ended: number | null, };
 
-export type RequestOutcome = { "kind": "answered", text: string, } | { "kind": "changed", reload: RequestReload, } | { "kind": "needs_you" } | { "kind": "done" } | { "kind": "cancelled" } | { "kind": "failed", at: RequestStep, reason: string, };
+export type RequestOutcome = { "kind": "answered", text: string, } | { "kind": "changed", reload: RequestReload, } | { "kind": "needs_you" } | { "kind": "done" } | { "kind": "cancelled" } | { "kind": "stopped" } | { "kind": "failed", at: RequestStep, reason: string, };
 
 export type RequestReached = { step: RequestStep, at: number, };
 
@@ -1169,6 +1215,11 @@ model: string | null,
  * The agent's session, from its `started`; a follow-up resumes it.
  */
 session_id: string | null, 
+/**
+ * The transcript's length when the user last pressed Stop: what they
+ * asked before it no longer stands ([`crate::queue::prompt`]).
+ */
+called_off?: number, 
 /**
  * The run in flight.
  */

@@ -864,7 +864,8 @@ blockquote {
   color: var(--text);
 }
 
-.segmented button[aria-pressed="true"] {
+.segmented button[aria-pressed="true"],
+.compare-bar > .button[aria-pressed="true"] {
   background: var(--selected);
   color: var(--text);
 }
@@ -1470,12 +1471,6 @@ blockquote {
   opacity: 0.6;
 }
 
-.np-preview {
-  height: 64px;
-  border-radius: var(--radius-l) var(--radius-l) 0 0;
-  background: var(--sunk);
-}
-
 .np-card-text {
   display: flex;
   flex-direction: column;
@@ -1680,6 +1675,19 @@ blockquote {
   gap: 8px;
 }
 
+/* As tall as the buttons it stands in for. */
+.review-busy {
+  margin: 0;
+  padding: 0 12px;
+  line-height: 36px;
+  color: var(--text);
+}
+
+/* The conversation's three fit one row. */
+.chat .review-buttons .button {
+  padding-inline: 12px;
+}
+
 .review-confirm {
   max-width: 560px;
   padding: 10px 12px;
@@ -1848,6 +1856,18 @@ blockquote {
   position: absolute;
   user-select: none;
   pointer-events: none;
+}
+
+/* A scene's picture, until the game is there. */
+.game .game-scene {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The last frame while a new stream opens. */
+.game-held {
+  position: absolute;
 }
 
 .game-message {
@@ -2112,8 +2132,112 @@ blockquote {
   text-align: center;
 }
 
+/* In a pane, under Point. */
+.pane-box .compare {
+  padding-top: 52px;
+}
+
+/* A change played both ways: two pictures, a line between them. */
+.versions {
+  position: absolute;
+  inset: 0;
+  outline: none;
+  pointer-events: auto;
+}
+
+.versions.shown {
+  background: #000;
+}
+
+.versions:not(.shown) img {
+  opacity: 0;
+}
+
+.versions.game-locked {
+  cursor: none;
+}
+
+.versions-picture {
+  position: absolute;
+}
+
+.versions-picture img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.versions-line {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.versions-line b {
+  position: absolute;
+  top: 50%;
+  right: 32px;
+  transform: translateY(-50%);
+  padding: 3px 10px;
+  border-radius: var(--radius-l);
+  background: rgba(14, 18, 23, 0.85);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.versions-line .after {
+  right: auto;
+  left: 32px;
+}
+
+/* Playing, out of the way: nothing covers the bottom then. */
+.versions.game-captured .versions-line b {
+  top: auto;
+  bottom: 14px;
+  transform: none;
+}
+
+.versions-line button {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #0e1217;
+  cursor: ew-resize;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+
+.game .versions .game-banner {
+  position: absolute;
+  top: var(--edge);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Playing, only the line is in the way. */
+.versions.game-captured ~ .compare-bar,
+.versions.game-captured ~ .compare-says {
+  visibility: hidden;
+}
+
+.game-stack:has(.versions-bar) .transport:not(.versions-bar) {
+  display: none;
+}
+
 /* Under the pictures, the live game's own controls mean nothing. */
-.game:has(.compare-pictures) :is(.point-button, .point-pins),
+.game:has(.compare-pictures:not([hidden]), .versions) :is(.point-button, .point-pins),
 .game-captured .compare-bar,
 .game:has(.point-layer) .compare {
   visibility: hidden;
@@ -2701,6 +2825,25 @@ blockquote {
 .spoken-from .icon {
   width: 12px;
   height: 12px;
+}
+
+.pointed {
+  flex-wrap: wrap;
+}
+
+.spot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.spot .link-button,
+.chip-pin .link-button {
+  font-size: inherit;
+}
+
+.chip-pin .link-button {
+  text-decoration: underline;
 }
 
 /* The agent's Markdown. */
@@ -3369,6 +3512,18 @@ blockquote {
   font-weight: 600;
 }
 
+/* Beyond the one choice most people make. */
+.review-more > summary {
+  padding: 4px 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.review-more > summary ~ * {
+  margin-top: 10px;
+}
+
 .review-help {
   margin: 0;
   color: var(--muted);
@@ -3468,17 +3623,28 @@ blockquote {
   position: absolute;
   z-index: 2;
   left: 18px;
-  bottom: 18px;
+  /* Clear of a game pane's transport bar. */
+  bottom: 84px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 12px;
+  padding: 2px 4px 2px 12px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface-2);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
   font-size: 12px;
   color: var(--muted);
+}
+
+.agent-bar .icon-button {
+  width: 32px;
+  height: 32px;
+}
+
+.agent-bar .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .agent-bar .agent-dot {
@@ -4755,8 +4921,15 @@ blockquote {
     display: none;
   }
   /* Stacked, every pane gets a usable height and the canvas scrolls. */
+  .canvas-body {
+    overflow: auto;
+  }
   .split-child {
     flex: 1 0 auto !important;
+  }
+  /* Not a file's own height: it scrolls inside its pane. */
+  .code-scroll {
+    flex-basis: 0;
   }
   .pane-body {
     min-height: 320px;
@@ -5287,5 +5460,28 @@ g.avatar-eyes {
     /* Leaving Point its corner. */
     width: min(620px, 100% - var(--drawer-end) - 106px);
     margin-left: calc(var(--drawer-end) - 4px);
+  }
+}
+
+/* What a click opens eases in. */
+@media (prefers-reduced-motion: no-preference) {
+  .drawer-opening.game-first .panes > .pane {
+    animation: open-drawer 0.16s ease-out;
+  }
+  .menu,
+  .review-panel,
+  .modal-backdrop {
+    animation: open-fade 0.12s ease-out;
+  }
+}
+@keyframes open-drawer {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+@keyframes open-fade {
+  from {
+    opacity: 0;
   }
 }

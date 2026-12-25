@@ -457,6 +457,7 @@ pub fn drain_input(
     game: &mut dyn GameProducer,
     snapshot: &mut functor_runtime_common::InputSnapshot,
     edges: &mut functor_runtime_common::InputEdges,
+    unseen_keys: &mut std::collections::BTreeSet<functor_runtime_common::Key>,
     deliver: bool,
     recover_releases: bool,
 ) {
@@ -467,6 +468,11 @@ pub fn drain_input(
                 if let Some(key) = functor_runtime_common::Key::from_i32(code)
                     .filter(|key| *key != functor_runtime_common::Key::Unknown)
                 {
+                    if !is_down {
+                        unseen_keys.remove(&key);
+                    } else if !deliver && recover_releases {
+                        unseen_keys.insert(key);
+                    }
                     if is_down && deliver {
                         functor_runtime_common::apply_key_transition_to_snapshot(
                             snapshot, edges, key, true, true,
@@ -596,6 +602,12 @@ pub enum ScrubControl {
     SetPreviewConfig {
         window: f32,
         rate: usize,
+    },
+    /// Which directions the preview draws: the recorded past, the simulated
+    /// future, or both.
+    SetPreviewSides {
+        past: bool,
+        future: bool,
     },
     /// PIN the preview overlay's presence (0 = faded out, 1 = fully drawn),
     /// skipping the runtime's fade ease — deterministic mid-fade captures and
@@ -1097,6 +1109,13 @@ pub fn functor_lang_scrub_set_preview(mode: u32) {
 #[wasm_bindgen]
 pub fn functor_lang_scrub_set_preview_config(window: f32, rate: usize) {
     push_scrub(ScrubControl::SetPreviewConfig { window, rate });
+}
+
+/// Page → runtime: draw the recorded past, the simulated future, or both
+/// (`window.__scrub.setPreview({ past, future })`).
+#[wasm_bindgen]
+pub fn functor_lang_scrub_set_preview_sides(past: bool, future: bool) {
+    push_scrub(ScrubControl::SetPreviewSides { past, future });
 }
 
 /// Page → runtime: pin the preview overlay's presence, skipping the fade ease

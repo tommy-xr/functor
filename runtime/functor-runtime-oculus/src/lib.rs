@@ -364,7 +364,7 @@ impl EyeTarget {
                         (msrtt.renderbuffer_storage)(
                             glow::RENDERBUFFER,
                             samples as i32,
-                            glow::DEPTH_COMPONENT24,
+                            glow::DEPTH24_STENCIL8,
                             width,
                             height,
                         );
@@ -379,7 +379,7 @@ impl EyeTarget {
                         );
                         gl.renderbuffer_storage(
                             glow::RENDERBUFFER,
-                            glow::DEPTH_COMPONENT24,
+                            glow::DEPTH24_STENCIL8,
                             width,
                             height,
                         );
@@ -387,7 +387,7 @@ impl EyeTarget {
                 }
                 gl.framebuffer_renderbuffer(
                     glow::FRAMEBUFFER,
-                    glow::DEPTH_ATTACHMENT,
+                    glow::DEPTH_STENCIL_ATTACHMENT,
                     glow::RENDERBUFFER,
                     Some(depth),
                 );

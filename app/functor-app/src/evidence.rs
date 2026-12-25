@@ -17,47 +17,55 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::changes::Git;
 use crate::cli::Cli;
+use crate::scenes::{input_to, Input, MISSED};
 use crate::session::{poll_state, request, request_bytes};
 
-/// The most one pair of captures may take.
-const JOB_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most one pair of captures may take: replaying the longest run kept
+/// (5 minutes of play) takes about 40 s.
+pub(crate) const JOB_TIMEOUT: Duration = Duration::from_secs(120);
 /// Between polls of a replaying session.
 const POLL: Duration = Duration::from_millis(50);
 
+/// The recorded inputs' file, beside both sides' projects.
+const INPUT: &str = "input-log.json";
+
 /// The game's moment, as kept for a task: its frame, its state there and
-/// its recorded input log (`GET /input-log`, kept from the first step).
+/// its input from the first step, as `--replay-input` takes it.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Kept {
+pub(crate) struct Kept {
     frame: u64,
     model: Value,
     log: Value,
 }
 
 /// Reads the game's moment from the session at `debug_url` and keeps it as
-/// `file`: what both paths replay. Only reads the session.
-pub async fn take_moment(debug_url: &str, file: &Path) -> Moment {
+/// `file`: what both paths replay. `input` is what was collected of its
+/// input: none for a headset's, whose own window is all there is. Only reads
+/// the session.
+pub async fn take_moment(debug_url: &str, input: Option<Input>, file: &Path) -> Moment {
     let missing = |reason: String| Moment::Missing { reason };
-    let read = async {
-        let state: Value = json_of(&request(debug_url, "GET", "/state", &[], "").await?)?;
-        let log: Value = json_of(&request(debug_url, "GET", "/input-log", &[], "").await?)?;
-        Ok::<_, String>((state, log))
-    };
-    let (state, log) = match read.await {
-        Ok(read) => read,
+    let read = request(debug_url, "GET", "/state", &[], "").await;
+    let state = match read.and_then(|state| json_of(&state)) {
+        Ok(state) => state,
         Err(e) => return missing(format!("the game could not be read ({e})")),
     };
-    let frame = state["frame"].as_u64().unwrap_or(0);
-    let (oldest, steps) = (log["oldest"].as_u64(), log["newest"].as_u64().unwrap_or(0));
-    if steps > 0 && oldest != Some(1) {
-        return missing(
-            "the game had run longer than its recorded inputs reach back (about 15 s), \
-             so the run cannot be replayed from its start"
-                .to_string(),
-        );
-    }
     if made_requests(&state) {
         return missing("the game made network requests, which a replay would send again".into());
     }
+    // What the user rewound past is part of the run.
+    let steps = state["clock"]["recorded"]["newest"].as_u64().unwrap_or(0);
+    let headset = input.is_none();
+    let log = match input_to(&input.unwrap_or_default(), debug_url, &state, steps).await {
+        Ok(log) => json!(log),
+        Err(reason) if headset && reason == MISSED => {
+            return missing("a game on a headset keeps only its last 15 s of input".into())
+        }
+        Err(reason) => return missing(reason),
+    };
+    if part_sampled(&log) {
+        return missing("the game only took sampledInput for part of the run, which can't be replayed".into());
+    }
+    let frame = state["frame"].as_u64().unwrap_or(0);
     let kept = Kept {
         frame,
         model: state["model"].clone(),
@@ -69,6 +77,14 @@ pub async fn take_moment(debug_url: &str, file: &Path) -> Moment {
     Moment::Taken { frame, steps }
 }
 
+/// Whether only some of `log`'s steps took `sampledInput`: what it did there
+/// may be further back than a replay can be checked (`same_input`).
+fn part_sampled(log: &Value) -> bool {
+    let steps = log["steps"].as_array().into_iter().flatten();
+    let (without, with): (Vec<_>, Vec<_>) = steps.partition(|s| s["input"].is_null());
+    !with.is_empty() && !without.is_empty()
+}
+
 /// Whether the game in `state` (`GET /state`) made network requests, which a
 /// replay would send again.
 pub(crate) fn made_requests(state: &Value) -> bool {
@@ -77,7 +93,7 @@ pub(crate) fn made_requests(state: &Value) -> bool {
         .any(|k| state["http"][k].as_u64().unwrap_or(0) > 0)
 }
 
-fn json_of(text: &str) -> Result<Value, String> {
+pub(crate) fn json_of(text: &str) -> Result<Value, String> {
     serde_json::from_str(text).map_err(|e| e.to_string())
 }
 
@@ -204,44 +220,63 @@ async fn take(job: &Job, functor: &Path, home: &Path) -> EvidenceState {
     state
 }
 
+/// A task's moment, and the code before and after its change to replay it in.
+pub(crate) struct Replay {
+    work: Scratch,
+    kept: Kept,
+    surface: Option<[u32; 2]>,
+}
+
+impl Replay {
+    pub async fn new(job: &Job, home: &Path) -> Result<Self, String> {
+        let file = crate::store::moment_file(home, &job.dir, job.task);
+        let kept: Kept = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or("the game's moment was not kept")?;
+        if kept.model.is_null() {
+            return Err("the game's state cannot be compared, so a replay cannot be checked".into());
+        }
+        let work = Scratch::new()?;
+        std::fs::write(work.0.join(INPUT), kept.log.to_string())
+            .map_err(|e| format!("cannot write the inputs: {e}"))?;
+        for (name, tree) in [("old", &job.baseline), ("new", &job.tree)] {
+            materialize(job, tree, &work.0.join(name)).await?;
+        }
+        Ok(Self {
+            work,
+            kept,
+            surface: job.surface,
+        })
+    }
+
+    /// The recorded frame it is about.
+    pub fn frame(&self) -> u64 {
+        self.kept.frame
+    }
+
+    /// Two games paused there, of the old and the new code. Together: each
+    /// replays the whole run, 5 minutes of it in about 40 s.
+    pub async fn open(&self, functor: &Path) -> Result<[Game; 2], String> {
+        let side = |name: &'static str, check| async move {
+            let game = Game::replay(functor, &self.work.0.join(name), self, check).await;
+            game.map_err(|e| format!("the {name} code: {e}"))
+        };
+        let (old, new) = tokio::try_join!(side("old", Some(&self.kept.model)), side("new", None))?;
+        Ok([old, new])
+    }
+}
+
 /// The before and after captures, or `None` when they are the same.
 async fn pair(
     job: &Job,
     functor: &Path,
     home: &Path,
 ) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
-    let file = crate::store::moment_file(home, &job.dir, job.task);
-    let kept: Kept = std::fs::read(&file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .ok_or("the game's moment was not kept")?;
-    if kept.model.is_null() {
-        return Err("the game's state cannot be compared, so a replay cannot be checked".into());
-    }
-    let work = Scratch::new()?;
-    let log = work.0.join("input-log.json");
-    std::fs::write(&log, kept.log.to_string())
-        .map_err(|e| format!("cannot write the inputs: {e}"))?;
-    let moment = (kept.frame, kept.log["newest"].as_u64().unwrap_or(0));
-    let mut sides = Vec::new();
-    for (name, tree, check) in [
-        ("before", &job.baseline, Some(&kept.model)),
-        ("after", &job.tree, None),
-    ] {
-        let dir = work.0.join(name);
-        materialize(job, tree, &dir).await?;
-        let side = replay(functor, &dir, (&log, &kept.log), moment, check, job.surface)
-            .await
-            .map_err(|e| {
-                format!(
-                    "the {} code: {e}",
-                    if check.is_some() { "old" } else { "new" }
-                )
-            })?;
-        sides.push(side);
-    }
-    let after = sides.pop().expect("two sides");
-    let before = sides.pop().expect("two sides");
+    // Holds the games' files until both are captured.
+    let replay = Replay::new(job, home).await?;
+    let [old, new] = replay.open(functor).await?;
+    let (before, after) = tokio::try_join!(old.capture(), new.capture())?;
     if before.camera != after.camera {
         return Err("the camera differs between the old and new code at that moment".into());
     }
@@ -273,9 +308,13 @@ async fn materialize(job: &Job, tree: &str, dir: &Path) -> Result<(), String> {
 }
 
 /// Why the session at `dir` ended, its paths relative to the project.
-fn failed(tail: &VecDeque<String>, dir: &Path) -> String {
+fn cause(tail: &VecDeque<String>, dir: &Path) -> String {
     let cause = crate::session::cause(tail).unwrap_or("it exited");
-    let cause = cause.replace(&format!("{}/", dir.display()), "");
+    cause.replace(&format!("{}/", dir.display()), "")
+}
+
+fn failed(tail: &VecDeque<String>, dir: &Path) -> String {
+    let cause = cause(tail, dir);
     format!("the game did not load or replay: {cause}")
 }
 
@@ -285,127 +324,158 @@ struct Side {
     camera: Value,
 }
 
-/// Replays `log` (`steps` long) in a hidden session of the project at
-/// `dir`, shows `frame` and captures it with the predicted path drawn. With
-/// `check`, the game's state there must be that one: the replay reproduced
-/// the run. The capture is of `surface`'s size, or the session's own without one.
-async fn replay(
-    functor: &Path,
-    dir: &Path,
-    (log, recorded): (&Path, &Value),
-    (frame, steps): (u64, u64),
-    check: Option<&Value>,
-    surface: Option<[u32; 2]>,
-) -> Result<Side, String> {
-    // No sockets: their traffic stays in the session (`embedder`), unsent.
-    let mut child = tokio::process::Command::new(functor)
-        .arg("-d")
-        .arg(dir)
-        .args(["run", "native", "--hidden", "--preview-presence", "1"])
-        .args(["--net-transport", "embedder"])
-        .arg("--replay-input")
-        .arg(log)
-        .args(["--debug-port", "0"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("cannot run {}: {e}", functor.display()))?;
-    let (line_tx, mut lines) = mpsc::unbounded_channel();
-    crate::session::forward(child.stdout.take().expect("piped"), line_tx.clone());
-    crate::session::forward(child.stderr.take().expect("piped"), line_tx);
-    // Its last lines, for a failure.
-    let tail = Arc::new(Mutex::new(VecDeque::new()));
-    let push = |tail: &Mutex<VecDeque<String>>, line: String| {
-        let mut tail = tail.lock().unwrap();
-        if tail.len() == crate::session::TAIL_LINES {
-            tail.pop_front();
-        }
-        tail.push_back(line);
-    };
-    let url = loop {
-        let Some(line) = lines.recv().await else {
-            let _ = child.wait().await;
-            return Err(failed(&tail.lock().unwrap(), dir));
-        };
-        let url = listening_url(&line);
-        push(&tail, line);
-        if let Some(url) = url {
-            break url;
-        }
-    };
-    let kept = tail.clone();
-    let reader = tokio::spawn(async move {
-        while let Some(line) = lines.recv().await {
-            push(&kept, line);
-        }
-    });
-    // Replayed: paused on the last step.
-    loop {
-        if let Ok(Some(_)) = child.try_wait() {
-            // Lines written just before the exit may still be in the pipes.
-            let _ = tokio::time::timeout(crate::session::DRAIN_TIMEOUT, reader).await;
-            return Err(failed(&tail.lock().unwrap(), dir));
-        }
-        if let Ok(polled) = poll_state(&url).await {
-            let clock = polled.clock.unwrap_or_default();
-            let newest = clock.recorded.map_or(0, |[_, newest]| newest);
-            if clock.paused && polled.frame == steps && newest == steps {
-                break;
+/// A hidden session replayed to a moment; dropping it kills it.
+pub(crate) struct Game {
+    pub url: String,
+    child: tokio::process::Child,
+    /// Its last lines, for a failure.
+    tail: Arc<Mutex<VecDeque<String>>>,
+    dir: PathBuf,
+}
+
+impl Game {
+    /// Runs the project at `dir`, replays `to`'s inputs and shows its frame,
+    /// paused, at its surface's size or the session's own without one. With
+    /// `check`, the game's state there must be that one: the replay
+    /// reproduced the run.
+    async fn replay(
+        functor: &Path,
+        dir: &Path,
+        to: &Replay,
+        check: Option<&Value>,
+    ) -> Result<Self, String> {
+        let (frame, steps) = (to.kept.frame, to.kept.log["newest"].as_u64().unwrap_or(0));
+        // Nothing is sent: sockets' traffic stays in the session (`embedder`),
+        // and requests fail.
+        let mut child = tokio::process::Command::new(functor)
+            .arg("-d")
+            .arg(dir)
+            .args(["run", "native", "--hidden", "--preview-presence", "1"])
+            .args(["--net-transport", "embedder", "--offline"])
+            .arg("--replay-input")
+            .arg(to.work.0.join(INPUT))
+            .args(["--debug-port", "0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("cannot run {}: {e}", functor.display()))?;
+        let (line_tx, mut lines) = mpsc::unbounded_channel();
+        crate::session::forward(child.stdout.take().expect("piped"), line_tx.clone());
+        crate::session::forward(child.stderr.take().expect("piped"), line_tx);
+        // Its last lines, for a failure.
+        let tail = Arc::new(Mutex::new(VecDeque::new()));
+        let push = |tail: &Mutex<VecDeque<String>>, line: String| {
+            let mut tail = tail.lock().unwrap();
+            if tail.len() == crate::session::TAIL_LINES {
+                tail.pop_front();
             }
+            tail.push_back(line);
+        };
+        let url = loop {
+            let Some(line) = lines.recv().await else {
+                let _ = child.wait().await;
+                return Err(failed(&tail.lock().unwrap(), dir));
+            };
+            let url = listening_url(&line);
+            push(&tail, line);
+            if let Some(url) = url {
+                break url;
+            }
+        };
+        let kept = tail.clone();
+        let reader = tokio::spawn(async move {
+            while let Some(line) = lines.recv().await {
+                push(&kept, line);
+            }
+        });
+        // Replayed: paused on the last step.
+        loop {
+            if let Ok(Some(_)) = child.try_wait() {
+                // Lines written just before the exit may still be in the pipes.
+                let _ = tokio::time::timeout(crate::session::DRAIN_TIMEOUT, reader).await;
+                return Err(failed(&tail.lock().unwrap(), dir));
+            }
+            if let Ok(polled) = poll_state(&url).await {
+                let clock = polled.clock.unwrap_or_default();
+                let newest = clock.recorded.map_or(0, |[_, newest]| newest);
+                if clock.paused && polled.frame == steps && newest == steps {
+                    break;
+                }
+            }
+            tokio::time::sleep(POLL).await;
         }
-        tokio::time::sleep(POLL).await;
+        // The shell rebuilds sampled input from the events: it must be what
+        // the game was given.
+        let replayed = json_of(&request(&url, "GET", "/input-log", &[], "").await?)?;
+        if !same_input(&replayed, &to.kept.log) {
+            return Err("its replayed input differs from what the game was given".into());
+        }
+        if frame != steps {
+            request(
+                &url,
+                "POST",
+                "/seek",
+                &[],
+                &json!({ "frame": frame }).to_string(),
+            )
+            .await?;
+        }
+        let state = json_of(&request(&url, "GET", "/state", &[], "").await?)?;
+        if state["frame"].as_u64() != Some(frame) {
+            return Err(format!("it could not show frame {frame}"));
+        }
+        if check.is_some_and(|model| state["model"] != *model) {
+            return Err(
+                "replaying the recorded inputs did not reach the game's state at that \
+                 moment (randomness, the clock or files can do that), so its paths could mislead"
+                    .into(),
+            );
+        }
+        if made_requests(&state) {
+            return Err("it makes network requests, which a replay does not send".into());
+        }
+        if let Some([width, height]) = to.surface.map(capture_size) {
+            let size = json!({ "width": width, "height": height }).to_string();
+            request(&url, "POST", "/surface", &[], &size).await?;
+        }
+        Ok(Self {
+            url,
+            child,
+            tail,
+            dir: dir.to_path_buf(),
+        })
     }
-    // The shell rebuilds sampled input from the events: it must be what
-    // the game was given.
-    let replayed = json_of(&request(&url, "GET", "/input-log", &[], "").await?)?;
-    let inputs = |log: &Value| -> Vec<Value> {
-        let steps = log["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
-        steps.iter().map(|s| s["input"].clone()).collect()
-    };
-    if inputs(&replayed) != inputs(recorded) {
-        return Err("its replayed input differs from what the game was given".into());
+
+    /// Its picture with the predicted path drawn.
+    async fn capture(&self) -> Result<Side, String> {
+        let scene = json_of(&request(&self.url, "GET", "/scene", &[], "").await?)?;
+        let extrapolate = json!({ "extrapolate": true }).to_string();
+        request(&self.url, "POST", "/preview", &[], &extrapolate).await?;
+        let png = request_bytes(&self.url, "POST", "/capture", &[], "").await?;
+        Ok(Side {
+            png,
+            camera: scene["camera"].clone(),
+        })
     }
-    if frame != steps {
-        request(
-            &url,
-            "POST",
-            "/seek",
-            &[],
-            &json!({ "frame": frame }).to_string(),
-        )
-        .await?;
+
+    /// Why it ended, once it has.
+    pub fn ended(&mut self) -> Option<String> {
+        self.child.try_wait().ok()??;
+        Some(cause(&self.tail.lock().unwrap(), &self.dir))
     }
-    let state = json_of(&request(&url, "GET", "/state", &[], "").await?)?;
-    if state["frame"].as_u64() != Some(frame) {
-        return Err(format!("it could not show frame {frame}"));
+}
+
+/// Whether the steps the `replayed` game still holds (its last 15 s) were
+/// given what `recorded`, the whole run, has for them.
+fn same_input(replayed: &Value, recorded: &Value) -> bool {
+    fn steps(log: &Value) -> Vec<(Option<u64>, &Value)> {
+        let steps = log["steps"].as_array().into_iter().flatten();
+        steps.map(|s| (s["frame"].as_u64(), &s["input"])).collect()
     }
-    if check.is_some_and(|model| state["model"] != *model) {
-        return Err(
-            "replaying the recorded inputs did not reach the game's state at that \
-             moment (randomness, the clock or files can do that), so its paths could mislead"
-                .into(),
-        );
-    }
-    if let Some([width, height]) = surface.map(capture_size) {
-        let size = json!({ "width": width, "height": height }).to_string();
-        request(&url, "POST", "/surface", &[], &size).await?;
-    }
-    let scene = json_of(&request(&url, "GET", "/scene", &[], "").await?)?;
-    request(
-        &url,
-        "POST",
-        "/preview",
-        &[],
-        &json!({ "extrapolate": true }).to_string(),
-    )
-    .await?;
-    let png = request_bytes(&url, "POST", "/capture", &[], "").await?;
-    Ok(Side {
-        png,
-        camera: scene["camera"].clone(),
-    })
+    let (held, all) = (steps(replayed), steps(recorded));
+    held.is_empty() == all.is_empty() && all.ends_with(&held)
 }
 
 /// `surface`, smaller in its shape where `/surface` would refuse it: a side
@@ -416,7 +486,7 @@ fn capture_size(surface: [u32; 2]) -> [u32; 2] {
 }
 
 /// A temporary directory, removed when dropped.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
 
 impl Scratch {
     /// Private (0700): it holds the project's files and recorded inputs.
@@ -444,6 +514,30 @@ mod tests {
         assert_eq!(capture_size([1440, 861]), [1440, 861]);
         assert_eq!(capture_size([5120, 1440]), [4096, 1152]);
         assert_eq!(capture_size([5120, 40]), [4096, 64]);
+    }
+
+    #[test]
+    fn a_run_sampled_for_only_some_steps_has_no_moment() {
+        let log = |inputs: [Value; 3]| json!({"steps": inputs.map(|input| json!({"input": input}))});
+        assert!(!part_sampled(&log([json!({}), json!({}), json!({})])));
+        assert!(!part_sampled(&log([Value::Null, Value::Null, Value::Null])));
+        assert!(part_sampled(&log([json!({}), Value::Null, Value::Null])), "dropped");
+        assert!(part_sampled(&log([Value::Null, json!({}), json!({})])), "taken up");
+    }
+
+    #[test]
+    fn a_long_replay_is_checked_by_the_steps_it_still_holds() {
+        let log = |keys: &[&str]| {
+            let steps = keys.iter().map(|k| json!({"frame": k.as_bytes()[0], "input": k}));
+            json!({"steps": steps.collect::<Vec<_>>()})
+        };
+        let run = log(&["a", "b", "c"]);
+        assert!(same_input(&run, &run));
+        assert!(same_input(&log(&["b", "c"]), &run));
+        assert!(!same_input(&log(&["a", "b"]), &run));
+        assert!(!same_input(&run, &log(&["b", "c"])));
+        assert!(!same_input(&log(&[]), &run));
+        assert!(same_input(&log(&[]), &log(&[])));
     }
 
     #[test]

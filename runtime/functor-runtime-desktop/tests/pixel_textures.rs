@@ -7,7 +7,8 @@
 //! - a textured quad shows its texels;
 //! - a layered atlas composes base + Σ intensity × layer, regenerates
 //!   padding, uploads only changed images, and two compositions in one frame
-//!   both draw correctly.
+//!   both draw correctly;
+//! - a render target seen small averages its texels.
 //!
 //! Self-skipping like `skinned_data` (needs a GL display; GLFW on the main
 //! thread, so `harness = false`):
@@ -25,7 +26,7 @@ use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::texture::{ColorSpace, Layer, LayeredImage, PixelData, PixelEncoding};
 use functor_runtime_common::{
     render_frame_with_projection, Camera, DebugRenderMode, Frame, FrameTime, MaterialDescription,
-    Scene3D, SceneContext, SceneObject, TextureDescription, Viewport,
+    RenderTargetDescriptor, Scene3D, SceneContext, SceneObject, TextureDescription, Viewport,
 };
 use glow::HasContext;
 
@@ -49,6 +50,8 @@ fn main() {
     println!("test layered_texels ... ok");
     two_compositions_in_one_frame(&mut harness);
     println!("test two_compositions_in_one_frame ... ok");
+    minified_render_target(&mut harness);
+    println!("test minified_render_target ... ok");
 }
 
 fn pixels(w: u32, h: u32, enc: PixelEncoding, space: ColorSpace, bytes: &[u8]) -> Arc<PixelData> {
@@ -299,14 +302,36 @@ fn two_compositions_in_one_frame(harness: &mut Harness) {
     assert!(left <= 2 && right >= 253, "left {left}, right {right}");
 }
 
+/// A target shown at an eighth of its size, of `lit` white columns in every
+/// eight: each pixel is its eight texels' linear average (1/8 encodes to 99),
+/// not the black texels under its centre. Drawn again, it shows the new columns:
+/// the third draw is the first to reuse a buffer.
+fn minified_render_target(harness: &mut Harness) {
+    let size = SIZE * 8;
+    for (lit, want) in [(1, 99u8), (2, 137), (3, 165)] {
+        let bytes: Vec<u8> = (0..size).flat_map(|x| [if x % 8 < lit { 255 } else { 0 }; 3]).collect();
+        let columns = pixels(size, 1, PixelEncoding::Rgb8, ColorSpace::Linear, &bytes);
+        let target = RenderTargetDescriptor::new("columns").sized(size as f32, size as f32);
+        let screen = TextureDescription::RenderTarget(target.id.clone());
+        let image = harness.render(&Frame::with_render_target(textured(vec![screen]), target, frame(&[columns])));
+        let seen = image[((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize];
+        assert!(seen.abs_diff(want) <= 3, "{lit} lit: drew {seen}, want {want}");
+    }
+}
+
+/// [`textured`] by pixel data.
+fn frame(textures: &[Arc<PixelData>]) -> Frame {
+    textured(textures.iter().cloned().map(TextureDescription::Data).collect())
+}
+
 /// One full-view emissive quad per texture (all at one place), facing a
 /// camera 4 units in front.
-fn frame(textures: &[Arc<PixelData>]) -> Frame {
+fn textured(textures: Vec<TextureDescription>) -> Frame {
     // The view's height at distance 4 under a 60° field of view.
     let fill = 2.0 * 4.0 * (30f32).to_radians().tan();
+    let count = textures.len();
     let items = textures
-        .iter()
-        .map(|t| TextureDescription::Data(t.clone()))
+        .into_iter()
         .map(MaterialDescription::emissive_texture)
         // An off-screen quad keeps the quad mesh drawn.
         .chain([MaterialDescription::emissive(1.0, 1.0, 1.0, 1.0)])
@@ -316,7 +341,7 @@ fn frame(textures: &[Arc<PixelData>]) -> Frame {
                 xform: cgmath::Matrix4::from_scale(fill),
                 ..Scene3D::quad()
             };
-            let quad = if i < textures.len() {
+            let quad = if i < count {
                 quad
             } else {
                 quad.translate_x(100.0)

@@ -11,7 +11,8 @@ let text : (string) => node
 /// Create an element from a safe tag name, attributes, and children.
 ///
 /// Names must start with a letter and then contain only letters, digits, or
-/// dashes. Script-capable tags such as `script` and `iframe` are refused.
+/// dashes. Tags that can run script or leave the page are refused: `script`,
+/// `iframe`, `form`, SVG's `animate` and `set`, and the like. Animate with CSS.
 let element : (string, List<Attr.t>, List<node>) => node
 /// Create a `div` element.
 let div : (List<Attr.t>, List<node>) => node
@@ -29,5 +30,8 @@ let p : (List<Attr.t>, List<node>) => node
 ///
 /// Pair it with `Attr.value` and `Attr.onInput`.
 let input : (List<Attr.t>) => node
-/// Create a `style` element containing a raw CSS stylesheet.
+/// Create a `style` element containing a CSS stylesheet.
+///
+/// The CSS can't hold markup: a `<` right before a letter, `/`, `!` or `?` is
+/// written as its CSS escape. In a range query, put a space after it: `(400px < width)`.
 let style : (string) => node

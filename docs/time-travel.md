@@ -97,6 +97,11 @@ on both the desktop runner and the web/VSCode preview. Exercised by
   input arrives with that frame); a plain-data reload keeps it in the live
   model, not the paused frame's snapshot (an unsafe reload seeds its new
   generation from the live model). A seek or rewind discards it.
+- **Playing on lets go of what is no longer held.** Before the first step after
+  a pause, seek or rewind, the shell releases every key and mouse button the
+  game was last told is down but that isn't held now
+  (`protocol::release_stale_input`). The releases are logged like any input. A
+  key pressed again while paused carries on.
 - **`tts` is a game clock, not a wall clock.** Both shells own a shared
   `GameClock` (`functor_runtime_common::game_clock`) that produces each frame's
   `FrameTime`. Live, it ACCUMULATES the real frame delta (`game_time += dts`);
@@ -487,7 +492,11 @@ elsewhere" case it was uniquely good at.
 The scene-diff trail/strobe modes follow the same rule for both render families:
 they traverse `Frame.scene` and every anchor `Frame.sprite_layers` scene, then
 draw trail marks or faded copies back into the matching tree. Sprite layers match by
-declaration index and nodes by structural path. A future layer-count change
+declaration index and nodes by structural path. When a list shifts, as scenery
+scrolls out of view, a leaf whose place still holds its like counts as still. (So
+do identical things that step exactly one spacing per sample; animated scenery
+in a shifting list still reads as moving.) A mover's own path ends where its list
+changes length. A future layer-count change
 truncates every 2D track rather than cross-wiring it; same-count layer reordering
 remains a positional-identity limitation until layers have stable ids. Sprite
 copies use each future frame's art/material and fade by alpha, while marker size
@@ -570,7 +579,8 @@ the right edge.
 Both scrubbers grow a mirrored endpoint handle, and **either handle sets the one
 shared window** — drag one side and both resize. The seam is unchanged:
 `setPreview({ enabled, seconds, rate, mode, presence })` still takes one
-`seconds`, now read as the per-side window.
+`seconds`, now read as the per-side window. `past: false` or `future: false`
+leaves that side out.
 
 **Cost.** The past half runs one `draw` per division and never advances the
 *model* — but for a physics game it is not free: restoring a recorded world seeks

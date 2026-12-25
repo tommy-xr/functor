@@ -225,6 +225,7 @@ pub mod launch;
 pub mod path;
 pub mod solid;
 mod sprite;
+pub(crate) use sprite::{lower_sprite, sprite_parts};
 mod texture;
 
 /// A [`Scene3D`] as an opaque Functor Lang value.
@@ -3408,6 +3409,8 @@ fn register_frame(reg: &mut crate::host_registry::Registry) {
                 render_targets: vec![],
                 ui_targets: vec![],
                 web_pages: vec![],
+                portals: vec![],
+                portals_from: None,
                 fog: None,
                 skybox: None,
                 clear_color: None,
@@ -3431,6 +3434,25 @@ is a Frame.create/createLit(…) rendered into the target each frame, before \
 frame's main pass",
         |target: FunctorLangRenderTarget, target_frame: FunctorLangFrame, frame: FunctorLangFrame| {
             FunctorLangFrame(Frame::with_render_target(frame.0, target.0, target_frame.0))
+        },
+    );
+    reg.fn3(
+        "Frame.withPortal",
+        "Frame.withPortal([corner, …], through, frame) — through is a \
+Frame.create/createLit(…) seen through the opening, from the side its corners \
+run counter-clockwise on",
+        |corners: Vec<FunctorLangVec3>, through: FunctorLangFrame, frame: FunctorLangFrame| {
+            crate::portal::Opening::new(corners.into_iter().map(|c| c.0.into()).collect())
+                .map(|opening| FunctorLangFrame(Frame::with_portal(frame.0, opening, through.0)))
+                .map_err(|e| format!("Frame.withPortal: the opening {e}"))
+        },
+    );
+    reg.fn2(
+        "Frame.withPortalsFrom",
+        "Frame.withPortalsFrom(point, frame) — point is a Vec3.make(…), where the \
+player's head was when the game chose this frame's space",
+        |point: FunctorLangVec3, frame: FunctorLangFrame| {
+            FunctorLangFrame(Frame::with_portals_from(frame.0, point.0.into()))
         },
     );
     reg.fn3(
@@ -5170,11 +5192,24 @@ fn valid_html_name(name: &str) -> bool {
 
 /// Tags that execute or reframe content — never legitimate game UI. The wasm
 /// overlay is a REAL DOM, so `Html.element("script", …)` would otherwise run
-/// code in the host page (game logic has no DOM access by design).
+/// code in the host page (game logic has no DOM access by design). Tag names
+/// ignore case. `animate` and `set` can give an SVG link the `href` that
+/// [`forbidden_attr`] refuses, and a `form` reloads the page when sent.
 fn forbidden_tag(tag: &str) -> bool {
     matches!(
-        tag,
-        "script" | "iframe" | "object" | "embed" | "link" | "base" | "meta" | "frame" | "frameset"
+        tag.to_ascii_lowercase().as_str(),
+        "script"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "link"
+            | "base"
+            | "meta"
+            | "frame"
+            | "frameset"
+            | "animate"
+            | "set"
+            | "form"
     )
 }
 
@@ -5224,8 +5259,8 @@ fn register_html(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Html.text", "Html.text(\"…\")", |text: String| {
         FunctorLangHtmlNode(HtmlNode::Text(text))
     });
-    // A stylesheet: the CSS string is emitted VERBATIM inside <style> (CSS
-    // needs `>` selectors etc.; `Html.text` is escaped).
+    // A stylesheet: the CSS string keeps its `>` selectors etc., but can't
+    // close its <style> or open a tag (`webview::escape_css`).
     reg.fn1("Html.style", "Html.style(\"css…\")", |css: String| {
         FunctorLangHtmlNode(HtmlNode::Element {
             tag: "style".to_string(),
@@ -16109,6 +16144,11 @@ the game dir"
             "Html.element: `div onload=x` is not an allowed tag name \
 (letters/digits/dashes; script-capable tags are refused)"
         );
+        // Tag names ignore case, and `animate`/`set` can add a refused `href`.
+        for bad in ["SCRIPT", "iFrame", "animate", "set", "form"] {
+            let error = run_fail(&format!("let main = () => Html.element(\"{bad}\", [], [])"));
+            assert!(error.contains("not an allowed tag name"), "{bad}: {error}");
+        }
         let _ = take_ui_handlers();
         for bad in ["onerror", "href", "data-fn-click", "srcdoc"] {
             assert_eq!(

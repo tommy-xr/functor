@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
-import type { AppState, ClientMsg, View as TabView } from "./generated/protocol";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useEscape } from "./menu";
+import type { AppState, ClientMsg, PointedCode, View as TabView } from "./generated/protocol";
 import { AssetsPane } from "./AssetsPane";
 import { ScenesPane } from "./ScenesPane";
 import { Canvas, type CanvasProps } from "./Canvas";
@@ -10,9 +11,9 @@ import { basename, pickHarness } from "./chat-model";
 import { NoProject, ProjectPicker, type FolderProps } from "./Folders";
 import { NewProjectModal } from "./NewProject";
 import { Icon } from "./Icon";
-import { awayFromGame, focusedPane, homePane, isTyping, keysFor, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows } from "./layout-model";
+import { awayFromGame, focusedPane, homePane, isTyping, keysFor, panesOf, placementOf, tabbed, tabTitles, viewKey, wantedWindows, windowPanes } from "./layout-model";
 import { runOnChoices, runOnMessages, sessionPill } from "./game-view";
-import { useWindows } from "./windows";
+import { showWindow, useWindows } from "./windows";
 import { HAS_TOKEN, useAppSocket, type Conn, type Send } from "./socket";
 import { PointingContext, usePointing } from "./pointing";
 import { TasksPane } from "./TasksPane";
@@ -50,6 +51,14 @@ export function App() {
   const wide = useWide();
   const overGame = wide && homePane(state?.active ? state.layouts[state.active] : null) !== null;
   const view = chosenView ?? (state && !overGame ? "explorer" : null);
+  // Only a drawer that was closed slides in, not one a layout change shows again.
+  const [opening, setOpening] = useState(false);
+  const closeDrawer = () => {
+    // The keyboard goes back to the button that opened it.
+    if (document.activeElement?.closest(".panes > .pane")) document.querySelector<HTMLElement>(".rail [aria-pressed=true]")?.focus();
+    setView(null);
+  };
+  useEscape(overGame && chosenView, closeDrawer);
   const online = conn === "open" && state !== null;
   // The chat's current task (`null`: a new one) is the core's, per project,
   // so the dock, the Tasks pane and every window agree. Until the core has
@@ -80,6 +89,29 @@ export function App() {
     openBeside({ kind: "changes", task: selected });
     setTarget((t) => ({ task: selected, path, seq: (t?.seq ?? 0) + 1 }));
   };
+  // A spot's code. In a narrow window the panes may be scrolled away: once it
+  // shows, it is brought into view.
+  const codeAsked = useRef<{ file: string; after: number } | null>(null);
+  const latest = useRef(state);
+  latest.current = state;
+  const showCode = useCallback(
+    (code: PointedCode) => {
+      const project = latest.current?.active;
+      if (!project || !send({ type: "show_code", project, code })) return;
+      codeAsked.current = { file: code.file, after: latest.current?.highlight?.seq ?? 0 };
+      // In a window of its own: that one comes forward.
+      const own = windowPanes(latest.current?.layouts[project]).find((p) => p.tabs.some((t) => t.kind === "file" && t.path === code.file));
+      if (own) showWindow(own.id);
+    },
+    [send],
+  );
+  const mark = state?.highlight;
+  useEffect(() => {
+    const asked = codeAsked.current;
+    if (!asked || !mark || mark.seq <= asked.after || mark.view.kind !== "file" || mark.view.path !== asked.file) return;
+    codeAsked.current = null;
+    document.querySelector(`.code[aria-label=${CSS.escape(asked.file)}]`)?.scrollIntoView({ block: "nearest" });
+  }, [mark?.seq]);
   const composer = (options?: FocusOptions) => document.querySelector<HTMLTextAreaElement>("textarea[aria-label='Message the agent']")?.focus(options);
   const status = state?.session?.status;
   const pointing = usePointing(status?.kind === "running" ? status.debug_url : null, transport, send, () =>
@@ -112,6 +144,10 @@ export function App() {
   useWindowMenu(state, send);
   useWindows(wantedWindows(state?.active ?? null, state?.active ? state.layouts[state.active] : null), online, send);
   const pairing = usePairPrompt(state);
+  const selectView = (v: View) => {
+    setOpening(overGame && view === null);
+    setView(overGame && v === view ? null : v);
+  };
   const showDevices = () => {
     setView("devices");
     pairing.show();
@@ -120,12 +156,12 @@ export function App() {
     <TransportContext.Provider value={{ transport, marks }}>
     <PointingContext.Provider value={pointing}>
     {/* Behind a modal, nothing takes focus or clicks. */}
-    <div className={overGame ? "app game-first" : "app"} inert={!!state?.new_project || pairing.request !== null}>
+    <div className={`app${overGame ? " game-first" : ""}${opening ? " drawer-opening" : ""}`} inert={!!state?.new_project || pairing.request !== null}>
       <TitleBar state={state} conn={conn} online={online} send={send} deferred={pairing.deferred} onHeadset={showDevices} />
       {state?.cli_problem && <CliBanner problem={state.cli_problem} checking={state.cli_checking} online={online} send={send} />}
       <div className="workspace">
-        <Rail view={view} onSelect={(v) => setView(overGame && v === view ? null : v)} waiting={needsYou(state?.tasks ?? [], state?.active ?? null)} />
-        <div className="panes">
+        <Rail view={view} onSelect={selectView} waiting={needsYou(state?.tasks ?? [], state?.active ?? null)} />
+        <div className="panes" onAnimationEnd={(e) => e.animationName === "open-drawer" && setOpening(false)}>
           {view === "explorer" && <ExplorerPane {...folder} />}
           {view === "assets" && <AssetsPane state={state} onMention={mentionInChat} />}
           {view === "scenes" && <ScenesPane state={state} online={online} send={send} />}
@@ -178,6 +214,7 @@ export function App() {
             selected={selected}
             onSelect={setSelected}
             onViewDiff={viewDiff}
+            onCode={showCode}
             onOpenTask={(task) => openTask(task, false)}
             choseAt={choseAt}
             mention={mention}

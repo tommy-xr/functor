@@ -6,7 +6,7 @@ import type { AgentSwitch, AppState, Harness, Item, JsonValue, SessionStatus, Ta
 export const STATUS_WORDS: Record<TaskStatus["kind"], string> = {
   queued: "Queued",
   in_progress: "In progress",
-  waiting_on_you: "Waiting on you",
+  waiting_on_you: "Waiting for you",
   ready_for_review: "Ready for review",
   done: "Done",
   failed: "Failed",

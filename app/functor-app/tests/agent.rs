@@ -275,7 +275,7 @@ mod stub {
         let port = serve(tx);
         let path = dir.join("functor");
         let script = format!(
-            "#!/bin/sh\n[ \"$1\" = app-compat ] && {{ echo '{{\"app_protocol\":1}}'; exit 0; }}\necho '[mcp] listening on http://127.0.0.1:{port}/mcp' >&2\n{body}\n"
+            "#!/bin/sh\n[ \"$1\" = app-compat ] && {{ echo '{{\"app_protocol\":3}}'; exit 0; }}\necho '[mcp] listening on http://127.0.0.1:{port}/mcp' >&2\n{body}\n"
         );
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();

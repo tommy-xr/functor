@@ -5,6 +5,9 @@ import type { Send } from "./socket";
 /** A spot picked in the game: what the agent is told, and where on the picture (0..1, of that `aspect`) its pin goes. */
 export type Pin = { at: PointedAt; x: number; y: number; aspect: number };
 
+/** Nothing, its before and after pictures, or both versions played (`Versions`). */
+type Comparing = false | "pictures" | "both";
+
 /**
  * Pointing at the game (`POST /pick`): the pins the next message carries,
  * and whether the next click on the picture places one. The game holds still
@@ -18,9 +21,9 @@ export type Pointing = {
   cancel: () => void;
   add: (pin: Pin) => void;
   remove: (index: number) => void;
-  /** A change's pictures are looked at in the game's place (`ReviewBar`), which holds it still too. */
-  comparing: boolean;
-  compare: (on: boolean) => void;
+  /** What a change shows in the game's place (`ReviewBar`), which holds it still too. */
+  comparing: Comparing;
+  compare: (on: Comparing) => void;
   /** A message carrying these went: they go, any placed since stay. */
   sent: (pins: Pin[]) => void;
 };
@@ -82,14 +85,14 @@ function useHold(session: string | null, transport: Transport | null, wanted: bo
 export function usePointing(session: string | null, transport: Transport | null, send: Send, onPinned: (() => void) | null): Pointing {
   const [pins, setPins] = useState<Pin[]>([]);
   const [picking, setPicking] = useState(false);
-  const [comparing, setComparing] = useState(false);
+  const [comparing, setComparing] = useState<Comparing>(false);
   const cancel = useCallback(() => setPicking(false), []);
   // A moving picture takes no pin, and is what is looked at.
   const played = () => {
     setPicking(false);
     setComparing(false);
   };
-  const hold = useHold(session, transport, picking || pins.length > 0 || comparing, send, played);
+  const hold = useHold(session, transport, picking || pins.length > 0 || !!comparing, send, played);
   useEffect(() => {
     setPins([]);
     setPicking(false);
@@ -101,7 +104,7 @@ export function usePointing(session: string | null, transport: Transport | null,
     setPicking(true);
     hold();
   };
-  const compare = (on: boolean) => {
+  const compare = (on: Comparing) => {
     setComparing(on);
     if (on) hold();
   };
@@ -115,14 +118,73 @@ export function usePointing(session: string | null, transport: Transport | null,
   return { pins, picking, start: onPinned && start, cancel, add, remove, comparing, compare, sent };
 }
 
+type Site = { path: string; line: number; in: string | null };
+type Drawn = { shape: string; distance: number; position: PointedAt["position"]; layer: number | null; source: Site | null; stack: Site[] };
+/** `POST /pick`'s answer, as far as it is used here. */
+export type Picked = {
+  frame: number;
+  hit: (Pick<PointedAt, "position" | "normal"> & { distance: number }) | null;
+  /** `hit`, nearest, then what is `behind` it; or why there is no code. */
+  source?: { hit: Drawn | null; behind?: Drawn[]; error?: string };
+};
+
+/** The spot a pick found, and the code of the project's `files` that drew it; null for the sky. */
+export function toSpot({ frame, hit, source }: Picked, files: readonly string[]): PointedAt | null {
+  const found = source?.hit ? [source.hit, ...(source.behind ?? [])] : [];
+  // A picture or text over the scene is hit where it is clear too: there, the scene is meant.
+  const drawn = hit ? found.find((f) => f.layer === null || !/^(image|text)/.test(f.shape)) : found[0];
+  // Found under a picture, it may itself be hidden by something the code isn't known of.
+  if (!drawn || (hit && drawn !== found[0] && drawn.distance > hit.distance * 1.02 + 0.05)) {
+    return hit && { position: hit.position, normal: hit.normal, frame };
+  }
+  // A sprite, or glass, is not the surface behind it.
+  const same = hit && drawn.layer === null && Math.abs(hit.distance - drawn.distance) < hit.distance * 0.005 + 0.01;
+  const spot: PointedAt = { position: drawn.position, normal: same ? hit.normal : null, frame };
+  if (drawn.layer !== null) spot.layer = drawn.layer;
+  // Drawn by the engine's own code, it is the project's call into that.
+  const site = [drawn.source, ...drawn.stack].find((s) => s && files.includes(s.path));
+  if (site) spot.code = { shape: drawn.shape, within: site.in, file: site.path, line: site.line };
+  return spot;
+}
+
+/** Line `line` (from 1) of `text`, or where definition `within` starts if an edit moved it from there; null if that is gone. */
+export function lineNow(text: string, line: number, within: string): number | null {
+  const lines = text.split("\n");
+  const indent = (l: string) => l.length - l.trimStart().length;
+  // `Server.step` is `step` in `module Server`; in utils.fun, `Utils.step` is in no module.
+  const [name, module = null] = within.split(".").reverse();
+  const def = new RegExp(`^\\s*let\\s+${name}\\b`);
+  const all = lines.flatMap((l, i) => (def.test(l) ? [i + 1] : []));
+  const moduleOf = (start: number) => lines.slice(0, start).reverse().find((l) => /^(module\b|})/.test(l))?.match(/^module\s+(\w+)/)?.[1] ?? null;
+  const own = all.filter((s) => moduleOf(s) === module);
+  const named = own.length ? own : all.filter((s) => moduleOf(s) === null);
+  // Not a local of that name.
+  const least = Math.min(...named.map((s) => indent(lines[s - 1])));
+  const starts = named.filter((s) => indent(lines[s - 1]) === least);
+  const holds = (start: number) => {
+    const next = lines.findIndex((l, i) => i >= start && /^\s*(let|type|module|expect|unit|open)\b/.test(l) && indent(l) <= indent(lines[start - 1]));
+    return start <= line && (next < 0 ? line <= lines.length : line <= next);
+  };
+  return starts.some(holds) ? line : (starts[0] ?? null);
+}
+
+/** "Cylinder in whiteShapes", or null where its code isn't known. */
+export function spotName({ code }: PointedAt): string | null {
+  if (!code) return null;
+  const shape = code.shape[0].toUpperCase() + code.shape.slice(1);
+  return code.within ? `${shape} in ${code.within}` : shape;
+}
+
 /** What is drawn at `x`, `y` (0..1) of the session's picture, or why it can't be pointed at. */
-export async function pick(debugUrl: string, x: number, y: number): Promise<Omit<Pin, "aspect"> | string> {
+export async function pick(debugUrl: string, files: readonly string[], x: number, y: number): Promise<Omit<Pin, "aspect"> | string> {
   try {
-    const res = await fetch(new URL("/pick", debugUrl), { method: "POST", body: JSON.stringify({ x, y }) });
+    const res = await fetch(new URL("/pick", debugUrl), { method: "POST", body: JSON.stringify({ x, y, source: true }) });
     if (!res.ok) return `Can't point here: ${await res.text()}`;
-    const { frame, hit } = (await res.json()) as { frame: number; hit: { position: PointedAt["position"]; normal: PointedAt["normal"] } | null };
-    if (!hit) return "Nothing solid there. Click an object or a surface.";
-    return { at: { position: hit.position, normal: hit.normal, frame }, x, y };
+    const picked = (await res.json()) as Picked;
+    const at = toSpot(picked, files);
+    if (at) return { at, x, y };
+    const why = picked.source?.error;
+    return why ? `Can't point here: ${why}` : "Nothing there. Click something the game draws.";
   } catch {
     return "The game does not answer.";
   }

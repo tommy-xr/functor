@@ -9,7 +9,8 @@ use functor_lang::project::{
 };
 use functor_runtime_common::math::Angle;
 use functor_runtime_common::source_pick::{pick_project, Pointer};
-use functor_runtime_common::{Camera, TrackingPose};
+use functor_runtime_common::viewer::DebugCamera;
+use functor_runtime_common::{Camera, Camera2D, Frame, Scene3D, SpriteLayer, TrackingPose};
 use serde_json::{json, Value};
 
 const SIZE: (f32, f32) = (800.0, 600.0);
@@ -34,7 +35,12 @@ fn on_screen(camera: &Camera, p: [f32; 3]) -> (f32, f32) {
 }
 
 fn pick(project: &Project, at: (f32, f32)) -> Value {
-    pick_with(project, Pointer::Screen { at, size: SIZE })
+    pick_seen(project, at, &DebugCamera::default())
+}
+
+fn pick_seen(project: &Project, at: (f32, f32), view: &DebugCamera) -> Value {
+    let size = SIZE;
+    pick_with(project, Pointer::Screen { at, size, view })
 }
 
 fn pick_with(project: &Project, pointer: Pointer) -> Value {
@@ -385,6 +391,161 @@ fn a_scene_from_the_model_is_not_exact() {
     assert_eq!(out["hit"]["exact"], false);
 }
 
+/// `sprite` on a layer 8 by 6 units, so one unit is 100 pixels; picked at `at`
+/// in those units.
+fn pick_sprite(defs: &str, init: &str, sprite: &str, at: (f32, f32)) -> Value {
+    let src = format!(
+        "let red = Color.rgb(1.0, 0.0, 0.0)\n{defs}\nlet init = {init}\nlet draw = (m, tts) =>\n  \
+{sprite} |> Frame.create2D(Camera2D.create(8.0, 6.0))\n"
+    );
+    pick(&single(&src), (400.0 + at.0 * 100.0, 300.0 - at.1 * 100.0))
+}
+
+#[test]
+fn a_sprite_names_its_element_and_its_helper() {
+    let out = pick_sprite(
+        "let brick = (x) => Sprite.rectangle(red, 0.8, 0.4) |> Sprite.moveX(x)",
+        "[-2.0, 0.0, 2.0]",
+        "Sprite.group(m |> List.map((x) => brick(x))) |> Sprite.moveY(1.0)",
+        (2.1, 1.1),
+    );
+    let hit = &out["hit"];
+    assert_eq!(hit["shape"], "rectangle", "{out:#}");
+    assert_eq!(hit["exact"], true);
+    assert_eq!(hit["layer"], 0);
+    assert_eq!(hit["source"]["in"], "brick");
+    assert_eq!(hit["source"]["line"], 2);
+    assert_eq!(hit["stack"][0]["code"], "brick(x)");
+    assert_eq!(hit["stack"][1]["element"]["index"], 2, "{out:#}");
+    let position = &hit["position"];
+    assert!((position[0].as_f64().unwrap() - 2.1).abs() < 1e-4);
+    assert!((position[1].as_f64().unwrap() - 1.1).abs() < 1e-4);
+    // Moving the brick moves it alone; moving the group moves them all.
+    let calls: Vec<_> = hit["modifiers"].as_array().unwrap().iter().collect();
+    let shared = |call: &str| &calls.iter().find(|m| m["call"] == call).unwrap()["shared"];
+    assert_eq!(shared("Sprite.moveX"), false);
+    assert_eq!(shared("Sprite.moveY"), true);
+}
+
+/// Sprites have no depth: the last drawn is on top.
+#[test]
+fn the_sprite_drawn_last_is_hit() {
+    let out = pick_sprite(
+        "",
+        "0.0",
+        "Sprite.group([Sprite.square(red, 2.0), Sprite.circle(red, 0.5), \
+Sprite.square(red, 3.0) |> Sprite.opacity(0.0)])",
+        (0.0, 0.0),
+    );
+    assert_eq!(out["hit"]["shape"], "circle", "{out:#}");
+    assert_eq!(out["behind"][0]["shape"], "square");
+    assert_eq!(out["behind"].as_array().unwrap().len(), 1, "invisible");
+}
+
+/// A sprite squashed to a line draws nothing, so what is under it is hit.
+#[test]
+fn a_collapsed_sprite_is_not_hit() {
+    let out = pick_sprite(
+        "",
+        "0.0",
+        "Sprite.group([Sprite.circle(red, 1.0), Sprite.square(red, 2.0) |> Sprite.scaleXY(0.0, 1.0)])",
+        (0.0, 0.0),
+    );
+    assert_eq!(out["hit"]["shape"], "circle", "{out:#}");
+    assert_eq!(out["behind"], serde_json::json!([]));
+}
+
+#[test]
+fn every_kind_of_sprite_is_exact() {
+    let corners = "[{ x: -1.0, y: -1.0 }, { x: 1.0, y: -1.0 }, { x: 0.0, y: 1.0 }]";
+    for (sprite, shape) in [
+        ("Sprite.text(red, 2.0, \"H\")".to_string(), "text"),
+        (format!("Sprite.polygon(red, {corners})"), "polygon"),
+        (
+            "Sprite.line(red, 0.2, { x: -1.0, y: 0.0 }, { x: 1.0, y: 0.0 })".to_string(),
+            "line",
+        ),
+        (
+            "Sprite.image(2.0, 2.0, Asset.texture(\"a.png\"))".to_string(),
+            "image",
+        ),
+    ] {
+        // Tint and sampling draw nothing of their own, yet are edits to offer.
+        let code = format!("{sprite} |> Sprite.tint(red) |> Sprite.nearest");
+        let out = pick_sprite("", "0.0", &code, (0.0, 0.0));
+        let hit = &out["hit"];
+        assert_eq!(hit["shape"], shape, "{out:#}");
+        assert_eq!(hit["exact"], true);
+        let source = hit["source"]["code"].as_str().unwrap();
+        assert!(source.starts_with(&sprite), "{source}");
+        assert_eq!(hit["modifiers"][0]["call"], "Sprite.tint", "{out:#}");
+        assert_eq!(hit["modifiers"][1]["call"], "Sprite.nearest");
+    }
+}
+
+#[test]
+fn a_top_level_sprite_names_its_definition() {
+    let out = pick_sprite(
+        "let ship = Sprite.square(red, 1.0)",
+        "0.0",
+        "ship |> Sprite.scale(2.0)",
+        (0.8, 0.0),
+    );
+    assert_eq!(out["hit"]["exact"], true, "{out:#}");
+    assert_eq!(out["hit"]["source"]["in"], "ship");
+    assert_eq!(out["hit"]["source"]["line"], 2);
+}
+
+#[test]
+fn a_sprite_from_the_model_is_not_exact() {
+    let init = "Sprite.square(red, 1.0)";
+    let out = pick_sprite("", init, "m |> Sprite.scale(2.0)", (0.0, 0.0));
+    assert_eq!(out["hit"]["exact"], false, "{out:#}");
+    assert_eq!(out["hit"]["source"]["code"], "Sprite.scale(2.0)");
+}
+
+/// A cube filling the middle, under two layers; the 4:3 surface letterboxes
+/// the second, square, one.
+#[test]
+fn a_layer_is_hit_before_the_scene_under_it() {
+    let project = single(
+        "let red = Color.rgb(1.0, 0.0, 0.0)\nlet init = 0.0\nlet draw = (m, tts) =>\n  \
+Frame.create(\n    \
+Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),\n    \
+Scene.cube() |> Scene.scale(20.0) |> Scene.translate(Vec3.make(0.0, 0.0, 15.0)))\n  \
+|> Frame.with2D(Camera2D.create(8.0, 6.0), Sprite.square(red, 2.0))\n  \
+|> Frame.with2D(Camera2D.create(6.0, 6.0), Sprite.group([Sprite.circle(red, 0.5), \
+Sprite.square(red, 1.0) |> Sprite.moveX(3.3)]))\n",
+    );
+    let shapes = |at| {
+        let out = pick(&project, at);
+        let hits = std::iter::once(&out["hit"]).chain(out["behind"].as_array().unwrap());
+        hits.map(|hit| (hit["shape"].clone(), hit["layer"].clone()))
+            .collect::<Vec<_>>()
+    };
+    let (circle, square, cube) = (
+        (json!("circle"), json!(1)),
+        (json!("square"), json!(0)),
+        (json!("cube"), Value::Null),
+    );
+    assert_eq!(
+        shapes((400.0, 300.0)),
+        [circle, square.clone(), cube.clone()]
+    );
+    assert_eq!(shapes((480.0, 300.0)), [square, cube.clone()]);
+    // In the second layer's bar, where its off-edge square isn't drawn.
+    assert_eq!(shapes((720.0, 300.0)), [cube]);
+    // A controller reaches the scene, not the flat layers over it.
+    let (aim, head) = (TrackingPose::IDENTITY, TrackingPose::IDENTITY);
+    let feed_composited = false;
+    let held = Pointer::Controller {
+        aim,
+        head,
+        feed_composited,
+    };
+    assert_eq!(pick_with(&project, held)["hit"]["shape"], "cube");
+}
+
 #[test]
 fn a_miss_has_no_hit() {
     let out = pick_centre(
@@ -393,6 +554,62 @@ fn a_miss_has_no_hit() {
         "Scene.cube() |> Scene.translate(Vec3.make(50.0, 0.0, 0.0))",
     );
     assert_eq!(out["hit"], Value::Null);
+}
+
+/// Seen through the detached camera, the point is on what that shows there.
+#[test]
+fn a_detached_view_is_picked_through() {
+    let red = "Color.rgb(1.0, 0.0, 0.0)";
+    let scene = format!(
+        "let init = 0.0\nlet draw = (m, tts) =>\n  Frame.create(\n    \
+Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)),\n    \
+Scene.group([Scene.cube(), Scene.sphere() |> Scene.translate(Vec3.make(20.0, 0.0, 0.0))]))\n"
+    );
+    let sprites = format!(
+        "let init = 0.0\nlet draw = (m, tts) =>\n  \
+Sprite.group([Sprite.square({red}, 1.0), Sprite.circle({red}, 1.0) |> Sprite.moveX(20.0)])\n    \
+|> Frame.create2D(Camera2D.create(8.0, 6.0))\n"
+    );
+    let mut camera = Camera::default();
+    (camera.eye, camera.target) = ([20.0, 0.0, -5.0], [20.0, 0.0, 0.0]);
+    let mut camera_2d = Camera2D::new(8.0, 6.0);
+    camera_2d.center = [20.0, 0.0];
+    let layer = SpriteLayer {
+        camera: camera_2d,
+        scene: Scene3D::cube(),
+    };
+    for (src, there, near, far) in [
+        (scene, Frame::new(camera, Scene3D::cube()), "cube", "sphere"),
+        (sprites, Frame::new_2d(layer), "square", "circle"),
+    ] {
+        let project = single(&src);
+        let mut view = DebugCamera::default();
+        let centre = (SIZE.0 / 2.0, SIZE.1 / 2.0);
+        assert_eq!(pick_seen(&project, centre, &view)["hit"]["shape"], near);
+        assert!(view.detach(&there));
+        assert_eq!(pick_seen(&project, centre, &view)["hit"]["shape"], far);
+    }
+}
+
+/// Its own camera draws a layer, whatever the 3D one is.
+#[test]
+fn a_broken_3d_camera_leaves_the_layers_over_it() {
+    let draw = "let init = 0.0\nlet draw = (m, tts) =>\n  \
+Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0), Vec3.make(0.0, 0.0, 0.0)), \
+Scene.cube() |> Scene.scale(9.0))";
+    let layer = "|> Frame.with2D(Camera2D.create(8.0, 6.0), \
+Sprite.square(Color.rgb(1.0, 0.0, 0.0), 1.0))";
+    let project = single(&format!("{draw}\n  {layer}\n"));
+    let out = pick(&project, (400.0, 300.0));
+    assert_eq!(out["hit"]["shape"], "square", "{out:#}");
+    assert_eq!(out["behind"], json!([]));
+    // Nothing to hit without one, nor anywhere off the surface.
+    for out in [
+        pick(&single(draw), (400.0, 300.0)),
+        pick(&project, (-1.0, 300.0)),
+    ] {
+        assert!(out["error"].is_string(), "{out:#}");
+    }
 }
 
 /// `draw` reads the live world, which the replay reads again, unstepped.
@@ -789,4 +1006,33 @@ Scene.sphere() |> Scene.translate(Vec3.make(9.0, 1.0, 0.0)))\n  \
         };
         assert_eq!(pick_with(&project, pointer)["hit"]["shape"], shape);
     }
+}
+
+/// The picture's own depth has the last word on what is in front.
+#[test]
+fn code_behind_what_the_picture_shows_is_not_named() {
+    use functor_runtime_common::debug_protocol::{Pick, PickHit};
+    use functor_runtime_common::source_pick::source_seen;
+    let at = |distance| PickHit { position: [0.0; 3], normal: None, distance };
+    let found = |hit: serde_json::Value| {
+        Ok(Pick { frame: 7, hit: None, source: Some(serde_json::json!({ "hit": hit })) })
+    };
+    let hit = |shape: &str| found(serde_json::json!({ "distance": 10.0, "shape": shape }));
+    let named = |seen, source| !source_seen(seen, 7, source)["hit"].is_null();
+    assert!(named(Some(at(9.9)), hit("cube")));
+    assert!(named(Some(at(12.0)), hit("cube")), "a translucent surface writes no depth");
+    assert!(named(None, hit("cube")));
+    assert!(!named(Some(at(9.0)), hit("cube")), "something is in front, grass say");
+    assert!(named(Some(at(9.0)), hit("terrain")), "drawn coarser");
+    assert!(!named(Some(at(6.0)), hit("terrain")));
+    let beside_a_model = serde_json::json!({
+        "hit": { "distance": 10.0, "shape": "terrain" }, "skipped": ["model tree.glb"] });
+    let beside_a_model = Pick { frame: 7, hit: None, source: Some(beside_a_model) };
+    assert!(!named(Some(at(9.0)), Ok(beside_a_model)), "that may be the model");
+    // Only something the replay can't test is there; or nothing is.
+    assert!(source_seen(Some(at(6.0)), 7, found(serde_json::Value::Null))["error"].is_string());
+    assert!(source_seen(None, 7, found(serde_json::Value::Null))["error"].is_null());
+    let moved = source_seen(Some(at(10.0)), 8, hit("cube"));
+    assert!(moved["error"].as_str().unwrap().contains("pause"), "{moved}");
+    assert_eq!(source_seen(None, 7, Err("why".into()))["error"], "why");
 }

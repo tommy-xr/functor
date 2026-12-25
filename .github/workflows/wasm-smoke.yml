@@ -179,8 +179,14 @@ jobs:
       - name: Run detached-camera browser test
         run: npm run test:detached-camera
 
+      - name: Run click-to-source browser test
+        run: npm run test:pick-web
+
       - name: Run site sandbox browser tests
         run: npm run test:site
+
+      - name: Run sandbox switching browser tests
+        run: npm run test:sandbox-switching
 
       - name: Run IDE page browser tests
         run: npm run test:ide-page

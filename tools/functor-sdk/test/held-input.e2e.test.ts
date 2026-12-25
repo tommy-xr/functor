@@ -79,3 +79,31 @@ test(
     }
   },
 );
+
+test(
+  "resuming from a past frame lets go of a key held only then",
+  { skip: !e2eEnabled, timeout: 120_000 },
+  async () => {
+    const repoRoot = findRepoRoot(process.cwd());
+    assert.ok(repoRoot, "must run from within the functor workspace");
+    const gameDir = join(repoRoot, "examples", "hello");
+    await using game = await FunctorRunner.launch({
+      gameDir,
+      repoRoot,
+      functorLangPath: join(gameDir, "game.fun"),
+      headless,
+    });
+    await game.pause();
+    await game.keyDown("up");
+    await game.step();
+    const held = (await game.state()).frame;
+    await game.step();
+    await game.keyUp("up");
+    await game.step();
+
+    await game.seek(held);
+    assert.equal(gameSawUp((await game.state()).model_debug), true, "the past frame holds up");
+    await game.step();
+    assert.equal(gameSawUp((await game.state()).model_debug), false, "playing on lets it go");
+  },
+);

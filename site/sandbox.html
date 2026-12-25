@@ -32,7 +32,7 @@
         <label class="picker-label" for="example-picker">scene</label>
         <select id="example-picker"></select>
         <button id="reset" type="button" title="Reload the example (resets the model)">
-          ↺ reset
+          ↺ <span>reset</span>
         </button>
         <button
           id="share"
@@ -95,6 +95,12 @@
     </main>
 
     <div id="statusbar"></div>
+
+    <!-- Phones show the game or the code (styles.css "sandbox on a phone"). -->
+    <nav class="view-tabs" aria-label="View">
+      <button type="button" data-view="game" aria-pressed="true">Game</button>
+      <button type="button" data-view="code" aria-pressed="false">Code</button>
+    </nav>
 
     <!-- Splitting keeps the opt-in Vim adapter lazy. Preload the editor's
          static CodeMirror chunk so that split does not add a serial RTT. -->
