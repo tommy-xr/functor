@@ -10,7 +10,7 @@
 //      data models, which the renderer draws whether or not the walk hides
 //      them; these numbers are the walk's, not the GPU's.)
 //   5. the hour: rewinding restores it and its lighting; the XR controller's
-//      X and Y step and flip it; by day, daylight brightens office 103
+//      X and Y step and flip it, and walking moves the body; by day, daylight brightens office 103
 //      (window) while the corridor stays fixture-lit;
 //   6. culling on and off (FUNCTOR_CULL=0) capture identical frames at views
 //      1–8, the stairwell looking up and down among them;
@@ -370,7 +370,7 @@ async function hours(game) {
 // In a headset, the left controller's X steps the hour and Y jumps midnight ⇄
 // noon, once per press however long it's held.
 async function xrHours(game) {
-  const pad = (buttons) => game.post("/input", { type: "xr", head: { position: [0, 0, 0] }, left: { active: true, ...buttons }, right: { active: true } });
+  const pad = (buttons) => game.post("/input", { type: "xr", head: { position: [0, 1.65, 0] }, left: { active: true, ...buttons }, right: { active: true } });
   const press = async (buttons) => {
     await pad(buttons);
     await game.step(10);
@@ -385,6 +385,36 @@ async function xrHours(game) {
   check(hour === 12, `XR: Y jumps to noon (hour ${hour})`);
   hour = await press({ secondary_pressed: true });
   check(hour === 0, `XR: Y jumps back to midnight (hour ${hour})`);
+  await game.post("/input", { type: "xr_clear" });
+  await game.step(1);
+}
+
+// In a headset the body goes where the head walks (walker.fun), and stops at
+// walls; a view centred again (a leap) is no step.
+async function xrWalk(game) {
+  await game.view(2); // the corridor, facing +z
+  const from = (await game.model()).at;
+  // To the player's right, in 5 cm steps: −x in the world.
+  const headTo = async (a, b) => {
+    for (let i = 1; i <= 20; i++) {
+      await game.post("/input", { type: "xr", head: { position: [a + ((b - a) * i) / 20, 1.65, 0] } });
+      await game.step(1);
+    }
+    await game.step(2);
+    return (await game.model()).at;
+  };
+  await headTo(0, 0);
+  const half = await headTo(0, 0.5);
+  check(near(half.x, from.x - 0.5, 0.01) && near(half.z, from.z, 0.01), `XR: half a metre on foot is half a metre (x ${from.x.toFixed(2)} → ${half.x.toFixed(2)})`);
+  await headTo(0.5, 1.5);
+  const wall = await headTo(1.5, 2.5);
+  check(near(wall.x, from.x - 0.78, 0.03), `XR: the corridor's wall stops a walk of 2.5 m at ${(from.x - wall.x).toFixed(2)} m`);
+  const back = await headTo(2.5, 2);
+  check(near(back.x, wall.x + 0.5, 0.01), `XR: half a metre back is off the wall at once (x ${back.x.toFixed(2)})`);
+  await game.post("/input", { type: "xr", head: { position: [0, 1.65, 0] } });
+  await game.step(3);
+  const centred = (await game.model()).at;
+  check(near(centred.x, back.x, 0.01) && near(centred.z, back.z, 0.01), "XR: centring the view moves nobody");
   await game.post("/input", { type: "xr_clear" });
   await game.step(1);
 }
@@ -723,7 +753,7 @@ async function island(game) {
 
   // The right controller's A leaves the island. Off the pad, the walker
   // returns to the street (view 9) on the flat ground.
-  await game.post("/input", { type: "xr", head: { position: [0, 0, 0] }, left: { active: true }, right: { active: true, primary_pressed: true } });
+  await game.post("/input", { type: "xr", head: { position: [0, 1.65, 0] }, left: { active: true }, right: { active: true, primary_pressed: true } });
   await game.step(2);
   await game.post("/input", { type: "xr_clear" });
   await game.step(30);
@@ -988,6 +1018,7 @@ try {
   await stairs(game);
   await hours(game);
   await xrHours(game);
+  await xrWalk(game);
   await daylight(game);
   const culled = await viewCaptures(game, true);
   await blockTour(game);

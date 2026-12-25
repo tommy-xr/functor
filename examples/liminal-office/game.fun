@@ -240,6 +240,8 @@ let inBlock = (n: float): bool => n > 8.0
 
 let spawnAt = v(spawn.x, centreAboveFeet, spawn.z)
 
+let still = Walker.still
+
 let init = {
   yaw: 0.0, pitch: 0.06, look: NoMouse, vy: 0.0,
   // The hour, 0 ≤ hour < 24: midnight.
@@ -248,6 +250,8 @@ let init = {
   // sample: a press is a change.
   padX: false, padY: false, padA: false, padB: false,
   walk: 0.0, strafe: 0.0, turn: 0.0,
+  // In a headset: the head's last pose, and how far it has gone since the last tick.
+  head: Option.None, stride: still,
   // The roadside site J last asked for (counting on, round and round).
   site: -1.0,
   // A requested view (1–10), applied by the next tick; 0 for none.
@@ -300,7 +304,6 @@ let axis = (neg, pos, snap) =>
   (if held(pos, snap) then 1.0 else 0.0) - (if held(neg, snap) then 1.0 else 0.0)
 let deadzone = (x: float): float => if Math.abs(x) < 0.15 then 0.0 else x
 let unit = (x: float): float => Math.clamp(-1.0, 1.0, x)
-let still = { x: 0.0, y: 0.0 }
 
 // I and A: onto the island, with the block; or back to the flat ground.
 // Only the pad is level on both grounds: from anywhere else, or from a town
@@ -327,13 +330,15 @@ let toGrid = (model) => { (if model.island then toggleIsland(model) else model) 
 let sampledInput = (model, snap: Input.snapshot) =>
   let pad = (match snap.xr with
     | Option.Some(xr) => { stick: xr.left.thumbstick, look: xr.right.thumbstick, x: xr.left.primaryPressed, y: xr.left.secondaryPressed, a: xr.right.primaryPressed, b: xr.right.secondaryPressed,
-                           trigger: xr.right.trigger > 0.5, hand: xr.right.aim }
-    | Option.None => { stick: still, look: still, x: false, y: false, a: false, b: false, trigger: false, hand: Option.None }) in
+                           trigger: xr.right.trigger > 0.5, hand: xr.right.aim, head: if Option.isSome(xr.head) then xr.head else model.head }
+    | Option.None => { stick: still, look: still, x: false, y: false, a: false, b: false, trigger: false, hand: Option.None, head: Option.None }) in
+  let step = Walker.stride(model.yaw, model.head, pad.head) in
   let stepped = if pad.x && not model.padX then nextHour(model.hour) else model.hour in
   let toggled = { model with town: if model.island || not (pad.b && not model.padB) then model.town else toggleBlock(model.town) } in
   { (if pad.a && not model.padA then toggleIsland(toggled) else toggled) with
     hour: if pad.y && not model.padY then dayOrNight(stepped) else stepped,
     padX: pad.x, padY: pad.y, padA: pad.a, padB: pad.b, padTrigger: pad.trigger, hand: pad.hand,
+    head: pad.head, stride: { x: model.stride.x + step.x, y: model.stride.y + step.y },
     flashlight: model.flashlight != (pad.trigger && not model.padTrigger),
     // In a headset the head pitches; a tilted camera would tilt the horizon.
     pitch: if snap.xr == Option.None then model.pitch else 0.0,
@@ -405,7 +410,7 @@ let input = (model, key, isDown: bool) =>
 let overlookLift = 20.0
 let overlookPitch = -0.5
 let eyeOf = (model, p: Input.point3): Vec3.t =>
-  v(p.x, p.y + eyeAboveCentre + (if model.overlook then overlookLift else 0.0), p.z)
+  v(p.x, p.y - centreAboveFeet + Walker.eyeHeight(model.head, centreAboveFeet + eyeAboveCentre) + (if model.overlook then overlookLift else 0.0), p.z)
 let interiorsOf = (model): float => if model.overlook then 0.0 else model.k
 
 // F: break the unbroken window nearest the eye that it can see (a ray
@@ -481,7 +486,7 @@ let tick = (model, dt: float, tts: float) =>
     let to = Block.toWorld(c, v(view.x, view.level * Block.archetypeOf(c).layout.storey + centreAboveFeet, view.z)) in
     // Solid where the player lands, before the teleport lands.
     let solid = Block.solidAt(Block.townAt(t), observed.solid, to) in
-    ({ observed with goto: 0.0, vy: 0.0, overlook: false, yaw: Block.headingToWorld(c, view.yaw), pitch: view.pitch,
+    ({ observed with goto: 0.0, stride: still, vy: 0.0, overlook: false, yaw: Block.headingToWorld(c, view.yaw), pitch: view.pitch,
                      town: t, solid: solid, debris: Debris.groupsFor(Block.townAt(t), solid, model.blasted, model.fresh, debris),
                      blasted: [], fresh: [], stir: stir },
      Physics.teleport(playerTag, to))
@@ -491,9 +496,9 @@ let tick = (model, dt: float, tts: float) =>
     let vx = walkSpeed * (model.walk * Math.sin(yaw) - model.strafe * Math.cos(yaw)) in
     let vz = walkSpeed * (model.walk * Math.cos(yaw) + model.strafe * Math.sin(yaw)) in
     let vy = (if Physics.grounded(playerTag) && model.vy <= 0.0 then 0.0 else model.vy) - gravity * dt in
-    ({ observed with goto: 0.0, yaw: yaw, vy: vy, debris: Debris.groupsFor(town, observed.solid, model.blasted, model.fresh, debris),
+    ({ observed with goto: 0.0, stride: still, yaw: yaw, vy: vy, debris: Debris.groupsFor(town, observed.solid, model.blasted, model.fresh, debris),
                      blasted: [], fresh: [], stir: stir },
-     Physics.move(playerTag, v(vx * dt, vy * dt, vz * dt)))
+     Physics.move(playerTag, v(vx * dt + model.stride.x, vy * dt, vz * dt + model.stride.y)))
 
 // The windows broken in the copy named `name`.
 let brokenIn = (model, name: string): List<float> =>
@@ -561,7 +566,7 @@ let draw = (model, tts: float) =>
   let town = Block.townAt(model.town) in
   // On the island, the island's reach.
   let far = Hours.reachAt(if model.island then Island.reach else town.reach, daylight) in
-  let camera = Camera3D.firstPerson(eye, Angle.radians(model.yaw), Angle.radians(model.pitch), 70deg)
+  let camera = Camera3D.firstPerson(Walker.cameraFor(eye, model.yaw, model.head), Angle.radians(model.yaw), Angle.radians(model.pitch), 70deg)
     |> Camera3D.clip(nearClip, far) in
   let active = Block.activeAt(town, interiorsOf(model), model.active, eye) in
   let day = Hours.isDay(model.hour) in
@@ -622,5 +627,6 @@ let ui = (model) =>
   | Provenance.Stale(why) => Ui.text($"stale bake ({why}): lighting is flat. Run node examples/liminal-office/bake.mjs") |> Ui.panel(Ui.topLeft())
 
 // Quest: 120 Hz with foveation off, the liminal-city perf baseline.
-let config = Config.create() |> Config.xr(Xr.create() |> Xr.refreshRate(120))
+// The rig stands on the floor (walker.fun).
+let config = Config.create() |> Config.xr(Xr.create() |> Xr.refreshRate(120) |> Xr.floorLocked(true))
 let settings = (model) => Settings.create() |> Settings.xr(Xr.create() |> Xr.foveation(Xr.Off))

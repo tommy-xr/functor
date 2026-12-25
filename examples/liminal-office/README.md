@@ -47,6 +47,7 @@ npm run test:liminal-debris                 # a blast, a broken window's draft, 
 | `U` | the suburb, from its road (`U` again: back to the office); views 1–8 jump within the nearest house, 9 the road, 0 the magenta stair |
 | `R` | the block with a park and a plaza, at the park's gate (`R` again: back to the office); views 1–0 in them (`Parks.views`) |
 | `J` | before the next roadside site (the gas station, the drive-in, the motel, the freeway, the refinery, the telescope, the needle, the pyramid, the memorial, the substation, the house tower, the show homes, the door works, the data center, the power plant, the food store, the play place, the airport, the poolrooms, the hospital, the school, the hotel, the pier, the warehouse, on the island the small buildings, the two staircases, the spring, the cave and the church, then the power line): the island's when on it, or the park town's; in the crystal biome, a grove first |
+| VR on foot | your body follows your head, and stops at walls (`walker.fun`) |
 | VR left thumbstick | walk, strafe |
 | VR right thumbstick | turn, walk |
 | VR `X` / `Y` | next hour / midnight ⇄ noon |
