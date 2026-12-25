@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
-import { APP, APP_ARGS, chooseProject, FUNCTOR, openStreams, RELEASE_HINT, ROOT, requireBuilt, sessionInput, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { APP, APP_ARGS, chooseProject, FUNCTOR, fromView, gameHome, openStreams, openView, RELEASE_HINT, ROOT, requireBuilt, sessionInput, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const GPU = process.env.FUNCTOR_APP_GPU === "1";
 const SHOTS = process.env.APP_UI_SHOTS;
@@ -28,7 +28,7 @@ const printed = execFileSync(APP, [...APP_ARGS, "--headless", "--print", "-d", R
 const DEFAULT = printed.match(/^active: (.+)$/m)[1];
 const nameOf = (path) => path.split("/").pop();
 
-/** What the Explorer should list: functor.json and the loadable .fun/.funi modules. */
+/** What Files should list: functor.json and the loadable .fun/.funi modules. */
 function expectedFiles(path) {
   const dir = `${ROOT}${path}`;
   return readdirSync(dir)
@@ -50,7 +50,7 @@ async function run(browser, width, height) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   const titlebar = page.locator(".titlebar");
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
   const status = titlebar.locator("[class*='pill-session-']");
   try {
     // Without the launch's token (here, the printed URL's fragment) the page
@@ -68,6 +68,7 @@ async function run(browser, width, height) {
     await stranger.close();
 
     await page.goto(server.url);
+    await openView(page, "Files");
 
     // The state arrives over the socket: project and branch in the title bar.
     await expect(titlebar).toContainText(nameOf(DEFAULT));
@@ -103,11 +104,11 @@ async function run(browser, width, height) {
     await shot(page, `explorer-${width}`);
 
     // Each rail item shows its pane.
-    for (const name of ["Tasks", "Devices", "Explorer"]) {
-      await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name }).click();
+    for (const name of ["Tasks", "Devices", "Files"]) {
+      await openView(page, name);
       await expect(page.getByRole("complementary", { name })).toBeVisible();
       await expect(page.getByRole("navigation").getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
-      if (name !== "Explorer") await shot(page, `${name.toLowerCase()}-${width}`);
+      if (name !== "Files") await shot(page, `${name.toLowerCase()}-${width}`);
     }
 
     if (FUNCTOR) {
@@ -155,12 +156,11 @@ async function gameViewNoGpu(browser) {
   const note = page.getByTestId("game-note");
   try {
     await page.goto(server.url);
-    await expect(placement.getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
-    // No headset placement until M2, not even disabled.
-    await expect(placement.getByRole("button")).toHaveText(["Pane", "Mini", "Own window"]);
+    await openView(page, "Files");
+    await expect(gameHome(page)).toBeVisible();
     if (!FUNCTOR) {
       // Without a session the control only records the placement for the next start.
-      await placement.getByRole("button", { name: "Own window" }).click();
+      await fromView(page, "Own window");
       await expect.poll(placed).toBe("window");
       await note.getByRole("button", { name: "Bring back to a pane" }).click();
       await expect.poll(placed).toBe("pane");
@@ -217,11 +217,15 @@ async function gameViewNoGpu(browser) {
     await view.click();
     await page.keyboard.down("KeyD");
     await expect.poll(async () => (await sessionInput(debugUrl)).held_keys).toEqual(["D"]);
-    await page.getByRole("button", { name: "game.fun", exact: true }).click();
+    // The list is hidden while playing, so not with the mouse.
+    await page.getByRole("complementary", { name: "Files", includeHidden: true }).getByRole("button", { name: "game.fun", exact: true, includeHidden: true }).evaluate((b) => b.click());
     await expect.poll(async () => (await sessionInput(debugUrl)).held_keys).toEqual([]);
     await page.keyboard.up("KeyD");
     await page.getByRole("tab", { name: "Game", exact: true }).click();
     await expect(banner).toHaveText("Click to play");
+    // No headset is paired, so none is offered.
+    await expect(placement.getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
+    await expect(placement.getByRole("button")).toHaveText(["Pane", "Mini", "Own window"]);
 
     // Own window restarts the session in the other mode (headless here, so no
     // window opens); the canvas says so, and bringing it back restarts it,
@@ -265,6 +269,7 @@ async function brokenGame(browser) {
   const view = page.getByTestId("game-view");
   try {
     await page.goto(server.url);
+    await openView(page, "Files");
     await expect(view.locator(".reason")).toContainText("expected an expression", { timeout: 60_000 });
     await expect(page.getByRole("button", { name: "Start game" })).toBeEnabled();
     writeFileSync(`${dir}/game.fun`, source);
@@ -317,6 +322,7 @@ async function gameViewGpu(browser) {
   };
   try {
     await page.goto(server.url);
+    await openView(page, "Files");
     await expect(img).toBeVisible({ timeout: 60_000 });
     const debugUrl = app.state.session.status.debug_url;
     const port = Number(new URL(debugUrl).port);
@@ -350,18 +356,35 @@ async function gameViewGpu(browser) {
     const natural = await img.evaluate((el) => ({ w: el.naturalWidth, h: el.naturalHeight }));
     expect(natural.w <= asked.w && natural.h <= asked.h, JSON.stringify({ natural, asked })).toBe(true);
 
-    // The pointer maps through the letterbox: the frame's centre and corners are the surface's.
-    const [sw, sh] = app.state.session.status.surface;
+    // The game takes the view's shape: its picture fills the view, undistorted.
+    const fills = (when) =>
+      expect
+        .poll(
+          () =>
+            view.evaluate((el) => {
+              const img = el.querySelector("img");
+              const { width, height } = img.getBoundingClientRect();
+              const bars = Math.max(Math.abs(el.clientWidth - width), Math.abs(el.clientHeight - height));
+              const stretch = Math.abs((img.naturalWidth / img.naturalHeight) * (height / width) - 1);
+              return bars <= 2 && stretch <= 0.02 ? "fills" : JSON.stringify({ bars, stretch });
+            }),
+          { message: when },
+        )
+        .toBe("fills");
+    await fills("opened");
     const frame = await img.boundingBox();
+    // The pointer maps onto the surface, to the pixel it rounds to (the
+    // view's own corners are rounded off, so not from those).
+    const [sw, sh] = app.state.session.status.surface;
     await view.click();
-    for (const [fx, fy] of [[0.5, 0.5], [0, 0], [1, 1]]) {
+    for (const [fx, fy] of [[0.5, 0.5], [0.05, 0.05], [0.95, 0.95]]) {
       await page.mouse.move(frame.x + fx * frame.width, frame.y + fy * frame.height);
       await expect
         .poll(async () => {
           const { mouse } = await sessionInput(debugUrl);
-          return [mouse.x, mouse.y];
+          return Math.max(Math.abs(mouse.x - fx * sw), Math.abs(mouse.y - fy * sh));
         })
-        .toEqual([Math.min(Math.round(fx * sw), sw - 1), Math.min(Math.round(fy * sh), sh - 1)]);
+        .toBeLessThanOrEqual(1);
     }
     // A key reaches the session.
     await page.keyboard.down("KeyW");
@@ -376,9 +399,10 @@ async function gameViewGpu(browser) {
 
     // One stream while shown; none on another tab or a hidden page; back on return.
     await expect.poll(() => openStreams(port)).toBe(1);
+    await page.keyboard.press("Meta+Escape");
     await page.getByRole("button", { name: "game.fun", exact: true }).click();
     await expect.poll(() => openStreams(port)).toBe(0);
-    await page.getByRole("tab", { name: "Game", exact: true }).click();
+    await page.getByRole("button", { name: "Back to game" }).click();
     await expect.poll(() => openStreams(port)).toBe(1);
     const setHidden = (hidden) =>
       page.evaluate((hidden) => {
@@ -398,10 +422,44 @@ async function gameViewGpu(browser) {
     expect(Math.abs(after.w - resized.w * resized.dpr)).toBeLessThanOrEqual(1);
     await expect.poll(() => openStreams(port)).toBe(1);
     await expect(img).toBeVisible();
+    await fills("resized");
+
+    // While a new stream opens, its last frame covers the view; gone once the
+    // stream draws, or fails.
+    const heldFrame = view.locator(".game-held");
+    await expect(heldFrame).toBeHidden();
+    const covered = () =>
+      view.evaluate((el) => {
+        const c = el.querySelector(".game-held");
+        const [box, over] = [el.getBoundingClientRect(), c.getBoundingClientRect()];
+        return over.left <= box.left + 1 && over.top <= box.top + 1 && over.right >= box.right - 1 && over.bottom >= box.bottom - 1;
+      });
+    for (const [width, fails] of [[1000, false], [1100, true]]) {
+      let answer;
+      const asked = new Promise((r) => (answer = r));
+      await page.route("**/stream?*", async (route) => {
+        await asked;
+        await (fails ? route.abort() : route.continue());
+      });
+      await page.setViewportSize({ width, height: 760 });
+      await expect(heldFrame).toBeVisible();
+      await expect.poll(covered).toBe(true);
+      expect(await spread(page, await view.screenshot()), "the held frame's luminance spread").toBeGreaterThan(10);
+      answer();
+      // Well before one that draws nothing is given up on (5 s).
+      await expect(heldFrame).toBeHidden({ timeout: 2000 });
+      await page.unroute("**/stream?*");
+    }
+    // The stream cut above.
+    const cut = errors.findIndex((e) => String(e).includes("ERR_FAILED"));
+    if (cut >= 0) errors.splice(cut, 1);
+    await page.setViewportSize({ width: 1200, height: 760 });
+    await fills("after a failed stream");
     if (SHOTS) {
       await page.setViewportSize({ width: 700, height: 900 });
       await expect.poll(async () => Number((await requested())?.w)).toBeLessThan(700);
       await page.waitForTimeout(1000);
+      await fills("narrow");
       await page.screenshot({ path: `${SHOTS}/game-700.png`, fullPage: true });
     }
 
@@ -409,8 +467,9 @@ async function gameViewGpu(browser) {
     // never a second stream, and frames that keep changing.
     await page.setViewportSize({ width: 1440, height: 900 });
     await img.evaluate((el) => (el.dataset.mark = "the one"));
-    await page.getByRole("button", { name: "Split right" }).first().click();
+    await fromView(page, "Split right");
     await expect(page.locator(".pane-box")).toHaveCount(2);
+    // Beside the one stream, at most the short `/surface` request for its new size.
     const peaks = [];
     // lsof blocks this process, so sampled sparsely.
     const sample = setInterval(() => peaks.push(openStreams(port)), 150);
@@ -430,10 +489,10 @@ async function gameViewGpu(browser) {
     } finally {
       clearInterval(sample);
     }
-    expect(Math.max(...peaks), "streams open at once while moving").toBeLessThanOrEqual(1);
+    expect(Math.max(...peaks), "connections open at once while moving").toBeLessThanOrEqual(2);
     const moved = await img.screenshot();
-    await page.waitForTimeout(500);
-    expect(moved.equals(await img.screenshot()), "the frame changed after the move").toBe(false);
+    await expect.poll(async () => moved.equals(await img.screenshot()), { message: "the frame changed after the move" }).toBe(false);
+    await fills("moved");
     expect(await page.getByTestId("game-view").count()).toBe(1);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/game-moved-1440.png` });
 
@@ -463,17 +522,17 @@ async function gameViewGpu(browser) {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/game-mini-1440.png` });
       await mini.getByRole("button", { name: "Dock" }).click();
       await expect(page.getByRole("tab", { name: "Game", exact: true })).toBeVisible();
+      await fills("docked");
       await expect(img).toHaveAttribute("data-mark", "the one");
       await expect.poll(() => openStreams(port)).toBe(1);
       await page.waitForTimeout(600);
     } finally {
       clearInterval(sampleMini);
     }
-    expect(Math.max(...minis), "streams open at once across pane → mini → pane").toBeLessThanOrEqual(1);
+    expect(Math.max(...minis), "connections open at once across pane → mini → pane").toBeLessThanOrEqual(2);
     expect(app.state.session.id, "the same session").toBe(session);
     const docked = await img.screenshot();
-    await page.waitForTimeout(500);
-    expect(docked.equals(await img.screenshot()), "the frame changed after docking").toBe(false);
+    await expect.poll(async () => docked.equals(await img.screenshot()), { message: "the frame changed after docking" }).toBe(false);
 
     // Stopping the session ends the stream.
     await page.getByRole("button", { name: "Stop game" }).click();

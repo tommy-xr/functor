@@ -4,7 +4,7 @@
 // choice until one is connected → paired: Headset shows → chosen: the game
 // runs there (the stub gets the load, its card names the project) and the
 // Game tab says so with the clock read through the tunnel; pause works, the
-// Extrapolate switch is not offered → the stub stops: Away with its fix (the
+// Look ahead switch is not offered → the stub stops: Away with its fix (the
 // session pill says away too), the choice kept → it relinks: Running again →
 // a second headset: each by name →
 // Pane: the headset is sent back to its boot scene (once it is back, if it
@@ -19,7 +19,7 @@
 // Skips without FUNCTOR_BIN (it runs `functor run vr`). APP_UI_SHOTS=<dir>
 // saves stills of each state at both widths.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { FUNCTOR, fromView, gameHome, openView, requireBuilt, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const PROJECT = "examples/counter";
 
@@ -42,7 +42,7 @@ async function headset(browser, width, height) {
   const server = await startServer(0, { dir: tempProject(PROJECT), deviceLink: true });
   const page = await browser.newPage({ viewport: { width, height } });
   const app = watchState(page);
-  const errors = watchErrors(page);
+  const errors = watchErrors(page, { cut: true });
   const external = watchExternal(page);
   const control = page.getByRole("group", { name: "Where the game shows" });
   const view = page.getByTestId("game-view");
@@ -55,16 +55,21 @@ async function headset(browser, width, height) {
     await page.goto(server.url);
     // Here, paused on frame 0 (D37); no headset, no Headset choice.
     await expect.poll(() => status()?.kind, { timeout: 60_000 }).toBe("running");
-    await expect(control.getByRole("button")).toHaveText(["Pane", "Mini", "Own window"]);
+    const offered = page.getByRole("menu", { name: "View" }).getByRole("menuitem");
+    await gameHome(page).click();
+    await expect(offered.nth(1)).toHaveText("Own window");
+    await expect(offered.filter({ hasText: "Quest 3" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
 
     const store = tempDir("functor-stub-");
     let quest = await pair(server, page, "Quest 3", store);
-    await expect(control.getByRole("button", { name: "Headset" })).toBeVisible();
+    await gameHome(page).click();
+    await expect(offered.filter({ hasText: "Quest 3" })).toBeVisible();
     await shot(page, `headset-offered-${width}`);
 
     // Chosen: the game runs on the headset, which now owns it.
     const native = app.state.session.id;
-    await control.getByRole("button", { name: "Headset" }).click();
+    await offered.filter({ hasText: "Quest 3" }).click();
     expect(await quest.line("request POST /load-project")).toContain("name=counter");
     await expect.poll(() => status()?.debug_url).toBe(app.state.devices.list[0].tunnel);
     expect(app.state.session.id).toBeGreaterThan(native);
@@ -74,9 +79,9 @@ async function headset(browser, width, height) {
     await expect(page.getByText("Headset session · running")).toBeVisible();
     await expect(view).toContainText(/Frame \d+ · Playing/);
     await expect(transport).toBeVisible();
-    await expect(transport.getByRole("button", { name: /Extrapolate/ })).toHaveCount(0);
+    await expect(transport.getByRole("button", { name: "Look ahead" })).toHaveCount(0);
     // Its card names the project with the next heartbeat.
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Devices" }).click();
+    await openView(page, "Devices");
     await expect(card("Quest 3")).toContainText("counter", { timeout: 15_000 });
     await shot(page, `headset-running-${width}`);
     // What the headset says it is loading shows on its card, the session
@@ -96,7 +101,7 @@ async function headset(browser, width, height) {
     await expect(page.getByText("Headset session · running")).toBeVisible();
     await expect(view).toContainText("Running on Quest 3");
     await expect(card("Quest 3")).toContainText("counter");
-    await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Devices" }).click();
+    await openView(page, "Devices");
 
     // The transport drives the headset through its tunnel.
     await transport.getByRole("button", { name: "Pause" }).click();
@@ -157,7 +162,7 @@ async function headset(browser, width, height) {
     await shot(page, `headset-back-${width}`);
 
     // Back here while the headset is away: it is stopped there once it is back.
-    await control.getByRole("button", { name: "Quest 3" }).click();
+    await fromView(page, "Quest 3");
     await quest.line("request POST /load-project");
     await expect(view).toContainText("Running on Quest 3");
     await quest.stop();
@@ -183,7 +188,7 @@ async function runOn(browser, width, height) {
   let server = await startServer(0, { dir, deviceLink: true });
   const page = await browser.newPage({ viewport: { width, height } });
   const app = watchState(page);
-  const errors = watchErrors(page);
+  const errors = watchErrors(page, { cut: true });
   const view = page.getByTestId("game-view");
   const run = page.getByTestId("run-on-headset");
   const status = () => app.state?.session?.status;

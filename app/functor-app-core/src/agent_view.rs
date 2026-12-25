@@ -8,13 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_switch;
 use crate::decision::{style_flags, Check, Report};
-use crate::layout::{LayoutOp, Placed, Placement, Target, View};
+use crate::layout::{Layout, LayoutOp, Placed, Placement, Target, View};
 use crate::projects::check_relative;
 use crate::session::{Session, SessionMode, SessionStatus};
 use crate::state::{
     broadcast_items, check_view, layout_op, placement, save, save_layout, AppState, Command,
 };
-use crate::tasks::{has_change, Item};
+use crate::tasks::{has_change, Item, PointedCode};
 
 /// Most view requests one run may make; later ones are refused.
 pub const MAX_VIEW_REQUESTS: u32 = 20;
@@ -122,6 +122,10 @@ pub struct Highlight {
     pub view: View,
     /// A file's lines, `[first, last]`, 1-based.
     pub lines: Option<[u32; 2]>,
+    /// The definition `lines` were in, to find them by after an edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub within: Option<String>,
     /// A changes view's file, relative to the repo root.
     pub file: Option<String>,
     /// New per highlight, so showing the same again scrolls again.
@@ -164,22 +168,41 @@ pub struct PaneContext {
     pub focused: bool,
 }
 
-/// The context for a run in `project` now.
-pub fn app_context(state: &AppState, project: &str) -> AppContext {
-    let session = match &state.session {
+/// The address of `project`'s running game.
+fn running_url(state: &AppState, project: &str) -> Option<String> {
+    match &state.session {
         Some(Session {
             status: SessionStatus::Running { debug_url, .. },
             ..
         }) if state.active.as_deref() == Some(project) => Some(debug_url.clone()),
         _ => None,
-    };
+    }
+}
+
+/// Whether `project`'s game runs and fills the window.
+fn playing_full(state: &AppState, project: &str) -> bool {
+    let fills = state.layouts.get(project).is_none_or(Layout::game_fills);
+    fills && running_url(state, project).is_some()
+}
+
+/// The context for a run in `project` now.
+pub fn app_context(state: &AppState, project: &str) -> AppContext {
+    let session = running_url(state, project);
     let layout = state.layouts.get(project).cloned().unwrap_or_default();
     let pane = |p: &crate::layout::Pane| PaneContext {
         tabs: p.tabs.clone(),
         shown: p.tabs.get(p.active).cloned(),
         focused: layout.focus == Some(p.id),
     };
-    let panes = layout.panes().into_iter().map(pane).collect();
+    let mut panes: Vec<PaneContext> = layout.panes().into_iter().map(pane).collect();
+    // Behind the game, the other tabs are as good as in its pane.
+    if layout.home {
+        panes = vec![PaneContext {
+            tabs: panes.into_iter().flat_map(|p| p.tabs).collect(),
+            shown: Some(View::Game),
+            focused: true,
+        }];
+    }
     let windows = layout.windows.iter().map(|w| pane(&w.pane)).collect();
     AppContext {
         project: project.to_string(),
@@ -496,6 +519,7 @@ fn handle(
     }
     *views += 1;
     let arranges = state.layouts.get(&project).is_none_or(|l| l.agent.arranges);
+    let playing = playing_full(state, &project);
     match request {
         ViewRequest::Report { .. } => unreachable!("refused above"),
         ViewRequest::ListProjects | ViewRequest::OpenProject { .. } => {
@@ -537,6 +561,7 @@ fn handle(
             commands.push(save(&root, task));
             broadcast_items(commands, task, vec![task.transcript.len() - 1]);
             let then = match arranges {
+                true if playing => "the game stays in full view when this run ends, and its steps open when the user clicks them",
                 true => "its first step opens beside the user's work when this run ends",
                 false => "the user has turned off \"Let the agent arrange views\", so it opens only when they click it",
             };
@@ -638,21 +663,24 @@ fn highlight(state: &mut AppState, project: &str, view: &View, target: &ViewTarg
         project: project.to_string(),
         view: view.clone(),
         lines,
+        within: None,
         file,
         seq,
     });
 }
 
 /// Drops the highlight once its tab is not shown in the active project's
-/// canvas (closed, or the user opened something over it).
+/// canvas or a window of its own (closed, or the user opened something over it).
 pub(crate) fn prune_highlight(state: &mut AppState) {
     let Some(h) = &state.highlight else {
         return;
     };
     let shown = state.active.as_ref() == Some(&h.project)
         && state.layouts.get(&h.project).is_some_and(|l| {
+            let windows = l.windows.iter().map(|w| &w.pane);
             l.panes()
-                .iter()
+                .into_iter()
+                .chain(windows)
                 .any(|p| p.tabs.get(p.active) == Some(&h.view))
         });
     if !shown {
@@ -678,7 +706,7 @@ fn walkthrough(
 }
 
 /// The user clicked step `step` of the walkthrough at `item`: its view
-/// opens as "View diff" opens one (beside, or focused where it is), then
+/// opens as "Show code" opens one (beside, or focused where it is), then
 /// is highlighted and marked current. Whether the state changed.
 pub(crate) fn step_clicked(
     state: &mut AppState,
@@ -705,18 +733,51 @@ pub(crate) fn step_clicked(
     available(state, &project, id, &target)?;
     let view = view_of(&target, id);
     let in_sight = view == View::Game && !placement(state, &project).tabbed();
-    let mut changed = false;
-    if !in_sight {
-        let open = LayoutOp::Open {
-            view: view.clone(),
-            target: Target::Side,
-        };
-        changed = layout_op(state, open, commands);
-        highlight(state, &project, &view, &target);
-    }
+    let changed = !in_sight && open_beside(state, &project, &view, &target, commands);
     state.user_layout_at = Some(state.clock);
     mark_current(state, id, item, step, commands);
     Ok(changed)
+}
+
+/// The user asked for the `code` of a spot they pointed at in `project`: it
+/// shows beside the game. Whether the state changed.
+pub(crate) fn code_clicked(
+    state: &mut AppState,
+    project: String,
+    code: PointedCode,
+    commands: &mut Vec<Command>,
+) -> Result<bool, String> {
+    if state.active.as_ref() != Some(&project) {
+        return Err(format!("{} is in another project", code.file));
+    }
+    let view = View::File { path: code.file.clone() };
+    let target = ViewTarget::File { path: code.file, lines: Some([code.line, code.line]) };
+    check_target(state, &project, 0, &target)?;
+    open_beside(state, &project, &view, &target, commands);
+    if let Some(h) = &mut state.highlight {
+        h.within = code.within;
+    }
+    state.user_layout_at = Some(state.clock);
+    // At least the highlight is new.
+    Ok(true)
+}
+
+/// Opens `view` beside what the user looks at (never over the game), or shows it where it is open,
+/// with `target`'s lines or file highlighted. Whether the layout changed.
+fn open_beside(
+    state: &mut AppState,
+    project: &str,
+    view: &View,
+    target: &ViewTarget,
+    commands: &mut Vec<Command>,
+) -> bool {
+    let open = LayoutOp::Open {
+        view: view.clone(),
+        target: state.layouts.get(project).map_or(Target::Side, |l| l.beside_game(view)),
+    };
+    let changed = layout_op(state, open, commands);
+    highlight(state, project, view, target);
+    changed
 }
 
 /// Why a walkthrough step cannot be shown now: its file is gone, or its
@@ -762,7 +823,8 @@ fn mark_current(
 
 /// Run `run` of task `id` ended: the first step of its last walkthrough
 /// opens under the agent's rules, once, if no step of it was shown yet, the
-/// setting is on, its project is open and the user has not changed the
+/// setting is on, its project is open, no running game fills the window
+/// (it is what the user is looking at) and the user has not changed the
 /// layout in the [`AUTO_QUIET_MS`] before. Whether the state changed.
 pub(crate) fn auto_apply(
     state: &mut AppState,
@@ -791,7 +853,7 @@ pub(crate) fn auto_apply(
         .user_layout_at
         .is_none_or(|at| state.clock.saturating_sub(at) >= AUTO_QUIET_MS);
     let arranges = state.layouts.get(&project).is_none_or(|l| l.agent.arranges);
-    if !quiet || !arranges || state.active.as_deref() != Some(project.as_str()) {
+    if !quiet || !arranges || playing_full(state, &project) || state.active.as_deref() != Some(project.as_str()) {
         return false;
     }
     if available(state, &project, id, &first.view).is_err() {
@@ -812,7 +874,6 @@ pub(crate) fn auto_apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Layout;
     use crate::projects::{Entries, Project};
     use crate::protocol::{ClientMsg, ServerMsg};
     use crate::state::{update, Event};
@@ -849,6 +910,7 @@ mod tests {
             id: Ok(1),
             message: "make it count by two".to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         };
@@ -1242,6 +1304,7 @@ mod tests {
         let more = Event::Client(ClientMsg::SendMessage {
             task: 1,
             message: "And the other one".into(),
+            points: Vec::new(),
         });
         let (s, _) = update(s, more);
         assert_eq!(s.tasks[0].report, None);
@@ -1283,6 +1346,7 @@ mod tests {
             Event::Client(ClientMsg::SendMessage {
                 task: 1,
                 message: "and?".into(),
+                points: Vec::new(),
             }),
         );
         let run = s.tasks[0].run.as_ref().unwrap().id;
@@ -1296,6 +1360,25 @@ mod tests {
         )
         .0;
         assert_eq!(crate::print_layout(layout(&s)), ">#1[game, *file:a.fun]");
+    }
+
+    #[test]
+    fn at_the_end_of_the_run_a_game_that_fills_the_window_stays() {
+        // With no other view open, or in front of them.
+        let mut front = user_layout();
+        front.apply(LayoutOp::Home, |_| Ok(())).unwrap();
+        for fills in [Layout::initial(), front] {
+            let end = |mut s: AppState| {
+                s.layouts.insert(A.to_string(), fills.clone());
+                let (s, _) = update(s, present(vec![step("The rule", game_fun(None))]));
+                ended(s).0
+            };
+            let s = end(live(running()));
+            assert_eq!(layout(&s), &fills);
+            assert_eq!(walkthrough(&s).2, None, "its card waits at the start");
+            // Stopped, there is nothing there to look at.
+            assert_eq!(walkthrough(&end(running())).2, Some(0));
+        }
     }
 
     #[test]
@@ -1342,6 +1425,68 @@ mod tests {
         let (s, _) = ended(s);
         assert_eq!(walkthrough(&s).2, Some(1));
         assert_eq!(layout(&s), &before);
+    }
+
+    fn code(path: &str, line: u32) -> Event {
+        code_in("examples/a", path, line)
+    }
+
+    fn code_in(project: &str, path: &str, line: u32) -> Event {
+        let (shape, within) = ("cube".to_string(), Some("tree".to_string()));
+        let code = PointedCode { shape, within, file: path.to_string(), line };
+        Event::Client(ClientMsg::ShowCode { project: project.to_string(), code })
+    }
+
+    #[test]
+    fn the_code_of_a_spot_opens_beside_the_game_at_its_line() {
+        let mut s = running();
+        s.files = vec!["game.fun".into(), "trees.fun".into()];
+        let open = LayoutOp::Open { view: View::Game, target: Target::Focused };
+        let (s, _) = update(s, Event::Client(ClientMsg::Layout { op: open }));
+        let (s, _) = update(s, code("game.fun", 24));
+        let h = s.highlight.clone().unwrap();
+        assert_eq!((h.lines, h.within.as_deref()), (Some([24, 24]), Some("tree")));
+        assert_eq!(h.view, View::File { path: "game.fun".into() });
+        assert!(layout(&s).agent.tabs.is_empty(), "the user opened it");
+        // Asked again, it scrolls there again.
+        let (again, _) = update(s.clone(), code("game.fun", 24));
+        assert!(again.highlight.unwrap().seq > h.seq);
+        // Another file joins the first; the game stays in sight.
+        let (two, _) = update(s.clone(), code("trees.fun", 3));
+        let file = |path: &str| View::File { path: path.into() };
+        let shown = |s: &AppState| -> Vec<View> {
+            layout(s).panes().iter().map(|p| p.tabs[p.active].clone()).collect()
+        };
+        assert_eq!(shown(&two), [View::Game, file("trees.fun")]);
+        // From a tab behind the game too, whichever pane has the focus.
+        let (game, _) = layout(&s).find(&View::Game).unwrap();
+        let (other, _) = layout(&s).find(&file("game.fun")).unwrap();
+        let op = |s, op| update(s, Event::Client(ClientMsg::Layout { op })).0;
+        let behind = LayoutOp::Open { view: file("trees.fun"), target: Target::Pane { pane: game } };
+        let behind = op(s.clone(), behind);
+        for pane in [game, other] {
+            let from = op(behind.clone(), LayoutOp::Focus { pane });
+            let from = op(from, LayoutOp::Open { view: View::Game, target: Target::Focused });
+            let from = op(from, LayoutOp::Focus { pane });
+            assert_eq!(shown(&update(from, code("trees.fun", 3)).0), [View::Game, file("trees.fun")]);
+        }
+        for refused in [
+            code("other.fun", 1),
+            code("../game.fun", 1),
+            code("game.fun", 0),
+            code_in("examples/b", "game.fun", 1),
+        ] {
+            assert_eq!(update(s.clone(), refused).0, s);
+        }
+    }
+
+    #[test]
+    fn code_in_a_window_of_its_own_is_highlighted_there() {
+        let (s, _) = update(running(), code("game.fun", 24));
+        let (pane, _) = layout(&s).find(&View::File { path: "game.fun".into() }).unwrap();
+        let (s, _) = update(s, Event::Client(ClientMsg::Layout { op: LayoutOp::PopOut { pane } }));
+        let (s, _) = update(s, code("game.fun", 30));
+        assert_eq!(s.highlight.unwrap().lines, Some([30, 30]));
     }
 
     #[test]
@@ -1619,6 +1764,7 @@ mod tests {
             Event::Client(ClientMsg::SendMessage {
                 task: 1,
                 message: "more".into(),
+                points: Vec::new(),
             }),
         );
         let run = s.tasks[0].run.as_ref().unwrap().id;

@@ -1320,9 +1320,12 @@ suffix of `{name}` shares one implementation"
         checker.current_module = exp.module.clone();
         // `forall (x in src)`: a `List<'a>` ranges over its elements, any
         // other source must be a `Gen.t<'a>`; either way `x : 'a`.
+        let mut generated = false;
         for binder in &exp.binders {
             let source = checker.infer(&binder.source);
-            let elem = match checker.zonk(&source) {
+            let source = checker.zonk(&source);
+            generated |= !matches!(source, Type::List(_));
+            let elem = match source {
                 Type::List(elem) => *elem,
                 Type::Unknown => Type::Unknown,
                 other => {
@@ -1338,6 +1341,14 @@ suffix of `{name}` shares one implementation"
                 }
             };
             checker.locals.insert(binder.binding.0, elem);
+        }
+        if let (false, Some((_, span))) = (generated, exp.cases) {
+            checker.diags.push(CheckError {
+                message: "a `forall` over Lists runs every element, so it takes no case count — \
+drop it, or draw from a Gen.t"
+                    .to_string(),
+                span,
+            });
         }
         checker.expect(&exp.expr, &Type::Bool, "an `expect` test");
         checker.flush_pending_ops();

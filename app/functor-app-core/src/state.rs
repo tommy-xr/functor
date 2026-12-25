@@ -9,8 +9,9 @@ use crate::activity::{activities, Activity};
 use crate::agent_switch::{self, AgentSwitch};
 use crate::agent_view::{
     agent_view, app_context, auto_apply, prune_highlight, publish_review, refresh_contexts,
-    step_clicked, AppContext, Highlight, ViewReply, ViewRequest,
+    code_clicked, step_clicked, AppContext, Highlight, ViewReply, ViewRequest,
 };
+use crate::assets::Asset;
 use crate::changes::Change;
 use crate::cli::CliProblem;
 use crate::creation::{
@@ -30,10 +31,12 @@ use crate::review::{
     brief, default_model, review_harness, Review, ReviewEvent, ReviewSetting, ReviewSpec,
     ReviewState,
 };
+use crate::compare::{self, Compare, CompareCall, CompareState};
+use crate::scenes::{self, Scene, Scenes};
 use crate::session::{Display, Mirror, Pointer, Session, SessionEvent, SessionMode, SessionStatus};
 use crate::tasks::{
     apply, derive_status, end_run, has_change, renamed, stop_run, title, AgentEvent, Harness,
-    Item, Run, RunEvent, Scope, Spoken, Task, TaskStatus, Usage, UsageDetail,
+    Item, PointedAt, Run, RunEvent, Scope, Spoken, Task, TaskStatus, Usage, UsageDetail,
 };
 use crate::transport::{PausedBy, SessionCall, Timeline, Transport, TransportCall};
 use crate::progress;
@@ -55,6 +58,15 @@ pub struct AppState {
     /// The active project's loadable `.fun`/`.funi` files and `functor.json`,
     /// sorted ([`crate::projects::project_files`]).
     pub files: Vec<String>,
+    /// The active project's assets, as its `assets.fun` lists them.
+    pub assets: Vec<Asset>,
+    /// The active project's saved moments.
+    pub scenes: Scenes,
+    /// A change being played against the code before it.
+    pub compare: Option<Compare>,
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub compare_seq: u64,
     /// The repo's checkout; `None` outside git.
     pub git: Option<GitInfo>,
     /// The repo root is a git work tree, so tasks' changes are tracked
@@ -279,6 +291,10 @@ impl AppState {
             projects,
             active,
             files: Vec::new(),
+            assets: Vec::new(),
+            scenes: Scenes::default(),
+            compare: None,
+            compare_seq: 0,
             git: None,
             tracks_changes: false,
             session: None,
@@ -354,11 +370,20 @@ pub enum Event {
         id: u64,
         event: SessionEvent,
     },
-    /// Project `path`'s files in `dir`, as `ListFiles` read them.
+    /// Project `path`'s files and assets in `dir`, as `WatchFiles` read them.
     Files {
         path: String,
         dir: PathBuf,
         files: Vec<String>,
+        assets: Vec<Asset>,
+    },
+    /// Project `path`'s scenes in `dir` (`WatchFiles`, and each scene
+    /// command), or why one failed; `saved`: this answers a `SaveScene`.
+    Scenes {
+        path: String,
+        dir: PathBuf,
+        result: Result<Vec<Scene>, String>,
+        saved: bool,
     },
     /// The shell's reading of `folder` (as asked) for `OpenFolder`: the
     /// workspace as the shell loads it (repo root, projects, active project
@@ -416,6 +441,7 @@ pub enum Event {
         harness: Harness,
         /// This request's level (D39), else the project's.
         scope: Option<Scope>,
+        points: Vec<PointedAt>,
         /// The utterance it was said as, from a headset.
         voice: Option<Box<Utterance>>,
     },
@@ -437,6 +463,8 @@ pub enum Event {
         tree: String,
         state: EvidenceState,
     },
+    /// Comparison `id`'s games now stand so.
+    Compare { id: u64, state: CompareState },
     /// Run `run` of task `task`'s tool server asks to change the view
     /// (`POST /agent/view` with the run's secret) or, from its `review`,
     /// to report; answered with `ViewReply`.
@@ -498,6 +526,28 @@ pub enum Command {
         id: u64,
         dir: PathBuf,
         display: Display,
+        /// Replay to this scene, instead of opening on frame 0.
+        scene: Option<String>,
+    },
+    /// Keep session `session`'s moment as a scene of project `path`; answers
+    /// with `Event::Scenes`, as the next two do.
+    SaveScene {
+        session: u64,
+        debug_url: String,
+        path: String,
+        dir: PathBuf,
+        name: String,
+    },
+    RenameScene {
+        path: String,
+        dir: PathBuf,
+        id: String,
+        name: String,
+    },
+    DeleteScene {
+        path: String,
+        dir: PathBuf,
+        id: String,
     },
     /// Spawn `functor -d <dir> run vr --device-url <tunnel>`: the game on a
     /// paired headset, pushed through its tunnel, which is then the
@@ -537,8 +587,10 @@ pub enum Command {
         debug_url: String,
         from: u64,
     },
-    /// Read project `path`'s files in `dir`, answering with `Event::Files`.
-    ListFiles { path: String, dir: PathBuf },
+    /// Read project `path`'s files and assets in `dir`, answering with
+    /// `Event::Files` now and whenever they change, until the next
+    /// `WatchFiles`; its scenes too, once (`Event::Scenes`).
+    WatchFiles { path: String, dir: PathBuf },
     /// Read the folder `path` names as a workspace, answering with
     /// `Event::Opened` with the same `id`.
     OpenFolder { id: u64, path: String },
@@ -631,14 +683,29 @@ pub enum Command {
     /// Take task `task`'s path evidence (D38): its moment replayed under
     /// project `project`'s files (repo-relative, at `dir`) in `baseline` and
     /// in `tree`, answering with `Event::Evidence`. A later one for the task
-    /// replaces it.
+    /// replaces it. The captures take the size of `surface`, the game as the
+    /// user sees it now.
     TakeEvidence {
         task: u64,
         dir: PathBuf,
         project: String,
         baseline: String,
         tree: String,
+        surface: Option<[u32; 2]>,
     },
+    /// Play `task`'s change against its baseline in place of any other
+    /// comparison, reporting with `Event::Compare`. Fields as `TakeEvidence`'s.
+    StartCompare {
+        id: u64,
+        task: u64,
+        dir: PathBuf,
+        project: String,
+        baseline: String,
+        tree: String,
+        surface: Option<[u32; 2]>,
+    },
+    StopCompare,
+    Compare { call: CompareCall },
     /// Remove these evidence files (`EvidenceState::Shown`'s).
     DropEvidence { files: Vec<String> },
     /// The answer to the `Event::AgentView` being stepped, for its caller.
@@ -795,6 +862,33 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             let live = state.session.as_ref().is_some_and(|s| s.status.is_live());
             (!live && start(&mut state, &mut commands), true)
         }
+        Event::Client(
+            msg @ (ClientMsg::SaveScene
+            | ClientMsg::OpenScene { .. }
+            | ClientMsg::RenameScene { .. }
+            | ClientMsg::DeleteScene { .. }),
+        ) => (scenes::client(&mut state, msg, &mut commands), true),
+        Event::Scenes {
+            path,
+            dir,
+            result,
+            saved,
+        } => (scenes::listed(&mut state, &path, dir, result, saved), false),
+        Event::Client(ClientMsg::StartCompare { task }) => {
+            match compare::start(&mut state, task, &mut commands) {
+                Ok(()) => (true, true),
+                Err(reason) => (reject(&mut commands, reason), false),
+            }
+        }
+        Event::Client(ClientMsg::StopCompare) => (compare::end(&mut state, &mut commands), true),
+        // Input comes this way at pointer rate, so it is never answered.
+        Event::Client(ClientMsg::Compare { call }) => {
+            if state.compare.is_some() {
+                commands.push(Command::Compare { call });
+            }
+            return (state, commands);
+        }
+        Event::Compare { id, state: now } => (compare::report(&mut state, id, now), false),
         Event::Client(ClientMsg::StopSession) => (stop(&mut state, &mut commands), true),
         Event::Client(ClientMsg::SetHarness { harness }) => {
             (set_harness(&mut state, harness, &mut commands), true)
@@ -849,6 +943,12 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         }
         Event::Client(ClientMsg::WalkthroughStep { task, item, step }) => {
             match step_clicked(&mut state, task, item, step, &mut commands) {
+                Ok(changed) => (changed, false),
+                Err(reason) => (reject(&mut commands, reason), false),
+            }
+        }
+        Event::Client(ClientMsg::ShowCode { project, code }) => {
+            match code_clicked(&mut state, project, code, &mut commands) {
                 Ok(changed) => (changed, false),
                 Err(reason) => (reject(&mut commands, reason), false),
             }
@@ -1101,13 +1201,19 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         }
         // A listing for a project switched away from (or another
         // workspace's of the same path) is dropped.
-        Event::Files { path, dir, files } => {
+        Event::Files {
+            path,
+            dir,
+            files,
+            assets,
+        } => {
             let root = Path::new(&state.repo_root);
             if state.active.as_ref() != Some(&path) || project_dir(root, &path) != dir {
                 return (state, commands);
             }
-            let listed = state.files != files;
+            let listed = state.files != files || state.assets != assets;
             state.files = files;
+            state.assets = assets;
             // Tabs of files that are gone close; an empty listing is an
             // unreadable directory (a project has its functor.json), not that.
             let pruned = !state.files.is_empty() && prune(&mut state, &path, &mut commands);
@@ -1133,10 +1239,12 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             message,
             harness,
             scope,
+            points,
             voice: None,
         } => match id {
             Ok(id) => {
-                let made = new_task(&mut state, id, message, harness, scope, None, &mut commands);
+                let said = Said::typed(message, points);
+                let made = new_task(&mut state, id, said, harness, scope, &mut commands);
                 if made {
                     progress::typed(&mut state, id);
                 }
@@ -1147,14 +1255,18 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
                 false,
             ),
         },
-        Event::Client(ClientMsg::SendMessage { task, message }) => {
-            let sent = send_message(&mut state, task, message, &mut commands);
+        Event::Client(ClientMsg::SendMessage { task, message, points }) => {
+            let said = Said::typed(message, points);
+            let sent = send_message(&mut state, task, said, &mut commands);
             if sent {
                 progress::typed(&mut state, task);
             }
             (sent, false)
         }
         Event::Client(ClientMsg::StopTask { task }) => {
+            if let Some(t) = state.tasks.iter_mut().find(|t| t.id == task && t.run.is_some()) {
+                t.called_off = Some(t.transcript.len());
+            }
             (stop_task(&mut state, task, &mut commands), false)
         }
         Event::Client(ClientMsg::MoveQueued { task, to }) => {
@@ -1290,6 +1402,7 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
         }
     };
     let started = starts && start_ready(&mut state, &mut commands);
+    let settled = compare::settle(&mut state, &mut commands);
     voice::progress(&mut state, &mut commands);
     progress::refresh(&mut state);
     prune_highlight(&mut state);
@@ -1302,6 +1415,7 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
     let routes = route::routes(&state);
     let changed = changed
         || started
+        || settled
         || state.requests != requested
         || state.highlight != highlighted
         || state.activity != activity
@@ -1559,6 +1673,11 @@ fn opened(
         projects,
         active,
         files,
+        assets,
+        scenes,
+        // Ended with the session, and numbered on.
+        compare: _,
+        compare_seq: _,
         git,
         tracks_changes,
         tasks,
@@ -1626,6 +1745,8 @@ fn opened(
         projects,
         active,
         files,
+        assets,
+        scenes,
         git,
         tracks_changes,
         tasks,
@@ -1644,6 +1765,7 @@ fn opened(
         asked: BTreeMap::new(),
         ..std::mem::replace(state, AppState::none())
     };
+    watch_files(state, commands);
     remember_active(state, commands);
     // Speech waiting on the router was said to the old folder's game.
     for (u, _) in std::mem::take(&mut state.routing) {
@@ -1897,10 +2019,6 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
     if state.active.as_ref() == Some(&path) || !state.projects.iter().any(|p| p.path == path) {
         return false;
     }
-    commands.push(Command::ListFiles {
-        dir: project_dir(Path::new(&state.repo_root), &path),
-        path: path.clone(),
-    });
     let headset = headset_game(state).map(str::to_owned);
     state.headset_on_start = None;
     // A carry lasts while its project is open: back to its own placement.
@@ -1911,7 +2029,10 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
     }
     // Cleared, so the old project's files never show under the new name.
     state.files.clear();
+    state.assets.clear();
+    state.scenes = Scenes::default();
     state.active = Some(path);
+    watch_files(state, commands);
     remember_active(state, commands);
     carry_headset(state, headset);
     // The session follows the active project.
@@ -1920,6 +2041,16 @@ pub(crate) fn switch_active(state: &mut AppState, path: String, commands: &mut V
         start(state, commands);
     }
     true
+}
+
+/// Has the shell read the active project's files, now and as they change.
+fn watch_files(state: &AppState, commands: &mut Vec<Command>) {
+    if let Some(path) = &state.active {
+        commands.push(Command::WatchFiles {
+            path: path.clone(),
+            dir: project_dir(Path::new(&state.repo_root), path),
+        });
+    }
 }
 
 /// The headset the active project's game is placed on, if it is.
@@ -2023,7 +2154,8 @@ fn restart_live(state: &mut AppState, commands: &mut Vec<Command>) {
 /// Starts a session for the active project; false when there is none.
 /// Placed in a pane, its Game tab opens in the focused pane if it is not
 /// open: a live session in a pane always has its tab (see `layout_op`).
-fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+pub(crate) fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+    state.scenes.opening = None;
     let Some(path) = state.active.clone() else {
         return false;
     };
@@ -2047,7 +2179,12 @@ fn start(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
         mirror: None,
     });
     match Display::new(placement.session_mode(), state.no_gpu) {
-        Some(display) => commands.push(Command::StartSession { id, dir, display }),
+        Some(display) => commands.push(Command::StartSession {
+            id,
+            dir,
+            display,
+            scene: None,
+        }),
         None => {
             state.headset_waits = Some(id);
             start_headset(state, commands);
@@ -2104,7 +2241,8 @@ the game here."
 }
 
 /// Stops the session, killing a live child; false when already stopped.
-fn stop(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+pub(crate) fn stop(state: &mut AppState, commands: &mut Vec<Command>) -> bool {
+    state.scenes.opening = None;
     let Some(session) = &mut state.session else {
         return false;
     };
@@ -2182,7 +2320,8 @@ pub(crate) fn layout_op(state: &mut AppState, op: LayoutOp, commands: &mut Vec<C
         _ => {}
     }
     // The user placed it: no headset takes it on linking.
-    if matches!(op, LayoutOp::Place { .. } | LayoutOp::PlaceOnHeadset { .. }) {
+    let home = op == LayoutOp::Home && !before.game.placement.tabbed();
+    if home || matches!(op, LayoutOp::Place { .. } | LayoutOp::PlaceOnHeadset { .. }) {
         state.headset_on_start = None;
     }
     let restore = op == LayoutOp::Restore;
@@ -2463,20 +2602,52 @@ fn delete_task(state: &mut AppState, id: u64, commands: &mut Vec<Command>) -> bo
     true
 }
 
-/// Starts task `id` in the active project with `message` (reading `scope` of
+/// One message of the user's, on its way into a transcript.
+struct Said {
+    text: String,
+    spoken: Option<Spoken>,
+    points: Vec<PointedAt>,
+}
+
+impl Said {
+    fn typed(text: String, points: Vec<PointedAt>) -> Said {
+        Said {
+            text,
+            spoken: None,
+            points,
+        }
+    }
+
+    fn aloud(u: &Utterance) -> Said {
+        Said {
+            text: u.text.clone(),
+            spoken: Some(u.spoken.clone()),
+            points: Vec::new(),
+        }
+    }
+
+    fn item(self) -> Item {
+        Item::User {
+            text: self.text,
+            spoken: self.spoken,
+            points: self.points,
+        }
+    }
+}
+
+/// Starts task `id` in the active project with `said` (reading `scope` of
 /// the user's setup, else the project's level), or queues it while the
 /// project is busy ([`queue::holds`], D30); refused where nothing starts
 /// unasked.
 fn new_task(
     state: &mut AppState,
     id: u64,
-    message: String,
+    said: Said,
     harness: Harness,
     scope: Option<Scope>,
-    spoken: Option<Spoken>,
     commands: &mut Vec<Command>,
 ) -> bool {
-    match create_task(state, id, message, harness, scope, spoken, commands) {
+    match create_task(state, id, said, harness, scope, commands) {
         Ok(()) => true,
         Err(reason) => reject(commands, reason),
     }
@@ -2486,16 +2657,15 @@ fn new_task(
 fn create_task(
     state: &mut AppState,
     id: u64,
-    message: String,
+    said: Said,
     harness: Harness,
     scope: Option<Scope>,
-    spoken: Option<Spoken>,
     commands: &mut Vec<Command>,
 ) -> Result<(), String> {
     let Some(project) = state.active.clone() else {
         return Err("there is no project to start a task in".to_string());
     };
-    if message.trim().is_empty() {
+    if said.text.trim().is_empty() {
         return Err("the message is empty".to_string());
     }
     let wait = queue::holds(&state.tasks, state.tracks_changes, &project);
@@ -2504,7 +2674,7 @@ fn create_task(
     }
     // A typed task is its page's; a spoken one is shown by each page unless
     // that would switch under its user (`routes`).
-    if spoken.is_none() {
+    if said.spoken.is_none() {
         state.current_task.insert(project.clone(), Some(id));
     }
     asked(state, id);
@@ -2512,12 +2682,13 @@ fn create_task(
     let mut task = Task {
         id,
         project,
-        title: title(&message),
+        title: title(&said.text),
         status: TaskStatus::Queued,
         harness,
         scope: scope.unwrap_or_default().for_harness(harness),
         model: None,
         session_id: None,
+        called_off: None,
         run: None,
         queued: Some(queue::last_place(&state.tasks)),
         baseline: None,
@@ -2530,10 +2701,7 @@ fn create_task(
         created_at: stamp(state.now),
         updated_at: None,
         voice: None,
-        transcript: vec![Item::User {
-            text: message,
-            spoken,
-        }],
+        transcript: vec![said.item()],
     };
     if wait.is_some() {
         commands.push(save(Path::new(&state.repo_root), &task));
@@ -2552,7 +2720,7 @@ fn create_task(
 fn send_message(
     state: &mut AppState,
     id: u64,
-    message: String,
+    said: Said,
     commands: &mut Vec<Command>,
 ) -> bool {
     let root = PathBuf::from(&state.repo_root);
@@ -2561,15 +2729,12 @@ fn send_message(
         commands.push(Command::Reply(no_task(id)));
         return false;
     };
-    if message.trim().is_empty() {
+    if said.text.trim().is_empty() {
         return reject(commands, "the message is empty".to_string());
     }
     if task.queued.is_some() {
         // Sent with the rest when its turn comes (D30).
-        task.transcript.push(Item::User {
-            text: message,
-            spoken: None,
-        });
+        task.transcript.push(said.item());
         task.updated_at = now.or(task.updated_at);
         commands.push(save(&root, task));
         broadcast_items(commands, task, vec![task.transcript.len() - 1]);
@@ -2577,15 +2742,15 @@ fn send_message(
         return true;
     }
     if task.run.is_some() {
-        steer(state, id, message, None, commands);
+        steer(state, id, said, commands);
         return true;
     }
     let project = task.project.clone();
-    if let Err(reason) = can_run(state, &project, &message) {
+    if let Err(reason) = can_run(state, &project, &said.text) {
         return reject(commands, reason);
     }
     asked(state, id);
-    say(state, id, message, None);
+    say(state, id, said);
     start_run(state, id, commands);
     true
 }
@@ -2625,20 +2790,17 @@ fn asked(state: &mut AppState, id: u64) {
     state.agent_switch = None;
 }
 
-/// Adds the user's `message` to task `id`'s transcript.
-fn say(state: &mut AppState, id: u64, message: String, spoken: Option<Spoken>) {
+/// Adds what the user `said` to task `id`'s transcript.
+fn say(state: &mut AppState, id: u64, said: Said) {
     let task = state
         .tasks
         .iter_mut()
         .find(|t| t.id == id)
         .expect("a known task");
-    task.transcript.push(Item::User {
-        text: message,
-        spoken,
-    });
+    task.transcript.push(said.item());
 }
 
-/// Steers running task `id` with `message` (D29): the agent CLIs take no
+/// Steers running task `id` with what the user `said` (D29): the agent CLIs take no
 /// input mid-run, so its run stops and the same conversation resumes with
 /// it. The task keeps its baseline, so the change accumulates. A run cut
 /// before its agent started ends with no `Stopped`: its messages go again
@@ -2646,8 +2808,7 @@ fn say(state: &mut AppState, id: u64, message: String, spoken: Option<Spoken>) {
 fn steer(
     state: &mut AppState,
     id: u64,
-    message: String,
-    spoken: Option<Spoken>,
+    said: Said,
     commands: &mut Vec<Command>,
 ) {
     let task = state.tasks.iter_mut().find(|t| t.id == id).expect("running");
@@ -2664,7 +2825,7 @@ fn steer(
         }
     }
     asked(state, id);
-    say(state, id, message, spoken);
+    say(state, id, said);
     start_run(state, id, commands);
 }
 
@@ -2771,7 +2932,7 @@ fn start_run(state: &mut AppState, id: u64, commands: &mut Vec<Command>) {
         dir: project_dir(&root, &task.project),
         repo_root: root.clone(),
         message: prompt,
-        resume: task.session_id.clone(),
+        resume: task.resumable().map(str::to_string),
         functor_repo: state.functor_repo.as_ref().map(PathBuf::from),
         snapshot: tracks && task.baseline.is_none(),
         baseline: task.baseline.clone().filter(|_| tracks),
@@ -2921,7 +3082,7 @@ fn routed(
 fn land(state: &mut AppState, mut u: Utterance, place: Place, commands: &mut Vec<Command>) -> bool {
     match place {
         Place::Steer(id) => {
-            steer(state, id, u.text.clone(), Some(u.spoken.clone()), commands);
+            steer(state, id, Said::aloud(&u), commands);
             let run = state.tasks.iter().find(|t| t.id == id).and_then(|t| t.run.as_ref());
             let landed = Landed::Steered {
                 run: run.expect("steered").id,
@@ -2934,10 +3095,7 @@ fn land(state: &mut AppState, mut u: Utterance, place: Place, commands: &mut Vec
         Place::Add(id) => {
             let now = stamp(state.now);
             let task = state.tasks.iter_mut().find(|t| t.id == id).expect("offered");
-            task.transcript.push(Item::User {
-                text: u.text.clone(),
-                spoken: Some(u.spoken.clone()),
-            });
+            task.transcript.push(Said::aloud(&u).item());
             task.updated_at = now.or(task.updated_at);
             asked(state, id);
             time_utterance(state, id, &u);
@@ -3063,6 +3221,7 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
     let Item::User {
         text,
         spoken: Some(spoken),
+        ..
     } = task.transcript[open.item].clone()
     else {
         return reject(commands, "that message was not said aloud".to_string());
@@ -3087,7 +3246,7 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
                 task: t.id,
                 items: t.transcript.clone(),
             }));
-            say(state, open.task, RESUMED.to_string(), None);
+            say(state, open.task, Said::typed(RESUMED.to_string(), Vec::new()));
             start_run(state, open.task, commands);
         }
         Landed::Steered { .. } => {
@@ -3101,7 +3260,7 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
                 s.route = Some(line);
             }
             broadcast_items(commands, t, vec![open.item]);
-            say(state, open.task, RETRACTED.to_string(), None);
+            say(state, open.task, Said::typed(RETRACTED.to_string(), Vec::new()));
             start_run(state, open.task, commands);
         }
         Landed::Queued => {
@@ -3162,14 +3321,13 @@ fn voice_task(
         (_, Route::Nowhere(reason)) if u.by != By::You => Err(reason),
         // Chosen as a new task by the rule, which would steer it now.
         (_, Route::Steer(id)) if u.by == By::Rule => {
-            steer(state, id, u.text.clone(), Some(u.spoken.clone()), commands);
+            steer(state, id, Said::aloud(&u), commands);
             let run = state.tasks.iter().find(|t| t.id == id).and_then(|t| t.run.as_ref());
             Ok((id, Landed::Steered { run: run.expect("steered").id }))
         }
         (Ok(id), _) => {
-            let spoken = Some(u.spoken.clone());
             // The project's level (D39).
-            create_task(state, id, u.text.clone(), harness, None, spoken, commands).map(|()| {
+            create_task(state, id, Said::aloud(&u), harness, None, commands).map(|()| {
                 let t = state.tasks.iter_mut().find(|t| t.id == id).expect("created");
                 if let Some(title) = &u.title {
                     t.title = title.clone();
@@ -3357,9 +3515,15 @@ fn on_change(
 /// asking the shell for the captures when they are due.
 fn refresh_evidence(state: &mut AppState, id: u64, commands: &mut Vec<Command>) -> bool {
     let root = PathBuf::from(&state.repo_root);
+    let surface = match state.session.as_ref().map(|s| &s.status) {
+        Some(SessionStatus::Running { surface, .. }) => *surface,
+        _ => None,
+    };
     let Some(task) = state.tasks.iter_mut().find(|t| t.id == id) else {
         return false;
     };
+    // The session is the active project's.
+    let surface = surface.filter(|_| state.active.as_ref() == Some(&task.project));
     let evidence::Next::Set { evidence, take } = evidence::next(task) else {
         return false;
     };
@@ -3370,6 +3534,7 @@ fn refresh_evidence(state: &mut AppState, id: u64, commands: &mut Vec<Command>) 
             project: task.project.clone(),
             baseline: baseline.clone(),
             tree: e.tree.clone(),
+            surface,
         });
     }
     drop_files(std::mem::replace(&mut task.evidence, evidence), commands);
@@ -3801,6 +3966,12 @@ fn on_session(
                 _ => false,
             };
         }
+        (SessionEvent::SceneReached(result), _) => {
+            // Already over if the game ended on the way.
+            if state.scenes.opening.take().is_some() {
+                state.scenes.error = result.err();
+            }
+        }
         (SessionEvent::InputLog(result), SessionStatus::Running { timeline, .. }) => {
             timeline.reading = false;
             if let Ok(page) = result {
@@ -3812,6 +3983,7 @@ fn on_session(
         (SessionEvent::Exited { reason }, SessionStatus::Running { .. }) => {
             session.status = SessionStatus::Exited { reason };
             session.pid = None;
+            state.scenes.opening = None;
         }
         (
             SessionEvent::Exited { reason } | SessionEvent::StartFailed { reason },
@@ -3819,6 +3991,7 @@ fn on_session(
         ) => {
             session.status = SessionStatus::Failed { reason };
             session.pid = None;
+            state.scenes.opening = None;
         }
         // A fix to a game that failed to load starts it again (D37).
         (SessionEvent::SourceChanged, SessionStatus::Failed { .. }) => {
@@ -3866,7 +4039,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn with_session(id: u64, pid: Option<u32>, status: SessionStatus) -> AppState {
+    pub(crate) fn with_session(id: u64, pid: Option<u32>, status: SessionStatus) -> AppState {
         AppState {
             session: Some(Session {
                 id,
@@ -3938,6 +4111,7 @@ pub(crate) mod tests {
             id,
             dir: PathBuf::from(format!("/repo/{project}")),
             display,
+            scene: None,
         }
     }
 
@@ -3947,7 +4121,7 @@ pub(crate) mod tests {
         Event::Client(msg)
     }
 
-    fn session(id: u64, event: SessionEvent) -> Event {
+    pub(crate) fn session(id: u64, event: SessionEvent) -> Event {
         Event::Session { id, event }
     }
 
@@ -3973,7 +4147,7 @@ pub(crate) mod tests {
     }
 
     fn list_b() -> Command {
-        Command::ListFiles {
+        Command::WatchFiles {
             path: "examples/b".to_string(),
             dir: PathBuf::from("/repo/examples/b"),
         }
@@ -4003,6 +4177,7 @@ pub(crate) mod tests {
             path: path.to_string(),
             dir: PathBuf::from(format!("/repo/{path}")),
             files: files.iter().map(|f| f.to_string()).collect(),
+            assets: Vec::new(),
         }
     }
 
@@ -4036,7 +4211,24 @@ pub(crate) mod tests {
         assert_eq!(commands, vec![broadcast(&next)]);
         // The same listing again changes nothing.
         let (again, commands) = update(next.clone(), files("examples/b", &["b.fun"]));
-        assert_eq!((again, commands), (next, vec![]));
+        assert_eq!((again, commands), (next.clone(), vec![]));
+        // Assets changing alone is news.
+        let asset = Asset {
+            name: "xbot".into(),
+            kind: crate::assets::AssetKind::Model,
+            locator: "Xbot.glb".into(),
+        };
+        let imported = Event::Files {
+            path: "examples/b".into(),
+            dir: PathBuf::from("/repo/examples/b"),
+            files: vec!["b.fun".into()],
+            assets: vec![asset.clone()],
+        };
+        let (next, commands) = update(next, imported);
+        assert_eq!(next.assets, [asset]);
+        assert_eq!(commands, vec![broadcast(&next)]);
+        // The next project starts with none of them.
+        assert!(update(next, switch("examples/a")).0.assets.is_empty());
     }
 
     #[test]
@@ -4749,6 +4941,7 @@ pub(crate) mod tests {
                 active: 0,
             })),
             focus: Some(1),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -4908,6 +5101,7 @@ pub(crate) mod tests {
             id: Ok(id),
             message: message.to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         }
@@ -4917,6 +5111,7 @@ pub(crate) mod tests {
         client(ClientMsg::SendMessage {
             task,
             message: message.to_string(),
+            points: Vec::new(),
         })
     }
 
@@ -4941,6 +5136,10 @@ pub(crate) mod tests {
             session: Some(session.to_string()),
             model: Some("claude-model".to_string()),
         }
+    }
+
+    fn said_text(text: &str) -> AgentEvent {
+        AgentEvent::Text { text: text.to_string() }
     }
 
     pub(crate) fn finished() -> AgentEvent {
@@ -4997,6 +5196,7 @@ pub(crate) mod tests {
         let user = Item::User {
             text: "  What is the count?\nAnd why?".to_string(),
             spoken: None,
+            points: Vec::new(),
         };
         assert_eq!(t.transcript, std::slice::from_ref(&user));
         assert_eq!(
@@ -5164,6 +5364,7 @@ pub(crate) mod tests {
             message: "hi".into(),
             harness,
             scope,
+            points: Vec::new(),
             voice: None,
         };
         // The project's default, saved; setting it again changes nothing.
@@ -5430,6 +5631,25 @@ pub(crate) mod tests {
     fn a_busy_project_steers_its_run_and_queues_new_tasks() {
         let (s, _) = update(state(), new_task("first"));
         let (s, _) = update(s, agent(1, 0, started("sess-1")));
+        // Before the agent has answered, there is no conversation to resume:
+        // the next run starts fresh, told both messages.
+        let (early, commands) = update(s.clone(), send(1, "red"));
+        let run = spec(&commands);
+        assert_eq!(run.resume, None);
+        assert_eq!(run.message, format!("first\n\n{}\n\nred", queue::LATER));
+        // Stopped by the user instead, the request no longer stands.
+        let (stopped, _) = update(s.clone(), client(ClientMsg::StopTask { task: 1 }));
+        let sent = spec(&update(stopped, send(1, "what is there?")).1).message.clone();
+        assert!(sent.starts_with(&format!("first\n\n{}", queue::CALLED_OFF)), "{sent}");
+        assert!(sent.ends_with("\n\nwhat is there?"), "{sent}");
+        // Nor after a resume that failed before it answered.
+        let failed = AgentEvent::Finished { ok: false, summary: None };
+        let usage = AgentEvent::Usage { input: 0, output: 0 };
+        let (early, _) = update(early, agent(1, 2, usage));
+        let (early, _) = update(early, agent(1, 2, failed));
+        let (early, _) = update(early, ended(1, 2));
+        assert_eq!(spec(&update(early, send(1, "again")).1).resume, None);
+        let (s, _) = update(s, agent(1, 0, said_text("On it")));
         let (s, commands) = update(s, send(1, "more"));
         let stop = commands
             .iter()
@@ -5441,9 +5661,9 @@ pub(crate) mod tests {
         let run = spec(&commands);
         assert_eq!(
             (run.run, run.message.as_str(), run.resume.as_deref()),
-            (2, "more", Some("sess-1"))
+            (3, "more", Some("sess-1"))
         );
-        assert_eq!(task(&s, 1).transcript[1], Item::Stopped);
+        assert_eq!(task(&s, 1).transcript[2], Item::Stopped);
 
         let (s, commands) = update(s, nth_task(2, "second"));
         assert!(!commands.iter().any(|c| matches!(c, Command::StartRun(_))));
@@ -5465,6 +5685,7 @@ pub(crate) mod tests {
             message: "third".to_string(),
             harness: Harness::Claude,
             scope: Some(crate::tasks::Scope::Isolated),
+            points: Vec::new(),
             voice: None,
         };
         let (s, commands) = update(s, isolated);
@@ -5477,8 +5698,8 @@ pub(crate) mod tests {
         assert_eq!(commands.len(), 3, "{commands:?}");
         assert_eq!(task(&s, 3).transcript.len(), 2);
         // The next one starts as the run ends; a follow-up on the first waits.
-        let (s, _) = update(s, agent(1, 2, finished()));
-        let (done, _) = update(s.clone(), ended(1, 2));
+        let (s, _) = update(s, agent(1, 3, finished()));
+        let (done, _) = update(s.clone(), ended(1, 3));
         assert!(task(&done, 2).run.is_some());
         let (_, commands) = update(done, send(1, "again"));
         assert_eq!(
@@ -5777,6 +5998,7 @@ pub(crate) mod tests {
         cut.transcript.push(Item::User {
             text: "more".to_string(),
             spoken: None,
+            points: Vec::new(),
         });
         cut.run = Some(Run {
             id: 3,
@@ -5808,6 +6030,7 @@ pub(crate) mod tests {
             id: Err("disk full".to_string()),
             message: "hi".to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         };
@@ -5818,6 +6041,7 @@ pub(crate) mod tests {
             message: "hi".to_string(),
             harness: Harness::Claude,
             scope: Default::default(),
+            points: Vec::new(),
         });
         let (next, commands) = update(state(), bare);
         assert_eq!(next, state());
@@ -5926,6 +6150,7 @@ pub(crate) mod tests {
                 message: "hi".to_string(),
                 harness: Harness::Codex,
                 scope: Default::default(),
+                points: Vec::new(),
             }
         );
         let json = serde_json::to_value(ServerMsg::Item {
@@ -6254,7 +6479,7 @@ pub(crate) mod tests {
     }
 
     /// Task 1's first run, through its baseline, a change and its end.
-    fn reviewed(with: Change) -> AppState {
+    pub(crate) fn reviewed(with: Change) -> AppState {
         let (s, commands) = update(tracked(), new_task("Make it spin"));
         assert!(spec(&commands).snapshot);
         let (s, _) = update(s, baseline(1, 0, "tree-1"));
@@ -6508,6 +6733,7 @@ pub(crate) mod tests {
             id: Ok(1),
             message: "Make it spin".into(),
             harness: Harness::Codex,
+            points: Vec::new(),
             voice: None,
             scope: Default::default(),
         };
@@ -6657,6 +6883,7 @@ pub(crate) mod tests {
                 project: "examples/a".to_string(),
                 baseline: "tree-1".to_string(),
                 tree: "now-2".to_string(),
+                surface: None,
             }]
         );
         assert_eq!(
@@ -6680,10 +6907,31 @@ pub(crate) mod tests {
             .iter()
             .any(|c| matches!(c, Command::SaveTask { .. })));
 
-        // A new measurement takes them again; the old captures go.
+        // A new measurement takes them again, at the running game's size; the
+        // old captures go.
+        let s = AppState {
+            session: with_session(1, Some(9), running(Some(3))).session,
+            ..s
+        };
         let (s, commands) = update(s, change(1, "tree-1", one_file(5)));
-        assert_eq!(takes(&commands).len(), 1);
+        assert!(matches!(
+            takes(&commands)[..],
+            [Command::TakeEvidence {
+                surface: Some(SURFACE),
+                ..
+            }]
+        ));
         assert_eq!(drops(&commands), [["a-before.png", "a-after.png"]]);
+        // Not another project's game's.
+        let elsewhere = AppState {
+            active: Some("examples/b".to_string()),
+            ..s.clone()
+        };
+        let (_, commands) = update(elsewhere, change(1, "tree-1", one_file(6)));
+        assert!(matches!(
+            takes(&commands)[..],
+            [Command::TakeEvidence { surface: None, .. }]
+        ));
         let (s, _) = update(s, taken("now-5", captures("b")));
 
         // Keeping ends the review: the moment and the captures go.
@@ -7179,6 +7427,7 @@ pub(crate) mod tests {
                 )),
             }),
             focus: Some(2),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -7187,6 +7436,7 @@ pub(crate) mod tests {
         let theirs = Layout {
             root: Some(pane(1, vec![file("b.fun")])),
             focus: Some(1),
+            home: false,
             game: Default::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -7211,6 +7461,7 @@ pub(crate) mod tests {
             Layout {
                 root: None,
                 focus: None,
+                home: false,
                 game: Default::default(),
                 agent: Default::default(),
                 windows: Vec::new(),
@@ -7468,6 +7719,10 @@ pub(crate) mod tests {
             vec![
                 Command::StopSession { id: 1 },
                 Command::UseWorkspace { id: 0 },
+                Command::WatchFiles {
+                    path: ".".into(),
+                    dir: PathBuf::from("/other"),
+                },
                 Command::SaveRecents {
                     recents: expected.recents.clone()
                 },
@@ -7483,6 +7738,7 @@ pub(crate) mod tests {
                 id: 2,
                 dir: PathBuf::from("/other"),
                 display: Display::Headless,
+                scene: None,
             }
         );
     }
@@ -7659,6 +7915,7 @@ pub(crate) mod tests {
             path: "examples/a".into(),
             dir: PathBuf::from("/old/examples/a"),
             files: vec!["x.fun".into()],
+            assets: Vec::new(),
         };
         let (next, commands) = update(state(), stale);
         assert_eq!(next, state());
@@ -7813,6 +8070,7 @@ pub(crate) mod tests {
             id: 1,
             dir: PathBuf::from("/games/Space-Race"),
             display: Display::Hidden,
+            scene: None,
         }));
         // The task waits for the game, so the agent's tools attach to it.
         let reserve = Command::ReserveTask {
@@ -8202,6 +8460,15 @@ pub(crate) mod tests {
         let (placed, commands) = update(placed, link(0, true));
         assert_eq!(placed.layouts["examples/a"].game.placement, Placement::Mini);
         assert!(!commands.iter().any(|c| matches!(c, Command::StartHeadset { .. })));
+        // Brought back from its own window with Back to game.
+        let mut away = start();
+        let mut window = Layout::initial();
+        let own = LayoutOp::Place { placement: Placement::Window };
+        window.apply(own, |_| Ok(())).unwrap();
+        away.layouts.insert("examples/a".into(), window);
+        let (home, _) = update(away, client(ClientMsg::Layout { op: LayoutOp::Home }));
+        let (home, _) = update(home, link(0, true));
+        assert_eq!(headset_game(&home), None);
 
         let other = AppState {
             active: Some("examples/b".into()),
@@ -8529,7 +8796,7 @@ pub(crate) mod tests {
             "heard 0.0 s · transcribed 1.0 s · agent started 3.0 s · first reply 4.0 s · done 16.0 s"
         );
         // A typed follow-up's run is not the spoken one's: nothing changes.
-        let typed = client(ClientMsg::SendMessage { task: 4, message: "more".into() });
+        let typed = client(ClientMsg::SendMessage { task: 4, message: "more".into(), points: Vec::new() });
         let (s, _) = update(at(21_000, s), typed);
         let (s, commands) = update(at(30_000, s), ended(4, 2));
         assert_eq!(logged(&commands), 0);
@@ -8600,6 +8867,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             voice,
             scope: Default::default(),
+            points: Vec::new(),
         };
         update(s, reserved).0
     }
@@ -8631,6 +8899,7 @@ pub(crate) mod tests {
             id: Ok(9),
             message: message.clone(),
             harness: *harness,
+            points: Vec::new(),
             voice: Some(u.clone()),
             scope: Default::default(),
         };
@@ -8640,6 +8909,7 @@ pub(crate) mod tests {
             [Item::User {
                 text: "make it red".to_string(),
                 spoken: Some(Spoken { route: Some("Started a new task".into()), ..spoken() }),
+                points: Vec::new(),
             }]
         );
         let run = spec(&commands);
@@ -8715,6 +8985,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             voice,
             scope: Default::default(),
+            points: Vec::new(),
         };
         let (s, _) = stepped(s, 2_100, reserved);
         let r = &s.requests[0];
@@ -8902,6 +9173,7 @@ pub(crate) mod tests {
         assert_eq!(task(&fresh, 3).run.as_ref().map(|r| r.id), Some(1));
         assert!(commands.contains(&Command::StopRun { task: 3, run: 0 }));
         let (s, _) = update(s, agent(3, 0, started("sess-1")));
+        let (s, _) = update(s, agent(3, 0, said_text("On it")));
         // Steered, then steered again before that run's agent started.
         let (quick, _) = update(s.clone(), said("red", 8));
         let (_, commands) = update(quick, said("and round", 9));
@@ -8921,12 +9193,13 @@ pub(crate) mod tests {
         assert_eq!(spec(&commands).resume.as_deref(), Some("sess-1"));
         assert_eq!(stages(&commands), [(6, Stage::Working)]);
         let t = task(&s, 3);
-        assert_eq!(t.transcript[1], Item::Stopped);
+        assert_eq!(t.transcript[2], Item::Stopped);
         assert_eq!(
-            t.transcript[2],
+            t.transcript[3],
             Item::User {
                 text: "bigger".to_string(),
                 spoken: Some(Spoken { route: Some("Steered “make a ball”".into()), ..spoken() }),
+                points: Vec::new(),
             }
         );
 
@@ -8969,6 +9242,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             scope: None,
             voice,
+            points: Vec::new(),
         };
         update(s, event)
     }
@@ -9062,7 +9336,7 @@ pub(crate) mod tests {
     /// it can no longer move.
     #[test]
     fn a_decision_moves_while_it_can_be_undone() {
-        let (s, _) = update(routing(), said("bigger", 5));
+        let (s, _) = update(update(routing(), agent(3, 0, said_text("On it"))).0, said("bigger", 5));
         let (s, commands) = answered(s, 5, Ok(Choice::Steer { task: 3 }));
         assert_eq!(spec(&commands).task, 3);
         let id = s.routes[0].id;
@@ -9076,22 +9350,28 @@ pub(crate) mod tests {
             to: Destination::New,
         });
         let (cut, commands) = update(s.clone(), early);
-        assert!(commands.contains(&Command::StopRun { task: 3, run: 2 }));
-        assert_eq!(task(&cut, 3).transcript.len(), 4);
-        assert_eq!(task(&cut, 3).run.as_ref().map(|r| r.id), Some(3), "not the cut run's id");
+        assert!(commands.contains(&Command::StopRun { task: 3, run: 3 }));
+        assert_eq!(task(&cut, 3).transcript.len(), 5);
+        assert_eq!(task(&cut, 3).run.as_ref().map(|r| r.id), Some(4), "not the cut run's id");
         assert_eq!(spec(&commands).message, RESUMED);
         assert_eq!(stages(&commands), []);
-        let (s, _) = update(s, agent(3, 2, started("sess-1")));
+        let (s, _) = update(s, agent(3, 3, started("sess-1")));
 
         let to_new = client(ClientMsg::MoveUtterance {
             id,
             to: Destination::New,
         });
         let (moved, commands) = update(s.clone(), to_new.clone());
-        assert!(commands.contains(&Command::StopRun { task: 3, run: 2 }));
+        assert!(commands.contains(&Command::StopRun { task: 3, run: 3 }));
+        // The agent had not answered it, so it never heard it.
+        let run = spec(&commands);
+        assert_eq!((run.message.as_str(), run.resume.as_deref()), (RESUMED, Some("sess-1")));
+        // Once it has, it is told to ignore it.
+        let (heard, _) = update(s.clone(), agent(3, 3, said_text("Bigger it is")));
+        let (_, commands) = update(heard, to_new.clone());
         let run = spec(&commands);
         assert_eq!((run.message.as_str(), run.resume.as_deref()), (RETRACTED, Some("sess-1")));
-        assert_eq!(route_of(&moved, 3, 2).as_deref(), Some("Moved to a new task."));
+        assert_eq!(route_of(&moved, 3, 3).as_deref(), Some("Moved to a new task."));
         let (moved, commands) = reserved(moved, commands, 7);
         assert_eq!(task(&moved, 7).status, TaskStatus::Queued);
         assert_eq!(
@@ -9115,11 +9395,11 @@ pub(crate) mod tests {
         let mut tracked_s = s.clone();
         tracked_s.tracks_changes = true;
         let (moved, _) = update(tracked_s, to_new.clone());
-        assert!(route_of(&moved, 3, 2).unwrap().ends_with("stays in this task’s change."));
+        assert!(route_of(&moved, 3, 3).unwrap().ends_with("stays in this task’s change."));
 
         // The steered run ended: closed.
-        let (s, _) = update(s, agent(3, 2, finished()));
-        let (s, _) = update(s, ended(3, 2));
+        let (s, _) = update(s, agent(3, 3, finished()));
+        let (s, _) = update(s, ended(3, 3));
         assert!(s.routes.is_empty());
         let (_, commands) = update(s, to_new);
         assert_eq!(commands, rejected("that message can no longer be moved"));
@@ -9172,6 +9452,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             scope: None,
             voice,
+            points: Vec::new(),
         };
         let (s, commands) = update(s, reserved);
         assert_eq!(s.tasks.len(), 1);
@@ -9229,11 +9510,17 @@ pub(crate) mod tests {
         assert_eq!(stages(&commands), [(1, Stage::Failed("boom".to_string()))]);
 
         let stop = client(ClientMsg::StopTask { task: 4 });
-        let (_, commands) = update(voice_task_running(), stop);
+        let (s, commands) = update(voice_task_running(), stop);
         assert_eq!(
             stages(&commands),
             [(1, Stage::Failed("stopped".to_string()))]
         );
+        // The chat says the user stopped it, as for a typed one.
+        assert_eq!(s.requests[0].outcome, Some(crate::progress::Outcome::Stopped));
+        let (s, _) = update(state(), new_task("typed"));
+        let (s, _) = update(s, agent(1, 0, started("sess-1")));
+        let (s, _) = update(s, client(ClientMsg::StopTask { task: 1 }));
+        assert_eq!(s.requests[0].outcome, Some(crate::progress::Outcome::Stopped));
 
         let (s, _) = update(voice_task_running(), agent(4, 0, finished()));
         let (s, commands) = update(AppState { clock: 1_000, ..s }, ended(4, 0));
@@ -9442,6 +9729,7 @@ pub(crate) mod tests {
             harness: Harness::Claude,
             scope: None,
             voice,
+            points: Vec::new(),
         };
         let (s, commands) = update(s, reserved);
         assert_eq!(task(&s, 5).status, TaskStatus::Queued);

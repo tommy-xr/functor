@@ -69,10 +69,12 @@ async function conversation(browser, width, height) {
 
     // The empty state: what the agent will see, the inert attach and mic, the agent picker.
     await expect(heading).toHaveText("New task");
-    await expect(log).toContainText("Ask the agent for a change");
+    // Over the game there is no conversation to show yet; in one column, the way to start one.
+    if (width > 760) await expect(log).toHaveCount(0);
+    else await expect(log).toContainText("Ask the agent for a change");
     // The game opens on its own (D37), so the agent sees it running.
-    await expect(dock.getByRole("list", { name: "What the agent will see" }).getByRole("listitem")).toHaveText(
-      ["examples/counter", FUNCTOR ? "Game running" : /Game running|No game running/, "Game tab"],
+    await expect(dock.locator(".chips > li")).toHaveText(
+      ["examples/counter", FUNCTOR ? "Game running" : /Game running|No game running/, "Game"],
       { timeout: 60_000 },
     );
     await expect(send).toBeDisabled();
@@ -139,12 +141,12 @@ async function conversation(browser, width, height) {
     await expect(log.getByTestId("step")).toHaveCount(5);
     await stop.click();
     await expect(results).toHaveText(["Done", "Done", "Stopped"]);
-    await expect(badge).toHaveText("Waiting on you");
+    await expect(badge).toHaveText("Waiting for you");
     await idle();
 
     // Cards open or focus a view beside the game, and the composer keeps the keyboard.
     await input.fill("half-typed");
-    await log.getByRole("button", { name: "View diff" }).first().click();
+    await log.getByRole("button", { name: "Show code" }).first().click();
     const changes = page.getByRole("tab", { name: /^Changes · / });
     await expect(changes).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".pane-box")).toHaveCount(2);
@@ -174,12 +176,18 @@ async function conversation(browser, width, height) {
     if (SHOTS) await shot(page, `chat-${width}`);
 
     // A restarted server: connection lines, and the transcript fetched again.
+    expect(errors, "console errors").toEqual([]);
+    // Beside them, the game may say it started.
+    const connection = log.locator(".conn-line").filter({ hasText: /connect/i });
     await stopServer(server);
-    await expect(log.locator(".conn-line")).toHaveText(["Connection lost, reconnecting…"]);
+    await expect(connection).toHaveText(["Connection lost, reconnecting…"]);
     server = await startServer(server.port, { dir: PROJECT, fakeAgent: CHAT, home: server.home, token: server.token });
-    await expect(log.locator(".conn-line")).toHaveText(["Connection lost, reconnecting…", "Reconnected"], {
+    await expect(connection).toHaveText(["Connection lost, reconnecting…", "Reconnected"], {
       timeout: 15_000,
     });
+    // The page's refused tries meanwhile are no error.
+    const refused = (e) => /ERR_CONNECTION_REFUSED|WebSocket connection to/.test(e);
+    errors.splice(0, errors.length, ...errors.filter((e) => !refused(e)));
     await expect(results).toHaveCount(4);
 
     // A new task, then switching between the two from the recent list.
@@ -232,7 +240,7 @@ async function failure(browser) {
     if (FUNCTOR) {
       // Opened, the game is running (D37); stopping and starting it say so.
       const lines = dock.locator(".conn-line");
-      await expect(dock.getByRole("listitem").filter({ hasText: "Game running" })).toHaveCount(1, { timeout: 60_000 });
+      await expect(dock.locator(".chips > li").filter({ hasText: "Game running" })).toHaveCount(1, { timeout: 60_000 });
       await page.getByRole("button", { name: "Stop game" }).click();
       await expect(lines.last()).toHaveText("Game session stopped");
       await page.getByRole("button", { name: "Start game" }).click();

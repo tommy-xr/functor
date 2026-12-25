@@ -409,6 +409,12 @@ export type InputLog = {
  */
 generation: number, 
 /**
+ * For each of the latest generations, newest last: the last step it
+ * shares with the generation before it (0: none; v63). A client that kept
+ * older steps drops those past the lowest since its last read.
+ */
+branches: Array<number>, 
+/**
  * Oldest and newest retained steps; 0 and 0 when none are.
  */
 oldest: number, newest: number, steps: Array<InputLogStep>, };
@@ -703,6 +709,62 @@ camera?: SensorStreamState, };
  * Who paused the clock (v52).
  */
 export type PausedBy = "agent" | "user" | "start" | "invariant";
+
+/**
+ * `POST /pick`'s answer.
+ */
+export type Pick = { 
+/**
+ * The state frame it was read in, as `GET /state` numbers `frame`.
+ */
+frame: number, 
+/**
+ * `None` where nothing wrote depth: sky, 2D, a translucent surface. A
+ * controller hits geometry, translucent or not.
+ */
+hit: PickHit | null, 
+/**
+ * The `.fun` code that drew it, for a controller or where asked for:
+ * [`crate::source_pick::pick_json`]. Its `error` says why there is none.
+ */
+source?: unknown, };
+
+/**
+ * What to point with, sent through `POST /pick`: a point where there is one
+ * picture, or a controller.
+ */
+export type PickCommand = PickPoint | PickHand;
+
+/**
+ * Along a controller's aim (real, emulated or injected): the latest sample, which can be newer
+ * than the last step's `sampledInput`.
+ */
+export type PickHand = { hand: HapticHand, };
+
+/**
+ * The surface drawn at a picked point, in world space.
+ */
+export type PickHit = { position: [number, number, number], 
+/**
+ * Unit, facing the viewer. `None` when no neighbouring pixel shows a
+ * surface, and for a controller.
+ */
+normal: [number, number, number] | null, 
+/**
+ * From the view's eye, or the controller.
+ */
+distance: number, };
+
+/**
+ * A point of the rendered picture: 0..1 from its top left, so a scaled
+ * `/stream` or `/capture` needs no pixel sizes.
+ */
+export type PickPoint = { x: number, y: number, 
+/**
+ * Also find the code that drew it ([`Pick::source`], v66): runs `draw`
+ * once more, so only when asked.
+ */
+source?: boolean, };
 
 /**
  * `GET /state`'s `pointer` (v45): whether the game takes the mouse captured
@@ -1144,6 +1206,12 @@ failing: boolean,
  * order first raised.
  */
 last: Array<StepError>, };
+
+/**
+ * A hidden session's new picture size, sent through `POST /surface`: in
+ * points, the space `/input` mouse coordinates are in.
+ */
+export type SurfaceCommand = { width: number, height: number, };
 
 /**
  * An agent's stance (D34), as the desktop reports it.

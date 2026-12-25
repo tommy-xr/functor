@@ -104,6 +104,8 @@ pub struct ExpectDecl {
     /// `expect forall (x in g, …) => body` — the property's binders; empty
     /// for a plain example `expect`. `expr` is the body either way.
     pub binders: Vec<ForallBinder>,
+    /// `forall 20 (…)`: how many generated cases to try.
+    pub cases: Option<(usize, Span)>,
     pub expr: Expr,
     pub span: Span,
 }

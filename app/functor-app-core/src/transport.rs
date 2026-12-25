@@ -73,6 +73,13 @@ pub struct Mark {
 pub enum TransportCall {
     Pause,
     Resume,
+    /// End a pause the page asked for, unless the game was moved since: a
+    /// seek after `seek` ([`Transport::seek`] when it paused), or a frame
+    /// behind the newest, where resuming would drop the recorded future.
+    /// Decided here, as the page may not have seen its own last seek.
+    LetGo {
+        seek: u64,
+    },
     /// One frame, then hold.
     Step,
     /// Show recorded frame `frame`, paused, keeping the future. `id` is the
@@ -210,6 +217,14 @@ impl Timeline {
     /// is posted as the switch the runtime should follow meanwhile.
     pub fn call(&mut self, call: TransportCall) -> Option<TransportCall> {
         let clock = self.clock.as_mut().filter(|c| c.clock)?;
+        if let TransportCall::LetGo { seek } = call {
+            let behind = clock.recorded.is_some_and(|[_, newest]| clock.frame < newest);
+            return if clock.seek != seek || behind {
+                None
+            } else {
+                self.call(TransportCall::Resume)
+            };
+        }
         match call {
             TransportCall::Resume => self.asked = Some(true),
             TransportCall::Pause | TransportCall::Step | TransportCall::Seek { .. } => {
@@ -430,6 +445,26 @@ mod tests {
         }
         assert_eq!(t.clock, Some(shown));
         assert_eq!(t.seeks, 1);
+    }
+
+    #[test]
+    fn a_pause_is_let_go_only_where_it_was() {
+        let paused = PolledClock {
+            paused: true,
+            recorded: Some([10, 50]),
+            ..PolledClock::default()
+        };
+        let let_go = |t: &mut Timeline, seek| t.call(TransportCall::LetGo { seek });
+        let mut t = Timeline::default();
+        t.polled(0, 50, Some(paused.clone()));
+        assert_eq!(let_go(&mut t, 0), Some(TransportCall::Resume));
+        // Sought since, before the page knows.
+        t.call(seek(20, 1));
+        assert_eq!(let_go(&mut t, 0), None);
+        assert_eq!(let_go(&mut t, 1), None, "behind the newest frame");
+        // The newest frame, sought: it was put there.
+        t.call(seek(50, 2));
+        assert_eq!(let_go(&mut t, 1), None);
     }
 
     #[test]

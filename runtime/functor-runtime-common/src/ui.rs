@@ -927,6 +927,10 @@ in this frame; only the first declaration is rendered"
                 });
                 continue;
             }
+            // It is the stand-in of a live web page.
+            if scene_context.web_page_fills(id) {
+                continue;
+            }
             self.render_pass(scene_context, pass);
         }
     }
@@ -993,7 +997,7 @@ in this frame; only the first declaration is rendered"
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, previous_fbo);
         }
-        scene_context.finish_render_target_write(&pass.target.id);
+        scene_context.finish_render_target_write(gl, &pass.target.id);
     }
 }
 

@@ -88,6 +88,11 @@ pub struct Task {
     pub model: Option<String>,
     /// The agent's session, from its `started`; a follow-up resumes it.
     pub session_id: Option<String>,
+    /// The transcript's length when the user last pressed Stop: what they
+    /// asked before it no longer stands ([`crate::queue::prompt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub called_off: Option<usize>,
     /// The run in flight.
     pub run: Option<Run>,
     /// Waiting its turn in its project's queue (D30): lower goes first. A
@@ -271,6 +276,83 @@ pub struct Spoken {
     pub route: Option<String>,
 }
 
+/// A spot in the game the user pointed at (`POST /pick` on its session), in
+/// world space. A message's points are numbered from 1, as their pins are.
+/// Read from JSON, which has no NaN, so equality is total.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PointedAt {
+    pub position: [f32; 3],
+    /// Which way the surface there faces, where it shows.
+    #[serde(default)]
+    pub normal: Option<[f32; 3]>,
+    /// The state frame it was picked in.
+    pub frame: u64,
+    /// The 2D layer it is on, with `position` in that layer's units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub layer: Option<u32>,
+    /// What drew it, where that could be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub code: Option<PointedCode>,
+}
+
+impl Eq for PointedAt {}
+
+/// The code that drew a spot: `shape`, made by definition `within` at `line`
+/// (from 1) of the project's `file`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PointedCode {
+    pub shape: String,
+    pub within: Option<String>,
+    pub file: String,
+    pub line: u32,
+}
+
+impl PointedCode {
+    /// "the cylinder drawn by `whiteShapes` at game.fun:24"
+    fn describe(&self) -> String {
+        let by = self.within.as_ref().map_or(String::new(), |def| format!(" by `{def}`"));
+        format!("the {} drawn{by} at {}:{}", self.shape, self.file, self.line)
+    }
+}
+
+/// A world coordinate or direction as the agent reads it, to the millimetre.
+pub fn coordinates(p: &[f32; 3]) -> String {
+    // `+ 0.0` turns -0.0 into 0.0, which prints without a sign.
+    let n = |v: f32| (v * 1000.0).round() / 1000.0 + 0.0;
+    format!("({:.3}, {:.3}, {:.3})", n(p[0]), n(p[1]), n(p[2]))
+}
+
+/// What the agent is told of a message's points, before its text.
+pub fn pointing(points: &[PointedAt]) -> String {
+    let spots: Vec<String> = points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let facing = p
+                .normal
+                .map_or(String::new(), |n| format!(", on a surface facing {}", coordinates(&n)));
+            let layer = p.layer.map_or(String::new(), |l| format!(" on 2D layer {l}"));
+            let what = p.code.as_ref().map_or(String::new(), |c| format!("{}, ", c.describe()));
+            let at = coordinates(&p.position);
+            format!("[{}] {what}{at}{layer}{facing}, at frame {}", i + 1, p.frame)
+        })
+        .collect();
+    let find = match points.iter().filter(|p| p.code.is_some()).count() {
+        0 => "Find what is drawn there. ",
+        n if n < points.len() => "Find what is drawn where no code is named. Lines are as of then. ",
+        _ => "Lines are as of then. ",
+    };
+    format!(
+        "(Pointing at the running game, in world coordinates: {}. {find}\
+A bare \"this\" or \"here\" means these spots.)",
+        spots.join("; ")
+    )
+}
+
 /// One transcript entry, in the order the UI shows them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -282,6 +364,10 @@ pub enum Item {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         spoken: Option<Spoken>,
+        /// Where in the game the user pointed for it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<PointedAt>>"))]
+        points: Vec<PointedAt>,
     },
     /// `partial` while its text is still streaming in.
     Agent {
@@ -335,6 +421,24 @@ pub enum Item {
         url: String,
         branch: String,
     },
+}
+
+impl Item {
+    /// The agent answered: its session holds what was said before this.
+    pub fn answers(&self) -> bool {
+        matches!(self, Item::Agent { .. } | Item::Tool { .. } | Item::Finished { ok: true, .. })
+    }
+}
+
+impl Task {
+    /// The session the next run resumes. Claude names one as it starts but
+    /// saves it only once the agent has begun to answer: one cut before that
+    /// cannot be resumed, so the next run starts fresh. A failed resume adds
+    /// a failure, and usage of 0, but no answer.
+    pub fn resumable(&self) -> Option<&str> {
+        let began = self.transcript.iter().any(Item::answers);
+        self.session_id.as_deref().filter(|_| began)
+    }
 }
 
 /// The app's mirror of `mis-agent`'s `AgentEvent` (which has no TS types),
@@ -558,14 +662,17 @@ pub fn end_run(task: &mut Task, error: Option<String>) -> Vec<usize> {
     changed
 }
 
-/// Stops `task`'s run, ending it with `Stopped`.
+/// Stops `task`'s run, ending it with `Stopped`, unless it had finished and
+/// only its process was left to exit: the outcome stands.
 pub fn stop_run(task: &mut Task) -> Vec<usize> {
     let Some(mut run) = task.run.take() else {
         return vec![];
     };
     let mut changed = settle(&mut task.transcript, &mut run);
     changed.extend(flush_usage(&mut task.transcript, &mut run));
-    changed.extend(push(&mut task.transcript, Item::Stopped));
+    if run_outcome(&task.transcript).is_none() {
+        changed.extend(push(&mut task.transcript, Item::Stopped));
+    }
     task.status = derive_status(task);
     changed
 }
@@ -717,13 +824,16 @@ pub const RENAME_CHARS: usize = 120;
 
 /// A title the user typed, spaces collapsed; why it cannot be one.
 pub fn renamed(title: &str) -> Result<String, String> {
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    match title.chars().count() {
-        0 => Err("a task's title cannot be empty".to_string()),
-        n if n > RENAME_CHARS => Err(format!(
-            "a task's title is at most {RENAME_CHARS} characters"
-        )),
-        _ => Ok(title),
+    typed_name(title, "a task's title", RENAME_CHARS)
+}
+
+/// A name the user typed for `what`, spaces collapsed; why it cannot be one.
+pub(crate) fn typed_name(name: &str, what: &str, max: usize) -> Result<String, String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    match name.chars().count() {
+        0 => Err(format!("{what} cannot be empty")),
+        n if n > max => Err(format!("{what} is at most {max} characters")),
+        _ => Ok(name),
     }
 }
 
@@ -804,6 +914,7 @@ mod tests {
             harness: Harness::Claude,
             model: None,
             session_id: None,
+            called_off: None,
             run: Some(Run {
                 id: 0,
                 ..Default::default()
@@ -822,6 +933,7 @@ mod tests {
             transcript: vec![Item::User {
                 text: message.to_string(),
                 spoken: None,
+                points: Vec::new(),
             }],
             scope: Default::default(),
         }
@@ -934,6 +1046,7 @@ mod tests {
         task.transcript.push(Item::User {
             text: "two".to_string(),
             spoken: None,
+            points: Vec::new(),
         });
         task.run = Some(Run {
             id: task.transcript.len() as u64 - 1,
@@ -1227,6 +1340,14 @@ mod tests {
             ]
         );
         assert_eq!(task.status, TaskStatus::WaitingOnYou);
+
+        // Stopped once finished, before its process exited: still done.
+        let mut task = running("hi");
+        replay(&mut task, fixture(CLAUDE_GAME_TOOL));
+        let before = task.transcript.clone();
+        assert_eq!(stop_run(&mut task), Vec::<usize>::new());
+        assert_eq!(task.transcript, before);
+        assert_eq!(task.status, TaskStatus::Done);
 
         // Ended without an outcome: failed, with the shell's error.
         let mut task = running("hi");

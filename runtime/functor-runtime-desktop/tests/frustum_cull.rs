@@ -344,6 +344,7 @@ fn static_model(positions: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Scene3D {
         normals: vec![[0.0, 0.0, 1.0]; positions.len()],
         uvs: vec![[0.5, 0.5]; positions.len()],
         uvs2: vec![[0.5, 0.5]; positions.len()],
+        colors: vec![],
         positions,
         joints: vec![],
         weights: vec![],

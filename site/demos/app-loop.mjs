@@ -13,10 +13,10 @@
 // earlier release would stop the new arc over the gap.
 //
 // What it records: the hero jumps and falls into the gap → the game is paused
-// and the playhead dragged back to before the run → Extrapolate is switched on
+// and the playhead dragged back to before the run → Look ahead is switched on
 // and the runtime draws the predicted path, falling into the gap → the request
 // is typed → the run edits jumpVelocity and the game reloads while paused (a
-// mark lands on the rail) and the path redraws, clearing the gap → Extrapolate
+// mark lands on the rail) and the path redraws, clearing the gap → Look ahead
 // off, resumed, the same run and jump clear the gap → Keep change. The path is
 // the runtime's own rendering in the streamed frame; nothing is drawn over it.
 //

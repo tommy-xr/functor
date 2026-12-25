@@ -19,7 +19,7 @@ pub struct Activity {
     /// The main agent's calls still waiting on their results, oldest first.
     pub calls: Vec<Call>,
     /// The last run's error or refusal, one short line; cleared by the
-    /// user's next message.
+    /// user's next message, and a refusal by the run ending well.
     pub error: Option<String>,
     /// The subagents running, oldest first: while the call that started
     /// them is out, or (one started in the background, whose call returns
@@ -198,6 +198,7 @@ pub fn activity(task: &Task, windows: &BTreeMap<String, u64>) -> Activity {
         .iter()
         .rev()
         .find_map(error_of)
+        .flatten()
         .or_else(|| match &task.status {
             TaskStatus::Failed { summary } => Some(line(summary.as_deref())),
             _ => None,
@@ -240,21 +241,27 @@ fn is_subagent(name: &str) -> bool {
 /// How Claude words a call it refused: no rule allowed it.
 const REFUSALS: &[&str] = &["Claude requested permissions to", "This command requires approval"];
 
-/// A failed run's summary, or a refusal, as one line. Errors the agent
+/// What `item` says of the run's error: a failed run's summary or a refused
+/// call, as one line, or `Some(None)` for a run that ended well (it worked
+/// past any refusal, and nothing is left to approve). Errors the agent
 /// works past (a missed edit, a failing command) are not marked: they are
 /// routine. Claude flags both a refusal and a failing command as an error
 /// (`is_error`), so a refusal is the flag with Claude's wording; a result
 /// flagged as no error is never one, and one without the flag (older
 /// logs) goes by the wording.
-fn error_of(item: &Item) -> Option<String> {
+fn error_of(item: &Item) -> Option<Option<String>> {
     match item {
-        Item::Finished { ok: false, summary } => Some(line(summary.as_deref())),
+        Item::Finished { ok: true, .. } => Some(None),
+        Item::Finished { ok: false, summary } => Some(Some(line(summary.as_deref()))),
         Item::Tool {
+            name,
+            input,
             result: Some(text),
             is_error,
             ..
         } if *is_error != Some(false) && REFUSALS.iter().any(|r| text.starts_with(r)) => {
-            Some(line(Some(text)))
+            // Claude's wording asks for an approval the app cannot give.
+            Some(Some(cut(&format!("not allowed: {}", classify(name, input).label))))
         }
         _ => None,
     }
@@ -783,7 +790,7 @@ mod tests {
     #[test]
     fn a_claude_run_reads_as_calls_a_refusal_and_a_question() {
         let mut task = running();
-        let refused = "!Claude requested permissions to use Bas…";
+        let refused = "!not allowed: running cargo test";
         assert_eq!(
             replay(&mut task, CLAUDE),
             [
@@ -796,14 +803,18 @@ mod tests {
                 format!("Thinking {refused}"),
                 format!("Waiting Ask:asking: Raise the fire rate or the dama… {refused}"),
                 format!("Thinking {refused}"),
-                // Ended: an answer with no change is done; the mark stays.
-                format!("Done {refused}"),
+                // Ended well: it worked past the refusal.
+                "Thinking".to_string(),
+                "Done".to_string(),
             ]
         );
-        // The user's next message clears it.
+        // A failed run's mark stays until the user's next message.
+        task.transcript.push(Item::Finished { ok: false, summary: Some("out of turns".into()) });
+        assert_eq!(activity(&task, &BTreeMap::new()).error.as_deref(), Some("out of turns"));
         task.transcript.push(Item::User {
             text: "ok".into(),
             spoken: None,
+            points: Vec::new(),
         });
         assert_eq!(activity(&task, &BTreeMap::new()).error, None);
     }
@@ -886,7 +897,7 @@ mod tests {
         assert_eq!(activity(&task, &BTreeMap::new()).error, None);
         task.transcript
             .push(read("Claude requested permissions to write to x.fun"));
-        let refused = "Claude requested permissions to write t…";
+        let refused = "not allowed: reading";
         assert_eq!(activity(&task, &BTreeMap::new()).error.as_deref(), Some(refused));
     }
 
@@ -951,7 +962,7 @@ mod tests {
     fn a_refusal_is_flagged_and_worded_as_one() {
         let result = |content: &str, is_error| Item::Tool {
             name: "Bash".into(),
-            input: json!({}),
+            input: json!({"command": "functor test"}),
             result: Some(content.into()),
             id: Some("t".into()),
             parent_id: None,
@@ -965,7 +976,7 @@ mod tests {
         assert_eq!(error(result("Exit code 1\ncat: x: No such file", Some(true))), None);
         assert_eq!(
             error(result("This command requires approval", Some(true))).as_deref(),
-            Some("This command requires approval")
+            Some("not allowed: running functor test")
         );
         let quoted = "Claude requested permissions to use Bash, but you haven't granted it yet.";
         assert_eq!(error(result(quoted, Some(false))), None);

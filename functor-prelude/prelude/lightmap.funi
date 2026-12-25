@@ -52,6 +52,10 @@ let unwrap : (Model.staticData, options) => unwrapped
 ///   else Model.static(roomData)
 /// ```
 ///
+/// Baking again skips a job whose files already hold the bake of the same
+/// mesh, lights, albedo, scale and flags. `functor bake room` bakes only the
+/// jobs it names.
+///
 /// The baked texels hold light, not colour: the shader multiplies in each
 /// group's texture. Lights work as at runtime (same falloff; only
 /// `castShadows` lights cast shadows); ambient light is darkened where

@@ -252,6 +252,22 @@ blockquote {
   color: var(--muted);
 }
 
+.back-to-game {
+  /* No taller than the bar without it, which would move the game. */
+  height: 28px;
+  margin-block: -4px;
+  padding-block: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.back-to-game .icon {
+  width: 14px;
+  height: 14px;
+}
+
 .pill {
   padding: 2px 10px;
   border-radius: 999px;
@@ -338,14 +354,18 @@ blockquote {
 }
 
 .rail button {
-  width: 44px;
-  height: 44px;
+  position: relative;
+  width: 60px;
+  height: 52px;
   border: 0;
   border-radius: var(--radius-l);
   background: transparent;
-  color: var(--faint);
+  color: var(--muted);
+  font-size: 11.5px;
   display: grid;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
 }
 
 .rail button:hover {
@@ -448,6 +468,95 @@ blockquote {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.asset {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.asset-name,
+.asset-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.asset-file {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.scene-save {
+  align-self: flex-start;
+}
+
+.scenes {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  align-items: start;
+  gap: 10px;
+}
+
+.scene {
+  border-radius: var(--radius-m);
+}
+
+.scene-card {
+  position: relative;
+}
+
+.scene:hover {
+  background: var(--surface-3);
+}
+
+.scene-open {
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scene-open img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 4px;
+  border-radius: var(--radius-s);
+  background: var(--sunk);
+  object-fit: cover;
+}
+
+/* Clear of the buttons over the corner. */
+.scene-name,
+.scene-when {
+  max-width: calc(100% - 76px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene-when {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.scene-actions {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+}
+
+.scene > .task-rename {
+  width: calc(100% - 8px);
 }
 
 .file-side {
@@ -755,7 +864,8 @@ blockquote {
   color: var(--text);
 }
 
-.segmented button[aria-pressed="true"] {
+.segmented button[aria-pressed="true"],
+.compare-bar > .button[aria-pressed="true"] {
   background: var(--selected);
   color: var(--text);
 }
@@ -1361,12 +1471,6 @@ blockquote {
   opacity: 0.6;
 }
 
-.np-preview {
-  height: 64px;
-  border-radius: var(--radius-l) var(--radius-l) 0 0;
-  background: var(--sunk);
-}
-
 .np-card-text {
   display: flex;
   flex-direction: column;
@@ -1571,6 +1675,19 @@ blockquote {
   gap: 8px;
 }
 
+/* As tall as the buttons it stands in for. */
+.review-busy {
+  margin: 0;
+  padding: 0 12px;
+  line-height: 36px;
+  color: var(--text);
+}
+
+/* The conversation's three fit one row. */
+.chat .review-buttons .button {
+  padding-inline: 12px;
+}
+
 .review-confirm {
   max-width: 560px;
   padding: 10px 12px;
@@ -1741,6 +1858,18 @@ blockquote {
   pointer-events: none;
 }
 
+/* A scene's picture, until the game is there. */
+.game .game-scene {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The last frame while a new stream opens. */
+.game-held {
+  position: absolute;
+}
+
 .game-message {
   display: flex;
   flex-direction: column;
@@ -1863,6 +1992,257 @@ blockquote {
   pointer-events: none;
 }
 
+/* Pointing: the pins over the picture, the layer that takes the click, and its button. */
+.point-pins,
+.point-layer {
+  position: absolute;
+}
+
+.point-pins {
+  pointer-events: none;
+}
+
+.point-layer {
+  cursor: crosshair;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.point-pin,
+.point-number {
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.point-pin {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  font-size: 13px;
+  box-shadow: 0 0 0 3px rgba(14, 18, 23, 0.7), 0 0 14px var(--accent);
+}
+
+.point-number {
+  width: 15px;
+  height: 15px;
+  font-size: 10.5px;
+}
+
+.point-banner {
+  border-color: var(--accent);
+}
+
+.point-button {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.point-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.chip.chip-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--accent-soft-bg);
+  color: var(--accent-soft);
+}
+
+.chip-pin button {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* A change to review: its pictures in the game's place, and the bar over them. */
+.compare {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  pointer-events: none;
+  cursor: default;
+}
+
+.compare-pictures {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: auto;
+}
+
+.compare-pictures img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.compare-bar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-l);
+  background: rgba(14, 18, 23, 0.92);
+  pointer-events: auto;
+}
+
+.compare .game-banner {
+  position: static;
+  transform: none;
+}
+
+.compare-title {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-says {
+  position: relative;
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: var(--radius-l);
+  background: rgba(14, 18, 23, 0.85);
+  color: var(--text);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* In a pane, under Point. */
+.pane-box .compare {
+  padding-top: 52px;
+}
+
+/* A change played both ways: two pictures, a line between them. */
+.versions {
+  position: absolute;
+  inset: 0;
+  outline: none;
+  pointer-events: auto;
+}
+
+.versions.shown {
+  background: #000;
+}
+
+.versions:not(.shown) img {
+  opacity: 0;
+}
+
+.versions.game-locked {
+  cursor: none;
+}
+
+.versions-picture {
+  position: absolute;
+}
+
+.versions-picture img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.versions-line {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.versions-line b {
+  position: absolute;
+  top: 50%;
+  right: 32px;
+  transform: translateY(-50%);
+  padding: 3px 10px;
+  border-radius: var(--radius-l);
+  background: rgba(14, 18, 23, 0.85);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.versions-line .after {
+  right: auto;
+  left: 32px;
+}
+
+/* Playing, out of the way: nothing covers the bottom then. */
+.versions.game-captured .versions-line b {
+  top: auto;
+  bottom: 14px;
+  transform: none;
+}
+
+.versions-line button {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #0e1217;
+  cursor: ew-resize;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+
+.game .versions .game-banner {
+  position: absolute;
+  top: var(--edge);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Playing, only the line is in the way. */
+.versions.game-captured ~ .compare-bar,
+.versions.game-captured ~ .compare-says {
+  visibility: hidden;
+}
+
+.game-stack:has(.versions-bar) .transport:not(.versions-bar) {
+  display: none;
+}
+
+/* Under the pictures, the live game's own controls mean nothing. */
+.game:has(.compare-pictures:not([hidden]), .versions) :is(.point-button, .point-pins),
+.game-captured .compare-bar,
+.game:has(.point-layer) .compare {
+  visibility: hidden;
+}
+
 /* The game view with its transport bar under it. */
 .game-stack {
   flex: 1 1 auto;
@@ -1873,41 +2253,47 @@ blockquote {
   gap: 6px;
 }
 
-/* Transport: the web scrubber's bar (runtime/functor-runtime-web/scrubber.js)
-   in its own palette, which TransportBar sets as --tl-* from the shared
-   timeline model. */
+/* Transport: the game's time as one thin line, with the web scrubber's
+   timeline model; --tl-* (what each colour means) come from it. */
 .transport {
   flex: none;
+  container: transport / inline-size;
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px 18px;
-  border: 1px solid var(--tl-line);
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  background: var(--tl-bg);
-  color: var(--tl-text);
-  font: 12px/1 var(--mono);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
 }
 
 .transport-button {
   position: relative;
   flex: none;
-  font: 14px/1 var(--mono);
-  color: var(--tl-text);
-  cursor: pointer;
-  background: color-mix(in srgb, var(--tl-accent) 10%, transparent);
-  border: 1px solid var(--tl-line);
-  border-radius: 6px;
-  padding: 6px 9px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  transition: box-shadow 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.transport-button .icon {
+  width: 17px;
+  height: 17px;
 }
 
 .transport-button:hover:not(:disabled) {
-  border-color: var(--tl-accent);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
-  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--text) 12%, transparent);
 }
 
 .transport-button:disabled {
@@ -1915,22 +2301,27 @@ blockquote {
   cursor: default;
 }
 
-/* Themed tips, shown on hover and keyboard focus after a short dwell; above
-   the button, as the bar sits under the game. */
+/* The bar's bubbles: a button's tip and a mark's name. */
+.transport-button[data-tip]::after,
+.transport-detail {
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-bar);
+  font-size: 12px;
+}
+
+/* Tips, shown on hover and keyboard focus after a short dwell; above the
+   button, as the bar sits under the game. */
 .transport-button[data-tip]::after {
   content: attr(data-tip);
   position: absolute;
   z-index: 3;
   bottom: calc(100% + 7px);
   left: 0;
-  padding: 4px 8px;
-  border: 1px solid var(--tl-line);
-  border-radius: 5px;
-  color: var(--tl-text);
-  background: rgba(30, 24, 51, 0.97);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-  font: 10px/1.2 var(--mono);
-  white-space: nowrap;
+  font-weight: 400;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -1944,54 +2335,83 @@ blockquote {
   transition: opacity 0.12s ease 0.38s, visibility 0s linear 0.38s;
 }
 
+.transport-clock {
+  flex: none;
+  width: 66px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .transport-rail {
   position: relative;
   flex: 1 1 auto;
   min-width: 80px;
-  height: 30px;
-  margin: 0 7px;
+  height: 34px;
+  margin: 0 8px;
   cursor: ew-resize;
   touch-action: none;
   user-select: none;
 }
 
-.transport-rail svg {
+.transport-rail > span:not(.transport-detail, .transport-frame) {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
+  pointer-events: none;
+}
+
+.transport-rail > :is(.transport-track, .transport-recorded, .transport-unavailable) {
+  top: 15px;
+  height: 4px;
+  border-radius: 2px;
 }
 
 .transport-track {
-  fill: rgba(155, 148, 179, 0.18);
+  inset-inline: 0;
+  background: color-mix(in srgb, var(--text) 17%, transparent);
 }
 
 .transport-unavailable {
-  fill: url(#transport-unavailable);
+  background: repeating-linear-gradient(110deg, var(--faint) 0 3px, transparent 3px 9px);
+  opacity: 0.6;
 }
 
+/* The recorded past, a sunset ending now. */
 .transport-recorded {
-  fill: color-mix(in srgb, var(--tl-accent) 30%, transparent);
+  background: linear-gradient(90deg, #7a5cff, #ff3db8 55%, #ffb45e);
 }
 
-.transport-played {
-  fill: var(--tl-accent);
-  opacity: 0.62;
+/* The newest recorded frame, still there when the knob is dragged back. */
+.transport-newest {
+  top: 8px;
+  width: 4px;
+  height: 18px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: #ffb45e;
 }
 
-/* The extrapolation's window: the recorded past cyan, the predicted future
-   pink, as on the web rail and in the game view. */
+/* Look ahead's window: where things were cyan, where they are going pink, as
+   the game view draws them. */
+
 .transport-past {
-  fill: color-mix(in srgb, var(--tl-accent) 20%, transparent);
-  stroke: #8ff2fa;
-  stroke-width: 1;
-  stroke-opacity: 0.9;
+  --window: var(--tl-accent);
 }
 
 .transport-future {
-  fill: var(--tl-future);
-  opacity: 0.9;
+  --window: var(--tl-future);
+}
+
+.transport-rail > :is(.transport-past, .transport-future) {
+  top: 11px;
+  height: 12px;
+  border-radius: 3px;
+  background:
+    repeating-linear-gradient(90deg, var(--window) 0 6px, transparent 6px 10px) center / 100% 4px no-repeat,
+    color-mix(in srgb, var(--window) 28%, transparent);
+}
+
+/* The window reads over a quieter line. */
+.transport-rail:has(.transport-future) .transport-recorded {
+  opacity: 0.35;
 }
 
 /* Rightmost on the bar: its tip opens leftward. */
@@ -2003,8 +2423,9 @@ blockquote {
 /* `:hover` too, so the hover style does not hide the state. */
 .transport-extrapolate.on,
 .transport-extrapolate.on:hover:not(:disabled) {
-  border-color: var(--tl-future);
-  box-shadow: 0 0 0 1px var(--tl-future), 0 2px 10px color-mix(in srgb, var(--tl-future) 40%, transparent);
+  background: color-mix(in srgb, var(--tl-future) 22%, transparent);
+  box-shadow: inset 0 0 0 1px var(--tl-future);
+  color: color-mix(in srgb, var(--tl-future) 45%, white);
 }
 
 /* A peek after an edit (the web scrubber's): the button presses, then shines
@@ -2012,7 +2433,6 @@ blockquote {
 .transport-extrapolate.peeking,
 .transport-extrapolate.peeking:hover:not(:disabled) {
   animation: transport-peek-press 0.3s ease-out, transport-peek-shine 2s ease-in-out 0.3s infinite;
-  border-color: var(--tl-future);
   background: color-mix(in srgb, var(--tl-future) 22%, transparent);
   box-shadow: 0 0 0 2px var(--tl-future), 0 0 18px 3px color-mix(in srgb, var(--tl-future) 75%, transparent);
 }
@@ -2036,106 +2456,113 @@ blockquote {
   }
 }
 
-.transport-tick {
-  fill: var(--tl-text);
-  fill-opacity: 0.28;
-  pointer-events: none;
-}
-
-.transport-tick.major {
-  fill-opacity: 0.5;
-}
-
+/* An event on the line: a dot above it, named on hover and focus. */
 .transport-mark {
+  --mark: var(--tl-reload);
+  position: absolute;
+  z-index: 1;
+  top: -5px;
+  width: 18px;
+  height: 16px;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
   cursor: pointer;
+}
+
+.transport-mark::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mark);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+/* Under a reload beside it: the reload matters more. */
+.transport-mark.input {
+  --mark: var(--tl-input);
+  z-index: 0;
+}
+
+.transport-mark.reload-error {
+  --mark: var(--tl-reload-error);
+}
+
+.transport-mark:is(.active, :focus-visible)::after {
+  outline: 2px solid white;
+}
+
+.transport-mark:focus-visible {
   outline: none;
-}
-
-.transport-mark-tick {
-  pointer-events: none;
-}
-
-.transport-mark-tick.input {
-  fill: var(--tl-input);
-  fill-opacity: 0.75;
-}
-
-.transport-mark-tick.reload {
-  fill: var(--tl-reload);
-}
-
-.transport-mark-tick.reload-error {
-  fill: var(--tl-reload-error);
-}
-
-.transport-mark.active .transport-mark-tick,
-.transport-mark:focus .transport-mark-tick {
-  stroke: white;
-  stroke-width: 2;
 }
 
 .transport-playhead {
   position: absolute;
-  top: 50%;
+  top: 17px;
   z-index: 2;
-  width: 14px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   transform: translate(-50%, -50%);
-  border: 1px solid #b9f8ff;
-  border-radius: 4px;
-  background: var(--tl-accent);
+  border: 0;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 0 3px var(--bg);
   cursor: ew-resize;
   touch-action: none;
 }
 
 .transport-playhead:focus-visible {
-  outline: 2px solid white;
-  outline-offset: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .transport-playhead.outside {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55);
+  background: var(--muted);
 }
 
-/* A mark's tooltip, over the rail (D17: marks explain themselves). */
+/* A mark's name, over the rail (D17: marks explain themselves). */
 .transport-detail {
   position: absolute;
   z-index: 3;
   bottom: calc(100% + 6px);
   max-width: min(280px, 80vw);
-  padding: 5px 7px;
   transform: translateX(-50%);
-  border: 1px solid var(--tl-line);
-  border-radius: 6px;
-  color: var(--tl-text);
-  background: rgba(30, 24, 51, 0.98);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
-  font-size: 10px;
-  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
 }
 
-/* The frame count, centred under the rail as on the web. */
+/* The frame count, under the line while the pointer or the focus is on it. */
 .transport-frame {
   position: absolute;
   left: 50%;
-  top: calc(100% + 2px);
+  bottom: -5px;
   transform: translateX(-50%);
-  color: var(--tl-dim);
-  opacity: 0.78;
-  font-size: 9px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  opacity: 0;
   pointer-events: none;
+}
+
+.transport-rail:is(:hover, :focus-within) .transport-frame {
+  opacity: 1;
 }
 
 /* Why the game holds, beside the buttons. */
 .transport-paused {
-  color: var(--tl-dim);
-  font-size: 10px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
   white-space: nowrap;
 }
 
@@ -2146,13 +2573,28 @@ blockquote {
 }
 
 .transport-compact .transport-button {
-  padding: 3px 6px;
-  font-size: 12px;
+  height: 24px;
+  padding: 0 5px;
 }
 
+/* The same line, its box cut to the smaller bar. */
 .transport-compact .transport-rail {
-  height: 24px;
   min-width: 48px;
+  margin-block: -5px;
+  height: 34px;
+}
+
+/* A narrow pane keeps the line and the buttons; the words go. */
+@container transport (max-width: 460px) {
+  .transport-clock,
+  .transport-label {
+    display: none;
+  }
+}
+
+/* Inside the smaller bar, not over the game above it. */
+.transport-compact .transport-mark {
+  top: 1px;
 }
 
 /* Chat dock */
@@ -2278,6 +2720,29 @@ blockquote {
   white-space: nowrap;
 }
 
+/* Opens rightwards, from a button at the left edge. */
+.menu-left {
+  left: 0;
+  right: auto;
+}
+
+.menu-note {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.menu-keys {
+  flex: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+}
+
 .menu-status {
   flex: none;
   color: var(--muted);
@@ -2360,6 +2825,25 @@ blockquote {
 .spoken-from .icon {
   width: 12px;
   height: 12px;
+}
+
+.pointed {
+  flex-wrap: wrap;
+}
+
+.spot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.spot .link-button,
+.chip-pin .link-button {
+  font-size: inherit;
+}
+
+.chip-pin .link-button {
+  text-decoration: underline;
 }
 
 /* The agent's Markdown. */
@@ -2596,15 +3080,22 @@ blockquote {
   width: 100%;
 }
 
+/* A tall game's picture stays in sight, whole. */
 .paths-overlay img {
   display: block;
   width: 100%;
+  max-height: 320px;
   height: auto;
+  object-fit: contain;
 }
 
 .paths-overlay .paths-faint {
   position: absolute;
   inset: 0;
+}
+
+/* The old path, over the new. */
+.paths-faint {
   opacity: 0.3;
 }
 
@@ -3021,6 +3512,18 @@ blockquote {
   font-weight: 600;
 }
 
+/* Beyond the one choice most people make. */
+.review-more > summary {
+  padding: 4px 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.review-more > summary ~ * {
+  margin-top: 10px;
+}
+
 .review-help {
   margin: 0;
   color: var(--muted);
@@ -3120,17 +3623,28 @@ blockquote {
   position: absolute;
   z-index: 2;
   left: 18px;
-  bottom: 18px;
+  /* Clear of a game pane's transport bar. */
+  bottom: 84px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 12px;
+  padding: 2px 4px 2px 12px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface-2);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
   font-size: 12px;
   color: var(--muted);
+}
+
+.agent-bar .icon-button {
+  width: 32px;
+  height: 32px;
+}
+
+.agent-bar .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .agent-bar .agent-dot {
@@ -3312,14 +3826,10 @@ blockquote {
 
 /* Tasks pane (D12): grouped rows, each opening its task. */
 
-.rail button {
-  position: relative;
-}
-
 .rail-badge {
   position: absolute;
-  top: 4px;
-  right: 3px;
+  top: 3px;
+  right: 2px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
@@ -4332,6 +4842,18 @@ blockquote {
     border-bottom: 1px solid var(--border);
     box-shadow: var(--shadow-bar);
   }
+  /* Its row is short: names go beside the icons. */
+  .rail button {
+    grid-auto-flow: column;
+    align-items: center;
+    gap: 7px;
+    width: auto;
+    height: 44px;
+    padding: 0 12px;
+  }
+  .rail-badge {
+    position: static;
+  }
   .workspace,
   .panes {
     flex: 1 0 auto;
@@ -4399,8 +4921,15 @@ blockquote {
     display: none;
   }
   /* Stacked, every pane gets a usable height and the canvas scrolls. */
+  .canvas-body {
+    overflow: auto;
+  }
   .split-child {
     flex: 1 0 auto !important;
+  }
+  /* Not a file's own height: it scrolls inside its pane. */
+  .code-scroll {
+    flex-basis: 0;
   }
   .pane-body {
     min-height: 320px;
@@ -4706,4 +5235,253 @@ g.avatar-eyes {
 .chat-agent {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
+}
+
+/* The conversation, above the composer. */
+.chat-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The game fills the window under the title bar; everything else floats over
+   it. Only where there is room (`useWide`). */
+.game-first {
+  --edge: 14px;
+  --transport: 54px;
+  --rail: 74px;
+  --panel: min(340px, 34vw);
+  --drawer: 270px;
+  /* Where a drawer ends. */
+  --drawer-end: calc(var(--edge) + var(--rail) + 10px + var(--drawer));
+  --glass: #151a21f0;
+  --float: 0 10px 34px rgba(0, 0, 0, 0.5);
+}
+.game-first .workspace {
+  position: relative;
+}
+.game-first .panes,
+.game-first .canvas {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.game-first .canvas {
+  /* No containment: some WebKits stack its insides under the drawer. */
+  container-type: normal;
+}
+.game-first :is(.pane-box, .game, .transport) {
+  border: 0;
+  border-radius: 0;
+}
+.game-first .pane-body {
+  padding: 0;
+}
+.game-first .game {
+  background: #000;
+}
+/* Without a border to colour, focus is drawn inside. */
+.game-first .game:focus-visible:not(.game-captured) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.game-first :is(.rail, .pane, .pane-bar, .chat-panel) {
+  position: absolute;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  background: var(--glass);
+  box-shadow: var(--float);
+}
+.game-first .rail {
+  z-index: 3;
+  left: var(--edge);
+  top: 50%;
+  transform: translateY(-50%);
+}
+.game-first .pane-bar {
+  z-index: 2;
+  left: var(--edge);
+  top: var(--edge);
+  /* Clear of the conversation. */
+  max-width: calc(100% - var(--panel) - 3 * var(--edge));
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+}
+/* Its open menu, over the rail and a drawer. */
+.game-first .pane-bar:has([role="menu"]) {
+  z-index: 4;
+}
+.game-first .pane-actions {
+  padding-bottom: 0;
+}
+.game-first .pane {
+  z-index: 1;
+  left: calc(var(--edge) + var(--rail) + 10px);
+  top: 72px;
+  bottom: calc(var(--transport) + var(--edge));
+  min-height: 0;
+  width: var(--drawer);
+}
+
+/* The layer itself lets clicks through to the game. */
+.game-first .chat {
+  position: absolute;
+  z-index: 2;
+  inset: var(--edge) var(--edge) calc(var(--transport) + var(--edge));
+  height: auto;
+  border: 0;
+  background: none;
+  gap: 10px;
+  pointer-events: none;
+}
+.game-first :is(.chat-panel, .composer-wrap) {
+  pointer-events: auto;
+}
+.game-first .chat-panel {
+  position: static;
+  flex: 0 1 auto;
+  align-self: flex-end;
+  width: var(--panel);
+}
+.game-first .chat-head:last-child {
+  border-bottom: 0;
+}
+.game-first .composer-wrap {
+  flex: none;
+  align-self: center;
+  width: min(620px, 100% - 240px);
+  margin-top: auto;
+  padding: 0;
+}
+/* The game itself says what the agent sees; only the spots are news. */
+.game-first :is(.chip:not(.chip-pin), .chips:not(:has(.chip-pin))) {
+  display: none;
+}
+.game-first .composer-row {
+  flex-wrap: wrap;
+}
+.game-first .composer-row > :last-child {
+  margin-left: auto;
+}
+.game-first :is(.composer, .request, .switch-line) {
+  background: var(--glass);
+  box-shadow: var(--float);
+}
+.game-first .request-elsewhere:hover {
+  background: var(--selected);
+}
+
+/* Along the bottom edge, over the picture. */
+.game-first .transport {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 0;
+  height: var(--transport);
+  box-sizing: border-box;
+  padding-inline: var(--edge);
+  background: linear-gradient(transparent, #090c12e6 45%);
+}
+
+/* A mark's name shows over the message box. */
+.game-first .transport:has(.transport-detail) {
+  z-index: 3;
+}
+.game-first .point-button {
+  top: auto;
+  right: var(--edge);
+  bottom: calc(var(--transport) + var(--edge));
+}
+.game-first .game-banner {
+  top: calc(var(--edge) + 56px);
+  bottom: auto;
+}
+/* Along the top, between the view's buttons (or a drawer) and the
+   conversation: the pictures' middle stays clear. */
+.game-first .compare {
+  --from: 184px;
+  padding: var(--edge) calc(var(--panel) + 2 * var(--edge)) 0 var(--from);
+}
+.game-first:has(.panes > .pane) .compare {
+  --from: calc(var(--drawer-end) + 10px);
+}
+/* No room beside a drawer: the conversation's card has the same buttons. */
+@media (max-width: 960px) {
+  .game-first:has(.panes > .pane) .compare-bar {
+    display: none;
+  }
+}
+.game-first :is(.agent-bar, .windows-bar) {
+  position: absolute;
+  z-index: 3;
+  /* Between a drawer and the conversation. */
+  left: calc(var(--drawer-end) + 10px);
+  max-width: calc(100% - var(--drawer-end) - var(--panel) - 2 * var(--edge) - 10px);
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 6px 12px;
+  border-radius: var(--radius-l);
+}
+.game-first .windows-bar {
+  top: 112px;
+  background: var(--glass);
+}
+.game-first .agent-bar {
+  top: 160px;
+  bottom: auto;
+}
+
+/* Playing, the whole window is the game's, to its edges; pointing, only the
+   way out stays. A mic that is recording always shows. */
+.game-first :is(.rail, .pane, .pane-bar, .chat-panel, .composer-wrap, .agent-bar, .windows-bar, .transport, .point-button) {
+  transition: opacity 0.2s, visibility 0.2s;
+}
+.game-first:has(.game-captured, .point-layer) :is(.rail, .pane, .pane-bar, .chat-panel, .composer-wrap:not(:has(.recording)), .agent-bar, .windows-bar, .transport),
+.game-first:has(.game-captured) .point-button {
+  opacity: 0;
+  /* At once: a press must not land on what is fading. */
+  pointer-events: none;
+}
+/* Not while pointing: the composer takes the focus as a spot lands. */
+.game-first:has(.game-captured) :is(.rail, .pane, .pane-bar, .chat-panel, .composer-wrap:not(:has(.recording)), .agent-bar, .windows-bar, .transport, .point-button) {
+  visibility: hidden;
+}
+/* A drawer would reach the centred composer here, so it moves over. */
+@media (max-width: 1420px) {
+  .game-first:has(.panes > .pane) .composer-wrap {
+    align-self: flex-start;
+    /* Leaving Point its corner. */
+    width: min(620px, 100% - var(--drawer-end) - 106px);
+    margin-left: calc(var(--drawer-end) - 4px);
+  }
+}
+
+/* What a click opens eases in. */
+@media (prefers-reduced-motion: no-preference) {
+  .drawer-opening.game-first .panes > .pane {
+    animation: open-drawer 0.16s ease-out;
+  }
+  .menu,
+  .review-panel,
+  .modal-backdrop {
+    animation: open-fade 0.12s ease-out;
+  }
+}
+@keyframes open-drawer {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+@keyframes open-fade {
+  from {
+    opacity: 0;
+  }
 }

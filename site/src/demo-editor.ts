@@ -1,5 +1,5 @@
 // A standalone, full-featured Functor Lang editor beside a live scene — the
-// hero editor's demo-grade sibling. Unlike the landing hero's mini-editor
+// hero editor's demo-grade sibling. Unlike the demo hero's mini-editor
 // (mini-editor.ts — deliberately stripped to keep the landing bundle tiny),
 // this composes the SAME language intelligence the sandbox uses — completion,
 // codelenses, hover types, diagnostics, and the paused-inspector live-value

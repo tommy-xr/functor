@@ -128,7 +128,7 @@ impl Material for BasicMaterial {
                     uniforms.fog.set(p, ctx.gl, ctx.fog, ctx.sky_gradient, &ctx.camera_pos);
                 }
                 uniforms.output.set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
-                crate::render::pin_white_vertex_color(ctx.gl);
+                crate::render::pin_white_vertex_color(ctx.gl, crate::render::VERTEX_COLOR_LOCATION);
             }
         }
 

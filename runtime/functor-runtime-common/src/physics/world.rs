@@ -2803,25 +2803,7 @@ fn sample_height_for_collision(
     let source_cells_z = data.height.saturating_sub(1) as usize;
     let source_x = target_x as f64 * source_cells_x as f64 / target_cells_x as f64;
     let source_z = target_z as f64 * source_cells_z as f64 / target_cells_z as f64;
-    let x0 = source_x.floor() as usize;
-    let z0 = source_z.floor() as usize;
-    let x1 = (x0 + 1).min(source_cells_x);
-    let z1 = (z0 + 1).min(source_cells_z);
-    let fx = (source_x - x0 as f64) as f32;
-    let fz = (source_z - z0 as f64) as f32;
-    let width = data.width as usize;
-    let height = |x, z| data.samples[z * width + x] as f32 / 65535.0;
-    let (h00, h10, h01, h11) = (
-        height(x0, z0),
-        height(x1, z0),
-        height(x0, z1),
-        height(x1, z1),
-    );
-    if fx + fz <= 1.0 {
-        h00 + fx * (h10 - h00) + fz * (h01 - h00)
-    } else {
-        h11 + (1.0 - fx) * (h01 - h11) + (1.0 - fz) * (h10 - h11)
-    }
+    data.height_at(source_x, source_z)
 }
 
 fn collision_cell_counts(data: &crate::asset::pipelines::HeightmapData) -> (usize, usize) {

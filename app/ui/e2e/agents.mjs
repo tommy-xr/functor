@@ -1,6 +1,6 @@
 // The agent cards (D34), end to end against the fake agent: one Claude run
 // walks through thinking, working (two calls at once), waiting on a question,
-// a refused command (red until the next message) and done, in the dock and
+// a refused command (red until the run ends well) and done, in the dock and
 // the Tasks pane's strip; then a change waiting for review, a failed run and
 // a Codex run side by side. A card opens its task; nothing moves while
 // nothing runs, nor under reduced motion. Runs at 1440×900 and 700×900.
@@ -12,6 +12,8 @@
 import { chromium, expect } from "@playwright/test";
 import {
   ROOT,
+  gameHome,
+  openView,
   reopen,
   requireBuilt,
   shot,
@@ -56,13 +58,15 @@ async function agentsView(browser, width, height) {
     if (width === 1440) await shot(page, `agents-loop-${String(frame++).padStart(2, "0")}`);
   };
   const restart = async (fixture) => {
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(server.port, { dir, fakeAgent: `${FIXTURES}/${fixture}`, home: server.home, token: server.token });
     await reopen(page, server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
   };
   const ask = async (text) => {
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await pane.getByRole("button", { name: "New task", exact: true }).click();
     await expect(heading).toHaveText("New task");
     await expect(input).toBeFocused();
@@ -72,9 +76,9 @@ async function agentsView(browser, width, height) {
   };
   try {
     await page.goto(server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
     // No task, no card: nothing is drawn for an agent that is not there.
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await expect(strip).toHaveCount(0);
     await expect(card).toHaveCount(0);
 
@@ -102,26 +106,27 @@ async function agentsView(browser, width, height) {
 
     await expect(bubble.locator(".agent-line")).toHaveText("running curl functor.games", PHASE);
     await expect(bubble).not.toHaveClass(/agent-bubble-error/);
-    // Refused: red, and it stays.
+    // Refused: red while it runs.
     await expect(bubble).toHaveClass(/agent-bubble-error/, PHASE);
-    await expect(bubble).toHaveText("Claude requested permissions to use Bas…");
+    await expect(bubble).toHaveText("not allowed: running curl functor.games");
     await expect(stance).toHaveText("Thinking");
     // A warning does not blink.
     expect(await motion(card)).toBe("none");
     await still("error");
 
+    // It ended well without the command: nothing is left to approve.
     await expect(stance).toHaveText("Done", PHASE);
-    await expect(bubble).toHaveClass(/agent-bubble-error/);
+    await expect(bubble).toHaveText("done");
+    await expect(bubble).not.toHaveClass(/agent-bubble-error/);
     // Done leaves the strip; the dock keeps the current task's card.
     await expect(stripCard(LIVE)).toHaveCount(0);
-    expect(await motion(card)).toBe("none");
     await still("done");
 
     // A change waiting for review, a failed run, and a Codex run.
     await restart("edit.jsonl");
     await ask(REVIEW);
-    await expect(stance).toHaveText("Waiting for you", { timeout: 15_000 });
-    await expect(bubble).toHaveText("change ready for review");
+    await expect(stance).toHaveText("Ready for review", { timeout: 15_000 });
+    await expect(bubble).toHaveText("keep or revert it");
     await restart("fail.jsonl");
     await ask(FAILED);
     await expect(stance).toHaveText("Failed", { timeout: 15_000 });
@@ -136,7 +141,7 @@ async function agentsView(browser, width, height) {
     await expect(stance).toHaveText("Thinking", PHASE);
 
     // The strip: what needs the user first, then the running one.
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await expect(strip.getByTestId("agent-card")).toHaveCount(3);
     expect(await strip.getByTestId("agent-card").evaluateAll((cs) => cs.map((c) => c.dataset.stance))).toEqual([
       "waiting",

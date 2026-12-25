@@ -220,8 +220,7 @@ own VrApi timing plus process memory (the script does not install or push, so
 the workload is explicit):
 
 ```sh
-ANDROID_HOME=… ANDROID_NDK_ROOT=… CARGO_TARGET_DIR=$PWD/target-android \
-  cargo apk build --release --manifest-path runtime/functor-runtime-oculus/Cargo.toml
+npm run build:oculus:apk -- --release   # needs CARGO_APK_RELEASE_KEYSTORE and its _PASSWORD
 adb install -r target-android/release/apk/functor_runtime_oculus.apk
 functor -d examples/synthwave run vr
 npm run bench:quest -- --label synthwave --warmup 10 --seconds 30
@@ -282,7 +281,7 @@ additionally needs `ANDROID_NDK_ROOT` and `platforms;android-32` installed
 ```sh
 npm run build:oculus:apk   # → target-android/debug/apk/functor_runtime_oculus.apk (debug-signed)
 # on-device (from runtime/functor-runtime-oculus, same env vars):
-cargo apk run              # builds + adb installs + launches on the headset
+cargo apk run              # builds + adb installs + launches on the headset (no http:// web pages)
 ```
 
 **CI builds.** Every main push and PR head gets a release-profile APK as the

@@ -212,6 +212,7 @@ mod tests {
             id: Ok(1),
             message: "switch to b".to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: None,
         };
@@ -277,7 +278,7 @@ mod tests {
             r.message
         );
         assert_eq!(s.active.as_deref(), Some(B));
-        assert!(commands.iter().any(|c| matches!(c, Command::ListFiles { path, .. } if path == B)));
+        assert!(commands.iter().any(|c| matches!(c, Command::WatchFiles { path, .. } if path == B)));
         assert!(commands.iter().any(
             |c| matches!(c, Command::StartSession { dir, display: Display::Hidden, .. } if dir.ends_with(B))
         ));
@@ -349,6 +350,7 @@ mod tests {
             id: Ok(2),
             message: "make it red".into(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: None,
         };
@@ -462,6 +464,7 @@ mod tests {
             id: Ok(2),
             message: "switch to b".to_string(),
             harness: Harness::Claude,
+            points: Vec::new(),
             voice: None,
             scope: None,
         };
@@ -485,6 +488,7 @@ mod tests {
         let follow = client(ClientMsg::SendMessage {
             task: 1,
             message: "and make it spin".into(),
+            points: Vec::new(),
         });
         let (steered, _) = update(s.clone(), follow.clone());
         assert_eq!(steered.agent_switch, None);

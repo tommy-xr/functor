@@ -664,7 +664,8 @@ expect (                                      // any expression works — a
 
 `expect forall (x in src, …) => <bool-expr>` checks a property over many
 inputs. A source is a `List` (EVERY element runs) or a `Gen.t` (edge cases
-first, then seeded samples, up to 100 cases total across the gen binders):
+first, then seeded samples, up to 100 cases total across the gen binders, or
+the count after `forall`):
 
 ```functor
 let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
@@ -672,18 +673,23 @@ let clamp = (x: float): float => Math.max(0.0, Math.min(10.0, x))
 expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
 expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
   clamp(x * scale) <= 10.0
+expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
 ```
 
 - Generators: `Gen.float(a, b)` and `Gen.int(a, b)` (whole floats; bounds in
   either order, and an `int` range must contain a whole number) and `Gen.bool`.
   Edges are both bounds, plus `0.0` inside the range.
+  `Gen.list(maxLength, item)` draws lists from any generator, nested ones
+  included: `Gen.int(0.0, 9.0) |> Gen.list(8.0)`. Edges are `[]`, each item edge
+  alone, and the first repeated to full length.
 - List binders multiply the cases: each element runs against every gen case
   (at most 100,000 list combinations — use a `Gen.t` for bigger domains). An
   EMPTY list means no cases, so the expect passes vacuously.
 - A failure is SHRUNK: its generated values move toward `0.0` (or the bound
   nearest it, `false` for a bool) and fewer decimals (`1` beats `0.2`) while it
-  still fails the same way, in at most 200 more cases. The search is greedy:
-  simpler, not always the simplest. List binders keep their element. The
+  still fails the same way, trying at most twice as many cases again. The
+  search is greedy: simpler, not always the simplest. A generated list loses
+  values first, then its values shrink. List binders keep their element. The
   report is in binder order: `counterexample: scale = 0.5, x = 21`. The seed is
   fixed, so the same red case comes back every run.
 - A generator of your own is `Gen.Sampled(edges, sample, shrink)`. `shrink(v)`
@@ -695,7 +701,9 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
 - After adding a property, break the code on purpose and confirm it goes red.
   A property that can't fail proves nothing. Never weaken a property to make it pass.
 - Each case costs a step, and one budget covers the whole expect, so expensive
-  bodies (CSG) cost roughly cases × body.
+  bodies (CSG) cost roughly cases × body: give those a low count
+  (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
+  count. A count needs a `Gen.t`; Lists always run in full.
 ### Running them: `functor test` (a GAME) vs `functor-lang test` (pure logic)
 
 ```sh
@@ -730,6 +738,43 @@ that's what `functor test` is for.
   compare: angles, durations (`90deg == 90deg`, `1.5s < 2000ms`), and
   `Physics.tag`. The highest-value tests are pure logic anyway:
   model/`tick`/`update` math.
+
+### `functor test --play`: random play
+
+After the expects pass, `functor test --play` plays the game: the entry's real loop from
+`init`, headlessly, under random input, until `invariant` fails or an entry
+point raises an error. It exits non-zero with the shortest input found that
+causes it:
+
+```text
+at step 5: `invariant` failed — model: { …, health: -5 }
+  false: m.health >= 0.0 (-5 >= 0)
+  input:
+    step 1: tap Space
+    step 3: hold Left for 2 steps
+  replay: functor -d 'my-game' test --play --replay '/tmp/functor-failures/812-play/game-3-x7Kq2a.json'
+```
+
+- Steps are 1/60 s; step 0 is the first frame, after its zero-`dt` tick, so
+  check `init` itself with `expect invariant(init)`. It plays 20 games of 30 s,
+  stopping at the first failure; `--games N` plays more. The same games run
+  every time, given the same project files: don't edit them during a run.
+- It sends the keys and mouse buttons the source names (`Key.Left`), or all of
+  them if a game that reads keys names none, and moves the pointer within a
+  1280×720 window, so a free-look camera turns only so far. It does not send
+  gamepad, touch or XR input, or click `ui`/`webview` widgets.
+- `draw`, `ui`, `webview` and `soundScape` run every 10th step, so an error in
+  one is found only if it lasts that long.
+- Nothing leaves the run: saves live in memory, HTTP requests fail, connections
+  never open, assets report loaded, and sounds finish after half a second.
+  Terrain is read from the project; a heightmap it can't read stops the run.
+  With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
+  changing assets.
+- The `replay` command plays that input again, without the expects: it exits
+  non-zero while the input still fails, and zero once it doesn't. Then run
+  `test --play` again: other input may reach the same bug. The file is outside
+  the project; copy it somewhere to keep it.
+- With no `invariant`, only runtime errors can fail. State the invariant first.
 
 ## Units: suffixed literals and their operators (`unit`)
 
@@ -1121,8 +1166,8 @@ The generated modules:
 | `Asset` | branded model / texture / sound locators, and `whilePending` placeholders |
 | `Path` | branded, normalized project-relative paths — what `File.bytes` / `File.exists` take (`"data/x.bin" \|> Path.of \|> File.bytes`; a bare string is a check error). `File.load(path, tagger)` is the effect form for hooks: read on a worker, `Result.t<Bytes.t, File.error>` delivered through `update` (a same-path load in flight drops the new one; `File.cancel(path)`) |
 | `Anim` | animation poses: clips, blends, masks, additive layers, joint rotation, look-at, two-bone `reach`, and `orient` — a joint's complete model-space rotation as an `Input.quaternion` `{ x, y, z, w }` (non-unit normalized, `q` ≡ `-q`), applied after the pose below it, so `orient` over `reach` keeps the reached position; and `place([(joint, pose), …])` — named joints' complete model-space `Input.pose`s (position and rotation, parents applied first), a rig driven from joint poses the game computes (WebXR hand models hang every joint off the root). Compose orientations with `Quat` |
-| `Model` | models built from decoded data — skinned (`Model.skinned`) or static world geometry in textured groups (`Model.static`) — drawn with `Scene.modelOf` |
-| `Lightmap` | `Lightmap.unwrap` — lightmap UVs (`uvs2`) for `Model.staticData`: planar charts packed into one atlas at a fixed `texelsPerMeter`, seam vertices duplicated; `bakeJob` — what `functor bake` reads from a top-level `let bakes` (it writes `<name>.png` + `<name>.mesh.bin`); `readMesh` loads the baked mesh back (`Texture.fromPng(…, Texture.Srgb)` the light) |
+| `Model` | models built from decoded data — skinned (`Model.skinned`), static world geometry in textured groups (`Model.static`), or a scene of primitives merged into one mesh (`Model.fromScene`) — drawn with `Scene.modelOf` |
+| `Lightmap` | `Lightmap.unwrap` — lightmap UVs (`uvs2`) for `Model.staticData`: planar charts packed into one atlas at a fixed `texelsPerMeter`, seam vertices duplicated; `bakeJob` — what `functor bake` reads from a top-level `let bakes` (it writes `<name>.png` + `<name>.mesh.bin`, skipping jobs whose mesh, lights and settings are unchanged; `functor bake <name>…` bakes only those); `readMesh` loads the baked mesh back (`Texture.fromPng(…, Texture.Srgb)` the light) |
 | `Terrain` | finite asset-backed heightfield terrain shared by rendering and physics |
 | `Physics` | shapes, bodies, the `physics` hook's world, live reads, commands, raycasts, events |
 | `Nav` | agent routing: `Nav.graph({ nodes, links })` once at top level; `Nav.path(graph, key, query, tagger)` searches on a worker and delivers `Nav.result` through `update` (doors and penalties go in the query; the result echoes it, so check `r.query.seq`; a same-key ask in flight drops; `Nav.cancel(key)`) |
@@ -1367,6 +1412,11 @@ exception — its abstract type hides a private plain-data picture tree, so spri
 values DO support structural display/equality, snapshots, and hot reload
 (lowering to 3D happens at `Frame.create2D` / `Frame.with2D`).
 
+**To scroll, move the camera, not the world**: `camera |> Camera2D.at(m.x, 0.0)`,
+with one `Frame.with2D` layer per parallax speed. The path preview (Show path)
+draws a ghost of whatever moves, so a world shifted under a fixed camera becomes
+a blur. The same goes for 3D and `Camera3D`.
+
 **`Vec3` in, records out.** Constructors take `Vec3` values, but the live reads
 hand back plain records: `Physics.position`/`linearVelocity` give `Input.point3`,
 `Physics.cast` gives the `rayHit` record, and `Input` carries `point2`/`point3`.
@@ -1408,6 +1458,11 @@ channels do. `Model.pose(anim, m)` skins on the CPU (positions as `Bytes`) for
 `expect` tests; `Model.inspect(m)` lists joints and clips. `texture:
 Option.Some(Asset.texture("skin.gif"))` samples a base color at the uvs (v = 0 is
 the image top, as in glTF); `Option.None` draws white. See `examples/skinned`.
+`Model.fromScene(scene)` merges primitives, solids, instanced copies and other
+static models into one static model that draws once per texture, colours kept per
+vertex: build an asset of many cubes in a top-level `let` and draw it with
+`Scene.modelOf`. No highlight; whatever blends, faces the camera or loads from a
+file is an error naming it.
 `Model.static(data)` is the static counterpart for world geometry: the same
 packed positions/normals/uvs/triangles plus `uvs2` (a second UV set) and
 `groups` — consecutive triangle ranges, each with its own optional base
@@ -2000,6 +2055,27 @@ read it back with `Scene.quad() |> Scene.screen(target)` — a monitor mesh, a
 cockpit panel. Display-only for now: interactive widgets render, but their
 handlers are ignored (a one-time warning says so). Runs on every shell —
 native, web, and VR.
+
+**Openings onto another space**: `frame |> Frame.withPortal(corners, other)`
+shows the frame `other` (own scene, lights, fog, sky; same camera and
+coordinates) through a flat, convex polygon, from the side its corners run
+counter-clockwise on. A room can so be bigger than its building. To walk
+through, keep which space the camera is in in the model, swap the two frames in
+the step it passes the opening, and use `List.reverse(corners)` for the way
+back. In VR the player walks away from the camera: track the head instead, and say
+where it was with `|> Frame.withPortalsFrom(headAt)`. Physics ignores
+openings: declare the bodies of the player's space. `other`'s own portals show
+too: for a door to the same room, nest `room(n + 1.0)` in `room(n)` as deep as
+it should show, each copy (scene, lights and door) moved one room on. No shadows
+in `other`. See `examples/portal`.
+
+**Web pages on world screens** (experimental, Quest only):
+`frame |> Frame.withWebPage(target, { url: url, pointer: at, pressed: down, scroll: speed })`
+shows a live http(s) page on a render target, its size the page's. `pointer`
+(`Option.t<Input.point2>`, 0..1 from the top left) hovers, and is a finger
+while `pressed`; `scroll` is page pixels a second, positive down. Also declare
+`withRenderTarget` on the target: it shows until the page paints, and on other
+shells. See `examples/web-page`.
 
 The three mouse hooks receive captured shell input by default. Set
 `"mouseCapture":false` to disable that path, or use `"cursor":"visible"` for

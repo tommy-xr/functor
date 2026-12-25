@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import type { Activity, AppState, Change, Decision, Destination, Harness, Item, Request, Routed, Scope, Task, Usage, VoiceInput } from "./generated/protocol";
+import type { Activity, AppState, Change, Decision, Destination, Harness, Item, PointedAt, PointedCode, Request, Routed, Scope, Task, Usage, VoiceInput } from "./generated/protocol";
 import {
   atBottom,
   clip,
@@ -27,6 +27,7 @@ import {
   usageText,
   viewPhrase,
   walkTo,
+  withMention,
   type Snapshot,
 } from "./chat-model";
 import { AgentCard } from "./AgentCard";
@@ -43,17 +44,25 @@ import type { Accepted, Conn, Notice, Send } from "./socket";
 import { record, recordOn, type Recording } from "./mic";
 import { Icon } from "./Icon";
 import { useMenu } from "./menu";
+import { spotName, usePointingAt, type Pin } from "./pointing";
 import { destinations } from "./queue-model";
 import { requestLine, shownRequest, spokenTask } from "./progress-model";
 
 
 const RECENT = 8;
+const NO_PINS: Pin[] = [];
+/** A spot's code and world coordinates. */
+const spotTitle = (p: PointedAt, i: number) =>
+  `${i + 1}: ${p.code ? `${p.code.file}:${p.code.line}, ` : ""}${p.position.map((n) => n.toFixed(2)).join(", ")} at frame ${p.frame}`;
+
 /** The composer's textarea grows up to this, then scrolls. */
 const MAX_INPUT_PX = 160;
 
 type Props = {
   state: AppState | null;
   conn: Conn;
+  /** It floats over the game: the conversation top right, the composer along the bottom. */
+  overGame: boolean;
   send: Send;
   transcripts: ReadonlyMap<number, Item[]>;
   fetchTranscript: (task: number) => void;
@@ -68,25 +77,33 @@ type Props = {
   onSelect: (task: number | null) => void;
   /** Opens or focuses the current task's Changes tab at `path` (repo-relative), or at its top. */
   onViewDiff: (path: string | null) => void;
+  onCode: ShowCode;
   /** Opens a task (an agent card's click). */
   onOpenTask: (task: number) => void;
   /** When (ms) the user last chose a task. */
   choseAt: { readonly current: number };
+  /** Text to add to the draft, once per `seq`. */
+  mention: Mention | null;
 };
+
+export type Mention = { text: string; seq: number };
 
 /** Chosen this recently, a task is being read: a spoken request does not switch away from it. */
 const READING_MS = 10_000;
 
 const NO_FILES: string[] = [];
 
-/** What a walkthrough card needs: which steps can be shown, and a way to show one. */
+/** What a conversation's walkthroughs and spots need: what can be shown, and ways to show it. */
 type Walk = {
   files: readonly string[];
   /** The task still has a change to show. */
   changes: boolean;
   online: boolean;
   onStep: ((item: number, step: number) => void) | null;
+  onCode: ShowCode;
 };
+/** Opens a spot's code beside the game. */
+type ShowCode = (code: PointedCode) => void;
 
 /** A line the dock shows for a connection or session change, at the conversation's length when it happened. */
 type Line = { id: number; project: string | null; task: number | null; at: number; text: string };
@@ -239,6 +256,7 @@ function RequestLine({
 export function ChatDock({
   state,
   conn,
+  overGame,
   send,
   transcripts,
   fetchTranscript,
@@ -249,8 +267,10 @@ export function ChatDock({
   selected,
   onSelect: setSelected,
   onViewDiff,
+  onCode,
   onOpenTask,
   choseAt,
+  mention,
 }: Props) {
   const online = conn === "open" && state !== null;
   const active = state?.active ?? null;
@@ -265,9 +285,16 @@ export function ChatDock({
     if (current && online) fetchTranscript(current.id);
   });
 
+  // Over the game, the conversation folds to its title.
+  const [folded, setFolded] = useState(false);
+  // Another task, or a message, shows its conversation.
+  useEffect(() => setFolded(false), [current?.id]);
+
+  const pointing = usePointingAt();
+  const pins = pointing?.pins ?? NO_PINS;
   // Sent and not yet answered: kept in the composer until its item arrives.
   const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState<{ task: number | null; text: string } | null>(null);
+  const [pending, setPending] = useState<{ task: number | null; text: string; pins: Pin[] } | null>(null);
   const [shownNotice, setShownNotice] = useState<string | null>(null);
   // The level picked for a new task (D39), until it is sent or another task is shown.
   const [scopePick, setScopePick] = useState<Scope | null>(null);
@@ -278,9 +305,14 @@ export function ChatDock({
     if (pending.task !== null && pending.task !== accepted.task) return;
     setPending(null);
     setDraft((d) => (d === pending.text ? "" : d));
+    pointing?.sent(pending.pins);
     setShownNotice(null);
     // Only a new acceptance settles a send.
   }, [accepted]);
+  // Before the next key: it would otherwise type over the name.
+  useLayoutEffect(() => {
+    if (mention) setDraft((d) => withMention(d, mention.text));
+  }, [mention]);
   // A refusal while a send is pending answers it; others (a stop racing the run's end) are not news.
   useEffect(() => {
     if (!notice || !pending) return;
@@ -323,8 +355,9 @@ export function ChatDock({
       changes,
       online,
       onStep: taskId === null ? null : (item, step) => send({ type: "walkthrough_step", task: taskId, item, step }),
+      onCode,
     }),
-    [files, changes, online, taskId, send],
+    [files, changes, online, taskId, send, onCode],
   );
   const agent = dockTask(state, current?.id ?? null);
   const harness: Harness = current?.harness ?? pickHarness(state);
@@ -343,12 +376,15 @@ export function ChatDock({
     if (!text.trim() || pending || !online || !place) return;
     // The level picked applies to a task started from a new one; a new task
     // switched to from a task takes the project's.
+    const points = pins.length ? { points: pins.map((p) => p.at) } : {};
     const sent =
       place.kind === "task"
-        ? send({ type: "send_message", task: place.task, message: text })
-        : send({ type: "new_task", message: text, harness, ...(current === null && { scope }) });
+        ? send({ type: "send_message", task: place.task, message: text, ...points })
+        : send({ type: "new_task", message: text, harness, ...points, ...(current === null && { scope }) });
     if (!sent) return;
-    setPending({ task: place.kind === "task" ? place.task : null, text });
+    setPending({ task: place.kind === "task" ? place.task : null, text, pins });
+    pointing?.cancel();
+    setFolded(false);
     setScopePick(null);
     setSwitched(false);
     // Steering the running task from a new one shows that task.
@@ -362,13 +398,14 @@ export function ChatDock({
 
   return (
     <section className="chat" aria-labelledby="chat-heading">
-      <ChatHead tasks={tasks} current={current} onSelect={select} />
+      <div className="chat-panel">
+      <ChatHead tasks={tasks} current={current} onSelect={select} folded={overGame && current ? folded : null} onFold={setFolded} />
       {agent && (
         <div className="chat-agent">
           <AgentCard task={agent} activity={state!.activity[agent.id]!} onOpen={onOpenTask} />
         </div>
       )}
-      <Conversation
+      {!(overGame && (folded || !current)) && <Conversation
         key={current?.id ?? "new"}
         task={current}
         items={items}
@@ -396,7 +433,8 @@ export function ChatDock({
             />
           )
         }
-      />
+      />}
+      </div>
       <div className="composer-wrap">
         {agentSwitch && (
           <p className="switch-line" role="status" data-testid="agent-switch">
@@ -471,7 +509,10 @@ export function ChatDock({
           onStop={stop}
           onNotice={setShownNotice}
           canvasWord={canvasWord}
-          placeholder={running ? "Steer this task" : current ? "Reply in this task" : "Ask for a change, or about the running game"}
+          pins={pins}
+          onUnpin={(i) => pointing?.remove(i)}
+          onCode={walk.onCode}
+          placeholder={pins.length ? "What should change here?" : running ? "Steer this task" : current ? "Reply in this task" : "Ask for a change, or about the running game"}
         />
       </div>
     </section>
@@ -502,10 +543,15 @@ function ChatHead({
   tasks,
   current,
   onSelect,
+  folded,
+  onFold,
 }: {
   tasks: Task[];
   current: Task | null;
   onSelect: (task: number | null) => void;
+  /** Null where the conversation always shows. */
+  folded: boolean | null;
+  onFold: (folded: boolean) => void;
 }) {
   const { open, setOpen, ref: menu, onKeyDown } = useMenu();
   return (
@@ -559,6 +605,18 @@ function ChatHead({
       >
         <Icon name="compose" />
       </button>
+      {folded !== null && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Conversation"
+          title={folded ? "Show the conversation" : "Hide the conversation"}
+          aria-expanded={!folded}
+          onClick={() => onFold(!folded)}
+        >
+          <Icon name={folded ? "chevron" : "chevron-up"} />
+        </button>
+      )}
     </header>
   );
 }
@@ -566,7 +624,7 @@ function ChatHead({
 /**
  * The end of a conversation whose change waits: the decision page in
  * small (D35) — its size, how deep to look and why, the predicted path —
- * with Keep / Revert, View diff and the way to the page.
+ * with Keep / Revert, Show code and the way to the page.
  */
 function ReviewCard({
   task,
@@ -773,7 +831,22 @@ const Row = memo(function Row({
 }) {
   switch (item.kind) {
     case "user":
-      if (!item.spoken) return <div className="msg msg-user">{item.text}</div>;
+      if (!item.spoken) {
+        return (
+          <div className="msg msg-user">
+            {item.points && (
+              <div className="spoken-from pointed" data-testid="pointed">
+                <Icon name="point" />
+                Pointing at
+                {item.points.map((p, i) => (
+                  <Spot key={i} at={p} index={i} walk={walk} />
+                ))}
+              </div>
+            )}
+            {item.text}
+          </div>
+        );
+      }
       // Said in a headset: where, and (on hover) what the user was looking at.
       return (
         <div className="msg msg-user" data-testid="spoken">
@@ -906,11 +979,30 @@ function ToolCall({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => (isChange ? onViewDiff(file?.path ?? null) : onOpenGame())}
         >
-          {isChange ? "View diff" : "Open in canvas"}
+          {isChange ? "Show code" : "Open in canvas"}
         </button>
       </div>
       {details}
     </div>
+  );
+}
+
+/** One spot of a sent message, numbered as its pin was; a click opens its code. */
+function Spot({ at, index, walk }: { at: PointedAt; index: number; walk: Walk }) {
+  const { code } = at;
+  const title = spotTitle(at, index);
+  const gone = !!code && !walk.files.includes(code.file);
+  return (
+    <span className="spot" title={code ? undefined : title}>
+      <span className="point-number">{index + 1}</span>
+      {code ? (
+        <button type="button" className="link-button" title={gone ? `${code.file} is gone` : `Show code\n${title}`} disabled={!walk.online || gone} onClick={() => walk.onCode(code)}>
+          {spotName(at)}
+        </button>
+      ) : (
+        "a spot in the game"
+      )}
+    </span>
   );
 }
 
@@ -1055,6 +1147,9 @@ function Composer({
   onStop,
   onNotice,
   canvasWord,
+  pins,
+  onUnpin,
+  onCode,
   placeholder,
 }: {
   state: AppState | null;
@@ -1076,6 +1171,10 @@ function Composer({
   onStop: () => void;
   onNotice: (reason: string) => void;
   canvasWord: string;
+  /** Spots in the game the message points at. */
+  pins: Pin[];
+  onUnpin: (index: number) => void;
+  onCode: ShowCode;
   placeholder: string;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
@@ -1115,6 +1214,20 @@ function Composer({
         {project && <li className="chip mono">{project.path === "." ? project.name : project.path}</li>}
         <li className="chip">{session === "running" ? "Game running" : "No game running"}</li>
         <li className="chip">{canvasWord}</li>
+        {pins.map((pin, i) => (
+          <li key={i} className="chip chip-pin" data-testid="chip-pin" title={spotTitle(pin.at, i)}>
+            <span className="point-number">{i + 1}</span>
+            {spotName(pin.at) ?? "Spot in the game"}
+            {pin.at.code && (
+              <button type="button" className="link-button" aria-label={`Show code of spot ${i + 1}`} disabled={!online} onClick={() => onCode(pin.at.code!)}>
+                Show code
+              </button>
+            )}
+            <button type="button" aria-label={`Remove spot ${i + 1}`} onClick={() => onUnpin(i)}>
+              ×
+            </button>
+          </li>
+        ))}
       </ul>
       <textarea
         ref={input}

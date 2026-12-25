@@ -109,8 +109,8 @@ simulated rate also runs in real time); `--fixed-time` and `--input-script` runs
 **A paused hidden session renders only when its picture can change.** While
 nothing can change it, the last frame waits and answers what arrives — `/state`,
 `/capture`, `/stream` and the other reads — without rendering again. A request
-that can change it (a step, seek, resume, `/input`, `/camera`, `/preview`, a
-push) and anything else that can (a saved project or asset file, a network or
+that can change it (a step, seek, resume, `/input`, `/camera`, `/surface`, `/preview`, a
+push), `/pick`, and anything else that can (a saved project or asset file, a network or
 audio event, a load or the extrapolation's fade still running) renders the
 next frame. Project files and network and audio events are checked every
 50 ms and before answering a request; asset files and window events every
@@ -149,6 +149,8 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 | `POST /clear-push-cache` | forget every file the pushed-file cache holds (protocol v51) |
 | `POST /sync-assets` | finish a sync from a JSON array of current asset paths; uploaded paths absent from the manifest are removed |
 | `POST /camera` | point the shell's debug camera at `{"type":"set","eye":[x,y,z],"target":[x,y,z],"fov":60}` (fov optional), or return to the authored camera with `{"type":"attach"}` — see below (protocol v32) |
+| `POST /pick` | what is drawn at `{"x":0.5,"y":0.5}` of the picture: `{frame, hit: {position, normal, distance}}`, `hit` null where nothing is. `{"hand":"right"}` picks where that controller points and adds the code that drew it (protocol v64) — see below (protocol v61) |
+| `POST /surface` | resize a hidden session's picture: `{"width":1200,"height":700}` — see below (protocol v62) |
 | `POST /preview` | `{"extrapolate":true}` draws the extrapolation into the rendered frame, as the timeline's Extrapolate switch does; `false` stops it — see below (protocol v39) |
 | `GET /input-log` | the recorded sampled input and edge-event `marks` of each retained step from `?from=N` on, numbered as `/state` numbers `frame` — see below (protocol v33; `marks` v37) |
 | `POST /rewind` | restore recorded model + physics to `{"frame":42}` — the state `GET /state` reported as frame 42 — and branch from there (pin the clock first) |
@@ -646,8 +648,20 @@ command without `by` keep one already recorded. Older runtimes ignore the
 field.
 
 `advance.dts` must be finite and positive; invalid values are rejected before
-anything is queued, so direct debug clients cannot move simulation time
+a step is queued, so direct debug clients cannot move simulation time
 backwards.
+
+Any command may carry `"input": [‥]` (protocol v65): [`POST /input`](#post-input)
+events, delivered in order before it. An answer waits for a frame, so an
+`/input` then an `advance` steps every other frame; together they step every
+one (a left-button edge while an overlay is shown still takes a frame of its
+own, so a click on the overlay's Step acts before the command). On a
+paused clock with no steps queued, none runs between them; one that is running,
+or working through a batch, may take a step first. A malformed event refuses the whole
+request. Otherwise the rest still applies: a 400 means the command did, a 409 (an
+invalid `dts` too) refuses only the command, and a 500 is one that got no answer.
+Each names the events, counted from 0, that were refused or got no answer; the
+others were delivered. Send none of them again: what got no answer may still arrive.
 
 **Advances accumulate.** Each queued step runs exactly once, in order: `n`
 advances always run `n` model steps, whenever they arrive relative to a frame.
@@ -736,6 +750,110 @@ An invalid view (eye equal to target, looking straight up or down, a field of
 view outside 0–180°) is a 400 and shows the authored view again. So is
 `--headless` (nothing is rendered) and the headset, whose view follows the
 wearer.
+
+### `POST /pick` — what is drawn at a point (protocol v61)
+
+`x` and `y` run 0..1 from the picture's top left, so a point on a scaled
+`/stream` or `/capture` image needs no pixel sizes. The answer is in world space,
+seen from the view on screen (the debug camera's, when detached):
+
+```sh
+curl -s -X POST $H/pick -d '{"x":0.5,"y":0.6}'
+# {"frame":212,"hit":{"position":[0.1,0.0,1.4],"normal":[0.0,1.0,0.0],"distance":6.2}}
+```
+
+It reads the next frame's depth, so it finds anything visible, with or without a
+physics body, and costs nothing until asked. While the game runs that frame is
+later than the image you clicked; pause first for an exact match. `normal` faces
+the viewer, and is null where no neighbouring pixel shows a surface. `hit` is
+null for the sky and 2D sprites. `Scene.opacity` subtrees and blend materials
+write no depth, so the pick goes through them to what is behind; so does UI drawn
+over the scene.
+
+Add `"source": true` (protocol v66) for the `.fun` code that drew what is there, in
+`source`:
+
+```sh
+curl -s -X POST $H/pick -d '{"x":0.5,"y":0.6,"source":true}'
+# {"frame":212,"hit":{…},"source":{"hit":{"shape":"plane","source":{"file":"game.fun","line":31,"in":"draw",…},…},"behind":[…],"skipped":[…]}}
+```
+
+This runs `draw` once more and holds the picture meanwhile, as a controller's pick does
+(below); `source` has the same shape. It sees through the detached camera when there is
+one, and finds 2D layers too, as the browser's does (below), where the outer `hit` is
+null or the scene behind. `source.error` says why there is no code: the game moved on
+(pause first), or what is drawn there can't be traced (grass, a model file that can't
+be read).
+
+`400` for a point outside the picture, and without a single rendered view:
+`--headless`, side-by-side stereo and the headset (for `x` and `y`).
+
+Or point with a controller (protocol v64). The answer adds the code that drew
+what it is on:
+
+```sh
+curl -s -X POST $H/pick -d '{"hand":"right"}'
+# {"frame":212,"hit":{"position":[0.1,0.5,1.4],"normal":null,"distance":2.1},
+#  "source":{"hit":{"shape":"cube","source":{"file":"game.fun","line":31,"in":"draw",…},…},"behind":[…],"skipped":[…]}}
+```
+
+The headset uses its real controllers. Desktop needs `--emulate-xr` (both hands
+aim; the mouse moves the right one) or an injected `xr` sample (`POST /input`),
+which wins over both. It reads no pixels, so it works under `--headless`:
+
+```sh
+curl -s -X POST $H/input -d '{"type":"xr","right":{"aim":{"position":[0.2,0.0,0.0]}}}'
+curl -s -X POST $H/pick -d '{"hand":"right"}'
+```
+
+It runs `draw` once more, decodes the scene's model files again and casts the
+controller's ray through them. No new frame shows meanwhile: large models can freeze the
+picture for a moment. `distance` is from the controller. A hand or tool the game draws
+there can be the hit; the target is then in `behind`, which keeps the nearest four.
+`skipped` names what could not be tested and might be in front. It hits translucent
+surfaces too. 2D layers are flat on the screen, so a controller never hits them. Pause first for an exact match, as above. `400` for a hand that isn't
+tracked, before the first frame after a load, reload, reset, seek or rewind, and with no
+controllers at all.
+
+In the browser there is no route: a page on the same origin as the player, like the
+sandbox, calls its `__pick` with a click's `clientX` and `clientY` in the player's page:
+
+```js
+const { hit, source, error } = iframe.contentWindow.__pick(x, y);
+// source.hit.source: { file: "game.fun", line: 31, col: 5, in: "draw", code: "Scene.cube() |> …" }
+```
+
+The answer is `POST /pick`'s for a controller, seen through the detached camera when
+there is one. 2D layers are hit too, before the scene they cover: `source.hit.layer`
+says which, `position` is then in its camera's units and `distance` is 0. `file` is
+the name alone, `game.fun` for the sandbox's `examples/pong/game.fun`; `path` is the
+whole one, relative to the project on desktop (`src/game.fun`). One the project
+doesn't have is Functor's own (`PartMR.fun`): the `stack` has the project's call. `error`
+stands in for the route's `400`. Model files are always in `skipped`, as a browser
+keeps no copy to test.
+
+Not told apart: a sprite's image or text is hit where it is transparent, UI and the preview's
+ghosts are not hit, and under a detached camera terrain is hit even where it isn't
+drawn (it is only drawn in the game camera's view). Terrain lost entirely in
+fog is hit too.
+
+### `POST /surface` — a hidden session's size (protocol v62)
+
+A hidden session starts at 800×600. This gives it the shape of whatever shows
+it, so a `/stream` fills its view:
+
+```sh
+curl -s -X POST $H/surface -d '{"width":1200,"height":700}'
+# 1200x700
+```
+
+The size is in points, the space `/input` mouse coordinates are in; `/capture`
+and `/stream` pixels are that times the display's scale. It holds from the next
+frame, paused or not, and an open `/stream` goes on at the new size. A bigger
+picture costs the game more GPU time.
+
+`400` for a side outside 64–4096, a window on screen, a capture or
+`--fixed-time` run, `--headless` and the headset.
 
 ### `POST /preview` — the extrapolation (protocol v39)
 
@@ -859,7 +977,7 @@ record a worn session over `adb forward` and replay it on desktop through
 `POST /input` + `/time advance`.
 
 ```jsonc
-{"generation": 0, "oldest": 1, "newest": 3,
+{"generation": 0, "branches": [], "oldest": 1, "newest": 3,
  "steps": [{"frame": 3, "tts": 0.05, "dts": 0.016666668, "input": {"held_keys": [], "xr": {...}, ...},
             "marks": [{"kind": "key-down", "label": "Right down"}],
             "events": [{"Key": {"code": 30, "is_down": true}}]}]}
@@ -874,17 +992,22 @@ events but its snapshot, every mouse move included, as replay data.
 `run native --replay-input <file>` replays a saved body under the project
 it runs, which may be different code: it starts as `--paused` does, runs each
 step at its fixed 1/60 s with its events fed before its tick (as
-`--input-script` feeds a frame's), then pauses on the last step. Each step
+`--input-script` feeds a frame's) and its recorded `input` given to
+`sampledInput` as it was, then pauses on the last step. Its steps are
+silent, and looping sounds start once it is played on from there. Each step
 must end at its recorded `tts`, or the run exits with an error. It refuses a
 log whose first steps are gone, a step that was not one fixed step, and
-events it cannot feed yet (the wheel, touches, UI and webview events). The
+events it cannot feed yet (touches, UI and webview events). The
 desktop app replays a session's log this way under a task's old and new code,
 then seeks, extrapolates and captures each (D38).
 
 Retention is the time-travel window (up to 900 steps), so poll with `from` = the
 last step you hold + 1; `oldest > from` means steps were lost. A changed
 `generation` means history was replaced (a rewind, a project load): steps
-from before it don't continue. `e2e/xr-fixture.mjs` records and replays this
+from before it may not continue. `branches` (protocol v63) says where, for each
+of the latest generations, newest last: the last step it shares with the one
+before it, `0` for none. Keep steps up to the lowest of those since your last
+read, or none if it lists fewer than you missed. `e2e/xr-fixture.mjs` records and replays this
 as XR fixtures.
 
 ### `POST /seek` — scrub without branching (protocol v37)
@@ -1056,6 +1179,9 @@ response, so a `200` means the model has already absorbed the batch. That is
 what lets a driver route a packet and then step, and know the step saw it.
 `pending_net` therefore stays 0 on this transport — nothing waits in a shell
 channel.
+
+HTTP requests (`Effect.httpGet`/`httpPost`) are still sent; `--offline` fails
+them unsent instead (`Net.Failure`), as a replay of a run should.
 
 `--net-transport embedder` without `--debug-port` is refused at startup: with no
 client there is nothing to drain the queue or deliver into it, so the game's

@@ -65,6 +65,8 @@ pub struct Spec {
 pub(crate) struct Hooks {
     pub input: bool,
     pub mouse_move: bool,
+    pub mouse_wheel: bool,
+    pub mouse_button: bool,
     pub physics: bool,
 }
 
@@ -103,17 +105,9 @@ impl Spec {
         )?;
         let (hooks, sampled) = (game.fuzz_hooks(), game.samples_input());
         let all: String = sources.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join("\n");
-        let reads_keys = hooks.input || sampled;
-        let mut keys: Vec<Key> = Key::ALL
-            .into_iter()
-            .filter(|k| reads_keys && k.ctor_tag().is_some_and(|tag| mentions(&all, &tag)))
-            .collect();
-        if reads_keys && keys.is_empty() {
-            keys = Key::ALL[1..].to_vec();
-        }
         let knob = sources.first().and_then(|(_, entry)| knob_in(entry, &all));
         Ok(Spec {
-            keys,
+            keys: keys_read(&game, &all),
             mouse: hooks.mouse_move,
             xr: sampled && mentions(&all, "xr"),
             knob,
@@ -124,6 +118,17 @@ impl Spec {
             ..Spec::new(name, sources)
         })
     }
+}
+
+/// The keys `game` reads: those its source `all` names, or every key if it
+/// takes keys but names none.
+pub(crate) fn keys_read(game: &FunctorLangEmbeddedGame, all: &str) -> Vec<Key> {
+    if !game.fuzz_hooks().input && !game.samples_input() {
+        return Vec::new();
+    }
+    let named = |k: &Key| k.ctor_tag().is_some_and(|tag| mentions(all, &tag));
+    let keys: Vec<Key> = Key::ALL.into_iter().filter(named).collect();
+    if keys.is_empty() { Key::ALL[1..].to_vec() } else { keys }
 }
 
 /// How often `word` occurs in `text` as a whole identifier path (`Key.W`,
@@ -138,7 +143,7 @@ fn occurrences(text: &str, word: &str) -> usize {
         .count()
 }
 
-fn mentions(text: &str, word: &str) -> bool {
+pub(crate) fn mentions(text: &str, word: &str) -> bool {
     occurrences(text, word) > 0
 }
 
@@ -263,10 +268,10 @@ fn parse_op(word: &str) -> Option<Op> {
     })
 }
 
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Rng {
+    pub(crate) fn new(seed: u64) -> Rng {
         Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03)
     }
     fn next(&mut self) -> u64 {
@@ -277,10 +282,10 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    fn below(&mut self, n: u64) -> u64 {
+    pub(crate) fn below(&mut self, n: u64) -> u64 {
         self.next() % n.max(1)
     }
-    fn chance(&mut self, p: f64) -> bool {
+    pub(crate) fn chance(&mut self, p: f64) -> bool {
         (self.next() >> 11) as f64 / (1u64 << 53) as f64 <= p
     }
 }
@@ -1334,13 +1339,10 @@ impl<'a> Shell<'a> {
 /// What a run verified, by counter (`frames recorded`, `seeks`, …).
 pub type Stats = BTreeMap<&'static str, u64>;
 
-/// Run `ops` on a fresh game on a fresh thread — thread-locals (the physics
-/// world, memo tables) start clean, so a repro depends on its ops alone. The
-/// first failure, if any, and what the run verified.
-pub fn execute(spec: &Spec, ops: &[Op]) -> (Option<Failure>, Stats) {
+/// `run`'s result, or its panic's message and site, kept off stderr.
+pub(crate) fn catch_panic<T>(run: impl FnOnce() -> T) -> Result<T, String> {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
-        // Caught panics become failures: keep their spew out, keep the site.
         let default = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             if QUIET.get() {
@@ -1351,19 +1353,35 @@ pub fn execute(spec: &Spec, ops: &[Op]) -> (Option<Failure>, Stats) {
             }
         }));
     });
+    QUIET.set(true);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+    QUIET.set(false);
+    result.map_err(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic".to_string());
+        format!("{message}{}", PANIC_AT.take())
+    })
+}
+
+/// Run `ops` on a fresh game on a fresh thread — thread-locals (the physics
+/// world, memo tables) start clean, so a repro depends on its ops alone. The
+/// first failure, if any, and what the run verified.
+pub fn execute(spec: &Spec, ops: &[Op]) -> (Option<Failure>, Stats) {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             // Deep game programs recurse further than the default 2 MiB.
             .stack_size(64 << 20)
             .spawn_scoped(scope, || {
-                QUIET.set(true);
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(dir) = &spec.saves {
                     let _ = std::fs::remove_dir_all(dir);
                     crate::storage::set_project_root(dir.clone());
                 }
                 let at = Cell::new(0);
-                let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let run = catch_panic(|| {
                     let mut shell = Shell::new(spec).map_err(|detail| Failure {
                         op: 0,
                         kind: Kind::Load,
@@ -1375,21 +1393,10 @@ pub fn execute(spec: &Spec, ops: &[Op]) -> (Option<Failure>, Stats) {
                         shell.run(op)?;
                     }
                     Ok(())
-                }));
+                });
                 let failure = match run {
                     Ok(checked) => checked.err(),
-                    Err(payload) => {
-                        let message = payload
-                            .downcast_ref::<&str>()
-                            .map(|s| s.to_string())
-                            .or_else(|| payload.downcast_ref::<String>().cloned())
-                            .unwrap_or_else(|| "non-string panic".to_string());
-                        Some(Failure {
-                            op: at.get(),
-                            kind: Kind::Panic,
-                            detail: format!("{message}{}", PANIC_AT.take()),
-                        })
-                    }
+                    Err(detail) => Some(Failure { op: at.get(), kind: Kind::Panic, detail }),
                 };
                 (failure, STATS.take())
             })

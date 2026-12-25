@@ -1,0 +1,1247 @@
+/* The landing page. Colours mean something: cyan is you and what is live, pink
+   is what the agent proposes or changed, amber needs you, red is stuck. */
+:root {
+  color-scheme: dark;
+  --ink: #0e1217;
+  --panel: #10151d;
+  --line: #ffffff22;
+  --text: #e7ecf2;
+  --mute: #aeb8c4;
+  --you: #5ee6f2;
+  --agent: #ff3db8;
+  --need: #f2b05e;
+  --stuck: #f28b82;
+  --sans: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --display: "Orbitron", var(--sans);
+  --bar: 64px;
+  --next: 60px;
+  --edge: max(28px, calc(50vw - 680px));
+  --gap: clamp(72px, 10vw, 136px);
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: calc(var(--bar) + 24px);
+  background: #07060f;
+}
+body {
+  color: var(--text);
+  font: 17px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+a {
+  color: inherit;
+}
+iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+:focus-visible {
+  outline: 2px solid var(--you);
+  outline-offset: 3px;
+}
+h1,
+h2 {
+  font-family: var(--display);
+  font-weight: 500;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(29px, min(3.3vw, 5.4vh), 54px);
+  line-height: 1.16;
+}
+h2 {
+  font-size: clamp(25px, 2.7vw, 40px);
+  line-height: 1.2;
+}
+h3 {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.wrap {
+  width: min(1180px, calc(100vw - 48px));
+  margin-inline: auto;
+}
+.part {
+  padding: var(--gap) 0;
+}
+.big {
+  margin-top: 14px;
+  max-width: 34em;
+  font-size: 19px;
+  color: var(--mute);
+}
+.glass {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 10px 34px #0008;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: #ffffff14;
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.btn.go {
+  background: var(--you);
+  color: #04242a;
+  font-weight: 600;
+}
+.btn.go:hover {
+  background: #9af3fa;
+}
+.btn.line {
+  border: 1px solid #ffffff3a;
+}
+
+/* The shared header (src/header.ts). */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--bar);
+  padding: 0 var(--edge);
+  background: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+.wordmark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 600 17px var(--display);
+  letter-spacing: 0.06em;
+  text-decoration: none;
+}
+.wordmark-mark {
+  width: 16px;
+  height: 28px;
+  color: var(--you);
+}
+.version-badge {
+  font: 13px var(--mono);
+  color: var(--mute);
+}
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  margin-left: auto;
+  font-size: 16px;
+}
+.site-nav a {
+  padding: 6px 0;
+  text-decoration: none;
+}
+.site-nav a:hover {
+  color: var(--you);
+}
+.nav-github svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+.nav-toggle,
+.nav-burger {
+  display: none;
+}
+
+/* First screen: the running game and a conversation about it, over its code. */
+.hero {
+  /* As wide as the header's content. */
+  --stage: calc(100vw - 2 * var(--edge));
+  display: flex;
+  flex-direction: column;
+  height: calc(100svh - var(--bar) - var(--next));
+  min-height: 596px;
+  max-height: 1060px;
+  /* Gyro waits off to the right; nothing may scroll there. */
+  overflow: clip;
+  background: radial-gradient(90% 70% at 40% 45%, #1a0b2e, #07060f 75%);
+}
+.intro {
+  width: var(--stage);
+  margin: 0 auto;
+  padding: clamp(16px, 2.8svh, 30px) 0 clamp(14px, 2.2svh, 24px);
+}
+.intro h1 {
+  font-size: clamp(24px, 2.6vw, 42px);
+}
+.intro p {
+  margin-top: 8px;
+  font-size: 18px;
+  color: #cfc3da;
+}
+.intro b {
+  color: #fff;
+}
+.stage {
+  position: relative;
+  flex: 1;
+  display: grid;
+  grid-template: minmax(0, 1fr) 218px / minmax(0, 1fr) 372px;
+  column-gap: 18px;
+  width: var(--stage);
+  min-height: 0;
+  margin: 0 auto;
+}
+.box,
+.talk {
+  position: relative;
+  z-index: 3;
+  border: 1px solid #ffffff2b;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px #0009;
+}
+.box {
+  overflow: hidden;
+  background: #0f0a1c;
+}
+.box .game {
+  bottom: 48px;
+}
+
+.talk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 14px 10px;
+  background: var(--panel);
+}
+/* Gyro's place, with its name and what it is doing beside it. */
+.seat {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 64px;
+  margin: 0 -14px;
+  padding-left: 78px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.3;
+}
+.seat b {
+  font-weight: 600;
+  color: #ff8fd4;
+}
+.seat span {
+  font-size: 15px;
+  color: var(--mute);
+}
+.log {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  scrollbar-width: none;
+  mask: linear-gradient(#0000, #000 14px);
+}
+.log > * {
+  flex: none;
+  animation: said 0.28s ease-out;
+}
+@keyframes said {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.log .hello {
+  padding-top: 4px;
+  font-size: 18px;
+  line-height: 1.45;
+}
+.log > .btn {
+  align-self: flex-start;
+}
+.mine {
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: #1f2731;
+}
+.number {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--you);
+  color: #04242a;
+  font-size: 13px;
+  font-weight: 700;
+}
+.theirs b {
+  color: #ff8fd4;
+  font-weight: 600;
+}
+.change {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid #ffffff24;
+  border-radius: 12px;
+  background: #0b1016;
+}
+.change p {
+  flex: 1;
+  line-height: 1.3;
+}
+.change small {
+  display: block;
+  font-size: 13px;
+  color: var(--mute);
+}
+.change .btn,
+.composer .btn {
+  min-height: 38px;
+  padding: 0 12px;
+}
+.composer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  margin-top: 8px;
+  padding: 6px 7px 6px 14px;
+  border: 1px solid #ffffff2b;
+  border-radius: 12px;
+  background: var(--ink);
+}
+.composer p {
+  flex: 1;
+  line-height: 1.3;
+}
+.composer .dim {
+  color: var(--mute);
+}
+.fine {
+  margin-top: 7px;
+  font-size: 14px;
+  color: var(--mute);
+}
+
+/* The code lies under both, always in view and always editable. */
+.code {
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  height: 244px;
+  margin: -26px -14px 0;
+  padding-top: 26px;
+  overflow: hidden;
+  border: 1px solid #ffffff24;
+  border-radius: 16px;
+  background: #080a10;
+}
+.code header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 38px;
+  padding: 0 14px;
+  border-bottom: 1px solid #ffffff17;
+  font: 14px var(--mono);
+}
+#reset {
+  padding: 4px 0;
+  font: 14px var(--sans);
+  color: var(--mute);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#status {
+  margin-left: auto;
+  font-family: var(--sans);
+  color: var(--you);
+}
+#status.bad {
+  color: var(--stuck);
+}
+.editor {
+  flex: 1;
+  min-height: 0;
+}
+.editor .cm-editor {
+  height: 100%;
+  background: none;
+  font-size: 13px;
+  outline: 0;
+}
+.editor .cm-scroller {
+  font-family: var(--mono);
+  line-height: 1.65;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff30 #0000;
+}
+.editor .cm-content {
+  padding: 4px 0;
+}
+.editor .cm-line {
+  padding: 0 14px;
+}
+/* Until it is clicked, the wheel scrolls the page and not the code. */
+.editor .cm-editor:not(.cm-focused) .cm-scroller {
+  overflow: hidden;
+}
+.editor .written {
+  background: #ff3db833;
+  box-shadow: inset 2px 0 0 var(--agent);
+}
+.oops {
+  flex: none;
+  max-height: 60px;
+  overflow: auto;
+  padding: 8px 14px;
+  border-top: 1px solid #f28b8255;
+  background: #3a1418;
+  color: #ffc9c4;
+  font-size: 14px;
+}
+/* Gyro comes in from outside the game: its own picture on black, screened over
+   the page. */
+.visitor {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  top: 0;
+  width: 210px;
+  height: 210px;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  mask: radial-gradient(closest-side, #000 75%, #0000);
+  opacity: 0;
+  transition: transform 1.1s cubic-bezier(0.3, 0.75, 0.25, 1);
+}
+.visitor.in {
+  opacity: 1;
+}
+.beam {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.beam line {
+  stroke: var(--agent);
+  stroke-width: 3;
+  stroke-dasharray: 2 9;
+  stroke-linecap: round;
+  animation: beam 0.5s linear infinite;
+}
+@keyframes beam {
+  to {
+    stroke-dashoffset: -11;
+  }
+}
+.game {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.game img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.game iframe {
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.game .run {
+  position: absolute;
+  left: 50%;
+  top: 20%;
+  translate: -50% 0;
+  box-shadow: 0 6px 30px #000a;
+}
+.live .game iframe,
+.game.live iframe {
+  opacity: 1;
+}
+/* Loading has the finished layout, so nothing jumps when the game starts. */
+.hero:not(.live) .time > * {
+  opacity: 0.45;
+}
+.loading .time::before {
+  content: "";
+  position: absolute;
+  inset: -2px 70% auto 0;
+  height: 2px;
+  background: var(--you);
+  animation: loading 1.3s ease-in-out infinite alternate;
+}
+@keyframes loading {
+  to {
+    left: 70%;
+    right: 0;
+  }
+}
+.pin {
+  position: absolute;
+  z-index: 3;
+  width: 40px;
+  height: 40px;
+  margin: -20px;
+  border: 2px solid var(--you);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 4px #5ee6f233,
+    0 0 18px #5ee6f2aa;
+  pointer-events: none;
+}
+/* Pointing: the whole game takes the click, and a ring shows where. */
+.point {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  cursor: crosshair;
+}
+.target {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  margin: -28px;
+  border: 2px solid var(--you);
+  border-radius: 50%;
+  cursor: crosshair;
+  animation: ring 1.4s ease-in-out infinite alternate;
+}
+.target::after {
+  content: "Click here";
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  translate: -50% 0;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: var(--you);
+  color: #04242a;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .target::after {
+    content: "Tap here";
+  }
+}
+@keyframes ring {
+  to {
+    box-shadow: 0 0 0 14px #5ee6f22e;
+  }
+}
+.pin::after {
+  content: "";
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  background: var(--you);
+}
+/* The desktop app's time slider (src/time-slider.ts). */
+.time {
+  position: absolute;
+  z-index: 5;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 0 14px;
+  background: var(--ink);
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.time .btn {
+  min-height: 36px;
+  padding: 0 10px;
+}
+.time svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.clock {
+  width: 74px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.track {
+  position: relative;
+  flex: 1;
+  min-width: 60px;
+  height: 36px;
+  margin: 0 8px;
+}
+.track::before {
+  content: "";
+  position: absolute;
+  inset: 16px 0;
+  border-radius: 2px;
+  background: #ffffff2e;
+}
+.track i {
+  position: absolute;
+  pointer-events: none;
+}
+.past {
+  left: 0;
+  top: 16px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #7a5cff, #ff3db8 60%, #ffb45e);
+}
+.soon {
+  top: 13px;
+  height: 10px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(90deg, var(--agent) 0 3px, #0000 3px 7px);
+}
+.knob {
+  top: 10px;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 3px var(--ink);
+}
+.dot {
+  top: 0;
+  width: 9px;
+  height: 9px;
+  margin-left: -5px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.track:focus-within {
+  outline: 2px solid var(--you);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.path[aria-pressed="true"] {
+  color: #ffd0ec;
+  background: #ff3db833;
+  box-shadow: inset 0 0 0 1px #ff3db8aa;
+}
+/* A long press opens the menu, not the phone's own. */
+.path {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.path-menu {
+  position: fixed;
+  inset: auto;
+  width: 250px;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 8px 14px 14px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px #000a;
+  font-size: 15px;
+}
+.path-menu label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.path-menu input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--agent);
+}
+.path-menu [name="past"] {
+  accent-color: var(--you);
+}
+.path-menu .length {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.path-menu span {
+  margin-left: auto;
+  color: var(--mute);
+}
+.path-menu .length input {
+  width: 100%;
+}
+
+/* What else is on the page, always in view under the game. */
+.next {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 34px;
+  min-height: var(--next);
+  padding: 0 var(--edge);
+}
+.next a {
+  padding: 8px 0;
+  text-decoration: none;
+}
+.next a:hover {
+  color: var(--you);
+}
+.next svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--you);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The loop, in stills. */
+.loop {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  gap: 56px;
+  align-items: start;
+  margin-top: 48px;
+}
+.loop ol {
+  list-style: none;
+  padding: 0;
+}
+.loop li {
+  border-left: 3px solid #ffffff1c;
+}
+.loop li button {
+  display: block;
+  width: 100%;
+  padding: 15px 20px;
+  text-align: left;
+  color: var(--mute);
+}
+.loop li strong {
+  display: block;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+  opacity: 0.75;
+}
+.loop li span {
+  display: none;
+  margin-top: 5px;
+}
+.loop .on {
+  border-color: var(--you);
+}
+.loop .on.agent {
+  border-color: var(--agent);
+}
+.loop .on strong {
+  opacity: 1;
+}
+.loop .on span {
+  display: block;
+}
+.stills {
+  position: sticky;
+  top: calc(var(--bar) + 32px);
+  aspect-ratio: 16/10;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0f0a1c;
+}
+.stills > div {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.35s,
+    visibility 0.35s;
+}
+.stills > .on {
+  visibility: visible;
+  opacity: 1;
+}
+.stills img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.stills .pin {
+  left: 32.1%;
+  top: 56.5%;
+  width: 30px;
+  height: 30px;
+  margin: -15px;
+}
+.stills .pin::after {
+  inset: 9px;
+}
+.stills p {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  max-width: calc(100% - 32px);
+  padding: 9px 13px;
+  font-size: 15px;
+}
+.stills code {
+  font: 14px var(--mono);
+}
+
+/* Gyro */
+.crew {
+  position: relative;
+  height: min(760px, 92vh);
+  overflow: hidden;
+  background: #0d0716;
+}
+.crew .copy {
+  position: absolute;
+  z-index: 3;
+  left: max(24px, calc(50vw - 590px));
+  top: 13%;
+  width: min(330px, 28vw);
+}
+.crew .copy p {
+  margin-top: 14px;
+  color: #e6dcef;
+}
+.crew .btn {
+  margin-top: 20px;
+}
+.moods {
+  position: absolute;
+  z-index: 3;
+  right: max(24px, calc(50vw - 590px));
+  top: 13%;
+  width: min(310px, 28vw);
+  display: grid;
+  gap: 4px;
+}
+.moods button {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  text-align: left;
+}
+.moods button::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--light, var(--you));
+  box-shadow: 0 0 12px var(--light, var(--you));
+}
+.moods .need {
+  --light: var(--need);
+}
+.moods .stuck {
+  --light: var(--stuck);
+}
+.moods span {
+  grid-column: 2;
+  display: none;
+  font-size: 15px;
+  line-height: 1.4;
+  color: #d9cfe3;
+}
+.moods [aria-pressed="true"] {
+  background: #0d0a16d9;
+}
+.moods [aria-pressed="true"] span {
+  display: block;
+}
+
+/* The app, the games, the language */
+.shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 44px;
+  border: 1px solid #ffffff26;
+  border-radius: 12px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 20px 48px;
+  margin-top: 36px;
+}
+.facts p {
+  margin-top: 4px;
+  color: var(--mute);
+}
+.note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 34px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  color: var(--mute);
+}
+.note .btn {
+  color: var(--text);
+}
+.note code {
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #ffffff10;
+  font: 15px var(--mono);
+  color: var(--text);
+}
+.games {
+  padding-bottom: var(--gap);
+}
+.wall {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  grid-auto-rows: clamp(110px, 13vw, 190px);
+  gap: 8px;
+  margin-top: 40px;
+}
+.wall a {
+  position: relative;
+  grid-column: span 2;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #15101f;
+  text-decoration: none;
+}
+.wall .large {
+  grid-column: span 3;
+  grid-row: span 2;
+}
+.wall img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s;
+}
+.wall a:hover img {
+  transform: scale(1.03);
+}
+.wall span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 26px 14px 9px;
+  background: linear-gradient(#0000, #000c);
+  font-weight: 600;
+}
+.language {
+  background: #0d0a18;
+}
+.language .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 64px;
+  align-items: center;
+}
+.language p {
+  margin-top: 16px;
+  color: var(--mute);
+}
+.language .btn {
+  color: var(--text);
+}
+pre {
+  overflow: auto;
+  padding: 4px 0 4px 24px;
+  border-left: 3px solid var(--you);
+  font: 15px/1.65 var(--mono);
+}
+pre b {
+  font-weight: 400;
+  color: #ff8ad2;
+}
+pre i {
+  font-style: normal;
+  color: #93889f;
+}
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 48px;
+}
+.two p {
+  margin-top: 10px;
+  color: var(--mute);
+}
+.end {
+  padding: 120px 24px;
+  text-align: center;
+}
+.end div {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 26px;
+}
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  padding: 34px 0;
+  font-size: 15px;
+  color: var(--mute);
+}
+footer a {
+  text-decoration: none;
+}
+footer a:hover {
+  color: var(--text);
+}
+
+@media (max-width: 900px) {
+  h1 {
+    text-wrap: wrap;
+  }
+  :root {
+    --bar: 56px;
+    --edge: 18px;
+  }
+  html {
+    scroll-padding-top: calc(var(--bar) + 8px);
+  }
+  .site-header {
+    flex-wrap: wrap;
+    row-gap: 0;
+    height: auto;
+    min-height: var(--bar);
+  }
+  /* Kept focusable: Space on it opens the menu. */
+  .nav-toggle {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .nav-burger {
+    display: flex;
+    margin-left: auto;
+    padding: 8px;
+    cursor: pointer;
+  }
+  .nav-toggle:focus-visible ~ .nav-burger {
+    outline: 2px solid var(--you);
+  }
+  .next {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 20px;
+    padding: 12px 20px;
+  }
+  .next svg {
+    display: none;
+  }
+  .site-nav {
+    display: none;
+    flex-basis: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding-bottom: 12px;
+  }
+  .nav-toggle:checked ~ .site-nav {
+    display: flex;
+  }
+  .clock {
+    display: none;
+  }
+  .path span {
+    display: none;
+  }
+  .loop {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    margin-top: 28px;
+  }
+  .stills {
+    order: -1;
+    position: relative;
+    top: 0;
+  }
+  .crew {
+    height: auto;
+    overflow: clip;
+  }
+  /* Gyro stays in view above the moods. */
+  .crew .game {
+    position: sticky;
+    top: var(--bar);
+    z-index: 4;
+    height: 260px;
+  }
+  .crew .copy,
+  .moods {
+    position: static;
+    width: auto;
+    padding: 34px 24px;
+  }
+  .moods {
+    padding: 0 12px 34px;
+  }
+  .facts,
+  .language .wrap,
+  .two {
+    grid-template-columns: 1fr;
+    gap: 26px;
+  }
+  .wall {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .wall a {
+    grid-column: span 1;
+  }
+  .wall .large {
+    grid-column: span 2;
+  }
+  pre {
+    padding-left: 14px;
+    font-size: 13px;
+  }
+}
+/* A phone on its side: the game and the conversation fill the screen together. */
+@media (max-height: 640px) {
+  .hero {
+    height: auto;
+    min-height: 0;
+  }
+  .stage {
+    flex: none;
+    grid-template:
+      clamp(250px, calc(100svh - var(--bar) - 28px), 330px) 218px / minmax(0, 1fr)
+      clamp(280px, 34vw, 372px);
+  }
+}
+/* Upright: the game, its code, then the conversation. */
+@media (max-width: 620px), (max-width: 900px) and (orientation: portrait) {
+  .hero {
+    --stage: calc(100vw - 28px);
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    padding-bottom: 12px;
+  }
+  .intro {
+    padding: 14px 0 12px;
+  }
+  .intro h1 {
+    font-size: 23px;
+  }
+  .intro p {
+    margin-top: 6px;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+  .stage {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+  }
+  .box {
+    height: clamp(232px, 34svh, 420px);
+  }
+  .code {
+    order: 1;
+    height: 166px;
+    margin: -20px 0 0;
+    padding-top: 20px;
+    border-radius: 0 0 14px 14px;
+  }
+  .code header {
+    height: 34px;
+  }
+  .talk {
+    order: 2;
+    height: 268px;
+    margin-top: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

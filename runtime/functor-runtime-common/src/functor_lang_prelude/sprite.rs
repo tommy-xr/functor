@@ -70,12 +70,17 @@ impl crate::host_registry::FromArg for FunctorLangCamera2D {
     }
 }
 
+/// A sprite's own fields; a copy of the value shares them.
+pub(crate) fn sprite_parts(value: &Value) -> Option<&Rc<Vec<Value>>> {
+    match value {
+        Value::Variant { ctor, args } if ctor.starts_with("Sprite.") => Some(args),
+        _ => None,
+    }
+}
+
 impl crate::host_registry::FromArg for FunctorLangSprite {
     fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
-        if matches!(
-            value,
-            Value::Variant { ctor, .. } if ctor.starts_with("Sprite.")
-        ) {
+        if sprite_parts(value).is_some() {
             Ok(FunctorLangSprite(value.clone()))
         } else {
             Err(RunError {
@@ -706,7 +711,7 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
         |camera: FunctorLangCamera2D, sprite: FunctorLangSprite| {
             let layer = SpriteLayer {
                 camera: camera.0,
-                scene: lower_sprite(&sprite.0, [1.0, 1.0, 1.0, 1.0], SpriteSampling::Linear)?,
+                scene: lower_sprite(&sprite.0, &mut |_, scene| scene)?,
             };
             Ok(FunctorLangFrame(Frame::new_2d(layer)))
         },
@@ -717,7 +722,7 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
         |camera: FunctorLangCamera2D, sprite: FunctorLangSprite, frame: FunctorLangFrame| {
             let layer = SpriteLayer {
                 camera: camera.0,
-                scene: lower_sprite(&sprite.0, [1.0, 1.0, 1.0, 1.0], SpriteSampling::Linear)?,
+                scene: lower_sprite(&sprite.0, &mut |_, scene| scene)?,
             };
             Ok(FunctorLangFrame(Frame::with_2d(frame.0, layer)))
         },
@@ -757,10 +762,30 @@ fn convex_polygon_scene(points: Vec<[f32; 2]>) -> Scene3D {
     }
 }
 
-fn lower_sprite(
+/// The scene a sprite tree draws as. `seen` gets every sprite in it with its
+/// own scene, innermost first, and answers with the scene to use.
+pub(crate) fn lower_sprite(
+    sprite: &Value,
+    seen: &mut impl FnMut(&Value, Scene3D) -> Scene3D,
+) -> Result<Scene3D, String> {
+    lower_tinted(sprite, [1.0; 4], SpriteSampling::Linear, seen)
+}
+
+fn lower_tinted(
     value: &Value,
     tint: [f32; 4],
     sampling: SpriteSampling,
+    seen: &mut impl FnMut(&Value, Scene3D) -> Scene3D,
+) -> Result<Scene3D, String> {
+    let scene = lower_node(value, tint, sampling, seen)?;
+    Ok(seen(value, scene))
+}
+
+fn lower_node(
+    value: &Value,
+    tint: [f32; 4],
+    sampling: SpriteSampling,
+    seen: &mut impl FnMut(&Value, Scene3D) -> Scene3D,
 ) -> Result<Scene3D, String> {
     let Value::Variant { ctor, args } = value else {
         return Err(format!(
@@ -893,12 +918,12 @@ fn lower_sprite(
         ("Sprite.Group", [Value::List(items)]) => {
             let scenes = items
                 .iter()
-                .map(|item| lower_sprite(item, tint, sampling))
+                .map(|item| lower_tinted(item, tint, sampling, seen))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(group(scenes, Matrix4::from_scale(1.0)))
         }
         ("Sprite.Move", [x, y, child]) => Ok(transformed(
-            FunctorLangScene(lower_sprite(child, tint, sampling)?),
+            FunctorLangScene(lower_tinted(child, tint, sampling, seen)?),
             Matrix4::from_translation(cgmath::vec3(
                 sprite_number(x, "Move")?,
                 sprite_number(y, "Move")?,
@@ -907,12 +932,12 @@ fn lower_sprite(
         )
         .0),
         ("Sprite.Rotate", [angle, child]) => Ok(transformed(
-            FunctorLangScene(lower_sprite(child, tint, sampling)?),
+            FunctorLangScene(lower_tinted(child, tint, sampling, seen)?),
             Matrix4::from_angle_z(cgmath::Rad(sprite_number(angle, "Rotate")?)),
         )
         .0),
         ("Sprite.Scale", [x, y, child]) => Ok(transformed(
-            FunctorLangScene(lower_sprite(child, tint, sampling)?),
+            FunctorLangScene(lower_tinted(child, tint, sampling, seen)?),
             Matrix4::from_nonuniform_scale(
                 sprite_number(x, "Scale")?,
                 sprite_number(y, "Scale")?,
@@ -923,17 +948,17 @@ fn lower_sprite(
         ("Sprite.Fade", [alpha, child]) => {
             let mut next = tint;
             next[3] *= sprite_number(alpha, "Fade")?;
-            lower_sprite(child, next, sampling)
+            lower_tinted(child, next, sampling, seen)
         }
         ("Sprite.Tint", [r, g, b, child]) => {
             let mut next = tint;
             next[0] *= sprite_number(r, "Tint")?;
             next[1] *= sprite_number(g, "Tint")?;
             next[2] *= sprite_number(b, "Tint")?;
-            lower_sprite(child, next, sampling)
+            lower_tinted(child, next, sampling, seen)
         }
-        ("Sprite.Nearest", [child]) => lower_sprite(child, tint, SpriteSampling::Nearest),
-        ("Sprite.Linear", [child]) => lower_sprite(child, tint, SpriteSampling::Linear),
+        ("Sprite.Nearest", [child]) => lower_tinted(child, tint, SpriteSampling::Nearest, seen),
+        ("Sprite.Linear", [child]) => lower_tinted(child, tint, SpriteSampling::Linear, seen),
         _ => Err(format!("invalid Sprite data: malformed {ctor} node")),
     }
 }

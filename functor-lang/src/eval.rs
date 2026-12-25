@@ -114,6 +114,18 @@ pub const MAX_RECORDED_BINDINGS: usize = 100_000;
 pub enum Tracing {
     Off,
     On,
+    /// Calls go to [`Host::enter_call`] instead of a trace.
+    Host,
+}
+
+impl Tracing {
+    fn for_host(host: &dyn Host) -> Tracing {
+        if host.traces_calls() {
+            Tracing::Host
+        } else {
+            Tracing::Off
+        }
+    }
 }
 
 /// One recorded call boundary. `depth` is the call nesting at the event, for
@@ -372,6 +384,19 @@ pub trait Host {
     /// Perform a host call. Only invoked for paths `provides` accepted.
     fn call(&mut self, path: &str, args: Vec<Value>, span: Span) -> Result<HostReturn, RunError>;
 
+    /// Whether this host wants [`Self::enter_call`]/[`Self::exit_call`]
+    /// around every function call: a replay that needs the call stack behind
+    /// each host call. Asked once per [`Session`] call or adopting load.
+    fn traces_calls(&self) -> bool {
+        false
+    }
+
+    /// A Functor Lang function is about to run (see [`Self::traces_calls`]).
+    fn enter_call(&mut self, _call: EnteredCall<'_>) {}
+
+    /// The function entered last returned or failed.
+    fn exit_call(&mut self) {}
+
     /// Reload reuse ([`Session::load_reusing`]): start recording what the
     /// host calls of one top-level def's evaluation read.
     fn begin_inputs(&mut self) {}
@@ -388,6 +413,17 @@ pub trait Host {
     fn inputs_current(&mut self, inputs: &[HostInput]) -> bool {
         inputs.is_empty()
     }
+}
+
+/// A function call as [`Host::enter_call`] hears it.
+pub struct EnteredCall<'a> {
+    /// The call expression; for a builtin's callback, the builtin's call.
+    /// `0..0` when the host itself made the call.
+    pub site: Span,
+    /// Which element a list builtin is on: `("List.map", 3)`. `None` in
+    /// `List.grid`, whose row and column are the `args`.
+    pub element: Option<(&'static str, usize)>,
+    pub args: &'a [Value],
 }
 
 /// Forwards to a host, counting calls — a def that made none read nothing
@@ -525,14 +561,14 @@ impl ExpectReport {
     }
 }
 
-/// Cases an `expect forall` tries over its `Gen.t` binders: the edges
-/// first, then seeded samples up to this total. `List` binders multiply it —
-/// every element runs against every case.
+/// Cases an `expect forall` tries over its `Gen.t` binders unless it says
+/// (`forall 20 (…)`): the edges first, then seeded samples up to this total.
+/// `List` binders multiply it — every element runs against every case.
 pub const FORALL_CASES: usize = 100;
 
-/// Simpler cases a red `expect forall` tries, so shrinking costs a slow body
-/// at most twice what a green run does.
-const SHRINK_CASES: usize = 2 * FORALL_CASES;
+fn case_count(expect: &ExpectDef) -> usize {
+    expect.cases.map_or(FORALL_CASES, |(count, _)| count)
+}
 
 /// The most combinations an `expect forall`'s `List` binders may cross to —
 /// they run exhaustively, so a bigger domain belongs in a `Gen.t`.
@@ -936,7 +972,7 @@ impl Session {
             globals: HashMap::new(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
-            tracing: Tracing::Off,
+            tracing: Tracing::for_host(host),
             recorder: None,
             depth: 0,
             call_depth: 0,
@@ -1028,7 +1064,7 @@ impl Session {
             globals: self.globals.clone(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
-            tracing: Tracing::Off,
+            tracing: Tracing::for_host(host),
             recorder: None,
             depth: 0,
             call_depth: 0,
@@ -1364,7 +1400,7 @@ impl Interp<'_> {
 
     /// Run an `expect forall` body over its cases, stopping at the first that
     /// isn't a pass. Cases are every combination of the `List` binders'
-    /// elements, crossed with up to [`FORALL_CASES`] picks for the `Gen.t`
+    /// elements, crossed with up to `cases` ([`FORALL_CASES`]) picks for the `Gen.t`
     /// binders: their edges first (all combinations when they fit, otherwise
     /// enough cases that every edge of every binder appears), then samples
     /// drawn from one fixed seed threaded binder to binder — so a red run
@@ -1417,8 +1453,12 @@ combinations — draw from a Gen.t for the larger domains instead"
                 ),
                 span: expect.span,
             })?;
-        let gen_cases = if gens.is_empty() { 1 } else { FORALL_CASES };
         let edge_lens: Vec<usize> = gens.iter().map(|(_, edges, _)| edges.len()).collect();
+        // However few cases it asks for, every edge runs.
+        let gen_cases = match edge_lens.iter().max() {
+            Some(&most) => case_count(expect).max(most),
+            None => 1,
+        };
         let edge_product = edge_lens.iter().fold(1usize, |n, &len| n.saturating_mul(len));
         // All edge combinations when they fit; otherwise case k takes edge
         // k mod len of each binder, so every binder's edges each run once.
@@ -1428,7 +1468,7 @@ combinations — draw from a Gen.t for the larger domains instead"
         } else if full_edges {
             edge_product
         } else {
-            edge_lens.iter().copied().max().unwrap_or(0).min(gen_cases)
+            edge_lens.iter().copied().max().unwrap_or(0)
         };
         let mut seed = Value::Number(seed_counter(0.0) as f64);
         // Placeholders: every slot is assigned before the body sees it.
@@ -1499,12 +1539,16 @@ combinations — draw from a Gen.t for the larger domains instead"
         mut values: Vec<Value>,
         red: &mut (ExpectOutcome, String),
     ) -> Result<(), RunError> {
-        let mut cases = 0;
+        let (mut cases, most) = (0, 2 * case_count(expect));
         loop {
             let mut shrunk = false;
             for (i, shrink) in shrinkers {
                 let span = expect.binders[*i].source.span;
                 'simpler: loop {
+                    // At most twice what the generated cases cost.
+                    if cases >= most {
+                        return Ok(());
+                    }
                     let label = Label::Text("Gen shrink");
                     let args = vec![values[*i].clone()];
                     let Value::List(simpler) = self.call(shrink.clone(), args, label, span, None)? else {
@@ -1514,7 +1558,7 @@ combinations — draw from a Gen.t for the larger domains instead"
                         });
                     };
                     for value in simpler.iter() {
-                        if cases == SHRINK_CASES {
+                        if cases == most {
                             return Ok(());
                         }
                         cases += 1;
@@ -2616,7 +2660,7 @@ definition (a top-level initializer may only use globals defined above it)",
         if self.cancel.is_some() {
             self.poll_cancel(span)?;
         }
-        self.trace_enter(label, &args);
+        self.trace_enter(&callee, label, &args, span);
         self.call_depth += 1;
         let result = match &callee {
             Value::Closure(closure) => {
@@ -2660,9 +2704,7 @@ definition (a top-level initializer may only use globals defined above it)",
             }),
         };
         self.call_depth -= 1;
-        if let Ok(value) = &result {
-            self.trace_exit(value);
-        }
+        self.trace_exit(&callee, &result);
         result
     }
 
@@ -2798,9 +2840,25 @@ definition (a top-level initializer may only use globals defined above it)",
         self.call(saturated, rest, label, span, None)
     }
 
-    fn trace_enter(&mut self, callee: Label<'_>, args: &[Value]) {
+    /// [`Tracing::Host`]: only functions written in Functor Lang are frames.
+    #[cold]
+    #[inline(never)]
+    fn host_enter(&mut self, callee: &Value, label: Label<'_>, args: &[Value], site: Span) {
+        if matches!(callee, Value::Closure(_)) {
+            let element = match label {
+                Label::Element(name, i) => Some((name, i)),
+                _ => None,
+            };
+            self.host.enter_call(EnteredCall { site, element, args });
+        }
+    }
+
+    fn trace_enter(&mut self, value: &Value, callee: Label<'_>, args: &[Value], site: Span) {
         if self.tracing == Tracing::Off {
             return;
+        }
+        if self.tracing == Tracing::Host {
+            return self.host_enter(value, callee, args, site);
         }
         if self.trace.len() >= MAX_TRACE_EVENTS {
             if !matches!(self.trace.last(), Some(TraceEvent::Truncated)) {
@@ -2815,10 +2873,17 @@ definition (a top-level initializer may only use globals defined above it)",
         });
     }
 
-    fn trace_exit(&mut self, result: &Value) {
+    fn trace_exit(&mut self, callee: &Value, result: &Result<Value, RunError>) {
         if self.tracing == Tracing::Off {
             return;
         }
+        if self.tracing == Tracing::Host {
+            if matches!(callee, Value::Closure(_)) {
+                self.host.exit_call();
+            }
+            return;
+        }
+        let Ok(result) = result else { return };
         if self.trace.len() >= MAX_TRACE_EVENTS {
             // Same marker as trace_enter: without it, a transcript whose last
             // recorded event is an Enter would read like a hang.

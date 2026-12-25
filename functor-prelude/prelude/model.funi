@@ -141,6 +141,28 @@ let skinned : (data) => t
 /// the field (`Model.static: groups: cover 10 triangles, but there are 12`).
 /// Lit by the frame's lights like `Scene.lit`, with no highlight.
 let static : (staticData) => t
+/// `scene` as one static model, in the scene's own space: an asset built from
+/// many cubes draws once per texture (its plain colours together, its unlit
+/// ones together), not once per node. Build it once, in a top-level `let`.
+///
+/// Takes the primitives, `Solid.toScene` and `Mesh.toScene`, instanced copies
+/// with their tints, and other static models, under `Scene.color`,
+/// `Scene.lit`, `Scene.emissive` or a texture. Like any static model it has no
+/// highlight. A `Scene.litWorldTexture` is laid out in the scene's own space,
+/// so it moves with the model, and on a curved surface it changes direction
+/// face by face. In a frame with no lights at all it shows its
+/// plain colours, where `Scene.lit` is black. What can't merge is an error
+/// naming it: anything that blends, turns to the camera, is loaded from a
+/// file, or is under `Scene.castShadows` (put that around the model).
+///
+/// ```
+/// let post = Scene.group([
+///   Scene.cube() |> Scene.scaleXYZ(0.2, 3.0, 0.2) |> Scene.lit(Color.rgb(0.3, 0.3, 0.3)),
+///   Scene.sphere() |> Scene.scale(0.3) |> Scene.translate(Vec3.make(0.0, 1.6, 0.0)) |> Scene.emissive(Color.rgb(1.0, 0.8, 0.5)),
+/// ]) |> Model.fromScene
+/// let draw = (model, tts) => Frame.create(camera, Scene.modelOf(post))
+/// ```
+let fromScene : (Scene.t) => t
 /// The model's vertex positions under a pose, as f32 `x, y, z` per vertex —
 /// skinned on the CPU exactly as the GPU does, for tests and tools. What
 /// drawing would warn about (an unknown clip or joint name, a bad
