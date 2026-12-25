@@ -5173,7 +5173,7 @@ fn valid_html_name(name: &str) -> bool {
 /// overlay is a REAL DOM, so `Html.element("script", …)` would otherwise run
 /// code in the host page (game logic has no DOM access by design). Tag names
 /// ignore case. `animate` and `set` can give an SVG link the `href` that
-/// [`forbidden_attr`] refuses.
+/// [`forbidden_attr`] refuses, and a `form` reloads the page when sent.
 fn forbidden_tag(tag: &str) -> bool {
     matches!(
         tag.to_ascii_lowercase().as_str(),
@@ -5188,6 +5188,7 @@ fn forbidden_tag(tag: &str) -> bool {
             | "frameset"
             | "animate"
             | "set"
+            | "form"
     )
 }
 
@@ -16123,7 +16124,7 @@ the game dir"
 (letters/digits/dashes; script-capable tags are refused)"
         );
         // Tag names ignore case, and `animate`/`set` can add a refused `href`.
-        for bad in ["SCRIPT", "iFrame", "animate", "set"] {
+        for bad in ["SCRIPT", "iFrame", "animate", "set", "form"] {
             let error = run_fail(&format!("let main = () => Html.element(\"{bad}\", [], [])"));
             assert!(error.contains("not an allowed tag name"), "{bad}: {error}");
         }

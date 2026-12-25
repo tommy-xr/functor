@@ -73,13 +73,16 @@ fn escape_attr(s: &str, out: &mut String) {
 /// `</` alone isn't enough: inside an `<svg>`, a style's text is parsed as tags.
 fn escape_css(css: &str, out: &mut String) {
     let mut chars = css.chars().peekable();
+    // Whether an unpaired `\` came just before: `\<b` is already an escape.
+    let mut escaped = false;
     while let Some(c) = chars.next() {
         let opens_tag = |next: &char| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?');
         if c == '<' && chars.peek().is_some_and(opens_tag) {
-            out.push_str("\\3C ");
+            out.push_str(if escaped { "3C " } else { "\\3C " });
         } else {
             out.push(c);
         }
+        escaped = c == '\\' && !escaped;
     }
 }
 
@@ -211,6 +214,9 @@ mod tests {
         );
         assert_eq!(style(&["<", "/STYLE>"]), r"<style>\3C /STYLE></style>");
         assert_eq!(style(&["<!--<?"]), r"<style>\3C !--\3C ?</style>");
+        assert_eq!(style(&[r".\<a, .\\<b"]), r"<style>.\3C a, .\\\3C b</style>");
+        let upper = el("STYLE", &[], vec![HtmlNode::Text("a > b<i".into())]);
+        assert_eq!(upper.to_html(), r"<STYLE>a > b\3C i</STYLE>");
         // A range query's `<` is not a tag.
         let query = "@media (400px < width <= 900px) { a { b: c } }";
         assert_eq!(style(&[query]), format!("<style>{query}</style>"));
