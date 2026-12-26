@@ -468,7 +468,8 @@
             (code !== 2 && code !== 3)
           ) return;
           e.preventDefault();
-          takeKeyboard();
+          // The scrubber keeps its own focus.
+          if (e.target === canvas || e.target.id === "webview") takeKeyboard();
           functor_lang_mouse_button(code, true);
           gameButtons.add(code);
         }, { capture: true });
