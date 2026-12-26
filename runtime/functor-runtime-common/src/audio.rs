@@ -503,6 +503,28 @@ mod tests {
         assert!(l.spatialize([0.0, 0.0, 5.0]).pan.abs() < 0.1); // ahead → centered
     }
 
+    /// A headset's listener is the tracked head on the authored rig, here a
+    /// floor-locked one: neither its floor point nor its facing.
+    #[test]
+    fn a_tracked_head_hears_from_itself_not_the_rig() {
+        use crate::{Camera, TrackingPose};
+        let rig = Camera::look_at([0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], crate::math::Angle::from_degrees(60.0));
+        let floor = TrackingPose::new([0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+        let heard = |position, orientation, sound| {
+            let head = rig.compose_tracked_view(floor, TrackingPose::new(position, orientation));
+            Listener::from_eye_target_up(head.eye, head.target, head.up).spatialize(sound)
+        };
+        let (ahead, turned_around) = ([0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.0]);
+        // Beside the ear: full volume from the head, not from the floor.
+        let ear = [0.9, 1.6, 0.0];
+        let standing = heard([0.0, 1.6, 0.0], ahead, ear);
+        assert!(standing.gain == 1.0 && standing.pan > 0.99, "{standing:?}");
+        assert!(heard([0.0; 3], ahead, ear).gain < 1.0);
+        // Turning round swaps sides; stepping away fades it.
+        assert!(heard([0.0, 1.6, 0.0], turned_around, ear).pan < -0.99);
+        assert!(heard([-3.0, 1.6, 0.0], ahead, ear).gain < 0.5);
+    }
+
     // --- soundscape reconcile ---
 
     fn live_of(sources: &[AudioSource]) -> HashMap<String, AudioSource> {
