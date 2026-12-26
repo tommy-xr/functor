@@ -3005,7 +3005,15 @@ wired to each other by this process, with no sockets)"
     /// deliveries fall on the boundaries the caller declared instead of
     /// wherever an 8 ms timer happened to fire.
     async fn pump_locked(&self, guard: &mut Group) {
-        let members = guard.members.clone();
+        // A role stopped while the rest of its group launched is still a
+        // member, but its port may be another game's by now.
+        let members: Vec<GroupMember> = {
+            let registry = self.sessions.lock().expect("mcp registry poisoned");
+            (guard.members.iter())
+                .filter(|member| registry.read_url(&member.session).is_ok())
+                .cloned()
+                .collect()
+        };
         for member in &members {
             let json = match self.get(&member.url, "/net/outbound").await {
                 Ok(json) => json,
@@ -8289,6 +8297,8 @@ mod tests {
 
         // Once the crashed session is stopped, its port is as good as any.
         server.sessions.lock().unwrap().remove(&session).unwrap();
+        server.pump_locked(&mut group).await;
+        assert_eq!(requests.load(Ordering::Acquire), 0, "a stopped member is not routed");
         server.get(&url, "/state").await.unwrap();
         server.sessions.lock().unwrap().refuse_taken(&url).unwrap();
         // Unless a connect to it is under way.
