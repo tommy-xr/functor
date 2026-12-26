@@ -91,14 +91,24 @@ const link = async (mark, page) => {
 
   // Clicking a game that shows the cursor gives it the keys.
   await pick(page, "flappy");
-  await comes(page, () => window.__sandbox.files().active.includes("flappy"));
-  await live(page);
-  await page.focus("#share");
-  await page.click("#player");
   check(
-    await comes(page, () => document.activeElement?.id === "player", null, 3000),
-    "a click on the game gives it the keyboard"
+    await comes(page, () => window.__sandbox.files().active.includes("flappy")),
+    "a game that shows the cursor loads"
   );
+  await live(page);
+  const flappy = page.frames().find((frame) => frame.url().includes("player.html"));
+  await flappy.evaluate(() => {
+    window.addEventListener("keydown", (event) => (window.__seen = event.code), true);
+  });
+  for (const button of ["left", "right"]) {
+    await page.focus("#share");
+    await page.click("#player", { button });
+    await comes(page, () => document.activeElement?.id === "player", null, 3000);
+    await flappy.evaluate(() => (window.__seen = ""));
+    await page.keyboard.press("KeyW");
+    const seen = await flappy.evaluate(() => window.__seen);
+    check(seen === "KeyW", `a ${button} click on the game gives it the keyboard`, seen);
+  }
 
   await pick(page, "asteroids");
   await comes(page, () => window.__sandbox.files().active.includes("asteroids"));

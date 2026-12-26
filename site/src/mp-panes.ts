@@ -856,6 +856,10 @@ export function initMultiplayerPanes({
         pane.iframe.contentDocument?.addEventListener("keydown", pickerKeys, {
           signal: pane.scope.signal,
         });
+        // From one pane straight to another, this window never blurs again.
+        pane.iframe.contentWindow?.addEventListener("focus", () => focusPane(allPanes().indexOf(pane)), {
+          signal: pane.scope.signal,
+        });
       } catch {
         // A cross-origin or torn-down document has no picker to serve.
       }
