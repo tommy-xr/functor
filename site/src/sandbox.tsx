@@ -64,6 +64,7 @@ import type { ShareProject, ShareRole } from "./share-link.js";
 import { createShareController, reloadOnNewLink } from "./share.js";
 import { initMultiplayerPanes, MAX_CLIENTS } from "./mp-panes.js";
 import type { MultiplayerPanes, PaneProgram } from "./mp-panes.js";
+import { mountTouchPad } from "./touch-pad.js";
 import type { PillState } from "./components/StatusPill.js";
 import { StatusBar } from "./components/StatusBar.js";
 import { asPlayerMessage, entryFirst, fileName } from "./protocol.js";
@@ -234,6 +235,9 @@ reloadOnNewLink();
 // own file — see mp-panes), so switching the OPEN file must never reorder it.
 // `active` is a pointer, not a position.
 let project: ProjectFile[] = [];
+const showPad = mountTouchPad(document.querySelector(".preview-pane")!, () => mp!.gameWindow());
+const updatePad = () =>
+  showPad(project, EXAMPLES.find(({ id }) => id === picker.getSnapshot().selected)?.keyNames);
 let active = "";
 // Binary assets stay a fetched, page-relative concern (see the header note);
 // they are only forwarded to an external runtime target, which has no site to
@@ -335,6 +339,7 @@ const view = new EditorView({
         const files = projectFiles();
         bridge.setProject(files);
         mp?.push(files);
+        updatePad();
         runtimeTarget.projectChanged();
       }
     }),
@@ -422,6 +427,7 @@ const setDoc = (
   active = files[0].path; // a fresh load always opens the entry
   assetSources = assets;
   publishFiles();
+  updatePad();
   programmaticEdit = true;
   if (reset && edited?.path === active) {
     if (open !== active) fileHistory.show(view, active, edited.source);

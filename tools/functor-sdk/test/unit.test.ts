@@ -332,6 +332,23 @@ test("stepUntil is bounded and explains exhaustion", async () => {
   );
 });
 
+test("step resolves only once its queued step has run", async () => {
+  // The runtime can answer one `/state` before it runs the step.
+  const pending = [1, 0];
+  let polls = 0;
+  const http = {
+    async postText() {
+      return "ok";
+    },
+    async getJson() {
+      return { pending_steps: pending[polls++] };
+    },
+  } as unknown as HttpClient;
+
+  await new FunctorClient(http).step();
+  assert.equal(polls, 2, "step waits out the queued step");
+});
+
 test("pressKey always releases the key after a failed step", async () => {
   const calls: unknown[] = [];
   const http = {
