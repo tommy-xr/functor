@@ -1,7 +1,7 @@
 // examples/liminal — four garden sheds in a field at night, and what is in them
 // (`Frame.withPortal`): a road tunnel, a warehouse, a room with the shed in it,
 // and a hole in a floor that comes out of the ceiling above it. In the grass,
-// a door frame that leads out of another one (`Frame.withPortalTo`).
+// a door frame that leads out of another one, behind you (`Frame.withPortalTo`).
 //
 //   W/A/S/D walk, the mouse or arrows look, Space throws a ball (in the fourth);
 //   1 to 5 jump: the yard, then into each shed. On a headset, the thumbsticks or

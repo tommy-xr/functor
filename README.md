@@ -202,7 +202,7 @@ functor -d examples/portal run native
 
 # Four sheds at night: a tunnel, a warehouse, a room inside itself, and a hole in the
 # floor that is the hole in the ceiling (Space throws a ball); and a door frame in the
-# grass that leads out of another one
+# grass that you never get past
 functor -d examples/liminal run native
 
 # A procedural synthwave city at night: thousands of instanced towers and neon signs
