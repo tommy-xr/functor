@@ -94,8 +94,7 @@ everything at once (see "Concurrency limits" below). Each prompt must include:
   iterate on headless captures (`run native --capture-frame … --fixed-time …`,
   then inspect the PNG with the host's image viewer) until it genuinely looks
   like the game. Prefer a reusable `tools/functor-sdk` scenario for multi-step
-  lifecycle/assertion work (currently use waited `stepFrames(1)`, not the
-  queue-only `step`), or `functor mcp` for agent-driven tool calls; raw
+  lifecycle/assertion work, or `functor mcp` for agent-driven tool calls; raw
   debug-runtime HTTP is for one-off protocol probes. Preserve the scenario or
   exact tool sequence in `JAM_NOTES.md` as a durable proof that drives input and
   inspects state, not just still frames. Keep 2–4 final PNGs in
