@@ -1,468 +1,419 @@
-// gallery: A living procedural garden whose growth laws ARE this file — edit a constant, save, and the plants you already grew re-shape.
-// gallery-controls: Space plant a seed · 1/2/3 pick species (Lantern/Ember/Sunthread) · R replant · editing this file is the real control
-//
-// code-garden — the source file is the game.
-//
-// Everything you can SEE is derived, every frame, from the constants in this
-// file — chiefly the "THE LAWS" block below. Everything that PERSISTS — which
-// plots were sown, what species each holds, and how many seconds each has been
-// alive (plus which species the next Space will plant) — lives in the model.
-// Hot-reload keeps the model, so editing a law bends a garden that is already
-// growing instead of rebooting it:
-//
-//   functor -d examples/code-garden run native
-//   ... then edit `branchAngle` to 70deg and save. The same plants, the same
-//   ages, a different botany.
-//
-// The precise mental model (worth internalizing — it is the whole point):
-//
-//   model  = { plants: [{ i, species, age }], pick }
-//   scene  = draw(model, tts) = f(THE LAWS, model, tts)
-//
-//   * `age` is stored in raw SECONDS, never in "how grown is it". `growthRate`
-//     converts seconds to branch levels inside `draw`, so lowering it makes the
-//     WHOLE existing garden younger-looking on the very next frame, and raising
-//     it flowers the garden you already have. Had `tick` folded growthRate into
-//     the model, an edit would only affect future growth — which is exactly the
-//     screensaver-reboot feeling this example is built to avoid.
-//   * No closures and no engine values live in the model, so nothing in it goes
-//     stale on reload; every material, angle and color is rebuilt from the laws.
-//   * `tts` (day/night, wind) is the shell's clock and keeps its phase across a
-//     reload too, so the sky does not jump when you save.
-//   * A plant stores only its PLOT INDEX, not a position: `plotRadius` and the
-//     spiral are laws too, so widening the bed re-arranges the garden you have.
-//
-// It demos well untouched: `init` sows five plants at staggered ages and a
-// `Sub.every` timer keeps self-seeding up to `maxPlants`, so an idle window
-// grows a full garden through a full day. The keyboard is a garnish; the file
-// is the controller.
+// Code garden: each line is a plant, from the ground up.
+// Change a word and that plant regrows. Add a line and a new one sprouts.
+let sprig = [Stem, Flower(Gold)]
+let garden = [
+  [Stem, Leaf, Stem, Leaf, Stem, Flower(Pink)],
+  [Again(6.0, [Stem, Leaf]), Bud],
+  [Stem, Stem, Left(sprig), Right(sprig), Stem, Bud],
+  [Again(4.0, [Stem, Left([Leaf]), Right([Leaf])]), Flower(Cyan)],
+  [Stem, Left([Stem, Leaf, Bud]), Stem, Flower(Pink)],
+  [Again(3.0, [Stem, Left(sprig), Right(sprig)]), Flower(Cyan)],
+]
+let stemLength = 2.1
+let bend = 34.0
+let wind = 1.0
+let growth = 2.2
 
-// ---------------------------------------------------------------------------
-// Small pure helpers the laws are written in terms of.
-// ---------------------------------------------------------------------------
+type Paint =
+  | Pink
+  | Gold
+  | Cyan
 
-// A plain-data color. `Color.t` is opaque and has no accessors or blend, so a
-// palette that has to be interpolated (day -> night) is kept as floats and
-// converted at the material boundary.
-type Rgb = { r: float, g: float, b: float }
+// The words a plant can be made of, from the ground up. Left and Right grow a
+// branch, and Again repeats its list.
+type Part =
+  | Stem
+  | Leaf
+  | Bud
+  | Flower(paint: Paint)
+  | Left(parts: List<Part>)
+  | Right(parts: List<Part>)
+  | Again(times: float, parts: List<Part>)
 
-let rgb = (r: float, g: float, b: float): Rgb => { r: r, g: g, b: b }
-let toColor = (c: Rgb) => Color.rgb(c.r, c.g, c.b)
-let mix = (u: Rgb, v: Rgb, t: float): Rgb =>
-  { r: Math.lerp(v.r, t, u.r), g: Math.lerp(v.g, t, u.g), b: Math.lerp(v.b, t, u.b) }
-let gain = (k: float, c: Rgb): Rgb => { r: c.r * k, g: c.g * k, b: c.b * k }
-
-// Per-branch variation, as a pure function of the branch's ADDRESS rather than
-// a drawn random number, so the same plant is the same plant on every frame and
-// after every reload. `Random.seed` hashes the number's BITS, so one `step` off
-// a freshly seeded stream is exactly an address -> 0..1 lookup — no seed to
-// thread, and nothing to keep in the model.
-let hash01 = (n: float): float =>
-  let (v, _) = Random.step(Random.seed(n)) in
-  v
-
-// ---------------------------------------------------------------------------
-// THE LAWS — the garden is these numbers. Edit, save, watch.
-// ---------------------------------------------------------------------------
-
-// Botany.
-let maxDepth = 4.0          // branch generations, 1 or more; 5 is lush and ~2x the cost
-let branchAngle = 27deg     // how far a child leans off its parent
-let branchTwist = 137deg    // how far each generation spins around the stem
-let stemLength = 0.95       // length of a first-generation segment
-let lengthFalloff = 0.74    // each generation is this fraction of its parent
-let stemWidth = 0.07        // DIAMETER of a first-generation segment (the
-                            // unit cylinder has radius 0.5, so this scales it)
-let widthFalloff = 0.62
-let jitter = 0.34           // 0 = topiary, 1 = wild
-
-// Time. `age` is stored in seconds; this is the only thing that turns seconds
-// into growth, and it is read in `draw` — so editing it re-ages the garden.
-let growthRate = 0.42       // branch generations gained per second of age
-let sproutEvery = 7.0       // seconds between self-seedings
-let maxPlants = 9.0         // the self-seeding cap; `init` sows 5 regardless,
-                            // so keep it at 5 or more
-
-// Blooms.
-let bloomSize = 0.115
-let petals = 5.0
-let crownLights = 6.0       // how many crowns get a point light — the renderer
-                            // evaluates 8 lights and ambient + sun take two
-let motes = 16.0            // fireflies, out after dusk
-let nightGlow = 1.15         // emissive multiplier at midnight
-let dayGlow = 0.8            // ... and at noon
-
-// Weather and sky.
-let windSway = 2.4          // degrees of sway contributed by ONE joint
-let windSpeed = 0.85
-let dayLength = 60.0        // seconds per full day/night cycle
-let dayStart = 0.62         // phase at tts = 0 (0.62 = just past dusk)
-
-// Ground.
-let plotRadius = 4.2
-let groundSize = 90.0
-let groundRes = 22.0
-
-// Camera.
-let camRadius = 9.8
-let camHeight = 2.75
-let camTarget = 1.6
-let camSpeed = 0.055        // radians per second
-let camStart = 0.5
-
-// Palette.
-let moteColor = rgb(1.0, 0.86, 0.45)
-let dayFog = rgb(0.55, 0.66, 0.64)
-let nightFog = rgb(0.030, 0.038, 0.085)
-let daySun = rgb(1.0, 0.93, 0.78)
-let nightSun = rgb(0.42, 0.55, 0.95)
-let dayAmbient = rgb(0.34, 0.39, 0.40)
-let nightAmbient = rgb(0.065, 0.080, 0.135)
-let daySky = rgb(0.63, 0.75, 0.78)     // clear color, a shade off the fog, so
-let nightSky = rgb(0.045, 0.055, 0.125) // ... the horizon reads as a horizon
-let groundDay = rgb(0.27, 0.33, 0.22)
-let groundNight = rgb(0.10, 0.12, 0.13)
-
-// ---------------------------------------------------------------------------
-// Species — three botanies sharing one `grow`.
-// ---------------------------------------------------------------------------
-
-type Species = {
-  stem: Rgb,      // lit stem albedo
-  bloom: Rgb,     // emissive petal color
-  core: Rgb,      // emissive bloom center
-  lean: float,    // multiplier on branchAngle
-  reach: float,   // multiplier on stemLength
-}
-
-let lantern = {
-  stem: rgb(0.17, 0.30, 0.24),
-  bloom: rgb(0.20, 0.95, 0.86),
-  core: rgb(0.66, 0.92, 0.88),
-  lean: 0.85,
-  reach: 1.15,
-}
-
-let ember = {
-  stem: rgb(0.31, 0.19, 0.24),
-  bloom: rgb(1.0, 0.22, 0.58),
-  core: rgb(0.95, 0.68, 0.80),
-  lean: 1.35,
-  reach: 0.88,
-}
-
-let sunthread = {
-  stem: rgb(0.27, 0.28, 0.17),
-  bloom: rgb(1.0, 0.72, 0.20),
-  core: rgb(0.96, 0.90, 0.62),
-  lean: 1.05,
-  reach: 1.0,
-}
-
-let speciesOf = (i: float): Species =>
-  if i < 0.5 then lantern
-  else if i < 1.5 then ember
-  else sunthread
-
-// ---------------------------------------------------------------------------
-// The ground. One height field, sampled twice: once as a mesh, once to seat
-// each plant on the surface it is standing on.
-// ---------------------------------------------------------------------------
-
-let groundHeight = (x: float, z: float): float =>
-  Math.sin(x * 0.31) * 0.22
-    + Math.sin(z * 0.27 + 1.3) * 0.26
-    + Math.sin((x + z) * 0.11) * 0.34
-    - 0.4
-
-// The heightmap spans a unit square centered on the origin, so cell (r, c)
-// lands at these world coordinates once scaled to `groundSize`.
-let cellX = (c: float): float => (c / (groundRes - 1.0) - 0.5) * groundSize
-let cellZ = (r: float): float => (r / (groundRes - 1.0) - 0.5) * groundSize
-
-// ---------------------------------------------------------------------------
-// grow — the recursive L-system. A branch is a tapered stem plus either two
-// children or a bloom, all wrapped in this joint's share of the wind.
-// ---------------------------------------------------------------------------
-
-let bloom = (sp: Species, openAmt: float, glow: float, salt: float): Scene.t =>
-  let petal = (k: float): Scene.t =>
-    Scene.sphere()
-      |> Scene.scaleXYZ(bloomSize * 0.8, bloomSize * 0.26, bloomSize * 1.45)
-      |> Scene.translate(Vec3.make(0.0, 0.0, bloomSize * 1.05))
-      |> Scene.rotateX(58deg * (0.0 - openAmt))
-      |> Scene.rotateY(Angle.degrees(k * 360.0 / petals + salt * 11.0))
-      |> Scene.emissive(toColor(gain(glow, sp.bloom))) in
-  Scene.group([
-    Scene.sphere()
-      |> Scene.scale(bloomSize * 0.5)
-      |> Scene.emissive(toColor(gain(glow * 0.85, sp.core))),
-    Scene.group(List.map(petal, List.range(petals))),
-  ])
-    |> Scene.scale(0.25 + 0.75 * openAmt)
-
-// `t` is how many branch generations are still owed to this subtree. A whole
-// number grows a full segment; the fractional remainder is the tip that is
-// still extending, which is what makes growth continuous rather than steppy.
-let grow = (sp: Species, salt: float, depth: float, t: float, glow: float, tts: float): Scene.t =>
-  let ext = Math.clamp01(t) in
-  let vary = 1.0 - jitter * 0.5 + jitter * hash01(salt) in
-  let len = stemLength * sp.reach * Math.pow(lengthFalloff, depth) * vary * ext in
-  let wid = stemWidth * Math.pow(widthFalloff, depth) in
-  let stem =
-    Scene.cylinder()
-      |> Scene.scaleXYZ(wid, len, wid)
-      |> Scene.translate(Vec3.make(0.0, len * 0.5, 0.0))
-      |> Scene.lit(toColor(sp.stem)) in
-  let child = (k: float): Scene.t =>
-    grow(sp, salt * 2.0 + k * 0.5 + 1.0, depth + 1.0, t - 1.0, glow, tts)
-      |> Scene.rotateZ(branchAngle * sp.lean * (k * 2.0 - 1.0) * vary)
-      |> Scene.rotateY(branchTwist * (depth + hash01(salt + k) * jitter))
-      |> Scene.translate(Vec3.make(0.0, len, 0.0)) in
-  let crown =
-    if t <= 1.0 || depth + 1.0 >= maxDepth then
-      bloom(sp, ext, glow, salt) |> Scene.translate(Vec3.make(0.0, len, 0.0))
-    else
-      Scene.group([child(0.0), child(1.0)]) in
-  let sway = windSway * (0.3 + depth * 0.35)
-    * Math.sin(tts * windSpeed + salt * 1.7 + depth * 0.8) in
-  Scene.group([stem, crown]) |> Scene.rotateZ(Angle.degrees(sway))
-
-// Roughly how tall a plant of `levels` generations stands — the partial sum of
-// the geometric stem lengths. Used to hang a point light in each crown, which
-// is cheaper and steadier than trying to read a position back out of a Scene.
-// The ratio is capped just under 1 so that editing `lengthFalloff` to exactly
-// 1.0 ("no taper", a natural thing to try) can't divide by zero: a NaN reaching
-// a Vec3 aborts the whole `draw`, which would blank the window on save.
-let crownHeight = (sp: Species, levels: float): float =>
-  let f = Math.min(lengthFalloff, 0.999) in
-  stemLength * sp.reach * (1.0 - Math.pow(f, levels)) / (1.0 - f)
-
-// ---------------------------------------------------------------------------
-// The model — plots, species, ages. This is what survives a save.
-// ---------------------------------------------------------------------------
-
+// `place` is where it stands in the row, and `grown` how many stems tall it may
+// be so far. `lean` and `spread` (degrees) are springs: what the breeze and
+// `bend` pull on.
+type Spring = { at: float, speed: float }
 type Plant = {
-  i: float,         // plot index on the spiral — the position is DERIVED
-  species: float,
-  age: float,       // SECONDS alive, not growth: see the header
+  recipe: List<Part>,
+  place: float,
+  grown: float,
+  lean: Spring,
+  spread: Spring,
 }
+
+// A push that travels out from `from` along the row.
+type Ripple = { from: float, reach: float, push: float }
 
 type Model = {
   plants: List<Plant>,
-  pick: float,      // species the next Space plants
+  ripples: List<Ripple>,
+  time: float,
+  sinceTouch: float,
+  aspect: float,
 }
 
-type Msg = | Sprout
+let height = 20.0
+let floor = -8.2
 
-// Plot `i` of a phyllotactic spiral, so plants never collide and the garden
-// fills outward the way a real one seeded from its center would. The plot is
-// DERIVED, never stored, so `plotRadius` and the spiral stay live laws: widen
-// the bed and the garden you already grew spreads out on the next frame.
-let plotArm = (i: float): float => plotRadius * Math.sqrt((i + 0.55) / maxPlants)
-let plotX = (i: float): float => Math.cos(i * 2.39996) * plotArm(i)
-let plotZ = (i: float): float => Math.sin(i * 2.39996) * plotArm(i)
-// This plant's variation address, which every branch salts further.
-let saltOf = (i: float): float => i * 1.618 + 0.37
+// Recipes
 
-let sow = (i: float, species: float, age: float): Plant =>
-  { i: i, species: species, age: age }
+// The same recipe with every Again written out.
+let spelled = (parts: List<Part>): List<Part> =>
+  parts |> List.concatMap((part) =>
+    match part with
+    | Again(times, inner) =>
+      let once = spelled(inner) in
+      List.range(times) |> List.concatMap((_) => once)
+    | Left(inner) => [Left(spelled(inner))]
+    | Right(inner) => [Right(spelled(inner))]
+    | _ => [part])
 
-let levelsOf = (p: Plant): float =>
-  p.age * growthRate |> Math.clamp(0.0, maxDepth)
+// How much growth a part takes before the next one starts.
+let takes = (part: Part): float =>
+  match part with
+  | Stem => 1.0
+  | Leaf => 0.2
+  | _ => 0.0
 
-let plantOne = (m: Model, species: float): Model =>
-  if List.length(m.plants) >= maxPlants then m
-  else { m with plants: m.plants |> List.append([sow(List.length(m.plants), species, 0.0)]) }
+// How grown a plant still is once `was` has become `now`: it keeps what comes
+// before the first change.
+let kept = (was: List<Part>, now: List<Part>): float =>
+  let (total, _) =
+    List.zip(spelled(now), spelled(was))
+      |> List.fold((soFar, pair) =>
+        let (sum, same) = soFar in
+        let (a, b) = pair in
+        if same && a == b then (sum + takes(a), true) else (sum, false), (0.0, true)) in
+  total
 
-let init = {
-  plants: [
-    sow(0.0, 0.0, 11.0),
-    sow(1.0, 1.0, 8.0),
-    sow(2.0, 2.0, 5.5),
-    sow(3.0, 0.0, 3.0),
-    sow(4.0, 1.0, 1.0),
-  ],
-  pick: 2.0,
+let seed = (place: float, recipe: List<Part>): Plant => {
+  recipe: recipe, place: place, grown: 0.0,
+  lean: { at: 0.0, speed: 0.0 }, spread: { at: bend, speed: 0.0 },
 }
 
-let tick = (m: Model, dt: float, tts: float): Model =>
-  { m with plants: m.plants |> List.map((p: Plant) => { p with age: p.age + dt }) }
+let init: Model = {
+  plants: garden |> List.indexedMap(seed),
+  ripples: [], time: 0.0, sinceTouch: 10.0, aspect: 1.6,
+}
 
-let update = (m: Model, msg: Msg): Model =>
-  match msg with
-  | Sprout => plantOne(m, Math.mod(List.length(m.plants), 3.0))
+// The plants for the lines as they are now. A line that only moved keeps its
+// plant, a changed one regrows from the change, and a new one is a seed.
+let tended = (plants: List<Plant>, lines: List<List<Part>>): List<Plant> =>
+  lines |> List.indexedMap((i, recipe) =>
+    let here = plants |> List.nth(i) in
+    match here |> Option.filter((p: Plant) => p.recipe == recipe) with
+    | Option.Some(same) => same
+    | Option.None =>
+      match plants |> List.find((p: Plant) => p.recipe == recipe) with
+      | Option.Some(moved) => moved
+      | Option.None =>
+        match here with
+        | Option.Some(old) =>
+          if lines |> List.any((line) => line == old.recipe) then seed(i, recipe)
+          else { old with recipe: recipe, grown: Math.min(old.grown, kept(old.recipe, recipe)) }
+        | Option.None => seed(i, recipe))
 
-let subscriptions = (m: Model) => Sub.every(Time.seconds(sproutEvery), Sprout)
+let recipes = (plants: List<Plant>): List<List<Part>> =>
+  plants |> List.map((p: Plant) => p.recipe)
 
-let input = (m: Model, key: Key.t, isDown: bool): Model =>
-  if not isDown then m
-  else
-    match key with
-    | Key.Space => plantOne(m, m.pick)
-    | Key.Num1 => { m with pick: 0.0 }
-    | Key.Num2 => { m with pick: 1.0 }
-    | Key.Num3 => { m with pick: 2.0 }
-    | Key.R => init
-    | _ => m
+let pulled = (s: Spring, to: float, stiff: float, damp: float, dt: float): Spring =>
+  let speed = s.speed + ((to - s.at) * stiff - s.speed * damp) * dt in
+  { at: s.at + speed * dt, speed: speed }
 
-// ---------------------------------------------------------------------------
-// Inline tests over the pure core (`functor -d examples/code-garden test`).
-// ---------------------------------------------------------------------------
+let rippleSpeed = 5.0
 
-// Growth is stored as seconds and converted by a LAW, so the conversion is the
-// thing worth pinning: it is linear in age and saturates at maxDepth.
-expect levelsOf(sow(0.0, 0.0, 0.0)) == 0.0
-// `(1.0 / g) * g` is not exactly 1.0 for many doubles, so this is a tolerance
-// test — editing `growthRate` must not turn the sample's own suite red.
-expect Math.abs(levelsOf(sow(0.0, 0.0, 1.0 / growthRate)) - 1.0) < 0.000000001
-expect levelsOf(sow(0.0, 0.0, 10000.0)) == maxDepth
+let tick = (was: Model, dt: float, tts: float): Model =>
+  let changed = recipes(was.plants) != garden in
+  let plants = if changed then tended(was.plants, garden) else was.plants in
+  // An edit sends a ripple out from the plant it changed.
+  let edits =
+    if not changed then []
+    else
+      List.range(List.length(garden))
+        |> List.filter((i) => List.nth(i, recipes(was.plants)) != List.nth(i, garden))
+        |> List.take(1.0)
+        |> List.map((i) => { from: i, reach: 0.0, push: 60.0 }) in
+  let ripples =
+    was.ripples |> List.append(edits)
+      |> List.map((r: Ripple) => { r with reach: r.reach + rippleSpeed * dt })
+      |> List.filter((r: Ripple) => r.reach < 12.0) in
+  let grow = (i: float, p: Plant): Plant =>
+    // The ripples whose edge passes the plant in this step.
+    let push =
+      ripples
+        |> List.map((r: Ripple) =>
+          let away = p.place - r.from in
+          let far = Math.abs(away) in
+          if far < r.reach && far >= r.reach - rippleSpeed * dt then
+            r.push * (if away < 0.0 then 1.0 else -1.0) / (1.0 + far * 0.4)
+          else 0.0)
+        |> List.sum in
+    // Each plant follows its neighbour, so a new `bend` runs along the row.
+    let to =
+      if i == 0.0 then bend
+      else plants |> List.nth(i - 1.0) |> Option.map((q: Plant) => q.spread.at)
+        |> Option.defaultValue(bend) in
+    {
+      p with
+        place: p.place + (i - p.place) * Math.min(1.0, dt * 5.0),
+        grown: p.grown + growth * dt,
+        lean: pulled({ p.lean with speed: p.lean.speed + push }, 0.0, 40.0, 3.0, dt),
+        spread: pulled(p.spread, to, 90.0, 11.0, dt)
+    } in
+  {
+    was with
+      plants: plants |> List.indexedMap(grow),
+      ripples: ripples,
+      time: was.time + dt,
+      sinceTouch: was.sinceTouch + dt
+  }
 
-// tick only ages; it never touches shape.
+let wideOf = (m: Model): float => height * m.aspect
+let stepOf = (m: Model): float =>
+  Math.min(5.2, wideOf(m) * 0.94 / Math.max(1.0, List.length(m.plants)))
+// Smaller where the row is tight, as on a phone.
+let sizeOf = (m: Model): float => Math.clamp(0.55, 1.0, stepOf(m) / 2.7)
+let middle = (m: Model): float => (List.length(m.plants) - 1.0) / 2.0
+
+// A tap sends a breeze out from the finger.
+let tapped = (m: Model, x: float): Model =>
+  { m with ripples: m.ripples |> List.append([{ from: x / stepOf(m) + middle(m), reach: 0.0, push: 85.0 }]) }
+
+let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
+  let wide = snapshot.mouse.surfaceWidth in
+  let tall = snapshot.mouse.surfaceHeight in
+  let (landed, touching) =
+    match snapshot.touch with
+    | Option.Some(touch) =>
+      (touch.pressed |> List.map((t) => t.x),
+       not (List.isEmpty(touch.touches) && List.isEmpty(touch.released)))
+    | Option.None => ([], false) in
+  // Browsers follow a tap with a click. Only the tap counts.
+  let clicked =
+    if snapshot.mouse.pressed.left && m.sinceTouch > 0.6 then [snapshot.mouse.x] else [] in
+  let seen = {
+    m with
+      aspect: if wide > 0.0 && tall > 0.0 then wide / tall else m.aspect,
+      sinceTouch: if touching || not List.isEmpty(landed) then 0.0 else m.sinceTouch
+  } in
+  landed |> List.append(clicked)
+    |> List.fold((g, x) => tapped(g, (x / Math.max(1.0, wide) - 0.5) * wideOf(g)), seen)
+
+// Pictures
+
+let ink = Color.rgb(0.03, 0.02, 0.09)
+let stalk = Color.rgb(0.10, 0.55, 0.50)
+let light = Color.rgb(0.30, 0.93, 0.76)
+let leafDark = Color.rgb(0.06, 0.40, 0.42)
+let white = Color.rgb(1.0, 0.97, 0.90)
+
+let paints = (paint: Paint): (Color.t, Color.t) =>
+  match paint with
+  | Pink => (Color.rgb(1.0, 0.26, 0.70), Color.rgb(0.62, 0.10, 0.52))
+  | Gold => (Color.rgb(1.0, 0.76, 0.32), Color.rgb(0.82, 0.38, 0.18))
+  | Cyan => (Color.rgb(0.42, 0.92, 1.0), Color.rgb(0.14, 0.44, 0.78))
+
+let ring = (count: float, one: Sprite.t): Sprite.t =>
+  List.range(count)
+    |> List.map((k) => one |> Sprite.rotate(Angle.degrees(k * 360.0 / count)))
+    |> Sprite.group
+
+let flowerIn = (paint: Paint): Sprite.t =>
+  let (bright, deep) = paints(paint) in
+  let petal = (color: Color.t, long: float): Sprite.t =>
+    Sprite.circle(color, 0.3) |> Sprite.scaleXY(1.0, long) |> Sprite.moveY(0.3 * long + 0.12) in
+  Sprite.group([
+    Sprite.circle(bright, 1.9) |> Sprite.opacity(0.07),
+    Sprite.circle(bright, 1.35) |> Sprite.opacity(0.08),
+    ring(6.0, petal(deep, 1.95)) |> Sprite.rotate(30deg),
+    ring(6.0, petal(bright, 1.7)),
+    Sprite.circle(white, 0.27),
+  ])
+let pinkFlower = flowerIn(Pink)
+let goldFlower = flowerIn(Gold)
+let cyanFlower = flowerIn(Cyan)
+let flowerOf = (paint: Paint): Sprite.t =>
+  match paint with
+  | Pink => pinkFlower
+  | Gold => goldFlower
+  | Cyan => cyanFlower
+
+let bud =
+  Sprite.group([
+    Sprite.circle(light, 0.7) |> Sprite.opacity(0.1),
+    Sprite.circle(leafDark, 0.3) |> Sprite.scaleXY(0.9, 1.5) |> Sprite.moveY(0.3),
+    Sprite.circle(light, 0.2) |> Sprite.scaleXY(0.8, 1.6) |> Sprite.moveY(0.4),
+  ])
+
+// Points right from where it joins the stem.
+let leaf =
+  Sprite.group([
+    Sprite.polygon(light, [{ x: 0.0, y: 0.0 }, { x: 0.55, y: 0.36 }, { x: 1.1, y: 0.34 }, { x: 1.6, y: 0.0 }]),
+    Sprite.polygon(leafDark, [{ x: 0.0, y: 0.0 }, { x: 1.6, y: 0.0 }, { x: 1.05, y: -0.26 }, { x: 0.5, y: -0.24 }]),
+  ])
+
+let shown = (open: float, picture: Sprite.t): Sprite.t =>
+  if open <= 0.0 then Sprite.blank()
+  else picture |> Sprite.scale(Math.smoothstep(0.0, 1.0, open) * (1.0 + 0.25 * Math.sin(Math.min(open, 1.0) * Math.pi)))
+
+// A branch to the right, a little smaller than what it grows from.
+let branch = (parts: List<Part>, grown: float, sway: float, spread: float): Sprite.t =>
+  picture(parts, grown, sway, spread)
+    |> Sprite.scale(0.84)
+    |> Sprite.rotate(Angle.degrees(0.0 - spread))
+
+// Draws a recipe from the top down, each part carrying what grows above it.
+// `sway` is how far each stem leans, in degrees.
+let picture = (parts: List<Part>, grown: float, sway: float, spread: float): Sprite.t =>
+  let (_, _, steps) =
+    parts |> List.fold((soFar, part) =>
+      let (start, side, all) = soFar in
+      (start + takes(part), (if part == Leaf then 0.0 - side else side),
+       all |> List.cons({ part: part, open: grown - start, side: side })), (0.0, 1.0, [])) in
+  steps |> List.fold((above, step) =>
+    if step.open <= 0.0 then above
+    else
+      match step.part with
+      | Stem =>
+        let long = stemLength * Math.smoothstep(0.0, 1.0, step.open) in
+        Sprite.group([
+          Sprite.line(stalk, 0.3, { x: 0.0, y: -0.06 }, { x: 0.0, y: long + 0.06 }),
+          Sprite.line(light, 0.1, { x: -0.06, y: -0.06 }, { x: -0.06, y: long + 0.06 }),
+          above |> Sprite.moveY(long),
+        ])
+          |> Sprite.rotate(Angle.degrees(sway))
+      | Leaf =>
+        Sprite.group([
+          leaf |> Sprite.rotate(24deg) |> Sprite.scaleXY(step.side, 1.0) |> shown(step.open * 1.6),
+          above,
+        ])
+      | Bud => Sprite.group([above, bud |> shown(step.open)])
+      | Flower(paint) => Sprite.group([above, flowerOf(paint) |> shown(step.open)])
+      | Right(inner) => Sprite.group([branch(inner, step.open, sway, spread), above])
+      | Left(inner) =>
+        // The mirror image, which still sways with the rest.
+        Sprite.group([branch(inner, step.open, 0.0 - sway, spread) |> Sprite.scaleXY(-1.0, 1.0), above])
+      | Again(_, _) => above, // spelled out already
+    Sprite.blank())
+
+let noise = (n: float): float =>
+  let s = Math.sin(n * 12.9898 + 4.1) * 43758.5453 in
+  s - Math.floor(s)
+
+// The sky, built once in thin strips one unit wide, to stretch.
+let strips = 40.0
+let sky =
+  let tall = (height / 2.0 - floor) / strips in
+  List.range(strips)
+    |> List.map((i) =>
+      let up = (i + 0.5) / strips in
+      let low = Math.pow(1.0 - up, 2.6) in
+      Sprite.rectangle(Color.rgb(0.045 + 0.36 * low, 0.03 + 0.10 * low, 0.15 + 0.27 * low), 1.0, tall + 0.03)
+        |> Sprite.moveY(floor + (i + 0.5) * tall))
+    |> Sprite.group
+
+let moon =
+  Sprite.group([
+    Sprite.circle(white, 3.1) |> Sprite.opacity(0.05),
+    Sprite.circle(white, 2.3) |> Sprite.opacity(0.07),
+    Sprite.circle(Color.rgb(0.98, 0.90, 0.84), 1.5),
+    Sprite.circle(Color.rgb(0.88, 0.76, 0.78), 0.34) |> Sprite.move(-0.45, 0.35),
+    Sprite.circle(Color.rgb(0.88, 0.76, 0.78), 0.2) |> Sprite.move(0.5, -0.4),
+    Sprite.circle(Color.rgb(0.88, 0.76, 0.78), 0.15) |> Sprite.move(0.35, 0.65),
+  ])
+
+// Wide enough for any window.
+let land = 60.0
+let stars =
+  List.range(70.0)
+    |> List.map((i) =>
+      Sprite.circle(white, 0.03 + 0.05 * noise(i * 5.1))
+        |> Sprite.opacity(0.75)
+        |> Sprite.move((noise(i * 1.3) - 0.5) * land, 0.5 + 9.3 * noise(i * 2.3)))
+    |> Sprite.group
+let hill = (color: Color.t, x: float, wide: float, tall: float): Sprite.t =>
+  Sprite.circle(color, 1.0) |> Sprite.scaleXY(wide, tall) |> Sprite.move(x, floor - 0.2)
+let hills =
+  List.range(9.0)
+    |> List.map((i) =>
+      let x = (i - 4.0) * 7.2 in
+      hill(Color.rgb(0.19, 0.07, 0.33), x + 2.0, 6.5, 2.6 + 2.2 * noise(i * 3.1)))
+    |> List.append(List.range(9.0) |> List.map((i) =>
+      hill(Color.rgb(0.10, 0.045, 0.23), (i - 4.0) * 6.6 - 1.0, 6.2, 1.2 + 1.5 * noise(i * 7.7))))
+    |> Sprite.group
+// The ground: a lit edge, with blades of grass along it.
+let ground =
+  let blade = (i: float): Sprite.t =>
+    let tall = 0.3 + 0.75 * noise(i * 3.7) in
+    Sprite.polygon(if noise(i * 9.2) > 0.72 then stalk else leafDark,
+      [{ x: -0.07, y: 0.0 }, { x: 0.07, y: 0.0 }, { x: (noise(i * 2.1) - 0.5) * 0.7, y: tall }])
+      |> Sprite.move((i / 240.0 - 0.5) * land + noise(i) * 0.2, floor - 0.05) in
+  Sprite.group([
+    List.range(240.0) |> List.map(blade) |> Sprite.group,
+    Sprite.rectangle(ink, land, 3.0) |> Sprite.moveY(floor - 1.5),
+    Sprite.rectangle(stalk, land, 0.1) |> Sprite.moveY(floor - 0.05),
+  ])
+
+let firefly = (time: float, wide: float, i: float): Sprite.t =>
+  let x = (noise(i * 4.7) - 0.5) * wide + 1.5 * Math.sin(time * 0.31 + i * 2.0) in
+  let y = floor + 1.0 + 7.0 * noise(i * 8.3) + 0.8 * Math.sin(time * 0.47 + i) in
+  let glow = 0.5 + 0.5 * Math.sin(time * 1.7 + i * 2.4) in
+  Sprite.group([
+    Sprite.circle(Color.rgb(1.0, 0.86, 0.45), 0.24) |> Sprite.opacity(0.22 * glow),
+    Sprite.circle(Color.rgb(1.0, 0.92, 0.62), 0.07) |> Sprite.opacity(0.25 + 0.75 * glow),
+  ])
+    |> Sprite.move(x, y)
+
+let draw = (m: Model, tts: float): Frame.t =>
+  let wide = wideOf(m) in
+  let plant = (p: Plant): Sprite.t =>
+    let breeze = wind * (1.6 * Math.sin(m.time * 1.1 - p.place * 0.8) + 0.7 * Math.sin(m.time * 2.3 + p.place)) in
+    picture(spelled(p.recipe), p.grown, breeze + p.lean.at, p.spread.at)
+      |> Sprite.scale(sizeOf(m))
+      |> Sprite.move((p.place - middle(m)) * stepOf(m), floor) in
+  Frame.create2D(Camera2D.create(wide, height),
+    Sprite.group([
+      sky |> Sprite.scaleXY(wide, 1.0),
+      stars,
+      moon |> Sprite.scale(Math.min(1.0, wide / 18.0)) |> Sprite.move(wide * 0.28, 6.4),
+      hills,
+      ground,
+      m.plants |> List.map(plant) |> Sprite.group,
+      List.range(9.0) |> List.map((i) => firefly(m.time, wide, i)) |> Sprite.group,
+    ]))
+
+// Nothing in the garden bends out of shape or grows backwards.
+let invariant = (m: Model): bool =>
+  m.plants |> List.all((p: Plant) => p.grown >= 0.0 && Math.abs(p.lean.at) < 60.0)
+
+expect spelled([Again(2.0, [Stem, Leaf]), Bud]) == [Stem, Leaf, Stem, Leaf, Bud]
+expect spelled([Left([Again(2.0, [Stem])])]) == [Left([Stem, Stem])]
+
+// A plant keeps what comes before the change, and regrows the rest.
+expect kept([Stem, Stem, Bud], [Stem, Stem, Flower(Pink)]) == 2.0
+expect kept([Stem, Left([Leaf]), Stem], [Stem, Left([Bud]), Stem]) == 1.0
+expect kept([Stem, Stem], [Leaf, Stem, Stem]) == 0.0
+
+let grownTo = (g: float, i: float, recipe: List<Part>): Plant => { seed(i, recipe) with grown: g }
+let pair = [grownTo(5.0, 0.0, [Stem, Bud]), grownTo(6.0, 1.0, [Stem, Stem, Bud])]
+let heights = (plants: List<Plant>): List<float> => plants |> List.map((p: Plant) => p.grown)
+// Changing one line leaves the other alone.
+expect heights(tended(pair, [[Stem, Bud], [Stem, Stem, Flower(Gold)]])) == [5.0, 2.0]
+// A new line is a seed, and the ones it pushes along keep growing.
+expect heights(tended(pair, [[Leaf], [Stem, Bud], [Stem, Stem, Bud]])) == [0.0, 5.0, 6.0]
+// So do the ones left when a line goes.
+expect heights(tended(pair, [[Stem, Stem, Bud]])) == [6.0]
+
+let after = (seconds: float, m: Model): Model =>
+  List.range(seconds * 60.0) |> List.fold((g, _) => tick(g, 1.0 / 60.0, 0.0), m)
+// A breeze reaches the near plants first, dies down, and is forgotten.
 expect (
-  let totalAge = (m: Model) => m.plants |> List.map((p: Plant) => p.age) |> List.sum in
-  totalAge(tick(init, 2.0, 0.0)) == totalAge(init) + 2.0 * List.length(init.plants)
+  let blown = tapped(after(1.0, init), -100.0) in
+  let gust = { init with ripples: [{ from: 0.0, reach: 0.0, push: 85.0 }] } in
+  let soon = after(0.25, gust) in
+  let leans = soon.plants |> List.map((p: Plant) => p.lean.at) in
+  List.length(blown.ripples) == 1.0
+    && List.nth(1.0, leans) != Option.Some(0.0) && List.nth(3.0, leans) == Option.Some(0.0)
+    && after(4.0, gust).ripples == [] && invariant(after(4.0, gust))
 )
-expect (
-  let plots = (m: Model) => m.plants |> List.map((p: Plant) => p.i) in
-  plots(tick(init, 2.0, 0.0)) == plots(init)
-)
-
-// Self-seeding appends one plot — at the END, so plot order is planting order —
-// and stops at the cap.
-expect List.length(update(init, Sprout).plants) == List.length(init.plants) + 1.0
-expect (
-  let volunteer = update(init, Sprout).plants |> List.last in
-  (volunteer |> Option.map((p: Plant) => p.age) |> Option.defaultValue(0.0 - 1.0)) == 0.0
-)
-expect (
-  let full = List.range(maxPlants) |> List.fold((m, i) => update(m, Sprout), init) in
-  List.length(full.plants) == maxPlants
-)
-
-// Plots never coincide: the spiral separates consecutive seeds.
-expect (
-  let dx = plotX(3.0) - plotX(4.0) in
-  let dz = plotZ(3.0) - plotZ(4.0) in
-  Math.sqrt(dx * dx + dz * dz) > 0.6
-)
-
-// A keypress that is not a control leaves the whole model alone (not just the
-// plant count — an unhandled key must not disturb `pick` either), and R
-// replants the garden.
-expect input(init, Key.Q, true) == init
-expect input(init, Key.Num1, true).pick == 0.0
-expect (
-  let totalAge = (m: Model) => m.plants |> List.map((p: Plant) => p.age) |> List.sum in
-  let old = tick(init, 50.0, 0.0) in
-  totalAge(old) > totalAge(init) && totalAge(input(old, Key.R, true)) == totalAge(init)
-)
-
-// The palette blend is a real lerp with exact endpoints.
-expect mix(nightFog, dayFog, 0.0).r == nightFog.r
-expect mix(nightFog, dayFog, 1.0).b == dayFog.b
-
-// ---------------------------------------------------------------------------
-// draw — one pure function of (laws, model, clock).
-// ---------------------------------------------------------------------------
-
-let dayPhase = (tts: float): float => Math.mod(tts / dayLength + dayStart, 1.0)
-let sunAngle = (tts: float): float => dayPhase(tts) * 2.0 * Math.pi
-let daylight = (tts: float): float => Math.clamp01(Math.sin(sunAngle(tts)) * 1.5 + 0.35)
-let glowOf = (tts: float): float => Math.lerp(dayGlow, daylight(tts), nightGlow)
-
-// A celestial body on the day arc: the sun at `phase`, the moon opposite it.
-// Both sit inside the fog, so they read as a disc glowing through the mist, and
-// the opaque ground hides whichever one has set. The camera orbits on its own
-// period, so they drift in and out of frame rather than being always visible.
-let celestial = (a: float, c: Rgb, size: float): Scene.t =>
-  Scene.sphere()
-    |> Scene.scale(size)
-    |> Scene.emissive(toColor(c))
-    |> Scene.translate(
-         Vec3.make(Math.sin(a) * 15.0, Math.sin(a) * 10.0 + 1.5, Math.cos(a) * 15.0))
-
-let plantNode = (glow: float, tts: float, p: Plant): Scene.t =>
-  let x = plotX(p.i) in
-  let z = plotZ(p.i) in
-  grow(speciesOf(p.species), saltOf(p.i), 0.0, levelsOf(p), glow, tts)
-    |> Scene.translate(Vec3.make(x, groundHeight(x, z), z))
-
-// Fireflies: a handful of motes drifting over the bed after dusk. They fill the
-// night sky, which is otherwise a flat wash, and cost one node each. Emissive
-// black would still read as a dark speck against a bright sky, so at full
-// daylight the whole group is dropped rather than faded.
-let fireflies = (d: float, tts: float): Scene.t =>
-  if d > 0.8 then Scene.group([])
-  else
-    let mote = (k: float): Scene.t =>
-      let a = hash01(k * 3.7) * 6.2832 + tts * (0.10 + hash01(k * 9.1) * 0.22) in
-      let r = 1.4 + hash01(k * 5.3) * 4.4 in
-      let y = 1.0 + hash01(k * 2.9) * 2.4 + Math.sin(tts * 0.8 + k) * 0.3 in
-      Scene.sphere()
-        |> Scene.scale(0.05)
-        |> Scene.emissive(toColor(gain(Math.clamp01(1.0 - d * 1.25), moteColor)))
-        |> Scene.translate(Vec3.make(Math.cos(a) * r, y, Math.sin(a) * r)) in
-    Scene.group(List.map(mote, List.range(motes)))
-
-// A point light hung in a plant's crown, tinted by its own blooms — the reason
-// the stems are visible at all at night. The engine evaluates at most 8 lights
-// per draw and SILENTLY DROPS the rest, so the ambient + sun pair leaves room
-// for `crownLights` of these: `lightsFor` gives them to the oldest plants and
-// the youngest few glow without lighting their surroundings.
-let crownLight = (tts: float, p: Plant): Light.t =>
-  let sp = speciesOf(p.species) in
-  let levels = levelsOf(p) in
-  let x = plotX(p.i) in
-  let z = plotZ(p.i) in
-  Light.point(
-    Vec3.make(x, groundHeight(x, z) + crownHeight(sp, levels) * 0.62, z),
-    toColor(sp.bloom),
-    (0.55 + 1.15 * (levels / maxDepth)) * Math.clamp01(1.12 - daylight(tts) * 1.12),
-    7.0)
-
-let lightsFor = (m: Model, tts: float): List<Light.t> =>
-  let d = daylight(tts) in
-  let a = sunAngle(tts) in
-  let sunUp = Math.sin(a) in
-  let key =
-    Light.directional(
-      Vec3.make(0.0 - Math.cos(a) * 0.7, 0.0 - Math.abs(sunUp) - 0.25, 0.0 - 0.55),
-      toColor(mix(nightSun, daySun, d)),
-      0.12 + 0.95 * d)
-      |> Light.castShadows in
-  let crowns =
-    m.plants
-      |> List.sortBy((p: Plant) => 0.0 - p.age)
-      |> List.take(crownLights)
-      |> List.map((p: Plant) => crownLight(tts, p)) in
-  [Light.ambient(toColor(mix(nightAmbient, dayAmbient, d))), key] |> List.append(crowns)
-
-let draw = (m: Model, tts: float) =>
-  let d = daylight(tts) in
-  let glow = glowOf(tts) in
-  let a = sunAngle(tts) in
-  let fogColor = mix(nightFog, dayFog, d) in
-  let ground =
-    Scene.heightmap(
-      List.grid((r, c) => groundHeight(cellX(c), cellZ(r)), groundRes, groundRes))
-      |> Scene.scaleXYZ(groundSize, 1.0, groundSize)
-      |> Scene.lit(toColor(mix(groundNight, groundDay, d))) in
-  let sky =
-    Scene.group([
-      celestial(a, gain(0.12 + 1.05 * d, daySun), 3.0),
-      celestial(a + Math.pi, gain(1.0 - 0.75 * d, nightSun), 1.7),
-    ]) in
-  let garden = Scene.group(m.plants |> List.map((p: Plant) => plantNode(glow, tts, p))) in
-  let motesNode = fireflies(d, tts) in
-  let eye =
-    Vec3.make(
-      Math.sin(camStart + tts * camSpeed) * camRadius,
-      camHeight,
-      Math.cos(camStart + tts * camSpeed) * camRadius) in
-  Frame.createLit(
-    Camera3D.lookAt(eye, Vec3.make(0.0, camTarget, 0.0)) |> Camera3D.clip(0.1, 140.0),
-    Scene.group([ground, sky, garden, motesNode]),
-    lightsFor(m, tts))
-    |> Frame.withFog(Fog.linear(11.0, 42.0, toColor(fogColor)))
-    |> Frame.withClearColor(toColor(mix(nightSky, daySky, d)))
