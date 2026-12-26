@@ -1,4 +1,4 @@
-//! A visitor in a running game (`POST /visitor`): the agent's character, Gyro,
+//! A visitor in a running game (`POST /visitor`): the agent's character, Lop,
 //! standing on a spot the user pointed at. A shell steps and draws it over the
 //! finished 3D picture ([`crate::render_over`]), so the game's model, replay,
 //! picks and captures never have it.
@@ -139,11 +139,12 @@ fn start() -> (Sender<Ask>, Receiver<Option<Frame>>) {
     (ask, answers)
 }
 
-/// The character's code: the examples' own Gyro, and how it visits.
+/// The character's code: Lop, how it visits, and the examples' own neon.
 fn project() -> Result<functor_lang::project::Project, String> {
     let sources = [
         ("visitor.fun", include_str!("visitor.fun")),
-        ("gyro.fun", include_str!("../../../../examples/neon-run/gyro.fun")),
+        ("lop.fun", include_str!("lop.fun")),
+        ("curtain.fun", include_str!("curtain.fun")),
         ("neon.fun", include_str!("../../../../examples/neon-run/neon.fun")),
     ]
     .map(|(path, source)| (PathBuf::from(path), source.to_string()));

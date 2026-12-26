@@ -858,7 +858,7 @@ picture costs the game more GPU time.
 
 ### `POST /visitor` — the agent's character in the game (protocol v67)
 
-Gyro comes to stand on a spot, as `POST /pick` answers it: on a floor, out from a
+Its character, Lop, comes to stand on a spot, as `POST /pick` answers it: on a floor, out from a
 wall, or hanging from a ceiling, facing the player:
 
 ```sh
