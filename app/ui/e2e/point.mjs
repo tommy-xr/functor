@@ -8,6 +8,7 @@
 // APP_UI_SHOTS=<dir> saves the pins and the sent message at both widths.
 import { readFileSync, writeFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
+import { PNG } from "pngjs";
 import { FUNCTOR, ROOT, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
 
 requireBuilt();
@@ -206,8 +207,41 @@ let draw = (m, tts) =>
   }
 }
 
+/** The agent's character beams in where the message pointed and works there. */
+async function character(browser) {
+  const server = await startServer(0, { dir: tempProject("examples/primitives"), gpu: true, fakeAgent: `${ROOT}app/ui/e2e/fixtures/editing.jsonl` });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  // Pixels of its violet shell, a colour the game has none of.
+  const violet = async () => {
+    const { data } = PNG.sync.read(await page.getByTestId("game-view").screenshot());
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] > 60 && data[i] < 130 && data[i + 1] < 90 && data[i + 2] > 190) n++;
+    return n;
+  };
+  try {
+    await page.goto(server.url);
+    const button = page.getByRole("button", { name: "Point", exact: true });
+    await expect(button).toBeVisible({ timeout: 60_000 });
+    await button.click();
+    const box = await page.getByTestId("point-layer").boundingBox();
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.7);
+    await page.getByLabel("Message the agent").fill("Make this faster");
+    expect(await violet()).toBeLessThan(20);
+    await page.getByLabel("Message the agent").press("Enter");
+    await expect.poll(violet, { timeout: 60_000 }).toBeGreaterThan(80);
+    // Its lines are typed out.
+    await page.waitForTimeout(3000);
+    await shot(page, "point-character");
+    console.log("ok: the character works where the message pointed");
+  } finally {
+    await page.close();
+    await stopServer(server);
+  }
+}
+
 const browser = await chromium.launch();
 try {
+  await character(browser);
   await siblings(browser);
   await sprites(browser);
   await point(browser, 1440, 900);
