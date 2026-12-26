@@ -84,7 +84,11 @@ async fn remote_glb_loads_end_to_end() {
     std::env::set_var("FUNCTOR_ASSET_CACHE", &cache_dir);
 
     let port = spawn_asset_server();
-    functor_runtime_desktop::install_remote_asset_fetcher(reqwest::Client::new());
+    functor_runtime_common::io::install_remote_asset_fetcher(
+        tokio::runtime::Handle::current(),
+        reqwest::Client::new(),
+        usize::MAX,
+    );
 
     let asset_cache = Arc::new(AssetCache::new());
     let pipeline = build_pipeline(Box::new(ModelPipeline));

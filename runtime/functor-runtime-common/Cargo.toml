@@ -67,6 +67,9 @@ tokio = { version = "1", features = ["full"] }
 # `Sub.connect`/`Sub.listen` sockets (`net::ws_host`), shared by desktop and
 # Quest. No TLS feature: plain ws:// only.
 tokio-tungstenite = "0.21"
+# Remote (URL) assets on desktop and Quest (`io::remote_http`). Bundled roots:
+# needs nothing from Android's Java trust store.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 # Job workers run at utility QoS on macOS, nice 10 on Android (`jobs::Pool`).
 [target.'cfg(any(target_os = "macos", target_os = "android"))'.dependencies]

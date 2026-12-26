@@ -1455,6 +1455,13 @@ desktop runtime's --headless/--debug-port path"
             // contract, and no uploads (a desktop app stopping the game here).
             // Reported over the link once the load lands.
             debug.loading_game = !files.is_empty();
+            // Downloads that failed (no network yet) get another try.
+            for (path, _) in asset_cache.progress().failed {
+                if functor_runtime_common::io::is_remote_path(&path) {
+                    asset_cache.evict(&path);
+                    scene_context.evict_asset(&path);
+                }
+            }
             let (files, role, name) = if files.is_empty() {
                 let removed = asset_cache.retain_uploaded(&HashSet::new());
                 for path in &removed {
@@ -1915,6 +1922,13 @@ pub fn android_main(app: AndroidApp) {
             &dir.join("push-cache"),
             functor_runtime_common::push_cache::DEFAULT_CAP_BYTES,
         );
+        // Android's cache directory for the app, beside `files/`: the system
+        // empties it when storage runs low.
+        if let Err(error) =
+            functor_runtime_common::io::install_device_remote_assets(dir.with_file_name("cache").join("remote-assets"))
+        {
+            log::error!("remote assets are off: {error}");
+        }
     }
     let scene_context = SceneContext::new();
     // The eye swapchain is SRGB8_ALPHA8 (COLOR_FORMAT): the hardware encodes
