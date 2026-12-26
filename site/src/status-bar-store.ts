@@ -2,10 +2,8 @@
 // `components/StatusBar.tsx`: the problems list, the rAF-coalesced output log
 // (capped, newest wins), and the paused inspector's executions picker.
 //
-// The store implements the `StatusBar` handle its producers already spoke to —
-// the pages' own `appendOutput` calls and `wireLiveTrace`'s `setExecutions` —
-// so those call sites never had to change. (The types lived in the imperative
-// `status-bar.ts` until the IDE converted too; that module is gone.)
+// The store implements the `StatusBar` handle its producers speak to: the
+// page's own `appendOutput` calls and `wireLiveTrace`'s `setExecutions`.
 
 import type { ConsoleLevel } from "./protocol.js";
 import type { WireValue } from "./wire-value.js";

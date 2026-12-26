@@ -11,7 +11,7 @@ name: WASM smoke
 # needed, so this runs on a plain ubuntu runner.
 #
 # It has since become the home for the browser-side e2e suite generally (remote
-# assets, the sandbox and IDE pages, the multiplayer panes): they all need the
+# assets, the sandbox, the multiplayer panes): they all need the
 # same expensive setup — the wasm bundle, the CLI that embeds it, and headless
 # Chromium — so they run as extra steps here rather than paying for it again in
 # a job of their own.
@@ -194,8 +194,8 @@ jobs:
       - name: Run sandbox my-game browser tests
         run: npm run test:sandbox-my-game
 
-      - name: Run IDE page browser tests
-        run: npm run test:ide-page
+      - name: Run sandbox project browser tests
+        run: npm run test:sandbox-project
 
       - name: Run editor keybindings browser tests
         run: npm run test:editor-keybindings

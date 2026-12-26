@@ -2,111 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-    <link rel="icon" href="favicon.ico" sizes="any" />
-    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
-    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <title>functor IDE — build a Functor Lang game in the browser</title>
-    <meta
-      name="description"
-      content="A browser IDE for Functor Lang: multi-file editing, a live-reloading preview, and download your project as a zip."
-    />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=JetBrains+Mono:ital,wght@0,400;0,600;1,400&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="styles.css" />
+    <title>functor sandbox</title>
+    <meta name="robots" content="noindex" />
+    <!-- The IDE is part of the sandbox now. A saved game opens there as "My
+         game"; an old share link opens as itself. -->
+    <script>
+      const query = new URLSearchParams(location.search);
+      const link = new URLSearchParams(location.hash.slice(1)).has("code");
+      if (!link) query.set("example", "my-game");
+      location.replace(`sandbox.html?${query}${location.hash}`);
+    </script>
   </head>
-  <body class="ide-page">
-    <!--@header suffix="IDE"-->
-      <!--
-        The pre-JS paint. src/ide.tsx renders this row as a React island, which
-        replaces these children on mount — keep the skeleton in step with the
-        initial stores there (notably the pill's state and label) so the swap is
-        invisible.
-      -->
-      <div class="sandbox-controls">
-        <button id="download" type="button" title="Download the project as a .zip">
-          ↓ project.zip
-        </button>
-        <button
-          id="share"
-          type="button"
-          data-tone="idle"
-          title="Copy a link that carries this project — files, entry, roles"
-        >
-          ⧉ share
-        </button>
-        <button id="restart" type="button" title="Reload the preview with a fresh model">
-          ↻ restart
-        </button>
-        <div id="runtime-target"></div>
-        <span id="status" class="status-pill" data-state="busy">◌ loading…</span>
-      </div>
-    <!--/@header-->
-
-    <main class="ide-split">
-      <!--
-        Two more pre-JS skeletons, replaced on mount by the FilePane and
-        ActiveFileTab islands (src/components/FilePane.tsx). The rows themselves
-        can't be pre-painted — they come from the stored project — so the list
-        starts empty, exactly as it did before the migration.
-      -->
-      <aside class="file-pane">
-        <div class="file-pane-head">
-          <span class="file-pane-title">Files</span>
-          <button id="new-file" type="button" title="New .fun file">+</button>
-        </div>
-        <div id="file-list" class="file-list"></div>
-      </aside>
-      <section class="editor-pane">
-        <div class="editor-tab"><span id="active-file">game.fun</span></div>
-        <!-- The share advisory's island host (src/components/ShareBanner.tsx).
-             Empty until a link's assets can't follow it. -->
-        <div class="share-banner-host"></div>
-        <!-- NOT an island: CodeMirror owns this subtree. -->
-        <div id="editor"></div>
-      </section>
-      <section class="preview-pane">
-        <!-- The boot loader. Static markup on purpose: it paints on the first
-             frame, long before the editor bundle and the wasm runtime arrive.
-             src/ide.tsx dismisses it (`.is-done`); the rest is styles.css. -->
-        <div class="fn-boot" data-fn-boot>
-          <svg class="fn-boot-defs" aria-hidden="true">
-            <symbol id="fn-boot-mark" viewBox="366 163 385 690">
-              <path d="M382 341 545 179H735L615 300H548L382 466Z" />
-              <path d="M382 493 497 380V748L382 837Z" />
-              <path d="M518 426H693L597 522H518Z" />
-            </symbol>
-          </svg>
-          <div class="fn-boot-word" aria-hidden="true">FUNCTOR</div>
-          <div class="fn-boot-stage" aria-hidden="true">
-            <div class="fn-boot-spin">
-          <span class="fn-boot-slice" style="--i:0"><svg><use href="#fn-boot-mark" /></svg></span>
-          <span class="fn-boot-slice" style="--i:1"><svg><use href="#fn-boot-mark" /></svg></span>
-          <span class="fn-boot-slice" style="--i:2"><svg><use href="#fn-boot-mark" /></svg></span>
-          <span class="fn-boot-slice" style="--i:3"><svg><use href="#fn-boot-mark" /></svg></span>
-          <span class="fn-boot-slice" style="--i:4"><svg><use href="#fn-boot-mark" /></svg></span>
-          <span class="fn-boot-slice" style="--i:5"><svg><use href="#fn-boot-mark" /></svg></span>
-          <span class="fn-boot-slice" style="--i:6"><svg><use href="#fn-boot-mark" /></svg></span>
-          <span class="fn-boot-slice" style="--i:7"><svg><use href="#fn-boot-mark" /></svg></span>
-          <span class="fn-boot-slice" style="--i:8"><svg><use href="#fn-boot-mark" /></svg></span>
-            </div>
-          </div>
-          <p class="fn-boot-label" role="status">loading<span class="fn-boot-dots"></span></p>
-        </div>
-        <iframe id="player" title="live game preview" allow="pointer-lock"></iframe>
-      </section>
-    </main>
-
-    <div id="statusbar"></div>
-
-    <!-- Splitting keeps the opt-in Vim adapter lazy. Preload the editor's
-         static CodeMirror chunk so that split does not add a serial RTT. -->
-    <link rel="modulepreload" href="assets/ide-chunk.js" />
-    <script type="module" src="assets/ide.js"></script>
+  <body>
+    <a href="sandbox.html?example=my-game">Your game is in the sandbox</a>
   </body>
 </html>

@@ -1,5 +1,5 @@
 // The SITE's editor ↔ player postMessage protocol — the seam between an editor
-// page (sandbox, IDE, hero, demo-editor) and the wasm runtime inside its
+// page (sandbox, hero, demo-editor) and the wasm runtime inside its
 // player iframe. Both bridges (player-bridge.ts, project-bridge.ts) speak it;
 // site/player.html implements the other end.
 //
@@ -16,15 +16,15 @@
 //   • The Rust web runtime posts `set-source-result` directly
 //     (functor-runtime-web/src/lib.rs), in the same shape as player.html.
 
-/** One file of an in-memory project (the IDE's flat module space). */
+/** One file of an in-memory project (a flat module space). */
 export interface ProjectFile {
   path: string;
   source: string;
 }
 
 /**
- * A project path's file name — its last segment. The IDE's paths are already
- * bare, but the sandbox pushes the site's paths (`examples/netpong/server.fun`)
+ * A project path's file name — its last segment. "My game" has bare
+ * paths, but a sample has the site's (`examples/netpong/server.fun`)
  * and both the runtime (which names a file by its module stem) and the sidebar
  * speak the last segment. Lives here because a `ProjectFile.path` is what it
  * takes.
@@ -72,8 +72,7 @@ export interface SetSource {
 }
 
 /**
- * Boot from / hot-swap a whole in-memory project (the sandbox's and the IDE's
- * push).
+ * Boot from / hot-swap a whole in-memory project (the sandbox's push).
  *
  * `files` must be non-empty and every `path` non-blank — the player rejects
  * anything else as a "malformed project push" (player.html). That is a runtime

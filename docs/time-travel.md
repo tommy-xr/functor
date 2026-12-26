@@ -636,8 +636,8 @@ bounded, so after a long resumed run the anchor is simply gone and `seek` would
 clamp silently onto an arbitrary late frame; the hero checks the recorded range
 first and re-records the jump when the anchor has aged out. The click latches
 while that is in flight, since a second pause toggle would leave the demo
-running. The sandbox and IDE pass no
-handler and keep ⏭ unchanged.
+running. The sandbox passes no
+handler and keeps ⏭ unchanged.
 
 ### The presence ramp — the overlay arrives, it doesn't pop
 

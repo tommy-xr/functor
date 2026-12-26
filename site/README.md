@@ -1,10 +1,9 @@
-# site/ — functor's website + Functor Lang sandbox + IDE
+# site/ — functor's website + Functor Lang sandbox
 
 A fully static site: landing page (whose first screen is `examples/neon-run`
 interpreted live by the wasm runtime), a hand-authored **manual**, a generated
-**API reference**, a single-file Functor Lang **sandbox**, and a multi-file
-**IDE**. Both editors push edits into the running game over the
-postMessage seam the VSCode live-preview panel uses, hot-reloading with the
+**API reference**, and a Functor Lang **sandbox**. It pushes edits into the running
+game over the postMessage seam the VSCode live-preview panel uses, hot-reloading with the
 model preserved.
 
 ```sh
@@ -13,13 +12,13 @@ npm run site:build       # bundle editors + copy runtime/examples into site/dist
 npm run site:serve       # http://127.0.0.1:8123
 npm run test:site        # headless e2e — sandbox (e2e/site-sandbox.mjs)
 npm run test:ide         # headless e2e — the set-project seam (e2e/ide-project.mjs)
-npm run test:ide-page    # headless e2e — the IDE page (e2e/ide-page.mjs)
-npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox and IDE
+npm run test:sandbox-project # headless e2e — a project of several files in the sandbox
+npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox
 ```
 
 - `player.html` — the runtime host page; the sibling of the CLI dev server's
   `index-functor-lang.html`, but the `.fun` entry comes from `?game=` (one file) or
-  `?project=inline` (the sandbox and the IDE push the whole file set by
+  `?project=inline` (the sandbox pushes the whole file set by
   postMessage). Keep its
   input mapping and set-source/set-project seam in sync with that page.
 - `index.html` / `landing.css` / `src/landing.ts` — the landing page. The game's
@@ -34,24 +33,20 @@ npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox and
   are served by the site and resolved as URLs against `player.html`. "My game"
   is the visitor's own project (`src/my-game.ts`), kept in localStorage; any
   project downloads as a `.zip` the CLI runs.
-- `ide.html` / `src/ide.tsx` — the multi-file IDE: a file sidebar, per-file
-  editing, a live preview fed the whole project via `functor-lang-set-project`
-  (`src/project-bridge.ts`), localStorage persistence, and project download as a
-  `.zip` (`src/zip.ts`, a store-only writer). Asset (`.glb`/audio) management is a
-  follow-up.
+- `ide.html` — the old IDE's address; it opens the sandbox.
 - `src/runtime-target-core.ts` + `src/components/RuntimeTargetPanel.tsx` — the
-  shared external-runtime link in both editors (controller and view).
+  external-runtime link in the sandbox (controller and view).
   The first explicit push uses `/load-project` (fresh `init`); later edits use
   `/reload-project` (model preserved), with `/state` telemetry and `/capture`
   shown in the panel. Sandbox examples also upload their declared local assets
   before source, then finalize deletions after source is accepted; binary asset
-  management in the multi-file IDE remains a follow-up. To link a Quest, keep
+  management in "My game" remains a follow-up. To link a Quest, keep
   its adb forward on `8123` and serve the site on another loopback port:
   `npm run site:serve -- --port 8124`. The runtime intentionally rejects
   non-loopback browser origins because its code-push API has no authentication.
   Current Chromium may ask once for local-network access when the link starts.
 - `src/functor-lang.ts` — the Functor Lang CodeMirror language + synthwave theme,
-  shared by both editors. Its tokenizer is `src/functor-lang-syntax.ts`, which the
+  used by the sandbox. Its tokenizer is `src/functor-lang-syntax.ts`, which the
   desktop app (`app/ui`) also uses.
 - `manual/index.html` — getting started, the game contract, language principles,
   and topic guides. Runnable examples link directly into the sandbox.

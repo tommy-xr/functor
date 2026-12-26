@@ -22,13 +22,6 @@ export interface FileListState {
 
 export interface FilePaneProps {
   store: Store<FileListState>;
-  /**
-   * The program root — it names itself in the tooltip and cannot be deleted.
-   * Optional: a host that doesn't hold one separately (the sandbox, whose root
-   * is whatever the loaded example leads with) falls back to `files[0]`, the
-   * entry-first order both pages already guarantee.
-   */
-  entry?: string;
   onOpen: (path: string) => void;
   onDelete: (path: string) => void;
   onNew: () => void;
@@ -36,7 +29,7 @@ export interface FilePaneProps {
 
 // A sandbox example lives in a directory (`examples/netpong/server.fun`), and
 // the module is the STEM either way — so the row shows the file name and the
-// tooltip keeps the full path. The IDE's flat names are already their own.
+// tooltip keeps the full path.
 
 // The Functor mark, shown on every .fun file row — the same art as the site
 // favicon and the VS Code file icon (docs/media/functor-icon.svg).
@@ -48,9 +41,9 @@ const FileIcon = () => (
   </svg>
 );
 
-export const FilePane = ({ store, entry, onOpen, onDelete, onNew }: FilePaneProps) => {
+export const FilePane = ({ store, onOpen, onDelete, onNew }: FilePaneProps) => {
   const { files, active, fixed } = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const root = entry ?? files[0];
+  const root = files[0]; // the program root, which can't be deleted
 
   return (
     <>
@@ -91,10 +84,4 @@ export const FilePane = ({ store, entry, onOpen, onDelete, onNew }: FilePaneProp
       </div>
     </>
   );
-};
-
-/** The editor pane's tab, naming the open file. */
-export const ActiveFileTab = ({ store }: { store: Store<FileListState> }) => {
-  const { active } = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  return <span id="active-file">{active}</span>;
 };

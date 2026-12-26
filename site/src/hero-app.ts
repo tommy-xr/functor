@@ -321,8 +321,8 @@ const seedJumpHistory = async (inputs: ScriptedInput[]) => {
   scrub.setAttention({ extrapolate: true });
   // The hero is the ONE surface that peeks: a visitor here is meeting
   // extrapolation for the first time, so an edit on the parked timeline should
-  // show them its own future unprompted. Working surfaces (the sandbox, the
-  // browser IDE, `functor run wasm`) leave this off — there 🔮 is a routine
+  // show them its own future unprompted. Working surfaces (the sandbox,
+  // `functor run wasm`) leave this off — there 🔮 is a routine
   // tool and a trail on every save would be noise, not a lesson.
   scrub.setPeekOnEdit(true);
 };

@@ -1,10 +1,9 @@
-// IDE-page e2e: the browser IDE (site/ide.html) end-to-end, headless. Drives
-// the `window.__ide` test seam (no synthesized DOM events) through:
+// A project of several files in the sandbox ("My game"), headless. Drives
+// the `window.__sandbox` test seam (no synthesized DOM events) through:
 //
 //   1. the page boots the multi-file starter to "live" (preview loaded);
 //   2. the sidebar lists game.fun + palette.fun (the entry + a sibling module);
-//   3. editing the SIBLING (palette.fun) hot-swaps and stays "live" — the
-//      multi-file loop the single-buffer sandbox can't do;
+//   3. editing the SIBLING (palette.fun) hot-swaps and stays "live";
 //   4. a broken edit reports the error and the old program keeps running;
 //   5. a good edit recovers to "live";
 //   6. a new file adds a module and the preview stays live;
@@ -16,7 +15,7 @@
 // Run manually (needs both wasm bundles):
 //   wasm-pack build runtime/functor-runtime-web --target=web   # once
 //   npm run build:lang-wasm                                    # once
-//   node e2e/ide-page.mjs
+//   node e2e/sandbox-project.mjs
 import { spawn, spawnSync } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -74,14 +73,14 @@ try {
 
   for (let i = 0; i < 60; i++) {
     try {
-      await page.goto(`${BASE}/ide.html`);
+      await page.goto(`${BASE}/sandbox.html?example=my-game`);
       break;
     } catch {
       await sleep(500);
     }
   }
 
-  const status = () => page.evaluate(() => window.__ide.status());
+  const status = () => page.evaluate(() => window.__sandbox.status());
   const waitStatus = async (state, what, timeoutMs = 20000) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -101,7 +100,7 @@ try {
   }
 
   // 2. Sidebar lists the two starter files.
-  const files = await page.evaluate(() => window.__ide.files().map((f) => f.path));
+  const files = await page.evaluate(() => window.__sandbox.files().paths);
   if (JSON.stringify(files) === JSON.stringify(["game.fun", "palette.fun"])) {
     console.log("file list = game.fun + palette.fun ✓");
   } else {
@@ -109,21 +108,21 @@ try {
   }
 
   // 3. Edit the SIBLING module → hot-swap, stays live.
-  await page.evaluate(() => window.__ide.openFile("palette.fun"));
-  await page.evaluate((src) => window.__ide.setActiveSource(src), GOOD_PALETTE);
+  await page.evaluate(() => window.__sandbox.openFile("palette.fun"));
+  await page.evaluate((src) => window.__sandbox.setSource(src), GOOD_PALETTE);
   if (await waitStatus("live", "sibling hot-swap")) console.log("sibling-module hot-swap stays live ✓");
 
   // 4. A broken sibling → error, old program keeps running.
-  await page.evaluate((src) => window.__ide.setActiveSource(src), BROKEN_PALETTE);
+  await page.evaluate((src) => window.__sandbox.setSource(src), BROKEN_PALETTE);
   if (await waitStatus("error", "broken sibling")) console.log("broken sibling shows error ✓");
 
   // 5. Recover.
-  await page.evaluate((src) => window.__ide.setActiveSource(src), GOOD_PALETTE);
+  await page.evaluate((src) => window.__sandbox.setSource(src), GOOD_PALETTE);
   if (await waitStatus("live", "recovery")) console.log("recovery back to live ✓");
 
   // 6. New module keeps the preview live.
-  await page.evaluate(() => window.__ide.newFile("enemy.fun", "let hp = 3.0\n"));
-  const withEnemy = await page.evaluate(() => window.__ide.files().map((f) => f.path));
+  await page.evaluate(() => window.__sandbox.addFile("enemy.fun", "let hp = 3.0\n"));
+  const withEnemy = await page.evaluate(() => window.__sandbox.files().paths);
   if (!withEnemy.includes("enemy.fun")) fail("new file not added");
   if (await waitStatus("live", "after new file")) console.log("new module added, stays live ✓");
 
@@ -169,9 +168,9 @@ try {
     // analysis ran project-wide (a single-file pass has no sibling Palette).
     // Assert content, not mere presence: a stale lens mapped over from another
     // buffer would count but not read `draw`.
-    await page.evaluate(() => window.__ide.openFile("game.fun"));
+    await page.evaluate(() => window.__sandbox.openFile("game.fun"));
     const gameSource = await page.evaluate(
-      () => window.__ide.files().find((f) => f.path === "game.fun").source
+      () => window.__sandbox.source()
     );
     const lensTexts = await poll(
       () => page.locator(".cm-lens").allTextContents(),
@@ -190,7 +189,7 @@ try {
     const openCompletion = async (source, cursor, pred) => {
       for (let attempt = 0; attempt < 4; attempt++) {
         await page.evaluate(
-          ({ s, c }) => window.__ide.triggerComplete(s, c),
+          ({ s, c }) => window.__sandbox.triggerComplete(s, c),
           { s: source, c: cursor }
         );
         const t0 = Date.now();
@@ -222,10 +221,10 @@ try {
     // the lint loop works against the project-wide pass. Restore the clean
     // buffer first (the completion probe left a broken one, which would
     // underline on its own and mask this check).
-    await page.evaluate((src) => window.__ide.setActiveSource(src), gameSource);
+    await page.evaluate((src) => window.__sandbox.setSource(src), gameSource);
     await poll(() => page.locator(".cm-lintRange-error").count(), (n) => n === 0);
     await page.evaluate(
-      (src) => window.__ide.setActiveSource(src),
+      (src) => window.__sandbox.setSource(src),
       `${gameSource}let oops = (x: float) => x + "type error"\n`
     );
     const underlined = await poll(() => page.locator(".cm-lintRange-error").count(), (n) => n > 0);
@@ -252,7 +251,7 @@ try {
     else fail(`problem row missing the file: ${rowText}`);
     await problemsTab.click(); // close the panel again
 
-    await page.evaluate((src) => window.__ide.setActiveSource(src), gameSource);
+    await page.evaluate((src) => window.__sandbox.setSource(src), gameSource);
     const cleared = await poll(() => page.locator(".cm-lintRange-error").count(), (n) => n === 0);
     if (cleared === 0) console.log("fixing the type error clears the underline ✓");
     else fail(`underline did not clear (count=${cleared})`);
@@ -267,10 +266,10 @@ try {
     // UNCALLED function in game.fun (uncalled so the preview stays live —
     // type diagnostics are advisory); deleting the sibling makes the module
     // Unknown (tolerated) and the underline must clear, no edit involved.
-    await page.evaluate(() => window.__ide.newFile("colors.fun", 'let bad = "nope"\n'));
-    await page.evaluate(() => window.__ide.openFile("game.fun"));
+    await page.evaluate(() => window.__sandbox.addFile("colors.fun", 'let bad = "nope"\n'));
+    await page.evaluate(() => window.__sandbox.openFile("game.fun"));
     await page.evaluate(
-      (src) => window.__ide.setActiveSource(src),
+      (src) => window.__sandbox.setSource(src),
       `${gameSource}let tinted = (s) => s |> Scene.emissive(Color.rgb(0.1, 0.2, Colors.bad))\n`
     );
     const flagged = await poll(() => page.locator(".cm-lintRange-error").count(), (n) => n > 0);
@@ -283,7 +282,7 @@ try {
     if (afterDelete === 0) console.log("deleting the sibling re-analyzes and clears the underline ✓");
     else fail(`underline survived the sibling delete (count=${afterDelete})`);
 
-    await page.evaluate((src) => window.__ide.setActiveSource(src), gameSource);
+    await page.evaluate((src) => window.__sandbox.setSource(src), gameSource);
     if (await waitStatus("live", "after delete-sibling checks")) {
       console.log("delete-sibling checks keep the preview live ✓");
     }
@@ -292,7 +291,7 @@ try {
     // pass, a fail (with the decomposed actual-vs-expected detail, which
     // also lands in Problems), and an unrunnable engine call.
     await page.evaluate(
-      (src) => window.__ide.setActiveSource(src),
+      (src) => window.__sandbox.setSource(src),
       `${gameSource}let double = (x) => x * 2.0\n` +
         `expect double(4.0) == 8.0\n` +
         `expect double(4.0) == 9.0\n` +
@@ -317,7 +316,7 @@ try {
     if (dots === 3) console.log("expect gutter renders three dots ✓");
     else fail(`expected 3 gutter dots, got ${dots}`);
 
-    await page.evaluate((src) => window.__ide.setActiveSource(src), gameSource);
+    await page.evaluate((src) => window.__sandbox.setSource(src), gameSource);
     if (await waitStatus("live", "after expect checks")) {
       console.log("expect checks keep the preview live ✓");
     }

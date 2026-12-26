@@ -353,12 +353,11 @@ await esbuild.build({
 // standard editor must not pay for it. Build each editor as its own tiny split
 // graph: the page entry + its normal CodeMirror chunk load immediately, while
 // @replit/codemirror-vim remains a dynamic chunk fetched only after opt-in.
-// Separate builds keep sandbox/IDE from hoisting their shared CodeMirror
+// Separate builds keep the editors from hoisting their shared CodeMirror
 // code into cross-page chunks (each page still deploys as an independent unit),
 // and the per-entry chunk prefix prevents output-name collisions.
 const editorBuilds = [
   ["sandbox", `${site}src/sandbox.tsx`, "sandbox.html"],
-  ["ide", `${site}src/ide.tsx`, "ide.html"],
 ];
 
 const VIM_ADAPTER = "node_modules/@replit/codemirror-vim";
@@ -469,7 +468,7 @@ const heroBuild = await esbuild.build({
   chunkNames: "hero-[name]",
   metafile: true,
 });
-// No assertLazyVim here: Vim keybindings are a sandbox/IDE feature — the hero
+// No assertLazyVim here: Vim keybindings are a sandbox feature — the hero
 // mini-editor has no opt-in, so the adapter must not be in its graph at all.
 // metafile.inputs is the whole resolved graph, so even a fully tree-shaken
 // import cannot slip through.

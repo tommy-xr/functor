@@ -1,10 +1,10 @@
 // The sandbox page: a CodeMirror editor wired to the runtime iframe over the
-// editor↔player postMessage seam. It speaks the IDE's MULTI-FILE seam
+// editor↔player postMessage seam. It speaks the MULTI-FILE seam
 // (project-bridge.ts): the page owns every source of the loaded example, boots
 // the player as `player.html?project=inline`, and pushes the whole file set as
 // `functor-lang-set-project` — the runtime hot-swaps the program with the model
 // preserved and replies `functor-lang-set-source-result`. ANY file of the
-// example is editable: the sidebar (the IDE's FilePane) switches which one
+// example is editable: the sidebar (FilePane) switches which one
 // the editor holds, and every edit pushes the whole set. So editing netpong's
 // server.fun hot-reloads the server pane, at its own entry, model preserved.
 //
@@ -83,14 +83,15 @@ interface SandboxSeam {
   getSource: () => string;
   /** The loaded example's file set (entry first) and which file is open. */
   files: () => { paths: string[]; active: string };
+  openFile: (path: string) => void;
+  addFile: (path: string, source: string) => void;
   triggerComplete(source: string, cursor: number): void;
   acceptCompletion: () => boolean;
   keybindings: () => EditorKeybindingsState;
   setKeybindings: (mode: EditorKeybindings) => Promise<void>;
 }
 
-// The language-analysis seam, shared in NAME (not shape) with the IDE's — each
-// page declares its own, so the two never have to agree. The payload types are
+// The language-analysis seam. The payload types are
 // lang-intel's internals; naming them through `ReturnType` keeps this seam
 // exact without widening that module's public surface.
 interface LangSeam {
@@ -270,7 +271,7 @@ const saveMine = () => {
 let reopening = 0;
 const takeNewest = () => {
   const game = loadGame();
-  if (!game.saved) return;
+  if (!game.saved || JSON.stringify(game.files) === JSON.stringify(myGame.files)) return;
   const open = isMine();
   Object.assign(myGame, game);
   if (!open) return;
@@ -419,7 +420,7 @@ wireLiveTrace(view, statusBar, frame, langReady);
 // editor to it. Positions re-clamp at click time (the doc may have moved on).
 onDiagnostics((diags) => {
   // The lint pass is of the file the editor is showing — name it, rather than
-  // asserting a `game.fun` no example is actually called (the IDE's rule).
+  // asserting a `game.fun` no example is actually called.
   const file = active;
   statusBar.setProblems(
     diags.map((d) => {
@@ -487,8 +488,7 @@ const setDoc = (
   }
   fileHistory.forget(); // the other files hold nothing of the reader's now
   programmaticEdit = false;
-  // …and drop the outgoing program's decorations (the IDE's setDoc does the
-  // same): if the incoming source doesn't analyze cleanly, the keep-stale
+  // …and drop the outgoing program's decorations : if the incoming source doesn't analyze cleanly, the keep-stale
   // lens rule would otherwise pin the old program's lenses to the new buffer.
   refreshIntel(view);
   runtimeTarget.projectChanged({ fresh: true });
@@ -517,6 +517,12 @@ const openFile = (path: string) => {
   refreshLiveValues(view);
 };
 
+const addFile = (path: string, source: string) => {
+  project.push({ path, source });
+  openFile(path);
+  projectEdited();
+};
+
 const newFile = () => {
   let ask = "Name the new file, like enemy.fun";
   let typed = "";
@@ -525,9 +531,7 @@ const newFile = () => {
     if (answer === null) return;
     const { path, error } = newFileName(answer, project);
     if (!error) {
-      project.push({ path, source: `// ${path}\n` });
-      openFile(path);
-      projectEdited();
+      addFile(path, `// ${path}\n`);
       return;
     }
     ask = error;
@@ -949,8 +953,7 @@ createRoot(document.querySelector(".share-banner-host")!).render(
   <ShareBanner store={banner} onDismiss={() => banner.set({ text: "" })} />
 );
 // The host element carries the sidebar's visibility (publishFiles), so a
-// single-file example renders none. No `entry`: the loaded project's root is
-// `files[0]`, which the pane falls back to.
+// single-file example renders none.
 createRoot(fileListHost).render(
   <FilePane store={fileList} onOpen={openFile} onNew={newFile} onDelete={deleteFile} />
 );
@@ -1029,6 +1032,8 @@ if (fragmentKind) {
   },
   runtimeTarget: () => runtimeTarget.state(),
   files: () => ({ paths: project.map((file) => file.path), active }),
+  openFile,
+  addFile,
   keybindings: () => editorKeybindings.state.getSnapshot(),
   setKeybindings: (mode) => editorKeybindings.setMode(mode),
   getSource: () => view.state.doc.toString(),

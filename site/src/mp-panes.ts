@@ -279,8 +279,8 @@ const exitPanePointerLock = (iframe: HTMLIFrameElement) => {
 // keyboard focus there even after pointer lock moves relative mouse events to
 // a pane's canvas, so WASD/QE would keep going to the editor/host instead of
 // the player's window. Explicitly focus the accepted pane and a programmatic
-// canvas focus target; direct player/IDE activation already gets this naturally
-// because its camera button lives inside the player document.
+// canvas focus target; a player's own camera button gets this naturally,
+// being inside the player document.
 const focusPaneCameraInput = (iframe: HTMLIFrameElement, canvas: HTMLCanvasElement) => {
   try {
     iframe.contentWindow?.focus();
