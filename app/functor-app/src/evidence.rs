@@ -280,14 +280,22 @@ async fn pair(
     compare(before, after)
 }
 
+/// Whether an error left the scene and its camera as drawn: one of the hooks
+/// that run beside `draw`, under any role's name (`ui`, `Server.ui`, `serverUi`).
+fn beside_the_scene(error: &str) -> bool {
+    let entry = error.split([' ', ':']).next().unwrap_or_default().to_ascii_lowercase();
+    ["ui", "webview", "soundscape"].iter().any(|hook| entry.ends_with(hook))
+}
+
 /// Both pictures if they differ. The old code may be failing there, its
-/// error card what the change fixes, over a stale frame's camera; a new one
-/// that fails proves nothing.
+/// error card what the change fixes, maybe over a stale frame's camera; a new
+/// one that fails proves nothing.
 fn compare(before: Side, after: Side) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
     if let Some(error) = after.step_error {
         return Err(format!("the new code fails at that moment: {error}"));
     }
-    if before.step_error.is_none() && before.camera != after.camera {
+    let stale = before.step_error.is_some_and(|error| !beside_the_scene(&error));
+    if !stale && before.camera != after.camera {
         return Err("the camera differs between the old and new code at that moment".into());
     }
     Ok((before.png != after.png).then_some((before.png, after.png)))
@@ -542,6 +550,11 @@ mod tests {
         assert_eq!(broken, Err("the new code fails at that moment: draw: no field".into()));
         // Two healthy sides must share a camera.
         assert!(compare(side("a", None), side("b", None)).is_err());
+        // So must one failing beside its scene, whose camera is current.
+        for entry in ["ui at game.fun:4:2", "Server.webview", "serverSoundScape"] {
+            let error = format!("{entry}: no field");
+            assert!(compare(side("a", Some(&error)), side("b", None)).is_err(), "{entry}");
+        }
     }
 
     /// Replayed for real: a change that fixes a failing `draw` is shown, its
@@ -574,10 +587,13 @@ let draw = (model, tts: float) =>
                 .kill_on_drop(true)
                 .spawn()
                 .unwrap();
-            while !poll_state(&url).await.is_ok_and(|state| state.frame > 30) {
-                assert!(played.try_wait().unwrap().is_none(), "the game ended");
-                tokio::time::sleep(POLL).await;
-            }
+            let running = async {
+                while !poll_state(&url).await.is_ok_and(|state| state.frame > 30) {
+                    assert!(played.try_wait().unwrap().is_none(), "the game ended");
+                    tokio::time::sleep(POLL).await;
+                }
+            };
+            tokio::time::timeout(JOB_TIMEOUT, running).await.expect("the game runs");
             request(&url, "POST", "/time", &[], r#"{"type":"set","tts":1}"#).await.unwrap();
             let kept = crate::store::moment_file(&repo.home, &dir, 1);
             let moment = take_moment(&url, None, &kept).await;

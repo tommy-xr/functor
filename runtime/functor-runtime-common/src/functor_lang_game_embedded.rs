@@ -2707,6 +2707,32 @@ else Option.None\n"
         }
     }
 
+    /// A step whose `draw` failed live, between steps, is healthy once shown
+    /// again at `alpha` 0, where it draws; moving on doesn't change that.
+    #[test]
+    fn a_redraw_that_succeeds_is_healthy() {
+        let source = INTERPOLATED.replace(
+            "let draw = (model, tts, alpha) =>",
+            "let draw = (model, tts, alpha) =>\n  let _ = if alpha > 0.0 then model.gone else 0.0 in",
+        );
+        let mut game =
+            FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
+                .expect("loads");
+        for i in 1..=3 {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render_at(ft, 0.5);
+        }
+        let failing = |game: &FunctorLangEmbeddedGame| game.step_errors().unwrap().failing();
+        assert!(failing(&game), "live");
+        for target in [2, 1] {
+            game.seek_scene_to(target).expect("seeks");
+            let frame = game.render(frame_time(0.048, 0.0));
+            assert_eq!(frame.camera.eye[0], target as f32, "a fresh picture");
+            assert!(!failing(&game), "scene frame {target}");
+        }
+    }
+
     /// `update` raising between steps, on an input's effect, fails the next
     /// step though its `tick` is healthy; the step after is clean.
     #[test]
