@@ -171,7 +171,8 @@ await live(page);
 await page.evaluate(() => (document.querySelector("#player").contentWindow.old = true));
 await other.evaluate(() => {
   const game = JSON.parse(localStorage.getItem("functor-ide-project-v1"));
-  localStorage.setItem("functor-ide-project-v1", JSON.stringify({ ...game, active: "game.fun" }));
+  game.active = game.files.find(({ path }) => path !== game.active).path;
+  localStorage.setItem("functor-ide-project-v1", JSON.stringify(game));
 });
 await page.waitForTimeout(1500);
 check(
