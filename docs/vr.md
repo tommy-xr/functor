@@ -92,6 +92,8 @@ magnetometer; the Xreal Eye's 6DoF is not host-accessible).
     killed for memory, Android ends the app with it.
   - The page's `pointer` hovers, and is a finger while `pressed` (a press must
     start on the page; sliding off cancels it); `scroll` is a wheel. There is no keyboard yet.
+  - `zoom` is a browser's: the page is laid out again at another display
+    density. `back`, `forward` and `reload` act once as they turn true.
   - Until it paints, and on every other shell, the target's own
     `withRenderTarget` pass shows.
   - Plain `http://` works (the APK's manifest allows it), so a dev server on

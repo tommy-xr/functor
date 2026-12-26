@@ -46,5 +46,5 @@ hand 0.0 0.1 0.0 0; sleep 2
 curl -s -X POST -d '{"type":"xr_clear"}' "$api/input"; echo
 adb logcat -d -T "$since" -s functor | grep -E "web page|error|stages" | tail -12
 cut -c1-90 /tmp/web-page-beats.log | uniq
-echo "Now by hand: right trigger taps, a drag or the thumbstick scrolls. Ctrl-C to end."
+echo "Now by hand: right trigger taps, a drag or the thumbstick scrolls; stick left or right zooms, B back, A forward, grip reloads. Ctrl-C to end."
 wait $server

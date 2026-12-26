@@ -2089,10 +2089,11 @@ it should show, each copy (scene, lights and door) moved one room on. No shadows
 in `other`. See `examples/portal`.
 
 **Web pages on world screens** (experimental, Quest only):
-`frame |> Frame.withWebPage(target, { url: url, pointer: at, pressed: down, scroll: speed })`
+`frame |> Frame.withWebPage(target, { url: url, pointer: at, pressed: down, scroll: speed, zoom: 1.0, back: false, forward: false, reload: false })`
 shows a live http(s) page on a render target, its size the page's. `pointer`
 (`Option.t<Input.point2>`, 0..1 from the top left) hovers, and is a finger
-while `pressed`; `scroll` is page pixels a second, positive down. Also declare
+while `pressed`; `scroll` is page pixels a second, positive down; `zoom` is a
+browser's; `back`, `forward` and `reload` act as they turn true. Also declare
 `withRenderTarget` on the target: it shows until the page paints, and on other
 shells. See `examples/web-page`.
 

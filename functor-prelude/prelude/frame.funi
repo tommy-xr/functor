@@ -85,7 +85,20 @@ let withUiTarget : (RenderTarget.t, Ui.view, t) => t
 /// `pointer` is where they point, 0..1 from the page's top left: it hovers, and
 /// while `pressed` it is a finger (a tap, or a drag that scrolls). `scroll`
 /// turns a wheel there, in page pixels a second, positive down the page.
-type webPage = { url: string, pointer: Option.t<Input.point2>, pressed: bool, scroll: float }
+/// `zoom` is a browser's: 1 the page's own size, 2 twice as big, laid out again
+/// to fit (kept within 0.25 to 5). `back`, `forward` and `reload` act once each
+/// time they turn true; one already true as the page opens does nothing. Only
+/// drawn frames are seen, so one true for a single step can be missed.
+type webPage = {
+  url: string,
+  pointer: Option.t<Input.point2>,
+  pressed: bool,
+  scroll: float,
+  zoom: float,
+  back: bool,
+  forward: bool,
+  reload: bool,
+}
 /// Show a live web page on a target, read back with `Scene.screen`.
 ///
 /// Experimental, Quest only. Once the page has painted, it replaces what
