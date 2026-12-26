@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 
-use cgmath::{InnerSpace, Matrix, Matrix3, Matrix4, Rad, SquareMatrix, Vector3, Vector4};
+use cgmath::{InnerSpace, Matrix, Matrix3, Matrix4, Rad, SquareMatrix, Transform, Vector3, Vector4};
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
