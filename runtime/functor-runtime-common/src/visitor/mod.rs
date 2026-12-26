@@ -15,16 +15,22 @@ use crate::debug_protocol::{VisitorCommand, VisitorMood};
 use crate::functor_lang_prelude::{frame_value, FunctorHost};
 use crate::{Camera, Frame};
 
+/// The lines of a diff it shows, and how much of each.
+const LINES: usize = 64;
+const LINE: usize = 22;
+
 /// How much of the view's height it takes, seen from where it was called.
 const SHARE: f32 = 0.17;
 
 /// Where it stands and how it feels; `size` is its height in world units.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Spot {
     at: [f32; 3],
     up: [f32; 3],
     size: f32,
     mood: VisitorMood,
+    /// What it is changing: lines that start with `+` or `-`.
+    diff: std::sync::Arc<[String]>,
 }
 
 /// One step: where to, seen from where, after how long.
@@ -50,18 +56,18 @@ impl Visitor {
     /// Does as told, for a view from `camera`.
     pub fn command(&mut self, command: VisitorCommand, camera: &Camera) -> Result<(), String> {
         self.spot = match command {
-            VisitorCommand::Stand { position, normal, mood } => {
+            VisitorCommand::Stand { position, normal, mood, diff } => {
                 let up = normal.unwrap_or([0.0, 1.0, 0.0]);
                 let length = up.iter().map(|v| v * v).sum::<f32>().sqrt();
                 if !position.iter().all(|v| v.is_finite()) || !(length.is_finite() && length > 1e-6) {
                     return Err("position and normal must be finite, and normal not zero".to_string());
                 }
                 // A new mood, or a camera that moved, does not resize it.
-                let size = match self.spot {
+                let size = match &self.spot {
                     Some(spot) if spot.at == position => spot.size,
                     _ => size(camera, position),
                 };
-                Some(Spot { at: position, up: up.map(|v| v / length), size, mood })
+                Some(Spot { at: position, up: up.map(|v| v / length), size, mood, diff: lines(&diff) })
             }
             VisitorCommand::Leave => None,
         };
@@ -98,10 +104,24 @@ impl Visitor {
         if !self.asked && (self.spot.is_some() || self.frame.is_some()) {
             // Not all at once after a wait.
             let dt = std::mem::take(&mut self.since).min(0.1);
-            self.asked = ask.send(Ask { spot: self.spot, eye: camera.eye, dt }).is_ok();
+            self.asked = ask.send(Ask { spot: self.spot.clone(), eye: camera.eye, dt }).is_ok();
         }
         self.frame.as_ref()
     }
+}
+
+/// The changed lines of a unified diff, without their indentation.
+fn lines(diff: &str) -> std::sync::Arc<[String]> {
+    diff.lines()
+        .filter(|l| !l.starts_with("+++") && !l.starts_with("---"))
+        .filter_map(|l| {
+            let mark = l.chars().next().filter(|c| matches!(c, '+' | '-'))?;
+            let text = l[1..].trim();
+            let shown = text.chars().map(|c| if c.is_control() { ' ' } else { c });
+            (!text.is_empty()).then(|| format!("{mark} ").chars().chain(shown).take(LINE).collect())
+        })
+        .take(LINES)
+        .collect()
 }
 
 /// The height that fills [`SHARE`] of `camera`'s view at `position`.
@@ -169,13 +189,14 @@ fn step(
     let host = &mut FunctorHost;
     let number = |v: f32| Value::Number(v as f64);
     let vec3 = |v: [f32; 3]| session.call("vec", v.map(number).to_vec(), &mut FunctorHost);
-    let to = match ask.spot {
+    let to = match &ask.spot {
         Some(spot) => {
             let mood = Value::Variant {
                 ctor: format!("Neon.{:?}", spot.mood).into(),
                 args: Default::default(),
             };
-            session.call("to_", vec![vec3(spot.at)?, vec3(spot.up)?, number(spot.size), mood], host)?
+            let diff = Value::List(spot.diff.iter().map(|l| Value::String(l.as_str().into())).collect::<Vec<_>>().into());
+            session.call("to_", vec![vec3(spot.at)?, vec3(spot.up)?, number(spot.size), mood, diff], host)?
         }
         None => session.global("leave").expect("visitor.fun has `leave`"),
     };
@@ -198,7 +219,7 @@ mod tests {
     }
 
     fn stand(position: [f32; 3], normal: Option<[f32; 3]>, mood: VisitorMood) -> VisitorCommand {
-        VisitorCommand::Stand { position, normal, mood }
+        VisitorCommand::Stand { position, normal, mood, diff: "+let a = 1".into() }
     }
 
     #[test]
@@ -232,7 +253,7 @@ mod tests {
                 let answer = {
                     let (ask, answers) = visitor.thread.as_ref().unwrap();
                     while answers.try_recv().is_ok() {}
-                    ask.send(Ask { spot: visitor.spot, eye: [0.0; 3], dt: 0.1 }).unwrap();
+                    ask.send(Ask { spot: visitor.spot.clone(), eye: [0.0; 3], dt: 0.1 }).unwrap();
                     answers.recv().unwrap()
                 };
                 assert!(answer.is_some(), "{mood:?}");
@@ -249,7 +270,7 @@ mod tests {
         let mut visitor = Visitor::default();
         let mut size = |command, eye| {
             visitor.command(command, &camera(eye)).unwrap();
-            visitor.spot.unwrap().size
+            visitor.spot.as_ref().unwrap().size
         };
         let spot = [0.0, 0.0, 10.0];
         let first = size(stand(spot, None, VisitorMood::Curious), [0.0; 3]);
@@ -257,6 +278,13 @@ mod tests {
         // The camera came nearer: a new mood does not shrink it, a new spot does.
         assert_eq!(size(stand(spot, None, VisitorMood::Focused), [0.0, 0.0, 5.0]), first);
         assert!(size(stand([0.0, 0.0, 9.0], None, VisitorMood::Focused), [0.0, 0.0, 5.0]) < first);
+    }
+
+    #[test]
+    fn it_shows_the_changed_lines_of_a_diff_cut_to_fit() {
+        let diff = "--- a/game.fun\n+++ b/game.fun\n@@ -1 +1 @@\n let x = 1\n-  let y = 2\n+\tlet speed = 24.0 * boost(level)\n+\n";
+        assert_eq!(*lines(diff), ["- let y = 2", "+ let speed = 24.0 * b"]);
+        assert_eq!(lines(&"+a\n".repeat(100)).len(), LINES);
     }
 
     #[test]

@@ -867,8 +867,10 @@ curl -s -X POST $H/visitor -d '{"type":"leave"}'
 ```
 
 `mood` is `curious`, `focused`, `pleased`, `waiting` or `stuck`; `normal` defaults to
-up. It stands about a sixth of the view tall, as seen when it was called; another
-`stand` at the same position changes only its mood, and one elsewhere moves it there.
+up. `diff` is what the agent is changing, as a unified diff: while `focused`, the start
+of its changed lines types itself above and below the character (made-up signs without
+one). It stands about a sixth of the view tall, as seen when it was called; another
+`stand` at the same position changes only its mood and diff, and one elsewhere moves it there.
 Things nearer the camera hide it, and it moves on while the game is paused.
 
 The shell draws it over the game's picture, in the window and `/stream`. The model,

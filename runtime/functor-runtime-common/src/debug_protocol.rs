@@ -1456,6 +1456,10 @@ pub enum VisitorCommand {
         #[serde(default)]
         normal: Option<[f32; 3]>,
         mood: VisitorMood,
+        /// What the agent is changing, as a unified diff: its first changed
+        /// lines run round the character while it is `focused`.
+        #[serde(default)]
+        diff: String,
     },
     Leave,
 }
