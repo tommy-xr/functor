@@ -477,6 +477,7 @@
           // declarative UI widget belongs to that widget alone.
           if (visiblePointer && code === 1 && functor_lang_ui_wants_pointer()) return;
           e.preventDefault();
+          window.focus(); // what the click would have done, for a page in a frame
           functor_lang_mouse_button(code, true);
           gameButtons.add(code);
         });

@@ -550,6 +550,7 @@
           const code = buttonCode(e.button);
           if (code === 0) return;
           e.preventDefault();
+          window.focus(); // what the click would have done, so keys reach the game
           functor_lang_mouse_button(code, true);
           gameButtons.add(code);
         });

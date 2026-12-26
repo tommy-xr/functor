@@ -89,6 +89,17 @@ const link = async (mark, page) => {
   await undo(page, 3);
   check((await source(page)) === platformer, "undo doesn't bring back the last sample");
 
+  // Clicking a game that shows the cursor gives it the keys.
+  await pick(page, "flappy");
+  await comes(page, () => window.__sandbox.files().active.includes("flappy"));
+  await live(page);
+  await page.focus("#share");
+  await page.click("#player");
+  check(
+    await comes(page, () => document.activeElement?.id === "player", null, 3000),
+    "a click on the game gives it the keyboard"
+  );
+
   await pick(page, "asteroids");
   await comes(page, () => window.__sandbox.files().active.includes("asteroids"));
   await live(page);
