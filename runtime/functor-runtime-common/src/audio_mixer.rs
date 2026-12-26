@@ -25,7 +25,10 @@ pub const RATE: u32 = 48_000;
 pub const MAX_VOICES: usize = 128;
 /// Frames a gain change, a loop's start or a stop fades over (5 ms).
 const RAMP: u32 = RATE / 200;
-/// How fast the limiter lets go, per frame (about 100 ms).
+/// Frames the limiter holds after a peak (10 ms, a 50 Hz wave's half): let go
+/// between a wave's peaks, it would flatten each one.
+const HOLD: u32 = RATE / 100;
+/// How fast it then lets go, per frame (about 100 ms).
 const RELEASE: f32 = 10.0 / RATE as f32;
 /// Commands waiting for the callback; more wait in [`Player`].
 const QUEUE: usize = 1024;
@@ -204,6 +207,8 @@ pub struct Mixer {
     voices: Vec<Voice>,
     /// The limiter's gain, 1 while the mix fits.
     limit: f32,
+    /// Frames until it may let go.
+    hold: u32,
 }
 
 impl Mixer {
@@ -243,8 +248,11 @@ impl Mixer {
         // slowly, both channels alike.
         for frame in out.chunks_exact_mut(2) {
             let peak = frame[0].abs().max(frame[1].abs());
-            if peak * self.limit > 1.0 {
+            if peak * self.limit >= 1.0 {
                 self.limit = 1.0 / peak;
+                self.hold = HOLD;
+            } else if self.hold > 0 {
+                self.hold -= 1;
             } else {
                 self.limit += (1.0 - self.limit) * RELEASE;
             }
@@ -322,6 +330,7 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
         ended: ending,
         voices: Vec::with_capacity(MAX_VOICES),
         limit: 1.0,
+        hold: 0,
     };
     (player, mixer)
 }
