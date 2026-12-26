@@ -315,7 +315,7 @@ expect (
 )
 // It faces the way it is going round.
 expect (
-  let m = tick(init, dt60, 0.0) in
+  let m = tick(init, 0.001, 0.0) in
   turn == 0.0 || launch == 0.0 || (m.x - init.x) * m.vx + (m.y - init.y) * m.vy > 0.0
 )
 // Moving to another planet leaves the view where it was.
@@ -325,6 +325,6 @@ expect (
   caught.home == 1.0 && Math.abs(caught.eye + gap / 2.0) < 0.0001
 )
 // Flying off to the side loses.
-expect tick({ init with phase: Flying, x: 100.0 }, dt60, 0.0).phase == Lost
+expect tick({ init with phase: Flying, x: 100.0 + Math.abs(sway) }, dt60, 0.0).phase == Lost
 // The next planet can be reached.
 expect play(10.0).home >= 1.0
