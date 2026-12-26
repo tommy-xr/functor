@@ -270,9 +270,11 @@
           return active && active.hasAttribute("data-fn-input") ? active : null;
         };
         // What a click would have done, so keys reach the game.
+        canvas.tabIndex = -1;
+        canvas.style.outline = "none";
         const takeKeyboard = () => {
-          webviewActiveInput()?.blur();
           window.focus();
+          canvas.focus({ preventScroll: true });
         };
         window.addEventListener("keydown", (e) => {
           const code = keyCode(e.code);

@@ -483,21 +483,6 @@ try {
       "a real header click gives the pane the real keyboard (activeElement is its iframe)",
       keyboardOwner.tag ?? "null"
     );
-    // From one pane straight to another, and back.
-    const marked = [];
-    for (const pane of [1, 0]) {
-      await page.evaluate(
-        (at) => document.querySelectorAll(".mp-pane iframe")[at].contentWindow.focus(),
-        pane
-      );
-      await sleep(150);
-      marked.push(
-        await page.evaluate(() =>
-          [...document.querySelectorAll(".mp-pane")].findIndex((p) => p.classList.contains("focus"))
-        )
-      );
-    }
-    check(marked.join() === "1,0", "the pane with the keyboard is the one marked", marked.join());
     // The picker survives a claimed keyboard: with the pane's iframe focused,
     // `f` (typed INTO the pane's document) must still cycle the layout —
     // the pane documents carry the same picker handler as the host window.
@@ -572,6 +557,23 @@ try {
       timeout: 40000,
     });
     await installProbe(page);
+    // The keyboard goes from one player straight to the other, and back.
+    const marked = [];
+    for (const player of [1, 0]) {
+      await page.evaluate(
+        (at) => document.querySelectorAll(".mp-pane iframe")[at].contentWindow.focus(),
+        player
+      );
+      await sleep(150);
+      marked.push(
+        await page.evaluate(() =>
+          [...document.querySelectorAll(".mp-pane")]
+            .flatMap((pane, at) => (pane.querySelector(".mp-you:not([hidden])") ? [at] : []))
+            .join("+")
+        )
+      );
+    }
+    check(marked.join() === "1,0", "the player with the keyboard is the one marked", marked.join());
     const roles = await page.evaluate(() => window.__mpProbe.roles());
     check(
       roles.join(", ") === "client 1, client 2, server",
