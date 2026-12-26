@@ -72,7 +72,7 @@ export const copyLink = async (url: string): Promise<boolean> => {
 // --- the locators a link cannot carry ----------------------------------------
 
 /** How many distinct locators a page will probe. See `unservedAssets`. */
-const MAX_PROBES = 32;
+export const MAX_PROBES = 32;
 
 /**
  * The project's relative locators that this site does not serve — the assets a

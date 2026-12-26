@@ -92,7 +92,8 @@ name (contract in the `functor-lang` skill; reference: `examples/hello/game.fun`
   interpolating prev→cur poses; 0 when paused/stepped/scripted/`--fixed-time`)
 - `physics = (model) => Physics.scene(...)`, `soundScape = (model) => AudioScene.create(...)`,
   `ui = (model) => …` — OPTIONAL hooks
-- `invariant = (model) => bool` — OPTIONAL contract, checked on each settled model (after an
+- `invariant = (model) => bool`, or `(before, after) => bool` where `before` is the model the last
+  step ended with (`init` during the first) — OPTIONAL contract, checked on each settled model (after an
   entry point's effects drain in `absorb`, and after the physics phase folds `update`); a violation
   reports once on entering the failing state and pauses the dev clock there (`PausedBy::Invariant`);
   a clock already pinned (paused, stepping, `--fixed-time`) records it without changing `paused_by`.
@@ -385,7 +386,7 @@ whole directory's expects run whichever role you name.
 `test --play` then plays the entry headlessly with random keyboard and mouse input
 (`functor_runtime_common::play_test`; `--games N`, default 20 of 30 s) until its `invariant` fails or
 an entry point raises an error, and prints the shortest input found that causes it, with a
-`test --play --replay <file>` command that plays it again.
+`test --play --replay <file>` command that plays it again and a GIF of the steps up to it.
 
 **Verify the language without a GPU:** `cargo run -q -p functor-lang -- run|check|trace|test|parse|ir <file.fun>`
 drives the interpreter/typechecker headlessly (the plain-`functor-lang` prelude, no engine host). See the
@@ -534,7 +535,7 @@ rules: release only, compare the **min** column.
   (thread-last: `x |> f(a)` == `f(a, x)`)).
   When a change touches the language or the prelude, update the skill in the same PR.
 - **`file = module`.** Every `.fun` in the entry's directory loads with the project — an
-  unreferenced (or stray scratch) sibling still parses, checks, and evaluates. Keep scratch `.fun`
+  unreferenced (or stray scratch) sibling still parses and checks. Keep scratch `.fun`
   files in their own directory, and don't leave a broken sibling next to a game.
 - **The engine prelude only exists under the host.** `Scene.*`/`Camera3D.*`/`Frame.*`/`Physics.*`
   etc. resolve only in runner-hosted Functor Lang (and tests via `functor_runtime_common::functor_lang_prelude`), NOT

@@ -380,9 +380,10 @@ fn tint_material(material: MaterialDescription, tint: [f32; 3]) -> MaterialDescr
             color: scale(color),
             texture,
         },
-        MaterialDescription::Additive { color, fresnel } => MaterialDescription::Additive {
+        MaterialDescription::Additive { color, fresnel, texture } => MaterialDescription::Additive {
             color: scale(color),
             fresnel,
+            texture,
         },
         // No color channel to multiply.
         texture @ MaterialDescription::Texture(_) => texture,
@@ -538,7 +539,7 @@ pub(crate) fn recognize(template: &Scene3D) -> Option<RecognizedTemplate<'_>> {
                         world_tile,
                         ..
                     } => texture.is_some() == world_tile.is_some() && normal_map.is_none(),
-                    // Blend materials: a multiply's texture reads the mesh's
+                    // Blend materials: the texture reads the mesh's
                     // UVs as each stamped copy's does (scaled with it).
                     MaterialDescription::Multiply { .. } | MaterialDescription::Additive { .. } => {
                         true
@@ -979,7 +980,7 @@ mod tests {
         assert!(recognize(&nested).is_none());
     }
 
-    /// Blend templates instance as one draw: a multiply's texture reads the
+    /// Blend templates instance as one draw: a texture reads the
     /// mesh's UVs as each stamped copy does, and a tint scales the colour.
     #[test]
     fn recognizer_accepts_blend_templates_and_tints_them() {
@@ -992,8 +993,14 @@ mod tests {
         let reflection = MaterialDescription::Additive {
             color: cgmath::vec4(1.0, 1.0, 1.0, 1.0),
             fresnel: Some(0.04),
+            texture: None,
         };
-        for material in [multiply, reflection] {
+        let flash = MaterialDescription::Additive {
+            color: cgmath::vec4(1.0, 1.0, 1.0, 1.0),
+            fresnel: None,
+            texture: Some(TextureDescription::File("flash.png".into())),
+        };
+        for material in [multiply, reflection, flash] {
             let template = Scene3D {
                 obj: SceneObject::Material(material.clone(), vec![Scene3D::quad()]),
                 xform: Matrix4::from_scale(1.0),

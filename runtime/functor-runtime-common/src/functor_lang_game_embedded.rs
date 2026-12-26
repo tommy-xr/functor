@@ -494,6 +494,11 @@ impl FunctorLangEmbeddedGame {
         self.effect_runner = runner;
     }
 
+    /// The last frame `draw` returned, and its `tts`; `None` until it has.
+    pub(crate) fn last_drawn(&self) -> Option<(&Frame, f32)> {
+        self.drawn.as_ref().map(|drawn| (&self.last_frame, drawn.tts as f32))
+    }
+
     pub(crate) fn has_invariant(&self) -> bool {
         self.session.global(self.names.invariant).is_some()
     }
@@ -862,7 +867,7 @@ impl FunctorLangEmbeddedGame {
         let compiled = compile(files, &self.role)?;
         let source = std::sync::Arc::new(crate::jobs::ProgramSource::new(files.to_vec()));
         let reader = self.recorder.job_reader();
-        let Some(job) = self.loader.start(source, reader) else {
+        let Some(job) = self.loader.start(source, reader, None) else {
             return self.load_project(files);
         };
         let sources = &compiled.project.sources;
@@ -919,7 +924,7 @@ impl FunctorLangEmbeddedGame {
     /// Run a reload that must evaluate `def` on the loader.
     fn begin_reload(&mut self, compiled: Compiled, files: Vec<(String, String)>, def: &str) -> Result<String, String> {
         let source = std::sync::Arc::new(crate::jobs::ProgramSource::new(files.clone()));
-        let Some(job) = self.loader.start(source, self.recorder.job_reader()) else {
+        let Some(job) = self.loader.start(source, self.recorder.job_reader(), Some(&self.session)) else {
             let started = now_ms();
             let loaded = evaluate_now(compiled, Some(&self.session), &mut self.costs)?;
             return Ok(self.install_reload(files, loaded, started, ""));
@@ -1234,6 +1239,21 @@ impl GameProducer for FunctorLangEmbeddedGame {
 
     fn current_scene_tts(&self) -> Option<f64> {
         self.recorder.current_scene_frame_tts()
+    }
+
+    fn failure_details(&self, frame: u64) -> crate::failure_caption::FailureDetails {
+        crate::functor_lang_producer::failure_details(&self.recorder, &self.reporter, frame)
+    }
+
+    fn recorded_frames(&self, picks: &[u64]) -> Vec<(u64, Frame, FrameTime)> {
+        crate::functor_lang_producer::recorded_frames(
+            &self.session,
+            &self.names,
+            &self.recorder,
+            &self.physics_rt,
+            self.has_physics,
+            picks,
+        )
     }
 
     /// Backward-trailing (docs/time-travel.md T6e) — delegated to the shared
@@ -2293,7 +2313,7 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
 ";
         let files = |speed: f64| {
             vec![
-                ("game.fun".to_string(), format!("{BOOT}\nlet speed = {speed:?}\nlet size = Level.size\n")),
+                ("game.fun".to_string(), format!("{BOOT}\nlet speed = {speed:?}\nlet size = Level.size\nlet cast = Level.probe\n")),
                 ("level.fun".to_string(), LEVEL.to_string()),
             ]
         };
@@ -2308,7 +2328,7 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         let (data, probe) = (global(&game, "Level.data"), global(&game, "Level.probe"));
 
         let status = game.reload_project(&files(2.0)).expect("reloads");
-        assert!(status.contains("reused 4 of 6 bindings"), "{status}");
+        assert!(status.contains("reused 4 of 7 bindings"), "{status}");
         assert!(same(&data, &global(&game, "Level.data")), "an unchanged read is kept");
         assert!(!same(&probe, &global(&game, "Level.probe")), "a live read never is");
 
@@ -2390,6 +2410,33 @@ else Option.None\n"
         assert_eq!(game.invariant_violation(), None, "no hook, no failure");
     }
 
+    /// The first step after a reload is compared with the last one before it,
+    /// if the reload keeps the history. If it restarts it (a closure in the
+    /// model), with the live model, input since that step included.
+    #[test]
+    fn a_two_model_invariant_compares_across_a_reload() {
+        for (init, sides) in [("{ n: 0.0 }", "5.5 <= 1"), ("{ n: 0.0, f: (x) => x }", "5 <= 1")] {
+            let source = format!(
+                "let init = {init}\n\
+                 let input = (m, key, isDown) => {{ m with n: m.n + 0.5 }}\n\
+                 let tick = (m, dt, tts) => {{ m with n: m.n + 1.0 }}\n\
+                 let invariant = (before, after) => after.n - before.n <= 1.0\n\
+                 let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                 Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+            );
+            let mut game = embedded(&source);
+            game.tick(frame_time(0.016, 0.016));
+            game.tick(frame_time(0.032, 0.016));
+            game.key_event(crate::Key::Space as i32, true); // 2 → 2.5
+            game.reload_source(&source.replace("m.n + 1.0", "m.n + 5.0")).expect("reloads");
+            assert_eq!(game.invariant_failures(), 0, "{init}: a reload is not a step");
+            game.tick(frame_time(0.048, 0.016)); // 2.5 → 7.5
+            assert_eq!(game.invariant_failures(), 1, "{init}");
+            let (_, compared) = game.invariant_condition().expect("the failed condition");
+            assert_eq!(compared.as_deref(), Some(sides), "{init}");
+        }
+    }
+
     /// A reload while scrubbed over a history it can't keep (a closure in the
     /// model) branches from the scrubbed frame: before the failure it drops
     /// and re-arms it; at or after it, it keeps it.
@@ -2443,6 +2490,59 @@ else Option.None\n"
             // Before the failure, resuming enters it again; at it, it is held.
             assert_eq!(game.invariant_failures(), failures, "seek {seek}");
         }
+    }
+
+    /// A counterfactual replay moves the frame shown but keeps a model input
+    /// changed while parked on it: no step made that difference, so it must
+    /// not hold back the resumed step's failure.
+    #[test]
+    fn a_replay_under_a_parked_input_does_not_hide_the_resumed_failure() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => if isDown then { n: m.n + 1.0 } else m\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (before, after) => after.n >= before.n\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        let mut game = embedded(source);
+        for i in 1..=4 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+        }
+        game.seek_scene_to(1).expect("seeks"); // n: 2
+        game.key_event(crate::Key::Space as i32, true); // n: 3
+        // Only the resumed step drops the score.
+        let edited = source.replace(
+            "tts) => { n: m.n + 1.0 }",
+            "tts) => { n: if m.n == 3.0 then 1.0 else m.n + 10.0 }",
+        );
+        let status = game.reload_source(&edited).expect("reloads"); // the frame shown: 20
+        assert!(status.contains("history recomputed"), "a counterfactual replay: {status}");
+        assert_eq!(game.invariant_failures(), 0);
+        game.tick(frame_time(0.08, 0.016)); // 3 → 1
+        assert_eq!(game.invariant_failures(), 1);
+        let (_, compared) = game.invariant_condition().expect("the failed condition");
+        assert_eq!(compared.as_deref(), Some("1 >= 20"));
+    }
+
+    /// Resuming lets go of a key held in the frame shown but not now. What the
+    /// game does then is part of the resumed step, compared with that frame.
+    #[test]
+    fn a_key_let_go_by_resuming_is_compared_with_the_frame_shown() {
+        let mut game = embedded("let init = 0.0\n\
+            let input = (m, key, isDown) => if isDown then m else m - 5.0\n\
+            let tick = (m, dt, tts) => m + 1.0\n\
+            let invariant = (before, after) => after >= before\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n");
+        for i in 1..=4 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+        }
+        game.seek_scene_to(2).expect("seeks"); // 3
+        game.set_releases(vec![crate::RecordedInput::Key { code: crate::Key::W as i32, is_down: false }]);
+        assert_eq!(game.invariant_failures(), 0);
+        game.tick(frame_time(0.08, 0.016));
+        assert_eq!(game.invariant_failures(), 1);
+        let (_, compared) = game.invariant_condition().expect("the failed condition");
+        assert_eq!(compared.as_deref(), Some("-2 >= 3"));
     }
 
     /// A failure reported by an erroring hook that later held is still the

@@ -9,10 +9,9 @@ import { encodeShare } from "../site/src/share-link.ts";
 import { padKeys } from "../site/src/touch-pad.ts";
 import { startSite } from "./site-harness.mjs";
 
-const { BASE, browser, check, comes, finish } = await startSite(
+const { BASE, browser, check, comes, live, finish } = await startSite(
   Number(process.env.FUNCTOR_PHONE_PORT ?? 8135)
 );
-const live = (page) => comes(page, () => window.__sandbox?.status().state === "live");
 
 const fitsPhone = async ([name, width, height]) => {
   const page = await browser.newPage({

@@ -158,7 +158,8 @@ let screen : (RenderTarget.t, t) => t
 /// leaves the background unchanged. The texture's alpha is ignored: author
 /// it on white.
 ///
-/// A blend material, like `Scene.additive` and `Scene.reflection`:
+/// A blend material, like `Scene.additive`, `Scene.additiveTexture` and
+/// `Scene.reflection`:
 ///
 /// - It draws after the opaque scene and the sky, depth-tested but writing
 ///   no depth, so it never hides anything. Every multiply draws, then every
@@ -187,6 +188,19 @@ let multiply : ('texture, t) => t
 /// It can only brighten; black adds nothing. A blend material: see
 /// `Scene.multiply`.
 let additive : (Color.t, t) => t
+/// Add `color` × `texture` (at the mesh's UVs) to what is already drawn
+/// behind `scene`, unlit: a soft glow, a muzzle flash, a lit haze. The
+/// texture's alpha is ignored: author it on black, which adds nothing. Fade
+/// it by darkening `color`, or per copy with `Instance.tint`. A
+/// `Scene.model` keeps its own textures. A blend material: see
+/// `Scene.multiply`.
+///
+/// ```
+/// let flash = (glow) =>
+///   Scene.billboard()
+///     |> Scene.additiveTexture(Color.rgb(glow, glow, glow), Texture.file("flash.png"))
+/// ```
+let additiveTexture : (Color.t, 'texture, t) => t
 /// Add the sky's reflection to what is already drawn behind `scene`: glass.
 ///
 /// It adds `color` × the sky along the reflected view ray × Schlick's
@@ -268,7 +282,7 @@ let keepResident : (t) => t
 /// single cube/sphere/cylinder/quad/billboard/plane leaf under any transforms and at
 /// most one solid `Scene.color` / `Scene.lit` / `Scene.emissive`, a
 /// `Scene.litWorldTexture` or a blend (`Scene.multiply` / `Scene.additive` /
-/// `Scene.reflection`) material (one draw call), or a `Scene.model` leaf under transforms (one draw call
+/// `Scene.additiveTexture` / `Scene.reflection`) material (one draw call), or a `Scene.model` leaf under transforms (one draw call
 /// per mesh primitive, textured exactly like the ordinary model draw). A
 /// SKINNED model template — with an attached `Scene.animate` pose or the
 /// zero-config first-clip autoplay — instances at the SHARED pose: the pose

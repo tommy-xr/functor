@@ -407,6 +407,13 @@ a:hover {
   color: var(--cyan);
 }
 
+/* Its arrow says enough where the bar is short of room. */
+@media (max-width: 1240px) {
+  #download span {
+    display: none;
+  }
+}
+
 /* Share confirms itself: the button that was clicked reports what happened,
    for a beat, in the pill's own state colours — no toast, nothing new to
    look for. `min-width` holds the row still while the label changes. */
@@ -958,6 +965,7 @@ a:hover {
   }
 
   .sandbox-split > .file-pane .file-pane-head {
+    gap: 8px;
     border-bottom: none;
     border-right: 1px solid var(--line);
   }
@@ -1091,6 +1099,7 @@ a:hover {
   .sandbox-page .version-badge,
   .sandbox-page .picker-label,
   .sandbox-page #client-count,
+  .sandbox-page #download, /* the CLI is on a computer */
   .sandbox-page #reset span,
   .sandbox-page #runtime-target:has(> [data-state="off"]:not([open])),
   .sandbox-page .status-pill, /* an error has its strip under the game */

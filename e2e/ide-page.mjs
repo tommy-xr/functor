@@ -33,7 +33,7 @@ const fail = (m) => {
 };
 
 const GOOD_PALETTE = `let glow = 0.3
-let sky = 0.7
+let ground = 0.7
 `;
 const BROKEN_PALETTE = `let glow =
 `;
@@ -212,8 +212,8 @@ try {
     // broken buffer, trailing dot) must answer from it, same as real typing.
     const probe = `${gameSource}let probe = Palette.`;
     const labels = await openCompletion(probe, probe.length, (ls) => ls.includes("glow"));
-    if (labels.includes("glow") && labels.includes("sky")) {
-      console.log("Palette. completes to the sibling's members (glow, sky) ✓");
+    if (labels.includes("glow") && labels.includes("ground")) {
+      console.log("Palette. completes to the sibling's members (glow, ground) ✓");
     } else {
       fail(`sibling members not offered: ${JSON.stringify(labels)}`);
     }

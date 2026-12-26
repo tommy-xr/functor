@@ -1,5 +1,6 @@
 //! `functor test --play` through the real binary: a failure's replay command
-//! fails while the bug is there, and passes once it is fixed.
+//! fails while the bug is there, and passes once it is fixed; its GIF is drawn
+//! where there is a display.
 
 use std::path::Path;
 use std::process::Command;
@@ -39,12 +40,25 @@ fn a_failure_replays_until_it_is_fixed() {
     assert!(!passed, "{text}");
     let (_, file) = text.split_once("-d 'game' test --play --replay '").expect(&text);
     let written = Path::new(file.split_once('\'').unwrap().0);
+    // A machine with no display says so instead.
+    let gif = Path::new(written).with_extension("gif");
+    assert_eq!(gif.exists(), !text.contains("no GIF of it: drawing it needs a display"), "{text}");
+    assert_eq!(gif.exists(), text.contains(gif.to_str().unwrap()), "{text}");
     // Kept beside the project, and named from where the command runs.
     std::fs::rename(written, dir.path().join("kept.json")).unwrap();
 
     let (passed, text) = test_play(dir.path(), &["--replay", "kept.json"]);
     assert!(!passed && text.contains("`invariant` failed") && text.contains("the replay fails"), "{text}");
     assert_eq!(text.matches("tap Space").count(), 3, "{text}");
+    assert!(!text.contains("GIF") && !text.contains(".gif"), "a replay draws nothing: {text}");
+
+    // The same game, but another step than the replay names, isn't drawn.
+    let kept = std::fs::read_to_string(dir.path().join("kept.json")).unwrap();
+    let mut other: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    other["step"] = (other["step"].as_u64().unwrap() + 1).into();
+    std::fs::write(dir.path().join("other.json"), other.to_string()).unwrap();
+    let (passed, text) = test_play(dir.path(), &["--replay", "other.json", "--gif", "late"]);
+    assert!(!passed && text.contains("the game changed after it failed"), "{text}");
 
     // An edit that only puts the failure off, past the step it was found in.
     let later = GAME
@@ -53,6 +67,14 @@ fn a_failure_replays_until_it_is_fixed() {
     std::fs::write(project.join("game.fun"), later).unwrap();
     let (passed, text) = test_play(dir.path(), &["--replay", "kept.json"]);
     assert!(!passed && text.contains("(100 < 100)"), "{text}");
+    // Neither it, nor the same failure drawn differently, is drawn as the replay's.
+    for edited in [None, Some(GAME.replace("0.7), 1.0)", "0.7), 2.0)"))] {
+        if let Some(edited) = edited {
+            std::fs::write(project.join("game.fun"), edited).unwrap();
+        }
+        let (passed, text) = test_play(dir.path(), &["--replay", "kept.json", "--gif", "late"]);
+        assert!(!passed && text.contains("the game changed after it failed"), "{text}");
+    }
 
     // Another test's failure is not the replay's.
     let fixed = GAME.replace("m + 1.0", "Math.min(2.0, m + 1.0)") + "expect false\n";

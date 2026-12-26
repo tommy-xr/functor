@@ -4545,6 +4545,10 @@ impl Scene3D {
                             | MaterialDescription::Multiply {
                                 texture: Some(texture),
                                 ..
+                            }
+                            | MaterialDescription::Additive {
+                                texture: Some(texture),
+                                ..
                             } => Some(texture),
                             _ => None,
                         };
@@ -5347,6 +5351,7 @@ mod blend_tests {
         MaterialDescription::Additive {
             color: cgmath::vec4(1.0, 1.0, 1.0, 1.0),
             fresnel: None,
+            texture: None,
         }
     }
 

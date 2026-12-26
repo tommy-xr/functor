@@ -30,9 +30,10 @@ npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox and
 - `sandbox.html` / `src/sandbox.tsx` — the example editor: it fetches the
   selected example's whole file set and pushes it as a project
   (`functor-lang-set-project` via `src/project-bridge.ts`, to a
-  `player.html?project=inline` preview), while editing ONE buffer — the entry.
-  A file switcher is a follow-up. Binary assets are still served by the site and
-  resolved as URLs against `player.html`.
+  `player.html?project=inline` preview); a sidebar switches files. Binary assets
+  are served by the site and resolved as URLs against `player.html`. "My game"
+  is the visitor's own project (`src/my-game.ts`), kept in localStorage; any
+  project downloads as a `.zip` the CLI runs.
 - `ide.html` / `src/ide.tsx` — the multi-file IDE: a file sidebar, per-file
   editing, a live preview fed the whole project via `functor-lang-set-project`
   (`src/project-bridge.ts`), localStorage persistence, and project download as a
