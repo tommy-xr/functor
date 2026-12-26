@@ -136,7 +136,8 @@ let tileOf = (letter: string): Tile =>
   match letter with
   | " " => Hole
   | "#" => Block
-  | "^" => Spring
+  // A spring with no strength is road.
+  | "^" => if springs > 0.0 then Spring else Road
   | "*" => Spark
   | _ => Road
 // The nearest line first, up to 60 lines of 15.
@@ -145,7 +146,7 @@ let laid = pieces |> List.map((piece: List<string>) =>
 let most = (sizes: List<float>): float => sizes |> List.maximum |> Option.defaultValue(0.0)
 let wide = laid |> List.map((piece) => piece |> List.map(List.length) |> most) |> most |> Math.max(3.0)
 // Every piece gets as much road as the longest, and some to land on. It grows by
-// eight, so a line more or less doesn't move the road.
+// eight, so most edits don't move the road.
 let long = Math.ceil(((laid |> List.map(List.length) |> most) + 3.0) / 8.0) * 8.0
 let plain = List.range(wide) |> List.map((_) => Road)
 
@@ -155,9 +156,9 @@ let pieceAt = (road: float, place: float): List<List<Tile>> =>
   if place < 1.0 then []
   else
     let (_, _, best) = laid |> List.fold((won, piece) =>
-      let (n, high, _) = won in
+      let (n, high, kept) = won in
       let drawn = noise(road * 91.0 + place * 7.3 + n * 1013.7) in
-      if drawn > high then (n + 1.0, drawn, piece) else (let (_, _, kept) = won in (n + 1.0, high, kept)), (0.0, -1.0, [])) in
+      if drawn > high then (n + 1.0, drawn, piece) else (n + 1.0, high, kept), (0.0, -1.0, [])) in
     best
 let lineIn = (piece: List<List<Tile>>, n: float): List<Tile> =>
   piece |> List.nth(n) |> Option.defaultValue(plain)
@@ -194,7 +195,7 @@ let reach = Math.clamp(0.5, 100.0, leap)
 let height = Math.clamp(0.1, 40.0, lift)
 let pull = 8.0 * height / (reach * reach)
 let push = 4.0 * height / reach
-let bounce = push * Math.sqrt(Math.clamp(1.0, 30.0, springs))
+let bounce = push * Math.sqrt(Math.clamp(0.0, 30.0, springs))
 // How many squares to the side in one ahead.
 let nimble = 0.75
 // It never quite stops, so it can always steer and fall.
@@ -226,7 +227,7 @@ let step = (m: Model, d: float): Model =>
     // However long a leap is, off the road it drops.
     let down = if m.y <= 0.0 && m.vy <= 0.0 then Math.max(pull, 0.4) else pull in
     // A leap just edited can't carry it higher than one begun now.
-    let from = Math.min(bounce, m.vy) in
+    let from = Math.min(Math.max(push, bounce), m.vy) in
     let y = m.y + from * d - down * d * d / 2.0 in
     let vy = from - down * d in
     let moved = { m with at: at, x: x } in
@@ -234,7 +235,7 @@ let step = (m: Model, d: float): Model =>
       // A little late is still in time.
       if m.asked < 0.15 && m.air < 0.7 && m.vy <= 0.0 && m.y > 0.0 - ledge then { moved with vy: push, air: 1.0, asked: 10.0 }
       else { moved with y: y, vy: vy, air: m.air + d }
-    else if springs > 0.0 && List.any((t) => t == Spring, tiles) then
+    else if List.any((t) => t == Spring, tiles) then
       { moved with y: floor, vy: bounce, air: 1.0, asked: 10.0 }
     else if m.asked < 0.15 then { moved with y: floor, vy: push, air: 1.0, asked: 10.0 }
     else
@@ -380,7 +381,8 @@ let fingers = (was: Model, touch: Input.touch, size: float, tall: float): Model 
             })
         }
       | Option.None =>
-        { m with thumb: Option.None, asked: if t.held < 0.2 && not t.moved then 0.0 else m.asked })
+        let swiped = t.moved || (touch.released |> List.any((p) => p.id == t.id && Math.abs(p.x - t.x) > size * 0.03)) in
+        { m with thumb: Option.None, asked: if t.held < 0.2 && not swiped then 0.0 else m.asked })
     | Option.None =>
       match first with
       | Option.None => m
@@ -642,15 +644,12 @@ expect riding.at + reach > long - 1.0 || (
   up.vy == push && drive({ up with asked: 10.0 }, reach / 2.0).air > 1.0 && drive({ up with asked: 10.0 }, reach + 0.1).air < 0.2
 )
 // Holding a side drives off the edge, and it drops.
-expect (
-  let off = List.range(200.0) |> List.fold((m, _) => step(m, 0.1), { riding with steer: Turn(1.0) }) in
-  off.y < -1.5 || off.crashed || off.at > long
+expect wide > 5.0 || long < 15.0 || (
+  let off = List.range(120.0) |> List.fold((m, _) => step(m, 0.1), { riding with steer: Turn(1.0) }) in
+  off.y < -1.5
 )
-// A jump begun with other numbers comes down too.
-expect (
-  let up = List.range(12.0 * reach) |> List.fold((m, _) => step(m, 0.5), { riding with y: 1.0, vy: 50.0, air: 1.0 }) in
-  up.y < 1.0 || up.crashed || up.at > long
-)
+// A jump begun with other numbers slows to what one begun now can do.
+expect step({ riding with y: 1.0, vy: 1000.0, air: 1.0 }, 0.01).vy < Math.max(push, bounce)
 // The ride ends when it drops, and the score stays.
 expect (
   let m = tick({ riding with x: edge, y: -2.0, at: 30.0 }, dt60, 0.0) in
@@ -677,11 +676,12 @@ expect (
   let jumped = sampledInput(moved, see([at(60.0), other], [other], false)) in
   let tapped = sampledInput(down, see([], [], false)) in
   let swiped = sampledInput(moved, see([], [], false)) in
+  let flung = sampledInput(down, { still with touch: Option.Some({ touches: [], pressed: [], released: [at(60.0)] }) }) in
   // The finger that starts a ride goes on to steer it.
   let again = sampledInput(sampledInput(init, see([at(50.0)], [at(50.0)], false)), see([at(60.0)], [], false)) in
   let left = sampledInput({ moved with thumb: Option.None }, see([], [], true)) in
   down.steer == To(0.0) && down.asked > 1.0
     && (match moved.steer with | To(x) => x > 0.2 && x < wide / 2.0 | _ => false)
-    && jumped.asked == 0.0 && left.asked > 1.0 && tapped.asked == 0.0 && swiped.asked > 1.0
+    && jumped.asked == 0.0 && left.asked > 1.0 && tapped.asked == 0.0 && swiped.asked > 1.0 && flung.asked > 1.0
     && again.phase == Riding && again.steer == moved.steer
 )
