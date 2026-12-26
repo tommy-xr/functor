@@ -280,22 +280,15 @@ async fn pair(
     compare(before, after)
 }
 
-/// Whether an error left the scene and its camera as drawn: one of the hooks
-/// that run beside `draw`, under any role's name (`ui`, `Server.ui`, `serverUi`).
-fn beside_the_scene(error: &str) -> bool {
-    let entry = error.split([' ', ':']).next().unwrap_or_default().to_ascii_lowercase();
-    ["ui", "webview", "soundscape"].iter().any(|hook| entry.ends_with(hook))
-}
-
 /// Both pictures if they differ. The old code may be failing there, its
-/// error card what the change fixes, maybe over a stale frame's camera; a new
-/// one that fails proves nothing.
+/// error card what the change fixes: the card says why the two differ, so its
+/// camera, maybe a stale frame's, isn't compared. A new one that fails proves
+/// nothing.
 fn compare(before: Side, after: Side) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
     if let Some(error) = after.step_error {
         return Err(format!("the new code fails at that moment: {error}"));
     }
-    let stale = before.step_error.is_some_and(|error| !beside_the_scene(&error));
-    if !stale && before.camera != after.camera {
+    if before.step_error.is_none() && before.camera != after.camera {
         return Err("the camera differs between the old and new code at that moment".into());
     }
     Ok((before.png != after.png).then_some((before.png, after.png)))
@@ -550,11 +543,6 @@ mod tests {
         assert_eq!(broken, Err("the new code fails at that moment: draw: no field".into()));
         // Two healthy sides must share a camera.
         assert!(compare(side("a", None), side("b", None)).is_err());
-        // So must one failing beside its scene, whose camera is current.
-        for entry in ["ui at game.fun:4:2", "Server.webview", "serverSoundScape"] {
-            let error = format!("{entry}: no field");
-            assert!(compare(side("a", Some(&error)), side("b", None)).is_err(), "{entry}");
-        }
     }
 
     /// Replayed for real: a change that fixes a failing `draw` is shown, its
