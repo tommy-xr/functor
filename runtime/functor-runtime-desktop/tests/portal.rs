@@ -48,6 +48,7 @@ use glow::HasContext;
 const SIZE: u32 = 256;
 const RED: [u8; 3] = [255, 0, 0];
 const GREEN: [u8; 3] = [0, 255, 0];
+const PINK: [u8; 3] = [255, 0, 255];
 const BLUE: [u8; 3] = [0, 0, 255];
 const WHITE: [u8; 3] = [255, 255, 255];
 const BLACK: [u8; 3] = [0, 0, 0];
@@ -520,7 +521,7 @@ fn elsewhere_looks_as_it_would_here(gl: &Gl) {
         let street = frame(&body, BLACK, vec![cube(GREEN, [0.0, 0.0, 9.0], [40.0, 3.0, 1.0])]);
         // In the far one, a door on from it to a third, moved again.
         let last = |by: Matrix4<f32>| {
-            let mut last = frame(&body, WHITE, vec![cube(BLUE, [0.5, 0.0, -9.0], [1.0, 1.0, 1.0])]);
+            let mut last = frame(&body, WHITE, vec![cube(PINK, [0.5, 0.0, -9.0], [1.0, 1.0, 1.0])]);
             last.scene = last.scene.transform(by);
             last
         };
@@ -535,7 +536,7 @@ fn elsewhere_looks_as_it_would_here(gl: &Gl) {
         assert!(differing(&gl.draw(&street, &eye), &elsewhere) > 1000, "from {:?}", eye.eye);
         let of = |color: [u8; 3]| elsewhere.chunks(4).filter(|p| p[..3] == color).count();
         match shows {
-            Shows::Third => assert!(of(BLUE) > 20, "from {:?}: {} blue", eye.eye, of(BLUE)),
+            Shows::Third => assert!(of(PINK) > 20, "from {:?}: {} pink", eye.eye, of(PINK)),
             Shows::First => assert!(of(GREEN) > 1000, "from {:?}: {} green", eye.eye, of(GREEN)),
             Shows::Second => {}
         }

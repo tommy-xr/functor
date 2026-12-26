@@ -22,11 +22,12 @@ let within = (w: Way, x: float, z: float): (float, float) =>
 let left = (w: Way, by: float, y: float): Vec3.t => v(w.x + by * Math.cos(w.yaw), y, w.z - by * Math.sin(w.yaw))
 // Its corners, counter-clockwise from the side you come from.
 let opening = (w: Way): List<Vec3.t> => [left(w, door.half, 0.0), left(w, -door.half, 0.0), left(w, -door.half, door.h), left(w, door.half, door.h)]
-// The gate you go through on the way from (x0, z0) to (x1, z1).
-let crossed = (x0: float, z0: float, x1: float, z1: float): Option.t<Gate> => gates |> List.find((g) =>
-  let (from, before) = within(g.from, x0, z0) in
-  let (to, after) = within(g.from, x1, z1) in
-  before <= 0.0 && after > 0.0 && Math.abs(Math.lerp(to, before / (before - after), from)) < door.half)
+// The gate an eye goes through on the way from `a` to `b`.
+let crossed = (a: Vec3.t, b: Vec3.t): Option.t<Gate> => gates |> List.find((g) =>
+  let (from, before) = within(g.from, Vec3.x(a), Vec3.z(a)) in
+  let (to, after) = within(g.from, Vec3.x(b), Vec3.z(b)) in
+  let at = before / (before - after) in
+  before <= 0.0 && after > 0.0 && Math.abs(Math.lerp(to, at, from)) < door.half && Math.lerp(Vec3.y(b), at, Vec3.y(a)) < door.h)
 
 let post = 0.09
 let frame = Kit.painted(c(0.62, 0.60, 0.55), List.append([box(0.0, door.h, 0.0, 2.0 * (door.half + post), post, post)],

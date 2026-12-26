@@ -3518,8 +3518,8 @@ after going through Frame.withPortalTo's opening",
         move |here: Vec<FunctorLangVec3>, there: Vec<FunctorLangVec3>, point: FunctorLangVec3| {
             let of = "Frame.through";
             let (here, there) = (opening(of, here)?, opening(of, there)?);
-            let back = there.from_there(&here).map_err(|e| format!("{of}: the opening {e}"))?;
-            let at = back * cgmath::Vector4::new(point.0 .0, point.0 .1, point.0 .2, 1.0);
+            here.from_there(&there).map_err(|e| format!("{of}: the opening {e}"))?;
+            let at = there.fit(&here).0 * cgmath::Vector4::new(point.0 .0, point.0 .1, point.0 .2, 1.0);
             Ok::<_, String>(FunctorLangVec3((at.x, at.y, at.z)))
         },
     );

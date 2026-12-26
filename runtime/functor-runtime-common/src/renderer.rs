@@ -538,7 +538,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         inside.fog_cull_distance(),
         inside.drawn_stand_in_room(scene_context.passthrough_composited()),
         inside.surface_grid.as_ref().zip(environment_depth),
-        inside.fused_room,
+        inside.fused_room.filter(|_| place.moved.is_none()),
         // Only over the real room: elsewhere a hole shows the clear, not it.
         environment_depth
             .filter(|_| inside.room_occlusion && inside.passthrough && scene_context.passthrough_composited()),

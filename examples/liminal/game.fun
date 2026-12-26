@@ -102,7 +102,7 @@ let cameraOf = (m: Model): Camera3D.t =>
 let eyeOf = (m: Model): Vec3.t => v(m.x, if Option.isSome(m.head) then headFrom(m.yaw, m.head).y else eyeHeight, m.z)
 // `m`, who was at `was`: at the other gate, if the way here went through one.
 let gated = (was: Model, m: Model): Model =>
-  match if was.space == InYard && Vec3.y(eyeOf(m)) < door.h then Gate.crossed(was.x, was.z, m.x, m.z) else Option.None with
+  match if was.space == InYard then Gate.crossed(eyeOf(was), eyeOf(m)) else Option.None with
   | Option.None => m
   | Option.Some(g) =>
     let to = (x: float, z: float): Vec3.t => Frame.through(Gate.opening(g.from), Gate.opening(g.to), v(x, 0.0, z)) in
@@ -238,9 +238,9 @@ let past = (w: Gate.Way, off: float, by: float, m: Model): bool => let (left, al
 let on = 30.0 * 2.2 / 60.0 - 0.3
 expect Gate.gates |> List.all((g) => [-0.18, 0.0, 0.18] |> List.all((off) => walked(g.from, off, 30.0) |> past(g.to, off, on)))
 expect Gate.gates |> List.all((g) => [-1.0, 1.0] |> List.all((off) => walked(g.from, off, 30.0) |> past(g.from, off, on)))
-// Both show from between them; looking on, only the one ahead.
+// Only one you face shows, on or back.
 expect List.length(gatesSeen({ init with x: Gate.near.x, z: Gate.near.z - 0.1 })) == 1.0 && List.length(gatesSeen({ init with x: Gate.near.x, z: Gate.near.z + 1.0 })) == 0.0
-expect gatesSeen({ init with yaw: Math.pi }) |> List.all((g) => g.to.z == Gate.near.z)
+expect (gatesSeen({ init with yaw: Math.pi }) |> List.map((g) => g.to.z)) == [Gate.near.z]
 // Balls fly only where the hole is.
 expect List.length(throwing(init, eyeOf(init), ahead(init)).thrown) == 1.0
 expect List.length(throwing({ init with space: InShaft }, eyeOf(init), ahead(init)).thrown) == 2.0
@@ -249,3 +249,9 @@ let pose = (ahead: float): Option.t<Input.pose> => Option.Some({ position: { x: 
 let onFoot = (from: float, to: float, m: Model): Model => List.range(21.0) |> List.fold((m, k) => follow(m, pose(Math.lerp(to, k / 20.0, from))), m)
 let inside = { before(-3.0) with z: -1.0 } |> onFoot(0.0, 2.0)
 expect inside.space == InRoom(0.0) && near(inside.z, 1.0) && (inside |> onFoot(2.0, 0.5)).space == InYard
+// Rising or ducking through a gate: over its lintel isn't through it.
+let ducked = (y0: float, y1: float): float =>
+  let head = (ahead: float, y: float): Option.t<Input.pose> => pose(ahead) |> Option.map((p) => { p with position: { p.position with y: y } }) in
+  follow({ jump(init, { init with x: Gate.near.x, z: Gate.near.z - 0.05 }) with head: head(0.0, y0) }, head(0.1, y1)).z
+expect near(ducked(2.06, 1.99), Gate.near.z + 0.05) && near(ducked(1.99, 2.06), Gate.near.z + 0.05)
+expect near(ducked(2.02, 1.9), Gate.far.z + 0.05) && near(ducked(1.9, 2.02), Gate.far.z + 0.05)

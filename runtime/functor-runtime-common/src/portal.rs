@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 
-use cgmath::{InnerSpace, Matrix, Matrix4, Point3, Rad, SquareMatrix, Transform, Vector3, Vector4};
+use cgmath::{InnerSpace, Matrix, Matrix3, Matrix4, Rad, SquareMatrix, Vector3, Vector4};
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,11 @@ impl From<Opening> for Vec<[f32; 3]> {
 }
 
 /// How far (m) a corner may miss its place in the other opening.
-const SAME: f32 = 0.01;
+const SAME: f64 = 0.01;
+
+fn wide(p: [f32; 3]) -> Vector3<f64> {
+    Vector3::from(p.map(f64::from))
+}
 
 /// `frame` (its own scene, lights, fog and sky) seen through `opening`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,39 +74,43 @@ impl Opening {
     }
 
     /// What moves `there` onto this opening, corner for corner; an error unless
-    /// it has the same shape. No corner counts more than another, so the two
-    /// swapped or `reversed` fit as well.
+    /// it has the same shape.
     pub fn from_there(&self, there: &Opening) -> Result<Matrix4<f32>, String> {
-        let (here_axes, there_axes) = (self.axes(), there.axes());
-        let within = |axes: Matrix4<f32>, p: &[f32; 3]| axes.invert().expect("orthonormal").transform_point(Point3::from(*p));
-        // The turn in its plane that brings the corners closest together.
-        let (sin, cos) = self.corners.iter().zip(&there.corners).fold((0.0, 0.0), |(sin, cos), (here, there)| {
-            let (h, t) = (within(here_axes, here), within(there_axes, there));
-            (sin + t.x * h.y - t.y * h.x, cos + t.x * h.x + t.y * h.y)
-        });
-        let turn = Matrix4::from_angle_z(Rad(f32::atan2(sin, cos)));
-        let moved = here_axes * turn * there_axes.invert().expect("orthonormal");
-        let fits = |(here, there): (&[f32; 3], &[f32; 3])| {
-            let at = moved.transform_point(Point3::from(*there));
-            (at - Point3::from(*here)).magnitude() <= SAME
-        };
-        let same = self.corners.len() == there.corners.len() && self.corners.iter().zip(&there.corners).all(fits);
-        same.then_some(moved)
+        let (moved, miss) = self.fit(there);
+        (self.corners.len() == there.corners.len() && miss <= SAME)
+            .then_some(moved)
             .ok_or_else(|| "isn't the same shape there, corner for corner".to_string())
     }
 
-    /// Axes from the middle of its corners, two in its plane and its normal.
-    fn axes(&self) -> Matrix4<f32> {
-        let origin = self.corners.iter().map(|&c| Vector3::from(c)).sum::<Vector3<f32>>() / self.corners.len() as f32;
-        let normal = Vector3::from(self.normal);
+    /// What brings the corners of `there` closest to this opening's, and how far
+    /// (m) the worst still misses. No corner counts more than another, so the two
+    /// swapped or `reversed` fit as well. From their middles, in `f64`: far from
+    /// the origin an `f32` rounds the miss away.
+    pub fn fit(&self, there: &Opening) -> (Matrix4<f32>, f64) {
+        let ((middle, axes), (there_middle, there_axes)) = (self.axes(), there.axes());
+        let within = |axes: Matrix3<f64>, middle: Vector3<f64>, c: &[f32; 3]| axes.transpose() * (wide(*c) - middle);
+        let pairs: Vec<_> = self.corners.iter().zip(&there.corners)
+            .map(|(here, there)| (within(axes, middle, here), within(there_axes, there_middle, there)))
+            .collect();
+        // The turn in its plane that brings them closest together.
+        let (sin, cos) = pairs.iter().fold((0.0, 0.0), |(sin, cos), (h, t)| {
+            (sin + t.x * h.y - t.y * h.x, cos + t.x * h.x + t.y * h.y)
+        });
+        let turn = Matrix3::from_angle_z(Rad(f64::atan2(sin, cos)));
+        let miss = pairs.iter().map(|(h, t)| (h - turn * t).magnitude()).fold(0.0, f64::max);
+        let turned = axes * turn * there_axes.transpose();
+        let mut moved = Matrix4::from(turned);
+        moved.w = (middle - turned * there_middle).extend(1.0);
+        (moved.cast().expect("finite"), miss)
+    }
+
+    /// The middle of its corners, and axes there: two in its plane and its normal.
+    fn axes(&self) -> (Vector3<f64>, Matrix3<f64>) {
+        let middle = self.corners.iter().map(|&c| wide(c)).sum::<Vector3<f64>>() / self.corners.len() as f64;
+        let normal = wide(self.normal).normalize();
         let off = if normal.x.abs() < 0.9 { Vector3::unit_x() } else { Vector3::unit_y() };
         let along = normal.cross(off).normalize();
-        Matrix4::from_cols(
-            along.extend(0.0),
-            normal.cross(along).extend(0.0),
-            normal.extend(0.0),
-            origin.extend(1.0),
-        )
+        (middle, Matrix3::from_cols(along, normal.cross(along), normal))
     }
 
     /// How far `p` stands in front of the opening's plane (negative: behind).
@@ -241,8 +249,7 @@ impl Place {
     /// The place beyond a portal seen from here.
     fn beyond(self, opening: &Opening, there: Option<&Opening>) -> Place {
         let Some(there) = there else { return self };
-        // (The prelude refused openings that don't match.)
-        let step = opening.from_there(there).unwrap_or(Matrix4::from_scale(1.0));
+        let (step, _) = opening.fit(there);
         Place { moved: Some(self.moved.map_or(step, |moved| moved * step)) }
     }
 
@@ -721,6 +728,16 @@ mod tests {
                 let round = on * back.unwrap() * p(0.3, 1.0, -5.0).extend(1.0);
                 assert!((round.truncate() - p(0.3, 1.0, -5.0)).magnitude() < 1e-3, "{round:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_misfit_far_from_the_origin_is_refused_both_ways() {
+        // The second pair's 1 cm and a bit rounds to under 1 cm out there.
+        for (half, x, half_there) in [(0.52, 1_048_577.0, 0.5), (0.489_995, 4100.0, 0.5)] {
+            let at = |x: f32, half: f32| Opening::new([[-half, 0.0], [half, 0.0], [half, 2.0], [-half, 2.0]].map(|[dx, y]| [x + dx, y, 0.0]).to_vec()).unwrap();
+            let (here, there) = (at(0.0, half), at(x, half_there));
+            assert!(here.from_there(&there).is_err() && there.from_there(&here).is_err());
         }
     }
 
