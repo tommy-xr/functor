@@ -169,4 +169,4 @@ jobs:
       # among them: the real Node runner against a fake runtime (Node is set
       # up above).
       - name: Test the MCP server
-        run: cargo test -p functor-cli --bin functor -- commands::mcp step_until
+        run: cargo test -p functor-cli --bin functor -- commands::mcp
