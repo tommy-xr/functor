@@ -116,6 +116,7 @@ type Model = {
   // The sparks taken lately, and how many in all.
   got: List<float>,
   sparks: float,
+  score: float,
   best: float,
   crashed: bool,
   time: float,
@@ -272,10 +273,9 @@ let steered = (m: Model): Model =>
 let init: Model = {
   phase: Demo, road: 1.0,
   at: 2.0, x: 0.0, y: 0.0, vy: 0.0, air: 0.0, asked: 10.0, steer: To(0.0), lean: 0.0, thumb: Option.None,
-  got: [], sparks: 0.0, best: 0.0, crashed: false,
+  got: [], sparks: 0.0, score: 0.0, best: 0.0, crashed: false,
   time: 0.0, since: 0.0, sinceTouch: 10.0, aspect: 1.6,
 }
-let score = (m: Model): float => Math.floor(m.at - 2.0) + 10.0 * m.sparks
 
 let fresh = (m: Model, phase: Phase): Model =>
   { init with phase: phase, road: m.road + 1.0, best: m.best, aspect: m.aspect, sinceTouch: m.sinceTouch }
@@ -294,10 +294,15 @@ let tick = (was: Model, dt: float, tts: float): Model =>
     let on = drive(set, far) in
     // How hard it is turning, smoothed.
     let side = if far > 0.0 then (on.x - m.x) / (nimble * far) else 0.0 in
-    let now = { on with lean: m.lean + (side - m.lean) * Math.min(1.0, dt * 10.0) } in
+    let now = {
+      on with
+        lean: m.lean + (side - m.lean) * Math.min(1.0, dt * 10.0),
+        // Squares driven, and ten for a spark. It stops counting when the ride ends.
+        score: Math.floor(on.at - 2.0) + 10.0 * on.sparks
+    } in
     if m.phase == Demo then (if over(now) then { fresh(now, Demo) with since: m.since } else now)
     else if now.crashed || now.y < -1.5 then
-      { now with phase: Lost, since: 0.0, best: Math.max(now.best, score(now)) }
+      { now with phase: Lost, since: 0.0, best: Math.max(now.best, now.score) }
     else now
 
 // Input
@@ -565,7 +570,7 @@ let line = (m: Model, color: Color.t, large: float, y: float, words: string): Sp
 
 let words = (m: Model): Sprite.t =>
   // In the corner, off the sun.
-  let number = Text.fixed(score(m), 0.0) in
+  let number = Text.fixed(m.score, 0.0) in
   let now = line(m, white, 1.3, 8.6, number)
     |> Sprite.moveX(Sprite.measure(1.3, number).width / 2.0 + 0.6 - tall * m.aspect / 2.0) in
   match m.phase with
@@ -587,7 +592,7 @@ let draw = (m: Model, tts: float): Frame.t =>
     |> Frame.with2D(Camera2D.create(tall * m.aspect, tall), words(m))
 
 let invariant = (m: Model): bool =>
-  m.at >= 0.0 && Math.abs(m.x) <= wide / 2.0 + 1.0 && (m.phase != Lost || m.best >= score(m) - 10.0) && List.length(m.got) <= 8.0
+  m.at >= 0.0 && Math.abs(m.x) <= wide / 2.0 + 1.0 && (m.phase != Lost || m.best >= m.score) && List.length(m.got) <= 8.0
 
 let dt60 = 1.0 / 60.0
 let run = (m: Model, seconds: float): Model =>
@@ -597,14 +602,17 @@ let riding = start(init)
 expect invariant(init)
 // The demo plays by itself, and a tap starts a fresh road.
 expect invariant(run(init, 4.0)) && run(init, 1.0).phase == Demo
-expect riding.phase == Riding && score(riding) == 0.0 && riding.road != init.road
+expect riding.phase == Riding && riding.score == 0.0 && riding.road != init.road
 // A jump comes down again one leap on, where the road is still plain.
 expect height == 0.0 || riding.at + reach > long - 1.0 || (
   let up = step({ riding with asked: 0.0 }, 0.01) in
   up.vy == push && drive({ up with asked: 10.0 }, reach / 2.0).air > 1.0 && drive({ up with asked: 10.0 }, reach + 0.1).air < 0.2
 )
 // Holding a side drives off the edge, which ends the ride.
-expect quick(riding) < 5.0 || run({ riding with steer: Turn(1.0) }, 4.0).phase == Lost
+expect quick(riding) < 5.0 || (
+  let m = run({ riding with steer: Turn(1.0) }, 4.0) in
+  m.phase == Lost && invariant(m)
+)
 // A board reaches over two tiles, and stands on the higher one.
 expect (
   let line = [Road, Block, Road] in
