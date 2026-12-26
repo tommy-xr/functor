@@ -17,6 +17,10 @@
 //!   sees the other frame, and this one back through it.
 //! - `either_frame_draws_the_same_from_the_head`: `portals_from`, with the
 //!   camera outside, gives one picture just before and just after the switch.
+//! - `elsewhere_looks_as_it_would_here`: a frame moved and turned away, seen
+//!   through `Frame.withPortalTo`, gives the picture `withPortal` gives of it in
+//!   place: near and far, lit and fogged, through a second one, and to an eye
+//!   that has gone through.
 //!
 //! Self-skipping like `fog_sky` (needs a GL display; GLFW on the main thread,
 //! so `harness = false`):
@@ -68,6 +72,8 @@ fn main() {
     println!("test an_eye_through_it_is_in_the_other_frame ... ok");
     either_frame_draws_the_same_from_the_head(&gl);
     println!("test either_frame_draws_the_same_from_the_head ... ok");
+    elsewhere_looks_as_it_would_here(&gl);
+    println!("test elsewhere_looks_as_it_would_here ... ok");
 }
 
 fn gl_context() -> (glow::Context, glfw::PWindow, glfw::Glfw) {
@@ -454,4 +460,57 @@ fn either_frame_draws_the_same_from_the_head(gl: &Gl) {
     assert_eq!(differing(&seen, &gl.draw(&from(0.0, after.clone()), &eye)), 0);
     // Judged from the camera, the eye would be left in the other frame.
     assert_ne!(at(&gl.draw(&after, &eye), 0.0, 0.0), GREEN);
+}
+
+fn elsewhere_looks_as_it_would_here(gl: &Gl) {
+    use cgmath::{Matrix4, Transform};
+    // A quarter turn and more, tipped a little, 60 m off.
+    let away = Matrix4::from_translation([60.0, 7.0, -25.0].into())
+        * Matrix4::from_angle_y(cgmath::Deg(110.0))
+        * Matrix4::from_angle_x(cgmath::Deg(15.0));
+    let moved = |x: f32, z: f32| {
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        Opening::new(corners.map(|(dx, y)| away.transform_point([x + dx, y, z].into()).into()).to_vec()).unwrap()
+    };
+    // Lit, so that the light and the eye's side of a highlight move too.
+    let lit = |frame: &Frame, by: Matrix4<f32>| {
+        let mut frame = frame.clone();
+        let ball = Scene3D {
+            obj: SceneObject::Material(
+                MaterialDescription::lit(0.8, 0.7, 0.6, 1.0),
+                vec![Scene3D::sphere().transform(Matrix4::from_translation([-1.0, 0.3, -5.0].into()))],
+            ),
+            xform: Matrix4::from_scale(1.0),
+        };
+        let SceneObject::Group(nodes) = &mut frame.scene.obj else { unreachable!() };
+        nodes.push(ball);
+        frame.scene = frame.scene.transform(by);
+        let lamp = by.transform_point([1.0, 2.0, -3.0].into());
+        frame.lights = vec![functor_runtime_common::Light::point(lamp.x, lamp.y, lamp.z, 1.0, 1.0, 1.0, 1.0, 30.0)];
+        Frame::with_fog(frame, Fog::linear(2.0, 40.0, 0.1, 0.2, 0.5))
+    };
+    let here = Matrix4::from_scale(1.0);
+    for (eye, target) in [
+        ([0.0, 0.0, 4.0], [0.0, 0.0, 0.0]),
+        ([2.0, 0.5, 1.0], [0.0, 0.0, -1.0]),
+        ([0.1, 0.1, 0.04], [0.4, 0.0, -3.0]),
+        // Gone through, looking on and looking back.
+        ([0.1, 0.0, -0.05], [0.0, 0.0, -4.0]),
+        ([0.1, 0.0, -0.5], [0.0, 0.0, 3.0]),
+    ] {
+        let eye = camera(eye, target);
+        let mut body = eye.clone();
+        body.eye = [0.0, 0.0, 0.5];
+        let street = frame(&body, BLACK, vec![cube(GREEN, [0.0, 0.0, 9.0], [40.0, 3.0, 1.0])]);
+        // In the far one, a door on from it, in its coordinates throughout.
+        let last = frame(&body, WHITE, vec![cube(BLUE, [0.5, 0.0, -9.0], [1.0, 1.0, 1.0])]);
+        let near = Frame::with_portal(lit(&beyond(&body), here), opening(0.7, -2.0), last.clone());
+        let same = Frame::with_portal(street.clone(), opening(0.0, 0.0), near);
+        let far = Frame::with_portal_to(lit(&beyond(&body), away), moved(0.7, -2.0), opening(0.7, -2.0), last).unwrap();
+        let elsewhere = Frame::with_portal_to(street, opening(0.0, 0.0), moved(0.0, 0.0), far).unwrap();
+        let (same, elsewhere) = (gl.draw(&same, &eye), gl.draw(&elsewhere, &eye));
+        let different = differing(&same, &elsewhere);
+        assert!(different <= 40, "from {:?}: {different} pixels differ", eye.eye);
+        assert!(differing(&same, &vec![0; same.len()]) > 1000, "something shows");
+    }
 }

@@ -7,7 +7,9 @@
 //! it, what lies behind is hidden. Nothing is resampled, so each eye of a
 //! stereo pair sees true depth through it at full resolution.
 
-use cgmath::{InnerSpace, Matrix, Matrix4, SquareMatrix, Vector3, Vector4};
+use std::borrow::Cow;
+
+use cgmath::{InnerSpace, Matrix, Matrix4, Point3, SquareMatrix, Transform, Vector3, Vector4};
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +17,7 @@ use crate::cells::{flat_convex, inside_edges, intersect, Rect, FULL, TOLERANCE};
 use crate::gpu_counters::gpu_counters;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
-use crate::Frame;
+use crate::{Camera, Frame};
 
 /// A flat, convex opening, seen from the side its corners run
 /// counter-clockwise on.
@@ -39,10 +41,17 @@ impl From<Opening> for Vec<[f32; 3]> {
     }
 }
 
+/// How far (m) a corner may miss its place in the other opening.
+const SAME: f32 = 0.01;
+
 /// `frame` (its own scene, lights, fog and sky) seen through `opening`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PortalPass {
     pub opening: Opening,
+    /// The same opening in `frame`'s coordinates (`Frame.withPortalTo`); `None`
+    /// where it is `opening`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub there: Option<Opening>,
     pub frame: Frame,
 }
 
@@ -58,6 +67,33 @@ impl Opening {
             corners: self.corners.iter().rev().copied().collect(),
             normal: self.normal.map(|n| -n),
         }
+    }
+
+    /// What moves `there` onto this opening, corner for corner; an error unless
+    /// it has the same shape.
+    pub fn from_there(&self, there: &Opening) -> Result<Matrix4<f32>, String> {
+        let moved = self.axes() * there.axes().invert().expect("orthonormal");
+        let fits = |(here, there): (&[f32; 3], &[f32; 3])| {
+            let at = moved.transform_point(Point3::from(*there));
+            (at - Point3::from(*here)).magnitude() <= SAME
+        };
+        let same = self.corners.len() == there.corners.len() && self.corners.iter().zip(&there.corners).all(fits);
+        same.then_some(moved)
+            .ok_or_else(|| "isn't the same shape there, corner for corner".to_string())
+    }
+
+    /// Its own axes: from the first corner, along the first edge, its normal up.
+    fn axes(&self) -> Matrix4<f32> {
+        let origin = Vector3::from(self.corners[0]);
+        let normal = Vector3::from(self.normal);
+        let along = Vector3::from(self.corners[1]) - origin;
+        let along = (along - normal * along.dot(normal)).normalize();
+        Matrix4::from_cols(
+            along.extend(0.0),
+            normal.cross(along).extend(0.0),
+            normal.extend(0.0),
+            origin.extend(1.0),
+        )
     }
 
     /// How far `p` stands in front of the opening's plane (negative: behind).
@@ -177,8 +213,50 @@ fn clip(ring: &[Vector4<f32>], side: impl Fn(Vector4<f32>) -> f32) -> Vec<Vector
     kept
 }
 
-/// A frame, and the opening it is seen through.
-pub(crate) type Seen<'a> = (std::borrow::Cow<'a, Opening>, &'a Frame);
+/// A frame, and the opening it is seen through: where it is in the frame it
+/// is seen from, and `there`, in this one, if that is elsewhere.
+pub(crate) struct Seen<'a> {
+    opening: Cow<'a, Opening>,
+    there: Option<Cow<'a, Opening>>,
+    frame: &'a Frame,
+}
+
+/// A camera's place in another frame: `moved` takes that frame's coordinates
+/// to the main frame's (`None`: they are the same).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Place {
+    pub moved: Option<Matrix4<f32>>,
+}
+
+impl Place {
+    /// The place beyond a portal seen from here.
+    fn beyond(self, opening: &Opening, there: Option<&Opening>) -> Place {
+        let Some(there) = there else { return self };
+        // (The prelude refused openings that don't match.)
+        let step = opening.from_there(there).unwrap_or(Matrix4::from_scale(1.0));
+        Place { moved: Some(self.moved.map_or(step, |moved| moved * step)) }
+    }
+
+    /// The main frame's `p`, in this frame's coordinates.
+    fn point(&self, p: Vector3<f32>) -> Vector3<f32> {
+        let back = self.moved.and_then(|m| m.invert());
+        back.map_or(p, |back| (back * p.extend(1.0)).truncate())
+    }
+
+    /// The main frame's `camera`, in this frame's coordinates.
+    pub fn camera(&self, camera: &Camera) -> Camera {
+        let Some(back) = self.moved.and_then(|m| m.invert()) else {
+            return camera.clone();
+        };
+        let point = |p: [f32; 3]| back.transform_point(p.into()).into();
+        Camera {
+            eye: point(camera.eye),
+            target: point(camera.target),
+            up: back.transform_vector(camera.up.into()).into(),
+            ..camera.clone()
+        }
+    }
+}
 
 /// `frame`'s portals an eye is on the seeing side of.
 fn facing(frame: &Frame, eye: Vector3<f32>) -> impl Iterator<Item = Seen<'_>> {
@@ -186,12 +264,17 @@ fn facing(frame: &Frame, eye: Vector3<f32>) -> impl Iterator<Item = Seen<'_>> {
         .portals
         .iter()
         .filter(move |p| p.opening.distance(eye) > 0.0)
-        .map(|p| (std::borrow::Cow::Borrowed(&p.opening), &p.frame))
+        .map(|p| Seen {
+            opening: Cow::Borrowed(&p.opening),
+            there: p.there.as_ref().map(Cow::Borrowed),
+            frame: &p.frame,
+        })
 }
 
 /// What one eye draws: the frame it is in, and the ones it sees through openings.
 pub(crate) struct Views<'a> {
     pub inside: &'a Frame,
+    pub place: Place,
     pub through: Vec<Seen<'a>>,
 }
 
@@ -208,14 +291,23 @@ impl<'a> Views<'a> {
             .filter_map(|p| Some((p.opening.crossed(from, eye)?, p)))
             .min_by(|(a, _), (b, _)| a.total_cmp(b));
         match first {
-            Some((_, portal)) => Views {
-                inside: &portal.frame,
-                through: std::iter::once((std::borrow::Cow::Owned(portal.opening.reversed()), frame))
-                    .chain(facing(&portal.frame, eye))
-                    .collect(),
-            },
+            Some((_, portal)) => {
+                let place = Place::default().beyond(&portal.opening, portal.there.as_ref());
+                let eye = place.point(eye);
+                let back = Seen {
+                    opening: Cow::Owned(portal.there.as_ref().unwrap_or(&portal.opening).reversed()),
+                    there: portal.there.as_ref().map(|_| Cow::Owned(portal.opening.reversed())),
+                    frame,
+                };
+                Views {
+                    inside: &portal.frame,
+                    place,
+                    through: std::iter::once(back).chain(facing(&portal.frame, eye)).collect(),
+                }
+            }
             None => Views {
                 inside: frame,
+                place: Place::default(),
                 through: facing(frame, eye).collect(),
             },
         }
@@ -280,16 +372,17 @@ impl PortalMask {
     /// counts its own pixels up, and back down once its frame is drawn and its
     /// own depth written there, so its siblings test against that depth.
     pub fn draw(&self, gl: &glow::Context, eye: &Eye, openings: &[Seen]) {
-        self.draw_within(gl, eye, openings, None, eye.projection, FULL, 0);
+        self.draw_within(gl, eye, eye.place, openings, None, eye.projection, FULL, 0);
     }
 
-    /// `openings` in a frame seen through `outer`, `depth` openings deep: they
-    /// are in its scene, so they take its `projection`.
+    /// `openings` in the frame at `place`, seen through `outer`, `depth`
+    /// openings deep: they are in its scene, so they take its `projection`.
     #[allow(clippy::too_many_arguments)]
     fn draw_within(
         &self,
         gl: &glow::Context,
         eye: &Eye,
+        place: Place,
         openings: &[Seen],
         outer: Option<&Opening>,
         projection: &Matrix4<f32>,
@@ -300,8 +393,10 @@ impl PortalMask {
         if depth == 255 {
             return;
         }
-        for (opening, seen) in openings {
-            let triangles = opening.triangles(&(projection * eye.view), outer);
+        let camera = place.camera(eye.camera);
+        let view = camera.view_matrix();
+        for Seen { opening, there, frame: seen } in openings {
+            let triangles = opening.triangles(&(projection * view), outer);
             let Some(bounds) = bounds(&triangles).and_then(|b| intersect(b, within)) else {
                 continue;
             };
@@ -327,15 +422,17 @@ impl PortalMask {
                 gl.color_mask(true, true, true, true);
                 gl.depth_func(glow::LESS);
             }
-            let clipped = opening.clipped(eye.projection, eye.view, eye.at);
-            let deeper: Vec<Seen> = facing(seen, eye.at).collect();
-            self.draw_within(gl, eye, &deeper, Some(&**opening), &clipped, bounds, depth + 1);
+            let clipped = opening.clipped(eye.projection, &view, camera.eye.into());
+            let beyond = place.beyond(opening, there.as_deref());
+            let deeper: Vec<Seen> = facing(seen, beyond.point(eye.camera.eye.into())).collect();
+            let outer = there.as_deref().unwrap_or(opening);
+            self.draw_within(gl, eye, beyond, &deeper, Some(outer), &clipped, bounds, depth + 1);
             unsafe {
                 gl.enable(glow::STENCIL_TEST);
                 gl.stencil_func(glow::EQUAL, depth + 1, 0xff);
                 gl.stencil_op(glow::KEEP, glow::KEEP, glow::KEEP);
             }
-            (eye.scene)(seen, &clipped);
+            (eye.scene)(seen, beyond, &clipped);
             unsafe {
                 gl.stencil_op(glow::KEEP, glow::KEEP, glow::DECR);
                 gl.color_mask(false, false, false, false);
@@ -364,14 +461,15 @@ impl PortalMask {
     }
 }
 
-/// The eye openings are drawn for, and how to draw a frame's background and
-/// its scene (given the projection clipped to its opening).
+/// The eye openings are drawn for (`camera` in the main frame, the eye itself
+/// at `place`), and how to draw a frame's background and its scene (given its
+/// place and the projection clipped to its opening).
 pub(crate) struct Eye<'a> {
     pub projection: &'a Matrix4<f32>,
-    pub view: &'a Matrix4<f32>,
-    pub at: Vector3<f32>,
+    pub camera: &'a Camera,
+    pub place: Place,
     pub background: &'a dyn Fn(&Frame) -> [f32; 3],
-    pub scene: &'a dyn Fn(&Frame, &Matrix4<f32>),
+    pub scene: &'a dyn Fn(&Frame, Place, &Matrix4<f32>),
 }
 
 /// The part of the screen `triangles` lie in: an opening clear of the one it is
@@ -387,7 +485,7 @@ fn bounds(triangles: &[Vector4<f32>]) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Camera, Scene3D};
+    use crate::Scene3D;
 
     const NEAR: f32 = 0.1;
 
@@ -536,11 +634,11 @@ mod tests {
         let frame = Frame::with_portal(Frame::new(camera, Scene3D::cube()), door(), inside);
         let near = Views::of(&frame, [-0.03, 1.0, 0.01]);
         assert_eq!(near.inside.scene, Scene3D::cube());
-        assert_eq!(near.through[0].1.scene, Scene3D::sphere());
+        assert_eq!(near.through[0].frame.scene, Scene3D::sphere());
         let through = Views::of(&frame, [0.03, 1.0, -0.01]);
         assert_eq!(through.inside.scene, Scene3D::sphere());
-        assert_eq!(through.through[0].1.scene, Scene3D::cube());
-        assert!(through.through[0].0.distance(p(0.03, 1.0, -0.01)) > 0.0);
+        assert_eq!(through.through[0].frame.scene, Scene3D::cube());
+        assert!(through.through[0].opening.distance(p(0.03, 1.0, -0.01)) > 0.0);
         // It sees what lies through the other frame's openings too.
         let mut far = frame.clone();
         let window = Opening::new(vec![[-0.5, 0.0, -9.0], [0.5, 0.0, -9.0], [0.5, 2.0, -9.0]]).unwrap();
@@ -568,6 +666,44 @@ mod tests {
         assert_eq!(Views::of(&frame, out).inside.scene, Scene3D::cube());
         let still_in = Views::of(&frame, [0.03, 1.0, -0.02]);
         assert_eq!(still_in.inside.scene, Scene3D::sphere());
-        assert_eq!(still_in.through[0].1.scene, Scene3D::cube());
+        assert_eq!(still_in.through[0].frame.scene, Scene3D::cube());
+    }
+
+    /// The door 100 m off and 5 m up, a quarter turn round.
+    fn far_door() -> Opening {
+        let at = |x: f32, y: f32| [100.0, 5.0 + y, 40.0 - x];
+        Opening::new(vec![at(-0.5, 0.0), at(0.5, 0.0), at(0.5, 2.0), at(-0.5, 2.0)]).unwrap()
+    }
+
+    #[test]
+    fn an_opening_moves_onto_its_like_corner_for_corner() {
+        let (here, there) = (door(), far_door());
+        let moved = here.from_there(&there).unwrap();
+        let onto = |x: f32, y: f32, z: f32| (moved * p(x, y, z).extend(1.0)).truncate();
+        // Its right jamb's foot, and 3 m beyond it.
+        assert!((onto(100.0, 5.0, 39.5) - p(0.5, 0.0, 0.0)).magnitude() < 1e-4);
+        assert!((onto(97.0, 6.0, 40.0) - p(0.0, 1.0, -3.0)).magnitude() < 1e-4);
+        // Not one starting from another corner, or cut short.
+        let mut turned = there.corners.clone();
+        turned.rotate_left(1);
+        for other in [turned, there.corners[..3].to_vec()] {
+            assert!(here.from_there(&Opening::new(other).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn an_eye_leaning_through_to_elsewhere_is_there() {
+        let mut camera = Camera::default();
+        camera.eye = [0.0, 1.0, 0.03];
+        let inside = Frame::new(camera.clone(), Scene3D::sphere());
+        let frame = Frame::with_portal_to(Frame::new(camera.clone(), Scene3D::cube()), door(), far_door(), inside).unwrap();
+        camera.eye = [0.03, 1.0, -0.01];
+        let views = Views::of(&frame, camera.eye);
+        assert_eq!(views.inside.scene, Scene3D::sphere());
+        let there = Vector3::from(views.place.camera(&camera).eye);
+        assert!((there - p(99.99, 6.0, 39.97)).magnitude() < 1e-4, "{there:?}");
+        // And sees back through the door there.
+        assert_eq!(views.through[0].frame.scene, Scene3D::cube());
+        assert!(views.through[0].opening.distance(there) > 0.0);
     }
 }

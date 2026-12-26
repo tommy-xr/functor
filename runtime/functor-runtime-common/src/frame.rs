@@ -277,9 +277,23 @@ impl Frame {
     pub fn with_portal(mut frame: Frame, opening: crate::portal::Opening, through: Frame) -> Frame {
         frame.portals.push(crate::portal::PortalPass {
             opening,
+            there: None,
             frame: through,
         });
         frame
+    }
+
+    /// See `through` through `opening`, which is `there` in its coordinates; an
+    /// error unless they have the same shape. Subject-first so it pipes.
+    pub fn with_portal_to(
+        mut frame: Frame,
+        opening: crate::portal::Opening,
+        there: crate::portal::Opening,
+        through: Frame,
+    ) -> Result<Frame, String> {
+        opening.from_there(&there)?;
+        frame.portals.push(crate::portal::PortalPass { opening, there: Some(there), frame: through });
+        Ok(frame)
     }
 
     /// Portals are entered on the way from `point`. Subject-first so it pipes.

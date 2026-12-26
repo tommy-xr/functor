@@ -60,6 +60,29 @@ let withRenderTarget : (RenderTarget.t, t, t) => t
 /// An opening in view costs its whole scene, even behind a wall, so leave out
 /// the ones the player can't see.
 let withPortal : (List<Vec3.t>, t, t) => t
+/// See a frame that is somewhere else through an opening: a door in a wall onto
+/// another part of the map.
+///
+/// `withPortal`, but the opening is given twice: where it is in this frame, and
+/// where the same opening is in the other one, corner for corner. What lies
+/// beyond it there shows beyond it here, moved and turned to fit. It must be the
+/// same size and shape in both.
+///
+/// Walking through moves the player: `Frame.through` says where to.
+///
+/// ```
+/// let frame = street |> Frame.withPortalTo(doorHere, doorThere, beach)
+/// ```
+///
+/// Both may be the same place, seen twice: a door leading out of another door.
+/// Terrain seen through one works out its detail a second time each frame.
+let withPortalTo : (List<Vec3.t>, List<Vec3.t>, t, t) => t
+/// Where `point` is after going through an opening from here to there: the
+/// corners as in `withPortalTo`.
+///
+/// For a direction, take two points and subtract. To come back, swap the two
+/// openings and reverse each one's corners.
+let through : (List<Vec3.t>, List<Vec3.t>, Vec3.t) => Vec3.t
 /// Say where the player's head was, in the world, when you chose which space
 /// this frame is, instead of at its camera.
 ///

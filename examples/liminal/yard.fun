@@ -1,5 +1,5 @@
 // Outside: a field at night, a street lamp with no street, and four sheds in a
-// row, all the same.
+// row, all the same; and two door frames (gate.fun).
 
 let v = Vec3.make
 let c = Color.rgb
@@ -27,13 +27,13 @@ let scene: Scene.t = Scene.group(List.append(sheds |> List.map((x) => Shed.open(
   Kit.clad(Kit.steel, Kit.grey(0.20), [box(lamp.x, 0.0, lamp.z, 0.11, lamp.h, 0.11), box(lamp.x, lamp.h - 0.08, lamp.z - 0.5, 0.07, 0.07, 1.1)]),
   Kit.painted(Kit.grey(0.10), [box(lamp.x, lamp.h - 0.09, lamp.z - 1.05, 0.22, 0.09, 0.5)]),
   Kit.glowing(c(1.0, 0.72, 0.36), [box(lamp.x, lamp.h - 0.13, lamp.z - 1.05, 0.18, 0.04, 0.42)]),
-  Furniture.chair |> Scene.translate(v(chair.x, 0.0, chair.z))]))
+  Furniture.chair |> Scene.translate(v(chair.x, 0.0, chair.z)), Gate.scene]))
 
 // How far into the field you can walk; the grass goes on into the mist.
 let field = 45.0
 let solids: List<Kit.Solid> = List.append([Kit.under(box(lamp.x, 0.0, lamp.z, 0.2, 1.0, 0.2)), Kit.under(box(chair.x, 0.0, chair.z, 0.4, 1.0, 0.4)), Kit.under(box(0.0, 0.0, 9.0, 48.0, 1.0, 0.3)),
   ..Kit.sides |> List.concatMap((s) => [Kit.under(box(s * field, 0.0, 0.0, 1.0, 1.0, 2.0 * field)), Kit.under(box(0.0, 0.0, s * field, 2.0 * field, 1.0, 1.0))])],
-  sheds |> List.concatMap((x) => Shed.solids(hinge(x)) |> List.map((s) => Kit.shifted(x, 0.0, s))))
+  List.append(Gate.solids, sheds |> List.concatMap((x) => Shed.solids(hinge(x)) |> List.map((s) => Kit.shifted(x, 0.0, s)))))
 
 // What each shed lets out at its door: sodium, cold, warm, and pool light.
 let spills = [c(1.0, 0.55, 0.18), c(0.70, 0.85, 1.0), c(1.0, 0.76, 0.46), c(0.45, 1.0, 0.88)]
