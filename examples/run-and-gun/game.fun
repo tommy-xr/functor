@@ -854,6 +854,8 @@ expect (
   let aimed = fire({ m with cool: 0.0, shooting: true }, dt60) in
   m.aim == Pointer(0.5 * wideOf(1.6), 0.0) && turned.aim == Along(-1.0, 0.0)
     && List.isEmpty(turned.shots) && shot.shots == aimed.shots
+    // Another fire key held on doesn't change where it goes.
+    && fire({ turned with cool: 0.0, shooting: true }, dt60).shots == aimed.shots
     && shot.waiting == Option.None && sampledInput(init, still).waiting == Option.None
 )
 // Of two fingers that land on one side, the one that stays down keeps the job,
