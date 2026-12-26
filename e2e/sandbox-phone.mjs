@@ -182,6 +182,13 @@ for (const [source, arrows, others, what] of [
   check(found[0] === arrows && found[1] === others, `keys: ${what}`, found.join(" | "));
 }
 
+const sent = padKeys(["Key.W Key.S Key.Up Key.Down"], {}, { Up: "W", Down: "S" })[0];
+check(
+  sent.map(({ code }) => code).join() === "KeyW,KeyS",
+  "keys: a sample's arrows can send others",
+  JSON.stringify(sent)
+);
+
 const playsByTouch = async () => {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },

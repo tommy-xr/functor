@@ -7,6 +7,8 @@ import type { ProjectFile } from "./protocol.js";
 
 /** What a sample calls its keys, by `Key` constructor: `{ Space: "Jump" }`. */
 export type KeyNames = Record<string, string>;
+/** What its arrows send, when not themselves: `{ Up: "W" }`. */
+export type ArrowKeys = Partial<Record<"Left" | "Up" | "Down" | "Right", string>>;
 
 interface PadKey {
   key: string;
@@ -21,7 +23,7 @@ const ARROWS = [
   { key: "Up", twin: "W", label: "↑" },
   { key: "Down", twin: "S", label: "↓" },
   { key: "Right", twin: "D", label: "→" },
-];
+] as const;
 
 const codeOf = (key: string): string => {
   if (/^[A-Z]$/.test(key)) return `Key${key}`;
@@ -32,7 +34,11 @@ const codeOf = (key: string): string => {
 };
 
 /** The keys a program listens for: arrows, then the rest with Space last. */
-export const padKeys = (sources: string[], names: KeyNames = {}): [PadKey[], PadKey[]] => {
+export const padKeys = (
+  sources: string[],
+  names: KeyNames = {},
+  instead: ArrowKeys = {}
+): [PadKey[], PadKey[]] => {
   const code = sources
     .join("\n")
     .replace(/"(?:\\.|[^"\\\n])*"|\/\/.*/g, "")
@@ -57,7 +63,7 @@ export const padKeys = (sources: string[], names: KeyNames = {}): [PadKey[], Pad
   for (const { key, twin, label } of ARROWS) {
     const twinned = twins.includes(twin) && used.has(twin);
     const send = used.has(key) ? key : twinned ? twin : null;
-    if (send) arrows.push({ key, code: codeOf(send), label });
+    if (send) arrows.push({ key, code: codeOf(instead[key] ?? send), label });
     if (twinned) used.delete(twin);
     used.delete(key);
   }
@@ -120,11 +126,12 @@ export const mountTouchPad = (host: HTMLElement, target: () => Window | null) =>
 
   let shown = "";
   /** Show the keys `files` listen for, named as the sample names them. */
-  return (files: ProjectFile[], names?: KeyNames) => {
+  return (files: ProjectFile[], names?: KeyNames, instead?: ArrowKeys) => {
     for (const id of [...fingers.keys()]) move(id, null);
     const groups = padKeys(
       files.map((file) => file.source),
-      names
+      names,
+      instead
     );
     if (JSON.stringify(groups) === shown) return;
     shown = JSON.stringify(groups);

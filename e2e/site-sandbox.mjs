@@ -1387,6 +1387,9 @@ const playerFrame = (page) => {
   );
   const opened = await page.$eval("#example-picker", (button) => button.value);
   check("sandbox loads the default example to live", opened === "flappy", opened);
+  // The edits below keep the model, and theirs is Neon grid's.
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
+  await page.waitForFunction(() => window.__sandbox?.status().state === "live", { timeout: 30000 });
 
   // Live edit → unmistakable green sphere.
   await page.evaluate((s) => window.__sandbox.setSource(s), GREEN);
@@ -1437,6 +1440,11 @@ const shelved = EXAMPLES.filter(({ shelf }) => shelf).map(({ id }) => id);
 check(
   "picker shows the shelved examples and no others",
   examples.filter((id) => id !== "new-game").sort().join() === shelved.sort().join(),
+  examples.join(", ")
+);
+check(
+  "scenery with nothing to play is only linked",
+  examples.includes("liminal") && !["hero", "synthwave", "orbs", "gravity-hop"].some((id) => examples.includes(id)),
   examples.join(", ")
 );
 // Duplicate ids would silently overwrite each other's dist/examples/<id>.fun and

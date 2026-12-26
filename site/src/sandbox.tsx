@@ -270,8 +270,10 @@ reloadOnNewLink();
 // `active` is a pointer, not a position.
 let project: ProjectFile[] = [];
 const showPad = mountTouchPad(document.querySelector(".preview-pane")!, () => mp!.gameWindow());
-const updatePad = () =>
-  showPad(project, EXAMPLES.find(({ id }) => id === picker.getSnapshot().selected)?.keyNames);
+const updatePad = () => {
+  const example = EXAMPLES.find(({ id }) => id === picker.getSnapshot().selected);
+  showPad(project, example?.keyNames, example?.arrowKeys);
+};
 let active = "";
 // Binary assets stay a fetched, page-relative concern (see the header note);
 // they are only forwarded to an external runtime target, which has no site to
