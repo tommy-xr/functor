@@ -281,12 +281,13 @@ async fn pair(
 }
 
 /// Both pictures if they differ. The old code may be failing there, its
-/// error card what the change fixes; a new one that fails proves nothing.
+/// error card what the change fixes, over a stale frame's camera; a new one
+/// that fails proves nothing.
 fn compare(before: Side, after: Side) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
     if let Some(error) = after.step_error {
         return Err(format!("the new code fails at that moment: {error}"));
     }
-    if before.camera != after.camera {
+    if before.step_error.is_none() && before.camera != after.camera {
         return Err("the camera differs between the old and new code at that moment".into());
     }
     Ok((before.png != after.png).then_some((before.png, after.png)))
@@ -532,7 +533,7 @@ mod tests {
     fn a_failing_new_side_is_no_evidence_but_a_failing_old_one_is() {
         let side = |png: &str, error: Option<&str>| Side {
             png: png.into(),
-            camera: Value::Null,
+            camera: png.into(),
             step_error: error.map(str::to_string),
         };
         let fixed = compare(side("card", Some("draw: no field")), side("scene", None));

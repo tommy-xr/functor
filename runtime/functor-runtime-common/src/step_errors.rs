@@ -61,6 +61,11 @@ impl std::fmt::Display for StepError {
 }
 
 impl StepError {
+    /// The same error raised again, whenever.
+    fn is(&self, entry: &str, at: &str, message: &str) -> bool {
+        self.entry == entry && self.at == at && self.message == message
+    }
+
     /// What raised it, and where when known: `draw at game.fun:3:7`.
     fn place(&self) -> String {
         match self.at.as_str() {
@@ -82,6 +87,9 @@ pub struct ErrorLog {
     this_step: u64,
     /// Errors input hooks raised since then: the next step's.
     between: u64,
+    /// The first of `this_step`'s errors, and of `between`'s.
+    first: Option<StepError>,
+    first_between: Option<StepError>,
     /// Errors no step has: from hooks read on demand ([`Self::record_aside`])
     /// and input a seek discarded.
     aside: u64,
@@ -122,6 +130,7 @@ impl ErrorLog {
         self.steps += 1;
         self.prev_failed = self.failing();
         self.this_step = std::mem::take(&mut self.between);
+        self.first = self.first_between.take();
         self.frame = frame;
     }
 
@@ -134,15 +143,12 @@ impl ErrorLog {
         if let Some(run) = self.failed.last_mut() {
             run.to = run.to.min(frame.saturating_sub(1));
         }
-        let Some(error) = self.failing_error() else { return };
-        match self.failed.last() {
-            Some(run) if run.to + 1 == frame && run.error == *error => {
-                self.failed.last_mut().unwrap().to = frame;
+        let Some(error) = self.first.clone() else { return };
+        match self.failed.last_mut() {
+            Some(run) if run.to + 1 == frame && run.error.is(&error.entry, &error.at, &error.message) => {
+                run.to = frame;
             }
-            _ => {
-                let error = error.clone();
-                self.failed.push(FailedRun { from: frame, to: frame, error });
-            }
+            _ => self.failed.push(FailedRun { from: frame, to: frame, error }),
         }
     }
 
@@ -152,6 +158,7 @@ impl ErrorLog {
         self.first_step_ok = self.first_step_ok();
         // Input it discarded reaches no step.
         self.aside += std::mem::take(&mut self.between);
+        self.first_between = None;
         let failed = self.failed.iter().find(|run| (run.from..=run.to).contains(&frame));
         self.run = failed.map(|run| run.error.clone());
         self.this_step = self.run.is_some().into();
@@ -163,6 +170,7 @@ impl ErrorLog {
         let starts_run = self.this_step == 0 && !self.prev_failed;
         self.this_step += 1;
         let i = self.keep(entry, at, message);
+        self.first.get_or_insert_with(|| self.kept[i].clone());
         self.start_run(i, starts_run);
     }
 
@@ -183,6 +191,7 @@ impl ErrorLog {
         let starts_run = !self.failing();
         self.between += 1;
         let i = self.keep(entry, at, message);
+        self.first_between.get_or_insert_with(|| self.kept[i].clone());
         self.start_run(i, starts_run);
     }
 
@@ -197,8 +206,7 @@ impl ErrorLog {
     fn keep(&mut self, entry: &str, at: &str, message: &str) -> usize {
         let frame = self.frame;
         self.count += 1;
-        let same = |e: &StepError| e.entry == entry && e.at == at && e.message == message;
-        let i = match self.kept.iter().position(same) {
+        let i = match self.kept.iter().position(|e| e.is(entry, at, message)) {
             Some(i) => {
                 self.kept[i].frame = frame;
                 self.kept[i].count += 1;
@@ -375,8 +383,14 @@ mod tests {
         log.show_frame(7);
         log.record("draw", "game.fun:9:1", "no field");
         assert_eq!(log.failing_error().unwrap().entry, "draw");
+        // As does one that fails in another hook.
+        log.begin_step(8);
+        log.record("sampledInput", "game.fun:4:1", "no pad");
+        log.end_step();
+        log.show_frame(8);
+        assert_eq!(log.failing_error().unwrap().entry, "sampledInput");
         // Past the recorded window, a run is dropped.
-        log.begin_step(7 + DEFAULT_HISTORY_FRAMES as u64);
+        log.begin_step(8 + DEFAULT_HISTORY_FRAMES as u64);
         log.end_step();
         assert!(log.failed.is_empty());
         assert_eq!(log.first_step_ok(), Some(true));
