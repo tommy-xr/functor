@@ -674,7 +674,7 @@ struct SdkCallOutput {
 }
 
 enum AdvanceRequestError {
-    /// A 4xx response proves the runtime rejected the command before queuing
+    /// A 4xx response, or a request never sent, proves the runtime queued no
     /// clock work, so cancelling here could delete somebody else's queue.
     Rejected(String),
     /// Transport, response-body, and 5xx failures cannot prove whether the
@@ -798,6 +798,10 @@ impl Registry {
                 "the runtime was given {url}, still the address of session {id:?}: stop {id:?} \
 if it is still listed, then launch again"
             )),
+            // It would attach on the operation gate it made for the old owner.
+            None if self.pending_connects.contains_key(url) => Err(format!(
+                "the runtime was given {url}, which a connect_game is still waiting on: launch again"
+            )),
             None => Ok(()),
         }
     }
@@ -807,7 +811,8 @@ if it is still listed, then launch again"
     fn refuse_exited(&mut self, url: &str) -> Result<(), String> {
         for (id, session) in self.sessions.iter_mut().filter(|(_, session)| session.url == url) {
             if let Some(Ok(Some(status))) = session.child.as_mut().map(Child::try_wait) {
-                return Err(format!("session {id:?}'s runtime at {url} exited ({status})"));
+                return Err(format!("session {id:?}'s runtime at {url} exited ({status}): \
+stop {id:?} to free that address"));
             }
         }
         Ok(())
@@ -1910,7 +1915,12 @@ may still be running, and this server no longer tracks them.",
         };
         let mut sessions = Vec::with_capacity(known.len());
         for (id, url, owned, quarantined) in known {
-            let alive = self.refuse_exited(&url).is_ok()
+            // Stopped or exited since the snapshot, its port may be another game's.
+            let current = {
+                let mut registry = self.sessions.lock().expect("mcp registry poisoned");
+                registry.read_url(&id).is_ok() && registry.refuse_exited(&url).is_ok()
+            };
+            let alive = current
                 && self
                     .http
                     .get(format!("{url}/state"))
@@ -2831,11 +2841,8 @@ impl FunctorMcp {
             // step, so the bootstrap has run at 0 and the next step runs from
             // `tts`, however soon this lands.
             if let Some(tts) = clock.tts {
-                let pinned = tokio::select! {
-                    _ = child.wait() => Err("the runtime exited".to_string()),
-                    pinned = self.pin(&url, Some(tts)) => pinned,
-                };
-                pinned
+                while_running(&mut child, self.pin(&url, Some(tts)))
+                    .await
                     .map_err(|error| format!("could not pin the launch clock to tts {tts}: {error}"))?;
             }
             Ok::<_, String>((address.port(), url, discovery))
@@ -3208,7 +3215,7 @@ that session is not consuming its traffic"
     }
 
     async fn post_advance(&self, url: &str, body: String) -> Result<String, AdvanceRequestError> {
-        self.refuse_exited(url).map_err(AdvanceRequestError::Ambiguous)?;
+        self.refuse_exited(url).map_err(AdvanceRequestError::Rejected)?;
         let response = self
             .http
             .post(format!("{url}/time"))
@@ -4411,14 +4418,8 @@ Rebuild that runtime from this version of Functor."
             }
             if let Some(address) = address {
                 (self.sessions.lock().expect("mcp registry poisoned")).refuse_taken(&serving)?;
-                // A runtime that exits before it answers must not hold the launch.
-                let discovered = tokio::select! {
-                    _ = child.wait() => Err("the runtime exited".to_string()),
-                    discovered = self.discover(&serving) => discovered,
-                };
-                // An answer that raced the child's exit came from someone else;
-                // the next turn reports the exit.
-                if let (Ok(discovery), Ok(None)) = (discovered, child.try_wait()) {
+                // An exit is reported by the next turn.
+                if let Ok(discovery) = while_running(child, self.discover(&serving)).await {
                     return Ok((address, discovery));
                 }
             }
@@ -6132,6 +6133,22 @@ async fn read_bounded_response(
         extend_bounded(&mut body, &chunk, limit, cap_name)?;
     }
     Ok((status, body))
+}
+
+/// Await `request` to a launching `child` only while the child runs: an exit
+/// ends the wait, and an answer that raced it came from the port's next owner.
+async fn while_running<T>(
+    child: &mut Child,
+    request: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let answer = tokio::select! {
+        _ = child.wait() => return Err("the runtime exited".into()),
+        answer = request => answer,
+    };
+    match child.try_wait() {
+        Ok(None) => answer,
+        _ => Err("the runtime exited".into()),
+    }
 }
 
 /// Accumulate a child's output into a bounded tail buffer, so a launch that
@@ -8236,7 +8253,10 @@ mod tests {
         exited(server.post(&url, "/input", "{}".into()).await.unwrap_err());
         exited(server.post_binary(&url, "/asset", Vec::new()).await.unwrap_err());
         exited(server.capture_png(&url).await.unwrap_err());
-        assert!(server.post_advance(&url, "{}".into()).await.is_err());
+        assert!(matches!(
+            server.post_advance(&url, "{}".into()).await,
+            Err(super::AdvanceRequestError::Rejected(_))
+        ));
         // Its group neither drains the new runtime nor delivers to it.
         let mut net = super::NetCoordinator::new();
         net.add_session("server");
@@ -8271,6 +8291,31 @@ mod tests {
         server.sessions.lock().unwrap().remove(&session).unwrap();
         server.get(&url, "/state").await.unwrap();
         server.sessions.lock().unwrap().refuse_taken(&url).unwrap();
+        // Unless a connect to it is under way.
+        let connect = server.reserve_connect(&url);
+        server.sessions.lock().unwrap().refuse_taken(&url).unwrap_err();
+        drop(connect);
+        server.sessions.lock().unwrap().refuse_taken(&url).unwrap();
+    }
+
+    // Discovery and the clock pin both wait this way.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_launch_request_counts_only_while_the_child_runs() {
+        use super::while_running;
+        let sleep = |seconds: &str| {
+            let mut command = tokio::process::Command::new("sleep");
+            command.arg(seconds).kill_on_drop(true).spawn().unwrap()
+        };
+        let mut alive = sleep("60");
+        assert_eq!(while_running(&mut alive, async { Ok(1) }).await, Ok(1));
+        let mut exits = sleep("1");
+        let hung = std::future::pending::<Result<(), String>>();
+        while_running(&mut exits, hung).await.unwrap_err();
+        // Ready together: whichever wins, the answer isn't this child's.
+        for _ in 0..32 {
+            while_running(&mut exits, async { Ok(()) }).await.unwrap_err();
+        }
     }
 
     #[cfg(unix)]
