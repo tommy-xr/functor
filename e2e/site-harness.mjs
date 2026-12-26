@@ -6,6 +6,15 @@ import { chromium } from "@playwright/test";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
+/** Open a game from the chooser. */
+export const pick = async (page, id) => {
+  await page.click("#example-picker");
+  await page.click(`#games button[value="${id}"]`);
+};
+
+/** The id of the game the page says is open. */
+export const picked = (page) => page.$eval("#example-picker", (button) => button.value);
+
 export const startSite = async (port) => {
   const BASE = `http://127.0.0.1:${port}`;
   const answers = () =>

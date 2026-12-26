@@ -65,7 +65,8 @@ npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox
   `npm run generate:docs` additionally writes the local `docs/api-reference.md`.
 - `docs.html` — compatibility redirect to the manual, preserving old anchors.
 - `src/examples.ts` is the single source of truth for the sandbox's example set
-  (id + dropdown label + repo source path). `build.mjs` copies each entry's
-  `game.fun` at build time and `src/sandbox.tsx` builds the dropdown from the same
-  list, so the sandbox dropdown always matches what ships in the repo.
+  (id, name, section, repo source path). `build.mjs` copies each entry's
+  `game.fun` at build time and the sandbox's game chooser is built from the same
+  list, so it always matches what ships in the repo. An example without box art
+  needs a picture: `npm run demo:chooser-art`.
 - Deploy: publish `site/dist` to any static host.

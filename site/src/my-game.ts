@@ -83,8 +83,10 @@ const savedGame = (): Game | null => {
 /** The visitor's game; `saved` is false for the starter they haven't changed. */
 export const loadGame = (): Game & { saved: boolean } => {
   const game = savedGame();
-  return game ? { ...game, saved: true } : { ...structuredClone(STARTER), saved: false };
+  return game ? { ...game, saved: true } : { ...starterGame(), saved: false };
 };
+
+export const starterGame = (): Game => structuredClone(STARTER);
 
 /** A full or blocked localStorage must not stop the editing. */
 export const saveGame = ({ active, files }: Game) => {

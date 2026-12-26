@@ -3,7 +3,7 @@
 //   npm run test:sandbox-my-game
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { startSite } from "./site-harness.mjs";
+import { pick, picked, startSite } from "./site-harness.mjs";
 
 const { BASE, browser, check, comes, live, finish } = await startSite(8138);
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -93,7 +93,7 @@ check(restarted, "reset starts the game over");
 check((await source(page)).includes("// mine"), "and keeps the edits");
 
 // A sample is not theirs.
-await page.selectOption("#example-picker", "netpong");
+await pick(page, "netpong");
 await comes(page, () => window.__sandbox.files().paths.length > 2);
 check((await page.locator("#new-file, .file-delete").count()) === 0, "a sample's files are fixed");
 const before = await saved(page);
@@ -108,7 +108,7 @@ check(
   "a sample downloads with its edits and its roles",
   JSON.stringify(pong)
 );
-await page.selectOption("#example-picker", "my-game");
+await pick(page, "my-game");
 await page.click('.file-name[title="enemy.fun"]');
 check((await source(page)).includes("// mine"), "going back to it finds the edits");
 const mine = await downloaded(page);
@@ -124,7 +124,7 @@ await comes(page, () => window.location.hash.includes("code="));
 const link = page.url();
 await page.reload();
 await live(page);
-check((await page.inputValue("#example-picker")) === "my-game", "their own link opens their game");
+check((await picked(page)) === "my-game", "their own link opens their game");
 await page.click("#share");
 await comes(page, () => window.location.hash.includes("code="));
 await add(page, "// later");
@@ -137,8 +137,7 @@ await page.goto("about:blank"); // else only the hash changes
 await page.goto(link);
 await live(page);
 check(
-  (await page.inputValue("#example-picker")) === "__inline" &&
-    !(await source(page)).includes("// later"),
+  (await picked(page)) === "__inline" && !(await source(page)).includes("// later"),
   "an older link opens as shared"
 );
 await add(page, "// theirs");
@@ -147,7 +146,7 @@ check(!(await saved(page)).includes("// theirs"), "and never replaces the saved 
 // Two tabs: the older one must not write its copy over newer work.
 const other = await open("?example=my-game");
 await add(other, "// from the other tab");
-await page.selectOption("#example-picker", "my-game");
+await pick(page, "my-game");
 check(
   (await source(page)).includes("// from the other tab"),
   "a tab that wasn't showing the game opens the newest",
@@ -178,6 +177,22 @@ await page.waitForTimeout(1500);
 check(
   await page.evaluate(() => document.querySelector("#player").contentWindow.old),
   "and a save of the same files doesn't restart it"
+);
+
+// A new game replaces the saved one, once they agree.
+const own = () => page.$$eval("#games .own b", (names) => names.map((b) => b.textContent).join());
+check((await own()).startsWith("My game,New game"), "the chooser offers their game and a new one");
+page.removeAllListeners("dialog");
+page.once("dialog", (dialog) => dialog.dismiss());
+await pick(page, "new-game");
+check((await source(page)).includes("// back here"), "a new game asks first");
+page.once("dialog", (dialog) => dialog.accept());
+await page.click('#games button[value="new-game"]'); // still open
+check(!(await source(page)).includes("// back here"), "then starts from the bouncing ball");
+check((await picked(page)) === "my-game" && (await live(page)), "and runs as their game");
+check(
+  await comes(other, () => !window.__sandbox.source().includes("// back here")),
+  "in the other tab too"
 );
 await other.close();
 await page.close();
@@ -215,7 +230,7 @@ await page.reload();
 await live(page);
 await page.waitForTimeout(1500);
 check(
-  (await page.inputValue("#example-picker")) === "__inline" && sockets.length === 0,
+  (await picked(page)) === "__inline" && sockets.length === 0,
   "a link's opens no connection",
   sockets.join()
 );

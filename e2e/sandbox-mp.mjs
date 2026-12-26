@@ -1,7 +1,7 @@
 // Sandbox multiplayer e2e: the SERVER PANE, end to end.
 //
 // e2e/net-coordinator.mjs proves the routing substrate on a bare fixture page.
-// This one proves the PRODUCT: pick "Orbs (multiplayer)" in the sandbox and
+// This one proves the PRODUCT: pick "Orbs" in the sandbox and
 // you get a working session in the pane grid — a server pane plus N client
 // panes, wired by the same host coordinator, with the clients actually seated
 // in the server's arena.
@@ -48,6 +48,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { pick } from "./site-harness.mjs";
 
 const PORT = Number(process.env.FUNCTOR_MP_PORT ?? 8125);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -1765,7 +1766,7 @@ try {
     // session in a layout that no longer has a hub.
     await page.click("#mp-view-network");
     await sleep(400);
-    await page.selectOption("#example-picker", "counter");
+    await pick(page, "counter");
     await page.waitForFunction(() => window.__sandbox?.status().state === "live", {
       timeout: 40000,
     });
