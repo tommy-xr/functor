@@ -63,7 +63,7 @@ import { FilePane } from "./components/FilePane.js";
 import type { FileListState } from "./components/FilePane.js";
 import { DEFAULT_ENTRY, assetLocators, decodeShare } from "./share-link.js";
 import type { ShareProject, ShareRole } from "./share-link.js";
-import { createShareController, reloadOnNewLink } from "./share.js";
+import { MAX_PROBES, createShareController, reloadOnNewLink } from "./share.js";
 import { initMultiplayerPanes, MAX_CLIENTS } from "./mp-panes.js";
 import type { MultiplayerPanes, PaneProgram } from "./mp-panes.js";
 import { mountTouchPad } from "./touch-pad.js";
@@ -268,15 +268,24 @@ const saveMine = () => {
 // Another tab saved the game. Take its version, or the next edit here would
 // write this tab's older one over it.
 let reopening = 0;
-window.addEventListener("storage", ({ key }) => {
-  if (key !== GAME_KEY) return;
+const takeNewest = () => {
   const game = loadGame();
   if (!game.saved) return;
+  const open = isMine();
   Object.assign(myGame, game);
+  if (!open) return;
+  showMine();
   window.clearTimeout(reopening);
   reopening = window.setTimeout(() => {
-    if (picker.getSnapshot().selected === MY_GAME) loadMine();
+    if (isMine()) bootMine();
   }, 500); // once the typing there pauses
+};
+window.addEventListener("storage", ({ key }) => {
+  if (key === GAME_KEY) takeNewest();
+});
+// A page brought back by Back heard nothing meanwhile.
+window.addEventListener("pageshow", ({ persisted }) => {
+  if (persisted) takeNewest();
 });
 
 /** The file the editor is showing. */
@@ -496,6 +505,7 @@ const openFile = (path: string) => {
   const current = activeFile();
   if (current) current.source = view.state.doc.toString();
   active = path;
+  if (isMine()) myGame.active = path;
   programmaticEdit = true;
   fileHistory.show(view, path, next.source);
   programmaticEdit = false;
@@ -719,6 +729,23 @@ const loadShared = (project_: ShareProject, label: string, reset = false) => {
   sharing.checkAssets();
 };
 
+/** Put the visitor's own game in the editor. */
+const showMine = () => {
+  const { active: open } = myGame;
+  setDoc(myGame.files);
+  openFile(open);
+};
+
+const bootMine = () => {
+  boot = {
+    cursor: pageCursorPolicy ?? undefined,
+    mouseCapture: pageMouseCapture ?? undefined,
+  };
+  setStatus("busy", "◌ loading…");
+  bootPanes();
+  sharing.checkAssets();
+};
+
 /** Open the visitor's own game, or (on a reset) start it over with its files as they are. */
 const loadMine = (reset = false) => {
   loadToken += 1; // supersede any in-flight example fetch
@@ -728,17 +755,9 @@ const loadMine = (reset = false) => {
     projectFiles();
     runtimeTarget.projectChanged({ fresh: true });
   } else {
-    const { active: open } = myGame;
-    setDoc(myGame.files);
-    openFile(open);
+    showMine();
   }
-  boot = {
-    cursor: pageCursorPolicy ?? undefined,
-    mouseCapture: pageMouseCapture ?? undefined,
-  };
-  setStatus("busy", "◌ loading…");
-  bootPanes();
-  sharing.checkAssets();
+  bootMine();
 };
 
 const loadExample = async (id: string, reset = false): Promise<boolean> => {
@@ -870,13 +889,19 @@ const download = async () => {
   const name = picker.getSnapshot().selected.replace(SHARED_OPTION, "shared");
   const assets = new Map(assetSources);
   // A sample brings its assets; anything else names ones this site serves.
-  for (const path of assetLocators(files)) {
-    if (assets.has(path)) continue;
+  const named = assetLocators(files)
+    .map((path) => path.replace(/^(\.\/)+/, ""))
+    .filter((path) => !assets.has(path));
+  for (const [index, path] of named.entries()) {
     // A shared link's paths are anyone's: none may leave the unzipped folder.
-    const inside = /^[\w-][\w./ -]*$/.test(path) && !path.includes("..");
-    const response = inside ? await fetch(path).catch(() => null) : null;
-    if (response?.ok) assets.set(path, new Uint8Array(await response.arrayBuffer()));
-    else statusBar.appendOutput("warn", `${path} isn't in the download: this site doesn't have it`);
+    const inside = index < MAX_PROBES && /^[\w-][\w./ -]*$/.test(path) && !path.includes("..");
+    const bytes = inside
+      ? await fetch(path)
+          .then((response) => (response.ok ? response.arrayBuffer() : null))
+          .catch(() => null)
+      : null;
+    if (bytes) assets.set(path, new Uint8Array(bytes));
+    else statusBar.appendOutput("warn", `${path} isn't in the download: it couldn't be fetched`);
   }
   downloadProject(name, { ...(config ?? { entry }), ...options }, [
     ...files,
@@ -967,8 +992,12 @@ if (fragmentKind) {
     if (loadToken) return false; // a sample was picked meanwhile
     if (carried) {
       // Their own game's link, unchanged: open the game, so edits are kept.
-      const plain = !carried.config && !carried.options;
-      if (plain && JSON.stringify(carried.files) === JSON.stringify(myGame.files)) {
+      const { cursor, mouseCapture } = carried.options ?? {};
+      const same =
+        !carried.config &&
+        (cursor ?? null) === pageCursorPolicy &&
+        (mouseCapture ?? null) === pageMouseCapture;
+      if (same && JSON.stringify(carried.files) === JSON.stringify(myGame.files)) {
         selectExample(MY_GAME);
         return true;
       }

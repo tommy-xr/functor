@@ -55,16 +55,19 @@ await page.click('[title="Delete palette.fun"]');
 check((await shows(page)) === "game.fun enemy.fun | enemy.fun", "× deletes one");
 check((await page.locator(".file-delete").count()) === 1, "the entry can't be deleted");
 await page.click('.file-name[title^="game.fun"]');
-await page.evaluate(() =>
-  window.__sandbox.setSource(
-    window.__sandbox.source().replaceAll("Palette.glow", "0.9").replaceAll("Palette.ground", "0.2")
-  )
-);
-check(
-  await comes(page, () => /\(2 file/.test(window.__sandbox.status().message)),
-  "the game runs on",
-  await page.evaluate(() => window.__sandbox.status().message)
-);
+// "live" is what it already said, so wait for the edited game's own words.
+await page.evaluate(() => {
+  window.addEventListener("message", ({ data }) => {
+    if (data?.type === "functor-lang-console" && data.message.includes("mended"))
+      window.mended = true;
+  });
+  const source = window.__sandbox
+    .source()
+    .replaceAll("Palette.glow", "0.9")
+    .replaceAll("Palette.ground", "0.2");
+  window.__sandbox.setSource(`${source}let said = Debug.log("mended", 1.0)\n`);
+});
+check(await comes(page, () => window.mended), "the game runs on");
 check(!(await source(page)).includes("Palette.g"), "with nothing left of the deleted file");
 
 await page.reload();
@@ -175,14 +178,17 @@ check(
   packed.join(" ")
 );
 
-// A link carries no pictures, but its download does.
+// A link carries no pictures, but its download does: only into its own folder.
+await add(page, 'let sneaky = Asset.texture("../ground.png")');
 await page.click("#share");
 await comes(page, () => window.location.hash.includes("code="));
 await page.reload();
 await live(page);
 const linked = await downloaded(page);
 check(
-  linked.called === "shared.zip" && linked.names.includes("hero-atlas.png"),
+  linked.called === "shared.zip" &&
+    linked.names.includes("hero-atlas.png") &&
+    !linked.names.some((name) => name.includes("..")),
   "so does a shared link",
   linked.names.join(" ")
 );
