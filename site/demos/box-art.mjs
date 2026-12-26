@@ -97,6 +97,11 @@ const RECIPES = {
   },
   // Seven drops, five of them exact, with the tower tall enough to show its colours.
   stack: { backend: "native", dir: "examples/stack", script: "boxart.script", from: 840, step: 9, frames: 30 },
+  // Three hops, two of them past a planet. Everything scrolls, so it is small.
+  "gravity-hop": {
+    backend: "native", dir: "examples/gravity-hop", script: "boxart.script",
+    from: 290, step: 10, frames: 31, gif: { width: 256, height: 160, colors: 64 },
+  },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script
   // has stacked and cleared rows: pieces are landing, not just falling. It ends
   // before frame ~440, where the blind drive finally tops the board out.

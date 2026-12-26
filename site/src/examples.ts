@@ -444,6 +444,22 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    id: "gravity-hop",
+    label: "Gravity hop",
+    shelf: "Games",
+    hint: "Swing from planet to planet",
+    source: "examples/gravity-hop/game.fun",
+    // Tapped anywhere, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Gravity hop",
+      blurb:
+        "Let go of one planet and be caught by the next. Gravity, the launch and the gaps are the first lines of the file, so bend them mid-flight.",
+      controls: "Tap, click or Space lets go",
+      order: 12,
+    },
+  },
+  {
     id: "tetris",
     label: "Tetris",
     shelf: "Games",
