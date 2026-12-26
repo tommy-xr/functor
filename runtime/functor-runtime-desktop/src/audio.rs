@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::audio::{
-    equal_power, record_one_shot, sound_bytes, AudioCommand, AudioScene, AudioSource, Listener,
+    gains, record_one_shot, sound_bytes, AudioCommand, AudioScene, AudioSource, Listener,
     SceneUpdate,
 };
 use rodio::source::Source;
@@ -33,7 +33,7 @@ use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
 /// update a live voice's pan/volume while it plays on rodio's thread.
 type PanGains = Arc<[AtomicU32; 2]>;
 
-fn store_gains(gains: &PanGains, left: f32, right: f32) {
+fn store_gains(gains: &PanGains, [left, right]: [f32; 2]) {
     gains[0].store(left.to_bits(), Ordering::Relaxed);
     gains[1].store(right.to_bits(), Ordering::Relaxed);
 }
@@ -192,10 +192,8 @@ impl AudioPlayer {
     /// the camera moves around it — even on frames where its source didn't change.
     pub fn respatialize_voices(&self) {
         for voice in self.voices.values() {
-            if let (Some(gains), Some(pos)) = (&voice.pan_gains, voice.source.position) {
-                let s = self.listener.spatialize(pos);
-                let (l, r) = equal_power(s.pan, voice.source.gain * s.gain);
-                store_gains(gains, l, r);
+            if let (Some(pan), Some(_)) = (&voice.pan_gains, voice.source.position) {
+                store_gains(pan, gains(&self.listener, voice.source.gain, voice.source.position));
             }
         }
     }
@@ -219,13 +217,11 @@ impl AudioPlayer {
                 sink.append(looped);
                 None
             }
-            Some(pos) => {
-                let s = self.listener.spatialize(pos);
-                let (l, r) = equal_power(s.pan, src.gain * s.gain);
-                let gains: PanGains = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
-                store_gains(&gains, l, r);
-                sink.append(Panned::new(looped.convert_samples::<f32>(), gains.clone()));
-                Some(gains)
+            Some(_) => {
+                let pan: PanGains = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
+                store_gains(&pan, gains(&self.listener, src.gain, src.position));
+                sink.append(Panned::new(looped.convert_samples::<f32>(), pan.clone()));
+                Some(pan)
             }
         };
         self.voices.insert(
@@ -286,12 +282,10 @@ impl AudioPlayer {
                 sink.set_volume(gain);
                 sink.append(source);
             }
-            Some(pos) => {
-                let s = self.listener.spatialize(pos);
-                let (l, r) = equal_power(s.pan, gain * s.gain);
-                let gains: PanGains = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
-                store_gains(&gains, l, r);
-                sink.append(Panned::new(source.convert_samples::<f32>(), gains));
+            Some(_) => {
+                let pan: PanGains = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
+                store_gains(&pan, gains(&self.listener, gain, position));
+                sink.append(Panned::new(source.convert_samples::<f32>(), pan));
             }
         }
         self.finish(sink, token);

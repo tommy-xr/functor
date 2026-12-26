@@ -1,22 +1,24 @@
 //! The Quest's sound engine, without its device: [`Player`] on the frame
 //! thread turns one-shots and the soundscape into voices, and [`Mixer`] in
-//! the device's audio callback sums them. Two bounded queues join them, so
-//! the callback never allocates, frees or locks.
+//! the device's audio callback sums them. Two bounded wait-free rings join
+//! them, so the callback never allocates, frees or waits.
 //!
-//! Sounds decode once, on their own thread, to [`RATE`]; a repeat shares the
-//! samples. Pan and distance are the shared [`Listener::spatialize`] and
-//! [`equal_power`].
+//! Sounds decode once, on one thread in turn, to [`RATE`]; a repeat shares
+//! the samples. Pan and distance are the shared [`gains`].
+//!
+//! A `playThen` that is dropped never reports, as on desktop.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
+
+use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::asset::AssetCache;
 use crate::audio::{
-    equal_power, reconcile, record_one_shot, sound_bytes, AudioCommand, AudioScene, AudioSource,
-    Listener, SceneUpdate,
+    gains, reconcile, record_one_shot, sound_bytes, AudioCommand, AudioScene, AudioSource, Listener,
+    SceneUpdate,
 };
 
 /// The mix's sample rate; its output is interleaved stereo.
@@ -34,6 +36,10 @@ const RELEASE: f32 = 10.0 / RATE as f32;
 const QUEUE: usize = 1024;
 /// How long a sound that failed to load stays failed before another try.
 const RETRY: Duration = Duration::from_secs(1);
+/// Sample rates a file may claim: a tiny one would resample to gigabytes.
+const RATES: std::ops::RangeInclusive<u32> = 4_000..=384_000;
+/// Read errors in a row that end a damaged file.
+const MAX_ERRORS: u32 = 3;
 
 /// Decoded samples at [`RATE`], interleaved when stereo.
 #[derive(Debug)]
@@ -56,8 +62,8 @@ impl Sound {
     }
 
     /// Decodes a WAV or Ogg Vorbis file, resampled to [`RATE`]. Channels past
-    /// the second are dropped.
-    pub fn decode(bytes: Vec<u8>) -> Result<Sound, String> {
+    /// the second are dropped. `name` is for the log.
+    fn decode(name: &str, bytes: Vec<u8>) -> Result<Sound, String> {
         use symphonia::core::errors::Error;
         use symphonia::core::formats::FormatOptions;
         use symphonia::core::io::MediaSourceStream;
@@ -78,8 +84,22 @@ impl Sound {
         // The first packet's rate and channels; `buffer` is reused.
         let mut spec = None;
         let mut buffer = None;
-        // The end of the file is an IO error.
-        while let Ok(packet) = format.next_packet() {
+        let mut errors = 0;
+        loop {
+            let packet = match format.next_packet() {
+                Ok(packet) => packet,
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                // Damaged: read on if it can, else keep what there is.
+                Err(e) => {
+                    log::warn!("[audio] '{name}': {e}");
+                    errors += 1;
+                    if errors == MAX_ERRORS {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            errors = 0;
             if packet.track_id() != id {
                 continue;
             }
@@ -101,7 +121,7 @@ impl Sound {
             buffer.copy_interleaved_ref(decoded);
             samples.extend_from_slice(buffer.samples());
         }
-        let spec = spec.filter(|spec| spec.rate > 0).ok_or("no audio")?;
+        let spec = spec.ok_or("no audio")?;
         Sound::new(&samples, spec.channels.count(), spec.rate)
     }
 
@@ -110,6 +130,9 @@ impl Sound {
         let frames = samples.len() / channels.max(1);
         if frames == 0 {
             return Err("no audio".to_string());
+        }
+        if !RATES.contains(&rate) {
+            return Err(format!("its sample rate is {rate} Hz"));
         }
         let kept = channels.min(2);
         // A NaN from a float WAV would reach the output.
@@ -173,12 +196,6 @@ impl Voice {
     fn mix(&mut self, out: &mut [f32]) -> bool {
         let frames = self.sound.frames();
         for out in out.chunks_exact_mut(2) {
-            if self.at == frames {
-                if !self.looping {
-                    return false;
-                }
-                self.at = 0;
-            }
             if self.ramp > 0 {
                 self.ramp -= 1;
                 self.gains = if self.ramp == 0 {
@@ -195,6 +212,12 @@ impl Voice {
             out[0] += left * self.gains[0];
             out[1] += right * self.gains[1];
             self.at += 1;
+            if self.at == frames {
+                if !self.looping {
+                    return false;
+                }
+                self.at = 0;
+            }
         }
         !(self.stopping && self.ramp == 0)
     }
@@ -202,8 +225,8 @@ impl Voice {
 
 /// The audio callback's half: the playing voices.
 pub struct Mixer {
-    commands: Receiver<Command>,
-    ended: SyncSender<Ended>,
+    commands: Consumer<Command>,
+    ended: Producer<Ended>,
     voices: Vec<Voice>,
     /// The limiter's gain, 1 while the mix fits.
     limit: f32,
@@ -214,7 +237,7 @@ pub struct Mixer {
 impl Mixer {
     /// Fills `out` (interleaved stereo at [`RATE`]) with the next frames.
     pub fn render(&mut self, out: &mut [f32]) {
-        while let Ok(command) = self.commands.try_recv() {
+        while let Ok(command) = self.commands.pop() {
             match command {
                 // `Player` keeps at most `MAX_VOICES`, this Vec's capacity.
                 Command::Play(voice) => self.voices.push(voice),
@@ -240,7 +263,7 @@ impl Mixer {
             } else {
                 let voice = self.voices.swap_remove(i);
                 // Room for every voice, so this never fails.
-                let _ = self.ended.try_send(Ended { id: voice.id, _sound: voice.sound });
+                let _ = self.ended.push(Ended { id: voice.id, _sound: voice.sound });
             }
         }
 
@@ -282,10 +305,10 @@ struct LoopVoice {
 
 /// The frame thread's half: what to play, and from where it is heard.
 pub struct Player {
-    commands: SyncSender<Command>,
+    commands: Producer<Command>,
     /// Commands the queue had no room for, in order.
     outbox: VecDeque<Command>,
-    ended: Receiver<Ended>,
+    ended: Consumer<Ended>,
     next_id: u64,
     /// Every voice the mixer has or will get, with its `playThen` token.
     live: HashMap<u64, Option<u64>>,
@@ -293,23 +316,59 @@ pub struct Player {
     voices: HashMap<String, LoopVoice>,
     listener: Listener,
     sounds: HashMap<String, Load>,
-    decoded: (mpsc::Sender<Decoded>, Receiver<Decoded>),
-    /// One-shots waiting for their sound to decode.
+    /// The decode thread's inbox (path and ticket) and its results. It ends
+    /// with the inbox.
+    decodes: mpsc::Sender<(String, u64)>,
+    decoded: mpsc::Receiver<Decoded>,
+    /// One-shots waiting for their sound to decode: per sound, every
+    /// `playThen` and the newest of the others.
     waiting: Vec<AudioCommand>,
     /// Sounds whose failure was logged.
     warned: HashSet<String>,
     /// Whether a device is open: without one, one-shots drop.
     pub output: bool,
-    asset_cache: Arc<AssetCache>,
 }
 
 /// A decode's path, ticket and result.
 type Decoded = (String, u64, Result<Sound, String>);
 
+/// Starts the decode thread. If it can't start, asking it fails.
+fn decoder(cache: Arc<AssetCache>) -> (mpsc::Sender<(String, u64)>, mpsc::Receiver<Decoded>) {
+    let (asks, asked) = mpsc::channel::<(String, u64)>();
+    let (done, decoded) = mpsc::channel();
+    let spawned = std::thread::Builder::new().name("functor-sound".to_string()).spawn(move || {
+        crate::jobs::lower_priority();
+        for (name, ticket) in asked {
+            let began = Instant::now();
+            let sound = caught(|| {
+                let reader = crate::storage::project_reader();
+                Sound::decode(&name, sound_bytes(&cache, reader.as_deref(), &name)?)
+                    .map_err(|e| format!("'{name}': {e}"))
+            });
+            if let Ok(sound) = &sound {
+                let seconds = sound.frames() as f32 / RATE as f32;
+                log::info!("[audio] decoded '{name}' ({seconds:.2} s) in {:?}", began.elapsed());
+            }
+            let _ = done.send((name, ticket, sound));
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("[audio] no decode thread: {e}");
+    }
+    (asks, decoded)
+}
+
+/// `decode`'s result; a panic in it fails that sound alone.
+fn caught(decode: impl FnOnce() -> Result<Sound, String>) -> Result<Sound, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
+        .unwrap_or_else(|_| Err("the decoder panicked".to_string()))
+}
+
 /// A player and the mixer it feeds.
 pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
-    let (commands, queued) = mpsc::sync_channel(QUEUE);
-    let (ending, ended) = mpsc::sync_channel(MAX_VOICES);
+    let (commands, queued) = RingBuffer::new(QUEUE);
+    let (ending, ended) = RingBuffer::new(MAX_VOICES);
+    let (decodes, decoded) = decoder(asset_cache);
     let player = Player {
         commands,
         outbox: VecDeque::new(),
@@ -319,11 +378,11 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
         voices: HashMap::new(),
         listener: Listener::from_eye_target_up([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
         sounds: HashMap::new(),
-        decoded: mpsc::channel(),
+        decodes,
+        decoded,
         waiting: Vec::new(),
         warned: HashSet::new(),
         output: false,
-        asset_cache,
     };
     let mixer = Mixer {
         commands: queued,
@@ -338,8 +397,22 @@ pub fn player(asset_cache: Arc<AssetCache>) -> (Player, Mixer) {
 impl Player {
     /// The `playThen` tokens that finished since the last call.
     pub fn finished(&mut self) -> Vec<u64> {
-        let live = &mut self.live;
-        self.ended.try_iter().filter_map(|voice| live.remove(&voice.id).flatten()).collect()
+        let ended = std::iter::from_fn(|| self.ended.pop().ok());
+        ended.filter_map(|voice| self.live.remove(&voice.id).flatten()).collect()
+    }
+
+    /// Back from a pause: what it left waiting, and the `one_shots` queued
+    /// before and during it, don't burst out. The game may be waiting for a
+    /// `playThen`, so those still play.
+    pub fn resumed(&mut self, one_shots: Vec<AudioCommand>) {
+        self.waiting.extend(one_shots);
+        self.waiting.retain(|command| {
+            let AudioCommand::PlayOneShot { token, .. } = command;
+            if token.is_none() {
+                record_one_shot(command, false);
+            }
+            token.is_some()
+        });
     }
 
     /// One rendered frame: its listener, its one-shots (each counted in
@@ -391,13 +464,29 @@ impl Player {
             return record_one_shot(&command, false);
         }
         let sound = match self.sound(sound) {
-            Load::Decoding(_) => return self.waiting.push(command),
+            Load::Decoding(_) => return self.wait(command),
             Load::Failed(_) => return record_one_shot(&command, false),
             Load::Ready(sound) => sound,
         };
         let gains = gains(&self.listener, *gain, *position);
         let started = self.start(sound, gains, position.is_some(), false, *token);
         record_one_shot(&command, started.is_some());
+    }
+
+    /// Hold a one-shot until its sound decodes. Those fired meanwhile would
+    /// all start on one frame, so only the newest is kept.
+    fn wait(&mut self, command: AudioCommand) {
+        let AudioCommand::PlayOneShot { token, sound: wanted, .. } = &command;
+        if token.is_none() {
+            let older = self.waiting.iter().position(|waiting| {
+                let AudioCommand::PlayOneShot { token, sound, .. } = waiting;
+                token.is_none() && sound == wanted
+            });
+            if let Some(older) = older {
+                record_one_shot(&self.waiting.remove(older), false);
+            }
+        }
+        self.waiting.push(command);
     }
 
     fn reconcile_scene(&mut self, scene: &AudioScene) {
@@ -473,7 +562,7 @@ impl Player {
 
     fn flush(&mut self) {
         while let Some(command) = self.outbox.pop_front() {
-            if let Err(mpsc::TrySendError::Full(command)) = self.commands.try_send(command) {
+            if let Err(PushError::Full(command)) = self.commands.push(command) {
                 return self.outbox.push_front(command);
             }
         }
@@ -489,29 +578,16 @@ impl Player {
         }
         let ticket = self.next_id;
         self.next_id += 1;
-        let (cache, done, name) = (self.asset_cache.clone(), self.decoded.0.clone(), path.to_string());
-        let spawned = std::thread::Builder::new().name("functor-sound".to_string()).spawn(move || {
-            crate::jobs::lower_priority();
-            let began = Instant::now();
-            let reader = crate::storage::project_reader();
-            let sound = sound_bytes(&cache, reader.as_deref(), &name)
-                .and_then(|bytes| Sound::decode(bytes).map_err(|e| format!("'{name}': {e}")));
-            if let Ok(sound) = &sound {
-                let seconds = sound.frames() as f32 / RATE as f32;
-                log::info!("[audio] decoded '{name}' ({seconds:.2} s) in {:?}", began.elapsed());
-            }
-            let _ = done.send((name, ticket, sound));
-        });
-        let load = match spawned {
-            Ok(_) => Load::Decoding(ticket),
-            Err(e) => self.failed(path, &format!("decode thread: {e}")),
+        let load = match self.decodes.send((path.to_string(), ticket)) {
+            Ok(()) => Load::Decoding(ticket),
+            Err(_) => self.failed(path, &format!("'{path}': no decode thread")),
         };
         self.sounds.insert(path.to_string(), load.clone());
         load
     }
 
     fn land_decodes(&mut self) {
-        while let Ok((path, ticket, sound)) = self.decoded.1.try_recv() {
+        while let Ok((path, ticket, sound)) = self.decoded.try_recv() {
             if matches!(self.sounds.get(&path), Some(Load::Decoding(t)) if *t == ticket) {
                 let load = match sound {
                     Ok(sound) => Load::Ready(Arc::new(sound)),
@@ -531,24 +607,10 @@ impl Player {
     }
 }
 
-/// Left and right gains: `gain` alone in both, or panned and attenuated from
-/// a `position`.
-fn gains(listener: &Listener, gain: f32, position: Option<[f32; 3]>) -> [f32; 2] {
-    let (left, right) = match position {
-        None => (gain, gain),
-        Some(position) => {
-            let heard = listener.spatialize(position);
-            equal_power(heard.pan, gain * heard.gain)
-        }
-    };
-    // A NaN would never compare equal to the one last sent.
-    [left, right].map(|gain| if gain.is_finite() { gain } else { 0.0 })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{one_shot_counts, ONE_SHOTS_TEST_LOCK};
+    use crate::audio::{equal_power, one_shot_counts, ONE_SHOTS_TEST_LOCK};
 
     /// A 16-bit WAV of interleaved `samples`.
     fn wav(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
@@ -663,9 +725,12 @@ mod tests {
     fn voices_past_the_cap_drop() {
         let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (mut player, mut mixer, _) = playing(&[("a.wav", wav(&[0.001; 100], 1, RATE))]);
+        one_shots(&mut player, vec![AudioCommand::play_one_shot("a.wav".into())]);
+        settle(&mut player, None);
+        render(&mut mixer, 200);
+        player.finished();
         let before = one_shot_counts();
         one_shots(&mut player, vec![AudioCommand::play_one_shot("a.wav".into()); MAX_VOICES + 1]);
-        settle(&mut player, None);
         let after = one_shot_counts();
         assert_eq!(after.played, before.played + MAX_VOICES as u64);
         assert_eq!(after.dropped, before.dropped + 1);
@@ -677,6 +742,80 @@ mod tests {
     }
 
     #[test]
+    fn a_first_decode_keeps_the_newest_shot_and_every_play_then() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let near_by = wav(&[0.1; 1000], 1, RATE);
+        let (mut player, mut mixer, _) = playing(&[("a.wav", near_by.clone()), ("b.wav", near_by)]);
+        let before = one_shot_counts();
+        let then = |token| AudioCommand::play_one_shot_token(token, "a.wav".into());
+        // One frame's worth, so none can land in between.
+        one_shots(
+            &mut player,
+            vec![at("a.wav", -0.5), then(1), at("b.wav", 0.5), at("a.wav", -0.5), then(2), at("a.wav", 0.5)],
+        );
+        assert_eq!(one_shot_counts().dropped, before.dropped + 2);
+        assert_eq!(player.waiting.len(), 4);
+        settle(&mut player, None);
+        assert_eq!(one_shot_counts().played, before.played + 4);
+        // Both `playThen`s in each ear, then the newest `a` and `b` right.
+        let out = render(&mut mixer, 1000)[0];
+        assert!(near(out[0], 0.2) && near(out[1], 0.4), "{out:?}");
+        assert_eq!(player.finished(), vec![1, 2]);
+    }
+
+    #[test]
+    fn a_pause_drops_what_waited_but_not_play_then_nor_later_shots() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut player, mut mixer, _) = playing(&[("a.wav", wav(&[0.1; 1000], 1, RATE))]);
+        let play = || AudioCommand::play_one_shot("a.wav".into());
+        let before = one_shot_counts();
+        one_shots(&mut player, vec![play()]);
+        player.resumed(vec![play(), AudioCommand::play_one_shot_token(5, "a.wav".into())]);
+        assert_eq!(one_shot_counts().dropped, before.dropped + 2);
+        one_shots(&mut player, vec![play()]);
+        settle(&mut player, None);
+        assert_eq!(one_shot_counts().played, before.played + 2);
+        assert!(near(render(&mut mixer, 1000)[0][0], 0.2));
+        assert_eq!(player.finished(), vec![5]);
+    }
+
+    /// As on desktop, which counts it dropped and sends nothing.
+    #[test]
+    fn a_dropped_play_then_never_reports() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut player, mut mixer, _) = playing(&[("a.wav", wav(&[0.001; 100], 1, RATE))]);
+        let then = |token, sound: &str| AudioCommand::play_one_shot_token(token, sound.into());
+        let before = one_shot_counts();
+        // No file; then no device; then no voice.
+        one_shots(&mut player, vec![then(1, "no/such.wav"), then(2, "a.wav")]);
+        settle(&mut player, None);
+        player.output = false;
+        one_shots(&mut player, vec![then(3, "a.wav")]);
+        player.output = true;
+        one_shots(&mut player, (4..4 + MAX_VOICES as u64).map(|token| then(token, "a.wav")).collect());
+        assert_eq!(one_shot_counts().dropped, before.dropped + 3);
+        render(&mut mixer, 200);
+        let expected: Vec<u64> = [2].into_iter().chain(4..3 + MAX_VOICES as u64).collect();
+        let mut finished = player.finished();
+        finished.sort();
+        assert_eq!(finished, expected);
+    }
+
+    #[test]
+    fn a_decoder_panic_fails_the_sound() {
+        let caught = caught(|| panic!("bad file"));
+        assert_eq!(caught.unwrap_err(), "the decoder panicked");
+    }
+
+    #[test]
+    fn an_absurd_sample_rate_is_refused() {
+        for rate in [1, 3_999, 400_000] {
+            let error = Sound::decode("a.wav", wav(&[0.1; 100], 1, rate)).unwrap_err();
+            assert_eq!(error, format!("its sample rate is {rate} Hz"));
+        }
+    }
+
+    #[test]
     fn play_then_reports_its_token_once_the_sound_ends() {
         let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (mut player, mut mixer, _) = playing(&[("a.wav", wav(&[0.1; 1000], 1, RATE))]);
@@ -684,9 +823,10 @@ mod tests {
         settle(&mut player, None);
         render(&mut mixer, 999);
         assert!(player.finished().is_empty());
-        let out = render(&mut mixer, 10);
-        assert!(near(out[0][0], 0.1) && out[1] == [0.0; 2]);
+        // Exactly its last frame.
+        assert!(near(render(&mut mixer, 1)[0][0], 0.1));
         assert_eq!(player.finished(), vec![7]);
+        assert_eq!(render(&mut mixer, 1)[0], [0.0; 2]);
         assert!(player.finished().is_empty());
     }
 
@@ -792,7 +932,7 @@ mod tests {
             let n = rate / 2;
             let wave: Vec<f32> =
                 (0..n).map(|i| 0.5 * (i as f32 / rate as f32 * 100.0 * std::f32::consts::TAU).sin()).collect();
-            let sound = Sound::decode(wav(&wave, 1, rate)).unwrap();
+            let sound = Sound::decode("a.wav", wav(&wave, 1, rate)).unwrap();
             assert_eq!(sound.frames() as u32, RATE / 2, "{rate}");
             let rises = sound.samples.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
             assert!((49..=50).contains(&rises), "{rate}: {rises}");
@@ -806,7 +946,7 @@ mod tests {
         for (path, stereo) in
             [("shooting-range/shot.ogg", true), ("shooting-range/hit.ogg", false), ("lighting/gunshot.wav", false)]
         {
-            let sound = Sound::decode(std::fs::read(format!("{examples}{path}")).unwrap()).unwrap();
+            let sound = Sound::decode(path, std::fs::read(format!("{examples}{path}")).unwrap()).unwrap();
             assert_eq!(sound.stereo, stereo, "{path}");
             assert!(sound.frames() > RATE as usize / 20, "{path}: {}", sound.frames());
             assert!(sound.samples.iter().any(|s| s.abs() > 0.05), "{path} is silent");
