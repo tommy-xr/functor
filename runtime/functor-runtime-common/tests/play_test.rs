@@ -86,6 +86,29 @@ let invariant = (m) => m.shots >= 0.0 && m.shots < 2.0";
     assert_eq!((again.game, again.acts), (found.game, found.acts));
 }
 
+/// Only a step's change breaks this one: no model does by itself.
+#[test]
+fn a_change_between_two_steps_can_break_the_invariant() {
+    let source = "let init = { score: 0.0 }
+let input = (m, key, isDown) =>
+  if not isDown then m else
+  match key with
+  | Key.Space => { m with score: m.score + 1.0 }
+  | Key.R => init
+  | _ => m
+let tick = (m, dt, tts) => m
+let invariant = (before, after) => after.score >= before.score";
+    let found = find(source, 20).1.expect("found");
+    assert_eq!(
+        found.failure.kind,
+        Kind::Invariant("after.score >= before.score".to_string())
+    );
+    let keys: Vec<Input> = found.acts.iter().map(|a| a.input).collect();
+    assert_eq!(keys, [Input::Key(Key::Space), Input::Key(Key::R)]);
+    // `R` in the same step would undo the point before any step ended with it.
+    assert!(found.acts[1].at > found.acts[0].at, "{:?}", found.acts);
+}
+
 #[test]
 fn a_held_key_keeps_the_hold_it_needs() {
     let (_, found) = find(

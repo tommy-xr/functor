@@ -1917,6 +1917,12 @@ let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
                                             // a project load clears it; a branch
                                             // before its frame drops + re-arms it.
                                             // Test it too: `expect invariant(init)`
+                                            // Or `(before, after) => …`, for how a
+                                            // step may change the model: `before` is
+                                            // the model the last step ended with,
+                                            // `init` during the first. It must hold
+                                            // when nothing changes: test it with
+                                            // `expect invariant(init, init)`
 let pointingAt = (model) => Option.Some("panel:tasks")  // OPTIONAL; what the
                                             // user points at, by the game's name
                                             // for it (encode structure in the

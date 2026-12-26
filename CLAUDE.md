@@ -92,7 +92,8 @@ name (contract in the `functor-lang` skill; reference: `examples/hello/game.fun`
   interpolating prev→cur poses; 0 when paused/stepped/scripted/`--fixed-time`)
 - `physics = (model) => Physics.scene(...)`, `soundScape = (model) => AudioScene.create(...)`,
   `ui = (model) => …` — OPTIONAL hooks
-- `invariant = (model) => bool` — OPTIONAL contract, checked on each settled model (after an
+- `invariant = (model) => bool`, or `(before, after) => bool` where `before` is the model the last
+  step ended with (`init` during the first) — OPTIONAL contract, checked on each settled model (after an
   entry point's effects drain in `absorb`, and after the physics phase folds `update`); a violation
   reports once on entering the failing state and pauses the dev clock there (`PausedBy::Invariant`);
   a clock already pinned (paused, stepping, `--fixed-time`) records it without changing `paused_by`.
