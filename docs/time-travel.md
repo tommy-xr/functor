@@ -421,7 +421,7 @@ frame thread draws the loading screen: the game's `loading(progress, tts)`, or
 the engine's spinner. Progress is defs started over all defs, or a
 `Job.report` inside one, and the screen never shows it going back. The frame
 thread links the project itself, then adopts each value that crossed (a
-`Shareable`) and evaluates the rest (functions, mostly; a slow one warns). The
+`Shareable`) and evaluates the rest the program reaches (functions, mostly; a slow one warns). The
 loader keeps its last load, so the next reuses what it can. `loading` reads
 nothing (the checker says so, and a read falls back to the spinner): it draws
 before the values exist. A load that reads the physics world or UI slots at

@@ -38,7 +38,7 @@ use crate::reuse::{HostInput, Planner, Records, ReuseStats};
 use crate::span::Span;
 use crate::value::{canonicalize_map_entries, Closure, Env, MapKey, Value};
 use crate::RunError;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
@@ -881,23 +881,28 @@ impl Session {
     /// evaluating again (rules: [`crate::reuse`]). `types` is each def's
     /// checked type ([`crate::reuse::def_types`]). The session records what
     /// it evaluated, so pass it as `previous` next time; with `previous`
-    /// `None` (a cold start) every def evaluates.
+    /// `None` (a cold start) every def the program reaches evaluates.
     pub fn load_reusing(
         module: &Module,
         host: &mut dyn Host,
         previous: Option<&Session>,
         types: HashMap<String, String>,
     ) -> Result<(Session, ReuseStats), RunFailure> {
-        Session::load_watched(module, host, previous, types, None, &mut ())
+        let running = previous.and_then(Session::records).and_then(Records::reached);
+        Session::load_watched(module, host, previous, running, types, None, &mut ())
     }
 
     /// [`Session::load_reusing`] for the engine's load job: `watch` hears
     /// of each def as it evaluates and may stop the load ([`LOAD_STOPPED`]),
     /// and evaluation stops with [`CANCELLED`] soon after `stop` is set.
+    /// `running`: what the program this replaces reached
+    /// ([`Records::reached`]). A worker's `previous` may be a load that never
+    /// ran, so it only supplies values.
     pub fn load_watched(
         module: &Module,
         host: &mut dyn Host,
         previous: Option<&Session>,
+        running: Option<&HashSet<String>>,
         types: HashMap<String, String>,
         stop: Option<&AtomicBool>,
         watch: &mut dyn LoadWatch,
@@ -938,7 +943,7 @@ impl Session {
         }
         let units_pure = interp.brand_ops_complete
             && (calls.get() == 0 || probe_inputs.is_some_and(|inputs| inputs.is_empty()));
-        let mut planner = Planner::new(module, previous, types, units_pure, &mut *interp.host);
+        let mut planner = Planner::new(module, previous, running, types, units_pure, &mut *interp.host);
         let loaded = interp
             .eval_defs_reusing(module, &mut planner, &calls, watch)
             .and_then(|_| interp.settle_unit_operators(module));
@@ -960,8 +965,9 @@ impl Session {
 
     /// Load `module` from a load of the same module elsewhere (the engine's
     /// load job, on a worker): each def `values` holds is taken as is, and
-    /// the rest (functions, values that couldn't cross) evaluate here.
-    /// `records` are that load's, so the next reload reuses as it would have.
+    /// the rest that load reached (functions, values that couldn't cross)
+    /// evaluate here. `records` are that load's, so the next reload reuses as
+    /// it would have.
     pub fn load_adopting(
         module: &Module,
         host: &mut dyn Host,
@@ -985,7 +991,7 @@ impl Session {
         };
         let mut adopt = || -> Result<(), RunError> {
             interp.load_unit_operators(module)?;
-            for def in &module.defs {
+            for def in module.defs.iter().filter(|def| records.evaluates(def)) {
                 let value = match values.remove(&def.name) {
                     Some(value) => value,
                     None => interp.eval(&def.value, &Env::empty())?,
@@ -1355,6 +1361,9 @@ impl Interp<'_> {
     ) -> Result<(), RunError> {
         let total = module.defs.len();
         for (index, def) in module.defs.iter().enumerate() {
+            if !planner.records.evaluates(def) {
+                continue;
+            }
             let value = match planner.reuse(def) {
                 Some(value) => value,
                 None => {

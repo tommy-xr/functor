@@ -534,7 +534,7 @@ rules: release only, compare the **min** column.
   (thread-last: `x |> f(a)` == `f(a, x)`)).
   When a change touches the language or the prelude, update the skill in the same PR.
 - **`file = module`.** Every `.fun` in the entry's directory loads with the project — an
-  unreferenced (or stray scratch) sibling still parses, checks, and evaluates. Keep scratch `.fun`
+  unreferenced (or stray scratch) sibling still parses and checks. Keep scratch `.fun`
   files in their own directory, and don't leave a broken sibling next to a game.
 - **The engine prelude only exists under the host.** `Scene.*`/`Camera3D.*`/`Frame.*`/`Physics.*`
   etc. resolve only in runner-hosted Functor Lang (and tests via `functor_runtime_common::functor_lang_prelude`), NOT

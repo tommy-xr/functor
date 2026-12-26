@@ -867,7 +867,7 @@ impl FunctorLangEmbeddedGame {
         let compiled = compile(files, &self.role)?;
         let source = std::sync::Arc::new(crate::jobs::ProgramSource::new(files.to_vec()));
         let reader = self.recorder.job_reader();
-        let Some(job) = self.loader.start(source, reader) else {
+        let Some(job) = self.loader.start(source, reader, None) else {
             return self.load_project(files);
         };
         let sources = &compiled.project.sources;
@@ -924,7 +924,7 @@ impl FunctorLangEmbeddedGame {
     /// Run a reload that must evaluate `def` on the loader.
     fn begin_reload(&mut self, compiled: Compiled, files: Vec<(String, String)>, def: &str) -> Result<String, String> {
         let source = std::sync::Arc::new(crate::jobs::ProgramSource::new(files.clone()));
-        let Some(job) = self.loader.start(source, self.recorder.job_reader()) else {
+        let Some(job) = self.loader.start(source, self.recorder.job_reader(), Some(&self.session)) else {
             let started = now_ms();
             let loaded = evaluate_now(compiled, Some(&self.session), &mut self.costs)?;
             return Ok(self.install_reload(files, loaded, started, ""));
@@ -2313,7 +2313,7 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
 ";
         let files = |speed: f64| {
             vec![
-                ("game.fun".to_string(), format!("{BOOT}\nlet speed = {speed:?}\nlet size = Level.size\n")),
+                ("game.fun".to_string(), format!("{BOOT}\nlet speed = {speed:?}\nlet size = Level.size\nlet cast = Level.probe\n")),
                 ("level.fun".to_string(), LEVEL.to_string()),
             ]
         };
@@ -2328,7 +2328,7 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         let (data, probe) = (global(&game, "Level.data"), global(&game, "Level.probe"));
 
         let status = game.reload_project(&files(2.0)).expect("reloads");
-        assert!(status.contains("reused 4 of 6 bindings"), "{status}");
+        assert!(status.contains("reused 4 of 7 bindings"), "{status}");
         assert!(same(&data, &global(&game, "Level.data")), "an unchanged read is kept");
         assert!(!same(&probe, &global(&game, "Level.probe")), "a live read never is");
 

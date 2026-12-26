@@ -759,7 +759,7 @@ impl FunctorLangGame {
         let render = |span: functor_lang::Span, message: &str| project.sources.render(span.start, message);
         let view = functor_runtime_common::loading::LoadingView::of_game(&project.module, names.loading, render);
         let mut screen = functor_runtime_common::loading::LoadScreen::new(view);
-        let job = self.loader.start(source, reader);
+        let job = self.loader.start(source, reader, None);
         if job.is_none() {
             screen.fail("the loader thread couldn't start".to_string());
         }
@@ -949,7 +949,7 @@ impl FunctorLangGame {
             Attempt::Heavy { project, names, def } => (project, names, def),
         };
         let source = std::sync::Arc::new(functor_runtime_common::jobs::ProgramSource::of(&project.sources));
-        let Some(job) = self.loader.start(source, self.recorder.job_reader()) else {
+        let Some(job) = self.loader.start(source, self.recorder.job_reader(), Some(&self.session)) else {
             return self.finish_now(&path, project, true).map(|l| Reloaded::Now(Box::new(l)));
         };
         let status = format!(
@@ -2814,7 +2814,8 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
     static READER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// A reload that must evaluate a file reader runs on the loader while
-    /// the program plays; it lands with the model kept.
+    /// the program plays; it lands with the model kept, and a function in
+    /// that model still reads its values once the program stops naming it.
     #[test]
     fn a_data_reload_runs_off_the_frame_while_the_program_plays() {
         let dir = std::env::temp_dir().join(format!("functor-lang-game-test-{}-bg-reload", std::process::id()));
@@ -2824,15 +2825,16 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         std::fs::write(dir.join("data.bin"), [1u8, 2, 3]).expect("data");
         let _reader = READER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         functor_runtime_common::storage::set_project_reader(Some(std::sync::Arc::new(DirReader(dir.clone()))));
-        std::fs::write(
-            &entry,
-            "let size = Bytes.length(File.bytes(Path.of(\"data.bin\")))\n\
-             let init = { size: 0.0, frames: 0.0 }\n\
-             let tick = (m, dt, tts) => { size: size, frames: m.frames + 1.0 }\n\
-             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 2.0, -6.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
-        )
-        .expect("write entry");
-        let mut game = FunctorLangGame::create_loading_for_role(entry.to_str().expect("utf-8"), EntryRole::Prefix(String::new()));
+        std::fs::write(dir.join("ai.fun"), "let speed = 41.0\nlet chase = (x) => x + speed\nlet flee = (x) => 0.0 - x\n")
+            .expect("write ai");
+        let source = "let size = Bytes.length(File.bytes(Path.of(\"data.bin\")))\n\
+             let init = { act: Ai.chase, went: 0.0, size: 0.0, frames: 0.0 }\n\
+             let tick = (m, dt, tts) => { m with went: m.act(size), size: size, frames: m.frames + 1.0 }\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 2.0, -6.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        std::fs::write(&entry, source).expect("write entry");
+        // Loaded here, so the loader has never seen what this program reached.
+        let mut game = FunctorLangGame::create(entry.to_str().expect("utf-8"));
+        game.background = true;
         let mut frame = 0;
         let mut step = |game: &mut FunctorLangGame| {
             frame += 1;
@@ -2841,12 +2843,9 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
             game.tick(time);
             std::thread::sleep(std::time::Duration::from_millis(2));
         };
-        while let Some(screen) = game.boot_screen() {
-            assert!(screen.failed().is_none(), "{:?}", screen.failed());
-            step(&mut game);
-        }
         step(&mut game);
         assert!(game.state_debug().contains("size: 3"), "{}", game.state_debug());
+        std::fs::write(&entry, source.replace("Ai.chase", "Ai.flee")).expect("edit entry");
         std::fs::write(dir.join("data.bin"), [1u8; 5]).expect("edit data");
         let mut ticked_while_reloading = false;
         for _ in 0..20_000 {
@@ -2861,6 +2860,7 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         assert!(ticked_while_reloading, "the reload ran on the loader");
         let model = game.state_debug();
         assert!(model.contains("size: 5"), "{model}");
+        assert!(model.contains("went: 46"), "the model's function runs: {model}");
         assert!(!model.contains("frames: 1,") && !model.contains("frames: 0"), "the model was kept: {model}");
         functor_runtime_common::storage::set_project_reader(None);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3007,7 +3007,7 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         let mut game = FunctorLangGame::create(entry.to_str().expect("utf-8 path"));
 
         // Push an entry variant distinguishable from the disk one.
-        let pushed = format!("{BASE}let probe = 2.0\n");
+        let pushed = format!("{BASE}let probe = 2.0\nlet k = Tuning.k\n");
         game.reload_source(&pushed).expect("push should load");
         assert_eq!(
             game.session.global("probe").expect("probe").to_string(),

@@ -26,6 +26,8 @@ struct TestHost {
     live_calls: usize,
     reads: Vec<HostInput>,
     volatile: bool,
+    /// Inputs a load checked again.
+    checked: Vec<String>,
 }
 
 struct Opaque;
@@ -83,6 +85,7 @@ impl Host for TestHost {
     }
 
     fn inputs_current(&mut self, inputs: &[HostInput]) -> bool {
+        self.checked.extend(inputs.iter().map(|input| input.key.clone()));
         inputs
             .iter()
             .all(|input| identity(self.files.get(&input.key)) == input.identity)
@@ -216,7 +219,7 @@ fn a_moved_definition_that_keeps_its_code_is_reused() {
 #[test]
 fn a_changed_input_file_evaluates_its_readers_only() {
     let level = "let a = T.slow(Text.length(T.read(\"a.txt\")))\nlet b = T.slow(Text.length(T.read(\"b.txt\")))\n";
-    let files = [("game.fun", "let x = 1.0\n"), ("level.fun", level)];
+    let files = [("game.fun", "let sum = () => Level.a + Level.b\n"), ("level.fun", level)];
     let mut host = TestHost::default();
     host.files.insert("a.txt".into(), "aaa".into());
     host.files.insert("b.txt".into(), "bb".into());
@@ -229,7 +232,7 @@ fn a_changed_input_file_evaluates_its_readers_only() {
     assert_eq!(num(&second, "Level.a"), 10.0);
     assert_eq!(num(&second, "Level.b"), 4.0);
     // A file that appears counts as a change too.
-    let reader = [("game.fun", "let x = 1.0\n"), ("level.fun", "let c = T.read(\"c.txt\")\n")];
+    let reader = [("game.fun", "let text = () => Level.c\n"), ("level.fun", "let c = T.read(\"c.txt\")\n")];
     let (third, _) = load(&reader, &mut host, Some(&second));
     host.files.insert("c.txt".into(), "new".into());
     let (fourth, _) = load(&reader, &mut host, Some(&third));
@@ -359,4 +362,108 @@ unit aa (==) = (x, y) => true\nunit bb (==) = (x, y) => false\nlet result = A(1.
         reloaded.global("result").map(|v| v.to_string()),
         cold.global("result").map(|v| v.to_string())
     );
+}
+
+/// A game that reads `Level`; `LevelTests` checks it, and nothing reads that.
+fn tested(scale: &str) -> String {
+    format!("let init = Level.width * {scale}\nlet tick = (m, dt, tts) => m + 1.0\n")
+}
+
+#[test]
+fn values_the_entry_cannot_reach_are_not_evaluated() {
+    let mut host = TestHost::default();
+    let level = "let width = 4.0\nlet spare = T.live()\n";
+    let tests = "let fixture = T.live() + Level.width\nlet doubled = () => fixture * 2.0\nexpect fixture > 0.0\n";
+    let game = tested("1.0");
+    let (session, stats) = load(&[("game.fun", &game), ("level.fun", level), ("levelTests.fun", tests)], &mut host, None);
+    assert_eq!(num(&session, "init"), 4.0);
+    assert_eq!(host.live_calls, 0);
+    assert_eq!(all(&stats), (0, 2), "init and Level.width");
+    assert!(session.global("Level.spare").is_none());
+    assert!(session.global("LevelTests.fixture").is_none());
+    assert!(session.global("LevelTests.doubled").is_some(), "functions stay");
+
+    // An edit that starts reading one evaluates it.
+    let game = tested("Level.spare");
+    let (session, _) = load(&[("game.fun", &game), ("level.fun", level), ("levelTests.fun", tests)], &mut host, Some(&session));
+    assert_eq!(host.live_calls, 1);
+    assert_eq!(num(&session, "Level.spare"), 1.0);
+
+    // And adopting that load elsewhere leaves the same ones out.
+    let sources = [("game.fun", &*game), ("level.fun", level), ("levelTests.fun", tests)];
+    let sources = sources.iter().map(|(path, src)| (PathBuf::from(path), src.to_string())).collect();
+    let project = load_sources_with_bundled_modules(sources, &[BundledModule::interface("T", T)]).ok().unwrap();
+    let records = session.records().unwrap().clone();
+    let adopted = Session::load_adopting(&project.module, &mut host, HashMap::new(), records).ok().unwrap();
+    assert_eq!(host.live_calls, 2, "Level.spare alone");
+    assert!(adopted.global("LevelTests.fixture").is_none());
+}
+
+#[test]
+fn a_value_behind_a_function_the_entry_calls_is_evaluated() {
+    let mut host = TestHost::default();
+    let level = "let table = T.live()\nlet at = (k) => table + k\n";
+    let game = "let init = 0.0\nlet tick = (m, dt, tts) => Level.at(m)\n";
+    let (session, _) = load(&[("game.fun", game), ("level.fun", level)], &mut host, None);
+    assert_eq!(num(&session, "Level.table"), 1.0);
+}
+
+#[test]
+fn a_reload_keeps_evaluating_what_the_program_reached() {
+    let mut host = TestHost::default();
+    let ai = "let speed = T.live()\nlet chase = (x) => x + speed\nlet flee = (x) => 0.0 - x\n";
+    let game = |act: &str| format!("let init = Ai.{act}\nlet tick = (m, dt, tts) => m\n");
+    let (first, _) = load(&[("game.fun", &game("chase")), ("ai.fun", ai)], &mut host, None);
+
+    // The model may still hold `Ai.chase`, which reads `Ai.speed`.
+    let edited = game("flee");
+    let (second, _) = load(&[("game.fun", &edited), ("ai.fun", ai)], &mut host, Some(&first));
+    assert!(second.global("Ai.speed").is_some());
+
+    // Even after an edit that deletes both, and one that brings back `speed`.
+    let (gone, _) = load(&[("game.fun", &edited), ("ai.fun", "let flee = (x) => 0.0 - x\n")], &mut host, Some(&second));
+    assert!(gone.global("Ai.speed").is_none());
+    let back = "let speed = T.live()\nlet flee = (x) => 0.0 - x\n";
+    let (back, _) = load(&[("game.fun", &edited), ("ai.fun", back)], &mut host, Some(&gone));
+    assert!(back.global("Ai.speed").is_some());
+
+    // A program that never named `chase` skips it.
+    let (fresh, _) = load(&[("game.fun", &edited), ("ai.fun", ai)], &mut host, None);
+    assert!(fresh.global("Ai.speed").is_none());
+}
+
+#[test]
+fn a_siblings_config_is_evaluated_though_nothing_names_it() {
+    let mut host = TestHost::default();
+    let adapter = "let rate = 80.0\nlet config = rate\nlet spare = 1.0\n";
+    let (session, _) = load(&[("game.fun", "let init = 0.0\n"), ("adapter.fun", adapter)], &mut host, None);
+    assert_eq!(num(&session, "Adapter.config"), 80.0);
+    assert!(session.global("Adapter.spare").is_none());
+
+    // Another role's entry (it has its own `init`) supplies nothing here.
+    let server = "let init = 0.0\nlet config = T.live()\n";
+    let (session, _) = load(&[("game.fun", "let init = 0.0\n"), ("server.fun", server)], &mut host, None);
+    assert!(session.global("Server.config").is_none());
+    assert_eq!(host.live_calls, 0);
+}
+
+#[test]
+fn a_file_only_a_rejected_load_read_is_not_checked_again() {
+    let mut host = TestHost::default();
+    let data = "let level = T.read(\"level\")\nlet spare = T.read(\"spare\")\n";
+    let reads = |name: &str| format!("let init = Data.{name}\n");
+    let (running, _) = load(&[("game.fun", &reads("level")), ("data.fun", data)], &mut host, None);
+    // A loader's last load, never installed: it read `spare`.
+    let (rejected, _) = load(&[("game.fun", &reads("spare")), ("data.fun", data)], &mut host, None);
+
+    let sources = [("game.fun", reads("level")), ("data.fun", data.to_string())];
+    let sources = sources.into_iter().map(|(path, src)| (PathBuf::from(path), src)).collect();
+    let project = load_sources_with_bundled_modules(sources, &[BundledModule::interface("T", T)]).ok().unwrap();
+    let types = def_types(&project.module, &project.check_with_types().1);
+    let reached = running.records().unwrap().reached();
+    host.checked.clear();
+    let (session, _) =
+        Session::load_watched(&project.module, &mut host, Some(&rejected), reached, types, None, &mut ()).ok().unwrap();
+    assert!(session.global("Data.spare").is_none());
+    assert!(host.checked.is_empty(), "{:?}", host.checked);
 }

@@ -218,9 +218,11 @@ multiple returns.
 module, named by its filename stem with the first letter capitalized
 (`utils.fun` → `Utils`); the entry file (functor.json `entry`, default
 `game.fun`; the file you hand the CLI) is the program root. Loading is
-EAGER and whole-program: ALL sibling `.fun` files load, check, and
-evaluate together — an unreferenced (or broken, or stray scratch) sibling
-still counts. File stems must be identifiers (`pure_pipeline.fun`, not
+EAGER and whole-program: ALL sibling `.fun` files load and check
+together — an unreferenced (or broken, or stray scratch) sibling still
+counts. A running game evaluates only the top-level values its entry file
+reaches, so a test module's fixtures cost it nothing (`functor test`
+evaluates them all). File stems must be identifiers (`pure_pipeline.fun`, not
 `pure-pipeline.fun`). A non-identifier stem is NOT a load error — the file
 is **skipped with a warning** (`[functor-lang] ignoring pure-pipeline.fun —
 its file stem is not a valid module identifier (editor temp file?); rename
