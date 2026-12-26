@@ -412,9 +412,14 @@ expect forall (speed in Gen.float(0.0, 12.0), side in [-1.0, 1.0]) =>
     == 0.0 - side * speed
 expect invariant(init, init)
 expect not invariant({ init with lives: 2.0 }, init)
+expect not invariant({ init with score: 100.0 }, init)
 expect (
   let over = { init with phase: GameOver, lives: 0.0 } in
   invariant(over, launchOrRestart(over)) && not invariant(over, { over with lives: 1.0 })
+)
+expect (
+  let won = { init with phase: Won, bricks: [], score: 4000.0 } in
+  invariant(won, launchOrRestart(won))
 )
 // One frame from a sampled in-play ball and paddle keeps the contract.
 expect forall (x in Gen.float(ballRadius - courtEdge, courtEdge - ballRadius),

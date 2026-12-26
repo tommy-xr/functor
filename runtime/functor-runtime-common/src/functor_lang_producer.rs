@@ -2407,11 +2407,11 @@ impl FrameCtx<'_> {
         }
         // Observation only: a `Debug.log` in the hook already printed live.
         let _mute = functor_lang::suppress_trace();
-        let held = self.session.global(self.names.invariant).map(|_| {
+        let held = self.session.global(self.names.invariant).map(|hook| {
             // By itself (`before` too): input or a replay can part the live model
             // from the frame shown, a difference no step made.
-            let mut args = self.invariant_args();
-            args[0] = self.model.clone();
+            let takes = if let Value::Closure(c) = &hook { c.params.len() } else { 1 };
+            let args = vec![self.model.clone(); takes];
             self.session.call(self.names.invariant, args, &mut FunctorHost)
         });
         self.reporter.hold_invariant(match held {

@@ -2411,13 +2411,14 @@ else Option.None\n"
     }
 
     /// The first step after a reload is compared with the last one before it,
-    /// whether the reload keeps the history or (a closure in the model)
-    /// restarts it.
+    /// if the reload keeps the history. If it restarts it (a closure in the
+    /// model), with the live model, input since that step included.
     #[test]
     fn a_two_model_invariant_compares_across_a_reload() {
-        for init in ["{ n: 0.0 }", "{ n: 0.0, f: (x) => x }"] {
+        for (init, sides) in [("{ n: 0.0 }", "5.5 <= 1"), ("{ n: 0.0, f: (x) => x }", "5 <= 1")] {
             let source = format!(
                 "let init = {init}\n\
+                 let input = (m, key, isDown) => {{ m with n: m.n + 0.5 }}\n\
                  let tick = (m, dt, tts) => {{ m with n: m.n + 1.0 }}\n\
                  let invariant = (before, after) => after.n - before.n <= 1.0\n\
                  let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
@@ -2426,12 +2427,13 @@ else Option.None\n"
             let mut game = embedded(&source);
             game.tick(frame_time(0.016, 0.016));
             game.tick(frame_time(0.032, 0.016));
+            game.key_event(crate::Key::Space as i32, true); // 2 → 2.5
             game.reload_source(&source.replace("m.n + 1.0", "m.n + 5.0")).expect("reloads");
             assert_eq!(game.invariant_failures(), 0, "{init}: a reload is not a step");
-            game.tick(frame_time(0.048, 0.016)); // 2 → 7
+            game.tick(frame_time(0.048, 0.016)); // 2.5 → 7.5
             assert_eq!(game.invariant_failures(), 1, "{init}");
             let (_, compared) = game.invariant_condition().expect("the failed condition");
-            assert_eq!(compared.as_deref(), Some("5 <= 1"), "{init}");
+            assert_eq!(compared.as_deref(), Some(sides), "{init}");
         }
     }
 
