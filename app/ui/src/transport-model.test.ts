@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createTimelineState, deriveTimelineView, editPeeks, follow, followMarks, keyAction, pausedLabel, reduceTimeline } from "./transport-model.ts";
+import { agoLabel, createTimelineState, deriveTimelineView, editPeeks, follow, followMarks, keyAction, markerGap, pausedLabel, reduceTimeline } from "./transport-model.ts";
 import type { Transport } from "./generated/protocol";
 
 const at = (frame: number, over: Partial<Transport> = {}): Transport => ({
@@ -122,4 +122,14 @@ test("an edit landing while paused with the switch off is peeked at", () => {
   assert.equal(editPeeks(1, { ...paused, paused: false }), false, "playing shows it");
   assert.equal(editPeeks(1, { ...paused, extrapolate: true }), false, "already shown");
   assert.equal(editPeeks(5, at(0, { paused: true })), false, "a new session restarts the count");
+});
+
+test("how long ago the shown frame was", () => {
+  assert.deepEqual([0, 1, 90, 600].map(agoLabel), ["Now", "0.1 s ago", "1.5 s ago", "10.0 s ago"]);
+});
+
+test("a mark's click area stops at its nearest neighbour", () => {
+  const marks = [{ unit: 0.2 }, { unit: 0.25 }, { unit: 0.25 }, { unit: 0.9 }];
+  assert.deepEqual(marks.map((_, i) => Number(markerGap(marks, i).toFixed(2))), [0.05, 0.05, 0.05, 0.65]);
+  assert.equal(markerGap([{ unit: 0.5 }], 0), 1);
 });

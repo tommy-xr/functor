@@ -90,7 +90,7 @@
       // `Debug.log` routes to console.log INSIDE this iframe (see the web
       // runtime's trace sink) — invisible unless devtools are open on the
       // frame. Installed before the wasm loads so boot-time logs are caught.
-      // SAME-ORIGIN parents only (the sandbox/IDE): unlike the inbound
+      // SAME-ORIGIN parents only (the sandbox): unlike the inbound
       // protocol, this channel carries game-visible data outward, and a
       // third-party page framing the player must not receive it — so the
       // guard, and location.origin (never "*") as the target.
@@ -149,6 +149,7 @@
         functor_lang_is_running,
         functor_lang_scene_frame,
         functor_lang_inspector_trace,
+        functor_lang_pick_source,
         functor_lang_inspector_trace_gen,
         functor_lang_set_source,
         functor_lang_set_project,
@@ -201,8 +202,8 @@
       const requestedFiles = params
         .getAll("file")
         .filter((path) => path && !path.startsWith("/") && !path.includes(":"));
-      // ?project=inline: the HOSTING page owns the whole file set (the sandbox
-      // and the IDE) and delivers it by postMessage — nothing is fetched. The
+      // ?project=inline: the HOSTING page owns the whole file set (the
+      // sandbox) and delivers it by postMessage — nothing is fetched. The
       // boot is deferred until the first `functor-lang-set-project` arrives (see the
       // bottom of this script), so no game path is set here.
       const inlineProject = params.get("project") === "inline";
@@ -728,13 +729,13 @@
         });
       };
 
-      // The live-edit seam: the hosting page (the sandbox / the IDE) posts
+      // The live-edit seam: the hosting page (the sandbox) posts
       // .fun source (`functor-lang-set-source`, the VSCode preview panel) or a
-      // whole file set (`functor-lang-set-project`, the site's sandbox and IDE)
+      // whole file set (`functor-lang-set-project`, the site's sandbox)
       // and the runtime hot-swaps it,
       // model preserved. ONE listener, installed synchronously below, so no
       // push is lost in the async init() → producer-ready window (a
-      // fast-typing IDE pushes exactly there); pushes that arrive before the
+      // fast typist pushes exactly there); pushes that arrive before the
       // producer runs are queued and replayed once it does. Pushes are
       // accepted only from the HOSTING frame; replies go to the sender.
       //
@@ -774,6 +775,8 @@
       const pushQueue = [];
       const netQueue = []; // embedder net events that arrived before the producer
       let booted = false; // inline: has the first valid project kicked off boot()?
+      let bootId; // inline: that project's push id
+      let bootFailed = false; // inline: that project didn't load, so nothing is running
       let wasmReady = false;
 
       window.addEventListener("message", (event) => {
@@ -819,12 +822,20 @@
             return;
           }
           booted = true;
+          bootId = typeof data.id === "number" ? data.id : undefined;
           window.__functorLangProjectSources = data.files;
           // Only to satisfy run_async's entry guard; the sources come from
           // __functorLangProjectSources above, so this path is never fetched.
           window.__functorLangGamePath = String(data.files[0].path);
           boot();
           return; // the initial project IS the boot, not a hot-swap push
+        }
+
+        // There is no program to hot-swap into: start over. The fresh page
+        // announces itself and the host sends it the latest files.
+        if (bootFailed) {
+          window.location.reload();
+          return;
         }
 
         // Producer already up → apply now; else queue for replay after it boots.
@@ -837,6 +848,19 @@
       // producer), then replay anything queued during that window.
       const announceWhenReady = () => {
         if (!functor_lang_is_running()) {
+          // The runtime reports a program that didn't load only in its error
+          // panel. Tell the host, whose status would otherwise stay "loading…".
+          const panel = inlineProject && document.getElementById("functor-lang-error");
+          if (panel) {
+            bootFailed = true;
+            // Edited since: that program isn't the one to report on.
+            if (pushQueue.length) {
+              window.location.reload();
+              return;
+            }
+            postResult(bootId, false, panel.textContent.split("\n\n").slice(1).join("\n\n"));
+            return;
+          }
           setTimeout(announceWhenReady, 50);
           return;
         }
@@ -882,12 +906,25 @@
         // part of the frame's visual output); paused clocks drop its
         // interactions runtime-side.
         setupWebview();
+        // For a same-origin host (the sandbox): what a click at this page's
+        // `clientX`/`clientY` is on, and the .fun code that drew it.
+        window.__pick = (clientX, clientY) => {
+          const canvas = document.getElementById("canvas");
+          const { left, top, width, height } = canvas.getBoundingClientRect();
+          // In buffer pixels: under ?fixed-time a resize stretches the picture.
+          return JSON.parse(functor_lang_pick_source(
+            (clientX - left) * canvas.width / width,
+            (clientY - top) * canvas.height / height,
+            canvas.width,
+            canvas.height
+          ));
+        };
         setupInspectorRelay();
         announceWhenReady();
         warnMissingMouseCapture();
       });
 
-      // Relay the paused-inspector trace to the embedding sandbox/IDE page
+      // Relay the paused-inspector trace to the embedding sandbox page
       // (live values in the editor). The runtime bumps a generation counter
       // only when the trace CONTENT changes (pause, paused-frame change);
       // poll it once per frame and post the doc on change. Same-origin

@@ -6,7 +6,7 @@ import type { AgentSwitch, AppState, Harness, Item, JsonValue, SessionStatus, Ta
 export const STATUS_WORDS: Record<TaskStatus["kind"], string> = {
   queued: "Queued",
   in_progress: "In progress",
-  waiting_on_you: "Waiting on you",
+  waiting_on_you: "Waiting for you",
   ready_for_review: "Ready for review",
   done: "Done",
   failed: "Failed",
@@ -289,4 +289,9 @@ export function atBottom(el: { scrollTop: number; scrollHeight: number; clientHe
 /** The chat's line for the agent's project switch (D42): where it went, and the task that asked, to undo it to. */
 export function switchLine(sw: AgentSwitch | null): { to: string; task: string } | null {
   return sw && { to: sw.to, task: sw.title || "Untitled task" };
+}
+
+/** `draft` with `text` added as its own word, ready to type on. */
+export function withMention(draft: string, text: string): string {
+  return `${draft}${draft === "" || /\s$/.test(draft) ? "" : " "}${text} `;
 }

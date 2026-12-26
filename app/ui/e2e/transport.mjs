@@ -5,7 +5,7 @@
 // of examples/breakout (it has an `input` hook). FUNCTOR_APP_GPU=1 adds a hidden session
 // on examples/primitives: the picture holds still while paused, changes on a
 // step, and a seek back shows the earlier picture again; and one on a weak-jump
-// platformer: Extrapolate draws its path, and an edit landing while paused
+// platformer: Look ahead draws its path, and an edit landing while paused
 // peeks at the new one, whose arc over the gap is new. First, against a fake
 // `functor` whose clock the test pauses as an agent and as the user would:
 // the bar and the agent's card say who paused it (D48).
@@ -17,10 +17,11 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
 import {
-  clock,
-  difference,
   FUNCTOR,
   ROOT,
+  clock,
+  difference,
+  fromView,
   requireBuilt,
   shot,
   startServer,
@@ -133,7 +134,7 @@ async function noGpu(browser) {
     const now = () => clock(debugUrl);
 
     // Without frames there is no path to draw.
-    await expect(bar.getByRole("button", { name: /^Extrapolate/ })).toBeDisabled();
+    await expect(bar.getByRole("button", { name: "Look ahead" })).toBeDisabled();
     // Playing: the playhead follows the session's frame.
     await expect(bar.getByRole("button", { name: "Pause" })).toBeVisible();
     const first = await shown(bar);
@@ -174,6 +175,8 @@ async function noGpu(browser) {
     expect(state.frame).toBeLessThan(head * 0.5);
     expect(state.paused).toBe(true);
     expect(state.recorded.newest, "the future is kept").toBe(head);
+    await expect(bar.getByTestId("transport-clock")).toHaveText(/^\d+\.\d s ago$/);
+    await shot(page, "transport-back");
     // A click on the rail seeks there too.
     const rail = await bar.locator(".transport-rail").boundingBox();
     await page.mouse.click(rail.x + rail.width * 0.75, rail.y + rail.height / 2);
@@ -216,7 +219,7 @@ async function noGpu(browser) {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Mini: the same bar, compact (no frame count), still driving the session.
-    await page.locator(".pane-bar").getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Mini" }).click();
+    await fromView(page, "Mini");
     const mini = page.getByTestId("mini");
     const compact = mini.getByRole("group", { name: "Transport" });
     await expect(compact).toBeVisible();
@@ -264,8 +267,12 @@ async function marks(browser) {
     await page.keyboard.press("Meta+Escape");
     const key = bar.getByRole("button", { name: /^frame \d+, A down/ });
     await expect(key).toHaveCount(1, { timeout: 10_000 });
+    // Paused, as a running clock slides the marks out from under the pointer.
+    await bar.getByRole("button", { name: "Pause" }).click();
+    await expect(bar.getByRole("button", { name: "Play" })).toBeVisible();
     await key.hover();
-    await expect(bar.getByRole("status")).toHaveText(/^frame \d+ · A down/);
+    await expect(bar.locator(".transport-detail")).toHaveText(/^frame \d+ · A down/);
+    await bar.getByRole("button", { name: "Play" }).click();
 
     // The agent edits a file: the session reloads, a mark says so, and the
     // recorded history carries on.
@@ -277,8 +284,10 @@ async function marks(browser) {
     expect(after.program_revision).toBe(before.program_revision + 1);
     expect(after.recorded.oldest).toBe(before.recorded.oldest);
     await expect(key).toHaveCount(1);
+    await bar.getByRole("button", { name: "Pause" }).click();
+    await expect(bar.getByRole("button", { name: "Play" })).toBeVisible();
     await reload.hover();
-    await expect(bar.getByRole("status")).toHaveText(/^frame \d+ · hot reload/);
+    await expect(bar.locator(".transport-detail")).toHaveText(/^frame \d+ · hot reload/);
     await shot(page, "transport-marks");
     // A click on a mark seeks to it.
     const at = Number((await reload.getAttribute("aria-label")).match(/^frame (\d+)/)[1]);
@@ -325,9 +334,17 @@ async function gpu(browser) {
     await expect.poll(async () => (await now()).paused).toBe(true);
     // Off the button, whose tip would show over the picture.
     await page.mouse.move(0, 0);
-    await page.waitForTimeout(300);
     const frame = (await now()).frame;
-    const pausedShot = await img.screenshot();
+    // The last pictures before the pause arrive after it, later on a busy
+    // machine: wait for a second without a change.
+    let pausedShot = await img.screenshot();
+    for (let same = 0, tries = 0; same < 5; tries++) {
+      expect(tries, "the picture settles once paused").toBeLessThan(50);
+      await page.waitForTimeout(200);
+      const next = await img.screenshot();
+      same = (await difference(page, pausedShot, next)) < 0.02 ? same + 1 : 0;
+      pausedShot = next;
+    }
     await page.waitForTimeout(400);
     expect(await difference(page, pausedShot, await img.screenshot()), "still while paused").toBeLessThan(0.25);
     await still();
@@ -340,8 +357,7 @@ async function gpu(browser) {
       await expect.poll(async () => (await now()).frame).toBe(frame + i + 1);
       if (i % 4 === 3) await still();
     }
-    await page.waitForTimeout(300);
-    expect(await difference(page, pausedShot, await img.screenshot()), "a step moves it").toBeGreaterThan(0.25);
+    await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "a step moves it" }).toBeGreaterThan(0.25);
 
     // Dragged back, then to the window's end (where it froze at the pause):
     // that earlier frame's picture again, with the steps after it kept.
@@ -352,8 +368,8 @@ async function gpu(browser) {
     await page.keyboard.press("End");
     await expect.poll(async () => (await now()).frame).toBe(frame);
     expect((await now()).recorded.newest).toBe(frame + 12);
-    await page.waitForTimeout(400);
-    expect(await difference(page, pausedShot, await img.screenshot()), "the earlier picture").toBeLessThan(0.5);
+    // The picture follows the clock, later on a busy machine.
+    await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "the earlier picture" }).toBeLessThan(0.5);
     await still();
 
     // Resumed, it moves on.
@@ -382,7 +398,7 @@ async function until(debugUrl, test) {
 }
 
 /**
- * Extrapolate (D38) on examples/platformer with the jump weakened to 8.0:
+ * Look ahead (D38) on examples/platformer with the jump weakened to 8.0:
  * paused before a recorded run and jump, the switch draws the path that falls
  * into the gap; an edit to 16.0 landing while paused peeks at the arc that
  * clears it, then the view goes back to the switch (off). The arc's region,
@@ -409,7 +425,7 @@ async function extrapolate(browser) {
   try {
     const { bar, debugUrl } = await begin(page, app, server);
     await expect(img).toBeVisible({ timeout: 60_000 });
-    const button = bar.getByRole("button", { name: /^Extrapolate/ });
+    const button = bar.getByRole("button", { name: "Look ahead" });
     // Run right and jump short of the left edge (x = -3): it falls in.
     await page.waitForTimeout(300);
     await view.click();
@@ -430,7 +446,11 @@ async function extrapolate(browser) {
     await bar.getByRole("slider", { name: "Selected frame" }).focus();
     await page.keyboard.press("Home");
     await until(debugUrl, (s) => s.clock.paused && s.frame === s.clock.recorded.oldest && s.model.x === -6);
-    const settle = () => page.waitForTimeout(1000);
+    // Off the button, whose tip would show over the picture.
+    const settle = async () => {
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(1000);
+    };
     await settle();
     const plain = await img.screenshot();
     // Above the gap (x in [-3, 3], y in [1.6, 4.4] of the 24 × 13.5 view):
@@ -446,6 +466,15 @@ async function extrapolate(browser) {
     const drawn = await difference(page, plain, weak);
     const weakArc = await difference(page, plain, weak, arc);
     await shot(page, "extrapolate-weak");
+    // With APP_UI_SHOTS, the window on both sides of the knob, then back.
+    if (shots) {
+      const box = await bar.locator(".transport-rail").boundingBox();
+      await page.mouse.click(box.x + box.width * 0.5, box.y + box.height / 2);
+      await settle();
+      await shot(page, "extrapolate-middle");
+      await bar.getByRole("slider", { name: "Selected frame" }).press("Home");
+      await until(debugUrl, (s) => s.frame === s.clock.recorded.oldest);
+    }
     // Off: back to the plain frame.
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "false");
@@ -459,9 +488,13 @@ async function extrapolate(browser) {
     await expect(button).toHaveClass(/peeking/, { timeout: 20_000 });
     expect((await clock(debugUrl)).program_revision).toBe(before.program_revision + 1);
     await expect(button).toHaveAttribute("aria-pressed", "false");
-    await page.waitForTimeout(700);
-    const strong = await img.screenshot();
-    const strongArc = await difference(page, plain, strong, arc);
+    // The peek lasts 1.5 s: its picture comes within it, later on a busy machine.
+    await page.waitForTimeout(400);
+    let strong, strongArc;
+    do {
+      strong = await img.screenshot();
+      strongArc = await difference(page, plain, strong, arc);
+    } while (strongArc < 2 && /peeking/.test(await button.getAttribute("class")));
     const changed = await difference(page, weak, strong, arc);
     await shot(page, "extrapolate-peek");
     // With APP_UI_SHOTS, the rest of the peek as frames (for a GIF).
@@ -484,14 +517,14 @@ async function extrapolate(browser) {
     expect((await clock(debugUrl)).paused, "still paused").toBe(true);
 
     // Mini: the same switch.
-    await page.locator(".pane-bar").getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Mini" }).click();
+    await fromView(page, "Mini");
     const compact = page.getByTestId("mini").getByRole("group", { name: "Transport" });
     const miniImg = page.getByTestId("mini").locator("img");
     await expect(miniImg).toBeVisible();
     await settle();
     const miniPlain = await miniImg.screenshot();
-    await compact.getByRole("button", { name: /^Extrapolate/ }).click();
-    await expect(compact.getByRole("button", { name: /^Extrapolate/ })).toHaveAttribute("aria-pressed", "true");
+    await compact.getByRole("button", { name: "Look ahead" }).click();
+    await expect(compact.getByRole("button", { name: "Look ahead" })).toHaveAttribute("aria-pressed", "true");
     await settle();
     expect(await difference(page, miniPlain, await miniImg.screenshot(), arc), "the arc in Mini").toBeGreaterThan(2);
     await shot(page, "extrapolate-mini");

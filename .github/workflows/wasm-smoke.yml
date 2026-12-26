@@ -11,7 +11,7 @@ name: WASM smoke
 # needed, so this runs on a plain ubuntu runner.
 #
 # It has since become the home for the browser-side e2e suite generally (remote
-# assets, the sandbox and IDE pages, the multiplayer panes): they all need the
+# assets, the sandbox, the multiplayer panes): they all need the
 # same expensive setup — the wasm bundle, the CLI that embeds it, and headless
 # Chromium — so they run as extra steps here rather than paying for it again in
 # a job of their own.
@@ -152,7 +152,7 @@ jobs:
       # The multiplayer session hosted in the browser: a server + two client
       # panes, each its own `player.html?net=embedder` runtime, routed by the
       # host page's net coordinator over the embedder seam. Same "works native,
-      # broken in wasm" guard as the smoke above, for the seam the IDEs'
+      # broken in wasm" guard as the smoke above, for the seam the sandbox's
       # multiplayer view is built on — and it asserts no REAL sockets are opened.
       - name: Run net-coordinator e2e
         run: npm run test:net-coordinator
@@ -179,11 +179,23 @@ jobs:
       - name: Run detached-camera browser test
         run: npm run test:detached-camera
 
+      - name: Run click-to-source browser test
+        run: npm run test:pick-web
+
       - name: Run site sandbox browser tests
         run: npm run test:site
 
-      - name: Run IDE page browser tests
-        run: npm run test:ide-page
+      - name: Run sandbox switching browser tests
+        run: npm run test:sandbox-switching
+
+      - name: Run sandbox phone browser tests
+        run: npm run test:sandbox-phone
+
+      - name: Run sandbox my-game browser tests
+        run: npm run test:sandbox-my-game
+
+      - name: Run sandbox project browser tests
+        run: npm run test:sandbox-project
 
       - name: Run editor keybindings browser tests
         run: npm run test:editor-keybindings

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Activity, AppState, Task, TaskStatus } from "./generated/protocol";
-import { bubble, cardLabel, cardTasks, dockTask, room, subBubble } from "./agent-model.ts";
+import { badge, bubble, cardLabel, cardTasks, dockTask, room, subBubble } from "./agent-model.ts";
 
 const task = (id: number, status: TaskStatus, over: Partial<Task> = {}): Task => ({
   id,
@@ -54,7 +54,8 @@ test("an agent holding the game paused says so, under a question", () => {
 });
 
 test("with nothing running, the bubble says whose turn it is", () => {
-  assert.equal(bubble(task(1, { kind: "ready_for_review" }), act("waiting")).text, "change ready for review");
+  assert.equal(bubble(task(1, { kind: "ready_for_review" }), act("waiting")).text, "keep or revert it");
+  assert.equal(badge(task(1, { kind: "ready_for_review" }), act("waiting")), "Ready for review");
   assert.equal(bubble(task(1, { kind: "waiting_on_you" }), act("waiting")).text, "your turn");
   assert.equal(bubble(task(1, { kind: "done" }), act("done")).text, "done");
   assert.equal(bubble(task(1, { kind: "failed", summary: null }), act("failed")).text, "failed");

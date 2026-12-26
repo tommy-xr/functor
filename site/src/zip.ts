@@ -41,15 +41,15 @@ const concat = (arrs: Bytes[]): Bytes => {
 };
 
 /**
- * One archive member: a path inside the zip and its text content.
+ * One archive member: a path inside the zip and its text or bytes.
  *
- * Structurally the IDE's `ProjectFile`, but deliberately its own type — the
- * caller (ide.ts) also zips a synthesised `functor.json` manifest that is not
+ * Nearly a `ProjectFile`, but deliberately its own type — the
+ * caller (my-game.ts) also zips a synthesised `functor.json` manifest that is not
  * part of the project's module space.
  */
 export interface ZipEntry {
   path: string;
-  source: string;
+  source: string | Bytes;
 }
 
 // Returns a Blob (application/zip).
@@ -62,7 +62,7 @@ export function zipFiles(files: ZipEntry[]): Blob {
 
   for (const f of files) {
     const name = enc.encode(f.path);
-    const data = enc.encode(f.source);
+    const data = typeof f.source === "string" ? enc.encode(f.source) : f.source;
     const crc = crc32(data);
     const local = concat([
       u32(0x04034b50), u16(20), u16(0), u16(0), // sig, version, flags, method=store

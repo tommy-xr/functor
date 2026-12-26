@@ -108,6 +108,7 @@ pub mod part_eval;
 pub mod net;
 pub mod physics;
 pub mod play_test;
+pub mod portal;
 pub mod pick;
 pub mod protocol;
 pub mod link_overlay;

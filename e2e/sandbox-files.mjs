@@ -26,6 +26,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { pick } from "./site-harness.mjs";
 
 const PORT = Number(process.env.FUNCTOR_FILES_PORT ?? 8127);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -285,7 +286,7 @@ const browser = await chromium.launch();
 
   // …and switching TO a multi-file example brings it back live, without a
   // reload: the sidebar is a function of the loaded project, not of boot.
-  await page.selectOption("#example-picker", "netpong");
+  await pick(page, "netpong");
   // The pill is still "live" from the outgoing example for a moment, so wait
   // on the PROJECT arriving, then on the new panes reporting in.
   await page.waitForFunction(() => window.__sandbox?.files().paths.length === 4, null, {

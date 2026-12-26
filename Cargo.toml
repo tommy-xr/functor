@@ -73,6 +73,10 @@ opt-level = 3
 [profile.dev.package.crc32fast]
 opt-level = 3
 
+# `/stream`'s pictures: unoptimized, a debug session sends about one a second.
+[profile.dev.package.jpeg-encoder]
+opt-level = 3
+
 # The device link's cipher (and its handshake): unoptimized, a debug desktop
 # app sends a project to the headset at about 2 MB/s.
 [profile.dev.package.snow]

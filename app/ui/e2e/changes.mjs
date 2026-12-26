@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import {
   ROOT,
+  gameHome,
   git,
   requireBuilt,
   shot,
@@ -54,7 +55,7 @@ async function review(browser, width, height) {
   const canvas = page.locator(".canvas");
   try {
     await page.goto(server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
 
     await input.fill("Start the count at ten");
     await input.press("Enter");
@@ -72,8 +73,8 @@ async function review(browser, width, height) {
     await expect(dock.getByRole("menu").getByRole("menuitem")).toContainText(["Ready for review"]);
     await page.keyboard.press("Escape");
 
-    // "View diff" opens the Changes tab at that file, its lines coloured by kind.
-    await change.getByRole("button", { name: "View diff" }).click();
+    // "Show code" opens the Changes tab at that file, its lines coloured by kind.
+    await change.getByRole("button", { name: "Show code" }).click();
     await expect(diffTab).toHaveAttribute("aria-selected", "true");
     const file = canvas.getByRole("region", { name: "examples/counter/game.fun" });
     await expect(file).toBeInViewport();
@@ -119,9 +120,15 @@ async function review(browser, width, height) {
     await confirm.getByRole("button", { name: "Cancel" }).click();
     await expect(confirm).toHaveCount(0);
     await head.getByRole("button", { name: "Revert", exact: true }).click();
+    // Gone again in a moment, so noted as it shows.
+    await page.evaluate(() => {
+      window.sawBusy = false;
+      new MutationObserver(() => (window.sawBusy ||= document.querySelector(".diff-head .review-busy")?.textContent === "Reverting…")).observe(document.body, { childList: true, subtree: true });
+    });
     await confirm.getByRole("button", { name: "Revert 1 file" }).click();
     await expect(canvas.getByTestId("diff-empty")).toHaveText("The change was reverted. Nothing left to review.");
     await expect(badge).toHaveText("Reverted");
+    expect(await page.evaluate(() => window.sawBusy), "said Reverting…").toBe(true);
     expect(readFileSync(game, "utf8")).toBe(original);
     expect(git(repo, "status", "--porcelain")).toBe("");
     await expect(log.getByTestId("result")).toHaveText(["Done", "Change reverted"]);
@@ -166,7 +173,7 @@ async function untracked(browser) {
     await input.fill("Start the count at ten");
     await input.press("Enter");
     await expect(page.getByTestId("task-status")).toHaveText("Done", { timeout: 15_000 });
-    await page.locator(".chat").getByRole("button", { name: "View diff" }).first().click();
+    await page.locator(".chat").getByRole("button", { name: "Show code" }).first().click();
     await expect(page.getByTestId("diff-empty")).toHaveText(
       "This folder is not a git repository, so changes are not tracked.",
     );

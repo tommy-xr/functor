@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # No macOS, whose runners are scarce: build-native builds this bundle there.
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - uses: actions/checkout@v6

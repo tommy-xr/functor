@@ -6,6 +6,7 @@
 pub mod activity;
 pub mod agent_switch;
 pub mod agent_view;
+pub mod assets;
 pub mod changes;
 pub mod cli;
 pub mod creation;
@@ -24,6 +25,8 @@ pub mod queue;
 pub mod reply;
 pub mod route;
 pub mod review;
+pub mod compare;
+pub mod scenes;
 pub mod session;
 pub mod state;
 pub mod tasks;

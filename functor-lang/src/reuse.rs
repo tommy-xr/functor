@@ -17,6 +17,12 @@
 //! ([`Value::is_reload_safe_snapshot`]) is reused; every other def evaluates
 //! as before. Functions always re-evaluate: a closure points into the module
 //! that built it, and building one again is cheap anyway.
+//!
+//! A load also skips the values nothing in the entry file reaches — a sibling
+//! test module's fixtures, another role's file. They still parse and check, and
+//! `functor test` evaluates them. What a load reached, later reloads still
+//! evaluate: a function kept in the model may read it after an edit drops the
+//! entry's last mention of it.
 
 use crate::ir::{Def, Expr, ExprKind, Module, Pattern, PatternKind, StringPart};
 use crate::ast::TypeName;
@@ -82,6 +88,10 @@ struct DefRecord {
 pub struct Records {
     units: u64,
     defs: HashMap<String, DefRecord>,
+    /// The defs the program reaches, now or in an earlier load (deleted ones
+    /// too: an edit may bring them back); the load skipped every other value.
+    /// `None`: it skipped nothing.
+    reached: Option<HashSet<String>>,
 }
 
 const _: () = {
@@ -90,6 +100,18 @@ const _: () = {
 };
 
 impl Records {
+    /// Whether a load evaluates `def`: a function, or a value it reaches.
+    pub(crate) fn evaluates(&self, def: &Def) -> bool {
+        let function = matches!(def.value.kind, ExprKind::Lambda { .. });
+        function || self.reached.as_ref().map_or(true, |reached| reached.contains(&def.name))
+    }
+
+    /// What the next reload of this program must still evaluate; `None` if
+    /// this load skipped nothing.
+    pub fn reached(&self) -> Option<&HashSet<String>> {
+        self.reached.as_ref()
+    }
+
     /// Whether `def`'s last evaluation read project files.
     pub fn read_files(&self, def: &str) -> bool {
         self.defs
@@ -104,6 +126,19 @@ impl Records {
 struct Shape {
     hash: u64,
     refs: Vec<String>,
+}
+
+/// `names` and every def they reach, transitively.
+fn reached<'a>(shapes: &'a HashMap<String, Shape>, names: impl Iterator<Item = &'a str>) -> HashSet<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut work: Vec<&str> = names.collect();
+    while let Some(at) = work.pop() {
+        let Some(shape) = shapes.get(at) else { continue };
+        if seen.insert(at.to_string()) {
+            work.extend(shape.refs.iter().map(String::as_str));
+        }
+    }
+    seen
 }
 
 /// Decides, def by def, whether a load reuses the previous value, and records
@@ -122,6 +157,7 @@ impl<'p> Planner<'p> {
     pub(crate) fn new(
         module: &Module,
         previous: Option<(&'p HashMap<String, Value>, &'p Records)>,
+        running: Option<&HashSet<String>>,
         types: HashMap<String, String>,
         units_pure: bool,
         host: &mut dyn Host,
@@ -136,6 +172,13 @@ impl<'p> Planner<'p> {
         for shape in shapes.values_mut() {
             shape.refs.extend(unit_refs.iter().cloned());
         }
+        let reached = module.roots.as_ref().map(|roots| {
+            let before = || running.into_iter().flatten();
+            let names = roots.iter().chain(&unit_refs).chain(before());
+            let mut now = reached(&shapes, names.map(String::as_str));
+            now.extend(before().cloned());
+            now
+        });
         let positions = module
             .defs
             .iter()
@@ -151,6 +194,7 @@ impl<'p> Planner<'p> {
             records: Records {
                 units,
                 defs: HashMap::new(),
+                reached,
             },
             stats: ReuseStats::default(),
         };
@@ -179,6 +223,7 @@ impl<'p> Planner<'p> {
         let mut candidates: HashMap<&str, Arc<[HostInput]>> = module
             .defs
             .iter()
+            .filter(|def| self.records.evaluates(def))
             .filter_map(|def| Some((def.name.as_str(), same_record(def)?)))
             .collect();
         // Cheap checks first, then a dependency sweep, so host inputs (file
@@ -326,16 +371,7 @@ impl CodeIndex {
     /// `None` if `name` isn't a def.
     pub fn deps_of(&self, name: &str) -> Option<HashSet<String>> {
         self.shapes.get(name)?;
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut work: Vec<&str> = vec![name];
-        work.extend(self.unit_refs.iter().map(String::as_str));
-        while let Some(at) = work.pop() {
-            let Some(shape) = self.shapes.get(at) else { continue };
-            if seen.insert(at.to_string()) {
-                work.extend(shape.refs.iter().map(String::as_str));
-            }
-        }
-        Some(seen)
+        Some(reached(&self.shapes, self.unit_refs.iter().map(String::as_str).chain([name])))
     }
 
     /// A hash of the code calling `name` runs: each dependency's code and

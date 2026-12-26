@@ -225,10 +225,18 @@ export interface MultiplayerPanes {
   aggregateStatus(state: PaneState, text: string, detail: string): void;
   setCount(n: number): void;
   count(): number;
+  /** Give the selected pane the keyboard. */
+  focus(): void;
+  /** The selected pane's window. */
+  gameWindow(): Window | null;
   destroy(): void;
 }
 
 const PLAYER_COLORS = ["var(--scrub-p1)", "var(--scrub-p2)", "var(--scrub-p3)", "var(--scrub-p4)"];
+
+/** The sandbox's phone layout; styles.css "sandbox on a phone" has the same query. */
+const PHONE =
+  "(max-width: 760px) and (orientation: portrait), (max-height: 500px) and (pointer: coarse)";
 
 /** One clamp for every entry point (the select offers the same range). */
 export const MAX_CLIENTS = 3;
@@ -271,8 +279,8 @@ const exitPanePointerLock = (iframe: HTMLIFrameElement) => {
 // keyboard focus there even after pointer lock moves relative mouse events to
 // a pane's canvas, so WASD/QE would keep going to the editor/host instead of
 // the player's window. Explicitly focus the accepted pane and a programmatic
-// canvas focus target; direct player/IDE activation already gets this naturally
-// because its camera button lives inside the player document.
+// canvas focus target; a player's own camera button gets this naturally,
+// being inside the player document.
 const focusPaneCameraInput = (iframe: HTMLIFrameElement, canvas: HTMLCanvasElement) => {
   try {
     iframe.contentWindow?.focus();
@@ -617,9 +625,9 @@ export function initMultiplayerPanes({
     const bridge = new ProjectBridge(pane.iframe, {
       onReloading: () => setPaneState(pane, "busy"),
       onLive: () => setPaneState(pane, "live"),
-      onResult: (ok, message) => {
+      onResult: (ok, message, failedLoad) => {
         setPaneState(pane, ok ? "live" : "error", message);
-        if (!ok) statusBar.appendOutput("error", `[${pane.id}] ${message}`);
+        if (!ok && !failedLoad) statusBar.appendOutput("error", `[${pane.id}] ${message}`);
       },
       signal: pane.scope.signal,
     });
@@ -795,6 +803,7 @@ export function initMultiplayerPanes({
   // input lands (coordinator arc, input inversion).
   function pickerKeys(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
+    if (target.closest?.("dialog")) return; // Escape closes that
     // Escape dismisses ONE layer at a time, outermost first: a transient
     // popover, then the timeline's selected event, then the pinned wire log.
     // That order is "most recently opened, most easily reopened" — a link menu
@@ -951,6 +960,9 @@ export function initMultiplayerPanes({
     graph.setActive(view === "network");
   };
   for (const view of VIEWS) $btn(`mp-view-${view}`).addEventListener("click", () => setView(view));
+  // A phone has room for one pane, and no layout buttons.
+  const phone = window.matchMedia(PHONE);
+  phone.addEventListener("change", () => phone.matches && setView("tabs"));
 
   // Everything on the chrono bar that depends on how many panes exist.
   // (CSS keyed on data-count hides the pane header / 🔮 / view toggle.)
@@ -958,6 +970,7 @@ export function initMultiplayerPanes({
     // "Single" is about TILES, not clients: one client plus a server is still
     // a grid, so it keeps its pane headers and the layout toggle.
     const single = allPanes().length === 1;
+    const wasSingle = previewPane.dataset.count === undefined || previewPane.dataset.count === "1";
     previewPane.dataset.count = String(allPanes().length);
     // Grid's column rules need the CLIENT count, which `data-count` (every
     // pane, server included) cannot express: "2 panes" is one client under an
@@ -986,6 +999,7 @@ export function initMultiplayerPanes({
     // strip is a cell like any other, so no structural selector answers it.
     grid.dataset.server = serverPane ? "yes" : "no";
     if (single) setView("tiled", true);
+    else if (wasSingle && phone.matches) setView("tabs");
     // An example that dropped its server pane cannot stay in the hub view.
     else if (grid.dataset.view === "network" && !viewAvailable("network")) setView("tiled");
     else if (grid.dataset.view === "network") graph.relayout();
@@ -1858,6 +1872,8 @@ export function initMultiplayerPanes({
     },
     setCount,
     count: () => panes.length,
+    focus: () => focusPane(focusedIndex(), true),
+    gameWindow: () => allPanes()[focusedIndex()].iframe.contentWindow,
     destroy() {
       cancelAnimationFrame(raf);
       viewStrip.hidden = true;

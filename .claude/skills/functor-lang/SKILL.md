@@ -218,9 +218,11 @@ multiple returns.
 module, named by its filename stem with the first letter capitalized
 (`utils.fun` → `Utils`); the entry file (functor.json `entry`, default
 `game.fun`; the file you hand the CLI) is the program root. Loading is
-EAGER and whole-program: ALL sibling `.fun` files load, check, and
-evaluate together — an unreferenced (or broken, or stray scratch) sibling
-still counts. File stems must be identifiers (`pure_pipeline.fun`, not
+EAGER and whole-program: ALL sibling `.fun` files load and check
+together — an unreferenced (or broken, or stray scratch) sibling still
+counts. A running game evaluates only the top-level values its entry file
+reaches, so a test module's fixtures cost it nothing (`functor test`
+evaluates them all). File stems must be identifiers (`pure_pipeline.fun`, not
 `pure-pipeline.fun`). A non-identifier stem is NOT a load error — the file
 is **skipped with a warning** (`[functor-lang] ignoring pure-pipeline.fun —
 its file stem is not a valid module identifier (editor temp file?); rename
@@ -752,6 +754,7 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   input:
     step 1: tap Space
     step 3: hold Left for 2 steps
+  replay: functor -d 'my-game' test --play --replay '/tmp/functor-failures/812-play/game-3-x7Kq2a.json'
 ```
 
 - Steps are 1/60 s; step 0 is the first frame, after its zero-`dt` tick, so
@@ -769,6 +772,15 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.
+- The `replay` command plays that input again, without the expects: it exits
+  non-zero while the input still fails, and zero once it doesn't. Then run
+  `test --play` again: other input may reach the same bug. The file is outside
+  the project; copy it somewhere to keep it.
+- A new failure (not a `--replay`) is then drawn: the last two seconds up to it
+  as a GIF beside the replay file (the last frame also as a PNG), captioned with the part of
+  `invariant` found false and the fields that step changed, and prints its path.
+  `ui`, `webview` and remote assets not yet in the disk cache are left out, and
+  it needs a display.
 - With no `invariant`, only runtime errors can fail. State the invariant first.
 
 ## Units: suffixed literals and their operators (`unit`)
@@ -1261,7 +1273,9 @@ does and does not fix. The 2D analogue is `Sprite.opacity`.
 
 **Glass is two blend materials, not translucency** — `Scene.multiply(texture)`
 multiplies what is behind by the texture (dirt, smudges, tint: only darkens),
-`Scene.additive(color)` adds a colour (only brightens), and
+`Scene.additive(color)` adds a colour (only brightens;
+`Scene.additiveTexture(color, texture)` adds colour × texture, authored on
+black: glows, flashes, lit haze), and
 `Scene.reflection(color, base)` adds the sky (`Frame.withSkyGradient`, else the
 background colour) along the reflected view ray, scaled by Schlick's fresnel
 (`base` ≈ 0.04 for glass: clear head-on, a mirror at grazing angles). They draw
@@ -1288,7 +1302,7 @@ outer pipe applying last; scales and tints multiply componentwise). The
 renderer hardware-instances a recognized template — one
 cube/sphere/cylinder/quad/billboard/plane leaf under transforms and at most one solid
 `Scene.color`/`Scene.lit`/`Scene.emissive`, a `Scene.litWorldTexture` or a blend
-(`Scene.multiply`/`additive`/`reflection`) material (ONE draw call), or a `Scene.model` leaf under transforms (one draw call per mesh primitive,
+(`Scene.multiply`/`additive`/`additiveTexture`/`reflection`) material (ONE draw call), or a `Scene.model` leaf under transforms (one draw call per mesh primitive,
 textured like the ordinary model draw; a SKINNED model — via `Scene.animate`
 or the first-clip autoplay — instances at the SHARED pose, sampled and
 uploaded once for every copy); anything else (textured materials, groups,
@@ -1406,6 +1420,11 @@ logic). `Sprite.t` is the deliberate
 exception — its abstract type hides a private plain-data picture tree, so sprite
 values DO support structural display/equality, snapshots, and hot reload
 (lowering to 3D happens at `Frame.create2D` / `Frame.with2D`).
+
+**To scroll, move the camera, not the world**: `camera |> Camera2D.at(m.x, 0.0)`,
+with one `Frame.with2D` layer per parallax speed. The path preview (Show path)
+draws a ghost of whatever moves, so a world shifted under a fixed camera becomes
+a blur. The same goes for 3D and `Camera3D`.
 
 **`Vec3` in, records out.** Constructors take `Vec3` values, but the live reads
 hand back plain records: `Physics.position`/`linearVelocity` give `Input.point3`,
@@ -1898,6 +1917,12 @@ let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
                                             // a project load clears it; a branch
                                             // before its frame drops + re-arms it.
                                             // Test it too: `expect invariant(init)`
+                                            // Or `(before, after) => …`, for how a
+                                            // step may change the model: `before` is
+                                            // the model the last step ended with,
+                                            // `init` during the first. It must hold
+                                            // when nothing changes: test it with
+                                            // `expect invariant(init, init)`
 let pointingAt = (model) => Option.Some("panel:tasks")  // OPTIONAL; what the
                                             // user points at, by the game's name
                                             // for it (encode structure in the
@@ -2046,6 +2071,19 @@ cockpit panel. Display-only for now: interactive widgets render, but their
 handlers are ignored (a one-time warning says so). Runs on every shell —
 native, web, and VR.
 
+**Openings onto another space**: `frame |> Frame.withPortal(corners, other)`
+shows the frame `other` (own scene, lights, fog, sky; same camera and
+coordinates) through a flat, convex polygon, from the side its corners run
+counter-clockwise on. A room can so be bigger than its building. To walk
+through, keep which space the camera is in in the model, swap the two frames in
+the step it passes the opening, and use `List.reverse(corners)` for the way
+back. In VR the player walks away from the camera: track the head instead, and say
+where it was with `|> Frame.withPortalsFrom(headAt)`. Physics ignores
+openings: declare the bodies of the player's space. `other`'s own portals show
+too: for a door to the same room, nest `room(n + 1.0)` in `room(n)` as deep as
+it should show, each copy (scene, lights and door) moved one room on. No shadows
+in `other`. See `examples/portal`.
+
 **Web pages on world screens** (experimental, Quest only):
 `frame |> Frame.withWebPage(target, { url: url, pointer: at, pressed: down, scroll: speed })`
 shows a live http(s) page on a render target, its size the page's. `pointer`
@@ -2058,7 +2096,7 @@ The three mouse hooks receive captured shell input by default. Set
 `"mouseCapture":false` to disable that path, or use `"cursor":"visible"` for
 absolute pointer input (which also disables capture). Programs without
 captured mouse hooks show no capture control. Native capture starts on a non-UI
-click and Escape releases it. Manifest-less site IDE/inline sessions use
+click and Escape releases it. Manifest-less sandbox sessions use
 `?mouseCapture=false` or `?cursor=visible` on the page URL.
 
 Subscription timers are **stateless**: `Sub.every` fires when an integer

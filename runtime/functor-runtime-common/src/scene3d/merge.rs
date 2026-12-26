@@ -165,7 +165,7 @@ fn paint_of(material: &MaterialDescription) -> Result<Paint, String> {
         }
         MaterialDescription::SpriteTexture { .. } => Err("a sprite can't be merged".to_string()),
         MaterialDescription::Multiply { .. } | MaterialDescription::Additive { .. } => {
-            Err("Scene.multiply, Scene.additive and Scene.reflection can't be merged: they blend".to_string())
+            Err("Scene.multiply, Scene.additive, Scene.additiveTexture and Scene.reflection can't be merged: they blend".to_string())
         }
     }
 }

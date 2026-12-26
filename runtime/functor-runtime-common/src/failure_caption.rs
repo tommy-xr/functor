@@ -35,7 +35,7 @@ pub struct FailureDetails {
 
 /// The caption's lines, laid out `width` pixels wide: the shapes, in pixels
 /// from the bottom-left corner, and the height.
-pub fn layout(frame: u64, message: &str, details: &FailureDetails, width: u32) -> (Vec<Shape>, u32) {
+pub fn layout(heading: &str, message: &str, details: &FailureDetails, width: u32) -> (Vec<Shape>, u32) {
     let max = width as f32 - 2.0 * MARGIN;
     let mut lines = Vec::new();
     let mut add = |text: &str, color, style, most| {
@@ -43,7 +43,7 @@ pub fn layout(frame: u64, message: &str, details: &FailureDetails, width: u32) -
             lines.push((text, color, style));
         }
     };
-    add(&format!("INVARIANT FAILED AT FRAME {frame}"), PINK, Style::LABEL, 1);
+    add(heading, PINK, Style::LABEL, 1);
     match &details.condition {
         Some((condition, sides)) => {
             add(condition, WHITE, Style::REGULAR, 2);
@@ -300,7 +300,7 @@ mod tests {
             condition: Some(("m.y > 15.0 ".repeat(40), Some("15 > 15".into()))),
             changed: (0..6).map(|n| format!("f{n}: 0 → 1")).collect(),
         };
-        let (shapes, height) = layout(130, "", &details, 480);
+        let (shapes, height) = layout("INVARIANT FAILED AT FRAME 130", "", &details, 480);
         let texts: Vec<&str> = shapes
             .iter()
             .map(|shape| match shape {
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn without_a_condition_the_caption_is_the_message() {
         let (shapes, _) =
-            layout(3, "[functor-lang] invariant error at a.fun:1:2: no", &Default::default(), 480);
+            layout("INVARIANT FAILED AT FRAME 3", "[functor-lang] invariant error at a.fun:1:2: no", &Default::default(), 480);
         assert!(matches!(&shapes[1], Shape::Text { text, .. } if text == "invariant error at a.fun:1:2: no"));
     }
 }

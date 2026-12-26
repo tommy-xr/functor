@@ -100,6 +100,8 @@ pub struct GameClock {
     /// The producer's `invariant` failure count last seen by
     /// [`Self::pause_on_invariant`].
     invariant_failures: u64,
+    /// See [`Self::take_input_stale`].
+    input_stale: bool,
 }
 
 impl GameClock {
@@ -115,7 +117,16 @@ impl GameClock {
             fixed_time,
             started: false,
             invariant_failures: 0,
+            input_stale: false,
         }
+    }
+
+    /// Whether the clock was paused or moved to another frame since this was
+    /// last asked, so what the game believes is held may no longer be. True once;
+    /// the shell asks before running steps, and then calls
+    /// [`crate::protocol::release_stale_input`].
+    pub fn take_input_stale(&mut self) -> bool {
+        std::mem::take(&mut self.input_stale)
     }
 
     /// Take the next queued step's `dts`, if any.
@@ -184,6 +195,7 @@ impl GameClock {
         if let Some(t) = self.fixed_time {
             return vec![FrameTime { dts: 0.0, tts: t }];
         }
+        self.input_stale |= self.paused;
         if !self.pending_steps.is_empty() {
             // Up to MAX_SUBSTEPS queued steps per rendered frame — the same
             // clamp `pending_frames` uses. One advance at a time (all the
@@ -332,6 +344,7 @@ impl GameClock {
     /// Toggle the pause state. Resuming continues from `game_time` (NOT wall
     /// clock) — this is what kills the pause→resume jump.
     pub fn toggle_pause(&mut self) {
+        self.input_stale = true;
         self.paused = !self.paused;
         self.paused_by = None;
         self.pending_steps.clear();
@@ -349,6 +362,7 @@ impl GameClock {
     /// Return to live wall-clock accumulation, continuing from the current
     /// `game_time` (debug `POST /time` Resume).
     pub fn resume(&mut self) {
+        self.input_stale = true;
         self.paused = false;
         self.paused_by = None;
         self.pending_steps.clear();
@@ -516,12 +530,32 @@ past the {MAX_QUEUED_STEPS} step cap. Advance in smaller batches, or POST \
     /// branch resumes from a scrubbed frame's recorded time (docs/time-travel.md).
     pub fn rebase(&mut self, tts: f32) {
         self.game_time = tts;
+        self.input_stale = true;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_goes_stale_over_a_pause_or_a_jump() {
+        let mut clock = GameClock::new(None);
+        clock.fixed_frames(FIXED_DT);
+        assert!(!clock.take_input_stale(), "playing on keeps it");
+        clock.pause();
+        clock.fixed_frames(FIXED_DT);
+        clock.resume();
+        assert!(clock.take_input_stale(), "a pause");
+        assert!(!clock.take_input_stale(), "once");
+        clock.rebase(0.0);
+        assert!(clock.take_input_stale(), "a rewind");
+        clock.step_frames(3 * MAX_SUBSTEPS as u32);
+        for _ in 0..3 {
+            clock.fixed_frames(FIXED_DT);
+            assert!(clock.take_input_stale(), "each batch of paused steps");
+        }
+    }
 
     #[test]
     fn step_frames_drains_in_fixed_chunks_and_holds() {

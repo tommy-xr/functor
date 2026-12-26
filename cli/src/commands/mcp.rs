@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::io;
-use std::net::TcpListener;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -260,9 +260,6 @@ struct Session {
     closing: Arc<AtomicBool>,
     /// Stable even while stop temporarily takes `child` out to await it.
     owned: bool,
-    /// The port this server reserved for a launched runtime, held so a
-    /// concurrent launch cannot be handed the same one.
-    port: Option<u16>,
     /// `Some` only when this server spawned the runtime. An attached session
     /// (`connect_game`) is never killed — the runtime belongs to someone else.
     child: Option<Child>,
@@ -677,7 +674,7 @@ struct SdkCallOutput {
 }
 
 enum AdvanceRequestError {
-    /// A 4xx response proves the runtime rejected the command before queuing
+    /// A 4xx response, or a request never sent, proves the runtime queued no
     /// clock work, so cancelling here could delete somebody else's queue.
     Rejected(String),
     /// Transport, response-body, and 5xx failures cannot prove whether the
@@ -736,11 +733,6 @@ struct Registry {
     /// Transient exact-URL lifecycles created before connect discovery. Each
     /// entry is removed when its RAII reservations complete or are cancelled.
     pending_connects: BTreeMap<String, PendingConnect>,
-    /// Ports handed to a launch. The OS never offers a port a live runtime
-    /// already holds, but it happily offers the same one twice inside the
-    /// window between `free_port` and the child's own bind — and MCP tool calls
-    /// can overlap, which is exactly the two-game case sessions exist for.
-    reserved: BTreeSet<u16>,
     /// Coordinated groups by id (`g1`), and the reverse index a `step_all`
     /// uses to find the group a session belongs to.
     groups: BTreeMap<String, Arc<tokio::sync::Mutex<Group>>>,
@@ -758,7 +750,6 @@ impl Registry {
     fn insert(
         &mut self,
         url: String,
-        port: Option<u16>,
         child: Option<Child>,
         scratch: Option<ScratchDir>,
         manifest: Option<String>,
@@ -795,13 +786,41 @@ impl Registry {
                 },
             )
         });
-        self.insert_with_gate(url, port, child, scratch, manifest, operation_gate, quarantined)
+        self.insert_with_gate(url, child, scratch, manifest, operation_gate, quarantined)
+    }
+
+    /// Refuse a launched child's URL while a session has it. A URL is a
+    /// session's identity (its gate, stop and group routing go by it), and the
+    /// OS can hand a crashed game's port to the next launch.
+    fn refuse_taken(&self, url: &str) -> Result<(), String> {
+        match self.sessions.iter().find(|(_, session)| session.url == url) {
+            Some((id, _)) => Err(format!(
+                "the runtime was given {url}, still the address of session {id:?}: stop {id:?} \
+if it is still listed, then launch again"
+            )),
+            // It would attach on the operation gate it made for the old owner.
+            None if self.pending_connects.contains_key(url) => Err(format!(
+                "the runtime was given {url}, which a connect_game is still waiting on: launch again"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuse a request to a launched runtime that exited: its port is free,
+    /// so whatever answers there now is not that session's game.
+    fn refuse_exited(&mut self, url: &str) -> Result<(), String> {
+        for (id, session) in self.sessions.iter_mut().filter(|(_, session)| session.url == url) {
+            if let Some(Ok(Some(status))) = session.child.as_mut().map(Child::try_wait) {
+                return Err(format!("session {id:?}'s runtime at {url} exited ({status}): \
+stop {id:?} to free that address"));
+            }
+        }
+        Ok(())
     }
 
     fn insert_with_gate(
         &mut self,
         url: String,
-        port: Option<u16>,
         child: Option<Child>,
         scratch: Option<ScratchDir>,
         manifest: Option<String>,
@@ -821,7 +840,6 @@ impl Registry {
                 quarantined,
                 closing: Arc::new(AtomicBool::new(false)),
                 owned,
-                port,
                 child,
                 scratch,
                 manifest,
@@ -892,21 +910,6 @@ impl Registry {
         }
     }
 
-    /// Claim a port no other session has been handed.
-    fn reserve_port(&mut self) -> Result<u16, String> {
-        for _ in 0..64 {
-            let port = free_port()?;
-            if self.reserved.insert(port) {
-                return Ok(port);
-            }
-        }
-        Err("could not find a free port that is not already reserved by another session".into())
-    }
-
-    fn release_port(&mut self, port: u16) {
-        self.reserved.remove(&port);
-    }
-
     /// The session's base URL, or an error naming the sessions that do exist —
     /// a stale id is the most common agent mistake, so it must be self-correcting.
     fn url(&self, id: &str) -> Result<String, String> {
@@ -974,15 +977,9 @@ stop an owned session, or restart both an attached runtime and this MCP server, 
     }
 
     fn remove(&mut self, id: &str) -> Result<Session, String> {
-        match self.sessions.remove(id) {
-            Some(session) => {
-                if let Some(port) = session.port {
-                    self.release_port(port);
-                }
-                Ok(session)
-            }
-            None => Err(self.url(id).expect_err("id is absent")),
-        }
+        self.sessions
+            .remove(id)
+            .ok_or_else(|| self.url(id).expect_err("id is absent"))
     }
 
     /// Mark the appropriate lifecycle closing while holding the registry
@@ -1139,7 +1136,6 @@ stop it if owned, or restart both the attached runtime and this MCP server",
         } else {
             Ok(guard.insert_with_gate(
                 self.url.clone(),
-                None,
                 None,
                 None,
                 // Attached: the runtime's manifest is not on this wire.
@@ -1919,14 +1915,20 @@ may still be running, and this server no longer tracks them.",
         };
         let mut sessions = Vec::with_capacity(known.len());
         for (id, url, owned, quarantined) in known {
-            let alive = self
-                .http
-                .get(format!("{url}/state"))
-                .timeout(Duration::from_secs(2))
-                .send()
-                .await
-                .map(|response| response.status().is_success())
-                .unwrap_or(false);
+            // Stopped or exited since the snapshot, its port may be another game's.
+            let current = {
+                let mut registry = self.sessions.lock().expect("mcp registry poisoned");
+                registry.read_url(&id).is_ok() && registry.refuse_exited(&url).is_ok()
+            };
+            let alive = current
+                && self
+                    .http
+                    .get(format!("{url}/state"))
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await
+                    .map(|response| response.status().is_success())
+                    .unwrap_or(false);
             sessions.push(serde_json::json!({
                 "session": id, "url": url, "owned": owned, "alive": alive,
                 "quarantined": quarantined,
@@ -2674,13 +2676,6 @@ impl FunctorMcp {
             .map_err(String::clone)
     }
 
-    fn release_port(&self, port: u16) {
-        self.sessions
-            .lock()
-            .expect("mcp registry poisoned")
-            .release_port(port);
-    }
-
     fn reserve_connect(&self, url: &str) -> ConnectReservation {
         let (operation_gate, quarantined, closing) = self
             .sessions
@@ -2815,11 +2810,6 @@ impl FunctorMcp {
         manifest: Option<String>,
         embedder_net: bool,
     ) -> Result<SpawnedRuntime, String> {
-        let port = self
-            .sessions
-            .lock()
-            .expect("mcp registry poisoned")
-            .reserve_port()?;
         let exe = std::env::current_exe()
             .map_err(|error| format!("cannot locate the functor executable: {error}"))?;
 
@@ -2828,7 +2818,7 @@ impl FunctorMcp {
         command.env_remove(super::mcp_http::TOKEN_ENV);
         command.env_remove(super::mcp_app::APP_TOKEN_ENV);
         command
-            .args(runtime_args(dir, entry, port, mode_flag, clock.paused, embedder_net))
+            .args(runtime_args(dir, entry, mode_flag, clock.paused, embedder_net))
             // stdout is this server's JSON-RPC channel — a child must never
             // inherit it, or its logs would corrupt the protocol stream.
             .stdin(std::process::Stdio::null())
@@ -2836,41 +2826,37 @@ impl FunctorMcp {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
 
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                self.release_port(port);
-                return Err(format!("failed to spawn the runtime: {error}"));
-            }
-        };
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("failed to spawn the runtime: {error}"))?;
         let log = Arc::new(Mutex::new(Vec::new()));
+        let (listening_tx, listening) = tokio::sync::oneshot::channel();
         let mut drains = Vec::new();
         if let Some(stream) = child.stdout.take() {
-            drains.push(drain_into(stream, log.clone()));
+            drains.push(drain_into(stream, log.clone(), None));
         }
         if let Some(stream) = child.stderr.take() {
-            drains.push(drain_into(stream, log.clone()));
+            drains.push(drain_into(stream, log.clone(), Some(listening_tx)));
         }
 
-        let url = format!("http://127.0.0.1:{port}");
         let ready = async {
-            let discovery = self.await_runtime(&url, &mut child).await?;
+            let (address, discovery) = self.await_runtime(listening, &mut child).await?;
+            let url = format!("http://{address}");
             // Pinned while still paused, before anyone else can reach the
             // session: the runtime services requests only after a frame's
             // step, so the bootstrap has run at 0 and the next step runs from
             // `tts`, however soon this lands.
             if let Some(tts) = clock.tts {
-                self.pin(&url, Some(tts))
+                while_running(&mut child, self.pin(&url, Some(tts)))
                     .await
                     .map_err(|error| format!("could not pin the launch clock to tts {tts}: {error}"))?;
             }
-            Ok::<_, String>(discovery)
+            Ok::<_, String>((address.port(), url, discovery))
         };
-        let discovery = match ready.await {
-            Ok(discovery) => discovery,
+        let (port, url, discovery) = match ready.await {
+            Ok(ready) => ready,
             Err(message) => {
                 let _ = child.start_kill();
-                self.release_port(port);
                 // The output that explains a failed launch — a bind error, a
                 // typecheck diagnostic — is written just before the child exits,
                 // so let the drain tasks reach EOF before reading the tail.
@@ -2884,13 +2870,11 @@ impl FunctorMcp {
             }
         };
 
-        let session = self.sessions.lock().expect("mcp registry poisoned").insert(
-            url.clone(),
-            Some(port),
-            Some(child),
-            scratch,
-            manifest,
-        );
+        let session = {
+            let mut registry = self.sessions.lock().expect("mcp registry poisoned");
+            registry.refuse_taken(&url)?;
+            registry.insert(url.clone(), Some(child), scratch, manifest)
+        };
         Ok(SpawnedRuntime {
             session,
             url,
@@ -3027,7 +3011,15 @@ wired to each other by this process, with no sockets)"
     /// deliveries fall on the boundaries the caller declared instead of
     /// wherever an 8 ms timer happened to fire.
     async fn pump_locked(&self, guard: &mut Group) {
-        let members = guard.members.clone();
+        // A role stopped while the rest of its group launched is still a
+        // member, but its port may be another game's by now.
+        let members: Vec<GroupMember> = {
+            let registry = self.sessions.lock().expect("mcp registry poisoned");
+            (guard.members.iter())
+                .filter(|member| registry.read_url(&member.session).is_ok())
+                .cloned()
+                .collect()
+        };
         for member in &members {
             let json = match self.get(&member.url, "/net/outbound").await {
                 Ok(json) => json,
@@ -3155,7 +3147,13 @@ that session is not consuming its traffic"
         ok_text(resolve!(self.post(&target.url, path, body).await))
     }
 
+    /// [`Registry::refuse_exited`], checked before every request to a runtime.
+    fn refuse_exited(&self, url: &str) -> Result<(), String> {
+        (self.sessions.lock().expect("mcp registry poisoned")).refuse_exited(url)
+    }
+
     async fn get(&self, url: &str, path: &str) -> Result<String, String> {
+        self.refuse_exited(url)?;
         let response = self
             .http
             .get(format!("{url}{path}"))
@@ -3166,6 +3164,7 @@ that session is not consuming its traffic"
     }
 
     async fn post(&self, url: &str, path: &str, body: String) -> Result<String, String> {
+        self.refuse_exited(url)?;
         let response = self
             .http
             .post(format!("{url}{path}"))
@@ -3190,6 +3189,9 @@ that session is not consuming its traffic"
     /// the barrier-stepping protocol, not with a v1 that talks to a child
     /// process over loopback.
     async fn post_delivery(&self, url: &str, body: String) -> DeliveryOutcome {
+        if let Err(error) = self.refuse_exited(url) {
+            return DeliveryOutcome::NotApplied(error);
+        }
         let response = match self
             .http
             .post(format!("{url}/net/deliver"))
@@ -3214,6 +3216,7 @@ that session is not consuming its traffic"
     }
 
     async fn post_binary(&self, url: &str, path: &str, body: Vec<u8>) -> Result<String, String> {
+        self.refuse_exited(url)?;
         let response = self
             .http
             .post(format!("{url}{path}"))
@@ -3226,6 +3229,7 @@ that session is not consuming its traffic"
     }
 
     async fn post_advance(&self, url: &str, body: String) -> Result<String, AdvanceRequestError> {
+        self.refuse_exited(url).map_err(AdvanceRequestError::Rejected)?;
         let response = self
             .http
             .post(format!("{url}/time"))
@@ -3464,6 +3468,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
 
     /// The next frame's PNG, and the step error it was drawn under, if any.
     async fn capture_png(&self, url: &str) -> Result<(Vec<u8>, Option<String>), String> {
+        self.refuse_exited(url)?;
         let response = self
             .http
             .post(format!("{url}/capture"))
@@ -3526,7 +3531,7 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
             .take()
             .ok_or_else(|| "Node child did not expose stderr".to_string())?;
         let stderr_tail = Arc::new(Mutex::new(Vec::new()));
-        let _stderr_task = drain_into(stderr, stderr_tail.clone());
+        let _stderr_task = drain_into(stderr, stderr_tail.clone(), None);
         let mut stdout = BufReader::new(stdout);
 
         let baseline_state = match await_code_phase(
@@ -4418,20 +4423,36 @@ Rebuild that runtime from this version of Functor."
 
     /// Poll a freshly spawned runtime until its discovery endpoint answers,
     /// failing fast if the child exits first.
-    async fn await_runtime(&self, url: &str, child: &mut Child) -> Result<Value, String> {
+    async fn await_runtime(
+        &self,
+        mut listening: tokio::sync::oneshot::Receiver<SocketAddr>,
+        child: &mut Child,
+    ) -> Result<(SocketAddr, Value), String> {
         let deadline = Instant::now() + LAUNCH_TIMEOUT;
+        // Only the address the child reports is polled: a guessed one could be
+        // answered by some other process.
+        let mut address = None;
         loop {
-            if let Ok(Some(status)) = child.try_wait() {
-                return Err(format!(
-                    "the runtime exited before serving {url} ({status})"
-                ));
+            if address.is_none() {
+                address = listening.try_recv().ok();
             }
-            if let Ok(discovery) = self.discover(url).await {
-                return Ok(discovery);
+            let serving = match address {
+                Some(address) => format!("http://{address}"),
+                None => "a debug server".to_string(),
+            };
+            if let Ok(Some(status)) = child.try_wait() {
+                return Err(format!("the runtime exited before serving {serving} ({status})"));
+            }
+            if let Some(address) = address {
+                (self.sessions.lock().expect("mcp registry poisoned")).refuse_taken(&serving)?;
+                // An exit is reported by the next turn.
+                if let Ok(discovery) = while_running(child, self.discover(&serving)).await {
+                    return Ok((address, discovery));
+                }
             }
             if Instant::now() >= deadline {
                 return Err(format!(
-                    "the runtime did not serve {url} within {}s",
+                    "the runtime did not serve {serving} within {}s",
                     LAUNCH_TIMEOUT.as_secs()
                 ));
             }
@@ -5852,7 +5873,6 @@ clock would tick before the pin landed"
 fn runtime_args(
     dir: &Path,
     entry: Option<&str>,
-    port: u16,
     mode_flag: &str,
     paused: bool,
     embedder_net: bool,
@@ -5861,8 +5881,8 @@ fn runtime_args(
     if let Some(entry) = entry {
         args.extend(["--entry".into(), entry.into()]);
     }
-    args.extend(["run", "native", "--debug-port"].map(Into::into));
-    args.extend([port.to_string().into(), mode_flag.into()]);
+    // Port 0: the OS picks, and the child reports it (see `listening_address`).
+    args.extend(["run", "native", "--debug-port", "0", mode_flag].map(Into::into));
     if paused {
         args.push("--paused".into());
     }
@@ -6142,29 +6162,56 @@ async fn read_bounded_response(
     Ok((status, body))
 }
 
-/// Claim a free localhost port by binding and immediately releasing it. There
-/// is a race window before the runtime binds; on loopback with sequential
-/// launches it is not one worth a retry protocol.
-fn free_port() -> Result<u16, String> {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|error| format!("could not find a free port: {error}"))?;
-    listener
-        .local_addr()
-        .map(|addr| addr.port())
-        .map_err(|error| format!("could not read the bound port: {error}"))
+/// Await `request` to a launching `child` only while the child runs: an exit
+/// ends the wait, and an answer that raced it came from the port's next owner.
+async fn while_running<T>(
+    child: &mut Child,
+    request: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let answer = tokio::select! {
+        _ = child.wait() => return Err("the runtime exited".into()),
+        answer = request => answer,
+    };
+    match child.try_wait() {
+        Ok(None) => answer,
+        _ => Err("the runtime exited".into()),
+    }
 }
 
 /// Accumulate a child's output into a bounded tail buffer, so a launch that
-/// never serves can still report why.
-fn drain_into<R>(mut stream: R, log: Arc<Mutex<Vec<u8>>>) -> tokio::task::JoinHandle<()>
+/// never serves can still report why. With `listening`, also send the address
+/// of the first `[debug-server] listening on` line.
+fn drain_into<R>(
+    mut stream: R,
+    log: Arc<Mutex<Vec<u8>>>,
+    mut listening: Option<tokio::sync::oneshot::Sender<SocketAddr>>,
+) -> tokio::task::JoinHandle<()>
 where
     R: AsyncReadExt + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
         let mut chunk = [0u8; 4096];
+        // The current partial line, kept only until the listening line is seen.
+        let mut line = Vec::new();
         while let Ok(read) = stream.read(&mut chunk).await {
             if read == 0 {
                 break;
+            }
+            if listening.is_some() {
+                for piece in chunk[..read].split_inclusive(|&byte| byte == b'\n') {
+                    line.extend_from_slice(piece);
+                    // Longer can't be the listening line; don't hold it all.
+                    // Cut, it has no newline, so it never parses.
+                    line.truncate(LOG_TAIL_BYTES);
+                    if !piece.ends_with(b"\n") {
+                        continue;
+                    }
+                    if let Some(address) = listening_address(&String::from_utf8_lossy(&line)) {
+                        let _ = listening.take().map(|sender| sender.send(address));
+                        break;
+                    }
+                    line.clear();
+                }
             }
             let mut buffer = log.lock().expect("mcp log poisoned");
             buffer.extend_from_slice(&chunk[..read]);
@@ -6174,6 +6221,17 @@ where
             }
         }
     })
+}
+
+/// The bound address in the runtime's `[debug-server] listening on http://…`
+/// line — with `--debug-port 0`, the only place the real port is reported.
+fn listening_address(line: &str) -> Option<SocketAddr> {
+    line.strip_suffix('\n')?
+        .trim_end_matches('\r')
+        .strip_prefix("[debug-server] listening on http://")?
+        .parse()
+        .ok()
+        .filter(|address: &SocketAddr| address.ip().is_loopback())
 }
 
 fn tail(log: &Arc<Mutex<Vec<u8>>>) -> String {
@@ -6739,8 +6797,8 @@ mod tests {
         .await;
         {
             let mut registry = server.sessions.lock().unwrap();
-            registry.insert(url.clone(), None, None, None, None);
-            registry.insert(url.clone(), None, None, None, None);
+            registry.insert(url.clone(), None, None, None);
+            registry.insert(url.clone(), None, None, None);
         }
         let target = server.target("s1").await.unwrap();
 
@@ -7374,9 +7432,9 @@ mod tests {
     #[test]
     fn ids_are_short_sequential_and_resolve_to_their_url() {
         let mut registry = Registry::default();
-        let first = registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
-        let alias = registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
-        let second = registry.insert("http://127.0.0.1:2".into(), None, None, None, None);
+        let first = registry.insert("http://127.0.0.1:1".into(), None, None, None);
+        let alias = registry.insert("http://127.0.0.1:1".into(), None, None, None);
+        let second = registry.insert("http://127.0.0.1:2".into(), None, None, None);
 
         assert_eq!(first, "s1");
         assert_eq!(alias, "s2");
@@ -7425,7 +7483,7 @@ mod tests {
     #[tokio::test]
     async fn cancellation_wins_while_a_mutating_request_waits_for_the_gate() {
         let mut registry = Registry::default();
-        registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
+        registry.insert("http://127.0.0.1:1".into(), None, None, None);
         let target = registry.target("s1").unwrap();
         let held = target.operation_gate.clone().lock_owned().await;
         let (cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
@@ -7470,8 +7528,8 @@ mod tests {
     #[tokio::test]
     async fn stop_closing_rejects_queued_clones_but_not_an_alias_id() {
         let mut registry = Registry::default();
-        registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
-        registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
+        registry.insert("http://127.0.0.1:1".into(), None, None, None);
+        registry.insert("http://127.0.0.1:1".into(), None, None, None);
         let queued = registry.target("s1").unwrap();
         let held = queued.operation_gate.clone().lock_owned().await;
         let waiter =
@@ -7500,7 +7558,7 @@ mod tests {
     async fn forgetting_attached_sessions_cancels_a_connect_in_flight_to_them() {
         let server = FunctorMcp::new();
         let url = "http://127.0.0.1:1";
-        server.sessions.lock().unwrap().insert(url.into(), None, None, None, None);
+        server.sessions.lock().unwrap().insert(url.into(), None, None, None);
         let reservation = server.reserve_connect(url);
         server.forget_attached("switched").await;
         let error = reservation.finish().unwrap_err();
@@ -7534,8 +7592,8 @@ mod tests {
         let server = FunctorMcp::new();
         {
             let mut registry = server.sessions.lock().unwrap();
-            registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
-            registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
+            registry.insert("http://127.0.0.1:1".into(), None, None, None);
+            registry.insert("http://127.0.0.1:1".into(), None, None, None);
             registry.sessions.get_mut("s1").unwrap().owned = true;
         }
         let reservation = server.reserve_connect("http://127.0.0.1:1");
@@ -7590,38 +7648,22 @@ mod tests {
         let empty = registry.url("s1").unwrap_err();
         assert!(empty.contains("no sessions yet"), "{empty}");
 
-        registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
-        registry.insert("http://127.0.0.1:2".into(), None, None, None, None);
+        registry.insert("http://127.0.0.1:1".into(), None, None, None);
+        registry.insert("http://127.0.0.1:2".into(), None, None, None);
         let unknown = registry.url("s9").unwrap_err();
         assert!(unknown.contains("s1, s2"), "{unknown}");
     }
 
     #[test]
-    fn a_reserved_port_is_held_until_its_session_is_removed() {
-        let mut registry = Registry::default();
-        let port = registry.reserve_port().unwrap();
-        assert!(registry.reserved.contains(&port));
-
-        // A second reservation cannot be handed the same port, even though the
-        // first one's listener is already closed.
-        let other = registry.reserve_port().unwrap();
-        assert_ne!(port, other);
-
-        registry.insert("http://127.0.0.1:1".into(), Some(port), None, None, None);
-        registry.remove("s1").unwrap();
-        assert!(!registry.reserved.contains(&port));
-    }
-
-    #[test]
     fn removing_a_session_forgets_it_and_does_not_reuse_its_id() {
         let mut registry = Registry::default();
-        registry.insert("http://127.0.0.1:1".into(), None, None, None, None);
+        registry.insert("http://127.0.0.1:1".into(), None, None, None);
         let removed = registry.remove("s1").unwrap();
 
         assert_eq!(removed.url, "http://127.0.0.1:1");
         assert!(registry.url("s1").is_err());
         assert_eq!(
-            registry.insert("http://127.0.0.1:3".into(), None, None, None, None),
+            registry.insert("http://127.0.0.1:3".into(), None, None, None),
             "s2"
         );
         let Err(message) = registry.remove("s1") else {
@@ -8196,13 +8238,214 @@ mod tests {
     }
 
     #[test]
+    fn only_the_debug_servers_listening_line_reports_an_address() {
+        use super::listening_address;
+        assert_eq!(
+            listening_address("[debug-server] listening on http://127.0.0.1:4321\r\n"),
+            Some("127.0.0.1:4321".parse().unwrap())
+        );
+        assert_eq!(listening_address("[mcp] listening on http://127.0.0.1:4321/mcp\n"), None);
+        assert_eq!(listening_address("log: [debug-server] listening on http://127.0.0.1:1\n"), None);
+        assert_eq!(listening_address("[debug-server] listening on http://10.0.0.1:4321\n"), None);
+    }
+
+    #[tokio::test]
+    async fn the_drain_reports_a_listening_line_split_across_reads_and_keeps_the_log() {
+        use super::{drain_into, tail};
+        use std::sync::{Arc, Mutex};
+        use tokio::io::AsyncReadExt as _;
+        let stream = (&b"booting\n[debug-server] listen"[..])
+            .chain(&b"ing on http://127.0.0.1:4321\nlater\n"[..]);
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        drain_into(stream, log.clone(), Some(sender)).await.unwrap();
+        assert_eq!(receiver.await.unwrap(), "127.0.0.1:4321".parse().unwrap());
+        assert_eq!(
+            tail(&log),
+            "booting\n[debug-server] listening on http://127.0.0.1:4321\nlater\n"
+        );
+    }
+
+    // The OS gave a crashed game's port to the next launch: the launch is
+    // refused before it is asked anything, and the old session can't reach it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_crashed_sessions_port_given_to_a_new_launch_isolates_the_two() {
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = requests.clone();
+        let url = fake_runtime(move |_, _| {
+            seen.fetch_add(1, Ordering::AcqRel);
+            ("200 OK", b"[]".to_vec())
+        })
+        .await;
+        let address: std::net::SocketAddr = url.strip_prefix("http://").unwrap().parse().unwrap();
+        let mut crashed = tokio::process::Command::new("false").spawn().unwrap();
+        crashed.wait().await.unwrap();
+        let server = FunctorMcp::new();
+        let session = server.sessions.lock().unwrap().insert(url.clone(), Some(crashed), None, None);
+
+        let exited = |error: String| assert!(error.contains("\"s1\"'s runtime at"), "{error}");
+        exited(server.get(&url, "/state").await.unwrap_err());
+        exited(server.post(&url, "/input", "{}".into()).await.unwrap_err());
+        exited(server.post_binary(&url, "/asset", Vec::new()).await.unwrap_err());
+        exited(server.capture_png(&url).await.unwrap_err());
+        assert!(matches!(
+            server.post_advance(&url, "{}".into()).await,
+            Err(super::AdvanceRequestError::Rejected(_))
+        ));
+        // Its group neither drains the new runtime nor delivers to it.
+        let mut net = super::NetCoordinator::new();
+        net.add_session("server");
+        let mut group = super::Group {
+            members: vec![super::GroupMember {
+                session: session.clone(),
+                label: "server".into(),
+                role: "server".into(),
+                url: url.clone(),
+            }],
+            net,
+            unreachable: Default::default(),
+        };
+        server.pump_locked(&mut group).await;
+        assert!(matches!(
+            server.post_delivery(&url, "[]".into()).await,
+            super::DeliveryOutcome::NotApplied(_)
+        ));
+
+        let launch = || {
+            let (sender, listening) = tokio::sync::oneshot::channel();
+            sender.send(address).unwrap();
+            let mut sleep = tokio::process::Command::new("sleep");
+            (listening, sleep.arg("60").kill_on_drop(true).spawn().unwrap())
+        };
+        let (listening, mut child) = launch();
+        let error = server.await_runtime(listening, &mut child).await.unwrap_err();
+        assert!(error.contains("stop \"s1\""), "{error}");
+        assert_eq!(requests.load(Ordering::Acquire), 0, "nothing reached the new runtime");
+
+        // Once the crashed session is stopped, its port is as good as any.
+        server.sessions.lock().unwrap().remove(&session).unwrap();
+        server.pump_locked(&mut group).await;
+        assert_eq!(requests.load(Ordering::Acquire), 0, "a stopped member is not routed");
+        server.get(&url, "/state").await.unwrap();
+        server.sessions.lock().unwrap().refuse_taken(&url).unwrap();
+        // Unless a connect to it is under way.
+        let connect = server.reserve_connect(&url);
+        server.sessions.lock().unwrap().refuse_taken(&url).unwrap_err();
+        drop(connect);
+        server.sessions.lock().unwrap().refuse_taken(&url).unwrap();
+    }
+
+    // Discovery and the clock pin both wait this way.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_launch_request_counts_only_while_the_child_runs() {
+        use super::while_running;
+        let sleep = |seconds: &str| {
+            let mut command = tokio::process::Command::new("sleep");
+            command.arg(seconds).kill_on_drop(true).spawn().unwrap()
+        };
+        let mut alive = sleep("60");
+        assert_eq!(while_running(&mut alive, async { Ok(1) }).await, Ok(1));
+        let mut exits = sleep("1");
+        let hung = std::future::pending::<Result<(), String>>();
+        while_running(&mut exits, hung).await.unwrap_err();
+        // Ready together: whichever wins, the answer isn't this child's.
+        for _ in 0..32 {
+            while_running(&mut exits, async { Ok(()) }).await.unwrap_err();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_that_exits_before_reporting_an_address_fails_the_launch() {
+        let mut child = tokio::process::Command::new("false").spawn().unwrap();
+        let (_, listening) = tokio::sync::oneshot::channel();
+        let error = FunctorMcp::new().await_runtime(listening, &mut child).await.unwrap_err();
+        assert!(error.contains("exited before serving a debug server"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_that_exits_while_discovery_hangs_fails_the_launch_at_once() {
+        let url = hanging_http_url().await;
+        let mut child = tokio::process::Command::new("sleep").arg("1").spawn().unwrap();
+        let (sender, listening) = tokio::sync::oneshot::channel();
+        sender.send(url.strip_prefix("http://").unwrap().parse().unwrap()).unwrap();
+        let started = Instant::now();
+        let error = FunctorMcp::new().await_runtime(listening, &mut child).await.unwrap_err();
+        assert!(error.contains(&format!("exited before serving {url}")), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn the_drain_ignores_a_listening_line_inside_an_over_long_one() {
+        use super::{drain_into, LOG_TAIL_BYTES};
+        // Cut at the limit, it would read as an address and padding.
+        let mut long = b"[debug-server] listening on http://127.0.0.1:1".to_vec();
+        long.resize(LOG_TAIL_BYTES + 1, b' ');
+        let stream = std::io::Cursor::new(long)
+            .chain(&b"[debug-server] listening on http://127.0.0.1:1\n"[..])
+            .chain(&b"[debug-server] listening on http://127.0.0.1:2\n"[..]);
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        drain_into(stream, Default::default(), Some(sender)).await.unwrap();
+        assert_eq!(receiver.await.unwrap(), "127.0.0.1:2".parse().unwrap());
+    }
+
+    // The address comes from the child, and an answer there counts only while
+    // the child lives: after it exits, someone else may hold the port.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_launch_adopts_the_reported_address_only_while_the_child_lives() {
+        let discovery = serde_json::json!({
+            "service": super::DEBUG_PROTOCOL_SERVICE,
+            "protocol_version": super::REQUIRED_PROTOCOL_VERSION,
+        })
+        .to_string();
+        for exits_while_answering in [false, true] {
+            let mut child = tokio::process::Command::new("sleep")
+                .arg("60")
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let pid = child.id().unwrap().to_string();
+            let reply = discovery.clone();
+            let url = fake_runtime(move |_, _| {
+                if exits_while_answering {
+                    let run = |program: &str, args: &[&str]| {
+                        std::process::Command::new(program).args(args).output().unwrap()
+                    };
+                    assert!(run("kill", &["-9", &pid]).status.success());
+                    // Dead but unreaped (`Z`), or already reaped (no output).
+                    let dead = (0..2000).any(|_| {
+                        std::thread::sleep(Duration::from_millis(5));
+                        matches!(run("ps", &["-o", "stat=", "-p", &pid]).stdout.first(), None | Some(b'Z'))
+                    });
+                    assert!(dead, "the killed child is still running");
+                }
+                ("200 OK", reply.clone().into_bytes())
+            })
+            .await;
+            let address = url.strip_prefix("http://").unwrap().parse().unwrap();
+            let (sender, listening) = tokio::sync::oneshot::channel();
+            sender.send(address).unwrap();
+            let launched = FunctorMcp::new().await_runtime(listening, &mut child).await;
+            if exits_while_answering {
+                let error = launched.unwrap_err();
+                assert!(error.contains(&format!("exited before serving {url}")), "{error}");
+            } else {
+                assert_eq!(launched.unwrap().0, address);
+            }
+        }
+    }
+
+    #[test]
     fn runtime_args_pass_paused_to_the_runner() {
         use super::runtime_args;
         let args = |paused, embedder_net| -> Vec<String> {
             runtime_args(
                 std::path::Path::new("/game"),
                 Some("server"),
-                4100,
                 "--headless",
                 paused,
                 embedder_net,
@@ -8213,7 +8456,7 @@ mod tests {
         };
         assert_eq!(
             args(false, false),
-            ["-d", "/game", "--entry", "server", "run", "native", "--debug-port", "4100", "--headless"]
+            ["-d", "/game", "--entry", "server", "run", "native", "--debug-port", "0", "--headless"]
         );
         assert_eq!(
             args(true, true)[8..],

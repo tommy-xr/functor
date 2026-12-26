@@ -1,4 +1,4 @@
-// A one-line advisory above the editor, used by both editor pages for the one
+// A one-line advisory above the editor, for the one
 // thing a share link cannot promise: assets it does not carry (see share.ts).
 //
 // Non-blocking on purpose — the project is already loaded and running behind

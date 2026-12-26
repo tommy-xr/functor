@@ -1,11 +1,11 @@
-// The landing page's ONLY eager script: a ~170-byte loader whose whole job is
+// demo-hero.html's only eager script: a ~170-byte loader whose whole job is
 // to pull in the hero island. Everything heavy — the CodeMirror mini-editor and
 // the player bridge — lives in ./hero-app.ts and arrives through this dynamic
-// import, so the landing page's first paint depends on the static shell alone.
-// The boot loader (static markup in index.html) covers the gap and the island
+// import, so the page's first paint depends on the static shell alone.
+// The boot loader (static markup in demo-hero.html) covers the gap and the island
 // dismisses it once the card is live.
 //
-// index.html carries a <link rel="modulepreload"> for the island, so the
+// demo-hero.html carries a <link rel="modulepreload"> for the island, so the
 // browser starts fetching it from the HTML parse rather than waiting for this
 // module to execute — the split costs no round-trip. (That is also why the
 // island's chunk name is stable and unhashed; site/build.mjs asserts the two

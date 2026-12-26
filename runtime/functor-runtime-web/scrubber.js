@@ -1,4 +1,4 @@
-// Shared web time-travel timeline for the site player, browser IDE, CLI wasm
+// Shared web time-travel timeline for the site player, CLI wasm
 // server, and VS Code preview. Semantics live in timeline-model.js; this module
 // is the imperative DOM/WASM shell.
 
@@ -15,6 +15,7 @@ import {
   functor_lang_scrub_set_preview,
   functor_lang_scrub_set_preview_config,
   functor_lang_scrub_set_preview_presence,
+  functor_lang_scrub_set_preview_sides,
   functor_lang_timeline_events,
   functor_lang_timeline_events_gen,
   functor_lang_ui_wants_keyboard,
@@ -542,6 +543,7 @@ export function mountScrubber({ hidden = false } = {}) {
   // Seam-only presence pin; -1 = "no pin", the runtime eases the overlay in
   // and out itself (see `setPreview`).
   let previewPresence = -1;
+  const previewSides = { past: true, future: true };
 
   let state = createTimelineState();
   let pendingSeek = null;
@@ -568,7 +570,7 @@ export function mountScrubber({ hidden = false } = {}) {
   // Edit-triggered peeks are OFF until a host asks for them (see the peek
   // driver and `setPeekOnEdit`). Default-off is the point: the peek is a
   // teaching moment for a first-time visitor, and every other surface that
-  // mounts this bar — the browser IDE, `functor run wasm`, an exported
+  // mounts this bar — `functor run wasm`, an exported
   // bundle — is a working environment where 🔮 is a routine tool that must
   // not grab the viewport on every save.
   let peekOnEdit = false;
@@ -1340,8 +1342,8 @@ export function mountScrubber({ hidden = false } = {}) {
     // Arm (or withdraw) the edit-triggered peek for this mount. OFF by default,
     // so a surface only glimpses the future if it asked to: the landing hero
     // turns it on when it stages its demo, because there the glimpse teaches a
-    // first-time visitor what extrapolation is. Working surfaces — the browser
-    // IDE, `functor run wasm`, an exported bundle — leave it off, since there
+    // first-time visitor what extrapolation is. Working surfaces
+    // (`functor run wasm`, an exported bundle) leave it off, since there
     // 🔮 is a routine tool and a trail on every save would be noise.
     //
     // It sits here beside `setAttention`/`setReset` rather than in `setPreview`
@@ -1388,14 +1390,15 @@ export function mountScrubber({ hidden = false } = {}) {
       );
     },
     // Accepts the timeline-model preview fields plus `mode` (1 trail /
-    // 2 strobe / 3 both; any other index is Off, per `PreviewMode::from_index`)
-    // and `presence`. Neither has chrome — they are seam-only config — so they
-    // live beside the reducer's state, not in it.
+    // 2 strobe / 3 both; any other index is Off, per `PreviewMode::from_index`),
+    // `past` and `future` (draw that direction?), and `presence`. None has
+    // chrome — they are seam-only config — so they live beside the reducer's
+    // state, not in it.
     //
     // `presence` PINS the overlay's fade (0 = faded out, 1 = fully drawn),
     // skipping the runtime's ease so a script can capture an exact mid-fade
     // frame; a NEGATIVE value clears the pin and resumes easing.
-    setPreview: ({ mode: nextMode, presence: nextPresence, ...preview }) => {
+    setPreview: ({ mode: nextMode, presence: nextPresence, past, future, ...preview }) => {
       // An explicit host push is the real setting; a transient glimpse must not
       // outlive it. Without this the hold would keep reporting `peeking()` and
       // holding the glow over a preview this call already changed.
@@ -1406,6 +1409,11 @@ export function mountScrubber({ hidden = false } = {}) {
       if (nextPresence !== undefined && Number.isFinite(Number(nextPresence))) {
         previewPresence = Number(nextPresence);
         pushPresence();
+      }
+      if (past !== undefined || future !== undefined) {
+        previewSides.past = past ?? previewSides.past;
+        previewSides.future = future ?? previewSides.future;
+        functor_lang_scrub_set_preview_sides(previewSides.past, previewSides.future);
       }
       dispatch({ type: "preview-changed", preview });
       pushPreview();

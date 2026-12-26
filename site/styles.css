@@ -1,5 +1,5 @@
-/* functor.dev — calm, professional retro theme shared by the landing page,
-   sandbox, and docs. Dark-violet identity; cyan is the primary accent, pink
+/* functor.dev — calm, professional retro theme shared by the sandbox
+   and docs. The landing page has its own, landing.css. Dark-violet identity; cyan is the primary accent, pink
    is reserved for the hero wordmark and the gradient rule. */
 
 :root {
@@ -29,14 +29,11 @@
      player identity rather than as another color in the set. */
   --scrub-server: #8b83ad;
 
-  /* Spacing scale — a single rhythm the whole landing page snaps to. */
+  /* Spacing scale. */
   --space-sm: 16px;
   --space-md: 24px;
   --space-lg: 40px;
   --space-xl: 64px;
-  --space-2xl: 96px;
-  /* Vertical gap between major landing sections. */
-  --section-gap: var(--space-2xl);
 }
 
 * {
@@ -104,19 +101,9 @@ a:hover {
   border-bottom: 1px solid var(--line);
 }
 
-/* Landing only: keep the bar pinned as you scroll, lifted with a soft shadow.
-   Scoped away from the sandbox/docs full-height flex layouts. */
-.landing-page .site-header {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
-}
-
-/* The sandbox/IDE headers get the same lift (no sticky — they're rows in a
+/* The sandbox header gets the same lift (no sticky — it's a row in a
    full-height flex layout), floating the chrome above the editing surface. */
-.sandbox-page .site-header,
-.ide-page .site-header {
+.sandbox-page .site-header {
   position: relative;
   z-index: 20;
   box-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
@@ -129,68 +116,11 @@ a:hover {
   margin-left: auto;
 }
 
-/* The toggle checkbox is irrelevant off the mobile breakpoint (nav is always
-   shown), so drop it from the layout and tab order there. */
-.nav-toggle {
-  display: none;
-}
-
-/* Hamburger toggle — hidden until the mobile breakpoint (landing only). */
+/* The phone menu's toggle and button. Shown on phones by the landing page
+   (landing.css) and the sandbox (below). */
+.nav-toggle,
 .nav-burger {
   display: none;
-  align-items: center;
-  justify-content: center;
-  margin-left: auto;
-  padding: 4px;
-  color: var(--text-dim);
-  cursor: pointer;
-}
-
-.nav-burger:hover {
-  color: var(--cyan);
-}
-
-@media (max-width: 620px) {
-  .landing-page .nav-burger {
-    display: inline-flex;
-  }
-
-  /* Keyboard-reachable but visually hidden — clip (not display:none) so it
-     stays focusable; keyboard focus lands here and Space toggles the menu. */
-  .landing-page .nav-toggle {
-    display: block;
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    clip-path: inset(50%);
-  }
-
-  /* Surface that focus on the visible burger. */
-  .landing-page .nav-toggle:focus-visible ~ .nav-burger {
-    color: var(--cyan);
-    outline: 2px solid var(--cyan);
-    outline-offset: 3px;
-    border-radius: 3px;
-  }
-
-  /* Collapse the links into a dropdown that the checkbox reveals. */
-  .landing-page .site-nav {
-    display: none;
-    order: 3;
-    flex-basis: 100%;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-    margin-left: 0;
-    padding: 6px 0 4px;
-  }
-
-  .landing-page .nav-toggle:checked ~ .site-nav {
-    display: flex;
-  }
 }
 
 .site-nav a {
@@ -216,72 +146,13 @@ a:hover {
   display: block;
 }
 
-/* ---------------------------------------------------------------- landing */
+/* -------------------------------------------------------------- hero demo */
 
-/* Synthwave backdrop for the landing page only. Two fixed layers behind all
-   content (z-index -1), so they cost nothing to lay out and don't scroll:
-   ::before  — very faint grain so the large gradients don't band.
-   .site-backdrop — a slow cyan/violet/pink aurora wash that drifts.
-   The body must be transparent (the base --bg stays on <html>) or its opaque
-   fill would paint over the z-index:-1 layers. */
-.landing-page {
-  background: transparent;
-}
-
-.landing-page::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
-}
-
-.site-backdrop {
-  position: fixed;
-  inset: -12%;
-  z-index: -2;
-  pointer-events: none;
-  background:
-    radial-gradient(40% 55% at 20% 24%, rgba(65, 216, 230, 0.09), transparent 64%),
-    radial-gradient(44% 52% at 82% 14%, rgba(232, 88, 184, 0.07), transparent 64%),
-    radial-gradient(56% 60% at 60% 88%, rgba(126, 86, 224, 0.08), transparent 68%);
-  animation: aurora-drift 28s ease-in-out infinite alternate;
-}
-
-@keyframes aurora-drift {
-  from {
-    transform: translate3d(-3%, -2%, 0) scale(1.05) rotate(-2deg);
-  }
-  to {
-    transform: translate3d(4%, 3%, 0) scale(1.15) rotate(2deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .site-backdrop {
-    animation: none;
-  }
-}
-
-/* Hero mini-sandbox band: copy left, a live demo card right; stacks below 900px. */
-.hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-xl);
-  max-width: 1100px;
-  min-height: 72vh;
-  margin: 0 auto;
-  padding: var(--space-xl) var(--space-md);
-}
-
-.hero-copy {
-  min-width: 0;
-}
-
+/* demo-hero.html: one card, centred. */
 .hero-demo {
-  min-width: 0;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: var(--space-lg) var(--space-md);
 }
 
 /* The demo card frames the live player iframe; its built-in scrubber and
@@ -388,7 +259,7 @@ a:hover {
 
 .hero-editor .cm-editor {
   height: 100%;
-  /* Same type AND leading as the sandbox/IDE editors. */
+  /* Same type AND leading as the sandbox editor. */
   font-size: 11.5px;
 }
 
@@ -421,679 +292,11 @@ a:hover {
   color: var(--red);
 }
 
-/* Flourish (a): the gradient-clipped wordmark — the one big statement. */
-.hero-title {
-  font-family: var(--font-display);
-  font-weight: 800;
-  font-size: clamp(2.2rem, 5vw, 3.6rem);
-  letter-spacing: 0.08em;
-  margin: 0;
-  background: linear-gradient(180deg, var(--cyan) 0%, #a9a2c6 55%, var(--pink) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.hero-tagline {
-  font-family: var(--font-mono);
-  font-size: clamp(0.8rem, 1.4vw, 1rem);
-  line-height: 1.7;
-  letter-spacing: 0.06em;
-  color: var(--text);
-  margin: 14px 0 0;
-}
-
-.hero-sub {
-  max-width: 560px;
-  color: var(--text-dim);
-  margin: 18px 0 0;
-}
-
-.hero-actions {
-  display: flex;
-  gap: 16px;
-  margin-top: 32px;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-}
-
-.hero-more {
-  flex-basis: 100%;
-  font-size: 0.85rem;
-}
-
-.button-primary,
-.button-pink {
-  font-family: var(--font-mono);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  padding: 12px 24px;
-  border-radius: 4px;
-  font-size: 0.85rem;
-  line-height: 1.4;
-  transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.button-pink {
-  color: var(--bg);
-  background: var(--pink);
-  border: 1px solid var(--pink);
-}
-
-.button-pink:hover {
-  text-decoration: none;
-  background: #f06fc6;
-  border-color: #f06fc6;
-  transform: translateY(-2px);
-  box-shadow: 0 10px 22px -10px rgba(0, 0, 0, 0.75), 0 0 26px -6px rgba(232, 88, 184, 0.7);
-}
-
-.button-primary {
-  color: var(--bg);
-  background: var(--cyan);
-  border: 1px solid var(--cyan);
-}
-
-.button-primary:hover {
-  text-decoration: none;
-  background: #5ce2ee;
-  border-color: #5ce2ee;
-  transform: translateY(-2px);
-  box-shadow: 0 10px 22px -10px rgba(0, 0, 0, 0.75), 0 0 26px -6px rgba(65, 216, 230, 0.7);
-}
-
-/* Differentiators + section titles. */
-.section-title {
-  font-family: var(--font-display);
-  letter-spacing: 0.06em;
-  color: var(--text);
-  font-size: 1.15rem;
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: var(--section-gap) var(--space-md) 0;
-  text-align: center;
-}
-
-/* Feature showcase: alternating gif ↔ text rows. Full-width bands alternate a
-   faint dark fill for a calm section-to-section rhythm; each media card lifts
-   with a shadow as its row scrolls into focus (features.js toggles .in-view). */
-.feature-rows {
-  padding-top: var(--space-md);
-  display: flex;
-  flex-direction: column;
-}
-
-.feature-band {
-  padding: var(--space-xl) var(--space-md);
-}
-
-.feature-band:nth-child(odd) {
-  background: rgba(0, 0, 0, 0.2);
-}
-
-.feature-row {
-  /* The band carries the gutter, so this is the hero's 1100px column less its padding. */
-  max-width: 1052px;
-  margin: 0 auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-  align-items: center;
-  gap: var(--space-xl);
-}
-
-/* A capture of a whole window's text: copy above, media at its own size below. */
-.feature-row-stack {
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-lg);
-}
-
-.feature-row-stack .feature-media {
-  order: 2;
-  max-width: 963px;
-}
-
-.feature-row-stack .feature-body p {
-  max-width: 42rem;
-}
-
-/* Alternate the media to the right on the untinted bands. */
-.feature-band:nth-child(even) .feature-media {
-  order: 2;
-}
-
-.feature-media {
-  position: relative;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
-  background: #0d0221;
-  line-height: 0;
-  box-shadow: 0 18px 44px -30px rgba(0, 0, 0, 0.6);
-  transition: box-shadow 0.6s ease 0.1s, border-color 0.5s ease;
-}
-
-/* A thin cyan→pink chrome line along the top edge — the site accent, echoing the
-   footer rule. Brightens as the card comes into focus. */
-.feature-media::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  z-index: 1;
-  background: linear-gradient(90deg, var(--cyan), var(--pink));
-  opacity: 0.2;
-  transition: opacity 0.5s ease;
-}
-
-.feature-media img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.feature-body h3 {
-  font-family: var(--font-display);
-  font-size: 1.25rem;
-  letter-spacing: 0.04em;
-  color: var(--text);
-  margin: 0 0 14px;
-}
-
-.feature-body p {
-  color: var(--text-dim);
-  font-size: 1rem;
-  line-height: 1.7;
-  max-width: 30rem;
-}
-
-.feature-body code,
-.lede code,
-.status-line code,
-.state-list code {
-  color: var(--text);
-}
-
-/* Scroll-into-focus reveal — gated on .reveal (added by features.js) so the rows
-   stay visible if the script never runs. The media slides in from its own side
-   (reinforcing the alternation); the copy fades up just behind it. */
-.feature-rows.reveal .feature-media {
-  opacity: 0;
-  transform: translateY(14px);
-  transition: box-shadow 0.6s ease 0.1s, transform 0.5s ease, opacity 0.5s ease;
-}
-
-.feature-rows.reveal .feature-body {
-  opacity: 0;
-  transform: translateY(12px);
-  transition: opacity 0.45s ease 0.06s, transform 0.45s ease 0.06s;
-}
-
-.feature-rows.reveal .feature-row.in-view .feature-media,
-.feature-rows.reveal .feature-row.in-view .feature-body {
-  opacity: 1;
-  transform: none;
-}
-
-/* Focus state: the border warms to cyan, the top accent brightens, and the card
-   lifts with a deep drop + faint cyan glow. */
-.feature-row.in-view .feature-media {
-  border-color: rgba(65, 216, 230, 0.28);
-  box-shadow: 0 34px 80px -30px rgba(0, 0, 0, 0.85), 0 0 60px -36px rgba(65, 216, 230, 0.3);
-}
-
-.feature-row.in-view .feature-media::after {
-  opacity: 0.45;
-}
-
-/* Stack to one column on narrow viewports (media always on top). */
-@media (max-width: 760px) {
-  .feature-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-md);
-  }
-  .feature-band:nth-child(even) .feature-media {
-    order: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .feature-rows.reveal .feature-media,
-  .feature-rows.reveal .feature-body {
-    opacity: 1;
-    transform: none;
-    transition: none;
-  }
-}
-
-/* The loop: the desktop app's describe → edit → reload → scrub → keep cycle.
-   One wide capture, then five steps on a rail drawn like the scrubber's own
-   line (cyan past, pink future). */
-.loop {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: var(--section-gap) var(--space-md) var(--space-xl);
-  /* Clear the sticky header when reached by #app. */
-  scroll-margin-top: 56px;
-}
-
-.loop-title {
-  font-family: var(--font-display);
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  font-size: clamp(1.4rem, 3.4vw, 2.2rem);
-  line-height: 1.25;
-  color: var(--text);
-  margin: 0;
-}
-
-.lede {
-  color: var(--text-dim);
-  max-width: 42rem;
-  margin: 18px 0 0;
-}
-
-.loop-media {
-  margin-top: var(--space-lg);
-}
-
-.loop-media::after {
-  opacity: 0.45;
-}
-
-.loop-steps {
-  list-style: none;
-  margin: var(--space-lg) 0 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0 var(--space-md);
-  position: relative;
-  counter-reset: step;
-}
-
-.loop-steps::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 10px;
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--cyan), var(--pink));
-}
-
-.loop-steps li {
-  position: relative;
-  min-width: 0;
-  padding-top: 40px;
-  counter-increment: step;
-}
-
-.loop-steps li::before {
-  content: counter(step);
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  display: grid;
-  place-items: center;
-  background: var(--bg);
-  border: 2px solid var(--cyan);
-  color: var(--text);
-  font-size: 0.72rem;
-  font-weight: 600;
-  line-height: 1;
-}
-
-.loop-steps li:nth-child(n + 4)::before {
-  border-color: var(--pink);
-}
-
-.loop-steps h3 {
-  font-family: var(--font-display);
-  font-size: 0.92rem;
-  letter-spacing: 0.04em;
-  color: var(--text);
-  margin: 0 0 8px;
-}
-
-.loop-steps p {
-  color: var(--text-dim);
-  font-size: 0.88rem;
-  line-height: 1.65;
-  margin: 0;
-}
-
-.loop-steps q {
-  color: var(--text);
-  quotes: "\201C" "\201D";
-}
-
-.status-line {
-  max-width: 46rem;
-  margin: var(--space-lg) 0 0;
-  padding: 14px 18px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg-panel);
-  color: var(--text-dim);
-  font-size: 0.88rem;
-}
-
-/* Four short facts about the app, under its two rows. */
-.also {
-  list-style: none;
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: var(--space-xl) var(--space-md) 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-md) var(--space-xl);
-}
-
-.also li {
-  min-width: 0;
-  color: var(--text-dim);
-  font-size: 0.92rem;
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
-}
-
-.also b {
-  display: block;
-  color: var(--text);
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-
-/* Headset band: what works on a Quest today and what is being built. */
-.headset {
-  margin-top: var(--section-gap);
-  padding: var(--space-xl) var(--space-md);
-  background: rgba(0, 0, 0, 0.2);
-}
-
-/* A feature row with a list where the media would be. */
-.headset-inner {
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
-  align-items: start;
-}
-
-.state-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-}
-
-.state-list li {
-  color: var(--text-dim);
-  font-size: 0.92rem;
-  line-height: 1.65;
-}
-
-.tag {
-  display: block;
-  width: fit-content;
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1.6;
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  padding: 1px 10px;
-  margin-bottom: 6px;
-}
-
-.tag-now {
-  color: var(--green);
-}
-
-.tag-soon {
-  color: var(--amber);
-}
-
-@media (max-width: 900px) {
-  .loop-steps {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-md) 0;
-  }
-  .loop-steps::before {
-    left: 10px;
-    right: auto;
-    top: 0;
-    bottom: 0;
-    width: 4px;
-    height: auto;
-    background: linear-gradient(180deg, var(--cyan), var(--pink));
-  }
-  .loop-steps li {
-    padding: 0 0 0 44px;
-  }
-}
-
-@media (max-width: 760px) {
-  .also,
-  .headset-inner {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* Platforms — three grouped cards (Native / Browser / VR), centered like the
-   feature row so a wrapped card stays centered. */
-.platform-grid {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 24px;
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: var(--space-md) var(--space-md) 0;
-}
-
-.platform {
-  flex: 1 1 220px;
-  max-width: 300px;
-  background: var(--bg-panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 28px 24px;
-  text-align: center;
-  box-shadow: 0 16px 38px -26px rgba(0, 0, 0, 0.85);
-}
-
-.platform-icons {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 16px;
-  color: var(--cyan);
-  margin-bottom: 16px;
-}
-
-.platform-icons svg {
-  width: 30px;
-  height: 30px;
-  display: block;
-}
-
-.platform h3 {
-  font-family: var(--font-display);
-  font-size: 0.9rem;
-  letter-spacing: 0.06em;
-  color: var(--text);
-  margin: 0 0 6px;
-}
-
-.platform p {
-  color: var(--text-dim);
-  font-size: 0.9rem;
-  margin: 0;
-}
-
-.how-it-works {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: var(--section-gap) var(--space-md) 0;
-  text-align: center;
-}
-
-.how-it-works h2 {
-  font-family: var(--font-display);
-  letter-spacing: 0.06em;
-  color: var(--text);
-}
-
-/* Keep the prose at a comfortable reading measure, left-aligned under the
-   heading (not stretched across the full 1100px column). */
-.how-it-works p {
-  color: var(--text-dim);
-  max-width: 720px;
-  margin: 0 auto;
-}
-
-/* Closing call-to-action band — left-aligned to the same column as the other
-   sections so all the headings share one left edge. */
-.cta-band {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: var(--section-gap) var(--space-md);
-  text-align: center;
-}
-
-.cta-band h2 {
-  font-family: var(--font-display);
-  letter-spacing: 0.06em;
-  color: var(--text);
-}
-
-.cta-band p {
-  color: var(--text-dim);
-  max-width: 720px;
-  margin: 0 auto 24px;
-}
-
-.cta-band .hero-actions {
-  justify-content: center;
-  margin-top: 0;
-}
-
-.tok-k { color: var(--pink); }
-.tok-t { color: var(--amber); }
-.tok-n { color: #b7a9e0; }
-.tok-c { color: #6c6685; font-style: italic; }
-.tok-s { color: var(--green); }
-.tok-a { color: var(--amber); }
-.tok-o { color: var(--text-dim); }
-
-/* The "put the FUN in functional programming" line above "How does it work?". */
-.how-it-works .fun-line {
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  font-size: clamp(1.1rem, 2.6vw, 1.7rem);
-  color: var(--text-dim);
-  max-width: none;
-  margin: 0 0 var(--space-lg);
-}
-
-.fun-line .fun-accent {
-  background: linear-gradient(90deg, var(--cyan), var(--pink));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.landing-footer {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-sm);
-  color: var(--text-dim);
-  font-size: 0.85rem;
-  padding: var(--space-lg) var(--space-md);
-  background: #000;
-}
-
-/* Full-width cyan→pink accent along the very top of the footer. */
-.landing-footer::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, var(--cyan), var(--pink));
-}
-
-.footer-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  color: var(--text);
-  font-size: 0.85rem;
-}
-
-.footer-brand .wordmark-mark {
-  height: 1.5em;
-  width: auto;
-  color: var(--cyan);
-}
-
-.footer-links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 22px;
-}
-
-.footer-links a {
-  color: var(--text-dim);
-  letter-spacing: 0.03em;
-}
-
-.footer-links a:hover {
-  color: var(--cyan);
-  text-decoration: none;
-}
-
-.footer-tagline {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--text-dim);
-}
-
-/* Hero stacks to one column on narrow viewports. */
-@media (max-width: 900px) {
-  .hero {
-    grid-template-columns: 1fr;
-    gap: var(--space-lg);
-    min-height: 0;
-    padding: var(--space-lg) var(--space-md);
-  }
-}
-
-/* Tighten the section rhythm on phones. */
-@media (max-width: 620px) {
-  :root {
-    --section-gap: var(--space-xl);
-  }
-}
-
 /* ---------------------------------------------------------------- sandbox */
 
-.sandbox-page,
-.ide-page {
+.sandbox-page {
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1156,8 +359,7 @@ a:hover {
 #client-count,
 #reset,
 #share,
-#download,
-#restart {
+#download {
   font-family: var(--font-mono);
   font-size: 0.72rem;
   letter-spacing: 0.04em;
@@ -1168,7 +370,7 @@ a:hover {
   padding: 5px 9px;
 }
 
-/* Selects drop the OS widget chrome for the mockup's ▾ chip look. */
+/* Both open a list, so both carry the ▾. */
 #example-picker,
 #client-count {
   appearance: none;
@@ -1189,17 +391,162 @@ a:hover {
 
 #reset,
 #share,
-#download,
-#restart {
+#download {
   cursor: pointer;
+}
+
+/* The game chooser (components/GamePicker.tsx). */
+#games {
+  width: min(1040px, 100vw - 48px);
+  max-height: min(860px, 100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  color: var(--text);
+  overscroll-behavior: contain;
+  scroll-padding-top: 72px; /* the header stays over the top */
+}
+
+#games .panel {
+  display: flow-root;
+  min-height: 100%;
+  padding: 0 24px 28px;
+}
+
+#games::backdrop {
+  background: rgb(4 3 10 / 0.7);
+}
+
+#games header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -12px;
+  padding: 10px 0;
+  background: var(--bg-panel);
+}
+
+#games h2,
+#games h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+#games h3 {
+  margin: 26px 0 12px;
+  font-size: 0.9rem;
+}
+
+#games button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#games header button {
+  width: 44px;
+  height: 44px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+#games header button:hover {
+  color: var(--text);
+}
+
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 18px 14px;
+  align-items: start;
+}
+
+.shelf img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--bg-raised);
+}
+
+.shelf b,
+.shelf small {
+  display: block;
+  line-height: 1.4;
+}
+
+.shelf b {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.shelf small {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+
+#games .own {
+  align-items: stretch;
+}
+
+#games .own button {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-raised);
+}
+
+.shelf button:hover img,
+.shelf [aria-current="true"] img,
+#games .own button:hover,
+#games .own [aria-current="true"] {
+  outline: 2px solid var(--cyan);
+}
+
+@media (max-width: 760px) {
+  #games {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+
+  #games .panel {
+    padding: 0 16px 28px;
+  }
+
+  .shelf {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px 12px;
+  }
 }
 
 #reset:hover,
 #share:hover,
-#download:hover,
-#restart:hover {
+#download:hover {
   border-color: var(--cyan);
   color: var(--cyan);
+}
+
+/* Its arrow says enough where the bar is short of room. */
+@media (max-width: 1240px) {
+  #download span {
+    display: none;
+  }
 }
 
 /* Share confirms itself: the button that was clicked reports what happened,
@@ -1265,8 +612,8 @@ a:hover {
   color: var(--cyan);
 }
 
-/* Editor configuration reads as state, not as a header action. Sandbox and
-   IDE place this near the right edge of their status strip — the always-
+/* Editor configuration reads as state, not as a header action. It sits
+   near the right edge of the status strip — the always-
    present view host before it carries the right-pushing auto margin. */
 .editor-keybindings-toggle {
   appearance: none;
@@ -1365,7 +712,7 @@ a:hover {
   /* No glow on purpose: busy is transient; only settled states light up. */
 }
 
-/* Shared external-runtime link for the sandbox and multi-file IDE. It stays a
+/* Shared external-runtime link for the sandbox. It stays a
    compact header control until opened, then reads like a tiny device console:
    source link above, live runtime telemetry and the raw capture below. */
 .runtime-target-host {
@@ -1671,8 +1018,7 @@ a:hover {
   min-height: 0;
 }
 
-/* A multi-file example adds the file sidebar as a first column. It is narrower
-   than the IDE's (these rows are switched, not managed) and it comes out of the
+/* A multi-file example adds the file sidebar as a first column. It comes out of the
    editor's share, never the preview's — the scene keeps its width. */
 .sandbox-split:has(> .file-pane:not([hidden])) {
   grid-template-columns: 164px minmax(320px, 38%) 1fr;
@@ -1731,7 +1077,7 @@ a:hover {
   color: var(--text-dim);
 }
 
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-height: 500px) and (pointer: coarse) {
   .sandbox-split {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr 1fr;
@@ -1753,6 +1099,7 @@ a:hover {
   }
 
   .sandbox-split > .file-pane .file-pane-head {
+    gap: 8px;
     border-bottom: none;
     border-right: 1px solid var(--line);
   }
@@ -1768,23 +1115,437 @@ a:hover {
     box-shadow: inset 0 -2px 0 var(--pink);
   }
 
+}
+
+@media (max-width: 820px) {
   .editor-pane {
     border-right: none;
     border-bottom: 1px solid var(--line);
   }
 }
 
-/* --------------------------------------------------------------------- ide */
-
-/* Three panes: file sidebar | editor | preview. Reuses .editor-pane,
-   #editor, .preview-pane, #player, .status-pill from the sandbox rules
-   above. */
-.ide-split {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 200px minmax(300px, 40%) 1fr;
-  min-height: 0;
+/* On-screen keys (touch-pad.ts): arrows under one thumb, the rest under the other. */
+.touch-pad {
+  display: none;
 }
+
+@media (pointer: coarse) {
+  .touch-pad:not([hidden]) {
+    display: flex;
+    flex: none;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    padding: 10px 12px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .touch-pad > div {
+    display: grid;
+    gap: 6px;
+  }
+
+  .touch-pad > :first-child {
+    grid-template-columns: repeat(3, 56px);
+    grid-template-areas: ". up ." "left down right";
+  }
+
+  .touch-pad > :last-child {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 180px;
+  }
+
+  .touch-pad button {
+    min-width: 56px;
+    height: 52px;
+    padding: 0 10px;
+    font: 0.95rem var(--font-mono);
+    color: var(--text);
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+
+  .touch-pad [data-key="Left"] {
+    grid-area: left;
+  }
+
+  .touch-pad [data-key="Right"] {
+    grid-area: right;
+  }
+
+  .touch-pad [data-key="Up"] {
+    grid-area: up;
+  }
+
+  .touch-pad [data-key="Down"] {
+    grid-area: down;
+  }
+
+  .touch-pad [data-key="Space"] {
+    min-width: 92px;
+    border-color: var(--cyan);
+  }
+
+  .touch-pad button.held {
+    color: var(--bg);
+    background: var(--cyan);
+  }
+}
+
+/* ------------------------------------------------------ sandbox on a phone */
+
+/* One bar, the game, and Game / Code tabs. Upright, Code puts the editor under
+   a smaller game; sideways, beside it. */
+
+.view-tabs {
+  display: none;
+}
+
+@media (max-width: 760px) and (orientation: portrait), (max-height: 500px) and (pointer: coarse) {
+  .sandbox-page {
+    overscroll-behavior: none;
+  }
+
+  .sandbox-page .site-header {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 4px 6px 4px 14px;
+  }
+
+  /* The mark alone; the text stays as the link's name. */
+  .sandbox-page .wordmark {
+    flex: none;
+    min-height: 44px;
+    padding-right: 8px;
+    font-size: 0;
+  }
+
+  .sandbox-page .wordmark-mark {
+    height: 26px;
+  }
+
+  .sandbox-page .version-badge,
+  .sandbox-page .picker-label,
+  .sandbox-page #client-count,
+  .sandbox-page #download, /* the CLI is on a computer */
+  .sandbox-page #reset span,
+  .sandbox-page #runtime-target:has(> [data-state="off"]:not([open])),
+  .sandbox-page .status-pill, /* an error has its strip under the game */
+  .sandbox-page .mp-viewseg,
+  .sandbox-page .statusbar-view-host {
+    display: none;
+  }
+
+  .sandbox-controls {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .sandbox-controls > * {
+    flex: none;
+  }
+
+  .sandbox-page #example-picker {
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    margin-right: auto;
+    padding: 0 20px 0 4px;
+    background-position-x: right 6px;
+    font-size: 0.8rem;
+    letter-spacing: 0;
+    text-align: left;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    background-color: transparent;
+    border-color: transparent;
+  }
+
+  .sandbox-page #reset,
+  .sandbox-page #share {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 0.85rem;
+  }
+
+  /* The nav folds into a menu. The toggle stays focusable: Space opens it. */
+  .sandbox-page .nav-toggle {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .sandbox-page .nav-burger {
+    display: grid;
+    place-items: center;
+    order: 1;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    cursor: pointer;
+  }
+
+  .sandbox-page .nav-toggle:focus-visible ~ .nav-burger {
+    outline: 2px solid var(--cyan);
+  }
+
+  /* A press anywhere else closes it, the game included. */
+  .sandbox-page .nav-toggle:checked ~ .nav-burger::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+  }
+
+  .sandbox-page .site-nav {
+    display: none;
+  }
+
+  .sandbox-page .nav-toggle:checked ~ .site-nav {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 8px;
+    display: grid;
+    gap: 0;
+    min-width: 200px;
+    padding: 6px;
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+
+  .sandbox-page .site-nav a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 1rem;
+  }
+
+  .sandbox-page .nav-github::after {
+    content: "GitHub";
+    margin-left: 10px;
+  }
+
+  .sandbox-page .sandbox-split {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sandbox-page .preview-pane {
+    order: -1;
+    flex: 1;
+  }
+
+  .sandbox-page .editor-pane {
+    flex: 1.35;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .sandbox-page:not(.coding) :is(.editor-pane, .file-pane, .statusbar) {
+    display: none;
+  }
+
+  .sandbox-page .file-pane {
+    flex: none;
+  }
+
+  .sandbox-page .file-row {
+    min-height: 40px;
+  }
+
+  .sandbox-page #editor .cm-editor {
+    font-size: 16px;
+  }
+
+  .sandbox-page .statusbar-tab {
+    min-height: 36px;
+  }
+
+  /* Time sits under the game, by the thumbs; the camera controls open above. */
+  .sandbox-page .mp-chrono {
+    order: 2;
+    gap: 6px;
+    padding: 4px 8px;
+    box-shadow: none;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .sandbox-page .mp-debug,
+  .sandbox-page .touch-pad {
+    order: 1;
+  }
+
+  .sandbox-page.coding .touch-pad {
+    display: none;
+  }
+
+  .sandbox-page .mp-chrono .mp-sbtn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .view-tabs {
+    display: flex;
+    flex: none;
+    background: var(--bg-panel);
+    border-top: 1px solid var(--line);
+  }
+
+  .view-tabs button {
+    flex: 1;
+    min-height: 48px;
+    font: 0.95rem var(--font-mono);
+    color: var(--text-dim);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .view-tabs [aria-pressed="true"] {
+    color: var(--cyan);
+    box-shadow: inset 0 2px var(--cyan);
+  }
+
+  /* The device control, when there is one, is only its light. */
+  .sandbox-page .runtime-target > summary {
+    gap: 0;
+  }
+
+  .sandbox-page .runtime-target > summary span {
+    font-size: 0;
+  }
+
+  /* A pane out of sight can fail: its tab says which. */
+  .sandbox-page .mp-tab:has([data-state="error"]) {
+    color: var(--red);
+    border-color: var(--red);
+    filter: none;
+  }
+
+  /* 16px here too: a zoomed page looks like no keyboard (sandbox.tsx). */
+  .sandbox-page .statusbar-vim input,
+  .sandbox-page .mp-link-menu input {
+    font-size: 16px;
+  }
+
+  /* Vim's command line is in the status bar. */
+  .sandbox-page.typing :is(.site-header, .view-tabs, .mp-chrono, .mp-debug),
+  .sandbox-page.typing .statusbar:has(.statusbar-vim[hidden]) {
+    display: none;
+  }
+}
+
+/* Sideways, height is scarce: the tabs become a rail and the code sits beside. */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .sandbox-page {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto;
+  }
+
+  .sandbox-page .sandbox-split {
+    grid-area: 2 / 1;
+  }
+
+  .sandbox-page .statusbar {
+    grid-area: 3 / 1;
+  }
+
+  .sandbox-page .site-header {
+    grid-area: 1 / 1 / 2 / -1;
+    padding-block: 0;
+  }
+
+  .sandbox-page .view-tabs {
+    grid-area: 2 / 2 / 4 / 3;
+    flex-direction: column;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .view-tabs button {
+    padding: 0 14px;
+  }
+
+  .view-tabs [aria-pressed="true"] {
+    box-shadow: inset 2px 0 var(--cyan);
+  }
+
+  .sandbox-page.coding .sandbox-split {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / 1fr 1fr;
+  }
+
+  .sandbox-page .preview-pane {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+
+  .sandbox-page .editor-pane {
+    grid-area: 2 / 2;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .sandbox-page .file-pane {
+    grid-area: 1 / 2;
+  }
+
+  /* Thumbs go either side of the game, not over it. */
+  .sandbox-page .touch-pad {
+    position: absolute;
+    inset: auto 0 54px;
+    padding: 0 10px;
+    pointer-events: none;
+  }
+
+  .touch-pad button {
+    pointer-events: auto;
+  }
+
+  .touch-pad > :first-child {
+    grid-template-columns: repeat(3, 48px);
+  }
+
+  .touch-pad > :last-child {
+    max-width: 156px;
+  }
+
+  .touch-pad button {
+    min-width: 48px;
+  }
+
+  .sandbox-page:not(.coding)
+    .preview-pane:has(.touch-pad > :first-child > button):not(:has(.mp-debug:not([hidden])))
+    .mp-stage {
+    margin-left: 166px;
+  }
+
+  .sandbox-page:not(.coding)
+    .preview-pane:has(.touch-pad > :last-child > button):not(:has(.mp-debug:not([hidden])))
+    .mp-stage {
+    margin-right: 166px;
+  }
+
+  /* The camera controls open where the buttons are. */
+  .sandbox-page .mp-debug:not([hidden]) ~ .touch-pad {
+    display: none;
+  }
+}
+
+/* ----------------------------------------------------------- file sidebar */
 
 .file-pane {
   display: flex;
@@ -1901,26 +1662,7 @@ a:hover {
   color: var(--red);
 }
 
-.editor-tab {
-  padding: 7px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-panel);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  color: var(--cyan);
-}
-
 @media (max-width: 900px) {
-  .ide-split {
-    grid-template-columns: 150px 1fr;
-    grid-template-rows: 1fr 300px;
-  }
-  /* Scoped to the IDE's grid: the sandbox mounts the same sidebar in
-     `.sandbox-split`, where spanning two rows would strand it across the
-     editor and the preview. */
-  .ide-split > .file-pane {
-    grid-row: span 2;
-  }
   .preview-pane {
     border-top: 1px solid var(--line);
   }
@@ -2125,12 +1867,28 @@ a:hover {
   font-size: 0.8rem;
 }
 
-/* The landing page's status tag, set inline in manual prose and headings. */
+/* Functor Lang code blocks (src/docs.ts). */
+.tok-k { color: var(--pink); }
+.tok-t { color: var(--amber); }
+.tok-n { color: #b7a9e0; }
+.tok-c { color: #6c6685; font-style: italic; }
+.tok-s { color: var(--green); }
+.tok-a { color: var(--amber); }
+.tok-o { color: var(--text-dim); }
+
+/* A status tag, set inline in manual prose and headings. */
 .docs-main .tag {
   display: inline-block;
   margin: 0 0 0 4px;
+  padding: 1px 10px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
   vertical-align: middle;
   font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
 }
 
 .tag-new {
@@ -2438,7 +2196,7 @@ a:hover {
   letter-spacing: 0.03em;
 }
 
-.api-module > p {
+.api-module > :is(p, ul, pre) {
   max-width: 72ch;
 }
 
@@ -2483,6 +2241,7 @@ a:hover {
 }
 
 .api-kind {
+  flex: none;
   padding: 1px 6px;
   border: 1px solid rgba(65, 216, 230, 0.25);
   border-radius: 999px;
@@ -2507,7 +2266,12 @@ a:hover {
   font-size: 0.78rem;
 }
 
-.api-item > p:last-child {
+/* A name like `Physics.applyImpulseAtPoint` is wider than a phone. */
+#api-reference :is(h3, p, li) {
+  overflow-wrap: anywhere;
+}
+
+.api-item > :last-child {
   margin-bottom: 0;
 }
 
@@ -2639,7 +2403,7 @@ a:hover {
   }
 }
 
-/* ---- Status bar (sandbox + IDE): Problems / Output panels ---------------- */
+/* ---- Status bar: Problems / Output panels ---------------- */
 
 .statusbar {
   display: flex;
@@ -2936,8 +2700,8 @@ a:hover {
 
 /* ==== the boot loader ====================================================
    The Functor mark, milled out of nine copies of itself along Z, spinning
-   over a surface that has not booted yet: the hero card, and the sandbox /
-   IDE preview panes. It is STATIC markup in each page's shell — it paints on
+   over a surface that has not booted yet: the hero card, and the
+   sandbox's preview. It is STATIC markup in each page's shell — it paints on
    the first frame, before the editor bundle and the wasm runtime have
    arrived, which is the whole point. The only JS is one class toggle:
 
@@ -3216,6 +2980,7 @@ a:hover {
     filter: blur(13px) saturate(1.25);
     transform: translateY(-14px) scale(1.055);
     visibility: hidden;
+    display: none; /* scaled up, it would widen the page */
   }
 }
 

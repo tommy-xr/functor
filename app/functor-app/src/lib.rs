@@ -6,6 +6,7 @@ mod agent;
 mod changes;
 mod cli;
 mod creation;
+mod compare;
 mod evidence;
 mod feedback;
 mod files;
@@ -17,6 +18,7 @@ mod reply;
 #[cfg(target_os = "macos")]
 mod popouts;
 mod router;
+mod scenes;
 mod server;
 mod session;
 mod store;

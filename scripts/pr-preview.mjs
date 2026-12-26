@@ -269,7 +269,6 @@ const validateArtifact = async () => {
   const required = [
     "index.html",
     "sandbox.html",
-    "ide.html",
     "docs/index.html",
     "manual/index.html",
     "pkg/functor_runtime_web.js",
@@ -295,7 +294,6 @@ const validateArtifact = async () => {
   for (const path of [
     "index.html",
     "sandbox.html",
-    "ide.html",
     "docs/index.html",
     "manual/index.html",
   ]) {
@@ -544,7 +542,6 @@ const comment = async () => {
       `On this PR's first deploy, TLS provisioning may take a few minutes.\n\n` +
       `[Site](${target.url}/) · ` +
       `[Sandbox](${target.url}/sandbox.html) · ` +
-      `[IDE](${target.url}/ide.html) · ` +
       `[API reference](${target.url}/docs/)\n\n` +
       `<sub>Full commit: <code>${sha}</code>. This temporary Worker is removed when the PR closes.</sub>`;
   } else if (state === "closed") {

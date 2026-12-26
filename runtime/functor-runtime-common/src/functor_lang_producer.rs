@@ -96,9 +96,10 @@ pub struct EntryNames {
     pub sound_scape: &'static str,
     pub ui: &'static str,
     pub webview: &'static str,
-    /// `invariant(model) => bool`: a contract checked on each settled model —
-    /// after every entry point's result and its effects drain, and after the
-    /// physics phase folds a query answer or collision event.
+    /// `invariant(model) => bool`, or `(before, after)`: a contract checked on
+    /// each settled model — after every entry point's result and its effects
+    /// drain, and after the physics phase folds a query answer or collision
+    /// event. `before` is the model the last step ended with.
     pub invariant: &'static str,
     /// `pointingAt(model) => Option.t<string>`: what the user points at, by
     /// the game's name for it. Evaluated on demand ([`pointing_at`]).
@@ -338,7 +339,8 @@ impl EntryRole {
 /// `own` if the program defines it, else the one sibling FILE module's
 /// top-level `base` (`Adapter.settings`), skipping other program roots. Two
 /// siblings defining it is ambiguous, so it is an error naming both; none
-/// leaves `own` (absent).
+/// leaves `own` (absent). A load only evaluates what the program reaches, so
+/// `functor_lang::project`'s roots name these hooks by the same rule.
 fn sibling_supplied(
     path: &str,
     project: &functor_lang::project::Project,
@@ -510,10 +512,19 @@ return them beside the model as `(model, effect)`",
     if has_webview {
         require_function(path, session, names.webview, 1)?;
     }
-    // Optional contract: `invariant(model) => bool`, checked after each
-    // model write (see `FrameCtx::check_invariant`).
-    if session.global(names.invariant).is_some() {
-        require_function(path, session, names.invariant, 1)?;
+    // Optional contract: `invariant(model) => bool` or `(before, after)`,
+    // checked after each model write (see `FrameCtx::check_invariant`).
+    match session.global(names.invariant) {
+        None => {}
+        Some(Value::Closure(c)) if c.params.len() == 1 || c.params.len() == 2 => {}
+        Some(Value::Closure(c)) => {
+            return Err(format!(
+                "{path}: `{}` must take 1 parameter `(model)` or 2 `(before, after)`, takes {}",
+                names.invariant,
+                c.params.len()
+            ))
+        }
+        Some(_) => require_function(path, session, names.invariant, 1)?,
     }
     // Optional `pointingAt(model) => Option.t<string>`. Its answer on `init`
     // checks the type here; one that raises is left to the on-demand reads,
@@ -1011,6 +1022,13 @@ pub enum SpanSource {
 }
 
 impl SpanSource {
+    pub fn project(&self) -> Option<&SourceMap> {
+        match self {
+            SpanSource::Project(map) => Some(map),
+            SpanSource::Single { .. } => None,
+        }
+    }
+
     /// The source `span` covers.
     fn text(&self, span: Span) -> Option<&str> {
         let (src, base) = match self {
@@ -1136,6 +1154,10 @@ impl Reporter {
     /// Swap the source rendered against — a hot reload / push replaced it.
     pub fn set_source(&mut self, source: SpanSource) {
         self.source = source;
+    }
+
+    pub fn source(&self) -> &SpanSource {
+        &self.source
     }
 
     /// Clear the dedupe slots: a reload starts a fresh error stream. The
@@ -1630,6 +1652,8 @@ impl FrameCtx<'_> {
                     *self.delivered_asset_progress = None;
                 }
                 Err(refused) => {
+                    // Not kept: they would be old by the next try.
+                    self.recorder.take_releases();
                     self.reporter.report_once(format!("[functor-lang] {refused}"));
                     return false;
                 }
@@ -1640,10 +1664,29 @@ impl FrameCtx<'_> {
         let recorded = self.recorder.current_scene_frame().map_or(0, |f| f + 1);
         self.reporter.begin_step(recorded + u64::from(frame_time.dts > 0.0));
         let update = frame_telemetry::span(SimStage::Update);
+        let releases = match frame_time.dts > 0.0 {
+            true => self.recorder.take_releases(),
+            false => Vec::new(),
+        };
+        for event in &releases {
+            let hook = match event {
+                RecordedInput::Key { .. } => self.names.input,
+                _ => self.names.mouse_button,
+            };
+            // As live input: only what a hook hears is logged.
+            if self.session.global(hook).is_some() {
+                self.replay_input(event.clone(), &[], &[]);
+                self.next.push(Entry::Input(event.clone()));
+            }
+        }
         self.deliver_parked();
         self.deliver_job_results();
         if let Some(snapshot) = sampled_input {
-            self.deliver_sampled_input(snapshot, true);
+            let mut snapshot = std::borrow::Cow::Borrowed(snapshot);
+            if !releases.is_empty() {
+                snapshot.to_mut().add_releases(&releases);
+            }
+            self.deliver_sampled_input(&snapshot, true);
         }
         self.pump_subscriptions(frame_time.tts as f64);
         drop(update);
@@ -2245,17 +2288,19 @@ impl FrameCtx<'_> {
         ui_handlers: &[UiHandler],
         webview_handlers: &[UiHandler],
     ) {
-        let (entry, args) = match event {
+        let (from, entry, args) = match event {
             RecordedInput::Key { code, is_down } => {
                 let Some(key_value) = crate::key_input_value(code) else {
                     return; // unrecognized code / Key::Unknown — dropped, like live.
                 };
                 (
+                    Provenance::Input,
                     self.names.input,
                     vec![self.model.clone(), key_value, Value::Bool(is_down)],
                 )
             }
             RecordedInput::MouseMove { x, y } => (
+                Provenance::MouseMove,
                 self.names.mouse_move,
                 vec![
                     self.model.clone(),
@@ -2264,6 +2309,7 @@ impl FrameCtx<'_> {
                 ],
             ),
             RecordedInput::MouseWheel { delta } => (
+                Provenance::MouseWheel,
                 self.names.mouse_wheel,
                 vec![self.model.clone(), Value::Number(delta as f64)],
             ),
@@ -2272,6 +2318,7 @@ impl FrameCtx<'_> {
                     return; // unrecognized code / Unknown — dropped, like live.
                 };
                 (
+                    Provenance::MouseButton,
                     self.names.mouse_button,
                     vec![self.model.clone(), button_value, Value::Bool(is_down)],
                 )
@@ -2295,6 +2342,10 @@ impl FrameCtx<'_> {
         };
         if self.session.global(entry).is_none() {
             return;
+        }
+        // A dry run is not part of the last real frame's trace.
+        if !self.suppress_outbound {
+            journal_push(entry, &args, from);
         }
         match self.session.call(entry, args, &mut FunctorHost) {
             Ok(returned) => self.absorb(returned),
@@ -2351,6 +2402,25 @@ impl FrameCtx<'_> {
         self.check_invariant();
     }
 
+    /// `invariant`'s arguments: the live model, after the model the last step
+    /// ended with (`init` until one has) if the hook takes two. A reload that
+    /// restarts history restarts this from the live model too.
+    fn invariant_args(&self) -> Vec<Value> {
+        let after = self.model.clone();
+        match self.session.global(self.names.invariant) {
+            Some(Value::Closure(c)) if c.params.len() == 2 => {
+                let last = self.recorder.current_scene_frame();
+                let last = last.and_then(|frame| self.recorder.recorded_frame(frame));
+                let before = match last {
+                    Some((model, ..)) => Some(model.clone()),
+                    None => self.session.global(self.names.init),
+                };
+                vec![before.unwrap_or_else(|| after.clone()), after]
+            }
+            _ => vec![after],
+        }
+    }
+
     /// Hold [`INVARIANT_CHANNEL`] iff the live model fails `invariant`,
     /// silently: after a seek, rewind or resume put a model on screen the
     /// channel never checked, so neither a still-broken one re-reports nor a
@@ -2361,9 +2431,12 @@ impl FrameCtx<'_> {
         }
         // Observation only: a `Debug.log` in the hook already printed live.
         let _mute = functor_lang::suppress_trace();
-        let held = self.session.global(self.names.invariant).map(|_| {
-            let model = vec![self.model.clone()];
-            self.session.call(self.names.invariant, model, &mut FunctorHost)
+        let held = self.session.global(self.names.invariant).map(|hook| {
+            // By itself (`before` too): input or a replay can part the live model
+            // from the frame shown, a difference no step made.
+            let takes = if let Value::Closure(c) = &hook { c.params.len() } else { 1 };
+            let args = vec![self.model.clone(); takes];
+            self.session.call(self.names.invariant, args, &mut FunctorHost)
         });
         self.reporter.hold_invariant(match held {
             None | Some(Ok(Value::Bool(true))) => None,
@@ -2405,17 +2478,18 @@ impl FrameCtx<'_> {
             return;
         }
         let names = self.names;
-        let model = &*self.model;
-        let reporter = &mut *self.reporter;
-        let result = self.session.call(names.invariant, vec![model.clone()], &mut FunctorHost);
+        let result = self.session.call(names.invariant, self.invariant_args(), &mut FunctorHost);
         if matches!(result, Ok(Value::Bool(true))) {
-            reporter.clear(INVARIANT_CHANNEL);
+            self.reporter.clear(INVARIANT_CHANNEL);
             return;
         }
         // Still failing since it was reported: nothing to render.
-        if reporter.reporting(INVARIANT_CHANNEL) {
+        if self.reporter.reporting(INVARIANT_CHANNEL) {
             return;
         }
+        let args = self.invariant_args();
+        let model = &*self.model;
+        let reporter = &mut *self.reporter;
         let model_failure = matches!(result, Ok(Value::Bool(false)));
         let message = match result {
             Ok(Value::Bool(_)) => format!(
@@ -2435,7 +2509,7 @@ impl FrameCtx<'_> {
             // A `Debug.log` in the hook has already printed.
             let _mute = functor_lang::suppress_trace();
             let failed =
-                self.session.failed_condition(names.invariant, vec![model.clone()], &mut FunctorHost)?;
+                self.session.failed_condition(names.invariant, args, &mut FunctorHost)?;
             let text = reporter.source.text(failed.span)?.to_string();
             Some((text, failed.sides.map(failure_caption::compared)))
         });
@@ -5781,19 +5855,132 @@ let ui = (model) =>
         assert_eq!(bounded_display(&Value::Number(1.5), 50), "1.5");
     }
 
+    /// A game over `{ n }`, from `init`, whose invariant is of each step's change.
+    fn change_harness(init: f64, step: &str, holds: &str) -> PhysicsHarness {
+        PhysicsHarness::new(&format!(
+            "let init = {{ n: {init:?} }}\n\
+             let pushed = {{ n: 3.0 }}\n\
+             let tick = (m, dt, tts) => {{ n: {step} }}\n\
+             let invariant = (before, after) => {holds}\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
+        ))
+    }
+
+    /// A score that goes 1, 2, 0, 1, 2, 0…, and must never drop.
+    fn dropping_harness() -> PhysicsHarness {
+        change_harness(0.0, "if m.n >= 2.0 then 0.0 else m.n + 1.0", "after.n >= before.n")
+    }
+
+    /// With two parameters, `before` is the model the last step ended with.
     #[test]
-    fn invariant_must_take_the_model() {
+    fn an_invariant_can_compare_a_step_with_the_last() {
+        let mut h = dropping_harness();
+        for _ in 0..2 {
+            h.frame();
+        }
+        assert_eq!(h.reporter.invariant(), None);
+        h.frame(); // 2 → 0
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        let condition = ("after.n >= before.n".to_string(), Some("0 >= 2".to_string()));
+        assert_eq!(h.reporter.invariant_condition(), Some(&condition));
+        for _ in 0..3 {
+            h.frame(); // each step holds until the next drop
+        }
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(6));
+        assert_eq!(h.reporter.invariant_failures(), 2);
+    }
+
+    /// The first step is compared with `init`.
+    #[test]
+    fn an_invariant_can_compare_the_first_step_with_init() {
+        let mut h = change_harness(5.0, "m.n - 1.0", "after.n >= before.n");
+        h.frame();
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(1));
+        let condition = ("after.n >= before.n".to_string(), Some("4 >= 5".to_string()));
+        assert_eq!(h.reporter.invariant_condition(), Some(&condition));
+    }
+
+    /// Resuming after an input on a scrubbed frame still reports the step it
+    /// resumes with.
+    #[test]
+    fn a_resumed_step_is_compared_with_the_frame_it_leaves() {
+        let mut h = change_harness(0.0, "m.n + 1.0", "after.n - before.n <= 1.0");
+        for _ in 0..4 {
+            h.frame();
+        }
+        h.ctx().seek_scene_to(1).expect("seeks"); // n: 2
+        let pushed = h.session.global("pushed").expect("pushed");
+        h.ctx().absorb(pushed); // 2 → 3 holds
+        assert!(!h.reporter.invariant_pending());
+        h.frame(); // 2 → 4 doesn't
+        assert_eq!(h.reporter.invariant_failures(), 1);
+        let condition = ("after.n - before.n <= 1.0".to_string(), Some("2 <= 1".to_string()));
+        assert_eq!(h.reporter.invariant_condition(), Some(&condition));
+    }
+
+    /// A change a physics answer makes is compared with the last step too, not
+    /// with the model `tick` left.
+    #[test]
+    fn a_physics_answers_change_is_compared_with_the_last_step() {
+        let mut h = PhysicsHarness::new(
+            "let ballTag = Physics.tag(\"ball\")\n\
+             type Msg<'h> = | Hit(hit: 'h)\n\
+             let init = 10.0\n\
+             let tick = (m, dt, tts) =>\n\
+             \x20 (m + 1.0, Physics.raycast(Vec3.make(0.0, 20.0, 0.0), Vec3.make(0.0, 0.0 - 1.0, 0.0), 40.0, Hit))\n\
+             let update = (m, msg) => if m > 11.0 then m - 3.0 else m\n\
+             let invariant = (before, after) => after >= before\n\
+             let physics = (m) =>\n\
+             \x20 Physics.scene(Vec3.make(0.0, 0.0, 0.0),\n\
+             \x20   [ Physics.dynamic(ballTag, Physics.sphere(0.5)) |> Physics.at(Vec3.make(0.0, 3.0, 0.0)) ])\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, 0.0 - 5.0), \
+             Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n",
+        );
+        h.ctx().prime_physics();
+        h.frame(); // 10 → 11
+        assert_eq!(h.reporter.invariant_failures(), 0);
+        h.frame(); // 11 → 12, then the answer: 9
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(2));
+        let condition = ("after >= before".to_string(), Some("9 >= 11".to_string()));
+        assert_eq!(h.reporter.invariant_condition(), Some(&condition));
+    }
+
+    /// A seek or rewind is not a step: nothing is compared across the jump.
+    #[test]
+    fn a_rewind_is_not_a_step_of_a_two_model_invariant() {
+        let mut h = dropping_harness();
+        for _ in 0..5 {
+            h.frame(); // 1, 2, 0 (fails), 1, 2
+        }
+        h.ctx().rewind_scene_to(3).expect("rewinds"); // from 2 back to 1
+        h.frame(); // 1 → 2
+        assert_eq!(h.reporter.invariant_failures(), 1);
+        // Back to before the drop: stepping into it fails again.
+        h.ctx().seek_scene_to(1).expect("seeks");
+        h.frame();
+        assert_eq!(h.reporter.invariant_failures(), 2);
+        assert_eq!(h.reporter.invariant().map(|v| v.frame), Some(3));
+        // Onto the drop itself: not a failure again, nor one the next hides behind.
+        h.ctx().seek_scene_to(2).expect("seeks");
+        assert!(!h.reporter.reporting(INVARIANT_CHANNEL));
+        h.frame(); // 0 → 1
+        assert_eq!(h.reporter.invariant_failures(), 2);
+    }
+
+    #[test]
+    fn invariant_must_take_one_model_or_two() {
         let project = functor_lang::project::load_single_source(
             "game",
-            &format!("{GAME}let invariant = (m, extra) => true\n"),
+            &format!("{GAME}let invariant = (a, b, c) => true\n"),
         )
         .unwrap_or_else(|e| panic!("load: {}", e.render()));
         let session = Session::load(&project.module, &mut FunctorHost)
             .unwrap_or_else(|f| panic!("session: {}", f.error.message));
         let Err(err) = validate_contract("game.fun", &session, &EntryNames::UNPREFIXED) else {
-            panic!("a two-parameter invariant is a contract error");
+            panic!("a three-parameter invariant is a contract error");
         };
-        assert!(err.contains("`invariant` must take 1 parameter"), "{err}");
+        assert!(err.contains("`invariant` must take 1 parameter `(model)` or 2"), "{err}");
     }
 
     /// A ball falling in vacuum, plus:

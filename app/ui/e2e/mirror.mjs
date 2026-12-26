@@ -13,7 +13,7 @@
 // Skips without both (it needs a GL display). APP_UI_SHOTS=<dir> saves
 // stills of each state.
 import { chromium, expect } from "@playwright/test";
-import { difference, FUNCTOR, requireBuilt, ROOT, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
+import { difference, FUNCTOR, fromView, requireBuilt, ROOT, shot, startServer, stopServer, stub, tempDir, tempProject, watchErrors, watchState } from "./app.mjs";
 
 const PROJECT = "examples/primitives";
 const RECORDED = `${ROOT}runtime/functor-runtime-desktop/tests/fixtures/primitives-t2.mirror.json`;
@@ -55,7 +55,7 @@ async function mirror(browser, width, height) {
     await quest.line("linked ");
 
     // Headset: the game runs there and the Game tab mirrors it.
-    await page.getByRole("group", { name: "Where the game shows" }).getByRole("button", { name: "Headset" }).click();
+    await fromView(page, "Quest 3");
     await quest.line("request POST /load-project");
     await expect.poll(() => app.state?.session?.mirror?.kind, { timeout: 30_000 }).toBe("running");
     await quest.line("request GET /mirror");
