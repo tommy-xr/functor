@@ -28,7 +28,7 @@ pub struct StepErrors {
     /// Errors raised since the program loaded, repeats included. A reload or
     /// load starts over.
     pub count: u64,
-    /// The latest step (its draw included), or an input hook since, raised
+    /// The latest step (its draw included), or anything since, raised
     /// one: the game is not stepping, whatever `frame` and `stages` say.
     /// After a seek or rewind, the step shown did, or redrawing it.
     pub failing: bool,
@@ -85,7 +85,7 @@ pub struct ErrorLog {
     raised: Vec<u64>,
     /// Errors raised since the latest step began (its draw included).
     this_step: u64,
-    /// Errors input hooks raised since then: the next step's.
+    /// Errors raised between steps (input hooks, arrivals): the next step's.
     between: u64,
     /// The first of `this_step`'s errors, and of `between`'s.
     first: Option<StepError>,
@@ -126,7 +126,7 @@ impl ErrorLog {
     }
 
     /// A step begins; it will be `/state.frame` `frame`. Everything raised
-    /// until the next is this step's (its draw included).
+    /// until it ends is this step's, and so is its draw.
     pub fn begin_step(&mut self, frame: u64) {
         self.first_step_ok = self.first_step_ok();
         self.steps += 1;
@@ -248,7 +248,7 @@ impl ErrorLog {
         i
     }
 
-    /// The latest step (its draw included), or an input hook since, raised
+    /// The latest step (its draw included), or anything since, raised
     /// an error; after a seek or rewind, the step shown or its redraw did.
     pub fn failing(&self) -> bool {
         self.this_step > 0 || self.between > 0

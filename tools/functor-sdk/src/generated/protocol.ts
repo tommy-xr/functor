@@ -1197,7 +1197,7 @@ export type StepErrors = {
  */
 count: number, 
 /**
- * The latest step (its draw included), or an input hook since, raised
+ * The latest step (its draw included), or anything since, raised
  * one: the game is not stepping, whatever `frame` and `stages` say.
  * After a seek or rewind, the step shown did, or redrawing it.
  */
