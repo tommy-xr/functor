@@ -188,8 +188,7 @@ fn eventually(what: &str, check: impl Fn() -> bool) {
 /// `pid`'s two run children, once both are up: the fake agent
 /// (`--replay-events`) and the tool server (the stub `exec`s `cat`).
 fn run_children(pid: u32) -> (Proc, Proc) {
-    // The app runs `git` first, which can take over 10 s on a loaded Mac.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let kids = descendants(pid);
         let is_agent = |p: &&Proc| p.argv.iter().any(|a| a == "--replay-events");
@@ -577,7 +576,8 @@ fn a_hung_tool_server_is_killed_with_its_children() {
     let repo = tree();
     let home = tempfile::tempdir().unwrap();
     let (functor, _requests) = stub::with_body(home.path(), "sleep 60 &\nwait");
-    let fixture = slow_fixture(home.path(), 500);
+    // Listing processes can take 0.5 s on a loaded machine; the agent must outlive it.
+    let fixture = slow_fixture(home.path(), 2000);
     let mut app = task_command(repo.path(), home.path(), &functor, &fixture, "hi")
         .stdout(Stdio::null())
         .spawn()
