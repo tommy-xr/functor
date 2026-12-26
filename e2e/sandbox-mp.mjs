@@ -483,6 +483,21 @@ try {
       "a real header click gives the pane the real keyboard (activeElement is its iframe)",
       keyboardOwner.tag ?? "null"
     );
+    // From one pane straight to another, and back.
+    const marked = [];
+    for (const pane of [1, 0]) {
+      await page.evaluate(
+        (at) => document.querySelectorAll(".mp-pane iframe")[at].contentWindow.focus(),
+        pane
+      );
+      await sleep(150);
+      marked.push(
+        await page.evaluate(() =>
+          [...document.querySelectorAll(".mp-pane")].findIndex((p) => p.classList.contains("focus"))
+        )
+      );
+    }
+    check(marked.join() === "1,0", "the pane with the keyboard is the one marked", marked.join());
     // The picker survives a claimed keyboard: with the pane's iframe focused,
     // `f` (typed INTO the pane's document) must still cycle the layout —
     // the pane documents carry the same picker handler as the host window.

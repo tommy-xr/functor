@@ -98,7 +98,10 @@ const link = async (mark, page) => {
   await live(page);
   const flappy = page.frames().find((frame) => frame.url().includes("player.html"));
   await flappy.evaluate(() => {
-    window.addEventListener("keydown", (event) => (window.__seen = event.code), true);
+    // The player takes a game's keys from the page.
+    window.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented) window.__seen = event.code;
+    });
   });
   for (const button of ["left", "right"]) {
     await page.focus("#share");

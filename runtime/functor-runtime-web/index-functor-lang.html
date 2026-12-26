@@ -269,6 +269,11 @@
           const active = shadow && shadow.activeElement;
           return active && active.hasAttribute("data-fn-input") ? active : null;
         };
+        // What a click would have done, so keys reach the game.
+        const takeKeyboard = () => {
+          webviewActiveInput()?.blur();
+          window.focus();
+        };
         window.addEventListener("keydown", (e) => {
           const code = keyCode(e.code);
           // Pointer-locked debug navigation is shell-owned even if an in-game
@@ -437,7 +442,7 @@
           ) return;
           e.preventDefault();
           e.stopImmediatePropagation();
-          window.focus();
+          takeKeyboard();
           canvas.requestPointerLock();
         });
 
@@ -461,7 +466,7 @@
             (code !== 2 && code !== 3)
           ) return;
           e.preventDefault();
-          window.focus(); // what the click would have done, so keys reach the game
+          takeKeyboard();
           functor_lang_mouse_button(code, true);
           gameButtons.add(code);
         }, { capture: true });
@@ -479,7 +484,7 @@
           // declarative UI widget belongs to that widget alone.
           if (visiblePointer && code === 1 && functor_lang_ui_wants_pointer()) return;
           e.preventDefault();
-          window.focus();
+          takeKeyboard();
           functor_lang_mouse_button(code, true);
           gameButtons.add(code);
         });
