@@ -37,6 +37,7 @@ export interface SandboxControlsProps {
   runtimeTarget: RuntimeTargetCore;
   onSelect: (value: string) => void;
   onReset: () => void;
+  onDownload: () => void;
   onClients: (count: number) => void;
   onShare: () => void;
   /** A row was picked with the pointer: hand the keyboard to the game. */
@@ -51,6 +52,7 @@ export const SandboxControls = ({
   runtimeTarget,
   onSelect,
   onReset,
+  onDownload,
   onClients,
   onShare,
   onPicked,
@@ -114,6 +116,15 @@ export const SandboxControls = ({
         ↺ <span>reset</span>
       </button>
       <ShareButton store={share} onShare={onShare} />
+      <button
+        id="download"
+        aria-label="Download"
+        type="button"
+        title="Download the files as a .zip, to run with the Functor CLI"
+        onClick={onDownload}
+      >
+        ↓ <span>download</span>
+      </button>
       <div id="runtime-target" className="runtime-target-host">
         <RuntimeTargetPanel core={runtimeTarget} />
       </div>

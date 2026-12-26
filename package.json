@@ -76,6 +76,7 @@
     "test:sandbox-files": "node e2e/sandbox-files.mjs",
     "test:sandbox-switching": "node e2e/sandbox-switching.mjs",
     "test:sandbox-phone": "node e2e/sandbox-phone.mjs",
+    "test:sandbox-my-game": "node e2e/sandbox-my-game.mjs",
     "test:editor-keybindings": "node e2e/editor-keybindings.mjs",
     "test:detached-camera": "node e2e/detached-camera.mjs",
     "test:pick-web": "node e2e/pick-web.mjs",

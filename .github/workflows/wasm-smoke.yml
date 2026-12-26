@@ -191,6 +191,9 @@ jobs:
       - name: Run sandbox phone browser tests
         run: npm run test:sandbox-phone
 
+      - name: Run sandbox my-game browser tests
+        run: npm run test:sandbox-my-game
+
       - name: Run IDE page browser tests
         run: npm run test:ide-page
 

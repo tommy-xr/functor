@@ -1428,7 +1428,7 @@ const examples = await (async () => {
   const ids = await page.evaluate(() =>
     Array.from(document.getElementById("example-picker").options)
       .map((o) => o.value)
-      .filter((v) => v !== "__inline")
+      .filter((v) => v !== "__inline" && v !== "my-game")
   );
   await page.close();
   return ids;

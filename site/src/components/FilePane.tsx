@@ -6,10 +6,7 @@
 // The page still owns the project itself (the buffers, localStorage, the push
 // to the preview); this island only shows the paths and reports clicks.
 //
-// Two pages render it. The IDE owns its project outright, so it passes `onNew`
-// and `onDelete` and gets the + / × affordances. The sandbox shows a LOADED
-// example — the file set is the sample's, not the reader's — so it passes
-// neither, and the same list is purely a switcher.
+// A sample's file set is `fixed`: the list only switches files, with no + or ×.
 
 import { useSyncExternalStore } from "react";
 import type { Store } from "../store.js";
@@ -19,6 +16,8 @@ import { fileName } from "../protocol.js";
 export interface FileListState {
   files: string[];
   active: string;
+  /** The set is a sample's: files can be opened and edited, not added or deleted. */
+  fixed?: boolean;
 }
 
 export interface FilePaneProps {
@@ -31,10 +30,8 @@ export interface FilePaneProps {
    */
   entry?: string;
   onOpen: (path: string) => void;
-  /** Omitted where the file set is not the reader's to change (the sandbox). */
-  onDelete?: (path: string) => void;
-  /** Omitted where the file set is not the reader's to change (the sandbox). */
-  onNew?: () => void;
+  onDelete: (path: string) => void;
+  onNew: () => void;
 }
 
 // A sandbox example lives in a directory (`examples/netpong/server.fun`), and
@@ -52,14 +49,14 @@ const FileIcon = () => (
 );
 
 export const FilePane = ({ store, entry, onOpen, onDelete, onNew }: FilePaneProps) => {
-  const { files, active } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const { files, active, fixed } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const root = entry ?? files[0];
 
   return (
     <>
       <div className="file-pane-head">
         <span className="file-pane-title">Files</span>
-        {onNew && (
+        {!fixed && (
           <button id="new-file" type="button" title="New .fun file" onClick={onNew}>
             +
           </button>
@@ -77,7 +74,7 @@ export const FilePane = ({ store, entry, onOpen, onDelete, onNew }: FilePaneProp
               <span className="file-label">{fileName(path)}</span>
             </button>
             {/* Every file but the entry can be deleted (the entry is the root). */}
-            {onDelete && path !== root && (
+            {!fixed && path !== root && (
               <button
                 className="file-delete"
                 title={`Delete ${path}`}

@@ -49,37 +49,11 @@ import type { FileListState } from "./components/FilePane.js";
 import type { PillState } from "./components/StatusPill.js";
 import { asPlayerMessage, entryFirst } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
-import { zipFiles } from "./zip.js";
-// The project-file rule lives with the share-link codec, which enforces the
-// same thing on a decoded fragment — one definition for both entrances into
-// the IDE's flat module space.
-import { MODULE_FILE, decodeShare } from "./share-link.js";
+import { ENTRY, downloadProject, loadGame, newFileName, saveGame } from "./my-game.js";
+import type { Game } from "./my-game.js";
+import { decodeShare } from "./share-link.js";
 import type { ShareProject } from "./share-link.js";
 import { createShareController, reloadOnNewLink } from "./share.js";
-
-/** The in-memory project: a flat module space plus the open file's path. */
-interface Project {
-  active: string;
-  files: ProjectFile[];
-}
-
-/**
- * The project as read back from localStorage. This is the shape it is EXPECTED
- * to have, not one anything guarantees: the store is user-editable, so every
- * field is optional and `loadProject` re-validates each one at runtime (a
- * mismatch falls through to the starter). Typing it as `unknown` instead would
- * only move those same runtime checks behind a wall of casts.
- */
-interface StoredProject {
-  active?: string;
-  files?: ProjectFile[];
-}
-
-/** `validName`'s verdict: exactly one of the two fields is ever present. */
-interface NameCheck {
-  path?: string;
-  error?: string;
-}
 
 /** The IDE's e2e seam (driven by e2e/ide-page.mjs and e2e/ide-project.mjs). */
 interface IdeSeam {
@@ -101,8 +75,6 @@ interface LangSeam {
   expects: () => ReturnType<typeof currentExpects>;
 }
 
-const STORAGE_KEY = "functor-ide-project-v1";
-const ENTRY = "game.fun"; // the program root; every other .fun is a sibling module
 // The in-memory IDE has no functor.json to parse, so its URL is the explicit
 // Captured game input defaults on. `?mouseCapture=false` opts the preview and
 // downloaded manifest out; `?cursor=visible` selects absolute pointer input.
@@ -115,42 +87,6 @@ const playerUrl = () => {
   if (mouseCapture === false) params.set("mouseCapture", "false");
   if (cursorPolicy) params.set("cursor", cursorPolicy);
   return `player.html?${params}`;
-};
-
-// A two-file starter: game.fun draws using constants from palette.fun (a
-// sibling module — file = module, so palette.fun is module `Palette`), to show
-// the multi-file loop the sandbox can't.
-const STARTER: Project = {
-  active: ENTRY,
-  files: [
-    {
-      path: ENTRY,
-      source: `// A multi-file starter. palette.fun is a sibling module (file = module,
-// so it is \`Palette\`). Edit either file — the preview hot-reloads with the
-// model preserved. Add files with + in the sidebar; download the project as
-// a .zip to run it with \`functor -d <dir> build wasm\`.
-let init = { t: 0.0 }
-
-let tick = (model, dt: float, tts: float) => { model with t: model.t + dt }
-
-let draw = (model, tts: float) =>
-  Frame.create(
-    Camera3D.lookAt(Vec3.make(0.0, 2.0, -6.0), Vec3.make(0.0, 0.5, 0.0)),
-    Scene.group([
-      Scene.sphere() |> Scene.emissive(Color.rgb(0.15, 1.0, Palette.glow)) |> Scene.scale(1.4),
-      Scene.plane() |> Scene.scale(12.0) |> Scene.lit(Color.rgb(Palette.sky, 0.12, 0.35)),
-    ]))
-`,
-    },
-    {
-      path: "palette.fun",
-      source: `// Constants for the scene, edited on their own. Try changing these — the
-// sphere and ground recolor live.
-let glow = 0.85
-let sky = 0.18
-`,
-    },
-  ],
 };
 
 const els = {
@@ -170,64 +106,19 @@ const banner = createStore<BannerState>({ text: "" });
 
 // ---------------------------------------------------------------- project
 
-// Whether localStorage held a project of the reader's OWN when the page loaded.
-// A share link asks before displacing one of those, and never asks when the
-// only thing it would displace is the starter.
-let storedProject = false;
 // Whether the in-memory project may be written back to localStorage. False for
 // exactly one state: a project that arrived in a LINK and has not been touched.
 // The reader's own saved project survives merely LOOKING at a shared one.
 let persist = true;
 
-let project = loadProject();
-
-function loadProject(): Project {
-  try {
-    // A missing key parses as `null` (JSON.parse coerces), which the validation
-    // below rejects — the starter is the fallback either way.
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY)!) as StoredProject | null;
-    const seen = new Set();
-    const valid =
-      stored &&
-      Array.isArray(stored.files) &&
-      stored.files.length > 0 &&
-      stored.files.every((f) => {
-        if (!f || typeof f.path !== "string" || typeof f.source !== "string") return false;
-        if (!MODULE_FILE.test(f.path)) return false; // same rule as created files
-        const key = f.path.toLowerCase();
-        if (seen.has(key)) return false; // no case-insensitive duplicates (one entry)
-        seen.add(key);
-        return true;
-      }) &&
-      stored.files.some((f) => f.path === ENTRY);
-    if (valid) {
-      // The guard proves `active` matched a validated (string) path.
-      const active = stored.files!.some((f) => f.path === stored.active)
-        ? stored.active!
-        : ENTRY;
-      // The loader's contract (preview AND language analysis): the ENTRY is
-      // files[0] — its module is the program root. Every mutation here keeps
-      // that order, but a hand-edited localStorage could reorder.
-      const files = entryFirst(stored.files!, ENTRY);
-      storedProject = true;
-      return { files, active };
-    }
-  } catch {
-    // fall through to the starter
-  }
-  return structuredClone(STARTER);
-}
+// `storedProject`: the browser held a project of the reader's OWN when the page
+// loaded. A share link asks before displacing one of those, never the starter.
+const { saved: storedProject, ...loaded } = loadGame();
+let project: Game = loaded;
 
 const saveProject = () => {
   // An untouched shared project is not the reader's work yet — see `persist`.
-  if (!persist) return;
-  // Best-effort: a disabled/full localStorage (private mode, quota) must not
-  // break editing or the live preview — persistence is a convenience.
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
-  } catch {
-    /* not persisted this session */
-  }
+  if (persist) saveGame(project);
 };
 const activeFile = () => project.files.find((f) => f.path === project.active);
 
@@ -408,30 +299,16 @@ const openFile = (path: string) => {
   refreshLiveValues(view);
 };
 
-// A valid sibling filename: `<name>.fun`, a bare module stem (no path
-// separators — the project is a flat module space), and not already taken.
-const validName = (raw: string): NameCheck => {
-  const path = raw.trim();
-  if (!MODULE_FILE.test(path)) {
-    return { error: "name must be a bare module like `enemy.fun` (letters, digits, _)" };
-  }
-  if (project.files.some((f) => f.path.toLowerCase() === path.toLowerCase())) {
-    return { error: `${path} already exists` };
-  }
-  return { path };
-};
-
 const newFile = () => {
   const raw = window.prompt("New file name (e.g. enemy.fun):", "");
   if (raw === null) return;
-  const { path, error } = validName(raw);
+  const { path, error } = newFileName(raw, project.files);
   if (error) {
     setStatus("error", "✖ error", error);
     return;
   }
-  // `error` was falsy, so validName returned the other arm: `path` is set.
-  project.files.push({ path: path!, source: `// ${path}\n` });
-  openFile(path!);
+  project.files.push({ path, source: `// ${path}\n` });
+  openFile(path);
   schedulePush(); // a new empty module can't break the build; keep the preview in sync
 };
 
@@ -458,27 +335,12 @@ const deleteFile = (path: string) => {
 // ---------------------------------------------------------------- toolbar
 
 const download = () => {
-  // Include the functor.json the CLI needs to recognise the project, so the
-  // zip drops straight into `functor -d <dir> build wasm` (per the README).
   const config = {
-    language: "functor-lang",
     entry: ENTRY,
     ...(mouseCapture === false ? { mouseCapture: false } : {}),
     ...(cursorPolicy ? { cursor: cursorPolicy } : {}),
   };
-  const manifest = {
-    path: "functor.json",
-    source: JSON.stringify(config, null, 2) + "\n",
-  };
-  const blob = zipFiles([manifest, ...project.files]);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "functor-project.zip";
-  a.click();
-  // Revoke after the click's synchronous download kickoff has settled (a
-  // same-tick revoke is the known-fragile pattern on some browsers).
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  downloadProject("functor-project", config, project.files);
 };
 
 // Reload the preview from scratch — a fresh model (init runs again) with the

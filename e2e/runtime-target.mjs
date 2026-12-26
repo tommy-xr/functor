@@ -553,7 +553,7 @@ try {
     cursor = requests.length;
     await page.evaluate(() => window.__ide.openFile("palette.fun"));
     await page.evaluate(() =>
-      window.__ide.setActiveSource("let glow = 0.42\nlet sky = 0.24\n")
+      window.__ide.setActiveSource("let glow = 0.42\nlet ground = 0.24\n")
     );
     const reload = await nextRequest("/reload-project", cursor);
     const changedFiles = JSON.parse(reload.body);
