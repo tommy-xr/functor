@@ -545,7 +545,8 @@ mod tests {
     }
 
     /// Replayed for real: a change that fixes a failing `draw` is shown, its
-    /// error card before; one that breaks it is withheld.
+    /// error card before; one that breaks it is withheld. The failing game
+    /// still saves as a scene.
     #[tokio::test]
     #[ignore = "needs a GL display, and a built `functor` in FUNCTOR_BIN"]
     async fn a_fix_is_shown_and_a_break_is_withheld() {
@@ -574,18 +575,22 @@ let draw = (model, tts: float) =>
                 .spawn()
                 .unwrap();
             while !poll_state(&url).await.is_ok_and(|state| state.frame > 30) {
+                assert!(played.try_wait().unwrap().is_none(), "the game ended");
                 tokio::time::sleep(POLL).await;
             }
             request(&url, "POST", "/time", &[], r#"{"type":"set","tts":1}"#).await.unwrap();
             let kept = crate::store::moment_file(&repo.home, &dir, 1);
             let moment = take_moment(&url, None, &kept).await;
             assert!(matches!(moment, Moment::Taken { .. }), "{moment:?}");
+            let recorder = crate::scenes::Recorder::start(1, url.clone(), None, mpsc::unbounded_channel().0);
+            let saved = recorder.save(url.clone(), repo.home.clone(), dir.clone(), "moment".into()).await;
+            assert_eq!(saved, Ok(()));
             played.kill().await.unwrap();
             repo.write("a/game.fun", new);
             let tree = git.snapshot().await.unwrap();
             let project = "a".to_string();
             let job = Job { task: 1, git, dir, project, baseline, tree, surface: None };
-            let taken = pair(&job, &functor, &repo.home).await;
+            let taken = tokio::time::timeout(JOB_TIMEOUT, pair(&job, &functor, &repo.home)).await.unwrap();
             if new == GOOD {
                 assert!(taken.unwrap().is_some(), "a fix is shown");
             } else {

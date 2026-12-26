@@ -198,7 +198,7 @@ impl ErrorLog {
         self.frame = stamp;
     }
 
-    /// [`Self::record`] for an input hook, which runs between steps: it
+    /// [`Self::record`] for an error raised between steps: it
     /// counts toward the next step too, so the step after it still fails.
     pub fn record_between(&mut self, entry: &str, at: &str, message: &str) {
         // The latest step has run by now: clean, this begins a run.
