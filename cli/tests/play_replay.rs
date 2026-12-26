@@ -59,9 +59,14 @@ fn a_failure_replays_until_it_is_fixed() {
     std::fs::write(project.join("game.fun"), later).unwrap();
     let (passed, text) = test_play(dir.path(), &["--replay", "kept.json"]);
     assert!(!passed && text.contains("(100 < 100)"), "{text}");
-    // Nor is that failure drawn as the one the replay was written for.
-    let (passed, text) = test_play(dir.path(), &["--replay", "kept.json", "--gif", "late"]);
-    assert!(!passed && text.contains("the game changed after it failed"), "{text}");
+    // Neither it, nor the same failure drawn differently, is drawn as the replay's.
+    for edited in [None, Some(GAME.replace("0.7), 1.0)", "0.7), 2.0)"))] {
+        if let Some(edited) = edited {
+            std::fs::write(project.join("game.fun"), edited).unwrap();
+        }
+        let (passed, text) = test_play(dir.path(), &["--replay", "kept.json", "--gif", "late"]);
+        assert!(!passed && text.contains("the game changed after it failed"), "{text}");
+    }
 
     // Another test's failure is not the replay's.
     let fixed = GAME.replace("m + 1.0", "Math.min(2.0, m + 1.0)") + "expect false\n";

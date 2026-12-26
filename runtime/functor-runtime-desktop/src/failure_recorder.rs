@@ -379,6 +379,7 @@ mod tests {
         let frames = sim.call(|game| game.recorded_frames(&[8, 5, 2]));
         std::fs::remove_dir_all(dir).unwrap();
         let picture = Picture {
+            step: 8,
             heading: "INVARIANT FAILED AT STEP 8".into(),
             message: String::new(),
             details: FailureDetails::default(),

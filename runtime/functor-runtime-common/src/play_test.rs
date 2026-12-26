@@ -14,6 +14,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -58,6 +59,8 @@ pub struct Game {
     pub pointer: bool,
     pub wheel: bool,
     pub has_invariant: bool,
+    /// Of the sources: tells whether they were edited since.
+    pub fingerprint: u64,
     /// Terrain decoded so far, by path: every run needs the same.
     heightmaps: Mutex<HashMap<String, Arc<HeightmapData>>>,
 }
@@ -83,7 +86,10 @@ impl Game {
                 buttons = known.to_vec();
             }
         }
+        let mut hasher = DefaultHasher::new();
+        sources.hash(&mut hasher);
         Ok(Game {
+            fingerprint: hasher.finish(),
             keys: keys_read(&game, &all),
             buttons,
             pointer: hooks.mouse_move || samples_mouse,
@@ -193,16 +199,20 @@ pub struct Replay {
     pub step: u32,
     /// What failed, for the reader.
     pub failure: String,
+    /// [`Game::fingerprint`] when it failed: only its GIF needs the same game.
+    #[serde(default)]
+    pub fingerprint: u64,
     pub acts: Vec<Act>,
 }
 
 impl Replay {
-    pub fn new(found: &Found) -> Replay {
+    pub fn new(fingerprint: u64, found: &Found) -> Replay {
         Replay {
             version: REPLAY_VERSION,
             game: found.game,
             step: found.failure.step,
             failure: found.failure.message.clone(),
+            fingerprint,
             acts: found.acts.clone(),
         }
     }
@@ -335,6 +345,8 @@ fn on_own_thread<T: Send>(run: impl FnOnce() -> T + Send) -> Result<Result<T, St
 /// What a failure's GIF shows.
 #[derive(Clone, Debug)]
 pub struct Picture {
+    /// The step that failed.
+    pub step: u32,
     pub heading: String,
     pub message: String,
     pub details: FailureDetails,
@@ -446,16 +458,17 @@ impl<'a> Player<'a> {
         picks.reverse();
         let recorded = self.game.recorded_frames(&picks);
         // Scene frame 0 is step 1.
-        let last = recorded.first().map_or(0, |(frame, ..)| *frame as u32 + 1);
+        let mut last = recorded.first().map_or(0, |(frame, ..)| *frame as u32 + 1);
         let mut frames: Vec<_> = recorded.into_iter().rev().map(|(_, frame, time)| (frame, time)).collect();
         if frames.is_empty() {
-            // No step is recorded yet: the first frame, drawn now if `init` failed.
-            let time = FrameTime { dts: 0.0, tts: 0.0 };
+            // No recorded step can be drawn: the last frame that was, or the
+            // first, drawn now, if `init` failed.
             if self.game.last_drawn().is_none() {
-                self.game.render(time);
+                self.game.render(FrameTime { dts: 0.0, tts: self.clock.current_tts() });
             }
-            let frame = self.game.last_drawn().ok_or("`draw` never drew a frame")?;
-            frames.push((frame.clone(), time));
+            let (frame, tts) = self.game.last_drawn().ok_or("`draw` never drew a frame")?;
+            last = (tts / FIXED_DT).round() as u32;
+            frames.push((frame.clone(), FrameTime { dts: 0.0, tts }));
         }
         let (what, details) = match failure.kind {
             Kind::Invariant(_) => ("INVARIANT FAILED", self.game.failure_details(newest)),
@@ -464,6 +477,7 @@ impl<'a> Player<'a> {
         // An error can come before its step is recorded, or from drawing it.
         let shown = if last == failure.step { String::new() } else { format!(" (STEP {last} SHOWN)") };
         Ok(Picture {
+            step: failure.step,
             heading: format!("{what} AT STEP {}{shown}", failure.step),
             message: failure.message,
             details,
@@ -715,7 +729,7 @@ mod tests {
             act(3, Input::Wheel(-1)),
         ];
         let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string() };
-        let replay = Replay::new(&Found { game: 7, failure, acts });
+        let replay = Replay::new(u64::MAX, &Found { game: 7, failure, acts });
         let text = replay.to_json();
         assert_eq!(Replay::parse(&text), Ok(replay));
         for (from, to) in [("\"version\": 1", "\"version\": 2"), ("\"at\": 1", "\"at\": 0"), ("\"at\": 1", "\"at\": 9999"), ("\"hold\": 1", "\"hold\": 1800"), ("Space", "Spice")] {

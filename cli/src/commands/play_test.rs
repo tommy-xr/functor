@@ -38,11 +38,12 @@ pub fn execute(
     };
     let sources = read_project_files(&project.entry_path(working_directory)?)?;
     let game = Game::load(sources, project.entry_role()).map_err(Error::other)?;
-    if let (Some(gif), Some(Replay { game: seed, acts, failure, .. })) = (gif, &replay) {
+    if let (Some(gif), Some(Replay { game: seed, acts, fingerprint, step, failure, .. })) = (gif, &replay) {
         let picture = play_test::picture(&game, *seed, acts).map_err(Error::other)?;
-        // An edit since would show another failure than the one printed.
+        // An edit since, to code or to a file it reads, would show another
+        // game than the one that failed.
         let picture = picture
-            .filter(|picture| picture.message == *failure)
+            .filter(|picture| (game.fingerprint, picture.step, &picture.message) == (*fingerprint, *step, failure))
             .ok_or_else(|| Error::other("the game changed after it failed"))?;
         let gif = std::env::current_dir()?.join(gif);
         // Assets resolve from the project, as in `run native`.
@@ -89,7 +90,7 @@ pub fn execute(
     };
     let mut message = format!("at step {}: {}\n  input:{input}", found.failure.step, found.failure.message);
     // A replay draws nothing: it is the quick check of an edit.
-    let saved = replay.is_none().then(|| save(&found));
+    let saved = replay.is_none().then(|| save(&game, &found));
     match &saved {
         Some(Ok(path)) => {
             let file = quote(&path.display().to_string());
@@ -167,7 +168,7 @@ fn draw(replay: &Path, flags: &[(&str, String)]) -> Result<PathBuf, Error> {
 
 /// Write the failure's replay file, outside the project, as a dev run's
 /// failure GIFs are.
-fn save(found: &Found) -> Result<PathBuf, Error> {
+fn save(game: &Game, found: &Found) -> Result<PathBuf, Error> {
     let dir = failure_gif::default_dir("play");
     std::fs::create_dir_all(&dir)?;
     // A name of its own: a later run must not replace what a command replays.
@@ -175,7 +176,7 @@ fn save(found: &Found) -> Result<PathBuf, Error> {
         .prefix(&format!("game-{}-", found.game))
         .suffix(".json")
         .tempfile_in(dir)?;
-    file.write_all(Replay::new(found).to_json().as_bytes())?;
+    file.write_all(Replay::new(game.fingerprint, found).to_json().as_bytes())?;
     Ok(file.keep()?.1)
 }
 

@@ -494,9 +494,9 @@ impl FunctorLangEmbeddedGame {
         self.effect_runner = runner;
     }
 
-    /// The last frame `draw` returned; `None` until it has.
-    pub(crate) fn last_drawn(&self) -> Option<&Frame> {
-        self.drawn.as_ref().map(|_| &self.last_frame)
+    /// The last frame `draw` returned, and its `tts`; `None` until it has.
+    pub(crate) fn last_drawn(&self) -> Option<(&Frame, f32)> {
+        self.drawn.as_ref().map(|drawn| (&self.last_frame, drawn.tts as f32))
     }
 
     pub(crate) fn has_invariant(&self) -> bool {

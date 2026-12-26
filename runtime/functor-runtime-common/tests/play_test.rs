@@ -271,6 +271,11 @@ fn a_failure_no_recorded_step_shows_has_a_picture_if_it_can_be_drawn() {
 let draw = (m, tts) => match (if tts > 0.66 then [m] else []) with
   | [] => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -9.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())"),
             "ERROR AT STEP 40 (STEP 37 SHOWN)", 13),
+        // Steps 0 and 10 draw, but none of the picks (20, 17, 14, 11, …).
+        (format!("let init = 1.0{tick}
+let draw = (m, tts) => match (if tts < 0.01 || Math.abs(tts - 0.1667) < 0.005 then [] else [m]) with
+  | [] => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -9.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())"),
+            "ERROR AT STEP 20 (STEP 10 SHOWN)", 1),
     ] {
         let (loaded, found) = find(&game, 1);
         let found = found.expect(&game);
