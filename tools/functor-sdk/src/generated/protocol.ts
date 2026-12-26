@@ -1283,14 +1283,15 @@ export type UiEventKind = "Clicked" | { "SliderChanged": number } | { "TextChang
  */
 export type VisitorCommand = { "type": "stand", position: [number, number, number], 
 /**
- * Which way the surface faces; up where unknown.
+ * Which way the surface faces. Without it: as before at the same
+ * position, else up.
  */
-normal: [number, number, number] | null, mood: VisitorMood, 
+normal?: [number, number, number], mood: VisitorMood, 
 /**
  * What the agent is changing, as a unified diff: its first changed
  * lines run round the character while it is `focused`.
  */
-diff: string, } | { "type": "leave" };
+diff?: string, } | { "type": "leave" };
 
 /**
  * How the visitor looks: its variants are `Neon.Mood`'s.
