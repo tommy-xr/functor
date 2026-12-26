@@ -2695,9 +2695,11 @@ else Option.None\n"
                     };
                     assert_eq!(failing(&game), expected, "{hook} at {target}");
                 }
-                if rewind { game.rewind_scene_to(0) } else { game.seek_scene_to(0) }.expect("moves");
-                let _ = game.render(frame_time(0.08, 0.0));
-                assert_eq!(failing(&game), None, "{hook}, rewind {rewind}");
+                for target in [3, 0] {
+                    if rewind { game.rewind_scene_to(target) } else { game.seek_scene_to(target) }.expect("moves");
+                    let _ = game.render(frame_time(0.08, 0.0));
+                    assert_eq!(failing(&game).is_some(), target == 3, "{hook}, rewind {rewind}");
+                }
             }
         }
     }

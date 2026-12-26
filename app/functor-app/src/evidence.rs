@@ -540,6 +540,38 @@ mod tests {
         assert_eq!(fixed, Ok(Some((b"card".to_vec(), b"scene".to_vec()))));
         let broken = compare(side("scene", None), side("card", Some("draw: no field")));
         assert_eq!(broken, Err("the new code fails at that moment: draw: no field".into()));
+        // Two healthy sides must share a camera.
+        assert!(compare(side("a", None), side("b", None)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failing_games_capture_keeps_its_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let game = Game {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            child: tokio::process::Command::new("sleep").arg("60").kill_on_drop(true).spawn().unwrap(),
+            tail: Default::default(),
+            dir: PathBuf::new(),
+        };
+        let serve = async {
+            for (extra, body) in [
+                ("", r#"{"camera":1}"#),
+                ("", "ok"),
+                ("X-Functor-Step-Error: draw: no field\r\n", "png"),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 1024]).await.unwrap();
+                let reply = format!("HTTP/1.0 200 OK\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len());
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        };
+        let (side, ()) = tokio::join!(game.capture(), serve);
+        let side = side.unwrap();
+        assert_eq!((side.png, side.camera), (b"png".to_vec(), json!(1)));
+        assert_eq!(side.step_error.as_deref(), Some("draw: no field"));
     }
 
     #[test]
