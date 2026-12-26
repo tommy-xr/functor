@@ -13,7 +13,9 @@ type Phase =
   | Lost
 
 // `home` is the planet the F left last or is going round, `angle` where on its
-// orbit, and `way` 1 for anticlockwise or -1 for clockwise.
+// orbit, and `way` 1 for anticlockwise or -1 for clockwise. `x`, `y` and `eye`,
+// the height of the view, count from that planet, so moving the planets takes
+// the F along.
 type Model = {
   phase: Phase,
   home: float,
@@ -36,8 +38,8 @@ let height = 20.0
 let noise = (n: float): float =>
   let (value, _) = Random.step(Random.seed(n)) in
   value
-// Never so close that the rows of planets run together.
-let gap = Math.max(1.0, spacing)
+// Never so close that planets touch.
+let gap = Math.max(3.5, spacing)
 let planetX = (i: float): float =>
   if i == 0.0 then 0.0
   else (if Math.mod(i, 2.0) == 0.0 then -1.0 else 1.0) * sway * (0.35 + 0.65 * noise(i))
@@ -52,10 +54,10 @@ let onOrbit = (m: Model): Model =>
   let vy = Math.cos(m.angle) * m.way in
   {
     m with
-      x: planetX(m.home) + Math.cos(m.angle) * r,
-      y: planetY(m.home) + Math.sin(m.angle) * r,
-      vx: vx * launch,
-      vy: vy * launch
+      x: Math.cos(m.angle) * r,
+      y: Math.sin(m.angle) * r,
+      vx: vx * Math.abs(launch),
+      vy: vy * Math.abs(launch)
   }
 
 let init: Model = onOrbit({
@@ -92,16 +94,18 @@ let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
   } in
   if touched || clicked || keyed then press(seen) else seen
 
-// The planets near enough to matter.
-let around = (home: float): List<float> =>
-  List.range(5.0) |> List.map((k) => home - 1.0 + k) |> List.filter((i) => i >= 0.0)
+// The planets near enough to a height to matter, from the top down.
+let around = (y: float): List<float> =>
+  List.range(6.0) |> List.map((k) => Math.floor(y / gap) + 3.0 - k) |> List.filter((i) => i >= 0.0)
 
 let fly = (m: Model, dt: float): Model =>
-  let near = around(m.home) in
+  let homeX = planetX(m.home) in
+  let homeY = planetY(m.home) in
+  let near = around(homeY + m.y) in
   let pull = near |> List.map((i) =>
-    let dx = planetX(i) - m.x in
-    let dy = planetY(i) - m.y in
-    let d = Math.max(1.0, Math.sqrt(dx * dx + dy * dy)) in
+    let dx = planetX(i) - homeX - m.x in
+    let dy = planetY(i) - homeY - m.y in
+    let d = Math.max(1.0, Math.hypot(dx, dy)) in
     let a = gravity / (d * d * d) in
     { x: dx * a, y: dy * a }) in
   let vx = m.vx + (pull |> List.map((p) => p.x) |> List.sum) * dt in
@@ -109,13 +113,12 @@ let fly = (m: Model, dt: float): Model =>
   let moved = { m with x: m.x + vx * dt, y: m.y + vy * dt, vx: vx, vy: vy } in
   // The planet it just left can only catch it again after a moment.
   let catcher = near |> List.find((i) =>
-    let dx = moved.x - planetX(i) in
-    let dy = moved.y - planetY(i) in
-    (i != m.home || m.since > 0.5) && dx * dx + dy * dy <= orbit(i) * orbit(i)) in
+    (i != m.home || m.since > 0.5)
+      && Math.hypot(homeX + moved.x - planetX(i), homeY + moved.y - planetY(i)) <= orbit(i)) in
   match catcher with
   | Option.Some(i) =>
-    let dx = moved.x - planetX(i) in
-    let dy = moved.y - planetY(i) in
+    let dx = homeX + moved.x - planetX(i) in
+    let dy = homeY + moved.y - planetY(i) in
     onOrbit({
       moved with
         phase: Orbiting,
@@ -123,18 +126,19 @@ let fly = (m: Model, dt: float): Model =>
         angle: Math.atan2(dy, dx),
         // Keep going round the way it came in.
         way: if dx * vy - dy * vx >= 0.0 then 1.0 else -1.0,
+        eye: m.eye + homeY - planetY(i),
         best: Math.max(m.best, i),
         since: 0.0
     })
   | Option.None =>
-    // A little past the side of the window, however narrow.
-    let side = Math.min(11.0, height / 2.0 * m.aspect + 2.0) in
-    let gone = Math.abs(moved.x) > side || moved.y < m.eye - 11.0 || m.since > 6.0 in
+    // A little past the side of the window, or of the planets where they are wider.
+    let side = Math.max(height / 2.0 * m.aspect, Math.abs(sway) + 2.2) + 2.0 in
+    let gone = Math.abs(homeX + moved.x) > side || moved.y < m.eye - 11.0 || m.since > 6.0 in
     if gone then { moved with phase: Lost, since: 0.0 } else moved
 
 let tick = (was: Model, dt: float, tts: float): Model =>
-  // Climb with the F, but never back down while it flies.
-  let goal = if was.phase == Flying then Math.max(planetY(was.home), was.y) else planetY(was.home) in
+  // Follow the F while it flies, but not below its planet.
+  let goal = if was.phase == Flying then Math.max(0.0, was.y) else 0.0 in
   let m = {
     was with
       since: was.since + dt,
@@ -142,8 +146,8 @@ let tick = (was: Model, dt: float, tts: float): Model =>
       eye: Math.lerp(goal, Math.min(1.0, dt * 3.0), was.eye)
   } in
   match m.phase with
-  | Ready => onOrbit({ m with angle: m.angle + turn * m.way * dt })
-  | Orbiting => onOrbit({ m with angle: m.angle + turn * m.way * dt })
+  | Ready => onOrbit({ m with angle: m.angle + Math.abs(turn) * m.way * dt })
+  | Orbiting => onOrbit({ m with angle: m.angle + Math.abs(turn) * m.way * dt })
   | Flying => fly(m, dt)
   | Lost => m
 
@@ -224,7 +228,7 @@ let rocket = (m: Model): Sprite.t =>
     markIn(cyan) |> Sprite.scale(0.0215),
   ])
     |> Sprite.rotate(Angle.radians(Math.atan2(m.vy, m.vx) - Math.pi / 2.0))
-    |> Sprite.move(m.x, m.y)
+    |> Sprite.move(planetX(m.home) + m.x, planetY(m.home) + m.y)
 
 // Fills a view `tall` high, centred on `along`, with a row of `one` every
 // `step` units. A row stays put as the view moves, and one that leaves at the
@@ -279,7 +283,7 @@ let words = (m: Model): Sprite.t =>
 let draw = (m: Model, tts: float): Frame.t =>
   let wide = height * m.aspect in
   let still = Camera2D.create(wide, height) in
-  let up = m.eye + 3.2 in
+  let up = planetY(m.home) + m.eye + 3.2 in
   Frame.create2D(still, sky |> Sprite.scaleXY(wide, 1.0))
     |> Frame.with2D(still |> Camera2D.at(0.0, up * 0.15), rows(height, 2.0, up * 0.15, (i) => stars(wide, 0.05, 0.0, i)))
     |> Frame.with2D(still |> Camera2D.at(0.0, up * 0.4), rows(height, 2.0, up * 0.4, (i) => stars(wide, 0.08, 50.0, i)))
@@ -307,7 +311,18 @@ expect press(press(init)) == press(init)
 // Going round never leaves the orbit.
 expect (
   let m = List.range(300.0) |> List.fold((n, _) => tick(n, dt60, 0.0), init) in
-  Math.abs(Math.sqrt(m.x * m.x + m.y * m.y) - orbit(0.0)) < 0.0001
+  Math.abs(Math.hypot(m.x, m.y) - orbit(0.0)) < 0.0001
+)
+// It faces the way it is going round.
+expect (
+  let m = tick(init, dt60, 0.0) in
+  turn == 0.0 || launch == 0.0 || (m.x - init.x) * m.vx + (m.y - init.y) * m.vy > 0.0
+)
+// Moving to another planet leaves the view where it was.
+expect (
+  let above = { init with phase: Flying, y: gap, x: planetX(1.0), eye: gap / 2.0, vx: 0.0, vy: 0.0 } in
+  let caught = fly(above, dt60) in
+  caught.home == 1.0 && Math.abs(caught.eye + gap / 2.0) < 0.0001
 )
 // Flying off to the side loses.
 expect tick({ init with phase: Flying, x: 100.0 }, dt60, 0.0).phase == Lost
