@@ -35,7 +35,7 @@ type Aim =
   // From the middle of the view to the mouse or a finger.
   | Pointer(x: float, y: float)
   | Along(x: float, y: float)
-// The finger that runs, and where it counts from.
+// A finger that runs or aims, and where it counts from.
 type Thumb = { id: float, x: float, y: float }
 
 // `y` is the height above floor `floor`, the last one stood on, and `air` how
@@ -65,7 +65,7 @@ type Model = {
   eyeY: float,
   clock: float,
   thumb: Option.t<Thumb>,
-  aimer: Option.t<float>,
+  aimer: Option.t<Thumb>,
   mouseX: float,
   mouseY: float,
   sinceTouch: float,
@@ -228,17 +228,26 @@ let fingers = (m: Model, touch: Input.touch, wide: float, tall: float): Model =>
     | Option.Some(p) => Option.Some(p)
     | Option.None => touch.pressed |> List.find((p) => side(p) && (touch.touches |> List.any((t) => t.id == p.id))) in
   let runner = pick(m.thumb |> Option.map((t: Thumb) => t.id), isLeft) in
-  let aimer = pick(m.aimer, (p) => not isLeft(p)) in
+  let aimer = pick(m.aimer |> Option.map((t: Thumb) => t.id), (p) => not isLeft(p)) in
   let ran =
     match runner with
     | Option.Some(p) => follow(m, p, Math.min(wide, tall))
     | Option.None => { m with thumb: Option.None, run: 0.0 } in
   match aimer with
+  // It aims at what it lands on, and dragging turns the arm that way.
   | Option.Some(p) =>
+    let from = m.aimer |> Option.defaultValue({ id: p.id, x: p.x, y: p.y }) in
+    let (x, y) = (p.x - from.x, from.y - p.y) in
+    let far = Math.hypot(x, y) in
+    let most = Math.min(wide, tall) * 0.09 in
+    let slack = if far > most then 1.0 - most / far else 0.0 in
     { ran with
-        aimer: Option.Some(p.id),
+        aimer: Option.Some({ id: p.id, x: from.x + x * slack, y: from.y - y * slack }),
         shooting: true,
-        aim: Pointer((p.x / wide - 0.5) * wideOf(m.aspect), (0.5 - p.y / tall) * tallOf(m.aspect)) }
+        aim:
+          if far > most * 0.4 then Along(x, y)
+          else if m.aimer == Option.None then Pointer((p.x / wide - 0.5) * wideOf(m.aspect), (0.5 - p.y / tall) * tallOf(m.aspect))
+          else m.aim }
   | Option.None => { ran with aimer: Option.None, shooting: false }
 
 let keysAndMouse = (m: Model, snapshot: Input.snapshot, wide: float, tall: float): Model =>
@@ -273,18 +282,18 @@ let sampledInput = (was: Model, snapshot: Input.snapshot): Model =>
   let mouse = snapshot.mouse in
   let wide = Math.max(1.0, mouse.surfaceWidth) in
   let tall = Math.max(1.0, mouse.surfaceHeight) in
-  let m = if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0 then { was with aspect: wide / tall } else was in
+  let sized = if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0 then { was with aspect: wide / tall } else was in
   let touch = snapshot.touch |> Option.defaultValue({ touches: [], pressed: [], released: [] }) in
   let touching = not (List.isEmpty(touch.touches) && List.isEmpty(touch.pressed) && List.isEmpty(touch.released)) in
+  let pressed = snapshot.pressedKeys |> List.any((k) => k == Key.Space || k == Key.Enter) in
   // Browsers follow a touch with mouse events. Only the touch counts.
+  let clicked = not touching && was.sinceTouch >= 0.6 && mouse.pressed.left in
+  let m = if not List.isEmpty(touch.pressed) || pressed || clicked then again(sized) else sized in
   let next =
     if touching then { fingers(m, touch, wide, tall) with sinceTouch: 0.0 }
     else if m.sinceTouch < 0.6 then { m with run: 0.0, shooting: false, thumb: Option.None, aimer: Option.None }
     else keysAndMouse(m, snapshot, wide, tall) in
-  let seen = { next with mouseX: mouse.x, mouseY: mouse.y, thumbs: snapshot.touch != Option.None } in
-  let pressed = snapshot.pressedKeys |> List.any((k) => k == Key.Space || k == Key.Enter) in
-  if not List.isEmpty(touch.pressed) || pressed || (not touching && m.sinceTouch >= 0.6 && mouse.pressed.left) then again(seen)
-  else seen
+  { next with mouseX: mouse.x, mouseY: mouse.y, thumbs: snapshot.touch != Option.None }
 
 // The F
 
@@ -763,8 +772,24 @@ expect (
   let down = sampledInput(init, see([left(30.0, 60.0)], [left(30.0, 60.0)])) in
   let ran = sampledInput(down, see([left(45.0, 60.0), right], [right])) in
   let flicked = sampledInput(ran, see([left(45.0, 45.0), right], [])) in
+  // From anywhere on its side, dragging the right thumb left shoots left.
+  let turned = sampledInput(ran, see([{ right with x: 105.0 }], [])) in
   let lifted = sampledInput({ flicked with sinceTouch: 0.1 }, see([], [])) in
   down.run == 0.0 && ran.run == 1.0 && ran.shooting && ran.sinceJump > 0.0
     && ran.aim == Pointer(0.25 * wideOf(1.6), 0.3 * tallOf(1.6))
     && flicked.sinceJump == 0.0 && lifted.run == 0.0 && not lifted.shooting
+    && aimOf(turned) == { x: -1.0, y: 0.0 }
+)
+// The finger that starts it over goes on to run.
+expect (
+  let none = { left: false, right: false, middle: false } in
+  let see = (x: float, pressed: bool): Input.snapshot =>
+    let finger: Input.touchPoint = { id: 1.0, x: x, y: 60.0 } in
+    {
+      heldKeys: [], pressedKeys: [], releasedKeys: [], xr: Option.None, gamepad: Option.None,
+      mouse: { x: 0.0, y: 0.0, surfaceWidth: 160.0, surfaceHeight: 100.0, buttons: none, pressed: none, released: none },
+      touch: Option.Some({ touches: [finger], pressed: if pressed then [finger] else [], released: [] }),
+    } in
+  let m = sampledInput(sampledInput({ init with hurts: 1000.0, sinceHurt: 2.0 }, see(30.0, true)), see(45.0, false)) in
+  m.hurts == 0.0 && m.run == 1.0
 )
