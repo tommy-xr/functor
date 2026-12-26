@@ -13001,10 +13001,10 @@ Scene.cube() |> Scene.rotateY(Angle.radians(1.5707964)))",
                  |> Frame.withWebPage(t, {page})"
             )
         };
-        let frame = eval_with_prelude(&main("{ url: \"http://mac:1/a\", pointer: Option.Some({ x: 0.25, y: 0.5 }), pressed: true, scroll: 0.0, zoom: 1.5, back: true, forward: false, reload: false }")).unwrap();
+        let frame = eval_with_prelude(&main("{ url: \"http://mac:1/a\", pointer: Option.Some({ x: 0.25, y: 0.5 }), pressed: true, scroll: 0.0, zoom: 1.5, back: true, forward: false, reload: true }")).unwrap();
         let pages = &frame_value(&frame).expect("a Frame").web_pages;
         assert_eq!((pages[0].url.as_str(), pages[0].pointer, pages[0].pressed), ("http://mac:1/a", Some([0.25, 0.5]), true));
-        assert_eq!((pages[0].zoom, pages[0].back, pages[0].forward, pages[0].reload), (1.5, true, false, false));
+        assert_eq!((pages[0].zoom, pages[0].back, pages[0].forward, pages[0].reload), (1.5, true, false, true));
         let refused = |url: &str, zoom: &str| {
             let page = format!("{{ url: \"{url}\", pointer: Option.None, pressed: false, scroll: 0.0, zoom: {zoom}, back: false, forward: false, reload: false }}");
             eval_with_prelude(&main(&page)).err().expect("refused")

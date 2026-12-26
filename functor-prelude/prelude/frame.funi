@@ -87,7 +87,8 @@ let withUiTarget : (RenderTarget.t, Ui.view, t) => t
 /// turns a wheel there, in page pixels a second, positive down the page.
 /// `zoom` is a browser's: 1 the page's own size, 2 twice as big, laid out again
 /// to fit (kept within 0.25 to 5). `back`, `forward` and `reload` act once each
-/// time they turn true; one already true as the page opens does nothing.
+/// time they turn true; one already true as the page opens does nothing. Only
+/// drawn frames are seen, so one true for a single step can be missed.
 type webPage = {
   url: string,
   pointer: Option.t<Input.point2>,
