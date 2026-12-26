@@ -267,24 +267,19 @@ export const EXAMPLES: Example[] = [
       output: `sky_${face}.png`,
     })),
   },
-  // Single-file and asset-free: an L-system garden whose growth LAWS are
-  // top-level constants, so editing one in the sandbox re-shapes the plants
-  // already on screen instead of restarting them.
+  // Each line of its file is a plant, so any edit shows as something growing.
   {
     id: "code-garden",
     label: "Code garden",
     shelf: "Places",
-    hint: "Plant seeds and watch them grow",
+    hint: "Each line grows a plant",
     source: "examples/code-garden/game.fun",
-    keyNames: { Space: "Plant", R: "Replant" },
-    // Keyboard-only: there is nothing to steer with the pointer, so don't
-    // capture it (matches the sample's own functor.json).
-    mouseCapture: false,
+    // Tapped anywhere, like its functor.json.
+    cursor: "visible",
     gallery: {
-      title: "Code Garden",
-      blurb:
-        "A living procedural garden whose growth laws ARE the source file — edit a constant and the plants you already grew re-shape.",
-      controls: "Space plants a seed · 1/2/3 pick a species · R replants",
+      title: "Code garden",
+      blurb: "Every line is a plant. Change a word and that plant regrows, while the others keep swaying.",
+      controls: "Tap or click sends a breeze",
       order: 8,
     },
   },
