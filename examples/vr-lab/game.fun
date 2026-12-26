@@ -309,15 +309,16 @@ let sampledInput = (m: Model, s: Input.snapshot): Model =>
   // Menu (left controller) jumps to the next station; B/Y stay on the guns.
   let cycle = buttons(s.xr, (c) => c.menuPressed) in
   let rawLevel = (side: Hold.Side, of: (Input.controller) => bool) => controller(s.xr, side) |> Option.map(of) |> Option.defaultValue(false) in
-  // The glove station takes the sticks and face buttons (`Calibrate`).
+  // The glove station takes the sticks, their clicks and the face
+  // buttons (`Calibrate`).
   let calibrating = m.station == Stations.glove.id in
   // H, or the right thumbstick click, flips the hand view; G, or the left
   // click, the glove (the sticks themselves walk and turn).
   let thumbstick = rawLevel(Hold.Right, (c) => c.thumbstickPressed) in
   let leftClick = rawLevel(Hold.Left, (c) => c.thumbstickPressed) in
   let key = (k: Key.t) => s.pressedKeys |> List.any((p) => p == k) in
-  let flip = key(Key.H) || (thumbstick && not m.thumbstick) in
-  let swap = key(Key.G) || (leftClick && not m.leftClick) in
+  let flip = key(Key.H) || (thumbstick && not m.thumbstick && not calibrating) in
+  let swap = key(Key.G) || (leftClick && not m.leftClick && not calibrating) in
   // The right stick pushed sideways snap-turns about the head, once a push.
   let rawHead = s.xr |> Option.bind((x) => x.head) in
   let turnX = controller(s.xr, Hold.Right) |> Option.map((c) => c.thumbstick.x) |> Option.defaultValue(0.0) in
@@ -1725,15 +1726,14 @@ let skinOf = (shown: (Hold.Side, Hand.Thumb, List<(float, float)>)): Scene.t =>
   let (side, thumb, levels) = shown in
   Skin.scene(side, thumb, levels)
 
-/// A hand's glove, its fingers at `fingers`, in its grip's frame.
-let gloveScene = (m: Model, side: Hold.Side, fingers: Hand.FingerPose): Scene.t =>
-  let key = if side == Hold.Left then "glove-left" else "glove-right" in
-  match m.glove with
-  | Capsule => Scene.group([
-      Scene.memo($"{key}-palm", (side, fingers.thumb), palmOf),
-      Scene.memo($"{key}-fingers", (side, Hand.levels(fingers)), fingersOf),
-    ])
-  | Skinned => Scene.memo($"{key}-skin", (side, fingers.thumb, Hand.levels(fingers)), skinOf)
+let gloveKey = (side: Hold.Side): string => if side == Hold.Left then "glove-left" else "glove-right"
+
+/// The capsule glove, its fingers at `fingers`, in its grip's frame.
+let capsuleGlove = (side: Hold.Side, fingers: Hand.FingerPose): Scene.t =>
+  Scene.group([
+    Scene.memo($"{gloveKey(side)}-palm", (side, fingers.thumb), palmOf),
+    Scene.memo($"{gloveKey(side)}-fingers", (side, Hand.levels(fingers)), fingersOf),
+  ])
 
 /// A hand's glove where `drawnAt` puts it, and (drawn elsewhere by over
 /// `Hold.ghostDistance`) a translucent ghost, the same glove, where it really
@@ -1744,7 +1744,10 @@ let handScene = (m: Model, st: Stations.Station, side: Hold.Side): (Scene.t, Sce
   | Option.Some(g) =>
     let on = onOf(m, side) in
     let drawn = drawnAt(m, on, g) in
-    let glove = gloveScene(m, side, fingersOn(m, side, on)) in
+    let fingers = fingersOn(m, side, on) in
+    let glove = match m.glove with
+      | Capsule => capsuleGlove(side, fingers)
+      | Skinned => Scene.memo($"{gloveKey(side)}-skin", (side, fingers.thumb, Hand.levels(fingers)), skinOf) in
     (glove |> Scene.atPose(posed(st, drawn)),
      if Hold.ghosted(g, drawn) then glove |> Scene.atPose(posed(st, g)) |> Scene.opacity(0.4) else Scene.group([]))
 
@@ -1826,9 +1829,10 @@ let rackScene = (m: Model, st: Stations.Station): Scene.t =>
     | _ => near in
   Scene.group(shown |> List.map((s) => slotScene(m, st, s, slotLook(m, s))))
 
-let ambient = Light.ambient(Color.rgb(0.38, 0.38, 0.44))
-let sun = Light.directional(Vec3.make(-0.35, -1.0, 0.45), Color.rgb(1.0, 0.96, 0.9), 0.85)
-let lights = [ambient, sun |> Light.castShadows]
+let lights = [
+  Light.ambient(Color.rgb(0.38, 0.38, 0.44)),
+  Light.directional(Vec3.make(-0.35, -1.0, 0.45), Color.rgb(1.0, 0.96, 0.9), 0.85) |> Light.castShadows,
+]
 
 // The headset draws the eye at the rig plus the tracked head; without one,
 // stand at eye height and look down at the station.
@@ -1876,11 +1880,13 @@ expect (
 )
 
 /// The glove station: the panel, and each glove as adjusted, see-through,
-/// over the real hands. Its children: the panel, the left and right gloves.
+/// over the real hands. Always the capsules: they are the shape the grips are
+/// fitted with, and coloured, so they stand out against a hand. Its children:
+/// the panel, the left and right gloves.
 let gloveStation = (m: Model, st: Stations.Station) =>
   let glove = (side: Hold.Side) =>
     gripOf(m.xr, side)
-      |> Option.map((g) => gloveScene(m, side, Calibrate.fingers(triggerOf(m.xr, side), squeezeOf(m.xr, side)))
+      |> Option.map((g) => capsuleGlove(side, Calibrate.fingers(triggerOf(m.xr, side), squeezeOf(m.xr, side)))
         |> Scene.atPose(posed(st, Calibrate.rootAt(side, g, m.calibration.wrist))) |> Scene.opacity(0.5))
       |> Option.defaultValue(Scene.group([])) in
   Frame.createLit(
@@ -1890,7 +1896,7 @@ let gloveStation = (m: Model, st: Stations.Station) =>
       glove(Hold.Left),
       glove(Hold.Right),
     ]),
-    [ambient, sun])
+    lights)
     |> Frame.withPassthrough
 
 let draw = (m: Model, tts) =>

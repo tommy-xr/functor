@@ -97,7 +97,7 @@ from jsdelivr through the `handLeft`/`handRight.asset.json` sidecars.
 ## Fitting the glove
 
 Station 4 sets `Hand.wristOnGrip`, where the wrist sits on the controller, by
-eye. Passthrough shows your hands; the glove is drawn over each, translucent.
+eye. Passthrough shows your hands; the capsule glove is drawn over each, translucent.
 Hold the controllers normally and move it until it covers your right hand; the
 left mirrors it.
 

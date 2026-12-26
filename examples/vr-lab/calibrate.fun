@@ -120,7 +120,6 @@ Right stick         swing left / right, tip up / down
 A / B               roll left / right
 X + Y, held         reset (1 second)
 Trigger, grip       curl the fingers
-Left stick click    the other glove
 Menu                leave
 
 let wristOnGrip: Input.pose ="
@@ -129,11 +128,11 @@ let textSize = 0.017
 /// The controls and the value as it stands, reading from +Z, centred.
 let panel = (paste: string): Scene.t =>
   let rows = (r: float, c: Color.t, s: string) =>
-    Scene.textMono(s) |> Scene.scale(textSize) |> Scene.translate(Vec3.make(-0.35, 0.23 - r * 1.45 * textSize, 0.0)) |> Scene.emissive(c) in
+    Scene.textMono(s) |> Scene.scale(textSize) |> Scene.translate(Vec3.make(-0.35, 0.21 - r * 1.45 * textSize, 0.0)) |> Scene.emissive(c) in
   Scene.group([
-    Scene.cube() |> Scene.scaleXYZ(0.76, 0.5, 0.01) |> Scene.translate(Vec3.make(0.0, 0.0, -0.01)) |> Scene.emissive(Color.rgb(0.03, 0.04, 0.06)),
+    Scene.cube() |> Scene.scaleXYZ(0.76, 0.46, 0.01) |> Scene.translate(Vec3.make(0.0, 0.0, -0.01)) |> Scene.emissive(Color.rgb(0.03, 0.04, 0.06)),
     rows(0.0, Color.rgb(0.85, 0.9, 0.95), help),
-    rows(15.0, Color.rgb(1.0, 0.75, 0.2), paste |> Text.replace("), Quat", "),\n  Quat") |> Text.replace("Hold.at", "  Hold.at") |> Text.replace(", z:", ",\n    z:")),
+    rows(14.0, Color.rgb(1.0, 0.75, 0.2), paste |> Text.replace("), Quat", "),\n  Quat") |> Text.replace("Hold.at", "  Hold.at") |> Text.replace(", z:", ",\n    z:")),
   ])
 
 // --- checks ---
