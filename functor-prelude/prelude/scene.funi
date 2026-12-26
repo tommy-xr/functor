@@ -191,8 +191,9 @@ let additive : (Color.t, t) => t
 /// Add `color` × `texture` (at the mesh's UVs) to what is already drawn
 /// behind `scene`, unlit: a soft glow, a muzzle flash, a lit haze. The
 /// texture's alpha is ignored: author it on black, which adds nothing. Fade
-/// it by darkening `color`, or per copy with `Instance.tint`. A blend
-/// material: see `Scene.multiply`.
+/// it by darkening `color`, or per copy with `Instance.tint`. A
+/// `Scene.model` keeps its own textures. A blend material: see
+/// `Scene.multiply`.
 ///
 /// ```
 /// let flash = (glow) =>

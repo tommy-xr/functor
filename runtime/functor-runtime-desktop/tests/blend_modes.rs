@@ -26,6 +26,7 @@ use std::sync::Arc;
 use cgmath::{vec4, Deg, Matrix4};
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::color_space::srgb_to_linear3;
+use functor_runtime_common::gpu_counters::gpu_counters;
 use functor_runtime_common::math::Angle;
 use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::text_layout::TextLayout;
@@ -55,6 +56,8 @@ fn main() {
     println!("test instanced_panes_match_plain_ones ... ok");
     a_tint_fades_a_textured_additive(&h);
     println!("test a_tint_fades_a_textured_additive ... ok");
+    textured_additive_copies_share_one_instanced_draw(&h);
+    println!("test textured_additive_copies_share_one_instanced_draw ... ok");
     a_fully_fogged_pane_leaves_the_background(&h);
     println!("test a_fully_fogged_pane_leaves_the_background ... ok");
     nesting_matches_the_stamp(&h);
@@ -111,6 +114,12 @@ fn order_within_a_mode_does_not_matter(h: &Harness) {
     for (name, back, near, far) in [
         ("multiply", [1.0; 3], multiply([0.5, 0.7, 0.9]), multiply([0.3, 0.6, 0.8])),
         ("additive", [0.0; 3], additive([0.1, 0.2, 0.3]), additive([0.25, 0.05, 0.15])),
+        (
+            "additive texture",
+            [0.0; 3],
+            additive_texture([0.5; 3], [102, 51, 153, 255]),
+            additive_texture([0.7; 3], [51, 153, 102, 255]),
+        ),
     ] {
         let behind = || colored_background(back);
         let one = h.pixel(&frame(vec![
@@ -168,6 +177,8 @@ fn instanced_panes_match_plain_ones(h: &Harness) {
                 )))
                 .scaled(4.0)],
         );
+        // Leave another texture bound, so the instanced draw must bind its own.
+        h.pixel(&frame(vec![plain(additive_texture([1.0; 3], [9, 200, 90, 255]), -2.0, 0.0)]));
         let instanced_pixel = h.pixel(&frame(vec![background(), instanced]));
         assert_near(instanced_pixel, plain_pixel, &format!("{name}: instanced vs plain"));
     }
@@ -183,6 +194,20 @@ fn a_tint_fades_a_textured_additive(h: &Harness) {
     let darker = h.pixel(&frame(vec![background(), plain(additive_texture([0.5; 3], texel), -2.0, 0.0)]));
     assert_near(faded(0.5), darker, "tinted copy vs darker colour");
     assert_eq!(faded(0.0), h.pixel(&frame(vec![background()])), "faded out");
+}
+
+fn textured_additive_copies_share_one_instanced_draw(h: &Harness) {
+    let depths = [-2.0, -3.0, -4.0];
+    let material = additive_texture([0.5, 0.7, 0.9], [102, 51, 153, 255]);
+    let mut panes = vec![background()];
+    panes.extend(depths.map(|z| plain(material.clone(), z, 0.0)));
+    let want = h.pixel(&frame(panes));
+    let copies = depths.map(|z| InstanceData::at([0.0, 0.0, z]).scaled(4.0));
+    let instanced = Scene3D::instanced(with(material, Scene3D::quad()), copies.to_vec());
+    let got = h.pixel(&frame(vec![background(), instanced]));
+    // Only the hardware path uploads an instance buffer; it then draws once.
+    assert_eq!(gpu_counters().frame_instance_uploads().count, 1, "hardware-instanced");
+    assert_near(got, want, "three copies vs three panes");
 }
 
 fn a_fully_fogged_pane_leaves_the_background(h: &Harness) {

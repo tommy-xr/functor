@@ -1295,7 +1295,7 @@ outer pipe applying last; scales and tints multiply componentwise). The
 renderer hardware-instances a recognized template — one
 cube/sphere/cylinder/quad/billboard/plane leaf under transforms and at most one solid
 `Scene.color`/`Scene.lit`/`Scene.emissive`, a `Scene.litWorldTexture` or a blend
-(`Scene.multiply`/`additive`/`reflection`) material (ONE draw call), or a `Scene.model` leaf under transforms (one draw call per mesh primitive,
+(`Scene.multiply`/`additive`/`additiveTexture`/`reflection`) material (ONE draw call), or a `Scene.model` leaf under transforms (one draw call per mesh primitive,
 textured like the ordinary model draw; a SKINNED model — via `Scene.animate`
 or the first-clip autoplay — instances at the SHARED pose, sampled and
 uploaded once for every copy); anything else (textured materials, groups,

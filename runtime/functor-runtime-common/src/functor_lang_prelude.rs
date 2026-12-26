@@ -10107,9 +10107,13 @@ Asset.model(\"shark.glb\") at the data boundary"
                 texture: Some(TextureDescription::File("flash.png".into())),
             }
         );
-        // Untextured, the field stays off the wire.
+        let flash = material_of("Scene.additiveTexture(Color.rgb(1.0, 1.0, 1.0), Texture.file(\"flash.png\"))");
+        let json = serde_json::to_string(&flash).unwrap();
+        assert_eq!(serde_json::from_str::<MaterialDescription>(&json).unwrap(), flash);
+        // Untextured, the field stays off the wire, and a frame without it reads back.
         let wire = serde_json::to_value(material_of("Scene.additive(Color.rgb(0.5, 0.25, 0.0))")).unwrap();
         assert!(wire["Additive"].is_object() && wire["Additive"].get("texture").is_none(), "{wire}");
+        assert!(serde_json::from_value::<MaterialDescription>(wire).is_ok());
         assert_eq!(
             material_of("Scene.reflection(Color.rgb(1.0, 1.0, 1.0), 0.04)"),
             MaterialDescription::Additive {
