@@ -1439,7 +1439,7 @@ const examples = await (async () => {
 const shelved = EXAMPLES.filter(({ shelf }) => shelf).map(({ id }) => id);
 check(
   "picker shows the shelved examples and no others",
-  examples.filter((id) => id !== "new-game").sort().join() === shelved.sort().join(),
+  [...examples].sort().join() === shelved.sort().join(),
   examples.join(", ")
 );
 check(
@@ -1503,8 +1503,12 @@ for (const example of [...examples, ...unlisted]) {
     const errors = consoleLog.filter((m) => m.includes("[functor-lang]") && m.includes("error"));
     check(`example '${example}' loads live and ticks cleanly`, errors.length === 0, errors.join("\n"));
     // An id the page doesn't know would open the default instead.
-    const opened = await page.$eval("#example-picker", (button) => button.value);
-    check(`example '${example}' is the one that opens`, opened === example, opened);
+    const file = EXAMPLES.find(({ id }) => id === example)?.source;
+    if (file) {
+      const opened = await page.evaluate(() => window.__sandbox.getSource());
+      const wanted = await readFile(new URL(`../${file}`, import.meta.url), "utf8");
+      check(`example '${example}' is the one that opens`, opened === wanted, opened.slice(0, 80));
+    }
     if (example === "animation") {
       const player = playerFrame(page);
       const source = await page.evaluate(() => window.__sandbox.getSource());
