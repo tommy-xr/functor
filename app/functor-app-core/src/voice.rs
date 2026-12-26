@@ -278,7 +278,11 @@ pub(crate) fn progress(state: &mut AppState, commands: &mut Vec<Command>) {
     });
     state.voice = jobs;
     for (device, utterance, stage, (task, run, before)) in ended {
-        crate::progress::voice_ended(state, &device, utterance, &stage);
+        // A stopped run's request settles from the run, as a typed one's does.
+        let items = state.tasks.iter().find(|t| t.id == task).map_or(&[][..], |t| &t.transcript[..]);
+        if !matches!(run.and_then(|r| outcome(items, r)), Some(Item::Stopped)) {
+            crate::progress::voice_ended(state, &device, utterance, &stage);
+        }
         // Its reply, aloud (D47).
         let said = (state.speak.then(|| said(state, task, run, &before, &stage))).flatten();
         if let Some(text) = said {

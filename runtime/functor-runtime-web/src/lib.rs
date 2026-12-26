@@ -18,6 +18,7 @@ use functor_runtime_common::net::{
     NetCommand,
 };
 use functor_runtime_common::protocol::GameProducer;
+use functor_runtime_common::source_pick::Pointer;
 use functor_runtime_common::texture::{
     RuntimeTexture, Texture2D, TextureData, TextureOptions,
 };
@@ -337,6 +338,31 @@ thread_local! {
 #[wasm_bindgen]
 pub fn functor_lang_is_running() -> bool {
     GAME.with(|g| g.borrow().is_some())
+}
+
+thread_local! {
+    /// The view the last frame was shown through, for [`functor_lang_pick_source`].
+    static SHOWN_VIEW: RefCell<DebugCamera> = RefCell::default();
+}
+
+/// What is drawn at a point of the canvas and the code that drew it, as
+/// `POST /pick`'s JSON, or `{"error"}`. All four in the same units, from the
+/// top left. The page wraps it as `window.__pick`.
+#[wasm_bindgen]
+pub fn functor_lang_pick_source(x: f32, y: f32, width: f32, height: f32) -> String {
+    let picked = SHOWN_VIEW.with_borrow(|view| {
+        let game = GAME.with(|game| game.borrow().clone());
+        let game = game.ok_or("the game is not running yet")?;
+        // Only a call from inside a frame would find it borrowed.
+        let mut game = game.try_borrow_mut().map_err(|_| "a frame is being drawn")?;
+        let (at, size) = ((x, y), (width, height));
+        game.pick_source(Pointer::Screen { at, size, view })
+    });
+    match picked {
+        Ok(pick) => serde_json::json!(pick),
+        Err(error) => serde_json::json!({ "error": error }),
+    }
+    .to_string()
 }
 
 /// Does the live producer define any hook that shell input reaches only while
@@ -1302,6 +1328,8 @@ async fn run_async() -> Result<(), JsValue> {
             let attrs = web_sys::WebGlContextAttributes::new();
             attrs.set_antialias(false);
             attrs.set_alpha(false);
+            // `Frame.withPortal` marks its openings there.
+            attrs.set_stencil(true);
             attrs.set_power_preference(web_sys::WebGlPowerPreference::HighPerformance);
             let webgl2_context = canvas
                 .get_context_with_context_options("webgl2", &attrs)
@@ -1401,6 +1429,8 @@ async fn run_async() -> Result<(), JsValue> {
         // rAF can produce zero or several fixed steps. Keep transitions until
         // the first step, then clear them before any catch-up step.
         let mut input_edges = InputEdges::default();
+        // Down, but pressed while paused: the game was not sent the press.
+        let mut unseen_keys = std::collections::BTreeSet::new();
         // let texture_future = async {
         //     let bytes = load_bytes_async("crate.png").await;
         //     sleep(Duration::from_secs(1)).await;
@@ -1466,10 +1496,12 @@ async fn run_async() -> Result<(), JsValue> {
         let mut preview_mode = functor_runtime_common::PreviewMode::Off;
         let mut preview_window: f32 = 2.0;
         let mut preview_rate: usize = 5;
+        // Whether to draw the recorded past and the simulated future.
+        let mut preview_sides = (true, true);
         const PAUSED_PREVIEW_REUSE_FRAMES: u32 = 30;
         const LIVE_PREVIEW_INTERVAL_MS: f32 = 100.0;
         let mut preview_cache: Option<(
-            (Option<u64>, u32, bool, u64, bool, bool, usize, u32, u64),
+            (Option<u64>, u32, bool, u64, bool, bool, usize, u32, u64, (bool, bool)),
             functor_runtime_common::FramePreview,
         )> = None;
         let mut preview_refresh: u32 = 0;
@@ -1572,6 +1604,9 @@ async fn run_async() -> Result<(), JsValue> {
                     functor_lang_game::ScrubControl::SetPreviewConfig { window, rate } => {
                         preview_window = window.clamp(0.5, 5.0);
                         preview_rate = rate.clamp(1, 30);
+                    }
+                    functor_lang_game::ScrubControl::SetPreviewSides { past, future } => {
+                        preview_sides = (past, future);
                     }
                     functor_lang_game::ScrubControl::SetPreviewPresence(presence) => {
                         preview_presence_override = (presence >= 0.0).then(|| presence.min(1.0));
@@ -1677,6 +1712,7 @@ async fn run_async() -> Result<(), JsValue> {
                 &mut **game,
                 &mut input_snapshot,
                 &mut input_edges,
+                &mut unseen_keys,
                 !suspended,
                 recover_suppressed_releases(&clock),
             );
@@ -1726,9 +1762,20 @@ async fn run_async() -> Result<(), JsValue> {
                         &mut **game,
                         &mut input_snapshot,
                         &mut input_edges,
+                        &mut unseen_keys,
                         !suspended,
                         recover_suppressed_releases(&clock),
                     );
+                }
+                if sub.dts > 0.0 && clock.take_input_stale() {
+                    let again = functor_runtime_common::protocol::release_stale_input(
+                        &mut **game,
+                        &input_snapshot.held_keys.iter().copied().collect(),
+                        input_snapshot.mouse.buttons,
+                        &unseen_keys,
+                    );
+                    input_snapshot.held_keys.extend(again);
+                    input_snapshot.held_keys.sort();
                 }
                 if game.samples_input() {
                     input_edges.apply_to(&mut input_snapshot);
@@ -1876,6 +1923,7 @@ async fn run_async() -> Result<(), JsValue> {
                     // a reload that rewrites the rings invalidates it even
                     // when frame + program are unchanged.
                     game.scene_timeline_generation(),
+                    preview_sides,
                 );
                 let cache_hit = preview_cache.as_ref().is_some_and(|(k, _)| {
                     if clock.is_paused() {
@@ -1890,6 +1938,7 @@ async fn run_async() -> Result<(), JsValue> {
                             && k.6 == key.6
                             && k.7 == key.7
                             && k.8 == key.8
+                            && k.9 == key.9
                     }
                 });
                 if cache_hit {
@@ -1923,13 +1972,14 @@ async fn run_async() -> Result<(), JsValue> {
                                 copies,
                                 ..Default::default()
                             }),
+                            forward: preview_sides.1,
                             // One SYMMETRIC window: `preview_window` seconds of
                             // recorded past as well as projected future
                             // (docs/time-travel.md T6e). The past side costs one
                             // draw per division with no simulation, and shares
                             // this cache — so live play redraws it on the same
                             // ~10 Hz cadence as the forward sim, never per frame.
-                            backward: true,
+                            backward: preview_sides.0,
                         },
                     );
                     if clock.is_paused() {
@@ -2089,6 +2139,7 @@ async fn run_async() -> Result<(), JsValue> {
                 game.scene_timeline_generation(),
             );
             functor_lang_game::publish_detached_camera(detached_camera.is_detached());
+            SHOWN_VIEW.set(detached_camera.clone());
             functor_lang_game::publish_debug_camera_view(
                 detached_camera.mode(),
                 debug_presentation,

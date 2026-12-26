@@ -808,16 +808,6 @@ desktop-only for now; tracked-rifle VR controls come later. Under XR every
 render-target pass currently runs once per eye, so a scope pass costs twice.
 See its `README.md`.
 
-### Liminal office (baked interior)
-
-`examples/liminal-office` is one floor of an office block walked on
-`Physics.character`: a `functor bake` lightmap with bounced light over a
-layout-derived mesh, drawn per room under `Scene.cells`. `config` asks for
-120 Hz and `settings` pins foveation off. Fixture lights live only in the bake
-job, so the frame keeps its 8 forward-light slots for the street. Not yet
-checked on a headset. See its README for the layout → mesh / bake / cells /
-collision pipeline and the bake provenance check.
-
 ### Controller haptics
 
 `Effect.haptic(Xr.Left, 0.6, 30ms)` vibrates one controller once: amplitude
@@ -1033,7 +1023,8 @@ to test a game's use of it. Both controller poses and
 the identity head pose appear in `/state.input.xr`, including under
 `--headless`. An `--input-script` can therefore drive the same emulated
 controller levels for deterministic captures without adding a desktop-only
-game API.
+game API. `POST /pick {"hand":"right"}` finds the code that drew what a
+controller points at (`docs/debug-runtime.md`).
 
 For a floor-locked game (`Xr.floorLocked(true)`) the emulated head stands
 `--xr-eye-height` metres above the floor (default 1.6), with the hands lifted

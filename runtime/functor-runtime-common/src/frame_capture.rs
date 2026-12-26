@@ -157,6 +157,72 @@ pub unsafe fn read_bound_framebuffer_rgba(
     Ok(pixels)
 }
 
+/// [`read_bound_framebuffer_rgba`], scaled on the GPU to `to` first: far
+/// cheaper than reading every pixel back and scaling here. The framebuffer
+/// must not be multisampled (GL refuses to scale those). Native only: the
+/// bindings to restore can't be read back on the web.
+#[cfg(not(target_arch = "wasm32"))]
+pub unsafe fn read_bound_framebuffer_scaled(
+    gl: &glow::Context,
+    (width, height): (u32, u32),
+    to: (u32, u32),
+) -> Result<Vec<u8>, String> {
+    if to == (width, height) {
+        return read_bound_framebuffer_rgba(gl, width, height);
+    }
+    let id = |name| std::num::NonZeroU32::new(gl.get_parameter_i32(name) as u32);
+    let read = id(glow::READ_FRAMEBUFFER_BINDING).map(glow::NativeFramebuffer);
+    let draw = crate::renderer::ambient_framebuffer(gl);
+    let renderbuffer = id(glow::RENDERBUFFER_BINDING).map(glow::NativeRenderbuffer);
+    // A scissor would crop the copy.
+    let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+
+    let color = gl.create_renderbuffer()?;
+    let target = gl
+        .create_framebuffer()
+        .inspect_err(|_| gl.delete_renderbuffer(color))?;
+    // An earlier renderer error is not this copy's.
+    while gl.get_error() != glow::NO_ERROR {}
+    gl.bind_renderbuffer(glow::RENDERBUFFER, Some(color));
+    gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, to.0 as i32, to.1 as i32);
+    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(target));
+    gl.framebuffer_renderbuffer(
+        glow::DRAW_FRAMEBUFFER,
+        glow::COLOR_ATTACHMENT0,
+        glow::RENDERBUFFER,
+        Some(color),
+    );
+    gl.disable(glow::SCISSOR_TEST);
+    gl.blit_framebuffer(
+        0,
+        0,
+        width as i32,
+        height as i32,
+        0,
+        0,
+        to.0 as i32,
+        to.1 as i32,
+        glow::COLOR_BUFFER_BIT,
+        glow::LINEAR,
+    );
+    let blit = gl.get_error();
+    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target));
+    let pixels = match blit {
+        glow::NO_ERROR => read_bound_framebuffer_rgba(gl, to.0, to.1),
+        error => Err(format!("scaling the framebuffer failed (0x{error:04x})")),
+    };
+
+    if scissor {
+        gl.enable(glow::SCISSOR_TEST);
+    }
+    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, read);
+    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, draw);
+    gl.bind_renderbuffer(glow::RENDERBUFFER, renderbuffer);
+    gl.delete_framebuffer(target);
+    gl.delete_renderbuffer(color);
+    pixels
+}
+
 /// Read the currently bound framebuffer and encode it as a top-down PNG.
 pub unsafe fn encode_bound_framebuffer_png(
     gl: &glow::Context,

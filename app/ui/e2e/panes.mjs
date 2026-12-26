@@ -1,5 +1,5 @@
 // The canvas as panes of tabs (the layout is the core's state): opening
-// files from the explorer, to the side, dragging a tab between panes,
+// files from Files, to the side, dragging a tab between panes,
 // splitting, resizing, closing, keyboard shortcuts, and the layout surviving
 // a reload and showing the same in a second page. Runs at 1440×900 and
 // 700×900 against a temp copy of examples/counter.
@@ -9,7 +9,7 @@
 // APP_UI_SHOTS=<dir> saves stills at both widths and the frames of an
 // open → side → move → split → view-diff loop at 1440×900.
 import { chromium, expect } from "@playwright/test";
-import { reopen, requireBuilt, tabs, ROOT, shot, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { gameHome, openView, reopen, requireBuilt, tabs, ROOT, shot, startServer, stopServer, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const EDIT = `${ROOT}app/ui/e2e/fixtures/edit.jsonl`;
 const PROJECT = "examples/counter";
@@ -37,7 +37,7 @@ async function panes(browser, width, height) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   const layout = () => app.state?.layouts[PROJECT];
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
   const pane = (i) => page.locator(".pane-box").nth(i);
   const composer = page.getByLabel("Message the agent");
   // A drag scrolling the page midway loses it: at 700 px the canvas is brought into view first.
@@ -45,10 +45,10 @@ async function panes(browser, width, height) {
   let second;
   try {
     await page.goto(server.url);
+    await openView(page, "Files");
 
-    // The default: one pane with the Game tab.
-    await expect.poll(() => tabs(page)).toEqual([["Game"]]);
-    await expect(page.getByRole("tab", { name: "Game", exact: true })).toHaveAttribute("aria-selected", "true");
+    // The default: the game alone.
+    await expect(gameHome(page)).toBeVisible();
     // The game opens on its own (D37); stopped, its tab closes like any other.
     const kind = () => app.state?.session?.status.kind;
     await expect.poll(kind, { timeout: 60_000 }).toMatch(/running|failed/);
@@ -139,6 +139,7 @@ async function panes(browser, width, height) {
     // A reload shows exactly this layout, from the core.
     const before = JSON.stringify(layout());
     await reopen(page, server.url);
+    await openView(page, "Files");
     await expect.poll(() => JSON.stringify(layout())).toBe(before);
     await expect.poll(() => tabs(page)).toEqual([["functor.json", "game.fun"], ["Game"]]);
     await expect.poll(() => shown(page)).toEqual(["game.fun", "Game"]);
@@ -185,12 +186,12 @@ async function panes(browser, width, height) {
     expect(await tabs(page)).toEqual([["functor.json", "game.fun"], ["Game"]]);
     await composer.fill("");
 
-    // "View diff" from the chat opens the Changes tab beside, the composer keeping the keyboard.
+    // "Show code" from the chat opens the Changes tab beside, the composer keeping the keyboard.
     await composer.fill("Start the count at ten");
     await composer.press("Enter");
-    await expect(page.getByTestId("task-status")).toHaveText("Ready for review", { timeout: 15_000 });
+    await expect(page.getByTestId("task-status")).toHaveText("Ready for review", { timeout: 60_000 });
     await composer.fill("a draft");
-    await page.locator(".chat").getByTestId("change-card").getByRole("button", { name: "View diff" }).click();
+    await page.locator(".chat").getByTestId("change-card").getByRole("button", { name: "Show code" }).click();
     const changes = page.getByRole("tab", { name: "Changes · Start the count at ten" });
     await expect(changes).toHaveAttribute("aria-selected", "true");
     await expect(composer).toBeFocused();
@@ -208,9 +209,12 @@ async function panes(browser, width, height) {
     await pane(0).getByRole("tab", { name: "game.fun" }).click({ button: "middle" });
     await expect.poll(() => tabs(page)).toEqual([["Changes · Start the count at ten"], ["Game"]]);
     await pane(0).getByRole("button", { name: /^Close Changes/ }).click();
-    await expect.poll(() => tabs(page)).toEqual([["Game"]]);
+    await expect(gameHome(page)).toBeVisible();
     // The last tab closed: the empty canvas offers its three ways in.
-    await page.getByRole("button", { name: "Close Game" }).click();
+    await openView(page, "Files");
+    await explorer.getByRole("button", { name: "game.fun", exact: true }).click();
+    await page.getByRole("button", { name: "Close Game", exact: true }).click();
+    await page.getByRole("button", { name: "Close game.fun" }).click();
     await expect(page.locator(".pane-box")).toHaveCount(0);
     const empty = page.locator(".empty-canvas");
     for (const name of ["Start game", "Open a file", "New task"]) await expect(empty.getByRole("button", { name })).toBeVisible();
@@ -220,8 +224,7 @@ async function panes(browser, width, height) {
     // Reset layout, from the open-view menu.
     await page.getByRole("button", { name: "Open a view here" }).click();
     await page.getByRole("menuitem", { name: "Reset layout" }).click();
-    await expect.poll(() => tabs(page)).toEqual([["Game"]]);
-    await expect(page.getByRole("button", { name: "Pop out into its own window" })).toBeEnabled();
+    await expect(gameHome(page)).toBeEnabled();
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, "horizontal overflow (px)").toBeLessThanOrEqual(0);

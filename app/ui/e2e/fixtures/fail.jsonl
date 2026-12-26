@@ -2,4 +2,4 @@
 {"ms": 100, "event": {"type": "tool_use", "name": "mcp__mis__get_state", "input": {"session": "s1"}}}
 {"ms": 300, "event": {"type": "tool_result", "content": "error: no game session is running"}}
 {"ms": 400, "event": {"type": "usage", "input": 5200, "output": 40}}
-{"ms": 450, "event": {"type": "finished", "ok": false, "summary": "No game session is running.\nStart one from the Explorer, then ask again."}}
+{"ms": 450, "event": {"type": "finished", "ok": false, "summary": "No game session is running.\nStart one from Files, then ask again."}}

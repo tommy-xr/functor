@@ -5,7 +5,8 @@
 // Saving this file while the game runs hot-reloads it immediately.
 
 // The view is 32 x 18 world units, centred on the origin with +y up. A window
-// of another shape letterboxes instead of stretching.
+// of another shape letterboxes instead of stretching. To scroll, move the camera
+// (`camera |> Camera2D.at(model.x, 0.0)`), not the world.
 let camera = Camera2D.create(32.0, 18.0)
 
 let speed = 8.0        // world units per second

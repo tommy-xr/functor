@@ -1,8 +1,8 @@
-// Live language intelligence for the sandbox and IDE editors: loads the small
+// Live language intelligence for the sandbox's editor: loads the small
 // functor-lang analysis wasm (built by `npm run build:lang-wasm`, copied to
 // dist/pkg/ by build.mjs) and turns its type diagnostics into CodeMirror lint
 // underlines, plus hover types, inlay hints, and signature codelenses.
-// Both editor pages register a context provider (setLangContext) so every pass runs
+// The sandbox registers a context provider (setLangContext) so every pass runs
 // over the whole file set with sibling modules resolved; without one (the hero
 // and demo editors) a pass analyzes the single buffer.
 // Optional by design — if the pkg is absent or fails to init, the setup
@@ -153,10 +153,10 @@ let lastExpectRows: ExpectRow[] | null = null;
 // O(budget)). Modest by design: this runs synchronously in the lint pass.
 const EXPECT_BUDGET = 200_000;
 
-// The multi-file seam (the IDE): the host registers a provider returning the
+// The multi-file seam: the host registers a provider returning the
 // whole file set (`[{ path, source }]`, entry first) plus the active path;
 // every analysis then runs project-wide — sibling modules resolve — with the
-// active file's source swapped for the live editor doc. Null (the sandbox
+// active file's source swapped for the live editor doc. Null (the
 // default) keeps the single-file calls.
 let contextFn: LangContextProvider | null = null;
 
@@ -549,7 +549,7 @@ const refreshDecorations = StateEffect.define<null>();
 // lint pass lands.
 const clearDecorations = StateEffect.define<null>();
 
-// The editor now shows a different document or file-set shape (IDE file
+// The editor now shows a different document or file-set shape (a file
 // switch, file create/delete): drop the outgoing decorations immediately and
 // force a fresh lint pass — a topology change alone doesn't change the doc,
 // so the linter would otherwise never rerun. The effect trips the linter's
@@ -611,7 +611,7 @@ const decorationField = StateField.define<DecorationSet>({
 // game is paused and the buffer matches the trace's source hash, every
 // recorded site renders an inline `= preview` next to its name — binders and
 // variable reads — and hovering a name shows the FULL value. Any edit clears
-// the overlay instantly (the hash no longer matches; the IDE's push loop
+// the overlay instantly (the hash no longer matches; the page's push loop
 // delivers a fresh trace after the hot reload).
 
 // --- The paused trace's wire shape ---------------------------------------------
@@ -832,10 +832,10 @@ const hintOffset = (source: string, b: { name: string; start: number; end: numbe
 
 // The wire's file name for the buffer being edited — the name the TRACE uses,
 // which is what every recorded site is keyed by. In project mode it is the
-// active path resolved against the trace's own naming: the IDE's flat modules
-// come back identical, while the sandbox pushes site paths
+// active path resolved against the trace's own naming: "My game" has flat
+// modules, which come back identical, while a sample has site paths
 // (`examples/netpong/server.fun`) that the runtime reports by their file name
-// (`server.fun`, the module stem). Matching exactly first keeps the IDE
+// (`server.fun`, the module stem). Matching exactly first keeps flat names
 // unambiguous, and a name match is trusted only when exactly one source
 // carries it — two pushed paths sharing a stem hide the overlay rather than
 // bind it to the wrong file. Without a context provider there is one user file
@@ -1327,12 +1327,12 @@ export const selectExecution = (view: EditorView, entry: string, index: number) 
   refreshLive(view);
 };
 
-// Re-verify the overlay after a context change the doc didn't see (the IDE's
-// file switch re-uses setDoc, whose doc change already clears; this is for
+// Re-verify the overlay after a context change the doc didn't see (a
+// file switch replaces the buffer, whose doc change already clears; this is for
 // hosts that need an explicit nudge, e.g. after a reload result).
 export const refreshLiveValues = (view: EditorView) => refreshLive(view);
 
-// The whole host-side wiring, shared by the sandbox and the IDE: listen for
+// The whole host-side wiring, in one call: listen for
 // the player's `functor-inspector-trace` relay (guarded to OUR iframe),
 // hand traces to the overlay, and keep the status bar's executions picker in
 // sync (rows select which execution's values render).

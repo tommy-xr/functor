@@ -302,3 +302,48 @@ fn a_reload_that_newly_reads_a_file_runs_off_the_frame() {
     let run = run(&mut game);
     assert!(run.status.expect("reloads").contains("model preserved"));
 }
+
+/// Reads a file, which puts each push on the loader; `ai.fun` holds what
+/// the model's function reads. `eye`: a value `draw` uses.
+fn thinking(init: &str, eye: &str, ai: &str) -> Vec<(String, String)> {
+    let game = format!(
+        "let eye = {eye}\nlet init = {{ act: {init}, sum: 0.0 }}\nlet tick = (m, dt, tts) => {{ m with sum: m.act(1.0) }}\n\
+let there = File.exists(Path.of(\"level.bin\"))\n\
+let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(eye, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+    );
+    vec![("game.fun".to_string(), game), ("ai.fun".to_string(), ai.to_string())]
+}
+
+const AI: &str = "let speed = 41.0\nlet chase = (x) => x + speed\nlet flee = (x) => 0.0 - x\n";
+
+/// Push `files` as a reload that must land from the loader.
+fn reload_off_frame(game: &mut FunctorLangEmbeddedGame, files: &[(String, String)]) -> Result<String, String> {
+    let begun = game.reload_project(files).expect("links");
+    assert!(begun.contains("off the frame thread"), "{begun}");
+    run(game).status
+}
+
+#[test]
+fn a_function_kept_in_the_model_still_reads_its_values_after_a_reload_off_the_frame() {
+    let mut game = FunctorLangEmbeddedGame::create(thinking("Ai.chase", "0.0", AI), Box::new(NativePlatform))
+        .expect("loads")
+        .load_in_background();
+    // The program no longer names `Ai.chase`; the kept model still calls it.
+    reload_off_frame(&mut game, &thinking("Ai.flee", "0.0", &AI.replace("41.0", "71.0"))).expect("reloads");
+    assert!(game.state_debug().contains("sum: 72"), "{}", game.state_debug());
+}
+
+#[test]
+fn a_reload_ignores_what_a_rejected_one_reached() {
+    let mut game = FunctorLangEmbeddedGame::create(thinking("Ai.flee", "0.0", AI), Box::new(NativePlatform))
+        .expect("loads")
+        .load_in_background();
+    // The loader evaluates this one; the frame thread rejects it (`tick`
+    // isn't a function).
+    let ai = |fixture: &str| format!("{AI}let fixture = {fixture}\n");
+    let mut rejected = thinking("Ai.flee", "Ai.fixture", &ai("2.0"));
+    rejected[0].1 = rejected[0].1.replace("let tick = (m, dt, tts) => { m with sum: m.act(1.0) }", "let tick = 1.0");
+    reload_off_frame(&mut game, &rejected).expect_err("rejected");
+    // `fixture` now fails, but nothing that ran ever read it.
+    reload_off_frame(&mut game, &thinking("Ai.flee", "0.0", &ai("Text.length(1.0)"))).expect("reloads");
+}

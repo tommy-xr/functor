@@ -29,7 +29,6 @@ const previewHostname = "pr-690.preview.functor.games";
 const headerPages = [
   "index.html",
   "sandbox.html",
-  "ide.html",
   "docs/index.html",
   "manual/index.html",
 ];
@@ -273,7 +272,7 @@ test("accepts a complete static artifact with exact commit badges", async (t) =>
   const artifact = await makePreviewArtifact(t);
   const result = await validateArtifact(artifact);
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /Validated 9 static preview assets/);
+  assert.match(result.stdout, /Validated 8 static preview assets/);
 });
 
 test("requires a full commit SHA", async () => {

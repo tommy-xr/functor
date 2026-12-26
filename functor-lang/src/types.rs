@@ -2368,9 +2368,15 @@ if this position is deliberately untyped"
         let Some(info) = self.partials.get(&expr.id.raw()) else {
             return false;
         };
-        let (label, applied, total) = (info.label.clone(), info.applied, info.total);
-        let missing_params = info.missing.clone();
-        let missing = missing_params
+        let message = format!("{}. Did you forget an argument?", self.under_applied(info));
+        self.diag(expr.span, message);
+        true
+    }
+
+    /// `` `shift` is applied to 1 of 2 arguments here — missing `dy: float` ``.
+    fn under_applied(&self, info: &PartialApp) -> String {
+        let missing = info
+            .missing
             .iter()
             .map(|(name, ty)| {
                 let ty = self.zonk(ty);
@@ -2381,14 +2387,10 @@ if this position is deliberately untyped"
             })
             .collect::<Vec<_>>()
             .join(", ");
-        self.diag(
-            expr.span,
-            format!(
-                "`{label}` is applied to {applied} of {total} arguments here — \
-missing {missing}. Did you forget an argument?"
-            ),
-        );
-        true
+        format!(
+            "`{}` is applied to {} of {} arguments here — missing {missing}",
+            info.label, info.applied, info.total
+        )
     }
 
     /// Check a record literal against declared record type `name`: every
@@ -2757,15 +2759,26 @@ missing {missing}. Did you forget an argument?"
                                         (name, ty.clone())
                                     })
                                     .collect();
-                                self.partials.insert(
-                                    expr.id.raw(),
-                                    PartialApp {
-                                        label: callee_label(callee),
-                                        applied: args.len(),
-                                        total: params.len(),
-                                        missing,
-                                    },
-                                );
+                                let info = PartialApp {
+                                    label: callee_label(callee),
+                                    applied: args.len(),
+                                    total: params.len(),
+                                    missing,
+                                };
+                                // Host functions don't curry: the interpreter
+                                // calls them with whatever they are given, so
+                                // `Scene.lit(red)` would only fail in `draw`.
+                                if matches!(&callee.kind, ExprKind::External(path) if builtin(path).is_none())
+                                {
+                                    let message = format!(
+                                        "{}. Engine functions take every argument at once: add \
+the rest, or wrap the call in a lambda to supply them later",
+                                        self.under_applied(&info)
+                                    );
+                                    self.diag(expr.span, message);
+                                    return Type::Unknown;
+                                }
+                                self.partials.insert(expr.id.raw(), info);
                                 Type::Fn(params[args.len()..].to_vec(), ret)
                             }
                             // Over-applied: saturate, then apply the surplus

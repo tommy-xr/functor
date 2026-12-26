@@ -11,7 +11,7 @@
 // stills at both widths and the frames of a pane → mini → drag → resize →
 // dock loop at 1440×900.
 import { chromium, expect } from "@playwright/test";
-import { FUNCTOR, RELEASE_HINT, reopen, requireBuilt, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
+import { FUNCTOR, gameHome, openView, RELEASE_HINT, reopen, requireBuilt, shot, startServer, stopServer, tabs, tempProject, watchErrors, watchExternal, watchState } from "./app.mjs";
 
 const PROJECT = "examples/counter";
 
@@ -51,7 +51,7 @@ async function placements(browser, width, height) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   const game = () => app.state?.layouts[PROJECT]?.game;
-  const explorer = page.getByRole("complementary", { name: "Explorer" });
+  const explorer = page.getByRole("complementary", { name: "Files" });
   const canvas = page.getByRole("main", { name: "Canvas" });
   const control = (root) => root.getByRole("group", { name: "Where the game shows" });
   const mini = page.getByTestId("mini");
@@ -60,8 +60,8 @@ async function placements(browser, width, height) {
   let second;
   try {
     await page.goto(server.url);
-    await expect.poll(() => tabs(page)).toEqual([["Game"]]);
-    await expect(control(page).getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
+    await openView(page, "Files");
+    await expect(gameHome(page)).toBeVisible();
     // A session, when there is a functor to run, shows Pane ↔ Mini keeps it.
     // It starts on its own, paused (D37); played, a click captures input.
     if (FUNCTOR) {
@@ -74,6 +74,7 @@ async function placements(browser, width, height) {
     await explorer.getByRole("button", { name: "game.fun", exact: true }).click();
     await page.getByRole("tab", { name: "Game", exact: true }).click();
     await expect.poll(() => tabs(page)).toEqual([["Game", "game.fun"]]);
+    await expect(control(page).getByRole("button", { name: "Pane" })).toHaveAttribute("aria-pressed", "true");
     await view.evaluate((el) => (el.dataset.mark = "the one"));
     await step(page, width);
 

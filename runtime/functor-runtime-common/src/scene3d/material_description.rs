@@ -87,7 +87,8 @@ pub enum MaterialDescription {
         color: Vector4<f32>,
         texture: Option<TextureDescription>,
     },
-    /// Adds `color` to what is already drawn: sheen. It can only brighten.
+    /// Adds `color` × the texture at the mesh's UVs to what is already drawn:
+    /// sheen, glow, flashes. It can only brighten.
     /// With `fresnel` (Schlick's `base`), it adds `color` × the sky reflected
     /// at the view angle × `base + (1 − base)(1 − |n·v|)⁵`: near clear head-on,
     /// reflective at grazing angles. See [`BlendMode`].
@@ -98,6 +99,9 @@ pub enum MaterialDescription {
         )]
         color: Vector4<f32>,
         fresnel: Option<f32>,
+        /// Never set together with `fresnel`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        texture: Option<TextureDescription>,
     },
 }
 
@@ -107,9 +111,11 @@ impl MaterialDescription {
         use MaterialDescription::*;
         let target = |t: &TextureDescription| matches!(t, TextureDescription::RenderTarget(_));
         match self {
-            Color(_) | Additive { .. } => false,
+            Color(_) => false,
             Texture(texture) | SpriteTexture { texture, .. } => target(texture),
-            Emissive { texture, .. } | Multiply { texture, .. } => texture.as_ref().is_some_and(target),
+            Emissive { texture, .. } | Multiply { texture, .. } | Additive { texture, .. } => {
+                texture.as_ref().is_some_and(target)
+            }
             Lit { texture, normal_map, .. } => texture.iter().chain(normal_map).any(target),
         }
     }
@@ -295,7 +301,13 @@ impl MaterialDescription {
                     context,
                     scene_context,
                 );
-                let mut emissive_material = EmissiveMaterial::create(*color, use_texture);
+                let mip_bias = if self.samples_render_target() {
+                    crate::render_target::MIP_BIAS
+                } else {
+                    0.0
+                };
+                let mut emissive_material =
+                    EmissiveMaterial::create(*color, use_texture, mip_bias);
                 emissive_material.initialize(&context);
                 emissive_material
             }
@@ -356,7 +368,12 @@ impl MaterialDescription {
             }
             // The blend pass sets the blend equation; the shader only
             // supplies the factor (multiply) or the term (additive).
-            MaterialDescription::Multiply { color, texture } => {
+            MaterialDescription::Multiply { color, texture }
+            | MaterialDescription::Additive {
+                color,
+                fresnel: None,
+                texture,
+            } => {
                 let use_texture = bind_optional_texture(
                     texture,
                     0,
@@ -364,21 +381,14 @@ impl MaterialDescription {
                     context,
                     scene_context,
                 );
-                let mut material = EmissiveMaterial::create(*color, use_texture);
-                material.initialize(&context);
-                material
-            }
-            MaterialDescription::Additive {
-                color,
-                fresnel: None,
-            } => {
-                let mut material = EmissiveMaterial::create(*color, false);
+                let mut material = EmissiveMaterial::create(*color, use_texture, 0.0);
                 material.initialize(&context);
                 material
             }
             MaterialDescription::Additive {
                 color,
                 fresnel: Some(base),
+                ..
             } => {
                 let mut material = ReflectionMaterial::create(*color, *base);
                 material.initialize(&context);

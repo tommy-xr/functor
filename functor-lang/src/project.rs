@@ -1160,7 +1160,9 @@ allowed (within one file, definitions may still be mutually recursive)",
         expects: Vec::new(),
         units: Vec::new(),
         unit_ops: Vec::new(),
+        roots: None,
     };
+    let mut roots = Vec::new();
     let mut by_module: HashMap<String, Module> = files
         .iter()
         .map(|f| f.module.clone())
@@ -1168,6 +1170,16 @@ allowed (within one file, definitions may still be mutually recursive)",
         .collect();
     for name in &order {
         let module = by_module.remove(name).expect("ordered once");
+        if *name == entry {
+            roots.extend(module.defs.iter().map(|def| def.name.clone()));
+        } else {
+            // A sibling can supply these to an entry that never names it, but
+            // not one with its own `init`: that is another role's entry.
+            let init = format!("{name}.init");
+            if !module.defs.iter().any(|def| def.name == init) {
+                roots.extend(["config", "settings"].map(|hook| format!("{name}.{hook}")));
+            }
+        }
         merged.types.extend(module.types);
         merged.defs.extend(module.defs);
         merged.signatures.extend(module.signatures);
@@ -1175,6 +1187,7 @@ allowed (within one file, definitions may still be mutually recursive)",
         merged.units.extend(module.units);
         merged.unit_ops.extend(module.unit_ops);
     }
+    merged.roots = Some(roots);
 
     Ok(Project {
         module: merged,

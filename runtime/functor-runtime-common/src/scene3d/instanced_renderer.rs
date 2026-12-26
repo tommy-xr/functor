@@ -783,7 +783,7 @@ impl InstancedRenderer {
             );
         } else {
             // The textures recognition accepts on a primitive — a world-tiled
-            // lit one, or a multiply's — the caller bound to unit 0.
+            // lit one, or a blend's — the caller bound to unit 0.
             let (color, lit, use_texture, world_tile, glow) = match template.material {
                 MaterialDescription::Lit {
                     color,
@@ -792,9 +792,9 @@ impl InstancedRenderer {
                     ..
                 } => (*color, true, world_tile.is_some(), *world_tile, *glow),
                 MaterialDescription::Color(color)
-                | MaterialDescription::Emissive { color, .. }
-                | MaterialDescription::Additive { color, .. } => (*color, false, false, None, 0.0),
-                MaterialDescription::Multiply { color, texture } => {
+                | MaterialDescription::Emissive { color, .. } => (*color, false, false, None, 0.0),
+                MaterialDescription::Multiply { color, texture }
+                | MaterialDescription::Additive { color, texture, .. } => {
                     (*color, false, texture.is_some(), None, 0.0)
                 }
                 // Recognition never accepts these; the arm exists only so

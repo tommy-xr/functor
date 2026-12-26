@@ -38,7 +38,7 @@ use crate::reuse::{HostInput, Planner, Records, ReuseStats};
 use crate::span::Span;
 use crate::value::{canonicalize_map_entries, Closure, Env, MapKey, Value};
 use crate::RunError;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
@@ -114,6 +114,18 @@ pub const MAX_RECORDED_BINDINGS: usize = 100_000;
 pub enum Tracing {
     Off,
     On,
+    /// Calls go to [`Host::enter_call`] instead of a trace.
+    Host,
+}
+
+impl Tracing {
+    fn for_host(host: &dyn Host) -> Tracing {
+        if host.traces_calls() {
+            Tracing::Host
+        } else {
+            Tracing::Off
+        }
+    }
 }
 
 /// One recorded call boundary. `depth` is the call nesting at the event, for
@@ -372,6 +384,19 @@ pub trait Host {
     /// Perform a host call. Only invoked for paths `provides` accepted.
     fn call(&mut self, path: &str, args: Vec<Value>, span: Span) -> Result<HostReturn, RunError>;
 
+    /// Whether this host wants [`Self::enter_call`]/[`Self::exit_call`]
+    /// around every function call: a replay that needs the call stack behind
+    /// each host call. Asked once per [`Session`] call or adopting load.
+    fn traces_calls(&self) -> bool {
+        false
+    }
+
+    /// A Functor Lang function is about to run (see [`Self::traces_calls`]).
+    fn enter_call(&mut self, _call: EnteredCall<'_>) {}
+
+    /// The function entered last returned or failed.
+    fn exit_call(&mut self) {}
+
     /// Reload reuse ([`Session::load_reusing`]): start recording what the
     /// host calls of one top-level def's evaluation read.
     fn begin_inputs(&mut self) {}
@@ -388,6 +413,17 @@ pub trait Host {
     fn inputs_current(&mut self, inputs: &[HostInput]) -> bool {
         inputs.is_empty()
     }
+}
+
+/// A function call as [`Host::enter_call`] hears it.
+pub struct EnteredCall<'a> {
+    /// The call expression; for a builtin's callback, the builtin's call.
+    /// `0..0` when the host itself made the call.
+    pub site: Span,
+    /// Which element a list builtin is on: `("List.map", 3)`. `None` in
+    /// `List.grid`, whose row and column are the `args`.
+    pub element: Option<(&'static str, usize)>,
+    pub args: &'a [Value],
 }
 
 /// Forwards to a host, counting calls — a def that made none read nothing
@@ -845,23 +881,28 @@ impl Session {
     /// evaluating again (rules: [`crate::reuse`]). `types` is each def's
     /// checked type ([`crate::reuse::def_types`]). The session records what
     /// it evaluated, so pass it as `previous` next time; with `previous`
-    /// `None` (a cold start) every def evaluates.
+    /// `None` (a cold start) every def the program reaches evaluates.
     pub fn load_reusing(
         module: &Module,
         host: &mut dyn Host,
         previous: Option<&Session>,
         types: HashMap<String, String>,
     ) -> Result<(Session, ReuseStats), RunFailure> {
-        Session::load_watched(module, host, previous, types, None, &mut ())
+        let running = previous.and_then(Session::records).and_then(Records::reached);
+        Session::load_watched(module, host, previous, running, types, None, &mut ())
     }
 
     /// [`Session::load_reusing`] for the engine's load job: `watch` hears
     /// of each def as it evaluates and may stop the load ([`LOAD_STOPPED`]),
     /// and evaluation stops with [`CANCELLED`] soon after `stop` is set.
+    /// `running`: what the program this replaces reached
+    /// ([`Records::reached`]). A worker's `previous` may be a load that never
+    /// ran, so it only supplies values.
     pub fn load_watched(
         module: &Module,
         host: &mut dyn Host,
         previous: Option<&Session>,
+        running: Option<&HashSet<String>>,
         types: HashMap<String, String>,
         stop: Option<&AtomicBool>,
         watch: &mut dyn LoadWatch,
@@ -902,7 +943,7 @@ impl Session {
         }
         let units_pure = interp.brand_ops_complete
             && (calls.get() == 0 || probe_inputs.is_some_and(|inputs| inputs.is_empty()));
-        let mut planner = Planner::new(module, previous, types, units_pure, &mut *interp.host);
+        let mut planner = Planner::new(module, previous, running, types, units_pure, &mut *interp.host);
         let loaded = interp
             .eval_defs_reusing(module, &mut planner, &calls, watch)
             .and_then(|_| interp.settle_unit_operators(module));
@@ -924,8 +965,9 @@ impl Session {
 
     /// Load `module` from a load of the same module elsewhere (the engine's
     /// load job, on a worker): each def `values` holds is taken as is, and
-    /// the rest (functions, values that couldn't cross) evaluate here.
-    /// `records` are that load's, so the next reload reuses as it would have.
+    /// the rest that load reached (functions, values that couldn't cross)
+    /// evaluate here. `records` are that load's, so the next reload reuses as
+    /// it would have.
     pub fn load_adopting(
         module: &Module,
         host: &mut dyn Host,
@@ -936,7 +978,7 @@ impl Session {
             globals: HashMap::new(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
-            tracing: Tracing::Off,
+            tracing: Tracing::for_host(host),
             recorder: None,
             depth: 0,
             call_depth: 0,
@@ -949,7 +991,7 @@ impl Session {
         };
         let mut adopt = || -> Result<(), RunError> {
             interp.load_unit_operators(module)?;
-            for def in &module.defs {
+            for def in module.defs.iter().filter(|def| records.evaluates(def)) {
                 let value = match values.remove(&def.name) {
                     Some(value) => value,
                     None => interp.eval(&def.value, &Env::empty())?,
@@ -1028,7 +1070,7 @@ impl Session {
             globals: self.globals.clone(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
-            tracing: Tracing::Off,
+            tracing: Tracing::for_host(host),
             recorder: None,
             depth: 0,
             call_depth: 0,
@@ -1319,6 +1361,9 @@ impl Interp<'_> {
     ) -> Result<(), RunError> {
         let total = module.defs.len();
         for (index, def) in module.defs.iter().enumerate() {
+            if !planner.records.evaluates(def) {
+                continue;
+            }
             let value = match planner.reuse(def) {
                 Some(value) => value,
                 None => {
@@ -2624,7 +2669,7 @@ definition (a top-level initializer may only use globals defined above it)",
         if self.cancel.is_some() {
             self.poll_cancel(span)?;
         }
-        self.trace_enter(label, &args);
+        self.trace_enter(&callee, label, &args, span);
         self.call_depth += 1;
         let result = match &callee {
             Value::Closure(closure) => {
@@ -2668,9 +2713,7 @@ definition (a top-level initializer may only use globals defined above it)",
             }),
         };
         self.call_depth -= 1;
-        if let Ok(value) = &result {
-            self.trace_exit(value);
-        }
+        self.trace_exit(&callee, &result);
         result
     }
 
@@ -2806,9 +2849,25 @@ definition (a top-level initializer may only use globals defined above it)",
         self.call(saturated, rest, label, span, None)
     }
 
-    fn trace_enter(&mut self, callee: Label<'_>, args: &[Value]) {
+    /// [`Tracing::Host`]: only functions written in Functor Lang are frames.
+    #[cold]
+    #[inline(never)]
+    fn host_enter(&mut self, callee: &Value, label: Label<'_>, args: &[Value], site: Span) {
+        if matches!(callee, Value::Closure(_)) {
+            let element = match label {
+                Label::Element(name, i) => Some((name, i)),
+                _ => None,
+            };
+            self.host.enter_call(EnteredCall { site, element, args });
+        }
+    }
+
+    fn trace_enter(&mut self, value: &Value, callee: Label<'_>, args: &[Value], site: Span) {
         if self.tracing == Tracing::Off {
             return;
+        }
+        if self.tracing == Tracing::Host {
+            return self.host_enter(value, callee, args, site);
         }
         if self.trace.len() >= MAX_TRACE_EVENTS {
             if !matches!(self.trace.last(), Some(TraceEvent::Truncated)) {
@@ -2823,10 +2882,17 @@ definition (a top-level initializer may only use globals defined above it)",
         });
     }
 
-    fn trace_exit(&mut self, result: &Value) {
+    fn trace_exit(&mut self, callee: &Value, result: &Result<Value, RunError>) {
         if self.tracing == Tracing::Off {
             return;
         }
+        if self.tracing == Tracing::Host {
+            if matches!(callee, Value::Closure(_)) {
+                self.host.exit_call();
+            }
+            return;
+        }
+        let Ok(result) = result else { return };
         if self.trace.len() >= MAX_TRACE_EVENTS {
             // Same marker as trace_enter: without it, a transcript whose last
             // recorded event is an Enter would read like a hang.

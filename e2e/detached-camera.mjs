@@ -774,35 +774,6 @@ try {
       () => !document.querySelector("#player")?.contentWindow?.__scrub?.detached()
     );
 
-    // The IDE's camera control lives inside its player iframe, so its click
-    // already focuses the correct browsing context. Pin that parity with the
-    // same real-key movement check rather than relying on direct seam calls.
-    await page.goto(`${BASE}/ide.html`);
-    await page.waitForFunction(() => {
-      const iframe = document.querySelector("#player");
-      return iframe?.contentWindow?.__scrub?.range().length === 2;
-    });
-    const ideFrame = page.frameLocator("#player");
-    const ideCameraButton = ideFrame.locator("#scrub-camera");
-    await ideCameraButton.waitFor({ state: "visible" });
-    await ideFrame.locator("#scrub-pause").click();
-    await page.waitForFunction(
-      () => document.querySelector("#player")?.contentWindow?.__scrub?.paused()
-    );
-    await ideCameraButton.click();
-    await page.waitForFunction(
-      () => document.querySelector("#player")?.contentWindow?.__scrub?.detached()
-    );
-    const ideCanvas = ideFrame.locator("#canvas");
-    const ideBeforeKeys = await ideCanvas.screenshot();
-    await page.keyboard.down("w");
-    await page.waitForTimeout(180);
-    await page.keyboard.up("w");
-    const ideAfterKeys = await ideCanvas.screenshot();
-    if (ideBeforeKeys.equals(ideAfterKeys)) {
-      throw new Error("IDE debug camera did not receive real W keyboard movement");
-    }
-
     // A pointer-lock promise belongs to the pane that was clicked. Switching
     // focus before it resolves must still retire that pane's generation ack.
     await page.goto(`${BASE}/sandbox.html?example=orbit&clients=2`);

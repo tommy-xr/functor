@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import {
   ROOT,
+  gameHome,
+  openView,
   reopen,
   requireBuilt,
   shot,
@@ -69,6 +71,8 @@ async function tasksView(browser, width, height) {
   const taskPage = page.getByTestId("task-page");
   /** Restarts the app on the same home with `fixture`, and opens the page again. */
   const restart = async (fixture) => {
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     server = await startServer(server.port, {
       dir,
@@ -77,11 +81,11 @@ async function tasksView(browser, width, height) {
       token: server.token,
     });
     await reopen(page, server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
   };
   // From the pane's "New task", which puts the composer in new-task mode.
   const ask = async (text) => {
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await pane.getByRole("button", { name: "New task" }).click();
     await expect(heading).toHaveText("New task");
     await expect(input).toBeFocused();
@@ -91,9 +95,9 @@ async function tasksView(browser, width, height) {
   };
   try {
     await page.goto(server.url);
-    await expect(page.getByRole("tab", { name: "Game" })).toBeVisible();
+    await expect(gameHome(page)).toBeVisible();
     // An empty list says what will be here.
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await expect(pane.getByTestId("tasks-empty")).toContainText("No tasks yet");
 
     // Four tasks, one per fixture: kept, ready for review, failed, running.
@@ -114,7 +118,7 @@ async function tasksView(browser, width, height) {
     await expect(dock.locator(".msg-agent")).toContainText("Still thinking");
 
     // The groups, in order; Done collapsed; the badge counts failed + ready.
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await expect(pane.locator(".tasks-group")).toHaveCount(4);
     expect(await pane.locator(".tasks-group").evaluateAll((gs) => gs.map((g) => g.dataset.group))).toEqual([
       "waiting",
@@ -142,6 +146,7 @@ async function tasksView(browser, width, height) {
     await expect(titles("done")).toHaveText([KEPT]);
     await expect(row(KEPT).getByTestId("task-row-status")).toHaveText("Kept");
     // The pane scrolls with the themed scrollbar.
+    await page.evaluate(() => scrollTo(0, 0));
     await page.mouse.move(0, 0);
     const bar = await pane.evaluate((el) => {
       const s = getComputedStyle(el);
@@ -290,7 +295,7 @@ async function tasksView(browser, width, height) {
     // A reopened URL has the same current task, in the pane and the dock.
     await reopen(page, server.url);
     await expect(heading).toHaveText("Label the counter clearly");
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await pane.getByRole("button", { name: /^Done/ }).click();
     await expect(row("Label the counter clearly").locator(".task-main")).toHaveAttribute("aria-current", "true");
     await expect(pane.locator('.task-main[aria-current="true"]')).toHaveCount(1);

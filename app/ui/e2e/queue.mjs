@@ -10,7 +10,7 @@
 //
 // APP_UI_SHOTS=<dir> saves the composer and the queue at both widths.
 import { chromium, expect } from "@playwright/test";
-import { ROOT, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
+import { openView, ROOT, requireBuilt, shot, startServer, stopServer, tempProject, watchErrors } from "./app.mjs";
 
 const SLOW = `${ROOT}app/ui/e2e/fixtures/slow.jsonl`;
 const RUNNING = "Think for a while";
@@ -65,7 +65,7 @@ async function queue(browser, width, height) {
     await expect(heading).toHaveText(PAUSE);
 
     // The queue in line, with what it waits for; moved and pruned.
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await expect(titles("queued")).toHaveText([RED, PAUSE]);
     await expect(row(RED).locator(".task-second")).toHaveText("Next");
     await expect(pane.getByTestId("queue-wait")).toHaveText(`Starts when “${RUNNING}” ends.`);
@@ -80,7 +80,7 @@ async function queue(browser, width, height) {
 
     // A typed steer: the run stops and resumes with it.
     await row(RUNNING).locator(".task-main").click();
-    if (width < 1000) await rail.getByRole("button", { name: "Tasks" }).click();
+    if (width < 1000) await openView(page, "Tasks");
     await expect(heading).toHaveText(RUNNING);
     await say("and faster");
     await expect(dock.getByTestId("result")).toHaveText(/Stopped/);
@@ -88,7 +88,7 @@ async function queue(browser, width, height) {
 
     // Stopped, its change measured (none): the next one starts by itself.
     await dock.getByRole("button", { name: "Stop" }).click();
-    await rail.getByRole("button", { name: "Tasks" }).click();
+    await openView(page, "Tasks");
     await expect(titles("progress")).toHaveText([PAUSE], { timeout: 10_000 });
     await expect(pane.locator('[data-group="queued"]')).toHaveCount(0);
     expect(errors).toEqual([]);

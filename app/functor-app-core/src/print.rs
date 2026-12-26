@@ -246,6 +246,7 @@ pub fn print_layout(layout: &Layout) -> String {
         }
     }
     let main = match &layout.root {
+        Some(root) if layout.home => format!("home over {}", node(root, layout.focus)),
         Some(root) => node(root, layout.focus),
         None => "empty".to_string(),
     };
@@ -626,6 +627,7 @@ recents: 2
                 }),
             }),
             focus: Some(2),
+            home: false,
             game: GamePlacement::default(),
             agent: Default::default(),
             windows: Vec::new(),
@@ -650,6 +652,7 @@ recents: 2
             print_layout(&Layout {
                 root: None,
                 focus: None,
+                home: false,
                 game: GamePlacement::default(),
                 agent: Default::default(),
                 windows: Vec::new(),
@@ -801,6 +804,7 @@ recents: 2
                 harness: Harness::Claude,
                 model: Some("claude-model".into()),
                 session_id: None,
+                called_off: None,
                 run: None,
                 queued: None,
                 baseline: Some("tree".into()),

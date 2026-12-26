@@ -14,7 +14,7 @@
 //
 // APP_UI_SHOTS=<dir> saves stills of each case at both widths.
 import { chromium, expect } from "@playwright/test";
-import { requireBuilt, ROOT, shot, startServer, stopServer, storePaths, tempProject, watchErrors } from "./app.mjs";
+import { openView, requireBuilt, ROOT, shot, startServer, stopServer, storePaths, tempProject, watchErrors } from "./app.mjs";
 
 const FIXTURES = `${ROOT}app/ui/e2e/fixtures`;
 const WIDTHS = [
@@ -27,7 +27,7 @@ requireBuilt();
 /** Opens the only task's page from the Tasks pane. */
 async function openTask(page) {
   const pane = page.getByRole("complementary", { name: "Tasks" });
-  if (!(await pane.isVisible())) await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: /^Tasks/ }).click();
+  await openView(page, "Tasks");
   await pane.getByTestId("task-row").first().click();
   await toPage(page);
 }
@@ -49,20 +49,12 @@ async function ask(browser, fixture, [width, height]) {
   return { dir, server, page, errors };
 }
 
-/** Puts the user's layout back once the run's walkthrough has opened beside it: the page gets the canvas. */
-async function restoreLayout(page) {
-  const restore = page.getByRole("button", { name: "Restore my layout" });
-  await expect(restore).toBeVisible();
-  await restore.click();
-}
-
 const first = (page) => page.getByTestId("first-page");
 const noScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 async function easy(browser, size) {
   const { server, page, errors } = await ask(browser, "decision-easy.jsonl", size);
   try {
-    await restoreLayout(page);
     const card = page.locator(".chat").getByTestId("review-card");
     await expect(card).toContainText("Review change · 1 file +1 −1 · game logic");
     await expect(card.getByTestId("review-verdict")).toHaveText("Approve at a glance 2 changed lines in one file. 1 check passes.");
@@ -202,7 +194,6 @@ async function late(browser, { dir, server }, [width, height]) {
   });
   try {
     await page.goto(server.url);
-    await restoreLayout(page);
     await openTask(page);
     const p = first(page);
     const pair = p.getByTestId("decision-pair");

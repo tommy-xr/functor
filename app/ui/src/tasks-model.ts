@@ -10,7 +10,7 @@ export type Group = "waiting" | "review" | "progress" | "queued" | "done";
 
 /** The groups in the order the pane lists them; Done starts collapsed. */
 export const GROUPS: readonly { group: Group; label: string }[] = [
-  { group: "waiting", label: "Waiting on you" },
+  { group: "waiting", label: "Waiting for you" },
   { group: "review", label: "Ready for review" },
   { group: "progress", label: "In progress" },
   { group: "queued", label: "Queued" },

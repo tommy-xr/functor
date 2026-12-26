@@ -36,6 +36,11 @@ export function evidenceUrl(name: string): string {
   return `/evidence/${encodeURIComponent(name)}?token=${encodeURIComponent(TOKEN)}`;
 }
 
+/** A scene's picture, for an `<img>`. */
+export function sceneUrl(id: string): string {
+  return `/scene/${encodeURIComponent(id)}.png?token=${encodeURIComponent(TOKEN)}`;
+}
+
 /** The page for pane `pane` in a window of its own; a browser window gets the token as the launch URL does. */
 export function popOutUrl(pane: number): string {
   return `/?pane=${pane}#token=${encodeURIComponent(TOKEN)}`;

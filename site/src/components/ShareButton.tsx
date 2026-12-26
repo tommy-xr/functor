@@ -1,4 +1,4 @@
-// The Share control, shared by the sandbox and the IDE headers: one header
+// The Share control, in the sandbox's header: one
 // button that copies a link carrying the project in its fragment.
 //
 // The button is also its own confirmation — it flips to "✓ copied" for a beat

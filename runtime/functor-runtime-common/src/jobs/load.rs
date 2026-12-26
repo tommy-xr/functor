@@ -6,7 +6,7 @@
 //! ([`Session::load_adopting`]), evaluating only what couldn't cross
 //! (functions, mostly) itself.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
@@ -104,6 +104,8 @@ impl Drop for LoadHandle {
 struct Request {
     source: Arc<ProgramSource>,
     reader: Option<Arc<dyn ProjectReader>>,
+    /// What the running program reached, on a reload.
+    running: Option<HashSet<String>>,
     shared: Arc<Shared>,
 }
 
@@ -116,8 +118,14 @@ pub struct Loader {
 
 impl Loader {
     /// Evaluate `source`'s top-level values on the loader, reading files
-    /// through `reader`. `None` when the thread can't start (the web).
-    pub fn start(&mut self, source: Arc<ProgramSource>, reader: Option<Arc<dyn ProjectReader>>) -> Option<LoadHandle> {
+    /// through `reader`. `running`: the session it will replace, on a reload.
+    /// `None` when the thread can't start (the web).
+    pub fn start(
+        &mut self,
+        source: Arc<ProgramSource>,
+        reader: Option<Arc<dyn ProjectReader>>,
+        running: Option<&Session>,
+    ) -> Option<LoadHandle> {
         if cfg!(target_arch = "wasm32") {
             return None;
         }
@@ -127,7 +135,8 @@ impl Loader {
             None => self.requests.insert(spawn()?),
         };
         // `serve` catches panics, so the thread outlives every request.
-        requests.send(Request { source, reader, shared: shared.clone() }).ok()?;
+        let running = running.and_then(Session::records).and_then(Records::reached).cloned();
+        requests.send(Request { source, reader, running, shared: shared.clone() }).ok()?;
         Some(LoadHandle { shared })
     }
 }
@@ -300,12 +309,13 @@ pub fn load_inline(
     defer: bool,
 ) -> Inline {
     let records = previous.and_then(Session::records);
+    let running = records.and_then(Records::reached);
     let mut watch = Watch::new(None, defer.then_some((&*costs, records)));
     let mut unchecked = Unchecked { host, stopped: false };
     let loaded = if defer {
-        Session::load_watched(module, &mut unchecked, previous, types, None, &mut watch)
+        Session::load_watched(module, &mut unchecked, previous, running, types, None, &mut watch)
     } else {
-        Session::load_watched(module, unchecked.host, previous, types, None, &mut watch)
+        Session::load_watched(module, unchecked.host, previous, running, types, None, &mut watch)
     };
     let Watch { took, heavy, current, .. } = watch;
     let heavy = heavy.or(unchecked.stopped.then_some(current));
@@ -347,6 +357,7 @@ fn evaluate(request: &Request, previous: Option<&Session>) -> (Outcome, Option<S
         &project.module,
         &mut FunctorHost,
         previous,
+        request.running.as_ref(),
         types,
         Some(&request.shared.stop),
         &mut watch,
@@ -370,7 +381,8 @@ fn evaluate(request: &Request, previous: Option<&Session>) -> (Outcome, Option<S
         if matches!(def.value.kind, ExprKind::Lambda { .. }) {
             continue;
         }
-        let value = session.global(&def.name).expect("a loaded def has a value");
+        // (None: skipped, as the program doesn't reach it.)
+        let Some(value) = session.global(&def.name) else { continue };
         match Shareable::from_value(&value) {
             Ok(shared) => {
                 values.insert(def.name.clone(), shared);

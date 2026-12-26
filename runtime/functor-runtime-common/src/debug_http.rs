@@ -455,7 +455,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             }
         }
         ("POST", "/time") => {
-            let command = match parse_json::<TimeRequest>(&mut reader, content_length) {
+            let mut command = match parse_json::<TimeRequest>(&mut reader, content_length) {
                 Ok(command) => command,
                 Err(error) => {
                     respond_text(
@@ -468,27 +468,41 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                     return Some(());
                 }
             };
+            // Queued together, not one per answer: a frame takes them all.
+            let mut inputs = Vec::new();
+            for input in std::mem::take(&mut command.input) {
+                let (resp_tx, resp_rx) = mpsc::channel();
+                if tx.send(DebugRequest::Input(input, resp_tx)).is_err() {
+                    return runtime_gone(&mut stream, cors_origin);
+                }
+                inputs.push(resp_rx);
+            }
             let (resp_tx, resp_rx) = mpsc::channel();
             if tx.send(DebugRequest::Time(command, resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
-            match recv(resp_rx) {
-                Ok(Ok(())) => respond_text(&mut stream, cors_origin, 200, "OK", "ok"),
+            let timed = recv(resp_rx);
+            // Each input is answered before the command. One not named here was
+            // delivered; one without an answer may still be, after a stall.
+            let refused = inputs.into_iter().enumerate().filter_map(|(i, rx)| {
+                match rx.try_recv() {
+                    Ok(answer) => answer.err().map(|why| format!("input {i} refused: {why}")),
+                    Err(_) => Some(format!("input {i} got no answer")),
+                }
+            });
+            let refused = refused.collect::<Vec<_>>();
+            let (code, reason, said) = match timed {
+                Ok(Ok(())) if refused.is_empty() => (200, "OK", "ok".to_string()),
+                Ok(Ok(())) => (400, "Bad Request", "the command was applied".to_string()),
                 // The runtime CANNOT honor this command in its current mode
                 // (a `--fixed-time` pin). Silently answering `ok` to a no-op is
                 // the bug this replaces: a stepping harness then waits forever
                 // for a frame that will never come.
-                Ok(Err(message)) => {
-                    respond_text(&mut stream, cors_origin, 409, "Conflict", &message)
-                }
-                Err(_) => respond_text(
-                    &mut stream,
-                    cors_origin,
-                    500,
-                    "Internal Server Error",
-                    "time failed",
-                ),
-            }
+                Ok(Err(message)) => (409, "Conflict", message),
+                Err(_) => (500, "Internal Server Error", "time failed".to_string()),
+            };
+            let said = [vec![said], refused].concat().join("; ");
+            respond_text(&mut stream, cors_origin, code, reason, &said)
         }
         ("POST", "/rewind") => {
             let command = match parse_json::<RewindCommand>(&mut reader, content_length) {
@@ -1305,7 +1319,7 @@ fn stream_frames(
         Err(error) => return respond_text(&mut stream, cors_origin, 400, "Bad Request", &error),
     };
     let (resp_tx, resp_rx) = mpsc::channel();
-    if tx.send(DebugRequest::Stream(resp_tx)).is_err() {
+    if tx.send(DebugRequest::Stream(params, resp_tx)).is_err() {
         runtime_gone(&mut stream, cors_origin);
         return;
     }
@@ -1336,7 +1350,7 @@ fn stream_frames(
     let uncapped = params.interval().is_zero();
     // By deadline, so `fps` is the mean rate rather than interval + wait.
     let mut pacer = crate::FramePacer::new(params.interval());
-    let mut seen = 0;
+    let mut seen = tap.joined_at;
     // The last part written, until it has been repeated.
     let mut unrepeated: Option<Vec<u8>> = None;
     loop {
@@ -1915,6 +1929,7 @@ Content-Length: {}\r\n\r\n{body}",
                             frames: 4
                         },
                         by: Some(PausedBy::Agent),
+                        input: vec![],
                     }
                 );
                 response.send(Err("pinned by --fixed-time".into())).unwrap();
@@ -1929,6 +1944,44 @@ Content-Length: {}\r\n\r\n{body}",
             "{response}"
         );
         assert!(response.ends_with("pinned by --fixed-time"));
+    }
+
+    /// `/time`'s `input` reaches the runtime before the command, without a
+    /// frame's wait between them; a refused event is reported.
+    #[test]
+    fn a_time_commands_input_goes_ahead_of_it() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let body = r#"{"type":"advance","dts":0.016,"input":[{"type":"key","key":"W","down":true},{"type":"key","key":"Nope","down":true}]}"#;
+        let request = format!(
+            "POST /time HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let client = connect(&listener, request);
+        let (tx, rx) = mpsc::channel();
+        let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
+
+        // All three arrive before any is answered.
+        let [first, second, third] = [(); 3].map(|()| rx.recv().unwrap());
+        let key = |request| match request {
+            DebugRequest::Input(InputCommand::Key { key, down: true }, response) => (key, response),
+            _ => panic!("expected key input"),
+        };
+        let ((w, w_answer), (nope, nope_answer)) = (key(first), key(second));
+        assert_eq!((w.as_str(), nope.as_str()), ("W", "Nope"));
+        w_answer.send(Ok(())).unwrap();
+        nope_answer.send(Err("unknown key: Nope".into())).unwrap();
+        match third {
+            DebugRequest::Time(command, response) => {
+                assert!(command.input.is_empty());
+                response.send(Ok(())).unwrap();
+            }
+            _ => panic!("expected time request"),
+        }
+
+        assert_eq!(server.join().unwrap(), Some(()));
+        let response = client.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{response}");
+        assert!(response.ends_with("the command was applied; input 1 refused: unknown key: Nope"));
     }
 
     /// `?model=0` asks the runtime for a state without the model; absent or
@@ -2300,10 +2353,10 @@ Content-Length: {}\r\n\r\n{body}",
             let mut rendered = 0;
             loop {
                 match rx.recv_timeout(Duration::from_millis(2)) {
-                    Ok(DebugRequest::Stream(response)) => {
+                    Ok(DebugRequest::Stream(params, response)) => {
                         let _ = response.send(
                             tap.as_ref()
-                                .map(frame_stream::FrameTapOwner::share)
+                                .map(|tap| tap.join(&params))
                                 .ok_or_else(|| {
                                     "streaming is unavailable in --headless mode".into()
                                 }),
@@ -2377,7 +2430,7 @@ Content-Length: {}\r\n\r\n{body}",
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
         let owner = frame_stream::FrameTapOwner::default();
-        let tap = owner.share();
+        let tap = owner.join(&Default::default());
         let stop = Default::default();
         let _runtime = fake_stream_runtime(spawn_listener(listener).unwrap(), Some(owner), stop);
 
@@ -2422,7 +2475,7 @@ Content-Length: {}\r\n\r\n{body}",
 
         drop((multipart, octet));
         let deadline = Instant::now() + Duration::from_secs(5);
-        while std::sync::Arc::strong_count(&tap) > 2 {
+        while tap.streams() > 1 {
             assert!(
                 Instant::now() < deadline,
                 "closed streams still hold the tap"

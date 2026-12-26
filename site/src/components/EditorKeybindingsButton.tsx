@@ -1,4 +1,4 @@
-// The compact, shared opt-in control for the sandbox and IDE headers. Vim is
+// The compact opt-in control in the sandbox's status bar. Vim is
 // described as keybindings (rather than a full editor/runtime mode), and the
 // pressed state mirrors the persisted preference while its chunk loads.
 

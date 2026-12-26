@@ -95,6 +95,8 @@ pub enum Outcome {
     Done,
     /// Cancelled in the headset.
     Cancelled,
+    /// The user stopped its run.
+    Stopped,
     /// It failed at step `at`.
     Failed { at: Step, reason: String },
 }
@@ -365,7 +367,7 @@ fn outcome(state: &AppState, task: &Task, run: u64, r: &Request, job: bool) -> O
         Item::Finished { ok: false, summary } => Some(failed(
             summary.clone().unwrap_or_else(|| "the agent failed".to_string()),
         )),
-        Item::Stopped => Some(failed("you stopped it".to_string())),
+        Item::Stopped => Some(Outcome::Stopped),
         _ => None,
     }
 }

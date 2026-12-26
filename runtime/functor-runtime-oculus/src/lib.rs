@@ -33,7 +33,7 @@ use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::debug_protocol::{
     CaptureError, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
-    RuntimeView, RuntimeViewport,
+    RuntimeView, RuntimeViewport, PickCommand, PickHand,
 };
 use functor_runtime_common::device_files::DeviceFiles;
 use functor_runtime_common::environment_depth::EnvironmentDepthSource;
@@ -45,6 +45,7 @@ use functor_runtime_common::runtime_settings::FoveationLevel;
 use functor_runtime_common::haptics::{Hand, HapticPulse};
 use functor_runtime_common::net::ws_host;
 use functor_runtime_common::sim_driver::{FrameRequest, SimDriver, SimSnapshot};
+use functor_runtime_common::source_pick::Pointer;
 use functor_runtime_common::{
     rig_reference, Frame, FrameTime, GameClock, InputSnapshot, Key, SceneContext, TrackingPose,
     Viewport, XrControllerSnapshot, XrInputSnapshot,
@@ -363,7 +364,7 @@ impl EyeTarget {
                         (msrtt.renderbuffer_storage)(
                             glow::RENDERBUFFER,
                             samples as i32,
-                            glow::DEPTH_COMPONENT24,
+                            glow::DEPTH24_STENCIL8,
                             width,
                             height,
                         );
@@ -378,7 +379,7 @@ impl EyeTarget {
                         );
                         gl.renderbuffer_storage(
                             glow::RENDERBUFFER,
-                            glow::DEPTH_COMPONENT24,
+                            glow::DEPTH24_STENCIL8,
                             width,
                             height,
                         );
@@ -386,7 +387,7 @@ impl EyeTarget {
                 }
                 gl.framebuffer_renderbuffer(
                     glow::FRAMEBUFFER,
-                    glow::DEPTH_ATTACHMENT,
+                    glow::DEPTH_STENCIL_ATTACHMENT,
                     glow::RENDERBUFFER,
                     Some(depth),
                 );
@@ -1395,7 +1396,11 @@ fn service_debug_request(
                     Ok(())
                 }
                 InputCommand::XrClear => {
-                    debug.xr_override = None;
+                    // The injected sample went into `input`: nothing is live
+                    // until the next frame samples.
+                    if debug.xr_override.take().is_some() {
+                        debug.input.xr = None;
+                    }
                     debug.xr_override_pairs = false;
                     Ok(())
                 }
@@ -1543,10 +1548,22 @@ desktop runtime's --headless/--debug-port path"
                 "the headset's view follows the wearer; POST /camera is desktop-only".to_string(),
             ));
         }
-        DebugRequest::Pick(_, response) => {
+        DebugRequest::Pick(PickCommand::Point(_), response) => {
             let _ = response.send(Err(
-                "the headset draws two views; POST /pick is desktop-only".to_string(),
+                "the headset draws two views; point with {\"hand\":\"right\"}".to_string(),
             ));
+        }
+        DebugRequest::Pick(PickCommand::Hand(PickHand { hand }), response) => {
+            let mut input = debug.input.clone();
+            apply_xr_override(&mut input, debug.xr_override.as_ref());
+            let feed = scene_context.passthrough_composited();
+            let pick = input
+                .xr
+                .as_ref()
+                .ok_or("no tracked controllers: the headset is off or shows its own menu".to_string())
+                .and_then(|xr| Pointer::from_hand(xr, hand, feed))
+                .and_then(|pointer| sim.call(move |g| g.pick_source(pointer)));
+            let _ = response.send(pick);
         }
         DebugRequest::Surface(_, response) => {
             let _ = response.send(Err(
@@ -1560,7 +1577,7 @@ desktop runtime's --headless/--debug-port path"
         }
         // Desktop-only for now: the headset would pay for an eye readback
         // per streamed frame inside its frame budget.
-        DebugRequest::Stream(response) => {
+        DebugRequest::Stream(_, response) => {
             let _ = response.send(Err(
                 "GET /stream is desktop-only; use POST /capture on the headset".to_string(),
             ));

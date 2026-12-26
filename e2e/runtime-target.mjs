@@ -12,6 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { pick } from "./site-harness.mjs";
 
 const SITE_PORT = 8136;
 const RUNTIME_PORT = 8137;
@@ -190,7 +191,7 @@ const openAndPush = async (page) => {
     );
   } catch {
     const state = await page.evaluate(async () => ({
-      target: window.__sandbox?.runtimeTarget?.() ?? window.__ide?.runtimeTarget?.(),
+      target: window.__sandbox?.runtimeTarget?.(),
       text: document.querySelector("[data-runtime-status]")?.textContent,
       disabled: document.querySelector("[data-runtime-push]")?.disabled,
       secure: window.isSecureContext,
@@ -358,7 +359,7 @@ try {
     );
 
     cursor = requests.length;
-    await page.selectOption("#example-picker", "platformer");
+    await pick(page, "platformer");
     const platformerLoad = await nextRequest("/load-project", cursor);
     const platformerFiles = JSON.parse(platformerLoad.body);
     const platformerAssetUploads = requests
@@ -451,7 +452,7 @@ try {
 
     rejectNextProjectStatus = 413;
     cursor = requests.length;
-    await page.selectOption("#example-picker", "hero");
+    await pick(page, "hero");
     await nextRequest("/load-project", cursor);
     await page.waitForFunction(
       () => document.querySelector("[data-runtime-summary-state]")?.textContent === "sync error",
@@ -465,7 +466,7 @@ try {
     check("sandbox labels every HTTP project rejection as a sync error", true);
 
     cursor = requests.length;
-    await page.selectOption("#example-picker", "platformer");
+    await pick(page, "platformer");
     await nextRequest("/load-project", cursor);
     await page.waitForFunction(
       () => document.querySelector("[data-runtime-status]")?.dataset.state === "live",
@@ -531,13 +532,13 @@ try {
     await page.close();
   }
 
-  // IDE: the complete in-memory sibling-module project, live sibling edit, and
+  // My game: the complete in-memory sibling-module project, live sibling edit, and
   // explicit restart.
   {
     const page = await context.newPage();
     await page.addInitScript(() => localStorage.removeItem("functor-ide-project-v1"));
-    await page.goto(`${BASE}/ide.html`);
-    await page.waitForFunction(() => window.__ide?.status().state === "live", {
+    await page.goto(`${BASE}/sandbox.html?example=my-game`);
+    await page.waitForFunction(() => window.__sandbox?.status().state === "live", {
       timeout: 20_000,
     });
 
@@ -546,34 +547,34 @@ try {
     const initial = await nextRequest("/load-project", cursor);
     const files = JSON.parse(initial.body);
     check(
-      "IDE first push includes entry and sibling modules",
+      "My game: first push includes entry and sibling modules",
       files.map(([path]) => path).join(",") === "game.fun,palette.fun"
     );
 
     cursor = requests.length;
-    await page.evaluate(() => window.__ide.openFile("palette.fun"));
+    await page.evaluate(() => window.__sandbox.openFile("palette.fun"));
     await page.evaluate(() =>
-      window.__ide.setActiveSource("let glow = 0.42\nlet sky = 0.24\n")
+      window.__sandbox.setSource("let glow = 0.42\nlet ground = 0.24\n")
     );
     const reload = await nextRequest("/reload-project", cursor);
     const changedFiles = JSON.parse(reload.body);
     check(
-      "IDE sibling edits hot-reload the complete project",
+      "My game: sibling edits hot-reload the complete project",
       changedFiles.find(([path]) => path === "palette.fun")?.[1].includes("0.42")
     );
 
     cursor = requests.length;
-    await page.click("#restart");
+    await page.click("#reset");
     await nextRequest("/load-project", cursor);
-    check("IDE restart fresh-loads the linked runtime", true);
+    check("My game: reset fresh-loads the linked runtime", true);
 
     await page.waitForFunction(
       () => document.querySelector("[data-runtime-status]")?.dataset.state === "live",
       { timeout: 10_000 }
     );
-    const target = await page.evaluate(() => window.__ide.runtimeTarget());
+    const target = await page.evaluate(() => window.__sandbox.runtimeTarget());
     check(
-      "IDE exposes a live linked-target status",
+      "My game: exposes a live linked-target status",
       target.connected && target.live && target.status === "live",
       JSON.stringify(target)
     );
