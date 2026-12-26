@@ -161,7 +161,7 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// Also: the optional `audio` field on `GET /state` (`{played, dropped,
 /// recent}`: one-shot sounds since launch; without a device they count as
-/// dropped). Desktop only for now.
+/// dropped).
 ///
 /// 28 numbers `GET /state`'s `frame` and `POST /rewind`'s alike where the
 /// game records history: `frame` is the recorded sim steps behind the state
@@ -767,7 +767,7 @@ pub struct RuntimeState {
     pub xr: Option<crate::runtime_settings::XrState>,
     /// One-shot sounds played and dropped since launch
     /// ([`crate::audio::AudioCounts`]). Omitted by runtimes that don't count
-    /// them, such as Quest.
+    /// them.
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<crate::audio::AudioCounts>,

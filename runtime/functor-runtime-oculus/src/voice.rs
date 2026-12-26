@@ -34,6 +34,8 @@ use jni::objects::JObject;
 use jni::{jni_sig, jni_str, JValue};
 use ndk_sys as ffi;
 
+use crate::aaudio::Stream;
+
 /// The countdown shows for the last seconds before it sends by itself.
 const COUNTDOWN: u64 = 5;
 const LIMIT: Duration = Duration::from_secs(MAX_SECONDS as u64);
@@ -616,7 +618,10 @@ impl Mic {
 
     /// The microphone, recording; `Err` names what failed.
     fn open() -> Result<Mic, String> {
-        let input = Stream::microphone()?;
+        // About a second of room at any rate the device picks (AAudio clamps
+        // it): a frame that stalls loses no audio (the default holds about
+        // 0.3 s).
+        let input = open_stream("Microphone", ffi::AAUDIO_DIRECTION_INPUT, 48_000)?;
         let rate = input.rate();
         let channels = input.channels();
         Ok(Mic {
@@ -648,7 +653,7 @@ impl Mic {
                 frames,
                 peak,
             } => {
-                let read = input.read(buffer, *channels)?;
+                let read = input.read(buffer)?;
                 out.extend(buffer[..read * *channels].iter().step_by(*channels));
                 if read > 0 {
                     first.get_or_insert_with(|| opened.elapsed());
@@ -713,7 +718,7 @@ struct Speaker {
 
 impl Speaker {
     fn open(now: Instant) -> Result<Speaker, String> {
-        let output = Stream::speaker()?;
+        let output = open_stream("Speaker", ffi::AAUDIO_DIRECTION_OUTPUT, SPEAKER_BUFFER as i32)?;
         Ok(Speaker {
             rate: output.rate(),
             channels: output.channels(),
@@ -736,49 +741,19 @@ impl Speaker {
             self.frames
                 .extend(std::iter::repeat_n(*sample, self.channels));
         }
-        let wrote = self.output.write(&self.frames, self.channels)?;
+        let wrote = self.output.write(&self.frames)?;
         player.played(wrote);
         Ok(())
     }
 }
 
-/// An AAudio stream (16-bit, mono, 16 kHz asked for; the device may give
-/// another rate or more channels), started; closed on drop. Straight on the
-/// NDK: the `ndk` crate's `AudioStream::read` takes any non-zero result, a
-/// frame count included, for an error.
-struct Stream {
-    raw: *mut ffi::AAudioStream,
-    /// `Microphone` or `Speaker`, for its errors.
-    what: &'static str,
-}
-
-impl Stream {
-    /// About a second of room at any rate the device picks (AAudio clamps
-    /// it): a frame that stalls loses no audio (the default holds about
-    /// 0.3 s).
-    fn microphone() -> Result<Stream, String> {
-        Stream::open("Microphone", ffi::AAUDIO_DIRECTION_INPUT, 48_000)
-    }
-
-    /// [`SPEAKER_BUFFER`] of room.
-    fn speaker() -> Result<Stream, String> {
-        Stream::open(
-            "Speaker",
-            ffi::AAUDIO_DIRECTION_OUTPUT,
-            SPEAKER_BUFFER as i32,
-        )
-    }
-
-    fn open(what: &'static str, direction: u32, capacity: i32) -> Result<Stream, String> {
-        let input = direction == ffi::AAUDIO_DIRECTION_INPUT;
-        // SAFETY: the builder is used only between its creation and delete;
-        // the stream is owned by `Stream` once opened.
-        unsafe {
-            let mut builder = std::ptr::null_mut();
-            check(
-                &format!("{what} create"),
-                ffi::AAudio_createStreamBuilder(&mut builder),
-            )?;
+/// A started 16-bit, mono stream, 16 kHz asked for: the device may give
+/// another rate or more channels.
+fn open_stream(what: &'static str, direction: u32, capacity: i32) -> Result<Stream, String> {
+    let input = direction == ffi::AAUDIO_DIRECTION_INPUT;
+    // SAFETY: `builder` is used only here, and has no callbacks.
+    let stream = unsafe {
+        Stream::open(what, |builder| {
             ffi::AAudioStreamBuilder_setDirection(builder, direction as _);
             ffi::AAudioStreamBuilder_setFormat(builder, ffi::AAUDIO_FORMAT_PCM_I16 as _);
             ffi::AAudioStreamBuilder_setChannelCount(builder, 1);
@@ -794,74 +769,16 @@ impl Stream {
             }
             ffi::AAudioStreamBuilder_setSharingMode(builder, ffi::AAUDIO_SHARING_MODE_SHARED as _);
             ffi::AAudioStreamBuilder_setBufferCapacityInFrames(builder, capacity);
-            let mut raw = std::ptr::null_mut();
-            let opened = ffi::AAudioStreamBuilder_openStream(builder, &mut raw);
-            ffi::AAudioStreamBuilder_delete(builder);
-            check(&format!("{what} open"), opened)?;
-            let stream = Stream { raw, what };
-            // Written once a frame: all of its capacity in use, not the
-            // default (as little as a burst), so a late frame leaves no gap.
-            if !input {
-                let size = ffi::AAudioStream_getBufferCapacityInFrames(raw);
-                let set = ffi::AAudioStream_setBufferSizeInFrames(raw, size);
-                check(&format!("{what} buffer"), set.min(0))?;
-            }
-            check(
-                &format!("{what} start"),
-                ffi::AAudioStream_requestStart(raw),
-            )?;
-            Ok(stream)
-        }
-    }
-
-    fn rate(&self) -> u32 {
+        })?
+    };
+    // Written once a frame: all of its capacity in use, not the default (as
+    // little as a burst), so a late frame leaves no gap.
+    if !input {
         // SAFETY: an open stream.
-        unsafe { ffi::AAudioStream_getSampleRate(self.raw) }.max(1) as u32
+        stream.set_buffer(unsafe { ffi::AAudioStream_getBufferCapacityInFrames(stream.raw) })?;
     }
-
-    fn channels(&self) -> usize {
-        // SAFETY: an open stream.
-        unsafe { ffi::AAudioStream_getChannelCount(self.raw) }.max(1) as usize
-    }
-
-    /// Reads what is waiting into `buffer` without blocking: the frames read.
-    fn read(&mut self, buffer: &mut [i16], channels: usize) -> Result<usize, String> {
-        let frames = (buffer.len() / channels) as i32;
-        // SAFETY: `buffer` holds `frames * channels` samples.
-        let read =
-            unsafe { ffi::AAudioStream_read(self.raw, buffer.as_mut_ptr().cast(), frames, 0) };
-        check(&format!("{} read", self.what), read.min(0))?;
-        Ok(read as usize)
-    }
-
-    /// Writes what the stream has room for from `samples` without
-    /// blocking: the frames written.
-    fn write(&mut self, samples: &[i16], channels: usize) -> Result<usize, String> {
-        let frames = (samples.len() / channels) as i32;
-        // SAFETY: `samples` holds `frames * channels` samples.
-        let wrote =
-            unsafe { ffi::AAudioStream_write(self.raw, samples.as_ptr().cast(), frames, 0) };
-        check(&format!("{} write", self.what), wrote.min(0))?;
-        Ok(wrote as usize)
-    }
-}
-
-impl Drop for Stream {
-    fn drop(&mut self) {
-        // SAFETY: opened by `Stream::open`, closed once.
-        unsafe { ffi::AAudioStream_close(self.raw) };
-    }
-}
-
-/// An AAudio result: `Ok` for `AAUDIO_OK`, else what failed and its name
-/// (`Microphone read: AAUDIO_ERROR_DISCONNECTED`).
-fn check(what: &str, result: ffi::aaudio_result_t) -> Result<(), String> {
-    if result == ffi::AAUDIO_OK as ffi::aaudio_result_t {
-        return Ok(());
-    }
-    // SAFETY: AAudio returns a static string for any result.
-    let name = unsafe { std::ffi::CStr::from_ptr(ffi::AAudio_convertResultToText(result)) };
-    Err(format!("{what}: {}", name.to_string_lossy()))
+    stream.start()?;
+    Ok(stream)
 }
 
 /// Whether the app holds `RECORD_AUDIO` (false if it can't tell).

@@ -170,6 +170,11 @@ impl Listener {
         }
     }
 
+    /// Heard from where `camera` sees.
+    pub fn from_camera(camera: &crate::Camera) -> Listener {
+        Listener::from_eye_target_up(camera.eye, camera.target, camera.up)
+    }
+
     /// The listener's right axis (unit) — +pan is toward here.
     pub fn right(&self) -> [f32; 3] {
         normalize(cross(self.forward, self.up))
@@ -213,6 +218,40 @@ impl Listener {
 pub struct Spatialization {
     pub gain: f32,
     pub pan: f32,
+}
+
+/// Equal-power stereo pan (matching the wasm `StereoPannerNode`): `pan` −1 → all
+/// left, +1 → all right, 0 → −3dB both. Scaled by the distance `gain`.
+pub(crate) fn equal_power(pan: f32, gain: f32) -> (f32, f32) {
+    let theta = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+    (gain * theta.cos(), gain * theta.sin())
+}
+
+/// A voice's left and right gains: `gain` alone in both, or panned and
+/// attenuated from a `position`. A gain that is no number is silence.
+pub fn gains(listener: &Listener, gain: f32, position: Option<[f32; 3]>) -> [f32; 2] {
+    let (left, right) = match position {
+        None => (gain, gain),
+        Some(position) => {
+            let heard = listener.spatialize(position);
+            equal_power(heard.pan, gain * heard.gain)
+        }
+    };
+    [left, right].map(|gain| if gain.is_finite() { gain } else { 0.0 })
+}
+
+/// A sound's bytes: uploaded (remote-dev) bytes, else the file the way models
+/// load it — on disk, else through `reader` (`Config.external` mounts).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sound_bytes(
+    cache: &crate::asset::AssetCache,
+    reader: Option<&dyn crate::storage::ProjectReader>,
+    path: &str,
+) -> Result<Vec<u8>, String> {
+    match cache.cached_bytes(path) {
+        Some(bytes) => Ok(bytes.to_vec()),
+        None => crate::io::read_local_asset(path, reader),
+    }
 }
 
 /// Distances (world units) for the rolloff: at/below `MIN` a positioned voice is
@@ -394,12 +433,17 @@ pub fn reconcile(live: &HashMap<String, AudioSource>, desired: &AudioScene) -> V
 #[cfg(test)]
 pub(crate) static OUTBOUND_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Likewise for tests that count one-shots ([`record_one_shot`]).
+#[cfg(test)]
+pub(crate) static ONE_SHOTS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn one_shot_counts_split_played_from_dropped_and_keep_the_last_few() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let before = one_shot_counts();
         record_one_shot(&AudioCommand::play_one_shot("a.wav".into()), true);
         for i in 0..RECENT_ONE_SHOTS {
@@ -475,6 +519,29 @@ mod tests {
         assert!(l.spatialize([5.0, 0.0, 0.0]).pan < -0.9); // +X → left
         assert!(l.spatialize([-5.0, 0.0, 0.0]).pan > 0.9); // -X → right
         assert!(l.spatialize([0.0, 0.0, 5.0]).pan.abs() < 0.1); // ahead → centered
+    }
+
+    /// The Quest shell's listener (`Camera::at_head`) is the tracked head on
+    /// the authored rig, here a floor-locked one: neither its floor point nor
+    /// its facing.
+    #[test]
+    fn a_tracked_head_hears_from_itself_not_the_rig() {
+        use crate::{Camera, TrackingPose};
+        let rig = Camera::look_at([0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], crate::math::Angle::from_degrees(60.0));
+        let floor = TrackingPose::new([0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+        let heard = |position, orientation, sound| {
+            let head = TrackingPose::new(position, orientation);
+            Listener::from_camera(&rig.at_head(Some(floor), Some(head))).spatialize(sound)
+        };
+        let (ahead, turned_around) = ([0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.0]);
+        // Beside the ear: full volume from the head, not from the floor.
+        let ear = [0.9, 1.6, 0.0];
+        let standing = heard([0.0, 1.6, 0.0], ahead, ear);
+        assert!(standing.gain == 1.0 && standing.pan > 0.99, "{standing:?}");
+        assert!(heard([0.0; 3], ahead, ear).gain < 1.0);
+        // Turning round swaps sides; stepping away fades it.
+        assert!(heard([0.0, 1.6, 0.0], turned_around, ear).pan < -0.99);
+        assert!(heard([-3.0, 1.6, 0.0], ahead, ear).gain < 0.5);
     }
 
     // --- soundscape reconcile ---

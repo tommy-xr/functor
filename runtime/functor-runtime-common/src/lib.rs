@@ -52,6 +52,9 @@ pub mod anim;
 pub mod animation;
 pub mod asset;
 pub mod audio;
+// Its shell is Quest; `test` runs it on the host.
+#[cfg(any(test, target_os = "android"))]
+pub mod audio_mixer;
 mod camera;
 pub mod cells;
 pub mod color_space;

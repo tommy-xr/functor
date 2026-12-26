@@ -13,8 +13,8 @@ authored-camera rig, exact asymmetric per-eye projection, project asset sync,
 and sampled Touch controller input are implemented for Quest 3. The shared
 debug/REPL protocol adds raw stereo framebuffer capture, rig-local
 head/controller inspection, and desktop-isomorphic control. Remaining input
-work is desktop emulation and hand tracking; Android audio and multiview
-rendering are also still open.
+work is desktop emulation and hand tracking; multiview rendering is also
+still open.
 
 ## Camera contract
 
@@ -79,10 +79,26 @@ DATE` or how much is already there. `curl -X POST …/clear-push-cache` empties
 it. `run vr` remembers each file's hash by path, size and modified time
 (`~/.functor/cache/push-hashes.json`).
 
-Sound bytes are synchronized into the device cache, but Quest audio playback
-is still pending its Android audio host; the shell currently drains audio
-commands without playing them. Sounds therefore do not yet drive
-`Sub.assets`, whose current load/decode pipeline covers models and textures.
+Sounds (WAV, Ogg Vorbis) play as on desktop: `Effect.play`, `playAt`,
+`playThen` and `soundScape`, with the same pan and distance law, heard from
+the head. A low-latency AAudio stream (`src/audio.rs`) pulls the shared mixer
+(`audio_mixer` in `functor-runtime-common`, tested on the host).
+
+- A sound decodes off the frame the first time it plays, one at a time, so
+  that first play is late by its decode (and any before it); of the shots
+  fired meanwhile only the newest plays, and every `playThen`. Repeats start
+  at once. Decoded sounds stay in memory (a
+  minute of stereo is 23 MB) until their file changes or leaves the project.
+- 128 voices play at once; a one-shot past them is dropped. `/state.audio`
+  counts one-shots played and dropped. A dropped `playThen` never sends its
+  message, as on desktop.
+- A mix past full scale is turned down, not clipped.
+- Taking the headset off pauses the sound; one-shots queued until it is back
+  on are dropped, except `playThen`. A lost output device is reopened.
+- The log's `[audio]` lines give the stream opened, each decode, and the
+  callback's time and underruns every few seconds.
+
+Sounds do not drive `Sub.assets`, which covers models and textures.
 
 ```sh
 adb forward tcp:8123 tcp:8123

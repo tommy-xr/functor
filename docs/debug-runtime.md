@@ -1237,10 +1237,8 @@ frame uses the new bytes. The TypeScript SDK exposes the same flow as
 distinguishes `client.loadProject(files)` (new `init` model) from
 `client.reloadProject(files)` (model preserved).
 
-Sound bytes participate in transport/cache synchronization, but the Quest
-shell does not yet have an Android audio-output host. They therefore do not
-drive `Sub.assets` or play yet; audio output remains a separate device-runtime
-milestone.
+Sounds are pushed the same way: a replaced one plays its new bytes from the
+next play. They do not drive `Sub.assets`.
 
 ## Two workflows
 

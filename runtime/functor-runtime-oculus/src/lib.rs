@@ -31,6 +31,7 @@ use std::time::Instant;
 
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use functor_runtime_common::asset::AssetCache;
+use functor_runtime_common::audio::Listener;
 use functor_runtime_common::debug_protocol::{
     CaptureError, Captured, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
     RuntimeView, RuntimeViewport, PickCommand, PickHand,
@@ -54,6 +55,8 @@ use cgmath::{Matrix4, SquareMatrix};
 use khronos_egl as egl;
 use openxr as xr;
 
+mod aaudio;
+mod audio;
 mod battery;
 mod link;
 mod environment_depth;
@@ -1131,6 +1134,7 @@ fn service_debug_request(
     eyes: &[EyeTarget],
     session_running: bool,
     asset_cache: &Arc<AssetCache>,
+    audio: &mut audio::Audio,
     device_files: &DeviceFiles,
     scene_context: &SceneContext,
     passthrough: &passthrough::Passthrough,
@@ -1266,8 +1270,7 @@ fn service_debug_request(
                         xr.mesh = xr.mesh.with_colliders();
                         xr
                     }),
-                    // No audio host on device yet.
-                    audio: None,
+                    audio: Some(functor_runtime_common::audio::one_shot_counts()),
                     load_status,
                     haptics: Some(functor_runtime_common::haptics::counts()),
                     frame_stats,
@@ -1459,6 +1462,7 @@ desktop runtime's --headless/--debug-port path"
                 let removed = asset_cache.retain_uploaded(&HashSet::new());
                 for path in &removed {
                     scene_context.evict_asset(path);
+                    audio.player.evict_asset(path);
                 }
                 let boot = vec![("boot.fun".to_string(), BOOT_SCENE.to_string())];
                 let plain = functor_runtime_common::functor_lang_producer::EntryRole::Prefix(String::new());
@@ -1511,6 +1515,7 @@ desktop runtime's --headless/--debug-port path"
             let changed = asset_cache.replace_uploaded(&asset.path, asset.bytes);
             if changed {
                 scene_context.evict_asset(&asset.path);
+                audio.player.evict_asset(&asset.path);
             }
             let status = if changed { "reloaded" } else { "unchanged" };
             log::info!("{status} project asset '{}'", asset.path);
@@ -1521,10 +1526,11 @@ desktop runtime's --headless/--debug-port path"
         }
         DebugRequest::ProjectFileReply(reply, response) => {
             let result = device_files.accept(reply).map(|(status, locator)| {
-                // A texture that failed to load retries with the new bytes.
+                // A texture or sound that failed to load retries with the new bytes.
                 if let Some(locator) = locator {
                     asset_cache.evict(&locator);
                     scene_context.evict_asset(&locator);
+                    audio.player.evict_asset(&locator);
                 }
                 status
             });
@@ -1535,6 +1541,7 @@ desktop runtime's --headless/--debug-port path"
             let removed = asset_cache.retain_uploaded(&current);
             for path in &removed {
                 scene_context.evict_asset(path);
+                audio.player.evict_asset(path);
                 log::info!("removed project asset '{path}'");
             }
             let _ = response.send(Ok(format!(
@@ -1900,6 +1907,8 @@ pub fn android_main(app: AndroidApp) {
     // A model takes seconds to decode here: off the frame, the headset
     // keeps rendering meanwhile.
     let asset_cache = Arc::new(AssetCache::new().decode_in_background());
+    // Outlives every reload, so its loops play through them.
+    let mut audio = audio::Audio::new(asset_cache.clone());
     // `File.bytes` reads the files `functor run vr` pushed, then those it
     // fetched from the host, kept in app storage across launches.
     let device_files = Arc::new(DeviceFiles::new(
@@ -2127,6 +2136,8 @@ pub fn android_main(app: AndroidApp) {
                                 .begin(xr::ViewConfigurationType::PRIMARY_STEREO)
                                 .expect("session begin");
                             session_running = true;
+                            audio.set_running(true);
+                            audio.player.resumed(sim.take_one_shots());
                             // The system-menu/headset-off gap is not game time.
                             last_frame_at = None;
                         }
@@ -2150,6 +2161,7 @@ pub fn android_main(app: AndroidApp) {
                             session.end().expect("session end");
                             session_running = false;
                             session_focused = false;
+                            audio.set_running(false);
                             last_frame_at = None;
                             // Taken off: an open panel stands in front again
                             // when it is back on (the room may recentre).
@@ -2197,6 +2209,7 @@ pub fn android_main(app: AndroidApp) {
                     &eyes,
                     session_running,
                     &asset_cache,
+                    &mut audio,
                     &device_files,
                     &scene_context,
                     &passthrough,
@@ -2245,6 +2258,10 @@ pub fn android_main(app: AndroidApp) {
         while let Ok(event) = ws_rx.try_recv() {
             functor_runtime_common::net::note_inbound_delivered();
             sim.post(move |g| ws_host::deliver(g, event));
+        }
+        audio.frame(Instant::now());
+        for token in audio.player.finished() {
+            sim.post(move |g| g.audio_push_finished(token as i32));
         }
         // The game's microphone: its recording, and the permission prompt's
         // answer (`Mic.Allowed`).
@@ -2547,7 +2564,7 @@ pub fn android_main(app: AndroidApp) {
                 alpha,
                 ui: false,
                 webview: false,
-                audio_scene: false,
+                audio_scene: true,
                 physics_lines: false,
                 conn_commands: true,
             },
@@ -2560,6 +2577,7 @@ pub fn android_main(app: AndroidApp) {
             assets_us: us(assets_ns),
             ..FrameRecord::default()
         };
+        let mut one_shots = Vec::new();
         if let Some(mut fresh) = fresh {
             clock.pause_on_invariant(fresh.invariant_failures);
             for cmd in std::mem::take(&mut fresh.net_commands) {
@@ -2580,6 +2598,7 @@ pub fn android_main(app: AndroidApp) {
             functor_runtime_common::haptics::record(&fresh.haptics, fresh.state_frame(), |pulse| {
                 live && session_focused && xr_actions.pulse(&session, pulse)
             });
+            one_shots = std::mem::take(&mut fresh.audio_commands);
             let foveation = fresh.settings.as_ref().and_then(|settings| settings.xr.foveation);
             if foveation_available && foveation != applied_foveation {
                 apply_foveation(&instance, &session, &eyes, foveation);
@@ -2725,11 +2744,6 @@ images cannot be posed"
             let hz = debug.display_refresh_rate.as_ref().map_or(72.0, |display| display.current);
             pages.render(&scene_context, &frame.web_pages, hz);
         }
-        // No audio host on device yet: its commands were drained into the
-        // snapshot and are dropped with it, so the queue doesn't grow.
-        // Preloads and physics terrain requests are driven above through the
-        // shared asset cache.
-
         let mut captured_eyes = capture_due.then(Vec::new);
         let mut capture_error = None;
 
@@ -2744,10 +2758,13 @@ images cannot be posed"
                 .and_then(|right| TrackingPose::midpoint(left, tracking_pose_from_view(right)))
                 .or_else(|| TrackingPose::midpoint(left, left))
         });
-        let lod_camera = match (tracking_reference, tracked_center) {
-            (Some(reference), Some(center)) => frame.camera.compose_tracked_view(reference, center),
-            _ => frame.camera.clone(),
-        };
+        let lod_camera = frame.camera.at_head(tracking_reference, tracked_center);
+        // Heard from the head, as it is seen.
+        audio.player.frame(
+            Listener::from_camera(&lod_camera),
+            one_shots,
+            snapshot.audio_scene.as_ref(),
+        );
         let fallback_lod_projection = lod_camera.projection_matrix(1.0);
         let mut lod_view_projections = [fallback_lod_projection * lod_camera.view_matrix(); 2];
         let mut lod_frustum_count = 0;
@@ -3084,6 +3101,7 @@ images cannot be posed"
                 timings.render_ms,
                 timings.sim_wait_ms
             );
+            audio.log();
             debug.stages = Some(timings);
         }
 
