@@ -476,6 +476,22 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    id: "slingshot",
+    label: "Slingshot",
+    shelf: "Games",
+    hint: "Bend a shot round a planet",
+    source: "examples/slingshot/game.fun",
+    // Dragged anywhere, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Slingshot",
+      blurb:
+        "Bend a shot round the planets to knock down the ships. Every level is a short list of planets, ships and rocks, so move one mid-flight and see where the shot goes instead.",
+      controls: "Drag back and let go to shoot",
+      order: 14,
+    },
+  },
+  {
     id: "tetris",
     label: "Tetris",
     shelf: "Games",
