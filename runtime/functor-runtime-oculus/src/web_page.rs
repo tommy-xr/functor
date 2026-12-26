@@ -53,6 +53,9 @@ struct Page {
     pointer: PagePointer,
     /// The display's density: the zoom.
     dpi: i32,
+    /// Page pixels a wheel notch scrolls: the WebView keeps the density it
+    /// opened at, whatever the zoom since.
+    notch: f32,
     /// Back, forward and reload, as last declared.
     keys: [bool; 3],
     /// The newest frame's timestamp; 0 before the first.
@@ -314,6 +317,7 @@ impl WebPages {
             broken,
             pointer: PagePointer::default(),
             dpi,
+            notch: NOTCH * dpi as f32 / 160.0,
             keys: [true; 3], // one held as the page opens does nothing
             painted: 0,
             shown: false,
@@ -562,7 +566,7 @@ fn point(app: &AndroidApp, page: &mut Page, at: Option<[f32; 2]>, pressed: bool,
         page.pointer.step(at, pressed).into_iter().map(|(event, at)| (action(event), at, 0.0)).collect();
     if let Some(at) = at.filter(|_| scroll != 0.0) {
         // A wheel turned away from the user (+) scrolls up.
-        events.push((SCROLL, at, -scroll / (NOTCH * page.dpi as f32 / 160.0)));
+        events.push((SCROLL, at, -scroll / page.notch));
     }
     if events.is_empty() {
         return;
