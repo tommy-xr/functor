@@ -98,7 +98,8 @@ type Bend = { curl: float, tip: float }
 
 /// How far the thumb bends, 0 straight to 1 closed (`curl` at its CMC and
 /// MCP joints, `tip` at its IP), and how far it is turned across the palm
-/// (`opposition`: 0 at rest, 1 opposed).
+/// (`opposition`: 0 at rest, 1 opposed; below 0, to -1, abducted: swung out
+/// of the palm, away from the fingers).
 type Thumb = { curl: float, tip: float, opposition: float }
 
 /// How each finger bends. What a grip fitter outputs and the drawing reads.
@@ -190,7 +191,7 @@ let fingerJoints = (f: Finger, mcp: float, pip: float, dip: float) =>
 let fingerChain = (f: Finger, b: Bend) => fingerJoints(f, b.curl, b.tip, b.tip)
 
 let thumbTurn = (opposition: float): Input.quaternion =>
-  let t = Math.clamp01(opposition) in
+  let t = Math.clamp(-1.0, 1.0, opposition) in
   let at = (a: float, b: float) => Math.lerp(b, t, a) in
   Quat.multiply(Turn.yaw(at(thumbRest.yaw, thumbOpposed.yaw)),
     Quat.multiply(flex(at(thumbRest.pitch, thumbOpposed.pitch)), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(at(thumbRest.roll, thumbOpposed.roll)))))
@@ -404,7 +405,7 @@ let dist = (a: Input.point3, b: Input.point3): float => Point.length(Point.sub(a
 let at = (posed: Posed, j: float): Input.point3 => (jointOf(posed, j)).position
 /// A pose bending every digit's curl and tip apart, for checks.
 let uneven: FingerPose = { thumb: { curl: 0.3, tip: 0.9, opposition: 0.6 }, index: { curl: 0.2, tip: 0.9 }, middle: { curl: 0.8, tip: 0.1 }, ring: { curl: 0.5, tip: 1.0 }, little: { curl: 0.0, tip: 0.6 } }
-let posesOf = [flat, fist, curled(0.4), power, pinch, palmOpen, onTrigger(0.5), empty(0.3, 0.8), uneven]
+let posesOf = [flat, fist, curled(0.4), power, pinch, palmOpen, onTrigger(0.5), empty(0.3, 0.8), uneven, { flat with thumb: uniformThumb(0.2, -0.75) }]
 
 /// `f` with each finger's curl and tip at its drawn level (`levels`).
 let atLevels = (f: FingerPose): FingerPose =>
@@ -505,6 +506,12 @@ expect (
 expect (
   let reach = (c: float, t: float) => dist(at(local(Hold.Right, curled(c)), t), at(local(Hold.Right, curled(c)), palm)) in
   tips |> List.all((t) => List.range(10.0) |> List.all((i) => reach((i + 1.0) / 10.0, t) < reach(i / 10.0, t)))
+)
+// The thumb swings out of the palm as its opposition falls, on past rest
+// (0) to -1: its tip at least 1 cm nearer the back of the hand (+X) each time.
+expect (
+  let out = (o: float) => (at(local(Hold.Right, { flat with thumb: uniformThumb(0.0, o) }), thumbTip)).x in
+  out(-1.0) > out(-0.5) + 0.01 && out(-0.5) > out(0.0) + 0.01 && out(0.0) > out(1.0) + 0.01
 )
 // The left hand is the right's mirror: every joint, posed any way, on the
 // mirrored root.

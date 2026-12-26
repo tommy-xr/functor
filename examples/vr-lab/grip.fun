@@ -26,10 +26,15 @@ let past = (x: float, y: float, z: float): float =>
   Point.length(Point.v3(Math.max(x, 0.0), Math.max(y, 0.0), Math.max(z, 0.0))) + Math.min(Math.max(x, Math.max(y, z)), 0.0)
 
 /// The signed distance from `q` to a solid: negative inside.
-let sdf = (s: Solid, q: Input.point3): float =>
-  // `Hold.localPoint` without its pose: this is the fit's innermost call.
-  let p = Quat.rotate(Quat.conjugate(s.at.orientation), Point.sub(q, s.at.position)) in
-  match s.form with
+let sdf = (s: Solid, q: Input.point3): float => sdfIn(s.form, localTo(s, q))
+
+// A point in a solid's own frame: `Hold.localPoint` without its pose.
+let localTo = (s: Solid, q: Input.point3): Input.point3 => Quat.rotate(Quat.conjugate(s.at.orientation), Point.sub(q, s.at.position))
+
+// The signed distance from `p` to a form, in the form's frame: the fit's
+// innermost call.
+let sdfIn = (form: Form, p: Input.point3): float =>
+  match form with
   | Box(h) => past(Math.abs(p.x) - h.x, Math.abs(p.y) - h.y, Math.abs(p.z) - h.z)
   | Sphere(r) => Point.length(p) - r
   | Capsule(r, h) => Point.length(Point.v3(p.x, p.y - Math.clamp(0.0 - h, h, p.y), p.z)) - r
@@ -37,14 +42,6 @@ let sdf = (s: Solid, q: Input.point3): float =>
     let radial = Math.sqrt(p.x * p.x + p.z * p.z) - r in
     let axial = Math.abs(p.y) - h in
     Point.length(Point.v3(Math.max(radial, 0.0), Math.max(axial, 0.0), 0.0)) + Math.min(Math.max(radial, axial), 0.0)
-
-// From a solid's origin to its farthest point.
-let bound = (f: Form): float =>
-  match f with
-  | Box(h) => Point.length(h)
-  | Sphere(r) => r
-  | Capsule(r, h) => r + h
-  | Cylinder(r, h) => Math.sqrt(r * r + h * h)
 
 let near = (a: float, b: float): bool => Math.abs(a - b) < 0.000001
 let tilted = Hold.at(Point.v3(0.1, 0.2, 0.3), Quat.axisAngle(Point.v3(0.0, 0.0, 1.0), Angle.radians(Math.pi / 2.0)))
@@ -73,8 +70,8 @@ expect (
 
 // --- a capsule's gap ---
 
-// The least of a convex `f` on 0..1: golden-section, its bracket 0.3% of the
-// way after 12 steps (a 4 cm bone's least to 0.12 mm); exact at the ends.
+// The least of a convex `f` inside 0..1: golden-section, its bracket 0.3% of
+// the way after 12 steps (a 4 cm bone's least to 0.12 mm).
 let golden = 0.381966
 let goldenSteps = 12.0
 let least = (f: (float) => float): float =>
@@ -83,7 +80,7 @@ let least = (f: (float) => float): float =>
     if fc < fd then let c2 = lo + golden * (d - lo) in (lo, d, c2, f(c2), c, fc)
     else let d2 = hi - golden * (hi - c) in (c, hi, d, fd, d2, f(d2)),
     (0.0, 1.0, golden, f(golden), 1.0 - golden, f(1.0 - golden))) in
-  Math.min(Math.min(fc, fd), Math.min(f(0.0), f(1.0)))
+  Math.min(fc, fd)
 
 let toSegment = (a: Input.point3, b: Input.point3, q: Input.point3): float =>
   let ab = Point.sub(b, a) in
@@ -91,17 +88,22 @@ let toSegment = (a: Input.point3, b: Input.point3, q: Input.point3): float =>
 
 /// The gap from a hand capsule (its axis `a` to `b`, `radius` round) to the
 /// nearest of `solids`, or `limit` if none is nearer. A solid that can't beat
-/// the nearest so far is skipped: by its bounding sphere, then by its
-/// distance from the axis's middle less half the axis (no point of the axis
-/// is further from the middle). So a small `limit` (only asking whether it
-/// touches) skips most.
+/// the nearest so far is skipped before the search along the axis: by the gap
+/// at its middle less half the axis (no point of it is further from there);
+/// then as far under that gap as either end is over it (the gap is convex). So
+/// a small `limit` (only asking whether it touches) skips most.
 let gapUnder = (limit: float, solids: List<Solid>, a: Input.point3, b: Input.point3, radius: float): float =>
   let mid = Point.lerp(a, b, 0.5) in
   let half = Point.length(Point.sub(b, a)) / 2.0 in
   solids |> List.fold((best, s) =>
-    if toSegment(a, b, s.at.position) - bound(s.form) - radius >= best then best
-    else if sdf(s, mid) - half - radius >= best then best
-    else Math.min(best, least((t) => sdf(s, Point.lerp(a, b, t))) - radius), limit)
+    let gm = sdf(s, mid) - radius in
+    if gm - half >= best then best
+    else
+      // The axis turned into the solid's frame once, not at every sample.
+      let (p, q) = (localTo(s, a), localTo(s, b)) in
+      let (ga, gb) = (sdfIn(s.form, p) - radius, sdfIn(s.form, q) - radius) in
+      if 2.0 * gm - Math.max(ga, gb) >= best then best
+      else Math.min(best, Math.min(Math.min(ga, gb), least((t) => sdfIn(s.form, Point.lerp(p, q, t))) - radius)), limit)
 
 /// A capsule's gap (`gapUnder`), up to 1 m.
 let gapOf = (solids: List<Solid>, a: Input.point3, b: Input.point3, radius: float): float => gapUnder(1.0, solids, a, b, radius)
@@ -271,22 +273,28 @@ let close = (solids: List<Solid>, side: Hold.Side, d: float, opposition: float, 
 // holds at every turn: hyperextended, a third of a fist's flexion.
 let thumbOpen = 0.0 - 0.35
 
-// The thumb's turns tried: at rest to opposed.
-let oppositions = [0.0, 0.25, 0.5, 0.75, 1.0]
+// The thumb's turns tried: at rest to opposed. With its palm on an item (the
+// ball, the brick) it has nothing to oppose round, and any of those can sink
+// it in: abducted ones too (`Hand.Thumb`).
+let opposed = [0.0, 0.25, 0.5, 0.75, 1.0]
+let turnsFor = (i: Intent): List<float> =>
+  match i with
+  | Palm(_, _) => [-0.75, -0.5, -0.25, ..opposed]
+  | _ => opposed
 
-/// The thumb closed at its best turn: the one whose tip (its pad) ends
+/// The thumb closed at its best of `turns`: the one whose tip (its pad) ends
 /// nearest the item (either side of it), the thenar's depth in it counted
 /// ten times; then the one touching with the most capsules. Straight, it is
 /// buried at every turn: it closes from open (`thumbOpen`); buried at every
 /// turn from there too, at rest, buried.
-let closeThumb = (solids: List<Solid>, side: Hold.Side): (Closed, float) =>
-  match thumbFrom(0.0, solids, side) with
+let closeThumb = (turns: List<float>, solids: List<Solid>, side: Hold.Side): (Closed, float) =>
+  match thumbFrom(0.0, turns, solids, side) with
   | Option.Some(t) => t
-  | Option.None => thumbFrom(thumbOpen, solids, side) |> Option.defaultValue(({ curls: [0.0, 0.0], buried: true }, 0.0))
+  | Option.None => thumbFrom(thumbOpen, turns, solids, side) |> Option.defaultValue(({ curls: [0.0, 0.0], buried: true }, 0.0))
 
-// The thumb's best turn closed from `start`, if any isn't buried.
-let thumbFrom = (start: float, solids: List<Solid>, side: Hold.Side): Option.t<(Closed, float)> =>
-  let tried = oppositions |> List.map((o) =>
+// The thumb's best of `turns` closed from `start`, if any isn't buried.
+let thumbFrom = (start: float, turns: List<float>, solids: List<Solid>, side: Hold.Side): Option.t<(Closed, float)> =>
+  let tried = turns |> List.map((o) =>
     let cl = closeFrom(start, solids, side, 0.0, o, thumbRig) in
     let gaps = segmentsOf(side, 0.0, jointsOf(thumbRig, cl.curls), o) |> List.map((s) => let (a, b, r) = s in gapOf(solids, a, b, r)) in
     let at = (i: float) => List.nth(i, gaps) |> Option.defaultValue(1.0) in
@@ -351,12 +359,13 @@ let closeFinger = (solids: List<Solid>, side: Hold.Side, d: float): Closed =>
 
 /// Fit a hand to `solids` (in its root frame): each finger closed
 /// (`closeFinger`), the thumb at its best turn.
-let fit = (side: Hold.Side, solids: List<Solid>): Fitted => fitOn(side, solids, Option.None)
+let fit = (side: Hold.Side, solids: List<Solid>): Fitted => fitOn(side, solids, opposed, Option.None)
 
-/// `fit`, the index closing on `index` alone if given (a trigger: it passes
-/// the guard and frame it would graze on the way).
-let fitOn = (side: Hold.Side, solids: List<Solid>, index: Option.t<List<Solid>>): Fitted =>
-  let (thumb, opposition) = closeThumb(solids, side) in
+/// `fit`, the thumb at its best of `turns`, and the index closing on `index`
+/// alone if given (a trigger: it passes the guard and frame it would graze on
+/// the way).
+let fitOn = (side: Hold.Side, solids: List<Solid>, turns: List<float>, index: Option.t<List<Solid>>): Fitted =>
+  let (thumb, opposition) = closeThumb(turns, solids, side) in
   let on = (d: float) => if d == 1.0 then index |> Option.defaultValue(solids) else solids in
   let closed = [thumb, ..([1.0, 2.0, 3.0, 4.0] |> List.map((d) => closeFinger(on(d), side, d)))] in
   let k = (d: float, i: float) => List.nth(d, closed) |> Option.bind((c) => List.nth(i, c.curls)) |> Option.defaultValue(0.0) in
@@ -637,12 +646,15 @@ let poseNear = (a: Hand.FingerPose, b: Hand.FingerPose): bool =>
 let held = (side: Hold.Side, it: Item): List<Solid> =>
   seenFrom(it.hand, it.solids) |> List.map((s) => if side == Hold.Left then { s with at: Hand.mirror(s.at) } else s)
 
+/// An item's fit at its placement.
+let fitItem = (side: Hold.Side, it: Item): Fitted => fitOn(side, held(side, it), turnsFor(it.spec.intent), triggerOf(side, it))
+
 /// An item's preset and its fit, measured, with the fit's pose error.
 type Compared = { name: string, preset: Metrics, fitted: Fitted, fit: Metrics, error: List<float> }
 
 let compare = (side: Hold.Side, it: Item): Compared =>
   let solids = held(side, it) in
-  let f = fitOn(side, solids, triggerOf(side, it)) in
+  let f = fitItem(side, it) in
   { name: it.name, preset: measure(side, solids, it.preset), fitted: f, fit: measure(side, solids, f.pose), error: tipError(side, solids, f) }
 
 /// A pistol grip's trigger, as the index closes on it: a 1 mm bead at its
@@ -767,9 +779,13 @@ expect (
     && (palmPush(handle, Hold.Right) |> Option.map((d) => Math.abs(d + 0.001) < 0.0005) |> Option.defaultValue(false))
 )
 
+/// Every item's right-hand fit, once for the checks below (a game never
+/// reaches it, so never pays for it).
+let fits: List<(Item, Fitted)> = items |> List.map((it) => (it, fitItem(Hold.Right, it)))
+let fitNamed = (name: string): Option.t<(Item, Fitted)> => fits |> List.find((f) => let (it, _) = f in it.name == name)
 
-// The thenar inside a held ball or stick doesn't bury the thumb: it stops
-// only its curl (its CMC and MCP), and its tip closes on.
+// Across the palm, the thenar inside a held ball or stick doesn't bury the
+// thumb: it stops only its curl (its CMC and MCP), and its tip closes on.
 expect (
   items |> List.filter((it) => it.name == "ball" || it.name == "stick (band)") |> List.all((it) =>
     let f = fit(Hold.Right, held(Hold.Right, it)) in
@@ -782,7 +798,7 @@ expect (
 // closes on air.)
 expect (
   let errorOn = (name: string) =>
-    items |> List.find((it) => it.name == name) |> Option.map((it) => let solids = held(Hold.Right, it) in tipError(Hold.Right, solids, fit(Hold.Right, solids)))
+    fitNamed(name) |> Option.map((itf) => let (it, f) = itf in tipError(Hold.Right, held(Hold.Right, it), f))
       |> Option.defaultValue([]) in
   let under = (es: List<float>, ds: List<float>) => List.length(es) == 5.0 && (ds |> List.all((d) => (List.nth(d, es) |> Option.defaultValue(1.0)) <= 0.002)) in
   under(errorOn("stick (band)"), [1.0, 2.0, 3.0, 4.0]) && under(errorOn("rifle mag"), [1.0, 2.0, 3.0, 4.0]) && under(errorOn("brick"), [2.0, 3.0])
@@ -831,15 +847,17 @@ let triggerSink = 0.005
 /// the left hand's fit the right's mirrored; and the game's pose for it
 /// (`Fitted`) current: `npm run grips:vr-lab -- --write` regenerates it.
 let fitHolds = (name: string, known: List<float>, pinch: float, palmIn: float): bool =>
-  items |> List.find((it) => it.name == name) |> Option.map((it) =>
-    let right = compare(Hold.Right, it) in
-    let (r, l, m) = (right.fitted, (compare(Hold.Left, it)).fitted, right.fit) in
+  fitNamed(name) |> Option.map((itf) =>
+    let (it, r) = itf in
+    let solids = held(Hold.Right, it) in
+    let l = fitItem(Hold.Left, it) in
+    let m = measure(Hold.Right, solids, r.pose) in
     let c = checksOf(Hold.Right, it, r) in
     let isKnown = (d: float) => List.any((k) => k == d, known) in
     let pistol = match it.spec.intent with | Pistol(_, _, _, _) => true | _ => false in
     let inside = (d: float, g: float) => g < (if pistol && d == 1.0 then 0.0 - triggerSink else 0.0) in
     let posed = Hand.local(Hold.Right, r.pose) in
-    let padGap = (j: float) => let g = padOf(posed, j) in gapOf(held(Hold.Right, it), g.a, g.b, g.radius) in
+    let padGap = (j: float) => let g = padOf(posed, j) in gapOf(solids, g.a, g.b, g.radius) in
     // The shotgun grip's palm sits right at 2 mm; allow a micron of rounding
     // (angles are 32-bit, `Angle.t`).
     let palmOn = m.palm >= 0.0 - palmIn && m.palm <= 0.002 + 0.000001 in
@@ -858,12 +876,11 @@ let fitHolds = (name: string, known: List<float>, pinch: float, palmIn: float): 
       && (Fitted.all |> List.find((np) => let (n, _) = np in n == name) |> Option.map((np) => let (_, f) = np in poseNear(f, adopted(it, r))) |> Option.defaultValue(false)))
     |> Option.defaultValue(false)
 expect fitHolds("ball", [], 0.003, 0.0)
-// Missed, deferred: the brick's and shotgun grip's thumbs start inside at
-// every turn, open or straight; the shell's pinch point sits 5.5 mm off the
-// line between the pads, and its index pad 5.4 mm off it (a proximal bone
-// touches first); level and centred, the shotgun grip's palm sits 4.2 mm
-// in it and its index 7.5 mm past the trigger's face.
-expect fitHolds("brick", [0.0], 0.003, 0.0)
+// Missed, deferred: the shell's pinch point sits 5.5 mm off the line between
+// the pads, and its index pad 5.4 mm off it (a proximal bone touches first);
+// level and centred, the shotgun grip's palm sits 4.2 mm in it and its index
+// 7.5 mm past the trigger's face.
+expect fitHolds("brick", [], 0.003, 0.0)
 expect fitHolds("stick (band)", [], 0.003, 0.0)
 expect fitHolds("bottle neck", [], 0.003, 0.0)
 expect fitHolds("pistol grip", [], 0.003, 0.0)

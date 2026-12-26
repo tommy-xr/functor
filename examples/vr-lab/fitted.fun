@@ -4,24 +4,24 @@
 // left's mirrors), and the guns' placements. Don't edit: expects in
 // `grip.fun` keep it current.
 
-let ball: Hand.FingerPose = { thumb: { curl: 0.0 - 0.275354, tip: 1.0, opposition: 0.0 }, index: { curl: 0.462789, tip: 0.462789 }, middle: { curl: 0.449538, tip: 0.449538 }, ring: { curl: 0.420185, tip: 0.420185 }, little: { curl: 0.408031, tip: 0.408031 } }
-let brick: Hand.FingerPose = { thumb: { curl: 0.2, tip: 0.2, opposition: 0.3 }, index: { curl: 0.123101, tip: 0.734722 }, middle: { curl: 0.146992, tip: 0.869267 }, ring: { curl: 0.144569, tip: 0.792261 }, little: { curl: 0.144634, tip: 0.514043 } }
-let stickBand: Hand.FingerPose = { thumb: { curl: 0.0, tip: 1.0, opposition: 1.0 }, index: { curl: 0.379491, tip: 0.823401 }, middle: { curl: 0.576374, tip: 0.676462 }, ring: { curl: 0.459649, tip: 0.762825 }, little: { curl: 0.363507, tip: 0.718073 } }
-let bottleNeck: Hand.FingerPose = { thumb: { curl: 0.868612, tip: 0.868612, opposition: 1.0 }, index: { curl: 0.649599, tip: 0.649599 }, middle: { curl: 0.743661, tip: 0.743661 }, ring: { curl: 0.707766, tip: 0.707766 }, little: { curl: 0.608286, tip: 0.608286 } }
+let ball: Hand.FingerPose = { thumb: { curl: 0.805401, tip: 0.805401, opposition: 0.0 - 0.5 }, index: { curl: 0.462789, tip: 0.462789 }, middle: { curl: 0.449538, tip: 0.449538 }, ring: { curl: 0.420185, tip: 0.420185 }, little: { curl: 0.408031, tip: 0.408031 } }
+let brick: Hand.FingerPose = { thumb: { curl: 0.202986, tip: 0.202986, opposition: 0.0 - 0.5 }, index: { curl: 0.123101, tip: 0.734722 }, middle: { curl: 0.146992, tip: 0.869267 }, ring: { curl: 0.144569, tip: 0.792261 }, little: { curl: 0.144634, tip: 0.514043 } }
+let stickBand: Hand.FingerPose = { thumb: { curl: 0.0, tip: 1.0, opposition: 1.0 }, index: { curl: 0.379491, tip: 0.823401 }, middle: { curl: 0.576375, tip: 0.676461 }, ring: { curl: 0.459649, tip: 0.762825 }, little: { curl: 0.363507, tip: 0.718073 } }
+let bottleNeck: Hand.FingerPose = { thumb: { curl: 0.868612, tip: 0.868612, opposition: 1.0 }, index: { curl: 0.649599, tip: 0.649599 }, middle: { curl: 0.743661, tip: 0.743661 }, ring: { curl: 0.707766, tip: 0.707766 }, little: { curl: 0.608287, tip: 0.608287 } }
 let pistolGrip: Hand.FingerPose = { thumb: { curl: 0.561615, tip: 1.0, opposition: 1.0 }, index: { curl: 0.466872, tip: 0.493987 }, middle: { curl: 0.230004, tip: 0.230004 }, ring: { curl: 0.733997, tip: 0.747608 }, little: { curl: 0.60187, tip: 0.60187 } }
 let pistolSlide: Hand.FingerPose = { thumb: { curl: 0.754623, tip: 0.754623, opposition: 0.0 }, index: { curl: 0.732269, tip: 0.732269 }, middle: { curl: 0.0384, tip: 0.0384 }, ring: { curl: 0.039662, tip: 0.039662 }, little: { curl: 0.125303, tip: 0.125303 } }
 let rifleGrip: Hand.FingerPose = { thumb: { curl: 0.715671, tip: 1.0, opposition: 1.0 }, index: { curl: 0.310292, tip: 0.310292 }, middle: { curl: 0.777238, tip: 0.777238 }, ring: { curl: 0.745455, tip: 0.745455 }, little: { curl: 0.641865, tip: 0.641865 } }
 let rifleForegrip: Hand.FingerPose = { thumb: { curl: 0.0 - 0.237865, tip: 0.0 - 0.022208, opposition: 1.0 }, index: { curl: 0.571424, tip: 0.571424 }, middle: { curl: 0.617214, tip: 0.617214 }, ring: { curl: 0.589002, tip: 0.589002 }, little: { curl: 0.529356, tip: 0.529356 } }
 let shotgunGrip: Hand.FingerPose = { thumb: { curl: 0.335314, tip: 1.0, opposition: 1.0 }, index: { curl: 0.310292, tip: 0.310292 }, middle: { curl: 0.777235, tip: 0.777235 }, ring: { curl: 0.747608, tip: 0.747608 }, little: { curl: 1.0, tip: 1.0 } }
-let shotgunForeEnd: Hand.FingerPose = { thumb: { curl: 0.140594, tip: 1.0, opposition: 1.0 }, index: { curl: 0.355367, tip: 0.849004 }, middle: { curl: 0.563978, tip: 0.715043 }, ring: { curl: 0.450334, tip: 0.771077 }, little: { curl: 0.357503, tip: 0.719901 } }
-let pistolMag: Hand.FingerPose = { thumb: { curl: 1.0, tip: 1.0, opposition: 1.0 }, index: { curl: 0.67642, tip: 0.7697 }, middle: { curl: 0.829475, tip: 0.829475 }, ring: { curl: 0.783376, tip: 0.807844 }, little: { curl: 0.592764, tip: 0.636702 } }
-let rifleMag: Hand.FingerPose = { thumb: { curl: 0.878691, tip: 1.0, opposition: 1.0 }, index: { curl: 0.316326, tip: 0.857209 }, middle: { curl: 0.472544, tip: 0.896977 }, ring: { curl: 0.383659, tip: 0.871076 }, little: { curl: 0.314518, tip: 0.727767 } }
-let shellFromTheBox: Hand.FingerPose = { thumb: { curl: 0.204742, tip: 0.204742, opposition: 0.5 }, index: { curl: 0.375122, tip: 0.375122 }, middle: { curl: 1.0, tip: 1.0 }, ring: { curl: 1.0, tip: 1.0 }, little: { curl: 1.0, tip: 1.0 } }
+let shotgunForeEnd: Hand.FingerPose = { thumb: { curl: 0.140594, tip: 1.0, opposition: 1.0 }, index: { curl: 0.355367, tip: 0.849004 }, middle: { curl: 0.563978, tip: 0.715043 }, ring: { curl: 0.450335, tip: 0.771077 }, little: { curl: 0.357503, tip: 0.719901 } }
+let pistolMag: Hand.FingerPose = { thumb: { curl: 1.0, tip: 1.0, opposition: 1.0 }, index: { curl: 0.676421, tip: 0.7697 }, middle: { curl: 0.829476, tip: 0.829476 }, ring: { curl: 0.783376, tip: 0.807844 }, little: { curl: 0.592764, tip: 0.636702 } }
+let rifleMag: Hand.FingerPose = { thumb: { curl: 0.878691, tip: 1.0, opposition: 1.0 }, index: { curl: 0.316326, tip: 0.857209 }, middle: { curl: 0.472544, tip: 0.896977 }, ring: { curl: 0.383659, tip: 0.871075 }, little: { curl: 0.314518, tip: 0.727767 } }
+let shellFromTheBox: Hand.FingerPose = { thumb: { curl: 0.204742, tip: 0.204742, opposition: 0.5 }, index: { curl: 0.375123, tip: 0.375123 }, middle: { curl: 1.0, tip: 1.0 }, ring: { curl: 1.0, tip: 1.0 }, little: { curl: 1.0, tip: 1.0 } }
 
 /// Every pose, by its spec's name.
 let all: List<(string, Hand.FingerPose)> = [("ball", ball), ("brick", brick), ("stick (band)", stickBand), ("bottle neck", bottleNeck), ("pistol grip", pistolGrip), ("pistol slide", pistolSlide), ("rifle grip", rifleGrip), ("rifle foregrip", rifleForegrip), ("shotgun grip", shotgunGrip), ("shotgun fore-end", shotgunForeEnd), ("pistol mag", pistolMag), ("rifle mag", rifleMag), ("shell (from the box)", shellFromTheBox)]
 
 // Each gun grip's placement: the hand's root in the gun's layout frame (`Gun.placement`, …).
-let pistolGripPlacement: Input.pose = { position: { x: 0.0, y: 0.0 - 0.029567980533282, z: 0.02 }, orientation: { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
-let rifleGripPlacement: Input.pose = { position: { x: 0.0, y: 0.0 - 0.017213263990749, z: 0.012 }, orientation: { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
-let shotgunGripPlacement: Input.pose = { position: { x: 0.0, y: 0.0 - 0.035213263990749, z: 0.012 }, orientation: { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+let pistolGripPlacement: Input.pose = { position: { x: 0.0, y: 0.0 - 0.029567982053776, z: 0.02 }, orientation: { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+let rifleGripPlacement: Input.pose = { position: { x: 0.0, y: 0.0 - 0.017213265472041, z: 0.012000000008684 }, orientation: { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
+let shotgunGripPlacement: Input.pose = { position: { x: 0.0, y: 0.0 - 0.035213265472041, z: 0.012000000008684 }, orientation: { x: 0.0, y: 0.0, z: 0.0, w: 1.0 } }
