@@ -251,7 +251,9 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
         answer
     };
     ok(post("/time", r#"{"type":"set","tts":1.0}"#));
-    let mut stream = BufReader::new(request(session.port, "GET", "/stream", ""));
+    // Slower than a debug build compares pictures: a client that falls 10 s
+    // behind is dropped.
+    let mut stream = BufReader::new(request(session.port, "GET", "/stream?fps=4", ""));
     read_head(&mut stream);
     let mut picture = || read_part(&mut stream).1;
     // How many pixels two pictures clearly differ in.

@@ -1323,7 +1323,8 @@ fn respond_report<T: serde::Serialize>(
 /// How long a stream waits for a frame before checking that its client is
 /// still there.
 const STREAM_IDLE_CHECK: Duration = Duration::from_secs(1);
-/// An uncapped stream's read-ahead frame older than this is skipped.
+/// An uncapped stream's read-ahead frame older than this is skipped for a
+/// newer one.
 const STREAM_STALE_MS: f64 = 100.0;
 /// A multipart part no newer frame follows within this is sent again, with
 /// its original headers: a browser `<img>` shows a part only once the next
@@ -1381,7 +1382,7 @@ fn stream_frames(
         std::thread::sleep(pacer.delay(Instant::now()));
         tap.request();
         let wait = if unrepeated.is_some() { STREAM_REPEAT_AFTER } else { STREAM_IDLE_CHECK };
-        let Some((seq, frame)) = tap.newer_than(seen, wait) else {
+        let Some((mut seq, mut frame)) = tap.newer_than(seen, wait) else {
             if let Some(part) = unrepeated.take() {
                 if stream.write_all(&part).is_err() {
                     return;
@@ -1394,16 +1395,19 @@ fn stream_frames(
             }
             continue;
         };
-        seen = seq;
         if uncapped {
             // A frame read ahead while a slow write was blocked is stale:
-            // skip to the next one.
+            // skip to the next one, unless it is a paused session's last.
             if frame_stream::unix_ms() - frame.captured_ms > STREAM_STALE_MS {
-                continue;
+                tap.request();
+                if let Some(newer) = tap.newer_than(seq, STREAM_REPEAT_AFTER) {
+                    (seq, frame) = newer;
+                }
             }
             // Read the next frame back while this one encodes.
             tap.request();
         }
+        seen = seq;
         let Ok(jpeg) = frame_stream::encode_jpeg(&frame, &params) else {
             return;
         };
@@ -2596,6 +2600,38 @@ Content-Length: {}\r\n\r\n{body}",
             let mut rest = Vec::new();
             stream.read_to_end(&mut rest).expect("the stream ended");
         }
+    }
+
+    /// A paused session's last frame, read ahead behind a slow write, is old
+    /// by the time it is sent, and no newer one comes.
+    #[test]
+    fn stream_sends_a_stale_frame_when_it_is_the_last() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let rx = spawn_listener(listener).unwrap();
+        let runtime = std::thread::spawn(move || {
+            let Ok(DebugRequest::Stream(params, response)) = rx.recv() else {
+                panic!("not a stream request");
+            };
+            let tap = frame_stream::FrameTapOwner::default();
+            response.send(Ok(tap.join(&params))).unwrap();
+            tap.publish(frame_stream::StreamFrame {
+                width: 4,
+                height: 2,
+                rgba: vec![128; 4 * 2 * 4],
+                rendered_frame: 1,
+                captured_ms: frame_stream::unix_ms() - 10.0 * STREAM_STALE_MS,
+            });
+            // Until the client left.
+            while !tap.unshared() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let mut stream = BufReader::new(get(address, "/stream"));
+        read_head(&mut stream);
+        read_part(&mut stream);
+        drop(stream);
+        runtime.join().unwrap();
     }
 
     #[test]
