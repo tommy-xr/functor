@@ -40,7 +40,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // The raw JSON-RPC client is shared with e2e/mcp-step-all.mjs.
-import { BIN, check, failures, Rpc, ROOT } from "./mcp-rpc.mjs";
+import { BIN, check, failures, Rpc, ROOT, waitForState } from "./mcp-rpc.mjs";
 
 /** Every tool the server must advertise (docs/mcp.md). */
 const EXPECTED_TOOLS = [
@@ -66,6 +66,10 @@ const EXPECTED_TOOLS = [
   "init_game",
   "save_project",
 ];
+
+/** What interrupted code reports once the input it touched is put back. */
+const LEVELS_RESTORED =
+  /code-touched key, mouse-button, and touch levels were restored/;
 
 const proc = spawn(BIN, ["mcp"], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
 const rpc = new Rpc(proc);
@@ -130,7 +134,7 @@ try {
   // A section stops at its first subsection, so a parent must say where it
   // continues rather than reading like the end of the topic.
   const modules = await rpc.call("language_guide", { section: "modules-multi-file-projects" });
-  check(/Continues in: interface-files/.test(modules), "a parent section points at its subsections");
+  check(/Continues in: inline-module-declarations, interface-files-funi/.test(modules), "a parent section points at its subsections");
 
   let badSection = null;
   try {
@@ -326,7 +330,7 @@ try {
   }
   const afterBaselineRestore = await rpc.call("get_state", { session });
   check(
-    /code-touched key and mouse-button levels were restored/.test(baselineRestoreFailure ?? "") &&
+    LEVELS_RESTORED.test(baselineRestoreFailure ?? "") &&
       afterBaselineRestore.input?.held_keys?.includes("W") &&
       afterBaselineRestore.input?.held_keys?.includes("Num1"),
     "cleanup restored pre-existing held letter and digit keys after failed code released them",
@@ -346,7 +350,7 @@ try {
   }
   const afterOwnedInputFailure = await rpc.call("get_state", { session });
   check(
-    /code-touched key and mouse-button levels were restored/.test(ownedInputFailure ?? "") &&
+    LEVELS_RESTORED.test(ownedInputFailure ?? "") &&
       afterOwnedInputFailure.input?.held_keys?.includes("W") &&
       !afterOwnedInputFailure.input?.held_keys?.includes("Space"),
     "cleanup released the failed code's Space edge without releasing pre-existing W",
@@ -356,7 +360,7 @@ try {
     session,
     code: `async (game) => {
       try {
-        await game.keyDown("Shift");
+        await game.keyDown("NotAKey");
       } catch (error) {
         return { caught: String(error).includes("unknown key") };
       }
@@ -378,22 +382,32 @@ try {
 
   console.log("\n▸ timeout and MCP cancellation terminate code and restore input");
   let timeoutFailure = null;
-  try {
-    await rpc.call("run_game_code_unsafe", {
-      session,
-      timeout_ms: 250,
-      code: `async (game) => {
-        await game.keyDown("space");
-        await new Promise(() => {});
-      }`,
-    });
-  } catch (error) {
-    timeoutFailure = error.message;
-  }
+  let hungEnded = false;
+  const hungRun = rpc.call("run_game_code_unsafe", {
+    session,
+    // Long enough for a loaded machine to start Node and press the key.
+    timeout_ms: 2000,
+    code: `async (game) => {
+      await game.keyDown("space");
+      await new Promise(() => {});
+    }`,
+  }).then(
+    () => { hungEnded = true; },
+    (error) => { hungEnded = true; timeoutFailure = error.message; },
+  );
+  const duringHang = await waitForState(
+    rpc,
+    session,
+    (state) => hungEnded || state.input?.held_keys?.includes("Space"),
+    "the hung function to hold Space or end",
+  );
+  await hungRun;
+  const hungHeld = duringHang.input?.held_keys?.includes("Space") === true;
+  check(hungHeld, `the hung function held Space${hungHeld ? "" : `: ${timeoutFailure}`}`);
   const afterTimeout = await rpc.call("get_state", { session });
   check(
-    /exceeded its 250ms wall-clock timeout/.test(timeoutFailure ?? "") &&
-      /code-touched key and mouse-button levels were restored/.test(timeoutFailure ?? ""),
+    /exceeded its 2000ms wall-clock timeout/.test(timeoutFailure ?? "") &&
+      LEVELS_RESTORED.test(timeoutFailure ?? ""),
     "a hung function is killed at its requested wall-clock timeout and reports cleanup",
   );
   check(
@@ -647,7 +661,9 @@ let draw = (m: Model, tts) =>
   let attachedHeld = false;
   for (let attempt = 0; attempt < 200 && !attachedHeld; attempt += 1) {
     const during = await rpc.call("get_state", { session: gatedSession });
-    attachedHeld = during.input?.held_keys?.includes("Space") === true;
+    // Held lands before the steps queue; stop must find both.
+    attachedHeld =
+      during.input?.held_keys?.includes("Space") === true && during.pending_steps > 0;
     if (!attachedHeld) await new Promise((resolve) => setTimeout(resolve, 5));
   }
   check(attachedHeld, "the attached-id code held input while its batch was active");
@@ -656,7 +672,7 @@ let draw = (m: Model, tts) =>
   const afterAttachedStop = await rpc.call("get_state", { session: gatedSession });
   check(
     /queued steps were cancelled/.test(attachedOutcome.error ?? "") &&
-      /code-touched key and mouse-button levels were restored/.test(attachedOutcome.error ?? ""),
+      LEVELS_RESTORED.test(attachedOutcome.error ?? ""),
     "the interrupted code reported both clock and input cleanup",
   );
   check(/detached/.test(attachedStop), "the attached id detached after cleanup");
