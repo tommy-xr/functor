@@ -188,7 +188,8 @@ fn eventually(what: &str, check: impl Fn() -> bool) {
 /// `pid`'s two run children, once both are up: the fake agent
 /// (`--replay-events`) and the tool server (the stub `exec`s `cat`).
 fn run_children(pid: u32) -> (Proc, Proc) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // The app runs `git` first, which can take over 10 s on a loaded Mac.
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let kids = descendants(pid);
         let is_agent = |p: &&Proc| p.argv.iter().any(|a| a == "--replay-events");
