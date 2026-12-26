@@ -16,7 +16,11 @@ let inventory: Station = { id: 2.0, name: "inventory", feet: Point.v3(0.0, 0.0, 
 // Facing +X, beside the hub: the pistol range.
 let armory: Station = { id: 3.0, name: "armory", feet: Point.v3(4.0, 0.0, 0.0), yaw: Math.pi / 2.0 }
 
-let all = [grabTable, inventory, armory]
+// The glove station: nothing of the lab, only the hands over the real room
+// (`Calibrate`).
+let glove: Station = { id: 4.0, name: "glove", feet: Point.v3(-4.0, 0.0, 0.0), yaw: 0.0 }
+
+let all = [grabTable, inventory, armory, glove]
 
 /// Whether the body slots are worn there.
 let worn = (s: Station): bool => s.id == inventory.id || s.id == armory.id
@@ -29,7 +33,9 @@ let spares: List<Props.Kind> =
 
 /// The props a station spawns.
 let props = (s: Station): List<Props.Kind> =>
-  if s.id == armory.id then List.append(spares, [Props.Pistol, Props.Rifle, Props.Shotgun]) else [Props.Ball, Props.Stick, Props.Brick, Props.Bottle]
+  if s.id == armory.id then List.append(spares, [Props.Pistol, Props.Rifle, Props.Shotgun])
+  else if s.id == glove.id then []
+  else [Props.Ball, Props.Stick, Props.Brick, Props.Bottle]
 
 /// The armory's box of shotgun shells: how many it starts with. A hand
 /// squeezing in it takes one out, a prop (`Game`).
@@ -45,7 +51,7 @@ let after = (id: float): float =>
   | Option.Some(s) => s.id
   | Option.None => List.head(all) |> Option.map((s) => s.id) |> Option.defaultValue(id)
 
-expect after(grabTable.id) == inventory.id && after(inventory.id) == armory.id && after(armory.id) == grabTable.id
+expect after(grabTable.id) == inventory.id && after(inventory.id) == armory.id && after(armory.id) == glove.id && after(glove.id) == grabTable.id
 
 // --- the rig ---
 // Tracked space is +X right, -Z forward; a station faces +Z turned by its

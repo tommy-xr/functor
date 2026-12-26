@@ -17,6 +17,8 @@
 // (`Pump`) racked beside the rifle, held like it: the hand on its fore-end
 // pumps it (one shot a stroke, a spread of pellets), and its tube is loaded a
 // shell at a time from the box on the bench, through the port under it.
+// Station 4 fits the glove to your hand (`Calibrate`): passthrough shows your
+// hands on the controllers, the glove drawn over them, and the sticks nudge it.
 //
 //   functor -d examples/vr-lab run vr
 //   functor -d examples/vr-lab run native        # the station, no hands
@@ -46,9 +48,10 @@
 // frame. Free, it is drawn and grabbed where the world has it (`Physics.pose`).
 
 let config =
-  Config.create() |> Config.xr(Xr.create() |> Xr.refreshRate(120.0) |> Xr.floorLocked(true))
+  Config.create() |> Config.xr(Xr.create() |> Xr.refreshRate(120.0) |> Xr.floorLocked(true) |> Xr.passthrough(true))
 
-let settings = (m) => Settings.create() |> Settings.xr(Xr.create() |> Xr.foveation(Xr.Off))
+// The camera feed runs only at the glove station.
+let settings = (m) => Settings.create() |> Settings.xr(Xr.create() |> Xr.foveation(Xr.Off) |> Xr.passthroughEnabled(m.station == Stations.glove.id))
 
 // What a spoken "this" means (a voice capsule's `pointing_at`): the prop the
 // right hand hovers.
@@ -208,7 +211,9 @@ type Model = {
   nextMag: float,
   nextRound: float,
   // Loose rounds taken out of the world past `looseCap` (oldest first).
-  lost: float
+  lost: float,
+  // The glove station's adjustment, kept across station changes.
+  calibration: Calibrate.State
 }
 
 let zero = Hold.zero
@@ -255,7 +260,8 @@ let reset = (m: Model, id: float): Model =>
       slideRelease: [],
       nextMag: List.length(Stations.spares) + 1.0,
       nextRound: 1.0,
-      lost: 0.0 }
+      lost: 0.0,
+      calibration: Calibrate.arrived(m.calibration) }
 
 let init: Model =
   reset({
@@ -263,7 +269,8 @@ let init: Model =
     handView: Accepted, glove: Skinned, leftClick: false, walk: standing, turnStick: false, gen: 0.0, props: [], fresh: true, lastRelease: Option.None, score: 0.0, hips: Hips.init,
     feltLeft: Pulses.idle, feltRight: Pulses.idle, pulses: [], gun: Gun.stocked(Gun.pistol), rifle: Gun.stocked(Longarm.weapon),
     shotgun: emptyShotgun, shellBox: 0.0, buttonA: (false, false), buttonB: (false, false),
-    releasing: [], slideRelease: [], nextMag: 1.0, nextRound: 1.0, lost: 0.0
+    releasing: [], slideRelease: [], nextMag: 1.0, nextRound: 1.0, lost: 0.0,
+    calibration: Calibrate.start
   }, 1.0)
 
 // --- input ---
@@ -302,18 +309,20 @@ let sampledInput = (m: Model, s: Input.snapshot): Model =>
   // Menu (left controller) jumps to the next station; B/Y stay on the guns.
   let cycle = buttons(s.xr, (c) => c.menuPressed) in
   let rawLevel = (side: Hold.Side, of: (Input.controller) => bool) => controller(s.xr, side) |> Option.map(of) |> Option.defaultValue(false) in
+  // The glove station takes the sticks and their clicks (`Calibrate`).
+  let calibrating = m.station == Stations.glove.id in
   // H, or the right thumbstick click, flips the hand view; G, or the left
   // click, the glove (the sticks themselves walk and turn).
   let thumbstick = rawLevel(Hold.Right, (c) => c.thumbstickPressed) in
   let leftClick = rawLevel(Hold.Left, (c) => c.thumbstickPressed) in
   let key = (k: Key.t) => s.pressedKeys |> List.any((p) => p == k) in
-  let flip = key(Key.H) || (thumbstick && not m.thumbstick) in
-  let swap = key(Key.G) || (leftClick && not m.leftClick) in
+  let flip = key(Key.H) || (thumbstick && not m.thumbstick && not calibrating) in
+  let swap = key(Key.G) || (leftClick && not m.leftClick && not calibrating) in
   // The right stick pushed sideways snap-turns about the head, once a push.
   let rawHead = s.xr |> Option.bind((x) => x.head) in
   let turnX = controller(s.xr, Hold.Right) |> Option.map((c) => c.thumbstick.x) |> Option.defaultValue(0.0) in
   let turnStick = stickDown(m.turnStick, 0.0 - Math.abs(turnX)) in
-  let snapped = turnStick && not m.turnStick && Option.isSome(rawHead) in
+  let snapped = turnStick && not m.turnStick && not calibrating && Option.isSome(rawHead) in
   let walk =
     if snapped then rawHead |> Option.map((h) => snapTurned(m.walk, h.position, if turnX > 0.0 then 0.0 - snapStep else snapStep)) |> Option.defaultValue(m.walk)
     else m.walk in
@@ -341,6 +350,7 @@ let sampledInput = (m: Model, s: Input.snapshot): Model =>
                glove: if swap then otherGlove(m.glove) else m.glove, leftClick: leftClick, walk: walk, turnStick: turnStick,
                buttonA: (aLeft, aRight), buttonB: (bLeft, bRight), rifle: if select then Gun.select(Longarm.weapon, m.rifle) else m.rifle,
                releasing: releasing, slideRelease: slideRelease,
+               calibration: if calibrating then s.xr |> Option.map((x) => Calibrate.step(m.calibration, x.left, x.right)) |> Option.defaultValue(m.calibration) else m.calibration,
                // A snap turn isn't motion: no held prop throws from it, and
                // the hips recentre on the head rather than trail it.
                props: if snapped then m.props |> List.map((p) => { p with held: p.held |> Option.map((h) => { h with history: [] }) }) else m.props,
@@ -1222,6 +1232,7 @@ let tick = (m: Model, dt: float, tts: float) =>
   // The left stick walks along the head's facing, before the step: the hands
   // and what they hold move with the camera the same frame.
   let walk =
+    if st.id == Stations.glove.id then m.walk else
     m.xr |> Option.bind((x) => x.head) |> Option.bind((head) =>
       controller(m.xr, Hold.Left) |> Option.filter((c) => c.active) |> Option.map((c) => stepped(m.walk, head, c.thumbstick, dt)))
       |> Option.defaultValue(m.walk) in
@@ -1714,6 +1725,16 @@ let skinOf = (shown: (Hold.Side, Hand.Thumb, List<(float, float)>)): Scene.t =>
   let (side, thumb, levels) = shown in
   Skin.scene(side, thumb, levels)
 
+/// A hand's glove, its fingers at `fingers`, in its grip's frame.
+let gloveScene = (m: Model, side: Hold.Side, fingers: Hand.FingerPose): Scene.t =>
+  let key = if side == Hold.Left then "glove-left" else "glove-right" in
+  match m.glove with
+  | Capsule => Scene.group([
+      Scene.memo($"{key}-palm", (side, fingers.thumb), palmOf),
+      Scene.memo($"{key}-fingers", (side, Hand.levels(fingers)), fingersOf),
+    ])
+  | Skinned => Scene.memo($"{key}-skin", (side, fingers.thumb, Hand.levels(fingers)), skinOf)
+
 /// A hand's glove where `drawnAt` puts it, and (drawn elsewhere by over
 /// `Hold.ghostDistance`) a translucent ghost, the same glove, where it really
 /// is.
@@ -1723,14 +1744,7 @@ let handScene = (m: Model, st: Stations.Station, side: Hold.Side): (Scene.t, Sce
   | Option.Some(g) =>
     let on = onOf(m, side) in
     let drawn = drawnAt(m, on, g) in
-    let fingers = fingersOn(m, side, on) in
-    let key = if side == Hold.Left then "glove-left" else "glove-right" in
-    let glove = match m.glove with
-      | Capsule => Scene.group([
-          Scene.memo($"{key}-palm", (side, fingers.thumb), palmOf),
-          Scene.memo($"{key}-fingers", (side, Hand.levels(fingers)), fingersOf),
-        ])
-      | Skinned => Scene.memo($"{key}-skin", (side, fingers.thumb, Hand.levels(fingers)), skinOf) in
+    let glove = gloveScene(m, side, fingersOn(m, side, on)) in
     (glove |> Scene.atPose(posed(st, drawn)),
      if Hold.ghosted(g, drawn) then glove |> Scene.atPose(posed(st, g)) |> Scene.opacity(0.4) else Scene.group([]))
 
@@ -1862,8 +1876,28 @@ expect (
   Hold.near3((Camera3D.mapTrackedPose(camera(m, st), p)).position, Stations.toWorld(st, (walkPose(w, p)).position))
 )
 
+/// The glove station: the panel, and each glove as adjusted, see-through,
+/// over the real hands. Its children: the panel, the left and right gloves.
+let gloveStation = (m: Model, st: Stations.Station) =>
+  let glove = (side: Hold.Side) =>
+    gripOf(m.xr, side)
+      |> Option.map((g) => gloveScene(m, side, Calibrate.fingers(triggerOf(m.xr, side), squeezeOf(m.xr, side)))
+        |> Scene.atPose(posed(st, Calibrate.rootAt(side, g, m.calibration.wrist))) |> Scene.opacity(0.5))
+      |> Option.defaultValue(Scene.group([])) in
+  Frame.createLit(
+    camera(m, st),
+    Scene.group([
+      Scene.memo("calibrate-panel", m.calibration.paste, Calibrate.panel) |> Scene.rotateY(180deg) |> Scene.atPose(posed(st, Hold.p(0.0, 1.25, -1.0))),
+      glove(Hold.Left),
+      glove(Hold.Right),
+    ]),
+    lights)
+    |> Frame.withPassthrough
+
 let draw = (m: Model, tts) =>
   let st = Stations.find(m.station) in
+  if st.id == Stations.glove.id then gloveStation(m, st)
+  else
   let (left, leftGhost) = handScene(m, st, Hold.Left) in
   let (right, rightGhost) = handScene(m, st, Hold.Right) in
   Frame.createLit(
