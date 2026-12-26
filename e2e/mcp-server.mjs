@@ -381,6 +381,8 @@ try {
   });
 
   console.log("\n▸ timeout and MCP cancellation terminate code and restore input");
+  let timeoutFailure = null;
+  let hungEnded = false;
   const hungRun = rpc.call("run_game_code_unsafe", {
     session,
     // Long enough for a loaded machine to start Node and press the key.
@@ -390,16 +392,18 @@ try {
       await new Promise(() => {});
     }`,
   }).then(
-    () => null,
-    (error) => error.message,
+    () => { hungEnded = true; },
+    (error) => { hungEnded = true; timeoutFailure = error.message; },
   );
-  await waitForState(
+  const duringHang = await waitForState(
     rpc,
     session,
-    (state) => state.input?.held_keys?.includes("Space"),
-    "the hung function to hold Space",
+    (state) => hungEnded || state.input?.held_keys?.includes("Space"),
+    "the hung function to hold Space or end",
   );
-  const timeoutFailure = await hungRun;
+  await hungRun;
+  const hungHeld = duringHang.input?.held_keys?.includes("Space") === true;
+  check(hungHeld, `the hung function held Space${hungHeld ? "" : `: ${timeoutFailure}`}`);
   const afterTimeout = await rpc.call("get_state", { session });
   check(
     /exceeded its 2000ms wall-clock timeout/.test(timeoutFailure ?? "") &&
