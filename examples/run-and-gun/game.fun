@@ -234,12 +234,16 @@ let fingers = (was: Model, touch: Input.touch, wide: float, tall: float): Model 
     touch.touches |> List.find((p) => id == Option.Some(p.id)) in
   let busy = (id: float): bool =>
     [m.thumb, m.aimer] |> List.any((job) => job |> Option.map((t: Thumb) => t.id == id) |> Option.defaultValue(false)) in
+  let fresh = (p: Input.touchPoint): bool => touch.pressed |> List.any((q) => q.id == p.id) in
+  // Who gets a free job: a finger already down, then a new one, then a tap that is over.
+  let waiting = List.flatten([
+    touch.touches |> List.filter((p) => not fresh(p)), touch.touches |> List.filter(fresh),
+    touch.pressed |> List.filter((p) => held(Option.Some(p.id)) == Option.None)]) in
   // A finger keeps its job until it lifts; a new one gets the job of its side.
   let pick = (id: Option.t<float>, side: (Input.touchPoint) => bool): Option.t<Input.touchPoint> =>
     match held(id) with
     | Option.Some(p) => Option.Some(p)
-    // One that is still down goes before a tap that is already over.
-    | Option.None => touch.touches |> List.append(touch.pressed) |> List.find((p) => side(p) && not busy(p.id)) in
+    | Option.None => waiting |> List.find((p) => side(p) && not busy(p.id)) in
   let runner = pick(m.thumb |> Option.map((t: Thumb) => t.id), isLeft) in
   let aimer = pick(m.aimer |> Option.map((t: Thumb) => t.id), (p) => not isLeft(p)) in
   let ran =
@@ -383,8 +387,8 @@ let fire = (m: Model, dt: float): Model =>
   let cool = m.cool - dt in
   if not m.shooting && m.waiting == Option.None || cool > 0.0 then { m with cool: Math.max(0.0, cool) }
   else
-    // Held, it follows the arm. A quick press goes where it was aimed.
-    let way = aimOf(if m.shooting then m else { m with aim: m.waiting |> Option.defaultValue(m.aim) }) in
+    // A press goes where it was aimed. Held on, the next ones follow the arm.
+    let way = aimOf({ m with aim: m.waiting |> Option.defaultValue(m.aim) }) in
     let tip = { x: m.x + way.x * armLength, y: heightOf(m) + shoulder + way.y * armLength } in
     { m with
         waiting: Option.None,
@@ -786,6 +790,8 @@ expect (
     && hitsOn(at(target.x - 3.0, 10.0), target) == 0.0 && List.isEmpty(at(target.x, 10.0).shots)
     && (endX < 60.0 || away.hurts == 0.0)
 )
+// The arm stops kicking when it is over.
+expect tick({ init with hurts: 1000.0, sinceHurt: 1.0, cool: 0.1 }, dt60, 0.0).cool == 0.0
 // Being hurt takes one life, then nothing does for a moment.
 expect won(init) || (let m = hurt(init) in m.hurts == 1.0 && hurt(m).hurts == 1.0 && not m.spread)
 // After a fall it comes back over a floor.
@@ -842,11 +848,12 @@ expect (
 expect (
   let over = { still.mouse with x: 160.0, y: 50.0 } in
   let m = sampledInput({ init with aim: Along(-1.0, 0.0), cool: 0.05 }, { still with mouse: { over with pressed: { left: true, right: false, middle: false } } }) in
-  let turned = sampledInput(m, { still with mouse: over, heldKeys: [Key.Left] }) in
-  let shot = fire({ turned with cool: 0.0 }, dt60) in
+  let on = (n: Model): Model => fire(sampledInput(n, { still with mouse: over, heldKeys: [Key.Left] }), dt60) in
+  let turned = on(m) in
+  let shot = List.range(5.0) |> List.fold((n, _) => on(n), turned) in
   let aimed = fire({ m with cool: 0.0, shooting: true }, dt60) in
   m.aim == Pointer(0.5 * wideOf(1.6), 0.0) && turned.aim == Along(-1.0, 0.0)
-    && List.isEmpty(fire(turned, dt60).shots) && shot.shots == aimed.shots
+    && List.isEmpty(turned.shots) && shot.shots == aimed.shots
     && shot.waiting == Option.None && sampledInput(init, still).waiting == Option.None
 )
 // Of two fingers that land on one side, the one that stays down keeps the job,
@@ -859,8 +866,12 @@ expect (
   let swapped = sampledInput(two, see([at(2.0, 120.0)], [at(2.0, 120.0)])) in
   // The one that waited takes over when the first lifts, before a new tap.
   let both = sampledInput(init, see([at(1.0, 30.0), at(2.0, 30.0)], [at(1.0, 30.0), at(2.0, 30.0)])) in
-  let handed = sampledInput(both, see([at(2.0, 30.0)], [at(3.0, 20.0)])) in
-  sampledInput(handed, see([at(2.0, 45.0)], [])).run == 1.0
+  let handed = (touches: List<Input.touchPoint>): Model =>
+    sampledInput(sampledInput(both, see(touches, [at(3.0, 20.0)])), see([at(2.0, 45.0)], [])) in
+  // Down on one side and over to the other within a step, it gets one job.
+  let crossed = sampledInput(init, see([at(4.0, 90.0)], [at(4.0, 60.0)])) in
+  handed([at(2.0, 30.0)]).run == 1.0 && handed([at(3.0, 20.0), at(2.0, 30.0)]).run == 1.0
+    && crossed.thumb == Option.None && crossed.shooting
     && sampledInput(two, see([at(2.0, 45.0)], [])).run == 1.0
     && swapped.run == 0.0 && swapped.thumb == Option.None && swapped.shooting
 )
