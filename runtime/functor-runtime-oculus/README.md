@@ -81,9 +81,10 @@ it. `run vr` remembers each file's hash by path, size and modified time
 
 Remote (URL) assets are not pushed: the headset downloads each one itself,
 over its own network, and keeps it in the app's Android cache directory
-(`cache/remote-assets/`), so later runs need no network. A download that fails
-draws the fallback and is retried by the next project load; one asset may be
-at most 256 MB.
+(`cache/remote-assets/`, 1 GiB, oldest evicted), so later runs need no network.
+A download that fails draws the fallback and is retried by the next project
+load (a remote `.gltf`'s separate files only after the app restarts). One
+asset may be at most 256 MB.
 
 Sound bytes are synchronized into the device cache, but Quest audio playback
 is still pending its Android audio host; the shell currently drains audio

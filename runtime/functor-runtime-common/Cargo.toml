@@ -61,6 +61,8 @@ ts-rs = { version = "12", optional = true, features = ["serde-json-impl"] }
 [dev-dependencies]
 # Throwaway project directories for the headless `expect`-runner tests.
 tempfile = "3"
+# A localhost server for the remote-asset test.
+tiny_http = "0.12"
 
 [target.'cfg(not(any(target_arch = "wasm32")))'.dependencies]
 tokio = { version = "1", features = ["full"] }

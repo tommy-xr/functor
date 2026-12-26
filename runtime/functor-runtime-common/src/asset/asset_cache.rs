@@ -203,6 +203,22 @@ impl AssetCache {
         removed
     }
 
+    /// Forget every URL asset that hasn't loaded — failed (no network yet) or
+    /// still downloading — so a newly loaded game tries those it uses afresh,
+    /// and isn't kept "loading" by those it doesn't. Returns their locators so
+    /// shells can evict the decoded handles too.
+    pub fn forget_unloaded_remote(&self) -> Vec<String> {
+        let unloaded: Vec<String> = {
+            let progress = self.progress.lock().unwrap();
+            let remote = progress.started.iter().filter(|path| crate::io::is_remote_path(path));
+            remote.filter(|path| !progress.loaded.contains(*path)).cloned().collect()
+        };
+        for path in &unloaded {
+            self.forget(path);
+        }
+        unloaded
+    }
+
     /// Drop `path`'s bytes and its progress entry, as if never requested.
     pub(crate) fn forget(&self, path: &str) {
         self.uploaded_paths.lock().unwrap().remove(path);

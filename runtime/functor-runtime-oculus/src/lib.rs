@@ -1076,6 +1076,7 @@ fn launch(
     sim: &mut SimDriver,
     clock: &mut GameClock,
     debug: &mut DebugLoopState,
+    asset_cache: &AssetCache,
     scene_context: &SceneContext,
     passthrough: &passthrough::Passthrough,
     environment_depth: &environment_depth::EnvironmentDepth,
@@ -1085,7 +1086,13 @@ fn launch(
     sim.queue_terrain_requests(scene_context);
     if result.is_ok() {
         match start {
-            Start::Load => clock.restart(),
+            Start::Load => {
+                clock.restart();
+                // Now, not at the request: the old game draws until here.
+                for path in asset_cache.forget_unloaded_remote() {
+                    scene_context.evict_asset(&path);
+                }
+            }
             Start::Reset => clock.reset(),
         }
         clock.seen_invariant_failures(sim.call(|g| g.invariant_failures()));
@@ -1455,13 +1462,6 @@ desktop runtime's --headless/--debug-port path"
             // contract, and no uploads (a desktop app stopping the game here).
             // Reported over the link once the load lands.
             debug.loading_game = !files.is_empty();
-            // Downloads that failed (no network yet) get another try.
-            for (path, _) in asset_cache.progress().failed {
-                if functor_runtime_common::io::is_remote_path(&path) {
-                    asset_cache.evict(&path);
-                    scene_context.evict_asset(&path);
-                }
-            }
             let (files, role, name) = if files.is_empty() {
                 let removed = asset_cache.retain_uploaded(&HashSet::new());
                 for path in &removed {
@@ -1500,7 +1500,7 @@ desktop runtime's --headless/--debug-port path"
                     }
                 }
                 done => {
-                    let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, scene_context, passthrough, environment_depth);
+                    let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
                     if result.is_ok() {
                         link::set_project(name);
                     }
@@ -1511,7 +1511,7 @@ desktop runtime's --headless/--debug-port path"
         }
         DebugRequest::Reset(response) => {
             let result = sim.call(|g| g.reset());
-            let result = launch(result, Start::Reset, session, sim, clock, debug, scene_context, passthrough, environment_depth);
+            let result = launch(result, Start::Reset, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
             let _ = response.send(result);
         }
         DebugRequest::ReloadAsset(asset, response) => {
@@ -2227,7 +2227,7 @@ pub fn android_main(app: AndroidApp) {
         }
         let landed = debug.pending_load.as_ref().and_then(|(_, landed, _)| landed.try_recv().ok());
         if let Some(result) = landed {
-            let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &scene_context, &passthrough, &environment_depth);
+            let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &asset_cache, &scene_context, &passthrough, &environment_depth);
             if let Some((response, _, name)) = debug.pending_load.take() {
                 if result.is_ok() {
                     link::set_project(name);

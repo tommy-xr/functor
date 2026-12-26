@@ -270,13 +270,11 @@ pub use remote::{
 mod remote {
     use std::{
         path::{Path, PathBuf},
-        sync::{
-            atomic::{AtomicUsize, Ordering},
-            OnceLock, RwLock,
-        },
+        sync::{Mutex, OnceLock, RwLock},
     };
 
     use super::verify_magic;
+    use crate::push_cache::PushCache;
 
     pub type RemoteFetchResult = Result<Vec<u8>, String>;
     pub type RemoteFetchSender = futures::channel::oneshot::Sender<RemoteFetchResult>;
@@ -294,11 +292,14 @@ mod remote {
         *FETCHER.write().unwrap() = Some(Box::new(f));
     }
 
+    /// What a device keeps on disk before dropping the oldest downloads.
+    const DEVICE_CACHE_BYTES: u64 = 1 << 30;
+
     /// A headset shell's cache directory, and where its disk work runs.
     static DEVICE: OnceLock<(PathBuf, tokio::runtime::Handle)> = OnceLock::new();
 
     /// Keep the disk cache in `dir` (Android sets no `HOME`), and read and
-    /// write it on `runtime`: a headset must not miss a frame to load a model.
+    /// write it on `runtime`: slow storage must not hold up a headset's frame.
     pub(super) fn set_device(dir: PathBuf, runtime: tokio::runtime::Handle) {
         let _ = DEVICE.set((dir, runtime));
     }
@@ -428,13 +429,18 @@ mod remote {
         if std::fs::create_dir_all(dir).is_err() {
             return;
         }
-        // A temp name per write: two processes, or two device workers, fetching
-        // the same new URL must not interleave writes into one shared temp file.
-        static WRITES: AtomicUsize = AtomicUsize::new(0);
-        let write = WRITES.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_extension(format!("part-{}-{write}", std::process::id()));
+        // One write at a time (a device writes on several threads), and a
+        // per-process temp name: two functor processes fetching the same new
+        // URL must not interleave writes into one shared temp file.
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = path.with_extension(format!("part-{}", std::process::id()));
         if std::fs::write(&tmp, bytes).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
+        }
+        // A device's storage is small, and a game may poll `?v=` URLs.
+        if let (Some(_), Some(name)) = (DEVICE.get(), path.file_name().and_then(|n| n.to_str())) {
+            PushCache::new(dir.to_path_buf(), DEVICE_CACHE_BYTES).evict(name);
         }
     }
 
