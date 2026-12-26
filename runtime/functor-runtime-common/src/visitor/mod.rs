@@ -238,9 +238,10 @@ mod tests {
         let mut visitor = Visitor::default();
         assert!(visitor.frame(&camera, 0.1).is_none() && !visitor.is_here());
         let until = |visitor: &mut Visitor, there: bool| {
+            // Long: a debug build on a busy machine takes a minute to load it.
             let started = std::time::Instant::now();
             while visitor.frame(&camera, 0.1).is_some() != there {
-                assert!(started.elapsed().as_secs() < 60, "there: {there}");
+                assert!(started.elapsed().as_secs() < 300, "there: {there}");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         };

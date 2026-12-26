@@ -23,8 +23,8 @@ let window = (k: float, big, small) => Scene.group([big |> flat(Neon.rgb(1.0, 0.
 
 // A soft drum round the X axis: every shell shares it, so the lid can roll.
 let drum = (r: float, h: float) =>
-  List.range(41.0) |> List.map((i) =>
-    let s = Math.sin((i / 40.0 - 0.5) * Math.pi) * 0.995 in
+  List.range(25.0) |> List.map((i) =>
+    let s = Math.sin((i / 24.0 - 0.5) * Math.pi) * 0.995 in
     Solid.cylinder(r * Math.pow(1.0 - Math.pow(Math.abs(s), 3.2), 0.3125), 0.02) |> Solid.translate(v(0.0, 0.0, h * s)))
     |> Solid.hull |> Solid.rotateY(90deg)
 let below = (y: float, s) => s |> Solid.trim({ normal: v(0.0, 0.0, -1.0), offset: 0.0 - y })
