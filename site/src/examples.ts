@@ -492,6 +492,22 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    id: "sky-jump",
+    label: "Sky jump",
+    shelf: "Games",
+    hint: "Bounce up a tower you write",
+    source: "examples/sky-jump/game.fun",
+    // Steered by pointing, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Sky jump",
+      blurb:
+        "The F bounces by itself and you steer. The tower is one line of words: plain, sliding, spring, crumbly. Rewrite it and climb what you wrote.",
+      controls: "Point, touch or left and right keys steer",
+      order: 15,
+    },
+  },
+  {
     id: "tetris",
     label: "Tetris",
     shelf: "Games",

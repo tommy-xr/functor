@@ -106,6 +106,8 @@ const RECIPES = {
   "tiny-golf": { backend: "native", dir: "examples/tiny-golf", script: "boxart.script", from: 1840, step: 8, frames: 71 },
   // Level 2: one ship round the planet, then the other.
   slingshot: { backend: "native", dir: "examples/slingshot", script: "boxart.script", from: 300, step: 7, frames: 68 },
+  // Two springs, with sliding and crumbling platforms between.
+  "sky-jump": { backend: "native", dir: "examples/sky-jump", script: "boxart.script", from: 200, step: 6, frames: 65 },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script
   // has stacked and cleared rows: pieces are landing, not just falling. It ends
   // before frame ~440, where the blind drive finally tops the board out.
