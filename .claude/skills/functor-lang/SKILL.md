@@ -2087,6 +2087,11 @@ openings: declare the bodies of the player's space. `other`'s own portals show
 too: for a door to the same room, nest `room(n + 1.0)` in `room(n)` as deep as
 it should show, each copy (scene, lights and door) moved one room on. No shadows
 in `other`. See `examples/portal`.
+A door to somewhere else: `Frame.withPortalTo(here, there, other)` takes the
+opening twice, where it is in this frame and in `other`, corner for corner and
+the same size. Crossing it, move the player with
+`Frame.through(here, there, point)` and turn them by the same angle. To come
+back, swap the two and reverse each. See `examples/liminal/gate.fun`.
 
 **Web pages on world screens** (experimental, Quest only):
 `frame |> Frame.withWebPage(target, { url: url, pointer: at, pressed: down, scroll: speed, zoom: 1.0, back: false, forward: false, reload: false })`

@@ -4,5 +4,6 @@
   {"name": "liminal-warehouse", "debugRender": null, "targets": ["native"], "inputScript": "warehouse.script", "captureAtFrame": 30},
   {"name": "liminal-room", "debugRender": null, "targets": ["native"], "inputScript": "room.script", "captureAtFrame": 30},
   {"name": "liminal-shaft", "debugRender": null, "targets": ["native"], "inputScript": "shaft.script", "captureAtFrame": 100},
-  {"name": "liminal-back", "debugRender": null, "targets": ["native"], "inputScript": "back.script", "captureAtFrame": 530}
+  {"name": "liminal-back", "debugRender": null, "targets": ["native"], "inputScript": "back.script", "captureAtFrame": 530},
+  {"name": "liminal-gate", "debugRender": null, "targets": ["native"], "inputScript": "gate.script", "captureAtFrame": 170}
 ]

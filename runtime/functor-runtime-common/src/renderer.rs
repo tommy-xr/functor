@@ -5,7 +5,7 @@ use glow::HasContext;
 
 use crate::asset::AssetCache;
 use crate::material::BasicMaterial;
-use crate::portal::{Eye, Views};
+use crate::portal::{Eye, Place, Views};
 use crate::shadow::{self, ShadowMap};
 use crate::{
     BlendMode, Camera, Camera2D, DebugRenderMode, Frame, FrameTime, Light, OpacityStage, RenderContext,
@@ -405,7 +405,12 @@ are ignored — declare Frame.withWebPage on the main frame",
     );
 
     // The frame this eye is in, and those it sees through openings.
-    let Views { inside, through } = Views::of(frame, camera.eye);
+    let Views { inside, place, through } = Views::of(frame, camera.eye);
+    // Terrain picks its detail from the stable center camera and its frusta.
+    let (lod_camera, lod_projections) = lod_view.map_or((&frame.camera, None), |(c, p, _, _)| (c, Some(p)));
+    let lod_projections_at = |place: Place| lod_projections.map(|main| place.view_projections(main));
+    // The environment depth is where the main frame's coordinates have it.
+    let environment_depth = place.room(environment_depth);
     // One shadow map, filled from this frame's own scene and lights.
     let shadow_of = |drawn: &Frame| shadow.filter(|_| std::ptr::eq(drawn, frame));
     // A non-sRGB surface stores the authored clear as-is (the epilogue encodes
@@ -455,7 +460,8 @@ are ignored — declare Frame.withWebPage on the main frame",
     // transparent view blends over one background and resets depth midway: no
     // openings there.
     if debug_render_mode != DebugRenderMode::Transparent {
-        let scene = |seen: &Frame, clipped: &Matrix4<f32>| {
+        let scene = |seen: &Frame, place: Place, clipped: &Matrix4<f32>| {
+            let lod_moved = lod_projections_at(place);
             if !std::ptr::eq(seen, frame) && seen.lights.iter().any(Light::casts_shadows) {
                 scene_context.warn_once(
                     "portal-shadows",
@@ -470,7 +476,7 @@ are ignored — declare Frame.withWebPage on the main frame",
                 scene_context,
                 &seen.scene,
                 &seen.lights,
-                camera,
+                &place.camera(camera),
                 frame_time.clone(),
                 debug_render_mode,
                 shadow_of(seen),
@@ -486,8 +492,8 @@ are ignored — declare Frame.withWebPage on the main frame",
                 None,
                 viewport.aspect(),
                 viewport.height as f32,
-                lod_view.map_or(&frame.camera, |(camera, _, _, _)| camera),
-                lod_view.map(|(_, projections, _, _)| projections),
+                &place.camera(lod_camera),
+                lod_moved.as_deref(),
                 lod_view.map(|(_, _, projection_scale, _)| projection_scale),
                 lod_view.map(|(_, _, _, viewport_height)| viewport_height),
                 Some(&main_projection),
@@ -502,8 +508,8 @@ are ignored — declare Frame.withWebPage on the main frame",
                 gl,
                 &Eye {
                     projection: &main_projection,
-                    view: &camera.view_matrix(),
-                    at: camera.eye.into(),
+                    camera,
+                    place,
                     background: &background_of,
                     scene: &scene,
                 },
@@ -519,7 +525,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         scene_context,
         &inside.scene,
         &inside.lights,
-        camera,
+        &place.camera(camera),
         frame_time.clone(),
         debug_render_mode,
         shadow_of(inside),
@@ -532,14 +538,14 @@ are ignored — declare Frame.withWebPage on the main frame",
         inside.fog_cull_distance(),
         inside.drawn_stand_in_room(scene_context.passthrough_composited()),
         inside.surface_grid.as_ref().zip(environment_depth),
-        inside.fused_room,
+        place.room(inside.fused_room),
         // Only over the real room: elsewhere a hole shows the clear, not it.
         environment_depth
             .filter(|_| inside.room_occlusion && inside.passthrough && scene_context.passthrough_composited()),
         viewport.aspect(),
         viewport.height as f32,
-        lod_view.map_or(&frame.camera, |(camera, _, _, _)| camera),
-        lod_view.map(|(_, projections, _, _)| projections),
+        &place.camera(lod_camera),
+        lod_projections_at(place).as_deref(),
         lod_view.map(|(_, _, projection_scale, _)| projection_scale),
         lod_view.map(|(_, _, _, viewport_height)| viewport_height),
         Some(&main_projection),
