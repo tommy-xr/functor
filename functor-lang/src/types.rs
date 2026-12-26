@@ -2771,8 +2771,8 @@ if this position is deliberately untyped"
                                 if matches!(&callee.kind, ExprKind::External(path) if builtin(path).is_none())
                                 {
                                     let message = format!(
-                                        "{}. Engine functions take every argument at once; to \
-supply the rest later, wrap the call in a lambda",
+                                        "{}. Engine functions take every argument at once: add \
+the rest, or wrap the call in a lambda to supply them later",
                                         self.under_applied(&info)
                                     );
                                     self.diag(expr.span, message);

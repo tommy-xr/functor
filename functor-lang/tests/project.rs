@@ -1448,14 +1448,16 @@ fn under_applied_host_function_is_a_check_error() {
     assert_eq!(
         diags[0].message,
         "`Widget.tint` is applied to 1 of 2 arguments here — missing `Widget.Handle`. \
-         Engine functions take every argument at once; to supply the rest later, \
-         wrap the call in a lambda"
+         Engine functions take every argument at once: add the rest, or wrap the \
+         call in a lambda to supply them later"
     );
     for (name, body) in [
         ("host-lambda", "let a = () => Widget.make() |> paint((w) => Widget.tint(0.5, w))"),
         ("host-pipe", "let a = () => Widget.make() |> Widget.tint(0.5)"),
         ("builtin", "let a = () => [1.0] |> ((f, xs: List<float>) => f(xs))(List.map((x) => x + 1.0))"),
         ("host-bare", "let a = () => Widget.make() |> paint(Widget.flip)"),
+        // The known gap: an alias checks clean and fails when it runs.
+        ("host-alias", "let tint = Widget.tint\nlet a = () => Widget.make() |> paint(tint(0.5))"),
     ] {
         let diags = check(name, body);
         assert!(diags.is_empty(), "{name} should check clean: {diags:?}");
