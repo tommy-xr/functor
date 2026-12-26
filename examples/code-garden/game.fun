@@ -30,14 +30,15 @@ type Part =
   | Right(parts: List<Part>)
   | Again(times: float, parts: List<Part>)
 
-// `place` is where it stands in the row, and `grown` how many stems tall it may
-// be so far. `lean` and `spread` (degrees) are springs: what the breeze and
-// `bend` pull on.
+// `parts` is the recipe spelled out, with how far each part has opened. `place`
+// is where it stands in the row. `lean` and `spread` (degrees) are springs: what
+// the breeze and `bend` pull on.
+type Growing = { part: Part, open: float }
 type Spring = { at: float, speed: float }
 type Plant = {
   recipe: List<Part>,
+  parts: List<Growing>,
   place: float,
-  grown: float,
   lean: Spring,
   spread: Spring,
 }
@@ -58,61 +59,75 @@ let floor = -8.2
 
 // Recipes
 
+// The most parts a list can spell out to, so a huge Again can't stall the game.
+let most = 60.0
+
 // The same recipe with every Again written out.
 let spelled = (parts: List<Part>): List<Part> =>
-  parts |> List.concatMap((part) =>
-    match part with
-    | Again(times, inner) =>
-      let once = spelled(inner) in
-      List.range(times) |> List.concatMap((_) => once)
-    | Left(inner) => [Left(spelled(inner))]
-    | Right(inner) => [Right(spelled(inner))]
-    | _ => [part])
+  parts
+    |> List.concatMap((part) =>
+      match part with
+      | Again(times, inner) =>
+        let once = spelled(inner) in
+        List.range(Math.min(times, most)) |> List.concatMap((_) => once)
+      | Left(inner) => [Left(spelled(inner))]
+      | Right(inner) => [Right(spelled(inner))]
+      | _ => [part])
+    |> List.take(most)
 
-// How much growth a part takes before the next one starts.
+// How far a part opens before the next one starts.
 let takes = (part: Part): float =>
   match part with
   | Stem => 1.0
   | Leaf => 0.2
   | _ => 0.0
 
-// How grown a plant still is once `was` has become `now`: it keeps what comes
-// before the first change.
-let kept = (was: List<Part>, now: List<Part>): float =>
-  let (total, _) =
-    List.zip(spelled(now), spelled(was))
+// How many items two lists share from the start.
+let shared = (xs, ys): float =>
+  let (count, _) =
+    List.zip(ys, xs)
       |> List.fold((soFar, pair) =>
-        let (sum, same) = soFar in
-        let (a, b) = pair in
-        if same && a == b then (sum + takes(a), true) else (sum, false), (0.0, true)) in
-  total
+        let (count, same) = soFar in
+        let (x, y) = pair in
+        if same && x == y then (count + 1.0, true) else (count, false), (0.0, true)) in
+  count
 
-let seed = (place: float, recipe: List<Part>): Plant => {
-  recipe: recipe, place: place, grown: 0.0,
-  lean: { at: 0.0, speed: 0.0 }, spread: { at: bend, speed: 0.0 },
-}
+// The plant with a new recipe: what comes before the first change stays as it
+// is, and the rest starts over.
+let regrown = (p: Plant, recipe: List<Part>): Plant =>
+  let parts = spelled(recipe) in
+  let same = shared(p.parts |> List.map((g: Growing) => g.part), parts) in
+  let fresh = parts |> List.drop(same) |> List.map((part): Growing => { part: part, open: 0.0 }) in
+  { p with recipe: recipe, parts: p.parts |> List.take(same) |> List.append(fresh) }
+
+let seed = (place: float, recipe: List<Part>): Plant =>
+  regrown({
+    recipe: [], parts: [], place: place,
+    lean: { at: 0.0, speed: 0.0 }, spread: { at: bend, speed: 0.0 },
+  }, recipe)
 
 let init: Model = {
   plants: garden |> List.indexedMap(seed),
   ripples: [], time: 0.0, sinceTouch: 10.0, aspect: 1.6,
 }
 
-// The plants for the lines as they are now. A line that only moved keeps its
-// plant, a changed one regrows from the change, and a new one is a seed.
+// The plants for the lines as they are now. The lines above and below an edit
+// keep their plants, and lines added between them are seeds.
 let tended = (plants: List<Plant>, lines: List<List<Part>>): List<Plant> =>
+  let was = recipes(plants) in
+  let before = List.length(was) in
+  let now = List.length(lines) in
+  let above = shared(was, lines) in
+  let below =
+    Math.min(Math.min(before, now) - above, shared(List.reverse(was), List.reverse(lines))) in
   lines |> List.indexedMap((i, recipe) =>
-    let here = plants |> List.nth(i) in
-    match here |> Option.filter((p: Plant) => p.recipe == recipe) with
-    | Option.Some(same) => same
-    | Option.None =>
-      match plants |> List.find((p: Plant) => p.recipe == recipe) with
-      | Option.Some(moved) => moved
-      | Option.None =>
-        match here with
-        | Option.Some(old) =>
-          if lines |> List.any((line) => line == old.recipe) then seed(i, recipe)
-          else { old with recipe: recipe, grown: Math.min(old.grown, kept(old.recipe, recipe)) }
-        | Option.None => seed(i, recipe))
+    let old =
+      if i >= now - below then plants |> List.nth(i - now + before)
+      else if i < before - below then plants |> List.nth(i)
+      else Option.None in
+    match old with
+    | Option.Some(p) => regrown(p, recipe)
+    | Option.None => seed(i, recipe))
 
 let recipes = (plants: List<Plant>): List<List<Part>> =>
   plants |> List.map((p: Plant) => p.recipe)
@@ -121,19 +136,23 @@ let pulled = (s: Spring, to: float, stiff: float, damp: float, dt: float): Sprin
   let speed = s.speed + ((to - s.at) * stiff - s.speed * damp) * dt in
   { at: s.at + speed * dt, speed: speed }
 
+// Each part opens once the one before it has opened far enough.
+let opened = (parts: List<Growing>, more: float): List<Growing> =>
+  let (_, all) =
+    parts |> List.fold((soFar, g: Growing) =>
+      let (ready, done) = soFar in
+      let next = if ready then { g with open: Math.max(0.0, g.open + more) } else g in
+      (g.open >= takes(g.part), done |> List.cons(next)), (true, [])) in
+  List.reverse(all)
+
 let rippleSpeed = 5.0
 
 let tick = (was: Model, dt: float, tts: float): Model =>
   let changed = recipes(was.plants) != garden in
   let plants = if changed then tended(was.plants, garden) else was.plants in
-  // An edit sends a ripple out from the plant it changed.
+  // An edit sends a ripple out from the first line it changed.
   let edits =
-    if not changed then []
-    else
-      List.range(List.length(garden))
-        |> List.filter((i) => List.nth(i, recipes(was.plants)) != List.nth(i, garden))
-        |> List.take(1.0)
-        |> List.map((i) => { from: i, reach: 0.0, push: 60.0 }) in
+    if changed then [{ from: shared(recipes(was.plants), garden), reach: 0.0, push: 60.0 }] else [] in
   let ripples =
     was.ripples |> List.append(edits)
       |> List.map((r: Ripple) => { r with reach: r.reach + rippleSpeed * dt })
@@ -157,7 +176,7 @@ let tick = (was: Model, dt: float, tts: float): Model =>
     {
       p with
         place: p.place + (i - p.place) * Math.min(1.0, dt * 5.0),
-        grown: p.grown + growth * dt,
+        parts: opened(p.parts, growth * dt),
         lean: pulled({ p.lean with speed: p.lean.speed + push }, 0.0, 40.0, 3.0, dt),
         spread: pulled(p.spread, to, 90.0, 11.0, dt)
     } in
@@ -175,6 +194,12 @@ let stepOf = (m: Model): float =>
 // Smaller where the row is tight, as on a phone.
 let sizeOf = (m: Model): float => Math.clamp(0.55, 1.0, stepOf(m) / 2.7)
 let middle = (m: Model): float => (List.length(m.plants) - 1.0) / 2.0
+// How much a plant shrinks to stay under the top of the window.
+let fit = (p: Plant): float =>
+  let tall =
+    p.parts |> List.filter((g: Growing) => g.part == Stem)
+      |> List.map((g: Growing) => stemLength * Math.smoothstep(0.0, 1.0, g.open)) |> List.sum in
+  Math.min(1.0, 15.5 / Math.max(1.0, tall))
 
 // A tap sends a breeze out from the finger.
 let tapped = (m: Model, x: float): Model =>
@@ -257,20 +282,29 @@ let shown = (open: float, picture: Sprite.t): Sprite.t =>
   if open <= 0.0 then Sprite.blank()
   else picture |> Sprite.scale(Math.smoothstep(0.0, 1.0, open) * (1.0 + 0.25 * Math.sin(Math.min(open, 1.0) * Math.pi)))
 
+// A branch's parts, once the branch itself has opened this far.
+let within = (parts: List<Part>, open: float): List<Growing> =>
+  let (_, all) =
+    parts |> List.fold((soFar, part) =>
+      let (left, done) = soFar in
+      (left - takes(part), done |> List.append([{ part: part, open: left }])), (open, [])) in
+  all
+
 // A branch to the right, a little smaller than what it grows from.
-let branch = (parts: List<Part>, grown: float, sway: float, spread: float): Sprite.t =>
-  picture(parts, grown, sway, spread)
+let branch = (parts: List<Part>, open: float, sway: float, spread: float): Sprite.t =>
+  picture(within(parts, open), sway, spread)
     |> Sprite.scale(0.84)
     |> Sprite.rotate(Angle.degrees(0.0 - spread))
 
-// Draws a recipe from the top down, each part carrying what grows above it.
+// Draws a plant from the top down, each part carrying what grows above it.
 // `sway` is how far each stem leans, in degrees.
-let picture = (parts: List<Part>, grown: float, sway: float, spread: float): Sprite.t =>
-  let (_, _, steps) =
-    parts |> List.fold((soFar, part) =>
-      let (start, side, all) = soFar in
-      (start + takes(part), (if part == Leaf then 0.0 - side else side),
-       all |> List.cons({ part: part, open: grown - start, side: side })), (0.0, 1.0, [])) in
+let picture = (parts: List<Growing>, sway: float, spread: float): Sprite.t =>
+  // Leaves take turns, right then left.
+  let (_, steps) =
+    parts |> List.fold((soFar, g: Growing) =>
+      let (side, all) = soFar in
+      (if g.part == Leaf then 0.0 - side else side,
+       all |> List.cons({ part: g.part, open: g.open, side: side })), (1.0, [])) in
   steps |> List.fold((above, step) =>
     if step.open <= 0.0 then above
     else
@@ -298,8 +332,8 @@ let picture = (parts: List<Part>, grown: float, sway: float, spread: float): Spr
     Sprite.blank())
 
 let noise = (n: float): float =>
-  let s = Math.sin(n * 12.9898 + 4.1) * 43758.5453 in
-  s - Math.floor(s)
+  let (value, _) = Random.step(Random.seed(n)) in
+  value
 
 // The sky, built once in thin strips one unit wide, to stretch.
 let strips = 40.0
@@ -369,8 +403,8 @@ let draw = (m: Model, tts: float): Frame.t =>
   let wide = wideOf(m) in
   let plant = (p: Plant): Sprite.t =>
     let breeze = wind * (1.6 * Math.sin(m.time * 1.1 - p.place * 0.8) + 0.7 * Math.sin(m.time * 2.3 + p.place)) in
-    picture(spelled(p.recipe), p.grown, breeze + p.lean.at, p.spread.at)
-      |> Sprite.scale(sizeOf(m))
+    picture(p.parts, breeze + p.lean.at, p.spread.at)
+      |> Sprite.scale(sizeOf(m) * fit(p))
       |> Sprite.move((p.place - middle(m)) * stepOf(m), floor) in
   Frame.create2D(Camera2D.create(wide, height),
     Sprite.group([
@@ -385,25 +419,35 @@ let draw = (m: Model, tts: float): Frame.t =>
 
 // Nothing in the garden bends out of shape or grows backwards.
 let invariant = (m: Model): bool =>
-  m.plants |> List.all((p: Plant) => p.grown >= 0.0 && Math.abs(p.lean.at) < 60.0)
+  m.plants |> List.all((p: Plant) =>
+    Math.abs(p.lean.at) < 60.0 && (p.parts |> List.all((g: Growing) => g.open >= 0.0)))
 
 expect spelled([Again(2.0, [Stem, Leaf]), Bud]) == [Stem, Leaf, Stem, Leaf, Bud]
 expect spelled([Left([Again(2.0, [Stem])])]) == [Left([Stem, Stem])]
+expect List.length(spelled([Again(9999.0, [Again(9999.0, [Stem])])])) == most
 
-// A plant keeps what comes before the change, and regrows the rest.
-expect kept([Stem, Stem, Bud], [Stem, Stem, Flower(Pink)]) == 2.0
-expect kept([Stem, Left([Leaf]), Stem], [Stem, Left([Bud]), Stem]) == 1.0
-expect kept([Stem, Stem], [Leaf, Stem, Stem]) == 0.0
+// One plant per line, with every part open `open`, then the lines change. What's
+// left is how open the parts are.
+let edited = (was: List<List<Part>>, now: List<List<Part>>): List<List<float>> =>
+  let full = was |> List.indexedMap((i, recipe) =>
+    let p = seed(i, recipe) in
+    { p with parts: p.parts |> List.map((g: Growing) => { g with open: 9.0 }) }) in
+  tended(full, now)
+    |> List.map((p: Plant) => p.parts |> List.map((g: Growing) => g.open))
 
-let grownTo = (g: float, i: float, recipe: List<Part>): Plant => { seed(i, recipe) with grown: g }
-let pair = [grownTo(5.0, 0.0, [Stem, Bud]), grownTo(6.0, 1.0, [Stem, Stem, Bud])]
-let heights = (plants: List<Plant>): List<float> => plants |> List.map((p: Plant) => p.grown)
-// Changing one line leaves the other alone.
-expect heights(tended(pair, [[Stem, Bud], [Stem, Stem, Flower(Gold)]])) == [5.0, 2.0]
-// A new line is a seed, and the ones it pushes along keep growing.
-expect heights(tended(pair, [[Leaf], [Stem, Bud], [Stem, Stem, Bud]])) == [0.0, 5.0, 6.0]
-// So do the ones left when a line goes.
-expect heights(tended(pair, [[Stem, Stem, Bud]])) == [6.0]
+// A plant keeps what comes before the change, branches and all, and its
+// neighbours are left alone.
+expect edited([[Stem, Left([Bud]), Bud], [Stem]], [[Stem, Left([Bud]), Flower(Pink)], [Stem]])
+  == [[9.0, 9.0, 0.0], [9.0]]
+expect edited([[Stem, Stem]], [[Leaf, Stem, Stem]]) == [[0.0, 0.0, 0.0]]
+// A new line is a seed, also when it's a copy.
+expect edited([[Stem], [Bud]], [[Stem], [Leaf], [Bud]]) == [[9.0], [0.0], [9.0]]
+expect edited([[Stem], [Bud]], [[Stem], [Stem], [Bud]]) == [[9.0], [0.0], [9.0]]
+// Changing one of two copies leaves the other.
+expect edited([[Stem, Bud], [Stem, Bud]], [[Stem, Bud], [Stem, Leaf]]) == [[9.0, 9.0], [9.0, 0.0]]
+// The lines left when one goes keep their plants.
+expect edited([[Stem], [Leaf], [Bud, Bud]], [[Stem], [Bud, Bud]]) == [[9.0], [9.0, 9.0]]
+expect edited([[Stem]], []) == []
 
 let after = (seconds: float, m: Model): Model =>
   List.range(seconds * 60.0) |> List.fold((g, _) => tick(g, 1.0 / 60.0, 0.0), m)
