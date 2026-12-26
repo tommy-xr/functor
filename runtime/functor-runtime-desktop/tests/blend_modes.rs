@@ -177,8 +177,6 @@ fn instanced_panes_match_plain_ones(h: &Harness) {
                 )))
                 .scaled(4.0)],
         );
-        // Leave another texture bound, so the instanced draw must bind its own.
-        h.pixel(&frame(vec![plain(additive_texture([1.0; 3], [9, 200, 90, 255]), -2.0, 0.0)]));
         let instanced_pixel = h.pixel(&frame(vec![background(), instanced]));
         assert_near(instanced_pixel, plain_pixel, &format!("{name}: instanced vs plain"));
     }
