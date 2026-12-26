@@ -25,11 +25,8 @@ pub struct AssetProgress {
 
 #[derive(Default)]
 struct ProgressState {
-    /// Every path a load was ever started for (`total`), and which load: a
-    /// forgotten path requested again is a new one.
-    started: HashMap<String, u64>,
-    /// Counts loads started, to tell them apart.
-    starts: u64,
+    /// Every path a load was ever started for (`total`).
+    started: HashSet<String>,
     /// Paths whose bytes loaded AND decoded (`loaded`).
     loaded: HashSet<String>,
     /// Byte-load failures, keyed by path (BTreeMap for stable order).
@@ -132,7 +129,7 @@ impl AssetCache {
                 || state.failed.contains_key(path)
                 || state.idle.contains(path)
         };
-        state.started.keys().all(settled).then_some(state.revision)
+        state.started.iter().all(settled).then_some(state.revision)
     }
 
     /// Every asset path with loaded bytes — the set the asset hot-reload
@@ -213,7 +210,7 @@ impl AssetCache {
     pub(crate) fn forget_unloaded_remote(&self) -> Vec<String> {
         let unloaded: Vec<String> = {
             let progress = self.progress.lock().unwrap();
-            let remote = progress.started.keys().filter(|path| crate::io::is_remote_path(path));
+            let remote = progress.started.iter().filter(|path| crate::io::is_remote_path(path));
             remote.filter(|path| !progress.loaded.contains(*path)).cloned().collect()
         };
         for path in &unloaded {
@@ -309,7 +306,7 @@ impl AssetCache {
     /// fires.
     pub fn is_unsettled(&self, path: &str) -> bool {
         let progress = self.progress.lock().unwrap();
-        progress.started.contains_key(path)
+        progress.started.contains(path)
             && !progress.loaded.contains(path)
             && !progress.failed.contains_key(path)
     }
@@ -330,7 +327,7 @@ impl AssetCache {
         let bytes_cache = self.bytes_cache.clone();
 
         let self_arc = Arc::clone(self);
-        let load = self.start_progress(asset_path);
+        self.start_progress(asset_path);
 
         // Check cache
         if let Some(cached_bytes) = self.bytes_cache.lock().unwrap().get(&asset_path_owned) {
@@ -345,7 +342,7 @@ impl AssetCache {
             let future = async move {
                 // Pushed projects (`functor run vr`) pre-seed this cache: resolve a .gltf's files here too.
                 let bytes = super::gltf_externals::embed_externals(&asset_path_owned, bytes).await;
-                decode(decoder, self_arc, asset_path_owned, load, bytes).await
+                decode(decoder, self_arc, asset_path_owned, bytes).await
             };
             let handle = Arc::new(AssetHandle::new(future, Arc::new(default_asset)));
             // Cache the handle like the cold path below does — without this,
@@ -367,7 +364,7 @@ impl AssetCache {
             let bytes = match load_bytes_async2(asset_path_owned.clone()).await {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    self_arc.count_settled(&asset_path_owned, load, Some(&e));
+                    self_arc.count_decoded(&asset_path_owned, Some(&e));
                     return Err(e);
                 }
             };
@@ -388,7 +385,7 @@ impl AssetCache {
             // .gltf bytes stay in `bytes_cache` (and so in the hot-reload watch set) either way.
             let bytes = super::gltf_externals::embed_externals(&asset_path_owned, bytes).await;
 
-            decode(pipeline.decoder(), self_arc, asset_path_owned, load, bytes).await
+            decode(pipeline.decoder(), self_arc, asset_path_owned, bytes).await
         };
 
         let handle = Arc::new(AssetHandle::new(bytes_future, Arc::new(default_asset)));
@@ -399,27 +396,20 @@ impl AssetCache {
 
 impl AssetCache {
     /// Note a load of `path` starting: counted in `progress()` from now, and
-    /// in flight for [`AssetCache::settled_revision`] until it settles. Which
-    /// load this is, for [`AssetCache::count_settled`].
-    fn start_progress(&self, path: &str) -> u64 {
+    /// in flight for [`AssetCache::settled_revision`] until it settles.
+    fn start_progress(&self, path: &str) {
         let mut progress = self.progress.lock().unwrap();
         progress.idle.remove(path);
-        if let Some(load) = progress.started.get(path) {
-            return *load;
+        if progress.started.insert(path.to_string()) {
+            progress.revision += 1;
         }
-        progress.starts += 1;
-        progress.revision += 1;
-        let load = progress.starts;
-        progress.started.insert(path.to_string(), load);
-        load
     }
 
-    /// Count `path`'s `load` as loaded, or failed with `error`. Not a load
-    /// forgotten meanwhile: it would count past the total, or settle the one
-    /// that replaced it.
-    fn count_settled(&self, path: &str, load: u64, error: Option<&String>) {
+    /// Count `path`'s finished load as loaded, or failed with `error`.
+    /// Not a path forgotten meanwhile: it would count past the total.
+    fn count_decoded(&self, path: &str, error: Option<&String>) {
         let mut progress = self.progress.lock().unwrap();
-        if progress.started.get(path) != Some(&load) {
+        if !progress.started.contains(path) {
             return;
         }
         match error {
@@ -438,12 +428,11 @@ async fn decode<T: Send + 'static>(
     pipeline: Arc<dyn AssetPipeline<T>>,
     cache: Arc<AssetCache>,
     path: String,
-    load: u64,
     bytes: Vec<u8>,
 ) -> Result<Arc<T>, String> {
     if !cache.background || cfg!(target_arch = "wasm32") {
         let decoded = pipeline.process(bytes, &cache, AssetPipelineContext {});
-        cache.count_settled(&path, load, None);
+        cache.count_decoded(&path, None);
         return Ok(Arc::new(decoded));
     }
     let (done, decoded) = futures::channel::oneshot::channel();
@@ -457,14 +446,14 @@ async fn decode<T: Send + 'static>(
         // or a pass drawing the fallback would be retained as settled.
         let error = decoded.as_ref().err().cloned();
         let _ = done.send(decoded);
-        cache.count_settled(&path, load, error.as_ref());
+        cache.count_decoded(&path, error.as_ref());
     });
     match decoded.await {
         Ok(decoded) => decoded.map(Arc::new),
         // Never run: no decode worker could start.
         Err(_) => {
             let error = "no asset decode thread could start".to_string();
-            counting.count_settled(&counted, load, Some(&error));
+            counting.count_decoded(&counted, Some(&error));
             Err(error)
         }
     }
@@ -837,7 +826,7 @@ mod tests {
             Arc::new(AssetHandle::new(std::future::pending::<Result<Arc<usize>, String>>(), Arc::new(0))),
         );
         cache.load_asset_with_pipeline(pipeline.clone(), v3);
-        cache.progress.lock().unwrap().started.insert(v3.to_string(), 0);
+        cache.progress.lock().unwrap().started.insert(v3.to_string());
         // The game switches to v2: v1 goes once it has gone unrequested.
         let mut released = Vec::new();
         for _ in 0..=SUPERSEDED_AFTER_SWEEPS {
@@ -904,31 +893,13 @@ mod tests {
         assert!(!cache.exists("loaded.png"));
     }
 
-    /// A decode still running when its URL is forgotten doesn't settle the
-    /// load that replaced it.
-    #[test]
-    fn a_forgotten_load_settles_nothing() {
-        let cache = AssetCache::new();
-        let url = "https://host/a.glb?v=1";
-        cache.note_request(url);
-        let old = cache.start_progress(url);
-        assert_eq!(cache.forget_unloaded_remote(), [url]);
-        assert!(cache.progress.lock().unwrap().versions.is_empty());
-        let new = cache.start_progress(url);
-        cache.count_settled(url, old, None);
-        assert_eq!(cache.progress().loaded, 0);
-        cache.count_settled(url, new, None);
-        assert_eq!(cache.progress().loaded, 1);
-        assert!(cache.forget_unloaded_remote().is_empty());
-    }
-
     #[test]
     fn settled_revision_moves_with_every_load_and_eviction() {
         let cache = AssetCache::new();
         let start = cache.settled_revision().expect("nothing loading");
-        let load = cache.start_progress("a.png");
+        cache.start_progress("a.png");
         assert_eq!(cache.settled_revision(), None, "a started load is unsettled");
-        cache.count_settled("a.png", load, None);
+        cache.count_decoded("a.png", None);
         let loaded = cache.settled_revision().expect("settled");
         assert_ne!(loaded, start);
         // Eviction moves the revision; an evicted path no one requests again
@@ -940,7 +911,7 @@ mod tests {
         assert!(evicted > loaded);
         cache.start_progress("a.png");
         assert_eq!(cache.settled_revision(), None, "re-requested: loading");
-        cache.count_settled("a.png", load, None);
+        cache.count_decoded("a.png", None);
         let reloaded = cache.settled_revision().unwrap();
         assert!(reloaded > evicted);
         // Likewise new uploaded bytes no one draws.
@@ -955,7 +926,7 @@ mod tests {
         cache.replace_uploaded("delete.png", vec![2]);
         {
             let mut progress = cache.progress.lock().unwrap();
-            progress.started.insert("delete.png".to_string(), 0);
+            progress.started.insert("delete.png".to_string());
             progress.loaded.insert("delete.png".to_string());
         }
 
