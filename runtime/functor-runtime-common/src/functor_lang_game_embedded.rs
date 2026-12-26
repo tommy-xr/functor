@@ -3948,6 +3948,31 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         }
     }
 
+    /// A response whose `update` raises arrives between steps: it fails the
+    /// next step, though that step's `tick` is healthy, and no other.
+    #[test]
+    fn a_failing_arrival_is_the_next_steps() {
+        let _net = crate::net::OUTBOUND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = crate::net::drain_commands();
+        let source = HTTP_GAME.replace("got: model.got + 1.0", "got: model.gone");
+        let mut game =
+            FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
+                .expect("loads");
+        let failing = |game: &FunctorLangEmbeddedGame| game.step_errors().unwrap().failing();
+        let token = request(&mut game, 0);
+        assert!(!failing(&game));
+        game.net_push_http_response(token, 200, String::new());
+        assert!(failing(&game), "at once");
+        for (frame, expected) in [(2, true), (3, false)] {
+            game.tick(frame_time(frame as f32 / 60.0, 1.0 / 60.0));
+            assert_eq!(failing(&game), expected, "step {frame}");
+        }
+        for (target, expected) in [(1, true), (0, false), (2, false)] {
+            game.seek_scene_to(target).expect("seeks");
+            assert_eq!(failing(&game), expected, "scene frame {target}");
+        }
+    }
+
     /// A response arriving while scrubbed parks; resuming delivers it if its
     /// request survives the branch, and drops a request the branch cut.
     #[test]

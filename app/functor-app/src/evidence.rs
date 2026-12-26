@@ -544,6 +544,57 @@ mod tests {
         assert!(compare(side("a", None), side("b", None)).is_err());
     }
 
+    /// Replayed for real: a change that fixes a failing `draw` is shown, its
+    /// error card before; one that breaks it is withheld.
+    #[tokio::test]
+    #[ignore = "needs a GL display, and a built `functor` in FUNCTOR_BIN"]
+    async fn a_fix_is_shown_and_a_break_is_withheld() {
+        const GOOD: &str = "let init = { n: 0.0 }
+let tick = (model, dt: float, tts: float) => { n: model.n + dt }
+let draw = (model, tts: float) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 3.0, -6.0 - model.n), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+";
+        let bad = GOOD.replace("Scene.cube()", "if model.n > 0.1 then model.gone else Scene.cube()");
+        let functor = PathBuf::from(std::env::var_os("FUNCTOR_BIN").expect("FUNCTOR_BIN"));
+        for (old, new) in [(bad.as_str(), GOOD), (GOOD, bad.as_str())] {
+            let config = r#"{"language":"functor-lang","entry":"game.fun"}"#;
+            let repo = crate::changes::tests::Repo::new(&[("a/functor.json", config), ("a/game.fun", old)]);
+            let git = Arc::new(Git::open(&repo.root, &repo.home).unwrap());
+            let baseline = git.snapshot().await.unwrap();
+            let dir = repo.root.join("a");
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let url = format!("http://127.0.0.1:{port}");
+            let mut played = tokio::process::Command::new(&functor)
+                .arg("-d")
+                .arg(&dir)
+                .args(["run", "native", "--hidden", "--debug-port", &port.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            while !poll_state(&url).await.is_ok_and(|state| state.frame > 30) {
+                tokio::time::sleep(POLL).await;
+            }
+            request(&url, "POST", "/time", &[], r#"{"type":"set","tts":1}"#).await.unwrap();
+            let kept = crate::store::moment_file(&repo.home, &dir, 1);
+            let moment = take_moment(&url, None, &kept).await;
+            assert!(matches!(moment, Moment::Taken { .. }), "{moment:?}");
+            played.kill().await.unwrap();
+            repo.write("a/game.fun", new);
+            let tree = git.snapshot().await.unwrap();
+            let project = "a".to_string();
+            let job = Job { task: 1, git, dir, project, baseline, tree, surface: None };
+            let taken = pair(&job, &functor, &repo.home).await;
+            if new == GOOD {
+                assert!(taken.unwrap().is_some(), "a fix is shown");
+            } else {
+                let reason = taken.unwrap_err();
+                assert!(reason.starts_with("the new code fails at that moment: draw at "), "{reason}");
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_failing_games_capture_keeps_its_error() {
