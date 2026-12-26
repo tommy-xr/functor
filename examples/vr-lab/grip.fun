@@ -108,6 +108,14 @@ let gapUnder = (limit: float, solids: List<Solid>, a: Input.point3, b: Input.poi
 /// A capsule's gap (`gapUnder`), up to 1 m.
 let gapOf = (solids: List<Solid>, a: Input.point3, b: Input.point3, radius: float): float => gapUnder(1.0, solids, a, b, radius)
 
+// The nearest point near one end of the axis, either end: a ball 5 cm off it, a
+// fifth of the way along. A `limit` just over the gap still finds it.
+expect (
+  let ball = [solid(Hold.p(0.02, 0.05, 0.0), Sphere(0.01))] in
+  let (a, b) = (Hold.zero, Point.v3(0.1, 0.0, 0.0)) in
+  [(a, b), (b, a)] |> List.all((e) => let (p, q) = e in Math.abs(gapUnder(0.031, ball, p, q, 0.01) - 0.03) < 0.0001 && gapUnder(0.029, ball, p, q, 0.01) == 0.029)
+)
+
 /// A solid moved by `by`.
 let shift = (by: Input.point3, s: Solid): Solid => { s with at: Hold.at(Point.add(s.at.position, by), s.at.orientation) }
 
@@ -273,9 +281,9 @@ let close = (solids: List<Solid>, side: Hold.Side, d: float, opposition: float, 
 // holds at every turn: hyperextended, a third of a fist's flexion.
 let thumbOpen = 0.0 - 0.35
 
-// The thumb's turns tried: at rest to opposed. With its palm on an item (the
-// ball, the brick) it has nothing to oppose round, and any of those can sink
-// it in: abducted ones too (`Hand.Thumb`).
+// The thumb's turns tried: at rest to opposed. With the palm on an item (the
+// ball, the brick) those can sink the thumb in, and it has nothing to oppose
+// round, so abducted turns (`Hand.Thumb`) are tried too.
 let opposed = [0.0, 0.25, 0.5, 0.75, 1.0]
 let turnsFor = (i: Intent): List<float> =>
   match i with
@@ -876,6 +884,8 @@ let fitHolds = (name: string, known: List<float>, pinch: float, palmIn: float): 
       && (Fitted.all |> List.find((np) => let (n, _) = np in n == name) |> Option.map((np) => let (_, f) = np in poseNear(f, adopted(it, r))) |> Option.defaultValue(false)))
     |> Option.defaultValue(false)
 expect fitHolds("ball", [], 0.003, 0.0)
+// The ball's thenar is out of it too.
+expect fitNamed("ball") |> Option.map((itf) => let (it, f) = itf in (measure(Hold.Right, held(Hold.Right, it), f.pose)).thenar >= 0.0) |> Option.defaultValue(false)
 // Missed, deferred: the shell's pinch point sits 5.5 mm off the line between
 // the pads, and its index pad 5.4 mm off it (a proximal bone touches first);
 // level and centred, the shotgun grip's palm sits 4.2 mm in it and its index
@@ -887,7 +897,7 @@ expect fitHolds("pistol grip", [], 0.003, 0.0)
 expect fitHolds("pistol slide", [], 0.003, 0.0)
 expect fitHolds("rifle grip", [], 0.003, 0.0)
 expect fitHolds("rifle foregrip", [], 0.003, 0.0)
-expect fitHolds("shotgun grip", [0.0, 1.0], 0.003, 0.0045)
+expect fitHolds("shotgun grip", [1.0], 0.003, 0.0045)
 expect fitHolds("shotgun fore-end", [], 0.003, 0.0)
 expect fitHolds("pistol mag", [], 0.003, 0.0)
 expect fitHolds("rifle mag", [], 0.003, 0.0)
