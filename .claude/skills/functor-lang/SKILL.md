@@ -910,6 +910,10 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   builtin/prelude function therefore takes its "subject" (list, scene) LAST.
   Because `|>` is syntax, `x |> f(a)` lowers directly to the saturated `f(a, x)`
   (never a partial `f(a)`), so scene/list pipes allocate nothing.
+- **Engine functions don't curry** (yours and builtins do): `Scene.lit(red)`
+  outside a pipe is a check error. To pass one along with an argument filled
+  in, use a lambda: `paint((s) => Scene.lit(red, s))`. Check sees only direct
+  calls: `let lit = Scene.lit` then `lit(red)` still fails when it runs.
 - **`:=` not `<-`** — `<-` is reserved for future do-block binds. Writing
   `acc <- acc + 1.0;` is a parse error naming `:=` (it would otherwise lex as
   the comparison `acc < (-acc + 1.0)`). Assignment must be followed by `;`
@@ -983,7 +987,7 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   (mismatch = non-match, like ctors).
   Pattern vars are immutable bindings; lambdas may capture them. First
   matching arm wins; no arm matching is a spanned runtime error.
-- **Constructors apply FULLY — functions curry, constructors don't.** Calling
+- **Constructors apply FULLY — your functions curry, constructors don't.** Calling
   one with the wrong argument count is an immediate error at the call site,
   under- and over-application alike (`` `Rect` takes 2 argument(s), got 1 —
   constructors apply fully ``): at `check` time, and at run time for the
@@ -996,7 +1000,7 @@ let ordered = 4px < 16px            // …and >, <=, >=, ==, != (all derived)
   `List.map(Option.Some, xs)`, `Utils.Circle` from a sibling module), and it
   rebinds across a hot reload like any stored value. Nullary constructors are
   unaffected (they take no parens at all — `Point`, never `Point()`).
-  ⚠️ The two phases see different things, and that is **the one place a clean
+  ⚠️ The two phases see different things, and that is **a place a clean
   `check` still fails at run time**: `check` reads CALL SYNTAX (the callee's
   declared arity), while the interpreter refuses the constructor VALUE. So an
   aliased ctor — `let make = Rect` then `make(1.0)`, or one handed to a

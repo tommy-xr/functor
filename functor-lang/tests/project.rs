@@ -1428,6 +1428,42 @@ fn interface_member_lowers_to_external() {
     assert_eq!(number(&value), 42.0);
 }
 
+/// A host function called with too few arguments is a check error, even where
+/// a function is wanted: the host only sees the short call when it runs.
+#[test]
+fn under_applied_host_function_is_a_check_error() {
+    let funi = (
+        "widget.funi",
+        "type Handle\n\
+         let make : () => Handle\n\
+         let tint : (float, Handle) => Handle\n\
+         let flip : (Handle) => Handle",
+    );
+    let check = |name, body: &str| {
+        let game = format!("let paint = (f, w: Widget.Handle): Widget.Handle => f(w)\n{body}");
+        load(name, &[("game.fun", &game), funi]).check()
+    };
+    let diags = check("host-short", "let a = () => Widget.make() |> paint(Widget.tint(0.5))");
+    assert_eq!(diags.len(), 1, "one diagnostic: {diags:?}");
+    assert_eq!(
+        diags[0].message,
+        "`Widget.tint` is applied to 1 of 2 arguments here — missing `Widget.Handle`. \
+         Engine functions take every argument at once: add the rest, or wrap the \
+         call in a lambda to supply them later"
+    );
+    for (name, body) in [
+        ("host-lambda", "let a = () => Widget.make() |> paint((w) => Widget.tint(0.5, w))"),
+        ("host-pipe", "let a = () => Widget.make() |> Widget.tint(0.5)"),
+        ("builtin", "let a = () => [1.0] |> ((f, xs: List<float>) => f(xs))(List.map((x) => x + 1.0))"),
+        ("host-bare", "let a = () => Widget.make() |> paint(Widget.flip)"),
+        // The known gap: an alias checks clean and fails when it runs.
+        ("host-alias", "let tint = Widget.tint\nlet a = () => Widget.make() |> paint(tint(0.5))"),
+    ] {
+        let diags = check(name, body);
+        assert!(diags.is_empty(), "{name} should check clean: {diags:?}");
+    }
+}
+
 /// Injected prelude interface modules (funi 2e) give the checker real types
 /// for host externals — exempt from the protected-namespace check, since they
 /// OWN those namespaces. `Scene.*` types against the injected `Scene` module.
