@@ -130,7 +130,7 @@ try {
   // A section stops at its first subsection, so a parent must say where it
   // continues rather than reading like the end of the topic.
   const modules = await rpc.call("language_guide", { section: "modules-multi-file-projects" });
-  check(/Continues in: interface-files/.test(modules), "a parent section points at its subsections");
+  check(/Continues in: .*interface-files/.test(modules), "a parent section points at its subsections");
 
   let badSection = null;
   try {
@@ -326,7 +326,7 @@ try {
   }
   const afterBaselineRestore = await rpc.call("get_state", { session });
   check(
-    /code-touched key and mouse-button levels were restored/.test(baselineRestoreFailure ?? "") &&
+    /code-touched key, mouse-button, and touch levels were restored/.test(baselineRestoreFailure ?? "") &&
       afterBaselineRestore.input?.held_keys?.includes("W") &&
       afterBaselineRestore.input?.held_keys?.includes("Num1"),
     "cleanup restored pre-existing held letter and digit keys after failed code released them",
@@ -346,7 +346,7 @@ try {
   }
   const afterOwnedInputFailure = await rpc.call("get_state", { session });
   check(
-    /code-touched key and mouse-button levels were restored/.test(ownedInputFailure ?? "") &&
+    /code-touched key, mouse-button, and touch levels were restored/.test(ownedInputFailure ?? "") &&
       afterOwnedInputFailure.input?.held_keys?.includes("W") &&
       !afterOwnedInputFailure.input?.held_keys?.includes("Space"),
     "cleanup released the failed code's Space edge without releasing pre-existing W",
@@ -356,7 +356,7 @@ try {
     session,
     code: `async (game) => {
       try {
-        await game.keyDown("Shift");
+        await game.keyDown("NotAKey");
       } catch (error) {
         return { caught: String(error).includes("unknown key") };
       }
@@ -393,7 +393,7 @@ try {
   const afterTimeout = await rpc.call("get_state", { session });
   check(
     /exceeded its 250ms wall-clock timeout/.test(timeoutFailure ?? "") &&
-      /code-touched key and mouse-button levels were restored/.test(timeoutFailure ?? ""),
+      /code-touched key, mouse-button, and touch levels were restored/.test(timeoutFailure ?? ""),
     "a hung function is killed at its requested wall-clock timeout and reports cleanup",
   );
   check(
@@ -656,7 +656,7 @@ let draw = (m: Model, tts) =>
   const afterAttachedStop = await rpc.call("get_state", { session: gatedSession });
   check(
     /queued steps were cancelled/.test(attachedOutcome.error ?? "") &&
-      /code-touched key and mouse-button levels were restored/.test(attachedOutcome.error ?? ""),
+      /code-touched key, mouse-button, and touch levels were restored/.test(attachedOutcome.error ?? ""),
     "the interrupted code reported both clock and input cleanup",
   );
   check(/detached/.test(attachedStop), "the attached id detached after cleanup");

@@ -82,6 +82,13 @@ jobs:
       - name: Build functor CLI
         run: cargo build --bin functor
 
+      # `functor mcp` driven over raw JSON-RPC: every tool, then multiplayer.
+      - name: Run MCP e2e
+        run: node e2e/mcp-server.mjs
+
+      - name: Run MCP multiplayer e2e
+        run: node e2e/mcp-step-all.mjs
+
       - name: Install SDK dependencies
         run: npm install
         working-directory: tools/functor-sdk
