@@ -687,7 +687,7 @@ its launch config)"
             Err(err) => {
                 reporter.record_error(names.settings, &err);
                 let message = reporter.render_frame_error(names.settings, &err);
-                reporter.report_keyed("settings", message);
+                reporter.log_gated("settings", &message);
             }
         }
     }
@@ -1329,7 +1329,7 @@ impl Reporter {
     /// `ui`, `soundScape`), so its error is that step's.
     pub fn draw_error(&mut self, stage: &str, err: &RunError) {
         let at = self.record_error(stage, err);
-        self.log_repeating(frame_error_line(stage, &at, &err.message));
+        self.log_error(stage, &at, &err.message);
     }
 
     /// [`Self::frame_error`] for an error raised between steps:
@@ -1337,7 +1337,7 @@ impl Reporter {
     pub fn input_error(&mut self, stage: &str, err: &RunError) {
         let at = self.source.position(err.span);
         self.errors.record_between(stage, &at, &err.message);
-        self.log_repeating(frame_error_line(stage, &at, &err.message));
+        self.log_error(stage, &at, &err.message);
     }
 
     /// Record + report a hook read on demand that failed (`pointingAt`), at
@@ -1347,7 +1347,7 @@ impl Reporter {
     pub fn aside_error(&mut self, stage: &str, span: Option<Span>, message: &str, frame: u64) {
         let at = span.map(|span| self.source.position(span)).unwrap_or_default();
         self.errors.record_aside(stage, &at, message, frame);
-        self.log_repeating(frame_error_line(stage, &at, message));
+        self.log_error(stage, &at, message);
     }
 
     /// Record + report an effect drain's report (an effect-result `update` or
@@ -1373,12 +1373,27 @@ impl Reporter {
         line
     }
 
+    /// Log an error through the rate-limiting gate, which knows it by its
+    /// place: the message can name values that change each frame.
+    fn log_error(&mut self, stage: &str, at: &str, message: &str) {
+        let line = frame_error_line(stage, at, message);
+        let key = if at.is_empty() { line.clone() } else { frame_error_line(stage, at, "") };
+        self.log_gated(&key, &line);
+        self.last_error = Some(line);
+    }
+
     /// Emit `line` through the rate-limiting gate.
     fn log_repeating(&mut self, line: String) {
-        if let Some(out) = self.gate.admit(&line, crate::functor_lang_prelude::now_ms()) {
+        self.log_gated(&line, &line);
+        self.last_error = Some(line);
+    }
+
+    /// Emit `line` through the gate as a repeat of `key`'s, leaving
+    /// [`Self::report_once`]'s slot alone.
+    fn log_gated(&mut self, key: &str, line: &str) {
+        if let Some(out) = self.gate.admit(key, line, crate::functor_lang_prelude::now_ms()) {
             (self.emit)(&out);
         }
-        self.last_error = Some(line);
     }
 
     /// Record a per-frame `RunError` in [`Self::errors`] without logging it,
@@ -2740,12 +2755,12 @@ to receive their messages; dropping them",
             return self.absorb_advance(advanced);
         }
         // Degraded: keep the previous frame's declaration and keep stepping.
-        // Reported on its OWN dedupe channel — `report_once` is a single slot,
-        // and this message co-occurs with the command warnings a broken hook
-        // provokes, which would make the pair alternate every frame.
-        self.reporter.report_keyed(
+        // Gated by the hook, not the message, which can name values that change
+        // each frame. `report_once` is a single slot, and the command warnings
+        // a broken hook provokes would alternate with this.
+        self.reporter.log_gated(
             "physics-hook",
-            format!(
+            &format!(
                 "{} — keeping the previous frame's declared world and stepping it. \
 The `physics` hook is a pure DECLARATION; physics reads inside it answer with the \
 LAST stepped world, so a read of a tag this hook has never declared still raises.",
@@ -6428,6 +6443,32 @@ let ui = (model) =>
                 _ => panic!("no number field `{name}` in {model}"),
             },
             other => panic!("not a record: {other}"),
+        }
+    }
+
+    /// A broken contract names its values: a hook that fails with new ones
+    /// each frame still logs once.
+    #[test]
+    fn a_contract_broken_with_new_values_each_frame_logs_once() {
+        for hook in ["tick", "physics"] {
+            let physics = if hook == "physics" { "check(m.n)" } else { "m" };
+            let tick = if hook == "tick" { "check(m.n + tts)" } else { "m.n + 1.0" };
+            let mut h = PhysicsHarness::new(&format!(
+                "let check = (x: float): float requires x < 0.0 => x\n\
+                 let init = {{ n: 0.0 }}\n\
+                 let tick = (m, dt, tts) => {{ n: {tick} }}\n\
+                 let physics = (m) => let ignored = {physics} in\n\
+                 \x20 Physics.scene(Vec3.make(0.0, 0.0, 0.0), [])\n\
+                 let draw = (m, tts) => m\n"
+            ));
+            for _ in 0..5 {
+                h.frame();
+            }
+            let reports = PhysicsHarness::reports();
+            assert_eq!(reports.len(), 1, "{hook}: {reports:?}");
+            assert!(reports[0].contains("contract of `check` failed"), "{reports:?}");
+            let errors = h.reporter.errors().state();
+            assert_eq!((errors.last.len(), errors.last[0].count), (1, 5), "{hook}: {errors:?}");
         }
     }
 

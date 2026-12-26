@@ -423,6 +423,17 @@ fn a_built_value_holds_only_its_results_code() {
 /// Code that only runs while a value is built, or that a value holds but no
 /// one calls, isn't charged where the value is used.
 #[test]
+fn an_ensures_that_calls_its_result_runs_the_returned_code() {
+    let errors = phase(
+        "let probe = () ensures result() => () => File.exists(\"map.txt\")\n\
+         let kept = () ensures true => () => File.exists(\"map.txt\")\n\
+         let tick = (m, dt, tts) => let ignored = probe() in let unused = kept() in m\n",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("tick → probe → File.exists"), "{errors:?}");
+}
+
+#[test]
 fn reads_that_cannot_run_are_not_errors() {
     let errors = phase(
         "type Viewer = { tick: (float) => float, size: float, present: bool }\n\

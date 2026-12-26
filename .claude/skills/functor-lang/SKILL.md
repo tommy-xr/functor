@@ -730,7 +730,8 @@ let withdraw = (acct: Account, amt: float): Account
   `(model, effect)` tuple included). Every clause must check as `bool`.
 - A false clause is a runtime ERROR at the clause, so a game, `expect`, `expect
   forall` and `test --play` treat it like any other. In a `forall` it fails the
-  case; it does not skip it. The first false clause wins, in source order:
+  case; it does not skip it. Each kind is checked in source order, and the first
+  false clause wins:
   ``contract of `withdraw` failed: `requires amt <= acct.balance` (50 <= 20) —
   called with acct = { balance: 20 }, amt = 50`` (plus `— returned …` for an
   `ensures`). Only a clause that IS one comparison shows its sides, so prefer

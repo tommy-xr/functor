@@ -187,6 +187,8 @@ fn a_clause_on_another_function_is_refused() {
 fn a_clause_after_the_arrow_or_on_a_value_says_where_it_goes() {
     for src in [
         "let f = (x) => x\n  requires x > 0.0",
+        "let f = (x) => (x + 1.0)\n  requires x > 0.0",
+        "let v = (1.0)\n  ensures v > 0.0",
         "let v = 1.0\n  ensures v > 0.0",
         "module M { let f = (x) => x ensures result > 0.0 }",
     ] {

@@ -101,7 +101,8 @@ fn parse_impl(src: &str, base: usize, interface: bool) -> Result<Program, ParseE
         interface,
         in_assign_value: 0,
         contract_at: None,
-        clause_start: None,
+        brackets: 0,
+        clause_brackets: None,
     }
     .program()
 }
@@ -134,8 +135,10 @@ struct Parser<'s> {
     /// Where a top-level `let`'s value starts: the one lambda that may carry
     /// `requires`/`ensures` clauses.
     contract_at: Option<usize>,
-    /// While parsing a clause, where its condition starts.
-    clause_start: Option<usize>,
+    /// How many brackets the cursor is inside.
+    brackets: isize,
+    /// While parsing a clause, [`Self::brackets`] where its condition starts.
+    clause_brackets: Option<isize>,
 }
 
 impl Parser<'_> {
@@ -156,6 +159,15 @@ impl Parser<'_> {
     /// Consume and return the current token; never advances past `Eof`.
     fn bump(&mut self) -> Token {
         let token = self.tokens[self.pos].clone();
+        match token.kind {
+            TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace | TokenKind::InterpolatedOpen => {
+                self.brackets += 1
+            }
+            TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace | TokenKind::InterpolatedClose => {
+                self.brackets -= 1
+            }
+            _ => {}
+        }
         if token.kind != TokenKind::Eof {
             self.pos += 1;
         }
@@ -1876,7 +1888,7 @@ and an `else` branch)",
     /// at the offending token. Directly in a clause it is never a lambda: the
     /// `=>` is the function's own (see the module docs).
     fn lambda_ahead(&self) -> bool {
-        if self.clause_start.is_some_and(|start| !self.in_brackets_since(start)) {
+        if self.clause_brackets == Some(self.brackets) {
             return false;
         }
         let mut depth = 0usize;
@@ -1889,7 +1901,7 @@ and an `else` branch)",
                     if depth == 0 {
                         let next = &self.tokens[i + 1].kind;
                         return matches!(next, TokenKind::FatArrow | TokenKind::Colon)
-                            || clause_kind(next).is_some();
+                            || clause_kind(next).is_some() && self.params_ahead();
                     }
                 }
                 TokenKind::Eof => return false,
@@ -1899,15 +1911,15 @@ and an `else` branch)",
         }
     }
 
-    /// Whether the cursor sits in brackets opened at or after token `start`.
-    fn in_brackets_since(&self, start: usize) -> bool {
+    /// Whether the `(` ahead opens parameters, not a value like `(x + 1.0)`
+    /// with a misplaced clause after it.
+    fn params_ahead(&self) -> bool {
         use TokenKind::*;
-        let depth = self.tokens[start..self.pos].iter().fold(0, |depth, token| match token.kind {
-            LParen | LBracket | LBrace | InterpolatedOpen => depth + 1,
-            RParen | RBracket | RBrace | InterpolatedClose => depth - 1,
-            _ => depth,
-        });
-        depth > 0
+        match &self.tokens[self.pos + 1].kind {
+            RParen => true,
+            Ident(_) => matches!(self.tokens[self.pos + 2].kind, Comma | Colon | RParen),
+            _ => false,
+        }
     }
 
     /// The `requires`/`ensures` clauses before a function's `=>`; `start` is
@@ -1927,9 +1939,9 @@ top-level `let` to give it a contract",
             }
             let kw = self.bump();
             let from = self.pos;
-            self.clause_start = Some(from);
+            self.clause_brackets = Some(self.brackets);
             let expr = self.expr()?;
-            self.clause_start = None;
+            self.clause_brackets = None;
             clauses.push(Clause {
                 kind,
                 text: self.one_line(from..self.pos),

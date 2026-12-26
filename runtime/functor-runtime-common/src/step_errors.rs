@@ -46,6 +46,7 @@ pub struct StepError {
     pub entry: String,
     /// `path:line:col`; empty when unknown (an effect drain's report).
     pub at: String,
+    /// As last raised: it can name values that differ each time.
     pub message: String,
     /// `/state.frame` of the step that last raised it.
     pub frame: u64,
@@ -61,9 +62,11 @@ impl std::fmt::Display for StepError {
 }
 
 impl StepError {
-    /// The same error raised again, whenever.
+    /// The same error raised again, whenever: from the same place, since a
+    /// message can name values that change each frame. With no place, the
+    /// same message.
     fn is(&self, entry: &str, at: &str, message: &str) -> bool {
-        self.entry == entry && self.at == at && self.message == message
+        self.entry == entry && self.at == at && (!at.is_empty() || self.message == message)
     }
 
     /// What raised it, and where when known: `draw at game.fun:3:7`.
@@ -222,6 +225,7 @@ impl ErrorLog {
         self.count += 1;
         let i = match self.kept.iter().position(|e| e.is(entry, at, message)) {
             Some(i) => {
+                self.kept[i].message = message.to_string();
                 self.kept[i].frame = frame;
                 self.kept[i].count += 1;
                 i
@@ -300,13 +304,14 @@ impl LogGate {
         self.seen.clear();
     }
 
-    /// What to print for `line` at `now_ms`, if anything.
-    pub fn admit(&mut self, line: &str, now_ms: f64) -> Option<String> {
-        let Some(seen) = self.seen.get_mut(line) else {
+    /// What to print for `line` at `now_ms`, if anything. Lines with one
+    /// `key` repeat each other.
+    pub fn admit(&mut self, key: &str, line: &str, now_ms: f64) -> Option<String> {
+        let Some(seen) = self.seen.get_mut(key) else {
             if self.seen.len() >= GATE_LINES {
                 self.seen.clear();
             }
-            self.seen.insert(line.to_string(), Seen { since_ms: now_ms, repeats: 0 });
+            self.seen.insert(key.to_string(), Seen { since_ms: now_ms, repeats: 0 });
             return Some(line.to_string());
         };
         let elapsed = now_ms - seen.since_ms;
@@ -479,17 +484,17 @@ mod tests {
         let mut log = ErrorLog::default();
         for i in 0..=KEPT as u64 {
             log.begin_step(i);
-            log.record("tick", "game.fun:1:1", &format!("e{i}"));
+            log.record("tick", &format!("game.fun:{i}:1"), &format!("e{i}"));
             // e0 keeps being raised; e1 is the stalest when the sixth arrives.
-            log.record("tick", "game.fun:1:1", "e0");
+            log.record("tick", "game.fun:0:1", "e0");
         }
         let messages: Vec<_> = log.state().last.into_iter().map(|e| e.message).collect();
         assert_eq!(messages, ["e0", "e2", "e3", "e4", "e5"]);
 
         // Rewound to an earlier frame: e6 is the newest, whatever its frame.
         log.begin_step(1);
-        log.record("tick", "game.fun:1:1", "e6");
-        log.record("tick", "game.fun:1:1", "e7");
+        log.record("tick", "game.fun:6:1", "e6");
+        log.record("tick", "game.fun:7:1", "e7");
         let messages: Vec<_> = log.state().last.into_iter().map(|e| e.message).collect();
         assert_eq!(messages, ["e0", "e4", "e5", "e6", "e7"]);
     }
@@ -535,20 +540,38 @@ mod tests {
     }
 
     #[test]
+    fn a_message_whose_values_change_is_one_error() {
+        let mut log = ErrorLog::default();
+        for step in 1..=9 {
+            log.begin_step(step);
+            log.record("tick", "game.fun:3:5", &format!("failed at {step}"));
+            log.end_step(true);
+        }
+        let last = log.state().last;
+        assert_eq!(last.len(), 1, "{last:?}");
+        assert_eq!((last[0].message.as_str(), last[0].count, last[0].frame), ("failed at 9", 9, 9));
+        assert_eq!(log.failed.len(), 1, "one run for a seek to find");
+        // An effect drain's reports have no place: only the message tells.
+        log.record("effects", "", "a");
+        log.record("effects", "", "b");
+        assert_eq!(log.state().last.len(), 3);
+    }
+
+    #[test]
     fn a_repeating_line_logs_once_then_a_count() {
         let mut gate = LogGate::default();
-        assert_eq!(gate.admit("a", 0.0).as_deref(), Some("a"));
-        assert_eq!(gate.admit("b", 1.0).as_deref(), Some("b"), "lines alternate");
+        assert_eq!(gate.admit("a", "a", 0.0).as_deref(), Some("a"));
+        assert_eq!(gate.admit("b", "b", 1.0).as_deref(), Some("b"), "lines alternate");
         for ms in 2..100 {
-            assert_eq!(gate.admit("a", ms as f64), None);
-            assert_eq!(gate.admit("b", ms as f64), None);
+            assert_eq!(gate.admit("a", "a", ms as f64), None);
+            assert_eq!(gate.admit("b", "b", ms as f64), None);
         }
-        assert_eq!(gate.admit("a", 10_000.0).as_deref(), Some("a (98 more in 10 s)"));
-        assert_eq!(gate.admit("a", 10_001.0), None);
-        assert_eq!(gate.admit("a", 30_000.0).as_deref(), Some("a (1 more in 20 s)"));
-        assert_eq!(gate.admit("a", 60_000.0).as_deref(), Some("a"), "back after a quiet spell");
+        assert_eq!(gate.admit("a", "a", 10_000.0).as_deref(), Some("a (98 more in 10 s)"));
+        assert_eq!(gate.admit("a", "a", 10_001.0), None);
+        assert_eq!(gate.admit("a", "a", 30_000.0).as_deref(), Some("a (1 more in 20 s)"));
+        assert_eq!(gate.admit("a", "a", 60_000.0).as_deref(), Some("a"), "back after a quiet spell");
         gate.reset();
-        assert_eq!(gate.admit("b", 60_001.0).as_deref(), Some("b"));
+        assert_eq!(gate.admit("b", "b", 60_001.0).as_deref(), Some("b"));
     }
 
     #[test]

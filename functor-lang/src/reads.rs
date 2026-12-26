@@ -447,6 +447,14 @@ impl<'m> Walker<'_, 'm> {
                     self.now(&arm.body, runs);
                 }
             }
+            // An `ensures` may call `result`, the body's value.
+            ExprKind::Contract { clauses, result, body, .. } => {
+                self.now(body, runs);
+                self.lets.insert(result.0, body);
+                for clause in clauses {
+                    self.now(&clause.expr, false);
+                }
+            }
             _ => {
                 // `api.has(p)`: a field of a def's value may be its code.
                 if runs {
