@@ -1882,7 +1882,7 @@ expect (
 /// The glove station: the panel, and each glove as adjusted, see-through,
 /// over the real hands. Always the capsules: they are the shape the grips are
 /// fitted with, and coloured, so they stand out against a hand. Capsules
-/// overlap up to eight deep and each layer adds up, hence the low opacity.
+/// overlap up to a dozen deep and each layer adds up, hence the low opacity.
 /// The panel is opaque, so it hides the camera feed: it hangs above eye
 /// level, clear of the hands.
 /// Its children: the panel, the left and right gloves.
