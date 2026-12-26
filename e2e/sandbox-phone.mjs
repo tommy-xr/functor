@@ -55,14 +55,16 @@ const fitsPhone = async ([name, width, height]) => {
   await page.mouse.click(40, height / 2);
   check(!(await page.locator(".site-nav").isVisible()), `${name}: a press elsewhere closes it`);
 
-  await page.tap("#example-picker");
-  const games = await box("#games");
-  check(
-    height < width || (games.width === width && games.height === height),
-    `${name}: the chooser fills the screen`,
-    JSON.stringify(games)
-  );
-  await page.tap('#games [aria-label="Close"]');
+  if (height > width) {
+    await page.tap("#example-picker");
+    const games = await box("#games");
+    check(
+      games.width === width && games.height === height,
+      `${name}: the chooser fills the screen`,
+      JSON.stringify(games)
+    );
+    await page.tap('#games [aria-label="Close"]');
+  }
 
   await page.click("[data-view=code]");
   const [code, small] = [await box("#editor"), await box("#player")];
