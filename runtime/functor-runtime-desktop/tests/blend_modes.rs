@@ -53,6 +53,8 @@ fn main() {
     println!("test reflection_follows_the_fresnel_term ... ok");
     instanced_panes_match_plain_ones(&h);
     println!("test instanced_panes_match_plain_ones ... ok");
+    a_tint_fades_a_textured_additive(&h);
+    println!("test a_tint_fades_a_textured_additive ... ok");
     a_fully_fogged_pane_leaves_the_background(&h);
     println!("test a_fully_fogged_pane_leaves_the_background ... ok");
     nesting_matches_the_stamp(&h);
@@ -169,6 +171,18 @@ fn instanced_panes_match_plain_ones(h: &Harness) {
         let instanced_pixel = h.pixel(&frame(vec![background(), instanced]));
         assert_near(instanced_pixel, plain_pixel, &format!("{name}: instanced vs plain"));
     }
+}
+
+fn a_tint_fades_a_textured_additive(h: &Harness) {
+    let texel = [102, 51, 153, 255];
+    let faded = |k: f32| {
+        let pane = with(additive_texture([1.0; 3], texel), Scene3D::quad());
+        let copy = InstanceData::at([0.0, 0.0, -2.0]).scaled(4.0).tinted([k; 3]);
+        h.pixel(&frame(vec![background(), Scene3D::instanced(pane, vec![copy])]))
+    };
+    let darker = h.pixel(&frame(vec![background(), plain(additive_texture([0.5; 3], texel), -2.0, 0.0)]));
+    assert_near(faded(0.5), darker, "tinted copy vs darker colour");
+    assert_eq!(faded(0.0), h.pixel(&frame(vec![background()])), "faded out");
 }
 
 fn a_fully_fogged_pane_leaves_the_background(h: &Harness) {
