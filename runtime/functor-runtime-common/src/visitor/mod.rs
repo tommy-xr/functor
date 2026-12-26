@@ -237,7 +237,7 @@ mod tests {
         let camera = camera([0.0; 3]);
         let mut visitor = Visitor::default();
         assert!(visitor.frame(&camera, 0.1).is_none() && !visitor.is_here());
-        let mut until = |visitor: &mut Visitor, there: bool| {
+        let until = |visitor: &mut Visitor, there: bool| {
             let started = std::time::Instant::now();
             while visitor.frame(&camera, 0.1).is_some() != there {
                 assert!(started.elapsed().as_secs() < 60, "there: {there}");
