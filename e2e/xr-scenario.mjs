@@ -10,7 +10,7 @@
 // its grip the same way, the shorter way round, from where it was to that.
 // `trigger` holds its trigger there, `primary: true` its A/X button,
 // `secondary` its B/Y, `menu` its menu button, `stick` its thumbstick
-// (`[x, y]`, up-positive), `click` that pushed in.
+// (`[x, y]`, up-positive).
 // `active: false` loses the hand's tracking. A segment's `tap` key is
 // pressed on its first step and released after it.
 // A segment's `mark` names its last step, so a check can find it; its
@@ -172,7 +172,6 @@ const hand = (h) =>
         thumbstick: h.stick ?? [0, 0],
         primary_pressed: h.primary ?? false,
         secondary_pressed: h.secondary ?? false,
-        thumbstick_pressed: h.click ?? false,
         menu_pressed: h.menu ?? false,
       };
 

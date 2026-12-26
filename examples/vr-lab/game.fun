@@ -309,15 +309,15 @@ let sampledInput = (m: Model, s: Input.snapshot): Model =>
   // Menu (left controller) jumps to the next station; B/Y stay on the guns.
   let cycle = buttons(s.xr, (c) => c.menuPressed) in
   let rawLevel = (side: Hold.Side, of: (Input.controller) => bool) => controller(s.xr, side) |> Option.map(of) |> Option.defaultValue(false) in
-  // The glove station takes the sticks and their clicks (`Calibrate`).
+  // The glove station takes the sticks and face buttons (`Calibrate`).
   let calibrating = m.station == Stations.glove.id in
   // H, or the right thumbstick click, flips the hand view; G, or the left
   // click, the glove (the sticks themselves walk and turn).
   let thumbstick = rawLevel(Hold.Right, (c) => c.thumbstickPressed) in
   let leftClick = rawLevel(Hold.Left, (c) => c.thumbstickPressed) in
   let key = (k: Key.t) => s.pressedKeys |> List.any((p) => p == k) in
-  let flip = key(Key.H) || (thumbstick && not m.thumbstick && not calibrating) in
-  let swap = key(Key.G) || (leftClick && not m.leftClick && not calibrating) in
+  let flip = key(Key.H) || (thumbstick && not m.thumbstick) in
+  let swap = key(Key.G) || (leftClick && not m.leftClick) in
   // The right stick pushed sideways snap-turns about the head, once a push.
   let rawHead = s.xr |> Option.bind((x) => x.head) in
   let turnX = controller(s.xr, Hold.Right) |> Option.map((c) => c.thumbstick.x) |> Option.defaultValue(0.0) in
@@ -1826,10 +1826,9 @@ let rackScene = (m: Model, st: Stations.Station): Scene.t =>
     | _ => near in
   Scene.group(shown |> List.map((s) => slotScene(m, st, s, slotLook(m, s))))
 
-let lights = [
-  Light.ambient(Color.rgb(0.38, 0.38, 0.44)),
-  Light.directional(Vec3.make(-0.35, -1.0, 0.45), Color.rgb(1.0, 0.96, 0.9), 0.85) |> Light.castShadows,
-]
+let ambient = Light.ambient(Color.rgb(0.38, 0.38, 0.44))
+let sun = Light.directional(Vec3.make(-0.35, -1.0, 0.45), Color.rgb(1.0, 0.96, 0.9), 0.85)
+let lights = [ambient, sun |> Light.castShadows]
 
 // The headset draws the eye at the rig plus the tracked head; without one,
 // stand at eye height and look down at the station.
@@ -1891,7 +1890,7 @@ let gloveStation = (m: Model, st: Stations.Station) =>
       glove(Hold.Left),
       glove(Hold.Right),
     ]),
-    lights)
+    [ambient, sun])
     |> Frame.withPassthrough
 
 let draw = (m: Model, tts) =>

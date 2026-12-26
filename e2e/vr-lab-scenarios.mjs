@@ -1532,7 +1532,7 @@ const gloveScenarios = {
   "glove-station": {
     station: 4,
     // Over the player's head, at the hands and the panel beyond.
-    spectator: { eye: [-4.0, 1.62, 0.02], target: [-4.0, 1.18, 0.62], fov: 62 },
+    spectator: { eye: [-4.0, 1.5, -0.02], target: [-4.0, 1.21, 0.6], fov: 54 },
     steps: [
       { frames: 20, right: { to: [0.14, 1.18, -0.42] }, left: { to: [-0.14, 1.18, -0.42] } },
       { frames: 10, right: {}, left: {}, mark: "arrived" },
@@ -1544,8 +1544,8 @@ const gloveScenarios = {
       ...nudge(120, { right: "secondary" }, true, "adjusted"),
       { frames: 12, right: { trigger: 1, squeeze: 1 }, left: { trigger: 1, squeeze: 1 }, mark: "curled" },
       { frames: 12, right: { trigger: 0, squeeze: 0 }, left: { trigger: 0, squeeze: 0 }, mark: "uncurled" },
-      { frames: 62, left: { click: true }, mark: "reset" },
-      { frames: 20, left: { click: false }, mark: "done" },
+      { frames: 62, left: { primary: true, secondary: true }, mark: "reset" },
+      { frames: 20, left: { primary: false, secondary: false }, mark: "done" },
     ],
   },
 };

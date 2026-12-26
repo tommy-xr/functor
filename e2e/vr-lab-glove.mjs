@@ -8,9 +8,9 @@
 //      it was held for, and nothing walks or turns the player.
 //   3. Each glove is drawn (`/scene`) with its wrist at the adjusted value on
 //      its grip, the left mirrored: 0.1 mm, 0.05°.
-//   4. `calibration.paste`, put in a copy of `hand.fun`, checks, passes the
-//      station's expects, and starts there as the same value.
-//   5. The left stick held in a second resets it. Reset or adjusted, the
+//   4. `calibration.paste`, put in a copy of `hand.fun`, loads there as the
+//      same value.
+//   5. X and Y held a second reset it. Reset or adjusted, the
 //      other stations' hands draw as they did before the visit.
 //
 //   cargo build -p functor-cli --no-default-features
@@ -52,7 +52,7 @@ const POSE = {
   left: { to: [-0.14, 1.2, -0.38], turn: yaw(-35) },
 };
 const GRIP = { right: { position: POSE.right.to, orientation: POSE.right.turn }, left: { position: POSE.left.to, orientation: POSE.left.turn } };
-const IDLE = { menu: false, stick: [0, 0], secondary: false, primary: false, click: false };
+const IDLE = { menu: false, stick: [0, 0], secondary: false, primary: false };
 const menu = (mark) => [{ frames: 1, left: { menu: true } }, { frames: 3, left: { menu: false }, mark }];
 const hold = (frames, side, fields, mark) => [{ frames, [side]: fields }, { frames: 2, [side]: IDLE, mark }];
 // Held `n` steps: one nudge, another after 20, then one every 4.
@@ -65,7 +65,7 @@ await session("the glove station", project, PORT, async (rt) => {
   // The hands at the grab table first, as they draw before any visit.
   let m = await play(rt, { station: 1, steps: [{ frames: 5, ...POSE }, { frames: 2, right: IDLE, left: IDLE, mark: "table" }] });
   const before = JSON.stringify((await kids(rt)).slice(4, 8));
-  check(m.table.passthrough.mode === "paused" || m.table.settings.xr.passthrough_enabled === false, `no camera feed at the grab table (${JSON.stringify(m.table.settings)})`);
+  check(m.table.settings.xr.passthrough === false, `no camera feed at the grab table (${JSON.stringify(m.table.settings)})`);
   source = wristOf(m.table);
 
   const visit = async (rt, steps, onStep) => {
@@ -74,7 +74,7 @@ await session("the glove station", project, PORT, async (rt) => {
   };
   m = await visit(rt, [...menu("inventory"), ...menu("armory"), ...menu("glove")]);
   check(m.inventory.model.station === 2 && m.armory.model.station === 3 && m.glove.model.station === 4, "the menu button cycles on to it from the armory");
-  check(m.armory.settings.xr.passthrough_enabled === false && m.glove.settings.xr.passthrough_enabled === true, "it asks for the camera feed, the armory doesn't");
+  check(m.armory.settings.xr.passthrough === false && m.glove.settings.xr.passthrough === true, "it asks for the camera feed, the armory doesn't");
   const scene = await rt.get("/scene");
   check(scene.scene.obj.Group.length === 3, "it draws the panel and the two gloves alone");
   const walk = JSON.stringify(m.glove.model.walk);
@@ -111,11 +111,9 @@ await session("the glove station", project, PORT, async (rt) => {
   adjusted = wristOf(last);
   pasted = last.model.calibration.paste;
   check(JSON.stringify(last.model.walk) === walk, "the sticks walk and turn nobody there");
-  check(last.model.glove.$ctor === "Skinned" && last.model.handView.$ctor === "Accepted", "nor switch the glove or the hand view");
 
   const shift = compose(adjusted, inverse(source));
   const nodes = await kids(rt);
-  // Arriving walked the head back over the feet; the script's head stands there already.
   for (const [side, node, by] of [["left", nodes[1], mirrored(shift)], ["right", nodes[2], shift]]) {
     const [d, a] = off(node, compose(GRIP[side], by), FEET[4]);
     check(d < 1e-4 && a < 0.05, `the ${side} glove is drawn at the adjusted value: off ${(d * 1000).toFixed(4)} mm, ${a.toFixed(4)}°`);
@@ -125,14 +123,14 @@ await session("the glove station", project, PORT, async (rt) => {
 
   // Left adjusted: the grab table's hands draw as before.
   m = await visit(rt, menu("table"));
-  check(m.table.model.station === 1 && m.table.settings.xr.passthrough_enabled === false, "the menu button leaves for the grab table, the feed off");
+  check(m.table.model.station === 1 && m.table.settings.xr.passthrough === false, "the menu button leaves for the grab table, the feed off");
   check(JSON.stringify((await kids(rt)).slice(4, 8)) === before, "adjusted, the grab table's hands draw exactly as before");
 
   // Back: the adjustment kept; a stick held on arriving waits; then reset.
-  m = await visit(rt, [{ frames: 1, left: { stick: [1, 0] }, tap: "4" }, { frames: 30, left: {}, mark: "back" }, { frames: 2, left: IDLE }, ...hold(58, "left", { click: true }, "short"), ...hold(60, "left", { click: true }, "reset")]);
+  m = await visit(rt, [{ frames: 1, left: { stick: [1, 0] }, tap: "4" }, { frames: 30, left: {}, mark: "back" }, { frames: 2, left: IDLE }, ...hold(58, "left", { primary: true, secondary: true }, "short"), ...hold(60, "left", { primary: true, secondary: true }, "reset")]);
   check(near(wristOf(m.back).position, adjusted.position, 1e-9), "coming back keeps the value, a stick still pushed on arriving moving nothing");
-  check(near(wristOf(m.short).position, adjusted.position, 1e-9), "a shorter hold of the left stick resets nothing");
-  check(JSON.stringify(wristOf(m.reset)) === JSON.stringify(source), "held in a second, it resets to the source's value");
+  check(near(wristOf(m.short).position, adjusted.position, 1e-9), "a shorter hold of X and Y resets nothing");
+  check(JSON.stringify(wristOf(m.reset)) === JSON.stringify(source), "held a second, they reset it to the source's value");
 });
 
 // The value pasted into a copy of the game: the round trip.

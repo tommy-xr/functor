@@ -33,5 +33,14 @@
     ],
     "inputScript": "armory.script",
     "captureAtFrame": 30
+  },
+  {
+    "name": "vr-lab-glove-selected",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "glove.script",
+    "captureAtFrame": 30
   }
 ]

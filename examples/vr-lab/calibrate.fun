@@ -22,8 +22,7 @@ let moveStep = 0.001
 let turnStep = 0.5 * Math.pi / 180.0
 let firstWait = 20.0
 let nextWait = 4.0
-// The left stick clicked in, and not pushed, this long resets: a second.
-// (The right one's hold is the headset's push-to-talk.)
+// X and Y held together this long reset: a second.
 let resetHold = 60.0
 // A control takes at `pushAt` and lets go at `letGoAt`.
 let pushAt = 0.6
@@ -78,17 +77,19 @@ let nudged = (wrist: Input.pose, n: Nudge): Input.pose =>
 
 /// One fixed step of the controllers.
 let step = (s: State, l: Input.controller, r: Input.controller): State =>
-  match pressed(s.held, controls(l, r)) with
-  | Option.None =>
-    let resetting = if l.thumbstickPressed then s.resetting + 1.0 else 0.0 in
-    let rest = { s with held: Option.None, resetting: resetting, ready: true } in
-    if resetting == resetHold then adjusted(rest, Hand.wristOnGrip) else rest
-  | Option.Some(n) =>
-    let s = { s with resetting: 0.0 } in
-    if not s.ready then s
-    else if s.held != Option.Some(n) then { adjusted(s, nudged(s.wrist, n)) with held: Option.Some(n), wait: firstWait }
-    else if s.wait > 1.0 then { s with wait: s.wait - 1.0 }
-    else { adjusted(s, nudged(s.wrist, n)) with wait: nextWait }
+  if l.primaryPressed && l.secondaryPressed then
+    // Both must be let go again (`arrived`), so neither nudges on its way up.
+    let held = { arrived(s) with resetting: s.resetting + 1.0 } in
+    if held.resetting == resetHold then adjusted(held, Hand.wristOnGrip) else held
+  else
+    let s = if s.resetting > 0.0 then { s with resetting: 0.0 } else s in
+    match pressed(s.held, controls(l, r)) with
+    | Option.None => { s with held: Option.None, ready: true }
+    | Option.Some(n) =>
+      if not s.ready then s
+      else if s.held != Option.Some(n) then { adjusted(s, nudged(s.wrist, n)) with held: Option.Some(n), wait: firstWait }
+      else if s.wait > 1.0 then { s with wait: s.wait - 1.0 }
+      else { adjusted(s, nudged(s.wrist, n)) with wait: nextWait }
 
 /// The grip to draw a glove at so its wrist is `wrist` on the tracked `grip`:
 /// the glove's own offset (`Hand.wristOnGrip`) undone, then `wrist`'s, the
@@ -113,24 +114,26 @@ let help = "GLOVE CALIBRATION
 Hold the controllers normally. Move the glove until
 it covers your right hand; the left one mirrors it.
 
-Left stick    left / right, forward / back
-X / Y         down / up
-Right stick   swing left / right, tip up / down
-A / B         roll left / right
-Left stick held in   reset (1 second)
-Trigger, grip        curl the fingers
-Menu                 leave
+Left stick          left / right, forward / back
+X / Y               down / up
+Right stick         swing left / right, tip up / down
+A / B               roll left / right
+X + Y, held         reset (1 second)
+Trigger, grip       curl the fingers
+Left stick click    the other glove
+Menu                leave
 
 let wristOnGrip: Input.pose ="
 
+let textSize = 0.017
 /// The controls and the value as it stands, reading from +Z, centred.
 let panel = (paste: string): Scene.t =>
   let rows = (r: float, c: Color.t, s: string) =>
-    Scene.textMono(s) |> Scene.scale(0.014) |> Scene.translate(Vec3.make(-0.36, 0.2 - r * 1.45 * 0.014, 0.0)) |> Scene.emissive(c) in
+    Scene.textMono(s) |> Scene.scale(textSize) |> Scene.translate(Vec3.make(-0.35, 0.23 - r * 1.45 * textSize, 0.0)) |> Scene.emissive(c) in
   Scene.group([
-    Scene.cube() |> Scene.scaleXYZ(0.78, 0.46, 0.01) |> Scene.translate(Vec3.make(0.0, 0.0, -0.01)) |> Scene.emissive(Color.rgb(0.03, 0.04, 0.06)),
+    Scene.cube() |> Scene.scaleXYZ(0.76, 0.5, 0.01) |> Scene.translate(Vec3.make(0.0, 0.0, -0.01)) |> Scene.emissive(Color.rgb(0.03, 0.04, 0.06)),
     rows(0.0, Color.rgb(0.85, 0.9, 0.95), help),
-    rows(14.0, Color.rgb(1.0, 0.75, 0.2), paste |> Text.replace("), Quat", "),\n  Quat") |> Text.replace("Hold.at", "  Hold.at") |> Text.replace(", z:", ",\n    z:")),
+    rows(15.0, Color.rgb(1.0, 0.75, 0.2), paste |> Text.replace("), Quat", "),\n  Quat") |> Text.replace("Hold.at", "  Hold.at") |> Text.replace(", z:", ",\n    z:")),
   ])
 
 // --- checks ---
@@ -177,17 +180,18 @@ expect same3(movedBy(step(after(1.0, stick(0.9, 0.7), idle), stick(0.7, 0.9), id
 expect after(5.0, stick(0.5, 0.0), idle).wrist == Hand.wristOnGrip
 // A stick already pushed on arriving waits to be let go.
 expect (let s = step(arrived(ready), stick(1.0, 0.0), idle) in s.wrist == Hand.wristOnGrip && step(step(s, idle, idle), stick(1.0, 0.0), idle).wrist != Hand.wristOnGrip)
-// The left stick held in a second resets it, value and source; less doesn't,
-// nor does it while pushed.
+// X and Y held a second reset it, value and source; less doesn't, and the
+// second of them let go moves nothing.
 expect (
   let hold = (n: float, l: Input.controller, s: State) => List.range(n) |> List.fold((s, _) => step(s, l, idle), s) in
-  let click = { idle with thumbstickPressed: true } in
+  let x = { idle with primaryPressed: true } in
+  let xy = { x with secondaryPressed: true } in
   let s = step(after(40.0, stick(1.0, 0.0), idle), idle, idle) in
-  hold(resetHold - 1.0, click, s).wrist == s.wrist && hold(resetHold, click, s).wrist == Hand.wristOnGrip && hold(resetHold, click, s).paste == start.paste
-    && (movedBy(hold(resetHold, { click with thumbstick: { x: 1.0, y: 0.0 } }, s))).x > (movedBy(s)).x
+  hold(resetHold - 1.0, xy, s).wrist == s.wrist && hold(30.0, x, hold(30.0, xy, s)).wrist == s.wrist
+    && hold(resetHold, xy, s).wrist == Hand.wristOnGrip && hold(resetHold, xy, s).paste == start.paste
 )
 
-let sampleWrist = Hold.at(Point.v3(0.0355, -0.0123, 0.0701), Quat.multiply(Turn.yaw(0.3), Hand.wristOnGrip.orientation))
+let sampleWrist = Hold.at(Point.v3(0.0355, -0.0123, 0.0701), Quat.multiply(Turn.yaw(0.3), Quat.axisAngle(Point.v3(0.2, 0.0, -1.0), Angle.radians(1.5))))
 let someGrip = Hold.at(Point.v3(0.2, 1.1, -0.4), Quat.multiply(Turn.yaw(0.8), Quat.axisAngle(Point.v3(0.6, 0.0, 0.8), Angle.radians(0.5))))
 // Unadjusted, the glove is drawn at its grip, either hand.
 expect [Hold.Left, Hold.Right] |> List.all((side) => Hold.near(rootAt(side, someGrip, Hand.wristOnGrip), someGrip))
@@ -200,5 +204,5 @@ expect (
 )
 
 // The source text, evaluated, is the pose it was written from.
-expect source(sampleWrist) == "Hold.at(Point.v3(0.0355, -0.0123, 0.0701), Quat.normalize({ x: -0.03534, y: 0.17494, z: -0.70622, w: 0.68512 }))"
-expect Hold.near(Hold.at(Point.v3(0.0355, -0.0123, 0.0701), Quat.normalize({ x: -0.03534, y: 0.17494, z: -0.70622, w: 0.68512 })), sampleWrist)
+expect source(sampleWrist) == "Hold.at(Point.v3(0.0355, -0.0123, 0.0701), Quat.normalize({ x: 0.03229, y: 0.10934, z: -0.68087, w: 0.72347 }))"
+expect Hold.near(Hold.at(Point.v3(0.0355, -0.0123, 0.0701), Quat.normalize({ x: 0.03229, y: 0.10934, z: -0.68087, w: 0.72347 })), sampleWrist)
