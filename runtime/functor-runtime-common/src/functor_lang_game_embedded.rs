@@ -2521,6 +2521,28 @@ else Option.None\n"
         assert_eq!(compared.as_deref(), Some("1 >= 20"));
     }
 
+    /// Resuming lets go of a key held in the frame shown but not now. What the
+    /// game does then is part of the resumed step, compared with that frame.
+    #[test]
+    fn a_key_let_go_by_resuming_is_compared_with_the_frame_shown() {
+        let mut game = embedded("let init = 0.0\n\
+            let input = (m, key, isDown) => if isDown then m else m - 5.0\n\
+            let tick = (m, dt, tts) => m + 1.0\n\
+            let invariant = (before, after) => after >= before\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n");
+        for i in 1..=4 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+        }
+        game.seek_scene_to(2).expect("seeks"); // 3
+        game.set_releases(vec![crate::RecordedInput::Key { code: crate::Key::W as i32, is_down: false }]);
+        assert_eq!(game.invariant_failures(), 0);
+        game.tick(frame_time(0.08, 0.016));
+        assert_eq!(game.invariant_failures(), 1);
+        let (_, compared) = game.invariant_condition().expect("the failed condition");
+        assert_eq!(compared.as_deref(), Some("-2 >= 3"));
+    }
+
     /// A failure reported by an erroring hook that later held is still the
     /// error's record, so a reload drops it.
     #[test]
