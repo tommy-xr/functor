@@ -75,7 +75,7 @@ let anySquare = (n: float): Square =>
 let bikeAt = (from: Square, way: float): Bike =>
   { squares: [along(from, way), from], way: way, grown: 0.0, crashed: Option.None }
 
-let lengthOf = (b: Bike): float => Math.max(1.0, tail + b.grown)
+let lengthOf = (b: Bike): float => Math.clamp(1.0, across * across, Math.floor(tail + b.grown))
 // The squares of its wall. It is pulling the last one in as it rides.
 let solid = (b: Bike): List<Square> => b.squares |> List.take(lengthOf(b) + 1.0)
 
@@ -149,7 +149,7 @@ let ride = (m: Model): Model =>
   let all = alive |> List.map((v) => v.next) in
   let hit = (v: Move): bool => v.bike.crashed == Option.None && crash(taken, all, v.next) in
   let moved = moves |> List.map((v) =>
-    if hit(v) then { v.bike with crashed: Option.Some(0.0) }
+    if hit(v) then { v.bike with squares: solid(v.bike), crashed: Option.Some(0.0) }
     else if v.bike.crashed != Option.None then v.bike
     else {
       v.bike with
@@ -514,3 +514,10 @@ expect (
   let m = run(init, 5.0) in
   m.phase == Demo && invariant(m)
 )
+// Rivals arrive clear of you and of each other, and none has your colour.
+expect List.range(40.0) |> List.all((k) =>
+  let m = ride(start({ init with step: k * 3.0 })) in
+  let me = m.bikes |> List.head |> Option.map((b) => spot(b, 1.0)) |> Option.defaultValue(m.spark) in
+  (m.bikes |> List.concatMap(solid) |> List.length) == Map.size(walls(m.bikes))
+    && (m.bikes |> List.drop(1.0) |> List.concatMap(solid) |> List.all((s) => Math.hypot(s.x - me.x, s.z - me.z) > Math.min(6.0, across * 0.2))))
+expect List.range(7.0) |> List.all((k) => paintNumber(k + 1.0) != 0.0)
