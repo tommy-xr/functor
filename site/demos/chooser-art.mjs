@@ -16,8 +16,8 @@ const AFTER = { bounce: 2.5, loading: 15, "night-terrain": 12, terrain: 12, "par
 
 mkdirSync(OUT, { recursive: true });
 const wanted = process.argv.slice(2);
-const targets = EXAMPLES.filter(({ id, gallery }) =>
-  wanted.length ? wanted.includes(id) : !gallery
+const targets = EXAMPLES.filter(({ id, shelf, gallery }) =>
+  wanted.length ? wanted.includes(id) : shelf && !gallery
 );
 const { base, browser } = await openSite();
 for (const { id } of targets) {

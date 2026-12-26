@@ -34,6 +34,7 @@ import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import { pick } from "./site-harness.mjs";
+import { EXAMPLES } from "../site/src/examples.ts";
 
 const PORT = Number(process.env.FUNCTOR_SITE_PORT ?? 8123);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -1421,7 +1422,8 @@ const playerFrame = (page) => {
 // --- 6. Every example loads and ticks cleanly. ---------------------------------
 // Derived from the live picker (not a hardcoded list) so a newly-added example
 // is covered automatically — this is the guard that a repo example still runs
-// on wasm once it's in the sandbox's chooser.
+// on wasm once it's in the sandbox's chooser. Those only a link opens come from
+// the example list.
 const examples = await (async () => {
   const page = await browser.newPage();
   await page.goto(`${BASE}/sandbox.html`);
@@ -1472,7 +1474,8 @@ check("picker example ids are unique", new Set(examples).size === examples.lengt
   );
   await page.close();
 }
-for (const example of examples) {
+const unlisted = EXAMPLES.filter(({ shelf }) => !shelf).map(({ id }) => id);
+for (const example of [...examples, ...unlisted]) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const consoleLog = [];
   page.on("console", (m) => consoleLog.push(m.text()));
