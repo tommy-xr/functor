@@ -397,16 +397,16 @@ impl Player {
             match update {
                 // Not yet decoded, it is asked for again next frame.
                 SceneUpdate::Spawn(source) => self.spawn(source),
-                SceneUpdate::Update(source) => {
-                    let voice = &self.voices[&source.key];
+                SceneUpdate::Update(source) => match self.voices.get_mut(&source.key) {
+                    Some(voice) if voice.source.position.is_some() == source.position.is_some() => {
+                        voice.source = source
+                    }
                     // Gaining or losing a position changes the mixdown.
-                    if voice.source.position.is_some() == source.position.is_some() {
-                        self.voices.get_mut(&source.key).expect("reconciled against it").source = source;
-                    } else {
+                    _ => {
                         self.stop(&source.key);
                         self.spawn(source);
                     }
-                }
+                },
                 SceneUpdate::Stop(key) => self.stop(&key),
             }
         }
