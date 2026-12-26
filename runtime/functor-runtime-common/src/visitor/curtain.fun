@@ -7,7 +7,7 @@ let columns = 11.0
 let rows = 13.0
 /// How far it reaches from its middle, across and up.
 let across = 45.0
-let high = 52.0
+let high = 61.0
 // A steady 0–1 for a number.
 let hash = (n: float): float => let s = Math.sin(n * 12.9898) * 43758.5453 in s - Math.floor(s)
 let sign = (n: float): string => signs |> List.drop(Math.floor(hash(n) * List.length(signs))) |> List.head |> Option.defaultValue("0")
@@ -56,7 +56,7 @@ let typed = (t: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
       let on = Math.min(long, Math.floor(f * speed)) in
       let off = Math.max(0.0, Math.floor((f - 2.4) * speed)) in
       let color = if List.head(all) == Option.Some("-") then Neon.pink else light in
-      let y = if i < slots / 2.0 then 24.0 + (slots / 2.0 - i) * 8.0 else -20.0 - (i - slots / 2.0) * 8.0 in
+      let y = if i < slots / 2.0 then 27.0 + (slots / 2.0 - i) * 8.0 else -28.0 - (i - slots / 2.0) * 8.0 in
       let run = (from: float, s: string) => Scene.textMono(s) |> Scene.scale(5.2) |> Neon.at((from - wide / 2.0) * 3.9, y, 0.0) in
       List.append(
         if on < long then [run(on, sign(on + i * 7.0)) |> Scene.emissive(white)] else [],
