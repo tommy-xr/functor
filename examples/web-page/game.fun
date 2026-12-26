@@ -1,6 +1,6 @@
 // A live web page on a panel (`Frame.withWebPage`; Quest only). Point the right
 // controller at it: the trigger is a finger (a pull taps, a drag scrolls), the
-// thumbstick scrolls and zooms (left, right), its click reloads; B back, A forward.
+// thumbstick scrolls and zooms (left, right); B back, A forward, grip reloads.
 let pageUrl = "http://127.0.0.1:8777/"
 let wide = 1.6
 let high = 1.0
@@ -29,7 +29,7 @@ let sampledInput = (m, snapshot: Input.snapshot) =>
     // Not on a stick's drift, or its wobble as it scrolls.
     let turn = if Math.abs(xr.right.thumbstick.x) < 0.5 then 0.0 else xr.right.thumbstick.x in
     let zoom = Math.clamp(0.5, 3.0, m.zoom * (1.0 + turn * 0.02)) in
-    { m with at: at, pressed: xr.right.trigger > 0.5, scroll: 0.0 - xr.right.thumbstick.y * 2000.0, zoom: zoom, back: xr.right.secondaryPressed, forward: xr.right.primaryPressed, reload: xr.right.thumbstickPressed }
+    { m with at: at, pressed: xr.right.trigger > 0.5, scroll: 0.0 - xr.right.thumbstick.y * 2000.0, zoom: zoom, back: xr.right.secondaryPressed, forward: xr.right.primaryPressed, reload: xr.right.squeeze > 0.5 }
 
 let tick = (m, dt, tts) => m
 

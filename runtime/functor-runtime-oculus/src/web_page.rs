@@ -391,6 +391,21 @@ fn on_main(
     }));
 }
 
+/// `work` on the page's view, on the main thread; nothing if it has none.
+fn on_view(
+    app: &AndroidApp,
+    page: &Page,
+    what: &'static str,
+    work: impl FnOnce(&mut Env, &mut View) -> jni::errors::Result<()> + Send + 'static,
+) {
+    let view = page.view.clone();
+    on_main(app, what, move |env, _| {
+        let mut view = view.lock().unwrap();
+        let Some(view) = view.as_mut() else { return Ok(()) };
+        work(env, view)
+    });
+}
+
 /// A WebView filling a display of its own that draws to `surface`. Needs
 /// Android 14, for the display's refresh rate.
 fn show(
@@ -519,10 +534,8 @@ fn zoom(app: &AndroidApp, page: &mut Page, dpi: i32) {
     if std::mem::replace(&mut page.dpi, dpi) == dpi {
         return;
     }
-    let (view, (width, height)) = (page.view.clone(), page.size);
-    on_main(app, "zoom", move |env, _| {
-        let view = view.lock().unwrap();
-        let Some(view) = view.as_ref() else { return Ok(()) };
+    let (width, height) = page.size;
+    on_view(app, page, "zoom", move |env, view| {
         env.call_method(
             &view.display,
             jni_str!("resize"),
@@ -539,11 +552,8 @@ fn steer(app: &AndroidApp, page: &mut Page, keys: [bool; 3]) {
     let methods = [jni_str!("goBack"), jni_str!("goForward"), jni_str!("reload")];
     for ((method, now), was) in methods.into_iter().zip(keys).zip(were) {
         if now && !was {
-            let view = page.view.clone();
-            on_main(app, "steer", move |env, _| {
-                if let Some(view) = view.lock().unwrap().as_ref() {
-                    env.call_method(&view.web, method, jni_sig!("()V"), &[])?;
-                }
+            on_view(app, page, "steer", move |env, view| {
+                env.call_method(&view.web, method, jni_sig!("()V"), &[])?;
                 Ok(())
             });
         }
@@ -571,10 +581,8 @@ fn point(app: &AndroidApp, page: &mut Page, at: Option<[f32; 2]>, pressed: bool,
     if events.is_empty() {
         return;
     }
-    let (view, (width, height)) = (page.view.clone(), page.size);
-    on_main(app, "input", move |env, _| {
-        let mut view = view.lock().unwrap();
-        let Some(view) = view.as_mut() else { return Ok(()) };
+    let (width, height) = page.size;
+    on_view(app, page, "input", move |env, view| {
         for (action, [x, y], wheel) in events {
             send(env, view, action, (x * width as f32, y * height as f32), wheel)?;
         }
