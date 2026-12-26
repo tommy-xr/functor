@@ -2099,7 +2099,11 @@ fn run_headless(
     // games is the whole point of a headless runner. Audio is omitted (no device
     // context), but queued audio commands are still drained so they don't pile up.
     let http_client = reqwest::Client::new();
-    net_dispatch::install_remote_asset_fetcher(http_client.clone());
+    functor_runtime_common::io::install_remote_asset_fetcher(
+        tokio::runtime::Handle::current(),
+        http_client.clone(),
+        usize::MAX,
+    );
     let (net_tx, net_rx) = std::sync::mpsc::channel::<net_dispatch::NetResult>();
     let (ws_tx, ws_rx) = std::sync::mpsc::channel::<ws_host::HostNetEvent>();
     let mut ws_manager = ws_host::WsManager::new(ws_tx, tokio::runtime::Handle::current());
@@ -2837,11 +2841,14 @@ Escape releases while captured"
         // returns over this channel and is pushed back into the game on the main
         // thread, keeping all dylib calls on one thread.
         let http_client = reqwest::Client::new();
-        // Remote (URL) asset paths download through the same client (see
-        // net_dispatch::install_remote_asset_fetcher). A play-test's failure
-        // is drawn offline, with those already in the disk cache.
+        // Remote (URL) asset paths download through the same client. A
+        // play-test's failure is drawn offline, with those already in the disk cache.
         if args.failure.is_none() {
-            net_dispatch::install_remote_asset_fetcher(http_client.clone());
+            functor_runtime_common::io::install_remote_asset_fetcher(
+                tokio::runtime::Handle::current(),
+                http_client.clone(),
+                usize::MAX,
+            );
         }
         let (net_tx, net_rx) = std::sync::mpsc::channel::<net_dispatch::NetResult>();
 

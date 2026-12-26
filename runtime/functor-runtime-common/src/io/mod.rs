@@ -244,6 +244,11 @@ fn verify_magic(url: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod remote_http;
+#[cfg(not(target_arch = "wasm32"))]
+pub use remote_http::{install_device_remote_assets, install_remote_asset_fetcher};
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use remote::remote_cached;
 #[cfg(not(target_arch = "wasm32"))]
 pub use remote::{
@@ -253,22 +258,23 @@ pub use remote::{
 
 /// Remote (URL) asset fetching for the native runtime.
 ///
-/// The shell installs a fetcher via [`set_remote_fetcher`] (desktop: reqwest on
-/// its tokio runtime); the download itself runs off-thread and lands over a
-/// oneshot channel. Verified bytes go to a disk cache (`~/.functor/cache`,
-/// overridable with `FUNCTOR_ASSET_CACHE`) so a CDN asset downloads once per
-/// machine, not once per run. Cache reads/writes are synchronous on the polling
-/// thread — the same accepted one-frame hitch as local file reads (see the
-/// load_bytes_async2 comment); the network transfer is what must never stall a
-/// frame, and doesn't.
+/// The shell installs a fetcher via [`set_remote_fetcher`] (`remote_http`:
+/// reqwest on a tokio runtime); the download itself runs off-thread and lands
+/// over a oneshot channel. Verified bytes go to a disk cache
+/// (`~/.functor/cache`, overridable with `FUNCTOR_ASSET_CACHE`; app storage on
+/// a device) so a CDN asset downloads once per machine, not once per run. On
+/// desktop, cache reads/writes are synchronous on the polling thread — the same
+/// accepted one-frame hitch as local file reads (see the load_bytes_async2
+/// comment). A device does them off it too ([`set_device`]).
 #[cfg(not(target_arch = "wasm32"))]
 mod remote {
     use std::{
         path::{Path, PathBuf},
-        sync::RwLock,
+        sync::{Mutex, OnceLock, RwLock},
     };
 
     use super::verify_magic;
+    use crate::push_cache::PushCache;
 
     pub type RemoteFetchResult = Result<Vec<u8>, String>;
     pub type RemoteFetchSender = futures::channel::oneshot::Sender<RemoteFetchResult>;
@@ -286,15 +292,41 @@ mod remote {
         *FETCHER.write().unwrap() = Some(Box::new(f));
     }
 
+    /// What a device keeps on disk before dropping the oldest downloads.
+    const DEVICE_CACHE_BYTES: u64 = 1 << 30;
+
+    /// A headset shell's cache directory, and where its disk work runs.
+    static DEVICE: OnceLock<(PathBuf, tokio::runtime::Handle)> = OnceLock::new();
+
+    /// Keep the disk cache in `dir` (Android sets no `HOME`), and read and
+    /// write it on `runtime`: slow storage must not hold up a headset's frame.
+    pub(super) fn set_device(dir: PathBuf, runtime: tokio::runtime::Handle) {
+        let _ = DEVICE.set((dir, runtime));
+    }
+
+    /// Run disk `work` off the polling thread on a device, else right here (a
+    /// cached asset then loads on its first poll).
+    async fn disk<T: Send + 'static>(
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let Some((_, runtime)) = DEVICE.get() else {
+            return Ok(work());
+        };
+        let (tx, rx) = futures::channel::oneshot::channel();
+        runtime.spawn_blocking(move || {
+            let _ = tx.send(work());
+        });
+        rx.await.map_err(|_| "asset cache worker disappeared".to_string())
+    }
+
     pub async fn fetch(url: &str) -> RemoteFetchResult {
-        if let Some(bytes) = cache_read(url) {
-            // A cached entry that fails the magic check (poisoned by a pre-fix
-            // build, or corrupted) is treated as a miss and refetched.
-            if verify_magic(url, &bytes).is_ok() {
-                log::debug!("remote asset '{}' served from disk cache", url);
-                return Ok(bytes);
-            }
-            log::debug!("remote asset '{}' cache entry invalid; refetching", url);
+        let url = url.to_string();
+        let key = url.clone();
+        // A cached entry that fails the magic check (poisoned by a pre-fix
+        // build, or corrupted) is treated as a miss and refetched.
+        if let Some(bytes) = disk(move || remote_cached(&key)).await? {
+            log::debug!("remote asset '{}' served from disk cache", url);
+            return Ok(bytes);
         }
         let (tx, rx) = futures::channel::oneshot::channel();
         {
@@ -302,7 +334,7 @@ mod remote {
             let Some(fetcher) = fetcher.as_ref() else {
                 return Err("remote assets are not supported in this host".to_string());
             };
-            fetcher(url.to_string(), tx);
+            fetcher(url.clone(), tx);
         }
         let bytes = rx
             .await
@@ -310,9 +342,12 @@ mod remote {
         // Refuse to parse OR cache a body that isn't the format the URL claims
         // (a CDN "soft 404" — HTTP 200 with an HTML error page — would panic
         // the glTF pipeline this run and, if cached, on every later run too).
-        verify_magic(url, &bytes)?;
-        cache_write(url, &bytes);
-        Ok(bytes)
+        verify_magic(&url, &bytes)?;
+        disk(move || {
+            cache_write(&url, &bytes);
+            bytes
+        })
+        .await
     }
 
     /// Whether a VERIFIED disk-cache entry exists for `url` — the build-time
@@ -360,6 +395,10 @@ mod remote {
     }
 
     fn cache_dir() -> Option<PathBuf> {
+        // First: a device's is its own, so eviction may tidy it.
+        if let Some((dir, _)) = DEVICE.get() {
+            return Some(dir.clone());
+        }
         if let Ok(dir) = std::env::var("FUNCTOR_ASSET_CACHE") {
             if !dir.is_empty() {
                 return Some(PathBuf::from(dir));
@@ -391,11 +430,18 @@ mod remote {
         if std::fs::create_dir_all(dir).is_err() {
             return;
         }
-        // Per-process temp name: two functor processes fetching the same new
+        // One write at a time (a device writes on several threads), and a
+        // per-process temp name: two functor processes fetching the same new
         // URL must not interleave writes into one shared temp file.
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let tmp = path.with_extension(format!("part-{}", std::process::id()));
         if std::fs::write(&tmp, bytes).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
+        }
+        // A device's storage is small, and a game may poll `?v=` URLs.
+        if let (Some(_), Some(name)) = (DEVICE.get(), path.file_name().and_then(|n| n.to_str())) {
+            PushCache::new(dir.to_path_buf(), DEVICE_CACHE_BYTES).evict(name);
         }
     }
 

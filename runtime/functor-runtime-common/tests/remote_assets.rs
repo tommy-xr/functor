@@ -1,5 +1,5 @@
 //! End-to-end remote asset loading, natively: a real localhost HTTP server, the
-//! real desktop fetcher (reqwest on tokio), the real byte loader + disk cache,
+//! real desktop fetcher install, the real byte loader + disk cache,
 //! and the real glTF model pipeline — everything except a GPU (hydration is
 //! lazy, so decoding needs no GL). Hermetic: no external network.
 //!
@@ -11,27 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod glb;
+use glb::minimal_glb;
+
 use functor_runtime_common::asset::{
     build_pipeline, pipelines::ModelPipeline, AssetCache, AssetPollState,
 };
-
-/// The smallest valid .glb: header + a JSON chunk declaring an empty glTF 2.0
-/// asset. Decodes to a Model with no meshes — the point is that the pipeline
-/// PARSES it (reaching AssetPollState::Loaded), which garbage bytes would not.
-fn minimal_glb() -> Vec<u8> {
-    let mut json = br#"{"asset":{"version":"2.0"}}"#.to_vec();
-    while json.len() % 4 != 0 {
-        json.push(b' ');
-    }
-    let mut out = Vec::new();
-    out.extend_from_slice(b"glTF");
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&(12 + 8 + json.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
-    out.extend_from_slice(b"JSON");
-    out.extend_from_slice(&json);
-    out
-}
 
 /// Serves /model.glb (a valid glb), /poison.glb (HTTP 200 but an HTML body —
 /// the CDN "soft 404"), and 404 for everything else.
@@ -84,7 +69,11 @@ async fn remote_glb_loads_end_to_end() {
     std::env::set_var("FUNCTOR_ASSET_CACHE", &cache_dir);
 
     let port = spawn_asset_server();
-    functor_runtime_desktop::install_remote_asset_fetcher(reqwest::Client::new());
+    functor_runtime_common::io::install_remote_asset_fetcher(
+        tokio::runtime::Handle::current(),
+        reqwest::Client::new(),
+        usize::MAX,
+    );
 
     let asset_cache = Arc::new(AssetCache::new());
     let pipeline = build_pipeline(Box::new(ModelPipeline));

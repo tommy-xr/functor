@@ -203,6 +203,22 @@ impl AssetCache {
         removed
     }
 
+    /// Forget every URL asset that hasn't loaded — failed (no network yet) or
+    /// still downloading — so a newly loaded game tries those it uses afresh,
+    /// and isn't kept "loading" by those it doesn't. Returns their locators, for
+    /// `SceneContext::forget_unloaded_remote` to drop their handles.
+    pub(crate) fn forget_unloaded_remote(&self) -> Vec<String> {
+        let unloaded: Vec<String> = {
+            let progress = self.progress.lock().unwrap();
+            let remote = progress.started.iter().filter(|path| crate::io::is_remote_path(path));
+            remote.filter(|path| !progress.loaded.contains(*path)).cloned().collect()
+        };
+        for path in &unloaded {
+            self.forget(path);
+        }
+        unloaded
+    }
+
     /// Drop `path`'s bytes and its progress entry, as if never requested.
     pub(crate) fn forget(&self, path: &str) {
         self.uploaded_paths.lock().unwrap().remove(path);
@@ -212,6 +228,7 @@ impl AssetCache {
         progress.loaded.remove(path);
         progress.failed.remove(path);
         progress.idle.remove(path);
+        progress.versions.remove(path);
         progress.revision += 1;
     }
 
@@ -311,7 +328,6 @@ impl AssetCache {
 
         let self_arc = Arc::clone(self);
         self.start_progress(asset_path);
-        let progress = self.progress.clone();
 
         // Check cache
         if let Some(cached_bytes) = self.bytes_cache.lock().unwrap().get(&asset_path_owned) {
@@ -348,11 +364,7 @@ impl AssetCache {
             let bytes = match load_bytes_async2(asset_path_owned.clone()).await {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    progress
-                        .lock()
-                        .unwrap()
-                        .failed
-                        .insert(asset_path_owned, e.clone());
+                    self_arc.count_decoded(&asset_path_owned, Some(&e));
                     return Err(e);
                 }
             };
@@ -393,7 +405,7 @@ impl AssetCache {
         }
     }
 
-    /// Count `path`'s finished decode as loaded, or failed with `error`.
+    /// Count `path`'s finished load as loaded, or failed with `error`.
     /// Not a path forgotten meanwhile: it would count past the total.
     fn count_decoded(&self, path: &str, error: Option<&String>) {
         let mut progress = self.progress.lock().unwrap();

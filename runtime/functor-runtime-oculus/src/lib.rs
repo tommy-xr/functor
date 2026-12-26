@@ -1076,6 +1076,7 @@ fn launch(
     sim: &mut SimDriver,
     clock: &mut GameClock,
     debug: &mut DebugLoopState,
+    asset_cache: &AssetCache,
     scene_context: &SceneContext,
     passthrough: &passthrough::Passthrough,
     environment_depth: &environment_depth::EnvironmentDepth,
@@ -1085,7 +1086,11 @@ fn launch(
     sim.queue_terrain_requests(scene_context);
     if result.is_ok() {
         match start {
-            Start::Load => clock.restart(),
+            Start::Load => {
+                clock.restart();
+                // Now, not at the request: the old game draws until here.
+                scene_context.forget_unloaded_remote(asset_cache);
+            }
             Start::Reset => clock.reset(),
         }
         clock.seen_invariant_failures(sim.call(|g| g.invariant_failures()));
@@ -1493,7 +1498,7 @@ desktop runtime's --headless/--debug-port path"
                     }
                 }
                 done => {
-                    let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, scene_context, passthrough, environment_depth);
+                    let result = launch(done.map(|(status, _)| status), Start::Load, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
                     if result.is_ok() {
                         link::set_project(name);
                     }
@@ -1504,7 +1509,7 @@ desktop runtime's --headless/--debug-port path"
         }
         DebugRequest::Reset(response) => {
             let result = sim.call(|g| g.reset());
-            let result = launch(result, Start::Reset, session, sim, clock, debug, scene_context, passthrough, environment_depth);
+            let result = launch(result, Start::Reset, session, sim, clock, debug, asset_cache, scene_context, passthrough, environment_depth);
             let _ = response.send(result);
         }
         DebugRequest::ReloadAsset(asset, response) => {
@@ -1915,6 +1920,13 @@ pub fn android_main(app: AndroidApp) {
             &dir.join("push-cache"),
             functor_runtime_common::push_cache::DEFAULT_CAP_BYTES,
         );
+        // Android's cache directory for the app, beside `files/`: the system
+        // empties it when storage runs low.
+        if let Err(error) =
+            functor_runtime_common::io::install_device_remote_assets(dir.with_file_name("cache").join("remote-assets"))
+        {
+            log::error!("remote assets are off: {error}");
+        }
     }
     let scene_context = SceneContext::new();
     // The eye swapchain is SRGB8_ALPHA8 (COLOR_FORMAT): the hardware encodes
@@ -2213,7 +2225,7 @@ pub fn android_main(app: AndroidApp) {
         }
         let landed = debug.pending_load.as_ref().and_then(|(_, landed, _)| landed.try_recv().ok());
         if let Some(result) = landed {
-            let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &scene_context, &passthrough, &environment_depth);
+            let result = launch(result, Start::Load, &session, &mut sim, &mut clock, &mut debug, &asset_cache, &scene_context, &passthrough, &environment_depth);
             if let Some((response, _, name)) = debug.pending_load.take() {
                 if result.is_ok() {
                     link::set_project(name);
