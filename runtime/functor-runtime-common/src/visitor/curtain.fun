@@ -7,7 +7,7 @@ let columns = 11.0
 let rows = 13.0
 /// How far it reaches from its middle, across and up.
 let across = 45.0
-let high = 61.0
+let high = 64.0
 // A steady 0–1 for a number.
 let hash = (n: float): float => let s = Math.sin(n * 12.9898) * 43758.5453 in s - Math.floor(s)
 let sign = (n: float): string => signs |> List.drop(Math.floor(hash(n) * List.length(signs))) |> List.head |> Option.defaultValue("0")
@@ -56,11 +56,14 @@ let typed = (t: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
       let on = Math.min(long, Math.floor(f * speed)) in
       let off = Math.max(0.0, Math.floor((f - 2.4) * speed)) in
       let color = if List.head(all) == Option.Some("-") then Neon.pink else light in
-      let y = if i < slots / 2.0 then 27.0 + (slots / 2.0 - i) * 8.0 else -28.0 - (i - slots / 2.0) * 8.0 in
+      let y = if i < slots / 2.0 then 27.0 + (slots / 2.0 - i) * 8.0 else -31.0 - (i - slots / 2.0) * 8.0 in
       let run = (from: float, s: string) => Scene.textMono(s) |> Scene.scale(5.2) |> Neon.at((from - wide / 2.0) * 3.9, y, 0.0) in
+      // A dark strip keeps a line readable over a bright game.
+      let strip = Scene.billboard() |> Scene.scaleXYZ((on - off + 1.0) * 3.9, 7.4, 1.0) |> Neon.at((off + on - wide) / 2.0 * 3.9, y - 2.9, 0.0)
+        |> Scene.emissive(Color.rgb(0.05, 0.02, 0.12)) |> Scene.opacity(0.6) in
       List.append(
         if on < long then [run(on, sign(on + i * 7.0)) |> Scene.emissive(white)] else [],
-        if off >= on then [] else [run(off, all |> List.take(on) |> List.drop(off) |> Text.join("")) |> Scene.emissive(Neon.times(if f > 2.2 then dim else 1.0, color))]) in
+        if off >= on then [] else [strip, run(off, all |> List.take(on) |> List.drop(off) |> Text.join("")) |> Scene.emissive(Neon.times(if f > 2.2 then dim else 1.0, color))]) in
   Scene.group(List.range(slots) |> List.map(one) |> List.flatten)
 
 /// `shown`: how far in it is, 0 to 1; `work`: whether it is at work.
