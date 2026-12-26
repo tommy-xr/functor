@@ -3,7 +3,8 @@
 //! sRGB epilogue, so each pixel is the exact linear value:
 //!
 //! - multiply is `dst × src` and additive `dst + src`, over an opaque
-//!   background;
+//!   background; a textured additive adds `color × texel`, so black texels
+//!   leave the background, whatever their alpha;
 //! - within a mode, swapping two overlapping panes' order gives identical
 //!   pixels, and the nearer pane writes no depth (the farther one still
 //!   composes); an opaque wall in front hides a pane;
@@ -25,12 +26,14 @@ use std::sync::Arc;
 use cgmath::{vec4, Deg, Matrix4};
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::color_space::srgb_to_linear3;
+use functor_runtime_common::gpu_counters::gpu_counters;
 use functor_runtime_common::math::Angle;
 use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::text_layout::TextLayout;
+use functor_runtime_common::texture::{ColorSpace, PixelData, PixelEncoding};
 use functor_runtime_common::{
     render_frame, Camera, DebugRenderMode, Fog, Frame, FrameTime, InstanceData,
-    MaterialDescription, OutputColorspace, Scene3D, SceneContext, SceneObject, Viewport,
+    MaterialDescription, OutputColorspace, Scene3D, SceneContext, SceneObject, TextureDescription, Viewport,
 };
 use glow::HasContext;
 
@@ -43,12 +46,18 @@ fn main() {
     let h = Harness::new(&gl);
     multiply_and_additive_compose_onto_the_background(&h);
     println!("test multiply_and_additive_compose_onto_the_background ... ok");
+    textured_additive_adds_the_texel(&h);
+    println!("test textured_additive_adds_the_texel ... ok");
     order_within_a_mode_does_not_matter(&h);
     println!("test order_within_a_mode_does_not_matter ... ok");
     reflection_follows_the_fresnel_term(&h);
     println!("test reflection_follows_the_fresnel_term ... ok");
     instanced_panes_match_plain_ones(&h);
     println!("test instanced_panes_match_plain_ones ... ok");
+    a_tint_fades_a_textured_additive(&h);
+    println!("test a_tint_fades_a_textured_additive ... ok");
+    textured_additive_copies_share_one_instanced_draw(&h);
+    println!("test textured_additive_copies_share_one_instanced_draw ... ok");
     a_fully_fogged_pane_leaves_the_background(&h);
     println!("test a_fully_fogged_pane_leaves_the_background ... ok");
     nesting_matches_the_stamp(&h);
@@ -83,6 +92,21 @@ fn multiply_and_additive_compose_onto_the_background(h: &Harness) {
     assert_eq!(hidden, h.pixel(&frame(vec![background(), wall(-3.0)])), "pane behind a wall");
 }
 
+fn textured_additive_adds_the_texel(h: &Harness) {
+    let b = linear(BACKGROUND);
+    let tint = [0.5, 0.7, 0.9];
+    let pane = |rgba| frame(vec![background(), plain(additive_texture(tint, rgba), -2.0, 0.0)]);
+    let texel = linear([102.0 / 255.0, 51.0 / 255.0, 153.0 / 255.0]);
+    let want = add(b, mul(linear(tint), texel));
+    // Alpha is ignored: opaque and clear texels add the same light.
+    for alpha in [255, 0] {
+        let got = h.pixel(&pane([102, 51, 153, alpha]));
+        assert_near(got, want, &format!("textured additive, alpha {alpha}"));
+    }
+    let bare = h.pixel(&frame(vec![background()]));
+    assert_eq!(h.pixel(&pane([0, 0, 0, 255])), bare, "a black texel adds nothing");
+}
+
 fn order_within_a_mode_does_not_matter(h: &Harness) {
     // A white (multiply) or black (additive) background keeps one rounding,
     // so the swapped order is bit-identical. The panes sit at two depths: the
@@ -90,6 +114,12 @@ fn order_within_a_mode_does_not_matter(h: &Harness) {
     for (name, back, near, far) in [
         ("multiply", [1.0; 3], multiply([0.5, 0.7, 0.9]), multiply([0.3, 0.6, 0.8])),
         ("additive", [0.0; 3], additive([0.1, 0.2, 0.3]), additive([0.25, 0.05, 0.15])),
+        (
+            "additive texture",
+            [0.0; 3],
+            additive_texture([0.5; 3], [102, 51, 153, 255]),
+            additive_texture([0.7; 3], [51, 153, 102, 255]),
+        ),
     ] {
         let behind = || colored_background(back);
         let one = h.pixel(&frame(vec![
@@ -133,6 +163,7 @@ fn instanced_panes_match_plain_ones(h: &Harness) {
     for (name, material) in [
         ("multiply", multiply([0.5, 0.7, 0.9])),
         ("additive", additive([0.1, 0.2, 0.3])),
+        ("additive texture", additive_texture([0.5, 0.7, 0.9], [102, 51, 153, 255])),
         ("reflection", reflection([1.0, 1.0, 1.0], 0.3)),
     ] {
         let plain_pixel = h.pixel(&frame(vec![background(), plain(material.clone(), -2.0, 30.0)]));
@@ -151,6 +182,32 @@ fn instanced_panes_match_plain_ones(h: &Harness) {
     }
 }
 
+fn a_tint_fades_a_textured_additive(h: &Harness) {
+    let texel = [102, 51, 153, 255];
+    let faded = |k: f32| {
+        let pane = with(additive_texture([1.0; 3], texel), Scene3D::quad());
+        let copy = InstanceData::at([0.0, 0.0, -2.0]).scaled(4.0).tinted([k; 3]);
+        h.pixel(&frame(vec![background(), Scene3D::instanced(pane, vec![copy])]))
+    };
+    let darker = h.pixel(&frame(vec![background(), plain(additive_texture([0.5; 3], texel), -2.0, 0.0)]));
+    assert_near(faded(0.5), darker, "tinted copy vs darker colour");
+    assert_eq!(faded(0.0), h.pixel(&frame(vec![background()])), "faded out");
+}
+
+fn textured_additive_copies_share_one_instanced_draw(h: &Harness) {
+    let depths = [-2.0, -3.0, -4.0];
+    let material = additive_texture([0.5, 0.7, 0.9], [102, 51, 153, 255]);
+    let mut panes = vec![background()];
+    panes.extend(depths.map(|z| plain(material.clone(), z, 0.0)));
+    let want = h.pixel(&frame(panes));
+    let copies = depths.map(|z| InstanceData::at([0.0, 0.0, z]).scaled(4.0));
+    let instanced = Scene3D::instanced(with(material, Scene3D::quad()), copies.to_vec());
+    let got = h.pixel(&frame(vec![background(), instanced]));
+    // Only the hardware path uploads an instance buffer; it then draws once.
+    assert_eq!(gpu_counters().frame_instance_uploads().count, 1, "hardware-instanced");
+    assert_near(got, want, "three copies vs three panes");
+}
+
 fn a_fully_fogged_pane_leaves_the_background(h: &Harness) {
     let fogged = |items: Vec<Scene3D>| {
         let mut frame = frame(items);
@@ -161,6 +218,7 @@ fn a_fully_fogged_pane_leaves_the_background(h: &Harness) {
     for (name, material) in [
         ("multiply", multiply([0.2, 0.2, 0.2])),
         ("additive", additive([0.5, 0.5, 0.5])),
+        ("additive texture", additive_texture([1.0; 3], [128, 128, 128, 255])),
         ("reflection", reflection([1.0, 1.0, 1.0], 1.0)),
     ] {
         let got = h.pixel(&fogged(vec![background(), plain(material.clone(), -6.0, 0.0)]));
@@ -278,6 +336,17 @@ fn additive(rgb: [f32; 3]) -> MaterialDescription {
     MaterialDescription::Additive {
         color: vec4(rgb[0], rgb[1], rgb[2], 1.0),
         fresnel: None,
+        texture: None,
+    }
+}
+
+/// An additive whose texture is the one sRGB texel `rgba`.
+fn additive_texture(rgb: [f32; 3], rgba: [u8; 4]) -> MaterialDescription {
+    let pixels = PixelData::new(1, 1, PixelEncoding::Rgba8, ColorSpace::Srgb, &rgba).unwrap();
+    MaterialDescription::Additive {
+        color: vec4(rgb[0], rgb[1], rgb[2], 1.0),
+        fresnel: None,
+        texture: Some(TextureDescription::Data(Arc::new(pixels))),
     }
 }
 
@@ -285,6 +354,7 @@ fn reflection(rgb: [f32; 3], base: f32) -> MaterialDescription {
     MaterialDescription::Additive {
         color: vec4(rgb[0], rgb[1], rgb[2], 1.0),
         fresnel: Some(base),
+        texture: None,
     }
 }
 

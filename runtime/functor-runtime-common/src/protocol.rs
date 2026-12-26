@@ -74,7 +74,8 @@
 ///
 /// Also: blend materials — the `MaterialDescription::Multiply` and
 /// `Additive` variants (`Scene.multiply` / `additive` / `reflection`),
-/// emitted only by them.
+/// emitted only by them. `Additive.texture` (`Scene.additiveTexture`) is
+/// omitted when absent.
 ///
 /// Also: height fog — the `Fog::Height` variant (`Fog.height`) — and sky
 /// gradients — `Frame.sky_zenith` (`Frame.withSkyGradient`), omitted when
