@@ -512,7 +512,7 @@ fn elsewhere_looks_as_it_would_here(gl: &Gl) {
         ([0.1, 0.1, 0.04], [0.4, 0.0, -3.0], Shows::Third),
         // Gone through, looking on and looking back.
         ([0.1, 0.0, -0.05], [0.0, 0.0, -4.0], Shows::Third),
-        ([0.1, 0.0, -0.5], [0.0, 0.0, 3.0], Shows::First),
+        ([-1.5, 0.0, -1.2], [0.0, 0.0, 3.0], Shows::First),
     ] {
         let eye = camera(eye, target);
         let mut body = eye.clone();
