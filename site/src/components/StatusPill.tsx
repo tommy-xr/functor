@@ -1,7 +1,6 @@
-// The live-preview pill, shared by the sandbox and the IDE headers: one span
+// The live-preview pill, in the sandbox's header: one span
 // whose `data-state` drives the colour and whose tooltip carries the detail
-// (the runtime's reload note, or a parse error). Both pages publish the same
-// three-field store, so the element exists once rather than twice.
+// (the runtime's reload note, or a parse error).
 
 import { useSyncExternalStore } from "react";
 import type { Store } from "../store.js";

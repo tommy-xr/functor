@@ -59,16 +59,16 @@ The wire surface is intentionally isomorphic. Target differences appear as data:
 desktop `/state.views` contains one `main` view, while Quest contains `left` and
 `right`; Quest `/capture` is a side-by-side PNG of those two raw eye buffers.
 The server answers browser CORS/private-network preflights for a **locally served**
-web IDE. Browser origins are accepted only when their host is exactly `localhost`,
+sandbox. Browser origins are accepted only when their host is exactly `localhost`,
 `127.0.0.1`, or `[::1]`; hosted sites are rejected so they cannot drive the
 unauthenticated developer control port. Close the adb forward and desktop runner
 when they are not in use.
 
-The browser IDE and sandbox expose this as their shared **device** panel: enter
+The sandbox exposes this as its **device** panel: enter
 the runtime URL, choose **push + go live**, and subsequent source edits preserve
 the remote model. The sandbox uploads the selected example's declared local
 assets before source and finalizes asset deletion only after source is accepted
-(the IDE does not yet author binary assets). The panel polls `/state` and
+(your own game there has none). The panel polls `/state` and
 displays `/capture`. When
 linking Quest on its forwarded `8123`, serve the site on a different loopback
 port (for example `npm run site:serve -- --port 8124`). Chromium may show its
@@ -1122,7 +1122,7 @@ curl -s http://127.0.0.1:8123/project | jq -r '.[0][1]' > game.fun
 After a `/reload-source` or `/reload-project` push, this is the only place the
 program's current source exists: the runtime is running text that may never
 have been written to a file (an agent authoring over the wire, the browser
-IDE). It reports the PROJECT's own modules — bundled prelude/stdlib modules
+sandbox). It reports the PROJECT's own modules — bundled prelude/stdlib modules
 are excluded — by file name. A producer whose logic is not source-shaped
 (`--replay`) answers **501**, and a pre-v5 runtime answers **404**.
 

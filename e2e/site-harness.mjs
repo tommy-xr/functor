@@ -47,8 +47,7 @@ export const startSite = async (port) => {
     },
     comes,
     /** Is the game running? */
-    live: (page) =>
-      comes(page, () => (window.__sandbox ?? window.__ide)?.status().state === "live"),
+    live: (page) => comes(page, () => window.__sandbox?.status().state === "live"),
     async finish() {
       await browser.close();
       console.log(failures ? `${failures} failed` : "all passed");

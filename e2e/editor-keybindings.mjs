@@ -1,12 +1,12 @@
 // Focused browser coverage for the site's opt-in Vim keybindings (a
-// sandbox/IDE feature — the demo hero's mini-editor deliberately has none):
+// sandbox feature — the demo hero's mini-editor deliberately has none):
 //
 //   - the standard default does not fetch the Vim chunk;
 //   - opting in through the visible control lazy-loads and persists it;
 //   - failed loads remain visible and preserve the right preference;
 //   - common normal/insert operations work and normal-mode Tab is inert;
 //   - the mode segment colors the status strip by mode (background blocks);
-//   - the IDE keeps the active Vim mode while switching files;
+//   - the sandbox keeps the active Vim mode while switching files;
 //   - the demo hero stays Vim-free even with the preference persisted;
 //   - opting back out removes Vim and persists Standard.
 
@@ -260,7 +260,7 @@ try {
     check("cursor motion dismisses the gh hover", true);
   }
 
-  // Vim is a sandbox/IDE feature: even with the preference persisted, the
+  // Vim is a sandbox feature: even with the preference persisted, the
   // demo hero mounts no control and fetches no adapter chunk — the only
   // hero- assets are the island shell and its (Vim-free) deferred module.
   await page.goto(`${BASE}/demo-hero.html`);
@@ -275,16 +275,15 @@ try {
       )
   );
 
-  // The persisted preference is shared by the multi-file IDE. Its one editor
+  // The persisted preference reaches a project of several files. The one editor
   // view survives file switches, so the current modal state should too.
-  await page.goto(`${BASE}/ide.html`);
+  await page.goto(`${BASE}/sandbox.html?example=my-game`);
   await page.waitForFunction(
-    () => window.__ide && window.__ide.keybindings().mode === "vim" && !window.__ide.keybindings().loading
+    () => window.__sandbox && window.__sandbox.keybindings().mode === "vim" && !window.__sandbox.keybindings().loading
   );
-  check("IDE inherits the Vim preference", true);
-  check("IDE fetches its own lazy Vim chunk", requested.includes("/assets/ide-dist.js"));
+  check("My game inherits the Vim preference", true);
   check(
-    "IDE keeps keybindings in the status bar",
+    "My game keeps keybindings in the status bar",
     (await page.locator("#statusbar > .statusbar-strip > #editor-keybindings").count()) === 1 &&
       (await page.locator(".sandbox-controls #editor-keybindings").count()) === 0
   );
@@ -294,22 +293,22 @@ try {
     document.querySelector("#statusbar .statusbar-vim")?.textContent?.includes("INSERT")
   );
   check(
-    "IDE colors the Insert mode segment",
+    "My game colors the Insert mode segment",
     (await page.getAttribute("#statusbar .statusbar-vim", "data-vim-mode")) === "insert"
   );
-  await page.evaluate(() => window.__ide.openFile("palette.fun"));
+  await page.evaluate(() => window.__sandbox.openFile("palette.fun"));
   check(
-    "IDE file switch preserves Vim insert mode",
+    "a file switch preserves Vim insert mode",
     (await page.locator("#statusbar .statusbar-vim").innerText()).includes("INSERT")
   );
   await page.keyboard.press("Escape");
 
-  // Opting out through the IDE's control removes the adapter and updates the
+  // Opting out through the control removes the adapter and updates the
   // shared preference for the next page.
   await page.click("#editor-keybindings");
-  await page.waitForFunction(() => window.__ide.keybindings().mode === "standard");
+  await page.waitForFunction(() => window.__sandbox.keybindings().mode === "standard");
   check(
-    "IDE option disables Vim keybindings",
+    "the option disables Vim keybindings",
     (await page.getAttribute("#editor-keybindings", "aria-pressed")) === "false" &&
       (await page.locator("#editor-keybindings").innerText()) === "standard" &&
       (await page.locator("#statusbar .statusbar-vim").isHidden())

@@ -5,9 +5,9 @@
 //
 // Pages differ along three axes, which are exactly this module's inputs:
 //   prefix   — "" at the site root, "../" from docs/ and manual/
-//   suffix   — the pink wordmark tag ("SANDBOX", "IDE", "DOCS", "MANUAL")
+//   suffix   — the pink wordmark tag ("SANDBOX", "DOCS", "MANUAL")
 //   active   — which nav entry gets aria-current
-// plus a `controls` slot for the sandbox/IDE toolbars, which the page owns
+// plus a `controls` slot for the sandbox toolbar, which the page owns
 // (it is the block's inner markup — see injectHeader).
 //
 // The burger markup is emitted on every page; CSS decides where it shows
@@ -32,12 +32,11 @@ const BURGER = `<input type="checkbox" id="nav-toggle" class="nav-toggle" />
         </svg>
       </label>`;
 
-// The one nav model for the whole site. The IDE is deliberately absent: it is
-// still in development, so it ships unlinked and is reached by typing its URL.
+// The one nav model for the whole site.
 // The landing footer (index.html) mirrors this list — keep them in step.
 const NAV = [
   // A section of the landing page ("./" resolves from any page). Left off
-  // the sandbox/IDE headers: their toolbars leave no room for a fifth entry.
+  // the sandbox header: its toolbar leaves no room for a fifth entry.
   { id: "app", href: "./#app", label: "Desktop app", roomy: true },
   { id: "sandbox", href: "sandbox.html", label: "Sandbox" },
   { id: "manual", href: "manual/", label: "Manual" },

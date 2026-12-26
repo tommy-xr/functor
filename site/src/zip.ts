@@ -43,7 +43,7 @@ const concat = (arrs: Bytes[]): Bytes => {
 /**
  * One archive member: a path inside the zip and its text or bytes.
  *
- * Structurally the IDE's `ProjectFile`, but deliberately its own type — the
+ * Nearly a `ProjectFile`, but deliberately its own type — the
  * caller (my-game.ts) also zips a synthesised `functor.json` manifest that is not
  * part of the project's module space.
  */

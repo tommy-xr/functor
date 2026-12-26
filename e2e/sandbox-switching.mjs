@@ -221,36 +221,35 @@ const link = async (mark, page) => {
   await page.close();
 }
 
-// --- 5. The IDE, reloaded with a program that doesn't parse. -----------------
+// --- 5. The visitor's game, reloaded with a program that doesn't parse. -----------------
 {
-  const page = await open("ide.html");
-  check(await live(page), "the IDE loads");
+  const page = await open("sandbox.html?example=my-game");
+  check(await live(page), "it loads");
   page.on("dialog", (dialog) => dialog.accept());
   await page.click(".file-row >> text=palette.fun");
   await undo(page, 3);
   check(
     await page.evaluate(() => {
-      const palette = window.__ide.files().find((file) => file.path === "palette.fun");
-      return palette.source.includes("let glow");
+      return window.__sandbox.source().includes("let glow");
     }),
-    "undo in a newly opened IDE file leaves it alone"
+    "undo in a newly opened file leaves it alone"
   );
-  await page.evaluate(() => window.__ide.setActiveSource("let glow =\n"));
-  await comes(page, () => window.__ide.status().state === "error");
+  await page.evaluate(() => window.__sandbox.setSource("let glow =\n"));
+  await comes(page, () => window.__sandbox.status().state === "error");
   await page.reload();
   check(
-    await comes(page, () => window.__ide?.status().state === "error"),
+    await comes(page, () => window.__sandbox?.status().state === "error"),
     "a program that doesn't load says so"
   );
-  const { message } = await page.evaluate(() => window.__ide.status());
+  const { message } = await page.evaluate(() => window.__sandbox.status());
   check(message.includes("palette.fun"), "and says where", message);
   await page.click(".statusbar >> text=output");
   await sleep(300);
   const said = await page.evaluate(
-    () => document.body.innerText.split("cannot load palette.fun").length - 1
+    () => document.querySelector("#statusbar").innerText.split("cannot load palette.fun").length - 1
   );
   check(said === 1, "once in the Output panel", `${said} times`);
-  await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet ground = 0.2\n"));
+  await page.evaluate(() => window.__sandbox.setSource("let glow = 0.5\nlet ground = 0.2\n"));
   check(await live(page), "fixing it runs the game");
   const game = page.frames().find((frame) => frame.url().includes("player.html"));
   check(
@@ -262,8 +261,8 @@ const link = async (mark, page) => {
   );
 
   // The same, with the fix typed while the broken program is still loading.
-  await page.evaluate(() => window.__ide.setActiveSource("let glow =\n"));
-  await comes(page, () => window.__ide.status().state === "error");
+  await page.evaluate(() => window.__sandbox.setSource("let glow =\n"));
+  await comes(page, () => window.__sandbox.status().state === "error");
   let asked;
   const loading = new Promise((resolve) => (asked = resolve));
   // The player asks for its runtime once it holds the project: the broken one.
@@ -274,15 +273,15 @@ const link = async (mark, page) => {
   });
   await page.reload();
   await loading;
-  await comes(page, () => window.__ide);
-  await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet ground = 0.2\n"));
+  await comes(page, () => window.__sandbox);
+  await page.evaluate(() => window.__sandbox.setSource("let glow = 0.5\nlet ground = 0.2\n"));
   check(await live(page), "a fix typed while it loads runs too");
   await page.unroute("**/functor_runtime_web_bg.wasm");
 
-  await page.evaluate((url) => (window.location.href = url), await link("linked", "ide.html"));
+  await page.evaluate((url) => (window.location.href = url), await link("linked", "sandbox.html"));
   check(
-    await comes(page, () => window.__ide?.files()[0].source.includes("// linked"), null, 8000),
-    "a share link opens in an open IDE"
+    await comes(page, () => window.__sandbox?.source().includes("// linked"), null, 8000),
+    "a share link opens over it"
   );
   await page.close();
 
@@ -296,10 +295,10 @@ const link = async (mark, page) => {
       return read.call(this);
     };
   });
-  const url = await link("slow link", "ide.html");
+  const url = await link("slow link", "sandbox.html");
   await slow.goto(url);
   await slow.click("#share");
-  await comes(slow, () => window.__ide?.files()[0].source.includes("// slow link"));
+  await comes(slow, () => window.__sandbox?.source().includes("// slow link"));
   const shared = await comes(slow, () =>
     /copied|copy/.test(document.querySelector("#share").textContent)
   );

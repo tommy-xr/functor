@@ -2096,7 +2096,7 @@ The three mouse hooks receive captured shell input by default. Set
 `"mouseCapture":false` to disable that path, or use `"cursor":"visible"` for
 absolute pointer input (which also disables capture). Programs without
 captured mouse hooks show no capture control. Native capture starts on a non-UI
-click and Escape releases it. Manifest-less site IDE/inline sessions use
+click and Escape releases it. Manifest-less sandbox sessions use
 `?mouseCapture=false` or `?cursor=visible` on the page URL.
 
 Subscription timers are **stateless**: `Sub.every` fires when an integer

@@ -90,7 +90,7 @@
       // `Debug.log` routes to console.log INSIDE this iframe (see the web
       // runtime's trace sink) — invisible unless devtools are open on the
       // frame. Installed before the wasm loads so boot-time logs are caught.
-      // SAME-ORIGIN parents only (the sandbox/IDE): unlike the inbound
+      // SAME-ORIGIN parents only (the sandbox): unlike the inbound
       // protocol, this channel carries game-visible data outward, and a
       // third-party page framing the player must not receive it — so the
       // guard, and location.origin (never "*") as the target.
@@ -202,8 +202,8 @@
       const requestedFiles = params
         .getAll("file")
         .filter((path) => path && !path.startsWith("/") && !path.includes(":"));
-      // ?project=inline: the HOSTING page owns the whole file set (the sandbox
-      // and the IDE) and delivers it by postMessage — nothing is fetched. The
+      // ?project=inline: the HOSTING page owns the whole file set (the
+      // sandbox) and delivers it by postMessage — nothing is fetched. The
       // boot is deferred until the first `functor-lang-set-project` arrives (see the
       // bottom of this script), so no game path is set here.
       const inlineProject = params.get("project") === "inline";
@@ -729,13 +729,13 @@
         });
       };
 
-      // The live-edit seam: the hosting page (the sandbox / the IDE) posts
+      // The live-edit seam: the hosting page (the sandbox) posts
       // .fun source (`functor-lang-set-source`, the VSCode preview panel) or a
-      // whole file set (`functor-lang-set-project`, the site's sandbox and IDE)
+      // whole file set (`functor-lang-set-project`, the site's sandbox)
       // and the runtime hot-swaps it,
       // model preserved. ONE listener, installed synchronously below, so no
       // push is lost in the async init() → producer-ready window (a
-      // fast-typing IDE pushes exactly there); pushes that arrive before the
+      // fast typist pushes exactly there); pushes that arrive before the
       // producer runs are queued and replayed once it does. Pushes are
       // accepted only from the HOSTING frame; replies go to the sender.
       //
@@ -924,7 +924,7 @@
         warnMissingMouseCapture();
       });
 
-      // Relay the paused-inspector trace to the embedding sandbox/IDE page
+      // Relay the paused-inspector trace to the embedding sandbox page
       // (live values in the editor). The runtime bumps a generation counter
       // only when the trace CONTENT changes (pause, paused-frame change);
       // poll it once per frame and post the doc on change. Same-origin

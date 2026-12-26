@@ -1333,8 +1333,8 @@ const playerFrame = (page) => {
 
   // The peek is HOST-OPT-IN, and off by default. The hero turns it on when it
   // stages its demo because there the glimpse teaches a first-time visitor what
-  // extrapolation is; every other surface that mounts this same bar — the
-  // browser IDE, `functor run wasm`, an exported bundle — leaves it off, since
+  // extrapolation is; every other surface that mounts this same bar —
+  // `functor run wasm`, an exported bundle — leaves it off, since
   // 🔮 is a routine tool there and a trail on every save would be noise.
   //
   // Withdrawing the opt-in puts this visible mount in exactly the state those

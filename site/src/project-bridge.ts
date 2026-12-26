@@ -1,6 +1,6 @@
 // The multi-file editor ↔ player bridge — the whole-project sibling of
-// player-bridge.ts (which pushes a single source buffer). The IDE and the
-// sandbox both own every .fun in memory, so they push the full file set over
+// player-bridge.ts (which pushes a single source buffer). The
+// sandbox owns every .fun in memory, so it pushes the full file set over
 // `functor-lang-set-project` to a `player.html?project=inline` iframe: the
 // player boots from memory (no fetch) on the first push, then hot-swaps (model
 // preserved) on each edit.

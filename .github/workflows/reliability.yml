@@ -222,8 +222,8 @@ jobs:
       - name: Run sandbox my-game browser tests
         run: npm run test:sandbox-my-game
 
-      - name: Run IDE page browser tests
-        run: npm run test:ide-page
+      - name: Run sandbox project browser tests
+        run: npm run test:sandbox-project
 
       - name: Run editor keybindings browser tests
         run: npm run test:editor-keybindings

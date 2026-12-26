@@ -13,10 +13,8 @@
 //      client+server session;
 //   3. sandbox: `#code=` outranks `?example=`, and picking an example again
 //      clears the fragment;
-//   4. IDE: Share, then open the link in a page whose localStorage already
-//      holds a project — the prompt appears, Cancel keeps the stored project
-//      (and drops the fragment), Accept opens the shared one WITHOUT persisting
-//      it, and the first edit adopts it;
+//   4. old `ide.html` addresses open in the sandbox: the saved game, or the
+//      project a share link carries;
 //   5. the assets advisory: a project naming a relative asset the site does not
 //      serve shows the banner; an example whose assets the site DOES serve does
 //      not.
@@ -67,8 +65,7 @@ for (let i = 0; ; i++) {
 }
 
 const browser = await chromium.launch();
-// One context throughout: the IDE section needs two pages to see the SAME
-// localStorage, and clipboard permission makes the copy path real rather than
+// One context throughout: clipboard permission makes the copy path real rather than
 // silently falling back to "copy the URL".
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
@@ -77,7 +74,7 @@ const context = await browser.newContext({
 
 const live = (page, timeout = 40000) =>
   page.waitForFunction(
-    () => (window.__sandbox ?? window.__ide)?.status().state === "live",
+    () => window.__sandbox?.status().state === "live",
     null,
     { timeout }
   );
@@ -108,7 +105,7 @@ const shareLabel = (page) => page.textContent("#share");
 
 /**
  * A complete little program, marked so a page can be asked WHICH one it holds.
- * Complete on purpose: the IDE section asserts "live", which a program missing
+ * Complete on purpose: every section asserts "live", which a program missing
  * `draw` never reaches.
  */
 const program = (marker) => `// ${marker}
@@ -200,7 +197,7 @@ const bannerText = (page) =>
 }
 
 // --- 2. Sandbox: netpong, with an edit to the SERVER file. --------------------
-// Kept for section 4: a link with client/server ROLES is one the IDE must refuse.
+// Kept for section 4.
 let rolesUrl = null;
 {
   const page = await context.newPage();
@@ -289,116 +286,39 @@ let rolesUrl = null;
   await opened.close();
 }
 
-// --- 4. IDE: share, prompt, and the localStorage semantics. ------------------
+// --- 4. Old IDE addresses open in the sandbox. -------------------------------
 {
   const page = await context.newPage();
-  await page.goto(`${BASE}/ide.html`);
-  await live(page);
-
-  // The project that gets shared…
-  await page.evaluate((source) => window.__ide.setActiveSource(source), program("SHARED"));
-  await live(page);
-  const url = await clickShare(page);
-  check(url.includes("#code="), "the IDE mints a link too", url.slice(-30));
-  // …and then the reader's OWN work moves on, which is what a link must not eat.
-  await page.evaluate((source) => window.__ide.setActiveSource(source), program("LOCAL"));
-  await live(page);
-  const stored = await page.evaluate(() => localStorage.getItem("functor-ide-project-v1"));
-  check(stored.includes("// LOCAL"), "the reader's edit is what is stored");
+  const game = { active: "game.fun", files: [{ path: "game.fun", source: program("MINE") }] };
+  await page.goto(`${BASE}/sandbox.html`);
+  await page.evaluate(
+    (saved) => localStorage.setItem("functor-ide-project-v1", saved),
+    JSON.stringify(game)
+  );
+  const opens = async (address, text) => {
+    await page.goto("about:blank"); // else a new hash is only a hash change
+    await page.goto(`${BASE}/ide.html${address}`);
+    await page.waitForURL(/sandbox\.html/);
+    await live(page);
+    return page.evaluate((want) => window.__sandbox.source().includes(want), text);
+  };
+  check(await opens("", "// MINE"), "ide.html opens the game saved there");
+  check(await opens("?cursor=visible", "// MINE"), "and with its pointer setting");
+  const player = await page.evaluate(() => document.querySelector("#player").src);
+  check(player.includes("cursor=visible"), "which reaches the player", player);
+  const { hash } = new URL(rolesUrl);
+  check(!(await opens(hash, "// MINE")), "an ide.html share link opens what it carries");
+  check(await opens("#code=broken", "// MINE"), "a damaged one leaves them at their game");
+  await page.evaluate(() => (window.location.hash = "")); // so Share writes a plain link
+  await clickShare(page);
+  const own = new URL(page.url()).hash;
+  await opens(`?cursor=visible${own}`, "// MINE");
+  check(
+    (await page.inputValue("#example-picker")) === "my-game",
+    "a link to their own unchanged game opens the game"
+  );
+  await page.evaluate(() => localStorage.clear());
   await page.close();
-
-  // Cancel: the stored project stays open and the fragment is dropped.
-  const declined = await context.newPage();
-  declined.on("dialog", (dialog) => dialog.dismiss());
-  await declined.goto(url);
-  await live(declined);
-  await sleep(500);
-  const declinedState = await declined.evaluate(() => ({
-    source: window.__ide.files().find((f) => f.path === "game.fun").source,
-    hash: window.location.hash,
-    stored: localStorage.getItem("functor-ide-project-v1"),
-  }));
-  check(
-    declinedState.source.includes("// LOCAL"),
-    "Cancel keeps the stored project open",
-    declinedState.source.split("\n")[0]
-  );
-  check(
-    !declinedState.hash.includes("code="),
-    "Cancel drops the fragment so a reload doesn't re-ask",
-    declinedState.hash || "(empty)"
-  );
-  check(declinedState.stored.includes("// LOCAL"), "…and localStorage is untouched");
-  await declined.close();
-
-  // Accept: the shared project opens, but is NOT written until an edit.
-  const accepted = await context.newPage();
-  const prompts = [];
-  accepted.on("dialog", (dialog) => {
-    prompts.push(dialog.message());
-    dialog.accept();
-  });
-  await accepted.goto(url);
-  await live(accepted);
-  await accepted.waitForFunction(
-    () => window.__ide.files().find((f) => f.path === "game.fun").source.includes("// SHARED"),
-    null,
-    { timeout: 20000 }
-  );
-  check(prompts.length === 1, "a stored project is never replaced silently", prompts[0] ?? "");
-  const beforeEdit = await accepted.evaluate(() =>
-    localStorage.getItem("functor-ide-project-v1")
-  );
-  check(
-    beforeEdit.includes("// LOCAL") && !beforeEdit.includes("// SHARED"),
-    "looking at a shared project does not persist it",
-    beforeEdit.slice(0, 40)
-  );
-  // …and the first edit adopts it.
-  await accepted.evaluate((source) => window.__ide.setActiveSource(source), program("SHARED then mine"));
-  await sleep(600);
-  const afterEdit = await accepted.evaluate(() => localStorage.getItem("functor-ide-project-v1"));
-  check(
-    afterEdit.includes("// SHARED then mine"),
-    "the first edit adopts the shared project",
-    afterEdit.slice(0, 50)
-  );
-  await accepted.close();
-
-  // A link the IDE cannot represent (a sandbox multiplayer project: roles, and
-  // an entry that isn't game.fun) is refused BEFORE anything is asked or lost.
-  const refused = await context.newPage();
-  const asked = [];
-  refused.on("dialog", (dialog) => {
-    asked.push(dialog.message());
-    dialog.accept();
-  });
-  await refused.goto(`${BASE}/ide.html#${rolesUrl.split("#")[1]}`);
-  // Watch for the refusal as it is published: the preview reporting in
-  // afterwards overwrites the pill, so a second read can miss it.
-  const told = await refused
-    .waitForFunction(
-      () => window.__ide?.status().message.includes("open it in the sandbox instead"),
-      null,
-      { timeout: 30000 }
-    )
-    .then(() => true)
-    .catch(() => false);
-  const refusal = await refused.evaluate(() => ({
-    entry: window.__ide.files()[0].path,
-    source: window.__ide.files()[0].source,
-  }));
-  check(
-    told && asked.length === 0,
-    "a project the IDE can't run is refused, not prompted for",
-    `told=${told} prompts=${asked.length}`
-  );
-  check(
-    refusal.entry === "game.fun" && refusal.source.includes("// SHARED then mine"),
-    "…and the reader's own project is still the one open",
-    refusal.source.split("\n")[0]
-  );
-  await refused.close();
 }
 
 // --- 5. The assets advisory. --------------------------------------------------

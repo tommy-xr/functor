@@ -3,11 +3,8 @@
 // reload results), and Executions (the paused inspector's entry-point picker,
 // each row expanding into the value its call returned).
 //
-// The rows come from `status-bar-store.ts`; this is only the view, rendered by
-// both editor pages. It emits the same markup the imperative `status-bar.ts`
-// built (deleted once the IDE converted), so styles.css and the e2e selectors
-// are untouched — including keeping all three lists MOUNTED and toggled with
-// `display`, exactly as before.
+// The rows come from `status-bar-store.ts`; this is only the view. All
+// three lists stay MOUNTED and are toggled with `display`.
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";

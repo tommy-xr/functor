@@ -310,7 +310,7 @@ const validEnvelope = (parsed: unknown): ShareProject | null => {
   for (const [path, source] of Object.entries(parsed.f)) {
     if (!MODULE_FILE.test(path)) return null;
     if (typeof source !== "string") return null;
-    // The IDE's module space is case-INsensitively unique (a mac/Windows
+    // A project's module space is case-INsensitively unique (a mac/Windows
     // checkout of the same project could not hold both), so a link carrying
     // game.fun AND Game.fun describes a project that can't exist.
     if (lowered.has(path.toLowerCase())) return null;

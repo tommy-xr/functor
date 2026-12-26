@@ -1,7 +1,6 @@
 // Sharing, minus the codec: the size guard, the URL bookkeeping, the clipboard,
 // the one honest warning about what a link cannot carry — and the little
-// controller that drives all of it, so the sandbox and the IDE share one Share
-// button behaviour instead of two copies of it.
+// controller that drives all of it, for the sandbox's Share button.
 //
 // WHAT TRAVELS. A `#code=` link carries `.fun` SOURCES and nothing else, so what
 // happens to a file locator on the other side depends on the locator, not on the
@@ -14,7 +13,7 @@
 //     root — `grid-neon.png`, `ship.glb`, `heightmap.png` — so a shared example
 //     keeps its assets whether or not its sources were edited;
 //   • a relative locator naming a file the site does NOT serve is the one case
-//     that breaks: a path someone typed into the IDE, or an example asset
+//     that breaks: a path someone typed into their own game, or an example asset
 //     renamed in the editor. The bytes exist nowhere the link can reach.
 //
 // So the warning is NOT "this project has local assets" — that would cry wolf on
@@ -124,7 +123,7 @@ export const reloadOnNewLink = () => {
   });
 };
 
-// --- the control both pages mount --------------------------------------------
+// --- the control the page mounts --------------------------------------------
 
 /** How long the button holds its confirmation before calming down. */
 const FLASH_MS = 2600;

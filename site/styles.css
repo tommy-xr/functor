@@ -1,5 +1,5 @@
-/* functor.dev — calm, professional retro theme shared by the sandbox,
-   IDE and docs. The landing page has its own, landing.css. Dark-violet identity; cyan is the primary accent, pink
+/* functor.dev — calm, professional retro theme shared by the sandbox
+   and docs. The landing page has its own, landing.css. Dark-violet identity; cyan is the primary accent, pink
    is reserved for the hero wordmark and the gradient rule. */
 
 :root {
@@ -101,10 +101,9 @@ a:hover {
   border-bottom: 1px solid var(--line);
 }
 
-/* The sandbox/IDE headers get the same lift (no sticky — they're rows in a
+/* The sandbox header gets the same lift (no sticky — it's a row in a
    full-height flex layout), floating the chrome above the editing surface. */
-.sandbox-page .site-header,
-.ide-page .site-header {
+.sandbox-page .site-header {
   position: relative;
   z-index: 20;
   box-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
@@ -260,7 +259,7 @@ a:hover {
 
 .hero-editor .cm-editor {
   height: 100%;
-  /* Same type AND leading as the sandbox/IDE editors. */
+  /* Same type AND leading as the sandbox editor. */
   font-size: 11.5px;
 }
 
@@ -295,8 +294,7 @@ a:hover {
 
 /* ---------------------------------------------------------------- sandbox */
 
-.sandbox-page,
-.ide-page {
+.sandbox-page {
   height: 100vh;
   height: 100dvh;
   display: flex;
@@ -361,8 +359,7 @@ a:hover {
 #client-count,
 #reset,
 #share,
-#download,
-#restart {
+#download {
   font-family: var(--font-mono);
   font-size: 0.72rem;
   letter-spacing: 0.04em;
@@ -394,15 +391,13 @@ a:hover {
 
 #reset,
 #share,
-#download,
-#restart {
+#download {
   cursor: pointer;
 }
 
 #reset:hover,
 #share:hover,
-#download:hover,
-#restart:hover {
+#download:hover {
   border-color: var(--cyan);
   color: var(--cyan);
 }
@@ -477,8 +472,8 @@ a:hover {
   color: var(--cyan);
 }
 
-/* Editor configuration reads as state, not as a header action. Sandbox and
-   IDE place this near the right edge of their status strip — the always-
+/* Editor configuration reads as state, not as a header action. It sits
+   near the right edge of the status strip — the always-
    present view host before it carries the right-pushing auto margin. */
 .editor-keybindings-toggle {
   appearance: none;
@@ -577,7 +572,7 @@ a:hover {
   /* No glow on purpose: busy is transient; only settled states light up. */
 }
 
-/* Shared external-runtime link for the sandbox and multi-file IDE. It stays a
+/* Shared external-runtime link for the sandbox. It stays a
    compact header control until opened, then reads like a tiny device console:
    source link above, live runtime telemetry and the raw capture below. */
 .runtime-target-host {
@@ -883,8 +878,7 @@ a:hover {
   min-height: 0;
 }
 
-/* A multi-file example adds the file sidebar as a first column. It is narrower
-   than the IDE's (these rows are switched, not managed) and it comes out of the
+/* A multi-file example adds the file sidebar as a first column. It comes out of the
    editor's share, never the preview's — the scene keeps its width. */
 .sandbox-split:has(> .file-pane:not([hidden])) {
   grid-template-columns: 164px minmax(320px, 38%) 1fr;
@@ -1407,17 +1401,7 @@ a:hover {
   }
 }
 
-/* --------------------------------------------------------------------- ide */
-
-/* Three panes: file sidebar | editor | preview. Reuses .editor-pane,
-   #editor, .preview-pane, #player, .status-pill from the sandbox rules
-   above. */
-.ide-split {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 200px minmax(300px, 40%) 1fr;
-  min-height: 0;
-}
+/* ----------------------------------------------------------- file sidebar */
 
 .file-pane {
   display: flex;
@@ -1534,26 +1518,7 @@ a:hover {
   color: var(--red);
 }
 
-.editor-tab {
-  padding: 7px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-panel);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  color: var(--cyan);
-}
-
 @media (max-width: 900px) {
-  .ide-split {
-    grid-template-columns: 150px 1fr;
-    grid-template-rows: 1fr 300px;
-  }
-  /* Scoped to the IDE's grid: the sandbox mounts the same sidebar in
-     `.sandbox-split`, where spanning two rows would strand it across the
-     editor and the preview. */
-  .ide-split > .file-pane {
-    grid-row: span 2;
-  }
   .preview-pane {
     border-top: 1px solid var(--line);
   }
@@ -2294,7 +2259,7 @@ a:hover {
   }
 }
 
-/* ---- Status bar (sandbox + IDE): Problems / Output panels ---------------- */
+/* ---- Status bar: Problems / Output panels ---------------- */
 
 .statusbar {
   display: flex;
@@ -2591,8 +2556,8 @@ a:hover {
 
 /* ==== the boot loader ====================================================
    The Functor mark, milled out of nine copies of itself along Z, spinning
-   over a surface that has not booted yet: the hero card, and the sandbox /
-   IDE preview panes. It is STATIC markup in each page's shell — it paints on
+   over a surface that has not booted yet: the hero card, and the
+   sandbox's preview. It is STATIC markup in each page's shell — it paints on
    the first frame, before the editor bundle and the wasm runtime have
    arrived, which is the whole point. The only JS is one class toggle:
 

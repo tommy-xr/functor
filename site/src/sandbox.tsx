@@ -1,10 +1,10 @@
 // The sandbox page: a CodeMirror editor wired to the runtime iframe over the
-// editor↔player postMessage seam. It speaks the IDE's MULTI-FILE seam
+// editor↔player postMessage seam. It speaks the MULTI-FILE seam
 // (project-bridge.ts): the page owns every source of the loaded example, boots
 // the player as `player.html?project=inline`, and pushes the whole file set as
 // `functor-lang-set-project` — the runtime hot-swaps the program with the model
 // preserved and replies `functor-lang-set-source-result`. ANY file of the
-// example is editable: the sidebar (the IDE's FilePane) switches which one
+// example is editable: the sidebar (FilePane) switches which one
 // the editor holds, and every edit pushes the whole set. So editing netpong's
 // server.fun hot-reloads the server pane, at its own entry, model preserved.
 //
@@ -83,14 +83,15 @@ interface SandboxSeam {
   getSource: () => string;
   /** The loaded example's file set (entry first) and which file is open. */
   files: () => { paths: string[]; active: string };
+  openFile: (path: string) => void;
+  addFile: (path: string, source: string) => void;
   triggerComplete(source: string, cursor: number): void;
   acceptCompletion: () => boolean;
   keybindings: () => EditorKeybindingsState;
   setKeybindings: (mode: EditorKeybindings) => Promise<void>;
 }
 
-// The language-analysis seam, shared in NAME (not shape) with the IDE's — each
-// page declares its own, so the two never have to agree. The payload types are
+// The language-analysis seam. The payload types are
 // lang-intel's internals; naming them through `ReturnType` keeps this seam
 // exact without widening that module's public surface.
 interface LangSeam {
@@ -270,7 +271,7 @@ const saveMine = () => {
 let reopening = 0;
 const takeNewest = () => {
   const game = loadGame();
-  if (!game.saved) return;
+  if (!game.saved || JSON.stringify(game.files) === JSON.stringify(myGame.files)) return;
   const open = isMine();
   Object.assign(myGame, game);
   if (!open) return;
@@ -419,7 +420,7 @@ wireLiveTrace(view, statusBar, frame, langReady);
 // editor to it. Positions re-clamp at click time (the doc may have moved on).
 onDiagnostics((diags) => {
   // The lint pass is of the file the editor is showing — name it, rather than
-  // asserting a `game.fun` no example is actually called (the IDE's rule).
+  // asserting a `game.fun` no example is actually called.
   const file = active;
   statusBar.setProblems(
     diags.map((d) => {
@@ -487,9 +488,9 @@ const setDoc = (
   }
   fileHistory.forget(); // the other files hold nothing of the reader's now
   programmaticEdit = false;
-  // …and drop the outgoing program's decorations (the IDE's setDoc does the
-  // same): if the incoming source doesn't analyze cleanly, the keep-stale
-  // lens rule would otherwise pin the old program's lenses to the new buffer.
+  // …and drop the outgoing program's decorations: if the incoming source doesn't
+  // analyze cleanly, the keep-stale lens rule would otherwise pin the old
+  // program's lenses to the new buffer.
   refreshIntel(view);
   runtimeTarget.projectChanged({ fresh: true });
 };
@@ -517,6 +518,12 @@ const openFile = (path: string) => {
   refreshLiveValues(view);
 };
 
+const addFile = (path: string, source: string) => {
+  project.push({ path, source });
+  openFile(path);
+  projectEdited();
+};
+
 const newFile = () => {
   let ask = "Name the new file, like enemy.fun";
   let typed = "";
@@ -525,9 +532,7 @@ const newFile = () => {
     if (answer === null) return;
     const { path, error } = newFileName(answer, project);
     if (!error) {
-      project.push({ path, source: `// ${path}\n` });
-      openFile(path);
-      projectEdited();
+      addFile(path, `// ${path}\n`);
       return;
     }
     ask = error;
@@ -552,10 +557,12 @@ const deleteFile = (path: string) => {
 //     (project-bridge.ts); the player fetches no `.fun` at all;
 //   scrubber=hidden — the page's chrono bar is the transport UI, so the player
 //     mounts the __scrub seam with no bar of its own;
-//   net=embedder, UNCONDITIONALLY — this host always routes pane networking
+//   net=embedder — this host routes pane networking
 //     through its own coordinator (net-coordinator.ts) rather than letting a
 //     pane open browser sockets. A program that declares no `Sub.connect` /
 //     `Sub.listen` posts nothing, so the declaration costs it nothing.
+//     Not "My game": what the visitor wrote may talk to a server of theirs. A
+//     link's program is somebody else's, so it never opens a socket.
 const playerParams = (
   cursorPolicy: "visible" | null = pageCursorPolicy,
   mouseCapture: false | null = pageMouseCapture
@@ -617,6 +624,7 @@ const bootRole = (role: ShareRole): { file: string; module?: string; prefix?: st
 // by fetching a served build.
 const bootPanes = () => {
   const params = playerParams(boot.cursor ?? null, boot.mouseCapture ?? null);
+  if (isMine()) params.delete("net");
   // A same-file-entries sample plays its declared role: in the preferred form
   // the role's inline module (e.g. orbs' Client.init/Client.tick/…)…
   if (boot.module) params.set("module", boot.module);
@@ -749,7 +757,7 @@ const bootMine = () => {
 /** Open the visitor's own game, or (on a reset) start it over with its files as they are. */
 const loadMine = (reset = false) => {
   loadToken += 1; // supersede any in-flight example fetch
-  if (reset) {
+  if (reset && isMine()) {
     bridge.reset();
     mp?.reset();
     projectFiles();
@@ -949,8 +957,7 @@ createRoot(document.querySelector(".share-banner-host")!).render(
   <ShareBanner store={banner} onDismiss={() => banner.set({ text: "" })} />
 );
 // The host element carries the sidebar's visibility (publishFiles), so a
-// single-file example renders none. No `entry`: the loaded project's root is
-// `files[0]`, which the pane falls back to.
+// single-file example renders none.
 createRoot(fileListHost).render(
   <FilePane store={fileList} onOpen={openFile} onNew={newFile} onDelete={deleteFile} />
 );
@@ -995,8 +1002,9 @@ if (fragmentKind) {
       const { cursor, mouseCapture } = carried.options ?? {};
       const same =
         !carried.config &&
-        (cursor ?? null) === pageCursorPolicy &&
-        (mouseCapture ?? null) === pageMouseCapture;
+        // What the link leaves out, the page decides.
+        (cursor ?? pageCursorPolicy) === pageCursorPolicy &&
+        (mouseCapture ?? pageMouseCapture) === pageMouseCapture;
       if (same && JSON.stringify(carried.files) === JSON.stringify(myGame.files)) {
         selectExample(MY_GAME);
         return true;
@@ -1004,7 +1012,7 @@ if (fragmentKind) {
       loadShared(carried, fragmentKind === "code" ? "shared link" : "docs snippet");
       return true;
     }
-    const message = `the #${fragmentKind}= fragment is not a valid project — loading an example instead`;
+    const message = `the #${fragmentKind}= fragment is not a valid project, so it can't be opened`;
     statusBar.appendOutput("error", message);
     setStatus("error", "✖ error", message);
     return loadRow(initialExample);
@@ -1029,6 +1037,8 @@ if (fragmentKind) {
   },
   runtimeTarget: () => runtimeTarget.state(),
   files: () => ({ paths: project.map((file) => file.path), active }),
+  openFile,
+  addFile,
   keybindings: () => editorKeybindings.state.getSnapshot(),
   setKeybindings: (mode) => editorKeybindings.setMode(mode),
   getSource: () => view.state.doc.toString(),
