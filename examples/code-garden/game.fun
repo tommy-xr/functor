@@ -59,7 +59,7 @@ let floor = -8.2
 
 // Recipes
 
-// The most parts a list can spell out to, so a huge Again can't stall the game.
+// The most parts one list can spell out to: more would only slow the game.
 let most = 60.0
 
 // The same recipe with every Again written out.
@@ -142,7 +142,7 @@ let opened = (parts: List<Growing>, more: float): List<Growing> =>
     parts |> List.fold((soFar, g: Growing) =>
       let (ready, done) = soFar in
       let next = if ready then { g with open: Math.max(0.0, g.open + more) } else g in
-      (g.open >= takes(g.part), done |> List.cons(next)), (true, [])) in
+      (ready && g.open >= takes(g.part), done |> List.cons(next)), (true, [])) in
   List.reverse(all)
 
 let rippleSpeed = 5.0
@@ -451,13 +451,19 @@ expect edited([[Stem]], []) == []
 
 let after = (seconds: float, m: Model): Model =>
   List.range(seconds * 60.0) |> List.fold((g, _) => tick(g, 1.0 / 60.0, 0.0), m)
+// A plant grows from the ground up: what's above a stem waits for it.
+let grownFor = (steps: float): List<float> =>
+  List.range(steps)
+    |> List.fold((parts, _) => opened(parts, 0.5), seed(0.0, [Stem, Left([Bud]), Stem, Bud]).parts)
+    |> List.map((g: Growing) => g.open)
+expect grownFor(2.0) == [1.0, 0.0, 0.0, 0.0]
+expect grownFor(4.0) == [2.0, 1.0, 1.0, 0.0]
 // A breeze reaches the near plants first, dies down, and is forgotten.
 expect (
   let blown = tapped(after(1.0, init), -100.0) in
   let gust = { init with ripples: [{ from: 0.0, reach: 0.0, push: 85.0 }] } in
   let soon = after(0.25, gust) in
-  let leans = soon.plants |> List.map((p: Plant) => p.lean.at) in
   List.length(blown.ripples) == 1.0
-    && List.nth(1.0, leans) != Option.Some(0.0) && List.nth(3.0, leans) == Option.Some(0.0)
+    && (soon.plants |> List.all((p: Plant) => (p.lean.at != 0.0) == (p.place < 1.5)))
     && after(4.0, gust).ripples == [] && invariant(after(4.0, gust))
 )
