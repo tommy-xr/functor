@@ -494,6 +494,22 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    id: "light-bikes",
+    label: "Light bikes",
+    shelf: "Games",
+    hint: "Outride rivals you program",
+    source: "examples/light-bikes/game.fun",
+    // Tapped anywhere, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Light bikes",
+      blurb:
+        "Ride through sparks to grow your wall, and box the rivals in with it. How they think is one short function: make them clever, or careless.",
+      controls: "Tap beside your bike, or arrow keys, to turn",
+      order: 16,
+    },
+  },
+  {
     id: "tetris",
     label: "Tetris",
     shelf: "Games",
