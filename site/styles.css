@@ -425,8 +425,9 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-right: -12px;
-  padding: 10px 0;
+  /* Out past the cards, over the outline of one scrolling under it. */
+  margin: 0 -12px 0 -4px;
+  padding: 10px 0 10px 4px;
   background: var(--bg-panel);
 }
 

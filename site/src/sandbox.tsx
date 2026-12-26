@@ -131,7 +131,7 @@ const MY_GAME = "my-game";
 /** The row that starts it over. */
 const NEW_GAME = "new-game";
 const initialExample =
-  requested === MY_GAME || EXAMPLES.some((e) => e.id === requested) ? requested! : EXAMPLES[0].id;
+  requested === MY_GAME || EXAMPLES.some((e) => e.id === requested) ? requested! : "flappy";
 
 // The picker row a URL-carried project occupies. The value is `__inline` from
 // the days when `#src=` was the only such fragment — it is an internal id, so
