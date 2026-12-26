@@ -582,12 +582,19 @@ fn a_hung_tool_server_is_killed_with_its_children() {
         .spawn()
         .unwrap();
     run_children(app.id());
-    let all = descendants(app.id());
-    assert!(
-        all.iter()
-            .any(|p| p.argv.first().is_some_and(|a| a == "sleep")),
-        "{all:?}"
-    );
+    // The shell's fork shows as `/bin/sh` until it execs `sleep`.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let all = loop {
+        let all = descendants(app.id());
+        if all
+            .iter()
+            .any(|p| p.argv.first().is_some_and(|a| a == "sleep"))
+        {
+            break all;
+        }
+        assert!(Instant::now() < deadline, "sleep never appeared: {all:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert!(app.wait().unwrap().success());
     assert_gone(&all.iter().collect::<Vec<_>>());
 }
