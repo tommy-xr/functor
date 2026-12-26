@@ -1137,19 +1137,19 @@ pub async fn request(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Result<String, String> {
-    let body = request_bytes(url, method, path, headers, body).await?;
+    let (_, body) = request_bytes(url, method, path, headers, body).await?;
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// As [`request`], the body as bytes (a `/capture`'s PNG). A capture of a
-/// failing game is an error: its picture may be stale.
+/// As [`request`], the response's head and its body as bytes (a `/capture`'s
+/// PNG).
 pub async fn request_bytes(
     url: &str,
     method: &str,
     path: &str,
     headers: &[(&str, &str)],
     body: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<(String, Vec<u8>), String> {
     let what = format!("{method} {path}");
     let (head, body) = exchange_bytes(url, method, path, headers, body).await?;
     let status = head.lines().next().unwrap_or_default();
@@ -1161,10 +1161,7 @@ pub async fn request_bytes(
         let text = String::from_utf8_lossy(&body);
         return Err(format!("{what}: {status}: {}", text.trim()));
     }
-    if let Some(error) = header(&head, crate::link::STEP_ERROR_HEADER) {
-        return Err(format!("{what}: the game is failing: {error}"));
-    }
-    Ok(body)
+    Ok((head, body))
 }
 
 /// A header's value in a response's head.
@@ -1407,29 +1404,6 @@ fn transport_request(call: &TransportCall) -> (&'static str, String) {
 mod tests {
     use super::*;
     use functor_app_core::protocol::GameInput;
-
-    #[tokio::test]
-    async fn a_failing_games_capture_is_refused() {
-        for (extra, expected) in [
-            ("", Ok(b"png".to_vec())),
-            (
-                "X-Functor-Step-Error: draw at game.fun:3:7: no field\r\n",
-                Err("POST /capture: the game is failing: draw at game.fun:3:7: no field".to_string()),
-            ),
-        ] {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            let serve = async {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let _ = socket.read(&mut [0; 1024]).await.unwrap();
-                let reply = format!("HTTP/1.0 200 OK\r\n{extra}Content-Length: 3\r\n\r\npng");
-                socket.write_all(reply.as_bytes()).await.unwrap();
-                socket.shutdown().await.unwrap();
-            };
-            let (reply, ()) = tokio::join!(request_bytes(&url, "POST", "/capture", &[], ""), serve);
-            assert_eq!(reply, expected);
-        }
-    }
 
     #[test]
     fn a_reading_is_reported_once_it_settles() {

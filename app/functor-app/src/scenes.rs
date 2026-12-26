@@ -209,7 +209,7 @@ impl Recorder {
         let recording = self.recording.clone();
         async move {
             let before = read_state(&url).await?;
-            let picture = request_bytes(&url, "POST", "/capture", &[], "").await?;
+            let (_, picture) = request_bytes(&url, "POST", "/capture", &[], "").await?;
             let state = read_state(&url).await?;
             if !same_moment(&before, &state) {
                 return Err("the game moved as it was saved: try again".into());

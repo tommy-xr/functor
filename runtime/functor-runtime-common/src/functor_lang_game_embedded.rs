@@ -2652,9 +2652,8 @@ else Option.None\n"
         assert_eq!(log.failing_error(), None);
     }
 
-    /// A seek or rewind shows another frame, so the failing step it left no
-    /// longer fails until a seek returns; a `draw` that can't draw the frame
-    /// shown does.
+    /// After a seek or rewind the frame shown decides: it fails if its own
+    /// step did, or if `draw` can't draw it.
     #[test]
     fn a_seek_leaves_the_failing_step_behind() {
         // Both raise from the third step on, in the hook named.
@@ -2681,17 +2680,20 @@ else Option.None\n"
                 let at = |frame| Some((hook.to_string(), frame));
                 let begun = failing(&game);
                 assert_eq!(begun.as_ref().map(|(entry, _)| entry.as_str()), Some(hook));
-                // Away and back: the latest step still failed.
-                for target in [0, 4] {
+                // Away, back to the latest step, then to a failing one before it.
+                for target in [0, 4, 3] {
                     game.seek_scene_to(target).expect("seeks");
+                    if hook == "draw" {
+                        assert_eq!(failing(&game), None, "not redrawn yet");
+                    }
                     let _ = game.render(frame_time(0.08, 0.0));
-                    assert_eq!(failing(&game), if target == 0 { None } else { begun.clone() }, "{hook}");
-                }
-                if hook == "draw" {
-                    game.seek_scene_to(3).expect("seeks");
-                    assert_eq!(failing(&game), None, "not redrawn yet");
-                    let _ = game.render(frame_time(0.08, 0.0));
-                    assert_eq!(failing(&game), at(4), "this frame can't be drawn");
+                    let expected = match (target, hook) {
+                        (0, _) => None,
+                        // What began the run, as when it was live.
+                        (_, "tick") => begun.clone(),
+                        (_, _) => at(target + 1),
+                    };
+                    assert_eq!(failing(&game), expected, "{hook} at {target}");
                 }
                 if rewind { game.rewind_scene_to(0) } else { game.seek_scene_to(0) }.expect("moves");
                 let _ = game.render(frame_time(0.08, 0.0));

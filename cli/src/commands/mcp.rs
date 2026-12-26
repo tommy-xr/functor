@@ -1189,6 +1189,9 @@ struct RecordedFailure {
     message: Value,
     gif: Vec<u8>,
     png: Vec<u8>,
+    /// The first redrawn frame the game was failing in, whose picture may be
+    /// stale, and its error.
+    step_error: Option<String>,
 }
 
 pub(super) fn ok_text(text: impl Into<String>) -> Result<CallToolResult, ErrorData> {
@@ -2131,7 +2134,9 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// looping GIF of the last 120 recorded steps (two seconds at 60 Hz) up to
     /// the failure, held and outlined in red, and a full-size PNG of the
     /// failing frame.
-    /// Returns `{gif, png, frame, message}` with absolute paths, and the PNG.
+    /// Returns `{gif, png, frame, message}` with absolute paths, and the PNG;
+    /// also `step_error` if the game was failing in a frame shown, whose
+    /// picture may then be stale.
     /// Only recorded frames are redrawn (with the current code); nothing is
     /// simulated or branched. The session is left paused on the frame it
     /// showed before, without any input sent since that frame. Needs pixels:
@@ -2153,16 +2158,17 @@ MCP server before reconnecting or reusing that runtime URL.",
         let gif = resolve!(failure_gif::save(&dir, &name, &failure.gif, &failure.png));
         let png = absolute(&gif.with_extension("png"));
         let gif = absolute(&gif);
+        let mut result = serde_json::json!({
+            "gif": gif,
+            "png": png,
+            "frame": failure.frame,
+            "message": failure.message,
+        });
+        if let Some(error) = failure.step_error {
+            result["step_error"] = error.into();
+        }
         Ok(CallToolResult::success(vec![
-            ContentBlock::text(
-                serde_json::json!({
-                    "gif": gif,
-                    "png": png,
-                    "frame": failure.frame,
-                    "message": failure.message,
-                })
-                .to_string(),
-            ),
+            ContentBlock::text(result.to_string()),
             ContentBlock::image(
                 base64::engine::general_purpose::STANDARD.encode(&failure.png),
                 "image/png",
@@ -3430,18 +3436,17 @@ runtime, restart both the runtime and this MCP server before reconnecting."
         let capture = async {
             let mut images = Vec::new();
             let mut png = Vec::new();
+            let mut first_error = None;
             for frame in failure_gif::frames_shown(failing, oldest) {
                 ensure_operation_active(target, deadline)?;
                 seek(frame).await?;
                 let step_error;
                 (png, step_error) = self.capture_png(url).await?;
-                if let Some(error) = step_error {
-                    return Err(format!("the game is failing at frame {frame}: {error}"));
-                }
+                first_error = first_error.or(step_error.map(|error| format!("frame {frame}: {error}")));
                 let full = png.clone();
                 images.push(blocking(move || failure_gif::shrink_png(&full)).await?);
             }
-            Ok::<_, String>((images, png))
+            Ok::<_, String>((images, png, first_error))
         };
         let captured = capture.await;
         // Return even when a capture failed.
@@ -3449,7 +3454,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             Some(shown) => seek(shown).await.map(|_| ()),
             None => Ok(()),
         };
-        let (images, png) = match (captured, returned) {
+        let (images, png, step_error) = match (captured, returned) {
             (Ok(captured), Ok(())) => captured,
             (Err(error), Ok(())) => return Err(error),
             (Ok(_), Err(stuck)) => return Err(format!("could not return to the shown frame: {stuck}")),
@@ -3463,6 +3468,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             message: state["invariant"]["message"].clone(),
             gif,
             png,
+            step_error,
         })
     }
 
@@ -7954,15 +7960,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_capture_still_returns_to_the_shown_frame() {
-        for (status, expected) in [
-            ("500 Internal Server Error", "no pixels"),
-            ("200 OK\r\nx-functor-step-error: draw: no field", "failing at frame 5: draw: no field"),
-        ] {
-            let (target, seeks) = fake_failed_runtime(8, true, Some((5, status))).await;
-            let error = FunctorMcp::new().record_failure(&target).await.err().unwrap();
-            assert!(error.contains(expected), "{error}");
-            assert_eq!(*seeks.lock().unwrap(), [2, 5, 9]);
-        }
+        let broken = Some((5, "500 Internal Server Error"));
+        let (target, seeks) = fake_failed_runtime(8, true, broken).await;
+        let error = FunctorMcp::new().record_failure(&target).await.err().unwrap();
+        assert!(error.contains("no pixels"), "{error}");
+        assert_eq!(*seeks.lock().unwrap(), [2, 5, 9]);
+    }
+
+    #[tokio::test]
+    async fn a_step_error_in_a_failures_frames_is_named_beside_its_gif() {
+        let failing = Some((5, "200 OK\r\nx-functor-step-error: draw: no field"));
+        let (target, seeks) = fake_failed_runtime(8, true, failing).await;
+        let failure = FunctorMcp::new().record_failure(&target).await.unwrap();
+        assert_eq!(failure.step_error.as_deref(), Some("frame 5: draw: no field"));
+        assert!(failure.gif.starts_with(b"GIF89a"));
+        assert_eq!(*seeks.lock().unwrap(), [2, 5, 8, 9]);
     }
 
     /// Refused before any seek: one would drop an unrecorded failing model.

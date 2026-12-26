@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::link_overlay::{Line, BODY, HEADING, PINK, WHITE};
 use crate::overlay_font;
+use crate::timetravel::DEFAULT_HISTORY_FRAMES;
 
 /// Distinct errors `/state.errors.last` keeps.
 pub const KEPT: usize = 5;
@@ -29,7 +30,7 @@ pub struct StepErrors {
     pub count: u64,
     /// The latest step (its draw included), or an input hook since, raised
     /// one: the game is not stepping, whatever `frame` and `stages` say.
-    /// After a seek or rewind to another frame, drawing that one did.
+    /// After a seek or rewind, the step shown did, or redrawing it.
     pub failing: bool,
     /// The most recently raised distinct errors (at most [`KEPT`]), in the
     /// order first raised.
@@ -93,20 +94,19 @@ pub struct ErrorLog {
     /// The step before the latest raised one, so the latest's errors carry
     /// its run on.
     prev_failed: bool,
-    /// The latest recorded step, for a seek back to it.
-    recorded: Option<Recorded>,
+    /// The recorded steps that failed before their draw, oldest first, for a
+    /// seek back: it redraws, but runs nothing else again.
+    failed: Vec<FailedRun>,
     /// The program came from a file watch or a load, which no pushed
     /// reload's outcome describes.
     untracked: bool,
 }
 
-/// The failing state the step recorded as `frame` ended in, before its draw:
-/// a seek back redraws.
-struct Recorded {
-    frame: u64,
-    this_step: u64,
-    prev_failed: bool,
-    run: Option<StepError>,
+/// Consecutive recorded steps `from..=to` that failed with one `error`.
+struct FailedRun {
+    from: u64,
+    to: u64,
+    error: StepError,
 }
 
 impl ErrorLog {
@@ -125,27 +125,37 @@ impl ErrorLog {
         self.frame = frame;
     }
 
-    /// The step begun is recorded as its frame; its draw is still to come.
+    /// The step begun is recorded as its frame, its draw still to come.
     pub fn end_step(&mut self) {
-        self.recorded = Some(Recorded {
-            frame: self.frame,
-            this_step: self.this_step,
-            prev_failed: self.prev_failed,
-            run: self.run.clone(),
-        });
+        let frame = self.frame;
+        let oldest = frame.saturating_sub(DEFAULT_HISTORY_FRAMES as u64);
+        // Recorded again after a rewind or a branch: what followed is gone.
+        self.failed.retain(|run| run.from < frame && run.to > oldest);
+        if let Some(run) = self.failed.last_mut() {
+            run.to = run.to.min(frame.saturating_sub(1));
+        }
+        let Some(error) = self.failing_error() else { return };
+        match self.failed.last() {
+            Some(run) if run.to + 1 == frame && run.error == *error => {
+                self.failed.last_mut().unwrap().to = frame;
+            }
+            _ => {
+                let error = error.clone();
+                self.failed.push(FailedRun { from: frame, to: frame, error });
+            }
+        }
     }
 
-    /// A seek or rewind shows `frame`: only redrawing it can fail, unless it
-    /// is the latest step's, whose own errors return with it. So a scrub
-    /// can't hide a failing `tick`.
+    /// A seek or rewind shows `frame`: it fails if its step did before
+    /// drawing, or if redrawing it does.
     pub fn show_frame(&mut self, frame: u64) {
         self.first_step_ok = self.first_step_ok();
         // Input it discarded reaches no step.
         self.aside += std::mem::take(&mut self.between);
-        (self.this_step, self.prev_failed, self.run) = match &self.recorded {
-            Some(step) if step.frame == frame => (step.this_step, step.prev_failed, step.run.clone()),
-            _ => (0, false, None),
-        };
+        let failed = self.failed.iter().find(|run| (run.from..=run.to).contains(&frame));
+        self.run = failed.map(|run| run.error.clone());
+        self.this_step = self.run.is_some().into();
+        self.prev_failed = false;
         self.frame = frame;
     }
 
@@ -217,7 +227,7 @@ impl ErrorLog {
     }
 
     /// The latest step (its draw included), or an input hook since, raised
-    /// an error; after a seek or rewind to another frame, drawing it did.
+    /// an error; after a seek or rewind, the step shown or its redraw did.
     pub fn failing(&self) -> bool {
         self.this_step > 0 || self.between > 0
     }
@@ -314,7 +324,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn showing_a_frame_leaves_only_its_redraw_to_fail() {
+    fn a_frame_shown_fails_if_its_step_or_redraw_does() {
         let mut log = ErrorLog::default();
         // Input discarded before the first step isn't the first step's.
         log.record_between("input", "game.fun:5:1", "no key");
@@ -323,17 +333,27 @@ mod tests {
         log.begin_step(1);
         assert_eq!(log.first_step_ok(), Some(true));
 
-        log.begin_step(9);
-        log.record("tick", "game.fun:3:5", "no field");
-        log.end_step();
+        // `tick` fails from 8 on.
+        for frame in 2..=9 {
+            log.begin_step(frame);
+            if frame >= 8 {
+                log.record("tick", "game.fun:3:5", "no field");
+            }
+            log.end_step();
+        }
+        assert_eq!(log.failed.len(), 1, "one run");
         log.show_frame(4);
         assert_eq!(log.failing_error(), None);
         log.record("draw", "game.fun:9:1", "no field");
         let error = log.failing_error().unwrap();
         assert_eq!((error.entry.as_str(), error.frame), ("draw", 4), "the frame shown");
-        // Back at the latest step, its `tick` still failed.
-        log.show_frame(9);
-        assert_eq!(log.failing_error().unwrap().entry, "tick");
+        // Back at any step whose `tick` failed, it still did.
+        for frame in [9, 8] {
+            log.show_frame(frame);
+            assert_eq!(log.failing_error().unwrap().entry, "tick");
+        }
+        log.show_frame(7);
+        assert_eq!(log.failing_error(), None);
         // A step played on from an earlier frame starts clean, and errors
         // raised later, while paused, aren't its.
         log.show_frame(4);
@@ -343,6 +363,22 @@ mod tests {
         assert!(log.failing());
         log.show_frame(5);
         assert!(!log.failing());
+        // The steps it replaced are gone, and so are their errors.
+        log.show_frame(8);
+        assert!(!log.failing());
+        // A step that only follows a failing one shows its own error.
+        log.begin_step(6);
+        log.record("tick", "game.fun:3:5", "no field");
+        log.end_step();
+        log.begin_step(7);
+        log.end_step();
+        log.show_frame(7);
+        log.record("draw", "game.fun:9:1", "no field");
+        assert_eq!(log.failing_error().unwrap().entry, "draw");
+        // Past the recorded window, a run is dropped.
+        log.begin_step(7 + DEFAULT_HISTORY_FRAMES as u64);
+        log.end_step();
+        assert!(log.failed.is_empty());
         assert_eq!(log.first_step_ok(), Some(true));
     }
 
