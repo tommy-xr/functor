@@ -59,7 +59,7 @@
 import { check, failures, sleep } from "./mcp-rpc.mjs";
 import { decode, encode, recordLive } from "./xr-fixture.mjs";
 import {
-  add, advance, compose, cross, dirToWorld, fmt, len, loadFixture, placedAt, play, playFixture, qconj, qmul, qrot, quat, record,
+  add, advance, compose, cross, dirToWorld, fmt, inverse, len, loadFixture, log, placedAt, play, playFixture, qconj, qmul, qrot, quat, record,
   recordScripted, rigToWorld, session, some, sub, tap, turnOf, xyz,
 } from "./xr-scenario.mjs";
 import {
@@ -81,7 +81,6 @@ const turnDeg = (a, b) => (turnOf(a, b) * 180) / Math.PI;
 
 // Poses as { position: [x, y, z], orientation: [x, y, z, w] }.
 const asPose = (p) => ({ position: xyz(p.position), orientation: quat(p.orientation) });
-const inverse = (a) => ({ position: qrot(qconj(a.orientation), a.position.map((c) => -c)), orientation: qconj(a.orientation) });
 // How far apart two poses are: metres and degrees.
 const apart = (a, b) => [len(sub(a.position, b.position)), turnDeg(a.orientation, b.orientation)];
 const fmtApart = ([d, a]) => `${(d * 1000).toFixed(3)} mm, ${a.toFixed(3)}°`;
@@ -127,12 +126,6 @@ const overlap = (pose) => {
   return Math.max(inTable, inBrick);
 };
 
-// A rotation's axis × angle (radians), the shorter way round.
-const log = (q) => {
-  const [x, y, z, w] = q[3] < 0 ? q.map((c) => -c) : q;
-  const n = Math.hypot(x, y, z);
-  return n < 1e-9 ? [2 * x, 2 * y, 2 * z] : [x, y, z].map((c) => (c * 2 * Math.atan2(n, w)) / n);
-};
 // The spin carrying rig-local pose `a` to `b` in one step (rad/s).
 const spinBetween = (a, b) => log(qmul(quat(b.orientation), qconj(quat(a.orientation)))).map((c) => c * 60);
 

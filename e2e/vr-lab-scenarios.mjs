@@ -1521,6 +1521,36 @@ const handScenarios = {
   },
 };
 
+// --- The glove station (station 4: nothing of the lab, the hands alone) ---
+// World = (-4 - x, y, -z). Both hands held out as a controller is, under the
+// panel; the glove nudged about on each axis in turn, then reset.
+const nudge = (frames, field, value, mark) => [
+  { frames, ...Object.fromEntries(Object.entries(field).map(([side, k]) => [side, { [k]: value }])), ...(mark ? { mark } : {}) },
+  { frames: 6, ...Object.fromEntries(Object.entries(field).map(([side, k]) => [side, { [k]: k === "stick" ? [0, 0] : false }])) },
+];
+const gloveScenarios = {
+  "glove-station": {
+    station: 4,
+    // From behind the player: the hands, and the panel beyond.
+    spectator: { eye: [-4.0, 1.55, -0.5], target: [-4.0, 1.52, 0.5], fov: 54 },
+    steps: [
+      { frames: 20, right: { to: [0.14, 1.18, -0.42] }, left: { to: [-0.14, 1.18, -0.42] } },
+      { frames: 10, right: {}, left: {}, mark: "arrived" },
+      ...nudge(100, { left: "stick" }, [1, 0], "right"),
+      ...nudge(60, { left: "stick" }, [0, 1], "forward"),
+      ...nudge(100, { left: "secondary" }, true, "up"),
+      ...nudge(120, { right: "stick" }, [0, 1], "tipped"),
+      ...nudge(120, { right: "stick" }, [1, 0], "swung"),
+      ...nudge(120, { right: "secondary" }, true, "adjusted"),
+      { frames: 30, right: { trigger: 1 }, left: { trigger: 1 }, mark: "trigger" },
+      { frames: 30, right: { trigger: 0, squeeze: 1 }, left: { trigger: 0, squeeze: 1 }, mark: "grip" },
+      { frames: 12, right: { squeeze: 0 }, left: { squeeze: 0 }, mark: "uncurled" },
+      { frames: 62, left: { primary: true, secondary: true }, mark: "reset" },
+      { frames: 20, left: { primary: false, secondary: false }, mark: "done" },
+    ],
+  },
+};
+
 // --- The hands tour (the demo) ---
 // Station 1 (world = (-x, y, 4 - z)): close on the ball, from the player's
 // right; on the stick, from the left; the bottle, `atBottle`.
@@ -1916,5 +1946,6 @@ export const scenarios = {
   ...shotgunScenarios,
   ...handViewScenarios,
   ...handScenarios,
+  ...gloveScenarios,
   ...tourScenarios,
 };
