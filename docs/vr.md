@@ -141,8 +141,7 @@ full, proven sequence. The short path is:
    (`wss://` fails as `Net.Error`); reach a desktop server at its LAN address
    or through a `reverse` port.
    `functor build vr` and `run vr` warn, with file and line, at each built-in
-   the headset can't perform: `Sub.listen` (fails as `Net.Error`) and audio
-   (`Effect.play*`, `AudioScene.create`: silent).
+   the headset can't perform, such as `Sub.listen` (fails as `Net.Error`).
    `build wasm`/`run wasm` do the same for the browser.
 3. If Meta Home remains visible, recreate `adb forward` (and any `reverse`), send `prox_close`, and
    restart NativeActivity with `am start -S`. Wait for `/state`'s
@@ -1093,8 +1092,6 @@ samples and checks the solved joints numerically.
   `--emulate-xr`, and `examples/xr-controllers` exercises both paths. Keep
   gamepad and mobile-touch input as typed sibling domains rather than
   XR-specific producer APIs.
-- Add the Android audio host; sound bytes already synchronize, but Quest
-  currently drains playback commands.
 - Add a browser surface over the isomorphic debug API for edit/push/inspect/
   capture without target-specific SDK calls.
 - Make the release APK reproducible and publishable (release signing, CI

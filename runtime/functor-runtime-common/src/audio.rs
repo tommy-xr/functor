@@ -215,6 +215,27 @@ pub struct Spatialization {
     pub pan: f32,
 }
 
+/// Equal-power stereo pan (matching the wasm `StereoPannerNode`): `pan` −1 → all
+/// left, +1 → all right, 0 → −3dB both. Scaled by the distance `gain`.
+pub fn equal_power(pan: f32, gain: f32) -> (f32, f32) {
+    let theta = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+    (gain * theta.cos(), gain * theta.sin())
+}
+
+/// A sound's bytes: uploaded (remote-dev) bytes, else the file the way models
+/// load it — on disk, else through `reader` (`Config.external` mounts).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sound_bytes(
+    cache: &crate::asset::AssetCache,
+    reader: Option<&dyn crate::storage::ProjectReader>,
+    path: &str,
+) -> Result<Vec<u8>, String> {
+    match cache.cached_bytes(path) {
+        Some(bytes) => Ok(bytes.to_vec()),
+        None => crate::io::read_local_asset(path, reader),
+    }
+}
+
 /// Distances (world units) for the rolloff: at/below `MIN` a positioned voice is
 /// at full gain; at/above `MAX` it's silent. The curve between is steep
 /// (quadratic), so most of the audible range sits well inside `MAX`.
@@ -394,12 +415,17 @@ pub fn reconcile(live: &HashMap<String, AudioSource>, desired: &AudioScene) -> V
 #[cfg(test)]
 pub(crate) static OUTBOUND_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Likewise for tests that count one-shots ([`record_one_shot`]).
+#[cfg(test)]
+pub(crate) static ONE_SHOTS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn one_shot_counts_split_played_from_dropped_and_keep_the_last_few() {
+        let _guard = ONE_SHOTS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let before = one_shot_counts();
         record_one_shot(&AudioCommand::play_one_shot("a.wav".into()), true);
         for i in 0..RECENT_ONE_SHOTS {

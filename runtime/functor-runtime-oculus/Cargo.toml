@@ -46,7 +46,7 @@ serde_json = "1.0"
 libc = "0.2"
 # `Xr.streamCamera`: the passthrough camera through NDK Camera2 + AImageReader
 # (`media` links mediandk; `passthrough_camera.rs` links camera2ndk), and
-# push-to-talk's microphone through AAudio (`audio` links aaudio).
+# sound in and out through AAudio (`audio` links aaudio).
 ndk-sys = { version = "0.6", features = ["media", "audio"] }
 cgmath = "0.18"
 # The runtime `Sub.connect` sockets run on (the shared `net::ws_host`).
@@ -163,6 +163,12 @@ opt-level = 3
 [profile.dev.package.simd-adler32]
 opt-level = 3
 [profile.dev.package.crc32fast]
+opt-level = 3
+
+# Sounds decode when first played.
+[profile.dev.package.symphonia-core]
+opt-level = 3
+[profile.dev.package.symphonia-codec-vorbis]
 opt-level = 3
 
 # The device link's cipher (and its handshake): unoptimized, a pushed project
