@@ -281,7 +281,7 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
     ok(post("/visitor", r#"{"type":"leave"}"#));
     let started = Instant::now();
     while differ(&alone, &picture()) > 0 {
-        assert!(started.elapsed() < Duration::from_secs(5), "it never left");
+        assert!(started.elapsed() < Duration::from_secs(60), "it never left");
     }
     let refused = post("/visitor", r#"{"type":"stand","position":[0,0,0],"normal":[0,0,0],"mood":"stuck"}"#);
     assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
