@@ -55,7 +55,8 @@ export interface Example {
   id: string;
   /** Its name in the game chooser. */
   label: string;
-  shelf: (typeof SHELVES)[number];
+  /** Without one it isn't in the chooser, and opens only from a link. */
+  shelf?: (typeof SHELVES)[number];
   /** A few words under the name. */
   hint: string;
   /** Path relative to the repo root; copied to `examples/<id>.fun`. */
@@ -328,7 +329,7 @@ export const EXAMPLES: Example[] = [
   {
     id: "orbs",
     label: "Orbs",
-    shelf: "Games",
+    // The manual teaches from it.
     hint: "Race other players to each orb",
     source: "examples/orbs/game.fun",
     keyNames: { Space: "Claim" },
@@ -338,13 +339,6 @@ export const EXAMPLES: Example[] = [
     // the same file at `module Server` (`?module=Server`).
     module: "Client",
     server: { file: exampleEntryPath("orbs"), module: "Server" },
-    gallery: {
-      title: "Orbs",
-      blurb:
-        "The multiplayer reference: rival pilots and an authoritative server, all in ONE file, racing to claim the arena's orbs.",
-      controls: "A/D turn · W thrusts · hold Space over an orb to claim it",
-      order: 10,
-    },
   },
   // The other half of the multiplayer pair: orbs keeps both roles in one
   // buffer, netpong keeps them in separate FILES. So the role is the file
@@ -446,18 +440,11 @@ export const EXAMPLES: Example[] = [
   {
     id: "gravity-hop",
     label: "Gravity hop",
-    shelf: "Games",
+    // Slingshot is the gravity game in the chooser.
     hint: "Swing from planet to planet",
     source: "examples/gravity-hop/game.fun",
     // Tapped anywhere, like its functor.json.
     cursor: "visible",
-    gallery: {
-      title: "Gravity hop",
-      blurb:
-        "Let go of one planet and be caught by the next. Gravity, the launch and the gaps are the first lines of the file, so bend them mid-flight.",
-      controls: "Tap, click or Space lets go",
-      order: 12,
-    },
   },
   {
     id: "tiny-golf",

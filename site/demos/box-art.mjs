@@ -2,7 +2,7 @@
 // looping GIF + one poster PNG per shortlisted game, into site/media/box-art/.
 //
 //   npm run demo:box-art                       # every card in site/src/examples.ts
-//   node site/demos/box-art.mjs tetris orbs    # just these
+//   node site/demos/box-art.mjs tetris stack   # just these
 //   BOXART_OUT=/tmp/shots node site/demos/box-art.mjs tetris   # elsewhere (scratch runs)
 //   DEMO_SKIP_BUILD=1 …                        # reuse site/dist (web backend only)
 //   DEMO_FPS=12                                # override the derived gif framerate
@@ -26,14 +26,13 @@
 //     is shot twice and the bytes must match (see captureNative).
 //
 //   web — Playwright against the built site's sandbox, driving one pane. Used for
-//     the games one process per frame cannot capture: the multiplayer pair
-//     (netpong, orbs), which need an authoritative SERVER — stood up by the
-//     sandbox's pane grid + in-page net coordinator — and asteroids, whose wave
-//     comes from `Effect.random`, so each native process would seed a different
-//     asteroid field. The shot is one pane's surface (`.mp-pane-body`), so a card
-//     shows the game rather than the sandbox chrome. netpong plays itself (its
-//     client boots `autopilot: true` — the attract mode); orbs and asteroids are
-//     played from the keyboard (see DRIVES).
+//     the games one process per frame cannot capture: netpong, which needs an
+//     authoritative SERVER — stood up by the sandbox's pane grid + in-page net
+//     coordinator — and asteroids, whose wave comes from `Effect.random`, so each
+//     native process would seed a different asteroid field. The shot is one pane's
+//     surface (`.mp-pane-body`), so a card shows the game rather than the sandbox
+//     chrome. netpong plays itself (its client boots `autopilot: true` — the
+//     attract mode); asteroids is played from the keyboard (see DRIVES).
 //
 // Prereqs: `npm run build:cli` (RELEASE — a debug build's physics/raster is far
 // too slow to shoot 300 frames), ffmpeg on PATH, and for the web backend the web
@@ -97,11 +96,6 @@ const RECIPES = {
   },
   // Seven drops, five of them exact, with the tower tall enough to show its colours.
   stack: { backend: "native", dir: "examples/stack", script: "boxart.script", from: 840, step: 9, frames: 30 },
-  // Three hops, two of them past a planet. Everything scrolls, so it is small.
-  "gravity-hop": {
-    backend: "native", dir: "examples/gravity-hop", script: "boxart.script",
-    from: 290, step: 10, frames: 31, gif: { width: 256, height: 160, colors: 64 },
-  },
   // Hole 4: the arrows push the ball all the way round, and the next putt reaches the cup.
   "tiny-golf": { backend: "native", dir: "examples/tiny-golf", script: "boxart.script", from: 1840, step: 8, frames: 71 },
   // Level 2: one ship round the planet, then the other.
@@ -143,11 +137,6 @@ const RECIPES = {
   // Both roles play themselves once a server is seated: the client's `autopilot`
   // starts true, so one client pane is a full AI rally.
   netpong: { backend: "web", clients: 1, networked: true, drive: "idle", frames: 40, everyMs: 8 },
-  // Two rivals, shot from client 1: the flown ship AND the other pilot's.
-  orbs: {
-    backend: "web", clients: 2, networked: true, drive: "fly",
-    frames: 40, everyMs: 8, warmup: 60,
-  },
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -318,27 +307,12 @@ async function withSite(run) {
 }
 
 /**
- * How the captured pane is played, per `drive`. `hold` keys go down once and stay
- * down (a LEVEL the game samples); `boot` keys are one press before the warm-up;
- * `beat(page, i)` runs once per sampled beat, counting through the warm-up.
+ * How the captured pane is played, per `drive`. `boot` keys are one press before
+ * the warm-up; `beat(page, i)` runs once per sampled beat, counting through the warm-up.
  * `null` is a game that plays itself.
  */
 const DRIVES = {
   idle: null,
-  // orbs: claiming is a level, so Space is HELD for the whole flight — every orb
-  // the ship crosses turns this pilot's colour, which is the game the card shows.
-  // Then a repeating turn-and-thrust so the ship visibly flies.
-  fly: {
-    hold: ["Space"],
-    beat: async (page, i) => {
-      if (i % 10 !== 0) return;
-      const turn = i % 20 < 10 ? "KeyA" : "KeyD";
-      await page.keyboard.up("KeyA").catch(() => {});
-      await page.keyboard.up("KeyD").catch(() => {});
-      await page.keyboard.down(turn);
-      await page.keyboard.down("KeyW");
-    },
-  },
   // asteroids: Enter leaves the menu, then thrust in bursts, swap the rotation
   // every second, and fire on a cadence so rocks are always splitting.
   arcade: {
@@ -403,15 +377,13 @@ async function captureWeb(spec, framesDir, browser) {
       ).click();
       await sleep(300);
       for (const key of drive.boot ?? []) await page.keyboard.press(key);
-      for (const key of drive.hold ?? []) await page.keyboard.down(key);
     }
     await sleep(1200); // let the rally / the arena settle into motion
     const beat = async (i) => {
       if (drive?.beat) await drive.beat(page, i);
     };
     // Beats before the camera rolls, so the loop opens on a game already in
-    // progress — orbs needs a lap of flying for the first claims to land, and
-    // asteroids a wave already broken up.
+    // progress: asteroids with a wave already broken up.
     const warmup = spec.warmup ?? 0;
     for (let i = 0; i < warmup; i++) {
       await beat(i);
