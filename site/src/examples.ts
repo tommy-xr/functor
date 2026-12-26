@@ -256,6 +256,22 @@ export const EXAMPLES: Example[] = [
   // A seeded procedural city: every tower and neon sign is one of a handful of
   // `Scene.instanced` draws. The generated skybox faces are checked in.
   {
+    id: "liminal",
+    label: "Liminal",
+    shelf: "Places",
+    hint: "Sheds that are bigger inside",
+    source: "examples/liminal/game.fun",
+    keyNames: { Space: "Throw" },
+    siblings: ["furniture", "kit", "room", "shaft", "shed", "tunnel", "warehouse", "yard"].map((name) => ({
+      source: `examples/liminal/${name}.fun`,
+      output: `examples/liminal/${name}.fun`,
+    })),
+    assets: ["block", "boards", "carpet", "concrete", "grass", "paper", "roof", "steel", "tile"].map((name) => ({
+      source: `examples/liminal/${name}.png`,
+      output: `${name}.png`,
+    })),
+  },
+  {
     id: "neon-city",
     label: "Neon city",
     shelf: "Places",

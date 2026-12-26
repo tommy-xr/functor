@@ -1433,7 +1433,12 @@ const examples = await (async () => {
   await page.close();
   return ids;
 })();
-check("picker exposes the expanded example set", examples.length >= 10, examples.join(", "));
+const shelved = EXAMPLES.filter(({ shelf }) => shelf).map(({ id }) => id);
+check(
+  "picker shows the shelved examples and no others",
+  examples.filter((id) => id !== "new-game").sort().join() === shelved.sort().join(),
+  examples.join(", ")
+);
 // Duplicate ids would silently overwrite each other's dist/examples/<id>.fun and
 // under-test the set — a unique-count mismatch is a real drift bug, not a nit.
 check("picker example ids are unique", new Set(examples).size === examples.length, examples.join(", "));
@@ -1489,6 +1494,9 @@ for (const example of [...examples, ...unlisted]) {
     await sleep(700);
     const errors = consoleLog.filter((m) => m.includes("[functor-lang]") && m.includes("error"));
     check(`example '${example}' loads live and ticks cleanly`, errors.length === 0, errors.join("\n"));
+    // An id the page doesn't know would open the default instead.
+    const opened = await page.$eval("#example-picker", (button) => button.value);
+    check(`example '${example}' is the one that opens`, opened === example, opened);
     if (example === "animation") {
       const player = playerFrame(page);
       const source = await page.evaluate(() => window.__sandbox.getSource());
