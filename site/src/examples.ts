@@ -509,22 +509,6 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
-    id: "light-bikes",
-    label: "Light bikes",
-    shelf: "Games",
-    hint: "Outride rivals you program",
-    source: "examples/light-bikes/game.fun",
-    // Tapped anywhere, like its functor.json.
-    cursor: "visible",
-    gallery: {
-      title: "Light bikes",
-      blurb:
-        "Ride through sparks to grow your wall, and box the rivals in with it. How they think is one short function: make them clever, or careless.",
-      controls: "Tap beside your bike, or arrow keys, to turn",
-      order: 16,
-    },
-  },
-  {
     id: "neon-road",
     label: "Neon road",
     shelf: "Games",
@@ -538,6 +522,22 @@ export const EXAMPLES: Example[] = [
         "An endless road in the sky, built from pieces you draw with letters: road, holes, blocks, springs and sparks. Draw a new piece and it turns up on the way.",
       controls: "Arrows steer and Space jumps. On a phone, drag and tap",
       order: 18,
+    },
+  },
+  {
+    id: "light-bikes",
+    label: "Light bikes",
+    shelf: "Games",
+    hint: "Outride rivals you program",
+    source: "examples/light-bikes/game.fun",
+    // Tapped anywhere, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Light bikes",
+      blurb:
+        "Ride through sparks to grow your wall, and box the rivals in with it. How they think is one short function: make them clever, or careless.",
+      controls: "Tap beside your bike, or arrow keys, to turn",
+      order: 16,
     },
   },
   {
