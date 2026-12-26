@@ -1137,18 +1137,19 @@ pub async fn request(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Result<String, String> {
-    let body = request_bytes(url, method, path, headers, body).await?;
+    let (_, body) = request_bytes(url, method, path, headers, body).await?;
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// As [`request`], the body as bytes (a `/capture`'s PNG).
+/// As [`request`], the response's head and its body as bytes (a `/capture`'s
+/// PNG).
 pub async fn request_bytes(
     url: &str,
     method: &str,
     path: &str,
     headers: &[(&str, &str)],
     body: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<(String, Vec<u8>), String> {
     let what = format!("{method} {path}");
     let (head, body) = exchange_bytes(url, method, path, headers, body).await?;
     let status = head.lines().next().unwrap_or_default();
@@ -1160,7 +1161,15 @@ pub async fn request_bytes(
         let text = String::from_utf8_lossy(&body);
         return Err(format!("{what}: {status}: {}", text.trim()));
     }
-    Ok(body)
+    Ok((head, body))
+}
+
+/// A header's value in a response's head.
+pub(crate) fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name).then(|| value.trim())
+    })
 }
 
 /// As [`request`], but the response's head and body whatever its status.

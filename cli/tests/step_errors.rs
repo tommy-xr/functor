@@ -236,3 +236,39 @@ else Option.None\n"
     assert_eq!(error["entry"], "pointingAt", "{}", s["errors"]);
     assert!(error["message"].as_str().unwrap().contains("name"), "{error}");
 }
+
+/// `--capture-frame` of a failing game writes the picture and exits 1, naming
+/// the error; a healthy game's exits 0.
+#[test]
+#[ignore = "needs a GL display"]
+fn capturing_a_failing_game_fails() {
+    let dir = std::env::temp_dir().join(format!("functor-capture-failing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("functor.json"), r#"{"language":"functor-lang","entry":"game.fun"}"#).unwrap();
+    let capture = |game: &str| {
+        std::fs::write(dir.join("game.fun"), game).unwrap();
+        let png = dir.join("shot.png");
+        let _ = std::fs::remove_file(&png);
+        let output = Command::new(env!("CARGO_BIN_EXE_functor"))
+            .arg("-d")
+            .arg(&dir)
+            .args(["run", "native", "--fixed-time", "1", "--capture-size", "320x180", "--capture-frame"])
+            .arg(&png)
+            .output()
+            .unwrap();
+        (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned(), png.exists())
+    };
+    let healthy = capture(GAME);
+    // A memo's deps are plain data, which a `Vec3` isn't.
+    let failing = capture(&GAME.replace(
+        "Scene.cube())",
+        r#"Scene.memo("cube", Vec3.make(0.0, 0.0, 0.0), (at) => Scene.cube()))"#,
+    ));
+    let no_frame = capture(&format!("{}let draw = (model, tts: float) => 42.0\n", GAME.split("let draw").next().unwrap()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((healthy.0, healthy.2), (Some(0), true), "{}", healthy.1);
+    assert_eq!((failing.0, failing.2), (Some(1), true), "{}", failing.1);
+    assert!(failing.1.contains("the game was failing when captured: draw at "), "{}", failing.1);
+    assert_eq!(no_frame.0, Some(1), "{}", no_frame.1);
+    assert!(no_frame.1.contains("draw: must return Frame.create"), "{}", no_frame.1);
+}

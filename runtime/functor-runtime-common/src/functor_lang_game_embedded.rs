@@ -1479,19 +1479,14 @@ impl GameProducer for FunctorLangEmbeddedGame {
                     self.platform.set_draw_overlay(None);
                 }
                 None => {
-                    let rendered = format!(
-                        "[functor-lang] {} must return Frame.create(camera, scene), got {}",
-                        self.names.draw,
-                        value.kind_name()
-                    );
+                    let rendered = self.reporter.draw_not_a_frame(self.names.draw, value.kind_name());
                     self.platform.set_draw_overlay(Some(&rendered));
-                    self.reporter.report_once(rendered);
                 }
             },
             Err(err) => {
                 let rendered = self.reporter.render_frame_error(self.names.draw, &err);
                 self.platform.set_draw_overlay(Some(&rendered));
-                self.reporter.frame_error(self.names.draw, &err);
+                self.reporter.draw_error(self.names.draw, &err);
             }
         }
         // One frame of the `Scene.memo` clock: evicts sites `draw` stopped using.
@@ -1530,7 +1525,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
                     // A failed evaluation keeps the last good view AND its
                     // handlers; drop the partial table it registered.
                     let _ = take_ui_handlers();
-                    self.reporter.frame_error(self.names.ui, &err)
+                    self.reporter.draw_error(self.names.ui, &err)
                 }
             }
         }
@@ -1558,7 +1553,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
                 },
                 Err(err) => {
                     let _ = take_ui_handlers();
-                    self.reporter.frame_error(self.names.webview, &err)
+                    self.reporter.draw_error(self.names.webview, &err)
                 }
             }
         }
@@ -1579,7 +1574,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
                         value.kind_name()
                     )),
                 },
-                Err(err) => self.reporter.frame_error(self.names.sound_scape, &err),
+                Err(err) => self.reporter.draw_error(self.names.sound_scape, &err),
             }
         }
         self.options
@@ -2655,6 +2650,134 @@ else Option.None\n"
         assert_eq!((log.state().count, log.state().failing), (0, false));
         assert_eq!(log.first_step_ok(), Some(true));
         assert_eq!(log.failing_error(), None);
+    }
+
+    /// After a seek or rewind the frame shown decides: it fails if its own
+    /// step did, or if `draw` can't draw it.
+    #[test]
+    fn a_seek_leaves_the_failing_step_behind() {
+        // Both raise from the third step on, in the hook named.
+        let broken = |hook: &str| match hook {
+            "tick" => BOOT.replace("{ spin: model.spin + dt }", "{ spin: if model.spin > 0.03 then model.gone else model.spin + dt }"),
+            _ => BOOT.replace("let draw = (model, tts) =>", "let draw = (model, tts) =>\n  let _ = if model.spin > 0.03 then model.gone else 0.0 in"),
+        };
+        for hook in ["tick", "draw"] {
+            for rewind in [false, true] {
+                let mut game = FunctorLangEmbeddedGame::create(
+                    vec![("game.fun".to_string(), broken(hook))],
+                    Box::new(NativePlatform),
+                )
+                .expect("loads");
+                for i in 1..=5 {
+                    let ft = frame_time(i as f32 * 0.016, 0.016);
+                    game.tick(ft.clone());
+                    let _ = game.render(ft);
+                }
+                // The entry failing, and the frame stamped on it.
+                let failing = |game: &FunctorLangEmbeddedGame| {
+                    game.step_errors().unwrap().failing_error().map(|e| (e.entry.clone(), e.frame))
+                };
+                let at = |frame| Some((hook.to_string(), frame));
+                let begun = failing(&game);
+                assert_eq!(begun.as_ref().map(|(entry, _)| entry.as_str()), Some(hook));
+                // Away, back to the latest step, then to a failing one before it.
+                for target in [0, 4, 3] {
+                    game.seek_scene_to(target).expect("seeks");
+                    if hook == "draw" {
+                        assert_eq!(failing(&game), None, "not redrawn yet");
+                    }
+                    let _ = game.render(frame_time(0.08, 0.0));
+                    let expected = match (target, hook) {
+                        (0, _) => None,
+                        // What began the run, as when it was live.
+                        (_, "tick") => begun.clone(),
+                        (_, _) => at(target + 1),
+                    };
+                    assert_eq!(failing(&game), expected, "{hook} at {target}");
+                }
+                // From a healthy frame to a failing one, then a healthy one.
+                game.seek_scene_to(1).expect("seeks");
+                for target in [3, 0] {
+                    if rewind { game.rewind_scene_to(target) } else { game.seek_scene_to(target) }.expect("moves");
+                    let _ = game.render(frame_time(0.08, 0.0));
+                    let entry = failing(&game).map(|(entry, _)| entry);
+                    assert_eq!(entry.as_deref(), (target == 3).then_some(hook), "rewind {rewind}");
+                }
+            }
+        }
+    }
+
+    /// A step whose `draw` failed live, between steps, is healthy once shown
+    /// again at `alpha` 0, where it draws.
+    #[test]
+    fn a_redraw_that_succeeds_is_healthy() {
+        let source = INTERPOLATED.replace(
+            "let draw = (model, tts, alpha) =>",
+            "let draw = (model, tts, alpha) =>\n  let _ = if alpha > 0.0 then model.gone else 0.0 in",
+        );
+        let mut game =
+            FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
+                .expect("loads");
+        for i in 1..=3 {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render_at(ft, 0.5);
+        }
+        let failing = |game: &FunctorLangEmbeddedGame| game.step_errors().unwrap().failing();
+        assert!(failing(&game), "live");
+        for target in [2, 1] {
+            game.seek_scene_to(target).expect("seeks");
+            let frame = game.render(frame_time(0.048, 0.0));
+            assert_eq!(frame.camera.eye[0], target as f32, "a fresh picture");
+            assert!(!failing(&game), "scene frame {target}");
+        }
+    }
+
+    /// `update` raising between steps, on an input's effect, fails the next
+    /// step though its `tick` is healthy; the step after is clean.
+    #[test]
+    fn a_failing_update_between_steps_is_the_next_steps() {
+        let source = BOOT.replace(
+            "let tick =",
+            "type Msg =\n  | Got(r: float)\n\
+let input = (model, key, down) => (model, Effect.random(Got))\n\
+let update = (model, msg) =>\n  match msg with\n  | Got(r) => { spin: model.scroll }\n\
+let tick =",
+        );
+        let mut game =
+            FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
+                .expect("loads");
+        let failing = |game: &FunctorLangEmbeddedGame| game.step_errors().unwrap().failing();
+        for i in 1..=4 {
+            if i == 3 {
+                game.key_event(crate::Key::W as i32, true);
+                assert!(failing(&game), "at once");
+            }
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render(ft);
+            assert_eq!(failing(&game), i == 3, "step {i}");
+        }
+        for (target, expected) in [(2, true), (1, false), (3, false)] {
+            game.seek_scene_to(target).expect("seeks");
+            let _ = game.render(frame_time(0.08, 0.0));
+            assert_eq!(failing(&game), expected, "scene frame {target}");
+        }
+    }
+
+    /// A `draw` that returns something else fails its step, as one that
+    /// raises does.
+    #[test]
+    fn a_draw_that_returns_no_frame_is_a_step_error() {
+        let source = format!("{}\nlet draw = (model, tts) => 42.0\n", BOOT.split("let draw").next().unwrap());
+        let mut game =
+            FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
+                .expect("loads");
+        let ft = frame_time(0.016, 0.016);
+        game.tick(ft.clone());
+        let _ = game.render(ft);
+        let error = game.step_errors().unwrap().failing_error().expect("failing").to_string();
+        assert!(error.starts_with("draw: must return Frame.create(camera, scene), got "), "{error}");
     }
 
     /// A reset starts the running program over: its `init`, no step errors,
@@ -3848,6 +3971,31 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         match crate::net::drain_commands().as_slice() {
             [crate::net::NetCommand::HttpRequest { token, .. }] => *token as i32,
             other => panic!("expected one request, got {other:?}"),
+        }
+    }
+
+    /// A response whose `update` raises arrives between steps: it fails the
+    /// next step, though that step's `tick` is healthy, and no other.
+    #[test]
+    fn a_failing_arrival_is_the_next_steps() {
+        let _net = crate::net::OUTBOUND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = crate::net::drain_commands();
+        let source = HTTP_GAME.replace("got: model.got + 1.0", "got: model.gone");
+        let mut game =
+            FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
+                .expect("loads");
+        let failing = |game: &FunctorLangEmbeddedGame| game.step_errors().unwrap().failing();
+        let token = request(&mut game, 0);
+        assert!(!failing(&game));
+        game.net_push_http_response(token, 200, String::new());
+        assert!(failing(&game), "at once");
+        for (frame, expected) in [(2, true), (3, false)] {
+            game.tick(frame_time(frame as f32 / 60.0, 1.0 / 60.0));
+            assert_eq!(failing(&game), expected, "step {frame}");
+        }
+        for (target, expected) in [(1, true), (0, false), (2, false)] {
+            game.seek_scene_to(target).expect("seeks");
+            assert_eq!(failing(&game), expected, "scene frame {target}");
         }
     }
 

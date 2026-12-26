@@ -255,17 +255,7 @@ fn http(
     host: &str,
     body: &str,
 ) -> Result<(u16, String), std::io::Error> {
-    let addr = url.strip_prefix("http://").unwrap();
-    let mut stream = TcpStream::connect(addr)?;
-    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
-    write!(
-        stream,
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )?;
-    let mut text = String::new();
-    stream.read_to_string(&mut text)?;
+    let text = http_text(url, method, path, host, body)?;
     // An adb forward with nothing behind it answers empty.
     let status = text
         .split(' ')
@@ -277,6 +267,28 @@ fn http(
         .map_or("", |(_, b)| b)
         .to_string();
     Ok((status, body))
+}
+
+/// The whole response, head and body.
+fn http_text(
+    url: &str,
+    method: &str,
+    path: &str,
+    host: &str,
+    body: &str,
+) -> Result<String, std::io::Error> {
+    let addr = url.strip_prefix("http://").unwrap();
+    let mut stream = TcpStream::connect(addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )?;
+    let mut text = String::new();
+    stream.read_to_string(&mut text)?;
+    Ok(text)
 }
 
 /// Pairs a stub named `name` into `app`, allowing it from the UI, and
@@ -527,7 +539,8 @@ async fn a_second_app_on_one_home_leaves_the_headsets_to_the_first() {
     );
 }
 
-/// A debug runtime stand-in for the headset client: `/state` answers JSON.
+/// A debug runtime stand-in for the headset client: `/state` answers JSON,
+/// `/capture` as a failing game's.
 fn fake_runtime() -> std::net::SocketAddr {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -538,13 +551,14 @@ fn fake_runtime() -> std::net::SocketAddr {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             while reader.read_line(&mut head).unwrap_or(0) > 2 && !head.ends_with("\r\n\r\n") {}
             let path = head.split(' ').nth(1).unwrap_or("").to_string();
-            let (status, body) = match path.as_str() {
-                "/state" => (200, r#"{"fake":true}"#),
-                _ => (404, "not found"),
+            let (status, extra, body) = match path.as_str() {
+                "/state" => (200, "", r#"{"fake":true}"#),
+                "/capture" => (200, "X-Functor-Step-Error: draw: no field\r\n", "png"),
+                _ => (404, "", "not found"),
             };
             let _ = write!(
                 stream,
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}\
                  Connection: close\r\n\r\n{body}",
                 body.len()
             );
@@ -651,6 +665,13 @@ async fn the_headset_client_pairs_tunnels_and_relinks() {
     assert_eq!((status, body.as_str()), (200, r#"{"fake":true}"#));
     assert_eq!(get(&tunnel, "/nowhere").unwrap().0, 404);
     assert_eq!(get(&tunnel, "/stream").unwrap().0, 501);
+    // A failing game's capture still says so.
+    let host = tunnel.strip_prefix("http://").unwrap();
+    let captured = http_text(&tunnel, "POST", "/capture", host, "").unwrap();
+    let (head, body) = captured.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("x-functor-step-error: draw: no field"), "{head}");
+    assert_eq!(body, "png");
 
     // Restarted: it links again by itself.
     drop(quest);

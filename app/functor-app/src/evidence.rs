@@ -18,7 +18,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use crate::changes::Git;
 use crate::cli::Cli;
 use crate::scenes::{input_to, Input, MISSED};
-use crate::session::{poll_state, request, request_bytes};
+use crate::session::{header, poll_state, request, request_bytes};
 
 /// The most one pair of captures may take: replaying the longest run kept
 /// (5 minutes of play) takes about 40 s.
@@ -277,7 +277,18 @@ async fn pair(
     let replay = Replay::new(job, home).await?;
     let [old, new] = replay.open(functor).await?;
     let (before, after) = tokio::try_join!(old.capture(), new.capture())?;
-    if before.camera != after.camera {
+    compare(before, after)
+}
+
+/// Both pictures if they differ. The old code may be failing there, its
+/// error card what the change fixes: the card says why the two differ, so its
+/// camera, maybe a stale frame's, isn't compared. A new one that fails proves
+/// nothing.
+fn compare(before: Side, after: Side) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
+    if let Some(error) = after.step_error {
+        return Err(format!("the new code fails at that moment: {error}"));
+    }
+    if before.step_error.is_none() && before.camera != after.camera {
         return Err("the camera differs between the old and new code at that moment".into());
     }
     Ok((before.png != after.png).then_some((before.png, after.png)))
@@ -322,6 +333,8 @@ fn failed(tail: &VecDeque<String>, dir: &Path) -> String {
 struct Side {
     png: Vec<u8>,
     camera: Value,
+    /// The game was failing in it, so it may be stale.
+    step_error: Option<String>,
 }
 
 /// A hidden session replayed to a moment; dropping it kills it.
@@ -453,10 +466,11 @@ impl Game {
         let scene = json_of(&request(&self.url, "GET", "/scene", &[], "").await?)?;
         let extrapolate = json!({ "extrapolate": true }).to_string();
         request(&self.url, "POST", "/preview", &[], &extrapolate).await?;
-        let png = request_bytes(&self.url, "POST", "/capture", &[], "").await?;
+        let (head, png) = request_bytes(&self.url, "POST", "/capture", &[], "").await?;
         Ok(Side {
             png,
             camera: scene["camera"].clone(),
+            step_error: header(&head, crate::link::STEP_ERROR_HEADER).map(str::to_string),
         })
     }
 
@@ -514,6 +528,111 @@ mod tests {
         assert_eq!(capture_size([1440, 861]), [1440, 861]);
         assert_eq!(capture_size([5120, 1440]), [4096, 1152]);
         assert_eq!(capture_size([5120, 40]), [4096, 64]);
+    }
+
+    #[test]
+    fn a_failing_new_side_is_no_evidence_but_a_failing_old_one_is() {
+        let side = |png: &str, error: Option<&str>| Side {
+            png: png.into(),
+            camera: png.into(),
+            step_error: error.map(str::to_string),
+        };
+        let fixed = compare(side("card", Some("draw: no field")), side("scene", None));
+        assert_eq!(fixed, Ok(Some((b"card".to_vec(), b"scene".to_vec()))));
+        let broken = compare(side("scene", None), side("card", Some("draw: no field")));
+        assert_eq!(broken, Err("the new code fails at that moment: draw: no field".into()));
+        // Two healthy sides must share a camera.
+        assert!(compare(side("a", None), side("b", None)).is_err());
+    }
+
+    /// Replayed for real: a change that fixes a failing `draw` is shown, its
+    /// error card before; one that breaks it is withheld. The failing game
+    /// still saves as a scene.
+    #[tokio::test]
+    #[ignore = "needs a GL display, and a built `functor` in FUNCTOR_BIN"]
+    async fn a_fix_is_shown_and_a_break_is_withheld() {
+        const GOOD: &str = "let init = { n: 0.0 }
+let tick = (model, dt: float, tts: float) => { n: model.n + dt }
+let draw = (model, tts: float) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 3.0, -6.0 - model.n), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+";
+        let bad = GOOD.replace("Scene.cube()", "if model.n > 0.1 then model.gone else Scene.cube()");
+        let functor = PathBuf::from(std::env::var_os("FUNCTOR_BIN").expect("FUNCTOR_BIN"));
+        for (old, new) in [(bad.as_str(), GOOD), (GOOD, bad.as_str())] {
+            let config = r#"{"language":"functor-lang","entry":"game.fun"}"#;
+            let repo = crate::changes::tests::Repo::new(&[("a/functor.json", config), ("a/game.fun", old)]);
+            let git = Arc::new(Git::open(&repo.root, &repo.home).unwrap());
+            let baseline = git.snapshot().await.unwrap();
+            let dir = repo.root.join("a");
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let url = format!("http://127.0.0.1:{port}");
+            let mut played = tokio::process::Command::new(&functor)
+                .arg("-d")
+                .arg(&dir)
+                .args(["run", "native", "--hidden", "--debug-port", &port.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let running = async {
+                while !poll_state(&url).await.is_ok_and(|state| state.frame > 30) {
+                    assert!(played.try_wait().unwrap().is_none(), "the game ended");
+                    tokio::time::sleep(POLL).await;
+                }
+            };
+            tokio::time::timeout(JOB_TIMEOUT, running).await.expect("the game runs");
+            request(&url, "POST", "/time", &[], r#"{"type":"set","tts":1}"#).await.unwrap();
+            let kept = crate::store::moment_file(&repo.home, &dir, 1);
+            let moment = take_moment(&url, None, &kept).await;
+            assert!(matches!(moment, Moment::Taken { .. }), "{moment:?}");
+            let recorder = crate::scenes::Recorder::start(1, url.clone(), None, mpsc::unbounded_channel().0);
+            let saved = recorder.save(url.clone(), repo.home.clone(), dir.clone(), "moment".into()).await;
+            assert_eq!(saved, Ok(()));
+            played.kill().await.unwrap();
+            repo.write("a/game.fun", new);
+            let tree = git.snapshot().await.unwrap();
+            let project = "a".to_string();
+            let job = Job { task: 1, git, dir, project, baseline, tree, surface: None };
+            let taken = tokio::time::timeout(JOB_TIMEOUT, pair(&job, &functor, &repo.home)).await.unwrap();
+            if new == GOOD {
+                assert!(taken.unwrap().is_some(), "a fix is shown");
+            } else {
+                let reason = taken.unwrap_err();
+                assert!(reason.starts_with("the new code fails at that moment: draw at "), "{reason}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failing_games_capture_keeps_its_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let game = Game {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            child: tokio::process::Command::new("sleep").arg("60").kill_on_drop(true).spawn().unwrap(),
+            tail: Default::default(),
+            dir: PathBuf::new(),
+        };
+        let serve = async {
+            for (extra, body) in [
+                ("", r#"{"camera":1}"#),
+                ("", "ok"),
+                ("X-Functor-Step-Error: draw: no field\r\n", "png"),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 1024]).await.unwrap();
+                let reply = format!("HTTP/1.0 200 OK\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len());
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        };
+        let both = async { tokio::join!(game.capture(), serve) };
+        let (side, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), both).await.unwrap();
+        let side = side.unwrap();
+        assert_eq!((side.png, side.camera), (b"png".to_vec(), json!(1)));
+        assert_eq!(side.step_error.as_deref(), Some("draw: no field"));
     }
 
     #[test]
