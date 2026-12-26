@@ -338,7 +338,8 @@ impl EntryRole {
 /// `own` if the program defines it, else the one sibling FILE module's
 /// top-level `base` (`Adapter.settings`), skipping other program roots. Two
 /// siblings defining it is ambiguous, so it is an error naming both; none
-/// leaves `own` (absent).
+/// leaves `own` (absent). A load only evaluates what the program reaches, so
+/// `functor_lang::project`'s roots name these hooks by the same rule.
 fn sibling_supplied(
     path: &str,
     project: &functor_lang::project::Project,

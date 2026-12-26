@@ -41,12 +41,7 @@ pub struct Evaluated {
 impl Evaluated {
     /// `module`'s session, from these values: `module` must be the project
     /// the job compiled. Defs that couldn't cross evaluate here, on `host`.
-    pub fn adopt(
-        self,
-        module: &Module,
-        host: &mut dyn Host,
-        costs: &mut Costs,
-    ) -> Result<(Session, ReuseStats), RunFailure> {
+    pub fn adopt(self, module: &Module, host: &mut dyn Host, costs: &mut Costs) -> Result<(Session, ReuseStats), RunFailure> {
         costs.merge(self.took);
         for (name, ms) in &self.main_only {
             if *ms > SLOW_MAIN_ONLY_MS {

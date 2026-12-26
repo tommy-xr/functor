@@ -2832,7 +2832,9 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
              let tick = (m, dt, tts) => { m with went: m.act(size), size: size, frames: m.frames + 1.0 }\n\
              let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 2.0, -6.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
         std::fs::write(&entry, source).expect("write entry");
-        let mut game = FunctorLangGame::create_loading_for_role(entry.to_str().expect("utf-8"), EntryRole::Prefix(String::new()));
+        // Loaded here, so the loader has never seen what this program reached.
+        let mut game = FunctorLangGame::create(entry.to_str().expect("utf-8"));
+        game.background = true;
         let mut frame = 0;
         let mut step = |game: &mut FunctorLangGame| {
             frame += 1;
@@ -2841,10 +2843,6 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
             game.tick(time);
             std::thread::sleep(std::time::Duration::from_millis(2));
         };
-        while let Some(screen) = game.boot_screen() {
-            assert!(screen.failed().is_none(), "{:?}", screen.failed());
-            step(&mut game);
-        }
         step(&mut game);
         assert!(game.state_debug().contains("size: 3"), "{}", game.state_debug());
         std::fs::write(&entry, source.replace("Ai.chase", "Ai.flee")).expect("edit entry");
