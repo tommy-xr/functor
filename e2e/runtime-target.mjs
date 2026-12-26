@@ -12,6 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { pick } from "./site-harness.mjs";
 
 const SITE_PORT = 8136;
 const RUNTIME_PORT = 8137;
@@ -358,7 +359,7 @@ try {
     );
 
     cursor = requests.length;
-    await page.selectOption("#example-picker", "platformer");
+    await pick(page, "platformer");
     const platformerLoad = await nextRequest("/load-project", cursor);
     const platformerFiles = JSON.parse(platformerLoad.body);
     const platformerAssetUploads = requests
@@ -451,7 +452,7 @@ try {
 
     rejectNextProjectStatus = 413;
     cursor = requests.length;
-    await page.selectOption("#example-picker", "hero");
+    await pick(page, "hero");
     await nextRequest("/load-project", cursor);
     await page.waitForFunction(
       () => document.querySelector("[data-runtime-summary-state]")?.textContent === "sync error",
@@ -465,7 +466,7 @@ try {
     check("sandbox labels every HTTP project rejection as a sync error", true);
 
     cursor = requests.length;
-    await page.selectOption("#example-picker", "platformer");
+    await pick(page, "platformer");
     await nextRequest("/load-project", cursor);
     await page.waitForFunction(
       () => document.querySelector("[data-runtime-status]")?.dataset.state === "live",

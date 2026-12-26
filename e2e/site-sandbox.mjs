@@ -33,6 +33,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { pick } from "./site-harness.mjs";
 
 const PORT = Number(process.env.FUNCTOR_SITE_PORT ?? 8123);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -1424,12 +1425,8 @@ const playerFrame = (page) => {
 const examples = await (async () => {
   const page = await browser.newPage();
   await page.goto(`${BASE}/sandbox.html`);
-  await page.waitForFunction(() => document.getElementById("example-picker")?.options.length > 0);
-  const ids = await page.evaluate(() =>
-    Array.from(document.getElementById("example-picker").options)
-      .map((o) => o.value)
-      .filter((v) => v !== "__inline" && v !== "my-game")
-  );
+  await page.waitForSelector("#games", { state: "attached" });
+  const ids = await page.$$eval("#games section button", (cards) => cards.map(({ value }) => value));
   await page.close();
   return ids;
 })();
@@ -1452,7 +1449,7 @@ check("picker example ids are unique", new Set(examples).size === examples.lengt
     document.getElementById("player").contentWindow.__docMark = "first";
     return document.getElementById("player").getAttribute("src");
   });
-  await page.selectOption("#example-picker", "orbit");
+  await pick(page, "orbit");
   const switched = await page
     .waitForFunction(
       () =>

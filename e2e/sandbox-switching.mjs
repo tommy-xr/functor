@@ -13,7 +13,7 @@
 //   wasm-pack build runtime/functor-runtime-web --target=web   # once
 //   node e2e/sandbox-switching.mjs
 import { decodeShare, encodeShare } from "../site/src/share-link.ts";
-import { startSite } from "./site-harness.mjs";
+import { pick, picked, startSite } from "./site-harness.mjs";
 
 const { BASE, browser, check, comes, live, finish } = await startSite(
   Number(process.env.FUNCTOR_SWITCHING_PORT ?? 8131)
@@ -79,9 +79,7 @@ const link = async (mark, page) => {
   await undo(page);
   check((await source(page)).startsWith("// again"), "also from another file");
 
-  await page.focus("#example-picker");
-  await page.locator("#example-picker").dispatchEvent("pointerdown");
-  await page.selectOption("#example-picker", "platformer");
+  await pick(page, "platformer");
   check(
     await comes(page, () => window.__sandbox.files().active.includes("platformer")),
     "a picked sample loads"
@@ -91,9 +89,7 @@ const link = async (mark, page) => {
   await undo(page, 3);
   check((await source(page)) === platformer, "undo doesn't bring back the last sample");
 
-  await page.focus("#example-picker");
-  await page.locator("#example-picker").dispatchEvent("pointerdown");
-  await page.selectOption("#example-picker", "asteroids");
+  await pick(page, "asteroids");
   await comes(page, () => window.__sandbox.files().active.includes("asteroids"));
   await live(page);
   const game = page.frames().find((frame) => frame.url().includes("player.html"));
@@ -103,19 +99,52 @@ const link = async (mark, page) => {
   await page.keyboard.press("ArrowDown");
   check(
     (await game.evaluate(() => window.__seen)) === "ArrowDown" &&
-      (await page.inputValue("#example-picker")) === "asteroids",
-    "after a pick with the mouse, the arrows go to the game"
+      (await picked(page)) === "asteroids",
+    "after a pick, the arrows go to the game"
   );
-  await page.focus("#example-picker");
-  await page.keyboard.press("Home");
-  await page.selectOption("#example-picker", "platformer");
+  await pick(page, "asteroids");
   check(
-    await page.evaluate(() => document.activeElement.id === "example-picker"),
-    "a pick by keyboard keeps the picker"
+    (await game.evaluate(() => window.__seen).catch(() => "")) === "ArrowDown",
+    "picking the open game doesn't restart it"
+  );
+  // By keyboard: open the chooser, and take the card with the focus.
+  await page.focus("#example-picker");
+  await page.keyboard.press("Enter");
+  await page.focus('#games button[value="platformer"]');
+  await page.keyboard.press("Enter");
+  check(
+    await comes(page, () => window.__sandbox.files().active.includes("platformer")),
+    "a pick by keyboard loads"
+  );
+  check(
+    await page.evaluate(
+      () => !document.querySelector("#games").open && document.activeElement.tagName === "IFRAME"
+    ),
+    "and closes the chooser, with the keys in the game"
+  );
+  await page.click("#example-picker");
+  await page.keyboard.press("Escape");
+  check(
+    await page.evaluate(() => !document.querySelector("#games").open),
+    "Escape closes the chooser"
+  );
+  await page.click("#example-picker");
+  await page.mouse.click(5, 5);
+  check(
+    await page.evaluate(() => !document.querySelector("#games").open),
+    "so does a click outside it"
+  );
+  const pictures = await page.$$eval("#games img", (all) =>
+    Promise.all(all.map(({ src }) => fetch(src).then(({ ok }) => ok || src)))
+  );
+  check(
+    pictures.length > 20 && pictures.every((ok) => ok === true),
+    "every example has its picture",
+    pictures.filter((ok) => ok !== true).join(", ")
   );
 
   // Edits taken back before a Reset stay gone after it.
-  await page.selectOption("#example-picker", "asteroids");
+  await pick(page, "asteroids");
   await comes(page, () => window.__sandbox.files().active.includes("asteroids"));
   await live(page);
   await row(sibling);
@@ -132,9 +161,7 @@ const link = async (mark, page) => {
   await page.evaluate(() => (window.location.hash = "clients=2"));
   await comes(page, () => document.querySelectorAll("iframe").length === 2);
   await page.locator("iframe").nth(1).click();
-  await page.focus("#example-picker");
-  await page.locator("#example-picker").dispatchEvent("pointerdown");
-  await page.selectOption("#example-picker", "platformer");
+  await pick(page, "platformer");
   check(
     await page.evaluate(() => document.activeElement === document.querySelectorAll("iframe")[1]),
     "with a second client selected, that one gets the keyboard"
@@ -148,10 +175,10 @@ const link = async (mark, page) => {
   await page.goto(await link("first", "sandbox.html"));
   check(await holds(page, "// first"), "a share link opens");
   await live(page);
-  await page.selectOption("#example-picker", "platformer");
+  await pick(page, "platformer");
   await comes(page, () => window.__sandbox.files().active.includes("platformer"));
   check(!page.url().includes("#code="), "picking a sample drops the link from the URL");
-  await page.selectOption("#example-picker", "__inline");
+  await pick(page, "__inline");
   check(
     await comes(page, () => window.__sandbox.source().includes("// first"), null, 8000),
     "the shared project can be picked again"
@@ -191,7 +218,7 @@ const link = async (mark, page) => {
     await sleep(1000);
     await route.continue();
   });
-  await page.selectOption("#example-picker", "hero");
+  await pick(page, "hero");
   await page.click("#share");
   await comes(page, () => window.location.hash.includes("code="));
   await page.reload();
@@ -201,16 +228,16 @@ const link = async (mark, page) => {
 
   // Picking yet another sample drops that Share.
   const shared = () => page.evaluate(() => window.location.hash.includes("code="));
-  await page.selectOption("#example-picker", "counter");
-  await page.selectOption("#example-picker", "hero");
+  await pick(page, "counter");
+  await pick(page, "hero");
   await page.click("#share");
-  await page.selectOption("#example-picker", "counter");
+  await pick(page, "counter");
   await sleep(2500);
   check(!(await shared()), "a pick after Share drops it");
 
   // So does a sample that can't be fetched: the page still holds the old one.
   await page.route("**/examples/primitives.fun", (route) => route.fulfill({ status: 500 }));
-  await page.selectOption("#example-picker", "primitives");
+  await pick(page, "primitives");
   await page.click("#share");
   await sleep(1500);
   check(

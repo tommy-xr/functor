@@ -1,8 +1,10 @@
-// The sandbox's header controls: the scene picker, reset, the external-runtime
+// The sandbox's header controls: the game picker, reset, the external-runtime
 // panel, and the live status pill. The page keeps owning the load logic — this
 // island renders the two small stores it publishes and calls back on intent.
 
 import { useRef, useSyncExternalStore } from "react";
+import { GamePicker } from "./GamePicker.js";
+import type { PickerState } from "./GamePicker.js";
 import { RuntimeTargetPanel } from "./RuntimeTargetPanel.js";
 import { ShareButton } from "./ShareButton.js";
 import type { ShareState } from "./ShareButton.js";
@@ -10,17 +12,6 @@ import { StatusPill } from "./StatusPill.js";
 import type { PillState } from "./StatusPill.js";
 import type { RuntimeTargetCore } from "../runtime-target-core.js";
 import type { Store } from "../store.js";
-
-/** One row of the scene picker: the repo examples plus a possible snippet. */
-export interface PickerOption {
-  value: string;
-  label: string;
-}
-
-export interface PickerState {
-  options: PickerOption[];
-  selected: string;
-}
 
 /** The multiplayer prototype's CLIENTS control (mp-panes.ts). */
 export interface ClientsState {
@@ -35,12 +26,12 @@ export interface SandboxControlsProps {
   clients: Store<ClientsState>;
   share: Store<ShareState>;
   runtimeTarget: RuntimeTargetCore;
-  onSelect: (value: string) => void;
+  onSelect: (value: string) => boolean;
   onReset: () => void;
   onDownload: () => void;
   onClients: (count: number) => void;
   onShare: () => void;
-  /** A row was picked with the pointer: hand the keyboard to the game. */
+  /** A game was picked, or clients with the pointer: hand the keyboard to the game. */
   onPicked: () => void;
 }
 
@@ -57,40 +48,15 @@ export const SandboxControls = ({
   onShare,
   onPicked,
 }: SandboxControlsProps) => {
-  const { options, selected } = useSyncExternalStore(picker.subscribe, picker.getSnapshot);
   const clientsState = useSyncExternalStore(clients.subscribe, clients.getSnapshot);
 
   // A <select> keeps focus after a pick, so the arrows meant for the game would
   // change its value. Someone picking BY keyboard is still using it: leave them.
   const byPointer = useRef(false);
-  const picking = {
-    onPointerDown: () => (byPointer.current = true),
-    onKeyDown: () => (byPointer.current = false),
-  };
-  const picked = () => {
-    if (byPointer.current) onPicked();
-  };
 
   return (
     <>
-      <label className="picker-label" htmlFor="example-picker">
-        scene
-      </label>
-      <select
-        id="example-picker"
-        value={selected}
-        {...picking}
-        onChange={(event) => {
-          onSelect(event.target.value);
-          picked();
-        }}
-      >
-        {options.map((option) => (
-          <option value={option.value} key={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+      <GamePicker picker={picker} onSelect={onSelect} onPicked={onPicked} />
       {clientsState.visible && (
         <>
           <label className="picker-label" htmlFor="client-count">
@@ -100,10 +66,11 @@ export const SandboxControls = ({
             id="client-count"
             title="Run N clients of this program side by side (multiplayer prototype)"
             value={String(clientsState.count)}
-            {...picking}
+            onPointerDown={() => (byPointer.current = true)}
+            onKeyDown={() => (byPointer.current = false)}
             onChange={(event) => {
               onClients(Number(event.target.value));
-              picked();
+              if (byPointer.current) onPicked();
             }}
           >
             <option value="1">1</option>

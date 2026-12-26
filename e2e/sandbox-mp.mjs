@@ -48,6 +48,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { pick } from "./site-harness.mjs";
 
 const PORT = Number(process.env.FUNCTOR_MP_PORT ?? 8125);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -1765,7 +1766,7 @@ try {
     // session in a layout that no longer has a hub.
     await page.click("#mp-view-network");
     await sleep(400);
-    await page.selectOption("#example-picker", "counter");
+    await pick(page, "counter");
     await page.waitForFunction(() => window.__sandbox?.status().state === "live", {
       timeout: 40000,
     });

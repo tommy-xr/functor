@@ -54,7 +54,8 @@ import { createRuntimeTargetCore } from "./runtime-target-core.js";
 import type { RuntimeTargetState } from "./runtime-target-core.js";
 import { createStore } from "./store.js";
 import { SandboxControls } from "./components/SandboxControls.js";
-import type { PickerState, ClientsState } from "./components/SandboxControls.js";
+import type { ClientsState } from "./components/SandboxControls.js";
+import type { OwnRow, PickerState } from "./components/GamePicker.js";
 import { SHARE_IDLE } from "./components/ShareButton.js";
 import type { ShareState } from "./components/ShareButton.js";
 import { ShareBanner } from "./components/ShareBanner.js";
@@ -72,7 +73,7 @@ import { StatusBar } from "./components/StatusBar.js";
 import { asPlayerMessage, entryFirst, fileName } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
 import { EXAMPLES, exampleEntryPath } from "./examples.js";
-import { GAME_KEY, downloadProject, loadGame, newFileName, saveGame } from "./my-game.js";
+import { GAME_KEY, downloadProject, loadGame, newFileName, saveGame, starterGame } from "./my-game.js";
 
 /** The sandbox's e2e seam (driven by e2e/site-sandbox.mjs). */
 interface SandboxSeam {
@@ -127,16 +128,40 @@ const pageMouseCapture =
   !pageCursorPolicy && pageParams.get("mouseCapture") === "false" ? false : null;
 /** The picker row (and `?example=`) of the visitor's own game. */
 const MY_GAME = "my-game";
+/** The row that starts it over. */
+const NEW_GAME = "new-game";
 const initialExample =
   requested === MY_GAME || EXAMPLES.some((e) => e.id === requested) ? requested! : EXAMPLES[0].id;
 
-const picker = createStore<PickerState>({
-  options: [
-    { value: MY_GAME, label: "My game" },
-    ...EXAMPLES.map((example) => ({ value: example.id, label: example.label })),
-  ],
-  selected: initialExample,
-});
+// The picker row a URL-carried project occupies. The value is `__inline` from
+// the days when `#src=` was the only such fragment — it is an internal id (the
+// site e2e filters the picker by it), so the LABEL is what says which kind of
+// link is loaded.
+const SHARED_OPTION = "__inline";
+
+// The project the fragment carried, kept so Reset can reload it (there is no
+// served copy to re-fetch) and so the picker can name it. It outlives an example
+// switch, exactly as the inline snippet used to: its picker row stays, so
+// selecting that row again has to still find it.
+let shared: { project: ShareProject; label: string } | null = null;
+
+// Its `files` are `project` itself while it is open, so edits land in it.
+const myGame = loadGame();
+/** The picker's own rows. Until there is a saved game, a new one is all there is. */
+const ownRows = (): OwnRow[] => {
+  const fresh = { label: "New game", hint: "Start from a bouncing ball" };
+  const rows = myGame.saved
+    ? [
+        { value: MY_GAME, label: "My game", hint: "Saved in this browser" },
+        { value: NEW_GAME, ...fresh },
+      ]
+    : [{ value: MY_GAME, ...fresh }];
+  if (shared) rows.push({ value: SHARED_OPTION, label: shared.label, hint: "From a link" });
+  return rows;
+};
+
+const picker = createStore<PickerState>({ own: ownRows(), selected: initialExample });
+const showOwnRows = () => picker.set({ ...picker.getSnapshot(), own: ownRows() });
 const pill = createStore<PillState>({ state: "busy", text: "◌ loading…", detail: "" });
 // The Share button's own label (it confirms itself) and the assets advisory.
 const share = createStore<ShareState>(SHARE_IDLE);
@@ -254,13 +279,15 @@ let active = "";
 // fetch them from.
 let assetSources: [string, Uint8Array][] = [];
 
-// Its `files` are `project` itself while it is open, so edits land in it.
-const myGame = loadGame();
 const isMine = () => project === myGame.files;
 const saveMine = () => {
   if (!isMine()) return;
   myGame.active = active;
   saveGame(myGame);
+  if (!myGame.saved) {
+    myGame.saved = true;
+    showOwnRows();
+  }
   // Sharing leaves its link in the URL; a reload would open that older copy.
   sharing.abandon();
   if (new URLSearchParams(window.location.hash.slice(1)).has("code")) writeLoadedUrl(MY_GAME);
@@ -274,6 +301,7 @@ const takeNewest = () => {
   if (!game.saved || JSON.stringify(game.files) === JSON.stringify(myGame.files)) return;
   const open = isMine();
   Object.assign(myGame, game);
+  showOwnRows();
   if (!open) return;
   showMine();
   window.clearTimeout(reopening);
@@ -588,12 +616,6 @@ const shareOpened = async () => {
   else sharing.refuse("the sample didn't load, so there is nothing to share yet");
 };
 
-// The picker row a URL-carried project occupies. The value is `__inline` from
-// the days when `#src=` was the only such fragment — it is an internal id (the
-// site e2e filters the picker by it), so the LABEL is what says which kind of
-// link is loaded.
-const SHARED_OPTION = "__inline";
-
 /**
  * How the loaded project BOOTS: the role the editable pane plays, the server
  * role (if the project declares one), and the pointer policy. Set by every
@@ -656,12 +678,6 @@ const bootPanes = () => {
   mp?.setSrc(frame.src, server);
 };
 
-// The project the fragment carried, kept so Reset can reload it (there is no
-// served copy to re-fetch) and so the picker can name it. It outlives an example
-// switch, exactly as the inline snippet used to: its picker row stays, so
-// selecting that row again has to still find it.
-let shared: { project: ShareProject; label: string } | null = null;
-
 // The page's own fragment, kept with `shared`: choosing the shared row again
 // puts it back in the URL, so a reload opens what the page shows.
 const sharedFragment = fragmentKind && hashParams.get(fragmentKind)!;
@@ -715,15 +731,7 @@ const loadShared = (project_: ShareProject, label: string, reset = false) => {
   };
   // Reflect the loaded link in the picker so it (and Reset) don't lie about
   // what's running.
-  const options = picker.getSnapshot().options;
-  picker.set({
-    options: options.some((option) => option.value === SHARED_OPTION)
-      ? options.map((option) =>
-          option.value === SHARED_OPTION ? { value: SHARED_OPTION, label } : option
-        )
-      : [...options, { value: SHARED_OPTION, label }],
-    selected: SHARED_OPTION,
-  });
+  picker.set({ own: ownRows(), selected: SHARED_OPTION });
   loadToken += 1; // supersede any in-flight example fetch
   setDoc(files, { reset });
   setStatus("busy", "◌ loading…");
@@ -848,6 +856,16 @@ const selectExample = (value: string, reset = false) => {
   opening = loadRow(value, reset);
 };
 
+/** Replace the visitor's game with the starter, if they agree. */
+const startOver = (): boolean => {
+  const sure = "Start over with a new game? It replaces your saved one. Download that first to keep it.";
+  if (!window.confirm(sure)) return false;
+  Object.assign(myGame, starterGame());
+  saveGame(myGame);
+  selectExample(MY_GAME);
+  return true;
+};
+
 const resetExample = () => selectExample(picker.getSnapshot().selected, true);
 
 // Share: encode the LIVE project — every file with its edits, the entry, the
@@ -943,7 +961,11 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     clients={clients}
     share={share}
     runtimeTarget={runtimeTarget}
-    onSelect={(value) => selectExample(value)}
+    onSelect={(value) => {
+      if (value === NEW_GAME) return startOver();
+      selectExample(value);
+      return true;
+    }}
     onReset={resetExample}
     onDownload={() => void download()}
     onClients={selectClients}
@@ -1009,7 +1031,7 @@ if (fragmentKind) {
         selectExample(MY_GAME);
         return true;
       }
-      loadShared(carried, fragmentKind === "code" ? "shared link" : "docs snippet");
+      loadShared(carried, fragmentKind === "code" ? "Shared link" : "Docs snippet");
       return true;
     }
     const message = `the #${fragmentKind}= fragment is not a valid project, so it can't be opened`;

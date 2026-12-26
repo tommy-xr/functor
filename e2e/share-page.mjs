@@ -26,6 +26,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { pick, picked } from "./site-harness.mjs";
 
 const PORT = Number(process.env.FUNCTOR_SHARE_PORT ?? 8129);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -156,7 +157,7 @@ const bannerText = (page) =>
   const state = await opened.evaluate(() => ({
     source: window.__sandbox.getSource(),
     files: window.__sandbox.files(),
-    picker: document.querySelector("#example-picker").selectedOptions[0].textContent,
+    picker: document.querySelector("#example-picker").textContent,
     status: window.__sandbox.status(),
   }));
   check(state.source.startsWith("// shared-edit marker 4711"), "the shared page holds the EDIT");
@@ -165,7 +166,7 @@ const bannerText = (page) =>
     "the project's flat module file is what loads",
     state.files.paths.join(", ")
   );
-  check(state.picker === "shared link", "the picker names the loaded link", String(state.picker));
+  check(state.picker === "Shared link", "the picker names the loaded link", String(state.picker));
   check(state.status.state === "live", "the shared program is live", JSON.stringify(state.status));
   // Reset restores the LINK's project, not the edits made after opening it —
   // the shared snapshot is the only copy there is, so it must not be the live
@@ -277,7 +278,7 @@ let rolesUrl = null;
   const loaded = await opened.evaluate(() => window.__sandbox.files().paths[0]);
   check(loaded === "counter.fun", "#code= outranks ?example=", loaded);
 
-  await opened.selectOption("#example-picker", "tetris");
+  await pick(opened, "tetris");
   await opened.waitForFunction(() => window.__sandbox.files().paths[0].includes("tetris"), null, {
     timeout: 40000,
   });
@@ -314,7 +315,7 @@ let rolesUrl = null;
   const own = new URL(page.url()).hash;
   await opens(`?cursor=visible${own}`, "// MINE");
   check(
-    (await page.inputValue("#example-picker")) === "my-game",
+    (await picked(page)) === "my-game",
     "a link to their own unchanged game opens the game"
   );
   await page.evaluate(() => localStorage.clear());

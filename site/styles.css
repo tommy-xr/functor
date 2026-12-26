@@ -370,7 +370,7 @@ a:hover {
   padding: 5px 9px;
 }
 
-/* Selects drop the OS widget chrome for the mockup's ▾ chip look. */
+/* Both open a list, so both carry the ▾. */
 #example-picker,
 #client-count {
   appearance: none;
@@ -393,6 +393,132 @@ a:hover {
 #share,
 #download {
   cursor: pointer;
+}
+
+/* The game chooser (components/GamePicker.tsx). */
+#games {
+  width: min(1040px, 100vw - 48px);
+  max-height: min(860px, 100dvh - 48px);
+  padding: 0 24px 28px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  color: var(--text);
+  overscroll-behavior: contain;
+}
+
+#games::backdrop {
+  background: rgb(4 3 10 / 0.7);
+}
+
+#games > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -12px;
+  padding: 10px 0;
+  background: var(--bg-panel);
+}
+
+#games h2,
+#games h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+#games h3 {
+  margin: 26px 0 12px;
+  font-size: 0.9rem;
+}
+
+#games button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#games > header button {
+  width: 44px;
+  height: 44px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+#games > header button:hover {
+  color: var(--text);
+}
+
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 18px 14px;
+  align-items: start;
+}
+
+.shelf img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--bg-raised);
+}
+
+.shelf b,
+.shelf small {
+  display: block;
+  line-height: 1.4;
+}
+
+.shelf b {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.shelf small {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+
+#games .own button {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-raised);
+}
+
+.shelf button:hover img,
+.shelf [aria-current="true"] img,
+#games .own button:hover,
+#games .own [aria-current="true"] {
+  outline: 2px solid var(--cyan);
+}
+
+@media (max-width: 760px) {
+  #games {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    padding: 0 16px 28px;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .shelf {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px 12px;
+  }
 }
 
 #reset:hover,
@@ -1112,14 +1238,18 @@ a:hover {
     flex: none;
   }
 
-  /* 16px: iOS zooms the page into anything smaller when it takes focus. */
   .sandbox-page #example-picker {
     flex: 0 1 auto;
     min-width: 0;
     min-height: 44px;
     margin-right: auto;
-    font-size: 16px;
-    field-sizing: content; /* else it is as wide as the longest name */
+    padding: 0 20px 0 4px;
+    background-position-x: right 6px;
+    font-size: 0.8rem;
+    letter-spacing: 0;
+    text-align: left;
+    overflow: hidden;
+    white-space: nowrap;
     text-overflow: ellipsis;
     background-color: transparent;
     border-color: transparent;

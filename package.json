@@ -111,6 +111,7 @@
     "demo:mcp-drive": "node site/demos/mcp-drive.mjs",
     "demo:multiplayer": "node site/demos/multiplayer.mjs",
     "demo:box-art": "node site/demos/box-art.mjs",
+    "demo:chooser-art": "node site/demos/chooser-art.mjs",
     "demo:app-loop": "node site/demos/app-loop.mjs",
     "demo:app-review": "node site/demos/app-review.mjs",
     "demo:app-transport": "node site/demos/app-transport.mjs"

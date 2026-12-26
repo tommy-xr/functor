@@ -803,6 +803,7 @@ export function initMultiplayerPanes({
   // input lands (coordinator arc, input inversion).
   function pickerKeys(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
+    if (target.closest?.("dialog")) return; // Escape closes that
     // Escape dismisses ONE layer at a time, outermost first: a transient
     // popover, then the timeline's selected event, then the pinned wire log.
     // That order is "most recently opened, most easily reopened" — a link menu

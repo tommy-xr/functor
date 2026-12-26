@@ -2,7 +2,7 @@
 // this one list, so it can't drift:
 //   - build.mjs (Node)   uses `id` + `source` to copy the .fun into
 //     dist/examples/<id>.fun at build time;
-//   - sandbox.ts (browser) uses `id` + `label` to build the scene dropdown.
+//   - sandbox.tsx (browser) builds the game chooser from it.
 // The site e2e derives its per-example smoke test from the rendered picker, so
 // it tracks this list automatically too.
 //
@@ -48,9 +48,16 @@ export interface ExampleGallery {
   order: number;
 }
 
+/** The game chooser's sections, in order. */
+export const SHELVES = ["Games", "Places", "Learn one thing"] as const;
+
 export interface Example {
   id: string;
+  /** Its name in the game chooser. */
   label: string;
+  shelf: (typeof SHELVES)[number];
+  /** A few words under the name. */
+  hint: string;
   /** Path relative to the repo root; copied to `examples/<id>.fun`. */
   source: string;
   /** Explicitly disable the default captured game mouse input. */
@@ -123,12 +130,26 @@ export const exampleEntryPath = (id: string): string =>
   `examples/${encodeURIComponent(id.replace(/-/g, "_"))}.fun`;
 
 export const EXAMPLES: Example[] = [
-  { id: "hero", label: "Neon grid", source: "site/examples/hero.fun" },
-  { id: "orbit", label: "Orbit", source: "site/examples/orbit.fun" },
+  {
+    id: "hero",
+    label: "Neon grid",
+    shelf: "Places",
+    hint: "A pulsing sun over a field of cubes",
+    source: "site/examples/hero.fun",
+  },
+  {
+    id: "orbit",
+    label: "Orbit",
+    shelf: "Learn one thing",
+    hint: "A small, moving scene",
+    source: "site/examples/orbit.fun",
+  },
   // The landing page's game. moods.fun and visitor.fun are Gyro alone, for the page.
   {
     id: "neon-run",
     label: "Neon run",
+    shelf: "Games",
+    hint: "Jump the gap",
     source: "examples/neon-run/game.fun",
     keyNames: { Space: "Jump" },
     siblings: [
@@ -142,12 +163,20 @@ export const EXAMPLES: Example[] = [
   },
   // Single-file + a CORS-friendly CDN model (jsDelivr mirror of BabylonJS/Assets),
   // so the rigged character streams and animates in the single-buffer sandbox.
-  { id: "batteries", label: "Animation blend", source: "site/examples/batteries.fun" },
+  {
+    id: "batteries",
+    label: "Animation blend",
+    shelf: "Learn one thing",
+    hint: "From walking to running",
+    source: "site/examples/batteries.fun",
+  },
   // The canonical head-look sample, paired with a site-only manifest whose
   // model locator is the same Xbot asset on a CORS-friendly CDN.
   {
     id: "animation",
     label: "Head look",
+    shelf: "Learn one thing",
+    hint: "A character that looks at the pointer",
     source: "examples/animation/game.fun",
     cursor: "visible",
     siblings: [
@@ -162,6 +191,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "glove",
     label: "Hand posing",
+    shelf: "Learn one thing",
+    hint: "Bend each finger",
     source: "examples/glove/game.fun",
     siblings: [
       {
@@ -186,7 +217,9 @@ export const EXAMPLES: Example[] = [
   // nothing in the repo for the build to copy; the heightmap IS checked in.
   {
     id: "terrain",
-    label: "Terrain (stress test)",
+    label: "Mountains",
+    shelf: "Places",
+    hint: "Walk across the hills",
     source: "site/examples/terrain.fun",
     assets: [
       { source: "examples/terrain/heightmap.png", output: "heightmap.png" },
@@ -200,7 +233,9 @@ export const EXAMPLES: Example[] = [
   // render as the empty fallback.
   {
     id: "night-terrain",
-    label: "Night terrain",
+    label: "Night forest",
+    shelf: "Places",
+    hint: "Look around by flashlight",
     source: "examples/night-terrain/game.fun",
     siblings: [
       { source: "examples/night-terrain/assets.fun", output: "examples/night-terrain/assets.fun" },
@@ -224,6 +259,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "neon-city",
     label: "Neon city",
+    shelf: "Places",
+    hint: "Fly between the towers",
     source: "examples/neon-city/game.fun",
     assets: ["px", "nx", "py", "ny", "pz", "nz"].map((face) => ({
       source: `examples/neon-city/sky_${face}.png`,
@@ -236,6 +273,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "code-garden",
     label: "Code garden",
+    shelf: "Places",
+    hint: "Plant seeds and watch them grow",
     source: "examples/code-garden/game.fun",
     keyNames: { Space: "Plant", R: "Replant" },
     // Keyboard-only: there is nothing to steer with the pointer, so don't
@@ -249,15 +288,41 @@ export const EXAMPLES: Example[] = [
       order: 8,
     },
   },
-  { id: "counter", label: "Counter", source: "examples/counter/game.fun" },
-  { id: "primitives", label: "Primitives", source: "examples/primitives/game.fun" },
-  { id: "ui", label: "UI widgets", source: "examples/ui/game.fun" },
-  { id: "inspector", label: "Inspector", source: "examples/inspector/game.fun" },
+  {
+    id: "counter",
+    label: "Counter",
+    shelf: "Learn one thing",
+    hint: "A button that turns a cube",
+    source: "examples/counter/game.fun",
+  },
+  {
+    id: "primitives",
+    label: "Shapes and light",
+    shelf: "Learn one thing",
+    hint: "Boxes, spheres and lamps",
+    source: "examples/primitives/game.fun",
+  },
+  {
+    id: "ui",
+    label: "Buttons and sliders",
+    shelf: "Learn one thing",
+    hint: "Controls over a game",
+    source: "examples/ui/game.fun",
+  },
+  {
+    id: "inspector",
+    label: "Inspector",
+    shelf: "Learn one thing",
+    hint: "Pause and see every value",
+    source: "examples/inspector/game.fun",
+  },
   // Named `bounce` (not `physics`): the flat copy makes `file = module`, and a
   // module literally named `Physics` collides with the builtin/prelude namespace.
   {
     id: "bounce",
     label: "Physics",
+    shelf: "Learn one thing",
+    hint: "Things that fall and roll",
     source: "examples/physics/game.fun",
     keyNames: { Space: "Drop", K: "Kick", R: "Ray" },
   },
@@ -267,7 +332,9 @@ export const EXAMPLES: Example[] = [
   // resolution are right there in the editable buffer.
   {
     id: "orbs",
-    label: "Orbs (multiplayer)",
+    label: "Orbs",
+    shelf: "Games",
+    hint: "Race other players to each orb",
     source: "examples/orbs/game.fun",
     keyNames: { Space: "Claim" },
     multiplayer: true,
@@ -296,7 +363,9 @@ export const EXAMPLES: Example[] = [
   // sample's files.
   {
     id: "netpong",
-    label: "Netpong (multiplayer)",
+    label: "Two-player Pong",
+    shelf: "Games",
+    hint: "A server and up to three screens",
     source: "examples/netpong/client.fun",
     keyNames: { Space: "Autopilot", R: "Rematch" },
     multiplayer: true,
@@ -319,6 +388,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "platformer",
     label: "Platformer",
+    shelf: "Games",
+    hint: "Run and jump",
     source: "examples/platformer/game.fun",
     keyNames: { Space: "Jump" },
     siblings: [
@@ -348,6 +419,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "flappy",
     label: "Flappy Functor",
+    shelf: "Games",
+    hint: "Tap to flap",
     source: "examples/flappy/game.fun",
     // Tapped anywhere, like its functor.json.
     cursor: "visible",
@@ -362,6 +435,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "tetris",
     label: "Tetris",
+    shelf: "Games",
+    hint: "Stack the falling blocks",
     source: "examples/tetris/game.fun",
     keyNames: { Space: "Drop", R: "Restart", Z: "Turn" },
     gallery: {
@@ -375,6 +450,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "breakout",
     label: "Breakout",
+    shelf: "Games",
+    hint: "Clear the bricks",
     source: "examples/breakout/game.fun",
     keyNames: { Space: "Launch" },
     // Paddle-follows-pointer: an absolute cursor, like its functor.json.
@@ -390,6 +467,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "roguelike",
     label: "Roguelike",
+    shelf: "Games",
+    hint: "Explore the dark, a turn at a time",
     source: "examples/roguelike/game.fun",
     keyNames: { Space: "Wait", R: "Restart" },
     // Keyboard-only, like its functor.json.
@@ -412,6 +491,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "asteroids",
     label: "Asteroids",
+    shelf: "Games",
+    hint: "Turn, thrust and fire",
     source: "examples/asteroids/game.fun",
     keyNames: { Space: "Fire", Enter: "Start", M: "Menu", R: "Again" },
     siblings: [
@@ -445,6 +526,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "shooting-range",
     label: "Shooting range",
+    shelf: "Games",
+    hint: "Needs a mouse",
     source: "examples/shooting-range/game.fun",
     keyNames: { Space: "Fire", R: "Reload" },
     siblings: [
@@ -471,6 +554,8 @@ export const EXAMPLES: Example[] = [
   {
     id: "synthwave",
     label: "Synthwave",
+    shelf: "Places",
+    hint: "An endless neon road",
     source: "examples/synthwave/game.fun",
     assets: [
       { source: "examples/synthwave/grid-neon.png", output: "grid-neon.png" },
@@ -488,13 +573,27 @@ export const EXAMPLES: Example[] = [
   // Single-file, and every model is an absolute Babylon CDN URL — the wasm
   // runtime fetch()es those cross-origin (CORS-permitting), so unlike the
   // local-asset examples this one runs in the single-buffer sandbox.
-  { id: "loading", label: "CDN assets", source: "examples/loading/game.fun" },
-  { id: "monitor", label: "Render targets", source: "examples/monitor/game.fun" },
+  {
+    id: "loading",
+    label: "Loading models",
+    shelf: "Learn one thing",
+    hint: "Show progress while files arrive",
+    source: "examples/loading/game.fun",
+  },
+  {
+    id: "monitor",
+    label: "Screens in a scene",
+    shelf: "Learn one thing",
+    hint: "A camera shown on a monitor",
+    source: "examples/monitor/game.fun",
+  },
   // Mixed-reality parts viewer. Off a headset it draws the stand-in room;
   // N cycles the parts and P toggles passthrough.
   {
     id: "parts-mr",
-    label: "Parts (mixed reality)",
+    label: "Parts in your room",
+    shelf: "Learn one thing",
+    hint: "Needs a headset",
     source: "examples/parts-mr/game.fun",
     siblings: [{ source: "examples/parts-mr/parts.fun", output: "examples/parts-mr/parts.fun" }],
   },
@@ -513,3 +612,7 @@ export const EXAMPLES: Example[] = [
 export const GALLERY: (Example & { gallery: ExampleGallery })[] = EXAMPLES.filter(
   (example): example is Example & { gallery: ExampleGallery } => example.gallery !== undefined
 ).sort((a, b) => a.gallery.order - b.gallery.order);
+
+/** An example's picture in the chooser: its box art, or one from `npm run demo:chooser-art`. */
+export const examplePicture = ({ id, gallery }: Example): string =>
+  gallery ? `media/box-art/${id}.png` : `media/chooser/${id}.jpg`;
