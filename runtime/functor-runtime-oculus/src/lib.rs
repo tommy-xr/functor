@@ -32,7 +32,7 @@ use std::time::Instant;
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::debug_protocol::{
-    CaptureError, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
+    CaptureError, Captured, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
     RuntimeView, RuntimeViewport, PickCommand, PickHand,
 };
 use functor_runtime_common::device_files::DeviceFiles;
@@ -885,7 +885,7 @@ struct DebugLoopState {
     last_view: Option<functor_runtime_common::Camera>,
     /// The clock `last_frame` rendered at.
     last_tts: f32,
-    pending_capture: Option<mpsc::Sender<Result<Vec<u8>, CaptureError>>>,
+    pending_capture: Option<mpsc::Sender<Result<Captured, CaptureError>>>,
     /// The last capture's PNG encode: one at a time (each holds ~140 MB).
     capture_encode: Option<std::thread::JoinHandle<()>>,
     /// `None` when the runtime lacks XR_FB_display_refresh_rate.
@@ -3125,6 +3125,7 @@ images cannot be posed"
                 // The PNG encodes off the frame: 140 ms for two eyes (seconds
                 // in a debug build), which froze the view.
                 Ok((width, height, captured)) => {
+                    let step_error = snapshot.step_error.clone();
                     let encode = move || {
                         let png = functor_runtime_common::frame_capture::encode_stereo_side_by_side_png(
                             width,
@@ -3132,7 +3133,9 @@ images cannot be posed"
                             &captured[0],
                             &captured[1],
                         );
-                        let _ = response.send(png.map_err(CaptureError::Failed));
+                        let _ = response.send(
+                            png.map(|png| Captured { png, step_error }).map_err(CaptureError::Failed),
+                        );
                     };
                     // Unstarted, the request's sender drops: it answers 500.
                     debug.capture_encode =

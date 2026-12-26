@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 
 use crate::debug_protocol::{
-    self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources,
+    self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, STEP_ERROR_HEADER,
     RewindCommand, RuntimeState, TimeRequest,
 };
 use crate::frame_stream;
@@ -205,8 +205,11 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 return runtime_gone(&mut stream, cors_origin);
             }
             match resp_rx.recv_timeout(CAPTURE_REPLY_TIMEOUT) {
-                Ok(Ok(png)) => {
-                    respond_bytes(&mut stream, cors_origin, 200, "OK", "image/png", &png)
+                Ok(Ok(captured)) => {
+                    let failing = captured.step_error.map_or_else(String::new, |error| {
+                        header_line(STEP_ERROR_HEADER, &error.to_string())
+                    });
+                    respond_with(&mut stream, cors_origin, 200, "OK", "image/png", &failing, &captured.png)
                 }
                 Ok(Err(CaptureError::Unavailable(message))) => respond_text(
                     &mut stream,
@@ -1480,9 +1483,37 @@ fn respond_bytes(
     content_type: &str,
     body: &[u8],
 ) {
+    respond_with(stream, cors_origin, code, reason, content_type, "", body)
+}
+
+/// One header line. The value may quote the game's own strings, so it is cut
+/// to 1000 printable ASCII characters: a newline would start another header.
+fn header_line(name: &str, value: &str) -> String {
+    let value: String = value
+        .chars()
+        .take(1000)
+        .map(|c| match c {
+            ' '..='~' => c,
+            c if c.is_control() => ' ',
+            _ => '?',
+        })
+        .collect();
+    format!("{name}: {value}\r\n")
+}
+
+/// [`respond_bytes`] with more header lines, each ending in `\r\n`.
+fn respond_with(
+    stream: &mut TcpStream,
+    cors_origin: Option<&str>,
+    code: u16,
+    reason: &str,
+    content_type: &str,
+    headers: &str,
+    body: &[u8],
+) {
     let header = format!(
         "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
-         {}Connection: close\r\n\r\n",
+         {headers}{}Connection: close\r\n\r\n",
         body.len(),
         cors_headers(cors_origin),
     );
@@ -1496,7 +1527,7 @@ mod tests {
     use std::net::Shutdown;
 
     use super::*;
-    use crate::debug_protocol::{PausedBy, TimeCommand};
+    use crate::debug_protocol::{Captured, PausedBy, TimeCommand};
 
     fn connect(listener: &TcpListener, request: String) -> std::thread::JoinHandle<String> {
         let address = listener.local_addr().unwrap();
@@ -1895,14 +1926,49 @@ Content-Length: {}\r\n\r\n{body}",
             let (tx, rx) = mpsc::channel();
             let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
             match rx.recv().unwrap() {
-                DebugRequest::Capture(response) => response.send(Ok(png.clone())).unwrap(),
+                DebugRequest::Capture(response) => {
+                    let captured = Captured { png: png.clone(), step_error: None };
+                    response.send(Ok(captured)).unwrap_or_else(|_| panic!("the reply is wanted"))
+                }
                 _ => panic!("expected capture request"),
             }
             assert_eq!(server.join().unwrap(), Some(()));
             let response = client.join().unwrap().expect("the response arrives whole");
             assert!(response.starts_with(b"HTTP/1.1 200 OK\r\n"));
             assert!(response.ends_with(&png));
+            let head = String::from_utf8_lossy(&response[..response.len() - png.len()]).into_owned();
+            assert!(!head.contains(STEP_ERROR_HEADER), "{head}");
         }
+    }
+
+    /// A failing game's picture says so, on one header line whatever the
+    /// game's message holds.
+    #[test]
+    fn a_failing_games_capture_names_its_error() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let request = "POST /capture HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
+        let client = connect(&listener, request.into());
+        let (tx, rx) = mpsc::channel();
+        let server = std::thread::spawn(move || handle(listener.accept().unwrap().0, &tx));
+        let DebugRequest::Capture(response) = rx.recv().unwrap() else {
+            panic!("expected capture request")
+        };
+        let step_error = Some(crate::step_errors::StepError {
+            entry: "draw".into(),
+            at: "game.fun:3:7".into(),
+            message: "no \u{201c}door\u{201d}\r\nEvil: 1".into(),
+            frame: 4,
+            count: 1,
+        });
+        let _ = response.send(Ok(Captured { png: b"png".to_vec(), step_error }));
+        server.join().unwrap();
+        let response = client.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+        assert!(
+            response.contains("\r\nx-functor-step-error: draw at game.fun:3:7: no ?door?  Evil: 1\r\n"),
+            "{response}"
+        );
+        assert!(response.ends_with("\r\n\r\npng"), "{response}");
     }
 
     /// A clock command the runtime cannot honor must be a LOUD 409, not a `200

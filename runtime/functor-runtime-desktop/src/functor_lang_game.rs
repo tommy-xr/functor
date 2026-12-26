@@ -1959,13 +1959,11 @@ impl Game for FunctorLangGame {
                         frame: self.recorder.shown_frame(),
                     });
                 }
-                None => self.reporter.report_once(format!(
-                    "[functor-lang] {} must return Frame.create(camera, scene), got {}",
-                    self.names.draw,
-                    value.kind_name()
-                )),
+                None => {
+                    self.reporter.draw_not_a_frame(self.names.draw, value.kind_name());
+                }
             },
-            Err(err) => self.reporter.frame_error(self.names.draw, &err),
+            Err(err) => self.reporter.draw_error(self.names.draw, &err),
         }
         // One frame of the `Scene.memo` clock: evicts sites `draw` stopped using.
         functor_runtime_common::functor_lang_prelude::sweep_scene_memos();
@@ -2005,7 +2003,7 @@ impl Game for FunctorLangGame {
                     // A failed evaluation keeps the last good view AND its
                     // handlers; drop the partial table it registered.
                     let _ = take_ui_handlers();
-                    self.reporter.frame_error(self.names.ui, &err)
+                    self.reporter.draw_error(self.names.ui, &err)
                 }
             }
         }
@@ -2033,7 +2031,7 @@ impl Game for FunctorLangGame {
                 },
                 Err(err) => {
                     let _ = take_ui_handlers();
-                    self.reporter.frame_error(self.names.webview, &err)
+                    self.reporter.draw_error(self.names.webview, &err)
                 }
             }
         }
@@ -2058,7 +2056,7 @@ impl Game for FunctorLangGame {
                         value.kind_name()
                     )),
                 },
-                Err(err) => self.reporter.frame_error(self.names.sound_scape, &err),
+                Err(err) => self.reporter.draw_error(self.names.sound_scape, &err),
             }
         }
         self.options

@@ -897,8 +897,8 @@ http: HttpStats,
 reload: ReloadState, 
 /**
  * The game's step errors (v55): what its entry points raised since the
- * program loaded, and whether the latest step raised one. Omitted by
- * producers that don't keep them.
+ * program loaded, and whether the latest step, or the one sought,
+ * raised one. Omitted by producers that don't keep them.
  */
 errors?: StepErrors, 
 /**
@@ -1197,8 +1197,9 @@ export type StepErrors = {
  */
 count: number, 
 /**
- * The latest step (its draw included), or an input hook since, raised
+ * The latest step (its draw included), or anything since, raised
  * one: the game is not stepping, whatever `frame` and `stages` say.
+ * After a seek or rewind, the step shown did, or redrawing it.
  */
 failing: boolean, 
 /**

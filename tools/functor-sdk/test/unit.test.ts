@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -178,6 +180,27 @@ test("stepAll advances every client by the same dt, concurrently", async () => {
   await stepAll(clients, 0.25);
 
   assert.deepEqual(calls, [0.25, 0.25, 0.25]);
+});
+
+test("capture warns when the game is failing, and still returns the picture", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  let failing = false;
+  const server = createServer((_req, res) => {
+    if (failing) res.setHeader("X-Functor-Step-Error", "draw at game.fun:3:7: no field");
+    res.end("png");
+  }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise((resolve) => server.once("listening", resolve));
+  const { port } = server.address() as AddressInfo;
+  const client = new FunctorClient(new HttpClient(`http://127.0.0.1:${port}`));
+
+  assert.equal((await client.capture()).toString(), "png");
+  assert.equal(warn.mock.callCount(), 0);
+  failing = true;
+  assert.equal((await client.capture()).toString(), "png");
+  assert.deepEqual(warn.mock.calls.map((call) => call.arguments), [
+    ["/capture: the game is failing: draw at game.fun:3:7: no field"],
+  ]);
 });
 
 test("isKeyDown maps bare digit input to serialized Num key names", async () => {

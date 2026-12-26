@@ -1025,7 +1025,8 @@ pub struct Args {
     #[arg(long)]
     offline: bool,
 
-    /// Write a PNG of the rendered frame to this path, then exit. The capture
+    /// Write a PNG of the rendered frame to this path, then exit — with status
+    /// 1 if the game was failing in that frame. The capture
     /// happens on the first frame after --capture-time seconds of wall-clock
     /// time, so assets have a chance to load. Implies --hidden.
     #[arg(long)]
@@ -1552,7 +1553,7 @@ fn service_debug_request(
     reload: &mut ReloadIndicator,
     // `/state.invariant.gif`.
     failure_recorder: &FailureRecorder,
-    capture: &dyn Fn() -> Result<Vec<u8>, debug_server::CaptureError>,
+    capture: &dyn Fn() -> Result<debug_server::Captured, debug_server::CaptureError>,
     mut overlay: Option<OverlayPointer>,
 ) -> bool {
     let mut sampled_input_changed = false;
@@ -4811,6 +4812,12 @@ Escape again to quit"
                         fb_height as u32,
                         capture_path.as_str(),
                     );
+                    // The picture may be stale under its error card: written
+                    // to look at, but no pass.
+                    if let Some(error) = &snapshot.step_error {
+                        eprintln!("error: the game was failing when captured: {error}");
+                        std::process::exit(1);
+                    }
                     window.set_should_close(true);
                 }
             }
@@ -5043,6 +5050,10 @@ Escape again to quit"
                                     fb_width as u32,
                                     fb_height as u32,
                                 )
+                                    .map(|png| debug_server::Captured {
+                                        png,
+                                        step_error: snapshot.step_error.clone(),
+                                    })
                                     .map_err(debug_server::CaptureError::Failed)
                             },
                             Some(OverlayPointer {

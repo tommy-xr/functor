@@ -1189,6 +1189,9 @@ struct RecordedFailure {
     message: Value,
     gif: Vec<u8>,
     png: Vec<u8>,
+    /// The first redrawn frame the game was failing in, whose picture may be
+    /// stale, and its error.
+    step_error: Option<String>,
 }
 
 pub(super) fn ok_text(text: impl Into<String>) -> Result<CallToolResult, ErrorData> {
@@ -2112,11 +2115,17 @@ MCP server before reconnecting or reusing that runtime URL.",
     ) -> Result<CallToolResult, ErrorData> {
         let target = resolve!(self.target(&args.session).await);
         let _operation = resolve!(self.acquire_operation(&target, &context).await);
-        let body = resolve!(self.capture_png(&target.url).await);
-        Ok(CallToolResult::success(vec![ContentBlock::image(
+        let (body, step_error) = resolve!(self.capture_png(&target.url).await);
+        let mut content = vec![ContentBlock::image(
             base64::engine::general_purpose::STANDARD.encode(&body),
             "image/png",
-        )]))
+        )];
+        if let Some(error) = step_error {
+            content.push(ContentBlock::text(format!(
+                "The game is failing, so this picture may be stale: {error}"
+            )));
+        }
+        Ok(CallToolResult::success(content))
     }
 
     /// Show how the game's `invariant` failed. A desktop game writes its own
@@ -2125,7 +2134,9 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// looping GIF of the last 120 recorded steps (two seconds at 60 Hz) up to
     /// the failure, held and outlined in red, and a full-size PNG of the
     /// failing frame.
-    /// Returns `{gif, png, frame, message}` with absolute paths, and the PNG.
+    /// Returns `{gif, png, frame, message}` with absolute paths, and the PNG;
+    /// also `step_error` if the game was failing in a frame shown, whose
+    /// picture may then be stale.
     /// Only recorded frames are redrawn (with the current code); nothing is
     /// simulated or branched. The session is left paused on the frame it
     /// showed before, without any input sent since that frame. Needs pixels:
@@ -2147,16 +2158,17 @@ MCP server before reconnecting or reusing that runtime URL.",
         let gif = resolve!(failure_gif::save(&dir, &name, &failure.gif, &failure.png));
         let png = absolute(&gif.with_extension("png"));
         let gif = absolute(&gif);
+        let mut result = serde_json::json!({
+            "gif": gif,
+            "png": png,
+            "frame": failure.frame,
+            "message": failure.message,
+        });
+        if let Some(error) = failure.step_error {
+            result["step_error"] = error.into();
+        }
         Ok(CallToolResult::success(vec![
-            ContentBlock::text(
-                serde_json::json!({
-                    "gif": gif,
-                    "png": png,
-                    "frame": failure.frame,
-                    "message": failure.message,
-                })
-                .to_string(),
-            ),
+            ContentBlock::text(result.to_string()),
             ContentBlock::image(
                 base64::engine::general_purpose::STANDARD.encode(&failure.png),
                 "image/png",
@@ -3424,14 +3436,17 @@ runtime, restart both the runtime and this MCP server before reconnecting."
         let capture = async {
             let mut images = Vec::new();
             let mut png = Vec::new();
+            let mut first_error = None;
             for frame in failure_gif::frames_shown(failing, oldest) {
                 ensure_operation_active(target, deadline)?;
                 seek(frame).await?;
-                png = self.capture_png(url).await?;
+                let step_error;
+                (png, step_error) = self.capture_png(url).await?;
+                first_error = first_error.or(step_error.map(|error| format!("frame {frame}: {error}")));
                 let full = png.clone();
                 images.push(blocking(move || failure_gif::shrink_png(&full)).await?);
             }
-            Ok::<_, String>((images, png))
+            Ok::<_, String>((images, png, first_error))
         };
         let captured = capture.await;
         // Return even when a capture failed.
@@ -3439,7 +3454,7 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             Some(shown) => seek(shown).await.map(|_| ()),
             None => Ok(()),
         };
-        let (images, png) = match (captured, returned) {
+        let (images, png, step_error) = match (captured, returned) {
             (Ok(captured), Ok(())) => captured,
             (Err(error), Ok(())) => return Err(error),
             (Ok(_), Err(stuck)) => return Err(format!("could not return to the shown frame: {stuck}")),
@@ -3453,10 +3468,12 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             message: state["invariant"]["message"].clone(),
             gif,
             png,
+            step_error,
         })
     }
 
-    async fn capture_png(&self, url: &str) -> Result<Vec<u8>, String> {
+    /// The next frame's PNG, and the step error it was drawn under, if any.
+    async fn capture_png(&self, url: &str) -> Result<(Vec<u8>, Option<String>), String> {
         self.refuse_exited(url)?;
         let response = self
             .http
@@ -3464,6 +3481,11 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             .send()
             .await
             .map_err(|error| format!("POST /capture on {url} failed: {error}"))?;
+        let step_error = response
+            .headers()
+            .get(functor_runtime_common::debug_protocol::STEP_ERROR_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let (status, body) = read_bounded_response(
             response,
             MAX_CAPTURE_BYTES,
@@ -3488,7 +3510,7 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
                 String::from_utf8_lossy(&body)
             ));
         }
-        Ok(body)
+        Ok((body, step_error))
     }
 
     async fn execute_node_code(
@@ -3940,17 +3962,20 @@ state/step polling may"
             }
             "capture" => {
                 require_arity(method, args, 0)?;
-                let png = self.capture_png(url).await?;
+                let (png, step_error) = self.capture_png(url).await?;
                 output_budget.retain_capture(png.len())?;
                 let content_index = captures.len() + 1;
                 let bytes = png.len();
                 let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
                 captures.push(png);
-                let metadata = serde_json::json!({
+                let mut metadata = serde_json::json!({
                     "content_index": content_index,
                     "mime_type": "image/png",
                     "bytes": bytes,
                 });
+                if let Some(error) = step_error {
+                    metadata["step_error"] = error.into();
+                }
                 Ok(SdkCallOutput {
                     value: serde_json::json!({ "$functor_buffer_base64": encoded }),
                     trace_result: metadata,
@@ -7876,12 +7901,12 @@ mod tests {
     }
 
     /// A paused runtime showing frame 9 of a recorded 1..=9 whose invariant
-    /// failed at `failing`; captures fail on frame `broken`. Its seeks land
-    /// in the returned log.
+    /// failed at `failing`; a capture of a frame in `broken` answers that
+    /// status. Its seeks land in the returned log.
     async fn fake_failed_runtime(
         failing: u64,
         recorded: bool,
-        broken: Option<u64>,
+        broken: Option<(u64, &'static str)>,
     ) -> (SessionTarget, Arc<std::sync::Mutex<Vec<u64>>>) {
         let seeks = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = seeks.clone();
@@ -7901,10 +7926,14 @@ mod tests {
                 let command: serde_json::Value = serde_json::from_str(body).unwrap();
                 log.push(command["frame"].as_u64().unwrap());
                 ("200 OK", b"ok".to_vec())
-            } else if log.last().copied() == broken {
-                ("500 Internal Server Error", b"no pixels".to_vec())
             } else {
-                ("200 OK", png.clone())
+                match broken {
+                    Some((frame, status)) if log.last() == Some(&frame) => {
+                        let body = if status.starts_with("200") { png.clone() } else { b"no pixels".to_vec() };
+                        (status, body)
+                    }
+                    _ => ("200 OK", png.clone()),
+                }
             }
         })
         .await;
@@ -7931,10 +7960,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_capture_still_returns_to_the_shown_frame() {
-        let (target, seeks) = fake_failed_runtime(8, true, Some(5)).await;
+        let broken = Some((5, "500 Internal Server Error"));
+        let (target, seeks) = fake_failed_runtime(8, true, broken).await;
         let error = FunctorMcp::new().record_failure(&target).await.err().unwrap();
         assert!(error.contains("no pixels"), "{error}");
         assert_eq!(*seeks.lock().unwrap(), [2, 5, 9]);
+    }
+
+    #[tokio::test]
+    async fn a_step_error_in_a_failures_frames_is_named_beside_its_gif() {
+        let failing = Some((5, "200 OK\r\nx-functor-step-error: draw: no field"));
+        let (target, seeks) = fake_failed_runtime(8, true, failing).await;
+        let failure = FunctorMcp::new().record_failure(&target).await.unwrap();
+        assert_eq!(failure.step_error.as_deref(), Some("frame 5: draw: no field"));
+        assert!(failure.gif.starts_with(b"GIF89a"));
+        assert_eq!(*seeks.lock().unwrap(), [2, 5, 8, 9]);
     }
 
     /// Refused before any seek: one would drop an unrecorded failing model.

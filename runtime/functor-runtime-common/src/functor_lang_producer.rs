@@ -1175,6 +1175,16 @@ impl Reporter {
         self.errors.begin_step(frame);
     }
 
+    /// The step is done ([`crate::step_errors::ErrorLog::end_step`]).
+    pub fn end_step(&mut self, recorded: bool) {
+        self.errors.end_step(recorded);
+    }
+
+    /// A seek or rewind landed ([`crate::step_errors::ErrorLog::show_frame`]).
+    pub fn show_frame(&mut self, frame: u64) {
+        self.errors.show_frame(frame);
+    }
+
     /// The program's per-frame errors.
     pub fn errors(&self) -> &crate::step_errors::ErrorLog {
         &self.errors
@@ -1330,13 +1340,24 @@ impl Reporter {
     /// record it in [`Self::errors`]. The span identifies the file too
     /// (project-wide spans), so an error in a sibling module names that
     /// module's file. A repeat logs at most every
-    /// [`crate::step_errors::LOG_EVERY_MS`], with its count.
+    /// [`crate::step_errors::LOG_EVERY_MS`], with its count. Between steps
+    /// (an arrival, an input's effect) it is the next step's.
     pub fn frame_error(&mut self, stage: &str, err: &RunError) {
+        if self.errors.stepping() {
+            self.draw_error(stage, err);
+        } else {
+            self.input_error(stage, err);
+        }
+    }
+
+    /// [`Self::frame_error`] for a hook that shows the latest step (`draw`,
+    /// `ui`, `soundScape`), so its error is that step's.
+    pub fn draw_error(&mut self, stage: &str, err: &RunError) {
         let at = self.record_error(stage, err);
         self.log_repeating(frame_error_line(stage, &at, &err.message));
     }
 
-    /// [`Self::frame_error`] for an input hook, which runs between steps:
+    /// [`Self::frame_error`] for an error raised between steps:
     /// it counts toward the next step, so `failing` still shows it.
     pub fn input_error(&mut self, stage: &str, err: &RunError) {
         let at = self.source.position(err.span);
@@ -1359,8 +1380,22 @@ impl Reporter {
     /// drain, so `at` is empty.
     pub fn effect_report(&mut self, message: String) {
         let text = message.strip_prefix("[functor-lang] ").unwrap_or(&message);
-        self.errors.record("effects", "", text);
+        if self.errors.stepping() {
+            self.errors.record("effects", "", text);
+        } else {
+            self.errors.record_between("effects", "", text);
+        }
         self.log_repeating(message);
+    }
+
+    /// Record + report a `draw` that returned `got`, not a frame: like one
+    /// that raised, it leaves the last good frame showing. The logged line.
+    pub fn draw_not_a_frame(&mut self, stage: &str, got: &str) -> String {
+        let message = format!("must return Frame.create(camera, scene), got {got}");
+        self.errors.record(stage, "", &message);
+        let line = format!("[functor-lang] {stage} {message}");
+        self.log_repeating(line.clone());
+        line
     }
 
     /// Emit `line` through the rate-limiting gate.
@@ -1716,6 +1751,7 @@ impl FrameCtx<'_> {
                 *self.prev_tts,
             );
             self.reporter.discard_invariant();
+            self.reporter.show_frame(self.recorder.shown_frame());
             self.reporter.invariant_branched(self.recorder.shown_frame());
             self.resync_invariant();
             self.deferred_queries.clear();
@@ -1750,6 +1786,7 @@ impl FrameCtx<'_> {
             self.next.clear();
             self.deferred_queries.clear();
             self.reporter.discard_invariant();
+            self.reporter.show_frame(self.recorder.shown_frame());
             self.resync_invariant();
         }
         result
@@ -1992,6 +2029,7 @@ impl FrameCtx<'_> {
             };
             self.recorder
                 .record_timed(self.model, *self.physics_frame, in_flight, frame_time);
+            self.reporter.end_step(true);
         } else {
             // The shell runs one zero-delta bootstrap before frame zero so the
             // model/physics hooks settle before first draw. It is not a visible
@@ -2000,6 +2038,7 @@ impl FrameCtx<'_> {
             // are not simulation history and are discarded by the recorder.
             self.recorder
                 .record_replay_prefix(frame_time, std::mem::take(self.next));
+            self.reporter.end_step(false);
         }
     }
 
