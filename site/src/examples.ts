@@ -3,8 +3,7 @@
 //   - build.mjs (Node)   uses `id` + `source` to copy the .fun into
 //     dist/examples/<id>.fun at build time;
 //   - sandbox.tsx (browser) builds the game chooser from it.
-// The site e2e derives its per-example smoke test from the rendered picker, so
-// it tracks this list automatically too.
+// The site e2e's per-example smoke test follows it too.
 //
 // `source` is a path relative to the repo root. Most entries are a single,
 // asset-free .fun (or use absolute CDN assets). A project that needs sibling

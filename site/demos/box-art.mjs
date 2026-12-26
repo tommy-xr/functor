@@ -367,14 +367,8 @@ async function captureWeb(spec, framesDir, browser) {
     const surface = page.locator(".mp-pane").first().locator(".mp-pane-body");
     if (drive) {
       // Hand the pane the real keyboard: mousedown's default action is what
-      // moves focus into the iframe, and a synthetic dispatch has none. A
-      // networked sample is clicked on its pane HEADER (the pane chrome that
-      // selects a client); a solo one has no visible chrome, so click the
-      // surface itself.
-      await (spec.networked
-        ? page.locator(".mp-pane").first().locator(".mp-pane-hd")
-        : surface
-      ).click();
+      // moves focus into the iframe, and a synthetic dispatch has none.
+      await surface.click();
       await sleep(300);
       for (const key of drive.boot ?? []) await page.keyboard.press(key);
     }

@@ -1,7 +1,7 @@
 // Sandbox multiplayer e2e: the SERVER PANE, end to end.
 //
 // e2e/net-coordinator.mjs proves the routing substrate on a bare fixture page.
-// This one proves the PRODUCT: pick "Orbs" in the sandbox and
+// This one proves the PRODUCT: open Orbs in the sandbox and
 // you get a working session in the pane grid — a server pane plus N client
 // panes, wired by the same host coordinator, with the clients actually seated
 // in the server's arena.
