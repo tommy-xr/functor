@@ -494,6 +494,11 @@ impl FunctorLangEmbeddedGame {
         self.effect_runner = runner;
     }
 
+    /// The last frame `draw` returned, and its `tts`; `None` until it has.
+    pub(crate) fn last_drawn(&self) -> Option<(&Frame, f32)> {
+        self.drawn.as_ref().map(|drawn| (&self.last_frame, drawn.tts as f32))
+    }
+
     pub(crate) fn has_invariant(&self) -> bool {
         self.session.global(self.names.invariant).is_some()
     }
@@ -1234,6 +1239,21 @@ impl GameProducer for FunctorLangEmbeddedGame {
 
     fn current_scene_tts(&self) -> Option<f64> {
         self.recorder.current_scene_frame_tts()
+    }
+
+    fn failure_details(&self, frame: u64) -> crate::failure_caption::FailureDetails {
+        crate::functor_lang_producer::failure_details(&self.recorder, &self.reporter, frame)
+    }
+
+    fn recorded_frames(&self, picks: &[u64]) -> Vec<(u64, Frame, FrameTime)> {
+        crate::functor_lang_producer::recorded_frames(
+            &self.session,
+            &self.names,
+            &self.recorder,
+            &self.physics_rt,
+            self.has_physics,
+            picks,
+        )
     }
 
     /// Backward-trailing (docs/time-travel.md T6e) — delegated to the shared

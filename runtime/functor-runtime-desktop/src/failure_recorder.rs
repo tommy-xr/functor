@@ -1,10 +1,10 @@
-//! Writes a GIF of the steps up to each `invariant` failure of a dev run, and
-//! a PNG of the failing frame. The recorded frames are redrawn into the back
+//! Writes a GIF of the steps up to each `invariant` failure of a dev run, or up
+//! to a play-test's failure ([`FailureRecorder::record`]), and a PNG of the failing frame. The recorded frames are redrawn into the back
 //! buffer, one per loop pass before the pass draws its own picture, so the
 //! window and `/state` never show them; a thread encodes them.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -13,6 +13,7 @@ use functor_runtime_common::debug_protocol::InvariantViolation;
 use functor_runtime_common::failure_caption::{self, FailureDetails};
 use functor_runtime_common::failure_gif;
 use functor_runtime_common::link_overlay::LinkOverlayPainter;
+use functor_runtime_common::play_test::Picture;
 use functor_runtime_common::protocol::GameProducer;
 use functor_runtime_common::sim_driver::SimDriver;
 use functor_runtime_common::{events, frame_capture, Frame, FrameTime};
@@ -54,7 +55,7 @@ struct Recording {
 }
 
 struct Caption {
-    frame: u64,
+    heading: String,
     message: String,
     details: FailureDetails,
 }
@@ -97,12 +98,10 @@ impl FailureRecorder {
             return;
         }
         self.seen = failures;
-        let busy = self.active.is_some()
-            || self.encoder.as_ref().is_some_and(|encoder| !encoder.is_finished());
-        if !self.enabled || busy || self.recordings == MAX_RECORDINGS {
+        if !self.enabled || !self.is_idle() || self.recordings == MAX_RECORDINGS {
             return;
         }
-        let Some((caption, picks, history)) = sim.call(|game| {
+        let Some((name, caption, picks, history)) = sim.call(move |game| {
             let InvariantViolation { frame: failing, message, .. } =
                 game.invariant_violation().filter(|v| v.recorded)?;
             // `/state` numbers scene frame N as N + 1.
@@ -112,15 +111,40 @@ impl FailureRecorder {
                 .map(|frame| frame - 1)
                 .collect();
             let details = game.failure_details(failing.checked_sub(1)?);
-            Some((Caption { frame: failing, message, details }, picks, history(game)))
+            let heading = format!("INVARIANT FAILED AT FRAME {failing}");
+            let name = format!("invariant-{failing}-{failures}");
+            Some((name, Caption { heading, message, details }, picks, history(game)))
         }) else {
             return;
         };
         self.recordings += 1;
+        self.start(failure_gif::default_dir("run").join(name), caption, picks, history);
+    }
+
+    /// Record a play-test's failure, whose frames `sim`'s [`ReplayGame`] holds,
+    /// as `<path>.gif` and `.png`.
+    ///
+    /// [`ReplayGame`]: crate::replay_game::ReplayGame
+    pub fn record(&mut self, picture: &Picture, path: PathBuf, sim: &mut SimDriver) {
+        let caption = Caption {
+            heading: picture.heading.clone(),
+            message: picture.message.clone(),
+            details: picture.details.clone(),
+        };
+        let history = sim.call(|game| history(game));
+        self.start(path, caption, (0..picture.frames.len() as u64).collect(), history);
+    }
+
+    /// Whether nothing is being drawn, encoded or written.
+    pub fn is_idle(&self) -> bool {
+        self.active.is_none() && self.encoder.as_ref().is_none_or(|encoder| encoder.is_finished())
+    }
+
+    fn start(&mut self, path: PathBuf, caption: Caption, picks: VecDeque<u64>, history: History) {
+        let failures = self.seen;
         let (pixels, received) = sync_channel(2);
         let written = self.written.clone();
-        let name = format!("invariant-{}-{failures}", caption.frame);
-        self.encoder = Some(std::thread::spawn(move || match write(&name, received) {
+        self.encoder = Some(std::thread::spawn(move || match write(&path, received) {
             Ok(None) => {}
             Ok(Some(path)) => {
                 let path = path.display().to_string();
@@ -174,9 +198,9 @@ impl FailureRecorder {
     ) {
         let Some(recording) = &mut self.active else { return };
         let Some(framebuffer) = recording.size else { return };
-        let Some(Caption { frame, message, details }) = recording.caption.take() else { return };
+        let Some(Caption { heading, message, details }) = recording.caption.take() else { return };
         let (width, _) = failure_gif::size(framebuffer.0, framebuffer.1);
-        let (shapes, height) = failure_caption::layout(frame, &message, &details, width);
+        let (shapes, height) = failure_caption::layout(&heading, &message, &details, width);
         // A window too short for it goes without.
         if height > framebuffer.1 {
             return;
@@ -257,9 +281,9 @@ impl Recording {
     }
 }
 
-/// Encode what is `received`, oldest first, and write the GIF and PNG. `None`
+/// Encode what is `received`, oldest first, and write `<path>.gif` and `.png`. `None`
 /// if the recording ended before the failing frame.
-fn write(name: &str, received: Receiver<Shot>) -> Result<Option<PathBuf>, String> {
+fn write(path: &Path, received: Receiver<Shot>) -> Result<Option<PathBuf>, String> {
     let mut images = Vec::new();
     let (mut png, mut caption) = (None, None);
     for Shot { mut image, kind } in received {
@@ -275,7 +299,10 @@ fn write(name: &str, received: Receiver<Shot>) -> Result<Option<PathBuf>, String
     }
     let Some(png) = png else { return Ok(None) };
     let gif = failure_gif::encode(images, caption.as_ref())?;
-    failure_gif::save(&failure_gif::default_dir("run"), name, &gif, &png).map(Some)
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(format!("{} names no file", path.display()));
+    };
+    failure_gif::save(dir, &name.to_string_lossy(), &gif, &png).map(Some)
 }
 
 #[cfg(test)]
@@ -293,14 +320,15 @@ mod tests {
     #[test]
     fn a_recording_that_ends_early_writes_nothing() {
         let shots = vec![Shot { image: RgbaImage::new(8, 8), kind: Kind::Before }];
-        assert_eq!(write("early", received(shots)), Ok(None));
+        assert_eq!(write(Path::new("early"), received(shots)), Ok(None));
     }
 
     #[test]
     fn a_full_recording_writes_an_upright_png_beside_the_gif() {
         let mut image = RgbaImage::new(8, 8);
         image.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
-        let gif = write("full", received(vec![Shot { image, kind: Kind::Failing }])).unwrap().unwrap();
+        let path = failure_gif::default_dir("test").join("full");
+        let gif = write(&path, received(vec![Shot { image, kind: Kind::Failing }])).unwrap().unwrap();
         assert!(std::fs::read(&gif).unwrap().starts_with(b"GIF89a"));
         let png = image::open(gif.with_extension("png")).unwrap().to_rgba8();
         assert_eq!(png.get_pixel(0, 7).0, [255, 0, 0, 255]);
@@ -343,6 +371,36 @@ mod tests {
         assert_eq!(eyes, [1.0, 4.0, 7.0, 10.0]);
         assert!(!recorder.is_recording());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_play_tests_frames_are_all_drawn_in_order() {
+        let (mut sim, dir) = failed_game("failure-played");
+        let frames = sim.call(|game| game.recorded_frames(&[8, 5, 2]));
+        std::fs::remove_dir_all(dir).unwrap();
+        let picture = Picture {
+            step: 8,
+            heading: "INVARIANT FAILED AT STEP 8".into(),
+            message: String::new(),
+            details: FailureDetails::default(),
+            frames: frames.into_iter().rev().map(|(_, frame, time)| (frame, time)).collect(),
+        };
+        let game = crate::replay_game::ReplayGame::of_failure(picture.frames.clone());
+        let mut sim = SimDriver::inline(Box::new(game));
+        // Each draw shows the next, so one round has loaded all their assets.
+        let time = FrameTime { tts: 0.0, dts: 0.0 };
+        let mut shown: Vec<f32> = (0..3).map(|_| sim.call(move |g| g.render(time)).camera.eye[0]).collect();
+        shown.sort_by(f32::total_cmp);
+        assert_eq!(shown, [3.0, 6.0, 9.0]);
+        // A dev run's failures aren't recorded beside it.
+        let mut recorder = FailureRecorder::new(false);
+        recorder.record(&picture, PathBuf::from("unwritten"), &mut sim);
+        assert!(!recorder.is_idle());
+        let eyes: Vec<f32> = std::iter::from_fn(|| recorder.next_frame((8, 8), &mut sim))
+            .map(|(frame, _)| frame.camera.eye[0])
+            .collect();
+        assert_eq!(eyes, [3.0, 6.0, 9.0]);
+        assert!(!recorder.is_recording());
     }
 
     #[test]

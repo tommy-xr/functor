@@ -9,7 +9,7 @@ use functor_runtime_common::{Frame, FrameTime};
 
 use crate::game::Game;
 
-/// Playback rate for multi-frame recordings: the rendered frame is
+/// Playback rate for recordings read from a file: the rendered frame is
 /// `floor(tts * PLAYBACK_FPS) % len` — 10 recorded frames per second of game
 /// time, wrapping at the end. (A single-frame recording shows that frame
 /// forever.)
@@ -17,7 +17,9 @@ const PLAYBACK_FPS: f32 = 10.0;
 
 pub struct ReplayGame {
     path: String,
-    frames: Vec<Frame>,
+    frames: Vec<(Frame, FrameTime)>,
+    /// `None`: the next frame at each draw.
+    fps: Option<f32>,
     /// Index of the most recently rendered frame, surfaced by `state_debug`.
     index: usize,
 }
@@ -47,11 +49,19 @@ impl ReplayGame {
         // Stderr, not stdout: keep the CLI's `--json` ndjson stream clean under
         // `--replay` too.
         eprintln!("[replay] loaded {} frame(s) from {path}", frames.len());
+        let frames = frames.into_iter().map(|frame| (frame, FrameTime { dts: 0.0, tts: 0.0 })).collect();
         ReplayGame {
             path: path.to_string(),
             frames,
+            fps: Some(PLAYBACK_FPS),
             index: 0,
         }
+    }
+
+    /// A play-test failure's frames (at least one), the next at each draw, so
+    /// that one round starts all their assets loading.
+    pub fn of_failure(frames: Vec<(Frame, FrameTime)>) -> ReplayGame {
+        ReplayGame { path: "a play-test".to_string(), frames, fps: None, index: 0 }
     }
 }
 
@@ -65,8 +75,17 @@ impl Game for ReplayGame {
     fn mouse_wheel(&mut self, _delta: i32) {}
 
     fn render_at(&mut self, frame_time: FrameTime, _alpha: f32) -> Frame {
-        self.index = (frame_time.tts * PLAYBACK_FPS).floor().max(0.0) as usize % self.frames.len();
-        self.frames[self.index].clone()
+        let next = match self.fps {
+            Some(fps) => (frame_time.tts * fps).floor().max(0.0) as usize,
+            None => self.index + 1,
+        };
+        self.index = next % self.frames.len();
+        self.frames[self.index].0.clone()
+    }
+
+    fn recorded_frames(&self, picks: &[u64]) -> Vec<(u64, Frame, FrameTime)> {
+        let recorded = |pick: &u64| self.frames.get(*pick as usize).map(|(f, time)| (*pick, f.clone(), *time));
+        picks.iter().filter_map(recorded).collect()
     }
 
     fn ui(&self) -> View {

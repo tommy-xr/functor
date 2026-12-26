@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use functor_runtime_common::functor_lang_producer::EntryRole;
-use functor_runtime_common::play_test::{play, search, shrink, Act, Found, Game, Input, Kind};
+use functor_runtime_common::play_test::{picture, play, search, shrink, Act, Found, Game, Input, Kind};
 use functor_runtime_common::storage::{set_project_reader, ProjectReadError, ProjectReader};
 use functor_runtime_common::{Key, MouseButton};
 
@@ -17,7 +17,7 @@ static PLAYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn find(source: &str, games: u64) -> (Game, Option<Found>) {
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    let sources = vec![("game.fun".to_string(), format!("{source}{DRAW}"))];
+    let sources = vec![("game.fun".to_string(), if source.contains("let draw") { source.to_string() } else { format!("{source}{DRAW}") })];
     let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
     let found = search(&game, games).expect("plays");
     let found = found.map(|found| shrink(&game, found));
@@ -232,6 +232,84 @@ let invariant = (m) => m <= 5.0",
         3,
     );
     assert!(found.is_none(), "{found:?}");
+}
+
+#[test]
+fn a_failures_picture_is_the_steps_up_to_it() {
+    let (game, found) = find(
+        "let init = { x: 0.0 }
+let input = (m, key, isDown) => if isDown && key == Key.D && m.x > 0.1 then { m with x: m.x + 100.0 } else m
+let tick = (m, dt, tts) => { m with x: m.x + dt }
+let invariant = (m) => m.x < 100.0
+let draw = (m, tts) => Frame.create(
+  Camera3D.lookAt(Vec3.make(m.x, 0.0, -9.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())",
+        20,
+    );
+    let found = found.expect("found");
+    let step = found.failure.step;
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let drawn = picture(&game, found.game, &found.acts).expect("plays").expect("fails");
+    assert_eq!(drawn.heading, format!("INVARIANT FAILED AT STEP {step}"));
+    assert!(drawn.details.changed[0].starts_with("x: "), "{:?}", drawn.details);
+    let eyes: Vec<f32> = drawn.frames.iter().map(|(frame, _)| frame.camera.eye[0]).collect();
+    assert!(eyes.len() > 1 && eyes.is_sorted(), "oldest first: {eyes:?}");
+    assert!(*eyes.last().unwrap() >= 100.0, "ends on the failure: {eyes:?}");
+    assert!(picture(&game, found.game, &[]).expect("plays").is_none(), "nothing fails");
+}
+
+#[test]
+fn a_failure_no_recorded_step_shows_has_a_picture_if_it_can_be_drawn() {
+    let tick = "\nlet tick = (m, dt, tts) => m";
+    let raise = "match [m] with | [] => m";
+    for (game, heading, frames) in [
+        (format!("let init = 1.0{tick}\nlet invariant = (m) => m < 1.0"), "INVARIANT FAILED AT STEP 0", 1),
+        (format!("let init = 1.0\nlet input = (m, key, isDown) => {raise}{tick}"), "ERROR AT STEP 1 (STEP 0 SHOWN)", 1),
+        // `draw` is fine: only `ui` fails.
+        (format!("let init = 1.0{tick}\nlet ui = (m) => {raise}"), "ERROR AT STEP 0", 1),
+        // Drawn at step 40, which fails: the last pick that draws is step 37.
+        (format!("let init = 1.0{tick}
+let draw = (m, tts) => match (if tts > 0.66 then [m] else []) with
+  | [] => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -9.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())"),
+            "ERROR AT STEP 40 (STEP 37 SHOWN)", 13),
+        // Steps 0 and 10 draw, but none of the picks (20, 17, 14, 11, …).
+        (format!("let init = 1.0{tick}
+let draw = (m, tts) => match (if tts < 0.01 || Math.abs(tts - 0.1667) < 0.005 then [] else [m]) with
+  | [] => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -9.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())"),
+            "ERROR AT STEP 20 (STEP 10 SHOWN)", 1),
+    ] {
+        let (loaded, found) = find(&game, 1);
+        let found = found.expect(&game);
+        let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+        let drawn = picture(&loaded, found.game, &found.acts).expect("plays").expect("fails");
+        assert_eq!((drawn.heading.as_str(), drawn.frames.len()), (heading, frames), "{game}");
+    }
+    // `draw` fails too, whether or not it is what failed first.
+    for invariant in ["", "\nlet invariant = (m) => m < 1.0"] {
+        let game = format!("let init = 1.0{tick}\nlet draw = (m, tts) => {raise}{invariant}");
+        let (loaded, found) = find(&game, 1);
+        let found = found.expect("found");
+        let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(picture(&loaded, found.game, &found.acts).is_err_and(|e| e.contains("never drew")));
+    }
+}
+
+#[test]
+fn a_failure_in_the_first_step_shows_the_frame_before_it() {
+    // A moves the ball, then S fails before the step is recorded.
+    let game = "let init = 1.0
+let input = (m, key, isDown) => if key == Key.A then 5.0 else if key == Key.S then match [m] with | [] => m else m
+let tick = (m, dt, tts) => m
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), m))";
+    let sources = vec![("game.fun".to_string(), game.to_string())];
+    let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let tap = |key| Act { at: 1, hold: 1, input: Input::Key(key) };
+    let shown = |acts: &[Act]| {
+        let drawn = picture(&game, 1, acts).expect("plays").expect("fails");
+        assert_eq!((drawn.heading.as_str(), drawn.frames.len()), ("ERROR AT STEP 1 (STEP 0 SHOWN)", 1));
+        serde_json::to_string(&drawn.frames[0].0).unwrap()
+    };
+    assert_eq!(shown(&[tap(Key::A), tap(Key::S)]), shown(&[tap(Key::S)]));
 }
 
 #[test]

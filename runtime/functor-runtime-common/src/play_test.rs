@@ -14,12 +14,16 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
 use crate::asset::pipelines::HeightmapData;
+use crate::failure_caption::FailureDetails;
+use crate::failure_gif::frames_shown;
 use crate::functor_lang_game_embedded::{FunctorLangEmbeddedGame, NativePlatform};
 use crate::functor_lang_prelude::{EffectRunner, EffectValue, FakeEffects, RealEffects};
 use crate::functor_lang_producer::EntryRole;
@@ -27,7 +31,7 @@ use crate::game_clock::FIXED_DT;
 use crate::protocol::GameProducer;
 use crate::input::{apply_key_transition_to_snapshot, apply_mouse_transition_to_snapshot};
 use crate::timetravel::fuzz::{catch_panic, keys_read, mentions, Rng};
-use crate::{FrameTime, GameClock, InputEdges, InputSnapshot, Key, MouseButton};
+use crate::{Frame, FrameTime, GameClock, InputEdges, InputSnapshot, Key, MouseButton};
 
 /// Steps per game: 30 seconds of play.
 pub const STEPS: u32 = 1800;
@@ -55,6 +59,8 @@ pub struct Game {
     pub pointer: bool,
     pub wheel: bool,
     pub has_invariant: bool,
+    /// Of the sources: tells whether they were edited since.
+    pub fingerprint: u64,
     /// Terrain decoded so far, by path: every run needs the same.
     heightmaps: Mutex<HashMap<String, Arc<HeightmapData>>>,
 }
@@ -80,7 +86,10 @@ impl Game {
                 buttons = known.to_vec();
             }
         }
+        let mut hasher = DefaultHasher::new();
+        sources.hash(&mut hasher);
         Ok(Game {
+            fingerprint: hasher.finish(),
             keys: keys_read(&game, &all),
             buttons,
             pointer: hooks.mouse_move || samples_mouse,
@@ -190,16 +199,20 @@ pub struct Replay {
     pub step: u32,
     /// What failed, for the reader.
     pub failure: String,
+    /// [`Game::fingerprint`] when it failed: only its GIF needs the same game.
+    #[serde(default)]
+    pub fingerprint: u64,
     pub acts: Vec<Act>,
 }
 
 impl Replay {
-    pub fn new(found: &Found) -> Replay {
+    pub fn new(fingerprint: u64, found: &Found) -> Replay {
         Replay {
             version: REPLAY_VERSION,
             game: found.game,
             step: found.failure.step,
             failure: found.failure.message.clone(),
+            fingerprint,
             acts: found.acts.clone(),
         }
     }
@@ -306,23 +319,52 @@ impl EffectRunner for PlayEffects {
 /// (the physics world, memo tables) start clean. The first failure, if any;
 /// `Err` if the program or its terrain doesn't load.
 pub fn play(game: &Game, seed: u64, acts: &[Act], steps: u32) -> Result<Option<Failure>, String> {
+    let step = AtomicU32::new(0);
+    on_own_thread(|| Player::new(game, seed)?.play(acts, steps, &step))?.unwrap_or_else(|panic| {
+        let message = format!("the engine panicked: {panic}");
+        Ok(Some(Failure { step: step.load(Ordering::Relaxed), kind: Kind::Panic(panic), message }))
+    })
+}
+
+/// `run`'s result on a fresh thread, or its panic; `Err` if none can start.
+fn on_own_thread<T: Send>(run: impl FnOnce() -> T + Send) -> Result<Result<T, String>, String> {
     std::thread::scope(|scope| {
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             // Deep game programs recurse further than the default 2 MiB.
             .stack_size(64 << 20)
             .spawn_scoped(scope, || {
                 // One failing input is replayed many times over.
                 let _mute = functor_lang::suppress_trace();
-                let step = Cell::new(0);
-                catch_panic(|| Player::new(game, seed)?.play(acts, steps, &step)).unwrap_or_else(|panic| {
-                    let message = format!("the engine panicked: {panic}");
-                    Ok(Some(Failure { step: step.get(), kind: Kind::Panic(panic), message }))
-                })
+                catch_panic(run)
             })
-            .map_err(|e| format!("cannot start a play-test: {e}"))?
-            .join()
-            .expect("the run thread catches its panics")
+            .map_err(|e| format!("cannot start a play-test: {e}"))?;
+        Ok(thread.join().expect("the run thread catches its panics"))
     })
+}
+
+/// What a failure's GIF shows.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    /// The step that failed.
+    pub step: u32,
+    pub heading: String,
+    pub message: String,
+    pub details: FailureDetails,
+    /// Every third step's frame up to the failure, oldest first: the last two
+    /// seconds. At least one.
+    pub frames: Vec<(Frame, FrameTime)>,
+}
+
+/// Play `acts` again to their failure, for its picture; `None` if they don't
+/// fail.
+pub fn picture(game: &Game, seed: u64, acts: &[Act]) -> Result<Option<Picture>, String> {
+    let step = AtomicU32::new(0);
+    on_own_thread(|| {
+        let mut player = Player::new(game, seed)?;
+        let Some(failure) = player.play(acts, STEPS, &step)? else { return Ok(None) };
+        player.picture(failure).map(Some)
+    })?
+    .unwrap_or_else(|panic| Err(format!("the engine panicked: {panic}")))
 }
 
 /// Something the game waits on.
@@ -386,11 +428,11 @@ impl<'a> Player<'a> {
     }
 
     /// `at` follows the step being played.
-    fn play(&mut self, acts: &[Act], steps: u32, at: &Cell<u32>) -> Result<Option<Failure>, String> {
+    fn play(&mut self, acts: &[Act], steps: u32, at: &AtomicU32) -> Result<Option<Failure>, String> {
         // A shell's bootstrap: a zero-delta first frame.
         self.tick(0.0);
         for step in 0..=steps {
-            at.set(step);
+            at.store(step, Ordering::Relaxed);
             if step > 0 {
                 self.deliver(step);
                 self.feed(acts, step);
@@ -407,6 +449,40 @@ impl<'a> Player<'a> {
             self.load_terrain()?;
         }
         Ok(None)
+    }
+
+    /// The recorded steps up to `failure`, which just ended the run.
+    fn picture(&mut self, failure: Failure) -> Result<Picture, String> {
+        let (oldest, newest) = self.game.scene_frame_range().unwrap_or_default();
+        let mut picks = frames_shown(newest, oldest);
+        picks.reverse();
+        let recorded = self.game.recorded_frames(&picks);
+        // Scene frame 0 is step 1.
+        let mut last = recorded.first().map_or(0, |(frame, ..)| *frame as u32 + 1);
+        let mut frames: Vec<_> = recorded.into_iter().rev().map(|(_, frame, time)| (frame, time)).collect();
+        if frames.is_empty() {
+            // No recorded step can be drawn: the last frame that was, or the
+            // first, drawn now, if `init` failed.
+            if self.game.last_drawn().is_none() {
+                self.game.render(FrameTime { dts: 0.0, tts: self.clock.current_tts() });
+            }
+            let (frame, tts) = self.game.last_drawn().ok_or("`draw` never drew a frame")?;
+            last = (tts / FIXED_DT).round() as u32;
+            frames.push((frame.clone(), FrameTime { dts: 0.0, tts }));
+        }
+        let (what, details) = match failure.kind {
+            Kind::Invariant(_) => ("INVARIANT FAILED", self.game.failure_details(newest)),
+            _ => ("ERROR", FailureDetails::default()),
+        };
+        // An error can come before its step is recorded, or from drawing it.
+        let shown = if last == failure.step { String::new() } else { format!(" (STEP {last} SHOWN)") };
+        Ok(Picture {
+            step: failure.step,
+            heading: format!("{what} AT STEP {}{shown}", failure.step),
+            message: failure.message,
+            details,
+            frames,
+        })
     }
 
     /// Give physics the heightmaps it asked for, for the next step on.
@@ -653,7 +729,7 @@ mod tests {
             act(3, Input::Wheel(-1)),
         ];
         let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string() };
-        let replay = Replay::new(&Found { game: 7, failure, acts });
+        let replay = Replay::new(u64::MAX, &Found { game: 7, failure, acts });
         let text = replay.to_json();
         assert_eq!(Replay::parse(&text), Ok(replay));
         for (from, to) in [("\"version\": 1", "\"version\": 2"), ("\"at\": 1", "\"at\": 0"), ("\"at\": 1", "\"at\": 9999"), ("\"hold\": 1", "\"hold\": 1800"), ("Space", "Spice")] {
