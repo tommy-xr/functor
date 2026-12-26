@@ -94,6 +94,8 @@ pub struct ErrorLog {
     /// and input a seek discarded.
     aside: u64,
     steps: u64,
+    /// A step is running: begun, not yet ended.
+    stepping: bool,
     first_step_ok: Option<bool>,
     /// `/state.frame` of the latest step.
     frame: u64,
@@ -128,14 +130,26 @@ impl ErrorLog {
     pub fn begin_step(&mut self, frame: u64) {
         self.first_step_ok = self.first_step_ok();
         self.steps += 1;
+        self.stepping = true;
         self.prev_failed = self.failing();
         self.this_step = std::mem::take(&mut self.between);
         self.first = self.first_between.take();
         self.frame = frame;
     }
 
-    /// The step begun is recorded as its frame, its draw still to come.
-    pub fn end_step(&mut self) {
+    /// Whether an error raised now, other than by drawing, is the latest
+    /// step's rather than the next one's.
+    pub fn stepping(&self) -> bool {
+        self.stepping
+    }
+
+    /// The step begun is done, its draw still to come. `recorded` as its
+    /// frame, unless its `dt` was zero.
+    pub fn end_step(&mut self, recorded: bool) {
+        self.stepping = false;
+        if !recorded {
+            return;
+        }
         let frame = self.frame;
         let oldest = frame.saturating_sub(DEFAULT_HISTORY_FRAMES as u64);
         // Recorded again after a rewind or a branch: what followed is gone.
@@ -143,12 +157,12 @@ impl ErrorLog {
         if let Some(run) = self.failed.last_mut() {
             run.to = run.to.min(frame.saturating_sub(1));
         }
-        let Some(error) = self.first.clone() else { return };
+        let Some(error) = &self.first else { return };
         match self.failed.last_mut() {
             Some(run) if run.to + 1 == frame && run.error.is(&error.entry, &error.at, &error.message) => {
                 run.to = frame;
             }
-            _ => self.failed.push(FailedRun { from: frame, to: frame, error }),
+            _ => self.failed.push(FailedRun { from: frame, to: frame, error: error.clone() }),
         }
     }
 
@@ -347,7 +361,7 @@ mod tests {
             if frame >= 8 {
                 log.record("tick", "game.fun:3:5", "no field");
             }
-            log.end_step();
+            log.end_step(true);
         }
         assert_eq!(log.failed.len(), 1, "one run");
         log.show_frame(4);
@@ -366,7 +380,7 @@ mod tests {
         // raised later, while paused, aren't its.
         log.show_frame(4);
         log.begin_step(5);
-        log.end_step();
+        log.end_step(true);
         log.record("draw", "game.fun:9:1", "no field");
         assert!(log.failing());
         log.show_frame(5);
@@ -377,21 +391,21 @@ mod tests {
         // A step that only follows a failing one shows its own error.
         log.begin_step(6);
         log.record("tick", "game.fun:3:5", "no field");
-        log.end_step();
+        log.end_step(true);
         log.begin_step(7);
-        log.end_step();
+        log.end_step(true);
         log.show_frame(7);
         log.record("draw", "game.fun:9:1", "no field");
         assert_eq!(log.failing_error().unwrap().entry, "draw");
         // As does one that fails in another hook.
         log.begin_step(8);
         log.record("sampledInput", "game.fun:4:1", "no pad");
-        log.end_step();
+        log.end_step(true);
         log.show_frame(8);
         assert_eq!(log.failing_error().unwrap().entry, "sampledInput");
         // Past the recorded window, a run is dropped.
         log.begin_step(8 + DEFAULT_HISTORY_FRAMES as u64);
-        log.end_step();
+        log.end_step(true);
         assert!(log.failed.is_empty());
         assert_eq!(log.first_step_ok(), Some(true));
     }

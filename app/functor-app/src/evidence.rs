@@ -568,7 +568,8 @@ mod tests {
                 socket.shutdown().await.unwrap();
             }
         };
-        let (side, ()) = tokio::join!(game.capture(), serve);
+        let both = async { tokio::join!(game.capture(), serve) };
+        let (side, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), both).await.unwrap();
         let side = side.unwrap();
         assert_eq!((side.png, side.camera), (b"png".to_vec(), json!(1)));
         assert_eq!(side.step_error.as_deref(), Some("draw: no field"));

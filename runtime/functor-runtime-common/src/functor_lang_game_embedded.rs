@@ -1486,7 +1486,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
             Err(err) => {
                 let rendered = self.reporter.render_frame_error(self.names.draw, &err);
                 self.platform.set_draw_overlay(Some(&rendered));
-                self.reporter.frame_error(self.names.draw, &err);
+                self.reporter.draw_error(self.names.draw, &err);
             }
         }
         // One frame of the `Scene.memo` clock: evicts sites `draw` stopped using.
@@ -1525,7 +1525,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
                     // A failed evaluation keeps the last good view AND its
                     // handlers; drop the partial table it registered.
                     let _ = take_ui_handlers();
-                    self.reporter.frame_error(self.names.ui, &err)
+                    self.reporter.draw_error(self.names.ui, &err)
                 }
             }
         }
@@ -1553,7 +1553,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
                 },
                 Err(err) => {
                     let _ = take_ui_handlers();
-                    self.reporter.frame_error(self.names.webview, &err)
+                    self.reporter.draw_error(self.names.webview, &err)
                 }
             }
         }
@@ -1574,7 +1574,7 @@ impl GameProducer for FunctorLangEmbeddedGame {
                         value.kind_name()
                     )),
                 },
-                Err(err) => self.reporter.frame_error(self.names.sound_scape, &err),
+                Err(err) => self.reporter.draw_error(self.names.sound_scape, &err),
             }
         }
         self.options
@@ -2695,12 +2695,47 @@ else Option.None\n"
                     };
                     assert_eq!(failing(&game), expected, "{hook} at {target}");
                 }
+                // From a healthy frame to a failing one, then a healthy one.
+                game.seek_scene_to(1).expect("seeks");
                 for target in [3, 0] {
                     if rewind { game.rewind_scene_to(target) } else { game.seek_scene_to(target) }.expect("moves");
                     let _ = game.render(frame_time(0.08, 0.0));
-                    assert_eq!(failing(&game).is_some(), target == 3, "{hook}, rewind {rewind}");
+                    let entry = failing(&game).map(|(entry, _)| entry);
+                    assert_eq!(entry.as_deref(), (target == 3).then_some(hook), "rewind {rewind}");
                 }
             }
+        }
+    }
+
+    /// `update` raising between steps, on an input's effect, fails the next
+    /// step though its `tick` is healthy; the step after is clean.
+    #[test]
+    fn a_failing_update_between_steps_is_the_next_steps() {
+        let source = BOOT.replace(
+            "let tick =",
+            "type Msg =\n  | Got(r: float)\n\
+let input = (model, key, down) => (model, Effect.random(Got))\n\
+let update = (model, msg) =>\n  match msg with\n  | Got(r) => { spin: model.scroll }\n\
+let tick =",
+        );
+        let mut game =
+            FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
+                .expect("loads");
+        let failing = |game: &FunctorLangEmbeddedGame| game.step_errors().unwrap().failing();
+        for i in 1..=4 {
+            if i == 3 {
+                game.key_event(crate::Key::W as i32, true);
+                assert!(failing(&game), "at once");
+            }
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render(ft);
+            assert_eq!(failing(&game), i == 3, "step {i}");
+        }
+        for (target, expected) in [(2, true), (1, false), (3, false)] {
+            game.seek_scene_to(target).expect("seeks");
+            let _ = game.render(frame_time(0.08, 0.0));
+            assert_eq!(failing(&game), expected, "scene frame {target}");
         }
     }
 
