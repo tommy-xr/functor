@@ -4430,11 +4430,11 @@ Escape again to quit"
                 }));
             }
             // After the picks, which read this frame's depth.
-            let visitor_dt = visitor_stepped.elapsed().as_secs_f32();
-            visitor_stepped = Instant::now();
             let mut visitor_drawn = false;
             let hide_visitor = std::mem::take(&mut without_visitor);
-            if !hide_visitor && !frame.is_pure_2d() {
+            if !hide_visitor && visitor.is_here() && !frame.is_pure_2d() {
+                let visitor_dt = visitor_stepped.elapsed().as_secs_f32();
+                visitor_stepped = Instant::now();
                 if let Some(over) = visitor.frame(&view_camera, visitor_dt) {
                     functor_runtime_common::render_over(
                         &gl,
@@ -4903,8 +4903,8 @@ Escape again to quit"
             let overlay_shown = scrubber_visible
                 || snapshot.webview_html.is_some()
                 || snapshot.ui.has_widgets();
-            // Whether `/stream` has this frame, or is not to: a client would
-            // see the visitor blink.
+            // Whether `/stream` has this frame, or is not to: like the window,
+            // it would show the visitor blink.
             let mut streamed = hide_visitor;
             // When this frame began waiting below.
             let mut waited_from: Option<Instant> = None;
@@ -5037,7 +5037,7 @@ Escape again to quit"
                             debug_server::DebugRequest::Stream(params, resp) => {
                                 // A new client gets this frame, even from a
                                 // tap that has it, at a size that covers it.
-                                streamed = false;
+                                streamed = hide_visitor;
                                 let tap = stream_tap.get_or_insert_with(Default::default);
                                 let _ = resp.send(Ok(tap.join(&params)));
                                 continue;
@@ -5266,7 +5266,9 @@ Escape again to quit"
             // Time the buffer swap separately: it blocks on vsync, so
             // FrameStats.swap_us captures presentation/vsync cost, not GL work.
             let swap_started = Instant::now();
-            window.swap_buffers();
+            if !hide_visitor {
+                window.swap_buffers();
+            }
             let swap_ns = swap_started.elapsed().as_nanos() as u64;
             rendered_frames += 1;
             record.present_us = us(swap_ns);

@@ -247,6 +247,7 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
     let capture = || {
         let mut answer = vec![];
         request(session.port, "POST", "/capture", "").read_to_end(&mut answer).unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
         answer
     };
     ok(post("/time", r#"{"type":"set","tts":1.0}"#));
@@ -262,7 +263,8 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
     let picked = ok(post("/pick", spot));
     let hit = serde_json::from_str::<serde_json::Value>(&picked).unwrap()["hit"].clone();
     let stand = serde_json::json!({
-        "type": "stand", "position": hit["position"], "normal": hit["normal"], "mood": "pleased",
+        "type": "stand", "position": hit["position"], "normal": hit["normal"], "mood": "focused",
+        "diff": "-let a = 1\n+let a = 2",
     });
     ok(post("/visitor", &stand.to_string()));
     // Its thread loads it first: slow in a debug build.
@@ -276,6 +278,12 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
     };
     assert!((0..60).any(|_| differ(&there, &picture()) > 20), "it stands still");
     assert_eq!(ok(post("/pick", spot)), picked);
+    // Through its middle too: the same as once it left, below.
+    let mut on: Vec<_> = alone.enumerate_pixels().filter(|(x, y, p)| (0..3).any(|i| p[i].abs_diff(there.get_pixel(*x, *y)[i]) > 40)).map(|(x, y, _)| (y, x)).collect();
+    on.sort();
+    let (y, x) = on[on.len() / 2];
+    let middle = serde_json::json!({"x": x as f32 / alone.width() as f32, "y": y as f32 / alone.height() as f32}).to_string();
+    let through = ok(post("/pick", &middle));
     assert!(capture() == captured, "the capture has the visitor");
 
     ok(post("/visitor", r#"{"type":"leave"}"#));
@@ -283,6 +291,7 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
     while differ(&alone, &picture()) > 0 {
         assert!(started.elapsed() < Duration::from_secs(60), "it never left");
     }
+    assert_eq!(ok(post("/pick", &middle)), through);
     let refused = post("/visitor", r#"{"type":"stand","position":[0,0,0],"normal":[0,0,0],"mood":"stuck"}"#);
     assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
 }

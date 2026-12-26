@@ -12,7 +12,7 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use functor_lang::{Session, Value};
 
 use crate::debug_protocol::{VisitorCommand, VisitorMood};
-use crate::functor_lang_prelude::{frame_value, FunctorHost};
+use crate::functor_lang_prelude::{frame_value, solid::vec3_value, FunctorHost};
 use crate::{Camera, Frame};
 
 /// The lines of a diff it shows, and how much of each.
@@ -37,6 +37,8 @@ struct Spot {
 struct Ask {
     spot: Option<Spot>,
     eye: [f32; 3],
+    /// Seen without perspective.
+    flat: bool,
     dt: f32,
 }
 
@@ -57,15 +59,16 @@ impl Visitor {
     pub fn command(&mut self, command: VisitorCommand, camera: &Camera) -> Result<(), String> {
         self.spot = match command {
             VisitorCommand::Stand { position, normal, mood, diff } => {
-                let up = normal.unwrap_or([0.0, 1.0, 0.0]);
+                // A new mood, or a camera that moved, neither turns nor resizes it.
+                let same = self.spot.as_ref().filter(|spot| spot.at == position);
+                let up = normal.or(same.map(|spot| spot.up)).unwrap_or([0.0, 1.0, 0.0]);
                 let length = up.iter().map(|v| v * v).sum::<f32>().sqrt();
                 if !position.iter().all(|v| v.is_finite()) || !(length.is_finite() && length > 1e-6) {
                     return Err("position and normal must be finite, and normal not zero".to_string());
                 }
-                // A new mood, or a camera that moved, does not resize it.
-                let size = match &self.spot {
-                    Some(spot) if spot.at == position => spot.size,
-                    _ => size(camera, position),
+                let size = match same {
+                    Some(spot) => spot.size,
+                    None => size(camera, position).ok_or("position is too far from the camera")?,
                 };
                 Some(Spot { at: position, up: up.map(|v| v / length), size, mood, diff: lines(&diff) })
             }
@@ -79,7 +82,8 @@ impl Visitor {
 
     /// Whether it is there, coming or going: it moves though the game is paused.
     pub fn is_here(&self) -> bool {
-        self.thread.is_some() && (self.spot.is_some() || self.frame.is_some())
+        // An ask still out may bring it back after a `leave`.
+        self.thread.is_some() && (self.spot.is_some() || self.frame.is_some() || self.asked)
     }
 
     /// Its latest frame, `dt` real seconds after the last call; the next is
@@ -93,18 +97,20 @@ impl Visitor {
                 self.frame = frame;
             }
             Err(TryRecvError::Empty) => {}
-            // It failed, and said so.
+            // It failed, and said so; the next `stand` starts another.
             Err(TryRecvError::Disconnected) => {
-                self.thread = None;
-                self.frame = None;
-                self.spot = None;
+                *self = Self::default();
                 return None;
             }
         }
-        if !self.asked && (self.spot.is_some() || self.frame.is_some()) {
+        let seen = camera.eye.iter().all(|v| v.is_finite());
+        if !self.asked && seen && (self.spot.is_some() || self.frame.is_some()) {
             // Not all at once after a wait.
             let dt = std::mem::take(&mut self.since).min(0.1);
-            self.asked = ask.send(Ask { spot: self.spot.clone(), eye: camera.eye, dt }).is_ok();
+            let flat = camera.ortho_half_height.is_some();
+            // A failed send shows as `Disconnected` above.
+            let _ = ask.send(Ask { spot: self.spot.clone(), eye: camera.eye, flat, dt });
+            self.asked = true;
         }
         self.frame.as_ref()
     }
@@ -112,9 +118,15 @@ impl Visitor {
 
 /// The changed lines of a unified diff, without their indentation.
 fn lines(diff: &str) -> std::sync::Arc<[String]> {
-    diff.lines()
-        .filter(|l| !l.starts_with("+++") && !l.starts_with("---"))
-        .filter_map(|l| {
+    let all: Vec<&str> = diff.lines().collect();
+    // A file's header is a pair; alone, `--- x` is a removed `-- x`.
+    let header = |i: usize| {
+        all[i].starts_with("--- ") && all.get(i + 1).is_some_and(|l| l.starts_with("+++ "))
+    };
+    (0..all.len())
+        .filter(|&i| !header(i) && !(i > 0 && header(i - 1)))
+        .filter_map(|i| {
+            let l = all[i];
             let mark = l.chars().next().filter(|c| matches!(c, '+' | '-'))?;
             let text = l[1..].trim();
             let shown = text.chars().map(|c| if c.is_control() { ' ' } else { c });
@@ -124,13 +136,15 @@ fn lines(diff: &str) -> std::sync::Arc<[String]> {
         .collect()
 }
 
-/// The height that fills [`SHARE`] of `camera`'s view at `position`.
-fn size(camera: &Camera, position: [f32; 3]) -> f32 {
+/// The height that fills [`SHARE`] of `camera`'s view at `position`; `None`
+/// where that is beyond what a scene can hold.
+fn size(camera: &Camera, position: [f32; 3]) -> Option<f32> {
     let half = camera.ortho_half_height.unwrap_or_else(|| {
-        let away: f32 = (0..3).map(|i| (position[i] - camera.eye[i]).powi(2)).sum();
-        away.sqrt() * (camera.fov_radians / 2.0).tan()
+        let away: f64 = (0..3).map(|i| (position[i] as f64 - camera.eye[i] as f64).powi(2)).sum();
+        away.sqrt() as f32 * (camera.fov_radians / 2.0).tan()
     });
-    (half * 2.0 * SHARE).max(1e-3)
+    let size = (half * 2.0 * SHARE).max(1e-3);
+    (size < 1e6).then_some(size)
 }
 
 fn start() -> (Sender<Ask>, Receiver<Option<Frame>>) {
@@ -188,7 +202,7 @@ fn step(
 ) -> Result<(Value, Option<Frame>), functor_lang::RunError> {
     let host = &mut FunctorHost;
     let number = |v: f32| Value::Number(v as f64);
-    let vec3 = |v: [f32; 3]| session.call("vec", v.map(number).to_vec(), &mut FunctorHost);
+    let vec3 = |v: [f32; 3]| vec3_value(v.map(f64::from));
     let to = match &ask.spot {
         Some(spot) => {
             let mood = Value::Variant {
@@ -196,16 +210,15 @@ fn step(
                 args: Default::default(),
             };
             let diff = Value::List(spot.diff.iter().map(|l| Value::String(l.as_str().into())).collect::<Vec<_>>().into());
-            session.call("to_", vec![vec3(spot.at)?, vec3(spot.up)?, number(spot.size), mood, diff], host)?
+            session.call("to_", vec![vec3(spot.at), vec3(spot.up), number(spot.size), mood, diff], host)?
         }
         None => session.global("leave").expect("visitor.fun has `leave`"),
     };
-    let eye = vec3(ask.eye)?;
     let model = session.call("step", vec![model, to, number(ask.dt)], host)?;
     if matches!(session.call("away", vec![model.clone()], host)?, Value::Bool(true)) {
         return Ok((model, None));
     }
-    let frame = session.call("draw", vec![model.clone(), eye], host)?;
+    let frame = session.call("draw", vec![model.clone(), vec3(ask.eye), Value::Bool(ask.flat)], host)?;
     Ok((model, frame_value(&frame).cloned()))
 }
 
@@ -230,10 +243,8 @@ mod tests {
         assert!(run.cases.iter().all(|c| c.failure.is_none()), "{:?}", run.cases);
     }
 
-    /// Also: each mood names a `Neon.Mood`, or `parts` would fail to match it.
     #[test]
-    fn it_comes_moves_and_leaves() {
-        use VisitorMood::*;
+    fn it_comes_and_leaves() {
         let camera = camera([0.0; 3]);
         let mut visitor = Visitor::default();
         assert!(visitor.frame(&camera, 0.1).is_none() && !visitor.is_here());
@@ -245,25 +256,42 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         };
-        for (i, mood) in [Curious, Focused, Pleased, Waiting, Stuck].into_iter().enumerate() {
-            visitor.command(stand([i as f32, 0.0, 10.0], None, mood), &camera).unwrap();
-            until(&mut visitor, true);
-            // A step in each mood is answered too.
-            for _ in 0..2 {
-                visitor.asked = true;
-                let answer = {
-                    let (ask, answers) = visitor.thread.as_ref().unwrap();
-                    while answers.try_recv().is_ok() {}
-                    ask.send(Ask { spot: visitor.spot.clone(), eye: [0.0; 3], dt: 0.1 }).unwrap();
-                    answers.recv().unwrap()
-                };
-                assert!(answer.is_some(), "{mood:?}");
-                visitor.asked = false;
-            }
-        }
+        visitor.command(stand([0.0, 0.0, 10.0], None, VisitorMood::Curious), &camera).unwrap();
+        until(&mut visitor, true);
         visitor.command(VisitorCommand::Leave, &camera).unwrap();
         until(&mut visitor, false);
-        assert!(!visitor.is_here());
+        // Left, not failed: its thread waits for the next `stand`.
+        assert!(visitor.thread.is_some() && !visitor.is_here());
+    }
+
+    /// Each mood names a `Neon.Mood`, or a step would fail to match it.
+    #[test]
+    fn it_draws_every_mood_until_it_stands_there() {
+        use VisitorMood::*;
+        let session = load().unwrap();
+        for (mood, flat) in [(Curious, false), (Focused, false), (Focused, true), (Pleased, false), (Waiting, false), (Stuck, false)] {
+            let mut visitor = Visitor::default();
+            visitor.spot = Some(Spot { at: [0.0; 3], up: [0.0, 1.0, 0.0], size: 1.0, mood, diff: lines("-let a = 1\n+let a = 2") });
+            let mut model = session.global("init").unwrap();
+            // 1.4 s to come, then two more at it.
+            for i in 0..34 {
+                let ask = Ask { spot: visitor.spot.clone(), eye: [0.0, 1.0, 5.0], flat, dt: 0.1 };
+                let (next, frame) = step(&session, model, &ask).unwrap_or_else(|e| panic!("{mood:?}: {}", e.message));
+                assert!(frame.is_some(), "{mood:?} {i}");
+                model = next;
+            }
+        }
+    }
+
+    #[test]
+    fn it_comes_again_after_its_thread_failed() {
+        let camera = camera([0.0; 3]);
+        let command = || stand([0.0, 0.0, 10.0], None, VisitorMood::Curious);
+        let mut visitor = Visitor { asked: true, thread: Some((channel().0, channel().1)), ..Default::default() };
+        visitor.command(command(), &camera).unwrap();
+        assert!(visitor.frame(&camera, 0.1).is_none() && !visitor.is_here());
+        visitor.command(command(), &camera).unwrap();
+        assert!(visitor.thread.is_some() && !visitor.asked);
     }
 
     #[test]
@@ -282,16 +310,28 @@ mod tests {
     }
 
     #[test]
+    fn a_new_mood_keeps_the_way_its_surface_faces() {
+        let mut visitor = Visitor::default();
+        let mut up = |normal| {
+            visitor.command(stand([0.0, 0.0, 10.0], normal, VisitorMood::Curious), &camera([0.0; 3])).unwrap();
+            visitor.spot.as_ref().unwrap().up
+        };
+        assert_eq!(up(Some([0.0, 0.0, -2.0])), [0.0, 0.0, -1.0]);
+        assert_eq!(up(None), [0.0, 0.0, -1.0]);
+    }
+
+    #[test]
     fn it_shows_the_changed_lines_of_a_diff_cut_to_fit() {
         let diff = "--- a/game.fun\n+++ b/game.fun\n@@ -1 +1 @@\n let x = 1\n-  let y = 2\n+\tlet speed = 24.0 * boost(level)\n+\n";
         assert_eq!(*lines(diff), ["- let y = 2", "+ let speed = 24.0 * b"]);
+        assert_eq!(*lines("--- old note\n+++i"), ["- -- old note", "+ ++i"]);
         assert_eq!(lines(&"+a\n".repeat(100)).len(), LINES);
     }
 
     #[test]
     fn a_spot_without_a_direction_or_a_place_is_refused() {
         let mut visitor = Visitor::default();
-        for (position, normal) in [([0.0; 3], [0.0; 3]), ([f32::NAN, 0.0, 0.0], [0.0, 1.0, 0.0])] {
+        for (position, normal) in [([0.0; 3], [0.0; 3]), ([f32::NAN, 0.0, 0.0], [0.0, 1.0, 0.0]), ([1e20, 0.0, 0.0], [0.0, 1.0, 0.0])] {
             let command = stand(position, Some(normal), VisitorMood::Curious);
             assert!(visitor.command(command, &camera([0.0; 3])).is_err());
         }

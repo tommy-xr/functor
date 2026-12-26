@@ -1452,17 +1452,23 @@ pub enum VisitorCommand {
     /// Come, or move, to stand on a spot as [`PickHit`] gives it.
     Stand {
         position: [f32; 3],
-        /// Which way the surface faces; up where unknown.
+        /// Which way the surface faces. Without it: as before at the same
+        /// position, else up.
         #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
         normal: Option<[f32; 3]>,
         mood: VisitorMood,
         /// What the agent is changing, as a unified diff: its first changed
         /// lines run round the character while it is `focused`.
         #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
         diff: String,
     },
     Leave,
 }
+
+/// Maximum body size of `POST /visitor`: its diff can be a large one.
+pub const MAX_VISITOR_BYTES: usize = 4 * 1024 * 1024;
 
 /// How the visitor looks: its variants are `Neon.Mood`'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

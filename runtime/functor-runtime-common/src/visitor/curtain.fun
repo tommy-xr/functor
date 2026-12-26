@@ -10,7 +10,7 @@ let across = 45.0
 let high = 64.0
 // A steady 0–1 for a number.
 let hash = (n: float): float => let s = Math.sin(n * 12.9898) * 43758.5453 in s - Math.floor(s)
-let sign = (n: float): string => signs |> List.drop(Math.floor(hash(n) * List.length(signs))) |> List.head |> Option.defaultValue("0")
+let sign = (n: float): string => signs |> List.nth(Math.floor(hash(n) * List.length(signs))) |> Option.defaultValue("0")
 let white = Color.rgb(0.95, 1.0, 1.0)
 let dim = 0.45
 
@@ -42,13 +42,16 @@ let cycle = 3.4
 let speed = 30.0
 /// Which line of `count` slot `i` shows on its `turn`: they go by in order.
 let lineOf = (i: float, turn: float, count: float): float => Math.mod(i + slots * turn, Math.max(slots, count))
-/// `diff`: lines that start with + or -. Without any, made-up signs.
+/// How far slot `i` is after `t`, in turns: each starts a little after the one above.
+let turnOf = (t: float, i: float): float => t / cycle - i * 0.06
+/// `t`: how long it has been at it. `diff`: lines that start with + or -. Without any, made-up signs.
 let typed = (t: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
   let one = (i: float) =>
-    let u = t / cycle + 1.0 - i * 0.06 in
+    let u = turnOf(t, i) in
+    if u < 0.0 then [] else
     let turn = Math.floor(u) in let f = (u - turn) * cycle in
     let line = if List.isEmpty(diff) then Option.Some(List.range(6.0 + Math.floor(hash(i + turn) * 14.0)) |> List.map((k) => if hash(k + i + turn) < 0.2 then " " else sign(k * 3.0 + i * 41.0 + turn)))
-      else diff |> List.drop(lineOf(i, turn, List.length(diff))) |> List.head |> Option.map(Text.chars) in
+      else diff |> List.nth(lineOf(i, turn, List.length(diff))) |> Option.map(Text.chars) in
     match line with
     | Option.None => []
     | Option.Some(all) =>
@@ -66,11 +69,13 @@ let typed = (t: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
         if off >= on then [] else [strip, run(off, all |> List.take(on) |> List.drop(off) |> Text.join("")) |> Scene.emissive(Neon.times(if f > 2.2 then dim else 1.0, color))]) in
   Scene.group(List.range(slots) |> List.map(one) |> List.flatten)
 
-/// `shown`: how far in it is, 0 to 1; `work`: whether it is at work.
-let draw = (t: float, shown: float, work: bool, diff: List<string>, light: Neon.Rgb): Scene.t =>
-  (if shown < 1.0 then fall(t, shown, light) else if work then typed(t, diff, light) else Neon.none) |> Scene.facing
+/// `shown`: how far in it is, 0 to 1; `work`: whether it is at work, for `worked` so far.
+let draw = (t: float, shown: float, work: bool, worked: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
+  (if shown < 1.0 then fall(t, shown, light) else if work then typed(worked, diff, light) else Neon.none) |> Scene.facing
 
 // Empty before and after, and full half way, when Lop turns solid.
 expect List.range(columns) |> List.all((c) => beam(0.0, c, 0.0) == 0.0 && beam(1.0, c, 1.0) == 0.0 && beam(0.5, c, 1.0) > 0.0 && beam(0.5, c, 0.0) > 0.0)
+// The first line starts alone.
+expect turnOf(0.0, 0.0) == 0.0 && turnOf(0.0, 1.0) < 0.0 && lineOf(0.0, 0.0, 10.0) == 0.0
 // Ten lines go round; three are never shown twice at once.
 expect [lineOf(1.0, 0.0, 10.0), lineOf(1.0, 1.0, 10.0), lineOf(2.0, 1.0, 10.0), lineOf(4.0, 1.0, 3.0)] == [1.0, 9.0, 0.0, 4.0]

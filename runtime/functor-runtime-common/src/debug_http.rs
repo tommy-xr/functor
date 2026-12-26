@@ -631,7 +631,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
         }
         ("POST", "/visitor") => {
             let command =
-                match parse_json::<debug_protocol::VisitorCommand>(&mut reader, content_length) {
+                match parse_json_capped::<debug_protocol::VisitorCommand>(&mut reader, content_length, debug_protocol::MAX_VISITOR_BYTES) {
                     Ok(command) => command,
                     Err(error) => {
                         respond_text(
