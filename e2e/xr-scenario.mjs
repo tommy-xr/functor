@@ -10,7 +10,7 @@
 // its grip the same way, the shorter way round, from where it was to that.
 // `trigger` holds its trigger there, `primary: true` its A/X button,
 // `secondary` its B/Y, `menu` its menu button, `stick` its thumbstick
-// (`[x, y]`, up-positive).
+// (`[x, y]`, up-positive), `click` its thumbstick's click.
 // `active: false` loses the hand's tracking. A segment's `tap` key is
 // pressed on its first step and released after it.
 // A segment's `mark` names its last step, so a check can find it; its
@@ -172,6 +172,7 @@ const hand = (h) =>
         thumbstick: h.stick ?? [0, 0],
         primary_pressed: h.primary ?? false,
         secondary_pressed: h.secondary ?? false,
+        thumbstick_pressed: h.click ?? false,
         menu_pressed: h.menu ?? false,
       };
 
@@ -218,6 +219,16 @@ const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
 /** Pose `b` placed in pose `a`'s frame (`{ position, orientation }`). */
 export const compose = (a, b) => ({ position: add(a.position, qrot(a.orientation, b.position)), orientation: qmul(a.orientation, b.orientation) });
+
+/** The pose that undoes `a`. */
+export const inverse = (a) => ({ position: qrot(qconj(a.orientation), a.position.map((c) => -c)), orientation: qconj(a.orientation) });
+
+/** A rotation's axis × angle (radians), the shorter way round. */
+export const log = (q) => {
+  const [x, y, z, w] = q[3] < 0 ? q.map((c) => -c) : q;
+  const n = Math.hypot(x, y, z);
+  return n < 1e-9 ? [2 * x, 2 * y, 2 * z] : [x, y, z].map((c) => (c * 2 * Math.atan2(n, w)) / n);
+};
 
 /** Constant-rate quaternion interpolation (`[x, y, z, w]`), the shorter way. */
 export function slerp(a, b, t) {

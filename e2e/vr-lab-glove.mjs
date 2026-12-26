@@ -5,7 +5,9 @@
 //   1. The menu button reaches it from the armory, and leaves it for the grab
 //      table. The camera feed is asked for there and nowhere else.
 //   2. Each control moves or turns the value on its own axis, by the steps
-//      it was held for, and nothing walks or turns the player.
+//      it was held for, and nothing walks or turns the player; the stick
+//      clicks switch neither glove nor hand view; the trigger and the grip
+//      curl the fingers.
 //   3. Each glove is drawn (`/scene`) with its wrist at the adjusted value on
 //      its grip, the left mirrored: 0.1 mm, 0.05°.
 //   4. `calibration.paste`, put in a copy of `hand.fun`, loads there as the
@@ -15,27 +17,20 @@
 //
 //   cargo build -p functor-cli --no-default-features
 //   node e2e/vr-lab-glove.mjs
-import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BIN, ROOT, check, failures } from "./mcp-rpc.mjs";
-import { add, compose, fmt, len, placed, play, qconj, qmul, qrot, quat, record, rigToWorld, session, sub, turnOf, xyz } from "./xr-scenario.mjs";
-import { project, scenarios, yaw } from "./vr-lab-scenarios.mjs";
+import { ROOT, check, failures } from "./mcp-rpc.mjs";
+import { compose, fmt, inverse, len, log, placed, play, qconj, qmul, qrot, quat, rigToWorld, session, sub, turnOf, xyz } from "./xr-scenario.mjs";
+import { project, yaw } from "./vr-lab-scenarios.mjs";
 
 const PORT = 8301;
 const FEET = { 1: [0, 0, 4], 4: [-4, 0, 0] };
 const DEG = 180 / Math.PI;
 const wristOf = (state) => ({ position: xyz(state.model.calibration.wrist.position), orientation: quat(state.model.calibration.wrist.orientation) });
-const inverse = (p) => ({ position: qrot(qconj(p.orientation), p.position.map((c) => -c)), orientation: qconj(p.orientation) });
 const mirrored = ({ position: [x, y, z], orientation: [qx, qy, qz, qw] }) => ({ position: [-x, y, z], orientation: [qx, -qy, -qz, qw] });
 // The turn from `a` to `b` about the grip's axes, degrees.
-const turned = (a, b) => {
-  const q = qmul(b.orientation, qconj(a.orientation));
-  const [x, y, z, w] = q[3] < 0 ? q.map((c) => -c) : q;
-  const n = Math.hypot(x, y, z);
-  return n < 1e-9 ? [0, 0, 0] : [x, y, z].map((c) => (c / n) * 2 * Math.atan2(n, w) * DEG);
-};
+const turned = (a, b) => log(qmul(b.orientation, qconj(a.orientation))).map((c) => c * DEG);
 const near = (a, b, tol) => len(sub(a, b)) < tol;
 const kids = async (rt) => (await rt.get("/scene")).scene.obj.Group;
 // How far a drawn glove's root (`Scene.atPose`: its +Z the hand's -Z) is from
@@ -101,7 +96,8 @@ await session("the glove station", project, PORT, async (rt) => {
     const { end } = await visit(rt, hold(n, side, fields, "end"));
     const [a, b] = [wristOf(last), wristOf(end)];
     const [d, t] = [sub(b.position, a.position), turned(a, b)];
-    check(near(d, move, 1e-6) && near(t, turn, 1e-3), `${name}, ${n} steps: moved ${fmt(d.map((c) => c * 1000))} mm, turned ${fmt(t)}°`);
+    const still = JSON.stringify(end.model.walk) === walk;
+    check(near(d, move, 1e-6) && near(t, turn, 1e-3) && still, `${name}, ${n} steps: moved ${fmt(d.map((c) => c * 1000))} mm, turned ${fmt(t)}°${still ? "" : ", and the player walked or turned"}`);
     last = end;
   }
   // The pairs cancel: leave it adjusted on several axes.
@@ -111,6 +107,16 @@ await session("the glove station", project, PORT, async (rt) => {
   adjusted = wristOf(last);
   pasted = last.model.calibration.paste;
   check(JSON.stringify(last.model.walk) === walk, "the sticks walk and turn nobody there");
+  const { end: clicked } = await visit(rt, [{ frames: 2, left: { click: true }, right: { click: true } }, { frames: 2, left: { click: false }, right: { click: false }, mark: "end" }]);
+  check(clicked.model.glove.$ctor === last.model.glove.$ctor && clicked.model.handView.$ctor === last.model.handView.$ctor, "the stick clicks switch neither the glove nor the hand view");
+
+  // Each of the trigger and the grip redraws the fingers, its own way.
+  const drawn = async (fields) => {
+    await visit(rt, [{ frames: 2, right: { trigger: 0, squeeze: 0, ...fields } }]);
+    return JSON.stringify((await kids(rt))[2]);
+  };
+  const [rest, trigger, grip] = [await drawn({}), await drawn({ trigger: 1 }), await drawn({ squeeze: 1 })];
+  check(new Set([rest, trigger, grip]).size === 3 && (await drawn({})) === rest, "the trigger and the grip each curl the drawn fingers, and let go again");
 
   const shift = compose(adjusted, inverse(source));
   const nodes = await kids(rt);

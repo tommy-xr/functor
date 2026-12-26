@@ -65,9 +65,7 @@ let pressed = (held: Option.t<Nudge>, cs: List<(Nudge, float)>): Option.t<Nudge>
   let still = held |> Option.filter((n) => cs |> List.any((c) => let (by, push) = c in by == n && push > letGoAt)) in
   match still with
   | Option.Some(_) => still
-  | Option.None =>
-    let (by, push) = cs |> List.fold((best, c) => let (_, most) = best in let (_, p) = c in if p > most then c else best, (moves(0.0, 0.0, 0.0), 0.0)) in
-    if push >= pushAt then Option.Some(by) else Option.None
+  | Option.None => cs |> List.minBy((c) => let (_, push) = c in 0.0 - push) |> Option.bind((c) => let (by, push) = c in if push >= pushAt then Option.Some(by) else Option.None)
 
 /// `wrist` nudged once. A turn is about the grip's axes, at the wrist: it
 /// stays where it is.
@@ -77,7 +75,7 @@ let nudged = (wrist: Input.pose, n: Nudge): Input.pose =>
 
 /// One fixed step of the controllers.
 let step = (s: State, l: Input.controller, r: Input.controller): State =>
-  if l.primaryPressed && l.secondaryPressed then
+  if l.primaryPressed && l.secondaryPressed && (s.ready || s.resetting > 0.0) then
     // Both must be let go again (`arrived`), so neither nudges on its way up.
     let held = { arrived(s) with resetting: s.resetting + 1.0 } in
     if held.resetting == resetHold then adjusted(held, Hand.wristOnGrip) else held
@@ -179,8 +177,8 @@ expect same3(movedBy(step(after(1.0, stick(0.9, 0.7), idle), stick(0.7, 0.9), id
 expect after(5.0, stick(0.5, 0.0), idle).wrist == Hand.wristOnGrip
 // A stick already pushed on arriving waits to be let go.
 expect (let s = step(arrived(ready), stick(1.0, 0.0), idle) in s.wrist == Hand.wristOnGrip && step(step(s, idle, idle), stick(1.0, 0.0), idle).wrist != Hand.wristOnGrip)
-// X and Y held a second reset it, value and source; less doesn't, and the
-// second of them let go moves nothing.
+// X and Y held a second reset it, value and source; less doesn't, nor held
+// since arriving, and the second of them let go moves nothing.
 expect (
   let hold = (n: float, l: Input.controller, s: State) => List.range(n) |> List.fold((s, _) => step(s, l, idle), s) in
   let x = { idle with primaryPressed: true } in
@@ -188,18 +186,26 @@ expect (
   let s = step(after(40.0, stick(1.0, 0.0), idle), idle, idle) in
   hold(resetHold - 1.0, xy, s).wrist == s.wrist && hold(30.0, x, hold(30.0, xy, s)).wrist == s.wrist
     && hold(resetHold, xy, s).wrist == Hand.wristOnGrip && hold(resetHold, xy, s).paste == start.paste
+    && hold(2.0 * resetHold, xy, arrived(s)).wrist == s.wrist
 )
 
 let sampleWrist = Hold.at(Point.v3(0.0355, -0.0123, 0.0701), Quat.multiply(Turn.yaw(0.3), Quat.axisAngle(Point.v3(0.2, 0.0, -1.0), Angle.radians(1.5))))
-let someGrip = Hold.at(Point.v3(0.2, 1.1, -0.4), Quat.multiply(Turn.yaw(0.8), Quat.axisAngle(Point.v3(0.6, 0.0, 0.8), Angle.radians(0.5))))
 // Unadjusted, the glove is drawn at its grip, either hand.
-expect [Hold.Left, Hold.Right] |> List.all((side) => Hold.near(rootAt(side, someGrip, Hand.wristOnGrip), someGrip))
+expect [Hold.Left, Hold.Right] |> List.all((side) => Hold.near(rootAt(side, Hand.somewhere, Hand.wristOnGrip), Hand.somewhere))
 // Adjusted, the right wrist is on the grip at the new value, and the left
 // hand is the right's mirror, every joint.
-expect Hold.near(Hand.jointOf(Hand.pose(Hold.Right, rootAt(Hold.Right, someGrip, sampleWrist), Hand.fist), Hand.wrist), Hold.compose(someGrip, sampleWrist))
+expect Hold.near(Hand.jointOf(Hand.pose(Hold.Right, rootAt(Hold.Right, Hand.somewhere, sampleWrist), Hand.fist), Hand.wrist), Hold.compose(Hand.somewhere, sampleWrist))
 expect (
   let on = (side: Hold.Side, grip: Input.pose) => (Hand.pose(side, rootAt(side, grip, sampleWrist), Hand.power)).poses in
-  List.zip(on(Hold.Left, Hand.mirror(someGrip)), on(Hold.Right, someGrip)) |> List.all((lr) => let (r, l) = lr in Hold.near(l, Hand.mirror(r)))
+  List.zip(on(Hold.Left, Hand.mirror(Hand.somewhere)), on(Hold.Right, Hand.somewhere)) |> List.all((lr) => let (r, l) = lr in Hold.near(l, Hand.mirror(r)))
+)
+
+// The trigger bends the index alone, further in; the grip the other three.
+expect (
+  let (rest, pulled, squeezed) = (fingers(0.0, 0.0), fingers(1.0, 0.0), fingers(0.0, 1.0)) in
+  pulled.index.curl > rest.index.curl && { pulled with index: rest.index } == rest
+    && squeezed.middle.curl > rest.middle.curl && squeezed.ring.curl > rest.ring.curl && squeezed.little.curl > rest.little.curl
+    && { squeezed with middle: rest.middle, ring: rest.ring, little: rest.little } == rest
 )
 
 // The source text, evaluated, is the pose it was written from.

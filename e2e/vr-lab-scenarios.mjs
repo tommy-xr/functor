@@ -1522,7 +1522,7 @@ const handScenarios = {
 };
 
 // --- The glove station (station 4: nothing of the lab, the hands alone) ---
-// World = (-4 - x, y, -z). Both hands held out as a controller is, over the
+// World = (-4 - x, y, -z). Both hands held out as a controller is, under the
 // panel; the glove nudged about on each axis in turn, then reset.
 const nudge = (frames, field, value, mark) => [
   { frames, ...Object.fromEntries(Object.entries(field).map(([side, k]) => [side, { [k]: value }])), ...(mark ? { mark } : {}) },
@@ -1531,8 +1531,8 @@ const nudge = (frames, field, value, mark) => [
 const gloveScenarios = {
   "glove-station": {
     station: 4,
-    // Over the player's head, at the hands and the panel beyond.
-    spectator: { eye: [-4.0, 1.5, -0.02], target: [-4.0, 1.21, 0.6], fov: 54 },
+    // From behind the player: the hands, and the panel beyond.
+    spectator: { eye: [-4.0, 1.5, -0.3], target: [-4.0, 1.53, 0.7], fov: 56 },
     steps: [
       { frames: 20, right: { to: [0.14, 1.18, -0.42] }, left: { to: [-0.14, 1.18, -0.42] } },
       { frames: 10, right: {}, left: {}, mark: "arrived" },
@@ -1542,8 +1542,9 @@ const gloveScenarios = {
       ...nudge(120, { right: "stick" }, [0, 1], "tipped"),
       ...nudge(120, { right: "stick" }, [1, 0], "swung"),
       ...nudge(120, { right: "secondary" }, true, "adjusted"),
-      { frames: 12, right: { trigger: 1, squeeze: 1 }, left: { trigger: 1, squeeze: 1 }, mark: "curled" },
-      { frames: 12, right: { trigger: 0, squeeze: 0 }, left: { trigger: 0, squeeze: 0 }, mark: "uncurled" },
+      { frames: 30, right: { trigger: 1 }, left: { trigger: 1 }, mark: "trigger" },
+      { frames: 30, right: { trigger: 0, squeeze: 1 }, left: { trigger: 0, squeeze: 1 }, mark: "grip" },
+      { frames: 12, right: { squeeze: 0 }, left: { squeeze: 0 }, mark: "uncurled" },
       { frames: 62, left: { primary: true, secondary: true }, mark: "reset" },
       { frames: 20, left: { primary: false, secondary: false }, mark: "done" },
     ],

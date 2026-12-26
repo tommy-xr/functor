@@ -1842,7 +1842,7 @@ let camera = (m: Model, st: Stations.Station) =>
     if m.walk == standing then Stations.rig(st)
     else Stations.rigAt({ st with feet: Stations.toWorld(st, m.walk.offset), yaw: st.yaw + m.walk.yaw })
   | Option.None =>
-    Camera3D.firstPerson(Point.toVec3(Point.add(st.feet, Point.v3(0.0, 1.6, 0.0))), Angle.radians(st.yaw), -24deg, 70deg)
+    Camera3D.firstPerson(Point.toVec3(Point.add(st.feet, Point.v3(0.0, 1.6, 0.0))), Angle.radians(st.yaw), if st.id == Stations.glove.id then 10deg else -24deg, 70deg)
       |> Camera3D.clip(0.05, 60.0)
 
 /// The armory's shell box in its own frame, its count on the front (toward
@@ -1881,18 +1881,22 @@ expect (
 
 /// The glove station: the panel, and each glove as adjusted, see-through,
 /// over the real hands. Always the capsules: they are the shape the grips are
-/// fitted with, and coloured, so they stand out against a hand. Its children:
-/// the panel, the left and right gloves.
+/// fitted with, and coloured, so they stand out against a hand. Capsules
+/// overlap up to eight deep and each layer adds up, hence the low opacity.
+/// The panel is opaque, so it hides the camera feed: it hangs above eye
+/// level, clear of the hands.
+/// Its children: the panel, the left and right gloves.
 let gloveStation = (m: Model, st: Stations.Station) =>
   let glove = (side: Hold.Side) =>
     gripOf(m.xr, side)
       |> Option.map((g) => capsuleGlove(side, Calibrate.fingers(triggerOf(m.xr, side), squeezeOf(m.xr, side)))
-        |> Scene.atPose(posed(st, Calibrate.rootAt(side, g, m.calibration.wrist))) |> Scene.opacity(0.5))
+        |> Scene.atPose(posed(st, Calibrate.rootAt(side, g, m.calibration.wrist))) |> Scene.opacity(0.15))
       |> Option.defaultValue(Scene.group([])) in
+  let above = Hold.at(Point.v3(0.0, 1.9, -1.2), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), 15deg)) in
   Frame.createLit(
     camera(m, st),
     Scene.group([
-      Scene.memo("calibrate-panel", m.calibration.paste, Calibrate.panel) |> Scene.rotateY(180deg) |> Scene.atPose(posed(st, Hold.p(0.0, 1.25, -1.0))),
+      Scene.memo("calibrate-panel", m.calibration.paste, Calibrate.panel) |> Scene.rotateY(180deg) |> Scene.atPose(posed(st, above)),
       glove(Hold.Left),
       glove(Hold.Right),
     ]),
