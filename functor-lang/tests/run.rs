@@ -2085,8 +2085,8 @@ fn error_new_comparisons_reject_bad_operands() {
 }
 
 // Constructors apply FULLY: over- AND under-application are the same arity
-// error at the call site, worded alike (functions still curry — this is the
-// constructor-only rule).
+// error at the call site, worded alike (your functions and builtins still
+// curry).
 #[test]
 fn ctor_application_demands_full_arity_at_runtime() {
     let (message, line, col) = run_err(&format!("{SHAPE}let main = () => Circle(1.0, 2.0)"));
@@ -2121,7 +2121,7 @@ fn ctor_application_demands_full_arity_at_runtime() {
          — constructors apply fully"
     );
     // A constructor VALUE never curries either, so an ALIAS that the checker
-    // typed as an ordinary curried function still errors here. This is the one
+    // typed as an ordinary curried function still errors here. This is a
     // place a clean `check` fails at run time — see `ctor_alias_is_a_check_seam`
     // in tests/check.rs, which pins the other half.
     let (message, _, _) = run_err(&format!(
