@@ -132,7 +132,9 @@ hand-authored. The solve (`Grip.proposal`) moves the item, never the hand: a
 handle's axis up the fist's channel and onto the palm, a pistol's trigger
 into the plane the index closes in, a pinch point between the pads, a
 surface on the palm. A spec's `nudge` moves the item further, in the hand's
-frame: the hand edit. The fitter then closes each digit on it.
+frame: the hand edit. The fitter then closes each digit on it, the thumb
+turned across the palm; under `Palm` it may swing out of it instead
+(`opposition` below 0).
 
 `npm run grips:vr-lab -- out/` runs the `gallery` entry hidden and writes a
 contact sheet per spec (front, side, top and eye views; the right hand's
