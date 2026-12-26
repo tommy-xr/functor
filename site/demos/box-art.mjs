@@ -97,6 +97,8 @@ const RECIPES = {
     backend: "native", dir: "examples/flappy", script: "boxart.script",
     from: 296, step: 4, frames: 30, gif: { width: 256, height: 160, colors: 48 },
   },
+  // Seven drops, five of them exact, with the tower tall enough to show its colours.
+  stack: { backend: "native", dir: "examples/stack", script: "boxart.script", from: 840, step: 9, frames: 30 },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script
   // has stacked and cleared rows: pieces are landing, not just falling. It ends
   // before frame ~440, where the blind drive finally tops the board out.
