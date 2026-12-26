@@ -23,7 +23,8 @@ use std::time::Duration;
 
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::audio::{
-    record_one_shot, AudioCommand, AudioScene, AudioSource, Listener, SceneUpdate,
+    equal_power, record_one_shot, sound_bytes, AudioCommand, AudioScene, AudioSource, Listener,
+    SceneUpdate,
 };
 use rodio::source::Source;
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
@@ -35,13 +36,6 @@ type PanGains = Arc<[AtomicU32; 2]>;
 fn store_gains(gains: &PanGains, left: f32, right: f32) {
     gains[0].store(left.to_bits(), Ordering::Relaxed);
     gains[1].store(right.to_bits(), Ordering::Relaxed);
-}
-
-/// Equal-power stereo pan (matching the wasm `StereoPannerNode`): `pan` −1 → all
-/// left, +1 → all right, 0 → −3dB both. Scaled by the distance `gain`.
-fn equal_power(pan: f32, gain: f32) -> (f32, f32) {
-    let theta = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
-    (gain * theta.cos(), gain * theta.sin())
 }
 
 /// A mono rodio source spread to stereo with live per-channel gains. Assumes a
@@ -344,19 +338,6 @@ impl AudioPlayer {
         if first_failure(&self.warned_paths, path) {
             eprintln!("{message}");
         }
-    }
-}
-
-/// A sound's bytes: uploaded (remote-dev) bytes, else the file the way models
-/// load it — on disk, else through `reader` (`Config.external` mounts).
-fn sound_bytes(
-    cache: &AssetCache,
-    reader: Option<&dyn functor_runtime_common::storage::ProjectReader>,
-    path: &str,
-) -> Result<Vec<u8>, String> {
-    match cache.cached_bytes(path) {
-        Some(bytes) => Ok(bytes.to_vec()),
-        None => functor_runtime_common::io::read_local_asset(path, reader),
     }
 }
 
