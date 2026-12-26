@@ -515,7 +515,7 @@ expect (
   m.phase == Demo && invariant(m)
 )
 // Rivals arrive clear of you and of each other, and none has your colour.
-expect List.range(40.0) |> List.all((k) =>
+expect List.range(200.0) |> List.all((k) =>
   let m = ride(start({ init with step: k * 3.0 })) in
   let me = m.bikes |> List.head |> Option.map((b) => spot(b, 1.0)) |> Option.defaultValue(m.spark) in
   (m.bikes |> List.concatMap(solid) |> List.length) == Map.size(walls(m.bikes))
