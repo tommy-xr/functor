@@ -4,9 +4,9 @@
 // the player as `player.html?project=inline`, and pushes the whole file set as
 // `functor-lang-set-project` — the runtime hot-swaps the program with the model
 // preserved and replies `functor-lang-set-source-result`. ANY file of the
-// example is editable: the sidebar (the IDE's FilePane, rows only — an example
-// is read, not authored, so there is no new/delete/rename) switches which one
-// the editor holds, and every edit pushes the whole set. So editing netpong's
+// example is editable: the sidebar (the IDE's FilePane) switches which one
+// the editor holds, and every edit pushes the whole set. "My game" is the
+// visitor's own: it is kept in this browser and its files can come and go. So editing netpong's
 // server.fun hot-reloads the server pane, at its own entry, model preserved.
 //
 // Binary assets are NOT part of that push: the runtime resolves an `Asset.*`
@@ -70,6 +70,7 @@ import { StatusBar } from "./components/StatusBar.js";
 import { asPlayerMessage, entryFirst, fileName } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
 import { EXAMPLES, exampleEntryPath } from "./examples.js";
+import { downloadProject, loadGame, newFileName, saveGame } from "./my-game.js";
 
 /** The sandbox's e2e seam (driven by e2e/site-sandbox.mjs). */
 interface SandboxSeam {
@@ -121,10 +122,16 @@ const pageCursorPolicy =
   pageParams.get("cursor") === "visible" ? "visible" : null;
 const pageMouseCapture =
   !pageCursorPolicy && pageParams.get("mouseCapture") === "false" ? false : null;
-const initialExample = EXAMPLES.some((e) => e.id === requested) ? requested! : EXAMPLES[0].id;
+/** The picker row (and `?example=`) of the visitor's own game. */
+const MY_GAME = "my-game";
+const initialExample =
+  requested === MY_GAME || EXAMPLES.some((e) => e.id === requested) ? requested! : EXAMPLES[0].id;
 
 const picker = createStore<PickerState>({
-  options: EXAMPLES.map((example) => ({ value: example.id, label: example.label })),
+  options: [
+    { value: MY_GAME, label: "My game" },
+    ...EXAMPLES.map((example) => ({ value: example.id, label: example.label })),
+  ],
   selected: initialExample,
 });
 const pill = createStore<PillState>({ state: "busy", text: "◌ loading…", detail: "" });
@@ -244,6 +251,17 @@ let active = "";
 // fetch them from.
 let assetSources: [string, Uint8Array][] = [];
 
+// Its `files` are `project` itself while it is open, so edits land in it.
+const myGame = loadGame();
+const isMine = () => project === myGame.files;
+const saveMine = () => {
+  if (!isMine()) return;
+  myGame.active = active;
+  saveGame(myGame);
+  // Sharing left the link in the URL; a reload would open that older copy.
+  if (new URLSearchParams(window.location.hash.slice(1)).has("code")) writeLoadedUrl(MY_GAME);
+};
+
 /** The file the editor is showing. */
 const activeFile = () => project.find((file) => file.path === active);
 
@@ -255,14 +273,13 @@ const projectFiles = (): ProjectFile[] => {
 };
 
 // The sidebar's view of the project: the paths, and which one is open. The
-// list only appears for a multi-file example — a single-file sample looks
-// exactly as it did before the switcher existed.
+// list only appears for a multi-file example, or the visitor's own game.
 const fileList = createStore<FileListState>({ files: [], active: "" });
 const fileListHost = document.querySelector(".file-pane") as HTMLElement;
 
 const publishFiles = () => {
-  fileList.set({ files: project.map((file) => file.path), active });
-  fileListHost.hidden = project.length < 2;
+  fileList.set({ files: project.map((file) => file.path), active, fixed: !isMine() });
+  fileListHost.hidden = project.length < 2 && !isMine();
 };
 
 const bridge = new ProjectBridge(frame, {
@@ -335,17 +352,21 @@ const view = new EditorView({
     functorLangLanguage,
     synthwaveEditorTheme,
     EditorView.updateListener.of((update) => {
-      if (update.docChanged && !programmaticEdit) {
-        const files = projectFiles();
-        bridge.setProject(files);
-        mp?.push(files);
-        updatePad();
-        runtimeTarget.projectChanged();
-      }
+      if (update.docChanged && !programmaticEdit) projectEdited();
     }),
   ],
 });
 editorKeybindings.attach(view);
+
+/** The visitor changed the project: run it, and keep it if it is theirs. */
+const projectEdited = () => {
+  const files = projectFiles();
+  bridge.setProject(files);
+  mp?.push(files);
+  updatePad();
+  runtimeTarget.projectChanged();
+  saveMine();
+};
 
 // Project-aware language intelligence: the provider hands the whole loaded
 // file set plus the open path, so diagnostics and completion see the sibling
@@ -467,6 +488,37 @@ const openFile = (path: string) => {
   // the paused trace's live values against the newly opened buffer.
   refreshIntel(view);
   refreshLiveValues(view);
+  saveMine();
+};
+
+const newFile = () => {
+  let ask = "Name the new file, like enemy.fun";
+  let typed = "";
+  for (;;) {
+    const answer = window.prompt(ask, typed);
+    if (answer === null) return;
+    const { path, error } = newFileName(answer, project);
+    if (!error) {
+      project.push({ path, source: `// ${path}\n` });
+      openFile(path);
+      projectEdited();
+      return;
+    }
+    ask = error;
+    typed = answer;
+  }
+};
+
+const deleteFile = (path: string) => {
+  if (!window.confirm(`Delete ${path}? This can't be undone.`)) return;
+  if (active === path) openFile(project[0].path);
+  // In place: `project` is `myGame.files`.
+  project.splice(project.findIndex((file) => file.path === path), 1);
+  fileHistory.forget(path);
+  resetIntel(); // completion still knows the module
+  refreshIntel(view); // and so do the marks in a buffer that didn't change
+  publishFiles();
+  projectEdited();
 };
 
 // The player iframe's boot params, common to every load:
@@ -651,6 +703,28 @@ const loadShared = (project_: ShareProject, label: string, reset = false) => {
   sharing.checkAssets();
 };
 
+/** Open the visitor's own game, or (on a reset) start it over with its files as they are. */
+const loadMine = (reset = false) => {
+  loadToken += 1; // supersede any in-flight example fetch
+  if (reset) {
+    bridge.reset();
+    mp?.reset();
+    projectFiles();
+    runtimeTarget.projectChanged({ fresh: true });
+  } else {
+    const { active: open } = myGame;
+    setDoc(myGame.files);
+    openFile(open);
+  }
+  boot = {
+    cursor: pageCursorPolicy ?? undefined,
+    mouseCapture: pageMouseCapture ?? undefined,
+  };
+  setStatus("busy", "◌ loading…");
+  bootPanes();
+  sharing.checkAssets();
+};
+
 const loadExample = async (id: string, reset = false): Promise<boolean> => {
   const token = ++loadToken;
   const example = EXAMPLES.find((candidate) => candidate.id === id);
@@ -707,6 +781,13 @@ const loadExample = async (id: string, reset = false): Promise<boolean> => {
   return true;
 };
 
+/** Load any row but the shared one. */
+const loadRow = async (value: string, reset = false): Promise<boolean> => {
+  if (value !== MY_GAME) return loadExample(value, reset);
+  loadMine(reset);
+  return true;
+};
+
 // Load the picked row. The URL follows, so a reload opens the same thing: an
 // example drops any project the hash carried, which would otherwise outrank it.
 const selectExample = (value: string, reset = false) => {
@@ -721,7 +802,7 @@ const selectExample = (value: string, reset = false) => {
   }
   writeLoadedUrl(value);
   updateClientsStore();
-  opening = loadExample(value, reset);
+  opening = loadRow(value, reset);
 };
 
 const resetExample = () => selectExample(picker.getSnapshot().selected, true);
@@ -760,6 +841,16 @@ const shareProject = (): ShareProject => {
   return carried;
 };
 
+// Download: the same project as a folder the CLI runs, with the assets it loads.
+const download = () => {
+  const { files, entry, config, options } = shareProject();
+  downloadProject(
+    picker.getSnapshot().selected.replace(SHARED_OPTION, "shared"),
+    { ...(config ?? { entry }), ...options },
+    [...files, ...assetSources.map(([path, source]) => ({ path, source: source.slice() }))]
+  );
+};
+
 const sharing = createShareController({
   share,
   banner,
@@ -788,6 +879,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     runtimeTarget={runtimeTarget}
     onSelect={(value) => selectExample(value)}
     onReset={resetExample}
+    onDownload={() => void opening.then((loaded) => loaded && download())}
     onClients={selectClients}
     onPicked={() => mp?.focus()}
     onShare={() => void shareOpened()}
@@ -798,12 +890,12 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
 createRoot(document.querySelector(".share-banner-host")!).render(
   <ShareBanner store={banner} onDismiss={() => banner.set({ text: "" })} />
 );
-// Rows only: `onNew`/`onDelete` are the IDE's, and an example's file set is
-// the sample's rather than the reader's. The host element carries the
-// sidebar's visibility (publishFiles), so a single-file example renders none.
-// No `entry` either — the loaded example's root is `files[0]`, which the pane
-// falls back to for the tooltip.
-createRoot(fileListHost).render(<FilePane store={fileList} onOpen={openFile} />);
+// The host element carries the sidebar's visibility (publishFiles), so a
+// single-file example renders none. No `entry`: the loaded project's root is
+// `files[0]`, which the pane falls back to.
+createRoot(fileListHost).render(
+  <FilePane store={fileList} onOpen={openFile} onNew={newFile} onDelete={deleteFile} />
+);
 const statusBarHost = document.getElementById("statusbar")!;
 statusBarHost.className = "statusbar";
 createRoot(statusBarHost).render(
@@ -841,16 +933,21 @@ if (fragmentKind) {
   opening = decodeShare(window.location.hash).then((carried) => {
     if (loadToken) return false; // a sample was picked meanwhile
     if (carried) {
+      // Their own game's link, unchanged: open the game, so edits are kept.
+      if (JSON.stringify(carried.files) === JSON.stringify(myGame.files)) {
+        selectExample(MY_GAME);
+        return true;
+      }
       loadShared(carried, fragmentKind === "code" ? "shared link" : "docs snippet");
       return true;
     }
     const message = `the #${fragmentKind}= fragment is not a valid project — loading an example instead`;
     statusBar.appendOutput("error", message);
     setStatus("error", "✖ error", message);
-    return loadExample(initialExample);
+    return loadRow(initialExample);
   });
 } else {
-  opening = loadExample(initialExample);
+  opening = loadRow(initialExample);
 }
 
 // Test seam for the headless e2e (e2e/site-sandbox.mjs): set the buffer and
