@@ -63,7 +63,7 @@ let typed = (t: float, diff: List<string>, light: Neon.Rgb): Scene.t =>
       let run = (from: float, s: string) => Scene.textMono(s) |> Scene.scale(5.2) |> Neon.at((from - wide / 2.0) * 3.9, y, 0.0) in
       // A dark strip keeps a line readable over a bright game.
       let strip = Scene.billboard() |> Scene.scaleXYZ((on - off + 1.0) * 3.9, 7.4, 1.0) |> Neon.at((off + on - wide) / 2.0 * 3.9, y - 2.9, 0.0)
-        |> Scene.emissive(Color.rgb(0.05, 0.02, 0.12)) |> Scene.opacity(0.6) in
+        |> Scene.emissive(Color.rgb(0.05, 0.02, 0.12)) |> Scene.opacity(0.82) in
       List.append(
         if on < long then [run(on, sign(on + i * 7.0)) |> Scene.emissive(white)] else [],
         if off >= on then [] else [strip, run(off, all |> List.take(on) |> List.drop(off) |> Text.join("")) |> Scene.emissive(Neon.times(if f > 2.2 then dim else 1.0, color))]) in
