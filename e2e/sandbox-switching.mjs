@@ -227,22 +227,22 @@ const link = async (mark, page) => {
   check(!(await source(page)).includes("// shared edit"), "Reset stays reset after a reload");
 
   // Share pressed while another sample is still on its way shares that one.
-  await page.route("**/examples/hero.fun", async (route) => {
+  await page.route("**/examples/orbit.fun", async (route) => {
     await sleep(1000);
     await route.continue();
   });
-  await pick(page, "hero");
+  await pick(page, "orbit");
   await page.click("#share");
   await comes(page, () => window.location.hash.includes("code="));
   await page.reload();
   await comes(page, () => window.__sandbox?.source());
-  const hero = await (await fetch(`${BASE}/examples/hero.fun`)).text();
-  check((await source(page)) === hero, "Share right after a pick shares the picked sample");
+  const orbit = await (await fetch(`${BASE}/examples/orbit.fun`)).text();
+  check((await source(page)) === orbit, "Share right after a pick shares the picked sample");
 
   // Picking yet another sample drops that Share.
   const shared = () => page.evaluate(() => window.location.hash.includes("code="));
   await pick(page, "counter");
-  await pick(page, "hero");
+  await pick(page, "orbit");
   await page.click("#share");
   await pick(page, "counter");
   await sleep(2500);

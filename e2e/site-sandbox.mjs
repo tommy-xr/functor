@@ -1385,7 +1385,11 @@ const playerFrame = (page) => {
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }
   );
-  check("sandbox loads the default example to live", true);
+  const opened = await page.$eval("#example-picker", (button) => button.value);
+  check("sandbox loads the default example to live", opened === "flappy", opened);
+  // The edits below keep the model, and theirs is Neon grid's.
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
+  await page.waitForFunction(() => window.__sandbox?.status().state === "live", { timeout: 30000 });
 
   // Live edit → unmistakable green sphere.
   await page.evaluate((s) => window.__sandbox.setSource(s), GREEN);
@@ -1432,7 +1436,17 @@ const examples = await (async () => {
   await page.close();
   return ids;
 })();
-check("picker exposes the expanded example set", examples.length >= 10, examples.join(", "));
+const shelved = EXAMPLES.filter(({ shelf }) => shelf).map(({ id }) => id);
+check(
+  "picker shows the shelved examples and no others",
+  [...examples].sort().join() === shelved.sort().join(),
+  examples.join(", ")
+);
+check(
+  "scenery with nothing to play is only linked",
+  examples.includes("liminal") && !["hero", "synthwave", "orbs", "gravity-hop"].some((id) => examples.includes(id)),
+  examples.join(", ")
+);
 // Duplicate ids would silently overwrite each other's dist/examples/<id>.fun and
 // under-test the set — a unique-count mismatch is a real drift bug, not a nit.
 check("picker example ids are unique", new Set(examples).size === examples.length, examples.join(", "));
@@ -1488,6 +1502,13 @@ for (const example of [...examples, ...unlisted]) {
     await sleep(700);
     const errors = consoleLog.filter((m) => m.includes("[functor-lang]") && m.includes("error"));
     check(`example '${example}' loads live and ticks cleanly`, errors.length === 0, errors.join("\n"));
+    // An id the page doesn't know would open the default instead.
+    const file = EXAMPLES.find(({ id }) => id === example)?.source;
+    if (file) {
+      const opened = await page.evaluate(() => window.__sandbox.getSource());
+      const wanted = await readFile(new URL(`../${file}`, import.meta.url), "utf8");
+      check(`example '${example}' is the one that opens`, opened === wanted, opened.slice(0, 80));
+    }
     if (example === "animation") {
       const player = playerFrame(page);
       const source = await page.evaluate(() => window.__sandbox.getSource());
@@ -2467,7 +2488,7 @@ for (const example of [...examples, ...unlisted]) {
   const TYPE_ERROR = `${GREEN}let oops = (x: float) => x + "type error"\n`;
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }
@@ -2659,7 +2680,7 @@ for (const example of [...examples, ...unlisted]) {
 // traces (`Debug.log`, forwarded from the player iframe) plus reload results.
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }
@@ -2751,7 +2772,7 @@ for (const example of [...examples, ...unlisted]) {
 // draw), and any edit clears the overlay instantly (hash gate).
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }
@@ -2964,7 +2985,7 @@ let draw = (model, tts: float) =>
 // throughout.
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }

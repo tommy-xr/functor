@@ -2,8 +2,8 @@
 // (`Frame.withPortal`): a road tunnel, a warehouse, a room with the shed in it,
 // and a hole in a floor that comes out of the ceiling above it.
 //
-//   W/A/S/D walk, the mouse or arrows look, Space throws a ball (in the fourth);
-//   1 to 5 jump: the yard, then into each shed. On a headset, the thumbsticks or
+//   W/A/S/D or up and down walk, the mouse looks, left and right turn, Space
+//   throws a ball (in the fourth); 1 to 5 jump: the yard, then into each shed. On a headset, the thumbsticks or
 //   your own feet, and the right trigger throws.
 //
 // Every space shares the world's coordinates with the yard: what changes on
@@ -58,11 +58,11 @@ type Look =
 type Ball = { id: float, from: Vec3.t, velocity: Vec3.t }
 // (x, z) is where the player's head is, and `clear` where it last was clear of
 // the walls; on a headset `head` is its pose in the room.
-type Model = { x: float, z: float, yaw: float, pitch: float, space: Space, walk: float, strafe: float, turn: float, nod: float, look: Look,
+type Model = { x: float, z: float, yaw: float, pitch: float, space: Space, walk: float, strafe: float, turn: float, look: Look,
   head: Option.t<Input.pose>, clear: Input.point2, balls: List<Ball>, thrown: List<Ball>, next: float, trigger: bool }
 // One ball falls for ever.
 let falling: Ball = { id: 0.0, from: v(xOf(InShaft), 2.4, Shaft.hole.z), velocity: v(0.0, 0.0, 0.0) }
-let init: Model = { x: 0.0, z: -9.5, yaw: 0.0, pitch: 0.0, space: InYard, walk: 0.0, strafe: 0.0, turn: 0.0, nod: 0.0, look: Fresh,
+let init: Model = { x: 0.0, z: -9.5, yaw: 0.0, pitch: 0.0, space: InYard, walk: 0.0, strafe: 0.0, turn: 0.0, look: Fresh,
   head: Option.None, clear: { x: 0.0, y: -9.5 }, balls: [], thrown: [falling], next: 1.0, trigger: false }
 
 // How close to a wall you can stand.
@@ -123,7 +123,7 @@ let axis = (less: Key.t, more: Key.t, keys: List<Key.t>): float =>
   let on = (k: Key.t): float => if List.any((h) => h == k, keys) then 1.0 else 0.0 in on(more) - on(less)
 let sampledInput = (m: Model, snap: Input.snapshot): Model =>
   let keys = snap.heldKeys in
-  let m = { m with walk: axis(Key.S, Key.W, keys), strafe: axis(Key.A, Key.D, keys), turn: axis(Key.Right, Key.Left, keys), nod: axis(Key.Down, Key.Up, keys) } in
+  let m = { m with walk: Math.clamp(-1.0, 1.0, axis(Key.S, Key.W, keys) + axis(Key.Down, Key.Up, keys)), strafe: axis(Key.A, Key.D, keys), turn: axis(Key.Right, Key.Left, keys) } in
   let m = snap.pressedKeys |> List.fold((m, k) => views |> List.find((e) => let (key, _) = e in key == k) |> Option.map((e) => let (_, to) = e in jump(m, to)) |> Option.defaultValue(m), m) in
   let m = if List.any((k) => k == Key.Space, snap.pressedKeys) then throwing(m, eyeOf(m), ahead(m)) else m in
   match snap.xr with
@@ -138,7 +138,7 @@ let ballTag = (b: Ball): Physics.tag => Physics.tag($"ball-{b.id}")
 let most = 12.0
 let tick = (m: Model, dt: float, tts: float) =>
   let yaw = m.yaw + 1.6 * m.turn * dt in
-  let turned = { m with yaw: yaw, pitch: Math.clamp(-1.5, 1.5, m.pitch + 1.2 * m.nod * dt) } in
+  let turned = { m with yaw: yaw } in
   // Forward is (sin yaw, cos yaw); right is (-cos yaw, sin yaw).
   let dx = 2.2 * dt * (m.walk * Math.sin(yaw) - m.strafe * Math.cos(yaw)) in
   let dz = 2.2 * dt * (m.walk * Math.cos(yaw) + m.strafe * Math.sin(yaw)) in
