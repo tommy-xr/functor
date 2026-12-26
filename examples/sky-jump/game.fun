@@ -77,6 +77,9 @@ let init: Model = {
 let gone = (m: Model, i: float): bool =>
   kindOf(i) == Crumbly && (m.broken |> List.any((b) => b == i))
 
+// The lowest height in view, counted from `home`.
+let viewBottom = (m: Model): float => m.eye - tallOf(m.aspect) * (0.5 - lookUp)
+
 let again = (m: Model): Model =>
   // A moment to see the score before a tap starts over.
   if m.lost && m.since > 0.5 then
@@ -162,12 +165,14 @@ let climb = (m: Model, dt: float): Model =>
     if vy > 0.0 then Option.None
     else between(ground + next.y, ground + m.y) |> List.find((i) =>
       Math.abs(next.x - platformX(i, m.clock)) < halfOf(i) + 0.45
-        && not gone(m, i)) in
+        && not gone(m, i)
+        // Only a platform in view can catch it.
+        && platformY(i) - ground >= viewBottom(m)) in
   match under with
   | Option.Some(i) => land(next, i)
   | Option.None =>
     // Lost once all of it is below the view.
-    if next.y + 2.0 < m.eye - tallOf(m.aspect) * (0.5 - lookUp) then { next with lost: true, since: 0.0 } else next
+    if next.y + 2.0 < viewBottom(m) then { next with lost: true, since: 0.0 } else next
 
 let tick = (was: Model, dt: float, tts: float): Model =>
   let m = { was with since: was.since + dt, sinceTouch: was.sinceTouch + dt } in
@@ -367,11 +372,18 @@ expect (
 )
 // Falling below the view loses, and a tap starts over with the best kept.
 expect (
-  let edge = 0.0 - tallOf(init.aspect) * (0.5 - lookUp) in
-  let from = { init with home: 9.0, top: 9.0, best: 9.0, vy: 0.0, broken: [] } in
+  let from = { init with top: 9.0, best: 9.0, vy: 0.0 } in
+  let edge = viewBottom(from) in
   let m = climb({ from with y: edge - 2.1 }, 0.0) in
   let next = again({ m with since: 1.0 }) in
   m.lost && not climb({ from with y: edge - 1.0 }, 0.0).lost && not next.lost && next.best == 9.0
+)
+// A platform below the view doesn't catch it.
+expect (
+  let over = { init with home: 2.0, x: platformX(1.0, 0.0), y: 0.05 - step, vy: -10.0 } in
+  let at = (eye: float): float => climb({ over with eye: eye }, dt60).home in
+  let low = tallOf(init.aspect) * (0.5 - lookUp) - step in
+  at(low - 0.1) == 1.0 && at(low + 0.1) == 2.0
 )
 // A held finger steers. Once it lifts nothing does, not even the mouse events a browser adds.
 expect (
