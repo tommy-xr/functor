@@ -35,8 +35,8 @@ type Model = {
 }
 
 let base: Block = { x: 0.0, z: 0.0, w: 1.0, d: 1.0 }
-// How far from the middle a block turns back.
-let reach = 4.2
+// How far from the middle a block turns back: always far enough to miss.
+let reach = Math.max(4.2, size * 1.5)
 
 let init: Model = {
   phase: Ready, tower: [base], scraps: [], slid: 0.0, streak: 0.0, best: 0.0,
@@ -56,7 +56,7 @@ let slide = (slid: float): float =>
 // The block that is moving: as big as the top one, on its own line.
 let moving = (m: Model): Block =>
   let under = top(m) in
-  let at = slide(m.slid) / size in
+  let at = slide(m.slid) / Math.max(0.1, size) in
   if alongX(m) then { under with x: at } else { under with z: at }
 
 let start = (m: Model): Model =>
@@ -138,7 +138,7 @@ let tick = (m: Model, dt: float, tts: float): Model =>
 type Rgb = { r: float, g: float, b: float }
 let toColor = (c: Rgb): Color.t => Color.rgb(c.r, c.g, c.b)
 let mix = (t: float, a: Rgb, b: Rgb): Rgb =>
-  { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }
+  { r: Math.lerp(b.r, t, a.r), g: Math.lerp(b.g, t, a.g), b: Math.lerp(b.b, t, a.b) }
 
 let night: Rgb = { r: 0.05, g: 0.03, b: 0.16 }
 let ink = Color.rgb(0.03, 0.015, 0.08)
@@ -206,7 +206,7 @@ let ring = (m: Model): Scene.t =>
 
 // One line of text, made smaller where the window is too narrow for it.
 let line = (m: Model, color: Color.t, most: float, y: float, words: string): Sprite.t =>
-  let size = Math.min(most, 20.0 * m.aspect * 0.92 / Text.length(words)) in
+  let size = Math.min(most, 20.0 * m.aspect * 0.92 / Sprite.measure(1.0, words).width) in
   Sprite.group([
     Sprite.text(ink, size, words) |> Sprite.move(size * 0.07, 0.0 - size * 0.09),
     Sprite.text(color, size, words),
@@ -238,7 +238,9 @@ let draw = (m: Model, tts: float): Frame.t =>
   let camera =
     Camera3D.lookAt(
       Vec3.make(7.0 * back, look + 6.6 * back, 7.0 * back),
-      Vec3.make(0.0, look - 0.4, 0.0)) in
+      Vec3.make(0.0, look - 0.4, 0.0))
+      // Far enough to see all of a tall tower.
+      |> Camera3D.clip(0.1, 2000.0) in
   let blocks =
     m.tower |> List.indexedMap((i: float, b: Block) => let level = score(m) - i in slab(b, level, paint(level))) in
   let next =
@@ -274,9 +276,14 @@ expect invariant(init)
 expect slide(0.0) == 0.0 - reach
 expect near(slide(reach), 0.0) && near(slide(reach * 3.0), 0.0)
 expect score(build(10.0, 0.0)) == 10.0
-// Landing exactly keeps the block whole; being late cuts that much off.
-expect top(build(6.0, perfect / 2.0)) == base
-expect near(top(build(1.0, 0.5)).w * size, size - 0.5)
-expect near(top(build(2.0, 0.5)).d * size, size - 0.5)
-expect build(1.0, size + 0.1).phase == Over
-expect score(build(1.0, size + 0.1)) == 0.0
+// Landing exactly keeps the block whole and counts; being late cuts that much off.
+expect top(build(6.0, perfect / 2.0)) == base && build(6.0, perfect / 2.0).streak == 6.0
+let late = (perfect + size) / 2.0
+expect perfect >= size || near(top(build(1.0, late)).w * size, size - late)
+expect perfect >= size || near(top(build(2.0, late)).d * size, size - late)
+expect perfect >= size || build(1.0, late).streak == 0.0
+expect build(1.0, size + 0.2).phase == Over
+expect score(build(1.0, size + 0.2)) == 0.0
+// A tap right after a miss doesn't start over, and a later one does.
+expect press({ init with phase: Over, since: 0.1 }).phase == Over
+expect press({ init with phase: Over, since: 1.0 }).phase == Playing
