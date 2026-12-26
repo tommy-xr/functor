@@ -218,6 +218,12 @@ pub(crate) fn walk(expr: &Expr, f: &mut impl FnMut(&Expr)) {
         }
         ExprKind::FieldAccess { object, .. } => walk(object, f),
         ExprKind::Lambda { body, .. } => walk(body, f),
+        ExprKind::Contract { clauses, body, .. } => {
+            for clause in clauses {
+                walk(&clause.expr, f);
+            }
+            walk(body, f);
+        }
         ExprKind::Call { callee, args } => {
             walk(callee, f);
             for arg in args {

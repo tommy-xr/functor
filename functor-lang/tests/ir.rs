@@ -85,6 +85,11 @@ fn golden_inline_modules() {
     check_golden("inline_modules");
 }
 
+#[test]
+fn golden_contracts() {
+    check_golden("contracts");
+}
+
 /// Same source must always produce byte-identical IR (stable IDs are
 /// sequential, never random or time-based).
 #[test]

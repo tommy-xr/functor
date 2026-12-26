@@ -200,7 +200,10 @@ let beginLock = (model, extraScore) =>
         flashRows: rows,
         fallTimer: 0.0 }
 
-let clearAward = (count) =>
+let clearAward = (count)
+  requires count >= 1.0
+  requires count <= 4.0
+  =>
   if count == 1.0 then 100.0
   else if count == 2.0 then 300.0
   else if count == 3.0 then 500.0

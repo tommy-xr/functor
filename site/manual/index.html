@@ -1132,6 +1132,50 @@ expect forall (x in Gen.float(-5.0, 5.0),
             engine handle).
           </p>
 
+          <h3>Function contracts: <code>requires</code> and <code>ensures</code></h3>
+          <p>
+            A top-level function can state what it needs and what it promises, between its
+            signature and its <code>=></code>. <code>requires</code> is checked before the body
+            and sees the parameters; <code>ensures</code> is checked after it and also sees
+            <code>result</code>, the returned value:
+          </p>
+          <pre class="functor-lang checked">type Account = { balance: float }
+
+let withdraw = (acct: Account, amt: float): Account
+  requires amt >= 0.0
+  requires amt &lt;= acct.balance
+  ensures result.balance >= 0.0
+  => { acct with balance: acct.balance - amt }
+
+expect withdraw({ balance: 20.0 }, 5.0).balance == 15.0</pre>
+          <p>
+            Every call is checked, in tests and in the running game. A broken clause is an error at
+            that clause, with the values it compared:
+          </p>
+          <pre>game.fun:5:3: contract of `withdraw` failed:
+  `requires amt &lt;= acct.balance` (50 &lt;= 20)
+  — called with acct = { balance: 20 }, amt = 50</pre>
+          <ul>
+            <li>
+              Write one condition per clause, as many clauses as you like. A failure shows both
+              sides of a clause that is a single comparison.
+            </li>
+            <li>
+              A clause ends at the next one or at the function's <code>=></code>, so put a lambda
+              inside a clause in parentheses:
+              <code>requires xs |> List.all((x) => x > 0.0)</code>.
+            </li>
+            <li>
+              Only top-level functions, including those in a <code>module</code> block, take
+              clauses.
+            </li>
+            <li>
+              Properties and random play look for broken clauses too: any
+              <code>expect forall</code> that calls the function, and
+              <code>functor test --play</code>, fail on one.
+            </li>
+          </ul>
+
           <h3>Random play: <code>test --play</code></h3>
           <p>
             <code>functor -d my-game test --play</code> also plays the game, headlessly, with

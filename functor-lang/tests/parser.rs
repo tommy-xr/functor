@@ -83,6 +83,11 @@ fn golden_inline_modules() {
     check_golden("inline_modules");
 }
 
+#[test]
+fn golden_contracts() {
+    check_golden("contracts");
+}
+
 /// Parse a deliberately broken input; return the error's (message, line, col).
 fn parse_err(src: &str) -> (String, usize, usize) {
     let err = functor_lang::parse(src).expect_err("input should fail to parse");

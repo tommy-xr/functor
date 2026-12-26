@@ -30,13 +30,14 @@
 //! marker event) after [`MAX_TRACE_EVENTS`] so a hot loop can't produce an
 //! unbounded transcript; evaluation itself continues.
 
+use crate::ast::ClauseKind;
 use crate::ir::{
     BindingId, Def, ExpectDef, Expr, ExprKind, Module, Pattern, PatternKind, StringPart,
 };
 use crate::pmap::{PMap, Search};
 use crate::reuse::{HostInput, Planner, Records, ReuseStats};
 use crate::span::Span;
-use crate::value::{canonicalize_map_entries, Closure, Env, MapKey, Value};
+use crate::value::{bounded_display, canonicalize_map_entries, Closure, Env, MapKey, Value};
 use crate::RunError;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -72,6 +73,9 @@ const MAX_EVAL_DEPTH: usize = 256;
 /// stack, and a callback re-enters eval from inside them — so recursion
 /// through `List.map`/`fold`/`Loop.until`/… is bounded like direct recursion.
 const BUILTIN_DEPTH: usize = 2;
+
+/// How much of each value a broken contract prints.
+const CONTRACT_VALUE_BYTES: usize = 200;
 
 /// Calls between polls of a job's stop flag ([`Session::load_cancellable`]).
 const CANCEL_POLL: u32 = 4096;
@@ -1112,12 +1116,13 @@ impl Session {
                     let value = interp.eval(value, &env).ok()?;
                     pending.push((body, env.bind(*binding, value)));
                 }
+                ExprKind::Contract { body, .. } => pending.push((body, env)),
                 ExprKind::Logical { op: crate::ast::LogicalOp::And, lhs, rhs } => {
                     pending.push((rhs, env.clone()));
                     pending.push((lhs, env));
                 }
                 _ => {
-                    let (held, sides) = interp.eval_predicate(expr, &env).ok()?;
+                    let (held, sides) = interp.eval_predicate(name, expr, &env).ok()?;
                     if !held {
                         return Some(FailedCondition { span: expr.span, sides });
                     }
@@ -1628,7 +1633,7 @@ combinations — draw from a Gen.t for the larger domains instead"
     /// Evaluate an expect's bool body in `env`, decomposing a top-level
     /// comparison so a failure reports both sides.
     fn eval_expect_body(&mut self, body: &Expr, env: &Env) -> ExpectOutcome {
-        match self.eval_predicate(body, env) {
+        match self.eval_predicate("expect", body, env) {
             Ok((true, _)) => ExpectOutcome::Pass,
             Ok((false, sides)) => ExpectOutcome::Fail(sides.map(|(lhs, op, rhs)| FailedCompare {
                 op,
@@ -1640,8 +1645,10 @@ combinations — draw from a Gen.t for the larger domains instead"
     }
 
     /// Whether `body` holds, and its two sides when it is a comparison.
+    /// `what` names it, should it not be a bool.
     fn eval_predicate(
         &mut self,
+        what: &str,
         body: &Expr,
         env: &Env,
     ) -> Result<(bool, Option<(Value, &'static str, Value)>), RunError> {
@@ -1668,8 +1675,8 @@ combinations — draw from a Gen.t for the larger domains instead"
             Value::Bool(held) => Ok((held, None)),
             other => Err(RunError {
                 message: format!(
-                    "an `expect` must evaluate to a bool, got {other} — write a comparison \
-(`expect actual == expected`)"
+                    "`{what}` must evaluate to a bool, got {other} — write a comparison \
+(`actual == expected`)"
                 ),
                 span: body.span,
             }),
@@ -2222,6 +2229,7 @@ implementation",
                 env: env.clone(),
                 expr_id: expr.id,
             }))),
+            ExprKind::Contract { .. } => self.eval_contract(expr, env),
             ExprKind::Call { callee, args } => {
                 let callee_value = self.eval(callee, env)?;
                 let mut arg_values = Vec::with_capacity(args.len());
@@ -2370,6 +2378,64 @@ implementation",
                 })
             }
         }
+    }
+
+    /// Run a function's body between its `requires` and `ensures` clauses.
+    /// Out of line, so [`Self::eval_inner`]'s recursive frame stays small.
+    #[inline(never)]
+    fn eval_contract(&mut self, contract: &Expr, env: &Env) -> Result<Value, RunError> {
+        let ExprKind::Contract { clauses, result, body, .. } = &contract.kind else {
+            unreachable!("called with a contract");
+        };
+        self.check_clauses(contract, ClauseKind::Requires, env, None)?;
+        let value = self.eval(body, env)?;
+        if clauses.iter().any(|clause| clause.kind == ClauseKind::Ensures) {
+            let env = env.bind(*result, value.clone());
+            self.check_clauses(contract, ClauseKind::Ensures, &env, Some(&value))?;
+        }
+        Ok(value)
+    }
+
+    /// Check a contract's clauses of one kind, in order; the first that is
+    /// false is an error at that clause. `returned` is an `ensures`'s result.
+    #[inline(never)]
+    fn check_clauses(
+        &mut self,
+        contract: &Expr,
+        kind: ClauseKind,
+        env: &Env,
+        returned: Option<&Value>,
+    ) -> Result<(), RunError> {
+        let ExprKind::Contract { function, params, clauses, .. } = &contract.kind else {
+            unreachable!("called with a contract");
+        };
+        for clause in clauses.iter().filter(|clause| clause.kind == kind) {
+            let word = kind.word();
+            let (held, sides) = self.eval_predicate(word, &clause.expr, env)?;
+            if held {
+                continue;
+            }
+            let show = |value: &Value| bounded_display(value, CONTRACT_VALUE_BYTES);
+            let mut message = format!("contract of `{function}` failed: `{word} {}`", clause.text);
+            if let Some((lhs, op, rhs)) = sides {
+                let _ = write!(message, " ({} {op} {})", show(&lhs), show(&rhs));
+            }
+            let args: Vec<String> = params
+                .iter()
+                .filter_map(|param| Some(format!("{} = {}", param.name, show(&env.lookup(param.binding)?))))
+                .collect();
+            if !args.is_empty() {
+                let _ = write!(message, " — called with {}", args.join(", "));
+            }
+            if let Some(value) = returned {
+                let _ = write!(message, " — returned {}", show(value));
+            }
+            return Err(RunError {
+                message,
+                span: clause.span,
+            });
+        }
+        Ok(())
     }
 
     fn binary_op(

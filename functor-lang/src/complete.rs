@@ -39,10 +39,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::ast::{TypeBody, VariantDecl};
+use crate::ast::{ClauseKind, TypeBody, VariantDecl};
 use crate::eval::{builtin_name, ALL_BUILTINS as BUILTINS};
 use crate::hover::{children, type_name_text};
-use crate::ir::{BindingId, Def, Expr, ExprKind, Pattern, PatternKind};
+use crate::ir::{BindingId, Clause, Def, Expr, ExprKind, Pattern, PatternKind};
 use crate::lexer::{Token, TokenKind};
 use crate::project::Project;
 use crate::span::Span;
@@ -809,6 +809,17 @@ fn collect_binders_in_scope(expr: &Expr, offset: usize, out: &mut Vec<(String, B
             }
             collect_binders_in_scope(value, offset, out);
             collect_binders_in_scope(body, offset, out);
+        }
+        ExprKind::Contract {
+            clauses, result, ..
+        } => {
+            let ensures = |clause: &&Clause| clause.kind == ClauseKind::Ensures;
+            if clauses.iter().filter(ensures).any(|c| scope_contains(c.expr.span, offset)) {
+                out.push(("result".to_string(), *result, false));
+            }
+            for child in children(expr) {
+                collect_binders_in_scope(child, offset, out);
+            }
         }
         ExprKind::Match { scrutinee, arms } => {
             collect_binders_in_scope(scrutinee, offset, out);
