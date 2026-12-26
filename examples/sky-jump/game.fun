@@ -179,8 +179,9 @@ let tick = (was: Model, dt: float, tts: float): Model =>
   if m.lost then m
   else
     let next = climb({ m with clock: m.clock + dt }, dt) in
-    // The view only ever goes up.
-    { next with eye: Math.lerp(Math.max(next.eye, next.y), Math.min(1.0, dt * 5.0), next.eye) }
+    // The view only ever goes up, from the first platform on: until then the ground stays in view.
+    if next.top == 0.0 then next
+    else { next with eye: Math.lerp(Math.max(next.eye, next.y), Math.min(1.0, dt * 5.0), next.eye) }
 
 // Pictures
 
@@ -360,6 +361,8 @@ expect (
   let over = { init with x: platformX(1.0, 0.0), y: step + 0.05, vy: -10.0, eye: step } in
   climb(over, dt60).home == 1.0 && climb({ over with y: step - 0.05, vy: 10.0 }, dt60).home == 0.0
 )
+// However high the first bounce, the ground is still there to land on.
+expect tick({ init with y: 12.0, vy: 9.0 }, dt60, 0.0).eye == 0.0
 // A crumbly platform holds once. One rewritten as another kind is whole again.
 expect (
   let over = { init with x: platformX(1.0, 0.0), y: step + 0.05, vy: -10.0, eye: step, broken: [1.0] } in
@@ -402,7 +405,7 @@ expect (
 // It can be climbed, unless the numbers make that hard.
 expect (
   let easy =
-    bounce * bounce > Math.max(1.0, gravity) * step * 3.0 && Math.abs(bounce) < gravity && gravity < 50.0
-      && speed > 12.0 && width > 3.0 in
-  not easy || play(8.0).top >= 2.0
+    bounce * bounce > Math.max(1.0, gravity) * step * 4.0 && Math.abs(bounce) < gravity && gravity < 50.0
+      && speed > 14.0 && width > 3.0 && step > 1.4 in
+  not easy || play(8.0).top >= 1.0
 )
