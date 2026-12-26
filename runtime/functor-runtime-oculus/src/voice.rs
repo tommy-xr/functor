@@ -653,7 +653,7 @@ impl Mic {
                 frames,
                 peak,
             } => {
-                let read = input.read(buffer, *channels)?;
+                let read = input.read(buffer)?;
                 out.extend(buffer[..read * *channels].iter().step_by(*channels));
                 if read > 0 {
                     first.get_or_insert_with(|| opened.elapsed());
@@ -741,7 +741,7 @@ impl Speaker {
             self.frames
                 .extend(std::iter::repeat_n(*sample, self.channels));
         }
-        let wrote = self.output.write(&self.frames, self.channels)?;
+        let wrote = self.output.write(&self.frames)?;
         player.played(wrote);
         Ok(())
     }

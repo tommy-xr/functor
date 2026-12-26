@@ -500,6 +500,15 @@ impl Camera {
         }
     }
 
+    /// The view from the tracked `head`: the authored one until both it and
+    /// the rig's `reference` are known.
+    pub fn at_head(&self, reference: Option<TrackingPose>, head: Option<TrackingPose>) -> Camera {
+        match (reference, head) {
+            (Some(reference), Some(head)) => self.compose_tracked_view(reference, head),
+            _ => self.clone(),
+        }
+    }
+
     pub fn view_matrix(&self) -> Matrix4<f32> {
         Matrix4::look_at_rh(
             Point3::new(self.eye[0], self.eye[1], self.eye[2]),

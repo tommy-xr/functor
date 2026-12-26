@@ -31,7 +31,7 @@ use std::time::Instant;
 
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use functor_runtime_common::asset::AssetCache;
-use functor_runtime_common::audio::{AudioCommand, Listener};
+use functor_runtime_common::audio::Listener;
 use functor_runtime_common::debug_protocol::{
     CaptureError, Captured, DebugRequest, DisplayRefreshRate, InputCommand, MirrorSnapshot, RuntimeState,
     RuntimeView, RuntimeViewport, PickCommand, PickHand,
@@ -2137,6 +2137,7 @@ pub fn android_main(app: AndroidApp) {
                                 .expect("session begin");
                             session_running = true;
                             audio.set_running(true);
+                            audio.player.resumed(sim.take_one_shots());
                             // The system-menu/headset-off gap is not game time.
                             last_frame_at = None;
                         }
@@ -2597,17 +2598,7 @@ pub fn android_main(app: AndroidApp) {
             functor_runtime_common::haptics::record(&fresh.haptics, fresh.state_frame(), |pulse| {
                 live && session_focused && xr_actions.pulse(&session, pulse)
             });
-            // Likewise its one-shots: a doze's don't burst out on resume, but
-            // the game may be waiting for a `playThen` to end.
             one_shots = std::mem::take(&mut fresh.audio_commands);
-            one_shots.retain(|cmd| {
-                let AudioCommand::PlayOneShot { token, .. } = cmd;
-                let keep = live || token.is_some();
-                if !keep {
-                    functor_runtime_common::audio::record_one_shot(cmd, false);
-                }
-                keep
-            });
             let foveation = fresh.settings.as_ref().and_then(|settings| settings.xr.foveation);
             if foveation_available && foveation != applied_foveation {
                 apply_foveation(&instance, &session, &eyes, foveation);
@@ -2767,13 +2758,10 @@ images cannot be posed"
                 .and_then(|right| TrackingPose::midpoint(left, tracking_pose_from_view(right)))
                 .or_else(|| TrackingPose::midpoint(left, left))
         });
-        let lod_camera = match (tracking_reference, tracked_center) {
-            (Some(reference), Some(center)) => frame.camera.compose_tracked_view(reference, center),
-            _ => frame.camera.clone(),
-        };
+        let lod_camera = frame.camera.at_head(tracking_reference, tracked_center);
         // Heard from the head, as it is seen.
         audio.player.frame(
-            Listener::from_eye_target_up(lod_camera.eye, lod_camera.target, lod_camera.up),
+            Listener::from_camera(&lod_camera),
             one_shots,
             snapshot.audio_scene.as_ref(),
         );

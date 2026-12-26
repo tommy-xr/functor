@@ -41,11 +41,13 @@ impl Stream {
         self.check("pause", unsafe { ffi::AAudioStream_requestPause(self.raw) })
     }
 
-    /// How much of the buffer to use, in frames (AAudio clamps it).
-    pub fn set_buffer(&self, frames: i32) -> Result<(), String> {
+    /// How much of the buffer to use, in frames: what AAudio gave, which may
+    /// be less.
+    pub fn set_buffer(&self, frames: i32) -> Result<i32, String> {
         // SAFETY: an open stream.
         let set = unsafe { ffi::AAudioStream_setBufferSizeInFrames(self.raw, frames) };
-        self.check("buffer", set.min(0))
+        self.check("buffer", set.min(0))?;
+        Ok(set)
     }
 
     pub fn rate(&self) -> u32 {
@@ -59,9 +61,9 @@ impl Stream {
     }
 
     /// Reads what is waiting into `buffer` without blocking: the frames read.
-    pub fn read(&mut self, buffer: &mut [i16], channels: usize) -> Result<usize, String> {
-        let frames = (buffer.len() / channels) as i32;
-        // SAFETY: `buffer` holds `frames * channels` samples.
+    pub fn read(&mut self, buffer: &mut [i16]) -> Result<usize, String> {
+        let frames = (buffer.len() / self.channels()) as i32;
+        // SAFETY: `buffer` holds `frames` of the stream's channels.
         let read =
             unsafe { ffi::AAudioStream_read(self.raw, buffer.as_mut_ptr().cast(), frames, 0) };
         self.check("read", read.min(0))?;
@@ -70,9 +72,9 @@ impl Stream {
 
     /// Writes what the stream has room for from `samples` without
     /// blocking: the frames written.
-    pub fn write(&mut self, samples: &[i16], channels: usize) -> Result<usize, String> {
-        let frames = (samples.len() / channels) as i32;
-        // SAFETY: `samples` holds `frames * channels` samples.
+    pub fn write(&mut self, samples: &[i16]) -> Result<usize, String> {
+        let frames = (samples.len() / self.channels()) as i32;
+        // SAFETY: `samples` holds `frames` of the stream's channels.
         let wrote =
             unsafe { ffi::AAudioStream_write(self.raw, samples.as_ptr().cast(), frames, 0) };
         self.check("write", wrote.min(0))?;

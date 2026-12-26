@@ -279,6 +279,21 @@ impl SimDriver {
         self.call(|g| parse_drain(&g.preload_drain_commands(), "preload"))
     }
 
+    /// Take the one-shots of everything queued before now, a frame in flight
+    /// on the sim thread included: later snapshots carry only later ones.
+    pub fn take_one_shots(&mut self) -> Vec<AudioCommand> {
+        let queued = self.call(|g| parse_drain(&g.audio_drain_commands(), "audio"));
+        let mut one_shots = Vec::new();
+        if let Mode::Threaded(worker) = &self.mode {
+            // The call ran after the frame in flight, so that is published.
+            if let Some(snapshot) = &mut worker.mailbox.slot.lock().unwrap().snapshot {
+                one_shots.append(&mut snapshot.audio_commands);
+            }
+        }
+        one_shots.extend(queued);
+        one_shots
+    }
+
     /// Take the heightmap requests the producer made outside a frame (the
     /// physics prime at load) and queue them for the shell's asset driver.
     pub fn queue_terrain_requests(&mut self, scene_context: &crate::SceneContext) {
@@ -696,6 +711,48 @@ mod tests {
             .collect();
         sim.quit();
         xs
+    }
+
+    #[test]
+    fn taking_one_shots_leaves_only_later_ones() {
+        // Its snapshots take these shared queues.
+        let _guard = crate::haptics::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _mic = crate::microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _audio = crate::audio::OUTBOUND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::audio::drain_commands();
+        let shot = |name: &str| AudioCommand::play_one_shot(name.to_string());
+        let request = || FrameRequest {
+            time: FrameTime { dts: 0.0, tts: 0.0 },
+            alpha: 0.0,
+            ui: false,
+            webview: false,
+            audio_scene: false,
+            physics_lines: false,
+            conn_commands: false,
+        };
+        for pipelined in [false, true] {
+            let mut sim =
+                if pipelined { SimDriver::spawn(interpolated) } else { SimDriver::inline(interpolated()) };
+            let fire = |sim: &mut SimDriver, name: &str| {
+                let shot = shot(name);
+                sim.post(move |_| crate::audio::push_command(shot));
+            };
+            sim.frame(request(), false).expect("the first frame");
+            fire(&mut sim, "last frame");
+            let presented = sim.frame(request(), false);
+            assert_eq!(presented.is_none(), pipelined, "pipelined, it is in flight");
+            fire(&mut sim, "doze");
+            let taken = sim.take_one_shots();
+            let expected = if pipelined { vec![shot("last frame"), shot("doze")] } else { vec![shot("doze")] };
+            assert_eq!(taken, expected, "pipelined: {pipelined}");
+            fire(&mut sim, "after");
+            let mut later = Vec::new();
+            for _ in 0..3 {
+                later.extend(sim.frame(request(), false).map(|s| s.audio_commands).unwrap_or_default());
+            }
+            assert_eq!(later, vec![shot("after")], "pipelined: {pipelined}");
+            sim.quit();
+        }
     }
 
     #[test]

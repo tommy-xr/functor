@@ -61,7 +61,8 @@ ts-rs = { version = "12", optional = true, features = ["serde-json-impl"] }
 [dev-dependencies]
 # Throwaway project directories for the headless `expect`-runner tests.
 tempfile = "3"
-# As the Android dependency below: `audio_mixer`'s tests run on the host.
+# As the Android dependencies below: `audio_mixer`'s tests run on the host.
+rtrb = "0.3"
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "ogg", "vorbis"] }
 
 [target.'cfg(not(any(target_arch = "wasm32")))'.dependencies]
@@ -74,8 +75,10 @@ tokio-tungstenite = "0.21"
 [target.'cfg(any(target_os = "macos", target_os = "android"))'.dependencies]
 libc = "0.2"
 
-# Decodes the Quest's sounds (`audio_mixer`): the formats desktop plays.
+# The Quest's sounds (`audio_mixer`): wait-free queues to its audio callback,
+# and decoders for the formats desktop plays.
 [target.'cfg(target_os = "android")'.dependencies]
+rtrb = "0.3"
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "ogg", "vorbis"] }
 
 # Conditionally include dependencies for the WebAssembly target
