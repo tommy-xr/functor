@@ -104,6 +104,8 @@ const RECIPES = {
   },
   // Hole 4: the arrows push the ball all the way round, and the next putt reaches the cup.
   "tiny-golf": { backend: "native", dir: "examples/tiny-golf", script: "boxart.script", from: 1840, step: 8, frames: 71 },
+  // Level 2: one ship round the planet, then the other.
+  slingshot: { backend: "native", dir: "examples/slingshot", script: "boxart.script", from: 300, step: 7, frames: 68 },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script
   // has stacked and cleared rows: pieces are landing, not just falling. It ends
   // before frame ~440, where the blind drive finally tops the board out.

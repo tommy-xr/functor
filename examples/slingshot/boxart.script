@@ -1,0 +1,57 @@
+# Box art drive (site/demos/box-art.mjs): level 1 in one shot, then both ships of
+# level 2, one of them round the planet.
+
+10 Mouse.Move 320 200
+11 Mouse.Left down
+13 Mouse.Move 319 207
+15 Mouse.Move 318 213
+17 Mouse.Move 316 220
+19 Mouse.Move 315 227
+21 Mouse.Move 314 233
+23 Mouse.Move 313 240
+25 Mouse.Move 312 247
+27 Mouse.Move 311 253
+29 Mouse.Move 309 260
+31 Mouse.Move 308 267
+33 Mouse.Move 307 273
+35 Mouse.Move 306 280
+37 Mouse.Move 305 286
+39 Mouse.Move 304 293
+41 Mouse.Move 302 300
+54 Mouse.Left up
+294 Mouse.Move 320 200
+295 Mouse.Left down
+297 Mouse.Move 320 205
+299 Mouse.Move 320 211
+301 Mouse.Move 320 216
+303 Mouse.Move 320 222
+305 Mouse.Move 320 227
+307 Mouse.Move 320 232
+309 Mouse.Move 320 238
+311 Mouse.Move 320 243
+313 Mouse.Move 320 249
+315 Mouse.Move 320 254
+317 Mouse.Move 320 259
+319 Mouse.Move 320 265
+321 Mouse.Move 320 270
+323 Mouse.Move 320 276
+325 Mouse.Move 320 281
+338 Mouse.Left up
+598 Mouse.Move 320 200
+599 Mouse.Left down
+601 Mouse.Move 322 205
+603 Mouse.Move 324 210
+605 Mouse.Move 327 215
+607 Mouse.Move 329 220
+609 Mouse.Move 331 225
+611 Mouse.Move 333 230
+613 Mouse.Move 335 235
+615 Mouse.Move 338 239
+617 Mouse.Move 340 244
+619 Mouse.Move 342 249
+621 Mouse.Move 344 254
+623 Mouse.Move 346 259
+625 Mouse.Move 349 264
+627 Mouse.Move 351 269
+629 Mouse.Move 353 274
+642 Mouse.Left up
