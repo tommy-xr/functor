@@ -381,7 +381,8 @@ try {
   try {
     await rpc.call("run_game_code_unsafe", {
       session,
-      timeout_ms: 250,
+      // Long enough for a loaded machine to start Node and press the key.
+      timeout_ms: 2000,
       code: `async (game) => {
         await game.keyDown("space");
         await new Promise(() => {});
@@ -392,7 +393,7 @@ try {
   }
   const afterTimeout = await rpc.call("get_state", { session });
   check(
-    /exceeded its 250ms wall-clock timeout/.test(timeoutFailure ?? "") &&
+    /exceeded its 2000ms wall-clock timeout/.test(timeoutFailure ?? "") &&
       /code-touched key, mouse-button, and touch levels were restored/.test(timeoutFailure ?? ""),
     "a hung function is killed at its requested wall-clock timeout and reports cleanup",
   );
@@ -647,7 +648,9 @@ let draw = (m: Model, tts) =>
   let attachedHeld = false;
   for (let attempt = 0; attempt < 200 && !attachedHeld; attempt += 1) {
     const during = await rpc.call("get_state", { session: gatedSession });
-    attachedHeld = during.input?.held_keys?.includes("Space") === true;
+    // Held lands before the steps queue; stop must find both.
+    attachedHeld =
+      during.input?.held_keys?.includes("Space") === true && during.pending_steps > 0;
     if (!attachedHeld) await new Promise((resolve) => setTimeout(resolve, 5));
   }
   check(attachedHeld, "the attached-id code held input while its batch was active");
