@@ -236,7 +236,7 @@ let step = (m: Model, d: float): Model =>
       if m.asked < 0.15 && m.air < 0.7 && m.vy <= 0.0 && m.y > 0.0 - ledge then { moved with vy: push, air: 1.0, asked: 10.0 }
       else { moved with y: y, vy: vy, air: m.air + d }
     else if List.any((t) => t == Spring, tiles) then
-      { moved with y: floor, vy: bounce, air: 1.0, asked: 10.0 }
+      { moved with y: floor, vy: if m.asked < 0.15 then Math.max(push, bounce) else bounce, air: 1.0, asked: 10.0 }
     else if m.asked < 0.15 then { moved with y: floor, vy: push, air: 1.0, asked: 10.0 }
     else
       let lane = laneOf(x) in
