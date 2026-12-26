@@ -786,26 +786,26 @@ impl Registry {
                 },
             )
         });
-        if child.is_some() {
-            self.forget_dead(&url);
-        }
         self.insert_with_gate(url, child, scratch, manifest, operation_gate, quarantined)
     }
 
-    /// Forget the sessions at a URL a new child just bound: their runtime is
-    /// gone, and kept they would drive, or stop, the new one.
-    fn forget_dead(&mut self, url: &str) {
+    /// Forget the sessions at a URL a new child just bound, and return their
+    /// ids: their runtime is gone, and kept they would drive, or stop, the new
+    /// one.
+    fn forget_dead(&mut self, url: &str) -> Vec<String> {
         let ids: Vec<String> = (self.sessions.iter())
             .filter(|(_, session)| session.url == url)
             .map(|(id, _)| id.clone())
             .collect();
-        for id in ids {
-            if let Some(session) = self.sessions.remove(&id) {
+        for id in &ids {
+            if let Some(session) = self.sessions.remove(id) {
                 // An operation already past its gate stops at its next check.
                 session.closing.store(true, Ordering::Release);
             }
-            self.gone.insert(id, "its runtime exited, and a newer launch has its port".into());
+            self.gone
+                .insert(id.clone(), "its runtime exited, and a newer launch has its port".into());
         }
+        ids
     }
 
     fn insert_with_gate(
@@ -2851,18 +2851,34 @@ impl FunctorMcp {
             }
         };
 
-        let session = self.sessions.lock().expect("mcp registry poisoned").insert(
-            url.clone(),
-            Some(child),
-            scratch,
-            manifest,
-        );
+        let session = self.register_launch(&url, child, scratch, manifest).await;
         Ok(SpawnedRuntime {
             session,
             url,
             port,
             discovery,
         })
+    }
+
+    /// Record a launched child, first dropping any session, and its group
+    /// routing, left at the port it was given.
+    async fn register_launch(
+        &self,
+        url: &str,
+        child: Child,
+        scratch: Option<ScratchDir>,
+        manifest: Option<String>,
+    ) -> String {
+        let dead = self.sessions.lock().expect("mcp registry poisoned").forget_dead(url);
+        for id in &dead {
+            self.forget_group_member(id).await;
+        }
+        self.sessions.lock().expect("mcp registry poisoned").insert(
+            url.to_string(),
+            Some(child),
+            scratch,
+            manifest,
+        )
     }
 
     /// Tear down the roles a failed group launch already started, returning
@@ -4394,7 +4410,7 @@ Rebuild that runtime from this version of Functor."
             if let Some(address) = address {
                 // A runtime that exits before it answers must not hold the launch.
                 let discovered = tokio::select! {
-                    _ = child.wait() => continue,
+                    _ = child.wait() => Err("the runtime exited".to_string()),
                     discovered = self.discover(&serving) => discovered,
                 };
                 // An answer that raced the child's exit came from someone else;
@@ -8200,19 +8216,40 @@ mod tests {
             command.arg("60").kill_on_drop(true).spawn().unwrap()
         };
         let url = "http://127.0.0.1:1";
-        let mut registry = Registry::default();
-        registry.insert(url.into(), Some(child()), None, None);
-        registry.insert(url.into(), None, None, None);
-        let stale = registry.target("s1").unwrap();
+        let server = FunctorMcp::new();
+        assert_eq!(server.register_launch(url, child(), None, None).await, "s1");
+        let stale = {
+            let mut registry = server.sessions.lock().unwrap();
+            registry.insert(url.into(), None, None, None);
+            let group = super::Group {
+                members: vec![super::GroupMember {
+                    session: "s1".into(),
+                    label: "server".into(),
+                    role: "server".into(),
+                    url: url.into(),
+                }],
+                net: super::NetCoordinator::new(),
+                unreachable: Default::default(),
+            };
+            registry.session_groups.insert("s1".into(), "g1".into());
+            registry.groups.insert("g1".into(), Arc::new(tokio::sync::Mutex::new(group)));
+            registry.target("s1").unwrap()
+        };
 
-        registry.insert(url.into(), Some(child()), None, None);
+        assert_eq!(server.register_launch(url, child(), None, None).await, "s3");
 
+        let mut registry = server.sessions.lock().unwrap();
         assert_eq!(registry.ids(), ["s3"]);
+        assert!(registry.groups.is_empty(), "the old group would route the new game's traffic");
         assert!(stale.closing.load(Ordering::Acquire));
         for id in ["s1", "s2"] {
-            let error = registry.begin_stop(id).unwrap_err();
+            let Err(error) = registry.begin_stop(id) else {
+                panic!("{id} would stop the new game");
+            };
             assert!(error.contains("a newer launch has its port"), "{error}");
         }
+        // A stop that was already under way leaves the new game alone too.
+        assert!(registry.remove_url(url).is_empty());
         let survivor = registry.sessions.get_mut("s3").unwrap().child.as_mut().unwrap();
         assert!(survivor.try_wait().unwrap().is_none());
     }
