@@ -52,6 +52,8 @@ type Model = {
   drop: bool,
   aim: Aim,
   shooting: bool,
+  // A press waits for the gun to be ready.
+  waiting: bool,
   cool: float,
   spread: bool,
   shots: List<Shot>,
@@ -156,7 +158,7 @@ let start: Place =
 
 let init: Model = {
   x: start.x, floor: start.floor, y: 0.0, vx: 0.0, vy: 0.0, air: 0.0, run: 0.0, sinceJump: 10.0, drop: false,
-  aim: Along(1.0, 0.0), shooting: false, cool: 0.0, spread: false,
+  aim: Along(1.0, 0.0), shooting: false, waiting: false, cool: 0.0, spread: false,
   shots: [], foeShots: [], hits: Map.empty(), bursts: [], hurts: 0.0, sinceHurt: 10.0, wonFor: 0.0,
   eyeX: 0.0, eyeY: 0.0, clock: 0.0,
   thumb: Option.None, aimer: Option.None, mouseX: -1.0, mouseY: -1.0, sinceTouch: 10.0, thumbs: false, aspect: 1.6,
@@ -223,7 +225,10 @@ let follow = (m: Model, point: Input.touchPoint, size: float): Model =>
       sinceJump: if flicked then 0.0 else m.sinceJump
   }
 
-let fingers = (m: Model, touch: Input.touch, wide: float, tall: float): Model =>
+let fingers = (was: Model, touch: Input.touch, wide: float, tall: float): Model =>
+  // A new press can reuse the id of a finger that just lifted.
+  let old = (t: Thumb): bool => not (touch.pressed |> List.any((p) => p.id == t.id)) in
+  let m = { was with thumb: was.thumb |> Option.filter(old), aimer: was.aimer |> Option.filter(old) } in
   let isLeft = (p: Input.touchPoint): bool => p.x < wide * 0.45 in
   let held = (id: Option.t<float>): Option.t<Input.touchPoint> =>
     touch.touches |> List.find((p) => id == Option.Some(p.id)) in
@@ -231,7 +236,12 @@ let fingers = (m: Model, touch: Input.touch, wide: float, tall: float): Model =>
   let pick = (id: Option.t<float>, side: (Input.touchPoint) => bool): Option.t<Input.touchPoint> =>
     match held(id) with
     | Option.Some(p) => Option.Some(p)
-    | Option.None => touch.pressed |> List.find(side) in
+    | Option.None =>
+      let landed = touch.pressed |> List.filter(side) in
+      // One that is still down goes before a tap that is already over.
+      match landed |> List.find((p) => held(Option.Some(p.id)) != Option.None) with
+      | Option.Some(p) => Option.Some(p)
+      | Option.None => List.head(landed) in
   let runner = pick(m.thumb |> Option.map((t: Thumb) => t.id), isLeft) in
   let aimer = pick(m.aimer |> Option.map((t: Thumb) => t.id), (p) => not isLeft(p)) in
   let ran =
@@ -250,6 +260,7 @@ let fingers = (m: Model, touch: Input.touch, wide: float, tall: float): Model =>
     { ran with
         aimer: Option.Some({ id: p.id, x: from.x + x * slack, y: from.y - y * slack }),
         shooting: true,
+        waiting: ran.waiting || held == Option.None,
         aim:
           if far > most * 0.4 then Along(x, y)
           else if held == Option.None then Pointer((p.x / wide - 0.5) * wideOf(m.aspect), (0.5 - p.y / tall) * tallOf(m.aspect))
@@ -265,7 +276,7 @@ let keysAndMouse = (m: Model, snapshot: Input.snapshot, wide: float, tall: float
   // The arrows aim as well as run. The mouse aims once it moves.
   let across = held(Key.Right, Key.Right) - held(Key.Left, Key.Left) in
   let up = held(Key.Up, Key.Up) - held(Key.Down, Key.Down) in
-  let moved = mouse.buttons.left || (m.mouseX >= 0.0 && (mouse.x != m.mouseX || mouse.y != m.mouseY)) in
+  let moved = mouse.buttons.left || mouse.pressed.left || (m.mouseX >= 0.0 && (mouse.x != m.mouseX || mouse.y != m.mouseY)) in
   let down = held(Key.Down, Key.Down) > 0.0 && tapped(Key.Space, Key.Z) in
   let drop = tapped(Key.S, Key.S) || down in
   {
@@ -273,8 +284,9 @@ let keysAndMouse = (m: Model, snapshot: Input.snapshot, wide: float, tall: float
       run: run,
       sinceJump: if tapped(Key.Space, Key.Z) && not down || tapped(Key.W, Key.W) then 0.0 else m.sinceJump,
       drop: m.drop || drop,
+      shooting: mouse.buttons.left || held(Key.X, Key.J) > 0.0,
       // A quick press counts, even one that is over already.
-      shooting: mouse.buttons.left || mouse.pressed.left || held(Key.X, Key.J) > 0.0 || tapped(Key.X, Key.J),
+      waiting: m.waiting || mouse.pressed.left || tapped(Key.X, Key.J),
       aim:
         if moved then Pointer((mouse.x / wide - 0.5) * wideOf(m.aspect), (0.5 - mouse.y / tall) * tallOf(m.aspect))
         else if across != 0.0 || up != 0.0 then Along(across, up)
@@ -369,11 +381,12 @@ let shoot = (x: float, y: float, way: Input.point2, fast: float, angles: List<fl
 
 let fire = (m: Model, dt: float): Model =>
   let cool = m.cool - dt in
-  if not m.shooting || cool > 0.0 then { m with cool: Math.max(0.0, cool) }
+  if not (m.shooting || m.waiting) || cool > 0.0 then { m with cool: Math.max(0.0, cool) }
   else
     let way = aimOf(m) in
     let tip = { x: m.x + way.x * armLength, y: heightOf(m) + shoulder + way.y * armLength } in
     { m with
+        waiting: false,
         cool: 1.0 / Math.clamp(0.5, 30.0, fireRate),
         shots: m.shots |> List.append(shoot(tip.x, tip.y, way, Math.max(1.0, Math.abs(shotSpeed)), if m.spread then spreadGun else gun)) }
 
@@ -438,8 +451,9 @@ let foeStep = (was: Model, f: Foe, dt: float): Model =>
 let fight = (m: Model, dt: float): Model =>
   let bodyY = heightOf(m) + 0.95 in
   let reached = (s: Shot): bool => struck(s, dt, m.x, bodyY, 0.6) in
+  let middle = viewOf(m).x in
   let after = foes
-    |> List.filter((f: Foe) => Math.abs(f.x - m.eyeX) < wideOf(m.aspect) + 10.0)
+    |> List.filter((f: Foe) => Math.abs(f.x - middle) < wideOf(m.aspect) + 10.0)
     |> List.fold((n: Model, f: Foe) => foeStep(n, f, dt), { m with shots: fly(m, m.shots, dt), foeShots: fly(m, m.foeShots, dt) }) in
   if after.foeShots |> List.any(reached) then
     hurt({ after with foeShots: after.foeShots |> List.filter((s) => not reached(s)) })
@@ -458,7 +472,7 @@ let tick = (was: Model, dt: float, tts: float): Model =>
     was with
       clock: was.clock + dt,
       // A foe taken out of the level comes back whole.
-      hits: was.hits |> Map.toList |> List.filter((hit) => let (id, _) = hit in Map.member(id, ids)) |> Map.fromList,
+      hits: Map.keys(was.hits) |> List.filter((id) => not Map.member(id, ids)) |> List.fold((left, id) => Map.remove(id, left), was.hits),
       sinceHurt: was.sinceHurt + dt,
       sinceTouch: was.sinceTouch + dt,
       bursts: was.bursts |> List.map((b: Burst) => { b with age: b.age + dt }) |> List.filter((b: Burst) => b.age < 0.45)
@@ -617,7 +631,7 @@ let hero = (m: Model): Sprite.t =>
   let flip = if way.x < 0.0 then -1.0 else 1.0 in
   let lean = Math.clamp(-12.0, 12.0, m.vx * -1.4) in
   let bob = if m.air < 0.05 then Math.abs(Math.sin(m.x * 1.7)) * 0.16 else 0.0 in
-  let kick = if m.shooting then 6.0 * Math.clamp01(m.cool * fireRate) else 0.0 in
+  let kick = 6.0 * Math.clamp01(m.cool * fireRate) in
   let turn = Math.atan2(way.y, way.x * flip) * 180.0 / Math.pi - lean * flip in
   let body = (color: Color.t): Sprite.t =>
     mark |> List.map((piece) => Sprite.polygon(color, piece)) |> Sprite.group in
@@ -818,10 +832,24 @@ expect (
 // The level can end behind it after an edit, and what it hit may be gone.
 expect (
   let m = sampledInput({ init with x: endX + 50.0, hits: Map.fromList([("gone", 9.0)]) }, still) in
-  invariant(m) && Map.size(tick(m, dt60, 0.0).hits) == 0.0
+  invariant(m) && not Map.member("gone", tick(m, dt60, 0.0).hits)
 )
-// A click that is over within one step still shoots.
+// A click that is over within one step shoots at the pointer, as soon as the gun is ready.
 expect (
-  let click = { still with mouse: { still.mouse with pressed: { left: true, right: false, middle: false } } } in
-  sampledInput(init, click).shooting && not sampledInput(init, still).shooting
+  let click = { still with mouse: { still.mouse with x: 160.0, y: 50.0, pressed: { left: true, right: false, middle: false } } } in
+  let m = sampledInput({ init with aim: Along(-1.0, 0.0), cool: 0.05 }, click) in
+  let later = List.range(6.0) |> List.fold((n: Model, _) => fire(sampledInput(n, { still with mouse: { still.mouse with x: 160.0, y: 50.0 } }), dt60), m) in
+  m.aim == Pointer(0.5 * wideOf(1.6), 0.0) && List.length(later.shots) == List.length(gun)
+    && not later.waiting && not sampledInput(init, still).waiting
+)
+// Of two fingers that land on one side, the one that stays down keeps the job,
+// and a finger that lands on the other side under an old id gets a new one.
+expect (
+  let see = (touches: List<Input.touchPoint>, pressed: List<Input.touchPoint>): Input.snapshot =>
+    { still with touch: Option.Some({ touches: touches, pressed: pressed, released: [] }) } in
+  let at = (id: float, x: float): Input.touchPoint => { id: id, x: x, y: 60.0 } in
+  let two = sampledInput(init, see([at(2.0, 30.0)], [at(1.0, 20.0), at(2.0, 30.0)])) in
+  let swapped = sampledInput(two, see([at(2.0, 120.0)], [at(2.0, 120.0)])) in
+  sampledInput(two, see([at(2.0, 45.0)], [])).run == 1.0
+    && swapped.run == 0.0 && swapped.thumb == Option.None && swapped.shooting
 )
