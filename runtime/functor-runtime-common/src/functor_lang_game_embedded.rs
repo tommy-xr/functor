@@ -2708,7 +2708,7 @@ else Option.None\n"
     }
 
     /// A step whose `draw` failed live, between steps, is healthy once shown
-    /// again at `alpha` 0, where it draws; moving on doesn't change that.
+    /// again at `alpha` 0, where it draws.
     #[test]
     fn a_redraw_that_succeeds_is_healthy() {
         let source = INTERPOLATED.replace(
