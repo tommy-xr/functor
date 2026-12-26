@@ -1,0 +1,36 @@
+# Box art drive (site/demos/box-art.mjs): steers and jumps with the arrows and Space.
+
+1 Space down
+2 Space up
+74 Left down
+82 Left up
+89 Right down
+96 Right up
+197 Space down
+198 Space up
+391 Left down
+391 Space down
+392 Space up
+398 Left up
+423 Right down
+423 Space down
+424 Space up
+438 Right up
+454 Space down
+455 Space up
+494 Space down
+495 Space up
+584 Left down
+584 Space down
+585 Space up
+598 Left up
+614 Right down
+614 Space down
+615 Space up
+628 Right up
+644 Right down
+644 Space down
+645 Space up
+652 Right up
+775 Space down
+776 Space up

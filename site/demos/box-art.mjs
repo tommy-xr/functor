@@ -102,6 +102,11 @@ const RECIPES = {
   slingshot: { backend: "native", dir: "examples/slingshot", script: "boxart.script", from: 300, step: 7, frames: 68 },
   // Two springs, with sliding and crumbling platforms between.
   "sky-jump": { backend: "native", dir: "examples/sky-jump", script: "boxart.script", from: 200, step: 6, frames: 65 },
+  // Over the stepping stones and round a hole.
+  "neon-road": {
+    backend: "native", dir: "examples/neon-road", script: "boxart.script",
+    from: 580, step: 8, frames: 31, gif: { width: 256, height: 160, colors: 48 },
+  },
   // Sparks to grow on, and rivals that ride into walls.
   "light-bikes": { backend: "native", dir: "examples/light-bikes", script: "boxart.script", from: 620, step: 8, frames: 64 },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script

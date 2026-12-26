@@ -509,6 +509,22 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    id: "neon-road",
+    label: "Neon road",
+    shelf: "Games",
+    hint: "Jump the holes in an endless road",
+    source: "examples/neon-road/game.fun",
+    // Steered by pointing too, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Neon road",
+      blurb:
+        "An endless road in the sky, built from pieces you draw with letters: road, holes, blocks, springs and sparks. Draw a new piece and it turns up on the way.",
+      controls: "Arrows steer and Space jumps. On a phone, drag and tap",
+      order: 18,
+    },
+  },
+  {
     id: "light-bikes",
     label: "Light bikes",
     shelf: "Games",
