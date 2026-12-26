@@ -561,6 +561,62 @@ are ignored — declare Frame.withWebPage on the main frame",
     );
 }
 
+/// Draws `over`'s scene, lit by its own lights, into the picture `camera` just
+/// drew, behind what stands nearer there. For what a shell adds to a game's
+/// picture; `over`'s own camera, sky, fog and layers are not used.
+#[allow(clippy::too_many_arguments)]
+pub fn render_over(
+    gl: &glow::Context,
+    shader_version: &str,
+    asset_cache: Arc<AssetCache>,
+    scene_context: &SceneContext,
+    over: &Frame,
+    camera: &Camera,
+    frame_time: FrameTime,
+    viewport: Viewport,
+) {
+    unsafe {
+        gl.viewport(
+            viewport.x as i32,
+            viewport.y as i32,
+            viewport.width as i32,
+            viewport.height as i32,
+        );
+    }
+    forward_pass(
+        gl,
+        shader_version,
+        asset_cache,
+        scene_context,
+        &over.scene,
+        &over.lights,
+        camera,
+        frame_time,
+        DebugRenderMode::Default,
+        None,
+        None,
+        None,
+        None,
+        over.reflection_sky(),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+        viewport.aspect(),
+        viewport.height as f32,
+        camera,
+        None,
+        None,
+        None,
+        None,
+        None,
+        false,
+        scene_context.output_srgb_encode(),
+    );
+}
+
 /// What a passthrough camera would see of `frame` on a shell without one:
 /// the stand-in room (`Frame.withStandInRoom`, over the procedural room),
 /// never the game's scene — from `camera` through `projection`, into the

@@ -1279,6 +1279,25 @@ export type TrackingPose = { position: [number, number, number], orientation: [n
 export type UiEventKind = "Clicked" | { "SliderChanged": number } | { "TextChanged": string };
 
 /**
+ * What the visitor should do, sent through `POST /visitor`.
+ */
+export type VisitorCommand = { "type": "stand", position: [number, number, number], 
+/**
+ * Which way the surface faces; up where unknown.
+ */
+normal: [number, number, number] | null, mood: VisitorMood, 
+/**
+ * What the agent is changing, as a unified diff: its first changed
+ * lines run round the character while it is `focused`.
+ */
+diff: string, } | { "type": "leave" };
+
+/**
+ * How the visitor looks: its variants are `Neon.Mood`'s.
+ */
+export type VisitorMood = "curious" | "focused" | "pleased" | "waiting" | "stuck";
+
+/**
  * The headset's push-to-talk toast: where an utterance is, and what the
  * desktop heard while it is recent.
  */

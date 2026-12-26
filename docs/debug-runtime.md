@@ -109,7 +109,7 @@ simulated rate also runs in real time); `--fixed-time` and `--input-script` runs
 **A paused hidden session renders only when its picture can change.** While
 nothing can change it, the last frame waits and answers what arrives — `/state`,
 `/capture`, `/stream` and the other reads — without rendering again. A request
-that can change it (a step, seek, resume, `/input`, `/camera`, `/surface`, `/preview`, a
+that can change it (a step, seek, resume, `/input`, `/camera`, `/surface`, `/visitor`, `/preview`, a
 push), `/pick`, and anything else that can (a saved project or asset file, a network or
 audio event, a load or the extrapolation's fade still running) renders the
 next frame. Project files and network and audio events are checked every
@@ -151,6 +151,7 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 | `POST /camera` | point the shell's debug camera at `{"type":"set","eye":[x,y,z],"target":[x,y,z],"fov":60}` (fov optional), or return to the authored camera with `{"type":"attach"}` — see below (protocol v32) |
 | `POST /pick` | what is drawn at `{"x":0.5,"y":0.5}` of the picture: `{frame, hit: {position, normal, distance}}`, `hit` null where nothing is. `{"hand":"right"}` picks where that controller points and adds the code that drew it (protocol v64) — see below (protocol v61) |
 | `POST /surface` | resize a hidden session's picture: `{"width":1200,"height":700}` — see below (protocol v62) |
+| `POST /visitor` | the agent's character stands on a spot in the game: `{"type":"stand","position":[0,0,3],"normal":[0,1,0],"mood":"focused"}` or `{"type":"leave"}` — see below (protocol v67) |
 | `POST /preview` | `{"extrapolate":true}` draws the extrapolation into the rendered frame, as the timeline's Extrapolate switch does; `false` stops it — see below (protocol v39) |
 | `GET /input-log` | the recorded sampled input and edge-event `marks` of each retained step from `?from=N` on, numbered as `/state` numbers `frame` — see below (protocol v33; `marks` v37) |
 | `POST /rewind` | restore recorded model + physics to `{"frame":42}` — the state `GET /state` reported as frame 42 — and branch from there (pin the clock first) |
@@ -854,6 +855,30 @@ picture costs the game more GPU time.
 
 `400` for a side outside 64–4096, a window on screen, a capture or
 `--fixed-time` run, `--headless` and the headset.
+
+### `POST /visitor` — the agent's character in the game (protocol v67)
+
+Its character, Lop, comes to stand on a spot, as `POST /pick` answers it: on a floor, out from a
+wall, or hanging from a ceiling, facing the player:
+
+```sh
+curl -s -X POST $H/visitor -d '{"type":"stand","position":[0,0,3],"normal":[0,1,0],"mood":"focused"}'
+curl -s -X POST $H/visitor -d '{"type":"leave"}'
+```
+
+`mood` is `curious`, `focused`, `pleased`, `waiting` or `stuck`; `normal` defaults to
+up. `diff` is what the agent is changing, as a unified diff: while `focused`, the start
+of its changed lines types itself above and below the character (made-up signs without
+one). It stands about a sixth of the view tall, as seen when it was called; another
+`stand` at the same position changes only its mood and diff, and one elsewhere moves it there.
+Things nearer the camera hide it, and it moves on while the game is paused.
+
+The shell draws it over the game's picture, in the window and `/stream`. The model,
+input log, replay and `/pick` never have it, and a `/capture` waits for a frame
+without it.
+
+`400` without a single rendered 3D view: `--headless`, side-by-side stereo, a 2D game,
+a capture run and the headset.
 
 ### `POST /preview` — the extrapolation (protocol v39)
 

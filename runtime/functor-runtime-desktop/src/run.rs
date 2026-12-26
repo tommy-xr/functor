@@ -1835,6 +1835,13 @@ fn service_debug_request(
                 "no picture to resize; run with --hidden instead of --headless".to_string(),
             ));
         }
+        // The windowed loop answers this itself (it draws the visitor).
+        debug_server::DebugRequest::Visitor(_, resp) => {
+            let _ = resp.send(Err(
+                "no rendered view for a visitor to stand in; run with --hidden instead of --headless"
+                    .to_string(),
+            ));
+        }
         // The windowed loop answers this itself (it draws the preview).
         debug_server::DebugRequest::Preview(_, resp) => {
             let _ = resp.send(Err(
@@ -2895,6 +2902,11 @@ Escape releases while captured"
             functor_runtime_common::debug_protocol::PickPoint,
             std::sync::mpsc::Sender<Result<functor_runtime_common::debug_protocol::Pick, String>>,
         )> = Vec::new();
+        // `POST /visitor`: the agent's character, drawn over the game.
+        let mut visitor = functor_runtime_common::visitor::Visitor::default();
+        let mut visitor_stepped = Instant::now();
+        // A `/capture` waits for a frame drawn without the visitor.
+        let mut without_visitor = false;
         // Whether the producer was last told it is watched (`set_watched`):
         // always in a visible window or a capture run, else while streamed.
         let always_watched = !args.hidden || args.capture_frame.is_some();
@@ -4417,6 +4429,26 @@ Escape again to quit"
                     functor_runtime_common::debug_protocol::Pick { frame, hit, source }
                 }));
             }
+            // After the picks, which read this frame's depth.
+            let visitor_dt = visitor_stepped.elapsed().as_secs_f32();
+            visitor_stepped = Instant::now();
+            let mut visitor_drawn = false;
+            let hide_visitor = std::mem::take(&mut without_visitor);
+            if !hide_visitor && !frame.is_pure_2d() {
+                if let Some(over) = visitor.frame(&view_camera, visitor_dt) {
+                    functor_runtime_common::render_over(
+                        &gl,
+                        shader_version,
+                        asset_cache.clone(),
+                        &scene_context,
+                        over,
+                        &view_camera,
+                        frame_time.clone(),
+                        viewport,
+                    );
+                    visitor_drawn = true;
+                }
+            }
             if !args.stereo_sbs && !debug_lines.is_empty() {
                 functor_runtime_common::render_debug_lines(
                     &gl,
@@ -4871,14 +4903,18 @@ Escape again to quit"
             let overlay_shown = scrubber_visible
                 || snapshot.webview_html.is_some()
                 || snapshot.ui.has_widgets();
-            // Whether `/stream` has this frame.
-            let mut streamed = false;
+            // Whether `/stream` has this frame, or is not to: a client would
+            // see the visitor blink.
+            let mut streamed = hide_visitor;
             // When this frame began waiting below.
             let mut waited_from: Option<Instant> = None;
             // The sources no request signals are polled at least this often,
             // however many requests arrive.
             const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(50);
-            let mut next_poll = Instant::now() + IDLE_POLL;
+            // A visitor moves though the game is paused.
+            let visitor_here = visitor.is_here() && !frame.is_pure_2d();
+            let idle_poll = if visitor_here { std::time::Duration::from_millis(33) } else { IDLE_POLL };
+            let mut next_poll = Instant::now() + idle_poll;
             loop {
                 if let Some(rx) = &debug_requests {
                     while let Some(req) = woken.take().or_else(|| rx.try_recv().ok()) {
@@ -4966,6 +5002,27 @@ Escape again to quit"
                                 extrapolate_on = command.extrapolate;
                                 let on = if extrapolate_on { "on" } else { "off" };
                                 let _ = resp.send(Ok(format!("extrapolate {on}")));
+                                break;
+                            }
+                            // `POST /visitor`: `/capture` never has it, so
+                            // one that finds it here waits for the next frame.
+                            debug_server::DebugRequest::Visitor(command, resp) => {
+                                let refused = if args.stereo_sbs || args.composite_demo != CompositeDemoArg::Off {
+                                    Err("no single rendered view for a visitor to stand in".to_string())
+                                } else if frame.is_pure_2d() {
+                                    Err("a 2D game has no place for a visitor to stand".to_string())
+                                } else if args.capture_frame.is_some() {
+                                    Err("a capture run has no visitor".to_string())
+                                } else {
+                                    visitor.command(command, &view_camera)
+                                };
+                                let _ = resp.send(refused.map(|()| "ok".to_string()));
+                                continue;
+                            }
+                            debug_server::DebugRequest::Capture(resp) if visitor_drawn => {
+                                woken = Some(debug_server::DebugRequest::Capture(resp));
+                                without_visitor = true;
+                                picture_request = true;
                                 break;
                             }
                             debug_server::DebugRequest::Mirror(resp) => {
@@ -5163,7 +5220,7 @@ Escape again to quit"
                             continue;
                         }
                     }
-                    next_poll = Instant::now() + IDLE_POLL;
+                    next_poll = Instant::now() + idle_poll;
                     sim.post(move |g| g.check_hot_reload(time));
                     // Window events and asset files every 250 ms: AppKit's
                     // event poll is most of an idle poll's cost.
@@ -5180,6 +5237,7 @@ Escape again to quit"
                     // A changed picture renders first; a request that woke
                     // the wait is then answered on the next frame.
                     if assets_changed
+                        || visitor_here
                         || window.should_close()
                         || deliver_net_ws(&mut sim, &net_rx, &ws_rx)
                         || deliver_audio_finished(&mut sim, &audio_rx)
