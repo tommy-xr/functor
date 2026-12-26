@@ -381,8 +381,12 @@ let fingers = (was: Model, touch: Input.touch, size: float, tall: float): Model 
             })
         }
       | Option.None =>
-        let swiped = t.moved || (touch.released |> List.any((p) => p.id == t.id && Math.abs(p.x - t.x) > size * 0.03)) in
-        { m with thumb: Option.None, asked: if t.held < 0.2 && not swiped then 0.0 else m.asked })
+        // It can lift somewhere else than it was last seen.
+        let ended = (test: (Input.touchPoint) => bool): bool => touch.released |> List.any((p) => p.id == t.id && test(p)) in
+        let swiped = t.moved || ended((p) => Math.abs(p.x - t.x) > size * 0.03) in
+        let flicked = ended((p) => t.y - p.y > tall * 0.06) in
+        let other = first != Option.None in
+        { m with thumb: Option.None, asked: if flicked || other || t.held < 0.2 && not swiped then 0.0 else m.asked })
     | Option.None =>
       match first with
       | Option.None => m
@@ -676,12 +680,15 @@ expect (
   let jumped = sampledInput(moved, see([at(60.0), other], [other], false)) in
   let tapped = sampledInput(down, see([], [], false)) in
   let swiped = sampledInput(moved, see([], [], false)) in
+  let flicked = sampledInput({ down with thumb: down.thumb |> Option.map((t: Thumb) => { t with held: 1.0 }) },
+    { still with touch: Option.Some({ touches: [], pressed: [], released: [{ id: 1.0, x: 50.0, y: 50.0 }] }) }) in
+  let handed = sampledInput({ down with thumb: down.thumb |> Option.map((t: Thumb) => { t with held: 1.0 }) }, see([other], [other], false)) in
   let flung = sampledInput(down, { still with touch: Option.Some({ touches: [], pressed: [], released: [at(60.0)] }) }) in
   // The finger that starts a ride goes on to steer it.
   let again = sampledInput(sampledInput(init, see([at(50.0)], [at(50.0)], false)), see([at(60.0)], [], false)) in
   let left = sampledInput({ moved with thumb: Option.None }, see([], [], true)) in
   down.steer == To(0.0) && down.asked > 1.0
     && (match moved.steer with | To(x) => x > 0.2 && x < wide / 2.0 | _ => false)
-    && jumped.asked == 0.0 && left.asked > 1.0 && tapped.asked == 0.0 && swiped.asked > 1.0 && flung.asked > 1.0
+    && jumped.asked == 0.0 && left.asked > 1.0 && tapped.asked == 0.0 && swiped.asked > 1.0 && flung.asked > 1.0 && flicked.asked == 0.0 && handed.asked == 0.0
     && again.phase == Riding && again.steer == moved.steer
 )
