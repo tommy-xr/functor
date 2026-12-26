@@ -510,6 +510,22 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    id: "run-and-gun",
+    label: "Run and gun",
+    shelf: "Games",
+    hint: "Aim the F's arm and shoot",
+    source: "examples/run-and-gun/game.fun",
+    // Aimed with the pointer, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Run and gun",
+      blurb:
+        "The F's little arm points where it shoots. The level is three lines of letters: type a turret in, or draw yourself a bridge, while you play.",
+      controls: "A/D run, W jumps, S drops, the mouse aims and shoots",
+      order: 17,
+    },
+  },
+  {
     id: "tetris",
     label: "Tetris",
     shelf: "Games",
