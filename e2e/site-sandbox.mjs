@@ -1385,7 +1385,8 @@ const playerFrame = (page) => {
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }
   );
-  check("sandbox loads the default example to live", true);
+  const opened = await page.$eval("#example-picker", (button) => button.value);
+  check("sandbox loads the default example to live", opened === "flappy", opened);
 
   // Live edit → unmistakable green sphere.
   await page.evaluate((s) => window.__sandbox.setSource(s), GREEN);
@@ -2467,7 +2468,7 @@ for (const example of [...examples, ...unlisted]) {
   const TYPE_ERROR = `${GREEN}let oops = (x: float) => x + "type error"\n`;
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }
@@ -2659,7 +2660,7 @@ for (const example of [...examples, ...unlisted]) {
 // traces (`Debug.log`, forwarded from the player iframe) plus reload results.
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }
@@ -2751,7 +2752,7 @@ for (const example of [...examples, ...unlisted]) {
 // draw), and any edit clears the overlay instantly (hash gate).
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }
@@ -2964,7 +2965,7 @@ let draw = (model, tts: float) =>
 // throughout.
 {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(
     () => window.__sandbox && window.__sandbox.status().state === "live",
     { timeout: 30000 }

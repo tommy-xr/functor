@@ -133,7 +133,6 @@ export const EXAMPLES: Example[] = [
   {
     id: "hero",
     label: "Neon grid",
-    shelf: "Places",
     hint: "A pulsing sun over a field of cubes",
     source: "site/examples/hero.fun",
   },
@@ -631,20 +630,12 @@ export const EXAMPLES: Example[] = [
   {
     id: "synthwave",
     label: "Synthwave",
-    shelf: "Places",
     hint: "An endless neon road",
     source: "examples/synthwave/game.fun",
     assets: [
       { source: "examples/synthwave/grid-neon.png", output: "grid-neon.png" },
       { source: "examples/synthwave/sky.png", output: "sky.png" },
     ],
-    gallery: {
-      title: "Synthwave",
-      blurb:
-        "A neon wireframe landscape rolling under a low sun — the whole scene is a pure function of time, with no model at all.",
-      controls: "Nothing to press: it draws itself from the clock",
-      order: 9,
-    },
   },
   // --- Runtime showcases -------------------------------------------------
   // Single-file, and every model is an absolute Babylon CDN URL — the wasm
