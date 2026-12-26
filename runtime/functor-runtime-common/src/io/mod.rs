@@ -395,13 +395,14 @@ mod remote {
     }
 
     fn cache_dir() -> Option<PathBuf> {
+        // First: a device's is its own, so eviction may tidy it.
+        if let Some((dir, _)) = DEVICE.get() {
+            return Some(dir.clone());
+        }
         if let Ok(dir) = std::env::var("FUNCTOR_ASSET_CACHE") {
             if !dir.is_empty() {
                 return Some(PathBuf::from(dir));
             }
-        }
-        if let Some((dir, _)) = DEVICE.get() {
-            return Some(dir.clone());
         }
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))

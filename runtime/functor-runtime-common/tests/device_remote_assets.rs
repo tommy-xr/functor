@@ -2,7 +2,7 @@
 //! cache and background decoding, polled once a frame. Host-run, no GPU.
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 mod glb;
 use glb::minimal_glb;
 
+use functor_runtime_common::asset::preload::{PreloadCommand, PreloadKind};
 use functor_runtime_common::asset::{build_pipeline, pipelines::ModelPipeline, AssetCache, AssetPollState};
 use functor_runtime_common::io::install_device_remote_assets;
+use functor_runtime_common::SceneContext;
 
 /// The cache directory, for one test at a time. Installed once: it and the
 /// fetcher are process-global.
@@ -61,16 +63,13 @@ impl App {
             }
         }
     }
+}
 
-    /// What the shell does as a project load lands. Nothing left counts as loading.
-    fn project_loaded(&self) {
-        for path in self.assets.forget_unloaded_remote() {
-            self.models.evict(&path);
-        }
-        assert!(self.assets.settled_revision().is_some());
-        let progress = self.assets.progress();
-        assert_eq!((progress.loaded, progress.failed.len()), (progress.total, 0));
-    }
+/// A 200 response with the glb.
+fn answer(stream: &mut TcpStream) {
+    let glb = minimal_glb();
+    let _ = write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", glb.len());
+    let _ = stream.write_all(&glb);
 }
 
 #[test]
@@ -94,9 +93,7 @@ fn a_url_model_downloads_once_then_loads_offline() {
                     continue;
                 }
                 let _ = stream.read(&mut [0; 4096]);
-                let glb = minimal_glb();
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", glb.len());
-                let _ = stream.write_all(&glb);
+                answer(&mut stream);
             }
         }
     });
@@ -112,41 +109,101 @@ fn a_url_model_downloads_once_then_loads_offline() {
     assert_eq!(requests.load(Ordering::SeqCst), 1);
 
     // Never downloaded: fails (the fallback draws) and leaves nothing behind.
-    let other = format!("{url}/b.glb");
-    assert!(app.load(&other).is_err());
+    assert!(app.load(&format!("{url}/b.glb")).is_err());
     assert_eq!(kept(), 1);
+}
 
-    // A project load drops it, and another caught mid-download; the asset that
-    // did load stays.
-    let started = app.assets.load_asset_with_pipeline(app.models.clone(), &format!("{url}/c.glb"));
-    assert!(matches!(started.poll_state(), AssetPollState::Loading));
-    drop(started);
-    app.project_loaded();
-    assert_eq!(app.assets.progress().loaded, 1);
+/// A game replaced while a URL asset it preloads is still downloading. The
+/// download's end must not count toward the next game's loading, which asks for
+/// the same URL and gets a fresh try.
+#[test]
+fn a_project_load_drops_what_the_last_game_was_downloading() {
+    let (_alone, _) = device();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/preload.glb", listener.local_addr().unwrap());
+    let (assets, scene) = (Arc::new(AssetCache::new().decode_in_background()), SceneContext::new());
+    let preload = |token| PreloadCommand { kind: PreloadKind::Model, locator: url.clone(), token: Some(token) };
+    let counts = || {
+        let progress = assets.progress();
+        (progress.loaded, progress.failed.len(), progress.total)
+    };
+    // Drive frames until one settles a preload.
+    let settle = || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let settled = scene.drive_preloads(&assets, vec![]);
+            if !settled.is_empty() {
+                return settled;
+            }
+            assert!(Instant::now() < deadline, "the preload did not settle");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // Drive frames until the server gets a request, which it doesn't answer.
+    let request = || {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            assert!(scene.drive_preloads(&assets, vec![]).is_empty());
+            if let Ok((stream, _)) = listener.accept() {
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            assert!(Instant::now() < deadline, "no request");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
 
-    // Online again, it loads.
-    online.store(true, Ordering::SeqCst);
-    assert_eq!(app.load(&other), Ok(0));
-    assert_eq!(kept(), 2);
+    scene.drive_preloads(&assets, vec![preload(1)]);
+    let mut first = request();
+    assert_eq!(counts(), (0, 0, 1));
+    scene.forget_unloaded_remote(&assets);
+    assert_eq!(counts(), (0, 0, 0));
+    // Its download ends: the connection closes unanswered.
+    first.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    first.read_to_end(&mut Vec::new()).unwrap();
+
+    // The next game's own try fails (the server hangs up), then a later one loads.
+    scene.drive_preloads(&assets, vec![preload(2)]);
+    drop(request());
+    assert_eq!(settle(), [2]);
+    assert_eq!(counts(), (0, 1, 1));
+    scene.forget_unloaded_remote(&assets);
+    assert_eq!(counts(), (0, 0, 0));
+    scene.drive_preloads(&assets, vec![preload(3)]);
+    let mut third = request();
+    let _ = third.read(&mut [0; 4096]);
+    answer(&mut third);
+    assert_eq!(settle(), [3]);
+    assert_eq!(counts(), (1, 0, 1));
+    // What loaded stays.
+    scene.forget_unloaded_remote(&assets);
+    assert_eq!(counts(), (1, 0, 1));
 }
 
 /// Slow storage doesn't hold up the frame: a cached entry replaced by a pipe
 /// can't be read until this test writes to it, which it does after the poll.
+/// The download before that evicts the oldest entry of a full cache.
 #[cfg(unix)]
 #[test]
-fn a_cached_model_is_read_off_the_polling_thread() {
+fn a_full_cache_evicts_and_reads_off_the_polling_thread() {
     let (_alone, dir) = device();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/slow.glb", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let _ = stream.read(&mut [0; 4096]);
-        let glb = minimal_glb();
-        let _ = write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", glb.len());
-        let _ = stream.write_all(&glb);
+        answer(&mut stream);
     });
+    // Another old download fills the cache's whole 1 GiB (sparse): it makes way.
+    let old = dir.join("remote-assets").join("0".repeat(64));
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(&old).unwrap();
+    file.set_len(1 << 30).unwrap();
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
     let before = entries(dir);
     assert_eq!(App::launch().load(&url), Ok(0));
+    assert!(!old.exists());
     let entry = entries(dir).into_iter().find(|path| !before.contains(path)).unwrap();
     std::fs::remove_file(&entry).unwrap();
     assert!(std::process::Command::new("mkfifo").arg(&entry).status().unwrap().success());

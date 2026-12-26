@@ -882,6 +882,16 @@ impl SceneContext {
             .retain(|maps, _| !maps.split('\n').any(|map| map == path));
     }
 
+    /// Drop the URL assets that haven't loaded, with their handles and
+    /// preloads, when a new game replaces the one that asked for them (see
+    /// [`AssetCache::forget_unloaded_remote`]).
+    pub fn forget_unloaded_remote(&self, asset_cache: &AssetCache) {
+        for path in asset_cache.forget_unloaded_remote() {
+            self.evict_asset(&path);
+            self.preloads.borrow_mut().retain(|preload| preload.locator != path);
+        }
+    }
+
     /// Free what superseded `?v=` URL versions hold (see
     /// [`AssetCache::sweep_superseded`]): their GPU objects, then every
     /// cached decode. Runs before the view draws, so nothing drawn this frame

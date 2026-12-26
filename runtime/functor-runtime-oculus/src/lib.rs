@@ -1089,9 +1089,7 @@ fn launch(
             Start::Load => {
                 clock.restart();
                 // Now, not at the request: the old game draws until here.
-                for path in asset_cache.forget_unloaded_remote() {
-                    scene_context.evict_asset(&path);
-                }
+                scene_context.forget_unloaded_remote(asset_cache);
             }
             Start::Reset => clock.reset(),
         }

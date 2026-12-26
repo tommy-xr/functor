@@ -13,16 +13,20 @@ const DEVICE_MAX_BYTES: usize = 256 << 20;
 /// Install the remote-asset fetcher: URL asset paths (`Scene.model` /
 /// `Texture.file` on an http(s) locator) download through `client` on
 /// `runtime`'s tasks, landing in the asset system's channel-backed future.
-/// A body over `max_bytes` fails.
+/// A body over `max_bytes` fails. A load dropped meanwhile ends its download.
 pub fn install_remote_asset_fetcher(
     runtime: tokio::runtime::Handle,
     client: reqwest::Client,
     max_bytes: usize,
 ) {
-    super::set_remote_fetcher(move |url, tx| {
+    super::set_remote_fetcher(move |url, mut tx| {
         let client = client.clone();
         runtime.spawn(async move {
-            let _ = tx.send(fetch_asset_bytes(&client, &url, max_bytes).await);
+            let result = tokio::select! {
+                result = fetch_asset_bytes(&client, &url, max_bytes) => result,
+                () = tx.cancellation() => return,
+            };
+            let _ = tx.send(result);
         });
     });
 }
