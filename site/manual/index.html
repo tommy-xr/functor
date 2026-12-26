@@ -769,11 +769,12 @@ type Wire =
             codec to maintain for the shared <code>Wire</code> type.
           </p>
           <p>
-            In the sandbox every pane boots on the embedder transport. Its
+            In the sandbox, samples and shared links run on the embedder transport. Their
             <code>Sub.connect</code>, <code>Sub.listen</code>, and
             <code>Effect.sendMsg</code> commands go to the host page, which matches the listener,
             assigns connection ids, and routes events back into the panes. No browser socket or
-            separate server process is involved; the page is the network.
+            separate server process is involved; the page is the network. &ldquo;My game&rdquo;,
+            your own saved game, opens real connections instead.
           </p>
 
           <h3>The sandbox is the instrument</h3>
