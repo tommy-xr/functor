@@ -52,6 +52,14 @@ fn a_failure_replays_until_it_is_fixed() {
     assert_eq!(text.matches("tap Space").count(), 3, "{text}");
     assert!(!text.contains("GIF") && !text.contains(".gif"), "a replay draws nothing: {text}");
 
+    // The same game, but another step than the replay names, isn't drawn.
+    let kept = std::fs::read_to_string(dir.path().join("kept.json")).unwrap();
+    let mut other: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    other["step"] = (other["step"].as_u64().unwrap() + 1).into();
+    std::fs::write(dir.path().join("other.json"), other.to_string()).unwrap();
+    let (passed, text) = test_play(dir.path(), &["--replay", "other.json", "--gif", "late"]);
+    assert!(!passed && text.contains("the game changed after it failed"), "{text}");
+
     // An edit that only puts the failure off, past the step it was found in.
     let later = GAME
         .replace("tts) => m\nlet draw", "tts) => if m >= 3.0 then m + 1.0 else m\nlet draw")

@@ -40,8 +40,8 @@ pub fn execute(
     let game = Game::load(sources, project.entry_role()).map_err(Error::other)?;
     if let (Some(gif), Some(Replay { game: seed, acts, fingerprint, step, failure, .. })) = (gif, &replay) {
         let picture = play_test::picture(&game, *seed, acts).map_err(Error::other)?;
-        // An edit since, to code or to a file it reads, would show another
-        // game than the one that failed.
+        // Not the game that failed if its code was edited since, or a data
+        // file that changes the failure. (An edited image isn't noticed.)
         let picture = picture
             .filter(|picture| (game.fingerprint, picture.step, &picture.message) == (*fingerprint, *step, failure))
             .ok_or_else(|| Error::other("the game changed after it failed"))?;
