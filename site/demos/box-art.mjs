@@ -65,11 +65,10 @@ const CAPTURE = { width: 640, height: 400 };
 // so a shorter palette is invisible on the card and roughly halves the bytes a
 // full 256-color one spends on dither noise.
 // A card renders the GIF at 320 CSS px, so that is its default width. The LIT 3D
-// scenes (shooting-range's muzzle flash, synthwave's scrolling grid, code-garden's
-// moving daylight) change every pixel of every frame, which defeats GIF's
-// inter-frame coding entirely — they override the encode down a notch to stay
-// inside the budget, paying a little softness while animating (their POSTER is
-// still full-size).
+// scenes (shooting-range's muzzle flash, synthwave's scrolling grid) change every
+// pixel of every frame, which defeats GIF's inter-frame coding entirely — they
+// override the encode down a notch to stay inside the budget, paying a little
+// softness while animating (their POSTER is still full-size).
 const GIF = { width: 320, height: 200, colors: 96 };
 const SCRIPT_DT = 1 / 60;
 const BUDGET_BYTES = 250 * 1024;
@@ -78,11 +77,10 @@ const BUDGET_BYTES = 250 * 1024;
  * The GIF's framerate: the rate the frames were SAMPLED at, so the card plays at
  * the speed the game ran. Native is exact — every `step` sim frames of `SCRIPT_DT`.
  * The web backend passes its MEASURED rate, because a beat costs `everyMs` plus a
- * screenshot, so `1000/everyMs` would play the card fast. A recipe may pin `fps`
- * to play back deliberately off-speed (code-garden is a timelapse).
+ * screenshot, so `1000/everyMs` would play the card fast.
  */
 const fpsOf = (spec, measured) =>
-  FPS_OVERRIDE ?? spec.fps ?? Math.round(measured ?? 1 / (spec.step * SCRIPT_DT));
+  FPS_OVERRIDE ?? Math.round(measured ?? 1 / (spec.step * SCRIPT_DT));
 
 /**
  * Per-game capture recipes. Native entries name a committed input script in the
@@ -121,13 +119,10 @@ const RECIPES = {
     backend: "native", dir: "examples/shooting-range", script: "boxart.script",
     from: 60, step: 6, frames: 20, gif: { width: 256, height: 160, colors: 64 },
   },
-  // The garden's own no-input script (its state accrues in the model, so time
-  // is the only drive it needs). Dawn onwards, when the plants are grown.
+  // The garden's own no-input script: from seeds to flowers.
   "code-garden": {
-    // Deliberately a TIMELAPSE: 15 sim frames per shot played back at 12 fps runs
-    // the day about 3× real time, which is what makes the light move on a card.
     backend: "native", dir: "examples/code-garden", script: "idle.script",
-    from: 1400, step: 15, frames: 20, fps: 12, gif: { width: 256, height: 160, colors: 64 },
+    from: 30, step: 12, frames: 36,
   },
   // No model at all — a pure function of time, so the script is empty too.
   synthwave: {
