@@ -11,8 +11,9 @@ import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   FUNCTOR,
-  openView,
   ROOT,
+  gameHome,
+  openView,
   reopen,
   requireBuilt,
   shot,
@@ -67,7 +68,7 @@ async function setUp(browser, width, height, fakeAgent = FIXTURE) {
   const errors = watchErrors(page);
   const external = watchExternal(page);
   await page.goto(server.url);
-  await openView(page, "Explorer");
+  await openView(page, "Files");
   const dock = page.locator(".chat");
   const input = dock.getByLabel("Message the agent");
   await expect(input).toBeEnabled();
@@ -134,6 +135,13 @@ async function walkthrough(browser, width, height) {
     await expect(card.locator(".walk-count")).toHaveText("Step 3 of 3");
     await expect(page.locator(".pane-box.pane-focused [role=tab][aria-selected=true]")).toHaveText("Game");
     await expect(next).toBeDisabled();
+    // The bar about the views is clear of the game's own controls.
+    const transport = page.getByRole("group", { name: "Transport" });
+    if (await transport.isVisible()) {
+      const [bar, controls] = [await page.getByTestId("agent-bar").boundingBox(), await transport.boundingBox()];
+      expect(bar.y + bar.height <= controls.y || bar.y >= controls.y + controls.height, "the bar clears the transport").toBe(true);
+      await shot(page, `agent-bar-game-${width}`);
+    } else console.log(`SKIPPED (${width}): the bar beside a transport, needs FUNCTOR_BIN`);
     await frame(6);
     await prev.click();
     await expect(card.locator(".walk-count")).toHaveText("Step 2 of 3");
@@ -206,6 +214,11 @@ async function readingPlace(browser) {
     await expect(page.getByTestId("code-mark")).toHaveAttribute("data-lines", "2-3");
     expect(await scroller.evaluate((el) => el.scrollTop)).toBe(300);
     expect(await tab.evaluate((el) => document.activeElement === el)).toBe(true);
+    // Kept: the bar goes, the views stay.
+    const kept = await tabs(page);
+    await page.getByRole("button", { name: "Keep these views" }).click();
+    await expect(page.getByTestId("agent-bar")).toHaveCount(0);
+    expect(await tabs(page)).toEqual(kept);
     expect(errors, "console errors (reading)").toEqual([]);
     console.log("ok: agent views keep the reader's place");
   } finally {
@@ -218,7 +231,7 @@ async function readingPlace(browser) {
 async function settingOff(browser) {
   const { server, page, app, errors, input, log } = await setUp(browser, 1440, 900);
   try {
-    await page.getByRole("button", { name: "Open a view here" }).click();
+    await gameHome(page).click();
     await page.getByRole("menuitemcheckbox", { name: "Let the agent arrange views" }).click();
     await expect.poll(() => app.state?.layouts["examples/counter"].agent.arranges).toBe(false);
     await input.fill(ASK);
@@ -226,7 +239,7 @@ async function settingOff(browser) {
     const card = log.getByTestId("walkthrough");
     await expect(card).toBeVisible({ timeout: 15_000 });
     await expect(log.getByTestId("result")).toHaveText(["Done"], { timeout: 15_000 });
-    expect(await tabs(page)).toEqual([["Game"]]);
+    await expect(gameHome(page)).toBeVisible();
     await expect(card.locator(".walk-count")).toHaveText("3 steps");
     await expect(card.getByRole("button", { name: "Start" })).toBeEnabled();
     await expect(page.getByTestId("agent-bar")).toHaveCount(0);

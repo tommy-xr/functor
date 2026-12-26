@@ -1,7 +1,6 @@
 // Sharing, minus the codec: the size guard, the URL bookkeeping, the clipboard,
 // the one honest warning about what a link cannot carry — and the little
-// controller that drives all of it, so the sandbox and the IDE share one Share
-// button behaviour instead of two copies of it.
+// controller that drives all of it, for the sandbox's Share button.
 //
 // WHAT TRAVELS. A `#code=` link carries `.fun` SOURCES and nothing else, so what
 // happens to a file locator on the other side depends on the locator, not on the
@@ -14,7 +13,7 @@
 //     root — `grid-neon.png`, `ship.glb`, `heightmap.png` — so a shared example
 //     keeps its assets whether or not its sources were edited;
 //   • a relative locator naming a file the site does NOT serve is the one case
-//     that breaks: a path someone typed into the IDE, or an example asset
+//     that breaks: a path someone typed into their own game, or an example asset
 //     renamed in the editor. The bytes exist nowhere the link can reach.
 //
 // So the warning is NOT "this project has local assets" — that would cry wolf on
@@ -72,7 +71,7 @@ export const copyLink = async (url: string): Promise<boolean> => {
 // --- the locators a link cannot carry ----------------------------------------
 
 /** How many distinct locators a page will probe. See `unservedAssets`. */
-const MAX_PROBES = 32;
+export const MAX_PROBES = 32;
 
 /**
  * The project's relative locators that this site does not serve — the assets a
@@ -110,7 +109,21 @@ export const assetWarning = (missing: string[]): string => {
   );
 };
 
-// --- the control both pages mount --------------------------------------------
+/**
+ * Opening another link in this tab only changes the hash, which loads nothing by
+ * itself. Reload, so the link opens as it would in a new tab.
+ */
+export const reloadOnNewLink = () => {
+  const carried = (url: string) => {
+    const hash = new URLSearchParams(new URL(url).hash.slice(1));
+    return hash.get("code") ?? hash.get("src");
+  };
+  window.addEventListener("hashchange", (event) => {
+    if (carried(event.oldURL) !== carried(event.newURL)) window.location.reload();
+  });
+};
+
+// --- the control the page mounts --------------------------------------------
 
 /** How long the button holds its confirmation before calming down. */
 const FLASH_MS = 2600;
@@ -123,6 +136,9 @@ export interface ShareController {
    * every LOAD, so the strip describes what is open rather than what used to be.
    */
   checkAssets: () => void;
+  /** What was open is being replaced: a link still being made is not its link. */
+  abandon: () => void;
+  refuse: (detail: string) => void;
 }
 
 export interface ShareControllerOptions {
@@ -174,22 +190,35 @@ export const createShareController = ({
     });
   };
 
+  /** Say on the button why there is no link. */
+  const refuse = (detail: string) => flashShare({ label: "✖ can't share", tone: "error", detail });
+
+  // The same for links: only the last one asked for reports back.
+  let link = 0;
+  const abandon = () => {
+    link += 1;
+  };
+
   const shareLink = async () => {
+    const token = ++link;
     let url: string;
     try {
       url = await shareHref(project(), href());
     } catch (error) {
+      if (token !== link) return;
       // Too large, or a project the codec refuses. The Output panel keeps the
       // reason after the button calms down.
       const message = error instanceof Error ? error.message : String(error);
       onOutput("error", message);
-      flashShare({ label: "✖ can't share", tone: "error", detail: message });
+      refuse(message);
       return;
     }
+    if (token !== link) return;
     // No navigation, and the other hash params survive — which is also what
     // makes the address bar a real fallback when the clipboard says no.
     window.history.replaceState(null, "", url);
     const copied = await copyLink(url);
+    if (token !== link) return;
     flashShare(
       copied
         ? { label: "✓ copied", tone: "ok", detail: url }
@@ -202,5 +231,5 @@ export const createShareController = ({
     checkAssets();
   };
 
-  return { shareLink, checkAssets };
+  return { shareLink, checkAssets, abandon, refuse };
 };

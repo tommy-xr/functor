@@ -136,6 +136,10 @@ name = "fog_sky"
 harness = false
 
 [[test]]
+name = "portal"
+harness = false
+
+[[test]]
 name = "blend_modes"
 harness = false
 

@@ -53,6 +53,8 @@ async function spoken(browser, width, height) {
     await expect(dock.getByTestId("spoken")).toHaveCount(0);
     await expect(dock.getByTestId("result")).toBeVisible();
 
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
     await stopServer(server);
     const file = taskFile(server.home);
     const saved = JSON.parse(readFileSync(file, "utf8"));
@@ -90,6 +92,8 @@ async function mic(browser, width, height) {
   const page = await browser.newPage({ viewport: { width, height } });
   // A tone for the microphone: headless Chromium's fake device never answers here.
   await page.addInitScript(() => {
+    // about:blank has none.
+    if (!navigator.mediaDevices) return;
     navigator.mediaDevices.getUserMedia = async () => {
       const context = new AudioContext();
       const tone = context.createOscillator();
@@ -107,7 +111,9 @@ async function mic(browser, width, height) {
     await expect(dock.getByLabel("Message the agent")).toBeEnabled();
     // This build has no speech-to-text: no mic, rather than a dead one.
     await expect(speak).toHaveCount(0);
-    stopServer(server);
+    // Off the page first, so it does not try to reconnect to the stopped app.
+    await page.goto("about:blank");
+    await stopServer(server);
 
     process.env.FUNCTOR_APP_FAKE_TRANSCRIPT = HEARD;
     server = await startServer(0, { dir: PROJECT, fakeAgent: FAIL });

@@ -3,11 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::changes::FileDiff;
+use crate::compare::CompareCall;
 use crate::creation::{NewProjectRequest, Plan};
 use crate::devices::MicSetting;
 use crate::layout::LayoutOp;
 use crate::review::ReviewSetting;
-use crate::tasks::{Harness, Item, PointedAt, Scope};
+use crate::tasks::{Harness, Item, PointedAt, PointedCode, Scope};
 use crate::transport::{Mark, Transport, TransportCall};
 use crate::AppState;
 
@@ -26,6 +27,28 @@ pub enum ClientMsg {
     /// Check the `functor` the app runs again (Try again on its problem).
     CheckCli,
     StopSession,
+    /// Keep the moment the game shows, to start from again.
+    SaveScene,
+    /// Restart the game, replaying to scene `id`.
+    OpenScene {
+        id: String,
+    },
+    RenameScene {
+        id: String,
+        name: String,
+    },
+    DeleteScene {
+        id: String,
+    },
+    /// Play `task`'s change against the code before it (`AppState::compare`).
+    StartCompare {
+        task: u64,
+    },
+    StopCompare,
+    /// Done to both of the compared games; dropped without them. Not answered.
+    Compare {
+        call: CompareCall,
+    },
     /// Forwarded to a running session; dropped otherwise. Not answered.
     Input {
         input: GameInput,
@@ -190,6 +213,11 @@ pub enum ClientMsg {
         task: u64,
         item: usize,
         step: usize,
+    },
+    /// Show the code of a spot pointed at in `project`, if that is still open.
+    ShowCode {
+        project: String,
+        code: PointedCode,
     },
     /// The user scrolled highlight `seq` (`AppState::highlight`) out of view.
     ClearHighlight {

@@ -1,4 +1,4 @@
-// Shared, opt-in editor keybindings for the sandbox and IDE editors.
+// Opt-in editor keybindings for the sandbox's editor.
 // Standard bindings remain the zero-download default. Selecting Vim loads the
 // adapter on demand, then installs it into the FIRST extension compartment so
 // its event handlers run ahead of basicSetup and the editors' other keymaps.

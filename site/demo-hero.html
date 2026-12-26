@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <title>functor — platformer demo</title>
+    <meta name="robots" content="noindex" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=JetBrains+Mono:ital,wght@0,400;0,600;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <!-- An unlinked page: examples/platformer, live, with an excerpt of its code and a
+         recorded jump. scripts/capture-hero.mjs records the README GIF here, and
+         e2e/site-sandbox.mjs tests the time slider on it. -->
+    <main class="hero-demo">
+      <div class="hero-card">
+        <!-- The boot loader. Static markup on purpose: it paints on the first
+             frame, long before the editor bundle and the wasm runtime arrive.
+             src/hero.ts dismisses it (`.is-done`); the rest is styles.css. -->
+        <div class="fn-boot" data-fn-boot>
+          <svg class="fn-boot-defs" aria-hidden="true">
+            <symbol id="fn-boot-mark" viewBox="366 163 385 690">
+              <path d="M382 341 545 179H735L615 300H548L382 466Z" />
+              <path d="M382 493 497 380V748L382 837Z" />
+              <path d="M518 426H693L597 522H518Z" />
+            </symbol>
+          </svg>
+          <div class="fn-boot-word" aria-hidden="true">FUNCTOR</div>
+          <div class="fn-boot-stage" aria-hidden="true">
+            <div class="fn-boot-spin">
+          <span class="fn-boot-slice" style="--i:0"><svg><use href="#fn-boot-mark" /></svg></span>
+          <span class="fn-boot-slice" style="--i:1"><svg><use href="#fn-boot-mark" /></svg></span>
+          <span class="fn-boot-slice" style="--i:2"><svg><use href="#fn-boot-mark" /></svg></span>
+          <span class="fn-boot-slice" style="--i:3"><svg><use href="#fn-boot-mark" /></svg></span>
+          <span class="fn-boot-slice" style="--i:4"><svg><use href="#fn-boot-mark" /></svg></span>
+          <span class="fn-boot-slice" style="--i:5"><svg><use href="#fn-boot-mark" /></svg></span>
+          <span class="fn-boot-slice" style="--i:6"><svg><use href="#fn-boot-mark" /></svg></span>
+          <span class="fn-boot-slice" style="--i:7"><svg><use href="#fn-boot-mark" /></svg></span>
+          <span class="fn-boot-slice" style="--i:8"><svg><use href="#fn-boot-mark" /></svg></span>
+            </div>
+          </div>
+          <p class="fn-boot-label" role="status">loading<span class="fn-boot-dots"></span></p>
+        </div>
+        <iframe
+          class="hero-scene"
+          src="player.html?game=examples%2Fplatformer.fun&amp;file=examples%2Fplatformer.fun&amp;file=examples%2Fassets.fun&amp;touch=passive"
+          title="live platformer with time-travel extrapolation rendered by functor"
+          allow="pointer-lock"
+        ></iframe>
+        <!-- The landing island mounts a real excerpt of the running game here. -->
+        <div
+          id="hero-editor"
+          class="hero-editor"
+          aria-label="Live excerpt from examples/platformer/game.fun"
+          hidden
+        >
+          <div class="hero-editor-heading">
+            <span class="hero-editor-label">
+              <span class="hero-status" data-hero-status></span>
+              Live excerpt
+            </span>
+            <a
+              class="hero-editor-source"
+              href="sandbox.html?example=platformer"
+              title="Open in the sandbox"
+              ><code>examples/platformer/game.fun</code></a
+            >
+          </div>
+          <div class="hero-editor-code" data-hero-editor></div>
+        </div>
+      </div>
+    </main>
+
+    <link rel="modulepreload" href="assets/hero-hero-app.js" />
+    <script type="module" src="assets/hero.js"></script>
+  </body>
+</html>

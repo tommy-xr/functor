@@ -442,7 +442,7 @@ functor -d . run native --entry server  # the same world, seen from the authorit
               <tr><td><code>physics</code></td><td><code>(model) => Physics.scene(…)</code></td><td>optional; declarative bodies, reconciled each frame</td></tr>
               <tr><td><code>ui</code></td><td><code>(model) => Ui.view</code></td><td>optional; a screen-space HUD drawn over the frame — see <a href="../docs/#api-ui"><code>Ui</code></a></td></tr>
               <tr><td><code>soundScape</code></td><td><code>(model) => AudioScene.create(…)</code></td><td>optional; declarative positional audio, reconciled like physics</td></tr>
-              <tr><td><code>invariant</code></td><td><code>(model) => bool</code></td><td>optional; a contract checked on every settled model — see <a href="#testing">Tests and contracts</a></td></tr>
+              <tr><td><code>invariant</code></td><td><code>(model) => bool</code> or <code>(before, after) => bool</code></td><td>optional; a contract checked on every settled model — see <a href="#testing">Tests and contracts</a></td></tr>
             </tbody>
           </table>
           <p>
@@ -452,7 +452,7 @@ functor -d . run native --entry server  # the same world, seen from the authorit
             capture). A program with no captured mouse hooks shows no capture control at all.
             Native capture starts on a non-UI click and <code>Escape</code> releases it, and a
             held button is swept released when the window loses focus.
-            Manifest-less site IDE and inline-sandbox sessions use
+            Your own game and shared links in the sandbox use
             <code>?mouseCapture=false</code> or <code>?cursor=visible</code> on the page URL.
           </p>
           <p>
@@ -629,9 +629,10 @@ let tick = (model, dt, tts) =&gt;
           <ul>
             <li>
               <strong>Loading is eager and whole-program.</strong> Every sibling
-              <code>.fun</code> loads, typechecks, and evaluates with the project, referenced or
+              <code>.fun</code> loads and typechecks with the project, referenced or
               not — so a broken scratch file beside your game fails the build. Keep scratch files
-              in their own directory.
+              in their own directory. A running game evaluates only the values its entry reaches,
+              so test fixtures cost it nothing.
             </li>
             <li>
               <strong>A file name must be an identifier.</strong> <code>my-notes.fun</code> is
@@ -768,11 +769,12 @@ type Wire =
             codec to maintain for the shared <code>Wire</code> type.
           </p>
           <p>
-            In the sandbox every pane boots on the embedder transport. Its
+            In the sandbox, samples and shared links run on the embedder transport. Their
             <code>Sub.connect</code>, <code>Sub.listen</code>, and
             <code>Effect.sendMsg</code> commands go to the host page, which matches the listener,
             assigns connection ids, and routes events back into the panes. No browser socket or
-            separate server process is involved; the page is the network.
+            separate server process is involved; the page is the network. &ldquo;My game&rdquo;,
+            your own saved game, opens real connections instead.
           </p>
 
           <h3>The sandbox is the instrument</h3>
@@ -1113,6 +1115,22 @@ expect forall (x in Gen.float(-5.0, 5.0),
                v in Gen.float(-10.0, 10.0),
                dt in Gen.float(0.0, 0.1)) =>
   invariant(step({ x: x, v: v }, dt))</pre>
+          <p>
+            Give the hook two parameters to state how the model may <em>change</em>.
+            <code>before</code> is the model the last step ended with and <code>after</code> is
+            the new one, so this score may never drop except when a finished game restarts:
+          </p>
+          <pre>let invariant = (before, after) =>
+  let restarted = before.phase == GameOver &amp;&amp; after.phase == Playing in
+  restarted || after.score >= before.score</pre>
+          <p>
+            During the first step, <code>before</code> is <code>init</code>. The rule must also
+            hold when nothing changes, so test it with <code>expect invariant(init, init)</code>.
+            A hot reload can change what the next step is compared with: the edited
+            <code>init</code> if no step has run yet, the recomputed model if you had scrubbed
+            back and the edit recomputed the timeline, or the model on screen if the timeline had to restart (it held a function or an
+            engine handle).
+          </p>
 
           <h3>Random play: <code>test --play</code></h3>
           <p>
@@ -1125,13 +1143,20 @@ expect forall (x in Gen.float(-5.0, 5.0),
   false: m.health &gt;= 0.0 (-5 &gt;= 0)
   input:
     step 1: tap Space
-    step 3: hold Left for 2 steps</pre>
+    step 3: hold Left for 2 steps
+  replay: functor -d 'my-game' test --play --replay '/tmp/…/game-3-x7Kq2a.json'</pre>
           <p>
             A step is 1/60 of a second. It plays 20 games of 30 seconds, the same ones every
             time; <code>--games 200</code> looks harder. Saves stay in memory and HTTP requests
             fail, so nothing outside the run changes. It draws only every tenth step, so it can miss
             a brief error in <code>draw</code>, and it doesn't send gamepad, touch or VR input
             yet, or click on-screen buttons.
+          </p>
+          <p>
+            The last line is a command that plays the same input again, and passes once that input no
+            longer fails. Then run <code>test --play</code> again: other input may reach the same
+            bug. On a machine with a display, it also writes a GIF of the two seconds before the
+            failure and prints its path.
           </p>
 
           <h3>Running tests</h3>

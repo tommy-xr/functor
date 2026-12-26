@@ -29,10 +29,9 @@
         invisible.
       -->
       <div class="sandbox-controls">
-        <label class="picker-label" for="example-picker">scene</label>
-        <select id="example-picker"></select>
+        <button id="example-picker" type="button">Loading</button>
         <button id="reset" type="button" title="Reload the example (resets the model)">
-          ↺ reset
+          ↺ <span>reset</span>
         </button>
         <button
           id="share"
@@ -42,6 +41,14 @@
         >
           ⧉ share
         </button>
+        <button
+          id="download"
+          aria-label="Download"
+          type="button"
+          title="Download the files as a .zip, to run with the Functor CLI"
+        >
+          ↓ <span>download</span>
+        </button>
         <div id="runtime-target"></div>
         <span id="status" class="status-pill" data-state="busy">◌ loading…</span>
       </div>
@@ -49,8 +56,8 @@
 
     <main class="sandbox-split">
       <!--
-        The FilePane island's host. Empty and hidden on purpose — unlike the
-        IDE's, this sidebar only appears once the loaded example proves it has
+        The FilePane island's host. Empty and hidden on purpose: this
+        sidebar only appears for the visitor's own game or an example with
         more than one .fun (src/sandbox.tsx unhides it), so a pre-JS skeleton
         would never be seen.
       -->
@@ -95,6 +102,12 @@
     </main>
 
     <div id="statusbar"></div>
+
+    <!-- Phones show the game or the code (styles.css "sandbox on a phone"). -->
+    <nav class="view-tabs" aria-label="View">
+      <button type="button" data-view="game" aria-pressed="true">Game</button>
+      <button type="button" data-view="code" aria-pressed="false">Code</button>
+    </nav>
 
     <!-- Splitting keeps the opt-in Vim adapter lazy. Preload the editor's
          static CodeMirror chunk so that split does not add a serial RTT. -->

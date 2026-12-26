@@ -40,6 +40,7 @@ const FRAGMENT_SHADER_SOURCE: &str = r#"
         uniform vec4 emissiveColor;
         uniform sampler2D texture1;
         uniform int useTexture;
+        uniform float mipBias;
         // Top-left-origin source pixels: x, y, width, height. Sampling from
         // texel centers keeps atlas neighbors out at both linear and nearest
         // filtering.
@@ -62,7 +63,7 @@ const FRAGMENT_SHADER_SOURCE: &str = r#"
                     );
                     uv = samplePixel / texturePixels;
                 }
-                c = texture(texture1, uv) * emissiveColor;
+                c = texture(texture1, uv, mipBias) * emissiveColor;
             } else {
                 c = emissiveColor;
             }
@@ -77,6 +78,7 @@ struct Uniforms {
     emissive_color_loc: UniformLocation,
     texture_loc: UniformLocation,
     use_texture_loc: UniformLocation,
+    mip_bias_loc: UniformLocation,
     source_pixels_loc: UniformLocation,
     use_source_pixels_loc: UniformLocation,
     fog: FogUniforms,
@@ -89,6 +91,7 @@ static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
 pub struct EmissiveMaterial {
     color: Vector4<f32>,
     use_texture: bool,
+    mip_bias: f32,
     source_pixels: Option<Vector4<f32>>,
 }
 
@@ -128,6 +131,7 @@ impl Material for EmissiveMaterial {
                     emissive_color_loc: shader.get_uniform_location(ctx.gl, "emissiveColor"),
                     texture_loc: shader.get_uniform_location(ctx.gl, "texture1"),
                     use_texture_loc: shader.get_uniform_location(ctx.gl, "useTexture"),
+                    mip_bias_loc: shader.get_uniform_location(ctx.gl, "mipBias"),
                     source_pixels_loc: shader.get_uniform_location(ctx.gl, "sourcePixels"),
                     use_source_pixels_loc: shader.get_uniform_location(ctx.gl, "useSourcePixels"),
                     fog: FogUniforms::get(&shader, ctx.gl),
@@ -168,6 +172,7 @@ impl Material for EmissiveMaterial {
                     &crate::color_space::srgb_to_linear_vec4(self.color),
                 );
                 p.set_uniform_1i(ctx.gl, &uniforms.use_texture_loc, self.use_texture as i32);
+                p.set_uniform_1f(ctx.gl, &uniforms.mip_bias_loc, self.mip_bias);
                 p.set_uniform_vec4(
                     ctx.gl,
                     &uniforms.source_pixels_loc,
@@ -190,11 +195,13 @@ impl Material for EmissiveMaterial {
 
 impl EmissiveMaterial {
     /// `use_texture` expects a texture already bound to unit 0 (the caller binds
-    /// it); the sampled texel is multiplied by `color` as a tint.
-    pub fn create(color: Vector4<f32>, use_texture: bool) -> Box<dyn Material> {
+    /// it); the sampled texel is multiplied by `color` as a tint. `mip_bias` is
+    /// added to its mip level.
+    pub fn create(color: Vector4<f32>, use_texture: bool, mip_bias: f32) -> Box<dyn Material> {
         Box::new(EmissiveMaterial {
             color,
             use_texture,
+            mip_bias,
             source_pixels: None,
         })
     }
@@ -208,6 +215,7 @@ impl EmissiveMaterial {
         Box::new(EmissiveMaterial {
             color,
             use_texture: true,
+            mip_bias: 0.0,
             source_pixels,
         })
     }

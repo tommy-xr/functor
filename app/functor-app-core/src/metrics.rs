@@ -189,6 +189,7 @@ mod tests {
             harness: Harness::Claude,
             model: Some("m".into()),
             session_id: None,
+            called_off: None,
             run: None,
             queued: None,
             baseline: None,

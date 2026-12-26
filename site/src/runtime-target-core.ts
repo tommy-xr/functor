@@ -1,9 +1,6 @@
-// The external-runtime link's CLIENT and CONTROLLER, split out of the DOM
-// component so a React view (`components/RuntimeTargetPanel.tsx`, rendered by
-// both the sandbox and the IDE) can render it. Every line of protocol and
-// state-machine behaviour below is carried over unchanged from the imperative
-// module it came from; only the writes that used to poke elements now publish a
-// snapshot for a view to render.
+// The external-runtime link's CLIENT and CONTROLLER, apart from its
+// view (`components/RuntimeTargetPanel.tsx`): it publishes a snapshot, which the
+// view renders.
 //
 // The in-page wasm preview stays independent: the first explicit push starts a
 // fresh model on the external runtime, then later edits hot-reload there with
@@ -48,7 +45,7 @@ export interface RuntimeDiscovery {
 export type RuntimeState = Omit<WireRuntimeState, "pending_steps" | "model_debug"> &
   Partial<Pick<WireRuntimeState, "pending_steps" | "model_debug">>;
 
-/** One project file as a caller may hand it over: a pair, or an IDE file. */
+/** One project file as a caller may hand it over: a pair, or a project file. */
 export type ProjectFileInput = [string, string] | ProjectFile;
 
 /** Asset bytes as a caller may hand them over, alongside their path. */
@@ -334,7 +331,7 @@ export interface RuntimeTargetSnapshot {
   captureUrl: string | null;
 }
 
-/** The state seam both editor pages expose to their e2e harness. */
+/** The state seam the sandbox exposes to its e2e harness. */
 export interface RuntimeTargetState {
   endpoint: string;
   connected: boolean;
@@ -355,7 +352,6 @@ export interface RuntimeTargetCore {
   push: () => void;
   capture: () => void;
   projectChanged: (options?: { fresh?: boolean }) => void;
-  restart: () => void;
   destroy: () => void;
   state: () => RuntimeTargetState;
 }
@@ -756,20 +752,12 @@ export function createRuntimeTargetCore({
     }
   };
 
-  const restart = () => {
-    if (!live) return;
-    projectRevision += 1;
-    freshRequiredRevision = projectRevision;
-    syncError = null;
-    queuePush({ immediate: true });
-  };
-
   if (!localEditorOrigin) {
     update({ pushDisabled: true });
     renderStatus(
       "off",
       "local only",
-      "For safety, Functor runtimes accept editor links only from a localhost-served IDE."
+      "For safety, Functor runtimes accept editor links only from a sandbox served on localhost."
     );
   }
 
@@ -792,7 +780,6 @@ export function createRuntimeTargetCore({
     push: () => queuePush({ immediate: true }),
     capture,
     projectChanged,
-    restart,
     destroy,
     state: () => ({
       endpoint: snapshot.endpoint,

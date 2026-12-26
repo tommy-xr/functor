@@ -261,9 +261,10 @@ export class FunctorClient {
     await this.http.postText("/time", { type: "set", tts: at });
   }
 
-  /** Advance the clock by one step (default ~one 60 Hz frame), then hold. */
-  async step(dts: number = DEFAULT_STEP_DT): Promise<void> {
-    await this.http.postText("/time", { type: "advance", dts });
+  /** Advance the clock by one step (default ~one 60 Hz frame), then hold —
+   * resolving once the step has run. */
+  step(dts: number = DEFAULT_STEP_DT): Promise<void> {
+    return this.stepFrames(1, dts);
   }
 
   /** Advance `n` steps, then hold — resolving once all `n` have actually run.
@@ -292,6 +293,11 @@ export class FunctorClient {
         description: `${n} queued clock steps to run`,
       },
     );
+  }
+
+  /** Show recorded `frame` and pause there; a step or resume plays on from it. */
+  async seek(frame: number): Promise<void> {
+    await this.http.postText("/seek", { frame });
   }
 
   /** Resume following the wall clock. */

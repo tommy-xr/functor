@@ -746,4 +746,5 @@ Module {
     expects: [],
     units: [],
     unit_ops: [],
+    roots: None,
 }

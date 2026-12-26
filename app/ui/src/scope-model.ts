@@ -11,26 +11,28 @@ export const SCOPE_WORDS: Record<Scope, { name: string; short: string; help: str
   user_and_project: {
     name: "Yours and the project's",
     short: "Setup",
-    help: "Your own instructions, skills, memory and settings, and the project's: as in your terminal.",
+    help: "Your instructions, skills, memory and permissions too, as in your terminal.",
   },
   project: {
     name: "The project's only",
     short: "Project only",
-    help:
-      "The project's own instructions, skills and settings, and your local settings for it " +
-      "(.claude/settings.local.json). Not your own instructions, skills, memory, MCP servers or plugins, " +
-      "nor the permission rules and hooks in your user settings, nor the project's extra MCP servers (.mcp.json).",
+    help: "Leaves out your own instructions, skills, memory, tools and permissions.",
   },
   isolated: {
     name: "Isolated",
     short: "Isolated",
-    help: "Only the app's opening instructions and tools: none of your setup or the project's. The fewest tokens a turn.",
+    help: "None of your setup or the project's, permissions included. The fewest tokens.",
   },
 };
 
 /** A task keeps its level: its conversation already holds the instructions it read. */
-export const KEPT_NOTE =
-  "A task keeps the level it started with: its conversation already holds the instructions it read, so a change mid-task would mix them.";
+export const KEPT_NOTE = "A task keeps the choice it started with. Start a new task to change it.";
+
+/** Exactly what the project's level holds and leaves out. */
+export const PROJECT_NOTE =
+  "“The project's only” reads the project's instructions, skills and settings, and your local settings for it " +
+  "(.claude/settings.local.json). Not your own instructions, skills, memory, MCP servers or plugins, " +
+  "nor the permission rules and hooks in your user settings, nor the project's extra MCP servers (.mcp.json).";
 
 /** The app's limits stay; the allow rules and hooks in a setting go with it. */
 export const LIMITS_NOTE =
