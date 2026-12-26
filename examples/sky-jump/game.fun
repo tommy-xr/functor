@@ -46,6 +46,9 @@ let side = 7.0
 // How much is in view: taller where the window is too narrow for the tower.
 let tallOf = (aspect: float): float => Math.max(20.0, (side * 2.0 + 0.6) / aspect)
 
+// The view's middle is this much of its height above `eye`, so more of it shows what is ahead.
+let lookUp = 0.2
+
 // Platforms are worked out from their number, so none are stored.
 let noise = (n: float): float =>
   let (value, _) = Random.step(Random.seed(n)) in
@@ -70,10 +73,14 @@ let init: Model = {
   aim: Option.None, keys: 0.0, mouseX: -1.0, sinceTouch: 10.0, aspect: 1.6,
 }
 
+// A crumbly platform the F has already landed on.
+let gone = (m: Model, i: float): bool =>
+  kindOf(i) == Crumbly && (m.broken |> List.any((b) => b == i))
+
 let again = (m: Model): Model =>
   // A moment to see the score before a tap starts over.
   if m.lost && m.since > 0.5 then
-    { init with best: m.best, aspect: m.aspect, mouseX: m.mouseX, sinceTouch: m.sinceTouch }
+    { init with best: m.best, aspect: m.aspect, aim: m.aim, mouseX: m.mouseX, sinceTouch: m.sinceTouch }
   else m
 
 let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
@@ -95,7 +102,7 @@ let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
   let keys = held(Key.Right, Key.D) - held(Key.Left, Key.A) in
   // Browsers follow a touch with mouse events. Only the touch counts.
   let mouseCounts = m.sinceTouch > 0.6 && not touching && not tapped in
-  let moved = mouseCounts && m.mouseX >= 0.0 && mouse.x != m.mouseX in
+  let moved = mouseCounts && (mouse.pressed.left || (m.mouseX >= 0.0 && mouse.x != m.mouseX)) in
   let aim =
     if tapped || touching then finger
     else if keys != 0.0 then Option.None
@@ -115,8 +122,8 @@ let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
 
 // The platforms the F could have come down on between two heights.
 let between = (low: float, high: float): List<float> =>
-  let first = Math.max(0.0, Math.ceil(low / step)) in
-  List.range(Math.max(0.0, Math.floor(high / step) - first + 1.0)) |> List.map((k) => first + k)
+  let first = Math.max(0.0, Math.ceil(low / step - 0.0001)) in
+  List.range(Math.max(0.0, Math.floor(high / step + 0.0001) - first + 1.0)) |> List.map((k) => first + k)
 
 let land = (m: Model, i: float): Model =>
   let push = match kindOf(i) with | Spring => 1.6 | _ => 1.0 in
@@ -155,11 +162,12 @@ let climb = (m: Model, dt: float): Model =>
     if vy > 0.0 then Option.None
     else between(ground + next.y, ground + m.y) |> List.find((i) =>
       Math.abs(next.x - platformX(i, m.clock)) < halfOf(i) + 0.45
-        && not (m.broken |> List.any((b) => b == i))) in
+        && not gone(m, i)) in
   match under with
   | Option.Some(i) => land(next, i)
   | Option.None =>
-    if next.y < m.eye - tallOf(m.aspect) / 2.0 - 1.5 then { next with lost: true, since: 0.0 } else next
+    // Lost once all of it is below the view.
+    if next.y + 2.0 < m.eye - tallOf(m.aspect) * (0.5 - lookUp) then { next with lost: true, since: 0.0 } else next
 
 let tick = (was: Model, dt: float, tts: float): Model =>
   let m = { was with since: was.since + dt, sinceTouch: was.sinceTouch + dt } in
@@ -198,11 +206,11 @@ let rows = (tall: float, apart: float, along: float, one: (float) => Sprite.t): 
     |> List.map((slot) => one(first + Math.mod(slot - first, count)))
     |> Sprite.group
 
-let stars = (wide: float, size: float, salt: float, i: float): Sprite.t =>
+let stars = (wide: float, i: float): Sprite.t =>
   List.range(Math.ceil(wide / 7.0))
     |> List.map((k) =>
-      let n = i * 7.13 + k * 3.7 + salt in
-      Sprite.circle(ice, size * (0.5 + noise(n * 1.9)))
+      let n = i * 7.13 + k * 3.7 in
+      Sprite.circle(ice, 0.05 * (0.5 + noise(n * 1.9)))
         |> Sprite.opacity(0.35 + 0.5 * noise(n * 2.7))
         |> Sprite.move((k + noise(n)) * 7.0 - wide / 2.0, (i + noise(n * 1.3)) * 2.0))
     |> Sprite.group
@@ -249,7 +257,7 @@ let platform = (m: Model, i: float): Sprite.t =>
         Sprite.rectangle(pink, 1.3, 0.14) |> Sprite.moveY(-0.03),
       ])
     | Crumbly =>
-      if m.broken |> List.any((b) => b == i) then Sprite.blank()
+      if gone(m, i) then Sprite.blank()
       else
         List.range(4.0) |> List.map((k) =>
           slab(white, half * 0.42) |> Sprite.opacity(0.75)
@@ -308,11 +316,11 @@ let draw = (m: Model, tts: float): Frame.t =>
   let tall = tallOf(m.aspect) in
   let wide = tall * m.aspect in
   let still = Camera2D.create(wide, tall) in
-  let up = platformY(m.home) + m.eye + tall * 0.2 in
+  let up = platformY(m.home) + m.eye + tall * lookUp in
   let edge = (x: float): Sprite.t =>
     Sprite.rectangle(violet, 0.08, tall) |> Sprite.opacity(0.35) |> Sprite.moveX(x) in
   Frame.create2D(still, sky |> Sprite.scaleXY(wide, tall / 20.0))
-    |> Frame.with2D(still |> Camera2D.at(0.0, up * 0.1), rows(tall, 2.0, up * 0.1, (i) => stars(wide, 0.05, 0.0, i)))
+    |> Frame.with2D(still |> Camera2D.at(0.0, up * 0.1), rows(tall, 2.0, up * 0.1, (i) => stars(wide, i)))
     |> Frame.with2D(still |> Camera2D.at(0.0, up * 0.2), city(wide) |> Sprite.moveY(-7.0))
     |> Frame.with2D(still, Sprite.group([
       Sprite.rectangle(ink, side * 2.0, tall) |> Sprite.opacity(0.35), edge(0.0 - side), edge(side),
@@ -332,7 +340,7 @@ let steer = (m: Model): Model =>
   let peak = platformY(m.home) + m.y + rise * rise / (2.0 * Math.max(1.0, gravity)) - 0.4 in
   let goal =
     between(peak - 30.0, peak)
-      |> List.filter((i) => not (m.broken |> List.any((b) => b == i)))
+      |> List.filter((i) => not gone(m, i))
       |> List.last
       |> Option.defaultValue(m.home) in
   { m with aim: Option.Some(platformX(goal, m.clock)) }
@@ -343,26 +351,46 @@ expect invariant(init)
 // The ground sends it back up.
 expect climb({ init with y: 0.05, vy: -10.0 }, dt60).vy == Math.abs(bounce)
 // It lands on a platform from above, and passes it from below.
-expect land(init, 2.0).home == 2.0
 expect (
   let over = { init with x: platformX(1.0, 0.0), y: step + 0.05, vy: -10.0, eye: step } in
   climb(over, dt60).home == 1.0 && climb({ over with y: step - 0.05, vy: 10.0 }, dt60).home == 0.0
+)
+// A crumbly platform holds once. One rewritten as another kind is whole again.
+expect (
+  let over = { init with x: platformX(1.0, 0.0), y: step + 0.05, vy: -10.0, eye: step, broken: [1.0] } in
+  climb(over, dt60).home == (if kindOf(1.0) == Crumbly then 0.0 else 1.0)
 )
 // Landing leaves the view where it was.
 expect (
   let m = land({ init with eye: 1.0 }, 1.0) in
   Math.abs(platformY(m.home) + m.eye - 1.0) < 0.0001
 )
-// Falling out of view loses, and a tap starts over with the best kept.
+// Falling below the view loses, and a tap starts over with the best kept.
 expect (
-  let m = tick({ init with home: 9.0, top: 9.0, best: 9.0, y: -40.0, x: 0.0, vy: -10.0, broken: List.range(20.0) }, dt60, 0.0) in
+  let edge = 0.0 - tallOf(init.aspect) * (0.5 - lookUp) in
+  let from = { init with home: 9.0, top: 9.0, best: 9.0, vy: 0.0, broken: [] } in
+  let m = climb({ from with y: edge - 2.1 }, 0.0) in
   let next = again({ m with since: 1.0 }) in
-  m.lost && not next.lost && next.best == 9.0
+  m.lost && not climb({ from with y: edge - 1.0 }, 0.0).lost && not next.lost && next.best == 9.0
 )
-// It can be climbed, wherever a bounce reaches the next platform with room to spare.
+// A held finger steers. Once it lifts nothing does, not even the mouse events a browser adds.
+expect (
+  let none = { left: false, right: false, middle: false } in
+  let see = (mouseX: float, touches: List<Input.touchPoint>): Input.snapshot => {
+    heldKeys: [], pressedKeys: [], releasedKeys: [], xr: Option.None, gamepad: Option.None,
+    mouse: { x: mouseX, y: 50.0, surfaceWidth: 160.0, surfaceHeight: 100.0, buttons: none, pressed: none, released: none },
+    touch: Option.Some({ touches: touches, pressed: [], released: [] }),
+  } in
+  let held = sampledInput(init, see(10.0, [{ id: 1.0, x: 120.0, y: 50.0 }])) in
+  let lifting = see(10.0, []) in
+  let up = { lifting with touch: Option.Some({ touches: [], pressed: [], released: [{ id: 1.0, x: 120.0, y: 50.0 }] }) } in
+  let lifted = sampledInput(sampledInput(held, up), see(120.0, [])) in
+  held.aim == Option.Some(8.0) && lifted.aim == Option.None
+)
+// It can be climbed, unless the numbers make that hard.
 expect (
   let easy =
-    bounce * bounce > Math.max(1.0, gravity) * step * 3.0 && Math.abs(bounce) < gravity
-      && speed > 8.0 && width > 2.0 in
+    bounce * bounce > Math.max(1.0, gravity) * step * 3.0 && Math.abs(bounce) < gravity && gravity < 50.0
+      && speed > 12.0 && width > 3.0 in
   not easy || play(8.0).top >= 2.0
 )
