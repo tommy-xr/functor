@@ -110,13 +110,15 @@ await session("the glove station", project, PORT, async (rt) => {
   const { end: clicked } = await visit(rt, [{ frames: 2, left: { click: true }, right: { click: true } }, { frames: 2, left: { click: false }, right: { click: false }, mark: "end" }]);
   check(clicked.model.glove.$ctor === last.model.glove.$ctor && clicked.model.handView.$ctor === last.model.handView.$ctor, "the stick clicks switch neither the glove nor the hand view");
 
-  // Each of the trigger and the grip redraws the fingers, its own way.
+  // The trigger redraws one finger, the grip the other three.
   const drawn = async (fields) => {
     await visit(rt, [{ frames: 2, right: { trigger: 0, squeeze: 0, ...fields } }]);
-    return JSON.stringify((await kids(rt))[2]);
+    return JSON.stringify((await kids(rt))[2]).match(/\{"position":[^}]*\}/g);
   };
   const [rest, trigger, grip] = [await drawn({}), await drawn({ trigger: 1 }), await drawn({ squeeze: 1 })];
-  check(new Set([rest, trigger, grip]).size === 3 && (await drawn({})) === rest, "the trigger and the grip each curl the drawn fingers, and let go again");
+  const redrawn = (a) => a.filter((x, i) => x !== rest[i]).length;
+  check(redrawn(trigger) > 0 && redrawn(grip) === 3 * redrawn(trigger), `the trigger redraws one finger (${redrawn(trigger)} parts), the grip the other three (${redrawn(grip)})`);
+  check(redrawn(await drawn({})) === 0, "let go, they return");
 
   const shift = compose(adjusted, inverse(source));
   const nodes = await kids(rt);
@@ -134,8 +136,8 @@ await session("the glove station", project, PORT, async (rt) => {
 
   // Back: the adjustment kept; a stick held on arriving waits; then reset.
   m = await visit(rt, [{ frames: 1, left: { stick: [1, 0] }, tap: "4" }, { frames: 30, left: {}, mark: "back" }, { frames: 2, left: IDLE }, ...hold(58, "left", { primary: true, secondary: true }, "short"), ...hold(60, "left", { primary: true, secondary: true }, "reset")]);
-  check(near(wristOf(m.back).position, adjusted.position, 1e-9), "coming back keeps the value, a stick still pushed on arriving moving nothing");
-  check(near(wristOf(m.short).position, adjusted.position, 1e-9), "a shorter hold of X and Y resets nothing");
+  check(JSON.stringify(wristOf(m.back)) === JSON.stringify(adjusted), "coming back keeps the value, a stick still pushed on arriving moving nothing");
+  check(JSON.stringify(wristOf(m.short)) === JSON.stringify(adjusted), "a shorter hold of X and Y resets nothing");
   check(JSON.stringify(wristOf(m.reset)) === JSON.stringify(source), "held a second, they reset it to the source's value");
 });
 

@@ -1883,8 +1883,8 @@ expect (
 /// over the real hands. Always the capsules: they are the shape the grips are
 /// fitted with, and coloured, so they stand out against a hand. Capsules
 /// overlap up to a dozen deep and each layer adds up, hence the low opacity.
-/// The panel is opaque, so it hides the camera feed: it hangs above eye
-/// level, clear of the hands.
+/// The panel is opaque, so it hides the camera feed: it hangs above a
+/// tall player's eye level, clear of the hands.
 /// Its children: the panel, the left and right gloves.
 let gloveStation = (m: Model, st: Stations.Station) =>
   let glove = (side: Hold.Side) =>
@@ -1892,7 +1892,7 @@ let gloveStation = (m: Model, st: Stations.Station) =>
       |> Option.map((g) => capsuleGlove(side, Calibrate.fingers(triggerOf(m.xr, side), squeezeOf(m.xr, side)))
         |> Scene.atPose(posed(st, Calibrate.rootAt(side, g, m.calibration.wrist))) |> Scene.opacity(0.12))
       |> Option.defaultValue(Scene.group([])) in
-  let above = Hold.at(Point.v3(0.0, 1.9, -1.2), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), 15deg)) in
+  let above = Hold.at(Point.v3(0.0, 2.05, -1.2), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), 20deg)) in
   Frame.createLit(
     camera(m, st),
     Scene.group([

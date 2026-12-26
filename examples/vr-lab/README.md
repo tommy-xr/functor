@@ -96,7 +96,7 @@ from jsdelivr through the `handLeft`/`handRight.asset.json` sidecars.
 
 ## Fitting the glove
 
-Station 4 sets `Hand.wristOnGrip`, where the wrist sits on the controller, by
+Station 4 finds `Hand.wristOnGrip`, where the wrist sits on the controller, by
 eye. Passthrough shows your hands; the capsule glove is drawn over each, translucent.
 Hold the controllers normally and move it until it covers your right hand; the
 left mirrors it.
@@ -119,9 +119,10 @@ curl -s http://127.0.0.1:8123/state | jq -r .model.calibration.paste
 ```
 
 Paste it as `Hand.wristOnGrip`'s value in `hand.fun`. The adjustment lasts
-until restart and moves only this station's glove: the held items' placements
-and fits are solved against the constant, so their checks (`functor test`)
-fail after a paste until the grips are redone for it.
+until restart and moves only this station's glove (after a paste into a running
+game, reset it with X + Y). The held items' placements and fits, and some
+checks in `hand.fun` and `grip.fun`, are tuned to the constant: `functor test`
+fails after a paste until both are redone for it.
 
 ## Scenarios and videos
 

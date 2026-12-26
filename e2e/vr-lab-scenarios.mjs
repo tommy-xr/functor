@@ -1532,7 +1532,7 @@ const gloveScenarios = {
   "glove-station": {
     station: 4,
     // From behind the player: the hands, and the panel beyond.
-    spectator: { eye: [-4.0, 1.55, -0.5], target: [-4.0, 1.49, 0.5], fov: 48 },
+    spectator: { eye: [-4.0, 1.55, -0.5], target: [-4.0, 1.52, 0.5], fov: 54 },
     steps: [
       { frames: 20, right: { to: [0.14, 1.18, -0.42] }, left: { to: [-0.14, 1.18, -0.42] } },
       { frames: 10, right: {}, left: {}, mark: "arrived" },

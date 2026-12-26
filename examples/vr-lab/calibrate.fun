@@ -81,8 +81,9 @@ let step = (s: State, l: Input.controller, r: Input.controller): State =>
     if held.resetting == resetHold then adjusted(held, Hand.wristOnGrip) else held
   else
     let s = if s.resetting > 0.0 then { s with resetting: 0.0 } else s in
-    match pressed(s.held, controls(l, r)) with
-    | Option.None => { s with held: Option.None, ready: true }
+    let cs = controls(l, r) in
+    match pressed(s.held, cs) with
+    | Option.None => { s with held: Option.None, ready: s.ready || List.all((c) => let (_, push) = c in push <= letGoAt, cs) }
     | Option.Some(n) =>
       if not s.ready then s
       else if s.held != Option.Some(n) then { adjusted(s, nudged(s.wrist, n)) with held: Option.Some(n), wait: firstWait }
@@ -175,7 +176,11 @@ expect (movedBy(after(30.0, stick(0.9, 0.7), idle))).z == 0.0
 // under the threshold nothing does.
 expect same3(movedBy(step(after(1.0, stick(0.9, 0.7), idle), stick(0.7, 0.9), idle)), Point.v3(moveStep, 0.0, 0.0))
 expect after(5.0, stick(0.5, 0.0), idle).wrist == Hand.wristOnGrip
-// A stick already pushed on arriving waits to be let go.
+// A stick already pushed on arriving waits to be let go, not just eased off.
+expect (
+  let eased = [1.0, 0.5, 1.0] |> List.fold((s, x) => step(s, stick(x, 0.0), idle), arrived(ready)) in
+  eased.wrist == Hand.wristOnGrip
+)
 expect (let s = step(arrived(ready), stick(1.0, 0.0), idle) in s.wrist == Hand.wristOnGrip && step(step(s, idle, idle), stick(1.0, 0.0), idle).wrist != Hand.wristOnGrip)
 // X and Y held a second reset it, value and source; less doesn't, nor held
 // since arriving, and the second of them let go moves nothing.
