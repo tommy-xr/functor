@@ -179,9 +179,10 @@ let tick = (was: Model, dt: float, tts: float): Model =>
   if m.lost then m
   else
     let next = climb({ m with clock: m.clock + dt }, dt) in
-    // The view only ever goes up, from the first platform on: until then the ground stays in view.
-    if next.top == 0.0 then next
-    else { next with eye: Math.lerp(Math.max(next.eye, next.y), Math.min(1.0, dt * 5.0), next.eye) }
+    // The view only ever goes up, but keeps the last platform in sight, so it is there to land on.
+    let most = tallOf(next.aspect) * (0.5 - lookUp) - 0.5 in
+    let goal = Math.max(next.eye, Math.min(next.y, most)) in
+    { next with eye: Math.lerp(goal, Math.min(1.0, dt * 5.0), next.eye) }
 
 // Pictures
 
@@ -361,8 +362,12 @@ expect (
   let over = { init with x: platformX(1.0, 0.0), y: step + 0.05, vy: -10.0, eye: step } in
   climb(over, dt60).home == 1.0 && climb({ over with y: step - 0.05, vy: 10.0 }, dt60).home == 0.0
 )
-// However high the first bounce, the ground is still there to land on.
-expect tick({ init with y: 12.0, vy: 9.0 }, dt60, 0.0).eye == 0.0
+// However high it bounces, the platform it left is still in view.
+expect (
+  let m = List.range(120.0) |> List.fold((n: Model, _) =>
+    tick({ n with y: 30.0, vy: 9.0 }, dt60, 0.0), { init with home: 1.0 }) in
+  m.eye > 1.0 && viewBottom(m) < 0.0
+)
 // A crumbly platform holds once. One rewritten as another kind is whole again.
 expect (
   let over = { init with x: platformX(1.0, 0.0), y: step + 0.05, vy: -10.0, eye: step, broken: [1.0] } in
