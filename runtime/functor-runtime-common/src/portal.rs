@@ -259,6 +259,12 @@ impl Place {
         back.map_or(p, |back| (back * p.extend(1.0)).truncate())
     }
 
+    /// What of the headset's own room draws here: it is in the main frame's
+    /// coordinates, so none of it elsewhere.
+    pub fn room<T>(&self, room: Option<T>) -> Option<T> {
+        room.filter(|_| self.moved.is_none())
+    }
+
     /// The main frame's view projections, from this frame's coordinates.
     pub fn view_projections(&self, main: &[Matrix4<f32>]) -> Vec<Matrix4<f32>> {
         main.iter().map(|p| self.moved.map_or(*p, |moved| p * moved)).collect()
@@ -755,5 +761,21 @@ mod tests {
         // And sees back through the door there.
         assert_eq!(views.through[0].frame.scene, Scene3D::cube());
         assert!(views.through[0].opening.distance(there) > 0.0);
+    }
+
+    #[test]
+    fn the_headsets_room_draws_only_where_its_coordinates_hold() {
+        let camera = Camera { eye: [0.0, 1.0, 0.03], ..Camera::default() };
+        let frame = |scene| Frame::new(camera.clone(), scene);
+        let place = |frame: &Frame, z: f32| {
+            let views = Views::of(frame, [0.0, 1.0, z]);
+            assert_eq!(views.inside.scene, if z > 0.0 { Scene3D::cube() } else { Scene3D::sphere() });
+            views.place
+        };
+        let elsewhere = Frame::with_portal_to(frame(Scene3D::cube()), door(), far_door(), frame(Scene3D::sphere())).unwrap();
+        let here = Frame::with_portal(frame(Scene3D::cube()), door(), frame(Scene3D::sphere()));
+        assert_eq!(place(&elsewhere, 0.03).room(Some(())), Some(()));
+        assert_eq!(place(&elsewhere, -0.01).room(Some(())), None);
+        assert_eq!(place(&here, -0.01).room(Some(())), Some(()));
     }
 }

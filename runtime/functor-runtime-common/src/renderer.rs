@@ -410,7 +410,7 @@ are ignored — declare Frame.withWebPage on the main frame",
     let (lod_camera, lod_projections) = lod_view.map_or((&frame.camera, None), |(c, p, _, _)| (c, Some(p)));
     let lod_projections_at = |place: Place| lod_projections.map(|main| place.view_projections(main));
     // The environment depth is where the main frame's coordinates have it.
-    let environment_depth = environment_depth.filter(|_| place.moved.is_none());
+    let environment_depth = place.room(environment_depth);
     // One shadow map, filled from this frame's own scene and lights.
     let shadow_of = |drawn: &Frame| shadow.filter(|_| std::ptr::eq(drawn, frame));
     // A non-sRGB surface stores the authored clear as-is (the epilogue encodes
@@ -538,7 +538,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         inside.fog_cull_distance(),
         inside.drawn_stand_in_room(scene_context.passthrough_composited()),
         inside.surface_grid.as_ref().zip(environment_depth),
-        inside.fused_room.filter(|_| place.moved.is_none()),
+        place.room(inside.fused_room),
         // Only over the real room: elsewhere a hole shows the clear, not it.
         environment_depth
             .filter(|_| inside.room_occlusion && inside.passthrough && scene_context.passthrough_composited()),
