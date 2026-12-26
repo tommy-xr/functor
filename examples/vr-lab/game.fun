@@ -1890,7 +1890,7 @@ let gloveStation = (m: Model, st: Stations.Station) =>
   let glove = (side: Hold.Side) =>
     gripOf(m.xr, side)
       |> Option.map((g) => capsuleGlove(side, Calibrate.fingers(triggerOf(m.xr, side), squeezeOf(m.xr, side)))
-        |> Scene.atPose(posed(st, Calibrate.rootAt(side, g, m.calibration.wrist))) |> Scene.opacity(0.15))
+        |> Scene.atPose(posed(st, Calibrate.rootAt(side, g, m.calibration.wrist))) |> Scene.opacity(0.12))
       |> Option.defaultValue(Scene.group([])) in
   let above = Hold.at(Point.v3(0.0, 1.9, -1.2), Quat.axisAngle(Point.v3(1.0, 0.0, 0.0), 15deg)) in
   Frame.createLit(
