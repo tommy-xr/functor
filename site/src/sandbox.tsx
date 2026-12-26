@@ -134,9 +134,8 @@ const initialExample =
   requested === MY_GAME || EXAMPLES.some((e) => e.id === requested) ? requested! : EXAMPLES[0].id;
 
 // The picker row a URL-carried project occupies. The value is `__inline` from
-// the days when `#src=` was the only such fragment — it is an internal id (the
-// site e2e filters the picker by it), so the LABEL is what says which kind of
-// link is loaded.
+// the days when `#src=` was the only such fragment — it is an internal id, so
+// the LABEL is what says which kind of link is loaded.
 const SHARED_OPTION = "__inline";
 
 // The project the fragment carried, kept so Reset can reload it (there is no
@@ -858,7 +857,8 @@ const selectExample = (value: string, reset = false) => {
 
 /** Replace the visitor's game with the starter, if they agree. */
 const startOver = (): boolean => {
-  const sure = "Start over with a new game? It replaces your saved one. Download that first to keep it.";
+  const sure =
+    "Start a new game? It replaces your saved one. To keep that, open it and share it first.";
   if (!window.confirm(sure)) return false;
   Object.assign(myGame, starterGame());
   saveGame(myGame);

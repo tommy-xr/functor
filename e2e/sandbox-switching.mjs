@@ -102,15 +102,22 @@ const link = async (mark, page) => {
       (await picked(page)) === "asteroids",
     "after a pick, the arrows go to the game"
   );
+  await type(page, "// kept\n");
   await pick(page, "asteroids");
+  await sleep(1500); // time enough to fetch and restart
   check(
-    (await game.evaluate(() => window.__seen).catch(() => "")) === "ArrowDown",
-    "picking the open game doesn't restart it"
+    (await game.evaluate(() => window.__seen).catch(() => "")) === "ArrowDown" &&
+      (await source(page)).startsWith("// kept"),
+    "picking the open game changes nothing"
   );
   // By keyboard: open the chooser, and take the card with the focus.
   await page.focus("#example-picker");
   await page.keyboard.press("Enter");
-  await page.focus('#games button[value="platformer"]');
+  check(
+    (await page.evaluate(() => document.activeElement.value)) === "asteroids",
+    "the chooser opens at the open game"
+  );
+  await page.keyboard.press("Tab"); // the card after it is Platformer
   await page.keyboard.press("Enter");
   check(
     await comes(page, () => window.__sandbox.files().active.includes("platformer")),
@@ -129,10 +136,16 @@ const link = async (mark, page) => {
     "Escape closes the chooser"
   );
   await page.click("#example-picker");
+  const panel = await page.locator("#games").boundingBox();
+  await page.mouse.click(panel.x + 8, panel.y + 200);
+  check(
+    await page.evaluate(() => document.querySelector("#games").open),
+    "a click in its margin doesn't"
+  );
   await page.mouse.click(5, 5);
   check(
     await page.evaluate(() => !document.querySelector("#games").open),
-    "so does a click outside it"
+    "and one outside it does"
   );
   const pictures = await page.$$eval("#games img", (all) =>
     Promise.all(all.map(({ src }) => fetch(src).then(({ ok }) => ok || src)))

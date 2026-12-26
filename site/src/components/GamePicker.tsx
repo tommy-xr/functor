@@ -2,7 +2,7 @@
 // with a picture, and the visitor's own.
 
 import { useRef, useSyncExternalStore } from "react";
-import { EXAMPLES, SHELVES, examplePicture } from "../examples.js";
+import { EXAMPLES, GALLERY, SHELVES, examplePicture } from "../examples.js";
 import type { Store } from "../store.js";
 
 /** A row with no picture: the visitor's own game, a new one, or a link's. */
@@ -25,12 +25,8 @@ export interface GamePickerProps {
   onPicked: () => void;
 }
 
-// The landing page's games come first, in its order.
-const order = ({ gallery }: (typeof EXAMPLES)[number]) => gallery?.order ?? 1000;
-const shelves = SHELVES.map((title) => ({
-  title,
-  examples: EXAMPLES.filter(({ shelf }) => shelf === title).sort((a, b) => order(a) - order(b)),
-}));
+// The ones with box art come first.
+const ordered = [...GALLERY, ...EXAMPLES.filter(({ gallery }) => !gallery)];
 
 export const GamePicker = ({ picker, onSelect, onPicked }: GamePickerProps) => {
   const { own, selected } = useSyncExternalStore(picker.subscribe, picker.getSnapshot);
@@ -39,6 +35,11 @@ export const GamePicker = ({ picker, onSelect, onPicked }: GamePickerProps) => {
     ({ id }) => id === selected
   )!.label;
 
+  const open = () => {
+    dialog.current!.showModal();
+    // Tab from the open game, not from the top.
+    dialog.current!.querySelector<HTMLElement>("[aria-current=true]")?.focus();
+  };
   const pick = (value: string) => {
     // Picking what is open keeps it, edits and all.
     if (value !== selected && !onSelect(value)) return;
@@ -67,7 +68,8 @@ export const GamePicker = ({ picker, onSelect, onPicked }: GamePickerProps) => {
         value={selected}
         title="Choose a game"
         aria-haspopup="dialog"
-        onClick={() => dialog.current!.showModal()}
+        aria-label={`Game: ${name}`}
+        onClick={open}
       >
         {name}
       </button>
@@ -75,28 +77,32 @@ export const GamePicker = ({ picker, onSelect, onPicked }: GamePickerProps) => {
         id="games"
         ref={dialog}
         aria-labelledby="games-title"
-        // Only a click on the backdrop has the dialog itself as its target.
+        // The panel covers the dialog, so only the backdrop's clicks are the dialog's own.
         onClick={(event) => event.target === dialog.current && dialog.current!.close()}
       >
-        <header>
-          <h2 id="games-title">Choose a game</h2>
-          <button type="button" aria-label="Close" onClick={() => dialog.current!.close()}>
-            ✕
-          </button>
-        </header>
-        <div className="shelf own">
-          {own.map(({ value, label, hint }) => card(value, label, hint))}
+        <div className="panel">
+          <header>
+            <h2 id="games-title">Choose a game</h2>
+            <button type="button" aria-label="Close" onClick={() => dialog.current!.close()}>
+              ✕
+            </button>
+          </header>
+          <div className="shelf own">
+            {own.map(({ value, label, hint }) => card(value, label, hint))}
+          </div>
+          {SHELVES.map((title) => (
+            <section key={title}>
+              <h3>{title}</h3>
+              <div className="shelf">
+                {ordered
+                  .filter(({ shelf }) => shelf === title)
+                  .map((example) =>
+                    card(example.id, example.label, example.hint, examplePicture(example))
+                  )}
+              </div>
+            </section>
+          ))}
         </div>
-        {shelves.map(({ title, examples }) => (
-          <section key={title}>
-            <h3>{title}</h3>
-            <div className="shelf">
-              {examples.map((example) =>
-                card(example.id, example.label, example.hint, examplePicture(example))
-              )}
-            </div>
-          </section>
-        ))}
       </dialog>
     </>
   );

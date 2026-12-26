@@ -176,7 +176,7 @@ export const EXAMPLES: Example[] = [
     id: "animation",
     label: "Head look",
     shelf: "Learn one thing",
-    hint: "A character that looks at the pointer",
+    hint: "Drag the spheres, and the head and hands follow",
     source: "examples/animation/game.fun",
     cursor: "visible",
     siblings: [
@@ -614,5 +614,5 @@ export const GALLERY: (Example & { gallery: ExampleGallery })[] = EXAMPLES.filte
 ).sort((a, b) => a.gallery.order - b.gallery.order);
 
 /** An example's picture in the chooser: its box art, or one from `npm run demo:chooser-art`. */
-export const examplePicture = ({ id, gallery }: Example): string =>
+export const examplePicture = ({ id, gallery }: Pick<Example, "id" | "gallery">): string =>
   gallery ? `media/box-art/${id}.png` : `media/chooser/${id}.jpg`;

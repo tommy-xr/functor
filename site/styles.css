@@ -399,19 +399,26 @@ a:hover {
 #games {
   width: min(1040px, 100vw - 48px);
   max-height: min(860px, 100dvh - 48px);
-  padding: 0 24px 28px;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--bg-panel);
   color: var(--text);
   overscroll-behavior: contain;
+  scroll-padding-top: 72px; /* the header stays over the top */
+}
+
+#games .panel {
+  display: flow-root;
+  min-height: 100%;
+  padding: 0 24px 28px;
 }
 
 #games::backdrop {
   background: rgb(4 3 10 / 0.7);
 }
 
-#games > header {
+#games header {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -446,14 +453,14 @@ a:hover {
   cursor: pointer;
 }
 
-#games > header button {
+#games header button {
   width: 44px;
   height: 44px;
   color: var(--text-dim);
   text-align: center;
 }
 
-#games > header button:hover {
+#games header button:hover {
   color: var(--text);
 }
 
@@ -490,6 +497,10 @@ a:hover {
   color: var(--text-dim);
 }
 
+#games .own {
+  align-items: stretch;
+}
+
 #games .own button {
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -510,9 +521,12 @@ a:hover {
     max-width: none;
     height: 100dvh;
     max-height: none;
-    padding: 0 16px 28px;
     border: 0;
     border-radius: 0;
+  }
+
+  #games .panel {
+    padding: 0 16px 28px;
   }
 
   .shelf {

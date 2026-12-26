@@ -1421,7 +1421,7 @@ const playerFrame = (page) => {
 // --- 6. Every example loads and ticks cleanly. ---------------------------------
 // Derived from the live picker (not a hardcoded list) so a newly-added example
 // is covered automatically — this is the guard that a repo example still runs
-// on wasm once it's wired into the sandbox dropdown.
+// on wasm once it's in the sandbox's chooser.
 const examples = await (async () => {
   const page = await browser.newPage();
   await page.goto(`${BASE}/sandbox.html`);

@@ -2,31 +2,18 @@
 // five pictures and Gyro's portrait. Needs a built site (npm run site:build).
 //
 //   node site/demos/landing-stills.mjs [out-dir]     # -> site/media/landing/*.jpg
-import { chromium } from "@playwright/test";
-import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { openSite } from "./lib/site.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = resolve(process.argv[2] ?? join(ROOT, "site/media/landing"));
-const PORT = Number(process.env.FUNCTOR_SITE_PORT ?? 8126);
-const BASE = `http://127.0.0.1:${PORT}`;
 // The landing page's first request (src/landing.ts).
 const RAMP = ["let ramps = []", "let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]"];
 
 mkdirSync(OUT, { recursive: true });
-const server = spawn("node", ["site/serve.mjs", "--port", String(PORT)], { cwd: ROOT, stdio: "ignore" });
-process.on("exit", () => server.kill());
-for (let tries = 0; ; tries++) {
-  if (await fetch(BASE).then((r) => r.ok, () => false)) break;
-  if (tries > 50) throw new Error("the site server never came up");
-  await new Promise((done) => setTimeout(done, 100));
-}
-// The GPU where there is one: software WebGL takes minutes at this size.
-const browser = await chromium.launch({
-  args: process.platform === "darwin" ? ["--use-angle=metal", "--enable-gpu"] : [],
-});
+const { base: BASE, browser } = await openSite();
 
 /** Open a game and hand `film` its controls; frames count from the game's start. */
 const scene = async (entry, siblings, viewport, film) => {
