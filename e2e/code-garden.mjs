@@ -56,7 +56,7 @@ try {
   const shared = await edit(line.source, "sprig = [Stem, Flower(Gold)]", "sprig = [Stem, Bud]");
   const regrown = since(shared.grown, line.grown).map((more) => more < 0);
   check(
-    regrown.join() === "false,false,false,true,false,false,true",
+    regrown.join() === "false,false,false,true,false,true,false",
     `changing sprig regrows just the plants made with it (${regrown})`,
   );
 

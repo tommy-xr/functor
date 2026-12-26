@@ -6,8 +6,8 @@ let garden = [
   [Again(6.0, [Stem, Leaf]), Bud],
   [Stem, Stem, Left(sprig), Right(sprig), Stem, Bud],
   [Again(4.0, [Stem, Left([Leaf]), Right([Leaf])]), Flower(Cyan)],
-  [Stem, Left([Stem, Leaf, Bud]), Stem, Flower(Pink)],
   [Again(3.0, [Stem, Left(sprig), Right(sprig)]), Flower(Cyan)],
+  [Stem, Left([Stem, Leaf, Bud]), Stem, Flower(Pink)],
 ]
 let stemLength = 2.1
 let bend = 34.0

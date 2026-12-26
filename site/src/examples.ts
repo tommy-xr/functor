@@ -272,7 +272,7 @@ export const EXAMPLES: Example[] = [
     id: "code-garden",
     label: "Code garden",
     shelf: "Places",
-    hint: "Plant seeds and watch them grow",
+    hint: "Each line grows a plant",
     source: "examples/code-garden/game.fun",
     // Tapped anywhere, like its functor.json.
     cursor: "visible",
