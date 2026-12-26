@@ -227,6 +227,8 @@ export interface MultiplayerPanes {
   count(): number;
   /** Give the selected pane the keyboard. */
   focus(): void;
+  /** The selected pane's window. */
+  gameWindow(): Window | null;
   destroy(): void;
 }
 
@@ -1870,6 +1872,7 @@ export function initMultiplayerPanes({
     setCount,
     count: () => panes.length,
     focus: () => focusPane(focusedIndex(), true),
+    gameWindow: () => allPanes()[focusedIndex()].iframe.contentWindow,
     destroy() {
       cancelAnimationFrame(raf);
       viewStrip.hidden = true;
