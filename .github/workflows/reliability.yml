@@ -122,7 +122,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run_wasm_smoke == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -192,6 +192,12 @@ jobs:
       - name: Run wasm smoke
         run: npm run test:wasm-smoke
 
+      - name: Run gamepad wasm e2e
+        run: npm run test:gamepad-wasm
+
+      - name: Run touch wasm e2e
+        run: npm run test:touch-wasm
+
       - name: Run net-coordinator e2e
         run: npm run test:net-coordinator
 
@@ -209,6 +215,9 @@ jobs:
 
       - name: Run detached-camera browser test
         run: npm run test:detached-camera
+
+      - name: Run click-to-source browser test
+        run: npm run test:pick-web
 
       - name: Run site sandbox browser tests
         run: npm run test:site
@@ -230,6 +239,11 @@ jobs:
 
       - name: Run browser runtime-target tests
         run: npm run test:runtime-target
+
+      - name: Run desktop app UI browser tests
+        run: npm run test:app-ui
+        env:
+          FUNCTOR_BIN: ${{ github.workspace }}/target/debug/functor
 
   # === MIRROR OF .github/workflows/e2e.yml — keep in sync ===
   e2e-headless:
@@ -286,6 +300,12 @@ jobs:
 
       - name: Build functor CLI
         run: cargo build --bin functor
+
+      - name: Run MCP e2e
+        run: node e2e/mcp-server.mjs
+
+      - name: Run MCP multiplayer e2e
+        run: node e2e/mcp-step-all.mjs
 
       - name: Install SDK dependencies
         run: npm install
