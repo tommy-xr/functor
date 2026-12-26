@@ -94,8 +94,9 @@ type Phase =
 type Steer =
   | Turn(way: float)
   | To(x: float)
-// The finger that steers, where it counts from, and for how long.
-type Thumb = { id: float, x: float, y: float, from: float, held: float }
+// The finger that steers, where it counts from, for how long, and whether it did
+// more than tap.
+type Thumb = { id: float, x: float, y: float, from: float, held: float, moved: bool }
 
 // `at` counts squares along the road and `x` squares from its middle. `y` is in
 // blocks, and `vy` how much it grows in a square.
@@ -138,20 +139,26 @@ let tileOf = (letter: string): Tile =>
   | "^" => Spring
   | "*" => Spark
   | _ => Road
-// The nearest line first.
+// The nearest line first, up to 60 lines of 15.
 let laid = pieces |> List.map((piece: List<string>) =>
-  piece |> List.reverse |> List.map((line) => line |> Text.chars |> List.map(tileOf)))
+  piece |> List.reverse |> List.take(60.0) |> List.map((line) => line |> Text.chars |> List.take(15.0) |> List.map(tileOf)))
 let most = (sizes: List<float>): float => sizes |> List.maximum |> Option.defaultValue(0.0)
-let wide = laid |> List.map((piece) => piece |> List.map(List.length) |> most) |> most |> Math.clamp(3.0, 15.0)
-// Every piece gets as much road as the longest, and some to land on.
-let long = Math.min(60.0, laid |> List.map(List.length) |> most) + 3.0
+let wide = laid |> List.map((piece) => piece |> List.map(List.length) |> most) |> most |> Math.max(3.0)
+// Every piece gets as much road as the longest, and some to land on. It grows by
+// eight, so a line more or less doesn't move the road.
+let long = Math.ceil(((laid |> List.map(List.length) |> most) + 3.0) / 8.0) * 8.0
 let plain = List.range(wide) |> List.map((_) => Road)
 
-// The lines of the piece in a place. The road starts plain.
+// The lines of the piece in a place. The road starts plain. Every piece draws a
+// number and the highest wins, so a new last piece only changes the places it takes.
 let pieceAt = (road: float, place: float): List<List<Tile>> =>
   if place < 1.0 then []
   else
-    laid |> List.nth(Math.floor(noise(road * 91.0 + place * 7.3) * List.length(laid))) |> Option.defaultValue([])
+    let (_, _, best) = laid |> List.fold((won, piece) =>
+      let (n, high, _) = won in
+      let drawn = noise(road * 91.0 + place * 7.3 + n * 1013.7) in
+      if drawn > high then (n + 1.0, drawn, piece) else (let (_, _, kept) = won in (n + 1.0, high, kept)), (0.0, -1.0, [])) in
+    best
 let lineIn = (piece: List<List<Tile>>, n: float): List<Tile> =>
   piece |> List.nth(n) |> Option.defaultValue(plain)
 let lineAt = (road: float, row: float): List<Tile> =>
@@ -184,15 +191,17 @@ let highest = (tiles: List<Tile>): float =>
 // can be jumped at any.
 
 let reach = Math.clamp(0.5, 100.0, leap)
-let height = Math.clamp(0.0, 40.0, lift)
+let height = Math.clamp(0.1, 40.0, lift)
 let pull = 8.0 * height / (reach * reach)
 let push = 4.0 * height / reach
+let bounce = push * Math.sqrt(Math.clamp(1.0, 30.0, springs))
 // How many squares to the side in one ahead.
 let nimble = 0.75
-let quick = (m: Model): float => Math.clamp(0.0, 60.0, speed + (if m.phase == Riding then faster * m.time else 0.0))
+// It never quite stops, so it can always steer and fall.
+let quick = (m: Model): float => Math.clamp(1.0, 60.0, speed + (if m.phase == Riding then faster * m.time else 0.0))
 
+let edge = wide / 2.0 + 1.0
 let wanted = (m: Model, d: float): float =>
-  let edge = wide / 2.0 + 1.0 in
   let to =
     match m.steer with
     | Turn(way) => m.x + way * nimble * d
@@ -215,16 +224,18 @@ let step = (m: Model, d: float): Model =>
   if floor > m.y + ledge && m.y > 0.0 - ledge then { m with crashed: true }
   else
     // However long a leap is, off the road it drops.
-    let down = if m.y <= 0.0 then Math.max(pull, 0.4) else pull in
-    let y = m.y + m.vy * d - down * d * d / 2.0 in
-    let vy = m.vy - down * d in
+    let down = if m.y <= 0.0 && m.vy <= 0.0 then Math.max(pull, 0.4) else pull in
+    // A leap just edited can't carry it higher than one begun now.
+    let from = Math.min(bounce, m.vy) in
+    let y = m.y + from * d - down * d * d / 2.0 in
+    let vy = from - down * d in
     let moved = { m with at: at, x: x } in
     if y > floor || m.y < 0.0 - ledge then
       // A little late is still in time.
       if m.asked < 0.15 && m.air < 0.7 && m.vy <= 0.0 && m.y > 0.0 - ledge then { moved with vy: push, air: 1.0, asked: 10.0 }
       else { moved with y: y, vy: vy, air: m.air + d }
-    else if List.any((t) => t == Spring, tiles) then
-      { moved with y: floor, vy: push * Math.sqrt(Math.clamp(0.0, 30.0, springs)), air: 1.0, asked: 10.0 }
+    else if springs > 0.0 && List.any((t) => t == Spring, tiles) then
+      { moved with y: floor, vy: bounce, air: 1.0, asked: 10.0 }
     else if m.asked < 0.15 then { moved with y: floor, vy: push, air: 1.0, asked: 10.0 }
     else
       let lane = laneOf(x) in
@@ -300,7 +311,7 @@ let tick = (was: Model, dt: float, tts: float): Model =>
         // Squares driven, and ten for a spark. It stops counting when the ride ends.
         score: Math.floor(on.at - 2.0) + 10.0 * on.sparks
     } in
-    if m.phase == Demo then (if over(now) then { fresh(now, Demo) with since: m.since } else now)
+    if m.phase == Demo then (if over(now) then fresh(now, Demo) else now)
     else if now.crashed || now.y < -1.5 then
       { now with phase: Lost, since: 0.0, best: Math.max(now.best, now.score) }
     else now
@@ -336,10 +347,20 @@ let pointed = (m: Model, mouse: Input.mouse): float =>
     (Vec3.x(ray.origin) + Vec3.x(ray.direction) * far) / 1.2
 
 // One finger steers by how far it moves. Another, a tap or a flick up jumps.
-let fingers = (m: Model, touch: Input.touch, size: float, tall: float): Model =>
+let fingers = (was: Model, touch: Input.touch, size: float, tall: float): Model =>
+  // A new press can reuse the id of a finger that just lifted.
+  let m = { was with thumb: was.thumb |> Option.filter((t: Thumb) => not (touch.pressed |> List.any((p) => p.id == t.id))) } in
   let first = touch.pressed |> List.head in
   let holds = (id: float): Option.t<Input.touchPoint> => touch.touches |> List.find((p) => p.id == id) in
-  if m.phase != Riding then (if first == Option.None then m else start(m))
+  let hold = (m: Model, p: Input.touchPoint, moved: bool): Model =>
+    { m with steer: To(m.x), thumb: Option.Some({ id: p.id, x: p.x, y: p.y, from: m.x, held: 0.0, moved: moved }) } in
+  if m.phase != Riding then
+    match first with
+    | Option.None => m
+    | Option.Some(p) =>
+      let next = start(m) in
+      // It goes on to steer, and letting go isn't a jump.
+      if next.phase == Riding && holds(p.id) != Option.None then hold(next, p, true) else next
   else
     match m.thumb with
     | Option.Some(t) =>
@@ -352,17 +373,21 @@ let fingers = (m: Model, touch: Input.touch, size: float, tall: float): Model =>
             steer: To(t.from + (p.x - t.x) / size * wide * 1.3),
             asked: if flicked || other then 0.0 else m.asked,
             // A finger going down again can flick once more.
-            thumb: Option.Some({ t with y: if flicked then p.y else Math.max(t.y, p.y) })
+            thumb: Option.Some({
+              t with
+                y: if flicked then p.y else Math.max(t.y, p.y),
+                moved: t.moved || flicked || Math.abs(p.x - t.x) > size * 0.03
+            })
         }
       | Option.None =>
-        { m with thumb: Option.None, asked: if t.held < 0.2 then 0.0 else m.asked })
+        { m with thumb: Option.None, asked: if t.held < 0.2 && not t.moved then 0.0 else m.asked })
     | Option.None =>
       match first with
       | Option.None => m
       | Option.Some(p) =>
         // Down and up again since the last frame.
         if holds(p.id) == Option.None then { m with asked: 0.0 }
-        else { m with steer: To(m.x), thumb: Option.Some({ id: p.id, x: p.x, y: p.y, from: m.x, held: 0.0 }) }
+        else hold(m, p, false)
 
 let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
   let mouse = snapshot.mouse in
@@ -373,6 +398,8 @@ let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
   let sized = mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0 in
   let seen = {
     m with
+      // The road may just have been drawn narrower.
+      x: Math.clamp(0.0 - edge, edge, m.x),
       aspect: if sized then mouse.surfaceWidth / mouse.surfaceHeight else m.aspect,
       sinceTouch: if touching then 0.0 else m.sinceTouch
   } in
@@ -592,27 +619,45 @@ let draw = (m: Model, tts: float): Frame.t =>
     |> Frame.with2D(Camera2D.create(tall * m.aspect, tall), words(m))
 
 let invariant = (m: Model): bool =>
-  m.at >= 0.0 && Math.abs(m.x) <= wide / 2.0 + 1.0 && (m.phase != Lost || m.best >= m.score) && List.length(m.got) <= 8.0
+  m.at >= 0.0 && Math.abs(m.x) <= edge && (m.phase != Lost || m.best >= m.score) && List.length(m.got) <= 8.0
 
 let dt60 = 1.0 / 60.0
 let run = (m: Model, seconds: float): Model =>
   List.range(seconds * 60.0) |> List.fold((n, _) => tick(n, dt60, 0.0), m)
 let riding = start(init)
+let still: Input.snapshot =
+  let none = { left: false, right: false, middle: false } in
+  {
+    heldKeys: [], pressedKeys: [], releasedKeys: [], xr: Option.None, gamepad: Option.None, touch: Option.None,
+    mouse: { x: 90.0, y: 10.0, surfaceWidth: 100.0, surfaceHeight: 160.0, buttons: none, pressed: none, released: none },
+  }
 
 expect invariant(init)
 // The demo plays by itself, and a tap starts a fresh road.
-expect invariant(run(init, 4.0)) && run(init, 1.0).phase == Demo
+expect (let m = run(init, 4.0) in invariant(m) && m.phase == Demo && (m.at > init.at || m.road > init.road))
 expect riding.phase == Riding && riding.score == 0.0 && riding.road != init.road
 // A jump comes down again one leap on, where the road is still plain.
-expect height == 0.0 || riding.at + reach > long - 1.0 || (
+expect riding.at + reach > long - 1.0 || (
   let up = step({ riding with asked: 0.0 }, 0.01) in
   up.vy == push && drive({ up with asked: 10.0 }, reach / 2.0).air > 1.0 && drive({ up with asked: 10.0 }, reach + 0.1).air < 0.2
 )
-// Holding a side drives off the edge, which ends the ride.
-expect quick(riding) < 5.0 || (
-  let m = run({ riding with steer: Turn(1.0) }, 4.0) in
-  m.phase == Lost && invariant(m)
+// Holding a side drives off the edge, and it drops.
+expect (
+  let off = List.range(200.0) |> List.fold((m, _) => step(m, 0.1), { riding with steer: Turn(1.0) }) in
+  off.y < -1.5 || off.crashed || off.at > long
 )
+// A jump begun with other numbers comes down too.
+expect (
+  let up = List.range(12.0 * reach) |> List.fold((m, _) => step(m, 0.5), { riding with y: 1.0, vy: 50.0, air: 1.0 }) in
+  up.y < 1.0 || up.crashed || up.at > long
+)
+// The ride ends when it drops, and the score stays.
+expect (
+  let m = tick({ riding with x: edge, y: -2.0, at: 30.0 }, dt60, 0.0) in
+  m.phase == Lost && m.score == m.best && invariant(run(m, 1.0)) && run(m, 1.0).score == m.score
+)
+// A narrower road takes it back in.
+expect invariant(sampledInput({ riding with x: 9.0 }, still))
 // A board reaches over two tiles, and stands on the higher one.
 expect (
   let line = [Road, Block, Road] in
@@ -621,19 +666,22 @@ expect (
 // A finger steers by how far it moves, a second one jumps, and the click a
 // browser adds after a touch does nothing.
 expect (
-  let none = { left: false, right: false, middle: false } in
-  let see = (touches: List<Input.touchPoint>, pressed: List<Input.touchPoint>, click: bool): Input.snapshot => {
-    heldKeys: [], pressedKeys: [], releasedKeys: [], xr: Option.None, gamepad: Option.None,
-    mouse: { x: 90.0, y: 10.0, surfaceWidth: 100.0, surfaceHeight: 160.0, buttons: none, pressed: { none with left: click }, released: none },
-    touch: Option.Some({ touches: touches, pressed: pressed, released: [] }),
-  } in
+  let see = (touches: List<Input.touchPoint>, pressed: List<Input.touchPoint>, click: bool): Input.snapshot =>
+    { still with
+        mouse: { still.mouse with pressed: { still.mouse.pressed with left: click } },
+        touch: Option.Some({ touches: touches, pressed: pressed, released: [] }) } in
   let at = (x: float): Input.touchPoint => { id: 1.0, x: x, y: 80.0 } in
   let other: Input.touchPoint = { id: 2.0, x: 80.0, y: 80.0 } in
   let down = sampledInput(riding, see([at(50.0)], [at(50.0)], false)) in
   let moved = sampledInput(down, see([at(60.0)], [], false)) in
   let jumped = sampledInput(moved, see([at(60.0), other], [other], false)) in
+  let tapped = sampledInput(down, see([], [], false)) in
+  let swiped = sampledInput(moved, see([], [], false)) in
+  // The finger that starts a ride goes on to steer it.
+  let again = sampledInput(sampledInput(init, see([at(50.0)], [at(50.0)], false)), see([at(60.0)], [], false)) in
   let left = sampledInput({ moved with thumb: Option.None }, see([], [], true)) in
   down.steer == To(0.0) && down.asked > 1.0
     && (match moved.steer with | To(x) => x > 0.2 && x < wide / 2.0 | _ => false)
-    && jumped.asked == 0.0 && left.asked > 1.0
+    && jumped.asked == 0.0 && left.asked > 1.0 && tapped.asked == 0.0 && swiped.asked > 1.0
+    && again.phase == Riding && again.steer == moved.steer
 )

@@ -520,7 +520,7 @@ export const EXAMPLES: Example[] = [
     gallery: {
       title: "Neon road",
       blurb:
-        "An endless road in the sky, built from pieces you draw with letters: road, holes, blocks, springs and sparks. Draw a new piece and it turns up ahead of you.",
+        "An endless road in the sky, built from pieces you draw with letters: road, holes, blocks, springs and sparks. Draw a new piece and it turns up on the way.",
       controls: "Arrows steer and Space jumps. On a phone, drag and tap",
       order: 18,
     },
