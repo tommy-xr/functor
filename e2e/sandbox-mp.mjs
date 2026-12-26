@@ -557,6 +557,23 @@ try {
       timeout: 40000,
     });
     await installProbe(page);
+    // The keyboard goes from one player straight to the other, and back.
+    const marked = [];
+    for (const player of [1, 0]) {
+      await page.evaluate(
+        (at) => document.querySelectorAll(".mp-pane iframe")[at].contentWindow.focus(),
+        player
+      );
+      await sleep(150);
+      marked.push(
+        await page.evaluate(() =>
+          [...document.querySelectorAll(".mp-pane")]
+            .flatMap((pane, at) => (pane.querySelector(".mp-you:not([hidden])") ? [at] : []))
+            .join("+")
+        )
+      );
+    }
+    check(marked.join() === "1,0", "the player with the keyboard is the one marked", marked.join());
     const roles = await page.evaluate(() => window.__mpProbe.roles());
     check(
       roles.join(", ") === "client 1, client 2, server",
