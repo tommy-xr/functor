@@ -786,7 +786,26 @@ impl Registry {
                 },
             )
         });
+        if child.is_some() {
+            self.forget_dead(&url);
+        }
         self.insert_with_gate(url, child, scratch, manifest, operation_gate, quarantined)
+    }
+
+    /// Forget the sessions at a URL a new child just bound: their runtime is
+    /// gone, and kept they would drive, or stop, the new one.
+    fn forget_dead(&mut self, url: &str) {
+        let ids: Vec<String> = (self.sessions.iter())
+            .filter(|(_, session)| session.url == url)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            if let Some(session) = self.sessions.remove(&id) {
+                // An operation already past its gate stops at its next check.
+                session.closing.store(true, Ordering::Release);
+            }
+            self.gone.insert(id, "its runtime exited, and a newer launch has its port".into());
+        }
     }
 
     fn insert_with_gate(
@@ -996,11 +1015,13 @@ stop an owned session, or restart both an attached runtime and this MCP server, 
             .ok_or_else(|| self.url(id).expect_err("id is absent"))
     }
 
+    /// Take the stopping sessions at `url`. A launch that got the freed port
+    /// meanwhile isn't stopping, so it stays.
     fn remove_url(&mut self, url: &str) -> Vec<Session> {
         let ids: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(_, session)| session.url == url)
+            .filter(|(_, session)| session.url == url && session.closing.load(Ordering::Acquire))
             .map(|(id, _)| id.clone())
             .collect();
         ids.into_iter()
@@ -4371,7 +4392,11 @@ Rebuild that runtime from this version of Functor."
                 return Err(format!("the runtime exited before serving {serving} ({status})"));
             }
             if let Some(address) = address {
-                let discovered = self.discover(&serving).await;
+                // A runtime that exits before it answers must not hold the launch.
+                let discovered = tokio::select! {
+                    _ = child.wait() => continue,
+                    discovered = self.discover(&serving) => discovered,
+                };
                 // An answer that raced the child's exit came from someone else;
                 // the next turn reports the exit.
                 if let (Ok(discovery), Ok(None)) = (discovered, child.try_wait()) {
@@ -8167,6 +8192,53 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_launch_on_a_dead_sessions_port_replaces_it() {
+        let child = || {
+            let mut command = tokio::process::Command::new("sleep");
+            command.arg("60").kill_on_drop(true).spawn().unwrap()
+        };
+        let url = "http://127.0.0.1:1";
+        let mut registry = Registry::default();
+        registry.insert(url.into(), Some(child()), None, None);
+        registry.insert(url.into(), None, None, None);
+        let stale = registry.target("s1").unwrap();
+
+        registry.insert(url.into(), Some(child()), None, None);
+
+        assert_eq!(registry.ids(), ["s3"]);
+        assert!(stale.closing.load(Ordering::Acquire));
+        for id in ["s1", "s2"] {
+            let error = registry.begin_stop(id).unwrap_err();
+            assert!(error.contains("a newer launch has its port"), "{error}");
+        }
+        let survivor = registry.sessions.get_mut("s3").unwrap().child.as_mut().unwrap();
+        assert!(survivor.try_wait().unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_that_exits_before_reporting_an_address_fails_the_launch() {
+        let mut child = tokio::process::Command::new("false").spawn().unwrap();
+        let (_, listening) = tokio::sync::oneshot::channel();
+        let error = FunctorMcp::new().await_runtime(listening, &mut child).await.unwrap_err();
+        assert!(error.contains("exited before serving a debug server"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_that_exits_while_discovery_hangs_fails_the_launch_at_once() {
+        let url = hanging_http_url().await;
+        let mut child = tokio::process::Command::new("sleep").arg("1").spawn().unwrap();
+        let (sender, listening) = tokio::sync::oneshot::channel();
+        sender.send(url.strip_prefix("http://").unwrap().parse().unwrap()).unwrap();
+        let started = Instant::now();
+        let error = FunctorMcp::new().await_runtime(listening, &mut child).await.unwrap_err();
+        assert!(error.contains(&format!("exited before serving {url}")), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    }
+
     // The address comes from the child, and an answer there counts only while
     // the child lives: after it exits, someone else may hold the port.
     #[cfg(unix)]
@@ -8190,11 +8262,13 @@ mod tests {
                     let run = |program: &str, args: &[&str]| {
                         std::process::Command::new(program).args(args).output().unwrap()
                     };
-                    run("kill", &["-9", &pid]);
+                    assert!(run("kill", &["-9", &pid]).status.success());
                     // Dead but unreaped (`Z`), or already reaped (no output).
-                    while !matches!(run("ps", &["-o", "stat=", "-p", &pid]).stdout.first(), None | Some(b'Z')) {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
+                    let dead = (0..2000).any(|_| {
+                        std::thread::sleep(Duration::from_millis(5));
+                        matches!(run("ps", &["-o", "stat=", "-p", &pid]).stdout.first(), None | Some(b'Z'))
+                    });
+                    assert!(dead, "the killed child is still running");
                 }
                 ("200 OK", reply.clone().into_bytes())
             })

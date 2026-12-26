@@ -158,6 +158,16 @@ try {
       `the child was launched with --debug-port 0 and its session is at ${launched.url}`,
     );
   }
+  let failedLaunch = null;
+  try {
+    await rpc.call("launch_game", { files: [["game.fun", "let init = 1 + true"]], mode: "headless" });
+  } catch (error) {
+    failedLaunch = error.message;
+  }
+  check(
+    /exited before serving a debug server/.test(failedLaunch ?? "") && /runtime output:[^]*game\.fun/.test(failedLaunch ?? ""),
+    "a child that exits before serving fails the launch with its output",
+  );
   check(launched.discovery === undefined, "the ~2 KB endpoint index is not repeated on every launch (pass discovery: true for it)");
   check(launched.owned === true, "the session is owned (this server spawned it)");
 
