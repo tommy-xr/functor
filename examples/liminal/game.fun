@@ -78,21 +78,13 @@ let entered = (space: Space, x0: float, z0: float, x1: float, z1: float): Space 
     let (from, to) = (z0 - d.z, z1 - d.z) in
     (if d.inward then from < 0.0 && to >= 0.0 else from >= 0.0 && to < 0.0) && Math.abs(Math.lerp(x1, from / (from - to), x0) - d.x) < door.half)
     |> Option.map((d) => d.to) |> Option.defaultValue(space)
-// `m` after going straight to (x, z), walls or not; through a gate, to the other one.
-let gone = (m: Model, x: float, z: float): Model =>
-  match if m.space == InYard then Gate.crossed(m.x, m.z, x, z) else Option.None with
-  | Option.Some(g) =>
-    let p = Frame.through(Gate.opening(g.from), Gate.opening(g.to), v(x, 0.0, z)) in
-    { m with x: Vec3.x(p), z: Vec3.z(p), yaw: m.yaw + g.to.yaw - g.from.yaw, clear: { x: g.to.x, y: g.to.z } }
-  | Option.None => { m with x: x, z: z, space: entered(m.space, m.x, m.z, x, z) }
 let moved = (m: Model, x: float, z: float): Model =>
-  let at = gone(m, x, z) in
-  if free(at.space, at.x, at.z) then { at with clear: { x: at.x, y: at.z } } else at
+  let at = { m with x: x, z: z, space: entered(m.space, m.x, m.z, x, z) } in
+  if free(at.space, x, z) then { at with clear: { x: x, y: z } } else at
 // The thumbstick stops at walls. Your feet may have put you in one: then only back out.
 let step = (m: Model, x: float, z: float): Model =>
   let off = (x: float, z: float): float => Math.hypot(x - m.clear.x, z - m.clear.y) in
-  let at = gone(m, x, z) in
-  if free(at.space, at.x, at.z) || off(x, z) < off(m.x, m.z) then moved(m, x, z) else m
+  if free(entered(m.space, m.x, m.z, x, z), x, z) || off(x, z) < off(m.x, m.z) then moved(m, x, z) else m
 
 // On a headset the camera stands on the floor where the view was last centred,
 // and the head is wherever the player has walked to from there.
@@ -108,12 +100,20 @@ let cameraOf = (m: Model): Camera3D.t =>
   let head = headFrom(m.yaw, m.head) in
   if Option.isSome(m.head) then cameraAt(m.x - head.x, 0.0, m.z - head.z, m.yaw, 0.0) else cameraAt(m.x, eyeHeight, m.z, m.yaw, m.pitch)
 let eyeOf = (m: Model): Vec3.t => v(m.x, if Option.isSome(m.head) then headFrom(m.yaw, m.head).y else eyeHeight, m.z)
+// `m`, who was at `was`: at the other gate, if the way here went through one.
+let gated = (was: Model, m: Model): Model =>
+  match if was.space == InYard && Vec3.y(eyeOf(m)) < door.h then Gate.crossed(was.x, was.z, m.x, m.z) else Option.None with
+  | Option.None => m
+  | Option.Some(g) =>
+    let to = (x: float, z: float): Vec3.t => Frame.through(Gate.opening(g.from), Gate.opening(g.to), v(x, 0.0, z)) in
+    let (at, clear) = (to(m.x, m.z), to(m.clear.x, m.clear.y)) in
+    { m with x: Vec3.x(at), z: Vec3.z(at), yaw: m.yaw + g.to.yaw - g.from.yaw, clear: { x: Vec3.x(clear), y: Vec3.z(clear) } }
 // Walking in the room: nothing can stop your feet. A leap is a recentred view, not a step.
 let follow = (m: Model, head: Option.t<Input.pose>): Model =>
   let (was, now) = (headFrom(m.yaw, m.head), headFrom(m.yaw, head)) in
   let (dx, dz) = (now.x - was.x, now.z - was.z) in
   let seen = { m with head: head } in
-  if Option.isSome(m.head) && Math.hypot(dx, dz) < 0.5 then moved(seen, m.x + dx, m.z + dz) else seen
+  if Option.isSome(m.head) && Math.hypot(dx, dz) < 0.5 then gated(m, moved(seen, m.x + dx, m.z + dz)) else seen
 
 // ---- Input ---------------------------------------------------------------------------
 
@@ -144,24 +144,25 @@ let sampledInput = (m: Model, snap: Input.snapshot): Model =>
     let thrown = if pulled && not m.trigger then xr.right.aim |> Option.map((aim) => let p = Camera3D.mapTrackedPose(cameraOf(m), aim) in throwing(m, point(p.position), point(p.forward))) |> Option.defaultValue(m) else m in
     { thrown with trigger: pulled }
 
-let ballTag = (b: Ball): Physics.tag => Physics.tag($"ball-{b.id}")
-let most = 12.0
-let tick = (m: Model, dt: float, tts: float) =>
+let walk = (m: Model, dt: float): Model =>
   let yaw = m.yaw + 1.6 * m.turn * dt in
   let turned = { m with yaw: yaw, pitch: Math.clamp(-1.5, 1.5, m.pitch + 1.2 * m.nod * dt) } in
   // Forward is (sin yaw, cos yaw); right is (-cos yaw, sin yaw).
   let dx = 2.2 * dt * (m.walk * Math.sin(yaw) - m.strafe * Math.cos(yaw)) in
   let dz = 2.2 * dt * (m.walk * Math.cos(yaw) + m.strafe * Math.sin(yaw)) in
   let along = step(turned, m.x + dx, m.z) in
-  // Through a gate, `dz` points the old way.
-  let walked = if along.yaw == yaw then step(along, along.x, along.z + dz) else along in
+  gated(turned, step(along, along.x, along.z + dz))
+
+let ballTag = (b: Ball): Physics.tag => Physics.tag($"ball-{b.id}")
+let most = 12.0
+let tick = (m: Model, dt: float, tts: float) =>
   // A ball past the hole is in at the other: `Physics.teleport` keeps its speed.
   let through = m.balls |> List.concatMap((b) =>
     let p = Physics.position(ballTag(b)) in
     let y = Shaft.wrapped(p.y) in if y == p.y then [] else [Physics.teleport(ballTag(b), v(p.x, y, p.z))]) in
   let balls = List.append(m.thrown, m.balls) in
   let kept = if List.length(balls) > most then [falling, ..List.drop(List.length(balls) - most + 1.0, balls)] else balls in
-  ({ walked with balls: kept, thrown: [] }, Effect.batch(through))
+  ({ walk(m, dt) with balls: kept, thrown: [] }, Effect.batch(through))
 
 let physics = (m: Model) => Physics.scene(v(0.0, -9.8, 0.0), List.append(m.balls |> List.map((b) =>
   let body = Physics.dynamic(ballTag(b), Physics.sphere(Shaft.ball)) |> Physics.at(b.from) |> Physics.velocity(b.velocity) |> Physics.restitution(0.75) |> Physics.continuous in
@@ -184,11 +185,15 @@ let alone = (m: Model, camera: Camera3D.t, space: Space): Frame.t => match space
 let onward = (m: Model, camera: Camera3D.t, space: Space, inward: bool, more: float): Frame.t =>
   if more == 0.0 then alone(m, camera, space)
   else doorsOf(space) |> List.filter((d) => d.inward == inward) |> List.fold((frame, d) => frame |> Frame.withPortal(opening(d), onward(m, camera, d.to, inward, more - 1.0)), alone(m, camera, space))
+// `yard`, and through its gates the yard again, `more` times over.
+let gates = (m: Model, camera: Camera3D.t, more: float, yard: Frame.t): Frame.t =>
+  if more == 0.0 then yard
+  else let beyond = gates(m, camera, more - 1.0, onward(m, camera, InYard, true, far)) in
+    Gate.gates |> List.fold((frame, g) => frame |> Frame.withPortalTo(Gate.opening(g.from), Gate.opening(g.to), beyond), yard)
 let draw = (m: Model, tts: float) =>
   let camera = cameraOf(m) in
-  let here = doorsOf(m.space) |> List.fold((frame, d) => frame |> Frame.withPortal(opening(d), onward(m, camera, d.to, d.inward, far)), alone(m, camera, m.space)) in
-  // Through a gate: the yard again, and one shed deep.
-  (if m.space == InYard then Gate.gates |> List.fold((frame, g) => frame |> Frame.withPortalTo(Gate.opening(g.from), Gate.opening(g.to), onward(m, camera, InYard, true, 1.0)), here) else here)
+  let whole = (space: Space, frame: Frame.t): Frame.t => if space == InYard then gates(m, camera, 4.0, frame) else frame in
+  doorsOf(m.space) |> List.fold((frame, d) => frame |> Frame.withPortal(opening(d), whole(d.to, onward(m, camera, d.to, d.inward, far))), whole(m.space, alone(m, camera, m.space)))
     |> Frame.withPortalsFrom(eyeOf(m))
 
 // ---- Tests ---------------------------------------------------------------------------
@@ -216,13 +221,16 @@ expect let m = step({ before(-9.0) with z: 0.05, space: InShaft }, -9.0, 0.0) in
 // Balls start inside the walls, or in the doorway.
 expect let p = Shaft.within(-9.0, v(-9.0 + Shaft.half, 9.0, -0.3)) in near(Vec3.x(p), -9.0 + Shaft.half - Shaft.ball) && Vec3.y(p) < Shaft.high && near(Vec3.z(p), Kit.thick + Shaft.ball)
 expect let p = Shaft.within(-9.0, v(-9.0, 2.1, 0.04)) in near(Vec3.z(p), 0.04) && near(Vec3.y(p), Kit.door.h - Shaft.ball)
-// Through a gate, and back; past one, not.
-let past = (w: Gate.Way, by: float, m: Model): bool => let (left, along) = Gate.within(w, m.x, m.z) in near(left, 0.0) && near(along, by)
-let gated = step({ init with x: Gate.near.x, z: Gate.near.z - 0.1 }, Gate.near.x, Gate.near.z + 0.1)
-expect past(Gate.far, 0.1, gated) && near(gated.yaw, Gate.far.yaw)
-let returned = step(gated, Gate.far.x - 0.1 * Math.sin(Gate.far.yaw), Gate.far.z - 0.1 * Math.cos(Gate.far.yaw))
-expect past(Gate.near, -0.1, returned) && near(returned.yaw, 0.0)
-expect near((before(1.5) |> walkTo(1.5, -4.0)).x, 1.5)
+// Holding W for `n` steps from `off` to the left of a gate's middle, 0.3 m before it, facing `turn` off its way.
+let through = (w: Gate.Way, off: float, turn: float, n: float): Model =>
+  let p = Gate.left(w, off, 0.0) in
+  let from = jump(init, { init with x: Vec3.x(p) - 0.3 * Math.sin(w.yaw), z: Vec3.z(p) - 0.3 * Math.cos(w.yaw) }) in
+  List.range(n) |> List.fold((m, _) => walk(m, 1.0 / 60.0), { from with walk: 1.0, yaw: w.yaw + turn })
+let past = (w: Gate.Way, off: float, by: float, m: Model): bool => let (left, along) = Gate.within(w, m.x, m.z) in near(left, off) && near(along, by) && near(Math.sin(m.yaw - w.yaw), 0.0) && Math.cos(m.yaw - w.yaw) > 0.0
+// Through either gate and out of the other, anywhere between the posts; beside it, straight on.
+let on = 30.0 * 2.2 / 60.0 - 0.3
+expect Gate.gates |> List.all((g) => [-0.18, 0.0, 0.18] |> List.all((off) => through(g.from, off, 0.0, 30.0) |> past(g.to, off, on)))
+expect Gate.gates |> List.all((g) => [-1.0, 1.0] |> List.all((off) => through(g.from, off, 0.0, 30.0) |> past(g.from, off, on)))
 // Balls fly only where the hole is.
 expect List.length(throwing(init, eyeOf(init), ahead(init)).thrown) == 1.0
 expect List.length(throwing({ init with space: InShaft }, eyeOf(init), ahead(init)).thrown) == 2.0

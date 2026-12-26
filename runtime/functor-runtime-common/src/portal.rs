@@ -9,7 +9,7 @@
 
 use std::borrow::Cow;
 
-use cgmath::{InnerSpace, Matrix, Matrix4, Point3, SquareMatrix, Transform, Vector3, Vector4};
+use cgmath::{InnerSpace, Matrix, Matrix4, Point3, Rad, SquareMatrix, Transform, Vector3, Vector4};
 use glow::HasContext;
 use serde::{Deserialize, Serialize};
 
@@ -70,9 +70,18 @@ impl Opening {
     }
 
     /// What moves `there` onto this opening, corner for corner; an error unless
-    /// it has the same shape.
+    /// it has the same shape. No corner counts more than another, so the two
+    /// swapped or `reversed` fit as well.
     pub fn from_there(&self, there: &Opening) -> Result<Matrix4<f32>, String> {
-        let moved = self.axes() * there.axes().invert().expect("orthonormal");
+        let (here_axes, there_axes) = (self.axes(), there.axes());
+        let within = |axes: Matrix4<f32>, p: &[f32; 3]| axes.invert().expect("orthonormal").transform_point(Point3::from(*p));
+        // The turn in its plane that brings the corners closest together.
+        let (sin, cos) = self.corners.iter().zip(&there.corners).fold((0.0, 0.0), |(sin, cos), (here, there)| {
+            let (h, t) = (within(here_axes, here), within(there_axes, there));
+            (sin + t.x * h.y - t.y * h.x, cos + t.x * h.x + t.y * h.y)
+        });
+        let turn = Matrix4::from_angle_z(Rad(f32::atan2(sin, cos)));
+        let moved = here_axes * turn * there_axes.invert().expect("orthonormal");
         let fits = |(here, there): (&[f32; 3], &[f32; 3])| {
             let at = moved.transform_point(Point3::from(*there));
             (at - Point3::from(*here)).magnitude() <= SAME
@@ -82,12 +91,12 @@ impl Opening {
             .ok_or_else(|| "isn't the same shape there, corner for corner".to_string())
     }
 
-    /// Its own axes: from the first corner, along the first edge, its normal up.
+    /// Axes from the middle of its corners, two in its plane and its normal.
     fn axes(&self) -> Matrix4<f32> {
-        let origin = Vector3::from(self.corners[0]);
+        let origin = self.corners.iter().map(|&c| Vector3::from(c)).sum::<Vector3<f32>>() / self.corners.len() as f32;
         let normal = Vector3::from(self.normal);
-        let along = Vector3::from(self.corners[1]) - origin;
-        let along = (along - normal * along.dot(normal)).normalize();
+        let off = if normal.x.abs() < 0.9 { Vector3::unit_x() } else { Vector3::unit_y() };
+        let along = normal.cross(off).normalize();
         Matrix4::from_cols(
             along.extend(0.0),
             normal.cross(along).extend(0.0),
@@ -241,6 +250,11 @@ impl Place {
     fn point(&self, p: Vector3<f32>) -> Vector3<f32> {
         let back = self.moved.and_then(|m| m.invert());
         back.map_or(p, |back| (back * p.extend(1.0)).truncate())
+    }
+
+    /// The main frame's view projections, from this frame's coordinates.
+    pub fn view_projections(&self, main: &[Matrix4<f32>]) -> Vec<Matrix4<f32>> {
+        main.iter().map(|p| self.moved.map_or(*p, |moved| p * moved)).collect()
     }
 
     /// The main frame's `camera`, in this frame's coordinates.
@@ -688,6 +702,25 @@ mod tests {
         turned.rotate_left(1);
         for other in [turned, there.corners[..3].to_vec()] {
             assert!(here.from_there(&Opening::new(other).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_rough_fit_leads_back_the_way_it_came() {
+        // A corner a little off, where the fit is close to refused; and one twice.
+        let mut rough = far_door().corners;
+        rough[3][1] += 0.012;
+        let mut twice = door().corners;
+        twice.push(twice[3]);
+        let mut twice_there = far_door().corners;
+        twice_there.push(twice_there[3]);
+        for (here, there) in [(door().corners, rough), (twice, twice_there)] {
+            let (here, there) = (Opening::new(here).unwrap(), Opening::new(there).unwrap());
+            let on = here.from_there(&there).unwrap();
+            for back in [there.from_there(&here), there.reversed().from_there(&here.reversed())] {
+                let round = on * back.unwrap() * p(0.3, 1.0, -5.0).extend(1.0);
+                assert!((round.truncate() - p(0.3, 1.0, -5.0)).magnitude() < 1e-3, "{round:?}");
+            }
         }
     }
 

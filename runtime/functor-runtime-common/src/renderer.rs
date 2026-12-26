@@ -408,10 +408,9 @@ are ignored — declare Frame.withWebPage on the main frame",
     let Views { inside, place, through } = Views::of(frame, camera.eye);
     // Terrain picks its detail from the stable center camera and its frusta.
     let (lod_camera, lod_projections) = lod_view.map_or((&frame.camera, None), |(c, p, _, _)| (c, Some(p)));
-    let lod_projections_at = |place: Place| {
-        let moved = |moved| Some(lod_projections?.iter().map(|p| p * moved).collect::<Vec<_>>());
-        place.moved.and_then(moved)
-    };
+    let lod_projections_at = |place: Place| lod_projections.map(|main| place.view_projections(main));
+    // The environment depth is where the main frame's coordinates have it.
+    let environment_depth = environment_depth.filter(|_| place.moved.is_none());
     // One shadow map, filled from this frame's own scene and lights.
     let shadow_of = |drawn: &Frame| shadow.filter(|_| std::ptr::eq(drawn, frame));
     // A non-sRGB surface stores the authored clear as-is (the epilogue encodes
@@ -494,7 +493,7 @@ are ignored — declare Frame.withWebPage on the main frame",
                 viewport.aspect(),
                 viewport.height as f32,
                 &place.camera(lod_camera),
-                lod_moved.as_deref().or(lod_projections),
+                lod_moved.as_deref(),
                 lod_view.map(|(_, _, projection_scale, _)| projection_scale),
                 lod_view.map(|(_, _, _, viewport_height)| viewport_height),
                 Some(&main_projection),
@@ -546,7 +545,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         viewport.aspect(),
         viewport.height as f32,
         &place.camera(lod_camera),
-        lod_projections_at(place).as_deref().or(lod_projections),
+        lod_projections_at(place).as_deref(),
         lod_view.map(|(_, _, projection_scale, _)| projection_scale),
         lod_view.map(|(_, _, _, viewport_height)| viewport_height),
         Some(&main_projection),

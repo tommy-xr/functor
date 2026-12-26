@@ -3485,21 +3485,20 @@ frame's main pass",
             FunctorLangFrame(Frame::with_render_target(frame.0, target.0, target_frame.0))
         },
     );
+    let opening = |of: &str, corners: Vec<FunctorLangVec3>| {
+        crate::portal::Opening::new(corners.into_iter().map(|c| c.0.into()).collect())
+            .map_err(|e| format!("{of}: the opening {e}"))
+    };
     reg.fn3(
         "Frame.withPortal",
         "Frame.withPortal([corner, …], through, frame) — through is a \
 Frame.create/createLit(…) seen through the opening, from the side its corners \
 run counter-clockwise on",
-        |corners: Vec<FunctorLangVec3>, through: FunctorLangFrame, frame: FunctorLangFrame| {
-            crate::portal::Opening::new(corners.into_iter().map(|c| c.0.into()).collect())
+        move |corners: Vec<FunctorLangVec3>, through: FunctorLangFrame, frame: FunctorLangFrame| {
+            opening("Frame.withPortal", corners)
                 .map(|opening| FunctorLangFrame(Frame::with_portal(frame.0, opening, through.0)))
-                .map_err(|e| format!("Frame.withPortal: the opening {e}"))
         },
     );
-    let opening = |of: &str, corners: Vec<FunctorLangVec3>| {
-        crate::portal::Opening::new(corners.into_iter().map(|c| c.0.into()).collect())
-            .map_err(|e| format!("{of}: the opening {e}"))
-    };
     reg.fn4(
         "Frame.withPortalTo",
         "Frame.withPortalTo([corner, …], [corner there, …], through, frame) — the \

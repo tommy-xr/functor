@@ -1,5 +1,7 @@
 // Two door frames standing in the grass, each the other side of the other:
 // `Frame.withPortalTo` shows the way through and `Frame.through` takes you.
+// The way in at the near one is out of the far one, facing the near one again:
+// walk on, and you never get past it.
 
 let v = Vec3.make
 let c = Color.rgb
@@ -11,7 +13,7 @@ type Way = { x: float, z: float, yaw: float }
 type Gate = { from: Way, to: Way }
 let back = (w: Way): Way => { w with yaw: w.yaw + Math.pi }
 let near: Way = { x: 3.2, z: -4.5, yaw: 0.0 }
-let far: Way = { x: 5.5, z: -11.5, yaw: -Math.pi / 4.0 }
+let far: Way = { x: 3.2, z: -14.0, yaw: 0.0 }
 let gates: List<Gate> = [{ from: near, to: far }, { from: back(far), to: back(near) }]
 
 // How far (x, z) is to the left of the middle, and past the doorway.

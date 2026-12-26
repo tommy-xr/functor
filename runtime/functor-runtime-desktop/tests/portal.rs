@@ -21,6 +21,9 @@
 //!   through `Frame.withPortalTo`, gives the picture `withPortal` gives of it in
 //!   place: near and far, lit and fogged, through a second one, and to an eye
 //!   that has gone through.
+//! - `terrain_elsewhere_is_as_detailed_as_here`: terrain through `withPortalTo`
+//!   draws the patches, and the picture, that it draws in place, for each eye of
+//!   a stereo pair.
 //!
 //! Self-skipping like `fog_sky` (needs a GL display; GLFW on the main thread,
 //! so `harness = false`):
@@ -37,8 +40,8 @@ use functor_runtime_common::math::Angle;
 use functor_runtime_common::portal::Opening;
 use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::{
-    render_frame, Camera, CellsNode, DebugRenderMode, Fog, Frame, FrameTime, MaterialDescription, Scene3D,
-    SceneContext, SceneObject, Viewport,
+    render_frame, render_frame_with_projection, Camera, CellsNode, DebugRenderMode, Fog, Frame, FrameTime, MaterialDescription, Scene3D,
+    SceneContext, SceneObject, TerrainDescription, Viewport,
 };
 use glow::HasContext;
 
@@ -74,6 +77,8 @@ fn main() {
     println!("test either_frame_draws_the_same_from_the_head ... ok");
     elsewhere_looks_as_it_would_here(&gl);
     println!("test elsewhere_looks_as_it_would_here ... ok");
+    terrain_elsewhere_is_as_detailed_as_here(&gl);
+    println!("test terrain_elsewhere_is_as_detailed_as_here ... ok");
 }
 
 fn gl_context() -> (glow::Context, glfw::PWindow, glfw::Glfw) {
@@ -165,6 +170,10 @@ impl Gl<'_> {
             Viewport::new(SIZE, SIZE),
             DebugRenderMode::Default,
         );
+        self.pixels()
+    }
+
+    fn pixels(&self) -> Pixels {
         let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
         unsafe {
             self.gl.read_pixels(
@@ -468,9 +477,11 @@ fn elsewhere_looks_as_it_would_here(gl: &Gl) {
     let away = Matrix4::from_translation([60.0, 7.0, -25.0].into())
         * Matrix4::from_angle_y(cgmath::Deg(110.0))
         * Matrix4::from_angle_x(cgmath::Deg(15.0));
-    let moved = |x: f32, z: f32| {
+    // And on from there: neither undoes the other.
+    let on = Matrix4::from_translation([-8.0, 90.0, 40.0].into()) * Matrix4::from_angle_y(cgmath::Deg(-70.0));
+    let moved = |by: Matrix4<f32>, x: f32, z: f32| {
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-        Opening::new(corners.map(|(dx, y)| away.transform_point([x + dx, y, z].into()).into()).to_vec()).unwrap()
+        Opening::new(corners.map(|(dx, y)| by.transform_point([x + dx, y, z].into()).into()).to_vec()).unwrap()
     };
     // Lit, so that the light and the eye's side of a highlight move too.
     let lit = |frame: &Frame, by: Matrix4<f32>| {
@@ -490,27 +501,114 @@ fn elsewhere_looks_as_it_would_here(gl: &Gl) {
         Frame::with_fog(frame, Fog::linear(2.0, 40.0, 0.1, 0.2, 0.5))
     };
     let here = Matrix4::from_scale(1.0);
-    for (eye, target) in [
-        ([0.0, 0.0, 4.0], [0.0, 0.0, 0.0]),
-        ([2.0, 0.5, 1.0], [0.0, 0.0, -1.0]),
-        ([0.1, 0.1, 0.04], [0.4, 0.0, -3.0]),
+    enum Shows {
+        First,
+        Second,
+        Third,
+    }
+    for (eye, target, shows) in [
+        ([0.0, 0.0, 4.0], [0.0, 0.0, 0.0], Shows::Third),
+        ([2.0, 0.5, 1.0], [0.0, 0.0, -1.0], Shows::Second),
+        ([0.1, 0.1, 0.04], [0.4, 0.0, -3.0], Shows::Third),
         // Gone through, looking on and looking back.
-        ([0.1, 0.0, -0.05], [0.0, 0.0, -4.0]),
-        ([0.1, 0.0, -0.5], [0.0, 0.0, 3.0]),
+        ([0.1, 0.0, -0.05], [0.0, 0.0, -4.0], Shows::Third),
+        ([0.1, 0.0, -0.5], [0.0, 0.0, 3.0], Shows::First),
     ] {
         let eye = camera(eye, target);
         let mut body = eye.clone();
         body.eye = [0.0, 0.0, 0.5];
         let street = frame(&body, BLACK, vec![cube(GREEN, [0.0, 0.0, 9.0], [40.0, 3.0, 1.0])]);
-        // In the far one, a door on from it, in its coordinates throughout.
-        let last = frame(&body, WHITE, vec![cube(BLUE, [0.5, 0.0, -9.0], [1.0, 1.0, 1.0])]);
-        let near = Frame::with_portal(lit(&beyond(&body), here), opening(0.7, -2.0), last.clone());
+        // In the far one, a door on from it to a third, moved again.
+        let last = |by: Matrix4<f32>| {
+            let mut last = frame(&body, WHITE, vec![cube(BLUE, [0.5, 0.0, -9.0], [1.0, 1.0, 1.0])]);
+            last.scene = last.scene.transform(by);
+            last
+        };
+        let near = Frame::with_portal(lit(&beyond(&body), here), opening(0.7, -2.0), last(here));
         let same = Frame::with_portal(street.clone(), opening(0.0, 0.0), near);
-        let far = Frame::with_portal_to(lit(&beyond(&body), away), moved(0.7, -2.0), opening(0.7, -2.0), last).unwrap();
-        let elsewhere = Frame::with_portal_to(street, opening(0.0, 0.0), moved(0.0, 0.0), far).unwrap();
+        let far = Frame::with_portal_to(lit(&beyond(&body), away), moved(away, 0.7, -2.0), moved(on, 0.7, -2.0), last(on)).unwrap();
+        let elsewhere = Frame::with_portal_to(street.clone(), opening(0.0, 0.0), moved(away, 0.0, 0.0), far).unwrap();
         let (same, elsewhere) = (gl.draw(&same, &eye), gl.draw(&elsewhere, &eye));
         let different = differing(&same, &elsewhere);
         assert!(different <= 40, "from {:?}: {different} pixels differ", eye.eye);
-        assert!(differing(&same, &vec![0; same.len()]) > 1000, "something shows");
+        // What it is of: the far frame, the third through its door, the first looking back.
+        assert!(differing(&gl.draw(&street, &eye), &elsewhere) > 1000, "from {:?}", eye.eye);
+        let of = |color: [u8; 3]| elsewhere.chunks(4).filter(|p| p[..3] == color).count();
+        match shows {
+            Shows::Third => assert!(of(BLUE) > 20, "from {:?}: {} blue", eye.eye, of(BLUE)),
+            Shows::First => assert!(of(GREEN) > 1000, "from {:?}: {} green", eye.eye, of(GREEN)),
+            Shows::Second => {}
+        }
     }
+}
+
+/// Terrain moved and turned away, with both eyes' frusta supplied as a headset's
+/// shell does: the same patches and picture as in place, before and after the
+/// eyes go through.
+fn terrain_elsewhere_is_as_detailed_as_here(gl: &Gl) {
+    use cgmath::{Matrix4, Transform};
+    let dir = std::env::temp_dir().join(format!("functor-portal-terrain-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let height = dir.join("height.png");
+    image::ImageBuffer::from_fn(257, 257, |x, y| {
+        let wave = (x as f32 * 0.31).sin() * (y as f32 * 0.23).cos();
+        image::Luma([((wave + 1.0) * 30000.0) as u16])
+    })
+    .save(&height)
+    .expect("write heightmap");
+    let terrain = TerrainDescription::heightmap(height.to_string_lossy().into_owned(), Vec::new(), 400.0, 400.0, 0.0, 20.0);
+    let away = Matrix4::from_translation([900.0, 7.0, -300.0].into()) * Matrix4::from_angle_y(cgmath::Deg(110.0));
+    let there = Opening::new(
+        Vec::from(opening(0.0, 0.0)).into_iter().map(|c: [f32; 3]| away.transform_point(c.into()).into()).collect(),
+    )
+    .unwrap();
+    let cache = Arc::new(AssetCache::new());
+    let mut id = 0;
+    let mut draw = |frame: &Frame, middle: &Camera, side: f32| {
+        id += 1;
+        let eye = |side: f32| {
+            let mut eye = middle.clone();
+            eye.eye[0] += side;
+            eye.target[0] += side;
+            eye
+        };
+        let projection = middle.projection_matrix(1.0);
+        let both = [-0.03, 0.03].map(|side| projection * eye(side).view_matrix());
+        functor_runtime_common::gpu_counters::gpu_counters().begin_terrain_frame();
+        render_frame_with_projection(
+            gl.gl, "#version 410", cache.clone(), &gl.context, &gl.shadow_map, frame, &eye(side), &projection,
+            middle, &both, projection.y.y, SIZE as f32, id, None, FrameTime { tts: 0.0, dts: 0.0 },
+            Viewport::new(SIZE, SIZE), DebugRenderMode::Default,
+        );
+        (gl.pixels(), functor_runtime_common::gpu_counters::gpu_counters().frame_terrain())
+    };
+    for (z, target) in [(1.2, -30.0), (-0.3, -30.0)] {
+        let middle = camera([0.1, 0.0, z], [0.0, -4.0, target]);
+        let mut body = middle.clone();
+        body.eye[2] = 1.2;
+        let hills = |by: Matrix4<f32>| {
+            let ground = Scene3D::terrain(terrain.clone()).transform(by * Matrix4::from_translation([0.0, -25.0, 0.0].into()));
+            let mut hills = frame(&body, BLUE, vec![ground]);
+            hills.lights = vec![functor_runtime_common::Light::Ambient { color: [0.8, 0.8, 0.8], baked: false }];
+            Frame::with_fog(hills, Fog::linear(5.0, 200.0, 0.1, 0.2, 0.5))
+        };
+        let street = frame(&body, BLACK, vec![]);
+        let same = Frame::with_portal(street.clone(), opening(0.0, 0.0), hills(Matrix4::from_scale(1.0)));
+        let elsewhere = Frame::with_portal_to(street, opening(0.0, 0.0), there.clone(), hills(away)).unwrap();
+        // The heightmap decodes off this thread.
+        let ready = (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            draw(&same, &middle, 0.0).1.patches > 1
+        });
+        assert!(ready, "the heightmap loads");
+        for side in [-0.03, 0.03] {
+            let (same, here) = draw(&same, &middle, side);
+            let (moved, there) = draw(&elsewhere, &middle, side);
+            assert_eq!(here, there, "from z {z}");
+            let different = differing(&same, &moved);
+            assert!(different <= 200, "from z {z}: {different} pixels differ");
+            println!("  terrain from z {z}, eye {side}: {} patches, {different} pixels differ", here.patches);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
