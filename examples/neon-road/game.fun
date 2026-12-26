@@ -348,13 +348,14 @@ let pointed = (m: Model, mouse: Input.mouse): float =>
     (Vec3.x(ray.origin) + Vec3.x(ray.direction) * far) / 1.2
 
 // One finger steers by how far it moves. Another, a tap or a flick up jumps.
-let fingers = (was: Model, touch: Input.touch, size: float, tall: float): Model =>
-  // A new press can reuse the id of a finger that just lifted.
-  let m = { was with thumb: was.thumb |> Option.filter((t: Thumb) => not (touch.pressed |> List.any((p) => p.id == t.id))) } in
+let fingers = (m: Model, touch: Input.touch, size: float, tall: float): Model =>
   let first = touch.pressed |> List.head in
   let holds = (id: float): Option.t<Input.touchPoint> => touch.touches |> List.find((p) => p.id == id) in
   let hold = (m: Model, p: Input.touchPoint, moved: bool): Model =>
     { m with steer: To(m.x), thumb: Option.Some({ id: p.id, x: p.x, y: p.y, from: m.x, held: 0.0, moved: moved }) } in
+  // A new press can reuse the id of a finger that just lifted.
+  let steering = m.thumb |> Option.filter((t: Thumb) =>
+    holds(t.id) != Option.None && not (touch.pressed |> List.any((p) => p.id == t.id))) in
   if m.phase != Riding then
     match first with
     | Option.None => m
@@ -363,37 +364,38 @@ let fingers = (was: Model, touch: Input.touch, size: float, tall: float): Model 
       // It goes on to steer, and letting go isn't a jump.
       if next.phase == Riding && holds(p.id) != Option.None then hold(next, p, true) else next
   else
-    match m.thumb with
+    match steering with
     | Option.Some(t) =>
-      (match holds(t.id) with
-      | Option.Some(p) =>
-        let flicked = t.y - p.y > tall * 0.06 in
-        let other = touch.pressed |> List.any((q) => q.id != t.id) in
-        {
-          m with
-            steer: To(t.from + (p.x - t.x) / size * wide * 1.3),
-            asked: if flicked || other then 0.0 else m.asked,
-            // A finger going down again can flick once more.
-            thumb: Option.Some({
-              t with
-                y: if flicked then p.y else Math.max(t.y, p.y),
-                moved: t.moved || flicked || Math.abs(p.x - t.x) > size * 0.03
-            })
-        }
-      | Option.None =>
-        // It can lift somewhere else than it was last seen.
-        let ended = (test: (Input.touchPoint) => bool): bool => touch.released |> List.any((p) => p.id == t.id && test(p)) in
-        let swiped = t.moved || ended((p) => Math.abs(p.x - t.x) > size * 0.03) in
-        let flicked = ended((p) => t.y - p.y > tall * 0.06) in
-        let other = first != Option.None in
-        { m with thumb: Option.None, asked: if flicked || other || t.held < 0.2 && not swiped then 0.0 else m.asked })
+      let p = holds(t.id) |> Option.defaultValue({ id: t.id, x: t.x, y: t.y }) in
+      let flicked = t.y - p.y > tall * 0.06 in
+      {
+        m with
+          steer: To(t.from + (p.x - t.x) / size * wide * 1.3),
+          asked: if flicked || first != Option.None then 0.0 else m.asked,
+          // A finger going down again can flick once more.
+          thumb: Option.Some({
+            t with
+              y: if flicked then p.y else Math.max(t.y, p.y),
+              moved: t.moved || flicked || Math.abs(p.x - t.x) > size * 0.03
+          })
+      }
     | Option.None =>
+      let left =
+        match m.thumb with
+        | Option.None => m
+        | Option.Some(t) =>
+          // It can lift somewhere else than it was last seen.
+          let ended = (test: (Input.touchPoint) => bool): bool => touch.released |> List.any((p) => p.id == t.id && test(p)) in
+          let swiped = t.moved || ended((p) => Math.abs(p.x - t.x) > size * 0.03) in
+          let flicked = ended((p) => t.y - p.y > tall * 0.06) in
+          let jumps = flicked || first != Option.None || t.held < 0.2 && not swiped in
+          { m with thumb: Option.None, asked: if jumps then 0.0 else m.asked } in
       match first with
-      | Option.None => m
+      | Option.None => left
       | Option.Some(p) =>
         // Down and up again since the last frame.
-        if holds(p.id) == Option.None then { m with asked: 0.0 }
-        else hold(m, p, false)
+        if holds(p.id) == Option.None then { left with asked: 0.0 }
+        else hold(left, p, m.thumb != Option.None)
 
 let sampledInput = (m: Model, snapshot: Input.snapshot): Model =>
   let mouse = snapshot.mouse in
@@ -682,13 +684,17 @@ expect (
   let swiped = sampledInput(moved, see([], [], false)) in
   let flicked = sampledInput({ down with thumb: down.thumb |> Option.map((t: Thumb) => { t with held: 1.0 }) },
     { still with touch: Option.Some({ touches: [], pressed: [], released: [{ id: 1.0, x: 50.0, y: 50.0 }] }) }) in
-  let handed = sampledInput({ down with thumb: down.thumb |> Option.map((t: Thumb) => { t with held: 1.0 }) }, see([other], [other], false)) in
+  // One lifts as the next lands, under a new id or the same one: a jump, and the next one steers.
+  let handed = (next: Input.touchPoint): bool =>
+    let after = sampledInput({ down with thumb: down.thumb |> Option.map((t: Thumb) => { t with held: 1.0 }) },
+      { still with touch: Option.Some({ touches: [next], pressed: [next], released: [at(50.0)] }) }) in
+    after.asked == 0.0 && (after.thumb |> Option.map((t: Thumb) => t.x)) == Option.Some(next.x) in
   let flung = sampledInput(down, { still with touch: Option.Some({ touches: [], pressed: [], released: [at(60.0)] }) }) in
   // The finger that starts a ride goes on to steer it.
   let again = sampledInput(sampledInput(init, see([at(50.0)], [at(50.0)], false)), see([at(60.0)], [], false)) in
   let left = sampledInput({ moved with thumb: Option.None }, see([], [], true)) in
   down.steer == To(0.0) && down.asked > 1.0
     && (match moved.steer with | To(x) => x > 0.2 && x < wide / 2.0 | _ => false)
-    && jumped.asked == 0.0 && left.asked > 1.0 && tapped.asked == 0.0 && swiped.asked > 1.0 && flung.asked > 1.0 && flicked.asked == 0.0 && handed.asked == 0.0
+    && jumped.asked == 0.0 && left.asked > 1.0 && tapped.asked == 0.0 && swiped.asked > 1.0 && flung.asked > 1.0 && flicked.asked == 0.0 && handed(other) && handed(at(80.0))
     && again.phase == Riding && again.steer == moved.steer
 )
