@@ -1,0 +1,129 @@
+# Box art drive (site/demos/box-art.mjs): the first four holes, one in one putt
+# and the rest in two.
+
+10 Mouse.Move 320 200
+11 Mouse.Left down
+13 Mouse.Move 313 208
+15 Mouse.Move 307 216
+17 Mouse.Move 300 223
+19 Mouse.Move 294 231
+21 Mouse.Move 287 239
+23 Mouse.Move 281 247
+25 Mouse.Move 274 254
+27 Mouse.Move 268 262
+29 Mouse.Move 261 270
+31 Mouse.Move 255 278
+33 Mouse.Move 248 285
+35 Mouse.Move 242 293
+37 Mouse.Move 235 301
+39 Mouse.Move 229 309
+41 Mouse.Move 222 316
+60 Mouse.Left up
+360 Mouse.Move 320 200
+361 Mouse.Left down
+363 Mouse.Move 311 196
+365 Mouse.Move 301 192
+367 Mouse.Move 292 188
+369 Mouse.Move 283 184
+371 Mouse.Move 274 179
+373 Mouse.Move 264 175
+375 Mouse.Move 255 171
+377 Mouse.Move 246 167
+379 Mouse.Move 237 163
+381 Mouse.Move 227 159
+383 Mouse.Move 218 155
+385 Mouse.Move 209 151
+387 Mouse.Move 200 146
+389 Mouse.Move 190 142
+391 Mouse.Move 181 138
+410 Mouse.Left up
+710 Mouse.Move 320 200
+711 Mouse.Left down
+713 Mouse.Move 320 206
+715 Mouse.Move 320 212
+717 Mouse.Move 320 218
+719 Mouse.Move 320 224
+721 Mouse.Move 320 230
+723 Mouse.Move 320 236
+725 Mouse.Move 320 242
+727 Mouse.Move 320 248
+729 Mouse.Move 320 254
+731 Mouse.Move 320 260
+733 Mouse.Move 320 266
+735 Mouse.Move 320 272
+737 Mouse.Move 320 277
+739 Mouse.Move 320 283
+741 Mouse.Move 320 289
+760 Mouse.Left up
+1090 Mouse.Move 320 200
+1091 Mouse.Left down
+1093 Mouse.Move 314 202
+1095 Mouse.Move 309 204
+1097 Mouse.Move 303 206
+1099 Mouse.Move 297 207
+1101 Mouse.Move 292 209
+1103 Mouse.Move 286 211
+1105 Mouse.Move 280 213
+1107 Mouse.Move 275 215
+1109 Mouse.Move 269 217
+1111 Mouse.Move 263 218
+1113 Mouse.Move 258 220
+1115 Mouse.Move 252 222
+1117 Mouse.Move 246 224
+1119 Mouse.Move 241 226
+1121 Mouse.Move 235 228
+1140 Mouse.Left up
+1440 Mouse.Move 320 200
+1441 Mouse.Left down
+1443 Mouse.Move 319 206
+1445 Mouse.Move 319 212
+1447 Mouse.Move 318 218
+1449 Mouse.Move 318 224
+1451 Mouse.Move 317 230
+1453 Mouse.Move 316 236
+1455 Mouse.Move 316 241
+1457 Mouse.Move 315 247
+1459 Mouse.Move 314 253
+1461 Mouse.Move 314 259
+1463 Mouse.Move 313 265
+1465 Mouse.Move 313 271
+1467 Mouse.Move 312 277
+1469 Mouse.Move 311 283
+1471 Mouse.Move 311 289
+1490 Mouse.Left up
+1820 Mouse.Move 320 200
+1821 Mouse.Left down
+1823 Mouse.Move 320 194
+1825 Mouse.Move 320 188
+1827 Mouse.Move 320 182
+1829 Mouse.Move 320 176
+1831 Mouse.Move 320 170
+1833 Mouse.Move 320 164
+1835 Mouse.Move 320 158
+1837 Mouse.Move 320 152
+1839 Mouse.Move 320 146
+1841 Mouse.Move 320 140
+1843 Mouse.Move 320 134
+1845 Mouse.Move 320 128
+1847 Mouse.Move 320 123
+1849 Mouse.Move 320 117
+1851 Mouse.Move 320 111
+1870 Mouse.Left up
+2290 Mouse.Move 320 200
+2291 Mouse.Left down
+2293 Mouse.Move 317 208
+2295 Mouse.Move 315 216
+2297 Mouse.Move 312 224
+2299 Mouse.Move 310 232
+2301 Mouse.Move 307 240
+2303 Mouse.Move 305 248
+2305 Mouse.Move 302 256
+2307 Mouse.Move 299 263
+2309 Mouse.Move 297 271
+2311 Mouse.Move 294 279
+2313 Mouse.Move 292 287
+2315 Mouse.Move 289 295
+2317 Mouse.Move 286 303
+2319 Mouse.Move 284 311
+2321 Mouse.Move 281 319
+2340 Mouse.Left up

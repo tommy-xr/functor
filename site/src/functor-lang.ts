@@ -17,7 +17,8 @@ const highlight = HighlightStyle.define([
   { tag: tags.variableName, color: "#c7f2f7" },
   { tag: tags.operator, color: "#9b94b3" },
   { tag: tags.number, color: "#b7a9e0" },
-  { tag: tags.string, color: "#6fdc92" },
+  // Letters as typed: a drawing in strings lines up only without ligatures.
+  { tag: tags.string, color: "#6fdc92", fontVariantLigatures: "none" },
   { tag: tags.comment, color: "#6c6685", fontStyle: "italic" },
 ]);
 

@@ -102,6 +102,8 @@ const RECIPES = {
     backend: "native", dir: "examples/gravity-hop", script: "boxart.script",
     from: 290, step: 10, frames: 31, gif: { width: 256, height: 160, colors: 64 },
   },
+  // Hole 4: the arrows push the ball all the way round, and the next putt reaches the cup.
+  "tiny-golf": { backend: "native", dir: "examples/tiny-golf", script: "boxart.script", from: 1840, step: 8, frames: 71 },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script
   // has stacked and cleared rows: pieces are landing, not just falling. It ends
   // before frame ~440, where the blind drive finally tops the board out.
