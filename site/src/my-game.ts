@@ -3,7 +3,7 @@
 
 import { entryFirst } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
-import { MODULE_FILE } from "./share-link.js";
+import { DEFAULT_ENTRY, MODULE_FILE } from "./share-link.js";
 import { zipFiles } from "./zip.js";
 import type { ZipEntry } from "./zip.js";
 
@@ -15,7 +15,7 @@ export interface Game {
 
 export const GAME_KEY = "functor-ide-project-v1";
 /** The program root; every other .fun is a sibling module. */
-export const ENTRY = "game.fun";
+export const ENTRY = DEFAULT_ENTRY;
 
 // A two-file starter: game.fun draws using constants from palette.fun (a
 // sibling module — file = module, so palette.fun is module `Palette`).

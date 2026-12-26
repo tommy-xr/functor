@@ -15,7 +15,7 @@
 import { decodeShare, encodeShare } from "../site/src/share-link.ts";
 import { startSite } from "./site-harness.mjs";
 
-const { BASE, browser, check, comes, finish } = await startSite(
+const { BASE, browser, check, comes, live, finish } = await startSite(
   Number(process.env.FUNCTOR_SWITCHING_PORT ?? 8131)
 );
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -24,8 +24,6 @@ const open = async (path) => {
   await page.goto(`${BASE}/${path}`);
   return page;
 };
-const live = (page) =>
-  comes(page, () => (window.__sandbox ?? window.__ide)?.status().state === "live");
 const holds = (page, text) => comes(page, (t) => window.__sandbox?.source().includes(t), text);
 const source = (page) => page.evaluate(() => window.__sandbox.source());
 const type = async (page, text) => {
@@ -252,7 +250,7 @@ const link = async (mark, page) => {
     () => document.body.innerText.split("cannot load palette.fun").length - 1
   );
   check(said === 1, "once in the Output panel", `${said} times`);
-  await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet sky = 0.2\n"));
+  await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet ground = 0.2\n"));
   check(await live(page), "fixing it runs the game");
   const game = page.frames().find((frame) => frame.url().includes("player.html"));
   check(
@@ -277,7 +275,7 @@ const link = async (mark, page) => {
   await page.reload();
   await loading;
   await comes(page, () => window.__ide);
-  await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet sky = 0.2\n"));
+  await page.evaluate(() => window.__ide.setActiveSource("let glow = 0.5\nlet ground = 0.2\n"));
   check(await live(page), "a fix typed while it loads runs too");
   await page.unroute("**/functor_runtime_web_bg.wasm");
 

@@ -30,6 +30,13 @@ export const startSite = async (port) => {
   }
   const browser = await chromium.launch();
 
+  /** Did `fn` become true in the page? */
+  const comes = (page, fn, arg = null, timeout = 40000) =>
+    page.waitForFunction(fn, arg, { timeout }).then(
+      () => true,
+      () => false
+    );
+
   let failures = 0;
   return {
     BASE,
@@ -38,12 +45,10 @@ export const startSite = async (port) => {
       console.log(`${ok ? "  ok" : "FAIL"}  ${what}${ok ? "" : ` — ${detail}`}`);
       if (!ok) failures += 1;
     },
-    /** Did `fn` become true in the page? */
-    comes: (page, fn, arg = null, timeout = 40000) =>
-      page.waitForFunction(fn, arg, { timeout }).then(
-        () => true,
-        () => false
-      ),
+    comes,
+    /** Is the game running? */
+    live: (page) =>
+      comes(page, () => (window.__sandbox ?? window.__ide)?.status().state === "live"),
     async finish() {
       await browser.close();
       console.log(failures ? `${failures} failed` : "all passed");

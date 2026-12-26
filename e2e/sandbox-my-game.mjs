@@ -5,10 +5,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { startSite } from "./site-harness.mjs";
 
-const { BASE, browser, check, comes, finish } = await startSite(8138);
+const { BASE, browser, check, comes, live, finish } = await startSite(8138);
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 
-const live = (page) => comes(page, () => window.__sandbox?.status().state === "live");
 const open = async (query) => {
   const page = await context.newPage();
   await page.goto(`${BASE}/sandbox.html${query}`);
@@ -42,6 +41,8 @@ const downloaded = async (page) => {
 
 let page = await open("?example=my-game");
 check((await shows(page)) === "game.fun palette.fun | game.fun", "it starts with a starter");
+await page.click('.file-name[title="palette.fun"]');
+await page.click('.file-name[title^="game.fun"]');
 check((await saved(page)) === null, "looking at it saves nothing");
 
 // Files come and go. The first name is refused, and asked for again.
@@ -56,24 +57,37 @@ check((await page.locator(".file-delete").count()) === 1, "the entry can't be de
 await page.click('.file-name[title^="game.fun"]');
 await page.evaluate(() =>
   window.__sandbox.setSource(
-    window.__sandbox.source().replaceAll("Palette.glow", "0.9").replaceAll("Palette.sky", "0.2")
+    window.__sandbox.source().replaceAll("Palette.glow", "0.9").replaceAll("Palette.ground", "0.2")
   )
 );
-check(await live(page), "the game runs on");
-await page.click('.file-name[title="enemy.fun"]');
+check(
+  await comes(page, () => /\(2 file/.test(window.__sandbox.status().message)),
+  "the game runs on",
+  await page.evaluate(() => window.__sandbox.status().message)
+);
+check(!(await source(page)).includes("Palette.g"), "with nothing left of the deleted file");
 
 await page.reload();
 await live(page);
 check(
-  (await shows(page)) === "game.fun enemy.fun | enemy.fun",
+  (await shows(page)) === "game.fun enemy.fun | game.fun",
   "a reload keeps it",
   await shows(page)
 );
+await page.click('.file-name[title="enemy.fun"]');
 check((await source(page)).includes("// mine"), "with its edits");
 
 // Reset runs it again; it takes back no edits.
+await page.evaluate(() => (document.querySelector("#player").contentWindow.old = true));
 await page.click("#reset");
-check((await live(page)) && (await source(page)).includes("// mine"), "reset keeps the edits");
+const restarted = await comes(
+  page,
+  () =>
+    !document.querySelector("#player").contentWindow.old &&
+    window.__sandbox.status().state === "live"
+);
+check(restarted, "reset starts the game over");
+check((await source(page)).includes("// mine"), "and keeps the edits");
 
 // A sample is not theirs.
 await page.selectOption("#example-picker", "netpong");
@@ -92,6 +106,7 @@ check(
   JSON.stringify(pong)
 );
 await page.selectOption("#example-picker", "my-game");
+await page.click('.file-name[title="enemy.fun"]');
 check((await source(page)).includes("// mine"), "going back to it finds the edits");
 const mine = await downloaded(page);
 check(
@@ -125,6 +140,28 @@ check(
 );
 await add(page, "// theirs");
 check(!(await saved(page)).includes("// theirs"), "and never replaces the saved game");
+
+// Two tabs: the older one must not write its copy over newer work.
+const other = await open("?example=my-game");
+await add(other, "// from the other tab");
+await page.selectOption("#example-picker", "my-game");
+check(
+  (await source(page)).includes("// from the other tab"),
+  "a tab that wasn't showing the game opens the newest",
+  await source(page)
+);
+await add(other, "// and again");
+check(
+  await comes(page, () => window.__sandbox.source().includes("// and again")),
+  "a tab that was showing it catches up"
+);
+await add(page, "// back here");
+const kept = await saved(page);
+check(
+  ["// from the other tab", "// and again", "// back here"].every((text) => kept.includes(text)),
+  "so nothing is lost"
+);
+await other.close();
 await page.close();
 
 page = await open("?example=platformer");
@@ -136,6 +173,18 @@ check(
     ),
   "a sample downloads with its pictures",
   packed.join(" ")
+);
+
+// A link carries no pictures, but its download does.
+await page.click("#share");
+await comes(page, () => window.location.hash.includes("code="));
+await page.reload();
+await live(page);
+const linked = await downloaded(page);
+check(
+  linked.called === "shared.zip" && linked.names.includes("hero-atlas.png"),
+  "so does a shared link",
+  linked.names.join(" ")
 );
 await page.close();
 

@@ -5,9 +5,11 @@
 // `functor-lang-set-project` — the runtime hot-swaps the program with the model
 // preserved and replies `functor-lang-set-source-result`. ANY file of the
 // example is editable: the sidebar (the IDE's FilePane) switches which one
-// the editor holds, and every edit pushes the whole set. "My game" is the
-// visitor's own: it is kept in this browser and its files can come and go. So editing netpong's
+// the editor holds, and every edit pushes the whole set. So editing netpong's
 // server.fun hot-reloads the server pane, at its own entry, model preserved.
+//
+// "My game" is the visitor's own project (my-game.ts): it is kept in this
+// browser, and its files can be added and deleted.
 //
 // Binary assets are NOT part of that push: the runtime resolves an `Asset.*`
 // locator as a URL against player.html, so an example's png/glb/ogg is served
@@ -59,7 +61,7 @@ import { ShareBanner } from "./components/ShareBanner.js";
 import type { BannerState } from "./components/ShareBanner.js";
 import { FilePane } from "./components/FilePane.js";
 import type { FileListState } from "./components/FilePane.js";
-import { decodeShare } from "./share-link.js";
+import { DEFAULT_ENTRY, assetLocators, decodeShare } from "./share-link.js";
 import type { ShareProject, ShareRole } from "./share-link.js";
 import { createShareController, reloadOnNewLink } from "./share.js";
 import { initMultiplayerPanes, MAX_CLIENTS } from "./mp-panes.js";
@@ -70,7 +72,7 @@ import { StatusBar } from "./components/StatusBar.js";
 import { asPlayerMessage, entryFirst, fileName } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
 import { EXAMPLES, exampleEntryPath } from "./examples.js";
-import { downloadProject, loadGame, newFileName, saveGame } from "./my-game.js";
+import { GAME_KEY, downloadProject, loadGame, newFileName, saveGame } from "./my-game.js";
 
 /** The sandbox's e2e seam (driven by e2e/site-sandbox.mjs). */
 interface SandboxSeam {
@@ -258,9 +260,24 @@ const saveMine = () => {
   if (!isMine()) return;
   myGame.active = active;
   saveGame(myGame);
-  // Sharing left the link in the URL; a reload would open that older copy.
+  // Sharing leaves its link in the URL; a reload would open that older copy.
+  sharing.abandon();
   if (new URLSearchParams(window.location.hash.slice(1)).has("code")) writeLoadedUrl(MY_GAME);
 };
+
+// Another tab saved the game. Take its version, or the next edit here would
+// write this tab's older one over it.
+let reopening = 0;
+window.addEventListener("storage", ({ key }) => {
+  if (key !== GAME_KEY) return;
+  const game = loadGame();
+  if (!game.saved) return;
+  Object.assign(myGame, game);
+  window.clearTimeout(reopening);
+  reopening = window.setTimeout(() => {
+    if (picker.getSnapshot().selected === MY_GAME) loadMine();
+  }, 500); // once the typing there pauses
+});
 
 /** The file the editor is showing. */
 const activeFile = () => project.find((file) => file.path === active);
@@ -488,7 +505,6 @@ const openFile = (path: string) => {
   // the paused trace's live values against the newly opened buffer.
   refreshIntel(view);
   refreshLiveValues(view);
-  saveMine();
 };
 
 const newFile = () => {
@@ -656,7 +672,7 @@ const loadShared = (project_: ShareProject, label: string, reset = false) => {
   // the codec's default. A decoded project always contains the roles' files and
   // its declared entry, but a roles-only project need not have a `game.fun` —
   // fall back to its first file rather than to a name that isn't there.
-  const wanted = client?.file ?? project_.entry ?? "game.fun";
+  const wanted = client?.file ?? project_.entry ?? DEFAULT_ENTRY;
   const entry = project_.files.some((file) => file.path === wanted)
     ? wanted
     : project_.files[0].path;
@@ -842,13 +858,30 @@ const shareProject = (): ShareProject => {
 };
 
 // Download: the same project as a folder the CLI runs, with the assets it loads.
-const download = () => {
+const download = async () => {
+  const seen = opening;
+  const loaded = await seen.catch(() => false);
+  if (seen !== opening) return; // they picked another
+  if (!loaded) {
+    statusBar.appendOutput("error", "the sample didn't load, so there is nothing to download yet");
+    return;
+  }
   const { files, entry, config, options } = shareProject();
-  downloadProject(
-    picker.getSnapshot().selected.replace(SHARED_OPTION, "shared"),
-    { ...(config ?? { entry }), ...options },
-    [...files, ...assetSources.map(([path, source]) => ({ path, source: source.slice() }))]
-  );
+  const name = picker.getSnapshot().selected.replace(SHARED_OPTION, "shared");
+  const assets = new Map(assetSources);
+  // A sample brings its assets; anything else names ones this site serves.
+  for (const path of assetLocators(files)) {
+    if (assets.has(path)) continue;
+    // A shared link's paths are anyone's: none may leave the unzipped folder.
+    const inside = /^[\w-][\w./ -]*$/.test(path) && !path.includes("..");
+    const response = inside ? await fetch(path).catch(() => null) : null;
+    if (response?.ok) assets.set(path, new Uint8Array(await response.arrayBuffer()));
+    else statusBar.appendOutput("warn", `${path} isn't in the download: this site doesn't have it`);
+  }
+  downloadProject(name, { ...(config ?? { entry }), ...options }, [
+    ...files,
+    ...[...assets].map(([path, source]) => ({ path, source: source.slice() })),
+  ]);
 };
 
 const sharing = createShareController({
@@ -879,7 +912,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     runtimeTarget={runtimeTarget}
     onSelect={(value) => selectExample(value)}
     onReset={resetExample}
-    onDownload={() => void opening.then((loaded) => loaded && download())}
+    onDownload={() => void download()}
     onClients={selectClients}
     onPicked={() => mp?.focus()}
     onShare={() => void shareOpened()}
@@ -934,7 +967,8 @@ if (fragmentKind) {
     if (loadToken) return false; // a sample was picked meanwhile
     if (carried) {
       // Their own game's link, unchanged: open the game, so edits are kept.
-      if (JSON.stringify(carried.files) === JSON.stringify(myGame.files)) {
+      const plain = !carried.config && !carried.options;
+      if (plain && JSON.stringify(carried.files) === JSON.stringify(myGame.files)) {
         selectExample(MY_GAME);
         return true;
       }
