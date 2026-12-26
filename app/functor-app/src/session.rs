@@ -1380,8 +1380,8 @@ fn post_calls(
 /// `POST /visitor`'s body: stand there, or leave.
 fn visitor_request(visit: Option<Visit>) -> String {
     match visit {
-        Some(Visit { position, normal, mood }) => serde_json::json!({
-            "type": "stand", "position": position, "normal": normal, "mood": mood,
+        Some(Visit { position, normal, mood, diff }) => serde_json::json!({
+            "type": "stand", "position": position, "normal": normal, "mood": mood, "diff": diff,
         }),
         None => serde_json::json!({"type": "leave"}),
     }
@@ -1697,6 +1697,7 @@ mod tests {
             position: [1.0, 0.0, 2.5],
             normal: None,
             mood: "focused",
+            diff: "+a".into(),
         }));
         let leave = SessionCall::Visitor(None);
         for call in [seek(2), key, seek(3), seek(4), pause, stand, step, resume, leave] {
@@ -1721,7 +1722,7 @@ mod tests {
                 wire(
                     "POST",
                     "/visitor",
-                    r#"{"mood":"focused","normal":null,"position":[1.0,0.0,2.5],"type":"stand"}"#
+                    r#"{"diff":"+a","mood":"focused","normal":null,"position":[1.0,0.0,2.5],"type":"stand"}"#
                 ),
                 wire(
                     "POST",
