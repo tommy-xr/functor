@@ -109,7 +109,7 @@ const RECIPES = {
   // Two springs, with sliding and crumbling platforms between.
   "sky-jump": { backend: "native", dir: "examples/sky-jump", script: "boxart.script", from: 200, step: 6, frames: 65 },
   // Sparks to grow on, and rivals that ride into walls.
-  "light-bikes": { backend: "native", dir: "examples/light-bikes", script: "boxart.script", from: 430, step: 7, frames: 64 },
+  "light-bikes": { backend: "native", dir: "examples/light-bikes", script: "boxart.script", from: 620, step: 8, frames: 64 },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script
   // has stacked and cleared rows: pieces are landing, not just falling. It ends
   // before frame ~440, where the blind drive finally tops the board out.

@@ -27,7 +27,8 @@ type Square = { x: float, z: float }
 type Bike = {
   squares: List<Square>,
   way: float,
-  length: float,
+  // What sparks have added to its tail.
+  grown: float,
   // How long ago it crashed.
   crashed: Option.t<float>,
 }
@@ -72,13 +73,17 @@ let anySquare = (n: float): Square =>
   { x: Math.floor(noise(n * 3.7) * across), z: Math.floor(noise(n * 5.3 + 9.0) * across) }
 
 let bikeAt = (from: Square, way: float): Bike =>
-  { squares: [along(from, way), from], way: way, length: Math.max(1.0, tail), crashed: Option.None }
+  { squares: [along(from, way), from], way: way, grown: 0.0, crashed: Option.None }
+
+let lengthOf = (b: Bike): float => Math.max(1.0, tail + b.grown)
+// The squares of its wall. It is pulling the last one in as it rides.
+let solid = (b: Bike): List<Square> => b.squares |> List.take(lengthOf(b) + 1.0)
 
 // Every square a bike can't enter.
 let walls = (bikes: List<Bike>): Map<float, bool> =>
   bikes
     |> List.filter((b) => b.crashed == Option.None)
-    |> List.concatMap((b) => b.squares)
+    |> List.concatMap(solid)
     |> List.map((s) => (keyOf(s), true))
     |> Map.fromList
 let blocked = (taken: Map<float, bool>, s: Square): bool =>
@@ -92,13 +97,15 @@ let free = (taken: Map<float, bool>, from: Square, way: float): float =>
     { at: along(from, way), free: 0.0 }) in
   far.free
 
-// A rival somewhere with room to ride. With none to be found it tries again later.
-let arrive = (taken: Map<float, bool>, n: float): Bike =>
+// A bike somewhere with room to ride, well away from `me`. With no such place it
+// tries again later.
+let arrive = (taken: Map<float, bool>, me: Square, n: float): Bike =>
+  let away = Math.min(9.0, across * 0.4) in
   pick(
     (k) => bikeAt(anySquare(k), Math.floor(noise(k * 7.1) * 4.0)),
-    (b) => (b.squares |> List.all((s) => not blocked(taken, s)))
-      && (b.squares |> List.take(1.0) |> List.all((s) => free(taken, s, b.way) >= 5.0)),
-    n) |> Option.defaultValue({ squares: [], way: 0.0, length: 1.0, crashed: Option.Some(0.0) })
+    (b) => b.squares |> List.all((s) =>
+      not blocked(taken, s) && free(taken, s, b.way) >= 4.0 && Math.hypot(s.x - me.x, s.z - me.z) >= away),
+    n) |> Option.defaultValue({ squares: [], way: 0.0, grown: 0.0, crashed: Option.Some(0.0) })
 
 // Never right beside the edge, where it would be a trap.
 let sparkAt = (taken: Map<float, bool>, n: float): Square =>
@@ -113,7 +120,7 @@ let init: Model = {
 }
 
 let start = (m: Model): Model =>
-  // Where it starts from is different every time.
+  // Going on from `step` makes the rivals and sparks different every time.
   { init with phase: Riding, best: m.best, step: m.step, aspect: m.aspect, sinceTouch: m.sinceTouch }
 
 let turned = (way: float, turn: Turn): float =>
@@ -139,30 +146,33 @@ let ride = (m: Model): Model =>
       else turned(b.way, think(look(Straight), look(Left), look(Right), noise(step * 1.7 + i * 31.0))) in
     { bike: { b with way: way }, next: along(here, way) }) in
   let alive = moves |> List.filter((v) => v.bike.crashed == Option.None) in
-  let moved = moves |> List.indexedMap((i, v) =>
-    match v.bike.crashed with
-    | Option.Some(ago) =>
-      if ago > 1.5 && (i > 0.0 || m.phase == Demo) then arrive(taken, step + i * 0.11) else v.bike
-    | Option.None =>
-      if crash(taken, alive |> List.map((o) => o.next), v.next) then { v.bike with crashed: Option.Some(0.0) }
-      else
-        let length = v.bike.length + (if v.next == m.spark then Math.max(0.0, grow) else 0.0) in
-        { v.bike with length: length, squares: [v.next, ..v.bike.squares] |> List.take(length + 2.0) }) in
-  let many = 1.0 + Math.clamp(0.0, 7.0, Math.floor(rivals)) in
-  let more = List.range(Math.max(0.0, many - List.length(moved)))
-    |> List.map((k) => arrive(taken, step + k * 0.53)) in
-  let bikes = moved |> List.take(many) |> List.append(more) in
-  let hit = (b: Bike): bool => b.crashed == Option.Some(0.0) && not List.isEmpty(b.squares) in
-  let mine = moved |> List.head |> Option.map(hit) |> Option.defaultValue(false) in
-  let theirs = moved |> List.drop(1.0) |> List.filter(hit) |> List.length in
-  let taker = alive |> List.any((v) => v.next == m.spark) in
-  let got = moves |> List.head |> Option.map((v) => v.next == m.spark) |> Option.defaultValue(false) in
+  let all = alive |> List.map((v) => v.next) in
+  let hit = (v: Move): bool => v.bike.crashed == Option.None && crash(taken, all, v.next) in
+  let moved = moves |> List.map((v) =>
+    if hit(v) then { v.bike with crashed: Option.Some(0.0) }
+    else if v.bike.crashed != Option.None then v.bike
+    else {
+      v.bike with
+        grown: v.bike.grown + (if v.next == m.spark then Math.max(0.0, grow) else 0.0),
+        squares: [v.next, ..solid(v.bike)]
+    }) in
+  let me = moves |> List.head |> Option.map((v) => v.next) |> Option.defaultValue(m.spark) in
+  // Whether the bike in a place is gone, and another can come.
+  let empty = (b: Bike, i: float): bool =>
+    (i > 0.0 || m.phase == Demo) && (b.crashed |> Option.defaultValue(0.0)) > 1.5 in
+  let bikes = List.range(1.0 + Math.clamp(0.0, 7.0, Math.floor(rivals))) |> List.fold((made: List<Bike>, i) =>
+    let next = moved |> List.nth(i) |> Option.filter((b) => not empty(b, i))
+      |> Option.defaultWith(() => arrive(walls(made |> List.append(moved)), me, step + i * 0.53)) in
+    made |> List.append([next]), []) in
+  let mine = moves |> List.take(1.0) |> List.any(hit) in
+  let theirs = moves |> List.drop(1.0) |> List.filter(hit) |> List.length in
+  let got = not mine && me == m.spark in
   let next = {
     m with
       bikes: bikes,
       step: step,
       turns: m.turns |> List.drop(1.0),
-      spark: if taker || blocked(Map.empty(), m.spark) then sparkAt(walls(bikes), step) else m.spark
+      spark: if List.any((s) => s == m.spark, all) || blocked(Map.empty(), m.spark) then sparkAt(walls(bikes), step) else m.spark
   } in
   match m.phase with
   | Riding =>
@@ -286,13 +296,16 @@ let paint = (r: float, g: float, b: float): Paint => {
 let paints = [
   paint(0.20, 0.90, 1.0), paint(1.0, 0.20, 0.68), paint(1.0, 0.52, 0.16), paint(0.55, 0.38, 1.0),
 ]
+// Rivals share the others.
+let paintNumber = (i: float): float =>
+  if i == 0.0 then 0.0 else 1.0 + Math.mod(i - 1.0, List.length(paints) - 1.0)
 let paintOf = (i: float): Paint =>
-  paints |> List.nth(Math.mod(i, List.length(paints))) |> Option.defaultValue(paint(1.0, 1.0, 1.0))
+  paints |> List.nth(paintNumber(i)) |> Option.defaultValue(paint(1.0, 1.0, 1.0))
 
 // The straight stretches of a trail, from the bike back.
 type Run = { from: Square, to: Square }
 let runs = (b: Bike, part: float): List<Run> =>
-  let full = List.length(b.squares) >= b.length + 2.0 in
+  let full = List.length(b.squares) >= lengthOf(b) + 2.0 in
   let back = b.squares |> List.reverse in
   let last =
     match back with
@@ -322,7 +335,7 @@ let box = (run: Run, y: float, wide: float, tall: float, color: Color.t): Instan
 let standing = (b: Bike): float =>
   match b.crashed with
   | Option.None => 1.0
-  | Option.Some(ago) => Math.max(0.0, 1.0 - ago * 1.2)
+  | Option.Some(ago) => Math.max(0.0, 1.0 - ago * 2.5)
 
 let floorOf = (n: float): Scene.t =>
   let edge = n / 2.0 in
@@ -360,7 +373,7 @@ let bike = (b: Bike, i: float, part: float): Scene.t =>
   let at = spot(b, part) in
   match b.crashed with
   | Option.None =>
-    bikesIn |> List.nth(Math.mod(i, List.length(paints))) |> Option.defaultValue(Scene.group([]))
+    bikesIn |> List.nth(paintNumber(i)) |> Option.defaultValue(Scene.group([]))
       |> Scene.rotateY(Angle.degrees(b.way * -90.0))
       |> Scene.translate(place(at.x, 0.0, at.z))
   | Option.Some(ago) =>
@@ -453,7 +466,7 @@ expect (
 )
 // The edge ends the ride.
 expect ride(lone({ x: 4.0, z: 1.0 }, 0.0)).phase == Lost
-// So does a rival's wall, and a rival that hits yours scores.
+// So does a rival's wall, and a rival that crashes scores.
 expect (
   let mine = bikeAt({ x: 4.0, z: 5.0 }, 0.0) in
   let across = { bikeAt({ x: 6.0, z: 3.0 }, 3.0) with squares: [{ x: 3.0, z: 3.0 }, { x: 4.0, z: 3.0 }] } in
@@ -462,10 +475,42 @@ expect (
 expect (
   let boxed = { bikeAt({ x: 0.0, z: 0.0 }, 0.0) with squares: [{ x: 0.0, z: 0.0 }, { x: 1.0, z: 0.0 }, { x: 0.0, z: 1.0 }] } in
   let m = ride({ lone({ x: 4.0, z: 5.0 }, 0.0) with bikes: [bikeAt({ x: 4.0, z: 5.0 }, 0.0), boxed], spark: { x: 7.0, z: 7.0 } }) in
-  m.phase == Riding && (rivals < 1.0 || m.score == 1.0)
+  m.phase == Riding && m.score == 1.0
 )
 // Two bikes that ride into the same square both crash.
 expect (
   let there = { x: 4.0, z: 4.0 } in
   crash(Map.empty(), [there, there], there) && not crash(Map.empty(), [there], there)
+)
+// It can follow right behind the end of its own wall.
+expect (
+  let b = bikeAt({ x: 1.0, z: 1.0 }, 1.0) in
+  let long = lengthOf(b) in
+  let squares = List.range(long + 2.0) |> List.map((k) => { x: k, z: 5.0 }) in
+  let last = { x: long + 1.0, z: 5.0 } in
+  let taken = walls([{ b with squares: squares }]) in
+  not Map.member(keyOf(last), taken) && Map.member(keyOf({ last with x: long }), taken)
+)
+// A spark scores, makes the wall longer and moves.
+expect (
+  let m = ride({ lone({ x: 4.0, z: 5.0 }, 0.0) with spark: { x: 4.0, z: 3.0 } }) in
+  m.score == 1.0 && m.spark != { x: 4.0, z: 3.0 }
+    && (m.bikes |> List.take(1.0) |> List.all((b) => b.grown == Math.max(0.0, grow)))
+)
+// A tap turns towards that side. The click a browser adds after it does nothing.
+expect (
+  let none = { left: false, right: false, middle: false } in
+  let mouse = { x: 159.0, y: 50.0, surfaceWidth: 160.0, surfaceHeight: 100.0, buttons: none, pressed: none, released: none } in
+  let see = (click: bool, taps: List<Input.touchPoint>): Input.snapshot => {
+    heldKeys: [], pressedKeys: [], releasedKeys: [], xr: Option.None, gamepad: Option.None,
+    mouse: { mouse with pressed: { none with left: click } },
+    touch: Option.Some({ touches: [], pressed: taps, released: [] }),
+  } in
+  let tapped = sampledInput(start(init), see(false, [{ id: 1.0, x: 159.0, y: 50.0 }])) in
+  tapped.turns == [1.0] && sampledInput(tapped, see(true, [])).turns == [1.0]
+)
+// Left alone, the demo keeps playing.
+expect (
+  let m = run(init, 5.0) in
+  m.phase == Demo && invariant(m)
 )
