@@ -428,6 +428,22 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    id: "stack",
+    label: "Stack",
+    shelf: "Games",
+    hint: "Drop each block on the last",
+    source: "examples/stack/game.fun",
+    // Tapped anywhere, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Stack",
+      blurb:
+        "Drop each block on the last, and lose what hangs over. The speed, the size and the colours are the first lines of the file.",
+      controls: "Tap, click or Space drops the block",
+      order: 11,
+    },
+  },
+  {
     id: "tetris",
     label: "Tetris",
     shelf: "Games",
