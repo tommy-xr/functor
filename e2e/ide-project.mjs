@@ -1,6 +1,6 @@
-// IDE project-seam e2e: the multi-file postMessage protocol, headless — the
-// seam the site IDE builds on (player.html?project=inline +
-// functor_lang_set_project), with no IDE UI involved:
+// Project-seam e2e: the multi-file postMessage protocol, headless — the
+// seam the sandbox builds on (player.html?project=inline +
+// functor_lang_set_project), with no editor involved:
 //
 //   1. player.html?project=inline announces `functor-lang-project-waiting`
 //      and boots nothing until files arrive;

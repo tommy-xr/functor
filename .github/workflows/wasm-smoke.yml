@@ -152,7 +152,7 @@ jobs:
       # The multiplayer session hosted in the browser: a server + two client
       # panes, each its own `player.html?net=embedder` runtime, routed by the
       # host page's net coordinator over the embedder seam. Same "works native,
-      # broken in wasm" guard as the smoke above, for the seam the IDEs'
+      # broken in wasm" guard as the smoke above, for the seam the sandbox's
       # multiplayer view is built on — and it asserts no REAL sockets are opened.
       - name: Run net-coordinator e2e
         run: npm run test:net-coordinator

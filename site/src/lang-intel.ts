@@ -2,7 +2,7 @@
 // functor-lang analysis wasm (built by `npm run build:lang-wasm`, copied to
 // dist/pkg/ by build.mjs) and turns its type diagnostics into CodeMirror lint
 // underlines, plus hover types, inlay hints, and signature codelenses.
-// Both editor pages register a context provider (setLangContext) so every pass runs
+// The sandbox registers a context provider (setLangContext) so every pass runs
 // over the whole file set with sibling modules resolved; without one (the hero
 // and demo editors) a pass analyzes the single buffer.
 // Optional by design — if the pkg is absent or fails to init, the setup
@@ -156,7 +156,7 @@ const EXPECT_BUDGET = 200_000;
 // The multi-file seam: the host registers a provider returning the
 // whole file set (`[{ path, source }]`, entry first) plus the active path;
 // every analysis then runs project-wide — sibling modules resolve — with the
-// active file's source swapped for the live editor doc. Null (the sandbox
+// active file's source swapped for the live editor doc. Null (the
 // default) keeps the single-file calls.
 let contextFn: LangContextProvider | null = null;
 

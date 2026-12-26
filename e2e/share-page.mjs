@@ -308,6 +308,15 @@ let rolesUrl = null;
   check(player.includes("cursor=visible"), "which reaches the player", player);
   const { hash } = new URL(rolesUrl);
   check(!(await opens(hash, "// MINE")), "an ide.html share link opens what it carries");
+  check(await opens("#code=broken", "// MINE"), "a damaged one leaves them at their game");
+  await page.evaluate(() => (window.location.hash = "")); // so Share writes a plain link
+  await clickShare(page);
+  const own = new URL(page.url()).hash;
+  await opens(`?cursor=visible${own}`, "// MINE");
+  check(
+    (await page.inputValue("#example-picker")) === "my-game",
+    "a link to their own unchanged game opens the game"
+  );
   await page.evaluate(() => localStorage.clear());
   await page.close();
 }

@@ -488,8 +488,9 @@ const setDoc = (
   }
   fileHistory.forget(); // the other files hold nothing of the reader's now
   programmaticEdit = false;
-  // …and drop the outgoing program's decorations : if the incoming source doesn't analyze cleanly, the keep-stale
-  // lens rule would otherwise pin the old program's lenses to the new buffer.
+  // …and drop the outgoing program's decorations: if the incoming source doesn't
+  // analyze cleanly, the keep-stale lens rule would otherwise pin the old
+  // program's lenses to the new buffer.
   refreshIntel(view);
   runtimeTarget.projectChanged({ fresh: true });
 };
@@ -556,10 +557,12 @@ const deleteFile = (path: string) => {
 //     (project-bridge.ts); the player fetches no `.fun` at all;
 //   scrubber=hidden — the page's chrono bar is the transport UI, so the player
 //     mounts the __scrub seam with no bar of its own;
-//   net=embedder, UNCONDITIONALLY — this host always routes pane networking
+//   net=embedder — this host routes pane networking
 //     through its own coordinator (net-coordinator.ts) rather than letting a
 //     pane open browser sockets. A program that declares no `Sub.connect` /
 //     `Sub.listen` posts nothing, so the declaration costs it nothing.
+//     Not "My game": what the visitor wrote may talk to a server of theirs. A
+//     link's program is somebody else's, so it never opens a socket.
 const playerParams = (
   cursorPolicy: "visible" | null = pageCursorPolicy,
   mouseCapture: false | null = pageMouseCapture
@@ -621,6 +624,7 @@ const bootRole = (role: ShareRole): { file: string; module?: string; prefix?: st
 // by fetching a served build.
 const bootPanes = () => {
   const params = playerParams(boot.cursor ?? null, boot.mouseCapture ?? null);
+  if (isMine()) params.delete("net");
   // A same-file-entries sample plays its declared role: in the preferred form
   // the role's inline module (e.g. orbs' Client.init/Client.tick/…)…
   if (boot.module) params.set("module", boot.module);
@@ -753,7 +757,7 @@ const bootMine = () => {
 /** Open the visitor's own game, or (on a reset) start it over with its files as they are. */
 const loadMine = (reset = false) => {
   loadToken += 1; // supersede any in-flight example fetch
-  if (reset) {
+  if (reset && isMine()) {
     bridge.reset();
     mp?.reset();
     projectFiles();
@@ -998,8 +1002,9 @@ if (fragmentKind) {
       const { cursor, mouseCapture } = carried.options ?? {};
       const same =
         !carried.config &&
-        (cursor ?? null) === pageCursorPolicy &&
-        (mouseCapture ?? null) === pageMouseCapture;
+        // What the link leaves out, the page decides.
+        (cursor ?? pageCursorPolicy) === pageCursorPolicy &&
+        (mouseCapture ?? pageMouseCapture) === pageMouseCapture;
       if (same && JSON.stringify(carried.files) === JSON.stringify(myGame.files)) {
         selectExample(MY_GAME);
         return true;
@@ -1007,7 +1012,7 @@ if (fragmentKind) {
       loadShared(carried, fragmentKind === "code" ? "shared link" : "docs snippet");
       return true;
     }
-    const message = `the #${fragmentKind}= fragment is not a valid project — loading an example instead`;
+    const message = `the #${fragmentKind}= fragment is not a valid project, so it can't be opened`;
     statusBar.appendOutput("error", message);
     setStatus("error", "✖ error", message);
     return loadRow(initialExample);

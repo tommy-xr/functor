@@ -352,7 +352,6 @@ export interface RuntimeTargetCore {
   push: () => void;
   capture: () => void;
   projectChanged: (options?: { fresh?: boolean }) => void;
-  restart: () => void;
   destroy: () => void;
   state: () => RuntimeTargetState;
 }
@@ -753,14 +752,6 @@ export function createRuntimeTargetCore({
     }
   };
 
-  const restart = () => {
-    if (!live) return;
-    projectRevision += 1;
-    freshRequiredRevision = projectRevision;
-    syncError = null;
-    queuePush({ immediate: true });
-  };
-
   if (!localEditorOrigin) {
     update({ pushDisabled: true });
     renderStatus(
@@ -789,7 +780,6 @@ export function createRuntimeTargetCore({
     push: () => queuePush({ immediate: true }),
     capture,
     projectChanged,
-    restart,
     destroy,
     state: () => ({
       endpoint: snapshot.endpoint,

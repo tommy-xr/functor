@@ -8,8 +8,7 @@
          game"; an old share link opens as itself. -->
     <script>
       const query = new URLSearchParams(location.search);
-      const link = new URLSearchParams(location.hash.slice(1)).has("code");
-      if (!link) query.set("example", "my-game");
+      query.set("example", "my-game"); // a link in the hash wins, if it reads
       location.replace(`sandbox.html?${query}${location.hash}`);
     </script>
   </head>

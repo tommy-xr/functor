@@ -1,4 +1,4 @@
-// Shared web time-travel timeline for the site player, browser IDE, CLI wasm
+// Shared web time-travel timeline for the site player, CLI wasm
 // server, and VS Code preview. Semantics live in timeline-model.js; this module
 // is the imperative DOM/WASM shell.
 
@@ -570,7 +570,7 @@ export function mountScrubber({ hidden = false } = {}) {
   // Edit-triggered peeks are OFF until a host asks for them (see the peek
   // driver and `setPeekOnEdit`). Default-off is the point: the peek is a
   // teaching moment for a first-time visitor, and every other surface that
-  // mounts this bar — the browser IDE, `functor run wasm`, an exported
+  // mounts this bar — `functor run wasm`, an exported
   // bundle — is a working environment where 🔮 is a routine tool that must
   // not grab the viewport on every save.
   let peekOnEdit = false;
@@ -1342,8 +1342,8 @@ export function mountScrubber({ hidden = false } = {}) {
     // Arm (or withdraw) the edit-triggered peek for this mount. OFF by default,
     // so a surface only glimpses the future if it asked to: the landing hero
     // turns it on when it stages its demo, because there the glimpse teaches a
-    // first-time visitor what extrapolation is. Working surfaces — the browser
-    // IDE, `functor run wasm`, an exported bundle — leave it off, since there
+    // first-time visitor what extrapolation is. Working surfaces
+    // (`functor run wasm`, an exported bundle) leave it off, since there
     // 🔮 is a routine tool and a trail on every save would be noise.
     //
     // It sits here beside `setAttention`/`setReset` rather than in `setPreview`

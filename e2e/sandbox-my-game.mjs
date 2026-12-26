@@ -164,7 +164,60 @@ check(
   ["// from the other tab", "// and again", "// back here"].every((text) => kept.includes(text)),
   "so nothing is lost"
 );
+
+// The same files saved again (only the open one differs) change nothing here.
+await page.waitForTimeout(1000); // the restart for the other tab's edit is over
+await live(page);
+await page.evaluate(() => (document.querySelector("#player").contentWindow.old = true));
+await other.evaluate(() => {
+  const game = JSON.parse(localStorage.getItem("functor-ide-project-v1"));
+  localStorage.setItem("functor-ide-project-v1", JSON.stringify({ ...game, active: "game.fun" }));
+});
+await page.waitForTimeout(1500);
+check(
+  await page.evaluate(() => document.querySelector("#player").contentWindow.old),
+  "and a save of the same files doesn't restart it"
+);
 await other.close();
+await page.close();
+
+// Their own game may reach a server of theirs; a link's may not.
+const ONLINE = `type Msg = | Net(event: Net.NetEvent)
+let init = { t: 0.0 }
+let tick = (m, dt: float, tts: float) => m
+let update = (m, msg: Msg) => m
+let subscriptions = (m) => Sub.connect("ws://127.0.0.1:9/game", Net)
+let draw = (m, tts: float) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 0.0, -4.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.cube())
+`;
+page = await context.newPage();
+const sockets = [];
+page.on("websocket", (socket) => sockets.push(socket.url()));
+await page.goto(`${BASE}/sandbox.html?example=counter`);
+await live(page);
+await page.evaluate((source) => {
+  const files = [{ path: "game.fun", source }];
+  localStorage.setItem("functor-ide-project-v1", JSON.stringify({ active: "game.fun", files }));
+}, ONLINE);
+await page.goto(`${BASE}/sandbox.html?example=my-game`);
+await live(page);
+await page.waitForTimeout(1000);
+check(sockets.includes("ws://127.0.0.1:9/game"), "their game connects to a server", sockets.join());
+await add(page, "// shared");
+await page.click("#share");
+await comes(page, () => window.location.hash.includes("code="));
+await page.evaluate(() => localStorage.clear()); // whoever gets the link has no such game
+sockets.length = 0;
+await page.reload();
+await live(page);
+await page.waitForTimeout(1500);
+check(
+  (await page.inputValue("#example-picker")) === "__inline" && sockets.length === 0,
+  "a link's opens no connection",
+  sockets.join()
+);
 await page.close();
 
 page = await open("?example=platformer");
