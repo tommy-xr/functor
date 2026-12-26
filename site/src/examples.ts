@@ -460,6 +460,22 @@ export const EXAMPLES: Example[] = [
     },
   },
   {
+    id: "tiny-golf",
+    label: "Tiny golf",
+    shelf: "Games",
+    hint: "Draw a hole with letters",
+    source: "examples/tiny-golf/game.fun",
+    // Dragged anywhere, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Tiny golf",
+      blurb:
+        "Each hole is a few lines of letters: walls, sand, water and arrows that push the ball. Draw your own, and it is there to play as you type.",
+      controls: "Drag back and let go to putt",
+      order: 13,
+    },
+  },
+  {
     id: "tetris",
     label: "Tetris",
     shelf: "Games",
