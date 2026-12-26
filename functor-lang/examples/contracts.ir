@@ -1,0 +1,742 @@
+Module {
+    types: [
+        TypeDef {
+            id: d0,
+            name: "Account",
+            params: [],
+            body: Record(
+                [
+                    FieldTy {
+                        name: "balance",
+                        ty: TypeName {
+                            name: "float",
+                            args: [],
+                            span: 93..98,
+                        },
+                        span: 84..98,
+                    },
+                ],
+            ),
+            span: 67..100,
+        },
+    ],
+    defs: [
+        Def {
+            id: d1,
+            name: "withdraw",
+            ty: None,
+            value: Expr {
+                id: e18,
+                kind: Lambda {
+                    params: [
+                        Param {
+                            binding: b0,
+                            name: "acct",
+                            ty: Some(
+                                TypeName {
+                                    name: "Account",
+                                    args: [],
+                                    span: 124..131,
+                                },
+                            ),
+                            span: 118..131,
+                        },
+                        Param {
+                            binding: b1,
+                            name: "amt",
+                            ty: Some(
+                                TypeName {
+                                    name: "float",
+                                    args: [],
+                                    span: 138..143,
+                                },
+                            ),
+                            span: 133..143,
+                        },
+                    ],
+                    ret: Some(
+                        TypeName {
+                            name: "Account",
+                            args: [],
+                            span: 146..153,
+                        },
+                    ),
+                    body: Expr {
+                        id: e17,
+                        kind: Contract {
+                            function: "withdraw",
+                            params: [
+                                Param {
+                                    binding: b0,
+                                    name: "acct",
+                                    ty: Some(
+                                        TypeName {
+                                            name: "Account",
+                                            args: [],
+                                            span: 124..131,
+                                        },
+                                    ),
+                                    span: 118..131,
+                                },
+                                Param {
+                                    binding: b1,
+                                    name: "amt",
+                                    ty: Some(
+                                        TypeName {
+                                            name: "float",
+                                            args: [],
+                                            span: 138..143,
+                                        },
+                                    ),
+                                    span: 133..143,
+                                },
+                            ],
+                            clauses: [
+                                Clause {
+                                    kind: Requires,
+                                    expr: Expr {
+                                        id: e2,
+                                        kind: Binary {
+                                            op: Ge,
+                                            lhs: Expr {
+                                                id: e0,
+                                                kind: Local {
+                                                    binding: b1,
+                                                    name: "amt",
+                                                },
+                                                span: 165..168,
+                                            },
+                                            rhs: Expr {
+                                                id: e1,
+                                                kind: Number(
+                                                    0.0,
+                                                ),
+                                                span: 172..175,
+                                            },
+                                        },
+                                        span: 165..175,
+                                    },
+                                    text: "amt >= 0.0",
+                                    span: 156..175,
+                                },
+                                Clause {
+                                    kind: Requires,
+                                    expr: Expr {
+                                        id: e6,
+                                        kind: Binary {
+                                            op: Le,
+                                            lhs: Expr {
+                                                id: e3,
+                                                kind: Local {
+                                                    binding: b1,
+                                                    name: "amt",
+                                                },
+                                                span: 187..190,
+                                            },
+                                            rhs: Expr {
+                                                id: e5,
+                                                kind: FieldAccess {
+                                                    object: Expr {
+                                                        id: e4,
+                                                        kind: Local {
+                                                            binding: b0,
+                                                            name: "acct",
+                                                        },
+                                                        span: 194..198,
+                                                    },
+                                                    field: "balance",
+                                                },
+                                                span: 194..206,
+                                            },
+                                        },
+                                        span: 187..206,
+                                    },
+                                    text: "amt <= acct.balance",
+                                    span: 178..206,
+                                },
+                                Clause {
+                                    kind: Ensures,
+                                    expr: Expr {
+                                        id: e10,
+                                        kind: Binary {
+                                            op: Ge,
+                                            lhs: Expr {
+                                                id: e8,
+                                                kind: FieldAccess {
+                                                    object: Expr {
+                                                        id: e7,
+                                                        kind: Local {
+                                                            binding: b2,
+                                                            name: "result",
+                                                        },
+                                                        span: 217..223,
+                                                    },
+                                                    field: "balance",
+                                                },
+                                                span: 217..231,
+                                            },
+                                            rhs: Expr {
+                                                id: e9,
+                                                kind: Number(
+                                                    0.0,
+                                                ),
+                                                span: 235..238,
+                                            },
+                                        },
+                                        span: 217..238,
+                                    },
+                                    text: "result.balance >= 0.0",
+                                    span: 209..238,
+                                },
+                            ],
+                            result: b2,
+                            body: Expr {
+                                id: e16,
+                                kind: RecordUpdate {
+                                    base: Expr {
+                                        id: e11,
+                                        kind: Local {
+                                            binding: b0,
+                                            name: "acct",
+                                        },
+                                        span: 246..250,
+                                    },
+                                    fields: [
+                                        Field {
+                                            name: "balance",
+                                            value: Expr {
+                                                id: e15,
+                                                kind: Binary {
+                                                    op: Sub,
+                                                    lhs: Expr {
+                                                        id: e13,
+                                                        kind: FieldAccess {
+                                                            object: Expr {
+                                                                id: e12,
+                                                                kind: Local {
+                                                                    binding: b0,
+                                                                    name: "acct",
+                                                                },
+                                                                span: 265..269,
+                                                            },
+                                                            field: "balance",
+                                                        },
+                                                        span: 265..277,
+                                                    },
+                                                    rhs: Expr {
+                                                        id: e14,
+                                                        kind: Local {
+                                                            binding: b1,
+                                                            name: "amt",
+                                                        },
+                                                        span: 280..283,
+                                                    },
+                                                },
+                                                span: 265..283,
+                                            },
+                                            span: 256..283,
+                                        },
+                                    ],
+                                },
+                                span: 244..285,
+                            },
+                        },
+                        span: 156..285,
+                    },
+                },
+                span: 117..285,
+            },
+            span: 102..285,
+        },
+        Def {
+            id: d2,
+            name: "Lists.mean",
+            ty: None,
+            value: Expr {
+                id: e48,
+                kind: Lambda {
+                    params: [
+                        Param {
+                            binding: b3,
+                            name: "xs",
+                            ty: Some(
+                                TypeName {
+                                    name: "List",
+                                    args: [
+                                        TypeName {
+                                            name: "float",
+                                            args: [],
+                                            span: 397..402,
+                                        },
+                                    ],
+                                    span: 392..403,
+                                },
+                            ),
+                            span: 388..403,
+                        },
+                    ],
+                    ret: Some(
+                        TypeName {
+                            name: "float",
+                            args: [],
+                            span: 406..411,
+                        },
+                    ),
+                    body: Expr {
+                        id: e47,
+                        kind: Contract {
+                            function: "Lists.mean",
+                            params: [
+                                Param {
+                                    binding: b3,
+                                    name: "xs",
+                                    ty: Some(
+                                        TypeName {
+                                            name: "List",
+                                            args: [
+                                                TypeName {
+                                                    name: "float",
+                                                    args: [],
+                                                    span: 397..402,
+                                                },
+                                            ],
+                                            span: 392..403,
+                                        },
+                                    ),
+                                    span: 388..403,
+                                },
+                            ],
+                            clauses: [
+                                Clause {
+                                    kind: Requires,
+                                    expr: Expr {
+                                        id: e31,
+                                        kind: Logical {
+                                            op: And,
+                                            lhs: Expr {
+                                                id: e23,
+                                                kind: Binary {
+                                                    op: Gt,
+                                                    lhs: Expr {
+                                                        id: e21,
+                                                        kind: Call {
+                                                            callee: Expr {
+                                                                id: e19,
+                                                                kind: External(
+                                                                    [
+                                                                        "List",
+                                                                        "length",
+                                                                    ],
+                                                                ),
+                                                                span: 425..436,
+                                                            },
+                                                            args: [
+                                                                Expr {
+                                                                    id: e20,
+                                                                    kind: Local {
+                                                                        binding: b3,
+                                                                        name: "xs",
+                                                                    },
+                                                                    span: 437..439,
+                                                                },
+                                                            ],
+                                                        },
+                                                        span: 425..440,
+                                                    },
+                                                    rhs: Expr {
+                                                        id: e22,
+                                                        kind: Number(
+                                                            0.0,
+                                                        ),
+                                                        span: 443..446,
+                                                    },
+                                                },
+                                                span: 425..446,
+                                            },
+                                            rhs: Expr {
+                                                id: e30,
+                                                kind: Call {
+                                                    callee: Expr {
+                                                        id: e25,
+                                                        kind: External(
+                                                            [
+                                                                "List",
+                                                                "all",
+                                                            ],
+                                                        ),
+                                                        span: 457..465,
+                                                    },
+                                                    args: [
+                                                        Expr {
+                                                            id: e29,
+                                                            kind: Lambda {
+                                                                params: [
+                                                                    Param {
+                                                                        binding: b5,
+                                                                        name: "x",
+                                                                        ty: None,
+                                                                        span: 467..468,
+                                                                    },
+                                                                ],
+                                                                ret: None,
+                                                                body: Expr {
+                                                                    id: e28,
+                                                                    kind: Binary {
+                                                                        op: Ge,
+                                                                        lhs: Expr {
+                                                                            id: e26,
+                                                                            kind: Local {
+                                                                                binding: b5,
+                                                                                name: "x",
+                                                                            },
+                                                                            span: 473..474,
+                                                                        },
+                                                                        rhs: Expr {
+                                                                            id: e27,
+                                                                            kind: Number(
+                                                                                0.0,
+                                                                            ),
+                                                                            span: 478..481,
+                                                                        },
+                                                                    },
+                                                                    span: 473..481,
+                                                                },
+                                                            },
+                                                            span: 466..481,
+                                                        },
+                                                        Expr {
+                                                            id: e24,
+                                                            kind: Local {
+                                                                binding: b3,
+                                                                name: "xs",
+                                                            },
+                                                            span: 451..453,
+                                                        },
+                                                    ],
+                                                },
+                                                span: 457..482,
+                                            },
+                                        },
+                                        span: 425..483,
+                                    },
+                                    text: "List.length(xs) > 0.0 && (xs |> List.all((x) => x >= 0.0))",
+                                    span: 416..483,
+                                },
+                                Clause {
+                                    kind: Ensures,
+                                    expr: Expr {
+                                        id: e34,
+                                        kind: Binary {
+                                            op: Ge,
+                                            lhs: Expr {
+                                                id: e32,
+                                                kind: Local {
+                                                    binding: b4,
+                                                    name: "result",
+                                                },
+                                                span: 497..503,
+                                            },
+                                            rhs: Expr {
+                                                id: e33,
+                                                kind: Number(
+                                                    0.0,
+                                                ),
+                                                span: 507..510,
+                                            },
+                                        },
+                                        span: 496..511,
+                                    },
+                                    text: "(result >= 0.0)",
+                                    span: 488..511,
+                                },
+                            ],
+                            result: b4,
+                            body: Expr {
+                                id: e46,
+                                kind: Binary {
+                                    op: Div,
+                                    lhs: Expr {
+                                        id: e42,
+                                        kind: Call {
+                                            callee: Expr {
+                                                id: e35,
+                                                kind: External(
+                                                    [
+                                                        "List",
+                                                        "fold",
+                                                    ],
+                                                ),
+                                                span: 519..528,
+                                            },
+                                            args: [
+                                                Expr {
+                                                    id: e39,
+                                                    kind: Lambda {
+                                                        params: [
+                                                            Param {
+                                                                binding: b6,
+                                                                name: "a",
+                                                                ty: None,
+                                                                span: 530..531,
+                                                            },
+                                                            Param {
+                                                                binding: b7,
+                                                                name: "b",
+                                                                ty: None,
+                                                                span: 533..534,
+                                                            },
+                                                        ],
+                                                        ret: None,
+                                                        body: Expr {
+                                                            id: e38,
+                                                            kind: Binary {
+                                                                op: Add,
+                                                                lhs: Expr {
+                                                                    id: e36,
+                                                                    kind: Local {
+                                                                        binding: b6,
+                                                                        name: "a",
+                                                                    },
+                                                                    span: 539..540,
+                                                                },
+                                                                rhs: Expr {
+                                                                    id: e37,
+                                                                    kind: Local {
+                                                                        binding: b7,
+                                                                        name: "b",
+                                                                    },
+                                                                    span: 543..544,
+                                                                },
+                                                            },
+                                                            span: 539..544,
+                                                        },
+                                                    },
+                                                    span: 529..544,
+                                                },
+                                                Expr {
+                                                    id: e40,
+                                                    kind: Number(
+                                                        0.0,
+                                                    ),
+                                                    span: 546..549,
+                                                },
+                                                Expr {
+                                                    id: e41,
+                                                    kind: Local {
+                                                        binding: b3,
+                                                        name: "xs",
+                                                    },
+                                                    span: 551..553,
+                                                },
+                                            ],
+                                        },
+                                        span: 519..554,
+                                    },
+                                    rhs: Expr {
+                                        id: e45,
+                                        kind: Call {
+                                            callee: Expr {
+                                                id: e43,
+                                                kind: External(
+                                                    [
+                                                        "List",
+                                                        "length",
+                                                    ],
+                                                ),
+                                                span: 557..568,
+                                            },
+                                            args: [
+                                                Expr {
+                                                    id: e44,
+                                                    kind: Local {
+                                                        binding: b3,
+                                                        name: "xs",
+                                                    },
+                                                    span: 569..571,
+                                                },
+                                            ],
+                                        },
+                                        span: 557..572,
+                                    },
+                                },
+                                span: 519..572,
+                            },
+                        },
+                        span: 416..572,
+                    },
+                },
+                span: 387..572,
+            },
+            span: 376..572,
+        },
+        Def {
+            id: d3,
+            name: "requires",
+            ty: None,
+            value: Expr {
+                id: e50,
+                kind: Lambda {
+                    params: [
+                        Param {
+                            binding: b8,
+                            name: "ensures",
+                            ty: None,
+                            span: 641..648,
+                        },
+                    ],
+                    ret: None,
+                    body: Expr {
+                        id: e49,
+                        kind: Local {
+                            binding: b8,
+                            name: "ensures",
+                        },
+                        span: 653..660,
+                    },
+                },
+                span: 640..660,
+            },
+            span: 625..660,
+        },
+        Def {
+            id: d4,
+            name: "result",
+            ty: None,
+            value: Expr {
+                id: e53,
+                kind: Call {
+                    callee: Expr {
+                        id: e51,
+                        kind: Global(
+                            "requires",
+                        ),
+                        span: 674..682,
+                    },
+                    args: [
+                        Expr {
+                            id: e52,
+                            kind: Number(
+                                2.0,
+                            ),
+                            span: 683..686,
+                        },
+                    ],
+                },
+                span: 674..687,
+            },
+            span: 661..687,
+        },
+        Def {
+            id: d5,
+            name: "main",
+            ty: None,
+            value: Expr {
+                id: e66,
+                kind: Lambda {
+                    params: [],
+                    ret: None,
+                    body: Expr {
+                        id: e65,
+                        kind: Tuple(
+                            [
+                                Expr {
+                                    id: e58,
+                                    kind: Call {
+                                        callee: Expr {
+                                            id: e54,
+                                            kind: Global(
+                                                "withdraw",
+                                            ),
+                                            span: 707..715,
+                                        },
+                                        args: [
+                                            Expr {
+                                                id: e56,
+                                                kind: Record(
+                                                    [
+                                                        Field {
+                                                            name: "balance",
+                                                            value: Expr {
+                                                                id: e55,
+                                                                kind: Number(
+                                                                    20.0,
+                                                                ),
+                                                                span: 727..731,
+                                                            },
+                                                            span: 718..731,
+                                                        },
+                                                    ],
+                                                ),
+                                                span: 716..733,
+                                            },
+                                            Expr {
+                                                id: e57,
+                                                kind: Number(
+                                                    5.0,
+                                                ),
+                                                span: 735..738,
+                                            },
+                                        ],
+                                    },
+                                    span: 707..739,
+                                },
+                                Expr {
+                                    id: e63,
+                                    kind: Call {
+                                        callee: Expr {
+                                            id: e59,
+                                            kind: Global(
+                                                "Lists.mean",
+                                            ),
+                                            span: 741..751,
+                                        },
+                                        args: [
+                                            Expr {
+                                                id: e62,
+                                                kind: List(
+                                                    [
+                                                        Expr {
+                                                            id: e60,
+                                                            kind: Number(
+                                                                1.0,
+                                                            ),
+                                                            span: 753..756,
+                                                        },
+                                                        Expr {
+                                                            id: e61,
+                                                            kind: Number(
+                                                                2.0,
+                                                            ),
+                                                            span: 758..761,
+                                                        },
+                                                    ],
+                                                ),
+                                                span: 752..762,
+                                            },
+                                        ],
+                                    },
+                                    span: 741..763,
+                                },
+                                Expr {
+                                    id: e64,
+                                    kind: Global(
+                                        "result",
+                                    ),
+                                    span: 765..771,
+                                },
+                            ],
+                        ),
+                        span: 706..772,
+                    },
+                },
+                span: 700..772,
+            },
+            span: 689..772,
+        },
+    ],
+    signatures: [],
+    expects: [],
+    units: [],
+    unit_ops: [],
+    roots: None,
+}

@@ -599,6 +599,8 @@ impl<'m> Walker<'_, 'm> {
                 }
             }
             ExprKind::FieldAccess { .. } => self.held_root(expr, expr.span),
+            // A clause's value is a bool.
+            ExprKind::Contract { body, .. } => self.held(body),
             _ => crate::rebind::each_child(expr, &mut |child| self.held(child)),
         }
     }

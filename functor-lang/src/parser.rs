@@ -38,12 +38,19 @@
 //! record    := "{" (ident ":" expr),* "}"
 //!            | "{" expr "with" (ident ":" expr),+ "}"
 //! list      := "[" (expr ("," expr)* ("," ".." expr)?)? "]"   (cons if ..)
-//! lambda    := "(" (ident (":" type)?),* ")" (":" type)? "=>" expr
+//! lambda    := "(" (ident (":" type)?),* ")" (":" type)? clause* "=>" expr
+//! clause    := ("requires" | "ensures") expr      (top-level `let` functions)
 //! ```
 //!
 //! Comma lists allow a trailing comma. `(` is disambiguated between lambda
 //! and parenthesized expression by scanning to the matching `)`: it is a
 //! lambda iff the next token is `=>` or `:` (a return-type annotation).
+//!
+//! **Where a clause ends.** A clause is a full expression, and ends where one
+//! does: at the next `requires`/`ensures`, or at the `=>` before the body. So
+//! that `requires (a > 0.0) => body` has one reading, a lambda in a clause must
+//! sit inside brackets (`xs |> List.all((x) => x > 0.0)`); a `match` keeps the
+//! `=>`s of its arms.
 //!
 //! **Greedy match arms.** Arm bodies are full expressions, so a nested
 //! `match` inside an arm consumes the following `|` arms as its own —
@@ -86,11 +93,15 @@ pub(crate) fn parse_interface_with_base(src: &str, base: usize) -> Result<Progra
 fn parse_impl(src: &str, base: usize, interface: bool) -> Result<Program, ParseError> {
     let tokens = lex(src, base)?;
     Parser {
+        src,
+        base,
         tokens,
         pos: 0,
         depth: 0,
         interface,
         in_assign_value: 0,
+        contract_at: None,
+        clause_start: None,
     }
     .program()
 }
@@ -103,7 +114,10 @@ fn parse_impl(src: &str, base: usize, interface: bool) -> Result<Program, ParseE
 /// with margin.
 const MAX_DEPTH: usize = 76;
 
-struct Parser {
+struct Parser<'s> {
+    src: &'s str,
+    /// Where `src` starts in the project-wide span space.
+    base: usize,
     tokens: Vec<Token>,
     pos: usize,
     depth: usize,
@@ -117,9 +131,14 @@ struct Parser {
     /// an assignment value keeps the old (worse) error instead of risking a
     /// wrong one on valid code.
     in_assign_value: u32,
+    /// Where a top-level `let`'s value starts: the one lambda that may carry
+    /// `requires`/`ensures` clauses.
+    contract_at: Option<usize>,
+    /// While parsing a clause, where its condition starts.
+    clause_start: Option<usize>,
 }
 
-impl Parser {
+impl Parser<'_> {
     fn peek(&self) -> &Token {
         &self.tokens[self.pos]
     }
@@ -242,6 +261,7 @@ impl Parser {
                     items.push(self.impure_sig()?)
                 }
                 _ => {
+                    self.refuse_stray_clause()?;
                     return self
                         .error("`let`, `type`, `open`, `expect`, `unit`, or `module` at top level")
                 }
@@ -309,7 +329,10 @@ project-wide, so declare them at the top level of the file"
                         span: self.peek().span,
                     })
                 }
-                _ => return self.error("`let`, `type`, `expect`, or `}` inside a module"),
+                _ => {
+                    self.refuse_stray_clause()?;
+                    return self.error("`let`, `type`, `expect`, or `}` inside a module");
+                }
             }
         }
         let close = self.bump();
@@ -595,6 +618,7 @@ rebind surface); `mut` is for `let mut … in …` inside a function"
             }));
         }
         self.expect(TokenKind::Eq, "`=`")?;
+        self.contract_at = Some(self.pos);
         let value = self.expr()?;
         let span = kw.span.to(value.span);
         Ok(Item::Let(LetDecl {
@@ -1847,10 +1871,14 @@ and an `else` branch)",
 
     /// `(` begins either a lambda or a parenthesized expression. Scan to the
     /// matching `)` (depth-counted): it is a lambda iff the token after it is
-    /// `=>` or `:` (a return-type annotation). An unmatched `(` falls through
-    /// to the paren-expression path, which reports the error at the offending
-    /// token.
+    /// `=>`, `:` (a return-type annotation) or a contract clause. An unmatched
+    /// `(` falls through to the paren-expression path, which reports the error
+    /// at the offending token. Directly in a clause it is never a lambda: the
+    /// `=>` is the function's own (see the module docs).
     fn lambda_ahead(&self) -> bool {
+        if self.clause_start.is_some_and(|start| !self.in_brackets_since(start)) {
+            return false;
+        }
         let mut depth = 0usize;
         let mut i = self.pos;
         loop {
@@ -1859,10 +1887,9 @@ and an `else` branch)",
                 TokenKind::RParen => {
                     depth -= 1;
                     if depth == 0 {
-                        return matches!(
-                            self.tokens[i + 1].kind,
-                            TokenKind::FatArrow | TokenKind::Colon
-                        );
+                        let next = &self.tokens[i + 1].kind;
+                        return matches!(next, TokenKind::FatArrow | TokenKind::Colon)
+                            || clause_kind(next).is_some();
                     }
                 }
                 TokenKind::Eof => return false,
@@ -1872,7 +1899,79 @@ and an `else` branch)",
         }
     }
 
+    /// Whether the cursor sits in brackets opened at or after token `start`.
+    fn in_brackets_since(&self, start: usize) -> bool {
+        use TokenKind::*;
+        let depth = self.tokens[start..self.pos].iter().fold(0, |depth, token| match token.kind {
+            LParen | LBracket | LBrace | InterpolatedOpen => depth + 1,
+            RParen | RBracket | RBrace | InterpolatedClose => depth - 1,
+            _ => depth,
+        });
+        depth > 0
+    }
+
+    /// The `requires`/`ensures` clauses before a function's `=>`; `start` is
+    /// the token its lambda starts at.
+    fn clauses(&mut self, start: usize) -> Result<Vec<Clause>, ParseError> {
+        let mut clauses = Vec::new();
+        while let Some(kind) = clause_kind(self.peek_kind()) {
+            if self.contract_at != Some(start) {
+                return Err(ParseError {
+                    message: format!(
+                        "`{}` belongs on a top-level `let` function — name this function with a \
+top-level `let` to give it a contract",
+                        kind.word()
+                    ),
+                    span: self.peek().span,
+                });
+            }
+            let kw = self.bump();
+            let from = self.pos;
+            self.clause_start = Some(from);
+            let expr = self.expr()?;
+            self.clause_start = None;
+            clauses.push(Clause {
+                kind,
+                text: self.one_line(from..self.pos),
+                span: kw.span.to(expr.span),
+                expr,
+            });
+        }
+        Ok(clauses)
+    }
+
+    /// The source of `tokens` on one line, without its comments.
+    fn one_line(&self, tokens: std::ops::Range<usize>) -> String {
+        let mut text = String::new();
+        let mut end = None;
+        for token in &self.tokens[tokens] {
+            if end.is_some_and(|end| end < token.span.start) {
+                text.push(' ');
+            }
+            text.push_str(&self.src[token.span.start - self.base..token.span.end - self.base]);
+            end = Some(token.span.end);
+        }
+        text
+    }
+
+    /// Teach where a clause goes when one turns up between items.
+    fn refuse_stray_clause(&self) -> Result<(), ParseError> {
+        let Some(kind) = clause_kind(self.peek_kind()) else {
+            return Ok(());
+        };
+        Err(ParseError {
+            message: format!(
+                "`{}` goes between a top-level function's signature and its `=>`: \
+`let f = (x: float): float {} … => …`",
+                kind.word(),
+                kind.word()
+            ),
+            span: self.peek().span,
+        })
+    }
+
     fn lambda(&mut self) -> Result<Expr, ParseError> {
+        let start = self.pos;
         let open = self.bump();
         let mut params = Vec::new();
         while self.peek_kind() != &TokenKind::RParen {
@@ -1901,8 +2000,18 @@ and an `else` branch)",
         } else {
             None
         };
+        let clauses = self.clauses(start)?;
         self.expect(TokenKind::FatArrow, "`=>`")?;
-        let body = self.expr()?;
+        let mut body = self.expr()?;
+        if let Some(first) = clauses.first() {
+            body = Expr {
+                span: first.span.to(body.span),
+                kind: ExprKind::Contract {
+                    clauses,
+                    body: Box::new(body),
+                },
+            };
+        }
         let span = open.span.to(body.span);
         Ok(Expr {
             kind: ExprKind::Lambda {
@@ -1945,6 +2054,13 @@ and an `else` branch)",
             kind: ExprKind::Tuple(items),
             span: open.span.to(close.span),
         })
+    }
+}
+
+fn clause_kind(token: &TokenKind) -> Option<ClauseKind> {
+    match token {
+        TokenKind::Ident(word) => ClauseKind::from_word(word),
+        _ => None,
     }
 }
 

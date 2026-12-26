@@ -153,6 +153,11 @@ let report = (scores) =>
     |> List.map(describe)                     //   x |> g(a)  ==  g(a, x)
     |> Text.toBullets
 
+let half = (n: float): float                  // a CONTRACT, before the `=>` (top-level functions
+  requires n >= 0.0                           //   only): checked on every call; `ensures` also
+  ensures result <= n                         //   sees `result` — see Function contracts below
+  => n / 2.0
+
 let nudge = (p: Position): Position => { p with x: p.x + 1.0 }  // record update (fields must exist)
 
 let minMax = (a: float, b: float): (float, float) =>  // tuple TYPE: (A, B); value tuple: (e1,e2,…)
@@ -706,6 +711,45 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
   bodies (CSG) cost roughly cases × body: give those a low count
   (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
   count. A count needs a `Gen.t`; Lists always run in full.
+
+### Function contracts (`requires` / `ensures`)
+
+A top-level `let` function (or an inline `module`'s) may state its contract
+between its signature and its `=>`: zero or more clauses, in any order.
+
+```functor
+let withdraw = (acct: Account, amt: float): Account
+  requires amt >= 0.0
+  requires amt <= acct.balance
+  ensures result.balance >= 0.0
+  => { acct with balance: acct.balance - amt }
+```
+
+- `requires` is checked before the body and sees the parameters. `ensures` is
+  checked after it and also sees `result`, whatever the function returned (a
+  `(model, effect)` tuple included). Every clause must check as `bool`.
+- A false clause is a runtime ERROR at the clause, so a game, `expect`, `expect
+  forall` and `test --play` treat it like any other. In a `forall` it fails the
+  case; it does not skip it. The first false clause wins, in source order:
+  ``contract of `withdraw` failed: `requires amt <= acct.balance` (50 <= 20) —
+  called with acct = { balance: 20 }, amt = 50`` (plus `— returned …` for an
+  `ensures`). Only a clause that IS one comparison shows its sides, so prefer
+  two clauses to an `&&`. The error does not say where the call was.
+- **A clause ends** at the next `requires`/`ensures` or at the function's `=>`.
+  It is a full expression, but a lambda in one must sit inside brackets:
+  `requires xs |> List.all((x) => x > 0.0)`. So `requires (a > 0.0) => body`
+  is a condition and then the body.
+- The words are contextual, like `expect`, and `result` is an ordinary name
+  outside `ensures`. Inside it, `result` shadows a global of that name; a
+  PARAMETER named `result` beside an `ensures` is an error.
+- A clause on a nested lambda, or after the `=>`, is a parse error.
+- Checked once per saturated call: `withdraw(acct)` checks nothing yet.
+- Always on, so a clause costs what its expression costs, each call; a function
+  without clauses costs nothing extra. A clause runs like body code: a
+  `Debug.log` in it prints, and an `impure[…]` read in it is the function's.
+- A contract takes one more eval level per call, so a recursive function meets
+  the depth cap sooner (a bare tail call: 83 deep, not 126).
+
 ### Running them: `functor test` (a GAME) vs `functor-lang test` (pure logic)
 
 ```sh

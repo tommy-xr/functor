@@ -27,6 +27,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+pub(crate) use functor_lang::value::bounded_display;
 use functor_lang::{line_col, project::SourceMap, RunError, Session, Span, Value};
 
 use crate::asset::AssetProgress;
@@ -1061,32 +1062,6 @@ const INVARIANT_CHANNEL: &str = "invariant";
 
 /// How much of a violating model the report prints.
 const INVARIANT_MODEL_CHARS: usize = 400;
-
-/// `value` rendered flat (nested fields kept — one may be what broke) but
-/// stopped after `max` bytes, marked `…`, so a huge model costs no more.
-pub(crate) fn bounded_display(value: &Value, max: usize) -> String {
-    struct Capped(String, usize);
-    impl std::fmt::Write for Capped {
-        fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            let room = self.1 - self.0.len();
-            if text.len() <= room {
-                self.0.push_str(text);
-                return Ok(());
-            }
-            let mut end = room;
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            self.0.push_str(&text[..end]);
-            Err(std::fmt::Error)
-        }
-    }
-    let mut out = Capped(String::new(), max);
-    match std::fmt::write(&mut out, format_args!("{value}")) {
-        Ok(()) => out.0,
-        Err(_) => out.0 + "…",
-    }
-}
 
 /// Per-frame error reporting, shared by both producers. Dedupes a persistent
 /// message to one line and renders `RunError` spans to source positions. The

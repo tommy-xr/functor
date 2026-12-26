@@ -296,6 +296,13 @@ pub enum ExprKind {
         ret: Option<TypeName>,
         body: Box<Expr>,
     },
+    /// `requires a requires b ensures c => body` — a lambda's body behind the
+    /// contract written before its `=>`. The parser builds it only as the
+    /// whole body of a top-level `let` function.
+    Contract {
+        clauses: Vec<Clause>,
+        body: Box<Expr>,
+    },
     /// `f(x, y)`
     Call {
         callee: Box<Expr>,
@@ -344,6 +351,44 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         arms: Vec<MatchArm>,
     },
+}
+
+/// One `requires <condition>` / `ensures <condition>`.
+#[derive(Debug)]
+pub struct Clause {
+    pub kind: ClauseKind,
+    pub expr: Expr,
+    /// The condition's source on one line, for a failure to quote.
+    pub text: String,
+    /// The keyword through the end of the condition.
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClauseKind {
+    /// Checked on entry; sees the parameters.
+    Requires,
+    /// Checked on return; sees the parameters and `result`.
+    Ensures,
+}
+
+impl ClauseKind {
+    /// Contextual, like `expect`: a keyword only between a function's
+    /// signature and its `=>`.
+    pub(crate) fn from_word(word: &str) -> Option<ClauseKind> {
+        match word {
+            "requires" => Some(ClauseKind::Requires),
+            "ensures" => Some(ClauseKind::Ensures),
+            _ => None,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            ClauseKind::Requires => "requires",
+            ClauseKind::Ensures => "ensures",
+        }
+    }
 }
 
 #[derive(Debug)]
