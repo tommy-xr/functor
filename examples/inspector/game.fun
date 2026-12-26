@@ -34,7 +34,20 @@ let subscriptions = (model: Model) => Sub.every(Time.seconds(1.0), Tick)
 let tick = (model: Model, dt: float, tts: float) => model
 
 let draw = (model: Model, tts: float) =>
-  Frame.create(
+  Frame.createLit(
     Camera3D.lookAt(Vec3.make(0.0, 1.5, -4.0), Vec3.make(0.0, 0.0, 0.0)),
-    Scene.cube() |> Scene.rotateY(Angle.radians(tts)),
+    Scene.cube()
+      |> Scene.lit(Color.rgb(0.3, 0.65, 0.9))
+      |> Scene.rotateY(Angle.radians(tts)),
+    [
+      Light.ambient(Color.rgb(0.25, 0.25, 0.25)),
+      Light.directional(Vec3.make(-0.5, -1.0, 0.4), Color.rgb(1.0, 1.0, 1.0), 0.9),
+    ],
   )
+
+// The model on screen, to compare with the values shown when paused.
+let ui = (model: Model) =>
+  Ui.column([
+    Ui.text($"ticks: {model.ticks}"),
+    Ui.text($"lastTime: {Text.fixed(model.lastTime, 2.0)}"),
+  ]) |> Ui.panel(Ui.topLeft())

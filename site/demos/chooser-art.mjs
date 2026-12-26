@@ -30,6 +30,8 @@ for (const { id } of targets) {
   await page.waitForFunction(() => window.__sandbox?.status().state === "live", null, {
     timeout: 60000,
   });
+  // Nor the player's own mouse button.
+  await page.frames().at(-1).addStyleTag({ content: "#mouselook { display: none }" });
   await page.waitForTimeout((AFTER[id] ?? 4) * 1000);
   await page.screenshot({ path: join(OUT, `${id}.jpg`), type: "jpeg", quality: 80 });
   console.log(`[chooser-art] ${id}`);

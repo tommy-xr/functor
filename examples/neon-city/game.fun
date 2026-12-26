@@ -477,8 +477,11 @@ let draw = (model, tts) =>
   |> Frame.withSkybox(sky)
 
 let ui = (model) =>
-  let toggle = if model.flying then "street" else "fly" in
-  Ui.text($"neon city · {List.length(buildings)} buildings · {neonCount} neon · {drawCount} draws · WASD + mouse · SPACE {toggle}")
+  let toggle = if model.flying then "land" else "fly" in
+  Ui.column([
+    Ui.text($"{List.length(buildings)} buildings, {neonCount} neon, {drawCount} draws"),
+    Ui.text($"WASD + mouse, Space to {toggle}"),
+  ])
   |> Ui.panel(Ui.topLeft())
 
 // ---- Tests -------------------------------------------------------------------
