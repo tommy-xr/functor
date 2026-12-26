@@ -112,6 +112,7 @@ let foes: List<Foe> =
     |> List.indexedMap((floor, letters) =>
       letters |> List.indexedMap((col, letter) => foeFrom(letter, floor, col)) |> List.flatten)
     |> List.flatten
+let ids: Map<string, bool> = foes |> List.map((f) => (f.id, true)) |> Map.fromList
 let cores: List<Foe> = foes |> List.filter((f) => f.kind == Core)
 
 // Every piece of floor, to come back on after a fall.
@@ -161,6 +162,8 @@ let init: Model = {
   thumb: Option.None, aimer: Option.None, mouseX: -1.0, mouseY: -1.0, sinceTouch: 10.0, thumbs: false, aspect: 1.6,
 }
 
+// As far as the level goes.
+let within = (x: float): float => Math.clamp(0.5, Math.max(0.5, endX - 0.5), x)
 let livesLeft = (m: Model): float => Math.max(0.0, Math.max(1.0, Math.ceil(lives)) - m.hurts)
 let lost = (m: Model): bool => livesLeft(m) <= 0.0
 let won = (m: Model): bool =>
@@ -197,13 +200,15 @@ let aimOf = (m: Model): Input.point2 =>
 let again = (m: Model): Model =>
   // A moment to see how it ended before a tap starts over.
   if (lost(m) && m.sinceHurt > 0.8) || m.wonFor > 0.8 then
-    { init with aspect: m.aspect, aim: m.aim, mouseX: m.mouseX, mouseY: m.mouseY, sinceTouch: m.sinceTouch, thumbs: m.thumbs }
+    { init with aspect: m.aspect, aim: m.aim, mouseX: m.mouseX, mouseY: m.mouseY, sinceTouch: m.sinceTouch, thumbs: m.thumbs,
+      // Fingers already down keep their jobs.
+      thumb: m.thumb, aimer: m.aimer }
   else m
 
 // The left thumb: drag to run, flick up to jump. Where it counts from follows it,
 // so turning back answers at once.
 let follow = (m: Model, point: Input.touchPoint, size: float): Model =>
-  let from = m.thumb |> Option.defaultValue({ id: point.id, x: point.x, y: point.y }) in
+  let from = m.thumb |> Option.filter((t: Thumb) => t.id == point.id) |> Option.defaultValue({ id: point.id, x: point.x, y: point.y }) in
   let far = size * 0.09 in
   let across = point.x - from.x in
   let flicked = from.y - point.y > size * 0.07 in
@@ -226,7 +231,7 @@ let fingers = (m: Model, touch: Input.touch, wide: float, tall: float): Model =>
   let pick = (id: Option.t<float>, side: (Input.touchPoint) => bool): Option.t<Input.touchPoint> =>
     match held(id) with
     | Option.Some(p) => Option.Some(p)
-    | Option.None => touch.pressed |> List.find((p) => side(p) && (touch.touches |> List.any((t) => t.id == p.id))) in
+    | Option.None => touch.pressed |> List.find(side) in
   let runner = pick(m.thumb |> Option.map((t: Thumb) => t.id), isLeft) in
   let aimer = pick(m.aimer |> Option.map((t: Thumb) => t.id), (p) => not isLeft(p)) in
   let ran =
@@ -236,7 +241,8 @@ let fingers = (m: Model, touch: Input.touch, wide: float, tall: float): Model =>
   match aimer with
   // It aims at what it lands on, and dragging turns the arm that way.
   | Option.Some(p) =>
-    let from = m.aimer |> Option.defaultValue({ id: p.id, x: p.x, y: p.y }) in
+    let held = m.aimer |> Option.filter((t: Thumb) => t.id == p.id) in
+    let from = held |> Option.defaultValue({ id: p.id, x: p.x, y: p.y }) in
     let (x, y) = (p.x - from.x, from.y - p.y) in
     let far = Math.hypot(x, y) in
     let most = Math.min(wide, tall) * 0.09 in
@@ -246,7 +252,7 @@ let fingers = (m: Model, touch: Input.touch, wide: float, tall: float): Model =>
         shooting: true,
         aim:
           if far > most * 0.4 then Along(x, y)
-          else if m.aimer == Option.None then Pointer((p.x / wide - 0.5) * wideOf(m.aspect), (0.5 - p.y / tall) * tallOf(m.aspect))
+          else if held == Option.None then Pointer((p.x / wide - 0.5) * wideOf(m.aspect), (0.5 - p.y / tall) * tallOf(m.aspect))
           else m.aim }
   | Option.None => { ran with aimer: Option.None, shooting: false }
 
@@ -267,7 +273,8 @@ let keysAndMouse = (m: Model, snapshot: Input.snapshot, wide: float, tall: float
       run: run,
       sinceJump: if tapped(Key.Space, Key.Z) && not down || tapped(Key.W, Key.W) then 0.0 else m.sinceJump,
       drop: m.drop || drop,
-      shooting: mouse.buttons.left || held(Key.X, Key.J) > 0.0,
+      // A quick press counts, even one that is over already.
+      shooting: mouse.buttons.left || mouse.pressed.left || held(Key.X, Key.J) > 0.0 || tapped(Key.X, Key.J),
       aim:
         if moved then Pointer((mouse.x / wide - 0.5) * wideOf(m.aspect), (0.5 - mouse.y / tall) * tallOf(m.aspect))
         else if across != 0.0 || up != 0.0 then Along(across, up)
@@ -282,7 +289,12 @@ let sampledInput = (was: Model, snapshot: Input.snapshot): Model =>
   let mouse = snapshot.mouse in
   let wide = Math.max(1.0, mouse.surfaceWidth) in
   let tall = Math.max(1.0, mouse.surfaceHeight) in
-  let sized = if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0 then { was with aspect: wide / tall } else was in
+  let sized = {
+    was with
+      aspect: if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0 then wide / tall else was.aspect,
+      // The level may just have been cut short behind it.
+      x: within(was.x)
+  } in
   let touch = snapshot.touch |> Option.defaultValue({ touches: [], pressed: [], released: [] }) in
   let touching = not (List.isEmpty(touch.touches) && List.isEmpty(touch.pressed) && List.isEmpty(touch.released)) in
   let pressed = snapshot.pressedKeys |> List.any((k) => k == Key.Space || k == Key.Enter) in
@@ -327,7 +339,7 @@ let comeBack = (m: Model): Model =>
 
 let move = (m: Model, dt: float): Model =>
   let vx = Math.lerp(m.run * Math.abs(speed), Math.min(1.0, dt * 16.0), m.vx) in
-  let x = Math.clamp(0.5, Math.max(0.5, endX - 0.5), m.x + vx * dt) in
+  let x = within(m.x + vx * dt) in
   let jumps = m.sinceJump < 0.12 && m.air < 0.1 in
   let from = heightOf(m) in
   // Down through this floor, if there is one below.
@@ -445,13 +457,16 @@ let tick = (was: Model, dt: float, tts: float): Model =>
   let m = {
     was with
       clock: was.clock + dt,
+      // A foe taken out of the level comes back whole.
+      hits: was.hits |> Map.toList |> List.filter((hit) => let (id, _) = hit in Map.member(id, ids)) |> Map.fromList,
       sinceHurt: was.sinceHurt + dt,
       sinceTouch: was.sinceTouch + dt,
       bursts: was.bursts |> List.map((b: Burst) => { b with age: b.age + dt }) |> List.filter((b: Burst) => b.age < 0.45)
   } in
   if lost(m) then { m with wonFor: 0.0 }
   else if won(m) then { look(move({ m with run: 0.0 }, dt), dt) with foeShots: [], shots: fly(m, m.shots, dt), wonFor: m.wonFor + dt }
-  else { look(fight(fire(move(m, dt), dt), dt), dt) with wonFor: 0.0 }
+  // The view moves before the shot leaves, so the arm is drawn the way it went.
+  else { fight(fire(look(move(m, dt), dt), dt), dt) with wonFor: 0.0 }
 
 // Pictures
 
@@ -728,6 +743,13 @@ let play = (seconds: float): Model =>
 let near0 = (a: float, b: float): bool => Math.abs(a - b) < 0.001
 let target: Foe = { id: "test", kind: Turret, x: init.x + 5.0, y: 1.0, low: 0.0, high: 0.0 }
 
+let still: Input.snapshot =
+  let none = { left: false, right: false, middle: false } in
+  {
+    heldKeys: [], pressedKeys: [], releasedKeys: [], xr: Option.None, gamepad: Option.None, touch: Option.None,
+    mouse: { x: 0.0, y: 0.0, surfaceWidth: 160.0, surfaceHeight: 100.0, buttons: none, pressed: none, released: none },
+  }
+
 expect invariant(init)
 // It stands where it starts, and a jump comes back down to a floor.
 expect List.isEmpty(places) || move(init, dt60).y == 0.0
@@ -792,4 +814,14 @@ expect (
     } in
   let m = sampledInput(sampledInput({ init with hurts: 1000.0, sinceHurt: 2.0 }, see(30.0, true)), see(45.0, false)) in
   m.hurts == 0.0 && m.run == 1.0
+)
+// The level can end behind it after an edit, and what it hit may be gone.
+expect (
+  let m = sampledInput({ init with x: endX + 50.0, hits: Map.fromList([("gone", 9.0)]) }, still) in
+  invariant(m) && Map.size(tick(m, dt60, 0.0).hits) == 0.0
+)
+// A click that is over within one step still shoots.
+expect (
+  let click = { still with mouse: { still.mouse with pressed: { left: true, right: false, middle: false } } } in
+  sampledInput(init, click).shooting && not sampledInput(init, still).shooting
 )

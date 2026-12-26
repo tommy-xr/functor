@@ -123,39 +123,3 @@
 496 Mouse.Move 406 209
 500 Mouse.Move 425 253
 501 Mouse.Left up
-504 Mouse.Move 429 291
-507 W down
-508 Mouse.Move 429 281
-508 W up
-512 Mouse.Move 429 244
-516 Mouse.Move 429 213
-520 Mouse.Move 429 189
-524 Mouse.Move 429 172
-528 Mouse.Move 429 162
-532 Mouse.Move 429 157
-536 Mouse.Move 429 160
-540 Mouse.Move 429 169
-544 Mouse.Move 429 185
-548 Mouse.Move 429 192
-597 W down
-598 W up
-600 Mouse.Move 429 163
-604 Mouse.Move 429 129
-608 Mouse.Move 429 102
-612 Mouse.Move 429 82
-616 Mouse.Move 429 69
-620 Mouse.Move 429 64
-624 Mouse.Move 429 66
-625 Mouse.Left down
-628 Mouse.Move 428 92
-632 Mouse.Move 429 98
-636 Mouse.Move 429 107
-640 Mouse.Move 429 119
-644 Mouse.Move 427 132
-648 Mouse.Move 422 149
-652 Mouse.Move 412 169
-656 Mouse.Move 398 197
-660 Mouse.Move 394 194
-664 Mouse.Move 390 189
-666 Mouse.Left up
-668 Mouse.Move 429 291
