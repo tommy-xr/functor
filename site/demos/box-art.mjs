@@ -2,7 +2,7 @@
 // looping GIF + one poster PNG per shortlisted game, into site/media/box-art/.
 //
 //   npm run demo:box-art                       # every card in site/src/examples.ts
-//   node site/demos/box-art.mjs tetris orbs    # just these
+//   node site/demos/box-art.mjs tetris stack   # just these
 //   BOXART_OUT=/tmp/shots node site/demos/box-art.mjs tetris   # elsewhere (scratch runs)
 //   DEMO_SKIP_BUILD=1 …                        # reuse site/dist (web backend only)
 //   DEMO_FPS=12                                # override the derived gif framerate
@@ -26,14 +26,13 @@
 //     is shot twice and the bytes must match (see captureNative).
 //
 //   web — Playwright against the built site's sandbox, driving one pane. Used for
-//     the games one process per frame cannot capture: the multiplayer pair
-//     (netpong, orbs), which need an authoritative SERVER — stood up by the
-//     sandbox's pane grid + in-page net coordinator — and asteroids, whose wave
-//     comes from `Effect.random`, so each native process would seed a different
-//     asteroid field. The shot is one pane's surface (`.mp-pane-body`), so a card
-//     shows the game rather than the sandbox chrome. netpong plays itself (its
-//     client boots `autopilot: true` — the attract mode); orbs and asteroids are
-//     played from the keyboard (see DRIVES).
+//     the games one process per frame cannot capture: netpong, which needs an
+//     authoritative SERVER — stood up by the sandbox's pane grid + in-page net
+//     coordinator — and asteroids, whose wave comes from `Effect.random`, so each
+//     native process would seed a different asteroid field. The shot is one pane's
+//     surface (`.mp-pane-body`), so a card shows the game rather than the sandbox
+//     chrome. netpong plays itself (its client boots `autopilot: true` — the
+//     attract mode); asteroids is played from the keyboard (see DRIVES).
 //
 // Prereqs: `npm run build:cli` (RELEASE — a debug build's physics/raster is far
 // too slow to shoot 300 frames), ffmpeg on PATH, and for the web backend the web
@@ -65,7 +64,7 @@ const CAPTURE = { width: 640, height: 400 };
 // so a shorter palette is invisible on the card and roughly halves the bytes a
 // full 256-color one spends on dither noise.
 // A card renders the GIF at 320 CSS px, so that is its default width. The LIT 3D
-// scenes (shooting-range's muzzle flash, synthwave's scrolling grid) change every
+// scenes (shooting-range's muzzle flash) change every
 // pixel of every frame, which defeats GIF's inter-frame coding entirely — they
 // override the encode down a notch to stay inside the budget, paying a little
 // softness while animating (their POSTER is still full-size).
@@ -97,15 +96,19 @@ const RECIPES = {
   },
   // Seven drops, five of them exact, with the tower tall enough to show its colours.
   stack: { backend: "native", dir: "examples/stack", script: "boxart.script", from: 840, step: 9, frames: 30 },
-  // Three hops, two of them past a planet. Everything scrolls, so it is small.
-  "gravity-hop": {
-    backend: "native", dir: "examples/gravity-hop", script: "boxart.script",
-    from: 290, step: 10, frames: 31, gif: { width: 256, height: 160, colors: 64 },
-  },
   // Hole 4: the arrows push the ball all the way round, and the next putt reaches the cup.
   "tiny-golf": { backend: "native", dir: "examples/tiny-golf", script: "boxart.script", from: 1840, step: 8, frames: 71 },
   // Level 2: one ship round the planet, then the other.
   slingshot: { backend: "native", dir: "examples/slingshot", script: "boxart.script", from: 300, step: 7, frames: 68 },
+  // Two springs, with sliding and crumbling platforms between.
+  "sky-jump": { backend: "native", dir: "examples/sky-jump", script: "boxart.script", from: 200, step: 6, frames: 65 },
+  // Sparks to grow on, and rivals that ride into walls.
+  "light-bikes": { backend: "native", dir: "examples/light-bikes", script: "boxart.script", from: 620, step: 8, frames: 64 },
+  // Picks up the spread gun and clears the drone and the turret after it.
+  "run-and-gun": {
+    backend: "native", dir: "examples/run-and-gun", script: "boxart.script",
+    from: 345, step: 6, frames: 27, gif: { width: 256, height: 160, colors: 48 },
+  },
   // 30 frames × 6 = 3s of scripted play from frame 170, by which point the script
   // has stacked and cleared rows: pieces are landing, not just falling. It ends
   // before frame ~440, where the blind drive finally tops the board out.
@@ -135,19 +138,9 @@ const RECIPES = {
     backend: "native", dir: "examples/code-garden", script: "idle.script",
     from: 30, step: 12, frames: 36,
   },
-  // No model at all — a pure function of time, so the script is empty too.
-  synthwave: {
-    backend: "native", dir: "examples/synthwave", script: "boxart.script",
-    from: 60, step: 5, frames: 24, gif: { width: 256, height: 160, colors: 64 },
-  },
   // Both roles play themselves once a server is seated: the client's `autopilot`
   // starts true, so one client pane is a full AI rally.
   netpong: { backend: "web", clients: 1, networked: true, drive: "idle", frames: 40, everyMs: 8 },
-  // Two rivals, shot from client 1: the flown ship AND the other pilot's.
-  orbs: {
-    backend: "web", clients: 2, networked: true, drive: "fly",
-    frames: 40, everyMs: 8, warmup: 60,
-  },
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -318,27 +311,12 @@ async function withSite(run) {
 }
 
 /**
- * How the captured pane is played, per `drive`. `hold` keys go down once and stay
- * down (a LEVEL the game samples); `boot` keys are one press before the warm-up;
- * `beat(page, i)` runs once per sampled beat, counting through the warm-up.
+ * How the captured pane is played, per `drive`. `boot` keys are one press before
+ * the warm-up; `beat(page, i)` runs once per sampled beat, counting through the warm-up.
  * `null` is a game that plays itself.
  */
 const DRIVES = {
   idle: null,
-  // orbs: claiming is a level, so Space is HELD for the whole flight — every orb
-  // the ship crosses turns this pilot's colour, which is the game the card shows.
-  // Then a repeating turn-and-thrust so the ship visibly flies.
-  fly: {
-    hold: ["Space"],
-    beat: async (page, i) => {
-      if (i % 10 !== 0) return;
-      const turn = i % 20 < 10 ? "KeyA" : "KeyD";
-      await page.keyboard.up("KeyA").catch(() => {});
-      await page.keyboard.up("KeyD").catch(() => {});
-      await page.keyboard.down(turn);
-      await page.keyboard.down("KeyW");
-    },
-  },
   // asteroids: Enter leaves the menu, then thrust in bursts, swap the rotation
   // every second, and fire on a cadence so rocks are always splitting.
   arcade: {
@@ -393,25 +371,17 @@ async function captureWeb(spec, framesDir, browser) {
     const surface = page.locator(".mp-pane").first().locator(".mp-pane-body");
     if (drive) {
       // Hand the pane the real keyboard: mousedown's default action is what
-      // moves focus into the iframe, and a synthetic dispatch has none. A
-      // networked sample is clicked on its pane HEADER (the pane chrome that
-      // selects a client); a solo one has no visible chrome, so click the
-      // surface itself.
-      await (spec.networked
-        ? page.locator(".mp-pane").first().locator(".mp-pane-hd")
-        : surface
-      ).click();
+      // moves focus into the iframe, and a synthetic dispatch has none.
+      await surface.click();
       await sleep(300);
       for (const key of drive.boot ?? []) await page.keyboard.press(key);
-      for (const key of drive.hold ?? []) await page.keyboard.down(key);
     }
     await sleep(1200); // let the rally / the arena settle into motion
     const beat = async (i) => {
       if (drive?.beat) await drive.beat(page, i);
     };
     // Beats before the camera rolls, so the loop opens on a game already in
-    // progress — orbs needs a lap of flying for the first claims to land, and
-    // asteroids a wave already broken up.
+    // progress: asteroids with a wave already broken up.
     const warmup = spec.warmup ?? 0;
     for (let i = 0; i < warmup; i++) {
       await beat(i);

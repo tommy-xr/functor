@@ -231,6 +231,72 @@ fn a_resized_hidden_session_streams_its_new_shape() {
     assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
 }
 
+/// `POST /visitor` is in the stream, moving though the game is paused, and in
+/// neither `/capture` nor `/pick`; after it leaves, the stream is as before.
+#[test]
+#[ignore = "needs a GL display"]
+fn a_visitor_is_streamed_but_never_captured_or_picked() {
+    let Some(session) = launch("--hidden") else {
+        return;
+    };
+    let post = |path: &str, body: &str| whole(session.port, "POST", path, body);
+    let ok = |answer: String| {
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+        answer.split("\r\n\r\n").nth(1).unwrap().to_string()
+    };
+    let capture = || {
+        let mut answer = vec![];
+        request(session.port, "POST", "/capture", "").read_to_end(&mut answer).unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
+        let body = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        image::load_from_memory_with_format(&answer[body..], image::ImageFormat::Png).unwrap().to_rgb8()
+    };
+    ok(post("/time", r#"{"type":"set","tts":1.0}"#));
+    // Slower than a debug build compares pictures: a client that falls 10 s
+    // behind is dropped.
+    let mut stream = BufReader::new(request(session.port, "GET", "/stream?fps=4", ""));
+    read_head(&mut stream);
+    let mut picture = || read_part(&mut stream).1;
+    // How many pixels two pictures clearly differ in.
+    let differ = |a: &image::RgbImage, b: &image::RgbImage| {
+        a.pixels().zip(b.pixels()).filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 40)).count()
+    };
+    let (alone, captured) = (picture(), capture());
+    let spot = r#"{"x":0.5,"y":0.8}"#;
+    let picked = ok(post("/pick", spot));
+    let hit = serde_json::from_str::<serde_json::Value>(&picked).unwrap()["hit"].clone();
+    let stand = serde_json::json!({
+        "type": "stand", "position": hit["position"], "normal": hit["normal"], "mood": "focused",
+        "diff": "-let a = 1\n+let a = 2",
+    });
+    ok(post("/visitor", &stand.to_string()));
+    // Its thread loads it first: slow in a debug build.
+    let started = Instant::now();
+    while differ(&alone, &picture()) <= 200 {
+        assert!(started.elapsed() < Duration::from_secs(120), "no visitor came");
+    }
+    // 10 s: it has arrived.
+    let there = (0..40).map(|_| picture()).last().unwrap();
+    assert!((0..60).any(|_| differ(&there, &picture()) > 20), "it stands still");
+    assert_eq!(ok(post("/pick", spot)), picked);
+    // Through its middle too: the same as once it left, below.
+    let mut on: Vec<_> = alone.enumerate_pixels().filter(|(x, y, p)| (0..3).any(|i| p[i].abs_diff(there.get_pixel(*x, *y)[i]) > 40)).map(|(x, y, _)| (y, x)).collect();
+    on.sort();
+    let (y, x) = on[on.len() / 2];
+    let middle = serde_json::json!({"x": x as f32 / alone.width() as f32, "y": y as f32 / alone.height() as f32}).to_string();
+    let through = ok(post("/pick", &middle));
+    assert!(capture() == captured, "the capture has the visitor");
+
+    ok(post("/visitor", r#"{"type":"leave"}"#));
+    let started = Instant::now();
+    while differ(&alone, &picture()) > 0 {
+        assert!(started.elapsed() < Duration::from_secs(60), "it never left");
+    }
+    assert_eq!(ok(post("/pick", &middle)), through);
+    let refused = post("/visitor", r#"{"type":"stand","position":[0,0,0],"normal":[0,0,0],"mood":"stuck"}"#);
+    assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
+}
+
 /// A smaller frame is scaled on the GPU: the same picture, the right way up
 /// and in the same colours.
 #[test]

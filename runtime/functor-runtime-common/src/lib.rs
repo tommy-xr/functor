@@ -146,6 +146,8 @@ pub mod timetravel;
 pub mod trajectory;
 pub mod ui;
 pub mod viewer;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod visitor;
 pub mod webview;
 pub mod web_page;
 mod viewport;

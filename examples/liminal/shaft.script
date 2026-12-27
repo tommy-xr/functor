@@ -2,5 +2,5 @@
 4 5 up
 10 W down
 55 W up
-10 Down down
-70 Down up
+10 Mouse.Move 400 100
+11 Mouse.Move 400 500
