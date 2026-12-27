@@ -2973,7 +2973,7 @@ images cannot be posed"
             // Head-locked over the game, placed from the head center so both
             // eyes agree on their depth.
             let eye_in_head = tracked_center
-                .filter(|_| reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some())
+                .filter(|_| reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some() || mark.is_some())
                 .and_then(|center| tracking_pose_from_view(view).relative_to(center));
             if let Some(eye_in_head) = eye_in_head {
                 let fov = [view.fov.angle_left, view.fov.angle_right, view.fov.angle_down, view.fov.angle_up];

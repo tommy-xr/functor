@@ -3002,7 +3002,7 @@ fn heard(
     let Some(device) = state.devices.list.iter().find(|d| d.conn == Some(conn)) else {
         return false;
     };
-    let u = Utterance {
+    let mut u = Utterance {
         device: device.id.clone(),
         utterance,
         spoken: Spoken {
@@ -3017,7 +3017,9 @@ fn heard(
         project: state.active.clone().unwrap_or_default(),
         timing: Some(timing),
     };
-    progress::transcribed(state, &u.device, utterance, &u.text);
+    if let Some(project) = progress::transcribed(state, &u.device, utterance, &u.text) {
+        u.project = project;
+    }
     let rule = match rule_place(state, &u) {
         Ok(place) => place,
         Err(reason) => {
@@ -3268,10 +3270,12 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
             let line = route::moved(state, &to);
             let t = state.tasks.iter_mut().find(|t| t.id == open.task).expect("open");
             if let Item::User {
-                spoken: Some(s), ..
+                spoken: Some(s), points, ..
             } = &mut t.transcript[open.item]
             {
                 s.route = Some(line);
+                // Its spot goes with it: this task is not about it.
+                points.clear();
             }
             broadcast_items(commands, t, vec![open.item]);
             say(state, open.task, Said::typed(RETRACTED.to_string(), Vec::new()));
@@ -9543,8 +9547,24 @@ pub(crate) mod tests {
         let sent = &spec(&commands).message;
         assert!(sent.contains("the cube drawn at game.fun:3, (1.000, 0.000, 2.000)"), "{sent}");
         assert!(sent.ends_with("make this blue"), "{sent}");
-        let gone = update(s, aimed(at("other.fun"))).0;
+        let gone = update(s.clone(), aimed(at("other.fun"))).0;
         assert_eq!(points(&gone, 3), [PointedAt { code: None, ..at("") }]);
+
+        // Moved out of a steered run: it takes its spot along, to the agent.
+        let steered = update(steered, agent(3, 1, started("sess-1"))).0;
+        let to_new = client(ClientMsg::MoveUtterance { id: steered.routes[0].id, to: Destination::New });
+        let (moved, commands) = update(steered, to_new);
+        let (moved, _) = reserved(moved, commands, 7);
+        assert_eq!(points(&moved, 7), [at("game.fun")]);
+        let left = task(&moved, 3).transcript.iter().filter(|i| matches!(i, Item::User { points, .. } if !points.is_empty()));
+        assert_eq!(left.count(), 0);
+
+        // Another project by the time it has text: refused.
+        let hearing = Event::Link(LinkEvent::Hearing { conn: 0, utterance: 1, stage: HearingStage::Arriving });
+        let (mut switched, _) = update(s, hearing);
+        switched.active = Some("examples/b".into());
+        let (_, commands) = update(switched, aimed(at("game.fun")));
+        assert_eq!(stages(&commands), [(1, Stage::Failed("the game on the headset changed".into()))]);
     }
 
     /// A run that fails, is stopped, or ends ok without the game reloading

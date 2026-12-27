@@ -6,7 +6,8 @@
 //! pass records a test tone (`debug.functor.voice_tone`), so the stub can
 //! check the audio, and records again when the stub asks as a desktop's
 //! composer does (D50); a second records the real microphone (room sound),
-//! checked for shape only; both name the spot on the floor they aim at; a third revokes `RECORD_AUDIO` and walks the
+//! checked for shape only. Both must name the floor of a pushed game, past
+//! the hand it draws at the controller; a third revokes `RECORD_AUDIO` and walks the
 //! permission prompt. The stub sends statuses the toast must show, then
 //! spoken replies the headset must play, and stop. The headset's pairing
 //! file, properties and permission are put back afterwards; stills land in
@@ -40,6 +41,27 @@ const PROPS: [&str; 3] = [
     "debug.functor.pair_input",
     "debug.functor.voice_tone",
 ];
+
+/// A floor with crates, and a hand of eight parts along the controller's aim.
+const GAME: &str = r#"
+let floor = Scene.plane() |> Scene.scale(20.0) |> Scene.lit(Color.rgb(0.35, 0.37, 0.45))
+let crate = (x, z) => Scene.cube() |> Scene.scale(0.6) |> Scene.translate(Vec3.make(x, 0.3, z)) |> Scene.lit(Color.rgb(0.8, 0.5, 0.25))
+let part = (i) => Scene.sphere() |> Scene.scale(0.03) |> Scene.translate(Vec3.make(0.0, 0.0, 0.04 + 0.03 * i)) |> Scene.lit(Color.rgb(0.8, 0.8, 0.85))
+let init = { aim: Option.None }
+let sampledInput = (m, s: Input.snapshot) =>
+  { m with aim: match s.xr with
+    | Option.Some(xr) => xr.right.aim
+    | Option.None => Option.None }
+let tick = (m, dt, tts) => m
+let camera = Camera3D.lookAt(Vec3.make(0.0, 1.6, 0.0), Vec3.make(0.0, 1.6, -1.0))
+let draw = (m, tts) =>
+  let hand = match m.aim with
+    | Option.Some(pose) => [Scene.group(List.range(8.0) |> List.map(part)) |> Scene.atPose(Camera3D.mapTrackedPose(camera, pose))]
+    | Option.None => [] in
+  Frame.createLit(camera, Scene.group([floor, crate(0.8, -2.5), crate(-0.9, -3.0), ..hand]), [
+    Light.ambient(Color.rgb(0.4, 0.4, 0.45)),
+    Light.directional(Vec3.make(-0.4, -1.0, -0.3), Color.rgb(1.0, 0.95, 0.9), 0.8)])
+"#;
 
 struct Quest {
     serial: String,
@@ -172,6 +194,13 @@ impl Quest {
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     }
 
+    /// Starts `source` as the game.
+    fn load(&self, source: &str) {
+        let project = json!([["game.fun", source]]).to_string();
+        let (status, body) = http(&self.debug, "POST", "/load-project", project.as_bytes()).unwrap();
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    }
+
     fn capture(&self, name: &str) {
         let Some(dir) = std::env::var_os("FUNCTOR_QUEST_CAPTURES") else {
             return;
@@ -292,7 +321,7 @@ fn received_utterance(stub: &stub::Stub) -> (u64, Vec<i16>) {
     assert!(parsed.frame.is_some() && parsed.tts.is_some(), "{capsule}");
     let spot = parsed.spot.expect("the floor it aims at");
     assert!(spot.position[1].abs() < 0.05 && spot.position[2] < 0.0, "{capsule}");
-    assert!(spot.code.is_some_and(|c| c.within.as_deref() == Some("floor")), "{capsule}");
+    assert!(spot.code.is_some_and(|c| c.within.as_deref() == Some("floor") && c.file == "game.fun"), "{capsule}");
     assert_eq!(clips.last(), Some(&Clip::End { utterance }));
     let mut pcm = Vec::new();
     for (seq, clip) in clips[1..clips.len() - 1].iter().enumerate() {
@@ -315,7 +344,7 @@ fn received_utterance(stub: &stub::Stub) -> (u64, Vec<i16>) {
 /// seconds); how long it was held.
 fn talk(quest: &Quest, name: &str, loud: bool) -> Duration {
     let held = Instant::now();
-    // Down at the boot scene's floor, a little ahead.
+    // Down at the floor, a little ahead.
     let aim = json!({"position": [0.2, -0.3, -0.3], "orientation": [-0.3007, 0.0, 0.0, 0.9537]});
     quest.hold(json!({"thumbstick_pressed": true, "aim": aim}));
     let listening = until("listening", || {
@@ -386,6 +415,8 @@ fn quest_talks_to_a_desktop() {
     until("linked", || {
         (quest.state().ok()?["link"]["linked"] == true).then_some(())
     });
+
+    quest.load(GAME);
 
     // A short click is the game's: nothing is recorded.
     quest.hold(json!({"thumbstick_pressed": true}));

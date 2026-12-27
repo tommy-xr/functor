@@ -203,6 +203,8 @@ impl Assembler {
 pub fn render(json: &str) -> Option<String> {
     let c = Capsule::from_json(json)?;
     let at = functor_app_core::tasks::coordinates;
+    // The spot is in the game's world; these are not.
+    let rig = if c.spot.is_some() { " (tracking space)" } else { "" };
     let mut parts = Vec::new();
     match (c.frame, c.tts) {
         (Some(f), Some(t)) => parts.push(format!("at frame {f} ({t:.1} s in)")),
@@ -213,18 +215,22 @@ pub fn render(json: &str) -> Option<String> {
     if let Some(head) = c.head {
         let look = forward(head.orientation);
         parts.push(format!(
-            "head at {} looking along {}",
+            "head at {} looking along {}{rig}",
             at(&head.position),
             at(&look)
         ));
     }
     for (hand, pose) in [("left", c.left), ("right", c.right)] {
         if let Some(p) = pose {
-            parts.push(format!("{hand} hand at {}", at(&p.position)));
+            parts.push(format!("{hand} hand at {}{rig}", at(&p.position)));
         }
     }
     if let Some(name) = c.pointing_at.filter(|n| !n.trim().is_empty()) {
-        parts.push(format!("pointing at {name:?}"));
+        // What the game says, which may be a thing near the hand.
+        parts.push(match c.spot {
+            Some(_) => format!("the game says {name:?} is pointed at"),
+            None => format!("pointing at {name:?}"),
+        });
     }
     (!parts.is_empty()).then(|| parts.join(", "))
 }

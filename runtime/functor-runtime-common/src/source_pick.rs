@@ -1098,12 +1098,14 @@ pub struct AimedCode {
 }
 
 /// What a controller's `pick` is on, past what the hand holds; `None` for the
-/// sky.
+/// sky. It names no code while something the pick can't test (a model it can't
+/// read) might be in front.
 pub fn aimed(pick: &Pick) -> Option<Aimed> {
     let source = pick.source.as_ref()?;
     let behind = source["behind"].as_array().into_iter().flatten();
-    let hits = || std::iter::once(&source["hit"]).chain(behind.clone()).filter(|h| h.is_object());
-    let hit = hits().find(|h| h["distance"].as_f64().is_some_and(|d| d > HELD)).or_else(|| hits().next())?;
+    let mut hits = std::iter::once(&source["hit"]).chain(behind);
+    let hit = hits.find(|h| h["distance"].as_f64().is_some_and(|d| d > HELD))?;
+    let sure = source["skipped"].as_array().is_none_or(|skipped| skipped.is_empty());
     // Drawn by the engine's own code (`<prelude>/…`), it is the project's call
     // into that.
     let stack = hit["stack"].as_array().into_iter().flatten();
@@ -1116,7 +1118,10 @@ pub fn aimed(pick: &Pick) -> Option<Aimed> {
             line: site["line"].as_u64()? as u32,
         })
     });
-    Some(Aimed { position: Deserialize::deserialize(&hit["position"]).ok()?, code: site })
+    Some(Aimed {
+        position: Deserialize::deserialize(&hit["position"]).ok()?,
+        code: site.filter(|_| sure),
+    })
 }
 
 /// [`Pick::source`] for a point of the picture: `source` where the picture's
@@ -1263,10 +1268,18 @@ pub fn pick_json(
         sources,
         from: Point3::from(from).cast::<f64>().expect("finite"),
     };
-    let mut hits = hits.iter().rev().map(|hit| names.hit(hit));
+    let mut hits = hits.iter().rev();
+    let first = hits.next();
+    // A drawn hand can be many parts: they don't count toward what it covers.
+    let held = |hit: &Hit| matches!(pointer, Pointer::Controller { .. }) && hit.distance <= HELD;
+    let mut covered = 0;
+    let behind = hits.take_while(|hit| {
+        covered += !held(hit) as usize;
+        covered <= 4
+    });
     json!({
-        "hit": hits.next(),
-        "behind": hits.take(4).collect::<Vec<_>>(),
+        "hit": first.map(|hit| names.hit(hit)),
+        "behind": behind.map(|hit| names.hit(hit)).collect::<Vec<_>>(),
         "skipped": walk.skipped,
     })
 }

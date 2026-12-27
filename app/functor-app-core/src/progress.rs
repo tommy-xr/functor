@@ -165,12 +165,12 @@ pub(crate) fn heard(state: &mut AppState, device: &str, utterance: u64, step: St
     state.requests.push(r);
 }
 
-/// Its text: transcribed.
-pub(crate) fn transcribed(state: &mut AppState, device: &str, utterance: u64, text: &str) {
+/// Its text: transcribed. The project it was said to, as its clip started.
+pub(crate) fn transcribed(state: &mut AppState, device: &str, utterance: u64, text: &str) -> Option<String> {
     heard(state, device, utterance, Step::Transcribed);
-    if let Some(r) = spoken(state, device, utterance) {
-        r.text = Some(text.to_string());
-    }
+    let r = spoken(state, device, utterance)?;
+    r.text = Some(text.to_string());
+    Some(r.project.clone())
 }
 
 /// It ended before it became a message: cancelled (`None`) or failed.
