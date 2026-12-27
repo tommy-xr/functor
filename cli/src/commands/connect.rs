@@ -49,7 +49,9 @@ const WAITS: Waits = Waits {
     write: Duration::from_secs(10),
 };
 
-/// The tab's line: the port it dials, and the code that proves it is this tab.
+/// The tab's line: the port it dials, and the code. The tab sends the code's
+/// first half and expects the second, so each proves itself to the other: a
+/// program that merely took the port gets nothing from the tab.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pair {
     port: u16,
@@ -66,6 +68,12 @@ impl std::str::FromStr for Pair {
             (code.len() == CODE_LENGTH && code.bytes().all(good)).then(|| Pair { port, code: code.into() })
         });
         pair.ok_or_else(|| "this isn't a whole code: copy the line from the sandbox again".into())
+    }
+}
+
+impl Pair {
+    fn halves(&self) -> (&str, &str) {
+        self.code.split_at(CODE_LENGTH / 2)
     }
 }
 
@@ -274,7 +282,8 @@ async fn serve_tab(connect: Arc<Connect>, mut socket: WebSocket) {
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<Value>(&text).unwrap_or_default(),
         _ => return,
     };
-    if !same(code["code"].as_str().unwrap_or_default(), &connect.pair.code) {
+    let (theirs, ours) = connect.pair.halves();
+    if !same(code["code"].as_str().unwrap_or_default(), theirs) {
         eprintln!("A sandbox tab came with another code. Ask your user for the newest line.");
         return hang_up(socket, 4001, "wrong code").await;
     }
@@ -291,7 +300,7 @@ async fn serve_tab(connect: Arc<Connect>, mut socket: WebSocket) {
         return hang_up(socket, 4009, "another tab is connected").await;
     }
     eprintln!("The sandbox tab connected.");
-    relay(&connect, &mut socket, requests).await;
+    relay(&connect, &mut socket, requests, json!({ "paired": ours })).await;
     let mut link = connect.link.lock().expect("link poisoned");
     link.tab = None;
     link.waiting.clear();
@@ -305,9 +314,10 @@ async fn relay(
     connect: &Connect,
     socket: &mut WebSocket,
     mut requests: mpsc::Receiver<Queued>,
+    hello: Value,
 ) {
     let first = Instant::now() + connect.waits.write;
-    let mut next = Some((json!({ "paired": true }).to_string(), first));
+    let mut next = Some((hello.to_string(), first));
     loop {
         if let Some((text, until)) = next.take() {
             let until = until.min(Instant::now() + connect.waits.write);
@@ -320,7 +330,8 @@ async fn relay(
             request = requests.recv() => {
                 let Some(Queued { id, text, until }) = request else { return };
                 // Nobody waits for it any more: applied now, it would surprise.
-                let wanted = connect.link.lock().expect("link poisoned").waiting.contains_key(&id);
+                let wanted = Instant::now() < until
+                    && connect.link.lock().expect("link poisoned").waiting.contains_key(&id);
                 next = wanted.then_some((text, until));
             }
             message = socket.recv() => match message {
@@ -458,8 +469,8 @@ mod tests {
 
         async fn pair(port: u16) -> Self {
             let mut tab = Self::open(port, &format!("127.0.0.1:{port}"), SITE).await.ok().unwrap();
-            tab.say(json!({ "code": CODE })).await;
-            assert_eq!(tab.hear().await.unwrap(), json!({ "paired": true }));
+            tab.say(json!({ "code": CODE[..10] })).await;
+            assert_eq!(tab.hear().await.unwrap(), json!({ "paired": CODE[10..] }));
             tab
         }
 
@@ -521,11 +532,11 @@ mod tests {
         assert_eq!(FakeTab::open(port, &here, "null").await.err(), Some(403));
         assert_eq!(FakeTab::open(port, "evil.example", SITE).await.err(), Some(403));
         let mut wrong = FakeTab::open(port, &here, SITE).await.ok().unwrap();
-        wrong.say(json!({ "code": "aaaaaaaaaaaaaaaaaaaa" })).await;
+        wrong.say(json!({ "code": "aaaaaaaaaa" })).await;
         assert_eq!(wrong.hear().await, Err(4001));
         let _first = FakeTab::pair(port).await;
         let mut second = FakeTab::open(port, &here, SITE).await.ok().unwrap();
-        second.say(json!({ "code": CODE })).await;
+        second.say(json!({ "code": CODE[..10] })).await;
         assert_eq!(second.hear().await, Err(4009));
         assert!(send(port, "GET /s3cret/", &[], "").await.1.contains(r#""connected":true"#));
     }
@@ -587,16 +598,26 @@ mod tests {
         let port = serve_with(Waits { write, ..WAITS }).await;
         let _stuck = FakeTab::pair(port).await;
         // More than the socket holds.
-        let big = "x".repeat(MAX_MESSAGE - 1);
+        let big = "x".repeat(MAX_MESSAGE / 2);
         assert_eq!(send(port, "POST /s3cret/reload-source", &[], &big).await, (503, TAB_LEFT.into()));
         FakeTab::pair(port).await;
 
         // Nor may one take a request in after the agent was told it failed.
-        let reply = Duration::from_millis(200);
+        let reply = Duration::from_secs(2);
         let port = serve_with(Waits { reply, ..WAITS }).await;
-        let _stuck = FakeTab::pair(port).await;
-        assert!(send(port, "POST /s3cret/reload-source", &[], &big).await.0 >= 503);
+        let mut stuck = FakeTab::pair(port).await;
+        let queued = async {
+            tokio::time::sleep(reply / 2).await;
+            send(port, "POST /s3cret/reload-source", &[], "queued").await
+        };
+        let (first, second) = tokio::join!(send(port, "POST /s3cret/reload-source", &[], &big), queued);
+        assert!(first.0 >= 503 && second.0 >= 503);
         tokio::time::sleep(reply).await;
+        // Reading again, it finds the first cut off and the second never sent.
+        let mut rest = Vec::new();
+        let _ = stuck.0.read_to_end(&mut rest).await;
+        assert!(rest.len() < big.len());
+        assert!(!rest.windows(6).any(|bytes| bytes == b"queued"));
         FakeTab::pair(port).await;
     }
 }
