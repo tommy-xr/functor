@@ -230,6 +230,7 @@ impl<'m> Context<'m> {
             lets: HashMap::new(),
             ran: HashSet::new(),
             kept: HashSet::new(),
+            fields: HashSet::new(),
             uses: Vec::new(),
         }
     }
@@ -343,6 +344,8 @@ struct Walker<'c, 'm> {
     ran: HashSet<u32>,
     /// `let` bindings whose held code is already collected.
     kept: HashSet<u32>,
+    /// Local records' field values already walked, by expression id.
+    fields: HashSet<u32>,
     uses: Vec<Use<'m>>,
 }
 
@@ -470,6 +473,14 @@ impl<'m> Walker<'_, 'm> {
     fn held_root(&mut self, mut expr: &'m Expr, span: Span) {
         // `viewer.tick` on a record literal: just that field's code.
         if let ExprKind::FieldAccess { object, field } = &expr.kind {
+            // What a local (or an `ensures`'s `result`) was bound to.
+            let mut object: &'m Expr = object;
+            let mut local = false;
+            while let ExprKind::Local { binding, .. } = &object.kind {
+                let Some(value) = self.lets.get(&binding.0).copied() else { return };
+                object = value;
+                local = true;
+            }
             if let ExprKind::Global(name) = &object.kind {
                 // Through aliases (`let alias = api`) to the literal.
                 let mut name = name.as_str();
@@ -488,19 +499,12 @@ impl<'m> Walker<'_, 'm> {
                     return;
                 }
             }
-        }
-        // The same through a local (`let api = { … } in api.has(p)`, or an
-        // `ensures`'s `result.has(p)`): what it was bound to.
-        if let ExprKind::FieldAccess { object, field } = &expr.kind {
-            if let ExprKind::Local { binding, .. } = &object.kind {
-                let Some(value) = self.lets.get(&binding.0).copied() else { return };
-                match &value.kind {
-                    ExprKind::Record(fields) => {
-                        if let Some(field) = fields.iter().find(|f| &f.name == field) {
-                            self.now(&field.value, true);
-                        }
+            if local {
+                if let ExprKind::Record(fields) = &object.kind {
+                    let field = fields.iter().find(|f| &f.name == field);
+                    if let Some(field) = field.filter(|f| self.fields.insert(f.value.id.raw())) {
+                        self.held(&field.value);
                     }
-                    _ => self.held_root(value, span),
                 }
                 return;
             }
