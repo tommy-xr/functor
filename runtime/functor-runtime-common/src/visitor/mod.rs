@@ -184,11 +184,11 @@ fn start() -> (Sender<Ask>, Receiver<Option<Frame>>) {
     (ask, answers)
 }
 
-/// The character's code: Lop, how it visits, and the examples' own neon.
+/// The character's code: how it visits, and Lop and its neon, which the site shows too.
 fn project() -> Result<functor_lang::project::Project, String> {
     let sources = [
         ("visitor.fun", include_str!("visitor.fun")),
-        ("lop.fun", include_str!("lop.fun")),
+        ("lop.fun", include_str!("../../../../examples/neon-run/lop.fun")),
         ("curtain.fun", include_str!("curtain.fun")),
         ("neon.fun", include_str!("../../../../examples/neon-run/neon.fun")),
     ]

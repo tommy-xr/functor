@@ -192,7 +192,7 @@ h3 {
   height: calc(100svh - var(--bar) - var(--next));
   min-height: 596px;
   max-height: 1060px;
-  /* Gyro waits off to the right; nothing may scroll there. */
+  /* Lop's picture is wider than Lop; nothing may scroll there. */
   overflow: clip;
   background: radial-gradient(90% 70% at 40% 45%, #1a0b2e, #07060f 75%);
 }
@@ -216,48 +216,47 @@ h3 {
   position: relative;
   flex: 1;
   display: grid;
-  grid-template: minmax(0, 1fr) 218px / minmax(0, 1fr) 372px;
-  column-gap: 18px;
+  grid-template: minmax(0, 1fr) 218px / minmax(0, 1fr) 362px;
+  column-gap: 28px;
   width: var(--stage);
   min-height: 0;
   margin: 0 auto;
 }
-.box,
-.talk {
+.box {
   position: relative;
   z-index: 3;
+  overflow: hidden;
+  background: #0f0a1c;
   border: 1px solid #ffffff2b;
   border-radius: 14px;
   box-shadow: 0 24px 60px #0009;
-}
-.box {
-  overflow: hidden;
-  background: #0f0a1c;
 }
 .box .game {
   bottom: 48px;
 }
 
+/* The conversation has no frame. Lop has whatever room the words leave. */
 .talk {
+  position: relative;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 0 14px 10px;
-  background: var(--panel);
+  height: calc(100% - 44px);
 }
-/* Gyro's place, with its name and what it is doing beside it. */
 .seat {
-  flex: none;
+  flex: 1 0 max(64px, 27%);
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  height: 64px;
-  margin: 0 -14px;
-  padding-left: 78px;
-  border-bottom: 1px solid var(--line);
+  align-items: flex-end;
   line-height: 1.3;
 }
+#who {
+  padding-bottom: 6px;
+  transition: translate 0.6s cubic-bezier(0.3, 0.75, 0.25, 1);
+}
 .seat b {
+  display: block;
+  font-size: 18px;
   font-weight: 600;
   color: #ff8fd4;
 }
@@ -272,99 +271,99 @@ h3 {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-top: 14px;
+  margin: 0 -6px;
+  padding: 14px 6px 6px;
+  outline: 0;
   scrollbar-width: none;
   mask: linear-gradient(#0000, #000 14px);
 }
 .log > * {
   flex: none;
-  animation: said 0.28s ease-out;
 }
-@keyframes said {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-.log .hello {
-  padding-top: 4px;
-  font-size: 18px;
+.theirs {
+  max-width: 19.5em;
   line-height: 1.45;
 }
-.log > .btn {
-  align-self: flex-start;
+.doing {
+  color: var(--mute);
+}
+.typing::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 8px;
+  border-radius: 50%;
+  background: var(--agent);
+  vertical-align: 2px;
+  animation: blink 0.55s ease-in-out infinite alternate;
+}
+@keyframes blink {
+  to {
+    opacity: 0.2;
+  }
+}
+/* Your side: a reply you can give is bright, one you gave is quiet. */
+.mine,
+.say {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 17px;
+  border-radius: 20px 20px 5px 20px;
+  line-height: 1.3;
+  text-align: left;
 }
 .mine {
   align-self: flex-end;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-radius: 14px 14px 4px 14px;
-  background: #1f2731;
+  background: #2a2146;
+  animation: sent 0.45s ease-out;
 }
-.number {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
+@keyframes sent {
+  from {
+    background: var(--you);
+    color: #04242a;
+  }
+}
+.says {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.say {
   background: var(--you);
   color: #04242a;
-  font-size: 13px;
-  font-weight: 700;
-}
-.theirs b {
-  color: #ff8fd4;
   font-weight: 600;
+  transition: background 0.15s;
 }
-.change {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px 10px 14px;
-  border: 1px solid #ffffff24;
-  border-radius: 12px;
-  background: #0b1016;
+.say:hover {
+  background: #9af3fa;
 }
-.change p {
-  flex: 1;
-  line-height: 1.3;
+.say:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
-.change small {
-  display: block;
-  font-size: 13px;
-  color: var(--mute);
+.say.quiet {
+  background: none;
+  color: var(--you);
+  box-shadow: inset 0 0 0 1.5px #5ee6f299;
 }
-.change .btn,
-.composer .btn {
-  min-height: 38px;
-  padding: 0 12px;
+.say.quiet:hover {
+  background: #5ee6f21f;
 }
-.composer {
+/* The pin, small: this one is about a spot in the game. */
+.spot::before {
+  content: "";
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 52px;
-  margin-top: 8px;
-  padding: 6px 7px 6px 14px;
-  border: 1px solid #ffffff2b;
-  border-radius: 12px;
-  background: var(--ink);
+  width: 18px;
+  height: 18px;
+  border: 2px solid;
+  border-radius: 50%;
+  background: radial-gradient(currentColor 3px, #0000 4px);
 }
-.composer p {
-  flex: 1;
-  line-height: 1.3;
-}
-.composer .dim {
-  color: var(--mute);
-}
-.fine {
-  margin-top: 7px;
-  font-size: 14px;
-  color: var(--mute);
+.mine.spot::before {
+  color: var(--you);
 }
 
 /* The code lies under both, always in view and always editable. */
@@ -401,11 +400,20 @@ h3 {
 }
 #status {
   margin-left: auto;
+  white-space: nowrap;
   font-family: var(--sans);
   color: var(--you);
 }
 #status.bad {
   color: var(--stuck);
+}
+#more {
+  white-space: nowrap;
+  font-family: var(--sans);
+  text-underline-offset: 3px;
+}
+#more:hover {
+  color: var(--you);
 }
 .editor {
   flex: 1;
@@ -447,22 +455,28 @@ h3 {
   color: #ffc9c4;
   font-size: 14px;
 }
-/* Gyro comes in from outside the game: its own picture on black, screened over
-   the page. */
+/* Lop goes in and out of the game: its own picture on black, screened over the
+   page. A still stands in until it runs. */
 .visitor {
   position: absolute;
   z-index: 6;
   left: 0;
   top: 0;
-  width: 210px;
-  height: 210px;
+  width: 320px;
+  height: 320px;
+  transform-origin: 0 0;
   pointer-events: none;
   mix-blend-mode: screen;
-  mask: radial-gradient(closest-side, #000 75%, #0000);
-  opacity: 0;
-  transition: transform 1.1s cubic-bezier(0.3, 0.75, 0.25, 1);
+  transition: transform 1s cubic-bezier(0.3, 0.75, 0.25, 1);
 }
-.visitor.in {
+.visitor img {
+  width: 100%;
+  height: 100%;
+}
+.visitor iframe {
+  opacity: 0;
+}
+.visitor.live iframe {
   opacity: 1;
 }
 .beam {
@@ -541,45 +555,44 @@ h3 {
     0 0 18px #5ee6f2aa;
   pointer-events: none;
 }
-/* Pointing: the whole game takes the click, and a ring shows where. */
-.point {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  cursor: crosshair;
-}
-.target {
-  position: absolute;
-  width: 56px;
-  height: 56px;
-  margin: -28px;
-  border: 2px solid var(--you);
-  border-radius: 50%;
-  cursor: crosshair;
+.pin.open {
+  pointer-events: auto;
+  cursor: pointer;
   animation: ring 1.4s ease-in-out infinite alternate;
 }
-.target::after {
-  content: "Click here";
+/* Under the mouse, what pressing it says. */
+.pin.open::before {
+  content: attr(data-ask);
   position: absolute;
-  bottom: calc(100% + 12px);
+  bottom: calc(100% + 14px);
   left: 50%;
   translate: -50% 0;
-  padding: 5px 11px;
-  border-radius: 8px;
+  padding: 5px 12px;
+  border-radius: 14px 14px 14px 4px;
   background: var(--you);
   color: #04242a;
   font-size: 15px;
   font-weight: 600;
   white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
 }
-@media (pointer: coarse) {
-  .target::after {
-    content: "Tap here";
+.pin.open:hover,
+.stage:has(.say.spot:is(:hover, :focus-visible)) .pin.open {
+  animation: none;
+  box-shadow:
+    0 0 0 9px #5ee6f240,
+    0 0 26px var(--you);
+}
+@media (hover: hover) {
+  .pin.open:hover::before {
+    opacity: 1;
   }
 }
 @keyframes ring {
   to {
-    box-shadow: 0 0 0 14px #5ee6f22e;
+    box-shadow: 0 0 0 12px #5ee6f22e;
   }
 }
 .pin::after {
@@ -857,7 +870,7 @@ h3 {
   font: 14px var(--mono);
 }
 
-/* Gyro */
+/* Lop */
 .crew {
   position: relative;
   height: min(760px, 92vh);
@@ -1143,7 +1156,7 @@ footer a:hover {
     height: auto;
     overflow: clip;
   }
-  /* Gyro stays in view above the moods. */
+  /* Lop stays in view above the moods. */
   .crew .game {
     position: sticky;
     top: var(--bar);
@@ -1192,7 +1205,7 @@ footer a:hover {
       clamp(280px, 34vw, 372px);
   }
 }
-/* Upright: the game, its code, then the conversation. */
+/* Upright: the game, the conversation, then the code: all three on one screen. */
 @media (max-width: 620px), (max-width: 900px) and (orientation: portrait) {
   .hero {
     --stage: calc(100vw - 28px);
@@ -1218,22 +1231,21 @@ footer a:hover {
     flex-direction: column;
   }
   .box {
-    height: clamp(232px, 34svh, 420px);
-  }
-  .code {
-    order: 1;
-    height: 166px;
-    margin: -20px 0 0;
-    padding-top: 20px;
-    border-radius: 0 0 14px 14px;
-  }
-  .code header {
-    height: 34px;
+    height: clamp(214px, 34svh, 420px);
   }
   .talk {
-    order: 2;
-    height: 268px;
-    margin-top: 10px;
+    height: clamp(206px, 31.5svh, 290px);
+    margin-top: 8px;
+  }
+  .code {
+    height: clamp(138px, 21svh, 190px);
+    margin: 12px 0 0;
+    padding-top: 0;
+    border-radius: 14px;
+  }
+  .code header {
+    gap: 12px;
+    height: 36px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -3,7 +3,7 @@
 // server directly). Builds the site, serves dist with site/serve.mjs, then
 // drives headless Chromium through:
 //
-//   1. the landing page: point at the gap, ask for a ramp, and the running game
+//   1. the landing page: ask for a ramp, and the running game
 //      gets one; Undo takes it out; phones wait for the visitor to start it;
 //   1b. the platformer demo page (demo-hero.html): the time slider and its peek;
 //   2. the sandbox loads its default example and reports "live";
@@ -243,8 +243,8 @@ const playerFrame = (page) => {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const places = () => page.evaluate(async () => {
-    await Promise.all(document.querySelector("#log").getAnimations({ subtree: true }).map((said) => said.finished));
-    return ["#box", "#talk", "#code", "#log .btn", "#time .play"].map((name) => {
+    await Promise.all(document.querySelector("#talk").getAnimations({ subtree: true }).map((said) => said.finished));
+    return ["#box", "#talk", "#code", "#log .say", "#time .play"].map((name) => {
     const { x, y, width, height } = document.querySelector(name).getBoundingClientRect();
     return [name, ...[x, y, width, height].map(Math.round)].join(" ");
     }).join("; ");
@@ -261,7 +261,13 @@ const playerFrame = (page) => {
   release();
   await page.waitForSelector(".hero.live", { timeout: 60000 });
   check("nothing moves when the game starts", loading === await places(), `${loading} -> ${await places()}`);
-  const [log, box] = [page.locator("#log"), page.locator("#composer")];
+  const log = page.locator("#log");
+  // The request that waits to be sent, and Lop's last words.
+  const request = log.locator(".say.spot");
+  const said = async () => {
+    await request.waitFor({ timeout: 90000 });
+    return log.locator(".theirs").last().textContent();
+  };
   const source = () => page.evaluate(() => window.__landing.game().source());
   const type = (from, to) =>
     page.evaluate(([from, to]) => {
@@ -271,8 +277,8 @@ const playerFrame = (page) => {
       editor.dispatch({ selection: { anchor: at, head: at + from.length } });
       document.execCommand("insertText", false, to);
     }, [from, to]);
-  check("landing explains itself before Gyro appears", (await log.textContent()).includes("falling into the gap"));
-  check("Gyro loads only once it is asked for", (await page.locator("#visitor iframe").count()) === 0);
+  check("Lop waits beside the game with something to ask",
+    (await log.textContent()).includes("falling into the gap") && await request.isEnabled() && await page.locator("#visitor img").isVisible());
   const next = await page.locator(".next").boundingBox();
   check("landing shows what else is on the page in the first screen", next.y + next.height <= 720, JSON.stringify(next));
   for (const [what, y] of [["code", 590], ["game", 300]]) {
@@ -321,37 +327,28 @@ const playerFrame = (page) => {
   await type("let ramps = []", "let ramps = [{ at: -6.0, run: 1.0, rise: 0.1 }]");
   await page.waitForFunction(() => window.__landing.game().source().includes("at: -6.0"), null, { timeout: 30000 });
 
-  await log.getByRole("button", { name: "Comment on the game" }).click();
   const slid = await page.evaluate(() => {
     document.querySelector("#visitor").scrollIntoView();
     return document.querySelector("#hero").scrollLeft;
   });
-  check("nothing scrolls the page sideways to where Gyro waits", slid === 0, `slid ${slid}`);
-  await page.locator("#point").click({ position: { x: 600, y: 60 } });
-  check("landing says where to point after a miss", (await box.textContent()).includes("the ring"));
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Escape");
-  check("Escape stops pointing from anywhere", await page.locator("#point").isHidden());
-  await log.getByRole("button", { name: "Comment on the game" }).click();
-  await page.locator("#target").click();
-  // Reset has to forget that Send was waiting for a mistake to be fixed.
+  check("nothing scrolls the page sideways to Lop", slid === 0, `slid ${slid}`);
+  // Reset has to forget that a request waited for a mistake to be fixed.
   await type("gravity = 9.8", "gravity = ");
   await page.locator("#oops").waitFor({ timeout: 30000 });
-  await box.getByRole("button", { name: "Send" }).click();
-  await box.getByText("Fix the mistake").waitFor({ timeout: 5000 });
+  await request.click();
+  await log.getByText("Fix the mistake").waitFor({ timeout: 5000 });
   await page.locator("#reset").click();
   await page.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
-  check("Reset after a mistake starts over",
-    (await box.textContent()) === "Or edit the code yourself" && await page.locator("#pin").isHidden());
+  check("Reset after a mistake starts over", !(await log.textContent()).includes("Fix the mistake") && await request.isVisible());
   await type("let ramps = []", "let ramps = [{ at: -6.0, run: 1.0, rise: 0.1 }]");
   await page.waitForFunction(() => window.__landing.game().source().includes("at: -6.0"), null, { timeout: 30000 });
-  await log.getByRole("button", { name: "Comment on the game" }).click();
-  await page.locator("#target").click();
-  check("pointing at the gap writes the comment", (await box.textContent()).includes("Put a ramp here."));
-  await box.getByRole("button", { name: "Send" }).click();
-  await page.waitForFunction(() => document.querySelector("#log").textContent.includes("I'm Gyro"), null, { timeout: 90000 });
-  check("landing introduces Gyro, whose own game is running", await page.evaluate(() =>
-    document.querySelector("#visitor.in iframe")?.contentWindow.__scrub.frame() > 5));
+  await page.waitForSelector("#visitor.live", { timeout: 90000 });
+  check("Lop is live while it waits", await page.evaluate(() =>
+    document.querySelector("#visitor iframe").contentWindow.__scrub.frame() > 5));
+  // A press on the ring sends the waiting reply.
+  await page.locator("#pin").click();
+  await log.locator(".mine").getByText("Put a ramp here.").waitFor({ timeout: 30000 });
+  check("the ring in the game sends the comment", (await request.count()) === 0);
   // Scrolling away mid-request must neither stall it nor pull the page back.
   // The second game loads meanwhile, so the reply can be slow.
   await page.evaluate(() => window.scrollTo({ top: 1100, behavior: "instant" }));
@@ -406,7 +403,7 @@ const playerFrame = (page) => {
   await type("rise: 1.6", "rise: ");
   await page.locator("#oops").waitFor({ timeout: 30000 });
   await log.getByRole("button", { name: "Undo" }).click();
-  await box.getByRole("button", { name: "Send" }).waitFor({ timeout: 90000 });
+  await request.waitFor({ timeout: 90000 });
   await page.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
   check("Undo puts the visitor's own ramp back, even over a mistake",
     (await source()).includes("let ramps = [{ at: -6.0") && await page.locator("#oops").isHidden());
@@ -419,22 +416,23 @@ const playerFrame = (page) => {
   await page.keyboard.press("ControlOrMeta+Shift+Z");
   check("redo takes it out again", (await undoKey(0)).includes("let ramps = [{ at: -6.0"));
 
-  await box.getByRole("button", { name: "Send" }).click();
+  await request.click();
   await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 90000 });
   await log.getByRole("button", { name: "Keep it" }).click();
-  // A mistake elsewhere in the code: Send shows it instead of starting.
+  // A mistake elsewhere in the code: sending shows it instead of starting.
   await type("speed = 5.0", "speed = ");
   await page.locator("#oops").waitFor({ timeout: 30000 });
-  await box.getByRole("button", { name: "Send" }).click();
-  await box.getByText("Fix the mistake").waitFor({ timeout: 5000 });
-  check("Send waits for a mistake in the code", await box.getByRole("button", { name: "Send" }).isVisible());
+  await request.click();
+  await log.getByText("Fix the mistake").waitFor({ timeout: 5000 });
+  check("a request waits for a mistake in the code", await request.isVisible());
   await type("speed = ", "speed = 5.0");
   await page.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
+  check("Lop stops asking for the fix", !(await log.textContent()).includes("Fix the mistake"));
   check("Keep it keeps the change and offers the next request",
-    (await source()).includes("let towers = 13.0") && (await box.textContent()).includes("Put a ramp here."));
+    (await source()).includes("let towers = 13.0") && (await request.textContent()) === "Put a ramp here.");
 
   // A mistake elsewhere doesn't stop Undo.
-  await box.getByRole("button", { name: "Send" }).click();
+  await request.click();
   await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 90000 });
   await type("speed = 5.0", "speed = ");
   await page.locator("#oops").waitFor({ timeout: 30000 });
@@ -442,12 +440,16 @@ const playerFrame = (page) => {
   await type("speed = ", "speed = 5.0");
   await page.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
   check("Undo works with a mistake elsewhere", (await source()).includes("let ramps = [{ at: -6.0")
-    && (await log.locator(".change").last().textContent()).endsWith("Undone") && await log.getByRole("button").count() === 0);
-  // The visitor undoes Gyro's change with the keys, then presses Keep it.
-  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
-    await box.getByRole("button", { name: "Send" }).click();
-    await log.getByRole("button", { name: "Undo" }).click({ timeout: 90000 });
-  }
+    && (await said()).startsWith("It's out.") && await log.getByRole("button").count() === 1);
+  // The other requests take turns: undo them until the ramp's is up again.
+  const backToTheRamp = async () => {
+    for (let i = 0; i < 3 && (await said()) && (await request.textContent()) !== "Put a ramp here."; i++) {
+      await request.click();
+      await log.getByRole("button", { name: "Undo" }).click({ timeout: 90000 });
+    }
+  };
+  // The visitor undoes Lop's change with the keys, then presses Keep it.
+  await backToTheRamp();
   // On a slow machine: a second passes every time the page reads the clock.
   await page.evaluate(() => {
     const now = Date.now;
@@ -461,63 +463,51 @@ const playerFrame = (page) => {
       clearInterval(clicks);
     };
   });
-  await box.getByRole("button", { name: "Send" }).click();
+  await request.click();
   await log.getByRole("button", { name: "Keep it" }).waitFor({ timeout: 90000 });
   await page.evaluate(() => window.__onTime());
   const beforeUndo = await source();
-  check("one undo takes back all that Gyro typed, however slowly",
+  check("one undo takes back all that Lop typed, however slowly",
     beforeUndo.includes("rise: 1.2 }]") && /^let ramps = \[(\]|\{ at: -6)/m.test(await undoKey(1)));
-  await type("let ramps = [", "let ramps =  [ // nothing of Gyro's\n  ");
+  await type("let ramps = [", "let ramps =  [ // nothing of Lop's\n  ");
   await log.getByRole("button", { name: "Keep it" }).click();
-  check("Keep it doesn't claim a change that is gone", (await log.locator(".change").last().textContent()).endsWith("Undone"));
-  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
-    await box.getByRole("button", { name: "Send" }).click();
-    await log.getByRole("button", { name: "Undo" }).click({ timeout: 90000 });
-  }
+  check("Keep it doesn't claim a change that is gone", (await said()).startsWith("It's out."));
+  await backToTheRamp();
 
   // However the visitor lays the change out, Undo takes all of it.
-  await box.getByRole("button", { name: "Send" }).click();
+  await request.click();
   await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 90000 });
   await type("let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]", "let ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }\n] // my ramp");
   const code = () => page.evaluate(() => window.__landing.editor.state.doc.toString());
   const reshaped = (await code()).includes("}\n] // my ramp\nlet towers");
   await log.getByRole("button", { name: "Undo" }).click();
   check("Undo takes out a change laid out differently", reshaped && !(await code()).includes("] // my ramp"));
-  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
-    await box.getByRole("button", { name: "Send" }).click();
-    await log.getByRole("button", { name: "Undo" }).click({ timeout: 90000 });
-  }
+  await backToTheRamp();
 
-  // A definition the visitor renamed can't be put back, so the card doesn't say it was.
+  // A definition the visitor renamed can't be put back, so Lop doesn't say it was.
   const flat = await code();
-  await box.getByRole("button", { name: "Send" }).click();
+  await request.click();
   await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 90000 });
   await type("let ramps = ", "let jumps = ");
   await log.getByRole("button", { name: "Undo" }).click();
-  check("Undo doesn't claim to take out a renamed change", (await log.locator(".change").last().textContent()).endsWith("No longer in the code"));
+  check("Undo doesn't claim to take out a renamed change", (await said()).startsWith("It's no longer in the code."));
   await type(await code(), flat);
   await page.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
-  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
-    await box.getByRole("button", { name: "Send" }).click();
-    await log.getByRole("button", { name: "Undo" }).click({ timeout: 90000 });
-  }
+  await backToTheRamp();
 
   // Local names are part of the change. An indented definition right below is the visitor's own.
   await type((await code()).match(/^let ramps[^]*?(?=^let towers)/m)[0],
     "let ramps =\n  let mine = 0.6 in\n  [{ at: -6.0, run: 1.0, rise: mine }] // fill in\n  let extra = 42.0\n");
-  await box.getByRole("button", { name: "Send" }).click();
+  await request.click();
   await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 90000 });
-  check("Gyro leaves an indented definition below alone", /rise: 1\.2 \}\]\n  let extra = 42\.0/.test(await code()));
-  check("Gyro replaces a definition with local names whole", !(await code()).includes("let mine"));
+  check("Lop leaves an indented definition below alone", /rise: 1\.2 \}\]\n  let extra = 42\.0/.test(await code()));
+  check("Lop replaces a definition with local names whole", !(await code()).includes("let mine"));
   await type(await code(), flat);
   await log.getByRole("button", { name: "Undo" }).click();
-  for (let i = 0; i < 3 && !(await box.textContent()).includes("Put a ramp here."); i++) {
-    await box.getByRole("button", { name: "Send" }).click();
-    await log.getByRole("button", { name: "Undo" }).click({ timeout: 90000 });
-  }
+  await backToTheRamp();
 
-  // Undo keys while Gyro types must not move the text under it.
-  await box.getByRole("button", { name: "Send" }).click();
+  // Undo keys while Lop types must not move the text under it.
+  await request.click();
   // From inside the page: the typing is over within a second.
   const midway = await page.evaluate(() => new Promise((done) => {
     const poll = setInterval(() => {
@@ -532,14 +522,14 @@ const playerFrame = (page) => {
     }, 10);
   }));
   await log.getByRole("button", { name: "Undo" }).waitFor({ timeout: 30000 });
-  check("typing and undo wait while Gyro types", midway && await page.evaluate(() => {
+  check("typing and undo wait while Lop types", midway && await page.evaluate(() => {
     const code = window.__landing.editor.state.doc.toString();
     return code.includes("\nlet ramps = [\n  { at: -3.2, run: 1.8, rise: 1.2 }]\nlet towers = 13.0\n") && code === window.__landing.game().source();
   }), `midway ${midway}`);
   await page.locator("#reset").click();
   await page.waitForFunction(() => window.__landing.game().source().includes("let towers = 0.0"), null, { timeout: 30000 });
   check("Reset starts the conversation over",
-    await log.getByRole("button", { name: "Comment on the game" }).isVisible() && (await log.locator(".change").count()) === 0 && (await page.locator("#visitor.in").count()) === 0);
+    (await log.locator(":scope > *").count()) === 2 && (await request.textContent()) === "Put a ramp here.");
 
   // Play straight after dragging back plays from there.
   const back = await page.evaluate(() => {
@@ -579,10 +569,10 @@ const playerFrame = (page) => {
 
   await page.locator("#steps button").nth(2).click();
   check("a step shows its own still", await page.locator("#stills > div").nth(2).evaluate((el) => el.classList.contains("on")));
-  await page.locator("#gyro-stage").scrollIntoViewIfNeeded();
-  await page.waitForSelector("#gyro-stage.live", { timeout: 60000 });
-  await page.waitForFunction(() => getComputedStyle(document.querySelector("#gyro-stage iframe")).opacity === "1");
-  check("Gyro runs once it is near the screen", true);
+  await page.locator("#lop-stage").scrollIntoViewIfNeeded();
+  await page.waitForSelector("#lop-stage.live", { timeout: 60000 });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector("#lop-stage iframe")).opacity === "1");
+  check("Lop runs once it is near the screen", true);
   await page.waitForFunction(() => document.querySelector("#game iframe").style.display === "none", null, { timeout: 30000 });
   check("the first game stops drawing off screen", true);
   check("landing page has no errors", errors.length === 0, errors.join("; "));
@@ -598,36 +588,33 @@ const playerFrame = (page) => {
   check("phones start the game on request", true);
   const seen = (...names) => phone.waitForFunction((names) => names.every((name) => {
     const { top, bottom, left, right } = document.querySelector(name)?.getBoundingClientRect() ?? {};
-    // Gyro's picture is mostly margin.
+    // Lop's picture is mostly margin.
     const slack = name === "#visitor" ? 24 : 0;
     return top >= 56 - slack && bottom <= innerHeight + slack && left >= -slack &&
       // A line of code runs on past the edge.
       (name === ".written" || right <= innerWidth + slack);
   }), names, { timeout: 60000, polling: 30 }).then(() => true, () => false);
-  check("a phone shows the Comment button once the game runs", await seen("#log .btn"));
-  await phone.getByRole("button", { name: "Comment on the game" }).tap();
-  await phone.locator("#target").tap();
-  check("a phone shows the comment's Send button", await seen("#composer .btn"));
-  await phone.locator("#composer").getByRole("button", { name: "Send" }).tap();
-  check("a phone shows the game, the line and Gyro while Gyro types",
-    await seen("#box", ".written", "#visitor") && (await phone.locator("#doing").textContent()) === "Editing game.fun");
+  check("a phone shows the game, the reply and the code together", await seen("#box", "#log .say", "#code"));
+  await phone.locator("#log .say").tap();
+  check("a phone shows the game, the line and Lop while Lop types",
+    await seen("#box", ".written", "#visitor") && (await phone.locator("#log .typing").textContent()) === "Editing game.fun");
   await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 90000 });
-  check("a phone shows the change and its buttons", await seen(".written", ".change"));
+  check("a phone shows the change and its buttons", await seen(".written", "#log .says"));
   await phone.setViewportSize({ width: 844, height: 390 });
   await phone.waitForTimeout(300);
   const inside = () => phone.evaluate(() => {
-    const [card, log] = ["#log .change", "#log"].map((name) => document.querySelector(name).getBoundingClientRect());
-    return card.top >= log.top && card.bottom <= log.bottom + 1 && card.top >= 0 && card.bottom <= innerHeight;
+    const [says, log] = ["#log .says", "#log"].map((name) => document.querySelector(name).getBoundingClientRect());
+    return says.top >= log.top && says.bottom <= log.bottom + 1 && says.top >= 0 && says.bottom <= innerHeight;
   });
   check("a phone on its side keeps the buttons in the conversation", await inside());
   await phone.setViewportSize({ width: 390, height: 660 });
   await phone.waitForTimeout(300);
   check("turning the phone back keeps them there", await inside());
   await phone.locator("#log").getByRole("button", { name: "Keep it", exact: true }).tap();
-  check("a phone shows the next request's Send button", await seen("#composer .btn"));
-  // Reading on while Gyro works must not end with a jump back.
-  await phone.locator("#composer").getByRole("button", { name: "Send" }).tap();
-  await phone.locator("#doing").getByText("Looking").waitFor({ timeout: 30000 });
+  check("a phone shows the next request", await seen("#log .say.spot"));
+  // Reading on while Lop works must not end with a jump back.
+  await phone.locator("#log .say.spot").tap();
+  await phone.locator("#log .mine").last().getByText("city").waitFor({ timeout: 30000 });
   const readingAt = () => phone.evaluate(() => Math.round(document.querySelector("#how").getBoundingClientRect().top));
   await phone.evaluate(() => document.querySelector("#how").scrollIntoView({ behavior: "instant" }));
   const reading = await readingAt();

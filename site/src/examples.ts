@@ -143,7 +143,7 @@ export const EXAMPLES: Example[] = [
     hint: "A small, moving scene",
     source: "site/examples/orbit.fun",
   },
-  // The landing page's game. moods.fun and visitor.fun are Gyro alone, for the page.
+  // The landing page's game. moods.fun and visitor.fun are Lop alone, for the page.
   {
     id: "neon-run",
     label: "Neon run",
@@ -155,7 +155,7 @@ export const EXAMPLES: Example[] = [
       { source: "examples/neon-run/neon.fun", output: "examples/neon-run/neon.fun" },
       { source: "examples/neon-run/abyss.fun", output: "examples/neon-run/abyss.fun" },
     ],
-    siteFiles: ["gyro", "moods", "visitor"].map((name) => {
+    siteFiles: ["lop", "moods", "visitor"].map((name) => {
       const file = `examples/neon-run/${name}.fun`;
       return { source: file, output: file };
     }),
