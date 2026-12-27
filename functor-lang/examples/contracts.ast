@@ -1,0 +1,658 @@
+Program {
+    items: [
+        Type(
+            TypeDecl {
+                name: "Account",
+                params: [],
+                body: Record(
+                    [
+                        FieldTy {
+                            name: "balance",
+                            ty: TypeName {
+                                name: "float",
+                                args: [],
+                                span: 93..98,
+                            },
+                            span: 84..98,
+                        },
+                    ],
+                ),
+                span: 67..100,
+            },
+        ),
+        Let(
+            LetDecl {
+                name: "withdraw",
+                ty: None,
+                value: Expr {
+                    kind: Lambda {
+                        params: [
+                            Param {
+                                name: "acct",
+                                ty: Some(
+                                    TypeName {
+                                        name: "Account",
+                                        args: [],
+                                        span: 124..131,
+                                    },
+                                ),
+                                span: 118..131,
+                            },
+                            Param {
+                                name: "amt",
+                                ty: Some(
+                                    TypeName {
+                                        name: "float",
+                                        args: [],
+                                        span: 138..143,
+                                    },
+                                ),
+                                span: 133..143,
+                            },
+                        ],
+                        ret: Some(
+                            TypeName {
+                                name: "Account",
+                                args: [],
+                                span: 146..153,
+                            },
+                        ),
+                        body: Expr {
+                            kind: Contract {
+                                clauses: [
+                                    Clause {
+                                        kind: Requires,
+                                        expr: Expr {
+                                            kind: Binary {
+                                                op: Ge,
+                                                lhs: Expr {
+                                                    kind: Ident(
+                                                        [
+                                                            "amt",
+                                                        ],
+                                                    ),
+                                                    span: 165..168,
+                                                },
+                                                rhs: Expr {
+                                                    kind: Number(
+                                                        0.0,
+                                                    ),
+                                                    span: 172..175,
+                                                },
+                                            },
+                                            span: 165..175,
+                                        },
+                                        text: "amt >= 0.0",
+                                        span: 156..175,
+                                    },
+                                    Clause {
+                                        kind: Requires,
+                                        expr: Expr {
+                                            kind: Binary {
+                                                op: Le,
+                                                lhs: Expr {
+                                                    kind: Ident(
+                                                        [
+                                                            "amt",
+                                                        ],
+                                                    ),
+                                                    span: 187..190,
+                                                },
+                                                rhs: Expr {
+                                                    kind: FieldAccess {
+                                                        object: Expr {
+                                                            kind: Ident(
+                                                                [
+                                                                    "acct",
+                                                                ],
+                                                            ),
+                                                            span: 194..198,
+                                                        },
+                                                        field: "balance",
+                                                    },
+                                                    span: 194..206,
+                                                },
+                                            },
+                                            span: 187..206,
+                                        },
+                                        text: "amt <= acct.balance",
+                                        span: 178..206,
+                                    },
+                                    Clause {
+                                        kind: Ensures,
+                                        expr: Expr {
+                                            kind: Binary {
+                                                op: Ge,
+                                                lhs: Expr {
+                                                    kind: FieldAccess {
+                                                        object: Expr {
+                                                            kind: Ident(
+                                                                [
+                                                                    "result",
+                                                                ],
+                                                            ),
+                                                            span: 217..223,
+                                                        },
+                                                        field: "balance",
+                                                    },
+                                                    span: 217..231,
+                                                },
+                                                rhs: Expr {
+                                                    kind: Number(
+                                                        0.0,
+                                                    ),
+                                                    span: 235..238,
+                                                },
+                                            },
+                                            span: 217..238,
+                                        },
+                                        text: "result.balance >= 0.0",
+                                        span: 209..238,
+                                    },
+                                ],
+                                body: Expr {
+                                    kind: RecordUpdate {
+                                        base: Expr {
+                                            kind: Ident(
+                                                [
+                                                    "acct",
+                                                ],
+                                            ),
+                                            span: 246..250,
+                                        },
+                                        fields: [
+                                            Field {
+                                                name: "balance",
+                                                value: Expr {
+                                                    kind: Binary {
+                                                        op: Sub,
+                                                        lhs: Expr {
+                                                            kind: FieldAccess {
+                                                                object: Expr {
+                                                                    kind: Ident(
+                                                                        [
+                                                                            "acct",
+                                                                        ],
+                                                                    ),
+                                                                    span: 265..269,
+                                                                },
+                                                                field: "balance",
+                                                            },
+                                                            span: 265..277,
+                                                        },
+                                                        rhs: Expr {
+                                                            kind: Ident(
+                                                                [
+                                                                    "amt",
+                                                                ],
+                                                            ),
+                                                            span: 280..283,
+                                                        },
+                                                    },
+                                                    span: 265..283,
+                                                },
+                                                span: 256..283,
+                                            },
+                                        ],
+                                    },
+                                    span: 244..285,
+                                },
+                            },
+                            span: 156..285,
+                        },
+                    },
+                    span: 117..285,
+                },
+                span: 102..285,
+            },
+        ),
+        Module(
+            ModuleDecl {
+                name: "Lists",
+                items: [
+                    Let(
+                        LetDecl {
+                            name: "mean",
+                            ty: None,
+                            value: Expr {
+                                kind: Lambda {
+                                    params: [
+                                        Param {
+                                            name: "xs",
+                                            ty: Some(
+                                                TypeName {
+                                                    name: "List",
+                                                    args: [
+                                                        TypeName {
+                                                            name: "float",
+                                                            args: [],
+                                                            span: 397..402,
+                                                        },
+                                                    ],
+                                                    span: 392..403,
+                                                },
+                                            ),
+                                            span: 388..403,
+                                        },
+                                    ],
+                                    ret: Some(
+                                        TypeName {
+                                            name: "float",
+                                            args: [],
+                                            span: 406..411,
+                                        },
+                                    ),
+                                    body: Expr {
+                                        kind: Contract {
+                                            clauses: [
+                                                Clause {
+                                                    kind: Requires,
+                                                    expr: Expr {
+                                                        kind: Logical {
+                                                            op: And,
+                                                            lhs: Expr {
+                                                                kind: Binary {
+                                                                    op: Gt,
+                                                                    lhs: Expr {
+                                                                        kind: Call {
+                                                                            callee: Expr {
+                                                                                kind: Ident(
+                                                                                    [
+                                                                                        "List",
+                                                                                        "length",
+                                                                                    ],
+                                                                                ),
+                                                                                span: 425..436,
+                                                                            },
+                                                                            args: [
+                                                                                Expr {
+                                                                                    kind: Ident(
+                                                                                        [
+                                                                                            "xs",
+                                                                                        ],
+                                                                                    ),
+                                                                                    span: 437..439,
+                                                                                },
+                                                                            ],
+                                                                        },
+                                                                        span: 425..440,
+                                                                    },
+                                                                    rhs: Expr {
+                                                                        kind: Number(
+                                                                            0.0,
+                                                                        ),
+                                                                        span: 443..446,
+                                                                    },
+                                                                },
+                                                                span: 425..446,
+                                                            },
+                                                            rhs: Expr {
+                                                                kind: Pipeline {
+                                                                    head: Expr {
+                                                                        kind: Ident(
+                                                                            [
+                                                                                "xs",
+                                                                            ],
+                                                                        ),
+                                                                        span: 451..453,
+                                                                    },
+                                                                    stages: [
+                                                                        Expr {
+                                                                            kind: Call {
+                                                                                callee: Expr {
+                                                                                    kind: Ident(
+                                                                                        [
+                                                                                            "List",
+                                                                                            "all",
+                                                                                        ],
+                                                                                    ),
+                                                                                    span: 457..465,
+                                                                                },
+                                                                                args: [
+                                                                                    Expr {
+                                                                                        kind: Lambda {
+                                                                                            params: [
+                                                                                                Param {
+                                                                                                    name: "x",
+                                                                                                    ty: None,
+                                                                                                    span: 467..468,
+                                                                                                },
+                                                                                            ],
+                                                                                            ret: None,
+                                                                                            body: Expr {
+                                                                                                kind: Binary {
+                                                                                                    op: Ge,
+                                                                                                    lhs: Expr {
+                                                                                                        kind: Ident(
+                                                                                                            [
+                                                                                                                "x",
+                                                                                                            ],
+                                                                                                        ),
+                                                                                                        span: 473..474,
+                                                                                                    },
+                                                                                                    rhs: Expr {
+                                                                                                        kind: Number(
+                                                                                                            0.0,
+                                                                                                        ),
+                                                                                                        span: 478..481,
+                                                                                                    },
+                                                                                                },
+                                                                                                span: 473..481,
+                                                                                            },
+                                                                                        },
+                                                                                        span: 466..481,
+                                                                                    },
+                                                                                ],
+                                                                            },
+                                                                            span: 457..482,
+                                                                        },
+                                                                    ],
+                                                                },
+                                                                span: 450..483,
+                                                            },
+                                                        },
+                                                        span: 425..483,
+                                                    },
+                                                    text: "List.length(xs) > 0.0 && (xs |> List.all((x) => x >= 0.0))",
+                                                    span: 416..483,
+                                                },
+                                                Clause {
+                                                    kind: Ensures,
+                                                    expr: Expr {
+                                                        kind: Binary {
+                                                            op: Ge,
+                                                            lhs: Expr {
+                                                                kind: Ident(
+                                                                    [
+                                                                        "result",
+                                                                    ],
+                                                                ),
+                                                                span: 497..503,
+                                                            },
+                                                            rhs: Expr {
+                                                                kind: Number(
+                                                                    0.0,
+                                                                ),
+                                                                span: 507..510,
+                                                            },
+                                                        },
+                                                        span: 496..511,
+                                                    },
+                                                    text: "(result >= 0.0)",
+                                                    span: 488..511,
+                                                },
+                                            ],
+                                            body: Expr {
+                                                kind: Binary {
+                                                    op: Div,
+                                                    lhs: Expr {
+                                                        kind: Call {
+                                                            callee: Expr {
+                                                                kind: Ident(
+                                                                    [
+                                                                        "List",
+                                                                        "fold",
+                                                                    ],
+                                                                ),
+                                                                span: 519..528,
+                                                            },
+                                                            args: [
+                                                                Expr {
+                                                                    kind: Lambda {
+                                                                        params: [
+                                                                            Param {
+                                                                                name: "a",
+                                                                                ty: None,
+                                                                                span: 530..531,
+                                                                            },
+                                                                            Param {
+                                                                                name: "b",
+                                                                                ty: None,
+                                                                                span: 533..534,
+                                                                            },
+                                                                        ],
+                                                                        ret: None,
+                                                                        body: Expr {
+                                                                            kind: Binary {
+                                                                                op: Add,
+                                                                                lhs: Expr {
+                                                                                    kind: Ident(
+                                                                                        [
+                                                                                            "a",
+                                                                                        ],
+                                                                                    ),
+                                                                                    span: 539..540,
+                                                                                },
+                                                                                rhs: Expr {
+                                                                                    kind: Ident(
+                                                                                        [
+                                                                                            "b",
+                                                                                        ],
+                                                                                    ),
+                                                                                    span: 543..544,
+                                                                                },
+                                                                            },
+                                                                            span: 539..544,
+                                                                        },
+                                                                    },
+                                                                    span: 529..544,
+                                                                },
+                                                                Expr {
+                                                                    kind: Number(
+                                                                        0.0,
+                                                                    ),
+                                                                    span: 546..549,
+                                                                },
+                                                                Expr {
+                                                                    kind: Ident(
+                                                                        [
+                                                                            "xs",
+                                                                        ],
+                                                                    ),
+                                                                    span: 551..553,
+                                                                },
+                                                            ],
+                                                        },
+                                                        span: 519..554,
+                                                    },
+                                                    rhs: Expr {
+                                                        kind: Call {
+                                                            callee: Expr {
+                                                                kind: Ident(
+                                                                    [
+                                                                        "List",
+                                                                        "length",
+                                                                    ],
+                                                                ),
+                                                                span: 557..568,
+                                                            },
+                                                            args: [
+                                                                Expr {
+                                                                    kind: Ident(
+                                                                        [
+                                                                            "xs",
+                                                                        ],
+                                                                    ),
+                                                                    span: 569..571,
+                                                                },
+                                                            ],
+                                                        },
+                                                        span: 557..572,
+                                                    },
+                                                },
+                                                span: 519..572,
+                                            },
+                                        },
+                                        span: 416..572,
+                                    },
+                                },
+                                span: 387..572,
+                            },
+                            span: 376..572,
+                        },
+                    ),
+                ],
+                span: 287..299,
+                block: 287..574,
+            },
+        ),
+        Let(
+            LetDecl {
+                name: "requires",
+                ty: None,
+                value: Expr {
+                    kind: Lambda {
+                        params: [
+                            Param {
+                                name: "ensures",
+                                ty: None,
+                                span: 641..648,
+                            },
+                        ],
+                        ret: None,
+                        body: Expr {
+                            kind: Ident(
+                                [
+                                    "ensures",
+                                ],
+                            ),
+                            span: 653..660,
+                        },
+                    },
+                    span: 640..660,
+                },
+                span: 625..660,
+            },
+        ),
+        Let(
+            LetDecl {
+                name: "result",
+                ty: None,
+                value: Expr {
+                    kind: Call {
+                        callee: Expr {
+                            kind: Ident(
+                                [
+                                    "requires",
+                                ],
+                            ),
+                            span: 674..682,
+                        },
+                        args: [
+                            Expr {
+                                kind: Number(
+                                    2.0,
+                                ),
+                                span: 683..686,
+                            },
+                        ],
+                    },
+                    span: 674..687,
+                },
+                span: 661..687,
+            },
+        ),
+        Let(
+            LetDecl {
+                name: "main",
+                ty: None,
+                value: Expr {
+                    kind: Lambda {
+                        params: [],
+                        ret: None,
+                        body: Expr {
+                            kind: Tuple(
+                                [
+                                    Expr {
+                                        kind: Call {
+                                            callee: Expr {
+                                                kind: Ident(
+                                                    [
+                                                        "withdraw",
+                                                    ],
+                                                ),
+                                                span: 707..715,
+                                            },
+                                            args: [
+                                                Expr {
+                                                    kind: Record(
+                                                        [
+                                                            Field {
+                                                                name: "balance",
+                                                                value: Expr {
+                                                                    kind: Number(
+                                                                        20.0,
+                                                                    ),
+                                                                    span: 727..731,
+                                                                },
+                                                                span: 718..731,
+                                                            },
+                                                        ],
+                                                    ),
+                                                    span: 716..733,
+                                                },
+                                                Expr {
+                                                    kind: Number(
+                                                        5.0,
+                                                    ),
+                                                    span: 735..738,
+                                                },
+                                            ],
+                                        },
+                                        span: 707..739,
+                                    },
+                                    Expr {
+                                        kind: Call {
+                                            callee: Expr {
+                                                kind: Ident(
+                                                    [
+                                                        "Lists",
+                                                        "mean",
+                                                    ],
+                                                ),
+                                                span: 741..751,
+                                            },
+                                            args: [
+                                                Expr {
+                                                    kind: List(
+                                                        [
+                                                            Expr {
+                                                                kind: Number(
+                                                                    1.0,
+                                                                ),
+                                                                span: 753..756,
+                                                            },
+                                                            Expr {
+                                                                kind: Number(
+                                                                    2.0,
+                                                                ),
+                                                                span: 758..761,
+                                                            },
+                                                        ],
+                                                    ),
+                                                    span: 752..762,
+                                                },
+                                            ],
+                                        },
+                                        span: 741..763,
+                                    },
+                                    Expr {
+                                        kind: Ident(
+                                            [
+                                                "result",
+                                            ],
+                                        ),
+                                        span: 765..771,
+                                    },
+                                ],
+                            ),
+                            span: 706..772,
+                        },
+                    },
+                    span: 700..772,
+                },
+                span: 689..772,
+            },
+        ),
+    ],
+}

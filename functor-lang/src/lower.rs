@@ -661,6 +661,7 @@ qualify uses (`{prev}.{name}` / `{}.{name}`)",
         open_values,
         open_types,
         deps,
+        def: String::new(),
         scopes: Vec::new(),
         next_binding: bases.binding,
         next_expr: bases.expr,
@@ -749,6 +750,8 @@ struct Lowerer<'p> {
     open_types: HashMap<String, String>,
     /// Sibling modules this module references (the project dep edges).
     deps: HashSet<String>,
+    /// The canonical name of the def being lowered, for its contract.
+    def: String,
     /// One level per enclosing lambda or `let … in`; lookup walks
     /// innermost-first. A lambda's level is a *boundary*: a `mut` binding
     /// found past one has been captured, which is an error (see the module
@@ -999,9 +1002,10 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             ast::Item::Let(decl) => {
                 let id = DefId(out.next_def);
                 out.next_def += 1;
+                self.def = self.self_qualify(&decl.name);
                 out.defs.push(Def {
                     id,
-                    name: self.self_qualify(&decl.name),
+                    name: self.def.clone(),
                     ty: decl.ty.map(|ty| self.canon_type(ty)).transpose()?,
                     value: self.expr(decl.value)?,
                     span: decl.span,
@@ -1438,18 +1442,27 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                         span: param.span,
                     });
                 }
+                let params = std::rc::Rc::new(lowered);
                 let ret = ret.map(|ty| self.canon_type(ty)).transpose()?;
                 self.scopes.push(ScopeLevel {
                     lambda_boundary: true,
                     vars: scope,
                 });
-                let body = self.expr(*body);
+                let body = match body.kind {
+                    ast::ExprKind::Contract { clauses, body: inner } => {
+                        self.contract(clauses, *inner, &params, body.span)
+                    }
+                    _ => self.expr(*body),
+                };
                 self.scopes.pop();
                 ExprKind::Lambda {
-                    params: std::rc::Rc::new(lowered),
+                    params,
                     ret,
                     body: std::rc::Rc::new(body?),
                 }
+            }
+            ast::ExprKind::Contract { .. } => {
+                unreachable!("the parser builds a contract only as a lambda's body")
             }
             ast::ExprKind::Call { callee, args } => {
                 let callee = Box::new(self.expr(*callee)?);
@@ -1552,6 +1565,58 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
         Ok(Expr {
             id: self.expr_id(),
             kind,
+            span,
+        })
+    }
+
+    /// Lower a function's clauses and body, its parameters in scope. `result`
+    /// is in scope only in the `ensures` clauses.
+    fn contract(
+        &mut self,
+        clauses: Vec<ast::Clause>,
+        body: ast::Expr,
+        params: &std::rc::Rc<Vec<Param>>,
+        span: Span,
+    ) -> Result<Expr, LowerError> {
+        let result = BindingId(self.next_binding);
+        self.next_binding += 1;
+        let mut lowered = Vec::with_capacity(clauses.len());
+        for clause in clauses {
+            let mut vars = Vec::new();
+            if clause.kind == ast::ClauseKind::Ensures {
+                if let Some(param) = params.iter().find(|param| param.name == "result") {
+                    return Err(LowerError {
+                        message: "`ensures` calls the returned value `result`, so a parameter \
+can't have that name — rename it"
+                            .to_string(),
+                        span: param.span,
+                    });
+                }
+                vars.push(("result".to_string(), result, false));
+            }
+            self.scopes.push(ScopeLevel {
+                lambda_boundary: false,
+                vars,
+            });
+            let expr = self.expr(clause.expr);
+            self.scopes.pop();
+            lowered.push(Clause {
+                kind: clause.kind,
+                expr: expr?,
+                text: clause.text,
+                span: clause.span,
+            });
+        }
+        let body = Box::new(self.expr(body)?);
+        Ok(Expr {
+            id: self.expr_id(),
+            kind: ExprKind::Contract {
+                function: self.def.clone(),
+                params: params.clone(),
+                clauses: lowered,
+                result,
+                body,
+            },
             span,
         })
     }

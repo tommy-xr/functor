@@ -230,6 +230,7 @@ impl<'m> Context<'m> {
             lets: HashMap::new(),
             ran: HashSet::new(),
             kept: HashSet::new(),
+            fields: HashSet::new(),
             uses: Vec::new(),
         }
     }
@@ -343,6 +344,8 @@ struct Walker<'c, 'm> {
     ran: HashSet<u32>,
     /// `let` bindings whose held code is already collected.
     kept: HashSet<u32>,
+    /// Local records' field values already walked, by expression id.
+    fields: HashSet<u32>,
     uses: Vec<Use<'m>>,
 }
 
@@ -447,6 +450,14 @@ impl<'m> Walker<'_, 'm> {
                     self.now(&arm.body, runs);
                 }
             }
+            // An `ensures` may call `result`, the body's value.
+            ExprKind::Contract { clauses, result, body, .. } => {
+                self.now(body, runs);
+                self.lets.insert(result.0, body);
+                for clause in clauses {
+                    self.now(&clause.expr, false);
+                }
+            }
             _ => {
                 // `api.has(p)`: a field of a def's value may be its code.
                 if runs {
@@ -462,6 +473,14 @@ impl<'m> Walker<'_, 'm> {
     fn held_root(&mut self, mut expr: &'m Expr, span: Span) {
         // `viewer.tick` on a record literal: just that field's code.
         if let ExprKind::FieldAccess { object, field } = &expr.kind {
+            // What a local (or an `ensures`'s `result`) was bound to.
+            let mut object: &'m Expr = object;
+            let mut local = false;
+            while let ExprKind::Local { binding, .. } = &object.kind {
+                let Some(value) = self.lets.get(&binding.0).copied() else { return };
+                object = value;
+                local = true;
+            }
             if let ExprKind::Global(name) = &object.kind {
                 // Through aliases (`let alias = api`) to the literal.
                 let mut name = name.as_str();
@@ -479,6 +498,19 @@ impl<'m> Walker<'_, 'm> {
                     }
                     return;
                 }
+            }
+            if local {
+                if let ExprKind::Record(fields) = &object.kind {
+                    let field = fields.iter().find(|f| &f.name == field);
+                    if let Some(field) = field.filter(|f| self.fields.insert(f.value.id.raw())) {
+                        match field.value.kind {
+                            // Only what the call runs, not code it returns.
+                            ExprKind::Lambda { .. } => self.now(&field.value, true),
+                            _ => self.held(&field.value),
+                        }
+                    }
+                }
+                return;
             }
         }
         let mut called = false;
@@ -599,6 +631,8 @@ impl<'m> Walker<'_, 'm> {
                 }
             }
             ExprKind::FieldAccess { .. } => self.held_root(expr, expr.span),
+            // A clause's value is a bool.
+            ExprKind::Contract { body, .. } => self.held(body),
             _ => crate::rebind::each_child(expr, &mut |child| self.held(child)),
         }
     }

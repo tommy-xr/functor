@@ -119,6 +119,13 @@ fn collect_binders(expr: &Expr, binders: &mut HashMap<u32, Span>) {
                 collect_binders(child, binders);
             }
         }
+        ExprKind::Contract { result, body, .. } => {
+            // `result` is what the body returns.
+            binders.insert(result.0, body.span);
+            for child in children(expr) {
+                collect_binders(child, binders);
+            }
+        }
         ExprKind::Match { scrutinee, arms } => {
             collect_binders(scrutinee, binders);
             for arm in arms {
