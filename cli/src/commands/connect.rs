@@ -330,8 +330,8 @@ async fn relay(
             request = requests.recv() => {
                 let Some(Queued { id, text, until }) = request else { return };
                 // Nobody waits for it any more: applied now, it would surprise.
-                let wanted = Instant::now() < until
-                    && connect.link.lock().expect("link poisoned").waiting.contains_key(&id);
+                let wanted = connect.link.lock().expect("link poisoned").waiting.contains_key(&id)
+                    && Instant::now() < until;
                 next = wanted.then_some((text, until));
             }
             message = socket.recv() => match message {
