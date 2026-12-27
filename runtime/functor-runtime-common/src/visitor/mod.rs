@@ -100,11 +100,11 @@ impl Visitor {
                 self.frame = frame;
             }
             Err(TryRecvError::Empty) => {}
-            // It failed, and said so; a `stand` it never saw starts another.
+            // It failed, and said so; a `stand` it never saw starts another, once.
             Err(TryRecvError::Disconnected) => {
                 let spot = self.spot.take().filter(|_| self.fresh);
                 let thread = spot.is_some().then(start);
-                *self = Self { fresh: spot.is_some(), spot, thread, ..Self::default() };
+                *self = Self { spot, thread, ..Self::default() };
                 return None;
             }
         }
@@ -114,9 +114,9 @@ impl Visitor {
             let dt = std::mem::take(&mut self.since).min(0.1);
             let flat = camera.ortho_half_height.is_some();
             // A failed send shows as `Disconnected` above.
-            let _ = ask.send(Ask { spot: self.spot.clone(), eye: camera.eye, flat, dt });
+            let sent = ask.send(Ask { spot: self.spot.clone(), eye: camera.eye, flat, dt });
             self.asked = true;
-            self.fresh = false;
+            self.fresh &= sent.is_err();
         }
         self.frame.as_ref()
     }
@@ -155,7 +155,7 @@ fn size(camera: &Camera, position: [f32; 3]) -> Option<f32> {
     let away = away.sqrt() as f32;
     let half = camera.ortho_half_height.unwrap_or_else(|| away * (camera.fov_radians / 2.0).tan());
     // False for a NaN too.
-    (away < 1e6 && half < 1e6).then(|| (half * 2.0 * SHARE).max(1e-3))
+    (away < 1e6 && half > 0.0 && half < 1e6).then(|| (half * 2.0 * SHARE).max(1e-3))
 }
 
 fn start() -> (Sender<Ask>, Receiver<Option<Frame>>) {
