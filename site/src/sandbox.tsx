@@ -43,6 +43,7 @@ import {
   refreshIntel,
   refreshLiveValues,
   onDiagnostics,
+  projectErrors,
   wireLiveTrace,
   currentLiveHints,
   currentCoverage,
@@ -50,6 +51,8 @@ import {
 } from "./lang-intel.js";
 import { ProjectBridge } from "./project-bridge.js";
 import { createStatusBarStore } from "./status-bar-store.js";
+import { createAgentLink } from "./agent-link.js";
+import { answerAgent } from "./agent-requests.js";
 import { createRuntimeTargetCore } from "./runtime-target-core.js";
 import type { RuntimeTargetState } from "./runtime-target-core.js";
 import { createStore } from "./store.js";
@@ -951,6 +954,56 @@ const sharing = createShareController({
   },
 });
 
+/** Put the agent's code in the editor. It runs already. */
+const showAgents = (files: ProjectFile[]) => {
+  programmaticEdit = true;
+  for (const { path, source } of files) {
+    if (!project.some((file) => file.path === path)) project.push({ path, source: "" });
+    openFile(path);
+    programmaticEdit = true; // opening ended it
+    const old = view.state.doc.toString();
+    let from = 0;
+    while (from < Math.min(old.length, source.length) && old[from] === source[from]) from++;
+    let end = 0;
+    const most = Math.min(old.length, source.length) - from;
+    while (end < most && old.at(-1 - end) === source.at(-1 - end)) end++;
+    view.dispatch({
+      changes: { from, to: old.length - end, insert: source.slice(from, source.length - end) },
+      effects: EditorView.scrollIntoView(from, { y: "center" }),
+      annotations: isolateHistory.of("full"), // one undo takes it out
+    });
+  }
+  programmaticEdit = false;
+  const now = projectFiles();
+  publishFiles();
+  mp?.push(now);
+  updatePad();
+  runtimeTarget.projectChanged();
+  saveMine();
+};
+
+// Behind `?agent` until a released `functor` has the `connect` command.
+const agent = pageParams.has("agent")
+  ? createAgentLink(
+      answerAgent({
+        player: () => frame.contentWindow,
+        files: () => projectFiles(),
+        growable: isMine,
+        pointer: () => boot.cursor === "visible",
+        run: (files) => bridge.push(files),
+        show: showAgents,
+        problems: () => projectErrors(projectFiles()),
+        restart() {
+          bridge.reset();
+          mp?.reset();
+          setStatus("busy", "◌ loading…");
+          projectFiles();
+          bootPanes();
+        },
+      })
+    )
+  : null;
+
 // Mount the islands into the static shell's containers. Both keep their
 // element ids and class names, so styles.css and every e2e selector match the
 // rendered DOM exactly as they matched the hand-built one.
@@ -961,6 +1014,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     clients={clients}
     share={share}
     runtimeTarget={runtimeTarget}
+    agent={agent}
     onSelect={(value) => {
       if (value === NEW_GAME) return startOver();
       selectExample(value);

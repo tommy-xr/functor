@@ -848,6 +848,48 @@ a:hover {
   outline: none;
 }
 
+.agent-panel p {
+  margin: 0 0 12px;
+  font: 0.85rem/1.5 var(--sans, system-ui, sans-serif);
+}
+
+.agent-panel button {
+  padding: 7px 12px;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 0.8rem var(--sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+
+.agent-panel button:hover {
+  border-color: var(--cyan);
+}
+
+.agent-line {
+  display: block;
+  padding: 10px 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.agent-buttons {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+.agent-panel .agent-status {
+  margin: 0;
+}
+
 .runtime-target-label {
   position: relative;
   display: block;

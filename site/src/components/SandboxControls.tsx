@@ -3,6 +3,8 @@
 // island renders the two small stores it publishes and calls back on intent.
 
 import { useRef, useSyncExternalStore } from "react";
+import type { AgentLink } from "../agent-link.js";
+import { AgentPanel } from "./AgentPanel.js";
 import { GamePicker } from "./GamePicker.js";
 import type { PickerState } from "./GamePicker.js";
 import { RuntimeTargetPanel } from "./RuntimeTargetPanel.js";
@@ -26,6 +28,7 @@ export interface SandboxControlsProps {
   clients: Store<ClientsState>;
   share: Store<ShareState>;
   runtimeTarget: RuntimeTargetCore;
+  agent: AgentLink | null;
   onSelect: (value: string) => boolean;
   onReset: () => void;
   onDownload: () => void;
@@ -41,6 +44,7 @@ export const SandboxControls = ({
   clients,
   share,
   runtimeTarget,
+  agent,
   onSelect,
   onReset,
   onDownload,
@@ -92,6 +96,11 @@ export const SandboxControls = ({
       >
         ↓ <span>download</span>
       </button>
+      {agent && (
+        <div id="agent" className="runtime-target-host">
+          <AgentPanel link={agent} />
+        </div>
+      )}
       <div id="runtime-target" className="runtime-target-host">
         <RuntimeTargetPanel core={runtimeTarget} />
       </div>

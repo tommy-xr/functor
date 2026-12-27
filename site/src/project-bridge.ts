@@ -40,6 +40,8 @@ export class ProjectBridge {
   // Correlates results with pushes: each push gets a fresh id, the runtime
   // echoes it, and a result for anything but the LATEST push is stale.
   private pushId = 0;
+  // Who waits for the latest push, when it wasn't the visitor's typing.
+  private answered: ((result: { ok: boolean; message: string }) => void) | null = null;
 
   constructor(
     iframe: HTMLIFrameElement,
@@ -75,9 +77,28 @@ export class ProjectBridge {
     this.pushTimer = setTimeout(() => this.#send(), this.debounceMs);
   }
 
+  /**
+   * Swap in `files` now and say how it went. Refused, the old files stay the
+   * ones to push. A push or a load that comes meanwhile takes its place.
+   */
+  push(files: ProjectFile[]): Promise<{ ok: boolean; message: string }> {
+    if (!this.ran) return Promise.resolve({ ok: false, message: "No game is running yet." });
+    const before = this.files;
+    this.files = files;
+    this.#send();
+    return new Promise((done) => {
+      this.answered = (result) => {
+        this.answered = null;
+        if (!result.ok && this.files === files) this.files = before;
+        done(result);
+      };
+    });
+  }
+
   // Reset for a fresh iframe (a new project=inline load): drop the handshake
   // state until the next `functor-lang-project-waiting`.
   reset(): void {
+    this.answered?.({ ok: false, message: "The game was loaded again meanwhile." });
     clearTimeout(this.pushTimer);
     clearTimeout(this.errorTimer);
     this.waiting = false;
@@ -102,6 +123,7 @@ export class ProjectBridge {
 
   #send(): void {
     clearTimeout(this.pushTimer); // an early flush cancels the pending timer
+    this.answered?.({ ok: false, message: "Newer code took this one's place." });
     // An EMPTY set is rejected by the player as a malformed push, whose error
     // arrives as "live now, error in 4s" — so never send one; a bridge with
     // nothing to push simply waits for a real project.
@@ -152,6 +174,12 @@ export class ProjectBridge {
       // A result whose id isn't the latest push's is stale — a newer push is
       // already in flight; its reply supersedes this one.
       if (data.id !== undefined && data.id !== this.pushId) return;
+      if (this.answered) {
+        // The old program still runs behind a refused one, and nothing in the
+        // editor is wrong: that error is only the pusher's.
+        this.answered(data);
+        if (!data.ok) return this.onLive();
+      }
       this.#deliverResult(data.ok, data.message);
     }
   }
