@@ -454,6 +454,9 @@ fn a_local_records_field_is_charged_alone() {
         (&format!("{local} b.step(1.0)"), false),
         (&format!("{local} b.read(\"x\")"), true),
         ("let a = make() in m", false),
+        // Code the call only returns doesn't run.
+        ("let a = { mk: () => () => File.exists(\"x\") } in let b = a.mk() in m", false),
+        ("let a = { mk: () => { read: () => File.exists(\"x\") } } in let b = a.mk() in m", false),
     ] {
         assert_eq!(!draw(body).is_empty(), reads, "{body}");
     }

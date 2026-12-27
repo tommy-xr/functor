@@ -503,7 +503,11 @@ impl<'m> Walker<'_, 'm> {
                 if let ExprKind::Record(fields) = &object.kind {
                     let field = fields.iter().find(|f| &f.name == field);
                     if let Some(field) = field.filter(|f| self.fields.insert(f.value.id.raw())) {
-                        self.held(&field.value);
+                        match field.value.kind {
+                            // Only what the call runs, not code it returns.
+                            ExprKind::Lambda { .. } => self.now(&field.value, true),
+                            _ => self.held(&field.value),
+                        }
                     }
                 }
                 return;
