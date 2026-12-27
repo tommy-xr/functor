@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use subtle::ConstantTimeEq as _;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 use super::mcp::{shutdown_signal, LANGUAGE_GUIDE};
 
@@ -85,9 +86,16 @@ struct Reply {
 /// again, so a late answer or clean-up can't touch another tab's request.
 #[derive(Default)]
 struct Link {
-    tab: Option<mpsc::Sender<(u64, String)>>,
+    tab: Option<mpsc::Sender<Queued>>,
     waiting: HashMap<u64, oneshot::Sender<Reply>>,
     last_id: u64,
+}
+
+/// A request on its way to the tab, and when the agent stops waiting for it.
+struct Queued {
+    id: u64,
+    text: String,
+    until: Instant,
 }
 
 /// A request being waited for; dropped (answered, late, or the agent hung up)
@@ -153,6 +161,7 @@ impl Connect {
 
     /// Sends the tab a request and waits for its answer.
     async fn ask(&self, method: &str, path: &str, body: &str) -> Response {
+        let until = Instant::now() + self.waits.reply;
         let (_waiting, answer) = {
             let mut link = self.link.lock().expect("link poisoned");
             let Some(tab) = link.tab.clone() else {
@@ -161,14 +170,14 @@ impl Connect {
             link.last_id += 1;
             let id = link.last_id;
             let request = json!({ "id": id, "method": method, "path": path, "body": body });
-            if tab.try_send((id, request.to_string())).is_err() {
+            if tab.try_send(Queued { id, text: request.to_string(), until }).is_err() {
                 return (StatusCode::SERVICE_UNAVAILABLE, TAB_BUSY).into_response();
             }
             let (sender, answer) = oneshot::channel();
             link.waiting.insert(id, sender);
             (Waiting { link: &self.link, id }, answer)
         };
-        match tokio::time::timeout(self.waits.reply, answer).await {
+        match tokio::time::timeout_at(until, answer).await {
             Ok(Ok(reply)) => reply.into_response(),
             // The tab went, and its senders with it.
             Ok(Err(_)) => (StatusCode::SERVICE_UNAVAILABLE, TAB_LEFT).into_response(),
@@ -295,22 +304,24 @@ async fn serve_tab(connect: Arc<Connect>, mut socket: WebSocket) {
 async fn relay(
     connect: &Connect,
     socket: &mut WebSocket,
-    mut requests: mpsc::Receiver<(u64, String)>,
+    mut requests: mpsc::Receiver<Queued>,
 ) {
-    let mut next = Some(json!({ "paired": true }).to_string());
+    let first = Instant::now() + connect.waits.write;
+    let mut next = Some((json!({ "paired": true }).to_string(), first));
     loop {
-        if let Some(text) = next.take() {
+        if let Some((text, until)) = next.take() {
+            let until = until.min(Instant::now() + connect.waits.write);
             let sent = socket.send(Message::Text(text.into()));
-            if !matches!(tokio::time::timeout(connect.waits.write, sent).await, Ok(Ok(()))) {
+            if !matches!(tokio::time::timeout_at(until, sent).await, Ok(Ok(()))) {
                 return;
             }
         }
         tokio::select! {
             request = requests.recv() => {
-                let Some((id, text)) = request else { return };
+                let Some(Queued { id, text, until }) = request else { return };
                 // Nobody waits for it any more: applied now, it would surprise.
                 let wanted = connect.link.lock().expect("link poisoned").waiting.contains_key(&id);
-                next = wanted.then_some(text);
+                next = wanted.then_some((text, until));
             }
             message = socket.recv() => match message {
                 Some(Ok(Message::Text(text))) => {
@@ -373,6 +384,8 @@ Playing it
      curl -s -d '{"frame":120}' {url}/seek
   Press a key, and let go with "down":false:
      curl -s -d '{"type":"key","key":"space","down":true}' {url}/input
+  Start over with the code as it is:
+     curl -s -X POST {url}/reset
 "#;
 
 #[cfg(test)]
@@ -576,6 +589,14 @@ mod tests {
         // More than the socket holds.
         let big = "x".repeat(MAX_MESSAGE - 1);
         assert_eq!(send(port, "POST /s3cret/reload-source", &[], &big).await, (503, TAB_LEFT.into()));
+        FakeTab::pair(port).await;
+
+        // Nor may one take a request in after the agent was told it failed.
+        let reply = Duration::from_millis(200);
+        let port = serve_with(Waits { reply, ..WAITS }).await;
+        let _stuck = FakeTab::pair(port).await;
+        assert!(send(port, "POST /s3cret/reload-source", &[], &big).await.0 >= 503);
+        tokio::time::sleep(reply).await;
         FakeTab::pair(port).await;
     }
 }
