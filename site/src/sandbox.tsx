@@ -990,14 +990,22 @@ const runAgents = async (files: ProjectFile[], over: AbortSignal) => {
   const theirs = project;
   const before = projectFiles().map((file) => ({ ...file }));
   const unchanged = () => JSON.stringify(projectFiles()) === JSON.stringify(before);
+  const running = bridge.loaded;
   const result = await bridge.push(files);
   if (project !== theirs) return { ok: false, message: "Another game was opened." };
   if (result.ok && !over.aborted && unchanged()) {
     showAgents(files.filter(({ path, source }) => source !== before.find((file) => file.path === path)?.source));
     return result;
   }
-  // The visitor's code goes on, also when their latest doesn't load.
-  if (!unchanged()) void bridge.push(before);
+  // The agent's may run by now. Theirs goes on: what ran before, in case what
+  // they have typed doesn't load, and then that.
+  if (result.ok || !unchanged()) {
+    if (running) void bridge.push(running);
+    else {
+      stopPanes();
+      bootPanes();
+    }
+  }
   bridge.setProject(projectFiles());
   return { ...result, ok: false };
 };

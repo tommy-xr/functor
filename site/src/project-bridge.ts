@@ -40,6 +40,10 @@ export class ProjectBridge {
   // Correlates results with pushes: each push gets a fresh id, the runtime
   // echoes it, and a result for anything but the LATEST push is stale.
   private pushId = 0;
+  private bootId = 0; // the push that booted the current document
+  private sent: ProjectFile[] = []; // the latest push, as it was then
+  /** What runs, as far as the player has said. */
+  loaded: ProjectFile[] | null = null;
   // Who waits for the latest push, when it wasn't the visitor's typing.
   private answered: ((result: { ok: boolean; message: string }) => void) | null = null;
 
@@ -105,6 +109,7 @@ export class ProjectBridge {
     this.waiting = false;
     this.booted = false;
     this.ran = false;
+    this.loaded = null;
   }
 
   // Surface a hot-swap result — but hold errors back. A rejected edit keeps the
@@ -134,9 +139,13 @@ export class ProjectBridge {
     // The BOOT push is this document's load — the host already says "loading…",
     // and calling it a reload would report a program that has never run as one
     // being swapped. Every later push is a real hot-swap.
-    if (this.booted) this.onReloading();
-    else this.booted = true;
     this.pushId += 1;
+    if (this.booted) this.onReloading();
+    else {
+      this.booted = true;
+      this.bootId = this.pushId;
+    }
+    this.sent = this.files.map((file) => ({ ...file }));
     const message: SetProject = {
       type: "functor-lang-set-project",
       files: this.files,
@@ -155,6 +164,7 @@ export class ProjectBridge {
     if (data.type === "functor-lang-project-waiting") {
       // The player is armed: flush the initial (or any held) project to boot it.
       this.waiting = true;
+      this.booted = false; // also when the player reloaded itself
       this.ran = false;
       if (this.files) this.#send();
     } else if (data.type === "functor-lang-preview-ready") {
@@ -168,14 +178,19 @@ export class ProjectBridge {
       // The boot push carries an id but a good boot sends no result — the
       // ready signal is the boot's "ok". Later edits get result messages.
       this.ran = true;
-      this.answered?.({ ok: true, message: "" });
-      this.answered = null;
+      // A push since then has a result of its own to come.
+      if (this.pushId === this.bootId) {
+        this.loaded = this.sent;
+        this.answered?.({ ok: true, message: "" });
+        this.answered = null;
+      }
       this.onLive();
     } else if (data.type === "functor-lang-set-source-result") {
       if (!this.waiting) return;
       // A result whose id isn't the latest push's is stale — a newer push is
       // already in flight; its reply supersedes this one.
       if (data.id !== undefined && data.id !== this.pushId) return;
+      if (data.ok) this.loaded = this.sent;
       if (this.answered) {
         // Refused, that error is only the pusher's: the editor hasn't that code.
         this.answered(data);

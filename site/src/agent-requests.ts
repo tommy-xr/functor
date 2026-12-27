@@ -24,7 +24,7 @@ interface PlayerState {
 /** What an agent can see and do in the sandbox. */
 export interface AgentGame {
   player(): Player | null;
-  /** The editor's files, entry first. They can be ahead of what runs. */
+  /** The editor's files, entry first: another list for another game. They can be ahead of what runs. */
   files(): ProjectFile[];
   /** Whether files can be added. */
   growable(): boolean;
@@ -67,6 +67,7 @@ export const answerAgent = (game: AgentGame): Answer => {
    * else is what the visitor typed since, or a file it never read.
    */
   const seen = new Map<string, string>();
+  let last: ProjectFile[] = [];
   const see = (files: ProjectFile[]) => files.forEach(({ path, source }) => seen.set(path, source));
   /** Where the agent left the mouse. */
   let mouse = { clientX: 0, clientY: 0 };
@@ -110,6 +111,7 @@ export const answerAgent = (game: AgentGame): Answer => {
       const source = text.replace(/\r\n?/g, "\n"); // as the editor keeps it
       const file = files.find(({ path }) => fileName(path) === name);
       if (!file) {
+        if (seen.has(name)) return refuse(409, CHANGED); // deleted since
         if (!game.growable())
           return refuse(400, `This game has no ${name}, and a sample's files are fixed. It has ${files.map(({ path }) => fileName(path)).join(", ")}.`);
         const { path, error } = newFileName(name, files);
@@ -136,10 +138,13 @@ export const answerAgent = (game: AgentGame): Answer => {
 
   return async ({ method, path: whole, body }, did, over) => {
     const path = whole.split("?")[0]!;
+    if (game.files() !== last) seen.clear(); // another game
+    last = game.files();
     const player = game.player();
     const scrub = player?.__scrub;
     if (method === "GET") {
       if (path === "/project") {
+        seen.clear();
         see(game.files());
         did("Read the code");
         return ok(game.files().map((file) => [fileName(file.path), file.source]));

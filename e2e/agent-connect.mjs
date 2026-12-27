@@ -45,7 +45,7 @@ const openTab = async (permission, query = "") => {
   // Heard before the page's own listeners: see `hold`.
   await page.addInitScript(() =>
     window.addEventListener("message", (event) => {
-      if (!window.__held || event.data?.type !== "functor-lang-set-source-result") return;
+      if (!window.__held || !/^functor-lang-(set-source-result|preview-ready)$/.test(event.data?.type)) return;
       event.stopImmediatePropagation();
       window.__held.push(event);
     })
@@ -217,6 +217,36 @@ await read("game.fun");
 check((await ask("POST", "/files/game.fun", "let oops = (")).status === 400 && (await turns(CYAN)), "a refused write doesn't hold up what was just typed", String(await middle()));
 await page.evaluate((source) => window.__sandbox.setSource(source), pink);
 await turns(PINK);
+// The same when what they had didn't load either.
+await type("game.fun", "let half = (");
+await comes(page, () => window.__sandbox.status().state === "error");
+await read("game.fun");
+await hold();
+writing = ask("POST", "/files/game.fun", GAME);
+await held();
+await type("game.fun", "let more = (");
+await release();
+check((await writing).status === 409, "typing wins over broken code too");
+await page.waitForTimeout(1000);
+check(await turns(PINK), "and what ran last runs on", String(await middle()));
+await page.evaluate((source) => window.__sandbox.setSource(source), pink);
+await live(page);
+// A write while the game is still loading waits to hear about itself.
+for (const wait of [0, 150, 400]) {
+  await page.click("#reset");
+  await page.waitForTimeout(wait);
+  await read("game.fun");
+  const early = await ask("POST", "/files/game.fun", "let oops = (");
+  check(early.status === 400 && (await editor()) === pink, `${wait} ms into a load, code that doesn't load is refused`, early.text);
+  await live(page);
+}
+// A file the visitor deleted stays deleted.
+const all = JSON.parse((await ask("GET", "/project")).text);
+page.once("dialog", (ask) => ask.accept());
+await page.click('[title="Delete paint.fun"]');
+check((await ask("POST", "/reload-project", all)).status === 409, "a file deleted since isn't brought back");
+check((await paths()) === "game.fun palette.fun", "and stays deleted", await paths());
+await live(page);
 
 await read("game.fun");
 await page.click(".cm-content");
@@ -274,7 +304,7 @@ await page.evaluate((source) => window.__sandbox.setSource(source), `${GAME}let 
 await page.waitForTimeout(500);
 await page.reload();
 check(await comes(page, () => window.__sandbox?.status().state === "error"), "the saved game is broken");
-check((await page.evaluate(() => window.__sandbox.files().paths.join(" "))) === "game.fun palette.fun paint.fun", "and has the agent's file");
+check((await page.evaluate(() => window.__sandbox.files().paths.join(" "))) === "game.fun palette.fun", "and has its files");
 await page.click(".agent-panel summary");
 await page.click(".agent-panel button");
 ({ child, url } = await connect((await page.textContent(".agent-line")).split(" ").at(-1)));
