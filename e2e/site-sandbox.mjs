@@ -599,7 +599,7 @@ const playerFrame = (page) => {
   check("a phone shows the game, the line and Lop while Lop types",
     await seen("#box", ".written", "#visitor") && (await phone.locator("#log .typing").textContent()) === "Editing game.fun");
   await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 90000 });
-  check("a phone shows the change and its buttons", await seen(".written", "#log .says"));
+  check("a phone shows the game, the change and its buttons", await seen("#box", ".written", "#log .says", "#code"));
   await phone.setViewportSize({ width: 844, height: 390 });
   await phone.waitForTimeout(300);
   const inside = () => phone.evaluate(() => {
@@ -613,6 +613,26 @@ const playerFrame = (page) => {
   await phone.locator("#log").getByRole("button", { name: "Keep it", exact: true }).tap();
   check("a phone shows the next request", await seen("#log .say.spot"));
   // Reading on while Lop works must not end with a jump back.
+  await phone.evaluate(() => {
+    const { editor } = window.__landing;
+    const at = editor.state.doc.toString().indexOf("5.0");
+    editor.dispatch({ changes: { from: at, to: at + 3, insert: "" } });
+  });
+  await phone.locator("#oops").waitFor({ timeout: 30000 });
+  const fits = () => phone.evaluate(() => ["#reset", "#status", "#more"].every((name) =>
+    document.querySelector(name).getBoundingClientRect().right <= document.querySelector("#code").getBoundingClientRect().right - 8));
+  let fit = await fits();
+  for (const width of [320, 390]) {
+    await phone.setViewportSize({ width, height: 660 });
+    await phone.waitForTimeout(200);
+    fit &&= await fits();
+  }
+  check("a phone shows the whole line over the code after a mistake", fit);
+  await phone.evaluate(() => {
+    const { editor } = window.__landing;
+    editor.dispatch({ changes: { from: editor.state.doc.toString().indexOf("let speed = ") + 12, insert: "5.0" } });
+  });
+  await phone.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
   await phone.locator("#log .say.spot").tap();
   await phone.locator("#log .mine").last().getByText("city").waitFor({ timeout: 30000 });
   const readingAt = () => phone.evaluate(() => Math.round(document.querySelector("#how").getBoundingClientRect().top));
@@ -622,6 +642,38 @@ const playerFrame = (page) => {
   await phone.waitForTimeout(700);
   check("a phone stays where the visitor scrolled to", Math.abs((await readingAt()) - reading) < 3, `${reading} -> ${await readingAt()}`);
   await phone.close();
+
+  // By keyboard, with reduced motion: nothing starts alone, and focus follows the conversation.
+  const quiet = await gpu.newPage({ ...pixels, viewport: { width: 1280, height: 720 }, reducedMotion: "reduce" });
+  await quiet.goto(BASE);
+  await quiet.waitForLoadState("networkidle");
+  check("reduced motion loads no game by itself", (await quiet.locator("iframe").count()) === 0);
+  await quiet.getByRole("button", { name: "Run the game here" }).focus();
+  await quiet.keyboard.press("Enter");
+  const focus = (text) => quiet.waitForFunction((text) => document.activeElement.textContent === text, text, { timeout: 90000 }).then(() => true, () => false);
+  check("running the game moves the focus to the reply", await focus("Put a ramp here."));
+  // The ramp is there already: Lop writes the same, and it can still be kept.
+  await quiet.evaluate(() => {
+    const { editor } = window.__landing;
+    const at = editor.state.doc.toString().indexOf("[]");
+    editor.dispatch({ changes: { from: at, to: at + 2, insert: "[{ at: -3.2, run: 1.8, rise: 1.2 }]" } });
+  });
+  await quiet.keyboard.press("Enter");
+  await quiet.waitForSelector(".written", { timeout: 90000 });
+  check("nothing moves by itself with reduced motion", await quiet.evaluate(() =>
+    document.getAnimations().every(({ playState }) => playState !== "running")));
+  await quiet.evaluate(() => window.__landing.game().scrub.paused() || window.__landing.game().scrub.togglePause());
+  await quiet.getByText("Paused. Press play").waitFor({ timeout: 30000 });
+  await quiet.waitForTimeout(1500);
+  check("Lop waits while the game is paused", (await quiet.locator("#log .typing").count()) === 1);
+  await quiet.evaluate(() => window.__landing.game().scrub.togglePause());
+  check("the focus moves on to Keep it", await focus("Keep it"));
+  check("Lop no longer says it waits", !(await quiet.locator("#log").textContent()).includes("Paused."));
+  await quiet.keyboard.press("Enter");
+  check("and to the next request", await focus("Put a city on the horizon."));
+  check("a change that was there already can be kept",
+    (await quiet.locator("#log .theirs").last().textContent()).startsWith("Good."));
+  await quiet.close();
   await gpu.close();
 }
 

@@ -282,7 +282,7 @@ const write = async (request: PreparedRequest): Promise<{ problem: string; befor
     splice(from + end, from + end, to.slice(end, end + 2), began);
     editor.dispatch({ effects: setWritten.of({ from, to: from + Math.min(end + 2, to.length) }) });
     if (where === "code") aim(caret(from + end));
-    await delayWhile(65);
+    await beat(65);
   }
   const problem = await runCode();
   if (problem) splice(from, from + to.length, text);
@@ -325,7 +325,7 @@ reset.onclick = () => {
   showNumbers();
   clearWritten();
   time.look(false);
-  visiting?.key(LISTENING);
+  feel(LISTENING);
   welcome();
   log.querySelector("button")!.focus({ preventScroll: true });
 };
@@ -398,6 +398,12 @@ const follow = (el: HTMLElement) => {
 const SIBLINGS = ["neon", "lop"].map((name) => `examples/neon-run/${name}.fun`);
 let lopLoading: Promise<LiveGame | null> | null = null;
 let visiting: LiveGame | null = null;
+let feeling = LISTENING;
+/** Sets Lop's mood, for when it loads if it hasn't yet. */
+const feel = (key: number) => {
+  feeling = key;
+  visiting?.key(key);
+};
 /** Brings the picture of Lop to life. The page works without. */
 const loadLop = () =>
   (lopLoading ??= mountGame(visitor, "Lop", "examples/neon-run/visitor.fun", [
@@ -407,6 +413,7 @@ const loadLop = () =>
     (lop) => {
       visiting = lop;
       visitor.classList.add("live");
+      feel(feeling);
       showGames();
       return lop;
     },
@@ -523,11 +530,12 @@ const make = async (request: PreparedRequest, sent: () => void) => {
   }
   sent();
   pin.classList.remove("open");
-  show(box);
+  follow(box);
   time.look(false);
   time.resume();
   time.mark(YOU);
-  void loadLop().then((lop) => busy && lop?.key(WORKING));
+  void loadLop();
+  feel(WORKING);
   await beat(150);
   // Out of its seat, into the game, to where the comment points.
   go("game");
@@ -549,7 +557,7 @@ const make = async (request: PreparedRequest, sent: () => void) => {
   // The visitor may have broken the code since; then leave it alone.
   const broken = await runCode();
   const { problem, before } = broken ? { problem: broken, before: "" } : await write(request);
-  await delayWhile(500);
+  await beat(500);
   plan(PLAIN);
   aim(null);
   where = "seat";
@@ -560,10 +568,10 @@ const make = async (request: PreparedRequest, sent: () => void) => {
   setWorking(false);
   setBusy(false);
   if (problem) {
-    visiting?.key(LISTENING);
+    feel(LISTENING);
     offer(request);
   } else {
-    visiting?.key(PLEASED);
+    feel(PLEASED);
     time.mark(AGENT);
     pin.hidden = true;
     review(request, before);
@@ -574,8 +582,9 @@ const make = async (request: PreparedRequest, sent: () => void) => {
 /** Ask whether to keep the change, or swap it for what was there `before`. */
 const review = (request: PreparedRequest, before: string) => {
   const finish = (keep: boolean, found = definition(request)) => {
-    // The visitor may have taken it out in the code already.
-    const there = !!found && ![before, request.was].map(bare).includes(bare(found.text));
+    // The visitor may have taken it out in the code already, or had it there before.
+    const now = found && bare(found.text);
+    const there = !!found && (now === bare(request.to) || ![before, request.was].map(bare).includes(now!));
     if (keep && there) kept.add(request);
     if (!keep && found) {
       splice(found.from, found.from + found.text.length, before);
@@ -583,7 +592,7 @@ const review = (request: PreparedRequest, before: string) => {
       time.mark(AGENT);
     }
     clearWritten();
-    visiting?.key(LISTENING);
+    feel(LISTENING);
     const word = !found ? "It's no longer in the code." : keep && there ? "Good." : "It's out.";
     void next(request, word);
   };

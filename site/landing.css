@@ -273,7 +273,6 @@ h3 {
   gap: 10px;
   margin: 0 -6px;
   padding: 14px 6px 6px;
-  outline: 0;
   scrollbar-width: none;
   mask: linear-gradient(#0000, #000 14px);
 }
@@ -1247,12 +1246,26 @@ footer a:hover {
     gap: 12px;
     height: 36px;
   }
+  /* "Last good version running" takes two lines beside Reset and the link. */
+  #status {
+    line-height: 1.15;
+    text-align: right;
+    white-space: normal;
+  }
+}
+@media (max-width: 359px) {
+  .code header {
+    gap: 8px;
+    font-size: 12px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  * {
+  *,
+  ::before,
+  ::after {
     animation: none !important;
     transition: none !important;
   }
