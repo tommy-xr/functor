@@ -4431,7 +4431,7 @@ Escape again to quit"
             }
             // After the picks, which read this frame's depth.
             let mut visitor_drawn = false;
-            let hide_visitor = std::mem::take(&mut without_visitor);
+            let hide_visitor = std::mem::take(&mut without_visitor) && !frame.is_pure_2d();
             if !hide_visitor && visitor.is_here() && !frame.is_pure_2d() {
                 let visitor_dt = visitor_stepped.elapsed().as_secs_f32();
                 visitor_stepped = Instant::now();

@@ -248,7 +248,8 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
         let mut answer = vec![];
         request(session.port, "POST", "/capture", "").read_to_end(&mut answer).unwrap();
         assert!(answer.starts_with(b"HTTP/1.1 200 OK\r\n"));
-        answer
+        let body = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        image::load_from_memory_with_format(&answer[body..], image::ImageFormat::Png).unwrap().to_rgb8()
     };
     ok(post("/time", r#"{"type":"set","tts":1.0}"#));
     // Slower than a debug build compares pictures: a client that falls 10 s
@@ -271,13 +272,11 @@ fn a_visitor_is_streamed_but_never_captured_or_picked() {
     ok(post("/visitor", &stand.to_string()));
     // Its thread loads it first: slow in a debug build.
     let started = Instant::now();
-    let there = loop {
-        let now = picture();
-        if differ(&alone, &now) > 200 {
-            break now;
-        }
+    while differ(&alone, &picture()) <= 200 {
         assert!(started.elapsed() < Duration::from_secs(120), "no visitor came");
-    };
+    }
+    // 10 s: it has arrived.
+    let there = (0..40).map(|_| picture()).last().unwrap();
     assert!((0..60).any(|_| differ(&there, &picture()) > 20), "it stands still");
     assert_eq!(ok(post("/pick", spot)), picked);
     // Through its middle too: the same as once it left, below.

@@ -49,6 +49,8 @@ pub struct Visitor {
     /// Its thread: asks go in, the frame to draw comes out (`None`: it is away).
     thread: Option<(Sender<Ask>, Receiver<Option<Frame>>)>,
     asked: bool,
+    /// Told to stand somewhere since the last ask.
+    fresh: bool,
     /// Time passed since the last ask.
     since: f32,
     frame: Option<Frame>,
@@ -74,7 +76,8 @@ impl Visitor {
             }
             VisitorCommand::Leave => None,
         };
-        if self.spot.is_some() && self.thread.is_none() {
+        self.fresh = self.spot.is_some();
+        if self.fresh && self.thread.is_none() {
             self.thread = Some(start());
         }
         Ok(())
@@ -97,9 +100,11 @@ impl Visitor {
                 self.frame = frame;
             }
             Err(TryRecvError::Empty) => {}
-            // It failed, and said so; the next `stand` starts another.
+            // It failed, and said so; a `stand` it never saw starts another.
             Err(TryRecvError::Disconnected) => {
-                *self = Self::default();
+                let spot = self.spot.take().filter(|_| self.fresh);
+                let thread = spot.is_some().then(start);
+                *self = Self { fresh: spot.is_some(), spot, thread, ..Self::default() };
                 return None;
             }
         }
@@ -111,6 +116,7 @@ impl Visitor {
             // A failed send shows as `Disconnected` above.
             let _ = ask.send(Ask { spot: self.spot.clone(), eye: camera.eye, flat, dt });
             self.asked = true;
+            self.fresh = false;
         }
         self.frame.as_ref()
     }
@@ -118,15 +124,21 @@ impl Visitor {
 
 /// The changed lines of a unified diff, without their indentation.
 fn lines(diff: &str) -> std::sync::Arc<[String]> {
-    let all: Vec<&str> = diff.lines().collect();
-    // A file's header is a pair; alone, `--- x` is a removed `-- x`.
-    let header = |i: usize| {
-        all[i].starts_with("--- ") && all.get(i + 1).is_some_and(|l| l.starts_with("+++ "))
-    };
-    (0..all.len())
-        .filter(|&i| !header(i) && !(i > 0 && header(i - 1)))
-        .filter_map(|i| {
-            let l = all[i];
+    let mut rest = diff.lines();
+    // A file's header is `---`, `+++`, then a hunk; else `--- x` is a removed `-- x`.
+    let without_headers = std::iter::from_fn(|| loop {
+        let line = rest.next()?;
+        let mut ahead = rest.clone();
+        if !(line.starts_with("--- ")
+            && ahead.next().is_some_and(|l| l.starts_with("+++ "))
+            && ahead.next().is_some_and(|l| l.starts_with("@@")))
+        {
+            return Some(line);
+        }
+        rest.next();
+    });
+    without_headers
+        .filter_map(|l| {
             let mark = l.chars().next().filter(|c| matches!(c, '+' | '-'))?;
             let text = l[1..].trim();
             let shown = text.chars().map(|c| if c.is_control() { ' ' } else { c });
@@ -139,12 +151,11 @@ fn lines(diff: &str) -> std::sync::Arc<[String]> {
 /// The height that fills [`SHARE`] of `camera`'s view at `position`; `None`
 /// where that is beyond what a scene can hold.
 fn size(camera: &Camera, position: [f32; 3]) -> Option<f32> {
-    let half = camera.ortho_half_height.unwrap_or_else(|| {
-        let away: f64 = (0..3).map(|i| (position[i] as f64 - camera.eye[i] as f64).powi(2)).sum();
-        away.sqrt() as f32 * (camera.fov_radians / 2.0).tan()
-    });
-    let size = (half * 2.0 * SHARE).max(1e-3);
-    (size < 1e6).then_some(size)
+    let away: f64 = (0..3).map(|i| (position[i] as f64 - camera.eye[i] as f64).powi(2)).sum();
+    let away = away.sqrt() as f32;
+    let half = camera.ortho_half_height.unwrap_or_else(|| away * (camera.fov_radians / 2.0).tan());
+    // False for a NaN too.
+    (away < 1e6 && half < 1e6).then(|| (half * 2.0 * SHARE).max(1e-3))
 }
 
 fn start() -> (Sender<Ask>, Receiver<Option<Frame>>) {
@@ -287,11 +298,21 @@ mod tests {
     fn it_comes_again_after_its_thread_failed() {
         let camera = camera([0.0; 3]);
         let command = || stand([0.0, 0.0, 10.0], None, VisitorMood::Curious);
-        let mut visitor = Visitor { asked: true, thread: Some((channel().0, channel().1)), ..Default::default() };
+        let failed = || Some((channel().0, channel().1));
+        let mut visitor = Visitor::default();
         visitor.command(command(), &camera).unwrap();
+        // It failed on the ask: no use asking again.
+        (visitor.thread, visitor.asked, visitor.fresh) = (failed(), true, false);
         assert!(visitor.frame(&camera, 0.1).is_none() && !visitor.is_here());
-        visitor.command(command(), &camera).unwrap();
-        assert!(visitor.thread.is_some() && !visitor.asked);
+        // Told before that showed, and after: a new thread is asked.
+        for thread in [failed(), None] {
+            (visitor.thread, visitor.asked) = (thread, visitor.thread.is_some());
+            visitor.command(command(), &camera).unwrap();
+            visitor.frame(&camera, 0.1);
+            visitor.frame(&camera, 0.1);
+            assert!(visitor.is_here() && visitor.asked && visitor.thread.is_some());
+            visitor = Visitor::default();
+        }
     }
 
     #[test]
@@ -325,6 +346,7 @@ mod tests {
         let diff = "--- a/game.fun\n+++ b/game.fun\n@@ -1 +1 @@\n let x = 1\n-  let y = 2\n+\tlet speed = 24.0 * boost(level)\n+\n";
         assert_eq!(*lines(diff), ["- let y = 2", "+ let speed = 24.0 * b"]);
         assert_eq!(*lines("--- old note\n+++i"), ["- -- old note", "+ ++i"]);
+        assert_eq!(*lines("@@ -1 +1 @@\n--- a\n+++ b\n"), ["- -- a", "+ ++ b"]);
         assert_eq!(lines(&"+a\n".repeat(100)).len(), LINES);
     }
 
@@ -335,6 +357,8 @@ mod tests {
             let command = stand(position, Some(normal), VisitorMood::Curious);
             assert!(visitor.command(command, &camera([0.0; 3])).is_err());
         }
+        let command = stand([0.0; 3], None, VisitorMood::Curious);
+        assert!(visitor.command(command, &camera([f32::NAN, 0.0, 0.0])).is_err());
         assert!(!visitor.is_here());
     }
 }
