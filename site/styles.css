@@ -848,6 +848,11 @@ a:hover {
   outline: none;
 }
 
+.agent-panel > summary {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 .agent-panel p {
   margin: 0 0 12px;
   font: 0.85rem/1.5 var(--sans, system-ui, sans-serif);
@@ -1278,6 +1283,7 @@ a:hover {
   .sandbox-page #client-count,
   .sandbox-page #download, /* the CLI is on a computer */
   .sandbox-page #reset span,
+  .sandbox-page #agent:has(> [data-state="off"]:not([open])),
   .sandbox-page #runtime-target:has(> [data-state="off"]:not([open])),
   .sandbox-page .status-pill, /* an error has its strip under the game */
   .sandbox-page .mp-viewseg,

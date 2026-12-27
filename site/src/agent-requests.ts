@@ -64,9 +64,9 @@ export const answerAgent = (game: AgentGame): Answer => {
   const state = (): PlayerState => game.player()?.__state?.() ?? { error: "the game is loading" };
 
   /** The clock moves on the game's next frame: wait for that. */
-  const until = async (done: () => boolean) => {
+  const until = async (done: () => boolean, tenths = 50) => {
     for (let tries = 0; !done(); tries++) {
-      if (tries > 500) throw new Error("The game did not answer. Is it failing? Look at its state.");
+      if (tries > tenths * 10) throw new Error("The game did not answer. Is it failing? Look at its state.");
       await delay(10);
     }
   };
@@ -85,7 +85,7 @@ export const answerAgent = (game: AgentGame): Answer => {
     if (!changed.length) return ok();
     const result = await game.run(next);
     if (now() !== seen) return refuse(409, CHANGED); // theirs runs, being later
-    if (!result.ok) return refuse(400, `${result.message}\nThe old code is still running.`);
+    if (!result.ok) return refuse(400, result.message);
     game.show(changed);
     seen = now();
     did(`Changed ${changed.map(({ path }) => fileName(path)).join(", ")}`);
@@ -145,7 +145,9 @@ export const answerAgent = (game: AgentGame): Answer => {
     }
     if (path === "/reset") {
       game.restart();
-      await until(() => (state().frame ?? 0) > 0 && !!game.player()?.__scrub);
+      // The old page answers until the new one replaces it.
+      const fresh = () => ![undefined, scrub].includes(game.player()?.__scrub);
+      await until(() => fresh() && (state().frame ?? 0) > 0, 200);
       did("Started the game over");
       return ok();
     }
