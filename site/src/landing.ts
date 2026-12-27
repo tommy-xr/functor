@@ -178,7 +178,7 @@ const showStatus = (problem: string) => {
   status.classList.toggle("bad", !!problem);
   // Code that loads can still fail as it runs.
   const stopped = / (draw|tick) error /.test(game?.error() ?? "");
-  status.textContent = !problem ? "Running" : stopped ? "Stopped" : "Last good version running";
+  status.textContent = !problem ? "Running" : stopped ? "Stopped" : "Mistake";
   oops.hidden = !problem;
   oops.textContent = problem;
   // The message takes room from the code: keep the line being typed in view.
@@ -520,6 +520,8 @@ const beat = (ms: number) =>
 
 const make = async (request: PreparedRequest, sent: () => void) => {
   if (!game || busy) return;
+  // Before the wait below: the visitor may scroll on during it.
+  follow(box);
   setBusy(true);
   setWorking(true); // before anything slow: off screen, the game would stop
   if (await runCode()) {
@@ -530,7 +532,6 @@ const make = async (request: PreparedRequest, sent: () => void) => {
   }
   sent();
   pin.classList.remove("open");
-  follow(box);
   time.look(false);
   time.resume();
   time.mark(YOU);
@@ -556,6 +557,7 @@ const make = async (request: PreparedRequest, sent: () => void) => {
   await beat(1000);
   // The visitor may have broken the code since; then leave it alone.
   const broken = await runCode();
+  await beat(1); // paused during the check: nothing is typed yet
   const { problem, before } = broken ? { problem: broken, before: "" } : await write(request);
   await beat(500);
   plan(PLAIN);
@@ -583,8 +585,8 @@ const make = async (request: PreparedRequest, sent: () => void) => {
 const review = (request: PreparedRequest, before: string) => {
   const finish = (keep: boolean, found = definition(request)) => {
     // The visitor may have taken it out in the code already, or had it there before.
-    const now = found && bare(found.text);
-    const there = !!found && (now === bare(request.to) || ![before, request.was].map(bare).includes(now!));
+    const now = bare(found?.text ?? "");
+    const there = !!found && (now === bare(request.to) || ![before, request.was].map(bare).includes(now));
     if (keep && there) kept.add(request);
     if (!keep && found) {
       splice(found.from, found.from + found.text.length, before);
@@ -593,7 +595,8 @@ const review = (request: PreparedRequest, before: string) => {
     }
     clearWritten();
     feel(LISTENING);
-    const word = !found ? "It's no longer in the code." : keep && there ? "Good." : "It's out.";
+    const out = bare(before) === bare(request.to) ? "It's as you had it." : "It's out.";
+    const word = !found ? "It's no longer in the code." : keep && there ? "Good." : out;
     void next(request, word);
   };
   const answer = (text: string, keep: boolean): Reply => ({

@@ -619,10 +619,15 @@ const playerFrame = (page) => {
     editor.dispatch({ changes: { from: at, to: at + 3, insert: "" } });
   });
   await phone.locator("#oops").waitFor({ timeout: 30000 });
-  const fits = () => phone.evaluate(() => ["#reset", "#status", "#more"].every((name) =>
-    document.querySelector(name).getBoundingClientRect().right <= document.querySelector("#code").getBoundingClientRect().right - 8));
+  const fits = () => phone.evaluate(() => {
+    const line = document.querySelector("#code header").getBoundingClientRect();
+    const parts = ["#reset", "#status", "#more"].map((name) => document.querySelector(name).getBoundingClientRect());
+    return parts.every(({ left, right, top, bottom, width }, i) =>
+      width > 0 && top >= line.top && bottom <= line.bottom && right <= line.right - 8 &&
+      left >= (parts[i - 1]?.right ?? line.left) + 4);
+  });
   let fit = await fits();
-  for (const width of [320, 390]) {
+  for (const width of [320, 360, 390]) {
     await phone.setViewportSize({ width, height: 660 });
     await phone.waitForTimeout(200);
     fit &&= await fits();
@@ -633,11 +638,25 @@ const playerFrame = (page) => {
     editor.dispatch({ changes: { from: editor.state.doc.toString().indexOf("let speed = ") + 12, insert: "5.0" } });
   });
   await phone.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
+  // Hold the check that comes before the request is sent, and scroll away during it.
+  const holdCheck = (page) => page.evaluate(() => {
+    const game = window.__landing.game();
+    const push = game.push;
+    window.__held = 0;
+    game.push = async (source) => {
+      game.push = push;
+      window.__held = 1;
+      await new Promise((go) => (window.__release = go));
+      return push.call(game, source);
+    };
+  });
+  await holdCheck(phone);
   await phone.locator("#log .say.spot").tap();
-  await phone.locator("#log .mine").last().getByText("city").waitFor({ timeout: 30000 });
+  await phone.waitForFunction(() => window.__held);
   const readingAt = () => phone.evaluate(() => Math.round(document.querySelector("#how").getBoundingClientRect().top));
   await phone.evaluate(() => document.querySelector("#how").scrollIntoView({ behavior: "instant" }));
   const reading = await readingAt();
+  await phone.evaluate(() => window.__release());
   await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 90000 });
   await phone.waitForTimeout(700);
   check("a phone stays where the visitor scrolled to", Math.abs((await readingAt()) - reading) < 3, `${reading} -> ${await readingAt()}`);
@@ -659,20 +678,40 @@ const playerFrame = (page) => {
     editor.dispatch({ changes: { from: at, to: at + 2, insert: "[{ at: -3.2, run: 1.8, rise: 1.2 }]" } });
   });
   await quiet.keyboard.press("Enter");
-  await quiet.waitForSelector(".written", { timeout: 90000 });
+  // Pause as soon as Lop types: it is done in about a second.
+  await quiet.waitForFunction(() => {
+    if (!document.querySelector(".written")) return false;
+    window.__landing.game().scrub.togglePause();
+    return true;
+  }, null, { timeout: 90000 });
   check("nothing moves by itself with reduced motion", await quiet.evaluate(() =>
-    document.getAnimations().every(({ playState }) => playState !== "running")));
-  await quiet.evaluate(() => window.__landing.game().scrub.paused() || window.__landing.game().scrub.togglePause());
+    !!document.querySelector("#log .typing") && document.getAnimations().every(({ playState }) => playState !== "running")));
+  const typedIn = () => quiet.evaluate(() => window.__landing.editor.state.doc.toString());
+  const toggle = () => quiet.evaluate(() => window.__landing.game().scrub.togglePause());
   await quiet.getByText("Paused. Press play").waitFor({ timeout: 30000 });
-  await quiet.waitForTimeout(1500);
-  check("Lop waits while the game is paused", (await quiet.locator("#log .typing").count()) === 1);
-  await quiet.evaluate(() => window.__landing.game().scrub.togglePause());
+  const half = await typedIn();
+  await quiet.waitForTimeout(1000);
+  check("Lop stops typing while the game is paused", (await typedIn()) === half && !half.includes("rise: 1.2 }]"), half.split("\n").find((line) => line.startsWith("let ramps")));
+  await toggle();
   check("the focus moves on to Keep it", await focus("Keep it"));
   check("Lop no longer says it waits", !(await quiet.locator("#log").textContent()).includes("Paused."));
   await quiet.keyboard.press("Enter");
   check("and to the next request", await focus("Put a city on the horizon."));
   check("a change that was there already can be kept",
     (await quiet.locator("#log .theirs").last().textContent()).startsWith("Good."));
+  // Paused during the check before the typing, Lop writes nothing until play.
+  await quiet.keyboard.press("Enter");
+  await quiet.waitForSelector("#log .typing", { timeout: 30000 });
+  await holdCheck(quiet);
+  await quiet.waitForFunction(() => window.__held, null, { timeout: 30000 });
+  await toggle();
+  const untouched = await typedIn();
+  await quiet.evaluate(() => window.__release());
+  await quiet.getByText("Paused. Press play").waitFor({ timeout: 30000 });
+  await quiet.waitForTimeout(500);
+  check("paused before the typing, the code stays as it was", (await typedIn()) === untouched);
+  await toggle();
+  check("and Lop writes it after play", await focus("Keep it") && (await typedIn()) !== untouched);
   await quiet.close();
   await gpu.close();
 }

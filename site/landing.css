@@ -276,6 +276,10 @@ h3 {
   scrollbar-width: none;
   mask: linear-gradient(#0000, #000 14px);
 }
+/* The fade would cut the focus ring. */
+.log:focus-visible {
+  mask: none;
+}
 .log > * {
   flex: none;
 }
@@ -1245,12 +1249,6 @@ footer a:hover {
   .code header {
     gap: 12px;
     height: 36px;
-  }
-  /* "Last good version running" takes two lines beside Reset and the link. */
-  #status {
-    line-height: 1.15;
-    text-align: right;
-    white-space: normal;
   }
 }
 @media (max-width: 359px) {
