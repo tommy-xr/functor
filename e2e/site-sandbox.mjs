@@ -633,6 +633,9 @@ const playerFrame = (page) => {
     fit &&= await fits();
   }
   check("a phone shows the whole line over the code after a mistake", fit);
+  await phone.setViewportSize({ width: 320, height: 660 });
+  check("and while Lop types", await phone.evaluate(() => (document.querySelector("#status").textContent = "Typing")) && await fits());
+  await phone.setViewportSize({ width: 390, height: 660 });
   await phone.evaluate(() => {
     const { editor } = window.__landing;
     editor.dispatch({ changes: { from: editor.state.doc.toString().indexOf("let speed = ") + 12, insert: "5.0" } });
@@ -653,10 +656,18 @@ const playerFrame = (page) => {
   await holdCheck(phone);
   await phone.locator("#log .say.spot").tap();
   await phone.waitForFunction(() => window.__held);
+  // Part of the way, so the game is cut off above but most of the stage still shows.
+  const scrolled = await phone.evaluate(() => {
+    scrollBy({ top: document.querySelector("#box").getBoundingClientRect().bottom - 100, behavior: "instant" });
+    return scrollY;
+  });
+  await phone.evaluate(() => window.__release());
+  await phone.locator("#log .mine").last().getByText("city").waitFor({ timeout: 30000 });
+  await phone.waitForTimeout(300);
+  check("a phone stays where the visitor scrolled to during a check", (await phone.evaluate(() => scrollY)) === scrolled, `${scrolled}`);
   const readingAt = () => phone.evaluate(() => Math.round(document.querySelector("#how").getBoundingClientRect().top));
   await phone.evaluate(() => document.querySelector("#how").scrollIntoView({ behavior: "instant" }));
   const reading = await readingAt();
-  await phone.evaluate(() => window.__release());
   await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 90000 });
   await phone.waitForTimeout(700);
   check("a phone stays where the visitor scrolled to", Math.abs((await readingAt()) - reading) < 3, `${reading} -> ${await readingAt()}`);
@@ -702,6 +713,11 @@ const playerFrame = (page) => {
   // Paused during the check before the typing, Lop writes nothing until play.
   await quiet.keyboard.press("Enter");
   await quiet.waitForSelector("#log .typing", { timeout: 30000 });
+  check("the conversation shows it has the focus", await quiet.evaluate(() => {
+    const log = document.querySelector("#log");
+    const { maskImage, outlineStyle } = getComputedStyle(log);
+    return log.matches(":focus-visible") && maskImage === "none" && outlineStyle === "solid";
+  }));
   await holdCheck(quiet);
   await quiet.waitForFunction(() => window.__held, null, { timeout: 30000 });
   await toggle();
@@ -710,8 +726,24 @@ const playerFrame = (page) => {
   await quiet.getByText("Paused. Press play").waitFor({ timeout: 30000 });
   await quiet.waitForTimeout(500);
   check("paused before the typing, the code stays as it was", (await typedIn()) === untouched);
+  // A mistake made meanwhile is seen: Lop leaves the code alone.
+  const edit = (from, to) => quiet.evaluate(([from, to]) => {
+    const { editor } = window.__landing;
+    const at = editor.state.doc.toString().indexOf(from);
+    editor.dispatch({ changes: { from: at, to: at + from.length, insert: to } });
+  }, [from, to]);
+  await edit("let towers = 0.0", "let towers = ");
   await toggle();
-  check("and Lop writes it after play", await focus("Keep it") && (await typedIn()) !== untouched);
+  await quiet.getByText("I couldn't change it").waitFor({ timeout: 30000 });
+  check("a mistake made while paused stops the change", (await typedIn()).includes("let towers = \n"));
+  // Undo of what was there before leaves it, and says so.
+  await edit("let towers = ", "let towers = 13.0");
+  await quiet.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
+  await quiet.locator("#log .say.spot").click();
+  check("Lop writes it after play", await focus("Keep it"));
+  await quiet.locator("#log").getByRole("button", { name: "Undo" }).click();
+  check("Undo leaves what was there before", await focus("Make it feel like the moon.") &&
+    (await quiet.locator("#log .theirs").last().textContent()).startsWith("It's as you had it.") && (await typedIn()).includes("let towers = 13.0"));
   await quiet.close();
   await gpu.close();
 }

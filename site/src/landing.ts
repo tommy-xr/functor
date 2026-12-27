@@ -275,7 +275,7 @@ const write = async (request: PreparedRequest): Promise<{ problem: string; befor
   while (same < Math.min(text.length, to.length) && text[same] === to[same]) same++;
   showLine(from, request);
   lock(true);
-  status.textContent = "Lop is typing";
+  status.textContent = "Typing";
   const began = Date.now();
   splice(from + same, from + text.length, "", began);
   for (let end = same; end < to.length; end += 2) {
@@ -556,8 +556,14 @@ const make = async (request: PreparedRequest, sent: () => void) => {
   go("code");
   await beat(1000);
   // The visitor may have broken the code since; then leave it alone.
-  const broken = await runCode();
-  await beat(1); // paused during the check: nothing is typed yet
+  // Paused during the check, nothing is typed yet, and an edit made then is checked too.
+  let broken: string;
+  let checked: typeof editor.state.doc;
+  do {
+    checked = editor.state.doc;
+    broken = await runCode();
+    await beat(1);
+  } while (!checked.eq(editor.state.doc));
   const { problem, before } = broken ? { problem: broken, before: "" } : await write(request);
   await beat(500);
   plan(PLAIN);
@@ -595,7 +601,7 @@ const review = (request: PreparedRequest, before: string) => {
     }
     clearWritten();
     feel(LISTENING);
-    const out = bare(before) === bare(request.to) ? "It's as you had it." : "It's out.";
+    const out = !keep && bare(before) === bare(request.to) ? "It's as you had it." : "It's out.";
     const word = !found ? "It's no longer in the code." : keep && there ? "Good." : out;
     void next(request, word);
   };
