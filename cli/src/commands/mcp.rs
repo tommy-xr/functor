@@ -116,7 +116,7 @@ const ATTACH_WAIT: Duration = Duration::from_secs(5);
 /// Lowest debug-protocol version whose contract these tools actually keep
 /// (`pending_steps` on `/state`, `frames` on `/time advance`, structured
 /// `model`, and `/time cancel`).
-pub(super) const REQUIRED_PROTOCOL_VERSION: u64 = 8;
+const REQUIRED_PROTOCOL_VERSION: u64 = 8;
 /// Bytes of a launched child's stdout/stderr kept for failure reporting.
 const LOG_TAIL_BYTES: usize = 8 * 1024;
 /// Maximum body retained from any ordinary debug-runtime text response.
