@@ -1,5 +1,6 @@
 pub mod app;
 pub mod bake;
+pub mod connect;
 pub mod docs;
 pub mod functor_lang_project;
 pub mod fuzz;

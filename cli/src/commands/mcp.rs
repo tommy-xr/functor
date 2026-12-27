@@ -116,7 +116,7 @@ const ATTACH_WAIT: Duration = Duration::from_secs(5);
 /// Lowest debug-protocol version whose contract these tools actually keep
 /// (`pending_steps` on `/state`, `frames` on `/time advance`, structured
 /// `model`, and `/time cancel`).
-const REQUIRED_PROTOCOL_VERSION: u64 = 8;
+pub(super) const REQUIRED_PROTOCOL_VERSION: u64 = 8;
 /// Bytes of a launched child's stdout/stderr kept for failure reporting.
 const LOG_TAIL_BYTES: usize = 8 * 1024;
 /// Maximum body retained from any ordinary debug-runtime text response.
@@ -157,7 +157,7 @@ const MAX_API_RESULTS: usize = 20;
 /// (`CLAUDE.md` requires it to be updated whenever the language changes). It is
 /// embedded rather than paraphrased so this tool cannot drift from it: there is
 /// exactly one copy, and `language_guide` serves sections of it mechanically.
-const LANGUAGE_GUIDE: &str = include_str!("../../../.claude/skills/functor-lang/SKILL.md");
+pub(super) const LANGUAGE_GUIDE: &str = include_str!("../../../.claude/skills/functor-lang/SKILL.md");
 /// The section whose bullets front the table of contents — the "do NOT guess
 /// from F#/OCaml" list, which is what an agent needs before it writes a line.
 /// Matched as a slug PREFIX, so rewording the heading's tail cannot lose it.
