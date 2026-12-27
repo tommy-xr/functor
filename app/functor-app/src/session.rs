@@ -1372,6 +1372,9 @@ fn post_calls(
                 }
                 SessionCall::Visitor(visit) => {
                     owed = tell_visitor(&debug_url, visit).await.err();
+                    if owed.is_some() {
+                        eprintln!("functor-app: the game refused the agent's character; asking again");
+                    }
                     continue;
                 }
                 SessionCall::Input(input) => (
@@ -1392,7 +1395,7 @@ fn post_calls(
 const VISIT_RETRY: Duration = Duration::from_secs(1);
 
 /// `POST /visitor`. A refusal answers with when, and `visit` to try again; a
-/// runtime from before the route is not asked again.
+/// runtime from before the route is not asked again for that visit.
 async fn tell_visitor(url: &str, visit: Option<Visit>) -> Result<(), (Instant, Option<Visit>)> {
     let body = visitor_request(visit.clone());
     match exchange(url, "POST", "/visitor", &[], &body).await {

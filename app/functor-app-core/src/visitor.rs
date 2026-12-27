@@ -12,8 +12,8 @@ use crate::state::{placement, AppState, Command};
 use crate::tasks::{Item, PointedAt, Task, TaskStatus};
 use crate::transport::SessionCall;
 
-/// Lines of an edit the character is told, and bytes of each where a character
-/// ends there; it shows no more.
+/// Lines of an edit the character is told, and characters of each; it shows no
+/// more.
 const LINES: usize = 64;
 const LINE: usize = 200;
 
@@ -109,12 +109,11 @@ fn visit(state: &AppState) -> Option<Visit> {
 
 /// What the task last edited since the user's last message.
 fn latest_edit(task: &Task) -> Option<String> {
-    let turn = task.transcript.iter().rev().take_while(|i| !matches!(i, Item::User { .. }));
-    turn.filter_map(|item| match item {
+    let mut turn = task.transcript.iter().rev().take_while(|i| !matches!(i, Item::User { .. }));
+    turn.find_map(|item| match item {
         Item::Tool { name, input, is_error, .. } if *is_error != Some(true) => edit(name, input),
         _ => None,
     })
-    .next()
 }
 
 /// The first [`LINES`] a call edited, each starting with `-` or `+`; `None`
@@ -140,18 +139,18 @@ fn replaced(old: &str, new: &str) -> Vec<String> {
     let removed = old[..old.len() - after].iter().map(|l| ('-', l));
     let added = new[..new.len() - after].iter().map(|l| ('+', l));
     let changed = removed.chain(added).filter(|(_, l)| !l.trim().is_empty()).take(LINES);
-    changed.map(|(mark, l)| mark.to_string() + l.get(..LINE).unwrap_or(l)).collect()
+    changed.map(|(mark, l)| std::iter::once(mark).chain(l.chars().take(LINE)).collect()).collect()
 }
 
 /// Where the user last pointed for its open change; `None` when that is not a
 /// place in the 3D scene.
 fn spot(task: &Task) -> Option<&PointedAt> {
-    let open = task.transcript.iter().rev().take_while(|i| !matches!(i, Item::Kept | Item::Reverted));
-    let points = open.filter_map(|item| match item {
+    let mut open = task.transcript.iter().rev().take_while(|i| !matches!(i, Item::Kept | Item::Reverted));
+    let points = open.find_map(|item| match item {
         Item::User { points, .. } if !points.is_empty() => Some(points),
         _ => None,
-    });
-    points.into_iter().next()?.iter().find(|p| p.layer.is_none())
+    })?;
+    points.iter().find(|p| p.layer.is_none())
 }
 
 #[cfg(test)]
@@ -230,6 +229,8 @@ mod tests {
             (TaskStatus::ReadyForReview, Some((1.0, "pleased"))),
             (TaskStatus::Failed { summary: None }, Some((1.0, "stuck"))),
             (TaskStatus::Kept, None),
+            (TaskStatus::ReadyForReview, Some((1.0, "pleased"))),
+            (TaskStatus::Reverted, None),
         ] {
             let transcript = s.tasks.pop().unwrap().transcript;
             add(&mut s, 1, false, status, transcript);
@@ -260,6 +261,12 @@ mod tests {
         s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
         assert_eq!(s.activity[&1].stance, Stance::Thinking);
         assert_eq!(visit(&s), Some(said));
+        let mut failed = tool("Write", serde_json::json!({"content": "x"}));
+        if let Item::Tool { is_error, .. } = &mut failed {
+            *is_error = Some(true);
+        }
+        s.tasks[0].transcript.push(failed);
+        assert_eq!(latest_edit(&s.tasks[0]).as_deref(), Some("-b\n+c"), "a failed one changed nothing");
         s.tasks[0].transcript.push(says(vec![]));
         assert_eq!(latest_edit(&s.tasks[0]), None, "not the last turn's");
     }
@@ -277,13 +284,18 @@ mod tests {
             assert_eq!(edit(name, &input).as_deref(), lines, "{name} {input}");
         }
         assert_eq!(edit("Write", &serde_json::json!({"content": "a\n".repeat(500)})).unwrap().lines().count(), LINES);
+        let long = edit("Write", &serde_json::json!({"content": "字".repeat(500)})).unwrap();
+        assert_eq!(long.chars().count(), 1 + LINE);
     }
 
     #[test]
     fn a_running_task_comes_first_and_each_session_is_told() {
         let mut s = state(1);
         add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)])]);
-        add(&mut s, 2, false, TaskStatus::ReadyForReview, vec![says(vec![at(2.0, None)])]);
+        add(&mut s, 2, true, TaskStatus::InProgress, vec![says(vec![at(2.0, None)])]);
+        assert_eq!(told(&mut s), [Some((2.0, "curious"))]);
+        let transcript = s.tasks.pop().unwrap().transcript;
+        add(&mut s, 2, false, TaskStatus::ReadyForReview, transcript);
         assert_eq!(told(&mut s), [Some((1.0, "curious"))]);
         s.session = state(2).session;
         assert_eq!(told(&mut s), [Some((1.0, "curious"))]);
