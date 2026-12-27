@@ -59,6 +59,8 @@ async function spoken(browser, width, height) {
     const file = taskFile(server.home);
     const saved = JSON.parse(readFileSync(file, "utf8"));
     saved.transcript[0].spoken = { headset: "Quest 3", context: CONTEXT };
+    const code = { shape: "cube", within: "draw", file: "game.fun", line: 3 };
+    saved.transcript[0].points = [{ position: [1, 0, 2], normal: null, frame: 7, code }];
     saved.task.voice = { utterance: 1, start: 1, end: 2, run: 0, line: STAGES };
     writeFileSync(file, JSON.stringify(saved));
     server = await startServer(server.port, { dir: PROJECT, fakeAgent: FAIL, home: server.home, token: server.token });
@@ -67,8 +69,8 @@ async function spoken(browser, width, height) {
     await dock.getByRole("menu", { name: "Recent tasks" }).getByRole("menuitem", { name: new RegExp(SAID) }).click();
 
     const said = dock.getByTestId("spoken");
-    await expect(said).toHaveText(`Said in Quest 3${SAID}`);
-    await expect(said.locator(".spoken-from")).toHaveAttribute("title", CONTEXT);
+    await expect(said).toHaveText(`Said in Quest 3Pointing at1Cube in draw${SAID}`);
+    await expect(said.locator(".spoken-from").first()).toHaveAttribute("title", CONTEXT);
     await shot(page, `voice-spoken-${width}`);
 
     // Its task page: the stages, on one line.
