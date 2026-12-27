@@ -1177,7 +1177,11 @@ entry: string,
 /**
  * `path:line:col`; empty when unknown (an effect drain's report).
  */
-at: string, message: string, 
+at: string, 
+/**
+ * As last raised: it can name values that differ each time.
+ */
+message: string, 
 /**
  * `/state.frame` of the step that last raised it.
  */

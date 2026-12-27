@@ -420,6 +420,61 @@ fn a_built_value_holds_only_its_results_code() {
     );
 }
 
+#[test]
+fn an_ensures_that_calls_its_result_runs_the_returned_code() {
+    let errors = phase(
+        "type Api = { has: (string) => bool, size: (string) => float }\n\
+         let probe = () ensures result() => () => File.exists(\"map.txt\")\n\
+         let kept = () ensures true => () => File.exists(\"map.txt\")\n\
+         let api = (): Api ensures result.has(\"a\") => { has: (p) => File.exists(p), size: (p) => 0.0 }\n\
+         let calm = (): Api ensures result.size(\"a\") == 0.0 => { has: (p) => File.exists(p), size: (p) => 0.0 }\n\
+         let tick = (m, dt, tts) => let a = probe() in let b = kept() in m\n\
+         let draw = (m, tts) => let a = api() in let b = calm() in m\n",
+    );
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("tick → probe → File.exists")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("draw → api → File.exists")), "{errors:?}");
+}
+
+/// A call through a local record charges the field called, not its siblings.
+#[test]
+fn a_local_records_field_is_charged_alone() {
+    let draw = |body: &str| {
+        phase(&format!(
+            "type Api = {{ step: (float) => float, read: (string) => bool }}\n\
+             let api: Api = {{ step: (x) => x, read: (p) => File.exists(p) }}\n\
+             let make = (): Api ensures result.step(1.0) == 1.0 => api\n\
+             let draw = (m, tts) => {body}\n"
+        ))
+    };
+    let local = "let a: Api = { step: (x) => x, read: (p) => File.exists(p) } in let b = a in";
+    for (body, reads) in [
+        ("let a = api in a.step(1.0)", false),
+        ("let a = api in a.read(\"x\")", true),
+        (&format!("{local} b.step(1.0)"), false),
+        (&format!("{local} b.read(\"x\")"), true),
+        ("let a = make() in m", false),
+        // Code the call only returns doesn't run.
+        ("let a = { mk: () => () => File.exists(\"x\") } in let b = a.mk() in m", false),
+        ("let a = { mk: () => { read: () => File.exists(\"x\") } } in let b = a.mk() in m", false),
+    ] {
+        assert_eq!(!draw(body).is_empty(), reads, "{body}");
+    }
+}
+
+/// Each field is walked once, however many calls reach it.
+#[test]
+fn nested_local_records_are_walked_once() {
+    let mut body = "let r0: R = { ok: () => File.exists(\"x\") } in ".to_string();
+    for i in 1..30 {
+        body += &format!("let r{i}: R = {{ ok: () => r{0}.ok() && r{0}.ok() }} in ", i - 1);
+    }
+    let errors = phase(&format!(
+        "type R = {{ ok: () => bool }}\nlet draw = (m, tts) => {body} r29.ok()\n"
+    ));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
 /// Code that only runs while a value is built, or that a value holds but no
 /// one calls, isn't charged where the value is used.
 #[test]

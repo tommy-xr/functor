@@ -149,6 +149,28 @@ let tick = (m, dt, tts) => match m with | [x] => m",
 }
 
 #[test]
+fn a_broken_contract_is_a_failure_at_its_clause() {
+    let (_, found) = find(
+        "let init = { hp: 2.0 }
+let hurt = (m, by: float) ensures result.hp >= 0.0 => { m with hp: m.hp - by }
+let input = (m, key, isDown) => if isDown && key == Key.Space then hurt(m, 1.0) else m
+let tick = (m, dt, tts) => m",
+        20,
+    );
+    let found = found.expect("found");
+    assert!(
+        matches!(&found.failure.kind, Kind::Error { entry, at }
+            if entry == "input" && at == "game.fun:2:27"),
+        "{:?}",
+        found.failure
+    );
+    let said = "contract of `hurt` failed: `ensures result.hp >= 0.0` (-1 >= 0) \
+— called with m = { hp: 0 }, by = 1 — returned { hp: -1 }";
+    assert!(found.failure.message.ends_with(said), "{}", found.failure.message);
+    assert_eq!(found.acts.len(), 3, "{:?}", input(&found));
+}
+
+#[test]
 fn a_failure_no_input_causes_says_so() {
     let (_, found) = find(
         "let init = 0.0

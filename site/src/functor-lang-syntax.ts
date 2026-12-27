@@ -20,6 +20,8 @@ const KEYWORDS = new Set([
   "not",
   "expect",
   "forall",
+  "requires",
+  "ensures",
 ]);
 const ATOMS = new Set(["true", "false"]);
 

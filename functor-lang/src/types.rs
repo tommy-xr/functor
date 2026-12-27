@@ -2211,6 +2211,16 @@ if this position is deliberately untyped"
     /// tested for compatibility. `what` names the expectation for the
     /// diagnostic ("argument 2 of `move`", "field `x` of `Position`").
     fn expect(&mut self, expr: &Expr, expected: &Type, what: &str) {
+        // The expectation is the body's, so its literals still meet it.
+        if let ExprKind::Contract { body, .. } = &expr.kind {
+            self.expect(body, expected, what);
+            let result = match self.zonk(expected) {
+                Type::Unknown => self.expr_types.get(&body.id.raw()).cloned(),
+                known => Some(known),
+            };
+            self.check_clauses(expr, result.unwrap_or(Type::Unknown));
+            return;
+        }
         let expected = &self.zonk(expected);
         if *expected == Type::Unknown {
             self.infer(expr);
@@ -2329,6 +2339,19 @@ if this position is deliberately untyped"
                 self.unify(&got, &expected, expr.span, what);
             }
         }
+    }
+
+    /// Check a contract's clauses, whose body has type `result`. After the
+    /// body, so what it says about an unannotated parameter is known.
+    fn check_clauses(&mut self, contract: &Expr, result: Type) {
+        let ExprKind::Contract { clauses, result: binding, .. } = &contract.kind else {
+            unreachable!("called with a contract");
+        };
+        self.locals.insert(binding.0, result.clone());
+        for clause in clauses {
+            self.expect(&clause.expr, &Type::Bool, &format!("`{}`", clause.kind.word()));
+        }
+        self.expr_types.insert(contract.id.raw(), result);
     }
 
     /// The parameter names of `callee`, when it names a def (a partial
@@ -2700,6 +2723,11 @@ if this position is deliberately untyped"
                     self.unify(&body_ty, &ret_ty, body.span, "return value");
                 }
                 Type::Fn(param_tys, Box::new(ret_ty))
+            }
+            ExprKind::Contract { body, .. } => {
+                let result = self.infer(body);
+                self.check_clauses(expr, result.clone());
+                result
             }
             ExprKind::Call { callee, args } => {
                 let callee_ty = self.infer(callee);

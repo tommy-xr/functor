@@ -283,6 +283,32 @@ const MAX_PREVIEW_STRING: usize = 40;
 const MAX_PREVIEW_ITEMS: usize = 4;
 const MAX_PREVIEW_FIELDS: usize = 6;
 
+/// `value` rendered flat (nested fields kept — one may be what broke) but
+/// stopped after `max` bytes, marked `…`, so a huge model costs no more.
+pub fn bounded_display(value: &Value, max: usize) -> String {
+    struct Capped(String, usize);
+    impl std::fmt::Write for Capped {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            let room = self.1 - self.0.len();
+            if text.len() <= room {
+                self.0.push_str(text);
+                return Ok(());
+            }
+            let mut end = room;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.0.push_str(&text[..end]);
+            Err(std::fmt::Error)
+        }
+    }
+    let mut out = Capped(String::new(), max);
+    match std::fmt::write(&mut out, format_args!("{value}")) {
+        Ok(()) => out.0,
+        Err(_) => out.0 + "…",
+    }
+}
+
 impl Value {
     /// Whether this value renders short and complete on one line — the
     /// editor shows primitives inline in full, while composites get the
