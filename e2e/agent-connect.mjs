@@ -42,6 +42,14 @@ const openTab = async (permission, query = "") => {
     route.fulfill({ response: await route.fetch({ url: route.request().url().replace(SITE, BASE) }) })
   );
   const page = await context.newPage();
+  // Heard before the page's own listeners: see `hold`.
+  await page.addInitScript(() =>
+    window.addEventListener("message", (event) => {
+      if (!window.__held || event.data?.type !== "functor-lang-set-source-result") return;
+      event.stopImmediatePropagation();
+      window.__held.push(event);
+    })
+  );
   const { targetInfo } = await (await context.newCDPSession(page)).send("Target.getTargetInfo");
   await (await browser.newBrowserCDPSession()).send("Browser.setPermission", {
     permission: { name: "loopback-network" },
@@ -113,7 +121,7 @@ check(refused.status === 400 && /\d+:\d+/.test(refused.text), "code that doesn't
 check((await editor()) === pink, "and stays out of the editor");
 check(await live(page), "which still says live");
 const typed = await ask("POST", "/files/game.fun", pink.replace("m.jumps + 1.0", '"one"'));
-check(/game\.fun:5: /.test(typed.text), "a type error comes back with its line", typed.text);
+check(/^game\.fun:5: .*$/.test(typed.text), "a type error comes back with its line", typed.text);
 await time("resume");
 const failing = await ask("POST", "/files/game.fun", pink.replace("Scene.cube()", "Scene.scale(1.0 / 0.0, Scene.cube())"));
 check(/now fails/.test(failing.text), "so does code that fails once it draws", failing.text);
@@ -150,8 +158,67 @@ await page.waitForTimeout(200);
 const clicked = (await state()).model;
 check(clicked.x === 40 && clicked.clicks === 1, "the mouse moves and clicks", JSON.stringify(clicked));
 
-// The visitor types too.
-await page.click('.file-name[title^="game.fun"]');
+// The visitor types too. Each file is only the agent's to write as it last read it.
+const type = (path, line) =>
+  page.evaluate(([path, line]) => {
+    window.__sandbox.openFile(path);
+    window.__sandbox.setSource(`${line}\n${window.__sandbox.source()}`);
+  }, [path, line]);
+const read = (path) => ask("GET", `/files/${path}`);
+const palette = (await read("palette.fun")).text;
+await type("palette.fun", "// typed");
+await read("game.fun");
+check((await ask("POST", "/files/palette.fun", palette)).status === 409, "reading one file doesn't let it write over another");
+check((await editor()) === `// typed\n${palette}`, "where the visitor's text stays");
+check((await ask("POST", "/files/paLette.fun", palette)).status === 400, "a file can't be named like another but for its case");
+await page.evaluate(() => window.__sandbox.openFile("game.fun"));
+
+/** Holds back the player's answers to pushes, until `release`. */
+const hold = () => page.evaluate(() => (window.__held = []));
+const held = async () => check(await comes(page, () => window.__held.length > 0), "(a write is on its way)");
+const release = () => page.evaluate(() => {
+  const held = window.__held;
+  window.__held = null;
+  for (const { data, source } of held) window.dispatchEvent(new MessageEvent("message", { data, source }));
+});
+/** Does the running game come to have this colour in the middle? */
+const middle = async () => (await page.evaluate(async () => {
+  const win = document.querySelector("#player, iframe").contentWindow;
+  const canvas = win.document.getElementById("canvas");
+  return new Promise((done) => win.requestAnimationFrame(() => {
+    const small = Object.assign(document.createElement("canvas"), { width: 3, height: 3 });
+    const pen = small.getContext("2d");
+    pen.drawImage(canvas, canvas.width / 2 - 1, canvas.height / 2 - 1, 3, 3, 0, 0, 3, 3);
+    done([...pen.getImageData(1, 1, 1, 1).data].slice(0, 3));
+  }));
+})).map((part) => part > 128);
+const turns = async (color) => {
+  for (let i = 0; i < 100; i++, await page.waitForTimeout(100)) if (String(await middle()) === String(color)) return true;
+  return false;
+};
+const PINK = [true, false, true];
+const CYAN = [false, true, true];
+check(await turns(PINK), "the visitor's game is pink", String(await middle()));
+await read("game.fun");
+await hold();
+let writing = ask("POST", "/files/game.fun", GAME);
+await held();
+await type("game.fun", "let half = ("); // not done typing
+await release();
+let written = await writing;
+check(written.status === 409, "typing while a write is on its way wins", JSON.stringify(written));
+check((await editor()) === `let half = (\n${pink}`, "and stays", await editor());
+check(await turns(PINK), "over the code that ran before, not the agent's", String(await middle()));
+await page.evaluate((source) => window.__sandbox.setSource(source), pink);
+await live(page);
+// A refused write straight after typing: what was typed still gets to run.
+await page.evaluate((source) => window.__sandbox.setSource(source), GAME);
+await read("game.fun");
+check((await ask("POST", "/files/game.fun", "let oops = (")).status === 400 && (await turns(CYAN)), "a refused write doesn't hold up what was just typed", String(await middle()));
+await page.evaluate((source) => window.__sandbox.setSource(source), pink);
+await turns(PINK);
+
+await read("game.fun");
 await page.click(".cm-content");
 await page.keyboard.press("ControlOrMeta+Home");
 await page.keyboard.type("// mine\n");
@@ -190,12 +257,37 @@ child.kill();
 check(await says(page, "lost"), "the page says when the command stops");
 ({ child, url } = await connect(pair));
 check(await says(page, "open"), "and connects again when it is back");
+await read("game.fun");
+const last = await editor();
+await hold();
+writing = ask("POST", "/files/game.fun", pink);
+await held();
 await page.click(".agent-buttons button:nth-child(2)");
 check(await says(page, "waiting"), "a new line lets go of the old one");
 check(!(await page.textContent(".agent-line")).includes(pair), "and has a new code");
+await release();
+check((await writing).status === 503 && (await ask("GET", "/state")).status === 503, "the old agent is told so");
+check(await turns(CYAN) && (await editor()) === last, "and what it was writing doesn't land", String(await middle()));
+
+// A saved game that doesn't load can be mended.
+await page.evaluate((source) => window.__sandbox.setSource(source), `${GAME}let oops = (`);
+await page.waitForTimeout(500);
+await page.reload();
+check(await comes(page, () => window.__sandbox?.status().state === "error"), "the saved game is broken");
+check((await page.evaluate(() => window.__sandbox.files().paths.join(" "))) === "game.fun palette.fun paint.fun", "and has the agent's file");
+await page.click(".agent-panel summary");
+await page.click(".agent-panel button");
+({ child, url } = await connect((await page.textContent(".agent-line")).split(" ").at(-1)));
+await says(page, "open");
+const why = await state();
+check(/\d+:\d+/.test(why.error), "its state says why", JSON.stringify(why));
+await read("game.fun");
+check((await ask("POST", "/reset")).status === 400, "starting it over says it can't");
+const stuck = await ask("POST", "/files/game.fun", `${GAME}let oops = [`);
+check(stuck.status === 400 && /\d+:\d+/.test(stuck.text), "a change that doesn't mend it is refused", stuck.text);
+const mended = await ask("POST", "/files/game.fun", GAME);
+check(mended.text === "ok" && (await live(page)) && (await editor()) === GAME, "one that does runs", mended.text);
 await page.close();
-const gone = await ask("GET", "/state");
-check(gone.status === 503, "without a tab the agent is told so", gone.text);
 
 const no = await openTab("denied");
 await connect(no.pair);

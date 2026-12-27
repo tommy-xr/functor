@@ -241,8 +241,11 @@ export const projectErrors = (files: ProjectFile[]): string[] =>
     } catch {
       return []; // as in `analyzeCached`: the analyzer broke, not the code
     }
+    // A file that doesn't parse is reported in every other one too, by name.
+    const elsewhere = (message: string) =>
+      files.some((file) => file.path !== path && message.startsWith(`${pathFileName(file.path)}: `));
     return found.diagnostics
-      .filter(({ severity }) => severity === "error")
+      .filter(({ severity, message }) => severity === "error" && !elsewhere(message))
       .map(({ from, message }) => `${pathFileName(path)}:${source.slice(0, from).split("\n").length}: ${message}`);
   });
 

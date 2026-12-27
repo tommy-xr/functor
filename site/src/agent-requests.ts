@@ -7,6 +7,7 @@ import { delay } from "./live-game.js";
 import type { Scrub } from "./live-game.js";
 import { fileName } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
+import { newFileName } from "./my-game.js";
 
 /** The player's own page, as this module uses it. */
 type Player = Window & { __scrub?: Scrub; __state?: () => PlayerState };
@@ -15,6 +16,7 @@ type Player = Window & { __scrub?: Scrub; __state?: () => PlayerState };
 interface PlayerState {
   error?: string;
   frame?: number;
+  tts?: number;
   errors?: { failing: boolean; last: { message: string }[] };
   clock?: { paused: boolean; recorded?: { oldest: number; newest: number } };
 }
@@ -28,14 +30,18 @@ export interface AgentGame {
   growable(): boolean;
   /** Whether the game takes the pointer as it is, rather than capturing it. */
   pointer(): boolean;
-  /** Run these files, keeping the game's state. Refused ones leave the old code running. */
-  run(files: ProjectFile[]): Promise<{ ok: boolean; message: string }>;
-  /** Put files that run in the editor, each as one undoable edit. */
-  show(files: ProjectFile[]): void;
+  /**
+   * Run these files, keeping the game's state, and put them in the editor, each
+   * as one undoable edit. If they are refused, the code changed meanwhile or
+   * the agent is `over`, the visitor's own code runs on.
+   */
+  run(files: ProjectFile[], over: AbortSignal): Promise<{ ok: boolean; message: string }>;
   /** The type errors in the code. The runtime runs such code anyway. */
   problems(): string[];
-  /** Start over from `init` with the code as it is. */
-  restart(): void;
+  /** Why the visitor sees an error, or "". */
+  trouble(): string;
+  /** Start over from `init` with the code as it is, and say how that went. */
+  restart(): Promise<{ ok: boolean; message: string }>;
 }
 
 const KEYS = (
@@ -52,79 +58,96 @@ const ok = (body: unknown = "ok"): AgentReply =>
 const refuse = (status: number, body: string): AgentReply => ({ status, body });
 
 const CHANGED =
-  "Your user changed the code after you read it. Read it again and redo your change on top.";
+  "Your user changed the code after you read it, or opened another game. Read it again and redo your change on top.";
 
+/** What answers one connection. */
 export const answerAgent = (game: AgentGame): Answer => {
-  /** The files as the agent last saw them: writing over anything else would lose what was typed since. */
-  let seen = "";
+  /**
+   * Each file as the agent last saw it. It may write only over that: anything
+   * else is what the visitor typed since, or a file it never read.
+   */
+  const seen = new Map<string, string>();
+  const see = (files: ProjectFile[]) => files.forEach(({ path, source }) => seen.set(path, source));
   /** Where the agent left the mouse. */
   let mouse = { clientX: 0, clientY: 0 };
-  const now = () => JSON.stringify(game.files());
 
-  const state = (): PlayerState => game.player()?.__state?.() ?? { error: "the game is loading" };
+  const state = (): PlayerState => {
+    const state = game.player()?.__state?.() ?? { error: "the game is loading" };
+    return state.error && game.trouble() ? { error: game.trouble() } : state;
+  };
 
   /** The clock moves on the game's next frame: wait for that. */
-  const until = async (done: () => boolean, tenths = 50) => {
-    for (let tries = 0; !done(); tries++) {
-      if (tries > tenths * 10) throw new Error("The game did not answer. Is it failing? Look at its state.");
+  const until = async (done: () => boolean, over: AbortSignal) => {
+    while (!done()) {
+      over.throwIfAborted();
       await delay(10);
     }
   };
-  const pause = async (scrub: Scrub, paused: boolean) => {
+  const pause = async (scrub: Scrub, paused: boolean, over: AbortSignal) => {
     if (scrub.paused() !== paused) scrub.togglePause();
-    await until(() => scrub.paused() === paused);
+    await until(() => scrub.paused() === paused, over);
   };
 
-  const write = async (next: ProjectFile[], did: (what: string) => void): Promise<AgentReply> => {
-    const before = game.files().map((file) => ({ ...file }));
-    if (!seen) return refuse(409, "Read the code first, then change it.");
-    if (now() !== seen) return refuse(409, CHANGED);
-    const changed = next.filter(
-      ({ path, source }) => before.find((file) => file.path === path)?.source !== source,
-    );
-    if (!changed.length) return ok();
-    const result = await game.run(next);
-    if (now() !== seen) return refuse(409, CHANGED); // theirs runs, being later
-    if (!result.ok) return refuse(400, result.message);
-    game.show(changed);
-    seen = now();
-    did(`Changed ${changed.map(({ path }) => fileName(path)).join(", ")}`);
-    await delay(250); // a few frames, for `draw` to fail in
-    const { errors } = state();
+  /** "ok", or what is wrong with the code as it runs. */
+  const verdict = () => {
+    const { error, errors } = state();
     const wrong = [
+      ...(error ? [error] : []),
       ...(errors?.failing ? [`Loaded, but the game now fails: ${errors.last.at(-1)?.message}`] : []),
       ...game.problems(),
     ];
     return ok(wrong.join("\n") || "ok");
   };
 
-  /** The agent's flat names back to the sandbox's paths, or what is wrong with them. */
-  const named = (sent: [string, string][]): ProjectFile[] | string => {
+  const write = async (
+    sent: [string, string][],
+    did: (what: string) => void,
+    over: AbortSignal,
+  ): Promise<AgentReply> => {
     const files = game.files().map((file) => ({ ...file }));
-    for (const [name, source] of sent) {
+    const changed: ProjectFile[] = [];
+    for (const [name, text] of sent) {
+      const source = text.replace(/\r\n?/g, "\n"); // as the editor keeps it
       const file = files.find(({ path }) => fileName(path) === name);
-      if (file) file.source = source;
-      else if (!game.growable()) return `This game has no ${name}, and a sample's files are fixed. It has ${files.map(({ path }) => fileName(path)).join(", ")}.`;
-      else if (!/^[A-Za-z][A-Za-z0-9_]*\.fun$/.test(name)) return `${name} isn't a file name like enemy.fun.`;
-      else files.push({ path: name, source });
+      if (!file) {
+        if (!game.growable())
+          return refuse(400, `This game has no ${name}, and a sample's files are fixed. It has ${files.map(({ path }) => fileName(path)).join(", ")}.`);
+        const { path, error } = newFileName(name, files);
+        if (error || path !== name) return refuse(400, error ?? `Call it ${path}.`);
+        const added = { path, source };
+        files.push(added);
+        changed.push(added);
+      } else if (file.source !== source) {
+        if (!seen.has(file.path)) return refuse(409, `Read ${name} first, then change it.`);
+        if (seen.get(file.path) !== file.source) return refuse(409, CHANGED);
+        file.source = source;
+        changed.push(file);
+      }
     }
-    return files;
+    if (!changed.length) return verdict();
+    const before = JSON.stringify(game.files());
+    const result = await game.run(files, over);
+    if (!result.ok) return JSON.stringify(game.files()) === before ? refuse(400, result.message) : refuse(409, CHANGED);
+    see(changed);
+    did(`Changed ${changed.map(({ path }) => fileName(path)).join(", ")}`);
+    await delay(250); // a few frames, for `draw` to fail in
+    return verdict();
   };
 
-  return async ({ method, path: whole, body }, did) => {
+  return async ({ method, path: whole, body }, did, over) => {
     const path = whole.split("?")[0]!;
     const player = game.player();
     const scrub = player?.__scrub;
     if (method === "GET") {
       if (path === "/project") {
-        seen = now();
+        see(game.files());
         did("Read the code");
         return ok(game.files().map((file) => [fileName(file.path), file.source]));
       }
       if (path.startsWith("/files/")) {
         const file = game.files().find((file) => fileName(file.path) === path.slice(7));
         if (!file) return refuse(404, `There is no ${path.slice(7)}. GET /project has every file.`);
-        seen = now();
+        see([file]);
         did(`Read ${fileName(file.path)}`);
         return ok(file.source);
       }
@@ -140,38 +163,38 @@ export const answerAgent = (game: AgentGame): Answer => {
       return refuse(503, "The sandbox tab is out of sight, so the game isn't running. Ask your user to bring it into view.");
     if (path.startsWith("/files/") || path === "/reload-source" || path === "/reload-project") {
       const name = path.startsWith("/files/") ? path.slice(7) : fileName(game.files()[0]!.path);
-      const next = named(path === "/reload-project" ? JSON.parse(body) : [[name, body]]);
-      return typeof next === "string" ? refuse(400, next) : write(next, did);
+      return write(path === "/reload-project" ? JSON.parse(body) : [[name, body]], did, over);
     }
     if (path === "/reset") {
-      game.restart();
-      // The old page answers until the new one replaces it.
-      const fresh = () => ![undefined, scrub].includes(game.player()?.__scrub);
-      await until(() => fresh() && (state().frame ?? 0) > 0, 200);
+      const result = await game.restart();
+      if (!result.ok) return refuse(400, result.message);
       did("Started the game over");
       return ok();
     }
     if (!player || !scrub) return refuse(503, "The game is loading. Try again in a second.");
     switch (path) {
       case "/time": {
-        const { type, frames = 1 } = JSON.parse(body) as { type: string; frames?: number };
+        const { type, frames = 1, tts } = JSON.parse(body) as { type: string; frames?: number; tts?: number };
         if (type === "resume") {
-          await pause(scrub, false);
+          await pause(scrub, false, over);
           did("Resumed the game");
           return ok();
         }
         if (type !== "cancel" && type !== "set" && type !== "advance")
           return refuse(400, `Unknown time command ${type}: use cancel (pause), resume or advance.`);
-        await pause(scrub, true);
+        // `functor mcp` pauses by setting the time that it just read.
+        if (type === "set" && Math.abs((tts ?? NaN) - (state().tts ?? NaN)) > 1)
+          return refuse(400, "The sandbox can't set the time. Go to a frame with /seek.");
+        await pause(scrub, true, over);
         if (type !== "advance") {
           did("Paused the game");
           return ok();
         }
-        if (!(frames >= 1 && frames <= 600)) return refuse(400, "Step 1 to 600 frames at a time.");
+        if (!(frames >= 1 && frames <= 300)) return refuse(400, "Step 1 to 300 frames at a time.");
         for (let left = frames; left > 0; left--) {
           const from = scrub.frame();
           scrub.step();
-          await until(() => scrub.frame() !== from);
+          await until(() => scrub.frame() !== from, over);
         }
         did(frames === 1 ? "Stepped the game" : `Stepped the game ${frames} frames`);
         return ok();
@@ -183,7 +206,7 @@ export const answerAgent = (game: AgentGame): Answer => {
         if (!(frame >= oldest && frame <= newest))
           return refuse(409, `Frame ${frame} isn't recorded: ${oldest} to ${newest} are.`);
         scrub.seek(frame - 1); // the slider counts from 0
-        await until(() => scrub.paused() && state().frame === frame);
+        await until(() => scrub.paused() && state().frame === frame, over);
         did(`Went to frame ${frame}`);
         return ok();
       }

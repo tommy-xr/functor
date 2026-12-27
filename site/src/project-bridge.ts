@@ -72,33 +72,34 @@ export class ProjectBridge {
 
   // Debounced whole-project push: swap in the file set once edits settle.
   setProject(files: ProjectFile[]): void {
+    this.#supersede("Newer code took this one's place.");
     this.files = files;
     clearTimeout(this.pushTimer);
     this.pushTimer = setTimeout(() => this.#send(), this.debounceMs);
   }
 
   /**
-   * Swap in `files` now and say how it went. Refused, the old files stay the
-   * ones to push. A push or a load that comes meanwhile takes its place.
+   * Swap in `files` now, or boot them if nothing runs, and say how it went.
+   * Refused, they are still the ones to push: `setProject` has the last word.
    */
   push(files: ProjectFile[]): Promise<{ ok: boolean; message: string }> {
-    if (!this.ran) return Promise.resolve({ ok: false, message: "No game is running yet." });
-    const before = this.files;
+    this.#supersede("Newer code took this one's place.");
     this.files = files;
-    this.#send();
     return new Promise((done) => {
-      this.answered = (result) => {
-        this.answered = null;
-        if (!result.ok && this.files === files) this.files = before;
-        done(result);
-      };
+      this.answered = done;
+      this.#send();
     });
+  }
+
+  #supersede(message: string): void {
+    this.answered?.({ ok: false, message });
+    this.answered = null;
   }
 
   // Reset for a fresh iframe (a new project=inline load): drop the handshake
   // state until the next `functor-lang-project-waiting`.
   reset(): void {
-    this.answered?.({ ok: false, message: "The game was loaded again meanwhile." });
+    this.#supersede("The game was loaded again meanwhile.");
     clearTimeout(this.pushTimer);
     clearTimeout(this.errorTimer);
     this.waiting = false;
@@ -123,7 +124,6 @@ export class ProjectBridge {
 
   #send(): void {
     clearTimeout(this.pushTimer); // an early flush cancels the pending timer
-    this.answered?.({ ok: false, message: "Newer code took this one's place." });
     // An EMPTY set is rejected by the player as a malformed push, whose error
     // arrives as "live now, error in 4s" — so never send one; a bridge with
     // nothing to push simply waits for a real project.
@@ -168,6 +168,8 @@ export class ProjectBridge {
       // The boot push carries an id but a good boot sends no result — the
       // ready signal is the boot's "ok". Later edits get result messages.
       this.ran = true;
+      this.answered?.({ ok: true, message: "" });
+      this.answered = null;
       this.onLive();
     } else if (data.type === "functor-lang-set-source-result") {
       if (!this.waiting) return;
@@ -175,10 +177,10 @@ export class ProjectBridge {
       // already in flight; its reply supersedes this one.
       if (data.id !== undefined && data.id !== this.pushId) return;
       if (this.answered) {
-        // The old program still runs behind a refused one, and nothing in the
-        // editor is wrong: that error is only the pusher's.
+        // Refused, that error is only the pusher's: the editor hasn't that code.
         this.answered(data);
-        if (!data.ok) return this.onLive();
+        this.answered = null;
+        if (!data.ok && this.ran) return this.onLive();
       }
       this.#deliverResult(data.ok, data.message);
     }

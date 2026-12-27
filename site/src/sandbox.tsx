@@ -764,14 +764,19 @@ const bootMine = () => {
   sharing.checkAssets();
 };
 
+/** Let go of what runs, to boot the same files again. */
+const stopPanes = () => {
+  bridge.reset();
+  mp?.reset();
+  projectFiles();
+  runtimeTarget.projectChanged({ fresh: true });
+};
+
 /** Open the visitor's own game, or (on a reset) start it over with its files as they are. */
 const loadMine = (reset = false) => {
   loadToken += 1; // supersede any in-flight example fetch
   if (reset && isMine()) {
-    bridge.reset();
-    mp?.reset();
-    projectFiles();
-    runtimeTarget.projectChanged({ fresh: true });
+    stopPanes();
   } else {
     showMine();
   }
@@ -954,26 +959,25 @@ const sharing = createShareController({
   },
 });
 
-/** Put the agent's code in the editor. It runs already. */
+/** Put files that already run in the editor. */
 const showAgents = (files: ProjectFile[]) => {
-  programmaticEdit = true;
   for (const { path, source } of files) {
     if (!project.some((file) => file.path === path)) project.push({ path, source: "" });
     openFile(path);
-    programmaticEdit = true; // opening ended it
     const old = view.state.doc.toString();
     let from = 0;
     while (from < Math.min(old.length, source.length) && old[from] === source[from]) from++;
     let end = 0;
     const most = Math.min(old.length, source.length) - from;
     while (end < most && old.at(-1 - end) === source.at(-1 - end)) end++;
+    programmaticEdit = true;
     view.dispatch({
       changes: { from, to: old.length - end, insert: source.slice(from, source.length - end) },
       effects: EditorView.scrollIntoView(from, { y: "center" }),
       annotations: isolateHistory.of("full"), // one undo takes it out
     });
+    programmaticEdit = false;
   }
-  programmaticEdit = false;
   const now = projectFiles();
   publishFiles();
   mp?.push(now);
@@ -982,23 +986,41 @@ const showAgents = (files: ProjectFile[]) => {
   saveMine();
 };
 
+const runAgents = async (files: ProjectFile[], over: AbortSignal) => {
+  const theirs = project;
+  const before = projectFiles().map((file) => ({ ...file }));
+  const unchanged = () => JSON.stringify(projectFiles()) === JSON.stringify(before);
+  const result = await bridge.push(files);
+  if (project !== theirs) return { ok: false, message: "Another game was opened." };
+  if (result.ok && !over.aborted && unchanged()) {
+    showAgents(files.filter(({ path, source }) => source !== before.find((file) => file.path === path)?.source));
+    return result;
+  }
+  // The visitor's code goes on, also when their latest doesn't load.
+  if (!unchanged()) void bridge.push(before);
+  bridge.setProject(projectFiles());
+  return { ...result, ok: false };
+};
+
 // Behind `?agent` until a released `functor` has the `connect` command.
 const agent = pageParams.has("agent")
-  ? createAgentLink(
+  ? createAgentLink(() =>
       answerAgent({
         player: () => frame.contentWindow,
         files: () => projectFiles(),
         growable: isMine,
         pointer: () => boot.cursor === "visible",
-        run: (files) => bridge.push(files),
-        show: showAgents,
+        run: runAgents,
         problems: () => projectErrors(projectFiles()),
+        trouble() {
+          const { state, detail } = pill.getSnapshot();
+          return state === "error" ? (detail ?? "") : "";
+        },
         restart() {
-          bridge.reset();
-          mp?.reset();
+          stopPanes();
           setStatus("busy", "◌ loading…");
-          projectFiles();
           bootPanes();
+          return bridge.push(project);
         },
       })
     )

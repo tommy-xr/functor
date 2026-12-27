@@ -28,8 +28,16 @@ export interface AgentReply {
   base64?: string;
   type?: string;
 }
-/** `did` says in a few words what the agent just did, for the visitor. */
-export type Answer = (request: AgentRequest, did: (what: string) => void) => Promise<AgentReply>;
+/**
+ * Does what an agent asks. `did` says in a few words what it did, for the
+ * visitor. Once `over` (the agent was given up on, or let go) nothing more may
+ * change.
+ */
+export type Answer = (
+  request: AgentRequest,
+  did: (what: string) => void,
+  over: AbortSignal,
+) => Promise<AgentReply>;
 
 export interface AgentLink {
   state: Store<LinkState>;
@@ -43,6 +51,12 @@ export interface AgentLink {
 const ASK_MS = 1200;
 const RETRY_MS = 1000;
 const STUCK_MS = 8000;
+const ANSWER_MS = 20000; // the command waits 25 s
+
+const LATE: AgentReply = {
+  status: 504,
+  body: "The game did not finish this in time. Look at its state and its code before you go on.",
+};
 
 const permission = async (): Promise<string> => {
   try {
@@ -52,21 +66,31 @@ const permission = async (): Promise<string> => {
   }
 };
 
-/** Which port to use, and proof that the command was started from this line. */
+/**
+ * Which port to use, and a code. The page sends its first half and expects the
+ * second: the command was started from this line, and isn't some other program
+ * that has the port.
+ */
 const newPair = () => {
   const letters = Array.from(crypto.getRandomValues(new Uint8Array(20)), (byte) => (byte % 32).toString(32));
   return `${47000 + (crypto.getRandomValues(new Uint16Array(1))[0]! % 1000)}-${letters.join("")}`;
 };
 
-export const createAgentLink = (answer: Answer): AgentLink => {
+/** `newAnswer` makes what answers one connection: the next agent knows nothing of the last. */
+export const createAgentLink = (newAnswer: () => Answer): AgentLink => {
   const state = createStore<LinkState>({ is: "off" });
   let pair = "";
   let socket: WebSocket | null = null;
+  let connection = new AbortController();
 
   /** One connection, from dialling to its end. Resolves to how it ended, or null to dial again. */
   const dial = (mine: string) =>
     new Promise<LinkState | null>((over) => {
-      const [port, code] = mine.split("-");
+      const [port, code] = mine.split("-") as [string, string];
+      const half = code.length / 2;
+      const answer = newAnswer();
+      const here = (connection = new AbortController());
+      let last: Promise<unknown> = Promise.resolve();
       const say = (next: LinkState) => mine === pair && state.set(next);
       const ws = (socket = new WebSocket(`ws://127.0.0.1:${port}/tab`));
       let paired = false;
@@ -80,19 +104,28 @@ export const createAgentLink = (answer: Answer): AgentLink => {
           ws.close();
         }
       }, STUCK_MS);
-      ws.onopen = () => ws.send(JSON.stringify({ code }));
+      ws.onopen = () => ws.send(JSON.stringify({ code: code.slice(0, half) }));
       ws.onmessage = async ({ data }) => {
-        const message = JSON.parse(data) as { paired?: true } & AgentRequest & { id: number };
-        if (message.paired) {
+        const message = JSON.parse(data) as { paired?: string } & AgentRequest & { id: number };
+        if (!paired) {
+          if (message.paired !== code.slice(half)) return ws.close();
           paired = true;
           return say({ is: "open" });
         }
-        const reply = await answer(message, (did) => say({ is: "agent", did })).catch(
-          (error): AgentReply => ({ status: 500, body: String(error) }),
+        // One at a time, so that each sees what the one before it did.
+        const over = AbortSignal.any([here.signal, AbortSignal.timeout(ANSWER_MS)]);
+        const did = (did: string) => !over.aborted && say({ is: "agent", did });
+        const late = new Promise<AgentReply>((done) => over.addEventListener("abort", () => done(LATE)));
+        const turn = last.then(() =>
+          over.aborted
+            ? LATE
+            : answer(message, did, over).catch((error): AgentReply => ({ status: 500, body: String(error) })),
         );
+        const reply = await (last = Promise.race([turn, late]) as Promise<AgentReply>);
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id: message.id, ...reply }));
       };
       ws.onclose = async ({ code: reason }) => {
+        here.abort();
         clearTimeout(asking);
         clearTimeout(stuck);
         if (paired) return over({ is: "lost" });
@@ -116,6 +149,7 @@ export const createAgentLink = (answer: Answer): AgentLink => {
 
   const disconnect = () => {
     pair = "";
+    connection.abort(); // now: the socket can take a while to close
     socket?.close();
     state.set({ is: "off" });
   };
