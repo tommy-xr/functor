@@ -873,7 +873,7 @@ h3 {
 /* Lop */
 .crew {
   position: relative;
-  height: min(760px, 92vh);
+  height: min(760px, 92vh, 64vw);
   overflow: hidden;
   background: #0d0716;
 }
