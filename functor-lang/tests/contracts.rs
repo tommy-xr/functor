@@ -198,6 +198,13 @@ fn a_clause_after_the_arrow_or_on_a_value_says_where_it_goes() {
 }
 
 #[test]
+fn a_clause_may_use_a_generic_function_declared_later() {
+    let src = "let f = (x: float, s: string) requires ok(x) requires ok(s) => x
+let ok = (v) => [v] == [v]";
+    assert_eq!(diagnostics(src), Vec::<String>::new());
+}
+
+#[test]
 fn the_words_stay_ordinary_names() {
     let src = "type R = { requires: float, ensures: float }
 let requires = 1.0
