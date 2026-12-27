@@ -396,7 +396,7 @@ h3 {
 }
 #reset {
   padding: 4px 0;
-  font: 14px var(--sans);
+  font-family: var(--sans);
   color: var(--mute);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -1251,9 +1251,15 @@ footer a:hover {
     height: 36px;
   }
 }
-@media (max-width: 359px) {
+/* Room for a wide system font, too. */
+@media (max-width: 389px) {
   .code header {
     gap: 8px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 359px) {
+  .code header {
     font-size: 12px;
   }
 }
