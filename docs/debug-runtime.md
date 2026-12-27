@@ -838,6 +838,16 @@ ghosts are not hit, and under a detached camera terrain is hit even where it isn
 drawn (it is only drawn in the game camera's view). Terrain lost entirely in
 fog is hit too.
 
+`__state()` in the same page is the browser's `GET /state`, playing or paused:
+
+```js
+const { frame, tts, model_revision, errors, clock, model, error } = iframe.contentWindow.__state();
+```
+
+After a seek it is the moment on screen. `__scrub.seek(n)` counts from zero, so it shows
+`frame` `n + 1`. Keys sent with `__scrub.scheduleKeyInputs([{ frame, code, isDown }])` land on
+their step while paused too; `frame` 0 is the next one.
+
 ### `POST /surface` — a hidden session's size (protocol v62)
 
 A hidden session starts at 800×600. This gives it the shape of whatever shows

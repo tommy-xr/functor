@@ -365,6 +365,30 @@ pub fn functor_lang_pick_source(x: f32, y: f32, width: f32, height: f32) -> Stri
     .to_string()
 }
 
+/// The game's state as JSON, playing or paused: the parts of `GET /state` a page
+/// can use, or `{"error"}`. The page wraps it as `window.__state`.
+#[wasm_bindgen]
+pub fn functor_lang_state() -> String {
+    let game = GAME.with(|game| game.borrow().clone());
+    let state = match game.as_ref().map(|game| game.try_borrow()) {
+        None => serde_json::json!({ "error": "the game is not running yet" }),
+        // Only a call from inside a frame would find it borrowed.
+        Some(Err(_)) => serde_json::json!({ "error": "a frame is being drawn" }),
+        Some(Ok(game)) => {
+            let paused = functor_lang_game::functor_lang_scrub_paused();
+            serde_json::json!({
+                "frame": game.state_frame(),
+                "tts": game.current_scene_tts(),
+                "model_revision": game.model_revision(),
+                "errors": game.step_errors().map(|errors| errors.state()),
+                "clock": functor_runtime_common::protocol::clock_state(&**game, paused, None),
+                "model": game.state_json(),
+            })
+        }
+    };
+    state.to_string()
+}
+
 /// Does the live producer define any hook that shell input reaches only while
 /// the pointer is captured? Host pages use this at load and after source pushes
 /// to teach when an explicit `mouseCapture: false` disables captured hooks.
@@ -1758,12 +1782,13 @@ async fn run_async() -> Result<(), JsValue> {
                     .current_scene_frame()
                     .map_or(0, |frame| frame.saturating_add(1));
                 if functor_lang_game::queue_scheduled_input_at(next_scene_frame) {
+                    // A step of a paused game takes its keys too: they were meant for it.
                     functor_lang_game::drain_input(
                         &mut **game,
                         &mut input_snapshot,
                         &mut input_edges,
                         &mut unseen_keys,
-                        !suspended,
+                        !clock.is_fixed_time(),
                         recover_suppressed_releases(&clock),
                     );
                 }
