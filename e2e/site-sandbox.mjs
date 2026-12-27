@@ -598,6 +598,7 @@ const playerFrame = (page) => {
   await phone.locator("#log .say").tap();
   check("a phone shows the game, the line and Lop while Lop types",
     await seen("#box", ".written", "#visitor") && (await phone.locator("#log .typing").textContent()) === "Editing game.fun");
+  check("over the code it says Typing", (await phone.locator("#status").textContent()) === "Typing");
   await phone.locator("#log").getByRole("button", { name: "Keep it" }).waitFor({ timeout: 90000 });
   check("a phone shows the game, the change and its buttons", await seen("#box", ".written", "#log .says", "#code"));
   await phone.setViewportSize({ width: 844, height: 390 });
@@ -736,14 +737,24 @@ const playerFrame = (page) => {
   await toggle();
   await quiet.getByText("I couldn't change it").waitFor({ timeout: 30000 });
   check("a mistake made while paused stops the change", (await typedIn()).includes("let towers = \n"));
-  // Undo of what was there before leaves it, and says so.
-  await edit("let towers = ", "let towers = 13.0");
+  // Paused at the same point with nothing wrong, Lop goes on after play.
+  await edit("let towers = ", "let towers = 0.0");
   await quiet.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
   await quiet.locator("#log .say.spot").click();
-  check("Lop writes it after play", await focus("Keep it"));
+  await quiet.waitForSelector("#log .typing", { timeout: 30000 });
+  await toggle();
+  await quiet.getByText("Paused. Press play").waitFor({ timeout: 30000 });
+  await toggle();
+  check("Lop writes it after play", await focus("Keep it") && (await typedIn()).includes("let towers = 13.0"));
   await quiet.locator("#log").getByRole("button", { name: "Undo" }).click();
-  check("Undo leaves what was there before", await focus("Make it feel like the moon.") &&
-    (await quiet.locator("#log .theirs").last().textContent()).startsWith("It's as you had it.") && (await typedIn()).includes("let towers = 13.0"));
+  check("Undo takes it out", await focus("Make it feel like the moon.") && (await typedIn()).includes("let towers = 0.0"));
+  // Undo of what was there before leaves it, and says so.
+  await edit("let gravity = 9.8", "let gravity = 5.0");
+  await quiet.locator("#log .say.spot").click();
+  check("Lop finds it there already", await focus("Keep it"));
+  await quiet.locator("#log").getByRole("button", { name: "Undo" }).click();
+  check("Undo leaves what was there before", await focus("Put a city on the horizon.") &&
+    (await quiet.locator("#log .theirs").last().textContent()).startsWith("It's as you had it.") && (await typedIn()).includes("let gravity = 5.0"));
   await quiet.close();
   await gpu.close();
 }
