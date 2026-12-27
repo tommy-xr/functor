@@ -94,8 +94,8 @@ magnetometer; the Xreal Eye's 6DoF is not host-accessible).
     start on the page; sliding off cancels it); `scroll` is a wheel. There is no keyboard yet.
   - `zoom` is a browser's: the page is laid out again at another display
     density. `back`, `forward` and `reload` act once as they turn true.
-  - Until it paints, and on every other shell, the target's own
-    `withRenderTarget` pass shows.
+  - Until it has content to paint (a WebView is blank white before), and on
+    every other shell, the target's own `withRenderTarget` pass shows.
   - Plain `http://` works (the APK's manifest allows it), so a dev server on
     this machine does through a `reverse` port.
   - `adb logcat -s functor` has its paint rate and CPU cost every 5 s.

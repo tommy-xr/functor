@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use android_activity::AndroidApp;
@@ -27,6 +27,10 @@ const TEXTURE_EXTERNAL_OES: u32 = 0x8D65;
 const DENSITY_DPI: f32 = 240.0;
 /// A page no frame declares goes after this long.
 const KEPT: Duration = Duration::from_secs(5);
+/// Once a page has content, a paint or two may still be blank.
+const BLANK: Duration = Duration::from_millis(100);
+/// A page still without content after this long shows anyway.
+const PATIENCE: Duration = Duration::from_secs(5);
 /// Pages at most; more than this show their stand-ins.
 const MOST: usize = 3;
 
@@ -62,6 +66,10 @@ struct Page {
     painted: i64,
     /// Whether the target holds the newest frame.
     shown: bool,
+    /// When the main thread first saw the page have content: a WebView paints blank white before.
+    filled: Arc<OnceLock<Instant>>,
+    /// When it opened, or last resumed.
+    opened: Instant,
     declared: Instant,
 }
 
@@ -202,8 +210,17 @@ impl WebPages {
             page.declared = started;
             zoom(&self.app, page, dpi);
             steer(&self.app, page, [pass.back, pass.forward, pass.reload]);
-            point(&self.app, page, pass.pointer, pass.pressed, pass.scroll * elapsed.as_secs_f32());
+            // Nobody taps a page they can't see yet.
+            let at = pass.pointer.filter(|_| page.shown);
+            point(&self.app, page, at, pass.pressed, pass.scroll * elapsed.as_secs_f32());
+            if page.opened.elapsed() > PATIENCE {
+                page.filled.get_or_init(Instant::now);
+            }
+            if page.filled.get().is_none() {
+                look(&self.app, page);
+            }
             match latest(page) {
+                Ok(Some(_)) if page.filled.get().is_none_or(|at| at.elapsed() < BLANK) => {}
                 Ok(Some(transform)) => {
                     self.stats.painted += 1;
                     draw(&self.gl, self.program, self.vao, scene, pass, page.texture, &transform);
@@ -244,7 +261,8 @@ impl WebPages {
             return;
         }
         self.last = None;
-        for page in self.pages.values() {
+        for page in self.pages.values_mut() {
+            page.opened = Instant::now(); // time paused isn't time to load
             let view = page.view.clone();
             on_main(&self.app, "pause", move |env, _| {
                 if let Some(view) = view.lock().unwrap().as_ref() {
@@ -321,6 +339,8 @@ impl WebPages {
             keys: [true; 3], // one held as the page opens does nothing
             painted: 0,
             shown: false,
+            filled: Arc::default(),
+            opened: Instant::now(),
             declared: Instant::now(),
         })
     }
@@ -527,6 +547,18 @@ const NOTCH: f32 = 64.0;
 
 fn density(zoom: f32) -> i32 {
     (DENSITY_DPI * zoom).round().clamp(60.0, 1200.0) as i32
+}
+
+/// Whether the page has content yet.
+fn look(app: &AndroidApp, page: &Page) {
+    let filled = page.filled.clone();
+    on_view(app, page, "look", move |env, view| {
+        let high = env.call_method(&view.web, jni_str!("getContentHeight"), jni_sig!("()I"), &[])?.i()?;
+        if high > 0 {
+            filled.get_or_init(Instant::now);
+        }
+        Ok(())
+    });
 }
 
 /// The page laid out again at another density: a browser's zoom.
