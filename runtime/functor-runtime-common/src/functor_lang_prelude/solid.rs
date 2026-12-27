@@ -202,7 +202,7 @@ fn solid(solid: Solid) -> FunctorLangSolid {
     FunctorLangSolid(Arc::new(solid))
 }
 
-pub(super) fn vec3_value([x, y, z]: [f64; 3]) -> Value {
+pub(crate) fn vec3_value([x, y, z]: [f64; 3]) -> Value {
     Value::HostData(Rc::new(FunctorLangVec3((x as f32, y as f32, z as f32))))
 }
 
