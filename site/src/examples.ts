@@ -260,7 +260,7 @@ export const EXAMPLES: Example[] = [
     hint: "Sheds that are bigger inside",
     source: "examples/liminal/game.fun",
     keyNames: { Space: "Throw" },
-    siblings: ["furniture", "kit", "room", "shaft", "shed", "tunnel", "warehouse", "yard"].map((name) => ({
+    siblings: ["furniture", "gate", "kit", "room", "shaft", "shed", "tunnel", "warehouse", "yard"].map((name) => ({
       source: `examples/liminal/${name}.fun`,
       output: `examples/liminal/${name}.fun`,
     })),
