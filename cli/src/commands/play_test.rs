@@ -17,7 +17,7 @@ use crate::output::{emit, Event, Severity};
 const DRAW_WITHIN: Duration = Duration::from_secs(60);
 
 /// Play `games` games of the selected entry, or the one in the file `replay`;
-/// `Err` (exit 1) on a failure, after printing it, the input that causes it,
+/// `Err` (exit 1) on a failure, after printing it, the input and faults that cause it,
 /// how to replay it and, if new, its GIF. `flags` select the project again. With `gif`,
 /// only draw the replay's.
 pub fn execute(

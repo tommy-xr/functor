@@ -812,13 +812,23 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   gamepad, touch or XR input, or click `ui`/`webview` widgets.
 - `draw`, `ui`, `webview` and `soundScape` run every 10th step, so an error in
   one is found only if it lasts that long.
-- Nothing leaves the run: saves live in memory, HTTP requests fail, connections
-  never open, assets report loaded, and sounds finish after half a second.
+- Each HTTP request gets a random fault: a `Net.Failure`, or a `Net.Response`
+  with an error status (HTML body), a 200 with an empty body, or a 200 with a
+  garbled one, on the next step or up to 600 steps late, so answers can come out
+  of order. None is ever valid: cover that with an `expect`. The faults the
+  failure needs are listed after its input, by the order requests are sent:
+  ```text
+    faults:
+      the 1st HTTP request (GET https://…/level/2): answers 503, 90 steps late
+      every other HTTP request: fails
+  ```
+- Nothing leaves the run: saves live in memory, HTTP requests are never sent,
+  connections never open, assets report loaded, and sounds finish after half a second.
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.
-- The `replay` command plays that input again, without the expects: it exits
-  non-zero while the input still fails, and zero once it doesn't. Then run
+- The `replay` command plays that input and its faults again, without the expects: it exits
+  non-zero while the game still fails, and zero once it doesn't. Then run
   `test --play` again: other input may reach the same bug. The file is outside
   the project; copy it somewhere to keep it.
 - A new failure (not a `--replay`) is then drawn: the last two seconds up to it

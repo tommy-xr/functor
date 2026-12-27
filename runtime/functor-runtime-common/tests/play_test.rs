@@ -469,33 +469,32 @@ fn each_fault_reaches_the_game_as_a_host_would_answer() {
 
 /// A page per press of Right. An answer shows the page it is for.
 const PAGES: &str = r#"type Msg = | Got(page: float, r: Net.HttpResponse)
-let init = { page: 1.0, shown: 1.0, loading: false }
+let init = { page: 1.0, shown: 1.0, waiting: 0.0 }
 let input = (m, key, isDown) =>
   if isDown && key == Key.Right then
     let page = m.page + 1.0 in
-    ({ m with page: page, loading: true },
+    ({ m with page: page, waiting: m.waiting + 1.0 },
      Effect.httpGet($"https://example.invalid/scores?page={page}", (r) => Got(page, r)))
   else m
 let tick = (m, dt, tts) => m
 let update = (m, msg) => match msg with
-  | Got(page, r) => { m with shown: page, loading: false }
-let invariant = (m) => m.loading || m.shown == m.page"#;
+  | Got(page, r) => { m with shown: page, waiting: m.waiting - 1.0 }
+let invariant = (m) => m.waiting > 0.0 || m.shown == m.page"#;
 
 #[test]
 fn a_late_answer_over_a_newer_page_is_found() {
     let found = find(PAGES, 20).1.expect("found");
-    // The least it takes: two presses, and the first answer after the second.
+    // The least it takes: two presses, and the first's answer after the second's.
     assert!(found.acts.len() == 2 && found.acts.iter().all(|a| a.input == Input::Key(Key::Right)), "{:?}", found.acts);
-    let [Fault { request: 1, answer: Answer::Failure, late }] = found.faults[..] else { panic!("{:?}", found.faults) };
-    assert_eq!(
-        found.faults[0].describe(&found.failure.requests),
-        format!("the 1st HTTP request (GET https://example.invalid/scores?page=2): fails, {late} step{} late", if late == 1 { "" } else { "s" })
-    );
+    // Sent at steps 1 and 3, and answered at steps 5 and 4.
+    assert_eq!(found.faults, [Fault { request: 1, late: 3, answer: Answer::Failure }]);
+    assert_eq!(found.failure.step, 5);
+    assert_eq!(found.failure.requests, [2, 3].map(|n| format!("GET https://example.invalid/scores?page={n}")));
     // The same games every time.
     let again = find(PAGES, 20).1.expect("found again");
     assert_eq!((again.game, again.acts, again.faults), (found.game, found.acts, found.faults));
 
-    let fixed = PAGES.replace("Got(page, r) =>", "Got(page, r) => if page != m.page then m else");
+    let fixed = PAGES.replace("Got(page, r) =>", "Got(page, r) => if page != m.page then { m with waiting: m.waiting - 1.0 } else");
     assert!(find(&fixed, 20).1.is_none());
 }
 
@@ -559,4 +558,22 @@ fn a_replay_file_plays_its_faults() {
     let failed = |faults: &[Fault]| play(&game, kept.game, &kept.acts, faults, STEPS).expect("plays").map(|f| f.step);
     assert_eq!(failed(&kept.faults), Some(found.failure.step));
     assert_eq!(failed(&[]), None, "the fault is what does it");
+}
+
+#[test]
+fn faults_do_not_change_the_input_drawn() {
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let source = "let init = 0.0
+let input = (m, key, isDown) => if isDown && key == Key.Space then m + 1.0 else m
+let tick = (m, dt, tts) => m
+let invariant = (m) => m < 40.0";
+    let first = |source: &str| search(&load(source), 1).expect("plays").expect("fails");
+    let quiet = first(source);
+    // Drawing game 1's input differently would change what every run finds.
+    assert_eq!(quiet.failure.step, 1072);
+    let asks = source.replace("then m + 1.0", "then (m + 1.0, Effect.httpGet(\"https://example.invalid/\", Got))")
+        + "\ntype Msg = | Got(r: Net.HttpResponse)\nlet update = (m, msg) => m";
+    let asks = first(&asks);
+    assert_eq!((asks.failure.step, asks.acts), (quiet.failure.step, quiet.acts));
+    assert_eq!(asks.failure.requests.len(), 39);
 }
