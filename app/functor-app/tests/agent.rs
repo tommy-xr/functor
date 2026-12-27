@@ -576,18 +576,27 @@ fn a_hung_tool_server_is_killed_with_its_children() {
     let repo = tree();
     let home = tempfile::tempdir().unwrap();
     let (functor, _requests) = stub::with_body(home.path(), "sleep 60 &\nwait");
-    let fixture = slow_fixture(home.path(), 500);
+    // Listing processes can take 0.5 s on a loaded machine; the agent must outlive it.
+    let fixture = slow_fixture(home.path(), 2000);
     let mut app = task_command(repo.path(), home.path(), &functor, &fixture, "hi")
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    run_children(app.id());
-    let all = descendants(app.id());
-    assert!(
-        all.iter()
-            .any(|p| p.argv.first().is_some_and(|a| a == "sleep")),
-        "{all:?}"
-    );
+    // One listing with the agent and, in the server, `sleep`: the shell's fork
+    // shows as `/bin/sh` until it execs.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let all = loop {
+        let all = descendants(app.id());
+        let up = |name: &str| all.iter().any(|p| p.argv.iter().any(|a| a == name));
+        if up("--replay-events") && up("sleep") {
+            break all;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "run children never appeared: {all:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert!(app.wait().unwrap().success());
     assert_gone(&all.iter().collect::<Vec<_>>());
 }
