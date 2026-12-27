@@ -434,8 +434,8 @@ struct Progress {
 }
 
 /// Play `acts` and `faults` for up to `steps` steps on a fresh thread, whose
-/// thread-locals (the physics world, memo tables) start clean. The first failure, if any;
-/// `Err` if the program or its terrain doesn't load.
+/// thread-locals (the physics world, memo tables) start clean. The first
+/// failure, if any; `Err` if the program or its terrain doesn't load.
 pub fn play(game: &Game, seed: u64, acts: &[Act], faults: &[Fault], steps: u32) -> Result<Option<Failure>, String> {
     let progress = Mutex::default();
     let failed = on_own_thread(|| Player::new(game, seed)?.play(acts, faults, steps, &progress))?
