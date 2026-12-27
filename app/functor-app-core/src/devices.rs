@@ -387,6 +387,8 @@ pub enum LinkEvent {
         utterance: u64,
         text: String,
         context: Option<String>,
+        /// Where the controller aimed as it was said.
+        pointed: Option<crate::tasks::PointedAt>,
         timing: crate::voice_timing::VoiceTiming,
     },
     /// Connection `conn`'s request `utterance` before it has text.

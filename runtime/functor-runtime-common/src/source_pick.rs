@@ -1077,6 +1077,48 @@ fn pick_answer(frame: u64, source: serde_json::Value) -> Result<Pick, String> {
     })
 }
 
+/// Nearer than this to a controller, what it hits is the hand or tool drawn
+/// there (metres).
+const HELD: f64 = 0.35;
+
+/// What the user means by aiming a controller: a place, and the project's
+/// code that drew it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aimed {
+    pub position: [f32; 3],
+    pub code: Option<AimedCode>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AimedCode {
+    pub shape: String,
+    pub within: Option<String>,
+    pub file: String,
+    pub line: u32,
+}
+
+/// What a controller's `pick` is on, past what the hand holds; `None` for the
+/// sky.
+pub fn aimed(pick: &Pick) -> Option<Aimed> {
+    let source = pick.source.as_ref()?;
+    let behind = source["behind"].as_array().into_iter().flatten();
+    let hits = || std::iter::once(&source["hit"]).chain(behind.clone()).filter(|h| h.is_object());
+    let hit = hits().find(|h| h["distance"].as_f64().is_some_and(|d| d > HELD)).or_else(|| hits().next())?;
+    // Drawn by the engine's own code (`<prelude>/…`), it is the project's call
+    // into that.
+    let stack = hit["stack"].as_array().into_iter().flatten();
+    let site = std::iter::once(&hit["source"]).chain(stack).find_map(|site| {
+        let file = site["path"].as_str().filter(|path| !path.starts_with('<'))?;
+        Some(AimedCode {
+            shape: hit["shape"].as_str()?.to_string(),
+            within: site["in"].as_str().map(str::to_string),
+            file: file.to_string(),
+            line: site["line"].as_u64()? as u32,
+        })
+    });
+    Some(Aimed { position: Deserialize::deserialize(&hit["position"]).ok()?, code: site })
+}
+
 /// [`Pick::source`] for a point of the picture: `source` where the picture's
 /// own depth, `seen`, agrees with it. Something drawn in front that the replay
 /// can't test must not be passed off as the code behind it.

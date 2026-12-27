@@ -995,9 +995,10 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
             utterance,
             text,
             context,
+            pointed,
             timing,
         }) => (
-            heard(&mut state, conn, utterance, text, context, timing, &mut commands),
+            heard(&mut state, conn, utterance, text, context, pointed, timing, &mut commands),
             false,
         ),
         Event::Link(LinkEvent::Hearing {
@@ -2629,7 +2630,7 @@ impl Said {
         Said {
             text: u.text.clone(),
             spoken: Some(u.spoken.clone()),
-            points: Vec::new(),
+            points: u.points.clone(),
         }
     }
 
@@ -2990,9 +2991,14 @@ fn heard(
     utterance: u64,
     text: String,
     context: Option<String>,
+    mut pointed: Option<PointedAt>,
     timing: VoiceTiming,
     commands: &mut Vec<Command>,
 ) -> bool {
+    // Code in no file of the project opens nothing.
+    if let Some(at) = &mut pointed {
+        at.code.take_if(|c| !state.files.contains(&c.file));
+    }
     let Some(device) = state.devices.list.iter().find(|d| d.conn == Some(conn)) else {
         return false;
     };
@@ -3004,6 +3010,7 @@ fn heard(
             context,
             route: None,
         },
+        points: pointed.into_iter().collect(),
         text,
         by: By::Rule,
         title: None,
@@ -3228,7 +3235,7 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
     let Item::User {
         text,
         spoken: Some(spoken),
-        ..
+        points,
     } = task.transcript[open.item].clone()
     else {
         return reject(commands, "that message was not said aloud".to_string());
@@ -3295,6 +3302,7 @@ fn move_utterance(state: &mut AppState, id: u64, to: Destination, commands: &mut
             route: None,
             ..spoken
         },
+        points,
         by: By::You,
         title: None,
         timing: None,
@@ -8759,6 +8767,7 @@ pub(crate) mod tests {
             utterance,
             text: text.to_string(),
             context: Some("at frame 7".to_string()),
+            pointed: None,
             timing: VoiceTiming {
                 utterance,
                 start: 1_000,
@@ -9496,10 +9505,46 @@ pub(crate) mod tests {
             utterance: 3,
             text: "hi".to_string(),
             context: None,
+            pointed: None,
             timing: VoiceTiming::default(),
         });
         let (_, commands) = update(voice_ready(), stranger);
         assert!(stages(&commands).is_empty());
+    }
+
+    /// The spot aimed at goes to the agent with the words, wherever they are
+    /// moved, without code in no file of the project.
+    #[test]
+    fn a_spoken_request_carries_the_spot_aimed_at() {
+        let at = |file: &str| PointedAt {
+            position: [1.0, 0.0, 2.0],
+            normal: None,
+            frame: 7,
+            layer: None,
+            code: Some(crate::tasks::PointedCode { shape: "cube".into(), within: None, file: file.into(), line: 3 }),
+        };
+        let aimed = |at| {
+            let mut event = said("make this blue", 1);
+            if let Event::Link(LinkEvent::Utterance { pointed, .. }) = &mut event {
+                *pointed = Some(at);
+            }
+            event
+        };
+        let points = |s: &AppState, id| match task(s, id).transcript.last() {
+            Some(Item::User { points, .. }) => points.clone(),
+            other => panic!("{other:?}"),
+        };
+        let mut s = voice_ready();
+        s.files = vec!["game.fun".into()];
+        let (s, _) = update(s, nth_task(3, "make a ball"));
+        let (s, _) = update(s, agent(3, 0, started("sess-1")));
+        let (steered, commands) = update(s.clone(), aimed(at("game.fun")));
+        assert_eq!(points(&steered, 3), [at("game.fun")]);
+        let sent = &spec(&commands).message;
+        assert!(sent.contains("the cube drawn at game.fun:3, (1.000, 0.000, 2.000)"), "{sent}");
+        assert!(sent.ends_with("make this blue"), "{sent}");
+        let gone = update(s, aimed(at("other.fun"))).0;
+        assert_eq!(points(&gone, 3), [PointedAt { code: None, ..at("") }]);
     }
 
     /// A run that fails, is stopped, or ends ok without the game reloading

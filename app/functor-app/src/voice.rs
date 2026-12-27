@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use functor_app_core::tasks::{PointedAt, PointedCode};
 use functor_device_link::voice::{self, Capsule, Clip, Pose, Stage, Status, MAX_CLIP};
 
 /// A clip that stops arriving this long is dropped.
@@ -228,6 +229,19 @@ pub fn render(json: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
+/// The spot the capsule says the controller aimed at.
+pub fn pointed(json: &str) -> Option<PointedAt> {
+    let c = Capsule::from_json(json)?;
+    let spot = c.spot?;
+    Some(PointedAt {
+        position: spot.position,
+        normal: None,
+        frame: c.frame.unwrap_or_default(),
+        layer: None,
+        code: spot.code.map(|c| PointedCode { shape: c.shape, within: c.within, file: c.file, line: c.line }),
+    })
+}
+
 /// A capsule from a debug runtime's `GET /state`: its frame and game time,
 /// the tracked head and controller grips when it reports xr input, and the
 /// game's `pointing_at` (only a `/state` with the model reports it).
@@ -252,6 +266,7 @@ pub fn capsule_from_state(state: &serde_json::Value) -> Capsule {
         left: pose(&xr["left"]["grip"]),
         right: pose(&xr["right"]["grip"]),
         pointing_at: state["pointing_at"].as_str().map(str::to_string),
+        spot: None,
         asked: None,
     }
 }
@@ -429,6 +444,15 @@ mod tests {
             })) => (utterance, reason),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_spot_aimed_at_reads_as_a_point() {
+        let json = r#"{"frame":9,"spot":{"position":[1,0,2],"code":{"shape":"cube","within":"draw","file":"game.fun","line":3}}}"#;
+        let at = pointed(json).unwrap();
+        assert_eq!((at.position, at.frame), ([1.0, 0.0, 2.0], 9));
+        assert_eq!(at.code.unwrap().line, 3);
+        assert_eq!(pointed(r#"{"frame":9}"#), None);
     }
 
     #[test]

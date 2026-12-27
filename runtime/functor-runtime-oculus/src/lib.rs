@@ -45,7 +45,7 @@ use functor_runtime_common::runtime_settings::FoveationLevel;
 use functor_runtime_common::haptics::{Hand, HapticPulse};
 use functor_runtime_common::net::ws_host;
 use functor_runtime_common::sim_driver::{FrameRequest, SimDriver, SimSnapshot};
-use functor_runtime_common::source_pick::Pointer;
+use functor_runtime_common::source_pick::{self, Pointer};
 use functor_runtime_common::{
     rig_reference, Frame, FrameTime, GameClock, InputSnapshot, Key, SceneContext, TrackingPose,
     Viewport, XrControllerSnapshot, XrInputSnapshot,
@@ -2424,9 +2424,24 @@ pub fn android_main(app: AndroidApp) {
             let (frame, tts) = (debug.frame_count, clock.current_tts());
             // The frame and the game's target from one sim call: the model
             // `pointingAt` reads is the one `frame` names.
-            let capsule = |asked| {
-                let (state_frame, pointing_at) = sim.call(|g| (g.state_frame(), g.pointing_at()));
-                voice::capsule(state_frame.unwrap_or(frame), tts.into(), sample, pointing_at, asked)
+            let feed = scene_context.passthrough_composited();
+            let capsule = |asked: Option<u64>| {
+                // A request for the composer is typed on: it means no place.
+                let aim = sample
+                    .filter(|_| asked.is_none())
+                    .and_then(|xr| Pointer::from_hand(xr, Hand::Right, feed).ok());
+                let (state_frame, pointing_at, pick) = sim.call(move |g| {
+                    (g.state_frame(), g.pointing_at(), aim.map(|aim| g.pick_source(aim)))
+                });
+                let spot = match pick {
+                    Some(Ok(pick)) => source_pick::aimed(&pick),
+                    Some(Err(e)) => {
+                        log::warn!("voice: cannot tell what is pointed at: {e}");
+                        None
+                    }
+                    None => None,
+                };
+                voice::capsule(state_frame.unwrap_or(frame), tts.into(), sample, pointing_at, spot, asked)
             };
             // Not while the pairing panel hides the toast.
             let armed = client.paired() && pairing.is_none();

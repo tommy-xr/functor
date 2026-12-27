@@ -505,10 +505,33 @@ pub struct Capsule {
     /// What the user pointed at, by the game's name for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pointing_at: Option<String>,
+    /// Where the right controller aimed; `None` at the sky.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot: Option<Spot>,
     /// The desktop's ask ([`Listen::Start`]) this clip answers: its text
     /// goes to the desktop's composer, not to a request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asked: Option<u64>,
+}
+
+/// A place in the game's world, and the project's code that drew it.
+#[cfg(feature = "capsule")]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Spot {
+    pub position: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<SpotCode>,
+}
+
+/// `shape`, made by definition `within` at `line` (from 1) of `file`.
+#[cfg(feature = "capsule")]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SpotCode {
+    pub shape: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
+    pub file: String,
+    pub line: u32,
 }
 
 /// A tracked pose relative to the rig, as `/state`'s xr input reports one
@@ -524,11 +547,15 @@ pub struct Pose {
 #[cfg(feature = "capsule")]
 impl Capsule {
     /// Its JSON, within [`MAX_CAPSULE`]: `pointing_at` is cut to
-    /// [`MAX_POINTING_AT`].
+    /// [`MAX_POINTING_AT`], and code with a longer name is left out.
     pub fn to_json(&self) -> String {
         let mut capsule = self.clone();
         if let Some(p) = &mut capsule.pointing_at {
             *p = clip(p, MAX_POINTING_AT).to_string();
+        }
+        if let Some(spot) = &mut capsule.spot {
+            let fits = |s: &String| s.len() <= MAX_POINTING_AT;
+            spot.code.take_if(|c| !(fits(&c.shape) && fits(&c.file) && c.within.iter().all(fits)));
         }
         serde_json::to_string(&capsule).expect("a capsule serializes")
     }
@@ -805,6 +832,11 @@ mod tests {
         assert_eq!(Capsule::from_json(&capsule.to_json()), Some(capsule));
         let later = r#"{"frame": 5, "gaze": [1, 2, 3]}"#;
         assert_eq!(Capsule::from_json(later).unwrap().frame, Some(5));
+        let code = |file: &str| SpotCode { shape: "cube".into(), within: None, file: file.into(), line: 3 };
+        let spot = |code| Capsule { spot: Some(Spot { position: [1.0, 0.0, 2.0], code }), ..Capsule::default() };
+        let aimed = spot(Some(code("game.fun")));
+        assert_eq!(Capsule::from_json(&aimed.to_json()), Some(aimed));
+        assert_eq!(Capsule::from_json(&spot(Some(code(&"a".repeat(300)))).to_json()), Some(spot(None)));
         assert_eq!(Capsule::from_json(""), None);
         assert_eq!(Capsule::from_json("not json"), None);
         let long = Capsule {

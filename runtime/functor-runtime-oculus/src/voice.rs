@@ -23,12 +23,13 @@ use functor_device_link::client::Client;
 use functor_device_link::play::Player;
 use functor_device_link::talk::{Stopped, Talk};
 use functor_device_link::voice::{
-    Capsule, Listen, Pose, Speech, Stage, Status, LISTEN_CHANNEL, MAX_SECONDS, PLAYS,
+    Capsule, Listen, Pose, Speech, Spot, SpotCode, Stage, Status, LISTEN_CHANNEL, MAX_SECONDS, PLAYS,
     SPEECH_CHANNEL, STATUS_CHANNEL,
 };
 use functor_runtime_common::debug_protocol::{VoiceStage, VoiceToast};
 use functor_runtime_common::link_overlay::{self, Follow, Progress, PushToTalk, Toast};
 use functor_runtime_common::microphone::{Capture, MicEvent};
+use functor_runtime_common::source_pick::Aimed;
 use functor_runtime_common::{TrackingPose, XrInputSnapshot};
 use jni::objects::JObject;
 use jni::{jni_sig, jni_str, JValue};
@@ -550,13 +551,14 @@ fn refusal(stage: &VoiceStage) -> String {
 
 /// What the user was looking at as they started speaking: the frame (as
 /// `/state` numbers it), game time, head and grip poses (as
-/// `/state.input.xr` reports them), and the game's `pointingAt` answer;
-/// `asked`, the desktop's ask it answers.
+/// `/state.input.xr` reports them), the game's `pointingAt` answer and the
+/// `spot` aimed at; `asked`, the desktop's ask it answers.
 pub fn capsule(
     frame: u64,
     tts: f64,
     xr: Option<&XrInputSnapshot>,
     pointing_at: Option<String>,
+    spot: Option<Aimed>,
     asked: Option<u64>,
 ) -> String {
     let pose = |p: Option<TrackingPose>| {
@@ -572,6 +574,10 @@ pub fn capsule(
         left: pose(xr.and_then(|x| x.left.grip)),
         right: pose(xr.and_then(|x| x.right.grip)),
         pointing_at,
+        spot: spot.map(|spot| Spot {
+            position: spot.position,
+            code: spot.code.map(|c| SpotCode { shape: c.shape, within: c.within, file: c.file, line: c.line }),
+        }),
         asked,
     }
     .to_json()

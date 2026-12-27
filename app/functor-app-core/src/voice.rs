@@ -6,7 +6,7 @@
 use crate::devices::LinkCommand;
 use crate::route::By;
 use crate::state::{connected, headset_game, AppState, Command};
-use crate::tasks::{Item, Spoken};
+use crate::tasks::{Item, PointedAt, Spoken};
 
 /// After a run ends ok, how long the game has to reload with its edit
 /// (the push follows the save) before the headset is told it did not;
@@ -36,6 +36,8 @@ pub struct Utterance {
     pub utterance: u64,
     pub text: String,
     pub spoken: Spoken,
+    /// Where the controller aimed as it was said: one spot, or none.
+    pub points: Vec<PointedAt>,
     /// Who chose its place; the fixed rule until the router or the user does.
     pub by: By,
     /// The model router's title, for a new task.
