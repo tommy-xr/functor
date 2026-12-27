@@ -521,4 +521,19 @@ mod tests {
         );
         assert!(model.meshes.is_empty());
     }
+
+    /// A GLB cut short, one whose buffer has no binary chunk, and JSON that
+    /// names its binary chunk with none to have.
+    #[test]
+    fn a_glb_missing_parts_falls_back() {
+        use crate::model::test_glb::{glb, TestNode};
+        let whole = glb(&[TestNode::unnamed()], false);
+        assert_eq!(ModelPipeline.decode(&whole, false).meshes.len(), 1);
+        let json_end = 20 + u32::from_le_bytes(whole[12..16].try_into().unwrap()) as usize;
+        let mut no_bin = whole[..json_end].to_vec();
+        no_bin[8..12].copy_from_slice(&(json_end as u32).to_le_bytes());
+        for bytes in [&whole[..10], &whole[..whole.len() / 2], &no_bin, &whole[20..json_end]] {
+            assert!(ModelPipeline.decode(bytes, false).meshes.is_empty());
+        }
+    }
 }

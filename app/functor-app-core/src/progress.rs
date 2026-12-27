@@ -333,9 +333,12 @@ pub(crate) fn refresh(state: &mut AppState) {
         }
     }
     requests.retain(|r| r.outcome.is_none() || clock.saturating_sub(r.ended_clock) < KEPT_MS);
-    // Over the cap, the oldest ended go first.
+    // Over the cap, the oldest ended go first, then those already in a task: one
+    // still being said is what remembers the project it is about.
     while requests.len() > MAX {
-        let oldest = requests.iter().position(|r| r.outcome.is_some()).unwrap_or(0);
+        let oldest = (requests.iter().position(|r| r.outcome.is_some()))
+            .or_else(|| requests.iter().position(|r| r.task.is_some()))
+            .unwrap_or(0);
         requests.remove(oldest);
     }
     state.requests = requests;

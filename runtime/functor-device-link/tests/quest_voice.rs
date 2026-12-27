@@ -322,7 +322,9 @@ fn received_utterance(stub: &stub::Stub) -> (u64, Vec<i16>) {
     let parsed = Capsule::from_json(capsule).expect("a capsule");
     assert!(parsed.frame.is_some() && parsed.tts.is_some(), "{capsule}");
     let spot = parsed.spot.expect("the floor it aims at");
-    assert!(spot.position[1].abs() < 0.05 && spot.position[2] < 0.0, "{capsule}");
+    // 1.3 m down at 35 degrees, from the hand `talk` holds out.
+    let off = [0.2, 0.0, -2.16].iter().zip(spot.position).map(|(want, got): (&f32, f32)| (want - got).abs());
+    assert!(off.fold(0.0, f32::max) < 0.05, "{capsule}");
     assert!(spot.code.is_some_and(|c| c.within.as_deref() == Some("floor") && c.file == "game.fun"), "{capsule}");
     assert_eq!(clips.last(), Some(&Clip::End { utterance }));
     let mut pcm = Vec::new();

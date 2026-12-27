@@ -202,7 +202,8 @@ but not linked, holding shows "Not connected to a desktop".
 - **Point and talk:** what the right controller aims at as the hold starts is
   what "this" or "here" means. A ring marks it while the toast listens, and
   the agent is told its world position and the `.fun` code that drew it
-  (`source_pick::aimed`; `draw` runs once more, at the press only). A hand or
+  (`source_pick::aimed`; `draw` runs once more and the
+  scene's models are read again, at the press only). A hand or
   tool within 35 cm of the controller is looked past; the sky means no place,
   and what an unreadable model might hide has no code named.
 - Each clip carries a capsule: the frame, game time, head and grip poses,

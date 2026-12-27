@@ -628,6 +628,11 @@ mod tests {
 (0.000, 0.000, -1.000), right hand at (0.200, 1.100, -0.300), pointing at \"crate\""
             )
         );
+        // With a spot in the world: the poses are not, and it is what is aimed at.
+        let spot = json.replacen('{', r#"{"spot":{"position":[1,0,-2]},"#, 1);
+        let said = render(&spot).unwrap();
+        assert!(said.contains("right hand at (0.200, 1.100, -0.300) (tracking space)"), "{said}");
+        assert!(said.ends_with("the game says \"crate\" is pointed at"), "{said}");
         assert_eq!(render(""), None);
         assert_eq!(render("{}"), None);
     }

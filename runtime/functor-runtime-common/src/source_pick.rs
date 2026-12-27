@@ -1276,16 +1276,15 @@ pub fn pick_json(
     };
     let mut hits = hits.iter().rev();
     let first = hits.next();
-    // A drawn hand can be many parts: they don't count toward what it covers.
-    let held = |hit: &Hit| matches!(pointer, Pointer::Controller { .. }) && hit.distance <= HELD;
-    let mut covered = 0;
-    let behind = hits.take_while(|hit| {
-        covered += !held(hit) as usize;
-        covered <= 4
-    });
+    let mut behind: Vec<_> = hits.by_ref().take(4).collect();
+    // A drawn hand can be many parts: then the first thing past it as well.
+    let held = |hit: &Hit| hit.distance <= HELD;
+    if matches!(pointer, Pointer::Controller { .. }) && first.into_iter().chain(behind.iter().copied()).all(held) {
+        behind.extend(hits.find(|hit| !held(hit)));
+    }
     json!({
         "hit": first.map(|hit| names.hit(hit)),
-        "behind": behind.map(|hit| names.hit(hit)).collect::<Vec<_>>(),
+        "behind": behind.iter().map(|hit| names.hit(hit)).collect::<Vec<_>>(),
         "skipped": walk.skipped,
     })
 }

@@ -9563,6 +9563,11 @@ pub(crate) mod tests {
         let hearing = Event::Link(LinkEvent::Hearing { conn: 0, utterance: 1, stage: HearingStage::Arriving });
         let (mut switched, _) = update(s, hearing);
         switched.active = Some("examples/b".into());
+        // However many requests are at work meanwhile.
+        let mut working = switched.requests[0].clone();
+        (working.utterance, working.task) = (None, Some(3));
+        switched.requests.extend(vec![working; 8]);
+        let (switched, _) = update(switched, Event::Link(LinkEvent::Tick));
         let (_, commands) = update(switched, aimed(at("game.fun")));
         assert_eq!(stages(&commands), [(1, Stage::Failed("the game on the headset changed".into()))]);
     }

@@ -810,7 +810,8 @@ curl -s -X POST $H/pick -d '{"hand":"right"}'
 It runs `draw` once more, decodes the scene's model files again and casts the
 controller's ray through them. No new frame shows meanwhile: large models can freeze the
 picture for a moment. `distance` is from the controller. A hand or tool the game draws
-there can be the hit; the target is then in `behind`, which keeps the nearest four.
+there can be the hit; the target is then in `behind`, which keeps the nearest four, and
+the first thing over 35 cm away if none of those is.
 `skipped` names what could not be tested and might be in front. It hits translucent
 surfaces too. 2D layers are flat on the screen, so a controller never hits them. Pause first for an exact match, as above. `400` for a hand that isn't
 tracked, before the first frame after a load, reload, reset, seek or rewind, and with no
