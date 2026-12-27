@@ -317,9 +317,10 @@ pub fn head_locked_transform(fov: [f32; 4], eye_in_head: TrackingPose, look: &Re
 /// overlays drawn over the game: `fov` is the eye's `[left, right, down, up]`
 /// in radians, `eye_in_head` its pose relative to the head centre.
 pub fn head_to_clip(fov: [f32; 4], eye_in_head: TrackingPose) -> Matrix4<f32> {
-    // Its own near plane: the game camera's may sit beyond an overlay.
+    // Its own planes: the game camera's near may sit beyond an overlay, and a
+    // mark on something in the game may be far off.
     let [left, right, down, up] = fov;
-    let projection = crate::Camera { near: 0.05, far: 10.0, ..Default::default() }
+    let projection = crate::Camera { near: 0.05, far: 10_000.0, ..Default::default() }
         .projection_matrix_from_fov_angles(left, right, down, up);
     let [x, y, z, w] = eye_in_head.orientation;
     let eye = Matrix4::from_translation(eye_in_head.position.into()) * Matrix4::from(Quaternion::new(w, x, y, z));

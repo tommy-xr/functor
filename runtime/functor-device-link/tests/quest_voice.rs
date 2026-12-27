@@ -6,7 +6,7 @@
 //! pass records a test tone (`debug.functor.voice_tone`), so the stub can
 //! check the audio, and records again when the stub asks as a desktop's
 //! composer does (D50); a second records the real microphone (room sound),
-//! checked for shape only; a third revokes `RECORD_AUDIO` and walks the
+//! checked for shape only; both name the spot on the floor they aim at; a third revokes `RECORD_AUDIO` and walks the
 //! permission prompt. The stub sends statuses the toast must show, then
 //! spoken replies the headset must play, and stop. The headset's pairing
 //! file, properties and permission are put back afterwards; stills land in
@@ -290,6 +290,9 @@ fn received_utterance(stub: &stub::Stub) -> (u64, Vec<i16>) {
     let utterance = *utterance;
     let parsed = Capsule::from_json(capsule).expect("a capsule");
     assert!(parsed.frame.is_some() && parsed.tts.is_some(), "{capsule}");
+    let spot = parsed.spot.expect("the floor it aims at");
+    assert!(spot.position[1].abs() < 0.05 && spot.position[2] < 0.0, "{capsule}");
+    assert!(spot.code.is_some_and(|c| c.within.as_deref() == Some("floor")), "{capsule}");
     assert_eq!(clips.last(), Some(&Clip::End { utterance }));
     let mut pcm = Vec::new();
     for (seq, clip) in clips[1..clips.len() - 1].iter().enumerate() {
@@ -312,7 +315,9 @@ fn received_utterance(stub: &stub::Stub) -> (u64, Vec<i16>) {
 /// seconds); how long it was held.
 fn talk(quest: &Quest, name: &str, loud: bool) -> Duration {
     let held = Instant::now();
-    quest.hold(json!({"thumbstick_pressed": true}));
+    // Down at the boot scene's floor, a little ahead.
+    let aim = json!({"position": [0.2, -0.3, -0.3], "orientation": [-0.3007, 0.0, 0.0, 0.9537]});
+    quest.hold(json!({"thumbstick_pressed": true, "aim": aim}));
     let listening = until("listening", || {
         let voice = quest.voice();
         assert_ne!(voice["stage"], "not_sent", "{voice}");

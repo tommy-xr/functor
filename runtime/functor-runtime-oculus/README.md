@@ -199,6 +199,11 @@ but not linked, holding shows "Not connected to a desktop".
   and opens the microphone when the composer asks, with the same toast. The
   words go to the desktop's draft, not to a request. Holding to talk, or
   taking the headset off, drops the composer's recording.
+- **Point and talk:** what the right controller aims at as the hold starts is
+  what "this" or "here" means. A ring marks it while the toast listens, and
+  the agent is told its world position and the `.fun` code that drew it
+  (`source_pick::aimed`; `draw` runs once more, at the press only). A hand or
+  tool within 35 cm of the controller is looked past; the sky means no place.
 - Each clip carries a capsule: the frame, game time, head and grip poses,
   and, when the game defines `pointingAt(model) => Option.t<string>`, its
   answer (`"panel:tasks"`, cut to 256 bytes), read from the same sim call as
