@@ -40,7 +40,7 @@ export class ProjectBridge {
   // Correlates results with pushes: each push gets a fresh id, the runtime
   // echoes it, and a result for anything but the LATEST push is stale.
   private pushId = 0;
-  private bootId = 0; // the push that booted the current document
+  private boot = { id: 0, files: [] as ProjectFile[] }; // the push that booted the current document
   private sent: ProjectFile[] = []; // the latest push, as it was then
   /** What runs, as far as the player has said. */
   loaded: ProjectFile[] | null = null;
@@ -141,11 +141,9 @@ export class ProjectBridge {
     // being swapped. Every later push is a real hot-swap.
     this.pushId += 1;
     if (this.booted) this.onReloading();
-    else {
-      this.booted = true;
-      this.bootId = this.pushId;
-    }
     this.sent = this.files.map((file) => ({ ...file }));
+    if (!this.booted) this.boot = { id: this.pushId, files: this.sent };
+    this.booted = true;
     const message: SetProject = {
       type: "functor-lang-set-project",
       files: this.files,
@@ -178,9 +176,9 @@ export class ProjectBridge {
       // The boot push carries an id but a good boot sends no result — the
       // ready signal is the boot's "ok". Later edits get result messages.
       this.ran = true;
+      this.loaded = this.boot.files;
       // A push since then has a result of its own to come.
-      if (this.pushId === this.bootId) {
-        this.loaded = this.sent;
+      if (this.pushId === this.boot.id) {
         this.answered?.({ ok: true, message: "" });
         this.answered = null;
       }

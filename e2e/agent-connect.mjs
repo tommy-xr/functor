@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { BIN, Rpc } from "./mcp-rpc.mjs";
-import { startSite } from "./site-harness.mjs";
+import { pick, startSite } from "./site-harness.mjs";
 
 const SITE = "https://functor.games";
 const SHOTS = process.env.SHOTS; // a directory for pictures of the panel
@@ -231,15 +231,43 @@ await page.waitForTimeout(1000);
 check(await turns(PINK), "and what ran last runs on", String(await middle()));
 await page.evaluate((source) => window.__sandbox.setSource(source), pink);
 await live(page);
-// A write while the game is still loading waits to hear about itself.
-for (const wait of [0, 150, 400]) {
-  await page.click("#reset");
-  await page.waitForTimeout(wait);
-  await read("game.fun");
-  const early = await ask("POST", "/files/game.fun", "let oops = (");
-  check(early.status === 400 && (await editor()) === pink, `${wait} ms into a load, code that doesn't load is refused`, early.text);
-  await live(page);
-}
+// The player says that it is ready, then how a later push went. A write sent
+// while the game loads must wait for the second.
+const said = (count) => comes(page, (count) => window.__held.length >= count, count);
+await hold();
+await page.click("#reset");
+await said(1);
+await read("game.fun");
+writing = ask("POST", "/files/game.fun", "let oops = (");
+await said(2);
+await release();
+written = await writing;
+check(written.status === 400 && (await editor()) === pink, "during a load, code that doesn't load is refused", written.text);
+await live(page);
+// And what loaded is known, though the visitor typed before it had.
+await hold();
+await page.click("#reset");
+await said(1);
+await type("game.fun", "let half = (");
+await said(2);
+await release();
+await read("game.fun");
+await hold();
+writing = ask("POST", "/files/game.fun", GAME);
+await held();
+await type("game.fun", "let more = (");
+await release();
+check((await writing).status === 409 && (await turns(PINK)), "what loaded runs on under broken code", String(await middle()));
+await page.evaluate((source) => window.__sandbox.setSource(source), pink);
+await live(page);
+// Another game is read before it is added to.
+await pick(page, "counter");
+await live(page);
+await read("game.fun");
+await pick(page, "my-game");
+await live(page);
+check((await ask("POST", "/files/extra.fun", "let extra = 1.0")).status === 409, "a game the agent hasn't read takes no new file");
+check((await paths()) === "game.fun palette.fun paint.fun", "and has none", await paths());
 // A file the visitor deleted stays deleted.
 const all = JSON.parse((await ask("GET", "/project")).text);
 page.once("dialog", (ask) => ask.accept());

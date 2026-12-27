@@ -107,6 +107,7 @@ export const answerAgent = (game: AgentGame): Answer => {
   ): Promise<AgentReply> => {
     const files = game.files().map((file) => ({ ...file }));
     const changed: ProjectFile[] = [];
+    if (!seen.size) return refuse(409, "Read the code first, then change it."); // also after another game opened
     for (const [name, text] of sent) {
       const source = text.replace(/\r\n?/g, "\n"); // as the editor keeps it
       const file = files.find(({ path }) => fileName(path) === name);
