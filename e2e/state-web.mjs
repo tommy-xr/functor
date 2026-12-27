@@ -80,9 +80,14 @@ try {
   const broken = await state();
   expect(broken.clock.paused_by === "invariant" && broken.model.presses === 2, `a broken invariant says it paused (${JSON.stringify(broken)})`);
 
+  // Before the first frame: none ever comes.
+  await page.addInitScript(() => (window.requestAnimationFrame = () => 0));
   await page.goto(`${BASE}/player.html?game=state-test.fun&fixed-time=2`);
-  const pinned = await page.waitForFunction(() => window.__state?.().tts === 2).then(() => true, () => false);
-  expect(pinned, "a pinned time is the state's");
+  const pinned = await page.waitForFunction(() => {
+    const state = window.__state?.();
+    return state && !state.error && state;
+  }, null, { polling: 1 });
+  expect((await pinned.jsonValue()).tts === 2, "a pinned time is the state's before the first frame");
 } finally {
   await browser.close();
   server.kill();

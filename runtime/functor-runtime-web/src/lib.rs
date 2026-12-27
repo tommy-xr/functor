@@ -1335,6 +1335,9 @@ async fn run_async() -> Result<(), JsValue> {
     // Share the producer with the `functor_lang_set_source` export (docs/functor-lang.md D4):
     // the frame loop below and the editor push path borrow the same instance.
     let game = Rc::new(RefCell::new(game));
+    // A pinned time holds before the first frame too.
+    let clock = GameClock::new(fixed_time_from_url());
+    SHOWN_CLOCK.set((clock.is_paused(), clock.paused_by(), clock.current_tts()));
     GAME.with(|g| *g.borrow_mut() = Some(game.clone()));
 
     // Load game
