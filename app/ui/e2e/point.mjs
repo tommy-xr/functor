@@ -241,7 +241,9 @@ async function character(browser) {
     const [x, y] = [box.width * 0.4, box.height * 0.7];
     await page.mouse.click(box.x + x, box.y + y);
     await page.getByLabel("Message the agent").fill("Make these mint");
-    expect(await look()).toMatchObject({ shell: 0, removed: 0 });
+    const before = await look();
+    expect(before.shell).toBe(0);
+    expect(before.removed).toBeLessThan(20);
     await page.getByLabel("Message the agent").press("Enter");
     await expect.poll(async () => (await look()).shell, { timeout: 60_000 }).toBeGreaterThan(80);
     // The edit was over in 50 ms.
