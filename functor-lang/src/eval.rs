@@ -74,7 +74,8 @@ const MAX_EVAL_DEPTH: usize = 256;
 /// through `List.map`/`fold`/`Loop.until`/… is bounded like direct recursion.
 const BUILTIN_DEPTH: usize = 2;
 
-/// How much of each value a broken contract prints.
+/// How much of each value a broken contract, or a condition that is no bool,
+/// prints.
 const CONTRACT_VALUE_BYTES: usize = 200;
 
 /// Calls between polls of a job's stop flag ([`Session::load_cancellable`]).
@@ -1675,8 +1676,9 @@ combinations — draw from a Gen.t for the larger domains instead"
             Value::Bool(held) => Ok((held, None)),
             other => Err(RunError {
                 message: format!(
-                    "`{what}` must evaluate to a bool, got {other} — write a comparison \
-(`actual == expected`)"
+                    "`{what}` must evaluate to a bool, got {} — write a comparison \
+(`actual == expected`)",
+                    bounded_display(&other, CONTRACT_VALUE_BYTES)
                 ),
                 span: body.span,
             }),

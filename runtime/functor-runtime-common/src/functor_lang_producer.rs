@@ -651,7 +651,7 @@ its launch config)"
     }
 
     /// Re-evaluate `settings(model)` (the shell applies it on change). A
-    /// failure keeps the last good value and reports once.
+    /// failure keeps the last good value and logs, rate-limited.
     pub fn evaluate(
         &mut self,
         session: &Session,
@@ -685,9 +685,9 @@ its launch config)"
                 ),
             },
             Err(err) => {
-                reporter.record_error(names.settings, &err);
-                let message = reporter.render_frame_error(names.settings, &err);
-                reporter.log_gated("settings", &message);
+                let at = reporter.record_error(names.settings, &err);
+                let (key, line) = gated_error(names.settings, &at, &err.message);
+                reporter.log_gated(&key, &line);
             }
         }
     }
@@ -1373,11 +1373,9 @@ impl Reporter {
         line
     }
 
-    /// Log an error through the rate-limiting gate, which knows it by its
-    /// place: the message can name values that change each frame.
+    /// Log an error through the rate-limiting gate.
     fn log_error(&mut self, stage: &str, at: &str, message: &str) {
-        let line = frame_error_line(stage, at, message);
-        let key = if at.is_empty() { line.clone() } else { frame_error_line(stage, at, "") };
+        let (key, line) = gated_error(stage, at, message);
         self.log_gated(&key, &line);
         self.last_error = Some(line);
     }
@@ -1416,6 +1414,14 @@ impl Reporter {
 /// `[functor-lang] {stage} error at path:line:col: message`.
 fn frame_error_line(stage: &str, at: &str, message: &str) -> String {
     format!("[functor-lang] {stage} error at {at}: {message}")
+}
+
+/// An error's log line and, first, the key the gate knows it by: its place,
+/// since the message can name values that change each frame.
+fn gated_error(stage: &str, at: &str, message: &str) -> (String, String) {
+    let line = frame_error_line(stage, at, message);
+    let key = if at.is_empty() { line.clone() } else { frame_error_line(stage, at, "") };
+    (key, line)
 }
 
 /// A transient bundle of `&mut` borrows of a producer's per-frame state. The
@@ -2736,7 +2742,7 @@ to receive their messages; dropping them",
     /// A hook that ERRORS (or returns something that is not a `Physics.scene`)
     /// DEGRADES rather than wedging the game: the world keeps the previous
     /// frame's declaration and keeps stepping, and the teaching error is
-    /// surfaced once — the same discipline as hot-reload's broken edit, which
+    /// logged, rate-limited — the same discipline as hot-reload's broken edit, which
     /// keeps the old program running. Wedging is the alternative this replaces:
     /// zero steps means the declaration is never reconciled, so every later
     /// read raises too, forever.
@@ -2755,16 +2761,15 @@ to receive their messages; dropping them",
             return self.absorb_advance(advanced);
         }
         // Degraded: keep the previous frame's declaration and keep stepping.
-        // Gated by the hook, not the message, which can name values that change
-        // each frame. `report_once` is a single slot, and the command warnings
-        // a broken hook provokes would alternate with this.
+        // Not through `report_once`, a single slot: the command warnings a
+        // broken hook provokes would alternate with this every frame.
+        let (key, problem) = problem.expect("a frame that did not advance has a problem to report");
         self.reporter.log_gated(
-            "physics-hook",
+            &key,
             &format!(
-                "{} — keeping the previous frame's declared world and stepping it. \
+                "{problem} — keeping the previous frame's declared world and stepping it. \
 The `physics` hook is a pure DECLARATION; physics reads inside it answer with the \
-LAST stepped world, so a read of a tag this hook has never declared still raises.",
-                problem.expect("a frame that did not advance has a problem to report")
+LAST stepped world, so a read of a tag this hook has never declared still raises."
             ),
         );
         let advanced = self.physics_rt.advance_undeclared(dts);
@@ -2773,14 +2778,14 @@ LAST stepped world, so a read of a tag this hook has never declared still raises
 
     /// Evaluate the `physics` hook on the current model and hand its declared
     /// scene to `f`. Returns `None` when the hook produced one, or the rendered
-    /// problem (a raised error, or a return value that is not a
+    /// problem behind its log key (a raised error, or a return value that is not a
     /// `Physics.scene`) when it did not — the CALLER decides how to report it,
     /// so the live frame and the cold-start prime can differ without the
     /// teaching text drifting apart.
     fn with_physics_scene(
         &mut self,
         f: impl FnOnce(&mut Self, &physics::PhysicsScene),
-    ) -> Option<String> {
+    ) -> Option<(String, String)> {
         let args = vec![self.model.clone()];
         match self
             .session
@@ -2791,14 +2796,17 @@ LAST stepped world, so a read of a tag this hook has never declared still raises
                     f(self, scene);
                     None
                 }
-                None => Some(format!(
-                    "[functor-lang] physics must return Physics.scene(gravity, [body, …]), got {}",
-                    value.kind_name()
-                )),
+                None => {
+                    let problem = format!(
+                        "[functor-lang] physics must return Physics.scene(gravity, [body, …]), got {}",
+                        value.kind_name()
+                    );
+                    Some((problem.clone(), problem))
+                }
             },
             Err(err) => {
-                self.reporter.record_error(self.names.physics, &err);
-                Some(self.reporter.render_frame_error(self.names.physics, &err))
+                let at = self.reporter.record_error(self.names.physics, &err);
+                Some(gated_error(self.names.physics, &at, &err.message))
             }
         }
     }
@@ -6470,6 +6478,26 @@ let ui = (model) =>
             let errors = h.reporter.errors().state();
             assert_eq!((errors.last.len(), errors.last[0].count), (1, 5), "{hook}: {errors:?}");
         }
+    }
+
+    /// Two broken clauses in one hook are two errors, though they alternate.
+    #[test]
+    fn a_physics_hook_failing_in_two_places_logs_both() {
+        let mut h = PhysicsHarness::new(
+            "let a = (x: float): float requires x < 0.0 => x\n\
+             let b = (x: float): float requires x < 0.0 => x\n\
+             let init = { n: 0.0, odd: false }\n\
+             let tick = (m, dt, tts) => { n: m.n + 1.0, odd: m.odd == false }\n\
+             let physics = (m) => let ignored = if m.odd then a(m.n) else b(m.n) in\n\
+             \x20 Physics.scene(Vec3.make(0.0, 0.0, 0.0), [])\n\
+             let draw = (m, tts) => m\n",
+        );
+        for _ in 0..6 {
+            h.frame();
+        }
+        let reports = PhysicsHarness::reports();
+        assert_eq!(reports.len(), 2, "{reports:?}");
+        assert!(reports[0].contains("contract of `a`") && reports[1].contains("contract of `b`"), "{reports:?}");
     }
 
     /// A hook that starts erroring must not wedge the world: the previous

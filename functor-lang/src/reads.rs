@@ -489,6 +489,22 @@ impl<'m> Walker<'_, 'm> {
                 }
             }
         }
+        // The same through a local (`let api = { … } in api.has(p)`, or an
+        // `ensures`'s `result.has(p)`): what it was bound to.
+        if let ExprKind::FieldAccess { object, field } = &expr.kind {
+            if let ExprKind::Local { binding, .. } = &object.kind {
+                let Some(value) = self.lets.get(&binding.0).copied() else { return };
+                match &value.kind {
+                    ExprKind::Record(fields) => {
+                        if let Some(field) = fields.iter().find(|f| &f.name == field) {
+                            self.now(&field.value, true);
+                        }
+                    }
+                    _ => self.held_root(value, span),
+                }
+                return;
+            }
+        }
         let mut called = false;
         loop {
             match &expr.kind {

@@ -1930,8 +1930,8 @@ and an `else` branch)",
             if self.contract_at != Some(start) {
                 return Err(ParseError {
                     message: format!(
-                        "`{}` belongs on a top-level `let` function — name this function with a \
-top-level `let` to give it a contract",
+                        "`{}` belongs on a top-level `let` function, before its `=>` — to give a nested \
+function a contract, name it with a top-level `let`",
                         kind.word()
                     ),
                     span: self.peek().span,

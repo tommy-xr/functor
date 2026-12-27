@@ -420,19 +420,24 @@ fn a_built_value_holds_only_its_results_code() {
     );
 }
 
-/// Code that only runs while a value is built, or that a value holds but no
-/// one calls, isn't charged where the value is used.
 #[test]
 fn an_ensures_that_calls_its_result_runs_the_returned_code() {
     let errors = phase(
-        "let probe = () ensures result() => () => File.exists(\"map.txt\")\n\
+        "type Api = { has: (string) => bool, size: (string) => float }\n\
+         let probe = () ensures result() => () => File.exists(\"map.txt\")\n\
          let kept = () ensures true => () => File.exists(\"map.txt\")\n\
-         let tick = (m, dt, tts) => let ignored = probe() in let unused = kept() in m\n",
+         let api = (): Api ensures result.has(\"a\") => { has: (p) => File.exists(p), size: (p) => 0.0 }\n\
+         let calm = (): Api ensures result.size(\"a\") == 0.0 => { has: (p) => File.exists(p), size: (p) => 0.0 }\n\
+         let tick = (m, dt, tts) => let a = probe() in let b = kept() in m\n\
+         let draw = (m, tts) => let a = api() in let b = calm() in m\n",
     );
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("tick → probe → File.exists"), "{errors:?}");
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("tick → probe → File.exists")), "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("draw → api → File.exists")), "{errors:?}");
 }
 
+/// Code that only runs while a value is built, or that a value holds but no
+/// one calls, isn't charged where the value is used.
 #[test]
 fn reads_that_cannot_run_are_not_errors() {
     let errors = phase(

@@ -115,7 +115,8 @@ pub struct ErrorLog {
     untracked: bool,
 }
 
-/// Consecutive recorded steps `from..=to` that failed with one `error`.
+/// Consecutive recorded steps `from..=to` that failed with one `error`, its
+/// message as the first of them raised it.
 struct FailedRun {
     from: u64,
     to: u64,

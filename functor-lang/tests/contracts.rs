@@ -108,6 +108,8 @@ fn printed_values_are_bounded() {
     let def = "let f = (xs: List<float>) requires List.length(xs) < 10.0 => xs";
     let text = message(call(def, "f(List.range(100000.0))"));
     assert!(text.len() < 400 && text.contains("…"), "{text}");
+    let text = message(call("let f = (x: unknown) requires x => 1.0", "f(List.range(100000.0))"));
+    assert!(text.len() < 400 && text.contains("…"), "{text}");
 }
 
 #[test]
