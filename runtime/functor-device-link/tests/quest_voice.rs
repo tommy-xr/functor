@@ -141,6 +141,8 @@ impl Quest {
         let rendered = || self.state().ok()?["rendered_frames"].as_u64();
         let first = until("the app answers", rendered);
         until("it renders", || rendered().filter(|n| *n > first));
+        // It starts in the boot scene.
+        self.load(GAME);
     }
 
     fn microphone_granted(&self) -> bool {
@@ -415,8 +417,6 @@ fn quest_talks_to_a_desktop() {
     until("linked", || {
         (quest.state().ok()?["link"]["linked"] == true).then_some(())
     });
-
-    quest.load(GAME);
 
     // A short click is the game's: nothing is recorded.
     quest.hold(json!({"thumbstick_pressed": true}));

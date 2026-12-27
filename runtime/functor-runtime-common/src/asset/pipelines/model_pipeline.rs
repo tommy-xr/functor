@@ -1,5 +1,5 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::Cursor;
 
 use cgmath::{vec2, vec3, vec4, Matrix4, Quaternion};
 use gltf::{buffer::Source as BufferSource, image::Source as ImageSource};
@@ -21,29 +21,26 @@ pub struct ModelPipeline;
 impl ModelPipeline {
     /// Decode a model; without `images`, its textures are stand-ins (picking
     /// needs only the triangles, and images take longest).
-    pub(crate) fn decode(&self, bytes: Vec<u8>, images: bool) -> Model {
+    pub(crate) fn decode(&self, bytes: &[u8], images: bool) -> Model {
         let context = crate::asset::AssetPipelineContext {};
-        let cursor = Cursor::new(bytes);
         // Unparseable bytes fall back to the empty model, never a panic:
         // asset hot-reload can catch a file mid-write, and the render thread
         // polls asset futures (a panic aborts the runtime). The next save
         // reloads it again.
-        let gltf = match gltf::Gltf::from_slice(cursor.get_ref()) {
-            Ok(gltf) => gltf,
+        let (document, blob) = match parse(bytes) {
+            Ok(parsed) => parsed,
             Err(e) => {
                 eprintln!("[model] cannot parse glTF: {e}");
                 return self.unloaded_asset(context);
             }
         };
-        let document = gltf.document;
-        let blob = gltf.blob;
 
         // Manually process buffers
-        let mut buffers_data = Vec::new();
+        let mut buffers_data: Vec<&[u8]> = Vec::new();
         for buffer in document.buffers() {
             let data = match buffer.source() {
-                BufferSource::Bin => match blob.as_ref() {
-                    Some(blob) => blob.clone(),
+                BufferSource::Bin => match blob.as_deref() {
+                    Some(blob) => blob,
                     None => {
                         eprintln!("[model] glTF buffer has no binary blob");
                         return self.unloaded_asset(context);
@@ -56,7 +53,7 @@ impl ModelPipeline {
                     return self.unloaded_asset(context);
                 }
             };
-            buffers_data.push(gltf::buffer::Data(data));
+            buffers_data.push(data);
         }
 
         // Manually process images
@@ -66,7 +63,7 @@ impl ModelPipeline {
                 _ if !images => TextureData::solid_color([255; 4]),
                 ImageSource::View { view, .. } => {
                     // Get data from buffer view
-                    let buffer = &buffers_data[view.buffer().index()];
+                    let buffer = buffers_data[view.buffer().index()];
                     let start = view.offset();
                     let end = start + view.length();
                     let buf = buffer[start..end].to_vec();
@@ -128,7 +125,7 @@ impl AssetPipeline<Model> for ModelPipeline {
         _asset_cache: &AssetCache,
         _context: crate::asset::AssetPipelineContext,
     ) -> Model {
-        self.decode(bytes, true)
+        self.decode(&bytes, true)
     }
 
     fn unloaded_asset(&self, _context: crate::asset::AssetPipelineContext) -> Model {
@@ -140,11 +137,25 @@ impl AssetPipeline<Model> for ModelPipeline {
     }
 }
 
+/// The document, and a GLB's binary chunk still in `bytes`: `Gltf::from_slice`
+/// copies it, which for a model full of textures takes longer than the rest.
+fn parse(bytes: &[u8]) -> gltf::Result<(gltf::Document, Option<Cow<'_, [u8]>>)> {
+    let (json, bin) = match bytes.starts_with(b"glTF") {
+        true => {
+            let glb = gltf::Glb::from_slice(bytes)?;
+            (glb.json, glb.bin)
+        }
+        false => (bytes.into(), None),
+    };
+    let root = gltf::json::deserialize::from_slice(&json)?;
+    Ok((gltf::Document::from_json(root)?, bin))
+}
+
 /// A primitive's glTF `COLOR_0` per vertex: linear RGBA (alpha 1 for an RGB
 /// accessor), multiplied into the base colour. Empty when it has none.
-fn vertex_colors(primitive: &gltf::Primitive, buffers: &[gltf::buffer::Data]) -> Vec<[f32; 4]> {
+fn vertex_colors(primitive: &gltf::Primitive, buffers: &[&[u8]]) -> Vec<[f32; 4]> {
     primitive
-        .reader(|buffer| Some(&buffers[buffer.index()]))
+        .reader(|buffer| Some(buffers[buffer.index()]))
         .read_colors(0)
         .map(|colors| colors.into_rgba_f32().collect())
         .unwrap_or_default()
@@ -152,7 +163,7 @@ fn vertex_colors(primitive: &gltf::Primitive, buffers: &[gltf::buffer::Data]) ->
 
 fn process_node(
     node: &gltf::Node,
-    buffers: &[gltf::buffer::Data],
+    buffers: &[&[u8]],
     images: &[TextureData],
     hierarchy: &HashMap<usize, HierarchyNode>,
     parts: &HashMap<usize, String>,
@@ -165,7 +176,7 @@ fn process_node(
         let part = &parts[&node.index()];
 
         for primitive in mesh.primitives() {
-            let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
+            let reader = primitive.reader(|buffer| Some(buffers[buffer.index()]));
 
             let positions = reader
                 .read_positions()
@@ -326,7 +337,7 @@ fn process_node(
 
     // Process skinning data
     if let Some(skin) = node.skin() {
-        let reader = skin.reader(|buffer| Some(&buffers[buffer.index()]));
+        let reader = skin.reader(|buffer| Some(buffers[buffer.index()]));
 
         let inverse_bind_matrices = reader
             .read_inverse_bind_matrices()
@@ -351,7 +362,7 @@ fn process_node(
     }
 }
 
-fn process_animations(document: &gltf::Document, buffers: &[gltf::buffer::Data]) -> Vec<Animation> {
+fn process_animations(document: &gltf::Document, buffers: &[&[u8]]) -> Vec<Animation> {
     let mut animations = Vec::new();
     // Load animations
     // From: https://whoisryosuke.com/blog/2022/importing-gltf-with-wgpu-and-rust
@@ -372,7 +383,7 @@ fn process_animations(document: &gltf::Document, buffers: &[gltf::buffer::Data])
                 gltf::animation::Property::MorphTargetWeights => AnimationProperty::Weights,
             };
 
-            let reader = channel.reader(|buffer| Some(&buffers[buffer.index()]));
+            let reader = channel.reader(|buffer| Some(buffers[buffer.index()]));
 
             let input_times: Vec<f32> = reader
                 .read_inputs()
@@ -487,7 +498,7 @@ mod tests {
         use crate::model::test_glb::{glb, TestNode};
         let colors = |node: TestNode| {
             let gltf = gltf::Gltf::from_slice(&glb(&[node], false)).unwrap();
-            let buffers = [gltf::buffer::Data(gltf.blob.clone().unwrap())];
+            let buffers = [gltf.blob.as_deref().unwrap()];
             let primitive = gltf.document.meshes().next().unwrap().primitives().next().unwrap();
             vertex_colors(&primitive, &buffers)
         };

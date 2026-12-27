@@ -599,9 +599,10 @@ impl<'a> Walk<'a> {
         // Drawn already, its samples (or its stand-in's) are here; headless,
         // decode the file.
         let decode = || {
-            let bytes = read_now(&terrain.heightmap)?;
+            let read = read_now(&terrain.heightmap)?;
+            let bytes: &[u8] = &read;
             // As for a model: a bad file must not take the game down.
-            let heights = std::panic::catch_unwind(|| HeightmapData::decode(&bytes));
+            let heights = std::panic::catch_unwind(|| HeightmapData::decode(bytes));
             Some(Arc::new(heights.ok()?))
         };
         let Some(heights) = hydrated_heightmap(&terrain.source()).or_else(|| {
@@ -780,22 +781,27 @@ fn address<L>(leaf: &L) -> (*const (), *const ()) {
     (leaf as *const L as *const (), std::ptr::null())
 }
 
+/// A file's bytes, shared with the project's reader where it holds them: a
+/// model can be tens of megabytes.
+type Bytes = Box<dyn std::ops::Deref<Target = [u8]>>;
+
 /// An asset's bytes if they are at hand: a project file, or a URL's cached
 /// download. A click neither waits for a transfer nor starts one.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_now(path: &str) -> Option<Vec<u8>> {
+fn read_now(path: &str) -> Option<Bytes> {
     if crate::io::is_remote_path(path) {
-        return crate::io::remote_cached(path);
+        return Some(Box::new(crate::io::remote_cached(path)?));
     }
-    std::fs::read(path).ok().or_else(|| {
-        crate::debug_protocol::validate_project_asset_path(path).ok()?;
-        Some(crate::storage::project_reader()?.peek(path)?.to_vec())
-    })
+    if let Ok(bytes) = std::fs::read(path) {
+        return Some(Box::new(bytes));
+    }
+    crate::debug_protocol::validate_project_asset_path(path).ok()?;
+    Some(Box::new(crate::storage::project_reader()?.peek(path)?))
 }
 
 /// A browser has none at hand.
 #[cfg(target_arch = "wasm32")]
-fn read_now(_path: &str) -> Option<Vec<u8>> {
+fn read_now(_path: &str) -> Option<Bytes> {
     None
 }
 
@@ -815,15 +821,15 @@ fn decode_model(path: &str) -> Option<Model> {
         let files = gltf_externals::external_uris(&doc).into_iter().map(|uri| {
             // Its images may stay empty: the decode below leaves them out.
             let data = match buffers.iter().any(|buffer| buffer["uri"] == uri) {
-                true => read_now(&gltf_externals::resolve(path, &uri))?,
+                true => read_now(&gltf_externals::resolve(path, &uri))?.to_vec(),
                 false => Vec::new(),
             };
             Some((uri, data))
         });
         let files = files.collect::<Option<_>>()?;
-        bytes = gltf_externals::pack_glb(doc, &files).ok()?;
+        bytes = Box::new(gltf_externals::pack_glb(doc, &files).ok()?);
     }
-    Some(ModelPipeline.decode(bytes, false))
+    Some(ModelPipeline.decode(&bytes, false))
 }
 
 /// The joint transforms a model is drawn with.
