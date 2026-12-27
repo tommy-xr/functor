@@ -238,7 +238,7 @@ try {
   // and capture.
   {
     const page = await context.newPage();
-    await page.goto(`${BASE}/sandbox.html`);
+    await page.goto(`${BASE}/sandbox.html?example=hero`);
     await page.waitForFunction(() => window.__sandbox?.status().state === "live", {
       timeout: 20_000,
     });
@@ -452,7 +452,7 @@ try {
 
     rejectNextProjectStatus = 413;
     cursor = requests.length;
-    await pick(page, "hero");
+    await pick(page, "orbit");
     await nextRequest("/load-project", cursor);
     await page.waitForFunction(
       () => document.querySelector("[data-runtime-summary-state]")?.textContent === "sync error",

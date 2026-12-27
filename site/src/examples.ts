@@ -133,7 +133,6 @@ export const EXAMPLES: Example[] = [
   {
     id: "hero",
     label: "Neon grid",
-    shelf: "Places",
     hint: "A pulsing sun over a field of cubes",
     source: "site/examples/hero.fun",
   },
@@ -253,6 +252,22 @@ export const EXAMPLES: Example[] = [
       "impostor-fir-c-near.glb",
       "impostor-fir-c-far.glb",
     ].map((file) => ({ source: `examples/night-terrain/${file}`, output: file })),
+  },
+  {
+    id: "liminal",
+    label: "Liminal",
+    shelf: "Places",
+    hint: "Sheds that are bigger inside",
+    source: "examples/liminal/game.fun",
+    keyNames: { Space: "Throw" },
+    siblings: ["furniture", "kit", "room", "shaft", "shed", "tunnel", "warehouse", "yard"].map((name) => ({
+      source: `examples/liminal/${name}.fun`,
+      output: `examples/liminal/${name}.fun`,
+    })),
+    assets: ["block", "boards", "carpet", "concrete", "grass", "paper", "roof", "steel", "tile"].map((name) => ({
+      source: `examples/liminal/${name}.png`,
+      output: `${name}.png`,
+    })),
   },
   // A seeded procedural city: every tower and neon sign is one of a handful of
   // `Scene.instanced` draws. The generated skybox faces are checked in.
@@ -631,20 +646,12 @@ export const EXAMPLES: Example[] = [
   {
     id: "synthwave",
     label: "Synthwave",
-    shelf: "Places",
     hint: "An endless neon road",
     source: "examples/synthwave/game.fun",
     assets: [
       { source: "examples/synthwave/grid-neon.png", output: "grid-neon.png" },
       { source: "examples/synthwave/sky.png", output: "sky.png" },
     ],
-    gallery: {
-      title: "Synthwave",
-      blurb:
-        "A neon wireframe landscape rolling under a low sun — the whole scene is a pure function of time, with no model at all.",
-      controls: "Nothing to press: it draws itself from the clock",
-      order: 9,
-    },
   },
   // --- Runtime showcases -------------------------------------------------
   // Single-file, and every model is an absolute Babylon CDN URL — the wasm

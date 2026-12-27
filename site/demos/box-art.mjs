@@ -64,7 +64,7 @@ const CAPTURE = { width: 640, height: 400 };
 // so a shorter palette is invisible on the card and roughly halves the bytes a
 // full 256-color one spends on dither noise.
 // A card renders the GIF at 320 CSS px, so that is its default width. The LIT 3D
-// scenes (shooting-range's muzzle flash, synthwave's scrolling grid) change every
+// scenes (shooting-range's muzzle flash) change every
 // pixel of every frame, which defeats GIF's inter-frame coding entirely — they
 // override the encode down a notch to stay inside the budget, paying a little
 // softness while animating (their POSTER is still full-size).
@@ -132,11 +132,6 @@ const RECIPES = {
   "code-garden": {
     backend: "native", dir: "examples/code-garden", script: "idle.script",
     from: 30, step: 12, frames: 36,
-  },
-  // No model at all — a pure function of time, so the script is empty too.
-  synthwave: {
-    backend: "native", dir: "examples/synthwave", script: "boxart.script",
-    from: 60, step: 5, frames: 24, gif: { width: 256, height: 160, colors: 64 },
   },
   // Both roles play themselves once a server is seated: the client's `autopilot`
   // starts true, so one client pane is a full AI rally.
