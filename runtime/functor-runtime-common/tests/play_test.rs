@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use functor_runtime_common::functor_lang_producer::EntryRole;
-use functor_runtime_common::play_test::{picture, play, search, shrink, Act, Found, Game, Input, Kind};
+use functor_runtime_common::play_test::{
+    picture, play, search, shrink, Act, Answer, Failure, Fault, Found, Game, Input, Kind, Replay, STEPS,
+};
 use functor_runtime_common::storage::{set_project_reader, ProjectReadError, ProjectReader};
 use functor_runtime_common::{Key, MouseButton};
 
@@ -21,20 +23,21 @@ fn find(source: &str, games: u64) -> (Game, Option<Found>) {
     let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
     let found = search(&game, games).expect("plays");
     let found = found.map(|found| shrink(&game, found));
-    // The input reported is the input that fails.
+    // The input and faults reported are the ones that fail.
     if let Some(Found {
         game: seed,
         failure,
         acts,
+        faults,
     }) = &found
     {
-        let again = play(&game, *seed, acts, failure.step)
+        let again = play(&game, *seed, acts, faults, failure.step)
             .expect("replays")
             .expect("fails again");
         assert_eq!(
             (again.step, &again.kind),
             (failure.step, &failure.kind),
-            "{acts:?}"
+            "{acts:?} {faults:?}"
         );
     }
     (game, found)
@@ -189,7 +192,7 @@ let invariant = (m) => m < 50.0",
 #[test]
 fn effects_answer_from_the_run_alone() {
     // A save, a request, the clock and a die: each must answer, and never
-    // from this machine.
+    // from this machine. The request fails where no fault answers it.
     let (_, found) = find(
         "type Msg =
   | Loaded(slot: Option.t<float>)
@@ -217,9 +220,10 @@ let update = (m, msg) =>
 let invariant = (m) =>
   not (m.step >= 5.0 && m.saved == 7.0 && m.failed && m.now > 1700000000.0 && m.now < 1700000001.0
     && List.length(m.rolls) == 1.0)",
-        1,
+        20,
     );
-    assert_eq!(found.expect("every effect answered").failure.step, 5);
+    let found = found.expect("every effect answered");
+    assert_eq!((found.failure.step, found.faults), (5, vec![]));
 }
 
 #[test]
@@ -261,7 +265,7 @@ let draw = (m, tts) => match (if tts > 0.16 then [m] else []) with
     let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
     let press = Act { at: 10, hold: 1, input: Input::Key(Key::A) };
     for (acts, raised) in [(vec![press], "input"), (vec![], "draw")] {
-        let failure = play(&game, 1, &acts, 10).expect("plays").expect("fails");
+        let failure = play(&game, 1, &acts, &[], 10).expect("plays").expect("fails");
         assert_eq!(failure.step, 10);
         assert!(matches!(&failure.kind, Kind::Error { entry, .. } if entry == raised), "{failure:?}");
     }
@@ -293,13 +297,13 @@ let draw = (m, tts) => Frame.create(
     let found = found.expect("found");
     let step = found.failure.step;
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    let drawn = picture(&game, found.game, &found.acts).expect("plays").expect("fails");
+    let drawn = picture(&game, found.game, &found.acts, &found.faults).expect("plays").expect("fails");
     assert_eq!(drawn.heading, format!("INVARIANT FAILED AT STEP {step}"));
     assert!(drawn.details.changed[0].starts_with("x: "), "{:?}", drawn.details);
     let eyes: Vec<f32> = drawn.frames.iter().map(|(frame, _)| frame.camera.eye[0]).collect();
     assert!(eyes.len() > 1 && eyes.is_sorted(), "oldest first: {eyes:?}");
     assert!(*eyes.last().unwrap() >= 100.0, "ends on the failure: {eyes:?}");
-    assert!(picture(&game, found.game, &[]).expect("plays").is_none(), "nothing fails");
+    assert!(picture(&game, found.game, &[], &[]).expect("plays").is_none(), "nothing fails");
 }
 
 #[test]
@@ -325,7 +329,7 @@ let draw = (m, tts) => match (if tts < 0.01 || Math.abs(tts - 0.1667) < 0.005 th
         let (loaded, found) = find(&game, 1);
         let found = found.expect(&game);
         let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-        let drawn = picture(&loaded, found.game, &found.acts).expect("plays").expect("fails");
+        let drawn = picture(&loaded, found.game, &found.acts, &found.faults).expect("plays").expect("fails");
         assert_eq!((drawn.heading.as_str(), drawn.frames.len()), (heading, frames), "{game}");
     }
     // `draw` fails too, whether or not it is what failed first.
@@ -334,7 +338,7 @@ let draw = (m, tts) => match (if tts < 0.01 || Math.abs(tts - 0.1667) < 0.005 th
         let (loaded, found) = find(&game, 1);
         let found = found.expect("found");
         let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(picture(&loaded, found.game, &found.acts).is_err_and(|e| e.contains("never drew")));
+        assert!(picture(&loaded, found.game, &found.acts, &found.faults).is_err_and(|e| e.contains("never drew")));
     }
 }
 
@@ -350,7 +354,7 @@ let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
     let tap = |key| Act { at: 1, hold: 1, input: Input::Key(key) };
     let shown = |acts: &[Act]| {
-        let drawn = picture(&game, 1, acts).expect("plays").expect("fails");
+        let drawn = picture(&game, 1, acts, &[]).expect("plays").expect("fails");
         assert_eq!((drawn.heading.as_str(), drawn.frames.len()), ("ERROR AT STEP 1 (STEP 0 SHOWN)", 1));
         serde_json::to_string(&drawn.frames[0].0).unwrap()
     };
@@ -401,4 +405,158 @@ let invariant = (m) => m > 4.0"
         .err()
         .expect("terrain it can't read stops it");
     assert!(error.contains("gone.png"), "{error}");
+}
+
+fn load(source: &str) -> Game {
+    let sources = vec![("game.fun".to_string(), format!("{source}{DRAW}"))];
+    Game::load(sources, EntryRole::Prefix(String::new())).expect("loads")
+}
+
+/// How `source` fails under `faults`, with no input, within 100 steps.
+fn play_faults(game: &Game, faults: &[Fault]) -> Option<Failure> {
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    play(game, 1, &[], faults, 100).expect("plays")
+}
+
+/// Sends requests 1, 2 and 3 in one batch at step 1, and fails once all have
+/// answered; its failure's text has the answers in order.
+const THREE: &str = r#"type Msg = | Got(n: float, r: Net.HttpResponse)
+let init = { step: 0.0, got: [] }
+let ask = (n: float) => Effect.httpGet($"https://example.invalid/{n}", (r) => Got(n, r))
+let tick = (m, dt, tts) =>
+  if dt == 0.0 then m else
+  let next = { m with step: m.step + 1.0 } in
+  if m.step == 0.0 then (next, Effect.batch([ask(1.0), ask(2.0), ask(3.0)])) else next
+let update = (m, msg) => match msg with
+  | Got(n, r) =>
+    let answer = (match r with
+      | Net.Response(status, body) => $"{status} {body}"
+      | Net.Failure(e) => "failed") in
+    { m with got: List.append([$"{n}@{m.step} {answer}"], m.got) }
+let invariant = (m) => List.length(m.got) < 3.0"#;
+
+#[test]
+fn each_fault_reaches_the_game_as_a_host_would_answer() {
+    let game = load(THREE);
+    let fault = |request, late, answer| Fault { request, late, answer };
+    let answers = |faults: &[Fault]| {
+        let failure = play_faults(&game, faults).expect("all answered");
+        assert_eq!(failure.requests, [1, 2, 3].map(|n| format!("GET https://example.invalid/{n}")));
+        let (_, got) = failure.message.split_once("got: ").expect(&failure.message);
+        (failure.step, got.split_once(']').expect(got).0.to_string())
+    };
+    // Sent at step 1, answered at step 2, where the model's count is 1.
+    assert_eq!(answers(&[]), (2, r#"["1@1 failed", "2@1 failed", "3@1 failed""#.to_string()));
+    let (step, got) = answers(&[
+        fault(1, 0, Answer::Status(503)),
+        fault(2, 0, Answer::Empty),
+        fault(3, 0, Answer::Garbled),
+    ]);
+    assert_eq!(step, 2);
+    assert!(got.contains("1@1 503 <html>") && got.contains(r#""2@1 200 ""#) && got.contains("3@1 200 <html>"), "{got}");
+    // Late, out of order, and in the order sent where they land together.
+    let (step, got) = answers(&[
+        fault(1, 7, Answer::Failure),
+        fault(2, 3, Answer::Status(404)),
+        fault(3, 3, Answer::Empty),
+    ]);
+    assert_eq!(step, 9);
+    let order: Vec<_> = got.match_indices('@').map(|(i, _)| &got[i - 1..i + 2]).collect();
+    assert_eq!(order, ["2@4", "3@4", "1@8"], "{got}");
+    // One the game never lives to see.
+    assert!(play_faults(&game, &[fault(2, STEPS, Answer::Empty)]).is_none());
+}
+
+/// A page per press of Right. An answer shows the page it is for.
+const PAGES: &str = r#"type Msg = | Got(page: float, r: Net.HttpResponse)
+let init = { page: 1.0, shown: 1.0, loading: false }
+let input = (m, key, isDown) =>
+  if isDown && key == Key.Right then
+    let page = m.page + 1.0 in
+    ({ m with page: page, loading: true },
+     Effect.httpGet($"https://example.invalid/scores?page={page}", (r) => Got(page, r)))
+  else m
+let tick = (m, dt, tts) => m
+let update = (m, msg) => match msg with
+  | Got(page, r) => { m with shown: page, loading: false }
+let invariant = (m) => m.loading || m.shown == m.page"#;
+
+#[test]
+fn a_late_answer_over_a_newer_page_is_found() {
+    let found = find(PAGES, 20).1.expect("found");
+    // The least it takes: two presses, and the first answer after the second.
+    assert!(found.acts.len() == 2 && found.acts.iter().all(|a| a.input == Input::Key(Key::Right)), "{:?}", found.acts);
+    let [Fault { request: 1, answer: Answer::Failure, late }] = found.faults[..] else { panic!("{:?}", found.faults) };
+    assert_eq!(
+        found.faults[0].describe(&found.failure.requests),
+        format!("the 1st HTTP request (GET https://example.invalid/scores?page=2): fails, {late} step{} late", if late == 1 { "" } else { "s" })
+    );
+    // The same games every time.
+    let again = find(PAGES, 20).1.expect("found again");
+    assert_eq!((again.game, again.acts, again.faults), (found.game, found.acts, found.faults));
+
+    let fixed = PAGES.replace("Got(page, r) =>", "Got(page, r) => if page != m.page then m else");
+    assert!(find(&fixed, 20).1.is_none());
+}
+
+#[test]
+fn only_the_fault_that_matters_is_kept_and_on_the_first_request_that_shows_it() {
+    // An empty body reads as a best score of 0. An answer comes per press.
+    let game = r#"type Msg = | Got(r: Net.HttpResponse)
+let init = { best: 50.0 }
+let input = (m, key, isDown) =>
+  if isDown && key == Key.Space then (m, Effect.httpGet("https://example.invalid/best", Got)) else m
+let tick = (m, dt, tts) => m
+let best = (r) => match r with
+  | Net.Response(status, body) =>
+    if status == 200.0 && not Text.contains("<", body) then Option.Some(Text.parseFloat(body)) else Option.None
+  | Net.Failure(e) => Option.None
+let update = (m, msg) => match msg with
+  | Got(r) => { m with best: Option.defaultValue(m.best, best(r)) }
+let invariant = (before, after) => after.best >= before.best"#;
+    let (loaded, found) = find(game, 20);
+    let found = found.expect("found");
+    assert_eq!(found.faults, [Fault { request: 1, late: 0, answer: Answer::Empty }]);
+    assert_eq!((found.failure.step, input(&found)), (2, vec!["step 1: tap Space".to_string()]));
+
+    // As a longer game finds it: on the third request, among others.
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let acts: Vec<Act> = [5, 20, 40].map(|at| Act { at, hold: 3, input: Input::Key(Key::Space) }).into();
+    let faults = vec![
+        Fault { request: 1, late: 9, answer: Answer::Garbled },
+        Fault { request: 2, late: 0, answer: Answer::Status(429) },
+        Fault { request: 3, late: 33, answer: Answer::Empty },
+    ];
+    let failure = play(&loaded, 1, &acts, &faults, STEPS).expect("plays").expect("fails");
+    assert_eq!((failure.step, failure.requests.len()), (74, 3));
+    let shrunk = shrink(&loaded, Found { game: 1, failure, acts, faults });
+    assert_eq!((shrunk.failure.step, shrunk.acts, shrunk.faults), (2, found.acts, found.faults));
+}
+
+#[test]
+fn an_unanswered_request_keeps_the_delay_it_needs() {
+    // Gives up waiting at half a second, badly.
+    let game = "type Msg = | Got(r: Net.HttpResponse)
+let init = { waited: 0.0, waiting: true }
+let tick = (m, dt, tts) =>
+  if dt == 0.0 then (m, Effect.httpGet(\"https://example.invalid/\", Got)) else
+  if m.waiting then { m with waited: m.waited + 1.0 } else m
+let update = (m, msg) => { m with waiting: false }
+let invariant = (m) => m.waited < 30.0";
+    let found = find(game, 40).1.expect("found");
+    // Sent at step 0, so on time is step 1: 29 late is step 30, before its tick.
+    assert_eq!(found.faults, [Fault { request: 1, late: 30, answer: Answer::Failure }]);
+}
+
+#[test]
+fn a_replay_file_plays_its_faults() {
+    let (game, found) = find(PAGES, 20);
+    let found = found.expect("found");
+    let text = Replay::new(game.fingerprint, &found).to_json();
+    assert!(text.contains("\"version\": 2"), "{text}");
+    let kept = Replay::parse(&text).expect("parses");
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let failed = |faults: &[Fault]| play(&game, kept.game, &kept.acts, faults, STEPS).expect("plays").map(|f| f.step);
+    assert_eq!(failed(&kept.faults), Some(found.failure.step));
+    assert_eq!(failed(&[]), None, "the fault is what does it");
 }

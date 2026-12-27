@@ -38,8 +38,8 @@ pub fn execute(
     };
     let sources = read_project_files(&project.entry_path(working_directory)?)?;
     let game = Game::load(sources, project.entry_role()).map_err(Error::other)?;
-    if let (Some(gif), Some(Replay { game: seed, acts, fingerprint, step, failure, .. })) = (gif, &replay) {
-        let picture = play_test::picture(&game, *seed, acts).map_err(Error::other)?;
+    if let (Some(gif), Some(Replay { game: seed, acts, faults, fingerprint, step, failure, .. })) = (gif, &replay) {
+        let picture = play_test::picture(&game, *seed, acts, faults).map_err(Error::other)?;
         // Not the game that failed if its code was edited since, or a data
         // file that changes the failure. (An edited image isn't noticed.)
         let picture = picture
@@ -64,8 +64,8 @@ pub fn execute(
     log::set_max_level(log::LevelFilter::Off);
     let found = match &replay {
         // To the end: an edit may only have put the failure off.
-        Some(Replay { game: seed, acts, .. }) => play_test::play(&game, *seed, acts, STEPS)
-            .map(|failure| Some(Found { game: *seed, failure: failure?, acts: acts.clone() })),
+        Some(Replay { game: seed, acts, faults, .. }) => play_test::play(&game, *seed, acts, faults, STEPS)
+            .map(|failure| Some(Found { game: *seed, failure: failure?, acts: acts.clone(), faults: faults.clone() })),
         None => play_test::search(&game, games).map(|found| {
             let found = found?;
             // Replaying a late failure many times can take a minute.
@@ -89,6 +89,21 @@ pub fn execute(
         acts => acts.iter().map(|act| format!("\n    {act}")).collect(),
     };
     let mut message = format!("at step {}: {}\n  input:{input}", found.failure.step, found.failure.message);
+    let requests = &found.failure.requests;
+    if !requests.is_empty() {
+        message += "\n  faults:";
+        // An edited game may send fewer than its replay has faults for.
+        let sent: Vec<_> = found.faults.iter().filter(|f| f.request as usize <= requests.len()).collect();
+        for fault in &sent {
+            message += &format!("\n    {}", fault.describe(requests));
+        }
+        // A request without one still fails, which may be what matters.
+        match sent.len() {
+            0 => message += "\n    every HTTP request: fails",
+            n if n < requests.len() => message += "\n    every other HTTP request: fails",
+            _ => {}
+        }
+    }
     // A replay draws nothing: it is the quick check of an edit.
     let saved = replay.is_none().then(|| save(&game, &found));
     match &saved {
