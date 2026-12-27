@@ -742,10 +742,14 @@ const playerFrame = (page) => {
   await quiet.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
   await quiet.locator("#log .say.spot").click();
   await quiet.waitForSelector("#log .typing", { timeout: 30000 });
+  await holdCheck(quiet);
+  await quiet.waitForFunction(() => window.__held, null, { timeout: 30000 });
   await toggle();
+  await quiet.evaluate(() => window.__release());
   await quiet.getByText("Paused. Press play").waitFor({ timeout: 30000 });
+  const waiting = (await typedIn()).includes("let towers = 0.0");
   await toggle();
-  check("Lop writes it after play", await focus("Keep it") && (await typedIn()).includes("let towers = 13.0"));
+  check("Lop writes it after play", waiting && await focus("Keep it") && (await typedIn()).includes("let towers = 13.0"));
   await quiet.locator("#log").getByRole("button", { name: "Undo" }).click();
   check("Undo takes it out", await focus("Make it feel like the moon.") && (await typedIn()).includes("let towers = 0.0"));
   // Undo of what was there before leaves it, and says so.
