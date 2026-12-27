@@ -11,7 +11,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use functor_app_core::creation::NewProjectRequest;
 
@@ -1344,6 +1344,8 @@ fn post_calls(
     let (tx, mut rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut queue = VecDeque::new();
+        // A refused visit (the game may show a 2D title first), and when.
+        let mut owed: Option<(Instant, Option<Visit>)> = None;
         loop {
             while let Ok(call) = rx.try_recv() {
                 enqueue(&mut queue, call);
@@ -1360,6 +1362,16 @@ fn post_calls(
                     let result = poll_state(&debug_url).await;
                     let event = SessionEvent::Polled { after, result };
                     let _ = events.send(Event::Session { id, event });
+                    match owed.take() {
+                        Some((at, visit)) if at.elapsed() >= VISIT_RETRY => {
+                            owed = tell_visitor(&debug_url, visit).await.err();
+                        }
+                        waiting => owed = waiting,
+                    }
+                    continue;
+                }
+                SessionCall::Visitor(visit) => {
+                    owed = tell_visitor(&debug_url, visit).await.err();
                     continue;
                 }
                 SessionCall::Input(input) => (
@@ -1367,7 +1379,6 @@ fn post_calls(
                     serde_json::to_string(&input).expect("GameInput serializes"),
                 ),
                 SessionCall::Transport(call) => transport_request(&call),
-                SessionCall::Visitor(visit) => ("/visitor", visitor_request(visit)),
             };
             if let Err(e) = request(&debug_url, "POST", path, &[], &body).await {
                 eprintln!("functor-app: {e}");
@@ -1375,6 +1386,19 @@ fn post_calls(
         }
     });
     tx
+}
+
+/// How long after a refused visit it is asked for again.
+const VISIT_RETRY: Duration = Duration::from_secs(1);
+
+/// `POST /visitor`. A refusal answers with when, and `visit` to try again; a
+/// runtime from before the route is not asked again.
+async fn tell_visitor(url: &str, visit: Option<Visit>) -> Result<(), (Instant, Option<Visit>)> {
+    let body = visitor_request(visit.clone());
+    match exchange(url, "POST", "/visitor", &[], &body).await {
+        Ok((head, _)) if matches!(head.split(' ').nth(1), Some("200" | "404")) => Ok(()),
+        _ => Err((Instant::now(), visit)),
+    }
 }
 
 /// `POST /visitor`'s body: stand there, or leave.
@@ -1599,6 +1623,8 @@ mod tests {
         requests: Arc<Mutex<Vec<(String, String, String)>>>,
         /// The most requests it was answering at once.
         overlap: Arc<Mutex<(u32, u32)>>,
+        /// How `POST /visitor` is answered.
+        visitor: Arc<Mutex<&'static str>>,
     }
 
     impl FakeDebugServer {
@@ -1607,11 +1633,12 @@ mod tests {
             let url = format!("http://{}", listener.local_addr().unwrap());
             let requests: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
             let overlap: Arc<Mutex<(u32, u32)>> = Arc::default();
-            let (log, busy) = (requests.clone(), overlap.clone());
+            let visitor = Arc::new(Mutex::new("200 OK"));
+            let (log, busy, answer) = (requests.clone(), overlap.clone(), visitor.clone());
             tokio::spawn(async move {
                 loop {
                     let (mut stream, _) = listener.accept().await.unwrap();
-                    let (log, busy) = (log.clone(), busy.clone());
+                    let (log, busy, answer) = (log.clone(), busy.clone(), answer.clone());
                     tokio::spawn(async move {
                         let mut buf = Vec::new();
                         let mut chunk = [0u8; 1024];
@@ -1649,8 +1676,9 @@ mod tests {
                             "ok"
                         };
                         busy.lock().unwrap().0 -= 1;
+                        let status = if path == "/visitor" { *answer.lock().unwrap() } else { "200 OK" };
                         let reply = format!(
-                            "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            "HTTP/1.0 {status}\r\nContent-Length: {}\r\n\r\n{body}",
                             body.len()
                         );
                         let _ = stream.write_all(reply.as_bytes()).await;
@@ -1661,6 +1689,7 @@ mod tests {
                 url,
                 requests,
                 overlap,
+                visitor,
             }
         }
 
@@ -1735,6 +1764,51 @@ mod tests {
             ]
         );
         assert_eq!(server.overlap.lock().unwrap().1, 1, "one request at a time");
+    }
+
+    fn stand() -> Visit {
+        Visit { position: [1.0, 0.0, 2.5], normal: Some([0.0, 1.0, 0.0]), mood: "focused", diff: "+a".into() }
+    }
+
+    /// A refused visit is asked for again until it is taken or replaced; a
+    /// runtime without the route is asked once.
+    #[tokio::test]
+    async fn a_refused_visit_is_asked_for_again() {
+        let server = FakeDebugServer::start(Duration::ZERO).await;
+        let (events, mut rx) = mpsc::unbounded_channel();
+        let poster = post_calls(7, server.url.clone(), events);
+        let mut asked = async |visit: Option<Option<Visit>>, answer| {
+            *server.visitor.lock().unwrap() = answer;
+            server.requests.lock().unwrap().clear();
+            if let Some(visit) = visit {
+                poster.send(SessionCall::Visitor(visit)).unwrap();
+            }
+            // The first poll is too soon; the third sees what the second did.
+            for wait in [Duration::ZERO, VISIT_RETRY, Duration::ZERO] {
+                tokio::time::sleep(wait).await;
+                poster.send(SessionCall::Poll { after: 0 }).unwrap();
+                next_event(&mut rx).await;
+            }
+            let visits = server.requests().into_iter().filter(|(_, path, _)| path == "/visitor");
+            visits.map(|(_, _, body)| body).collect::<Vec<_>>()
+        };
+        let (here, leave) = (visitor_request(Some(stand())), visitor_request(None));
+        assert_eq!(asked(Some(Some(stand())), "409 Conflict").await, [here.clone(), here.clone()]);
+        assert_eq!(asked(Some(None), "409 Conflict").await, [leave.clone(), leave.clone()], "replaced");
+        assert_eq!(asked(None, "200 OK").await, [leave], "taken");
+        assert_eq!(asked(None, "200 OK").await, [""; 0]);
+        assert_eq!(asked(Some(Some(stand())), "404 Not Found").await, [here]);
+    }
+
+    /// Every visit reads back as the debug server's `VisitorCommand`.
+    #[test]
+    fn visits_are_debug_server_visitor_commands() {
+        use functor_runtime_common::debug_protocol::VisitorCommand;
+        for mood in ["curious", "focused", "pleased", "waiting", "stuck"] {
+            let body = visitor_request(Some(Visit { mood, ..stand() }));
+            serde_json::from_str::<VisitorCommand>(&body).unwrap_or_else(|e| panic!("{body}: {e}"));
+        }
+        serde_json::from_str::<VisitorCommand>(&visitor_request(None)).unwrap();
     }
 
     #[tokio::test]

@@ -75,10 +75,10 @@ pub struct AppState {
     /// The active project's game session; `None` until one first starts.
     /// It runs as its project's game placement says (`Layout::game`).
     pub session: Option<Session>,
-    /// What session (by id) was last told of the agent's character.
+    /// The agent's character in the session's game.
     #[serde(skip)]
     #[cfg_attr(feature = "ts", ts(skip))]
-    pub visitor: Option<(u64, Option<crate::visitor::Visit>)>,
+    pub visitor: crate::visitor::Visitor,
     /// Sessions run `--headless` (`functor-app --no-gpu`), so there are no frames.
     pub no_gpu: bool,
     /// This app turns speech into text, so the composer has a mic.
@@ -302,7 +302,7 @@ impl AppState {
             git: None,
             tracks_changes: false,
             session: None,
-            visitor: None,
+            visitor: Default::default(),
             no_gpu: false,
             speech: false,
             speak: false,

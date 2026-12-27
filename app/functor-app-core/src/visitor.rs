@@ -2,6 +2,8 @@
 //! /visitor`): it stands where the user pointed for its task, looking as its
 //! activity does, until the change is kept or reverted.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 use crate::activity::Stance;
@@ -10,8 +12,10 @@ use crate::state::{placement, AppState, Command};
 use crate::tasks::{Item, PointedAt, Task, TaskStatus};
 use crate::transport::SessionCall;
 
-/// Lines of an edit the character is told; it shows no more.
+/// Lines of an edit the character is told, and bytes of each where a character
+/// ends there; it shows no more.
 const LINES: usize = 64;
+const LINE: usize = 200;
 
 /// Where it stands, and its mood as `POST /visitor` names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +30,16 @@ pub struct Visit {
 /// From a `PointedAt`, whose equality is total.
 impl Eq for Visit {}
 
+/// A session's visitor.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Visitor {
+    session: u64,
+    /// What the game was last told.
+    told: Option<Visit>,
+    /// The tasks that ran while it did: an older one's spot may be gone.
+    ran: BTreeSet<u64>,
+}
+
 /// Tells the running game's visitor where to be, once per change.
 pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
     let Some(Session {
@@ -36,16 +50,22 @@ pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
     else {
         return;
     };
-    // A new session has none.
-    let told = state.visitor.as_ref().filter(|(session, _)| session == id);
+    if state.visitor.session != *id {
+        state.visitor = Visitor::default();
+    }
+    state.visitor.ran.extend(state.tasks.iter().filter(|t| t.run.is_some()).map(|t| t.id));
+    if state.visitor.ran.is_empty() {
+        return;
+    }
+    state.visitor.session = *id;
     let visit = visit(state);
-    if visit.as_ref() != told.and_then(|(_, visit)| visit.as_ref()) {
+    if visit != state.visitor.told {
         commands.push(Command::Call {
             id: *id,
             debug_url: debug_url.clone(),
             call: SessionCall::Visitor(visit.clone()),
         });
-        state.visitor = Some((*id, visit));
+        state.visitor.told = visit;
     }
 }
 
@@ -56,25 +76,38 @@ fn visit(state: &AppState) -> Option<Visit> {
         Display::Headless => return None,
         Display::Hidden | Display::Window => {}
     }
-    // The task being worked on, else the newest still open.
-    let (task, spot, mood) = state
+    // The task being worked on, else the last active still open.
+    let (task, stance, spot) = state
         .tasks
         .iter()
-        .filter(|t| t.project == project)
-        .filter_map(|t| Some((t, spot(t)?, mood(t, state.activity.get(&t.id)?.stance)?)))
-        .max_by_key(|(t, ..)| (t.run.is_some(), t.id))?;
+        .filter(|t| t.project == project && state.visitor.ran.contains(&t.id))
+        .filter_map(|t| {
+            let stance = state.activity.get(&t.id)?.stance;
+            (stance != Stance::Done).then_some(())?;
+            Some((t, stance, spot(t)?))
+        })
+        .max_by_key(|(t, ..)| (t.run.is_some(), t.updated_at, t.id))?;
+    let edit = match stance {
+        Stance::Thinking | Stance::Working => latest_edit(task),
+        _ => None,
+    };
     Some(Visit {
         position: spot.position,
         normal: spot.normal,
-        mood,
-        diff: match mood {
-            "focused" => latest_edit(task).unwrap_or_default(),
-            _ => String::new(),
+        mood: match stance {
+            // An edit takes no time: it is shown until the next one.
+            Stance::Thinking if edit.is_none() => "curious",
+            Stance::Thinking | Stance::Working => "focused",
+            Stance::Waiting if task.status == TaskStatus::ReadyForReview => "pleased",
+            Stance::Waiting => "waiting",
+            Stance::Failed => "stuck",
+            Stance::Done => return None,
         },
+        diff: edit.unwrap_or_default(),
     })
 }
 
-/// What the task last edited since the user's last message, its first [`LINES`].
+/// What the task last edited since the user's last message.
 fn latest_edit(task: &Task) -> Option<String> {
     let turn = task.transcript.iter().rev().take_while(|i| !matches!(i, Item::User { .. }));
     turn.filter_map(|item| match item {
@@ -84,59 +117,41 @@ fn latest_edit(task: &Task) -> Option<String> {
     .next()
 }
 
-/// A call's edit as lines that start with `-` or `+`; `None` when it made none
-/// or its text is not known.
+/// The first [`LINES`] a call edited, each starting with `-` or `+`; `None`
+/// when it edited none, or does not say (Codex reports no edits).
 fn edit(name: &str, input: &Value) -> Option<String> {
-    let text = |v: &Value, key: &str| v[key].as_str().unwrap_or("").to_string();
+    let one = |v: &Value| replaced(v["old_string"].as_str().unwrap_or(""), v["new_string"].as_str().unwrap_or(""));
     let lines = match name {
-        "Edit" => replaced(&text(input, "old_string"), &text(input, "new_string")),
-        "MultiEdit" => (input["edits"].as_array()?.iter())
-            .flat_map(|e| replaced(&text(e, "old_string"), &text(e, "new_string")))
-            .collect(),
-        "Write" => replaced("", &text(input, "content")),
-        // A patch in a command: `apply_patch <<'PATCH'`.
-        "Bash" | "shell" => {
-            let command = match &input["command"] {
-                Value::Array(words) => words.last()?.as_str()?,
-                command => command.as_str()?,
-            };
-            let (_, patch) = command.split_once("*** Begin Patch")?;
-            let patch = patch.split("*** End Patch").next().unwrap_or(patch).lines();
-            patch.filter(|l| l.starts_with(['-', '+'])).map(str::to_string).collect()
-        }
+        "Edit" => one(input),
+        "MultiEdit" => input["edits"].as_array()?.iter().flat_map(one).take(LINES).collect(),
+        "Write" => replaced("", input["content"].as_str()?),
         _ => return None,
     };
-    let shown: Vec<String> = lines.into_iter().filter(|l| l.len() > 1).take(LINES).collect();
-    (!shown.is_empty()).then(|| shown.join("\n"))
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// The lines `old` and `new` differ in, without what they share at either end.
+/// The first [`LINES`] that `old` and `new` differ in, without what they share
+/// at either end.
 fn replaced(old: &str, new: &str) -> Vec<String> {
     let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     let same = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
     let (old, new) = (&old[same..], &new[same..]);
     let after = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
-    let removed = old[..old.len() - after].iter().map(|l| format!("-{l}"));
-    removed.chain(new[..new.len() - after].iter().map(|l| format!("+{l}"))).collect()
+    let removed = old[..old.len() - after].iter().map(|l| ('-', l));
+    let added = new[..new.len() - after].iter().map(|l| ('+', l));
+    let changed = removed.chain(added).filter(|(_, l)| !l.trim().is_empty()).take(LINES);
+    changed.map(|(mark, l)| mark.to_string() + l.get(..LINE).unwrap_or(l)).collect()
 }
 
-/// The first place in the 3D scene its latest message with one points at.
+/// Where the user last pointed for its open change; `None` when that is not a
+/// place in the 3D scene.
 fn spot(task: &Task) -> Option<&PointedAt> {
-    task.transcript.iter().rev().find_map(|item| match item {
-        Item::User { points, .. } => points.iter().find(|p| p.layer.is_none()),
+    let open = task.transcript.iter().rev().take_while(|i| !matches!(i, Item::Kept | Item::Reverted));
+    let points = open.filter_map(|item| match item {
+        Item::User { points, .. } if !points.is_empty() => Some(points),
         _ => None,
-    })
-}
-
-fn mood(task: &Task, stance: Stance) -> Option<&'static str> {
-    match stance {
-        Stance::Thinking => Some("curious"),
-        Stance::Working => Some("focused"),
-        Stance::Waiting if task.status == TaskStatus::ReadyForReview => Some("pleased"),
-        Stance::Waiting => Some("waiting"),
-        Stance::Failed => Some("stuck"),
-        Stance::Done => None,
-    }
+    });
+    points.into_iter().next()?.iter().find(|p| p.layer.is_none())
 }
 
 #[cfg(test)]
@@ -235,21 +250,26 @@ mod tests {
         let mut s = state(1);
         let first = tool("Edit", serde_json::json!({"old_string": "a\nb\nd", "new_string": "a\nc\nd"}));
         add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)]), first]);
+        told(&mut s);
         let said = visit(&s).unwrap();
         assert_eq!((said.mood, said.diff.as_str()), ("focused", "-b\n+c"));
+        // Its result comes at once.
+        if let Item::Tool { result, .. } = &mut s.tasks[0].transcript[1] {
+            *result = Some("done".into());
+        }
+        s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+        assert_eq!(s.activity[&1].stance, Stance::Thinking);
+        assert_eq!(visit(&s), Some(said));
         s.tasks[0].transcript.push(says(vec![]));
         assert_eq!(latest_edit(&s.tasks[0]), None, "not the last turn's");
     }
 
     #[test]
-    fn each_harness_edit_reads_as_changed_lines() {
+    fn each_edit_tool_reads_as_changed_lines() {
         let j = |s: &str| serde_json::from_str::<Value>(s).unwrap();
-        let patch = "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: game.fun\n@@\n let a = 1\n-let b = 2\n+let b = 3\n*** End Patch\nPATCH";
         for (name, input, lines) in [
             ("MultiEdit", j(r#"{"edits":[{"old_string":"x","new_string":"y"},{"old_string":"","new_string":"z"}]}"#), Some("-x\n+y\n+z")),
             ("Write", j(r#"{"content":"one\n\ntwo\n"}"#), Some("+one\n+two")),
-            ("Bash", serde_json::json!({"command": patch}), Some("-let b = 2\n+let b = 3")),
-            ("shell", serde_json::json!({"command": ["bash", "-lc", patch]}), Some("-let b = 2\n+let b = 3")),
             ("shell", j(r#"{"command":"ls -la"}"#), None),
             ("Edit", j(r#"{"old_string":"x","new_string":"x"}"#), None),
             ("Read", j(r#"{"file_path":"a"}"#), None),
@@ -267,6 +287,19 @@ mod tests {
         assert_eq!(told(&mut s), [Some((1.0, "curious"))]);
         s.session = state(2).session;
         assert_eq!(told(&mut s), [Some((1.0, "curious"))]);
+    }
+
+    #[test]
+    fn a_settled_or_older_task_does_not_bring_it_back() {
+        let mut s = state(1);
+        add(&mut s, 1, false, TaskStatus::Failed { summary: None }, vec![says(vec![at(1.0, None)])]);
+        assert_eq!(told(&mut s), [], "it ran before this session");
+        let kept = vec![says(vec![at(2.0, None)]), Item::Kept, says(vec![])];
+        add(&mut s, 2, true, TaskStatus::InProgress, kept);
+        assert_eq!(told(&mut s), [], "its next change was not pointed at");
+        let sprite = vec![says(vec![at(3.0, None)]), says(vec![at(4.0, Some(0))])];
+        add(&mut s, 3, true, TaskStatus::InProgress, sprite);
+        assert_eq!(told(&mut s), [], "it is about the sprite now");
     }
 
     #[test]
