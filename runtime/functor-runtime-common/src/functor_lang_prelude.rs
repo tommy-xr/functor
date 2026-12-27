@@ -3485,15 +3485,42 @@ frame's main pass",
             FunctorLangFrame(Frame::with_render_target(frame.0, target.0, target_frame.0))
         },
     );
+    let opening = |of: &str, corners: Vec<FunctorLangVec3>| {
+        crate::portal::Opening::new(corners.into_iter().map(|c| c.0.into()).collect())
+            .map_err(|e| format!("{of}: the opening {e}"))
+    };
     reg.fn3(
         "Frame.withPortal",
         "Frame.withPortal([corner, …], through, frame) — through is a \
 Frame.create/createLit(…) seen through the opening, from the side its corners \
 run counter-clockwise on",
-        |corners: Vec<FunctorLangVec3>, through: FunctorLangFrame, frame: FunctorLangFrame| {
-            crate::portal::Opening::new(corners.into_iter().map(|c| c.0.into()).collect())
+        move |corners: Vec<FunctorLangVec3>, through: FunctorLangFrame, frame: FunctorLangFrame| {
+            opening("Frame.withPortal", corners)
                 .map(|opening| FunctorLangFrame(Frame::with_portal(frame.0, opening, through.0)))
-                .map_err(|e| format!("Frame.withPortal: the opening {e}"))
+        },
+    );
+    reg.fn4(
+        "Frame.withPortalTo",
+        "Frame.withPortalTo([corner, …], [corner there, …], through, frame) — the \
+same opening in this frame and in through, a Frame.create/createLit(…) seen \
+through it",
+        move |here: Vec<FunctorLangVec3>, there: Vec<FunctorLangVec3>, through: FunctorLangFrame, frame: FunctorLangFrame| {
+            let of = "Frame.withPortalTo";
+            Frame::with_portal_to(frame.0, opening(of, here)?, opening(of, there)?, through.0)
+                .map(FunctorLangFrame)
+                .map_err(|e| format!("{of}: the opening {e}"))
+        },
+    );
+    reg.fn3(
+        "Frame.through",
+        "Frame.through([corner, …], [corner there, …], point) — where point is \
+after going through Frame.withPortalTo's opening",
+        move |here: Vec<FunctorLangVec3>, there: Vec<FunctorLangVec3>, point: FunctorLangVec3| {
+            let of = "Frame.through";
+            let (here, there) = (opening(of, here)?, opening(of, there)?);
+            here.from_there(&there).map_err(|e| format!("{of}: the opening {e}"))?;
+            let at = there.fit(&here).0 * cgmath::Vector4::new(point.0 .0, point.0 .1, point.0 .2, 1.0);
+            Ok::<_, String>(FunctorLangVec3((at.x, at.y, at.z)))
         },
     );
     reg.fn2(
