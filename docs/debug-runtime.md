@@ -841,7 +841,7 @@ fog is hit too.
 `__state()` in the same page is the browser's `GET /state`, playing or paused:
 
 ```js
-const { frame, tts, model_revision, errors, clock, model, error } = iframe.contentWindow.__state();
+const { frame, tts, model_revision, errors, clock, invariant, model, error } = iframe.contentWindow.__state();
 ```
 
 After a seek it is the moment on screen. `__scrub.seek(n)` counts from zero, so it shows
