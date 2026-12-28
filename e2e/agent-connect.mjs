@@ -263,6 +263,17 @@ await release();
 check((await writing).status === 409 && (await turns(PINK)), "what loaded runs on under broken code", String(await middle()));
 await page.evaluate((source) => window.__sandbox.setSource(source), pink);
 await live(page);
+// A picture that a restart cuts off is refused at once.
+await page.evaluate(() => {
+  const player = document.getElementById("player").contentWindow;
+  player.requestAnimationFrame = () => (window.__waits = true);
+});
+await page.evaluate(() => (window.__waits = false));
+const cut = ask("POST", "/capture");
+check(await comes(page, () => window.__waits), "(a picture is on its way)");
+await page.click("#reset");
+check((await cut).status === 409, "a picture cut off by a restart is refused", (await cut).text.slice(0, 80));
+await live(page);
 // Another game is read before it is added to.
 await pick(page, "counter");
 check(await comes(page, () => window.__sandbox.files().paths[0].includes("counter")), "another game opens");

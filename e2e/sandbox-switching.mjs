@@ -395,7 +395,8 @@ const link = async (mark, page) => {
   check(await live(page), "a sample loads after another page");
   check(await fresh("netpong", () => pick(page, "netpong")), "a second one does");
   check((await panes()) === 3, "with two clients and a server", String(await panes()));
-  check(await fresh("netpong", () => page.click("#reset")), "Reset starts all three again");
+  check(await fresh("netpong", () => page.click("#reset")), "Reset starts them again");
+  check((await panes()) === 3, "all three", String(await panes()));
   check(await fresh("bounce", () => pick(page, "bounce")), "a third sample loads");
   await page.goBack();
   check(new URL(page.url()).pathname.replace("/index.html", "/") === "/", "Back returns to the first page", page.url());
