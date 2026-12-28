@@ -56,6 +56,7 @@ const PAGES = [
   "demo-hero.html",
   "styles.css",
   "landing.css",
+  "connect.md", // for coding agents: how to connect to a sandbox tab
 ];
 
 // Favicons, generated from docs/media/functor-icon.svg by `npm run generate:icons`
