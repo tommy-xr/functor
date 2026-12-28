@@ -405,7 +405,8 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 }
             };
             let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::Profile(command, resp_tx)).is_err() {
+            let until = Instant::now() + function_profile::DEADLINE;
+            if tx.send(DebugRequest::Profile(command, until, resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
             let cors_origin = cors_origin.map(str::to_string);
@@ -413,23 +414,23 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 .name("functor-debug-profile".to_string())
                 .spawn(move || {
                     let cors_origin = cors_origin.as_deref();
-                    match resp_rx.recv_timeout(function_profile::DEADLINE) {
+                    match resp_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                         Ok(Ok(profile)) => respond_report(&mut stream, cors_origin, Ok(profile)),
                         Ok(Err(message)) => {
                             respond_text(&mut stream, cors_origin, 409, "Conflict", &message)
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => respond_text(
+                        Err(_) if Instant::now() >= until => respond_text(
                             &mut stream,
                             cors_origin,
                             503,
                             "Service Unavailable",
                             &format!(
-                                "the game didn't run {} frames in {} s: ask for fewer",
+                                "the game didn't run {} frames in {} s: ask for fewer, or wake it if it sleeps",
                                 command.frames,
                                 function_profile::DEADLINE.as_secs()
                             ),
                         ),
-                        Err(mpsc::RecvTimeoutError::Disconnected) => respond_text(
+                        Err(_) => respond_text(
                             &mut stream,
                             cors_origin,
                             409,
@@ -1674,7 +1675,7 @@ mod tests {
             client
         };
         let asked = || match rx.try_recv() {
-            Ok(DebugRequest::Profile(command, respond)) => (command.frames, respond),
+            Ok(DebugRequest::Profile(command, _, respond)) => (command.frames, respond),
             _ => panic!("expected a profile request"),
         };
         assert!(ask(r#"{"frames": 0}"#).join().unwrap().starts_with("HTTP/1.1 400"));

@@ -301,7 +301,8 @@ frames have run:
   the time in the function but not in what it called. `total_us` includes what
   it called; a recursive call counts once.
 - `kind` is `function`, `lambda` (`name` is the definition it is written in),
-  `builtin` (`List.map`) or `engine` (`Scene.cube`). `at` is where it is defined.
+  `builtin` (`List.map`) or `engine` (`Scene.cube`). `at` is where it is
+  defined, `waves.fun:12`, with the column for a lambda.
 - Timing every call has a cost, which is in `total_us` but nobody's `self_us`, so
   compare functions with each other, not with `GET /frames`.
 - What the debug server evaluates meanwhile is timed too (`pointingAt`, for

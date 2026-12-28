@@ -152,7 +152,7 @@ mod tests {
         assert_eq!((down.calls, lambda.calls, map.calls, main.calls), (5, 2, 1, 1));
         // Recursion counts once, so nothing takes longer than its caller.
         assert!(down.total_ns <= lambda.total_ns && lambda.total_ns <= map.total_ns && map.total_ns <= main.total_ns);
-        assert!(times.iter().map(|t| t.self_ns).sum::<u64>() <= main.total_ns);
+        assert!(times.iter().map(|t| t.self_ns).sum::<u64>() < main.total_ns);
     }
 
     #[test]

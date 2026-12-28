@@ -2017,6 +2017,8 @@ pub enum DebugRequest {
     /// `POST /profile`: answered once the frames have run. `Err` while paused.
     Profile(
         crate::function_profile::ProfileCommand,
+        /// When the asker stops waiting.
+        std::time::Instant,
         Sender<Result<crate::function_profile::FunctionProfile, String>>,
     ),
     /// `GET /input-log`: retained steps from this state frame on.

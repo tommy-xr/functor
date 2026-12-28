@@ -72,7 +72,7 @@ pub enum FunctionKind {
 pub struct FunctionTime {
     pub name: String,
     pub kind: FunctionKind,
-    /// Where it is defined, `waves.fun:12`; none for a builtin or the engine's.
+    /// Where it is defined, `waves.fun:12`, and a lambda's column; none for a builtin or the engine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub at: Option<String>,
@@ -85,12 +85,13 @@ pub struct FunctionTime {
 
 pub type Respond = Sender<Result<FunctionProfile, String>>;
 
-/// How long a recording may take. The debug server gives up on one then too.
+/// How long the debug server waits for one.
 pub const DEADLINE: Duration = Duration::from_secs(25);
 
 struct Recording {
     wanted: u32,
     frames: u32,
+    /// Nobody is listening after this.
     until: Instant,
     /// The program it times. Another one moves what the offsets mean, so the
     /// recording starts over.
@@ -107,12 +108,16 @@ fn program(game: &dyn GameProducer) -> (u64, u64) {
 }
 
 /// Record the next `command.frames` frames of `game` and send the answer to
-/// `respond`. It replaces a recording still going, whose `respond` is dropped.
-pub fn start(game: &dyn GameProducer, command: ProfileCommand, respond: Respond) {
+/// `respond`, unless `until` comes first. It replaces a recording still going.
+/// One that is late or replaced drops its `respond`.
+pub fn start(game: &dyn GameProducer, command: ProfileCommand, until: Instant, respond: Respond) {
+    if Instant::now() >= until {
+        return;
+    }
     RECORDING.set(Some(Recording {
         wanted: command.frames,
         frames: 0,
-        until: Instant::now() + DEADLINE,
+        until,
         program: program(game),
         respond,
     }));
@@ -123,10 +128,15 @@ pub fn start(game: &dyn GameProducer, command: ProfileCommand, respond: Respond)
 pub fn end_frame(game: &dyn GameProducer, paused: bool) {
     let done = RECORDING.with_borrow_mut(|slot| {
         let recording = slot.as_mut()?;
-        let now = program(game);
-        if paused || Instant::now() > recording.until {
+        if Instant::now() >= recording.until {
+            *slot = None;
+            functor_lang::profile::stop();
+            return None;
+        }
+        if paused {
             return slot.take();
         }
+        let now = program(game);
         if recording.program != now {
             (recording.program, recording.frames) = (now, 0);
             functor_lang::profile::start();
@@ -137,7 +147,6 @@ pub fn end_frame(game: &dyn GameProducer, paused: bool) {
     });
     let Some(done) = done else { return };
     let times = functor_lang::profile::stop();
-    // Past the deadline nobody is listening.
     let _ = done.respond.send(match paused {
         true => Err("the game is paused: resume it to profile".to_string()),
         false => game.function_profile(done.frames, times),
@@ -155,13 +164,16 @@ pub fn report(module: &Module, sources: &SourceMap, frames: u32, times: Vec<Call
                 Callee::Host(path) => (path.to_string(), FunctionKind::Engine, None),
                 Callee::Function(offset) => {
                     let (name, kind, at) = named(module, offset);
-                    let (file, line, _) = sources.resolve(at);
+                    let (file, line, column) = sources.resolve(at);
                     // A bundled one keeps its place: `<stdlib>/option.fun`.
+                    let path = file.path.to_string_lossy();
                     let file = match file.path.file_name() {
-                        Some(name) if !file.path.starts_with("<stdlib>") && !file.path.starts_with("<prelude>") => name.to_string_lossy(),
-                        _ => file.path.to_string_lossy(),
+                        Some(name) if !path.starts_with('<') => name.to_string_lossy(),
+                        _ => path,
                     };
-                    (name, kind, Some(format!("{file}:{line}")))
+                    // A line may hold several lambdas.
+                    let column = if kind == FunctionKind::Lambda { format!(":{column}") } else { String::new() };
+                    (name, kind, Some(format!("{file}:{line}{column}")))
                 }
             };
             FunctionTime {
@@ -195,7 +207,11 @@ fn named(module: &Module, offset: usize) -> (String, FunctionKind, usize) {
 mod tests {
     use super::*;
     use crate::functor_lang_game_embedded::{tests::INTERPOLATED, FunctorLangEmbeddedGame, NativePlatform};
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::{channel, TryRecvError};
+
+    fn later() -> Instant {
+        Instant::now() + DEADLINE
+    }
 
     fn files(source: &str) -> Vec<(String, String)> {
         vec![("game.fun".to_string(), source.to_string())]
@@ -210,7 +226,7 @@ mod tests {
     fn a_recording_is_of_one_program_running() {
         let mut game = FunctorLangEmbeddedGame::create(files(INTERPOLATED), Box::new(NativePlatform)).expect("loads");
         let (tx, rx) = channel();
-        start(&game, ProfileCommand { frames: 2 }, tx);
+        start(&game, ProfileCommand { frames: 2 }, later(), tx);
         frame(&mut game, false);
         // Another game starts it over: neither has been reloaded, so only the
         // timeline tells them apart.
@@ -224,22 +240,37 @@ mod tests {
         let of = |name: &str| profile.functions.iter().find(|f| f.name == name).unwrap();
         assert_eq!((profile.frames, of("draw").calls, of("eye").calls), (2, 1.0, 1.0));
 
+        // So does an edit.
+        let (tx, rx) = channel();
+        start(&game, ProfileCommand { frames: 2 }, later(), tx);
+        frame(&mut game, false);
+        game.reload_project(&files(&other.replace("eye", "gaze"))).expect("loads");
+        frame(&mut game, false);
+        frame(&mut game, false);
+        assert!(rx.try_recv().is_err());
+        frame(&mut game, false);
+        let profile = rx.try_recv().unwrap().unwrap();
+        assert!(profile.functions.iter().any(|f| f.name == "gaze") && !profile.functions.iter().any(|f| f.name == "eye"));
+
         // A pause ends it, and nothing is timed after.
         let (tx, rx) = channel();
-        start(&game, ProfileCommand { frames: 2 }, tx);
+        start(&game, ProfileCommand { frames: 2 }, later(), tx);
         frame(&mut game, false);
         frame(&mut game, true);
         assert!(rx.try_recv().unwrap().unwrap_err().contains("paused"));
         frame(&mut game, false);
         assert!(functor_lang::profile::stop().is_empty());
 
-        // So does running late.
+        // Late, it ends without an answer, or never begins.
         let (tx, rx) = channel();
-        start(&game, ProfileCommand { frames: 2 }, tx);
+        start(&game, ProfileCommand { frames: 1 }, later(), tx);
         RECORDING.with_borrow_mut(|r| r.as_mut().unwrap().until = Instant::now());
         frame(&mut game, false);
-        assert!(rx.try_recv().is_ok());
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
+        let (tx, rx) = channel();
+        start(&game, ProfileCommand { frames: 1 }, Instant::now(), tx);
         frame(&mut game, false);
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
         assert!(functor_lang::profile::stop().is_empty());
     }
 }

@@ -733,7 +733,8 @@ mod tests {
         // Recorded on the producer's own thread, over 3 of the frames drawn.
         let mut sim = SimDriver::spawn(interpolated);
         let (tx, rx) = mpsc::channel();
-        sim.post(move |g| start(g, ProfileCommand { frames: 3 }, tx));
+        let until = std::time::Instant::now() + crate::function_profile::DEADLINE;
+        sim.post(move |g| start(g, ProfileCommand { frames: 3 }, until, tx));
         drawn(sim, &[1.0 / 60.0; 5], true);
 
         let profile = rx.try_recv().expect("answered by its last frame").unwrap();

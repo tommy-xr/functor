@@ -1301,8 +1301,8 @@ fn service_debug_request(
         DebugRequest::Spikes(response) => {
             let _ = response.send(debug.telemetry.spikes());
         }
-        DebugRequest::Profile(command, resp) => {
-            sim.post(move |g| functor_runtime_common::function_profile::start(g, command, resp));
+        DebugRequest::Profile(command, until, resp) => {
+            sim.post(move |g| functor_runtime_common::function_profile::start(g, command, until, resp));
         }
         DebugRequest::InputLog(from, response) => {
             sim.post(move |g| {
