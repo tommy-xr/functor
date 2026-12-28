@@ -56,11 +56,10 @@ let upturn =
     |> Sketch.intersect(Sketch.rect(12.9, 5.0) |> Sketch.translate(0.0, -4.5))
     |> Sketch.translate(0.0, 4.2)
     |> face(1.35, 0.48)
-let camera = (open_, pitch, gain, pleased) =>
-  let light = if pleased then upturn else aperture |> Scene.scaleXYZ(1.0, open_, 1.0) in
-  Scene.group([cameraBore, cameraRim, cameraGlass,
-    light |> Scene.emissive(color(gain, 0.89 * gain, 0.68 * gain)) |> at(0.0, 0.0, 5.25)])
-    |> Scene.rotateX(deg(pitch)) |> at(0.0, 4.6, 15.5)
+// Its light changes shape and brightness, so it is drawn on its own.
+let light = (open_, gain, pleased) =>
+  (if pleased then upturn else aperture |> Scene.scaleXYZ(1.0, open_, 1.0))
+    |> Scene.emissive(color(gain, 0.89 * gain, 0.68 * gain)) |> at(0.0, 0.0, 5.25)
 let rearFrame = face(3.9, 1.35, Sketch.roundedRect(14.6, 7.5, 3.2)) |> trim
 let rearInset = face(1.05, 0.36, Sketch.roundedRect(8.9, 2.45, 1.1)) |> metal |> at(0.0, 0.0, -1.98)
 let rear = Scene.group([rearFrame, rearInset]) |> at(0.0, 6.2, -16.6)
@@ -71,12 +70,15 @@ let rivet = face(9.25, 0.36, Sketch.circle(1.85)) |> painted
 let knee = Scene.group([yoke, bearing, rivet])
 let hip = face(8.0, 2.1, Sketch.circle(5.0)) |> trim
 
-// Beams run along local +Z. Their lengths change as the planted legs flex.
-let liftArm = face(16.0, 2.6, Sketch.roundedRect(8.0, 6.1, 2.5)) |> painted
-let sleeve = face(16.0, 2.5, Sketch.roundedRect(7.8, 6.2, 2.6)) |> porcelain
-let pistonMesh = face(16.0, 1.3, Sketch.roundedRect(4.5, 4.3, 1.9))
-let piston = Scene.group([pistonMesh |> metal,
-  pistonMesh |> Scene.scale(1.011) |> Scene.additive(color(0.13, 0.11, 0.18))])
+// Beams run up local +Z from their lower end. Their lengths are fixed: the sleeve
+// slides over the piston as a leg flexes, and an arm's end is inside the body.
+let cuff = 19.0
+let armMesh = 27.0
+let liftArm = face(armMesh, 2.6, Sketch.roundedRect(8.0, 6.1, 2.5)) |> painted |> at(0.0, 0.0, armMesh / 2.0)
+let sleeve = face(cuff, 2.5, Sketch.roundedRect(7.8, 6.2, 2.6)) |> porcelain |> at(0.0, 0.0, 0.0 - cuff / 2.0)
+let piston = (long: float) =>
+  let mesh = face(long, 1.3, Sketch.roundedRect(4.5, 4.3, 1.9)) in
+  Scene.group([mesh |> metal, mesh |> Scene.scale(1.011) |> Scene.additive(color(0.13, 0.11, 0.18))]) |> at(0.0, 0.0, long / 2.0)
 let tread = slab(5.0, 2.0, Sketch.roundedRect(9.3, 10.4, 4.35)) |> porcelain |> at(0.0, 2.5, 0.0)
 let sole = slab(2.4, 0.65, Sketch.roundedRect(8.8, 10.0, 4.05)) |> trim |> at(0.0, 0.80, 0.0)
 let foot = Scene.group([tread, sole])
@@ -86,20 +88,20 @@ let probe = Scene.group([
 let reticle = Neon.hoopFine(7.8, 0.44) |> Neon.glow(Neon.pink, 0.78) |> Scene.rotateX(-90deg)
 let mark = reticle |> at(0.0, 0.40, 0.0)
 
-let link = (a, b, beam) =>
-  let axis = Vec3.sub(a, b) in
-  beam |> Scene.scaleXYZ(1.0, 1.0, Vec3.length(axis) / 16.0)
-    |> Neon.pose(Vec3.scale(0.5, Vec3.add(a, b)), axis, v(0.0, 0.0, 1.0))
-let leg = (axle, joint, pad, turn, shoe) =>
+let legParts = (name: string, long: float, shoe) => [
+  Neon.joint($"{name} hip", hip), Neon.joint($"{name} arm", liftArm), Neon.joint($"{name} sleeve", sleeve),
+  Neon.joint($"{name} piston", piston(long)), Neon.joint($"{name} knee", knee), Neon.joint($"{name} foot", shoe)]
+let rig = Model.rig(List.flatten([
+  [Neon.joint("mark", mark), Neon.joint("body", Scene.group([base, lid, gasket, rail, hatchFrame, hatch, rear])),
+    Neon.joint("camera", Scene.group([cameraBore, cameraRim, cameraGlass]))],
+  // Each piston spans its leg's longest pose and stays inside the knee in its shortest.
+  legParts("probe", 38.0, probe), legParts("free", 25.0, foot), legParts("left", 33.0, foot), legParts("right", 32.0, foot)]))
+let leg = (name: string, axle, joint, pad, turn: float) =>
   let ankle = Vec3.add(pad, v(0.0, 3.7, 0.0)) in
-  let cuffReach = Math.min(0.9, 19.0 / Vec3.distance(joint, ankle)) in
-  let cuff = joint |> Vec3.lerp(ankle, cuffReach) in
-  Scene.group([
-    hip |> Scene.rotateY(deg(turn)) |> Scene.translate(axle),
-    link(axle, joint, liftArm), link(joint, cuff, sleeve),
-    link(joint |> Vec3.lerp(ankle, cuffReach * 0.77), ankle, piston),
-    knee |> Scene.rotateY(deg(turn)) |> Scene.translate(joint),
-    shoe |> Scene.rotateY(deg(turn)) |> Scene.translate(pad)])
+  let along = Neon.facing(Vec3.sub(ankle, joint), v(0.0, 0.0, 1.0)) in
+  let set = (part: string, position, turned) => ($"{name} {part}", Neon.placed(position, turned)) in
+  [set("hip", axle, Neon.turnY(turn)), set("arm", joint, Neon.facing(Vec3.sub(joint, axle), v(0.0, 0.0, 1.0))),
+    set("sleeve", joint, along), set("piston", ankle, along), set("knee", joint, Neon.turnY(turn)), set("foot", pad, Neon.turnY(turn))]
 
 /// Where its body is over the probe and how it leans, in degrees; `lens`: how far
 /// its eye is open, `look` up or down, and how bright (`gain`); where its free foot
@@ -125,10 +127,9 @@ let pose = (mood: Neon.Mood, t: float, since: float): Pose =>
 
 // Its body's middle, and a way from there as its body leans.
 let middle = (t: float, p: Pose): Vec3.t => v(5.0, p.height + 0.34 * Math.sin(t * 1.9), p.fore)
+let lean = (p: Pose): Input.quaternion => Neon.turnX(p.pitch) |> Quat.multiply(Neon.turnZ(p.roll)) |> Quat.multiply(Neon.turnY(p.yaw))
 let leant = (p: Pose, local: Vec3.t): Vec3.t =>
-  let about = (axis, angle) => Quat.axisAngle(Neon.point(axis), deg(angle)) in
-  let lean = about(v(1.0, 0.0, 0.0), p.pitch) |> Quat.multiply(about(v(0.0, 0.0, 1.0), p.roll)) |> Quat.multiply(about(Neon.up, p.yaw)) in
-  let r = Quat.rotate(lean, Neon.point(local)) in
+  let r = Quat.rotate(lean(p), Neon.point(local)) in
   v(r.x, r.y, r.z)
 let held = (t: float, p: Pose, node) => node |> Neon.pose(middle(t, p), leant(p, v(0.0, 0.0, 1.0)), leant(p, Neon.up))
 /// Its body as light alone, for beaming it in and out.
@@ -137,9 +138,13 @@ let glint = (t: float, p: Pose, c: Color.t): Scene.t => Scene.group([baseShape, 
 let stand = (mood: Neon.Mood, t: float, p: Pose): Scene.t =>
   let socket = (x, z) => Vec3.add(middle(t, p), leant(p, v(x, -4.5, z))) in
   let (fx, fz) = (Vec3.x(p.free), Vec3.z(p.free)) in
-  Scene.group([
-    Scene.group([base, lid, gasket, rail, hatchFrame, hatch, rear, camera(p.lens, p.look, p.gain, mood == Neon.Pleased)]) |> held(t, p), mark,
-    leg(socket(-14.8, 7.0), v(0.0 - p.reachL, p.knee + 2.0, 0.5), v(0.0, 0.0, 0.0), -22.0, probe),
-    leg(socket(14.8, 8.0), v(p.reachR, p.knee - p.low, fz - 5.0), v(fx, Vec3.y(p.free), fz), 27.0, foot),
-    leg(socket(-13.2, -9.0), v(-24.2, p.knee - 2.0, -33.0), v(-20.0, 0.0, -41.0), -26.0, foot),
-    leg(socket(13.2, -9.0), v(34.0, p.knee - 3.1, -35.0), v(31.0, 0.0, -42.0), 26.0, foot)])
+  let eye = Vec3.add(middle(t, p), leant(p, v(0.0, 4.6, 15.5))) in
+  let looking = Quat.multiply(lean(p), Neon.turnX(p.look)) in
+  let poses = List.flatten([
+    [("body", Neon.placed(middle(t, p), lean(p))), ("camera", Neon.placed(eye, looking))],
+    leg("probe", socket(-14.8, 7.0), v(0.0 - p.reachL, p.knee + 2.0, 0.5), v(0.0, 0.0, 0.0), -22.0),
+    leg("free", socket(14.8, 8.0), v(p.reachR, p.knee - p.low, fz - 5.0), v(fx, Vec3.y(p.free), fz), 27.0),
+    leg("left", socket(-13.2, -9.0), v(-24.2, p.knee - 2.0, -33.0), v(-20.0, 0.0, -41.0), -26.0),
+    leg("right", socket(13.2, -9.0), v(34.0, p.knee - 3.1, -35.0), v(31.0, 0.0, -42.0), 26.0)]) in
+  Scene.group([rig |> Neon.posed(poses),
+    light(p.lens, p.gain, mood == Neon.Pleased) |> Scene.atPose(Quat.toMappedPose(Neon.point(eye), looking))])

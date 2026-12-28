@@ -8,7 +8,7 @@ let at = Neon.at
 // Paint with its own floor of light, so it stays bright at night. The light is
 // a second, hair-thin coat: `coat` is the same part a touch bigger.
 let paint = (r, g, b, floor: float, s, coat) => Scene.group([
-  s |> Scene.lit(Color.rgb(r, g, b)) |> Scene.castShadows(false), coat |> Scene.additive(Color.rgb(r * floor, g * floor, b * floor))])
+  s |> Scene.lit(Color.rgb(r, g, b)), coat |> Scene.additive(Color.rgb(r * floor, g * floor, b * floor))])
 let pearl = (s, coat) => paint(0.38, 0.37, 0.42, 1.65, s, coat)
 let violet = (s, coat) => paint(0.31, 0.18, 0.66, 0.78, s, coat)
 let grown = (s) => s |> Scene.scale(1.005)
@@ -17,15 +17,15 @@ let dark = (s) => s |> Scene.emissive(Color.rgb(0.085, 0.04, 0.20))
 let inside = (s) => s |> Scene.emissive(Color.rgb(0.25, 0.15, 0.53))
 let flat = (c: Neon.Rgb, k: float, s) => s |> Scene.emissive(Neon.times(k, c))
 let chrome = (s) => Scene.group([
-  s |> Scene.lit(Color.rgb(0.50, 0.47, 0.64)), s |> Scene.reflection(Color.rgb(3.4, 3.2, 3.8), 0.45), s |> grown |> Scene.additive(Color.rgb(0.22, 0.19, 0.33))]) |> Scene.castShadows(false)
+  s |> Scene.lit(Color.rgb(0.50, 0.47, 0.64)), s |> Scene.reflection(Color.rgb(3.4, 3.2, 3.8), 0.45), s |> grown |> Scene.additive(Color.rgb(0.22, 0.19, 0.33))])
 // A lit window: a warm edge, a paler middle.
 let window = (k: float, big, small) => Scene.group([big |> flat(Neon.rgb(1.0, 0.66, 0.30), k), small |> flat(Neon.rgb(1.0, 0.94, 0.78), k) |> at(0.0, 0.0, 0.25)])
 
 // A soft drum round the X axis: every shell shares it, so the lid can roll.
 let drum = (r: float, h: float) =>
-  List.range(25.0) |> List.map((i) =>
-    let s = Math.sin((i / 24.0 - 0.5) * Math.pi) * 0.995 in
-    Solid.cylinder(r * Math.pow(1.0 - Math.pow(Math.abs(s), 3.2), 0.3125), 0.02) |> Solid.translate(v(0.0, 0.0, h * s)))
+  List.range(17.0) |> List.map((i) =>
+    let s = Math.sin((i / 16.0 - 0.5) * Math.pi) * 0.995 in
+    Neon.round(44.0, r * Math.pow(1.0 - Math.pow(Math.abs(s), 3.2), 0.3125)) |> Solid.extrude(0.02) |> Solid.translate(v(0.0, 0.0, h * s)))
     |> Solid.hull |> Solid.rotateY(90deg)
 let below = (y: float, s) => s |> Solid.trim({ normal: v(0.0, 0.0, -1.0), offset: 0.0 - y })
 let above = (y: float, s) => s |> Solid.trim({ normal: v(0.0, 0.0, 1.0), offset: y })
@@ -39,7 +39,7 @@ let nape = drum(16.4, 22.2) |> above(-5.6) |> Solid.trim({ normal: v(0.0, 1.0, 0
 let line = drum(17.5, 23.5) |> below(-6.6) |> above(-8.2) |> Neon.part
 // The lid covers 140 degrees; at rest its front edge is level with the axles.
 let lidPart = (g: float) => drum(19.0 + g, 24.6 + g) |> Solid.subtract(drum(17.3 - g, 22.9 - g))
-  |> above(0.0 - g) |> Solid.trim({ normal: v(0.0, 0.0 - Math.cos(0.8727), Math.sin(0.8727)), offset: 0.0 - g }) |> Neon.part
+  |> above(0.0 - g) |> Solid.trim({ normal: v(0.0, 0.0 - Math.cos(0.8727), Math.sin(0.8727)), offset: 0.0 - g }) |> Neon.whole
 let lid = lidPart(0.0)
 let lidCoat = lidPart(0.07)
 let wheel = (r: float, b: float, w: float) => Sketch.circle(r) |> Solid.extrudeWith({ top: Solid.Round(b), bottom: Solid.Round(b) }, w)
@@ -58,14 +58,14 @@ let arch = lit(disc |> Sketch.subtract(Sketch.circle(5.9) |> Sketch.translate(0.
 let half = lit(disc |> Sketch.subtract(Sketch.rect(16.0, 8.0) |> Sketch.rotate(-10deg) |> Sketch.translate(0.0, 3.6)))
 
 // An ear is a loop antenna on a ball joint.
-let loop = (grow: float) => Sketch.hull([Sketch.circle(4.6 + grow) |> Sketch.translate(0.0, 9.5), Sketch.circle(6.8 + grow) |> Sketch.translate(0.0, 24.0)])
+let loop = (grow: float) => Sketch.hull([Neon.round(24.0, 4.6 + grow) |> Sketch.translate(0.0, 9.5), Neon.round(24.0, 6.8 + grow) |> Sketch.translate(0.0, 24.0)])
 let hoopSolid = (g: float) => loop(g) |> Sketch.subtract(loop(-3.2 - g)) |> Solid.extrudeWith({ top: Solid.Round(1.45), bottom: Solid.Round(1.45) }, 5.0 + 2.0 * g)
-  |> Solid.translate(v(0.0, 0.0, -2.5 - g)) |> Solid.rotateX(90deg) |> Neon.part
+  |> Solid.translate(v(0.0, 0.0, -2.5 - g)) |> Solid.rotateX(90deg) |> Neon.whole
 let hoop = hoopSolid(0.0)
 let hoopCoat = hoopSolid(0.07)
 let lining = loop(-2.9) |> Sketch.subtract(loop(-4.1)) |> face(2.6)
 let stem = Neon.rod(1.9, (0.0, 0.0, 0.0), 1.9, (0.0, 6.5, 0.0)) |> Neon.part
-let ball = Neon.ball
+let ball = Solid.sphere(3.6) |> Neon.part
 
 let needle = Neon.rod(0.7, (0.0, 0.0, 0.0), 1.5, (0.0, 9.0, 0.0)) |> Neon.part
 let tubeIn = Neon.rod(1.7, (0.0, 0.0, 0.0), 1.7, (0.0, 40.0, 0.0)) |> Neon.part
@@ -97,39 +97,58 @@ let pose = (mood: Neon.Mood, t: float, since: float): Pose =>
   | Neon.Stuck => { still with x: 9.0, y: 22.0 + 0.8 * beckon(t, 2.2), z: -12.0, roll: -15.0, nod: 6.0, turn: 14.0, skew: 6.0, outL: 66.0 - 18.0 * beckon(t, 2.2), sweepL: -20.0, outR: 128.0 }
 
 let light = (mood: Neon.Mood) => (match mood with | Neon.Waiting => Neon.amber | _ => Neon.cyan)
-// Where an ear and an axle go, and how the whole head is held.
-let onLid = (p: Pose, lidAt: float, side: float, node) =>
+// The lid's turn, and where an ear on it goes.
+let lidTurn = (p: Pose, lidAt: float) => Quat.multiply(Neon.turnZ(p.skew), Neon.turnX(0.0 - lidAt))
+let earPose = (p: Pose, lidAt: float, side: float): Input.pose =>
   let (out, sweep) = if side < 0.0 then (p.outL, p.sweepL) else (p.outR, p.sweepR) in
   let a = (65.0 + lidAt) * Math.pi / 180.0 in
-  node |> Scene.rotateX(deg(sweep)) |> Scene.rotateZ(deg(0.0 - side * out)) |> at(side * 11.5, 18.4 * Math.sin(a), 18.4 * Math.cos(a))
+  { position: Quat.rotate(Neon.turnZ(p.skew), { x: side * 11.5, y: 18.4 * Math.sin(a), z: 18.4 * Math.cos(a) }),
+    orientation: Quat.multiply(Neon.turnZ(p.skew - side * out), Neon.turnX(sweep)) }
 let onAxle = (side: float, node) => node |> Scene.rotateY(deg(90.0 - 90.0 * side)) |> at(side * 23.4, 0.0, 0.0)
 let held = (p: Pose, node) => node |> Scene.rotateY(deg(p.turn)) |> Scene.rotateX(deg(p.nod)) |> Scene.rotateZ(deg(p.roll))
+let headPoses = (p: Pose, lidAt: float) => [
+  ("lid", { position: { x: 0.0, y: 0.0, z: 0.0 }, orientation: lidTurn(p, lidAt) }),
+  ("left ear", earPose(p, lidAt, -1.0)), ("right ear", earPose(p, lidAt, 1.0))]
 /// Its head as light alone, for beaming it in and out.
-let glint = (p: Pose, c: Color.t): Scene.t => Scene.group([
-    core, cup, Scene.group([lid |> Scene.rotateX(deg(0.0 - p.lid)), hoop |> onLid(p, p.lid, -1.0), hoop |> onLid(p, p.lid, 1.0)]) |> Scene.rotateZ(deg(p.skew)),
+let glint = (p: Pose, c: Color.t): Scene.t =>
+  let ear = (side: float, node) => node |> Scene.atPose(let q = earPose(p, p.lid, side) in Quat.toMappedPose(q.position, q.orientation)) in
+  Scene.group([
+    core, cup, lid |> Scene.rotateX(deg(0.0 - p.lid)) |> Scene.rotateZ(deg(p.skew)), hoop |> ear(-1.0), hoop |> ear(1.0),
     axle |> at(-2.0, 0.0, 0.0) |> onAxle(-1.0), axle |> at(-2.0, 0.0, 0.0) |> onAxle(1.0)])
   |> Scene.scale(1.01) |> held(p) |> Scene.additive(c)
-/// Its head, centred on the axles.
-let head = (mood: Neon.Mood, t: float, p: Pose): Scene.t =>
-  let blink = if mood != Neon.Stuck && Math.mod(t + 2.9, 4.1) < 0.14 then 1.0 else 0.0 in
-  let lidAt = p.lid * (1.0 - blink) in
+// One baked head per mood: its eyes and lights change with it.
+let bake = (mood: Neon.Mood): Model.t =>
   let eye = (side: float) =>
     let (big, small) = (match mood with | Neon.Focused => narrow | Neon.Pleased => arch | Neon.Stuck => if side > 0.0 then half else open | _ => open) in
     let glow = (match mood with | Neon.Waiting => 1.12 | Neon.Stuck => if side > 0.0 then 0.38 else 0.85 | _ => 0.95) in
     let size = (match mood with | Neon.Curious => if side < 0.0 then 1.16 else 0.88 | Neon.Waiting => 1.1 | _ => 1.0) in
     Scene.group([bezel, well |> at(0.0, 0.0, 0.6), window(glow, big, small) |> at(0.0, 0.0, 2.2)])
       |> Scene.scaleXYZ(size, size, 1.0) |> at(side * 7.7, 0.0, 12.9) |> Scene.rotateX(-9deg) in
-  let ear = (side: float) => Scene.group([ball |> Scene.scale(3.6) |> chrome, stem |> chrome, pearl(hoop, hoopCoat),
-    lining |> (if mood == Neon.Waiting && side > 0.0 then flat(Neon.amber, 1.0) else dark)]) |> onLid(p, lidAt, side) in
+  let ear = (side: float) => Scene.group([ball |> chrome, stem |> chrome, pearl(hoop, hoopCoat),
+    lining |> (if mood == Neon.Waiting && side > 0.0 then flat(Neon.amber, 1.0) else dark)]) in
   let hub = (side: float) => Scene.group([axle |> chrome |> at(-2.0, 0.0, 0.0), violet(axleCap, axleCap |> grown) |> at(1.6, 0.0, 0.0)]) |> onAxle(side) in
-  Scene.group([
-    core |> inside, nape |> chrome, violet(cup, cup |> grown), seat |> dark, line |> flat(light(mood), 1.0),
-    Scene.group([pearl(lid, lidCoat) |> Scene.rotateX(deg(0.0 - lidAt)), ear(-1.0), ear(1.0)]) |> Scene.rotateZ(deg(p.skew)),
-    hub(-1.0), hub(1.0), eye(-1.0), eye(1.0)]) |> held(p)
+  Model.rig([
+    Neon.joint("head", Scene.group([
+      core |> inside, nape |> chrome, violet(cup, cup |> grown), seat |> dark, line |> flat(light(mood), 1.0),
+      hub(-1.0), hub(1.0), eye(-1.0), eye(1.0)])),
+    Neon.joint("lid", pearl(lid, lidCoat)), Neon.joint("left ear", ear(-1.0)), Neon.joint("right ear", ear(1.0))])
+let heads = Neon.moods |> List.map((mood) => (mood, bake(mood)))
+/// Its head, centred on the axles.
+let head = (mood: Neon.Mood, t: float, p: Pose): Scene.t =>
+  let blink = if mood != Neon.Stuck && Math.mod(t + 2.9, 4.1) < 0.14 then 1.0 else 0.0 in
+  heads |> List.filter((h) => let (m, _) = h in m == mood)
+    |> List.map((h) => let (_, rig) = h in rig |> Neon.posed(headPoses(p, p.lid * (1.0 - blink))))
+    |> Scene.group |> Scene.castShadows(false) |> held(p)
+// What stands on the spot is lit amber when it waits.
+let lamps = (build: (Neon.Mood) => Scene.t) =>
+  let one = (mood) => Model.rig([Neon.joint("lamp", build(mood))]) in
+  let (usual, waiting) = (one(Neon.Curious), one(Neon.Waiting)) in
+  (mood: Neon.Mood) => Scene.modelOf(if mood == Neon.Waiting then waiting else usual)
+let foot = lamps((mood) => Scene.group([needle |> flat(light(mood), 1.0), tip |> Neon.glow(light(mood), 0.9)]))
 /// The probe, up +Y from its foot at the origin to a head `long` away.
 let probe = (mood: Neon.Mood, long: float): Scene.t => Scene.group([
-  needle |> flat(light(mood), 1.0), tip |> Neon.glow(light(mood), 0.9),
+  foot(mood),
   tubeIn |> flat(Neon.rgb(0.56, 0.50, 0.80), 1.0) |> Scene.scaleXYZ(1.0, Math.max(0.01, long - 8.0) / 40.0, 1.0) |> at(0.0, 8.0, 0.0),
   sleeve |> dark |> at(0.0, long - 4.0, 0.0)])
 /// The ring round the spot, flat on a surface that faces +Z.
-let mark = (mood: Neon.Mood): Scene.t => ring |> Neon.glow(light(mood), 0.9)
+let mark = lamps((mood) => ring |> Neon.glow(light(mood), 0.9))

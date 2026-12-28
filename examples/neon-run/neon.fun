@@ -18,7 +18,9 @@ let hot = (c: Rgb): Color.t => Color.rgb(c.r * 0.5 + 0.5, c.g * 0.5 + 0.5, c.b *
 let deg = Angle.degrees
 let at = (x, y, z, node) => node |> Scene.translate(Vec3.make(x, y, z))
 let none = Scene.group([])
-let part = (solid) => solid |> Solid.toScene |> Scene.scale(1000.0)
+/// `part` drops detail too small to see; `whole` keeps every facet.
+let whole = (solid) => solid |> Solid.toScene |> Scene.scale(1000.0)
+let part = (solid) => solid |> Solid.simplify(0.1) |> whole
 let front = (depth: float, bevel: float, profile) =>
   profile |> Solid.extrudeWith({ top: Solid.Bevel(bevel), bottom: Solid.Bevel(bevel) }, depth)
     |> Solid.translate(Vec3.make(0.0, 0.0, 0.0 - depth / 2.0)) |> Solid.rotateX(90deg) |> part
@@ -31,6 +33,9 @@ let rod = (r0: float, a, r1: float, b) =>
   let len = Math.sqrt(flat * flat + dy * dy) in
   Solid.cone(r0, r1, len) |> Solid.rotateY(Angle.radians(Math.atan2(flat, dy))) |> Solid.rotateZ(Angle.radians(Math.atan2(0.0 - dz, dx)))
     |> Solid.translate(Vec3.make((ax + bx) / 2.0, 0.0 - (az + bz) / 2.0, (ay + by) / 2.0))
+/// A circle in `n` steps, so a part and its slightly bigger coat share facets.
+let round = (n: float, r: float) =>
+  List.range(n) |> List.map((i) => let a = 2.0 * Math.pi * i / n in { x: r * Math.cos(a), y: r * Math.sin(a) }) |> Sketch.polygon
 // A ring, or a full disc once its hole closes.
 let washer = (r: float, half: float) =>
   if r - half < 0.1 then Sketch.circle(r + half) else Sketch.circle(r + half) |> Sketch.subtract(Sketch.circle(r - half))
@@ -125,6 +130,18 @@ let assemble = (p: Parts): Scene.t =>
 let point = (v): Input.point3 => { x: Vec3.x(v), y: Vec3.y(v), z: Vec3.z(v) }
 let up = Vec3.make(0.0, 1.0, 0.0)
 let pose = (position, forward, top, node) => node |> Scene.atPose({ position: point(position), forward: point(forward), up: point(top) })
+// Characters are baked: every joint rests at the origin and is placed outright.
+let joint = (name: string, scene: Scene.t): Model.rigJoint => { name: name, parent: Option.None, at: Vec3.make(0.0, 0.0, 0.0), scene: scene }
+let placed = (position: Vec3.t, turn: Input.quaternion): Input.pose => { position: point(position), orientation: turn }
+/// `forward`'s turn, as `pose` faces it.
+let facing = (forward: Vec3.t, top: Vec3.t): Input.quaternion =>
+  let z = Vec3.normalize(forward) in
+  let x = Vec3.normalize(top |> Vec3.cross(z)) in
+  Quat.fromBasis(point(x), point(z |> Vec3.cross(x)), point(z))
+let turnX = (degrees: float) => Quat.axisAngle({ x: 1.0, y: 0.0, z: 0.0 }, deg(degrees))
+let turnY = (degrees: float) => Quat.axisAngle({ x: 0.0, y: 1.0, z: 0.0 }, deg(degrees))
+let turnZ = (degrees: float) => Quat.axisAngle({ x: 0.0, y: 0.0, z: 1.0 }, deg(degrees))
+let posed = (poses: List<(string, Input.pose)>, rig: Model.t): Scene.t => Scene.modelOf(rig) |> Scene.animate(Anim.place(poses, Anim.rest()))
 let scale = 0.022
 let stand = (agent: (Mood, float) => Scene.t, mood: Mood, t: float, x, z, size, turn) =>
   Scene.group([agent(mood, t) |> Scene.rotateY(deg(turn)), mark(mood, t) |> Scene.rotateX(-90deg) |> at(0.0, 0.5, 0.0)]) |> Scene.scale(scale * size) |> at(x, 0.0, z)
