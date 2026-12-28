@@ -292,7 +292,7 @@ frames have run:
 
 ```jsonc
 {"frames": 120, "functions": [
-  {"name": "Block.turn", "kind": "function", "at": "block.fun:27", "calls": 341.0, "self_us": 614.2, "total_us": 681.0},
+  {"name": "Waves.heightAt", "kind": "function", "at": "waves.fun:12", "calls": 341.0, "self_us": 614.2, "total_us": 681.0},
   {"name": "List.filter", "kind": "builtin", "calls": 94.4, "self_us": 120.3, "total_us": 1344.1}
 ]}
 ```

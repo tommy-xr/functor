@@ -298,7 +298,7 @@ functions: Array<FunctionTime>, };
 
 export type FunctionTime = { name: string, kind: FunctionKind, 
 /**
- * Where it is defined, `kit.fun:156`; none for a builtin or the engine's.
+ * Where it is defined, `waves.fun:12`; none for a builtin or the engine's.
  */
 at?: string, calls: number, 
 /**

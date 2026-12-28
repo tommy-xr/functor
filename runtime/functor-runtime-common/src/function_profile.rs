@@ -70,7 +70,7 @@ pub enum FunctionKind {
 pub struct FunctionTime {
     pub name: String,
     pub kind: FunctionKind,
-    /// Where it is defined, `kit.fun:156`; none for a builtin or the engine's.
+    /// Where it is defined, `waves.fun:12`; none for a builtin or the engine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub at: Option<String>,

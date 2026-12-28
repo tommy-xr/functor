@@ -58,11 +58,11 @@ mod tests {
     #[test]
     fn the_table_sorts_and_cuts() {
         let body = r#"{"frames": 2, "functions": [
-            {"name": "turn", "kind": "lambda", "at": "block.fun:27", "calls": 3.0, "self_us": 900.0, "total_us": 900.0},
+            {"name": "heightAt", "kind": "lambda", "at": "waves.fun:12", "calls": 3.0, "self_us": 900.0, "total_us": 900.0},
             {"name": "draw", "kind": "function", "at": "game.fun:9", "calls": 1.0, "self_us": 100.0, "total_us": 1000.0}]}"#;
         let cut = |sort| table(serde_json::from_str(body).unwrap(), 1, sort);
         let own = cut(Sort::Own);
-        assert!(own.contains("     0.900      0.900       3.0  a lambda in turn  block.fun:27\n1 more: --top 2"), "{own}");
+        assert!(own.contains("     0.900      0.900       3.0  a lambda in heightAt  waves.fun:12\n1 more: --top 2"), "{own}");
         let total = cut(Sort::Total);
         assert!(total.contains("     0.100      1.000       1.0  draw  game.fun:9\n1 more"), "{total}");
     }
