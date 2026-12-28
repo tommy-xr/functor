@@ -13,8 +13,7 @@ calls: Array<Call>,
 error: string | null, 
 /**
  * The subagents running, oldest first: while the call that started
- * them is out, or (one started in the background, whose call returns
- * at once; its end is not reported) while a call of its own is.
+ * them is out, or, in the background, until their end is reported.
  */
 subagents: Array<Subagent>, 
 /**

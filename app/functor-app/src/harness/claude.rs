@@ -259,8 +259,20 @@ fn events(v: &Value, hidden: &mut HashSet<String>) -> Vec<AgentEvent> {
                 model: v["model"].as_str().map(String::from),
             }]
         }
+        // A background subagent's start and end; its call returns in between.
+        Some("system") => {
+            let running = match v["subtype"].as_str() {
+                Some("task_started") if v["is_backgrounded"] == true => true,
+                Some("task_notification") => false,
+                _ => return vec![],
+            };
+            let id = v["tool_use_id"].as_str().map(String::from);
+            id.map(|id| AgentEvent::Background { id, running }).into_iter().collect()
+        }
         Some("assistant") => blocks(v)
             .filter_map(|b| match b["type"].as_str()? {
+                // A subagent's words are for the main agent, not the user.
+                "text" if !v["parent_tool_use_id"].is_null() => None,
                 "text" => Some(vec![AgentEvent::Text {
                     text: b["text"].as_str()?.to_string(),
                 }]),
@@ -575,6 +587,42 @@ mod tests {
 
         assert!(parse_line(r#"{"type":"rate_limit_event"}"#).is_empty());
         assert!(parse_line("not json").is_empty());
+    }
+
+    /// A real run (haiku; ids renumbered; deltas, thinking and progress lines
+    /// dropped): a subagent runs in the background as the main agent speaks.
+    /// Its start and end are reported, its own words are not.
+    #[test]
+    fn a_background_subagents_start_and_end_are_reported_and_not_its_words() {
+        let mut p = Parser::default();
+        let fixture = include_str!("fixtures/claude-background.jsonl");
+        assert!(fixture.contains("Here's what I found"), "the subagent's words");
+        let got: Vec<String> = fixture
+            .lines()
+            .flat_map(|l| p.line(l))
+            .filter_map(|e| match e {
+                AgentEvent::Text { text } => Some(format!("says {}", &text[..11])),
+                AgentEvent::ToolUse { name, .. } => Some(name),
+                AgentEvent::Background { id, running } => Some(format!("{id} running: {running}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "Agent",
+                "toolu_01 running: true",
+                "says Started it.",
+                "Read",
+                "Read",
+                "Read",
+                "toolu_01 running: false",
+                "says The three f",
+            ]
+        );
+        // One in the foreground ends with its call.
+        let fore = r#"{"type":"system","subtype":"task_started","tool_use_id":"t","is_backgrounded":false}"#;
+        assert!(parse_line(fore).is_empty());
     }
 
     #[test]
