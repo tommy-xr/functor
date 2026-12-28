@@ -57,12 +57,12 @@ const openTab = async (permission, query = "") => {
     origin: SITE,
     browserContextId: targetInfo.browserContextId,
   });
-  await page.goto(`${SITE}/sandbox.html?agent&example=my-game${query}`);
+  await page.goto(`${SITE}/sandbox.html?example=my-game${query}`);
   await live(page);
   await page.click(".agent-panel summary");
   await page.click(".agent-panel button");
   const line = await page.textContent(".agent-line");
-  return { page, pair: line.split(" ").at(-1) };
+  return { page, line, pair: line.split(" ").at(-1) };
 };
 const says = (page, is) =>
   comes(page, (is) => document.querySelector(".agent-status")?.dataset.is === is, is, 15000);
@@ -82,7 +82,9 @@ const connect = async (pair) => {
 const shot = (page, name) =>
   SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, clip: { x: 0, y: 0, width: 1280, height: 620 } });
 
-const { page, pair } = await openTab("granted", "&cursor=visible");
+const { page, line, pair } = await openTab("granted", "&cursor=visible");
+const guide = await page.evaluate((url) => fetch(url).then((r) => r.text()), line.match(/https:\S+/)[0]);
+check(guide.includes("functor connect <code>"), "the page its line names tells an agent what to do", guide.slice(0, 80));
 check(await says(page, "waiting"), "with no command running, the page waits");
 await shot(page, "agent-waiting");
 let { child, url } = await connect(pair);
@@ -374,5 +376,27 @@ const no = await openTab("denied");
 await connect(no.pair);
 check(await says(no.page, "refused"), "a browser that says no is told from a command that isn't there");
 await shot(no.page, "agent-refused");
+
+// A game with one more control, in windows where the bar is short of room.
+{
+  const page = await browser.newPage();
+  await page.goto(`${BASE}/sandbox.html?example=netpong`);
+  await page.waitForSelector("#client-count");
+  for (const [width, height] of [[1440, 800], [1440, 320], [1241, 800], [1240, 800], [821, 800], [800, 501], [761, 800]]) {
+    await page.setViewportSize({ width, height });
+    check((await page.getByRole("combobox", { name: "Clients" }).count()) === 1, `the clients control has a name at ${width} by ${height}`);
+    // Each opens while the one before it is open.
+    for (const host of ["#agent", "#runtime-target", "#agent"]) {
+      await page.click(`${host} summary`);
+      const { x, y, width: wide, height: tall } = await page.locator(`${host} .runtime-target-panel`).boundingBox();
+      const button = await page.locator(`${host} summary`).boundingBox();
+      const alone = (await page.locator(".runtime-target[open]").count()) === 1;
+      const fits = x >= 0 && x + wide <= width && y >= button.y + button.height && y + tall <= height;
+      check(alone && fits, `${host}'s panel fits under its button at ${width} by ${height}, alone`, JSON.stringify({ alone, x, y, wide, tall }));
+    }
+    await page.click("#agent summary");
+  }
+  await page.close();
+}
 
 await finish();
