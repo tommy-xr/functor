@@ -1407,8 +1407,8 @@ async fn tell_visitor(url: &str, visit: Option<Visit>) -> Result<(), (Instant, O
 /// `POST /visitor`'s body: stand there, or leave.
 fn visitor_request(visit: Option<Visit>) -> String {
     match visit {
-        Some(Visit { position, normal, mood, diff }) => serde_json::json!({
-            "type": "stand", "position": position, "normal": normal, "mood": mood, "diff": diff,
+        Some(Visit { position, normal, mood, diff, helpers }) => serde_json::json!({
+            "type": "stand", "position": position, "normal": normal, "mood": mood, "diff": diff, "helpers": helpers,
         }),
         None => serde_json::json!({"type": "leave"}),
     }
@@ -1730,6 +1730,7 @@ mod tests {
             normal: None,
             mood: "focused",
             diff: "+a".into(),
+            helpers: vec![],
         }));
         let leave = SessionCall::Visitor(None);
         for call in [seek(2), key, seek(3), seek(4), pause, stand, step, resume, leave] {
@@ -1754,7 +1755,7 @@ mod tests {
                 wire(
                     "POST",
                     "/visitor",
-                    r#"{"diff":"+a","mood":"focused","normal":null,"position":[1.0,0.0,2.5],"type":"stand"}"#
+                    r#"{"diff":"+a","helpers":[],"mood":"focused","normal":null,"position":[1.0,0.0,2.5],"type":"stand"}"#
                 ),
                 wire(
                     "POST",
@@ -1770,7 +1771,7 @@ mod tests {
     }
 
     fn stand() -> Visit {
-        Visit { position: [1.0, 0.0, 2.5], normal: Some([0.0, 1.0, 0.0]), mood: "focused", diff: "+a".into() }
+        Visit { position: [1.0, 0.0, 2.5], normal: Some([0.0, 1.0, 0.0]), mood: "focused", diff: "+a".into(), helpers: vec![] }
     }
 
     /// A refused visit is asked for again until it is taken or replaced; a
@@ -1808,7 +1809,7 @@ mod tests {
     fn visits_are_debug_server_visitor_commands() {
         use functor_runtime_common::debug_protocol::VisitorCommand;
         for mood in ["curious", "focused", "pleased", "waiting", "stuck"] {
-            let body = visitor_request(Some(Visit { mood, ..stand() }));
+            let body = visitor_request(Some(Visit { mood, helpers: vec![mood], ..stand() }));
             serde_json::from_str::<VisitorCommand>(&body).unwrap_or_else(|e| panic!("{body}: {e}"));
         }
         serde_json::from_str::<VisitorCommand>(&visitor_request(None)).unwrap();
