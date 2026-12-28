@@ -400,7 +400,8 @@ const link = async (mark, page) => {
   let route;
   await page.route("**/examples/bounce.fun", (held) => (route = held));
   await pick(page, "bounce");
-  while (!route) await sleep(50);
+  for (let i = 0; !route && i < 200; i++) await sleep(50);
+  if (!route) throw new Error("the page never asked for bounce.fun");
   await type(page, "// late\n");
   const late = await source(page);
   await route.continue();
@@ -414,6 +415,19 @@ const link = async (mark, page) => {
   check(await comes(page, () => window.__sandbox.status().state === "error"), "a Reset can fail");
   await page.unroute("**/examples/counter.fun");
   check((await visit("bounce")) && (await visit("counter", late)), "and leaves the edits");
+  await page.route("**/examples/counter.fun", (lost) => lost.abort());
+  const lost = page.waitForEvent("requestfailed");
+  await page.click("#reset");
+  await lost;
+  await page.unroute("**/examples/counter.fun");
+  check((await visit("bounce")) && (await visit("counter", late)), "so does one with no connection");
+  await page.route("**/examples/counter.fun", () => {}); // not answered until unrouted
+  const asked = page.waitForRequest("**/examples/counter.fun");
+  await page.click("#reset");
+  await asked;
+  const left = await visit("bounce");
+  await page.unroute("**/examples/counter.fun");
+  check(left && (await visit("counter", late)), "and one given up for another sample");
   await page.close();
 }
 
