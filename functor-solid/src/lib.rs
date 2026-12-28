@@ -119,6 +119,13 @@ pub enum Solid {
         grow: f64,
         result: MeshCache,
     },
+    /// `child` with fewer triangles, no surface moved more than `tolerance`
+    /// mm (its own frame). Build with [`Solid::simplified`].
+    Simplify {
+        child: Arc<Solid>,
+        tolerance: f64,
+        result: MeshCache,
+    },
     /// `child` with everything on the side `plane`'s normal points away
     /// from removed. Evaluated like a boolean. Build with [`Solid::trim`].
     Trim {
@@ -270,6 +277,15 @@ got {diameter}, {pitch}, {length}, {offset}"
     /// back. Features thinner than 2 × `radius` vanish.
     pub fn rounded(self: Arc<Self>, radius: f64) -> Solid {
         self.morph(radius, radius)
+    }
+
+    /// The same shape in fewer triangles: see [`simplify`].
+    pub fn simplified(self: Arc<Self>, tolerance: f64) -> Solid {
+        Solid::Simplify {
+            child: self,
+            tolerance,
+            result: MeshCache::default(),
+        }
     }
 
     fn morph(self: Arc<Self>, shrink: f64, grow: f64) -> Solid {
@@ -508,6 +524,17 @@ got {diameter}, {pitch}, {length}, {offset}"
                     .clone()?;
                 out.append(&mesh, xform);
             }
+            Solid::Simplify {
+                child,
+                tolerance,
+                result,
+            } => {
+                let mesh = result
+                    .0
+                    .get_or_init(|| csg::simplified(child, *tolerance).map(Arc::new))
+                    .clone()?;
+                out.append(&mesh, xform);
+            }
         }
         Ok(())
     }
@@ -541,6 +568,23 @@ mod tests {
 
     fn arc(solid: Solid) -> Arc<Solid> {
         Arc::new(solid)
+    }
+
+    /// The tolerance is in the solid's own frame, so scaling it up afterwards
+    /// changes no triangle count.
+    #[test]
+    fn simplified_has_fewer_triangles_and_stays_closed() {
+        let ball = arc(Solid::Sphere { radius: 10.0 });
+        let full = ball.mesh().unwrap();
+        let lean = arc(ball.simplified(0.1));
+        let mesh = lean.mesh().unwrap();
+        assert!(mesh.triangles.len() * 2 < full.triangles.len());
+        assert_eq!(mesh.non_manifold_edges(), 0);
+        for v in &mesh.vertices {
+            assert!((Vector3::from(*v).magnitude() - 10.0).abs() <= 0.1);
+        }
+        let big = arc(lean.transform(Matrix4::from_scale(5.0)));
+        assert_eq!(big.mesh().unwrap().triangles.len(), mesh.triangles.len());
     }
 
     #[test]

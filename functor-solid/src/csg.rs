@@ -232,6 +232,12 @@ pub fn simplify(mesh: &Mesh, tolerance: f64) -> Result<Mesh, String> {
     from_manifold(&to_manifold(mesh)?.simplify(tolerance))
 }
 
+/// A solid's mesh, simplified. A group's overlapping pieces merge, as in a
+/// boolean.
+pub(crate) fn simplified(solid: &Solid, tolerance: f64) -> Result<Mesh, String> {
+    simplify(&evaluate(solid)?, tolerance)
+}
+
 pub(crate) fn node(solid: &Solid, xform: Matrix4<f64>) -> Result<CsgNode, String> {
     let children = |children: &[std::sync::Arc<Solid>]| {
         children
