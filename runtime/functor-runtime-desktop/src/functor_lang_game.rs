@@ -2945,8 +2945,8 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         std::fs::write(
             &entry,
             format!(
-                "{}let a = Bytes.length(File.bytes(Path.of(\"a.bin\")))\n\
-                 let b = Bytes.length(File.bytes(Path.of(\"b.bin\")))\n\
+                "let b = Bytes.length(File.bytes(Path.of(\"b.bin\")))\n\
+                 {}let a = Bytes.length(File.bytes(Path.of(\"a.bin\")))\n\
                  let c = if File.exists(Path.of(\"flag\")) then \
                  Bytes.length(File.bytes(Path.of(\"c.bin\"))) else 0.0\n",
                 BASE.replace("{ n: 0.0 }", "if b > 3.0 then { n: 0.0, big: b } else { n: 0.0 }")
