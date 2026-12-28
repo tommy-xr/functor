@@ -33,6 +33,18 @@ pub enum HttpMethod {
     Delete,
 }
 
+impl HttpMethod {
+    /// As a request line spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HttpMethod::Get => "GET",
+            HttpMethod::Post => "POST",
+            HttpMethod::Put => "PUT",
+            HttpMethod::Delete => "DELETE",
+        }
+    }
+}
+
 /// A plain-data networking command produced by an `Effect` and performed by the
 /// host shell. `token` is chosen by the game and echoed back on the matching
 /// [`NetInbound`] so request and response can be correlated without a closure.

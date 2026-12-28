@@ -8,7 +8,7 @@ use std::net::ToSocketAddrs;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{HttpMethod, NetCommand, NetInbound};
+use super::{NetCommand, NetInbound};
 use crate::protocol::GameProducer;
 
 /// An `http://host[:port][/path]` URL.
@@ -355,12 +355,6 @@ pub fn perform(cmd: NetCommand) -> NetInbound {
         headers,
         body,
     } = cmd;
-    let method = match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Delete => "DELETE",
-    };
     let result = if url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) {
         let message = format!(
             "https is not supported on this runtime (no TLS): {url} — serve it over http:// \
@@ -370,7 +364,7 @@ pub fn perform(cmd: NetCommand) -> NetInbound {
         Err(message)
     } else {
         Destination::parse(&url).and_then(|destination| {
-            request(method, &destination, &headers, &body, EFFECT_CONNECT_TIMEOUT, EFFECT_TIMEOUT)
+            request(method.as_str(), &destination, &headers, &body, EFFECT_CONNECT_TIMEOUT, EFFECT_TIMEOUT)
         })
     };
     match result {
@@ -445,6 +439,7 @@ pub fn deliver(game: &mut dyn GameProducer, result: NetInbound) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::super::HttpMethod;
     use super::*;
     use std::net::TcpListener;
 

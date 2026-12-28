@@ -1192,13 +1192,24 @@ expect withdraw({ balance: 20.0 }, 5.0).balance == 15.0</pre>
           <p>
             A step is 1/60 of a second. It plays 20 games of 30 seconds, the same ones every
             time; <code>--games 200</code> looks harder. Saves stay in memory and HTTP requests
-            fail, so nothing outside the run changes. It draws only every tenth step, so it can miss
-            a brief error in <code>draw</code>, and it doesn't send gamepad, touch or VR input
-            yet, or click on-screen buttons.
+            are never sent, so nothing outside the run changes. It draws only every tenth step, so
+            it can miss a brief error in <code>draw</code>, and it doesn't send gamepad, touch or VR
+            input yet, or click on-screen buttons.
           </p>
           <p>
-            The last line is a command that plays the same input again, and passes once that input no
-            longer fails. Then run <code>test --play</code> again: other input may reach the same
+            Each HTTP request goes wrong at random: it fails, or gets an error status, an empty body
+            or a garbled one, on time or up to ten seconds late, so answers can come out of order. The report lists the faults the failure needs, after the input:
+          </p>
+          <pre>  faults:
+    the 1st HTTP request (GET https://…/level/2): answers 503, 90 steps late
+    every other HTTP request: fails</pre>
+          <p>
+            No request gets a valid answer, so check what the game does with one in an
+            <code>expect</code>.
+          </p>
+          <p>
+            The <code>replay</code> line is a command that plays the same input and faults again, and passes once
+            they no longer cause a failure. Then run <code>test --play</code> again: other input may reach the same
             bug. On a machine with a display, it also writes a GIF of the two seconds before the
             failure and prints its path.
           </p>

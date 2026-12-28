@@ -520,15 +520,6 @@ fn with_live_game(f: impl FnOnce(&mut dyn GameProducer)) {
     f(&mut **game);
 }
 
-fn http_method_str(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Delete => "DELETE",
-    }
-}
-
 fn js_err(v: JsValue) -> String {
     v.as_string().unwrap_or_else(|| "fetch error".to_string())
 }
@@ -592,7 +583,7 @@ async fn perform_fetch(
     use web_sys::{Request, RequestCache, RequestInit, Response};
 
     let mut opts = RequestInit::new();
-    opts.method(http_method_str(method));
+    opts.method(method.as_str());
     if no_store {
         opts.cache(RequestCache::NoStore);
     }
