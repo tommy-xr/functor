@@ -756,7 +756,7 @@ pub fn run_expects_budgeted(
 pub struct Session {
     globals: Rc<HashMap<String, Value>>,
     brand_ops: BrandOps,
-    /// [`Interp::constants`], kept from one call to the next.
+    /// [`Interp::constants`], kept from one [`Session::call`] to the next.
     constants: RefCell<Constants>,
     /// What [`Session::load_reusing`] learned, for the next reload to reuse;
     /// `None` from the other loaders.
@@ -2827,11 +2827,11 @@ definition (a top-level initializer may only use globals defined above it)",
     fn external_constant(&mut self, path: &[String], span: Span) -> Result<Value, RunError> {
         let key = path.as_ptr() as usize;
         if let Some(Constant::External(cached, value)) = self.constants.get(&key) {
-            let provided = match value {
-                Value::HostFn(name) => self.host.provides(name),
+            let provided = |host: &dyn Host| match value {
+                Value::HostFn(name) => host.provides(name),
                 _ => true,
             };
-            if cached == path && provided {
+            if cached == path && provided(self.host) {
                 return Ok(value.clone());
             }
         }
