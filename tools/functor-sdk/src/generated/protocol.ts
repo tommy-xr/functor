@@ -801,7 +801,14 @@ rendered_frame: number,
  * that step has run, for a rejected reload, and once a file-watch reload
  * or a load replaces the pushed program.
  */
-first_step_ok?: boolean, };
+first_step_ok?: boolean, 
+/**
+ * The fields the kept model lacked, added from the new `init`, by dotted
+ * path (`player.eyeY`); a reload that recomputed the timeline plays them
+ * on from there. Omitted when none, and as `first_step_ok` is once
+ * another program replaces the pushed one.
+ */
+filled_fields?: Array<string>, };
 
 /**
  * What the indicator draws.

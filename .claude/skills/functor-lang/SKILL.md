@@ -2293,13 +2293,26 @@ rising-edge input latch — GLFW key repeats arrive as `isDown = true`).
 The model shows live at the
 debug server's `GET /state`. **Hot reload is on by default**: saving the
 `.fun` file reloads it in ~1 frame with the model preserved (a broken edit
-keeps the old program running; an edited `init` takes effect on restart).
+keeps the old program running; edited `init` values take effect on restart).
+Fields you ADD to `init`'s record are the exception: the kept model gains each
+one it lacks, with `init`'s value, down through nested records on both sides
+(``filled `eyeY`, `player.hp` from the new `init` `` in the reload's log line, and a
+push's `/state.reload.last.filled_fields`). So a field and the code reading it
+can land in one save. Limits:
+- What the model has never changes, so a removed field stays, and adding it
+  back finds the old value.
+- Records inside a list, map, tuple or variant (`enemies: [{ hp: 3.0 }]`,
+  `Option.Some({ … })`) are not filled: `init` doesn't say which value each
+  would get. Give those a default in code, or start over.
+- A field that changed shape (a number, now a record) keeps its old value: the
+  same line names it, and steps that read it fail. Start over with `POST /reset`.
 PENDING EFFECTS are reset by a reload — an in-flight `Effect.httpGet` tagger
 would dangle, so its message never arrives.
 The time-travel history also survives the reload when every retained model is
 plain data (the usual constant-tweak case), so old frames are immediately
 rewindable under the new program. These are old data snapshots interpreted by
-new code, not a retroactive replay: draw-only tweaks affect every retained
+new code (with the fields they lack filled, like the model), not a
+retroactive replay: draw-only tweaks affect every retained
 frame, while `tick` changes affect evolution after resume. A history containing
 a callable or opaque host value makes the selected frame a reload boundary. An
 unsafe discarded future is dropped while a remaining plain-data prefix stays

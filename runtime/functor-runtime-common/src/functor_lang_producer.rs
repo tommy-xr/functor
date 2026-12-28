@@ -2480,6 +2480,17 @@ impl FrameCtx<'_> {
         }
     }
 
+    /// A hot reload filled the kept model ([`functor_lang::fill_fields`]), to
+    /// report after [`Reporter::reset`]. `replayed` as for
+    /// [`Self::invariant_reloaded`]: a live model recomputed from the new
+    /// `init` has its shapes, so conflicts are gone.
+    pub fn model_filled(&mut self, mut report: functor_lang::FillReport, replayed: bool) {
+        if replayed && self.next.is_empty() {
+            report.conflicts.clear();
+        }
+        self.reporter.errors.note_filled(report);
+    }
+
     /// Evaluate the game's optional `invariant(model)` on the model the logic
     /// just settled (an `update` mid-drain is not observed — only what `draw`
     /// and the timeline see). A violation reports once when the model ENTERS the failing

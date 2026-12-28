@@ -5012,7 +5012,7 @@ impl Label<'_> {
 
 /// Is `v` something `self.call` can apply? (Used to validate a callback
 /// argument up front, before a loop, rather than mid-iteration.)
-fn is_function(v: &Value) -> bool {
+pub(crate) fn is_function(v: &Value) -> bool {
     matches!(
         v,
         Value::Closure(_)

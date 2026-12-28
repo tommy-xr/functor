@@ -1051,8 +1051,9 @@ program plays until it lands"
                 self.swap_in(*loaded);
                 self.reporter.note_untracked();
                 Ok(format!(
-                    "data changed: {what} → reloaded in {:.0} ms (reused {reused} of {values})",
-                    started.elapsed().as_secs_f64() * 1000.0
+                    "data changed: {what} → reloaded in {:.0} ms (reused {reused} of {values}{})",
+                    started.elapsed().as_secs_f64() * 1000.0,
+                    self.reporter.errors().filled_status()
                 ))
             }
             Err(message) => {
@@ -1081,15 +1082,16 @@ program plays until it lands"
         } else {
             String::new()
         };
+        let filled = self.reporter.errors().filled_status();
         let history = replay_status(history_replay);
-        format!("{reused}model preserved{stored}{history}")
+        format!("{reused}model preserved{filled}{stored}{history}")
     }
 
     /// Swap in a freshly loaded program, KEEPING THE MODEL — the shared tail
     /// of both reload paths (file watch and network push). `init` from the
-    /// new program is deliberately unused: state survives the edit, and
-    /// closures stored in the model rebind to the edited code (B5 part 2,
-    /// `functor_lang::rebind_value`). The physics world is deliberately KEPT too, like
+    /// new program only fills the fields the model lacks: state survives the
+    /// edit, and closures stored in the model rebind to the edited code (B5
+    /// part 2, `functor_lang::rebind_value`). The physics world is deliberately KEPT too, like
     /// the model: it lives in this process's registry, so bodies stay where
     /// they are across the edit and the next frame's declaration re-diffs
     /// against them (removing the `physics` hook drops the world). `prev_tts`
@@ -1127,6 +1129,8 @@ program plays until it lands"
         );
         let (model, report) = functor_lang::rebind_value(&self.model, &self.module, &loaded.module);
         self.model = model;
+        // The new code may read fields the edit added.
+        let filled = functor_lang::fill_fields(&mut self.model, &loaded.init);
         for warning in &report.warnings {
             eprintln!("[functor-lang] reload: {warning}");
         }
@@ -1229,6 +1233,10 @@ program plays until it lands"
                     None
                 }
             };
+        if history_replay.is_none() {
+            self.recorder.fill_history(&loaded.init);
+        }
+        self.ctx().model_filled(filled, history_replay.is_some());
         self.ctx()
             .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
         (report.rebound, history_replay)
@@ -1415,8 +1423,8 @@ impl Game for FunctorLangGame {
                 events::emit(RuntimeEvent::HotReload {
                     ok: true,
                     message: format!(
-                        "hot-reloaded {} in {:.2}ms ({swapped}; an edited \
-`init` takes effect on restart)",
+                        "hot-reloaded {} in {:.2}ms ({swapped}; edited \
+`init` values take effect on restart)",
                         self.path,
                         started.elapsed().as_secs_f64() * 1000.0
                     ),
@@ -2670,6 +2678,36 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A save that adds a field to the entry's `init` and its reader fills
+    /// the running model, a frame recorded before it, and says so.
+    #[test]
+    fn a_saved_edit_fills_the_fields_the_kept_model_lacks() {
+        let dir = std::env::temp_dir().join(format!("functor-lang-game-test-{}-fill", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp project dir");
+        let server = dir.join("server.fun");
+        let source = |init: &str, step: &str| {
+            BASE.replace("{ n: 0.0 }", init).replace("=> m\n", &format!("=> {{ m with n: m.n + {step} }}\n"))
+        };
+        std::fs::write(dir.join("client.fun"), BASE).unwrap();
+        std::fs::write(&server, source("{ n: 0.0 }", "1.0")).unwrap();
+        let mut game = FunctorLangGame::create(server.to_str().expect("utf-8 path"));
+        let time = FrameTime { tts: 0.0, dts: 0.016 };
+        game.tick(time.clone());
+        game.tick(time.clone());
+        std::thread::sleep(std::time::Duration::from_millis(20)); // distinct mtime
+        std::fs::write(&server, source("{ n: 0.0, by: 10.0 }", "m.by")).unwrap();
+        game.check_hot_reload(time.clone());
+        assert_eq!(game.model.to_string(), "{ n: 2, by: 10 }");
+        assert_eq!(game.reporter.errors().filled_status(), "; filled `by` from the new `init`");
+        assert_eq!(game.reporter.errors().pushed_filled(), None, "a save is no push");
+        game.tick(time.clone());
+        assert_eq!(game.model.to_string(), "{ n: 12, by: 10 }");
+        game.seek_scene_to(0).expect("seeks");
+        assert_eq!(game.model.to_string(), "{ n: 1, by: 10 }");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A hot reload that ADDS the `physics` hook is a cold start for physics —
     /// there is no surviving world to keep — so it must prime like one. Without
     /// this the developer's very next frame faces an empty world, which for a
@@ -2909,10 +2947,11 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         std::fs::write(
             &entry,
             format!(
-                "{BASE}let a = Bytes.length(File.bytes(Path.of(\"a.bin\")))\n\
-                 let b = Bytes.length(File.bytes(Path.of(\"b.bin\")))\n\
+                "let b = Bytes.length(File.bytes(Path.of(\"b.bin\")))\n\
+                 {}let a = Bytes.length(File.bytes(Path.of(\"a.bin\")))\n\
                  let c = if File.exists(Path.of(\"flag\")) then \
-                 Bytes.length(File.bytes(Path.of(\"c.bin\"))) else 0.0\n"
+                 Bytes.length(File.bytes(Path.of(\"c.bin\"))) else 0.0\n",
+                BASE.replace("{ n: 0.0 }", "if b > 3.0 then { n: 0.0, big: b } else { n: 0.0 }")
             ),
         )
         .unwrap();
@@ -2952,6 +2991,8 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         game.check_data_reload(at(800));
         let status = game.check_data_reload(at(1000)).unwrap().unwrap();
         assert!(status.contains("data changed: b.bin"), "{status}");
+        assert!(status.ends_with("; filled `big` from the new `init`)"), "{status}");
+        assert_eq!(game.model.to_string(), "{ n: 0, big: 5 }");
         assert_eq!(global(&game, "b"), "5");
 
         // Deleted: the reload fails and keeps the program; recreated, it loads.

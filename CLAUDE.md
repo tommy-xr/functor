@@ -159,7 +159,9 @@ legacy `match path` arm; a drift test pins `.funi` signatures ≡ (registry ∪ 
 project files' mtime each frame and on change reparses → rechecks → builds a new `Session` with
 **the model preserved** (it is a plain value the host holds). Closures stored *inside* the model
 rebind to the edited code, carrying their captured values over (matched by the enclosing def's
-name; a renamed/deleted def keeps its old body with a loud `[functor-lang]` warning). A broken edit prints
+name; a renamed/deleted def keeps its old body with a loud `[functor-lang]` warning). Record fields the
+kept model (and each recorded frame) lacks are filled from the new `init`, never changed or dropped
+(`functor_lang::fill_fields`; not inside lists, maps, tuples or variants). A broken edit prints
 once and keeps the old program running. The new `Session` keeps each top-level value whose code,
 type, referenced defs (transitively) and project-file reads are unchanged, so an edit to a constant
 doesn't re-run an expensive decode (`functor_lang::reuse`; plain-data values only, never one that
