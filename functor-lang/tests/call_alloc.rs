@@ -1,7 +1,7 @@
 //! A call costs the same in a big program as in a small one, since it shares
 //! the session's globals, and less the second time, since the session keeps
-//! the builtins and constructors it looked up. Measured with a counting allocator; one test per binary
-//! keeps the count clean.
+//! the builtins and constructors it looked up. Measured with a counting
+//! allocator; one test per binary keeps the count clean.
 
 use functor_lang::{NoHost, Session};
 use std::alloc::{GlobalAlloc, Layout, System};
