@@ -119,6 +119,9 @@ pub fn rig(joints: &[RigJoint]) -> Result<ModelSource, String> {
         };
         let rest = Vector3::from(joint.at) + parent.map_or(Vector3::zero(), |p| rests[p]);
         walk(&joint.scene, &Matrix4::from_translation(rest), None, &mut merged).map_err(of)?;
+        if merged.0.iter().any(|(surface, ..)| surface.emissive > 0.0) {
+            return Err(of("a Model.static group with emissive can't go in a rig".to_string()));
+        }
         owners.resize(merged.0.len(), Vec::new());
         for (owners, (_, vertices, _)) in owners.iter_mut().zip(&merged.0) {
             owners.resize(vertices.len(), i as u8);
@@ -502,11 +505,21 @@ mod tests {
     #[test]
     fn a_bad_rig_says_so() {
         let shape = || lit([1.0; 3], cube());
+        let mut bright = merge(&shape()).unwrap();
+        bright.groups[0].emissive = 1.0;
+        let bright = Scene3D::model(crate::scene3d::ModelDescription {
+            handle: ModelHandle::Data(std::sync::Arc::new(crate::model::ModelData::new(bright).unwrap())),
+            overrides: Vec::new(),
+            animation: None,
+            while_pending: Vec::new(),
+            parts: Vec::new(),
+        });
         let built = |joints: &[RigJoint]| rig(joints).and_then(crate::model::ModelData::new).map(|_| ()).unwrap_err();
         for (joints, says) in [
             (vec![joint("a", Some("b"), [0.0; 3], shape()), joint("b", None, [0.0; 3], shape())], "joint \"a\": no joint named \"b\" comes before it"),
             (vec![joint("a", None, [0.0; 3], shape()), joint("a", None, [0.0; 3], shape())], "\"a\" repeats"),
             (vec![joint("a", None, [0.0; 3], node(SceneObject::Opacity(0.5, vec![shape()])))], "joint \"a\": Scene.opacity"),
+            (vec![joint("a", None, [0.0; 3], shape()), joint("b", None, [0.0; 3], bright)], "joint \"b\": a Model.static group with emissive"),
             (vec![joint("a", None, [0.0; 3], group(vec![]))], "nothing to draw"),
             (vec![], "nothing to draw"),
             ((0..=MAX_JOINTS).map(|i| joint(&i.to_string(), None, [0.0; 3], shape())).collect(), "at most 200"),

@@ -177,7 +177,7 @@ fn main() {
     rig(&mut harness);
 }
 
-/// A two-joint rig of lit and unlit shapes against the same shapes placed by
+/// A two-joint rig of lit, unlit and textured shapes against the same shapes placed by
 /// hand: the same picture, in one draw per surface.
 fn rig(harness: &mut Harness) {
     use functor_runtime_common::MaterialDescription;
@@ -192,10 +192,35 @@ fn rig(harness: &mut Harness) {
     let red = || MaterialDescription::lit(0.9, 0.3, 0.2, 1.0);
     let glow = || MaterialDescription::emissive(0.2, 0.9, 0.7, 1.0);
     let still = cgmath::Matrix4::from_scale(1.0);
-    let body = || group(vec![paint(red(), shape(Scene3D::sphere(), 0.0, 0.8)), paint(glow(), shape(Scene3D::cube(), -0.6, 0.3))], still);
+    // Two texels across, so a mirrored or swapped texture shows.
+    let texture = |texels: [u8; 6]| {
+        let pixels = PixelData::new(2, 1, PixelEncoding::Rgb8, ColorSpace::Srgb, &texels);
+        TextureDescription::Data(Arc::new(pixels.expect("valid pixels")))
+    };
+    let warm = texture([255, 40, 40, 255, 220, 40]);
+    let cool = texture([40, 60, 255, 40, 230, 90]);
+    let body = || {
+        let hat = group(vec![Scene3D::cube()], at(cgmath::vec3(0.0, 0.7, 0.0)) * cgmath::Matrix4::from_scale(0.5));
+        group(
+            vec![
+                paint(red(), shape(Scene3D::sphere(), 0.0, 0.8)),
+                paint(glow(), shape(Scene3D::cube(), -0.6, 0.3)),
+                paint(MaterialDescription::lit_texture(warm.clone()), hat),
+            ],
+            still,
+        )
+    };
     let hand = || {
         let blue = MaterialDescription::lit(0.2, 0.4, 0.9, 1.0);
-        group(vec![paint(blue, shape(Scene3D::cylinder(), 0.5, 0.4)), paint(glow(), shape(Scene3D::sphere(), 0.9, 0.3))], still)
+        group(vec![
+            paint(blue, shape(Scene3D::cylinder(), 0.5, 0.4)),
+            paint(glow(), shape(Scene3D::sphere(), 0.9, 0.3)),
+            // Mirrored and stretched.
+            paint(
+                MaterialDescription::lit_texture(cool.clone()),
+                group(vec![Scene3D::sphere()], at(cgmath::vec3(0.7, 0.5, 0.0)) * cgmath::Matrix4::from_nonuniform_scale(-0.7, 0.4, 0.5)),
+            ),
+        ], still)
     };
     let joint = |name: &str, parent: Option<&str>, at, scene| functor_runtime_common::RigJoint {
         name: name.to_string(),
@@ -245,8 +270,8 @@ fn rig(harness: &mut Harness) {
         let (drawn, draws) = draw(vec![scene]);
         let wrong = differ(&drawn, &want);
         assert!(wrong * 200 < figure, "{path}: {wrong} of {figure} pixels differ");
-        // Two surfaces, in the picture and in the shadow.
-        assert_eq!(draws, 4, "{path}: draws");
+        // Four surfaces, in the picture and in the shadow.
+        assert_eq!(draws, 8, "{path}: draws");
         println!("test rig_draws_as_its_shapes ({path}) ... ok ({wrong} of {figure} pixels differ)");
     }
 }

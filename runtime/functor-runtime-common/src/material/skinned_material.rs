@@ -109,13 +109,15 @@ struct Uniforms {
 // Maybe we need a shader repository or something to pull from
 static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
 
-/// `UNLIT` draws fullbright, under the frame's fog.
-pub struct SkinnedMaterial<const UNLIT: bool = false>;
+/// Lit by the frame's lights, or fullbright under its fog.
+pub struct SkinnedMaterial {
+    unlit: bool,
+}
 
 use crate::shader::Shader;
 use crate::shader::ShaderType;
 
-impl<const UNLIT: bool> Material for SkinnedMaterial<UNLIT> {
+impl Material for SkinnedMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
@@ -186,7 +188,7 @@ impl<const UNLIT: bool> Material for SkinnedMaterial<UNLIT> {
                     uniforms.fog.set(p, ctx.gl, ctx.fog, ctx.sky_gradient, &ctx.camera_pos);
                 }
 
-                p.set_uniform_1i(ctx.gl, &uniforms.unlit_loc, UNLIT as i32);
+                p.set_uniform_1i(ctx.gl, &uniforms.unlit_loc, self.unlit as i32);
                 p.set_uniform_matrix4(ctx.gl, &uniforms.world_loc, world_matrix);
                 p.set_uniform_matrix3(
                     ctx.gl,
@@ -208,9 +210,9 @@ impl<const UNLIT: bool> Material for SkinnedMaterial<UNLIT> {
 }
 
 impl SkinnedMaterial {
-    pub const UNLIT: SkinnedMaterial<true> = SkinnedMaterial;
+    pub const UNLIT: SkinnedMaterial = SkinnedMaterial { unlit: true };
 
     pub fn create() -> Box<dyn Material> {
-        Box::new(SkinnedMaterial::<false>)
+        Box::new(SkinnedMaterial { unlit: false })
     }
 }

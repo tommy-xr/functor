@@ -170,14 +170,17 @@ let static : (staticData) => t
 /// ```
 let fromScene : (Scene.t) => t
 /// `joints` as one skinned model, posed with `Scene.animate`: a character built
-/// from many shapes draws once per texture (its plain colours together, its
-/// unlit ones together), however many joints move, not once per shape. Each
-/// shape follows its joint rigidly. Build it once, in a top-level `let`.
+/// from many shapes draws once per texture (its plain colours together; lit and
+/// unlit apart), however many joints move, not once per shape. Each shape
+/// follows its joint rigidly. Build it once, in a top-level `let`.
 ///
 /// Every joint rests unturned at its `at`; list parents first, 200 joints at
 /// most. A joint that only carries others has `scene: Scene.group([])`. The
 /// scenes take what `Model.fromScene` takes, except a `Model.static` group with
-/// `emissive`. Colours look as they do in the scene, highlight included.
+/// `emissive`. Shapes look as they do in the scene, highlight included; a
+/// static model inside is lit like `Scene.lit`, so it gains the highlight and
+/// is black in a frame with no lights. A `Scene.litWorldTexture` is laid out at
+/// rest and moves with its joint.
 ///
 /// ```
 /// let arm = Model.rig([

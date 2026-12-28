@@ -1533,7 +1533,9 @@ vertex: build an asset of many cubes in a top-level `let` and draw it with
 `Scene.modelOf`. No highlight; whatever blends, faces the camera or loads from a
 file is an error naming it.
 `Model.rig([{ name, parent: Option.Some("body"), at, scene }])` is the same with
-joints: one skinned model, a draw per texture, posed by `Scene.animate`. `scene`
+joints: one skinned model, a draw per texture (lit and unlit apart), posed by
+`Scene.animate`, lit like `Scene.lit` (highlight included). A `Model.static` group
+with `emissive` is an error. `scene`
 is in the joint's own space, whose origin rests at `at` in its parent's; parents
 come first. Use it for a character built from primitives.
 `Model.static(data)` is the static counterpart for world geometry: the same
