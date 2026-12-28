@@ -263,14 +263,22 @@ await release();
 check((await writing).status === 409 && (await turns(PINK)), "what loaded runs on under broken code", String(await middle()));
 await page.evaluate((source) => window.__sandbox.setSource(source), pink);
 await live(page);
-// A picture that a restart cuts off is refused at once.
+// A picture that a restart cuts off is refused at once; one that was taken leaves nothing waiting.
 await page.evaluate(() => {
   const player = document.getElementById("player").contentWindow;
-  player.requestAnimationFrame = () => (window.__waits = true);
+  window.__waits = 0;
+  for (const [name, step] of [["addEventListener", 1], ["removeEventListener", -1]]) {
+    const real = player[name];
+    player[name] = (type, ...rest) => {
+      if (type === "pagehide") window.__waits += step;
+      return real.call(player, type, ...rest);
+    };
+  }
 });
-await page.evaluate(() => (window.__waits = false));
+check((await ask("POST", "/capture")).status === 200 && (await page.evaluate(() => window.__waits)) === 0, "a picture taken no longer waits for a restart");
+await page.evaluate(() => (document.getElementById("player").contentWindow.requestAnimationFrame = () => 0));
 const cut = ask("POST", "/capture");
-check(await comes(page, () => window.__waits), "(a picture is on its way)");
+check(await comes(page, () => window.__waits === 1), "(a picture is on its way)");
 await page.click("#reset");
 check((await cut).status === 409, "a picture cut off by a restart is refused", (await cut).text.slice(0, 80));
 await live(page);
