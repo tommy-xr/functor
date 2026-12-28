@@ -674,8 +674,12 @@ mod tests {
 {"type":"system","subtype":"task_started","task_id":"a","tool_use_id":"t","is_backgrounded":false}
 {"type":"system","subtype":"task_updated","task_id":"a","patch":{"is_backgrounded":true}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"moved"}]}}
+{"type":"assistant","parent_tool_use_id":"t","message":{"content":[{"type":"tool_use","id":"r","name":"Read","input":{}}]}}
 {"type":"system","subtype":"task_updated","task_id":"a","patch":{"status":"killed"}}"#;
-        assert_eq!(shown(log), ["[0]", "[]"]);
+        assert_eq!(shown(log), ["[0]", "[1]", "[]"]);
+        // Not moved, it ends with its call.
+        let fore: Vec<&str> = log.lines().filter(|l| !l.contains("backgrounded\":true")).collect();
+        assert_eq!(shown(&fore.join("\n")), ["[0]", "[]"]);
     }
 
     #[test]
