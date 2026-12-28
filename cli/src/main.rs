@@ -374,6 +374,13 @@ enum Command {
         #[arg(long, value_name = "URL", requires = "http")]
         app_url: Option<String>,
 
+        /// Serve a review's tools instead: read-only ones, `task_change`
+        /// returning this file (the change to present), and `report`
+        /// forwarding to `--app-url`. No game can be attached.
+        #[arg(long, value_name = "BRIEF", requires = "app_url", conflicts_with = "attach")]
+        review: Option<std::path::PathBuf>,
+    },
+
     /// Time each `.fun` function of a running game over its next frames, through
     /// its debug server: calls, and the time in it alone and with what it called,
     /// per frame. E.g. `functor profile` for a `functor develop` session,
@@ -395,13 +402,6 @@ enum Command {
         /// Most time in the function alone first, or with what it called.
         #[arg(long, value_enum, default_value = "self")]
         sort: commands::profile::Sort,
-    },
-
-        /// Serve a review's tools instead: read-only ones, `task_change`
-        /// returning this file (the change to present), and `report`
-        /// forwarding to `--app-url`. No game can be attached.
-        #[arg(long, value_name = "BRIEF", requires = "app_url", conflicts_with = "attach")]
-        review: Option<std::path::PathBuf>,
     },
     /// Connect a coding agent to the game in a browser tab: `code` is on the
     /// line the site's sandbox gives you. Prints how the agent reads, changes
