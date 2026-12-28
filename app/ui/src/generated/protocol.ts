@@ -1290,7 +1290,7 @@ name: string, description: string, tags: Array<string>, kind: TemplateKind, };
 export type TemplateKind = "starter" | "example";
 
 /**
- * Tokens split by how the prompt side was billed (`mis-agent`'s).
+ * Tokens split by how the prompt side was billed.
  */
 export type TokenUsage = { 
 /**

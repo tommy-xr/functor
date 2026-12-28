@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+anyhow = "1.0"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 clap = { version = "4.5.6", features = ["derive"] }
 functor-app-core = { path = "../functor-app-core" }
@@ -15,9 +16,6 @@ functor-stt = { path = "../functor-stt" }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Advertises the device link on the LAN (pure Rust, no async runtime).
 mdns-sd = { version = "0.21", default-features = false }
-# The agent runner (claude / codex) and its event types; one pinned revision.
-mis-agent = { git = "https://github.com/tommy-xr/MakeItSo", rev = "87b7707afbbd7ba2971fb7c3868409973a2f8deb" }
-mis-types = { git = "https://github.com/tommy-xr/MakeItSo", rev = "87b7707afbbd7ba2971fb7c3868409973a2f8deb" }
 serde = "1.0"
 serde_json = { version = "1.0", features = ["raw_value"] }
 # Constant-time token comparison (as the CLI's MCP bearer check uses).
@@ -25,12 +23,14 @@ subtle = "2.6"
 # Game-session children, signals and timers; the server runs on the same
 # runtime.
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
-# Kills a hung tool server's process tree, and finds child processes in
-# tests, on every OS (the version mis-agent uses).
+# Kills an agent's or a hung tool server's process tree, and finds child
+# processes in tests, on every OS.
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+# Quotes the folders in Codex's config overrides.
+toml = "1.1"
 # The device link's WebSocket, both roles (axum's own `ws` uses this version).
 tokio-tungstenite = "0.29"
-# Task ids for `mis-agent` runs and the tool server's bearer tokens.
+# The tool server's bearer tokens.
 uuid = { version = "1", features = ["v4"] }
 # The scratch repo a draft PR is pushed from (`feedback`).
 tempfile = "3"

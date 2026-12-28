@@ -11,6 +11,7 @@ mod evidence;
 mod feedback;
 mod files;
 mod folders;
+mod harness;
 mod link;
 #[cfg(target_os = "macos")]
 mod pointer;

@@ -730,12 +730,12 @@ mod tests {
         assert!(call.label.ends_with('…'));
     }
 
-    /// A fixture's events (`{"ms", "event"}` lines; `limits` skipped).
+    /// A fixture's events (`{"ms", "event"}` lines).
     fn events(text: &str) -> Vec<AgentEvent> {
         text.lines()
-            .filter_map(|l| {
+            .map(|l| {
                 let line: Value = serde_json::from_str(l).unwrap();
-                serde_json::from_value(line["event"].clone()).ok()
+                serde_json::from_value(line["event"].clone()).unwrap()
             })
             .collect()
     }

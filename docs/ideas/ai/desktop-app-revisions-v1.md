@@ -12,7 +12,7 @@ Status: design settled for a first build; see `desktop-app-plan-v1.md`.
 | --- | --- | --- | --- | --- |
 | D1 | UI stack | Rust + gpui | Rust core + web UI in a native shell (wry) | MIS theming is CSS; reuses the site IDE's editor, scrubber and player; the same UI opens from the Quest browser. gpui would mean rebuilding chat, diff and editor widgets and bridging the OpenGL game view. |
 | D2 | First milestone | (none) | Desktop chat + game view | Verifiable end to end without a headset. |
-| D3 | Agent runner | "reuse some MakeItSo modules" | Standalone app; depend on the `mis-agent` crate (git dependency) and spawn `claude` / `codex` directly | One project, a few conversations. Fleet orchestration stays in MakeItSo. |
+| D3 | Agent runner | "reuse some MakeItSo modules" | Standalone app; its own runner (`functor-app`'s `harness`, at first the `mis-agent` crate) spawns `claude` / `codex` directly | One project, a few conversations. Fleet orchestration stays in MakeItSo. |
 | D4 | Quest ↔ desktop transport | WebRTC | WebSocket opened by the device to the desktop core (`adb reverse` on USB, LAN address on Wi-Fi) | Push-to-talk is short clips, not a live call. WebRTC is revisited only for live eye-streaming. |
 
 ## Shape

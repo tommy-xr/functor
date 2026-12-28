@@ -85,8 +85,8 @@ pub fn default_model(harness: Harness) -> Option<&'static str> {
     }
 }
 
-/// Why Codex cannot review: `mis-agent` (at its pinned rev) has no way to
-/// force its sandbox read-only, and its own config may choose another.
+/// Why Codex cannot review: its runs are given a sandbox that can write
+/// the repo, with the network on.
 pub const NO_CODEX: &str =
     "Codex reviews cannot be held read-only yet: choose Claude for reviews";
 
