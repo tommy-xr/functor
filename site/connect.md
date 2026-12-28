@@ -7,8 +7,8 @@ With the `functor` command on this computer you can read and change that game wh
    ask your user before you install it:
    - macOS and Linux: `curl -fsSL https://raw.githubusercontent.com/tommy-xr/functor/main/install.sh | sh`
    - Windows: `irm https://raw.githubusercontent.com/tommy-xr/functor/main/install.ps1 | iex`
-   That puts it in `~/.functor/bin`, which may not be on your PATH, or come after an older one:
-   run `~/.functor/bin/functor` itself below, and check its version.
+   The installer prints where it put the program. That may not be on your PATH, or come after an
+   older one, so use that full path as `functor` below, and check its version.
 2. Start `functor connect <code>` **in the background**. It runs until you stop it.
 3. Read what it prints and follow it: it has the address to use and everything you can do there.
 

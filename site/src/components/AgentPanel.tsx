@@ -43,7 +43,8 @@ export const AgentPanel = ({ link }: { link: AgentLink }) => {
       () => {}, // the line is there to select
     );
   return (
-    <details className="runtime-target agent-panel" data-state={LIGHT[state.is]}>
+    // One `name`, so that opening one of the toolbar's panels closes the other.
+    <details name="toolbar" className="runtime-target agent-panel" data-state={LIGHT[state.is]}>
       <summary data-state={LIGHT[state.is]}>
         <span className="runtime-target-dot" aria-hidden="true"></span>
         <span>{state.is === "agent" ? "Agent connected" : "Connect your agent"}</span>

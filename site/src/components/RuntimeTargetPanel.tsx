@@ -38,7 +38,7 @@ export const RuntimeTargetPanel = ({ core }: { core: RuntimeTargetCore }) => {
   }, [core]);
 
   return (
-    <details className="runtime-target" data-state={snapshot.state} ref={details}>
+    <details name="toolbar" className="runtime-target" data-state={snapshot.state} ref={details}>
       <summary data-runtime-summary="" data-state={snapshot.state} ref={summary}>
         <span className="runtime-target-dot" aria-hidden="true"></span>
         <span>device</span>

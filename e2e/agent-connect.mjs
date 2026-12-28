@@ -382,16 +382,19 @@ await shot(no.page, "agent-refused");
   const page = await browser.newPage();
   await page.goto(`${BASE}/sandbox.html?example=netpong`);
   await page.waitForSelector("#client-count");
-  for (const width of [1440, 1241, 1240, 821, 761]) {
-    await page.setViewportSize({ width, height: 800 });
+  for (const [width, height] of [[1440, 800], [1241, 800], [1240, 800], [821, 800], [800, 501], [761, 800]]) {
+    await page.setViewportSize({ width, height });
     check((await page.getByRole("combobox", { name: "Clients" }).count()) === 1, `the clients control has a name at ${width}`);
-    for (const host of ["#agent", "#runtime-target"]) {
+    // Each opens while the one before it is open.
+    for (const host of ["#agent", "#runtime-target", "#agent"]) {
       await page.click(`${host} summary`);
-      const { x, y, width: wide } = await page.locator(`${host} .runtime-target-panel`).boundingBox();
+      const { x, y, width: wide, height: tall } = await page.locator(`${host} .runtime-target-panel`).boundingBox();
       const button = await page.locator(`${host} summary`).boundingBox();
-      check(x >= 0 && x + wide <= width && y >= button.y + button.height, `${host}'s panel fits under its button at ${width}`, `${x} to ${x + wide}, ${y}`);
-      await page.click(`${host} summary`);
+      const alone = (await page.locator(".runtime-target[open]").count()) === 1;
+      const fits = x >= 0 && x + wide <= width && y >= button.y + button.height && y + tall <= height;
+      check(alone && fits, `${host}'s panel fits under its button at ${width}, alone`, JSON.stringify({ alone, x, y, wide, tall }));
     }
+    await page.click("#agent summary");
   }
   await page.close();
 }
