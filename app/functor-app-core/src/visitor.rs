@@ -292,20 +292,33 @@ mod tests {
             is_error: None,
         };
         let mut s = state(1);
+        add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)])]);
+        told(&mut s);
+        // What the game is told as the calls change; nothing when no helper does.
         let mut helpers = |calls: Vec<Item>| {
-            s.tasks.clear();
-            add(&mut s, 1, true, TaskStatus::InProgress, [vec![says(vec![at(1.0, None)])], calls].concat());
-            told(&mut s);
-            visit(&s).unwrap().helpers
+            s.tasks[0].transcript.truncate(1);
+            s.tasks[0].transcript.extend(calls);
+            s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+            let mut commands = vec![];
+            refresh(&mut s, &mut commands);
+            commands.pop().map(|c| match c {
+                Command::Call { call: SessionCall::Visitor(Some(v)), .. } => v.helpers,
+                other => panic!("{other:?}"),
+            })
         };
-        assert_eq!(helpers(vec![]), [""; 0]);
         let one = call("Agent", "a", None, None);
-        assert_eq!(helpers(vec![one.clone()]), ["curious"]);
+        assert_eq!(helpers(vec![one.clone()]).unwrap(), ["curious"]);
+        assert_eq!(helpers(vec![one.clone()]), None);
         let two = call("Agent", "b", None, None);
         let reads = call("Read", "c", Some("a"), None);
-        assert_eq!(helpers(vec![one.clone(), two, reads]), ["focused", "curious"]);
-        assert_eq!(helpers(vec![call("Agent", "a", None, Some("found it"))]), [""; 0], "it is done");
-        assert_eq!(helpers(vec![one; 5]).len(), HELPERS);
+        assert_eq!(helpers(vec![one.clone(), two, reads]).unwrap(), ["focused", "curious"]);
+        assert_eq!(helpers(vec![one.clone(); 5]).unwrap().len(), HELPERS);
+        assert_eq!(helpers(vec![call("Agent", "a", None, Some("found it"))]).unwrap(), [""; 0], "it is done");
+        // Stopped with one still out.
+        helpers(vec![one]).unwrap();
+        s.tasks[0].run = None;
+        s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+        assert_eq!(visit(&s).unwrap().helpers, [""; 0]);
     }
 
     #[test]
