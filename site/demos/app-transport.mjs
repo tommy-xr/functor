@@ -1,4 +1,4 @@
-// Reproducible capture of the landing page's "Rewind before you decide" GIF:
+// Reproducible capture of the app manual's timeline GIF:
 // the desktop app's transport bar under a live game, on a throwaway copy of
 // examples/platformer. No agent runs; the one edit is this script saving
 // game.fun (jumpVelocity 13.0 → 16.0) as an editor would.
@@ -23,6 +23,7 @@ import {
   pause,
   platformerCopy,
   record,
+  release,
   requireBuilt,
   runAndJump,
   saveStill,
@@ -36,8 +37,8 @@ import {
 } from "./lib/app.mjs";
 
 const { out, still } = outputs("app-transport");
-const WIDTH = 1280;
-const HEIGHT = 560;
+const WIDTH = 1120; // small, so the timeline reads on the page; under 1100 the app stacks
+const HEIGHT = 700;
 const FPS = 12;
 
 requireBuilt();
@@ -61,7 +62,8 @@ try {
 
   // Play, pause in mid-air, then walk back and forward a frame at a time.
   await runAndJump(page, view, debugUrl);
-  await untilState(debugUrl, (s) => s.model.vy < 9, "the jump's rise");
+  await untilState(debugUrl, (s) => s.model.vy < 13, "the jump's rise");
+  await release(page);
   await pause(bar, debugUrl);
   await page.keyboard.up("ArrowRight");
   await sleep(900);
