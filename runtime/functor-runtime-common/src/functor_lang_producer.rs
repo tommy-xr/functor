@@ -2518,6 +2518,13 @@ impl FrameCtx<'_> {
             ),
             Err(err) => reporter.render_frame_error(names.invariant, &err),
         };
+        reporter.invariant_held_broken = model_failure;
+        reporter.report_keyed(INVARIANT_CHANNEL, message.clone());
+        // The first broken model settles, though input repaired it since. Not
+        // the first raise: a reload drops that, and must not hide this one.
+        if reporter.invariant_pending.as_ref().is_some_and(|r| r.broken_model) {
+            return;
+        }
         // Now, while the model and the physics world are the ones that failed.
         let condition = model_failure.then(|| {
             // A `Debug.log` in the hook has already printed.
@@ -2527,12 +2534,6 @@ impl FrameCtx<'_> {
             let text = reporter.source.text(failed.span)?.to_string();
             Some((text, failed.sides.map(failure_caption::compared)))
         });
-        reporter.invariant_held_broken = model_failure;
-        reporter.report_keyed(INVARIANT_CHANNEL, message.clone());
-        // The first broken model settles, though input repaired it since.
-        if reporter.invariant_pending.as_ref().is_some_and(|r| r.broken_model) {
-            return;
-        }
         reporter.invariant_pending = Some(InvariantReport {
             message,
             broken_model: model_failure,

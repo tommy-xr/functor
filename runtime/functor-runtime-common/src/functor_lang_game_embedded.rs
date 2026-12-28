@@ -2568,7 +2568,7 @@ else Option.None\n"
             for (rule, step, edited, failed) in [
                 ("(m) => m.n < 10.0", "m.n + 1.0", "m.n + 20.0", "50 < 10"),
                 ("(m) => m.n < 10.0", "(m) => m.n < 10.0", "(m) => m.n < 1.0", "50 < 10"),
-                ("(a, b) => b.n - a.n < 10.0", "m.n + 1.0", "m.n + 20.0", "48 < 10"),
+                ("(a, b) => b.n - a.n < 10.0", "m.n + 1.0", "m.n * 20.0", "48 < 10"),
             ] {
                 let source = format!(
                     "let init = {{ n: 0.0 }}\n\
@@ -2594,6 +2594,32 @@ else Option.None\n"
                 assert_eq!(compared.as_deref(), Some(failed), "{case}");
             }
         }
+    }
+
+    /// Input made the hook raise, then broke the model: the reload drops the
+    /// raise, not the broken model's failure.
+    #[test]
+    fn a_reload_keeps_a_broken_model_pending_after_a_raise() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => \
+              if isDown then { n: 50.0 } else if m.n == 50.0 then { n: 2.0 } else { n: 70.0 }\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (m) => if m.n == 50.0 then m.missing else m.n < 10.0\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        let mut game = embedded(source);
+        for i in 1..=4 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+        }
+        game.seek_scene_to(1).expect("seeks");
+        for is_down in [true, false, false] {
+            game.key_event(crate::Key::Space as i32, is_down); // raises, holds, fails
+        }
+        game.reload_source(&format!("{source}// edited\n")).expect("reloads");
+        game.tick(frame_time(0.08, 0.016));
+        assert_eq!(game.invariant_failures(), 1);
+        let failure = game.invariant_violation().expect("settled");
+        assert!(failure.message.contains("n: 70"), "{}", failure.message);
     }
 
     /// A counterfactual replay moves the frame shown but keeps a model input
