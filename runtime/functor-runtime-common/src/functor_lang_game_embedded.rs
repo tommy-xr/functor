@@ -2791,15 +2791,17 @@ else Option.None\n"
         let _ = game.render(ft); // still renders under the old program
     }
 
+    /// `BOOT` with a `scroll` field too, that `tick` sets to `step`.
+    fn scrolling(init: &str, step: &str) -> String {
+        BOOT.replace("{ spin: 0.0 }", &format!("{{ spin: 0.0, scroll: {init} }}"))
+            .replace("{ spin: model.spin + dt }", &format!("{{ spin: model.spin + dt, scroll: {step} }}"))
+    }
+
     /// A reload whose code wants a field in a shape the kept model's doesn't
     /// have fails every step: `/state.errors` and the reload's first step say
     /// so, and a fix clears them.
     #[test]
     fn a_reload_that_outgrows_the_kept_model_reports_its_step_errors() {
-        let scrolling = |init: &str, step: &str| {
-            BOOT.replace("{ spin: 0.0 }", &format!("{{ spin: 0.0, scroll: {init} }}"))
-                .replace("{ spin: model.spin + dt }", &format!("{{ spin: model.spin + dt, scroll: {step} }}"))
-        };
         let mut game = embedded(&scrolling("0.0", "model.scroll"));
         let step = |game: &mut FunctorLangEmbeddedGame, i: u32| {
             let ft = frame_time(i as f32 * 0.016, 0.016);
@@ -3134,11 +3136,7 @@ let tick =",
     /// and a new history generation that pre-reset frames are not part of.
     #[test]
     fn a_reset_starts_the_running_program_over_from_init() {
-        let mut game = FunctorLangEmbeddedGame::create(
-            vec![("game.fun".to_string(), BOOT.to_string())],
-            Box::new(NativePlatform),
-        )
-        .expect("boot scene loads");
+        let mut game = embedded(&scrolling("0.0", "model.scroll"));
         let step = |game: &mut FunctorLangEmbeddedGame, i: u32| {
             let ft = frame_time(i as f32 * 0.016, 0.016);
             game.tick(ft.clone());
@@ -3147,10 +3145,8 @@ let tick =",
         for i in 1..=3 {
             step(&mut game, i);
         }
-        let grown = BOOT
-            .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 2.0 }")
-            .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
-        game.reload_source(&grown).expect("the push loads");
+        let reshaped = scrolling("{ y: 2.0 }", "{ y: model.scroll.y }");
+        game.reload_source(&reshaped).expect("the push loads");
         for i in 4..=5 {
             step(&mut game, i);
         }
@@ -3161,21 +3157,21 @@ let tick =",
 
         let status = game.reset().expect("the reset loads");
         assert!(status.contains("model initialized"), "{status}");
-        assert_eq!(game.state_json(), serde_json::json!({ "spin": 0.0, "scroll": 2.0 }));
+        assert_eq!(game.state_json(), serde_json::json!({ "spin": 0.0, "scroll": { "y": 2.0 } }));
         let log = game.step_errors().unwrap();
         assert_eq!((log.state().count, log.failing()), (0, false));
         assert_eq!(log.pushed_first_step_ok(), None, "no push describes a reset");
         assert_ne!(game.scene_timeline_generation(), generation);
         assert_eq!(game.scene_branches().last(), Some(&0), "nothing is shared across a reset");
-        assert_eq!(game.project_sources().unwrap()[0].1, grown, "the code is kept");
+        assert_eq!(game.project_sources().unwrap()[0].1, reshaped, "the code is kept");
 
         step(&mut game, 1);
         assert!(!game.step_errors().unwrap().failing());
         assert!(game.state_frame().unwrap() < before, "frames number from the reset");
         // Rewinding as far as the old numbering went lands in the new history:
-        // every pre-reset model lacked `scroll`.
+        // every pre-reset model's `scroll` was a number.
         crate::protocol::rewind_to_state_frame(&mut game, before).expect("clamped");
-        assert_eq!(game.state_json()["scroll"], 2.0);
+        assert_eq!(game.state_json()["scroll"]["y"], 2.0);
     }
 
     /// An effect-result `update` that fails every step is a step error too,
