@@ -104,8 +104,9 @@ pub async fn run_guarded(
     let _ = tx.send(failed).await;
 }
 
-/// Runs `cmd` (named `name` in errors), sending the events `parse` reads from each line of its stdout,
-/// then a `Finished` from its exit status if there was none.
+/// Runs `cmd` (named `name` in errors), sending the events `parse` reads
+/// from each line of its stdout, then a `Finished` from its exit status if
+/// there was none.
 pub async fn stream(
     name: &str,
     mut cmd: Command,

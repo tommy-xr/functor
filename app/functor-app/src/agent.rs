@@ -107,8 +107,8 @@ fn functor_commands(repo: &Path) -> Vec<String> {
 
 /// What a run may do unattended: folder-scoped on the repo root. Edits
 /// anywhere in the repo are accepted, the run's tool server is allowed, and
-/// anything no rule allows is denied, never asked. Shell commands run sandboxed to the repo: claude's need an allow
-/// rule (none here), codex runs any. At [`Scope::UserAndProject`] the run
+/// anything no rule allows is denied, never asked. Shell commands run
+/// sandboxed to the repo: claude's need an allow rule (none here), codex runs any. At [`Scope::UserAndProject`] the run
 /// also loads the user's own agent settings, hooks and MCP servers, as in
 /// their terminal (D19), so their allow rules apply too.
 /// With a `functor_repo`, that checkout is a second folder and

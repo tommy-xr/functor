@@ -19,7 +19,7 @@ Status: design settled for a first build; see `desktop-app-plan-v1.md`.
 
 ```
               ┌────────────── functor app core (Rust, headless) ──────────────┐
-web UI  ◄─ws─►│ projects · game sessions · agent (mis-agent) · devices · PRs  │◄─ws─► Quest runtime
+web UI  ◄─ws─►│ projects · game sessions · agent (harness)   · devices · PRs  │◄─ws─► Quest runtime
 (wry window   │ voice (STT/TTS) · feedback capsules                           │
  or browser)  └───────────────┬───────────────────────────────┬───────────────┘
                               │ debug runtime (HTTP)          │ functor mcp (stdio)
