@@ -2416,6 +2416,16 @@ skybox disabled for this set",
         self.text_state.set(TextState::ROOT);
     }
 
+    /// The text leaves queued so far, to put back with `queue_texts` once a
+    /// pass within this one has drawn.
+    pub(crate) fn take_texts(&self) -> Vec<TextDraw> {
+        self.texts.take()
+    }
+
+    pub(crate) fn queue_texts(&self, texts: Vec<TextDraw>) {
+        self.texts.replace(texts);
+    }
+
     /// Set what text leaves take from above, returning the previous state.
     pub(crate) fn replace_text_state(&self, state: TextState) -> TextState {
         self.text_state.replace(state)

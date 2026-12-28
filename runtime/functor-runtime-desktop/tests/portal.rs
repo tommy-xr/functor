@@ -2,11 +2,13 @@
 //!
 //! - `onto_the_same_frame_it_is_invisible`: a frame seen through an opening in
 //!   itself renders as it does without one, from afar, aslant and with the eye
-//!   within the near plane, under a skyless clear, a sky gradient and fog.
+//!   within the near plane, under a skyless clear, a sky gradient and fog, with
+//!   glass and text before and beyond it.
 //! - `it_shows_only_what_lies_beyond`: probes: the other frame's scene and
 //!   background inside the opening, this one's outside it; what stands in front
 //!   covers it, what is behind it here and before it there is not seen; from
 //!   behind there is no opening.
+//! - `it_shows_in_a_wall_without_a_hole`: over a face in its own plane.
 //! - `nothing_before_it_shows_to_an_eye_beside_it`: nor aslant from within the
 //!   near plane.
 //! - `its_cells_are_all_drawn`: the eye may stand in one of them by accident.
@@ -38,6 +40,7 @@ use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::cells::{Cell, Cells, CellsData, Plane};
 use functor_runtime_common::math::Angle;
 use functor_runtime_common::portal::Opening;
+use functor_runtime_common::text_layout::TextLayout;
 use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::{
     render_frame, render_frame_with_projection, Camera, CellsNode, DebugRenderMode, Fog, Frame, FrameTime, MaterialDescription, Scene3D,
@@ -64,6 +67,8 @@ fn main() {
     println!("test onto_the_same_frame_it_is_invisible ... ok");
     it_shows_only_what_lies_beyond(&gl);
     println!("test it_shows_only_what_lies_beyond ... ok");
+    it_shows_in_a_wall_without_a_hole(&gl);
+    println!("test it_shows_in_a_wall_without_a_hole ... ok");
     nothing_before_it_shows_to_an_eye_beside_it(&gl);
     println!("test nothing_before_it_shows_to_an_eye_beside_it ... ok");
     its_cells_are_all_drawn(&gl);
@@ -224,6 +229,18 @@ fn cube(color: [u8; 3], at: [f32; 3], size: [f32; 3]) -> Scene3D {
     }
 }
 
+fn glass(scene: Scene3D) -> Scene3D {
+    Scene3D {
+        obj: SceneObject::Opacity(0.5, vec![scene]),
+        xform: cgmath::Matrix4::from_scale(1.0),
+    }
+}
+
+fn label(at: [f32; 3]) -> Scene3D {
+    Scene3D::text("way through", TextLayout::LABEL)
+        .transform(cgmath::Matrix4::from_translation(at.into()) * cgmath::Matrix4::from_scale(0.3))
+}
+
 fn frame(camera: &Camera, background: [u8; 3], scene: Vec<Scene3D>) -> Frame {
     let mut frame = Frame::new(
         camera.clone(),
@@ -256,6 +273,11 @@ fn onto_the_same_frame_it_is_invisible(gl: &Gl) {
         cube(BLUE, [0.3, 0.9, 1.0], [0.3, 0.3, 0.3]),
         cube(BLUE, [-15.0, 5.0, -60.0], [20.0, 20.0, 20.0]),
         cube(WHITE, [0.0, -1.5, -30.0], [60.0, 0.1, 80.0]),
+        // What blends draws after the openings: before and beyond this one.
+        glass(cube(PINK, [-0.2, 0.3, 0.8], [0.4, 0.4, 0.01])),
+        glass(cube(PINK, [0.2, 0.1, -1.0], [0.4, 0.4, 0.01])),
+        label([0.1, 0.0, 0.9]),
+        label([-0.4, -0.3, -1.2]),
     ];
     let plain = |camera: &Camera| frame(camera, [40, 80, 120], scene.clone());
     type Sky = fn(Frame) -> Frame;
@@ -332,6 +354,25 @@ fn it_shows_only_what_lies_beyond(gl: &Gl) {
     // Turned the other way it isn't there.
     let away = Frame::with_portal(near.clone(), opening(0.0, 0.0).reversed(), beyond(&camera));
     assert_eq!(gl.draw(&away, &camera), gl.draw(&near, &camera));
+}
+
+fn it_shows_in_a_wall_without_a_hole(gl: &Gl) {
+    // The wall's face is in the opening's plane.
+    let camera = camera([0.2, 0.1, 4.0], [0.2, 0.1, 0.0]);
+    let wall = cube(GREEN, [0.0, 0.0, -0.5], [9.0, 9.0, 1.0]);
+    let post = cube(WHITE, [0.7, 0.0, 0.1], [0.2, 9.0, 0.1]);
+    let room = frame(&camera, BLACK, vec![wall, post]);
+    let one = Frame::with_portal(room, opening(0.0, 0.0), frame(&camera, RED, vec![]));
+    // Of two in one place the first given shows.
+    let two = Frame::with_portal(one.clone(), opening(0.0, 0.0), frame(&camera, BLUE, vec![]));
+    for frame in [one, two] {
+        let seen = gl.draw(&frame, &camera);
+        assert_eq!(at(&seen, 0.0, 0.0), RED);
+        assert_eq!(at(&seen, -0.8, 0.0), GREEN, "the wall beside it");
+        let post = 0.5 / 3.85 / (camera.fov_radians / 2.0).tan();
+        assert_eq!(at(&seen, post, 0.0), WHITE, "a post before it");
+        assert_eq!(seen.chunks(4).filter(|p| p[..3] == BLUE).count(), 0);
+    }
 }
 
 fn nothing_before_it_shows_to_an_eye_beside_it(gl: &Gl) {

@@ -29,7 +29,9 @@ use cgmath::{vec4, Matrix4, Point3, Transform};
 use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::environment_depth::{EnvironmentDepthSource, EnvironmentDepthView};
 use functor_runtime_common::math::Angle;
+use functor_runtime_common::portal::Opening;
 use functor_runtime_common::shadow::ShadowMap;
+use functor_runtime_common::surface_grid::SurfaceGrid;
 use functor_runtime_common::{
     render_frame, Camera, Camera2D, DebugRenderMode, Frame, FrameTime, MaterialDescription,
     Scene3D, SceneContext, SceneObject, SpriteLayer, TextureDescription, Viewport,
@@ -120,6 +122,24 @@ fn main() {
     // 5 cm behind, inside the push-back (2 m * 3% + 1 cm = 7 cm).
     assert_eq!(alpha(0.95, true), 255, "the push-back keeps a resting part");
     println!("test room_occlusion_keeps_what_is_in_front ... ok");
+    let opening = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[x, y]| [x, y, 0.0]);
+    let pixel = harness.render_frame(|frame| {
+        frame.room_occlusion = true;
+        let mut seen = Frame::new(frame.camera.clone(), quad_at(-1.0));
+        seen.clear_color = Some([0.0; 3]);
+        *frame = Frame::with_portal(frame.clone(), Opening::new(opening.to_vec()).unwrap(), seen);
+    });
+    assert_eq!(pixel, [255, 0, 0, 255], "an opening behind the wall must show");
+    println!("test room_occlusion_spares_openings ... ok");
+    // Without the feed too, its lines draw over an opening behind the wall.
+    let pixel = harness.render_frame(|frame| {
+        frame.passthrough = false;
+        frame.surface_grid = Some(SurfaceGrid { cell: 0.5, color: [0.0, 1.0, 0.0] });
+        let seen = Frame::new(frame.camera.clone(), quad_at(-1.0));
+        *frame = Frame::with_portal(frame.clone(), Opening::new(opening.to_vec()).unwrap(), seen);
+    });
+    assert!(pixel[1] > 60, "no grid line over the opening: {pixel:?}");
+    println!("test surface_grid_draws_over_openings ... ok");
     harness.set_wall(None);
     assert_eq!(alpha(0.0, true), 255, "no surface must hide nothing");
     println!("test room_occlusion_without_a_surface_hides_nothing ... ok");
@@ -174,7 +194,7 @@ impl Harness {
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
             gl.renderbuffer_storage(
                 glow::RENDERBUFFER,
-                glow::DEPTH_COMPONENT24,
+                glow::DEPTH24_STENCIL8,
                 SIZE as i32,
                 SIZE as i32,
             );
@@ -189,7 +209,7 @@ impl Harness {
             );
             gl.framebuffer_renderbuffer(
                 glow::FRAMEBUFFER,
-                glow::DEPTH_ATTACHMENT,
+                glow::DEPTH_STENCIL_ATTACHMENT,
                 glow::RENDERBUFFER,
                 Some(depth),
             );
