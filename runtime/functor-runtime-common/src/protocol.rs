@@ -144,7 +144,8 @@
 ///
 /// Also: rigs — a `Model.rig` model is a skinned one that may carry `colors`
 /// and `groups` (omitted when empty, so other skinned models keep their
-/// shape), a group's `layer` marking one that adds to what is behind. An older reader refuses one that does.
+/// shape). An older reader refuses one that does. A group's `layer` marks one
+/// that adds to what is behind; a reader from before it draws an ordinary surface.
 ///
 /// Also: static data models — `Model.static` data on the `ModelHandle::Data`
 /// wire: `uvs2` and `groups` (omitted when empty), and no `joints`/

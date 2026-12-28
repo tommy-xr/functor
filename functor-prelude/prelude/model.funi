@@ -180,7 +180,8 @@ let fromScene : (Scene.t) => t
 /// `emissive`, and also `Scene.additive`, `Scene.additiveTexture` and
 /// `Scene.reflection` around bare shapes: a coat of glow or shine, drawn once
 /// per texture and once per reflection `base`. Scale a coat up slightly (1.01),
-/// so it lies clear of the shape under it.
+/// so it lies clear of the shape under it. As with loose shapes, a coat draws
+/// nothing under `Scene.opacity`.
 ///
 /// Shapes look as they do in the scene, highlight included; a static model's
 /// lit groups are lit like `Scene.lit`, so they gain the highlight and are black

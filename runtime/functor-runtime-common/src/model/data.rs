@@ -61,8 +61,8 @@ pub struct ModelSource {
 
 /// `count` triangles from `first`, drawn with one base texture (`None` is
 /// white); `unlit` draws it fullbright; `emissive` adds that much of the
-/// base to a lit group (static only); `layer` adds it to what is behind
-/// (skinned only).
+/// base to a lit group (static only); `layer` adds it, fullbright, to what is
+/// behind (skinned only).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroupSource {
     pub first: u32,
@@ -212,13 +212,13 @@ impl ModelData {
         &self.source
     }
 
-    /// No skeleton (validation gives every skinned model a joint): drawn by
-    /// the static path, in groups.
     /// Whether part of it draws in the additive blend pass.
     pub(crate) fn has_layers(&self) -> bool {
         self.source.groups.iter().any(|group| group.layer.is_some())
     }
 
+    /// No skeleton (validation gives every skinned model a joint): drawn by
+    /// the static path, in groups.
     pub fn is_static(&self) -> bool {
         self.source.skeleton.is_empty()
     }
@@ -288,7 +288,7 @@ impl ModelData {
                         })
                     })
                     .collect();
-                mesh(used, indices, group.texture.clone(), group.unlit, group.layer)
+                mesh(used, indices, group.texture.clone(), group.unlit || group.layer.is_some(), group.layer)
             };
             s.groups.iter().map(part).collect()
         };
@@ -457,6 +457,9 @@ fn validate_static(s: &ModelSource) -> Result<(), String> {
         }
     }
     validate_groups(s)?;
+    if s.groups.iter().any(|group| group.layer.is_some()) {
+        return Err("groups: only a skinned model's may have a layer".to_string());
+    }
     if let Some(lightmap) = &s.lightmap {
         if s.uvs2.is_empty() {
             return Err("lightmap: needs uvs2 (one per vertex)".to_string());
@@ -496,6 +499,9 @@ fn validate_groups(s: &ModelSource) -> Result<(), String> {
         }
         if matches!(group.layer, Some(GroupLayer::Reflection(base)) if !(0.0..=1.0).contains(&base)) {
             return Err(format!("groups[{i}]: a reflection's base must be from 0 to 1"));
+        }
+        if matches!(group.layer, Some(GroupLayer::Reflection(_))) && group.texture.is_some() {
+            return Err(format!("groups[{i}]: a reflection has no texture"));
         }
         next += group.count as u64;
     }

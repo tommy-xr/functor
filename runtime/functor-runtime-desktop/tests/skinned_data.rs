@@ -208,7 +208,11 @@ fn rig(harness: &mut Harness) {
                 paint(red(), shape(Scene3D::sphere(), 0.0, 0.8)),
                 paint(shine(0.1, 0.25, 0.1, None), shape(Scene3D::sphere(), 0.0, 0.81)),
                 paint(glow(), shape(Scene3D::cube(), -0.6, 0.3)),
-                paint(MaterialDescription::lit_texture(warm.clone()), hat),
+                paint(MaterialDescription::lit_texture(warm.clone()), hat.clone()),
+                paint(
+                    MaterialDescription::Additive { color: cgmath::vec4(0.5, 0.5, 0.5, 1.0), fresnel: None, texture: Some(cool.clone()) },
+                    group(vec![hat], at(cgmath::vec3(0.0, -0.014, 0.0)) * cgmath::Matrix4::from_scale(1.02)),
+                ),
             ],
             still,
         )
@@ -278,8 +282,8 @@ fn rig(harness: &mut Harness) {
         assert_eq!(uploaded > 0, path == "instanced", "{path}: instanced path ran");
         let wrong = differ(&drawn, &want);
         assert!(wrong * 200 < figure, "{path}: {wrong} of {figure} pixels differ");
-        // Four surfaces, in the picture and in the shadow, and two layers.
-        assert_eq!(draws, 10, "{path}: draws");
+        // Four surfaces, in the picture and in the shadow, and three layers.
+        assert_eq!(draws, 11, "{path}: draws");
         println!("test rig_draws_as_its_shapes ({path}) ... ok ({wrong} of {figure} pixels differ)");
     }
 }

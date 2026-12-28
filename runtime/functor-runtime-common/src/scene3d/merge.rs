@@ -474,6 +474,21 @@ mod tests {
         assert_eq!(merge(&model).unwrap(), inner);
     }
 
+    fn model(source: ModelSource) -> Scene3D {
+        Scene3D::model(crate::scene3d::ModelDescription {
+            handle: ModelHandle::Data(std::sync::Arc::new(crate::model::ModelData::new(source).unwrap())),
+            overrides: Vec::new(),
+            animation: None,
+            while_pending: Vec::new(),
+            parts: Vec::new(),
+        })
+    }
+
+    fn additive(child: Scene3D) -> Scene3D {
+        let additive = MaterialDescription::Additive { color: cgmath::vec4(1.0, 1.0, 1.0, 1.0), fresnel: None, texture: None };
+        node(SceneObject::Material(additive, vec![child]))
+    }
+
     fn joint(name: &str, parent: Option<&str>, at: [f32; 3], scene: Scene3D) -> RigJoint {
         RigJoint { name: name.to_string(), parent: parent.map(str::to_string), at, scene }
     }
@@ -521,17 +536,7 @@ mod tests {
         let shape = || lit([1.0; 3], cube());
         let mut bright = merge(&shape()).unwrap();
         bright.groups[0].emissive = 1.0;
-        let bright = Scene3D::model(crate::scene3d::ModelDescription {
-            handle: ModelHandle::Data(std::sync::Arc::new(crate::model::ModelData::new(bright).unwrap())),
-            overrides: Vec::new(),
-            animation: None,
-            while_pending: Vec::new(),
-            parts: Vec::new(),
-        });
-        let additive = |child| {
-            let additive = MaterialDescription::Additive { color: cgmath::vec4(1.0, 1.0, 1.0, 1.0), fresnel: None, texture: None };
-            node(SceneObject::Material(additive, vec![child]))
-        };
+        let bright = model(bright);
         let built = |joints: &[RigJoint]| rig(joints).and_then(crate::model::ModelData::new).map(|_| ()).unwrap_err();
         for (joints, says) in [
             (vec![joint("a", Some("b"), [0.0; 3], shape()), joint("b", None, [0.0; 3], shape())], "joint \"a\": no joint named \"b\" comes before it"),
@@ -567,6 +572,9 @@ mod tests {
             (billboard, "Scene.billboard"),
             (node(SceneObject::CastShadows(false, vec![lit([1.0; 3], cube())])), "Scene.castShadows"),
             (node(SceneObject::Opacity(0.5, vec![cube()])), "Scene.opacity"),
+            (node(SceneObject::Material(MaterialDescription::Multiply { color: cgmath::vec4(1.0, 1.0, 1.0, 1.0), texture: None }, vec![cube()])), "Scene.multiply"),
+            (additive(cube()), "Model.rig takes them"),
+            (additive(model(merge(&lit([1.0; 3], cube())).unwrap())), "a model inside Scene.additive"),
         ] {
             let error = merge(&scene).unwrap_err();
             assert!(error.contains(says), "{error}");

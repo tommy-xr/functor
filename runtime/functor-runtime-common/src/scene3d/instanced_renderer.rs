@@ -1025,18 +1025,23 @@ impl InstancedRenderer {
         unsafe {
             ctx.gl.vertex_attrib_3_f32(9, 1.0, 1.0, 1.0);
         }
-        // ONE palette upload per node per pass — the shared-pose contract.
+        // ONE palette upload per node, pass and program — the shared-pose
+        // contract.
         let (program, joints_loc) = if depth_pass {
             (&programs.depth, &programs.depth_joints)
         } else {
             (&programs.forward, &programs.forward_joints)
         };
-        program.use_program(ctx.gl);
         let joint_matrices = crate::model::flatten_joint_matrices(joints);
-        program.set_uniform_matrix4fv(ctx.gl, joints_loc, &joint_matrices);
+        let (mut posed, mut posed_reflection) = (false, false);
         for ((mesh, live), vao) in model.meshes.iter().zip(handles.iter()).zip(vaos.iter()) {
             if !draws(mesh) {
                 continue;
+            }
+            let reflects = matches!(mesh.layer, Some(GroupLayer::Reflection(_)));
+            if !reflects && !std::mem::replace(&mut posed, true) {
+                program.use_program(ctx.gl);
+                program.set_uniform_matrix4fv(ctx.gl, joints_loc, &joint_matrices);
             }
             if depth_pass {
                 set_depth_uniforms(
@@ -1054,7 +1059,7 @@ impl InstancedRenderer {
                     .get_or_insert_with(|| ReflectionProgram::new(ctx.gl, &self.shader_version, true));
                 let white = cgmath::vec4(1.0, 1.0, 1.0, 1.0);
                 reflection.set(ctx, world, local, projection, view, &white, base, false);
-                if let Some(joints) = &reflection.joints {
+                if let Some(joints) = reflection.joints.as_ref().filter(|_| !std::mem::replace(&mut posed_reflection, true)) {
                     reflection.program.set_uniform_matrix4fv(ctx.gl, joints, &joint_matrices);
                 }
             } else {
