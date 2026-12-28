@@ -43,6 +43,7 @@ import {
   refreshIntel,
   refreshLiveValues,
   onDiagnostics,
+  projectErrors,
   wireLiveTrace,
   currentLiveHints,
   currentCoverage,
@@ -50,6 +51,8 @@ import {
 } from "./lang-intel.js";
 import { ProjectBridge } from "./project-bridge.js";
 import { createStatusBarStore } from "./status-bar-store.js";
+import { createAgentLink } from "./agent-link.js";
+import { answerAgent } from "./agent-requests.js";
 import { createRuntimeTargetCore } from "./runtime-target-core.js";
 import type { RuntimeTargetState } from "./runtime-target-core.js";
 import { createStore } from "./store.js";
@@ -761,14 +764,19 @@ const bootMine = () => {
   sharing.checkAssets();
 };
 
+/** Let go of what runs, to boot the same files again. */
+const stopPanes = () => {
+  bridge.reset();
+  mp?.reset();
+  projectFiles();
+  runtimeTarget.projectChanged({ fresh: true });
+};
+
 /** Open the visitor's own game, or (on a reset) start it over with its files as they are. */
 const loadMine = (reset = false) => {
   loadToken += 1; // supersede any in-flight example fetch
   if (reset && isMine()) {
-    bridge.reset();
-    mp?.reset();
-    projectFiles();
-    runtimeTarget.projectChanged({ fresh: true });
+    stopPanes();
   } else {
     showMine();
   }
@@ -951,6 +959,81 @@ const sharing = createShareController({
   },
 });
 
+/** Put files that already run in the editor. */
+const showAgents = (files: ProjectFile[]) => {
+  for (const { path, source } of files) {
+    if (!project.some((file) => file.path === path)) project.push({ path, source: "" });
+    openFile(path);
+    const old = view.state.doc.toString();
+    let from = 0;
+    while (from < Math.min(old.length, source.length) && old[from] === source[from]) from++;
+    let end = 0;
+    const most = Math.min(old.length, source.length) - from;
+    while (end < most && old.at(-1 - end) === source.at(-1 - end)) end++;
+    programmaticEdit = true;
+    view.dispatch({
+      changes: { from, to: old.length - end, insert: source.slice(from, source.length - end) },
+      effects: EditorView.scrollIntoView(from, { y: "center" }),
+      annotations: isolateHistory.of("full"), // one undo takes it out
+    });
+    programmaticEdit = false;
+  }
+  const now = projectFiles();
+  publishFiles();
+  mp?.push(now);
+  updatePad();
+  runtimeTarget.projectChanged();
+  saveMine();
+};
+
+const runAgents = async (files: ProjectFile[], over: AbortSignal) => {
+  const theirs = project;
+  const before = projectFiles().map((file) => ({ ...file }));
+  const unchanged = () => JSON.stringify(projectFiles()) === JSON.stringify(before);
+  const running = bridge.loaded;
+  const result = await bridge.push(files);
+  if (project !== theirs) return { ok: false, message: "Another game was opened." };
+  if (result.ok && !over.aborted && unchanged()) {
+    showAgents(files.filter(({ path, source }) => source !== before.find((file) => file.path === path)?.source));
+    return result;
+  }
+  // The agent's may run by now. Theirs goes on: what ran before, in case what
+  // they have typed doesn't load, and then that.
+  if (result.ok || !unchanged()) {
+    if (running) void bridge.push(running);
+    else {
+      stopPanes();
+      bootPanes();
+    }
+  }
+  bridge.setProject(projectFiles());
+  return { ...result, ok: false };
+};
+
+// Behind `?agent` until a released `functor` has the `connect` command.
+const agent = pageParams.has("agent")
+  ? createAgentLink(() =>
+      answerAgent({
+        player: () => frame.contentWindow,
+        files: () => projectFiles(),
+        growable: isMine,
+        pointer: () => boot.cursor === "visible",
+        run: runAgents,
+        problems: () => projectErrors(projectFiles()),
+        trouble() {
+          const { state, detail } = pill.getSnapshot();
+          return state === "error" ? (detail ?? "") : "";
+        },
+        restart() {
+          stopPanes();
+          setStatus("busy", "◌ loading…");
+          bootPanes();
+          return bridge.push(project);
+        },
+      })
+    )
+  : null;
+
 // Mount the islands into the static shell's containers. Both keep their
 // element ids and class names, so styles.css and every e2e selector match the
 // rendered DOM exactly as they matched the hand-built one.
@@ -961,6 +1044,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     clients={clients}
     share={share}
     runtimeTarget={runtimeTarget}
+    agent={agent}
     onSelect={(value) => {
       if (value === NEW_GAME) return startOver();
       selectExample(value);
