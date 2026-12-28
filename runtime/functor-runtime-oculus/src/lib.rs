@@ -883,8 +883,14 @@ struct DebugLoopState {
     /// `last_frame`'s camera composed with the head between the eyes, for
     /// `/mirror`; `None` while the head is untracked.
     last_view: Option<functor_runtime_common::Camera>,
+    /// Whether the last frame was drawn: not dozing, and the head's pose known.
+    drawn: bool,
     /// The clock `last_frame` rendered at.
     last_tts: f32,
+    /// `POST /visitor`: the agent's character, drawn over the game, and when
+    /// it last moved.
+    visitor: functor_runtime_common::visitor::Visitor,
+    visitor_stepped: Option<Instant>,
     pending_capture: Option<mpsc::Sender<Result<Captured, CaptureError>>>,
     /// The last capture's PNG encode: one at a time (each holds ~140 MB).
     capture_encode: Option<std::thread::JoinHandle<()>>,
@@ -972,6 +978,9 @@ impl DebugLoopState {
         match result {
             Ok(_) => {
                 self.game = self.loading_game;
+                // Its spot was in the game before.
+                self.visitor = Default::default();
+                self.undrawn();
                 match self.game {
                     true => self.load_status.launched(Instant::now()),
                     false => self.load_status.succeeded(),
@@ -979,6 +988,12 @@ impl DebugLoopState {
             }
             Err(message) => self.load_status.fail(message.clone(), Instant::now()),
         }
+    }
+
+    /// This frame drew nothing, or a new project has yet to.
+    fn undrawn(&mut self) {
+        self.drawn = false;
+        self.visitor_stepped = None;
     }
 }
 
@@ -1572,10 +1587,16 @@ desktop runtime's --headless/--debug-port path"
                 "the headset sets its own picture size; POST /surface is desktop-only".to_string(),
             ));
         }
-        DebugRequest::Visitor(_, response) => {
-            let _ = response.send(Err(
-                "the headset draws no visitor yet; POST /visitor is desktop-only".to_string(),
-            ));
+        DebugRequest::Visitor(command, response) => {
+            let leaves = matches!(command, functor_runtime_common::debug_protocol::VisitorCommand::Leave);
+            let flat = debug.last_frame.as_ref().is_some_and(|frame| frame.is_pure_2d());
+            let told = match &debug.last_view {
+                Some(view) if leaves => debug.visitor.command(command, view),
+                Some(_) if debug.drawn && flat => Err("a 2D game has no place for a visitor to stand".to_string()),
+                Some(view) if debug.drawn => debug.visitor.command(command, view),
+                _ => Err("no view for a visitor to stand in: the headset isn't drawing".to_string()),
+            };
+            let _ = response.send(told.map(|()| "ok".to_string()));
         }
         DebugRequest::Preview(_, response) => {
             let _ = response.send(Err(
@@ -2280,6 +2301,7 @@ pub fn android_main(app: AndroidApp) {
             last_rendered = Instant::now();
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             settle_unrendered(&mut sim, &mut clock);
             continue;
@@ -2337,6 +2359,7 @@ pub fn android_main(app: AndroidApp) {
             last_frame_at = None;
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             last_rendered = Instant::now();
             settle_unrendered(&mut sim, &mut clock);
@@ -2497,6 +2520,7 @@ pub fn android_main(app: AndroidApp) {
             // A declined frame is the compositor's choice, not a miss.
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             settle_unrendered(&mut sim, &mut clock);
             continue;
@@ -2920,6 +2944,16 @@ images cannot be posed"
             .and_then(|spot| functor_runtime_common::link_overlay::aim_place(&lod_camera, spot))
             .map(|place| (functor_runtime_common::link_overlay::aim_mark(), place));
 
+        // `POST /visitor`: one step for both eyes. `/capture` never has it.
+        let visitor = if debug.visitor.is_here() && !frame.is_pure_2d() {
+            let stepped = debug.visitor_stepped.replace(Instant::now());
+            let dt = stepped.map_or(0.0, |at| at.elapsed().as_secs_f32());
+            debug.visitor.frame(&lod_camera, dt).filter(|_| captured_eyes.is_none())
+        } else {
+            debug.visitor_stepped = None;
+            None
+        };
+
         for (index, (eye, view)) in eyes.iter_mut().zip(views.iter()).enumerate() {
             use glow::HasContext;
             let image_index = eye.swapchain.acquire_image().expect("acquire") as usize;
@@ -2970,6 +3004,22 @@ images cannot be posed"
                 Viewport::new(eye.width, eye.height),
                 functor_runtime_common::DebugRenderMode::Default,
             );
+            if let Some(over) = visitor {
+                unsafe {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(eye.framebuffers[image_index]));
+                }
+                functor_runtime_common::render_over(
+                    &gl,
+                    "#version 300 es",
+                    asset_cache.clone(),
+                    &scene_context,
+                    over,
+                    &camera,
+                    Some(&projection),
+                    frame_time.clone(),
+                    Viewport::new(eye.width, eye.height),
+                );
+            }
             // Head-locked over the game, placed from the head center so both
             // eyes agree on their depth.
             let eye_in_head = tracked_center
@@ -3146,6 +3196,7 @@ images cannot be posed"
                 ..lod_camera
             }
         });
+        debug.drawn = true;
         debug.last_tts = frame_time.tts;
         if let Some(pushed) = pushed_progress {
             lockstep = feedback

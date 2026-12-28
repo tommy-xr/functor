@@ -505,7 +505,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/visitor",
-        description: "the agent's character, over the game — {\"type\":\"stand\",\"position\":[0,0,3],\"normal\":[0,1,0],\"mood\":\"focused\"} has it come (or move) to stand on that spot, as POST /pick answers it (normal default up; mood: curious, focused, pleased, waiting, stuck); {\"type\":\"leave\"} sends it away. Drawn into the window and /stream only: the model, input log, replay, /pick and /capture never have it. 400 without a single rendered 3D view (--headless, side-by-side stereo, a 2D game, a capture run, the headset)",
+        description: "the agent's character, over the game — {\"type\":\"stand\",\"position\":[0,0,3],\"normal\":[0,1,0],\"mood\":\"focused\"} has it come (or move) to stand on that spot, as POST /pick answers it (normal default up; mood: curious, focused, pleased, waiting, stuck); {\"type\":\"leave\"} sends it away. Drawn into the window, /stream and the headset's two views only: the model, input log, replay, /pick and /capture never have it. A stand is 400 without a rendered 3D view (--headless, side-by-side stereo, a 2D game, a capture run, a headset that isn't drawing)",
     },
     DebugRoute {
         method: "GET",

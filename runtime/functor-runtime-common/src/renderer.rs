@@ -569,7 +569,8 @@ are ignored — declare Frame.withWebPage on the main frame",
 
 /// Draws `over`'s scene, lit by its own lights, into the picture `camera` just
 /// drew, behind what stands nearer there. For what a shell adds to a game's
-/// picture; `over`'s own camera, sky, fog and layers are not used.
+/// picture; `over`'s own camera, sky, fog and layers are not used. A headset
+/// passes the eye's `projection`; without one it is `camera`'s.
 #[allow(clippy::too_many_arguments)]
 pub fn render_over(
     gl: &glow::Context,
@@ -578,6 +579,7 @@ pub fn render_over(
     scene_context: &SceneContext,
     over: &Frame,
     camera: &Camera,
+    projection: Option<&Matrix4<f32>>,
     frame_time: FrameTime,
     viewport: Viewport,
 ) {
@@ -616,7 +618,7 @@ pub fn render_over(
         None,
         None,
         None,
-        None,
+        projection,
         None,
         false,
         scene_context.output_srgb_encode(),

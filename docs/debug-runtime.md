@@ -890,12 +890,12 @@ covers. It moves on while the game is paused. Its drawing counts in the frame ti
 `["focused","curious"]`: each of the first three has a small character, Stilt, beside Lop. Every
 `stand` gives the whole list; without it, they leave.
 
-The shell draws it over the game's picture, in the window and `/stream`. The model,
-input log, replay and `/pick` never have it, and a `/capture` waits for a frame
-without it.
+The shell draws it over the game's picture, in the window, `/stream` and the headset's
+two views. The model, input log, replay and `/pick` never have it, and a `/capture` waits
+for a frame without it. On the headset it leaves when another project loads.
 
-`400` without a single rendered 3D view: `--headless`, side-by-side stereo, a 2D game,
-a capture run and the headset.
+`stand` is `400` without a rendered 3D view: `--headless`, side-by-side stereo, a 2D game,
+a capture run, and a headset that isn't drawing (asleep, or its pose unknown).
 
 ### `POST /preview` — the extrapolation (protocol v39)
 
