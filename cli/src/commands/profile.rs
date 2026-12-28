@@ -15,6 +15,7 @@ pub enum Sort {
 }
 
 pub fn execute(addr: &str, frames: u32, top: usize, sort: Sort, json: bool) -> Result<(), Error> {
+    let addr = addr.trim_start_matches("http://").trim_end_matches('/');
     let command = ProfileCommand { frames }.check().map_err(Error::other)?;
     let body = serde_json::to_vec(&command)?;
     // Longer than the runtime waits, so its reason arrives.

@@ -1302,19 +1302,7 @@ fn service_debug_request(
             let _ = response.send(debug.telemetry.spikes());
         }
         DebugRequest::Profile(command, resp) => {
-            if clock.is_paused() {
-                let _ = resp.send(Err("the game is paused: resume it to profile".to_string()));
-            } else {
-                sim.post(move |g| {
-                    functor_runtime_common::function_profile::start(
-                        g,
-                        command,
-                        Box::new(move |profile| {
-                            let _ = resp.send(profile);
-                        }),
-                    );
-                });
-            }
+            sim.post(move |g| functor_runtime_common::function_profile::start(g, command, resp));
         }
         DebugRequest::InputLog(from, response) => {
             sim.post(move |g| {
@@ -2614,6 +2602,7 @@ pub fn android_main(app: AndroidApp) {
             FrameRequest {
                 time: frame_time,
                 alpha,
+                paused: clock.is_paused(),
                 ui: false,
                 webview: false,
                 audio_scene: false,

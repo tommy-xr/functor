@@ -283,8 +283,8 @@ frames: Array<FrameRecord>, };
 export type FunctionKind = "function" | "lambda" | "builtin" | "engine";
 
 /**
- * `POST /profile`'s answer. Timing each call adds to it, so compare functions
- * with each other rather than with `GET /frames`.
+ * `POST /profile`'s answer. Timing each call adds to `total_us`, so compare
+ * functions with each other rather than with `GET /frames`.
  */
 export type FunctionProfile = { 
 /**

@@ -17,7 +17,7 @@ use crate::debug_protocol::{
     RewindCommand, RuntimeState, TimeRequest,
 };
 use crate::frame_stream;
-use crate::function_profile::ProfileCommand;
+use crate::function_profile::{self, ProfileCommand};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -27,8 +27,6 @@ const RUNTIME_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A capture is answered at the end of the next rendered frame; give up
 /// before the SDK client's 10 s timeout so the caller gets a reason, not a hang.
 const CAPTURE_REPLY_TIMEOUT: Duration = Duration::from_secs(8);
-/// A profile is answered once its frames have run; give up before MCP's 30 s.
-const PROFILE_REPLY_TIMEOUT: Duration = Duration::from_secs(25);
 /// A push is answered when its load lands, which off the frame thread can
 /// take a heavy decode's time.
 pub const LOAD_REPLY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -415,7 +413,7 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 .name("functor-debug-profile".to_string())
                 .spawn(move || {
                     let cors_origin = cors_origin.as_deref();
-                    match resp_rx.recv_timeout(PROFILE_REPLY_TIMEOUT) {
+                    match resp_rx.recv_timeout(function_profile::DEADLINE) {
                         Ok(Ok(profile)) => respond_report(&mut stream, cors_origin, Ok(profile)),
                         Ok(Err(message)) => {
                             respond_text(&mut stream, cors_origin, 409, "Conflict", &message)
@@ -426,9 +424,9 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                             503,
                             "Service Unavailable",
                             &format!(
-                                "the game didn't run {} frames in {} s",
+                                "the game didn't run {} frames in {} s: ask for fewer",
                                 command.frames,
-                                PROFILE_REPLY_TIMEOUT.as_secs()
+                                function_profile::DEADLINE.as_secs()
                             ),
                         ),
                         Err(mpsc::RecvTimeoutError::Disconnected) => respond_text(
@@ -1662,6 +1660,36 @@ mod tests {
 
         assert_eq!(query_number::<usize>("", "last"), Ok(None));
         assert!(query_number::<usize>("last=many", "last").is_err());
+    }
+
+    #[test]
+    fn a_profile_waits_without_holding_up_the_server() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let ask = |body: &str| {
+            let request = format!("POST /profile HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            let client = connect(&listener, request);
+            // Back before the answer is sent, free for the next connection.
+            handle(listener.accept().unwrap().0, &tx).unwrap();
+            client
+        };
+        let asked = || match rx.try_recv() {
+            Ok(DebugRequest::Profile(command, respond)) => (command.frames, respond),
+            _ => panic!("expected a profile request"),
+        };
+        assert!(ask(r#"{"frames": 0}"#).join().unwrap().starts_with("HTTP/1.1 400"));
+
+        let client = ask("{}");
+        let (frames, respond) = asked();
+        assert_eq!(frames, function_profile::DEFAULT_FRAMES);
+        respond.send(Ok(function_profile::FunctionProfile { frames, functions: vec![] })).unwrap();
+        let answer = client.join().unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with(r#"{"frames":120,"functions":[]}"#), "{answer}");
+
+        // Replaced by another, its sender is dropped.
+        let client = ask(r#"{"frames": 5}"#);
+        drop(asked());
+        assert!(client.join().unwrap().starts_with("HTTP/1.1 409"));
     }
 
     /// `GET /mirror` answered with `snapshot`: the raw response.

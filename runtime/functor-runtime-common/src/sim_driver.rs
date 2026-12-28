@@ -40,6 +40,8 @@ pub struct FrameRequest {
     pub time: FrameTime,
     /// The presentation sub-step ([`crate::GameClock::alpha`]) `draw` sees.
     pub alpha: f32,
+    /// The clock stands still: a function profile ends.
+    pub paused: bool,
     pub ui: bool,
     pub webview: bool,
     pub audio_scene: bool,
@@ -650,7 +652,7 @@ fn snapshot(game: &mut dyn Game, req: FrameRequest, drain_preloads: bool) -> Sim
         invariant_failures: game.invariant_failures(),
         stages: crate::frame_telemetry::take_sim(),
     };
-    crate::function_profile::end_frame(game);
+    crate::function_profile::end_frame(game, req.paused);
     snapshot
 }
 
@@ -686,6 +688,7 @@ mod tests {
                 let req = FrameRequest {
                     time: FrameTime { dts: 0.0, tts: clock.current_tts() },
                     alpha: clock.alpha(),
+                    paused: clock.is_paused(),
                     ui: false,
                     webview: false,
                     audio_scene: false,
@@ -726,11 +729,11 @@ mod tests {
     fn a_profile_names_what_the_next_frames_ran() {
         let _guard = crate::haptics::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _mic = crate::microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        use crate::function_profile::{start, FunctionKind, FunctionProfile, ProfileCommand};
+        use crate::function_profile::{start, FunctionKind, ProfileCommand};
         // Recorded on the producer's own thread, over 3 of the frames drawn.
         let mut sim = SimDriver::spawn(interpolated);
-        let (tx, rx) = mpsc::channel::<Result<FunctionProfile, String>>();
-        sim.post(move |g| start(g, ProfileCommand { frames: 3 }, Box::new(move |p| tx.send(p).unwrap())));
+        let (tx, rx) = mpsc::channel();
+        sim.post(move |g| start(g, ProfileCommand { frames: 3 }, tx));
         drawn(sim, &[1.0 / 60.0; 5], true);
 
         let profile = rx.try_recv().expect("answered by its last frame").unwrap();
@@ -738,7 +741,7 @@ mod tests {
         let of = |name: &str| profile.functions.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("{name}: {profile:?}"));
         let draw = of("draw");
         assert_eq!((draw.kind, draw.calls), (FunctionKind::Function, 1.0));
-        assert!(draw.at.as_ref().unwrap().starts_with("game.fun:"), "{draw:?}");
+        assert_eq!(draw.at.as_deref(), Some("game.fun:4"));
         assert!(draw.total_us >= draw.self_us && draw.self_us > 0.0);
         assert_eq!((of("Frame.create").kind, &of("Frame.create").at), (FunctionKind::Engine, &None));
         assert!(profile.functions.windows(2).all(|f| f[0].self_us >= f[1].self_us));

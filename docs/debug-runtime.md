@@ -302,10 +302,12 @@ frames have run:
   it called; a recursive call counts once.
 - `kind` is `function`, `lambda` (`name` is the definition it is written in),
   `builtin` (`List.map`) or `engine` (`Scene.cube`). `at` is where it is defined.
-- Timing every call has a cost, so compare functions with each other, not with
-  `GET /frames`. Nothing is timed between recordings.
-- A paused game answers 409, and so does a recording another one replaces; one
-  whose frames don't come in 25 s answers 503. A reload starts the count over.
+- Timing every call has a cost, which is in `total_us` but nobody's `self_us`, so
+  compare functions with each other, not with `GET /frames`.
+- What the debug server evaluates meanwhile is timed too (`pointingAt`, for
+  `/state`), and so is code that outlived a reload, under whatever is now where it was.
+- A game that is paused, or pauses meanwhile, answers 409, and so does a
+  recording another one replaces; one whose frames don't come in 25 s ends with 503. A reload starts the count over.
 
 `functor profile [host:port]` prints it as a table (`--sort total`, `--top`,
 `--frames`, `--json`). On a headset, `run vr` forwards the port:

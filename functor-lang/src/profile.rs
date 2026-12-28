@@ -25,7 +25,7 @@ pub enum Callee {
 pub struct CallTime {
     pub callee: Callee,
     pub calls: u64,
-    /// In it, but not in what it called.
+    /// In it, but not in what it called, nor in timing those calls.
     pub self_ns: u64,
     /// In it and all it called; a recursive call counts once.
     pub total_ns: u64,
@@ -33,6 +33,8 @@ pub struct CallTime {
 
 struct Open {
     callee: Callee,
+    /// When [`enter`] was called, and when it returned.
+    called: Instant,
     entered: Instant,
     children_ns: u64,
 }
@@ -90,12 +92,13 @@ fn callee_of(value: &Value) -> Option<Callee> {
 }
 
 pub(crate) fn enter(value: &Value) {
+    let called = Instant::now();
     let Some(callee) = callee_of(value) else { return };
     RECORDER.with_borrow_mut(|r| {
         let totals = r.totals.entry(callee.clone()).or_default();
         totals.calls += 1;
         totals.open += 1;
-        r.stack.push(Open { callee, entered: Instant::now(), children_ns: 0 });
+        r.stack.push(Open { callee, called, entered: Instant::now(), children_ns: 0 });
     });
 }
 
@@ -116,7 +119,8 @@ pub(crate) fn exit(value: &Value) {
             }
         }
         if let Some(caller) = r.stack.last_mut() {
-            caller.children_ns += ns;
+            // The timing itself is nobody's.
+            caller.children_ns += open.called.elapsed().as_nanos() as u64;
         }
     });
 }
@@ -148,7 +152,7 @@ mod tests {
         assert_eq!((down.calls, lambda.calls, map.calls, main.calls), (5, 2, 1, 1));
         // Recursion counts once, so nothing takes longer than its caller.
         assert!(down.total_ns <= lambda.total_ns && lambda.total_ns <= map.total_ns && map.total_ns <= main.total_ns);
-        assert_eq!(times.iter().map(|t| t.self_ns).sum::<u64>(), main.total_ns);
+        assert!(times.iter().map(|t| t.self_ns).sum::<u64>() <= main.total_ns);
     }
 
     #[test]

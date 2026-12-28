@@ -4,6 +4,8 @@
 //! driver counts each frame with [`end_frame`], and the last one answers.
 
 use std::cell::RefCell;
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 use functor_lang::ir::{ExprKind, Module};
 use functor_lang::profile::{CallTime, Callee};
@@ -40,8 +42,8 @@ impl ProfileCommand {
     }
 }
 
-/// `POST /profile`'s answer. Timing each call adds to it, so compare functions
-/// with each other rather than with `GET /frames`.
+/// `POST /profile`'s answer. Timing each call adds to `total_us`, so compare
+/// functions with each other rather than with `GET /frames`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FunctionProfile {
@@ -81,14 +83,18 @@ pub struct FunctionTime {
     pub total_us: f64,
 }
 
-type Respond = Box<dyn FnOnce(Result<FunctionProfile, String>)>;
+pub type Respond = Sender<Result<FunctionProfile, String>>;
+
+/// How long a recording may take. The debug server gives up on one then too.
+pub const DEADLINE: Duration = Duration::from_secs(25);
 
 struct Recording {
     wanted: u32,
     frames: u32,
-    /// The program it times. A reload moves what the offsets mean, so it
-    /// starts over.
-    revision: u64,
+    until: Instant,
+    /// The program it times. Another one moves what the offsets mean, so the
+    /// recording starts over.
+    program: (u64, u64),
     respond: Respond,
 }
 
@@ -96,35 +102,46 @@ thread_local! {
     static RECORDING: RefCell<Option<Recording>> = const { RefCell::new(None) };
 }
 
-/// Record the next `command.frames` frames of `game` and hand the answer to
+fn program(game: &dyn GameProducer) -> (u64, u64) {
+    (game.scene_timeline_generation(), game.scene_program_revision())
+}
+
+/// Record the next `command.frames` frames of `game` and send the answer to
 /// `respond`. It replaces a recording still going, whose `respond` is dropped.
 pub fn start(game: &dyn GameProducer, command: ProfileCommand, respond: Respond) {
     RECORDING.set(Some(Recording {
         wanted: command.frames,
         frames: 0,
-        revision: game.scene_program_revision(),
+        until: Instant::now() + DEADLINE,
+        program: program(game),
         respond,
     }));
     functor_lang::profile::start();
 }
 
-/// A frame of `game` is done.
-pub fn end_frame(game: &dyn GameProducer) {
+/// A frame of `game` is done; `paused` if its clock stood still.
+pub fn end_frame(game: &dyn GameProducer, paused: bool) {
     let done = RECORDING.with_borrow_mut(|slot| {
         let recording = slot.as_mut()?;
-        let revision = game.scene_program_revision();
-        if recording.revision != revision {
-            (recording.revision, recording.frames) = (revision, 0);
+        let now = program(game);
+        if paused || Instant::now() > recording.until {
+            return slot.take();
+        }
+        if recording.program != now {
+            (recording.program, recording.frames) = (now, 0);
             functor_lang::profile::start();
             return None;
         }
         recording.frames += 1;
         if recording.frames < recording.wanted { None } else { slot.take() }
     });
-    if let Some(done) = done {
-        let times = functor_lang::profile::stop();
-        (done.respond)(game.function_profile(done.frames, times));
-    }
+    let Some(done) = done else { return };
+    let times = functor_lang::profile::stop();
+    // Past the deadline nobody is listening.
+    let _ = done.respond.send(match paused {
+        true => Err("the game is paused: resume it to profile".to_string()),
+        false => game.function_profile(done.frames, times),
+    });
 }
 
 /// `times` over `frames` frames, named from the program they ran in.
@@ -139,10 +156,10 @@ pub fn report(module: &Module, sources: &SourceMap, frames: u32, times: Vec<Call
                 Callee::Function(offset) => {
                     let (name, kind, at) = named(module, offset);
                     let (file, line, _) = sources.resolve(at);
-                    let file = match file.path.to_string_lossy() {
-                        // `<stdlib>/option.fun`.
-                        bundled if bundled.starts_with('<') => bundled.into_owned(),
-                        path => path.rsplit(['/', '\\']).next().unwrap_or_default().to_string(),
+                    // A bundled one keeps its place: `<stdlib>/option.fun`.
+                    let file = match file.path.file_name() {
+                        Some(name) if !file.path.starts_with("<stdlib>") && !file.path.starts_with("<prelude>") => name.to_string_lossy(),
+                        _ => file.path.to_string_lossy(),
                     };
                     (name, kind, Some(format!("{file}:{line}")))
                 }
@@ -171,5 +188,58 @@ fn named(module: &Module, offset: usize) -> (String, FunctionKind, usize) {
     match whole {
         true => (def.name.clone(), FunctionKind::Function, def.span.start),
         false => (def.name.clone(), FunctionKind::Lambda, offset),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::functor_lang_game_embedded::{tests::INTERPOLATED, FunctorLangEmbeddedGame, NativePlatform};
+    use std::sync::mpsc::channel;
+
+    fn files(source: &str) -> Vec<(String, String)> {
+        vec![("game.fun".to_string(), source.to_string())]
+    }
+
+    fn frame(game: &mut FunctorLangEmbeddedGame, paused: bool) {
+        game.render_at(crate::FrameTime { dts: 0.0, tts: 0.0 }, 0.0);
+        end_frame(game, paused);
+    }
+
+    #[test]
+    fn a_recording_is_of_one_program_running() {
+        let mut game = FunctorLangEmbeddedGame::create(files(INTERPOLATED), Box::new(NativePlatform)).expect("loads");
+        let (tx, rx) = channel();
+        start(&game, ProfileCommand { frames: 2 }, tx);
+        frame(&mut game, false);
+        // Another game starts it over: neither has been reloaded, so only the
+        // timeline tells them apart.
+        let other = format!("let eye = (x) => x\n{}", INTERPOLATED.replace("Vec3.make(0.0, 0.0, 0.0)", "eye(Vec3.make(0.0, 0.0, 0.0))"));
+        game.load_project(&files(&other)).expect("loads");
+        frame(&mut game, false);
+        frame(&mut game, false);
+        assert!(rx.try_recv().is_err(), "one frame of the new game so far");
+        frame(&mut game, false);
+        let profile = rx.try_recv().expect("its second").unwrap();
+        let of = |name: &str| profile.functions.iter().find(|f| f.name == name).unwrap();
+        assert_eq!((profile.frames, of("draw").calls, of("eye").calls), (2, 1.0, 1.0));
+
+        // A pause ends it, and nothing is timed after.
+        let (tx, rx) = channel();
+        start(&game, ProfileCommand { frames: 2 }, tx);
+        frame(&mut game, false);
+        frame(&mut game, true);
+        assert!(rx.try_recv().unwrap().unwrap_err().contains("paused"));
+        frame(&mut game, false);
+        assert!(functor_lang::profile::stop().is_empty());
+
+        // So does running late.
+        let (tx, rx) = channel();
+        start(&game, ProfileCommand { frames: 2 }, tx);
+        RECORDING.with_borrow_mut(|r| r.as_mut().unwrap().until = Instant::now());
+        frame(&mut game, false);
+        assert!(rx.try_recv().is_ok());
+        frame(&mut game, false);
+        assert!(functor_lang::profile::stop().is_empty());
     }
 }

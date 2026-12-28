@@ -1572,19 +1572,7 @@ fn service_debug_request(
             let _ = resp.send(telemetry.spikes());
         }
         debug_server::DebugRequest::Profile(command, resp) => {
-            if clock.is_paused() {
-                let _ = resp.send(Err("the game is paused: resume it to profile".to_string()));
-            } else {
-                sim.post(move |g| {
-                    functor_runtime_common::function_profile::start(
-                        g,
-                        command,
-                        Box::new(move |profile| {
-                            let _ = resp.send(profile);
-                        }),
-                    );
-                });
-            }
+            sim.post(move |g| functor_runtime_common::function_profile::start(g, command, resp));
         }
         debug_server::DebugRequest::InputLog(from, resp) => {
             sim.post(move |g| {
@@ -2216,6 +2204,7 @@ fn run_headless(
                 FrameRequest {
                     time,
                     alpha,
+                    paused: clock.is_paused(),
                     ui: false,
                     webview: false,
                     audio_scene: false,
@@ -3858,6 +3847,7 @@ Escape again to quit"
                 FrameRequest {
                     time,
                     alpha,
+                    paused: clock.is_paused(),
                     ui: show_game_ui,
                     webview: show_game_ui,
                     audio_scene: audio_player.is_some() && ambience,
