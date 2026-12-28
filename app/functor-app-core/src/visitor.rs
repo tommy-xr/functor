@@ -311,6 +311,8 @@ mod tests {
         assert_eq!(helpers(vec![one.clone()]), None);
         let two = call("Agent", "b", None, None);
         let reads = call("Read", "c", Some("a"), None);
+        assert_eq!(helpers(vec![one.clone(), reads.clone()]).unwrap(), ["focused"]);
+        assert_eq!(helpers(vec![one.clone()]).unwrap(), ["curious"]);
         assert_eq!(helpers(vec![one.clone(), two, reads]).unwrap(), ["focused", "curious"]);
         assert_eq!(helpers(vec![one.clone(); 5]).unwrap().len(), HELPERS);
         assert_eq!(helpers(vec![call("Agent", "a", None, Some("found it"))]).unwrap(), [""; 0], "it is done");

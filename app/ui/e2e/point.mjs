@@ -267,8 +267,10 @@ async function character(browser) {
     const card = page.getByText("subagent: Check the other scenes");
     const reading = page.getByText("reading game.fun");
     await expect(card).toBeVisible({ timeout: 20_000 });
+    await expect(reading).toBeVisible({ timeout: 20_000 });
     await expect.poll(async () => (await look()).beside, { timeout: 20_000 }).toBeGreaterThan(200);
     await page.waitForTimeout(1500);
+    expect((await look()).beside, "there while it reads").toBeGreaterThan(200);
     await expect(reading).toBeVisible();
     await shot(page, "point-subagent");
     await expect(reading).toHaveCount(0, { timeout: 20_000 });

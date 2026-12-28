@@ -1817,7 +1817,8 @@ mod tests {
         use functor_runtime_common::debug_protocol::VisitorCommand;
         for mood in ["curious", "focused", "pleased", "waiting", "stuck"] {
             let body = visitor_request(Some(Visit { mood, helpers: vec![mood], ..stand() }));
-            serde_json::from_str::<VisitorCommand>(&body).unwrap_or_else(|e| panic!("{body}: {e}"));
+            let command = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{body}: {e}"));
+            assert!(matches!(command, VisitorCommand::Stand { helpers, .. } if helpers.len() == 1), "{body}");
         }
         serde_json::from_str::<VisitorCommand>(&visitor_request(None)).unwrap();
     }
