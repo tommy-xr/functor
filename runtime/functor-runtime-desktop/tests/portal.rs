@@ -2,7 +2,8 @@
 //!
 //! - `onto_the_same_frame_it_is_invisible`: a frame seen through an opening in
 //!   itself renders as it does without one, from afar, aslant and with the eye
-//!   within the near plane, under a skyless clear, a sky gradient and fog.
+//!   within the near plane, under a skyless clear, a sky gradient and fog, with
+//!   glass and text before and beyond it.
 //! - `it_shows_only_what_lies_beyond`: probes: the other frame's scene and
 //!   background inside the opening, this one's outside it; what stands in front
 //!   covers it, what is behind it here and before it there is not seen; from
@@ -38,6 +39,7 @@ use functor_runtime_common::asset::AssetCache;
 use functor_runtime_common::cells::{Cell, Cells, CellsData, Plane};
 use functor_runtime_common::math::Angle;
 use functor_runtime_common::portal::Opening;
+use functor_runtime_common::text_layout::TextLayout;
 use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::{
     render_frame, render_frame_with_projection, Camera, CellsNode, DebugRenderMode, Fog, Frame, FrameTime, MaterialDescription, Scene3D,
@@ -224,6 +226,18 @@ fn cube(color: [u8; 3], at: [f32; 3], size: [f32; 3]) -> Scene3D {
     }
 }
 
+fn glass(scene: Scene3D) -> Scene3D {
+    Scene3D {
+        obj: SceneObject::Opacity(0.5, vec![scene]),
+        xform: cgmath::Matrix4::from_scale(1.0),
+    }
+}
+
+fn label(at: [f32; 3]) -> Scene3D {
+    Scene3D::text("way through", TextLayout::LABEL)
+        .transform(cgmath::Matrix4::from_translation(at.into()) * cgmath::Matrix4::from_scale(0.3))
+}
+
 fn frame(camera: &Camera, background: [u8; 3], scene: Vec<Scene3D>) -> Frame {
     let mut frame = Frame::new(
         camera.clone(),
@@ -256,6 +270,11 @@ fn onto_the_same_frame_it_is_invisible(gl: &Gl) {
         cube(BLUE, [0.3, 0.9, 1.0], [0.3, 0.3, 0.3]),
         cube(BLUE, [-15.0, 5.0, -60.0], [20.0, 20.0, 20.0]),
         cube(WHITE, [0.0, -1.5, -30.0], [60.0, 0.1, 80.0]),
+        // What blends draws after the openings: before and beyond this one.
+        glass(cube(PINK, [-0.2, 0.3, 0.8], [0.4, 0.4, 0.01])),
+        glass(cube(PINK, [0.2, 0.1, -1.0], [0.4, 0.4, 0.01])),
+        label([0.1, 0.0, 0.9]),
+        label([-0.4, -0.3, -1.2]),
     ];
     let plain = |camera: &Camera| frame(camera, [40, 80, 120], scene.clone());
     type Sky = fn(Frame) -> Frame;
