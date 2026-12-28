@@ -883,6 +883,8 @@ struct DebugLoopState {
     /// `last_frame`'s camera composed with the head between the eyes, for
     /// `/mirror`; `None` while the head is untracked.
     last_view: Option<functor_runtime_common::Camera>,
+    /// Whether the last frame drew the running project: not dozing, tracked.
+    drawn: bool,
     /// The clock `last_frame` rendered at.
     last_tts: f32,
     /// `POST /visitor`: the agent's character, drawn over the game, and when
@@ -978,6 +980,7 @@ impl DebugLoopState {
                 self.game = self.loading_game;
                 // Its spot was in the game before.
                 self.visitor = Default::default();
+                self.undrawn();
                 match self.game {
                     true => self.load_status.launched(Instant::now()),
                     false => self.load_status.succeeded(),
@@ -985,6 +988,12 @@ impl DebugLoopState {
             }
             Err(message) => self.load_status.fail(message.clone(), Instant::now()),
         }
+    }
+
+    /// This frame drew nothing (dozing, untracked), or a new project has yet to.
+    fn undrawn(&mut self) {
+        self.drawn = false;
+        self.visitor_stepped = None;
     }
 }
 
@@ -1579,11 +1588,13 @@ desktop runtime's --headless/--debug-port path"
             ));
         }
         DebugRequest::Visitor(command, response) => {
+            let leaves = matches!(command, functor_runtime_common::debug_protocol::VisitorCommand::Leave);
             let flat = debug.last_frame.as_ref().is_some_and(|frame| frame.is_pure_2d());
             let told = match &debug.last_view {
-                _ if flat => Err("a 2D game has no place for a visitor to stand".to_string()),
-                Some(view) => debug.visitor.command(command, view),
-                None => Err("no view for a visitor to stand in: the headset is off or not tracked".to_string()),
+                Some(view) if leaves => debug.visitor.command(command, view),
+                Some(_) if debug.drawn && flat => Err("a 2D game has no place for a visitor to stand".to_string()),
+                Some(view) if debug.drawn => debug.visitor.command(command, view),
+                _ => Err("no view for a visitor to stand in: the headset is off, not tracked or still loading".to_string()),
             };
             let _ = response.send(told.map(|()| "ok".to_string()));
         }
@@ -2290,6 +2301,7 @@ pub fn android_main(app: AndroidApp) {
             last_rendered = Instant::now();
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             settle_unrendered(&mut sim, &mut clock);
             continue;
@@ -2347,6 +2359,7 @@ pub fn android_main(app: AndroidApp) {
             last_frame_at = None;
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             last_rendered = Instant::now();
             settle_unrendered(&mut sim, &mut clock);
@@ -2507,6 +2520,7 @@ pub fn android_main(app: AndroidApp) {
             // A declined frame is the compositor's choice, not a miss.
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             settle_unrendered(&mut sim, &mut clock);
             continue;
@@ -2936,6 +2950,7 @@ images cannot be posed"
             let dt = stepped.map_or(0.0, |at| at.elapsed().as_secs_f32());
             debug.visitor.frame(&lod_camera, dt).filter(|_| captured_eyes.is_none())
         } else {
+            debug.visitor_stepped = None;
             None
         };
 
@@ -3181,6 +3196,7 @@ images cannot be posed"
                 ..lod_camera
             }
         });
+        debug.drawn = true;
         debug.last_tts = frame_time.tts;
         if let Some(pushed) = pushed_progress {
             lockstep = feedback
