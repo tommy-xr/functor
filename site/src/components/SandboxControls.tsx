@@ -68,6 +68,7 @@ export const SandboxControls = ({
           </label>
           <select
             id="client-count"
+            aria-label="Clients"
             title="Run N clients of this program side by side (multiplayer prototype)"
             value={String(clientsState.count)}
             onPointerDown={() => (byPointer.current = true)}

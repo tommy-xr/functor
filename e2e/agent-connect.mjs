@@ -384,6 +384,7 @@ await shot(no.page, "agent-refused");
   await page.waitForSelector("#client-count");
   for (const width of [1440, 1241, 1240, 821, 761]) {
     await page.setViewportSize({ width, height: 800 });
+    check((await page.getByRole("combobox", { name: "Clients" }).count()) === 1, `the clients control has a name at ${width}`);
     for (const host of ["#agent", "#runtime-target"]) {
       await page.click(`${host} summary`);
       const { x, y, width: wide } = await page.locator(`${host} .runtime-target-panel`).boundingBox();
