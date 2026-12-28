@@ -150,6 +150,7 @@
         functor_lang_scene_frame,
         functor_lang_inspector_trace,
         functor_lang_pick_source,
+        functor_lang_state,
         functor_lang_inspector_trace_gen,
         functor_lang_set_source,
         functor_lang_set_project,
@@ -915,6 +916,8 @@
         // part of the frame's visual output); paused clocks drop its
         // interactions runtime-side.
         setupWebview();
+        // For a same-origin host: the game's state, as `GET /state` has it.
+        window.__state = () => JSON.parse(functor_lang_state());
         // For a same-origin host (the sandbox): what a click at this page's
         // `clientX`/`clientY` is on, and the .fun code that drew it.
         window.__pick = (clientX, clientY) => {

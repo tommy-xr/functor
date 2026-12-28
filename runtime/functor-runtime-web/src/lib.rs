@@ -343,6 +343,10 @@ pub fn functor_lang_is_running() -> bool {
 thread_local! {
     /// The view the last frame was shown through, for [`functor_lang_pick_source`].
     static SHOWN_VIEW: RefCell<DebugCamera> = RefCell::default();
+    /// The clock at the last frame, for [`functor_lang_state`]: whether it is
+    /// paused, by whom, and its time.
+    static SHOWN_CLOCK: Cell<(bool, Option<functor_runtime_common::debug_protocol::PausedBy>, f32)> =
+        const { Cell::new((false, None, 0.0)) };
 }
 
 /// What is drawn at a point of the canvas and the code that drew it, as
@@ -363,6 +367,31 @@ pub fn functor_lang_pick_source(x: f32, y: f32, width: f32, height: f32) -> Stri
         Err(error) => serde_json::json!({ "error": error }),
     }
     .to_string()
+}
+
+/// The game's state as JSON, playing or paused: the parts of `GET /state` a page
+/// can use, or `{"error"}`. The page wraps it as `window.__state`.
+#[wasm_bindgen]
+pub fn functor_lang_state() -> String {
+    let game = GAME.with(|game| game.borrow().clone());
+    let state = match game.as_ref().map(|game| game.try_borrow()) {
+        None => serde_json::json!({ "error": "the game is not running yet" }),
+        // Only a call from inside a frame would find it borrowed.
+        Some(Err(_)) => serde_json::json!({ "error": "a frame is being drawn" }),
+        Some(Ok(game)) => {
+            let (paused, paused_by, tts) = SHOWN_CLOCK.get();
+            serde_json::json!({
+                "frame": game.state_frame(),
+                "tts": game.current_scene_tts().unwrap_or(tts.into()),
+                "model_revision": game.model_revision(),
+                "errors": game.step_errors().map(|errors| errors.state()),
+                "clock": functor_runtime_common::protocol::clock_state(&**game, paused, paused_by),
+                "invariant": game.invariant_violation(),
+                "model": game.state_json(),
+            })
+        }
+    };
+    state.to_string()
 }
 
 /// Does the live producer define any hook that shell input reaches only while
@@ -520,15 +549,6 @@ fn with_live_game(f: impl FnOnce(&mut dyn GameProducer)) {
     f(&mut **game);
 }
 
-fn http_method_str(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Delete => "DELETE",
-    }
-}
-
 fn js_err(v: JsValue) -> String {
     v.as_string().unwrap_or_else(|| "fetch error".to_string())
 }
@@ -592,7 +612,7 @@ async fn perform_fetch(
     use web_sys::{Request, RequestCache, RequestInit, Response};
 
     let mut opts = RequestInit::new();
-    opts.method(http_method_str(method));
+    opts.method(method.as_str());
     if no_store {
         opts.cache(RequestCache::NoStore);
     }
@@ -1306,6 +1326,9 @@ async fn run_async() -> Result<(), JsValue> {
     // Share the producer with the `functor_lang_set_source` export (docs/functor-lang.md D4):
     // the frame loop below and the editor push path borrow the same instance.
     let game = Rc::new(RefCell::new(game));
+    // A pinned time holds before the first frame too.
+    let clock = GameClock::new(fixed_time_from_url());
+    SHOWN_CLOCK.set((clock.is_paused(), clock.paused_by(), clock.current_tts()));
     GAME.with(|g| *g.borrow_mut() = Some(game.clone()));
 
     // Load game
@@ -1620,8 +1643,9 @@ async fn run_async() -> Result<(), JsValue> {
                             Some(h) if f > h => {
                                 // Dragged INTO the rail's cyan future segment:
                                 // pass through the recorded end, then step the
-                                // game forward input-free (the clock animates
-                                // the catch-up — mirrors the desktop shell).
+                                // game forward, with only the keys scheduled
+                                // for those steps (the clock animates the
+                                // catch-up — mirrors the desktop shell).
                                 let _ = game.seek_scene_to(h);
                                 if let Some(tts) = game.current_scene_tts() {
                                     clock.rebase(tts as f32);
@@ -1758,12 +1782,13 @@ async fn run_async() -> Result<(), JsValue> {
                     .current_scene_frame()
                     .map_or(0, |frame| frame.saturating_add(1));
                 if functor_lang_game::queue_scheduled_input_at(next_scene_frame) {
+                    // A step of a paused game takes its keys too: they were meant for it.
                     functor_lang_game::drain_input(
                         &mut **game,
                         &mut input_snapshot,
                         &mut input_edges,
                         &mut unseen_keys,
-                        !suspended,
+                        !clock.is_fixed_time(),
                         recover_suppressed_releases(&clock),
                     );
                 }
@@ -1849,9 +1874,8 @@ async fn run_async() -> Result<(), JsValue> {
             // instead of enabling the preview. Script inputs are `None`: unlike
             // the desktop shell's --input-script, the browser's scheduled edges
             // (`queue_scheduled_input_at`) are a one-shot staging queue, not a
-            // whole-run script, so there is no future schedule to predict —
-            // anything still pending is drained before a pause can freeze an
-            // anchor ahead of it.
+            // whole-run script, so there is no future schedule to predict:
+            // the preview leaves out keys still waiting for a paused game's step.
             // While a drag-into-the-future catch-up is draining, skip the
             // preview recompute (the anchor moves every frame — a full
             // forward-sim per frame would throttle the catch-up to a crawl);
@@ -2138,6 +2162,7 @@ async fn run_async() -> Result<(), JsValue> {
                 clock.is_paused(),
                 game.scene_timeline_generation(),
             );
+            SHOWN_CLOCK.set((clock.is_paused(), clock.paused_by(), clock.current_tts()));
             functor_lang_game::publish_detached_camera(detached_camera.is_detached());
             SHOWN_VIEW.set(detached_camera.clone());
             functor_lang_game::publish_debug_camera_view(

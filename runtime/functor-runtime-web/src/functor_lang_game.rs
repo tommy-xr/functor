@@ -235,9 +235,9 @@ pub fn functor_lang_schedule_key_events(
 
 /// Move the keyboard edges assigned to `frame` into the ordinary page-input
 /// queue immediately before that fixed step. Stale edges are discarded rather
-/// than bunched into a later frame. Once queued they are ordinary page input,
-/// so a PINNED frame (paused, or `?fixed-time`) drains and drops them exactly
-/// like everything else — the caller's `drain_input` decides that.
+/// than bunched into a later frame. While paused they wait for their step
+/// (`Step`, or playing on); under `?fixed-time` the caller's `drain_input`
+/// drops them like all input.
 pub fn queue_scheduled_input_at(frame: u64) -> bool {
     SCHEDULED_INPUT_QUEUE.with(|scheduled| {
         let mut scheduled = scheduled.borrow_mut();

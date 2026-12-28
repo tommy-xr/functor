@@ -2,7 +2,7 @@
 //! fails while the bug is there, and passes once it is fixed; its GIF is drawn
 //! where there is a display.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const GAME: &str = r#"
@@ -12,6 +12,16 @@ let tick = (m, dt, tts) => m
 let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))
 let invariant = (m) => m < 3.0
 "#;
+
+/// A directory with `source` as the project `game` in it, and the project's.
+fn project(source: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("game");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("functor.json"), r#"{"language":"functor-lang","entry":"game.fun"}"#).unwrap();
+    std::fs::write(project.join("game.fun"), source).unwrap();
+    (dir, project)
+}
 
 /// Whether it passed, and all it printed.
 fn test_play(dir: &Path, args: &[&str]) -> (bool, String) {
@@ -30,11 +40,7 @@ fn test_play(dir: &Path, args: &[&str]) -> (bool, String) {
 
 #[test]
 fn a_failure_replays_until_it_is_fixed() {
-    let dir = tempfile::tempdir().unwrap();
-    let project = dir.path().join("game");
-    std::fs::create_dir(&project).unwrap();
-    std::fs::write(project.join("functor.json"), r#"{"language":"functor-lang","entry":"game.fun"}"#).unwrap();
-    std::fs::write(project.join("game.fun"), GAME).unwrap();
+    let (dir, project) = project(GAME);
 
     let (passed, text) = test_play(dir.path(), &[]);
     assert!(!passed, "{text}");
@@ -84,4 +90,55 @@ fn a_failure_replays_until_it_is_fixed() {
 
     let (passed, text) = test_play(dir.path(), &["--replay", "gone.json"]);
     assert!(!passed && text.contains("gone.json"), "{text}");
+}
+
+/// Shows whichever page answered last, even one the player has left.
+const PAGES: &str = r#"
+type Msg = | Got(page: float, r: Net.HttpResponse)
+let init = { page: 1.0, shown: 1.0, waiting: 0.0 }
+let input = (m, key, isDown) =>
+  if isDown && key == Key.Right then
+    let page = m.page + 1.0 in
+    ({ m with page: page, waiting: m.waiting + 1.0 }, Effect.httpGet($"https://example.invalid/{page}", (r) => Got(page, r)))
+  else m
+let update = (m, msg) => match msg with
+  | Got(page, r) => { m with shown: page, waiting: m.waiting - 1.0 }
+let tick = (m, dt, tts) => m
+let draw = (m, tts) => Frame.create2D(Camera2D.create(20.0, 12.0), Sprite.circle(Color.rgb(1.0, 0.4, 0.7), m.shown))
+let invariant = (m) => m.waiting > 0.0 || m.shown == m.page
+"#;
+
+#[test]
+fn a_late_answer_replays_until_it_is_fixed() {
+    let (dir, project) = project(PAGES);
+
+    let (passed, text) = test_play(dir.path(), &[]);
+    let faults = |text: &str| {
+        let (_, faults) = text.split_once("  faults:\n").expect(text);
+        faults.lines().take(2).map(str::to_string).collect::<Vec<_>>()
+    };
+    let found = faults(&text);
+    assert!(!passed && found[0].starts_with("    the 1st HTTP request (GET https://example.invalid/2): fails, 3 steps late"), "{text}");
+    assert_eq!(found[1], "    every other HTTP request: fails");
+    let (_, file) = text.split_once("--replay '").expect(&text);
+    let written = file.split_once('\'').unwrap().0;
+    // Drawn from the same faults, in another process.
+    assert_eq!(Path::new(written).with_extension("gif").exists(), !text.contains("no GIF of it"), "{text}");
+    assert!(!text.contains("the game changed after it failed"), "{text}");
+
+    let (passed, text) = test_play(dir.path(), &["--replay", written]);
+    assert!(!passed && faults(&text) == found, "{text}");
+
+    let fixed = PAGES.replace("Got(page, r) =>", "Got(page, r) => if page != m.page then { m with waiting: m.waiting - 1.0 } else");
+    std::fs::write(project.join("game.fun"), fixed).unwrap();
+    let (passed, text) = test_play(dir.path(), &["--replay", written]);
+    assert!(passed && text.contains("no longer fails"), "{text}");
+}
+
+#[test]
+fn a_request_that_just_fails_is_named_as_a_cause() {
+    let source = PAGES.replace("shown: page, waiting: m.waiting - 1.0", "shown: (match r with | Net.Failure(e) => 0.0 | _ => m.page), waiting: 0.0");
+    let (dir, _project) = project(&source);
+    let (passed, text) = test_play(dir.path(), &[]);
+    assert!(!passed && text.contains("  faults:\n    every HTTP request: fails\n"), "{text}");
 }
