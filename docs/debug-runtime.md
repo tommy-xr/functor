@@ -895,7 +895,7 @@ two views. The model, input log, replay and `/pick` never have it, and a `/captu
 for a frame without it. On the headset it leaves when another project loads.
 
 `stand` is `400` without a rendered 3D view: `--headless`, side-by-side stereo, a 2D game,
-a capture run, and a headset that isn't drawing (asleep, or tracking lost).
+a capture run, and a headset that isn't drawing (asleep, or its pose unknown).
 
 ### `POST /preview` — the extrapolation (protocol v39)
 
