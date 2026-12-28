@@ -14,7 +14,8 @@ error: string | null,
 /**
  * The subagents running, oldest first: while the call that started
  * them is out, or (one started in the background, whose call returns
- * at once; its end is not reported) while a call of its own is.
+ * at once; its end is not reported) while a call of its own is, and
+ * after it until the main agent goes on.
  */
 subagents: Array<Subagent>, 
 /**

@@ -23,7 +23,8 @@ pub struct Activity {
     pub error: Option<String>,
     /// The subagents running, oldest first: while the call that started
     /// them is out, or (one started in the background, whose call returns
-    /// at once; its end is not reported) while a call of its own is.
+    /// at once; its end is not reported) while a call of its own is, and
+    /// after it until the main agent goes on.
     pub subagents: Vec<Subagent>,
     /// How full the main agent's context is, once both its use and its
     /// model's window are known.
@@ -118,6 +119,9 @@ pub fn window_key(harness: Harness, model: &str) -> String {
     format!("{}/{model}", harness.name())
 }
 
+/// How the answer to a call that started a subagent in the background begins.
+const IN_BACKGROUND: &str = "Async agent launched";
+
 /// `task`'s activity, from its run, status and last run's items.
 pub fn activity(task: &Task, windows: &BTreeMap<String, u64>) -> Activity {
     let items = &task.transcript;
@@ -152,12 +156,21 @@ pub fn activity(task: &Task, windows: &BTreeMap<String, u64>) -> Activity {
         }
     };
     let calls = running(None);
+    // The main agent's latest words or call, but for starting subagents. A
+    // call isn't known to be its own until its id comes.
+    let main = last.iter().rposition(|i| match i {
+        Item::Agent { .. } => true,
+        Item::Tool { name, id: Some(_), parent_id: None, .. } => !is_subagent(name),
+        _ => false,
+    });
     // Running while its call is out, or (one started in the background,
-    // whose call returns at once) while a call of its own is.
+    // whose call returns at once) while a call of its own is. Its end shows
+    // only in the main agent going on, so until then it is between calls.
     let subagents = match task.run {
         Some(_) => last
             .iter()
-            .filter_map(|i| match i {
+            .enumerate()
+            .filter_map(|(at, i)| match i {
                 Item::Tool {
                     name,
                     input,
@@ -166,7 +179,10 @@ pub fn activity(task: &Task, windows: &BTreeMap<String, u64>) -> Activity {
                     ..
                 } if is_subagent(name) => {
                     let calls = running(Some(id));
-                    (result.is_none() || !calls.is_empty()).then(|| Subagent {
+                    let own = |i: &Item| matches!(i, Item::Tool { parent_id: Some(p), .. } if p == id);
+                    let latest = last.iter().rposition(own).unwrap_or(at);
+                    let between = result.as_deref().is_some_and(|r| r.starts_with(IN_BACKGROUND)) && Some(latest) > main;
+                    (result.is_none() || !calls.is_empty() || between).then(|| Subagent {
                         label: cut(input["description"].as_str().unwrap_or("subagent")),
                         calls,
                     })
@@ -928,9 +944,9 @@ mod tests {
     }
 
     /// A subagent started in the background: its call returns at once, and
-    /// it shows while a call of its own runs.
+    /// it shows until the main agent goes on without a call of its out.
     #[test]
-    fn a_background_subagent_shows_while_its_calls_run() {
+    fn a_background_subagent_shows_until_the_agent_goes_on() {
         let call = |name: &str, input, result: Option<&str>, id: &str, parent: Option<&str>| Item::Tool {
             name: name.into(),
             input,
@@ -947,12 +963,33 @@ mod tests {
         assert_eq!(a.calls, []);
         assert_eq!(a.subagents.len(), 1);
         assert_eq!((a.subagents[0].label.as_str(), a.subagents[0].calls.len()), ("Scan", 1));
-        // Its call answered: gone.
+        // Its call answered: between calls, also when another starts.
         let Item::Tool { result, .. } = task.transcript.last_mut().unwrap() else {
             unreachable!()
         };
         *result = Some("hit".into());
-        assert_eq!(activity(&task, &BTreeMap::new()).subagents, []);
+        let shown = |task: &Task| -> Vec<(String, usize)> {
+            activity(task, &BTreeMap::new()).subagents.into_iter().map(|s| (s.label, s.calls.len())).collect()
+        };
+        assert_eq!(shown(&task), [("Scan".into(), 0)]);
+        task.transcript.push(call("Agent", json!({"description": "Test"}), started, "c", None));
+        assert_eq!(shown(&task), [("Scan".into(), 0), ("Test".into(), 0)]);
+        // A call whose id has not come yet may be a subagent's.
+        task.transcript.push(call("Read", json!({"file_path": "a"}), None, "", None));
+        let Item::Tool { id, .. } = task.transcript.last_mut().unwrap() else {
+            unreachable!()
+        };
+        *id = None;
+        assert_eq!(shown(&task).len(), 2);
+        task.transcript.pop();
+        // The agent goes on: only one with a call out still shows.
+        task.transcript.push(Item::Agent { text: "Found it.".into(), partial: false });
+        assert_eq!(shown(&task), []);
+        task.transcript.push(call("Read", json!({"file_path": "a"}), None, "d", Some("c")));
+        assert_eq!(shown(&task), [("Test".into(), 1)]);
+        // One in the foreground is done with its answer.
+        task.transcript.push(call("Agent", json!({"description": "Look"}), Some("here"), "e", None));
+        assert_eq!(shown(&task), [("Test".into(), 1)]);
     }
 
     /// Claude flags a refusal and a failing command alike (`is_error`), so
