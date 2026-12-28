@@ -6,7 +6,8 @@
 //   3. picking a sample and going back to the shared project works, and the URL
 //      follows, so a reload opens what the page shows;
 //   4. a second share link opened in the same tab opens;
-//   5. a program that doesn't load says so, and runs once it is fixed.
+//   5. a program that doesn't load says so, and runs once it is fixed;
+//   6. Back leaves the sandbox, however many samples were opened in it.
 //
 // Run manually (needs the web-runtime wasm bundle):
 //
@@ -372,6 +373,27 @@ const link = async (mark, page) => {
     "Share waits for the link being opened"
   );
   await slow.close();
+}
+
+// --- 6. Samples add no steps to the browser's history. ------------------------
+{
+  const page = await open("index.html");
+  await page.goto(`${BASE}/sandbox.html?example=counter`);
+  check(await live(page), "a sample loads after another page");
+  await pick(page, "netpong"); // two panes, so the server's iframe counts too
+  await sleep(500);
+  check(await live(page), "a second one does");
+  await pick(page, "bounce");
+  await sleep(500);
+  check((await live(page)) && (await picked(page)) === "bounce", "and a third");
+  await page.click("#reset");
+  await sleep(500);
+  check(await live(page), "Reset starts it again");
+  await page.goBack();
+  check(new URL(page.url()).pathname.replace("/index.html", "/") === "/", "Back returns to the first page", page.url());
+  await page.goForward();
+  check((await live(page)) && (await picked(page)) === "bounce", "and Forward to the last sample");
+  await page.close();
 }
 
 await finish();

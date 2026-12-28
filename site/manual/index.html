@@ -82,10 +82,23 @@
 
           <h3>Set up</h3>
           <p>
-            Local development needs Rust (stable), Node 22, and <code>wasm-pack</code>:
+            Install <code>functor</code>, a single program. The installer prints the line that adds
+            it to your <code>PATH</code>:
+          </p>
+          <pre class="shell"># macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/tommy-xr/functor/main/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/tommy-xr/functor/main/install.ps1 | iex</pre>
+          <p id="from-source">
+            Or build the newest version yourself, with Rust (stable), Node 22.18 or later, and
+            <code>wasm-pack</code>. It is written to <code>target/release/functor</code>, so use
+            that path, or put it on your <code>PATH</code>:
           </p>
           <pre class="shell">git clone https://github.com/tommy-xr/functor && cd functor
-npm run build:cli                    # builds the functor CLI + runtimes</pre>
+rustup target add wasm32-unknown-unknown
+npm ci                               # once
+npm run build:cli                    # builds target/release/functor</pre>
           <p>A Functor Lang project is a directory with two files — a manifest and the game:</p>
           <pre class="shell"># functor.json
 { "language": "functor-lang", "entry": "game.fun" }</pre>

@@ -185,12 +185,15 @@ const release = () => page.evaluate(() => {
 const middle = async () => (await page.evaluate(async () => {
   const win = document.querySelector("#player, iframe").contentWindow;
   const canvas = win.document.getElementById("canvas");
-  return new Promise((done) => win.requestAnimationFrame(() => {
-    const small = Object.assign(document.createElement("canvas"), { width: 3, height: 3 });
-    const pen = small.getContext("2d");
-    pen.drawImage(canvas, canvas.width / 2 - 1, canvas.height / 2 - 1, 3, 3, 0, 0, 3, 3);
-    done([...pen.getImageData(1, 1, 1, 1).data].slice(0, 3));
-  }));
+  return new Promise((done) => {
+    setTimeout(() => done([0, 0, 0]), 1000); // a restart takes its frames away
+    win.requestAnimationFrame(() => {
+      const small = Object.assign(document.createElement("canvas"), { width: 3, height: 3 });
+      const pen = small.getContext("2d");
+      pen.drawImage(canvas, canvas.width / 2 - 1, canvas.height / 2 - 1, 3, 3, 0, 0, 3, 3);
+      done([...pen.getImageData(1, 1, 1, 1).data].slice(0, 3));
+    });
+  });
 })).map((part) => part > 128);
 const turns = async (color) => {
   for (let i = 0; i < 100; i++, await page.waitForTimeout(100)) if (String(await middle()) === String(color)) return true;
@@ -262,6 +265,7 @@ await page.evaluate((source) => window.__sandbox.setSource(source), pink);
 await live(page);
 // Another game is read before it is added to.
 await pick(page, "counter");
+await comes(page, () => window.__sandbox.files().paths[0].includes("counter"));
 await live(page);
 await read("game.fun");
 await pick(page, "my-game");
