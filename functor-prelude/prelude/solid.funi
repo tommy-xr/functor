@@ -118,14 +118,16 @@ let offset : (float, t) => t
 /// ```
 let round : (float, t) => t
 /// The same solid in fewer triangles: curves get coarser facets and details
-/// under `tolerance` mm go. Surfaces move by about `tolerance` at most (up to
-/// twice that where they curve both ways), so keep it well under the thinnest
-/// wall. For a part a game draws many of, or far away: 0.1 on a 40 mm part
-/// drops more than half, and under 0.01 changes little. A group becomes the
-/// `union` of its pieces. Like a boolean, evaluated once at its own scale;
-/// simplify last, after booleans and rounding. A coat drawn just over a part
-/// should be the simplified part scaled up: two solids simplified apart can
-/// poke through each other.
+/// under `tolerance` mm go. `tolerance` is a target: surfaces move by about
+/// that at most (up to twice it where they curve both ways), so keep it well
+/// under the thinnest wall. For a part a game draws many of, or far away: 0.1
+/// on a 40 mm part drops more than half, and under 0.01 changes little. A
+/// group becomes the `union` of its pieces. Like a boolean, evaluated once at
+/// its own scale, with corners snapped to a 1/65536 mm grid; simplify last,
+/// after booleans and rounding. A coat drawn just over a part should be the
+/// simplified part scaled up: two solids simplified apart can poke through
+/// each other. A part whose corners would end up too close to export is kept
+/// whole.
 ///
 /// ```
 /// let far = Solid.sphere(10.0) |> Solid.simplify(0.1)

@@ -570,40 +570,23 @@ mod tests {
         Arc::new(solid)
     }
 
-    /// Distance from `p` to the nearest point of `mesh`.
-    fn distance(p: Vector3<f64>, mesh: &Mesh) -> f64 {
-        let segment = |a: Vector3<f64>, b: Vector3<f64>| {
-            let t = (p - a).dot(b - a) / (b - a).magnitude2();
-            (a + (b - a) * t.clamp(0.0, 1.0) - p).magnitude()
-        };
-        let mut best = f64::MAX;
-        for tri in &mesh.triangles {
-            let [a, b, c] = tri.map(|i| Vector3::from(mesh.vertices[i as usize]));
-            let n = (b - a).cross(c - a);
-            let inside = [(a, b), (b, c), (c, a)]
-                .iter()
-                .all(|(u, v)| (v - u).cross(p - u).dot(n) >= 0.0);
-            best = best.min(match inside {
-                true => (p - a).dot(n).abs() / n.magnitude(),
-                false => segment(a, b).min(segment(b, c)).min(segment(c, a)),
-            });
-        }
-        best
-    }
-
     /// How far apart two surfaces get, sampled at corners and face centres.
     fn gap(a: &Mesh, b: &Mesh) -> f64 {
+        let corners = |m: &Mesh, tri: &[u32; 3]| tri.map(|i| m.vertices[i as usize]);
         let one_way = |from: &Mesh, to: &Mesh| {
             let centres = from.triangles.iter().map(|tri| {
-                let [a, b, c] = tri.map(|i| Vector3::from(from.vertices[i as usize]));
-                (a + b + c) / 3.0
+                let [a, b, c] = corners(from, tri);
+                std::array::from_fn(|k| (a[k] + b[k] + c[k]) / 3.0)
             });
-            from.vertices
-                .iter()
-                .map(|v| Vector3::from(*v))
-                .chain(centres)
-                .map(|p| distance(p, to))
-                .fold(0.0, f64::max)
+            let nearest = |p: [f64; 3]| {
+                let to_tri = |tri| {
+                    let [a, b, c] = corners(to, tri);
+                    remesh::dist2_tri(p, a, b, c)
+                };
+                to.triangles.iter().map(to_tri).fold(f64::MAX, f64::min)
+            };
+            let points = from.vertices.iter().copied().chain(centres);
+            points.map(nearest).fold(0.0, f64::max).sqrt()
         };
         one_way(a, b).max(one_way(b, a))
     }
@@ -614,9 +597,23 @@ mod tests {
     fn simplified_stays_near_the_surface() {
         let washer = Sketch::circle(3.0).subtract(&Sketch::circle(1.8));
         let edge = EdgeShape::Round(0.5);
+        let ball = arc(Solid::Sphere { radius: 3.0 });
+        let block = arc(Solid::Box {
+            size: [5.0, 5.0, 2.0],
+        });
+        let above = arc(ball.clone().translate([0.0, 0.0, 3.0]));
+        // A plate whose top waves 0.15 mm up and down.
+        let mut wave = vec![[0.0, 0.0], [10.0, 0.0]];
+        wave.extend((0..=40).rev().map(|i| {
+            let x = f64::from(i) * 0.25;
+            [x, 2.0 + 0.15 * (x * 3.2).sin()]
+        }));
+        let sharp = EdgeShape::Sharp;
         let parts = [
-            arc(Solid::Sphere { radius: 3.0 }),
             arc(Solid::extrude_with(washer.into(), 1.2, edge, edge).unwrap()),
+            arc(Solid::boolean(BoolOp::Subtract, vec![block, above])),
+            arc(Solid::extrude_with(Sketch::polygon(wave).into(), 2.0, sharp, sharp).unwrap()),
+            ball,
         ];
         for part in parts {
             let full = part.mesh().unwrap();

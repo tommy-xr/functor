@@ -227,8 +227,8 @@ fn op_name(op: BoolOp) -> &'static str {
 }
 
 /// Reduce a closed mesh's triangle count, keeping it closed (Manifold's
-/// topology-safe collapse). Surfaces move by about `tolerance` mm at most, up
-/// to twice that where they curve both ways.
+/// topology-safe collapse). `tolerance` (mm) is a target: surfaces move by
+/// about that at most, up to twice it where they curve both ways, plus [`SNAP`].
 pub fn simplify(mesh: &Mesh, tolerance: f64) -> Result<Mesh, String> {
     from_manifold(&to_manifold(mesh)?.simplify(tolerance))
 }
