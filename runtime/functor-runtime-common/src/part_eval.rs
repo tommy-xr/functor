@@ -102,7 +102,7 @@ impl Evaluator {
         let record = Value::Record(Rc::new(
             params
                 .iter()
-                .map(|(name, value)| (name.clone(), Value::Number(*value)))
+                .map(|(name, value)| (name.as_str().into(), Value::Number(*value)))
                 .collect(),
         ));
         let before = read_counts();

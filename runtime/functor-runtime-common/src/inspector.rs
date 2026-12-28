@@ -712,7 +712,7 @@ mod tests {
         let runnable = functor_lang::coverage::runnable_offsets(&project.module);
 
         let model = |n: f64| {
-            Value::Record(Rc::new(vec![("n".to_string(), Value::Number(n))]))
+            Value::Record(Rc::new(vec![("n".into(), Value::Number(n))]))
         };
         let tick = |n: f64| JournalEntry {
             entry: "tick",

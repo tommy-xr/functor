@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use crate::eval::is_function;
-use crate::value::Value;
+use crate::value::{FieldName, Value};
 
 /// What [`fill_fields`] did, by dotted path (`player.eyeY`).
 #[derive(Debug, Default, PartialEq)]
@@ -42,7 +42,7 @@ struct Pass {
     /// What each shared record became, by its address and its `init`'s, so it
     /// is filled once and stays shared. The `Weak` keeps the address from
     /// being reused, but not the record alive.
-    done: HashMap<(*const (), *const ()), (Weak<Vec<(String, Value)>>, Option<Value>)>,
+    done: HashMap<(*const (), *const ()), (Weak<Vec<(FieldName, Value)>>, Option<Value>)>,
 }
 
 impl Pass {
@@ -73,7 +73,7 @@ fn fill<'a>(value: &Value, init: &'a Value, path: &mut Vec<&'a str>, pass: &mut 
             return filled.clone();
         }
     }
-    let mut out: Option<Vec<(String, Value)>> = None;
+    let mut out: Option<Vec<(FieldName, Value)>> = None;
     // Usually in the same order: look on from the last match.
     let mut next = 0;
     for (name, init) in wanted.iter() {
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn a_filled_history_stays_shared() {
         let record = |fields: Vec<(&str, Value)>| {
-            Value::Record(Rc::new(fields.into_iter().map(|(name, value)| (name.to_string(), value)).collect()))
+            Value::Record(Rc::new(fields.into_iter().map(|(name, value)| (name.into(), value)).collect()))
         };
         let nested = |frame: &Value| match frame {
             Value::Record(fields) => match &fields[1].1 {
@@ -188,9 +188,9 @@ mod tests {
     #[test]
     fn a_shared_record_is_filled_once() {
         let deep = |leaf: &[&str]| {
-            let leaf = leaf.iter().map(|name| (name.to_string(), Value::Number(1.0))).collect();
+            let leaf = leaf.iter().map(|name| ((*name).into(), Value::Number(1.0))).collect();
             (0..64).fold(Value::Record(Rc::new(leaf)), |inner, _| {
-                Value::Record(Rc::new(vec![("left".to_string(), inner.clone()), ("right".to_string(), inner)]))
+                Value::Record(Rc::new(vec![("left".into(), inner.clone()), ("right".into(), inner)]))
             })
         };
         let mut model = deep(&["a"]);

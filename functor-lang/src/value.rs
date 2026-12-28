@@ -14,6 +14,76 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::rc::Rc;
 
+/// A record field's name, shared by every record built at the same place, so
+/// copying a record (`{ m with x: 1.0 }`) doesn't copy its names.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FieldName(Rc<str>);
+
+impl FieldName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The value of field `name`. Names from one module are shared, so an
+    /// address usually finds it without reading any text.
+    pub(crate) fn find<'a>(&self, fields: &'a [(FieldName, Value)]) -> Option<&'a Value> {
+        fields
+            .iter()
+            .find(|(name, _)| Rc::ptr_eq(&name.0, &self.0))
+            .or_else(|| fields.iter().find(|(name, _)| name == self))
+            .map(|(_, value)| value)
+    }
+}
+
+impl std::ops::Deref for FieldName {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for FieldName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<T: AsRef<str> + ?Sized> PartialEq<T> for FieldName {
+    fn eq(&self, other: &T) -> bool {
+        *self.0 == *other.as_ref()
+    }
+}
+
+impl PartialEq<FieldName> for String {
+    fn eq(&self, other: &FieldName) -> bool {
+        *self == *other.0
+    }
+}
+
+impl From<&str> for FieldName {
+    fn from(name: &str) -> Self {
+        FieldName(name.into())
+    }
+}
+
+impl From<String> for FieldName {
+    fn from(name: String) -> Self {
+        FieldName(name.into())
+    }
+}
+
+impl fmt::Display for FieldName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl fmt::Debug for FieldName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// One key in an immutable [`Value::Map`].
 ///
 /// The language deliberately bounds map keys to scalar plain data: bools,
@@ -147,7 +217,7 @@ pub enum Value {
     /// At least two elements; structural equality, `(1, 2)` display.
     Tuple(Rc<Vec<Value>>),
     /// Field order is the construction order (deterministic output).
-    Record(Rc<Vec<(String, Value)>>),
+    Record(Rc<Vec<(FieldName, Value)>>),
     /// A variant-type value: a constructor applied to its (positional)
     /// arguments. Nullary constructors are variants with no args.
     /// Equality is structural (same constructor, equal args).

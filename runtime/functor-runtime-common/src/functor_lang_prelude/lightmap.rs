@@ -22,7 +22,7 @@ fn fail<T>(message: String, span: Span) -> Result<T, RunError> {
 /// The `Model.staticData` record, kept whole (its `groups` pass through)
 /// beside its validated contents.
 struct DataArg {
-    fields: Rc<Vec<(String, Value)>>,
+    fields: Rc<Vec<(FieldName, Value)>>,
     data: ModelData,
 }
 

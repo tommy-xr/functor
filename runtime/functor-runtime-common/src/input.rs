@@ -1019,7 +1019,7 @@ pub(crate) fn record(
     functor_lang::Value::Record(std::rc::Rc::new(
         fields
             .into_iter()
-            .map(|(name, value)| (name.to_string(), value))
+            .map(|(name, value)| (name.into(), value))
             .collect(),
     ))
 }

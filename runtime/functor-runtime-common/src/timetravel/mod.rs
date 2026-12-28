@@ -1223,8 +1223,8 @@ mod tests {
     /// keep the same `Rc` allocation for it.
     fn model(shared: &Value, n: f64) -> Value {
         Value::Record(Rc::new(vec![
-            ("shared".to_string(), shared.clone()),
-            ("n".to_string(), Value::Number(n)),
+            ("shared".into(), shared.clone()),
+            ("n".into(), Value::Number(n)),
         ]))
     }
 

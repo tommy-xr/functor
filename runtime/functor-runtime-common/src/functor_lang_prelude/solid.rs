@@ -209,8 +209,8 @@ pub(crate) fn vec3_value([x, y, z]: [f64; 3]) -> Value {
 /// A `{ min, max }` bounds record of `Vec3`s.
 pub(super) fn bounds_value(b: functor_solid::Bounds) -> Value {
     Value::Record(Rc::new(vec![
-        ("min".to_string(), vec3_value(b.min)),
-        ("max".to_string(), vec3_value(b.max)),
+        ("min".into(), vec3_value(b.min)),
+        ("max".into(), vec3_value(b.max)),
     ]))
 }
 
@@ -690,9 +690,9 @@ got {b} and {t}"
             Ok::<_, String>(crate::input::option_value(
                 m.mesh.raycast(ray.origin, ray.direction).map(|hit| {
                     Value::Record(Rc::new(vec![
-                        ("point".to_string(), vec3_value(hit.point)),
-                        ("normal".to_string(), vec3_value(hit.normal)),
-                        ("distance".to_string(), Value::Number(hit.distance)),
+                        ("point".into(), vec3_value(hit.point)),
+                        ("normal".into(), vec3_value(hit.normal)),
+                        ("distance".into(), Value::Number(hit.distance)),
                     ]))
                 }),
             ))

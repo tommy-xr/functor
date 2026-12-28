@@ -56,7 +56,7 @@ fn named<T>(ctor: &str, result: Result<T, RunError>) -> Result<T, RunError> {
 }
 
 fn field<'a>(
-    fields: &'a [(String, Value)],
+    fields: &'a [(FieldName, Value)],
     name: &str,
     what: &str,
     span: Span,
@@ -67,7 +67,7 @@ fn field<'a>(
     }
 }
 
-fn record<'a>(value: &'a Value, what: &str, span: Span) -> Result<&'a [(String, Value)], RunError> {
+fn record<'a>(value: &'a Value, what: &str, span: Span) -> Result<&'a [(FieldName, Value)], RunError> {
     match value {
         Value::Record(fields) => Ok(fields),
         other => fail(

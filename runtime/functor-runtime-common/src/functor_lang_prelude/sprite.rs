@@ -269,8 +269,8 @@ fn point_list_value(points: &[[f32; 2]]) -> Value {
             .iter()
             .map(|point| {
                 Value::Record(Rc::new(vec![
-                    ("x".to_string(), Value::Number(point[0] as f64)),
-                    ("y".to_string(), Value::Number(point[1] as f64)),
+                    ("x".into(), Value::Number(point[0] as f64)),
+                    ("y".into(), Value::Number(point[1] as f64)),
                 ]))
             })
             .collect(),
@@ -521,8 +521,8 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
             let size = positive_dimension(size, "Sprite.measure", "size")?;
             let (columns, rows) = sprite_font::measure_cells(&text);
             Ok(Value::Record(Rc::new(vec![
-                ("width".to_string(), Value::Number(size * columns)),
-                ("height".to_string(), Value::Number(size * rows)),
+                ("width".into(), Value::Number(size * columns)),
+                ("height".into(), Value::Number(size * rows)),
             ])))
         },
     );

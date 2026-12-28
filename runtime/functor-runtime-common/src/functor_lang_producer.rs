@@ -4092,8 +4092,8 @@ Xr.foveation(if m.level > 0.0 then Xr.Low else Xr.High))\n";
 
     fn level(n: f64, name: &str) -> Value {
         Value::Record(std::rc::Rc::new(vec![
-            ("level".to_string(), Value::Number(n)),
-            ("name".to_string(), Value::String(name.into())),
+            ("level".into(), Value::Number(n)),
+            ("name".into(), Value::String(name.into())),
         ]))
     }
 
@@ -4130,7 +4130,7 @@ m.level > 0.0 then Option.Some(m.name) else Option.None\n";
         let (session, names, mut reporter) = pointing_game(hook);
         reporter.begin_step(1);
         let unnamed = Value::Record(std::rc::Rc::new(vec![(
-            "level".to_string(),
+            "level".into(),
             Value::Number(1.0),
         )]));
         assert_eq!(pointing_at(&session, &names, &unnamed, 7, &mut reporter), None);

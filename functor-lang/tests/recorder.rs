@@ -175,13 +175,13 @@ fn kind_and_preview_follow_the_inline_vs_hover_policy() {
     let session = session(src);
     let model = Value::Record(Rc::new(vec![
         (
-            "pos".to_string(),
+            "pos".into(),
             Value::Record(Rc::new(vec![
-                ("x".to_string(), Value::Number(1.0)),
-                ("y".to_string(), Value::Number(2.0)),
+                ("x".into(), Value::Number(1.0)),
+                ("y".into(), Value::Number(2.0)),
             ])),
         ),
-        ("hp".to_string(), Value::Number(3.0)),
+        ("hp".into(), Value::Number(3.0)),
     ]));
     let (_, inv) = session
         .call_recorded("update", vec![model], &mut NoHost)

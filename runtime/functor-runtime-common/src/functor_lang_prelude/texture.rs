@@ -17,7 +17,7 @@ fn fail<T>(what: &str, message: String, span: Span) -> Result<T, RunError> {
     })
 }
 
-fn record<'a>(value: &'a Value, what: &str, span: Span) -> Result<&'a [(String, Value)], RunError> {
+fn record<'a>(value: &'a Value, what: &str, span: Span) -> Result<&'a [(FieldName, Value)], RunError> {
     match value {
         Value::Record(fields) => Ok(fields),
         other => fail(
@@ -29,7 +29,7 @@ fn record<'a>(value: &'a Value, what: &str, span: Span) -> Result<&'a [(String, 
 }
 
 fn field<'a>(
-    fields: &'a [(String, Value)],
+    fields: &'a [(FieldName, Value)],
     name: &str,
     what: &str,
     span: Span,
@@ -42,7 +42,7 @@ fn field<'a>(
 
 /// A side length field (`width`, `maxSize`): a whole number in range.
 fn side(
-    fields: &[(String, Value)],
+    fields: &[(FieldName, Value)],
     name: &str,
     record_name: &str,
     what: &str,

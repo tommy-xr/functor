@@ -19,6 +19,7 @@
 
 use crate::ast::{BinOp, ClauseKind, LogicalOp, TypeBody, TypeName};
 use crate::span::Span;
+use crate::value::FieldName;
 use std::fmt;
 use std::rc::Rc;
 
@@ -260,7 +261,7 @@ pub enum ExprKind {
     /// `position.x`
     FieldAccess {
         object: Box<Expr>,
-        field: String,
+        field: FieldName,
     },
     /// Params and body are `Rc` (not `Box`) so a closure *value* can share
     /// them without lifetimes tied to the [`Module`] — see [`crate::eval`].
@@ -393,7 +394,7 @@ pub enum PatternKind {
 /// One `name: value` entry of a record expression.
 #[derive(Debug)]
 pub struct Field {
-    pub name: String,
+    pub name: FieldName,
     pub value: Expr,
     pub span: Span,
 }

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use functor_lang::value::MapKey;
-use functor_lang::Value;
+use functor_lang::{FieldName, Value};
 
 use crate::functor_lang_prelude::bytes::{ByteView, FunctorLangBytes};
 use crate::functor_lang_prelude::model::FunctorLangModel;
@@ -133,7 +133,7 @@ impl HostValue {
 enum Open<'v> {
     List(usize, usize),
     Tuple(usize, usize),
-    Record(&'v [(String, Value)], usize),
+    Record(&'v [(FieldName, Value)], usize),
     Variant(&'v str, usize, usize),
     Map(Vec<Key>, usize),
 }
@@ -308,7 +308,7 @@ impl Shareable {
                             args: Rc::new(values),
                         },
                         Shareable::Record(fields) => Value::Record(Rc::new(
-                            fields.iter().zip(values).map(|((name, _), v)| (name.to_string(), v)).collect(),
+                            fields.iter().zip(values).map(|((name, _), v)| ((&**name).into(), v)).collect(),
                         )),
                         Shareable::Map(entries) => {
                             let pairs = entries.iter().zip(values).map(|((k, _), v)| (k.to_map_key(), v));

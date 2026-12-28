@@ -194,7 +194,7 @@
 use cgmath::Matrix4;
 use functor_lang::reads::ReadClass;
 use functor_lang::value::HostData;
-use functor_lang::{Host, HostApply, HostReturn, RunError, Span, Value};
+use functor_lang::{FieldName, Host, HostApply, HostReturn, RunError, Span, Value};
 use std::rc::Rc;
 
 use crate::anim::AnimExpr;
@@ -258,7 +258,7 @@ struct FunctorLangMouse {
 }
 
 fn finite_record_number(
-    fields: &[(String, Value)],
+    fields: &[(FieldName, Value)],
     field: &str,
     record_name: &str,
     path: &str,
@@ -793,7 +793,7 @@ impl EffectValue {
             EffectValue::Record(fields) => Value::Record(Rc::new(
                 fields
                     .iter()
-                    .map(|(k, v)| Ok((k.clone(), v.to_functor_lang()?)))
+                    .map(|(k, v)| Ok((k.as_str().into(), v.to_functor_lang()?)))
                     .collect::<Result<Vec<_>, String>>()?,
             )),
             EffectValue::Variant(ctor, args) => Value::Variant {
@@ -891,7 +891,7 @@ fn value_to_json_at(value: &Value, depth: usize) -> serde_json::Value {
         Value::Record(fields) => Json::Object(
             fields
                 .iter()
-                .map(|(k, v)| (k.clone(), value_to_json_at(v, depth + 1)))
+                .map(|(k, v)| (k.to_string(), value_to_json_at(v, depth + 1)))
                 .collect(),
         ),
         Value::Variant { ctor, args } => {
@@ -973,7 +973,7 @@ pub fn effect_value_from_value(value: &Value) -> Result<EffectValue, String> {
         Value::Record(fields) => Ok(EffectValue::Record(
             fields
                 .iter()
-                .map(|(k, v)| Ok((k.clone(), effect_value_from_value(v)?)))
+                .map(|(k, v)| Ok((k.to_string(), effect_value_from_value(v)?)))
                 .collect::<Result<_, String>>()?,
         )),
         Value::Variant { ctor, args } => Ok(EffectValue::Variant(
@@ -2643,10 +2643,10 @@ fn register_instance(reg: &mut crate::host_registry::Registry) {
             let hit = crate::scene3d::raycast_instances(ray.origin, ray.direction, &instances.0);
             crate::input::option_value(hit.map(|hit| {
                 Value::Record(Rc::new(vec![
-                    ("index".to_string(), Value::Number(hit.index as f64)),
-                    ("point".to_string(), solid::vec3_value(hit.point)),
-                    ("normal".to_string(), solid::vec3_value(hit.normal)),
-                    ("distance".to_string(), Value::Number(hit.distance)),
+                    ("index".into(), Value::Number(hit.index as f64)),
+                    ("point".into(), solid::vec3_value(hit.point)),
+                    ("normal".into(), solid::vec3_value(hit.normal)),
+                    ("distance".into(), Value::Number(hit.distance)),
                 ]))
             }))
         },
@@ -3231,8 +3231,8 @@ and an Angle fov; up must not be parallel to forward",
                             Value::HostData(Rc::new(FunctorLangVec3((x, y, z))))
                         };
                         Value::Record(Rc::new(vec![
-                            ("origin".to_string(), vec3(ray.origin)),
-                            ("direction".to_string(), vec3(ray.direction)),
+                            ("origin".into(), vec3(ray.origin)),
+                            ("direction".into(), vec3(ray.direction)),
                         ]))
                     }),
             )
@@ -4164,9 +4164,9 @@ up must not be parallel to forward",
         "Physics.position(tag)",
         |tag: std::rc::Rc<str>| match live_transform(&tag) {
             Some((pos, _)) => Ok(Value::Record(Rc::new(vec![
-                ("x".to_string(), Value::Number(pos[0] as f64)),
-                ("y".to_string(), Value::Number(pos[1] as f64)),
-                ("z".to_string(), Value::Number(pos[2] as f64)),
+                ("x".into(), Value::Number(pos[0] as f64)),
+                ("y".into(), Value::Number(pos[1] as f64)),
+                ("z".into(), Value::Number(pos[2] as f64)),
             ]))),
             None => Err(no_body(&tag)),
         },
@@ -4180,9 +4180,9 @@ up must not be parallel to forward",
         "Physics.linearVelocity(tag)",
         |tag: std::rc::Rc<str>| match live_velocity(&tag) {
             Some(v) => Ok(Value::Record(Rc::new(vec![
-                ("x".to_string(), Value::Number(v[0] as f64)),
-                ("y".to_string(), Value::Number(v[1] as f64)),
-                ("z".to_string(), Value::Number(v[2] as f64)),
+                ("x".into(), Value::Number(v[0] as f64)),
+                ("y".into(), Value::Number(v[1] as f64)),
+                ("z".into(), Value::Number(v[2] as f64)),
             ]))),
             None => Err(no_body(&tag)),
         },
@@ -7284,25 +7284,25 @@ pub fn asset_progress_value(progress: &crate::asset::AssetProgress) -> Value {
         .iter()
         .map(|(path, error)| {
             Value::Record(Rc::new(vec![
-                ("path".to_string(), Value::String(Rc::from(path.as_str()))),
-                ("error".to_string(), Value::String(Rc::from(error.as_str()))),
+                ("path".into(), Value::String(Rc::from(path.as_str()))),
+                ("error".into(), Value::String(Rc::from(error.as_str()))),
             ]))
         })
         .collect();
     Value::Record(Rc::new(vec![
-        ("loaded".to_string(), Value::Number(progress.loaded as f64)),
-        ("total".to_string(), Value::Number(progress.total as f64)),
-        ("failed".to_string(), Value::List(Rc::new(failed))),
+        ("loaded".into(), Value::Number(progress.loaded as f64)),
+        ("total".into(), Value::Number(progress.total as f64)),
+        ("failed".into(), Value::List(Rc::new(failed))),
     ]))
 }
 
 /// The tagger-facing record for one collision event.
 pub fn physics_event_value(event: &physics::PhysicsEvent) -> Value {
     Value::Record(Rc::new(vec![
-        ("started".to_string(), Value::Bool(event.started)),
-        ("a".to_string(), Value::String(Rc::from(event.a.as_str()))),
-        ("b".to_string(), Value::String(Rc::from(event.b.as_str()))),
-        ("sensor".to_string(), Value::Bool(event.sensor)),
+        ("started".into(), Value::Bool(event.started)),
+        ("a".into(), Value::String(Rc::from(event.a.as_str()))),
+        ("b".into(), Value::String(Rc::from(event.b.as_str()))),
+        ("sensor".into(), Value::Bool(event.sensor)),
     ]))
 }
 
@@ -8321,7 +8321,7 @@ fn sync_query(
 /// A `Physics.sweepHit` record.
 fn sweep_hit_value(hit: physics::SweepHit) -> Value {
     let (p, n) = (hit.position, hit.normal);
-    let num = |name: &str, v: f32| (name.to_string(), Value::Number(v as f64));
+    let num = |name: &str, v: f32| (name.into(), Value::Number(v as f64));
     Value::Record(Rc::new(vec![
         num("fraction", hit.fraction),
         num("x", p[0]),
@@ -8330,7 +8330,7 @@ fn sweep_hit_value(hit: physics::SweepHit) -> Value {
         num("nx", n[0]),
         num("ny", n[1]),
         num("nz", n[2]),
-        ("tag".to_string(), Value::String(Rc::from(hit.tag.as_str()))),
+        ("tag".into(), Value::String(Rc::from(hit.tag.as_str()))),
     ]))
 }
 
@@ -14755,8 +14755,8 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
         };
         let init = || {
             Value::Record(std::rc::Rc::new(vec![
-                ("rolls".to_string(), Value::Number(0.0)),
-                ("at".to_string(), Value::Number(0.0)),
+                ("rolls".into(), Value::Number(0.0)),
+                ("at".into(), Value::Number(0.0)),
             ]))
         };
         let run = |runner: &mut dyn EffectRunner| {
@@ -14996,7 +14996,7 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
         .flatten()
         .expect("a contact");
 
-        let mut model = Value::Record(Rc::new(vec![("contacts".to_string(), Value::Number(0.0))]));
+        let mut model = Value::Record(Rc::new(vec![("contacts".into(), Value::Number(0.0))]));
         let mut log: Vec<Entry> = Vec::new();
         let mut runner = FakeEffects::new(0.0, vec![]);
         deliver_physics_events(
@@ -15196,15 +15196,15 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
             }
         }
         let model = Value::Record(Rc::new(vec![
-            ("count".to_string(), Value::Number(3.0)),
-            ("name".to_string(), Value::String(Rc::from("hello"))),
-            ("alive".to_string(), Value::Bool(true)),
+            ("count".into(), Value::Number(3.0)),
+            ("name".into(), Value::String(Rc::from("hello"))),
+            ("alive".into(), Value::Bool(true)),
             (
-                "items".to_string(),
+                "items".into(),
                 Value::List(Rc::new(vec![Value::Number(1.0), Value::Number(2.0)])),
             ),
             (
-                "scores".to_string(),
+                "scores".into(),
                 Value::Map(
                     functor_lang::pmap::PMap::from_sorted(vec![
                         (
@@ -15220,21 +15220,21 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
                 ),
             ),
             (
-                "pos".to_string(),
+                "pos".into(),
                 Value::Tuple(Rc::new(vec![Value::Number(1.0), Value::Number(2.0)])),
             ),
             (
-                "state".to_string(),
+                "state".into(),
                 Value::Variant {
                     ctor: Rc::from("Playing"),
                     args: Rc::new(vec![Value::Number(7.0)]),
                 },
             ),
-            ("spawn".to_string(), Value::HostFn(Rc::from("Scene.cube"))),
-            ("handle".to_string(), Value::HostData(Rc::new(TestHost))),
-            ("bad".to_string(), Value::Number(f64::NAN)),
-            ("up".to_string(), Value::Number(f64::INFINITY)),
-            ("down".to_string(), Value::Number(f64::NEG_INFINITY)),
+            ("spawn".into(), Value::HostFn(Rc::from("Scene.cube"))),
+            ("handle".into(), Value::HostData(Rc::new(TestHost))),
+            ("bad".into(), Value::Number(f64::NAN)),
+            ("up".into(), Value::Number(f64::INFINITY)),
+            ("down".into(), Value::Number(f64::NEG_INFINITY)),
         ]));
         assert_eq!(
             value_to_json(&model),
@@ -15263,23 +15263,23 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
         let vec3 = |x, y, z| Value::HostData(Rc::new(FunctorLangVec3((x, y, z))));
         let model = Value::Record(Rc::new(vec![
             (
-                "shots".to_string(),
+                "shots".into(),
                 Value::List(Rc::new(vec![Value::Record(Rc::new(vec![(
-                    "pos".to_string(),
+                    "pos".into(),
                     vec3(1.0, -2.5, 0.1),
                 )]))])),
             ),
-            ("bad".to_string(), vec3(f32::NAN, f32::INFINITY, 0.0)),
+            ("bad".into(), vec3(f32::NAN, f32::INFINITY, 0.0)),
             (
-                "tint".to_string(),
+                "tint".into(),
                 Value::HostData(Rc::new(FunctorLangColor((1.0, 0.5, 0.25)))),
             ),
             (
-                "yaw".to_string(),
+                "yaw".into(),
                 Value::HostData(Rc::new(FunctorLangAngle(Angle::from_radians(0.5)))),
             ),
             (
-                "cooldown".to_string(),
+                "cooldown".into(),
                 Value::HostData(Rc::new(FunctorLangDuration(0.1))),
             ),
         ]));
@@ -15518,7 +15518,7 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
         let fx = eval("let main = () => Effect.none()");
         assert!(contains_effect(&fx));
         let nested = Value::Record(std::rc::Rc::new(vec![(
-            "inner".to_string(),
+            "inner".into(),
             Value::List(std::rc::Rc::new(vec![Value::Tuple(std::rc::Rc::new(
                 vec![Value::Number(1.0), fx],
             ))])),
@@ -15555,8 +15555,8 @@ size: Vec3.make(1.0, 1.0, 1.0), force: Vec3.make(0.0, 0.0, 0.0), turbulence: 0.0
         };
         let model = |table: &PMap<MapKey, Value>, n: f64| {
             Value::Record(Rc::new(vec![
-                ("table".to_string(), Value::Map(table.clone())),
-                ("n".to_string(), Value::Number(n)),
+                ("table".into(), Value::Map(table.clone())),
+                ("n".into(), Value::Number(n)),
             ]))
         };
         let table = PMap::from_sorted(
@@ -16568,9 +16568,9 @@ the game dir"
         };
         // Play a little, then save.
         let mut model = Value::Record(std::rc::Rc::new(vec![
-            ("score".to_string(), Value::Number(42.0)),
+            ("score".into(), Value::Number(42.0)),
             (
-                "tags".to_string(),
+                "tags".into(),
                 Value::List(std::rc::Rc::new(vec![Value::String(Rc::from("a"))])),
             ),
         ]));
@@ -19716,7 +19716,7 @@ a number",
         };
         let held = |keys: Vec<Value>| {
             Value::Record(std::rc::Rc::new(vec![(
-                "heldKeys".to_string(),
+                "heldKeys".into(),
                 Value::List(std::rc::Rc::new(keys)),
             )]))
         };
