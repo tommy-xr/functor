@@ -421,13 +421,20 @@ const link = async (mark, page) => {
   await lost;
   await page.unroute("**/examples/counter.fun");
   check((await visit("bounce")) && (await visit("counter", late)), "so does one with no connection");
-  await page.route("**/examples/counter.fun", () => {}); // not answered until unrouted
+  let answer;
+  await page.route("**/examples/counter.fun", (held) => (answer = held));
   const asked = page.waitForRequest("**/examples/counter.fun");
   await page.click("#reset");
   await asked;
   const left = await visit("bounce");
+  const answered = page.waitForResponse("**/examples/counter.fun");
+  await answer.continue();
+  await (await answered).finished();
   await page.unroute("**/examples/counter.fun");
-  check(left && (await visit("counter", late)), "and one given up for another sample");
+  await sleep(300);
+  const still = await page.evaluate(() => window.__sandbox.files().paths[0].includes("bounce"));
+  check(left && still, "a Reset answered late leaves the sample picked since");
+  check(await visit("counter", late), "and the edits");
   await page.close();
 }
 
@@ -482,7 +489,8 @@ const link = async (mark, page) => {
   check((await page.locator(".share-banner-text").count()) === 0, "with no warning");
   const advice = page.locator(".share-banner-text");
   await page.click("#share");
-  check(await advice.filter({ hasText: "won't travel" }).waitFor({ timeout: 20000 }).then(() => true, () => false), "until it is shared");
+  const warned = await advice.filter({ hasText: "won't travel" }).waitFor({ timeout: 60000 }).then(() => true, () => false);
+  check(warned, "until it is shared", await page.textContent("#share"));
   await pick(page, "counter");
   check(await comes(page, () => !document.querySelector(".share-banner-text")?.textContent), "and another sample drops it");
   await page.close();

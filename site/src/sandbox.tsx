@@ -837,7 +837,7 @@ const loadExample = async (id: string, reset = false): Promise<boolean> => {
   // switching examples resets state; the project-waiting handshake boots it.
   keepEdits(); // the old sample could be typed in until now
   if (reset) keptEdits.delete(id); // only now: a Reset that never lands loses nothing
-  const mine = reset ? undefined : keptEdits.get(id);
+  const mine = keptEdits.get(id);
   setDoc(mine ?? files.map((path, index): ProjectFile => ({ path, source: sources[index] })), {
     assets,
     reset,
