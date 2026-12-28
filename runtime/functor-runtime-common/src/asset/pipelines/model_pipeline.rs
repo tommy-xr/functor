@@ -327,6 +327,8 @@ fn process_node(
                 mesh,
                 bounds,
                 base_color_texture: texture,
+                texture: None,
+                unlit: false,
                 transform,
                 part: part.clone(),
             };

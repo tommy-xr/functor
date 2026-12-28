@@ -59,7 +59,7 @@ pub use cull::{Aabb, MeshBounds};
 pub use instance_raycast::{raycast_instances, BoxHit};
 pub use instancing::{InstanceData, InstanceList, PaintData, PaintList};
 pub use material_description::*;
-pub use merge::merge;
+pub use merge::{merge, rig, RigJoint};
 
 use instanced_renderer::InstancedRenderer;
 pub(crate) use instancing::expand_instanced;
@@ -516,20 +516,15 @@ Scene.modelParts draws nothing for it (its parts: {}; Assets.<name>Parts has the
     }
 }
 
-/// Bind a model mesh's base color to unit 0: a `Model.skinned` texture
+/// Bind a model mesh's base color to unit 0: a data model's texture
 /// through the asset cache (one load shared by every node; the checkerboard
 /// stand-in until it lands, like `Scene.litTexture`), else the mesh's own.
 fn bind_model_base_color(
-    handle: &ModelHandle,
     mesh: &crate::model::ModelMesh,
     render_context: &RenderContext,
     scene_context: &SceneContext,
 ) {
-    let texture = match handle {
-        ModelHandle::Data(data) => data.source().texture.as_ref(),
-        ModelHandle::File(_) => None,
-    };
-    match texture {
+    match &mesh.texture {
         Some(texture) => material_description::bind_texture_description(
             texture,
             0,
@@ -1602,11 +1597,12 @@ frame: correct, but each bind re-uploads (atlas {})",
         }
     }
 
-    /// Keep a `Model.skinned` model's pixel texture resident, for a hidden
+    /// Keep a skinned data model's pixel textures resident, for a hidden
     /// node that returns before binding it.
     fn keep_model_texture(&self, gl: &glow::Context, handle: &ModelHandle) {
         if let ModelHandle::Data(data) = handle {
-            if let Some(texture) = &data.source().texture {
+            let source = data.source();
+            for texture in source.texture.iter().chain(source.groups.iter().filter_map(|g| g.texture.as_ref())) {
                 self.keep_texture(gl, texture, true);
             }
         }
@@ -4110,13 +4106,19 @@ impl Scene3D {
                         // The depth material samples no albedo.
                         if !depth_pass {
                             bind_model_base_color(
-                                &model_description.handle,
                                 mesh,
                                 render_context,
                                 scene_context,
                             );
                         }
-                        model_material.draw_opaque(
+                        // The depth and diagnostic materials draw unlit
+                        // meshes like the rest.
+                        let material: &dyn Material = if mesh.unlit && !depth_pass && !debug_override {
+                            &SkinnedMaterial::UNLIT
+                        } else {
+                            model_material.as_ref()
+                        };
+                        material.draw_opaque(
                             &render_context,
                             projection_matrix,
                             view_matrix,
@@ -4647,7 +4649,6 @@ impl Scene3D {
                                 &draws,
                                 &|mesh| {
                                     bind_model_base_color(
-                                        &recognized.description.handle,
                                         mesh,
                                         render_context,
                                         scene_context,

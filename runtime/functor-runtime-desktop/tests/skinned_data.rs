@@ -6,6 +6,8 @@
 //!   renderer's) and texture are deleted;
 //! - it draws, and a pose moves its pixels;
 //! - a texture samples at its uvs, plain and instanced, uploaded once;
+//! - a `Model.rig` draws and casts shadows as its loose shapes do, plain and
+//!   instanced, posed too;
 //! - `Scene.keepResident` keeps a drawn model and its pixel texture loaded.
 //!
 //! Self-skipping like `stereo_shadow` (needs a GL display; GLFW on the main
@@ -172,6 +174,108 @@ fn main() {
         }
     }
     println!("test textured ... ok");
+    rig(&mut harness);
+}
+
+/// A two-joint rig of lit, unlit and textured shapes against the same shapes placed by
+/// hand: the same picture, in one draw per surface.
+fn rig(harness: &mut Harness) {
+    use functor_runtime_common::MaterialDescription;
+    let turn = 0.7;
+    let paint = |material, shape: Scene3D| Scene3D {
+        obj: SceneObject::Material(material, vec![shape]),
+        xform: cgmath::Matrix4::from_scale(1.0),
+    };
+    let group = |items: Vec<Scene3D>, xform| Scene3D { obj: SceneObject::Group(items), xform };
+    let at = cgmath::Matrix4::from_translation;
+    let shape = |shape: Scene3D, x: f32, size: f32| group(vec![shape], at(cgmath::vec3(x, 0.0, 0.0)) * cgmath::Matrix4::from_scale(size));
+    let red = || MaterialDescription::lit(0.9, 0.3, 0.2, 1.0);
+    let glow = || MaterialDescription::emissive(0.2, 0.9, 0.7, 1.0);
+    let still = cgmath::Matrix4::from_scale(1.0);
+    // Two texels across, so a mirrored or swapped texture shows.
+    let texture = |texels: [u8; 6]| {
+        let pixels = PixelData::new(2, 1, PixelEncoding::Rgb8, ColorSpace::Srgb, &texels);
+        TextureDescription::Data(Arc::new(pixels.expect("valid pixels")))
+    };
+    let warm = texture([255, 40, 40, 255, 220, 40]);
+    let cool = texture([40, 60, 255, 40, 230, 90]);
+    let body = || {
+        let hat = group(vec![Scene3D::cube()], at(cgmath::vec3(0.0, 0.7, 0.0)) * cgmath::Matrix4::from_scale(0.5));
+        group(
+            vec![
+                paint(red(), shape(Scene3D::sphere(), 0.0, 0.8)),
+                paint(glow(), shape(Scene3D::cube(), -0.6, 0.3)),
+                paint(MaterialDescription::lit_texture(warm.clone()), hat),
+            ],
+            still,
+        )
+    };
+    let hand = || {
+        let blue = MaterialDescription::lit(0.2, 0.4, 0.9, 1.0);
+        group(vec![
+            paint(blue, shape(Scene3D::cylinder(), 0.5, 0.4)),
+            paint(glow(), shape(Scene3D::sphere(), 0.9, 0.3)),
+            // Mirrored and stretched.
+            paint(
+                MaterialDescription::lit_texture(cool.clone()),
+                group(vec![Scene3D::sphere()], at(cgmath::vec3(0.7, 0.5, 0.0)) * cgmath::Matrix4::from_nonuniform_scale(-0.7, 0.4, 0.5)),
+            ),
+        ], still)
+    };
+    let joint = |name: &str, parent: Option<&str>, at, scene| functor_runtime_common::RigJoint {
+        name: name.to_string(),
+        parent: parent.map(str::to_string),
+        at,
+        scene,
+    };
+    let rig = functor_runtime_common::rig(&[
+        joint("body", None, [0.0, 1.2, 0.0], body()),
+        joint("hand", Some("body"), [0.3, 0.2, 0.0], hand()),
+    ]);
+    let rig = Arc::new(ModelData::new(rig.expect("a rig")).expect("valid model"));
+    let mut posed = textured_frame(&rig, false);
+    let SceneObject::Group(items) = &mut posed.scene.obj else { unreachable!() };
+    let SceneObject::Model(node) = &mut items[0].obj else { unreachable!() };
+    node.animation = Some(AnimExpr::Rotate {
+        joint: "hand".to_string(),
+        euler: [0.0, 0.0, turn],
+        expr: Box::new(AnimExpr::Rest),
+    });
+    let node = items[0].clone();
+    let loose = group(
+        vec![
+            group(vec![body()], at(cgmath::vec3(0.0, 1.2, 0.0))),
+            group(vec![hand()], at(cgmath::vec3(0.3, 1.4, 0.0)) * cgmath::Matrix4::from_angle_z(cgmath::Rad(turn))),
+        ],
+        still,
+    );
+    let floor = || paint(MaterialDescription::lit(0.8, 0.8, 0.8, 1.0), group(vec![Scene3D::plane()], cgmath::Matrix4::from_scale(6.0)));
+    let mut draw = |figure: Vec<Scene3D>| {
+        let mut frame = lit_frame(figure.into_iter().chain([floor()]).collect());
+        frame.lights = vec![
+            Light::ambient(0.2, 0.2, 0.2),
+            Light::directional(0.3, -1.0, 0.5, 1.0, 1.0, 1.0, 1.0).cast_shadows(),
+        ];
+        gpu_counters().take_window();
+        harness.render(&frame);
+        let uploaded = gpu_counters().take_window().instance_upload_bytes;
+        (harness.render(&frame), gpu_counters().frame_skinned().draws, uploaded)
+    };
+    let (empty, ..) = draw(vec![]);
+    let (want, ..) = draw(vec![loose]);
+    let differ = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 3)).count();
+    let figure = differ(&want, &empty);
+    assert!(figure > 1500, "the loose shapes drew {figure} pixels");
+    let copies = Scene3D::instanced(node.clone(), vec![InstanceData::at([0.0; 3])]);
+    for (path, scene) in [("plain", node), ("instanced", copies)] {
+        let (drawn, draws, uploaded) = draw(vec![scene]);
+        assert_eq!(uploaded > 0, path == "instanced", "{path}: instanced path ran");
+        let wrong = differ(&drawn, &want);
+        assert!(wrong * 200 < figure, "{path}: {wrong} of {figure} pixels differ");
+        // Four surfaces, in the picture and in the shadow.
+        assert_eq!(draws, 8, "{path}: draws");
+        println!("test rig_draws_as_its_shapes ({path}) ... ok ({wrong} of {figure} pixels differ)");
+    }
 }
 
 /// Pixel `(x, y)` of a read-back frame (row 0 at the bottom).

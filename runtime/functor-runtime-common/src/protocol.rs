@@ -142,6 +142,10 @@
 /// omitted when absent) and `"baked": true` on `Light.baked` lights
 /// (omitted when false, so other frames keep their shape).
 ///
+/// Also: rigs — a `Model.rig` model is a skinned one that may carry `colors`
+/// and `groups` (omitted when empty, so other skinned models keep their
+/// shape). An older reader refuses one that does.
+///
 /// Also: static data models — `Model.static` data on the `ModelHandle::Data`
 /// wire: `uvs2` and `groups` (omitted when empty), and no `joints`/
 /// `weights`/`skeleton` (omitted when empty; a skinned model always has

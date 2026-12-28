@@ -268,8 +268,8 @@ const DEPTH_FRAGMENT_SHADER_SOURCE: &str = r#"
 // Skinned instanced forward vertex shader: skin in mesh space (the skeleton
 // carries the chain to the model root — glTF ignores a skinned mesh's node
 // transform), then the shared instance placement. Outputs match
-// `FRAGMENT_SHADER_SOURCE`, which draws lit+textured here (materialMode 1,
-// useTexture 1) — the same shading as `SkinnedMaterial`'s stamped copies.
+// `FRAGMENT_SHADER_SOURCE`, which draws textured here, lit unless the mesh is
+// `unlit` (materialMode 1 or 0, useTexture 1) — the same shading as `SkinnedMaterial`'s stamped copies.
 // Normals/tangents take the joint blend first (the `SkinnedMaterial`
 // convention, which assumes rigid joint transforms), then the same
 // per-stage inverse-transpose treatment as the primitive shader. The tint
@@ -1048,7 +1048,7 @@ impl InstancedRenderer {
                     &cgmath::vec4(1.0, 1.0, 1.0, 1.0),
                     true,
                     0.0,
-                    true,
+                    !mesh.unlit,
                     1.0,
                     false,
                     0.0,
