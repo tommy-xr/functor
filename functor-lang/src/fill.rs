@@ -21,17 +21,18 @@ pub struct FillReport {
 /// Add to `model` each field of `init` it lacks. What it has never changes.
 pub fn fill_fields(model: &mut Value, init: &Value) -> FillReport {
     let mut report = FillReport::default();
-    if let Some(filled) = fill(model, init, "", &mut report) {
+    if let Some(filled) = fill(model, init, &mut Vec::new(), &mut report) {
         *model = filled;
     }
     report
 }
 
-/// The filled value, or `None` when it lacks nothing.
-fn fill(value: &Value, init: &Value, path: &str, report: &mut FillReport) -> Option<Value> {
+/// The filled value, or `None` when it lacks nothing. `path` leads to it: a
+/// reload fills every recorded frame, so only a report joins the names.
+fn fill<'a>(value: &Value, init: &'a Value, path: &mut Vec<&'a str>, report: &mut FillReport) -> Option<Value> {
     let (Value::Record(fields), Value::Record(wanted)) = (value, init) else {
         if kind(value) != kind(init) {
-            let place = if path.is_empty() { "the model".to_string() } else { format!("`{path}`") };
+            let place = if path.is_empty() { "the model".to_string() } else { format!("`{}`", path.join(".")) };
             report.conflicts.push(format!("{place} is {}, {} in `init`", kind(value), kind(init)));
         }
         return None;
@@ -40,17 +41,19 @@ fn fill(value: &Value, init: &Value, path: &str, report: &mut FillReport) -> Opt
     // Usually in the same order: look on from the last match.
     let mut next = 0;
     for (name, init) in wanted.iter() {
-        let path = if path.is_empty() { name.clone() } else { format!("{path}.{name}") };
+        path.push(name);
         let found = (next..fields.len()).chain(0..next).find(|&i| fields[i].0 == *name);
         let Some(i) = found else {
             out.get_or_insert_with(|| fields.to_vec()).push((name.clone(), init.clone()));
-            report.added.push(path);
+            report.added.push(path.join("."));
+            path.pop();
             continue;
         };
         next = i + 1;
-        if let Some(filled) = fill(&fields[i].1, init, &path, report) {
+        if let Some(filled) = fill(&fields[i].1, init, path, report) {
             out.get_or_insert_with(|| fields.to_vec())[i].1 = filled;
         }
+        path.pop();
     }
     out.map(|fields| Value::Record(Rc::new(fields)))
 }
