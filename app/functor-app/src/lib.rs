@@ -760,9 +760,8 @@ async fn run_task(
         use std::io::Write;
         let _ = write!(std::io::stdout(), "{}", print_change(&change));
     }
-    // A review's walkthrough and the app's draft PR come after the run's end.
-    let end = (items.iter()).rfind(|i| !matches!(i, Item::Walkthrough { .. } | Item::DraftPr { .. }));
-    Ok(match (signal, end) {
+    // Not the last item: a review's walkthrough follows it.
+    Ok(match (signal, functor_app_core::tasks::run_outcome(&items)) {
         (Some(signal), _) => ExitCode::from(128 + signal),
         (None, Some(Item::Finished { ok: true, .. })) => ExitCode::SUCCESS,
         (None, _) => ExitCode::FAILURE,

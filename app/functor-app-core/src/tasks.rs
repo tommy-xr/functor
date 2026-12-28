@@ -711,7 +711,7 @@ pub fn has_change(task: &Task) -> bool {
 }
 
 /// The last run's `Finished` or `Stopped`: the last one after its user message.
-fn run_outcome(items: &[Item]) -> Option<&Item> {
+pub fn run_outcome(items: &[Item]) -> Option<&Item> {
     items
         .iter()
         .rev()
