@@ -2475,10 +2475,7 @@ impl FrameCtx<'_> {
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
         self.reporter.invariant_reloaded(has_invariant);
-        // A pending failure still holding the channel is the live model's own.
-        let held_by_pending =
-            self.reporter.invariant_pending() && self.reporter.reporting(INVARIANT_CHANNEL);
-        if (delta_dropped || branched || replayed) && !held_by_pending {
+        if (delta_dropped || branched || replayed) && !self.reporter.invariant_pending() {
             self.resync_invariant();
         }
     }
@@ -2532,6 +2529,10 @@ impl FrameCtx<'_> {
         });
         reporter.invariant_held_broken = model_failure;
         reporter.report_keyed(INVARIANT_CHANNEL, message.clone());
+        // The first broken model settles, though input repaired it since.
+        if reporter.invariant_pending.as_ref().is_some_and(|r| r.broken_model) {
+            return;
+        }
         reporter.invariant_pending = Some(InvariantReport {
             message,
             broken_model: model_failure,
