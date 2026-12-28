@@ -72,7 +72,8 @@ async fn fetch_asset_bytes(
         .await
         .map_err(|e| e.to_string())?;
     let status = resp.status();
-    if !status.is_success() {
+    // Part of a file nobody asked to split must not be kept as the whole.
+    if !status.is_success() || status == reqwest::StatusCode::PARTIAL_CONTENT {
         return Err(format!("HTTP {}", status.as_u16()));
     }
     let too_large = || format!("over the {} MB limit for one asset", max_bytes >> 20);
@@ -112,6 +113,8 @@ mod tests {
     async fn an_error_status_fails() {
         let reply = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found";
         assert_eq!(get(99, reply).await.unwrap_err(), "HTTP 404");
+        let partial = "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\n\r\nglTF";
+        assert_eq!(get(99, partial).await.unwrap_err(), "HTTP 206");
     }
 
     #[tokio::test]

@@ -289,9 +289,6 @@ impl AssetCache {
             .map(|(path, _)| path.clone())
             .collect();
         released.sort();
-        for path in &released {
-            progress.versions.remove(path);
-        }
         drop(progress);
         for path in &released {
             self.forget(path);
