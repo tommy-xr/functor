@@ -580,7 +580,6 @@ a:hover {
     left: 0;
     width: 430px;
     max-height: calc(100vh - 150px);
-    overflow: auto;
   }
 }
 
@@ -820,6 +819,8 @@ a:hover {
   top: calc(100% + 10px);
   left: 0;
   width: min(430px, calc(100vw - 32px));
+  max-height: calc(100vh - 150px);
+  overflow: auto;
   padding: 16px;
   background:
     linear-gradient(135deg, rgba(65, 216, 230, 0.06), transparent 42%),
