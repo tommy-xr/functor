@@ -2,6 +2,8 @@
 //! events map onto the task's transcript here, purely; the shell runs the
 //! agent and feeds them in.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -184,6 +186,10 @@ pub struct Run {
     #[serde(skip)]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub held: Option<String>,
+    /// The calls whose subagents run in the background.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub background: BTreeSet<String>,
     /// The agent reported its start, so it has the run's messages.
     #[serde(default)]
     pub started: bool,
@@ -207,7 +213,7 @@ pub struct Usage {
     pub output: u64,
 }
 
-/// Tokens split by how the prompt side was billed (`mis-agent`'s).
+/// Tokens split by how the prompt side was billed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
@@ -441,8 +447,7 @@ impl Task {
     }
 }
 
-/// The app's mirror of `mis-agent`'s `AgentEvent` (which has no TS types),
-/// limited to what a transcript shows. Same JSON shape.
+/// What a coding agent does during a run, limited to what a transcript shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -481,6 +486,12 @@ pub enum AgentEvent {
         id: String,
         #[serde(default)]
         is_error: Option<bool>,
+    },
+    /// The subagent that call `id` started runs in the background, the call
+    /// having returned at once; or, not `running`, has ended.
+    Background {
+        id: String,
+        running: bool,
     },
     /// Cumulative for the run.
     Usage {
@@ -623,6 +634,14 @@ fn apply_event(task: &mut Task, event: AgentEvent) -> Vec<usize> {
         }
         // Nothing held: its result was paired already, or never came.
         AgentEvent::ToolResultMeta { .. } => vec![],
+        AgentEvent::Background { id, running: true } => {
+            run.background.insert(id);
+            vec![]
+        }
+        AgentEvent::Background { id, running: false } => {
+            run.background.remove(&id);
+            vec![]
+        }
         AgentEvent::Usage { input, output } => {
             run.usage = Some(Usage { input, output });
             vec![]
@@ -889,13 +908,12 @@ mod tests {
     use serde_json::json;
 
     /// A fixture's events, as the shell would hand them in: each line is
-    /// `{"ms": …, "event": <mis-agent AgentEvent>}`; events the app does not
-    /// mirror (`limits`) fail to parse and are skipped.
+    /// `{"ms": …, "event": <AgentEvent>}`.
     fn fixture(text: &str) -> Vec<AgentEvent> {
         text.lines()
-            .filter_map(|line| {
+            .map(|line| {
                 let line: Value = serde_json::from_str(line).unwrap();
-                serde_json::from_value(line["event"].clone()).ok()
+                serde_json::from_value(line["event"].clone()).unwrap()
             })
             .collect()
     }
