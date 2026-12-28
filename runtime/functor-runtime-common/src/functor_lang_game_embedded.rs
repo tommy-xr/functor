@@ -2659,9 +2659,15 @@ else Option.None\n"
             assert!(game.reporter.invariant_pending(), "{case}");
             let status = game.reload_source(&source.replace(hook, edited)).expect("reloads");
             assert!(status.contains("history recomputed"), "{case}: {status}");
+            assert_eq!(game.invariant_failures(), 0, "{case}: settles on resume");
             for i in 5..=6 {
                 game.tick(frame_time(i as f32 * 0.016, 0.016));
                 assert_eq!(game.invariant_failures(), failures, "{case}");
+            }
+            if failures > 0 {
+                let (rule, compared) = game.invariant_condition().expect("the failed condition");
+                let failed = (rule.as_str(), compared.as_deref());
+                assert_eq!(failed, ("m.n < 10.0", Some("50 < 10")), "{case}");
             }
         }
     }
