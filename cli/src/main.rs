@@ -380,6 +380,17 @@ enum Command {
         #[arg(long, value_name = "BRIEF", requires = "app_url", conflicts_with = "attach")]
         review: Option<std::path::PathBuf>,
     },
+    /// Connect a coding agent to the game in a browser tab: `code` is on the
+    /// line the site's sandbox gives you. Prints how the agent reads, changes
+    /// and plays that game, then serves until stopped.
+    // Hidden until the sandbox gives out codes.
+    #[command(hide = true)]
+    Connect {
+        code: commands::connect::Pair,
+        /// The site the tab is on, when developing it.
+        #[arg(long, value_name = "ORIGIN", default_value = "https://functor.games")]
+        origin: String,
+    },
     /// Open the desktop app (preview) on the project, with this `functor` for
     /// its game sessions: in this process when built with the app (`npm run
     /// build:cli` on macOS), else the `functor-app` next to this `functor`,
@@ -524,6 +535,10 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
         let (app_url, review) = (app_url.as_deref(), review.clone());
         let serve = commands::mcp::execute(*http, attach, *no_unsafe_code, app_url, review);
         return finish_inspect(serve.await);
+    }
+    // `connect` prints its guide plainly, for the agent to read.
+    if let Command::Connect { code, origin } = &args.command {
+        return finish_inspect(commands::connect::execute(code.clone(), origin.clone()).await);
     }
     // `app` hands the terminal to another process: no output stream here.
     if let Command::App { app_args } = &args.command {
@@ -729,6 +744,7 @@ async fn run(args: &Args) -> io::Result<()> {
             | Command::Init { .. }
             | Command::Inspect { .. }
             | Command::Mcp { .. }
+            | Command::Connect { .. }
             | Command::App { .. }
             | Command::AppCompat
             | Command::Import => {
@@ -941,7 +957,10 @@ async fn run(args: &Args) -> io::Result<()> {
         // Handled earlier (before functor.json validation).
         Command::Inspect { .. } => unreachable!(),
         // Handled earlier (before the output stream is initialized).
-        Command::Mcp { .. } | Command::App { .. } | Command::AppCompat => unreachable!(),
+        Command::Mcp { .. }
+        | Command::Connect { .. }
+        | Command::App { .. }
+        | Command::AppCompat => unreachable!(),
         // Handled earlier (right after functor.json validation).
         Command::Import => unreachable!(),
     }
@@ -1006,6 +1025,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Run { .. } => "run",
         Command::Develop { .. } => "develop",
         Command::Mcp { .. } => "mcp",
+        Command::Connect { .. } => "connect",
         Command::App { .. } => "app",
         Command::AppCompat => "app-compat",
         Command::Inspect { .. } => "inspect",
