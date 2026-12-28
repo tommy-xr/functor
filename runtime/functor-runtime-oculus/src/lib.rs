@@ -883,7 +883,7 @@ struct DebugLoopState {
     /// `last_frame`'s camera composed with the head between the eyes, for
     /// `/mirror`; `None` while the head is untracked.
     last_view: Option<functor_runtime_common::Camera>,
-    /// Whether the last frame drew the running project: not dozing, tracked.
+    /// Whether the last frame was drawn: not dozing, and the head's pose known.
     drawn: bool,
     /// The clock `last_frame` rendered at.
     last_tts: f32,
@@ -990,7 +990,7 @@ impl DebugLoopState {
         }
     }
 
-    /// This frame drew nothing (dozing, untracked), or a new project has yet to.
+    /// This frame drew nothing, or a new project has yet to.
     fn undrawn(&mut self) {
         self.drawn = false;
         self.visitor_stepped = None;
@@ -1594,7 +1594,7 @@ desktop runtime's --headless/--debug-port path"
                 Some(view) if leaves => debug.visitor.command(command, view),
                 Some(_) if debug.drawn && flat => Err("a 2D game has no place for a visitor to stand".to_string()),
                 Some(view) if debug.drawn => debug.visitor.command(command, view),
-                _ => Err("no view for a visitor to stand in: the headset is off, not tracked or still loading".to_string()),
+                _ => Err("no view for a visitor to stand in: the headset isn't drawing".to_string()),
             };
             let _ = response.send(told.map(|()| "ok".to_string()));
         }
