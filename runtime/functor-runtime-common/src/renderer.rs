@@ -518,9 +518,11 @@ are ignored — declare Frame.withWebPage on the main frame",
     };
     let openings = (!through.is_empty() && debug_render_mode != DebugRenderMode::Transparent).then_some(&openings as &dyn Fn());
     // After the solid scene: their depth resets cost a tiled GPU (Quest) its
-    // rejection of hidden surfaces for the rest of the pass. Over the real
-    // room they go first, so that room, drawn as depth, doesn't hide them.
-    let (before, after) = if inside.passthrough { (openings, None) } else { (None, openings) };
+    // rejection of hidden surfaces for the rest of the pass. With the real
+    // room in the frame they go first, so its depth doesn't hide them and its
+    // grid lines draw over them.
+    let real_room = inside.passthrough || inside.surface_grid.is_some() || inside.fused_room.is_some();
+    let (before, after) = if real_room { (openings, None) } else { (None, openings) };
     if let Some(openings) = before {
         openings();
     }
@@ -1160,7 +1162,8 @@ fn forward_pass(
     // into the depth buffer before the scene, so the room hides what's behind.
     room_occlusion: Option<crate::environment_depth::EnvironmentDepthView>,
     // Draws what is seen through openings (`crate::portal`), once the solid
-    // scene is down and before the sky and whatever blends over them both.
+    // scene is down and before the sky gradient and what blends over them both
+    // (but for the extrapolation preview's ghosts, which blend in the walk).
     openings: Option<&dyn Fn()>,
     aspect: f32,
     viewport_height: f32,

@@ -3,8 +3,8 @@
 //! The other frame draws straight into the main pass, over the main scene's
 //! solid surfaces: the opening is stencilled where none stands in front of it
 //! and filled with that frame's background, its scene drawn there, and the
-//! opening's own depth written over the result, so the main scene's sky and
-//! blended surfaces, which follow, are hidden behind it. Nothing is resampled,
+//! opening's own depth written over the result, so the main scene's sky gradient
+//! and blended surfaces, which follow, are hidden behind it. Nothing is resampled,
 //! so each eye of a stereo pair sees true depth through it at full resolution.
 
 use std::borrow::Cow;
@@ -422,7 +422,9 @@ impl PortalMask {
         }
         let camera = place.camera(eye.camera);
         let view = camera.view_matrix();
-        for Seen { opening, there, frame: seen } in openings {
+        // Last to first: at equal depth the later drawn shows, over a wall in
+        // the opening's own plane too, and the first given is to win.
+        for Seen { opening, there, frame: seen } in openings.iter().rev() {
             let triangles = opening.triangles(&(projection * view), outer);
             let Some(bounds) = bounds(&triangles).and_then(|b| intersect(b, within)) else {
                 continue;
@@ -432,7 +434,7 @@ impl PortalMask {
                 // Mark and paint where no nearer opening already is.
                 gl.stencil_func(glow::EQUAL, depth, 0xff);
                 gl.stencil_op(glow::KEEP, glow::KEEP, glow::INCR);
-                gl.depth_func(glow::LESS);
+                gl.depth_func(glow::LEQUAL);
                 gl.depth_mask(false);
                 self.program.use_program(gl);
                 self.program

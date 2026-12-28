@@ -8,6 +8,7 @@
 //!   background inside the opening, this one's outside it; what stands in front
 //!   covers it, what is behind it here and before it there is not seen; from
 //!   behind there is no opening.
+//! - `it_shows_in_a_wall_without_a_hole`: over a face in its own plane.
 //! - `nothing_before_it_shows_to_an_eye_beside_it`: nor aslant from within the
 //!   near plane.
 //! - `its_cells_are_all_drawn`: the eye may stand in one of them by accident.
@@ -66,6 +67,8 @@ fn main() {
     println!("test onto_the_same_frame_it_is_invisible ... ok");
     it_shows_only_what_lies_beyond(&gl);
     println!("test it_shows_only_what_lies_beyond ... ok");
+    it_shows_in_a_wall_without_a_hole(&gl);
+    println!("test it_shows_in_a_wall_without_a_hole ... ok");
     nothing_before_it_shows_to_an_eye_beside_it(&gl);
     println!("test nothing_before_it_shows_to_an_eye_beside_it ... ok");
     its_cells_are_all_drawn(&gl);
@@ -351,6 +354,24 @@ fn it_shows_only_what_lies_beyond(gl: &Gl) {
     // Turned the other way it isn't there.
     let away = Frame::with_portal(near.clone(), opening(0.0, 0.0).reversed(), beyond(&camera));
     assert_eq!(gl.draw(&away, &camera), gl.draw(&near, &camera));
+}
+
+fn it_shows_in_a_wall_without_a_hole(gl: &Gl) {
+    // The wall's face is in the opening's plane.
+    let camera = camera([0.2, 0.1, 4.0], [0.2, 0.1, 0.0]);
+    let wall = cube(GREEN, [0.0, 0.0, -0.5], [9.0, 9.0, 1.0]);
+    let post = cube(WHITE, [0.7, 0.0, 0.1], [0.2, 9.0, 0.1]);
+    let room = frame(&camera, BLACK, vec![wall, post]);
+    let one = Frame::with_portal(room, opening(0.0, 0.0), frame(&camera, RED, vec![]));
+    // Of two in one place the first given shows.
+    let two = Frame::with_portal(one.clone(), opening(0.0, 0.0), frame(&camera, BLUE, vec![]));
+    for frame in [one, two] {
+        let seen = gl.draw(&frame, &camera);
+        assert_eq!(at(&seen, 0.0, 0.0), RED);
+        assert_eq!(at(&seen, -0.8, 0.0), GREEN, "the wall beside it");
+        assert!(seen.chunks(4).any(|p| p[..3] == WHITE), "the post before it");
+        assert_eq!(seen.chunks(4).filter(|p| p[..3] == BLUE).count(), 0);
+    }
 }
 
 fn nothing_before_it_shows_to_an_eye_beside_it(gl: &Gl) {
