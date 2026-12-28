@@ -118,14 +118,44 @@ pub struct Parser {
     sent_detail: Option<UsageDetail>,
     /// Ids of tool calls `events` hid, so it can hide their results too.
     hidden: HashSet<String>,
+    /// The call that started each subagent, by Claude's id for the subagent.
+    subagents: HashMap<String, String>,
 }
 
 impl Parser {
+    /// A subagent going on in the background, or ending. One that is sent a
+    /// message after its end starts again under that call's id, while its own
+    /// calls keep the first one's, so the first is what names it.
+    fn background(&mut self, v: &Value) -> Option<AgentEvent> {
+        if v["type"] != "system" {
+            return None;
+        }
+        let task = v["task_id"].as_str()?;
+        let running = match v["subtype"].as_str()? {
+            "task_started" => {
+                let call = v["tool_use_id"].as_str()?;
+                self.subagents.entry(task.into()).or_insert_with(|| call.into());
+                v["is_backgrounded"] == true
+            }
+            // It may move there later, or end with no notification.
+            "task_updated" if v["patch"]["is_backgrounded"] == true => true,
+            "task_updated" => match v["patch"]["status"].as_str()? {
+                "completed" | "failed" | "killed" => false,
+                _ => return None,
+            },
+            "task_notification" => false,
+            _ => return None,
+        };
+        let id = self.subagents.get(task)?.clone();
+        Some(AgentEvent::Background { id, running })
+    }
+
     pub fn line(&mut self, line: &str) -> Vec<AgentEvent> {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return vec![];
         };
         let mut out = events(&v, &mut self.hidden);
+        out.extend(self.background(&v));
         let (total, detail) = match v["type"].as_str() {
             Some("system") if v["subtype"] == "init" => {
                 self.model = v["model"].as_str().map(String::from);
@@ -261,6 +291,8 @@ fn events(v: &Value, hidden: &mut HashSet<String>) -> Vec<AgentEvent> {
         }
         Some("assistant") => blocks(v)
             .filter_map(|b| match b["type"].as_str()? {
+                // A subagent's words are for the main agent, not the user.
+                "text" if !v["parent_tool_use_id"].is_null() => None,
                 "text" => Some(vec![AgentEvent::Text {
                     text: b["text"].as_str()?.to_string(),
                 }]),
@@ -432,6 +464,9 @@ impl Agent for ClaudeAgent {
 
 #[cfg(test)]
 mod tests {
+    use functor_app_core::activity::activity;
+    use functor_app_core::tasks;
+
     use super::super::tests::plain;
     use super::*;
 
@@ -575,6 +610,76 @@ mod tests {
 
         assert!(parse_line(r#"{"type":"rate_limit_event"}"#).is_empty());
         assert!(parse_line("not json").is_empty());
+    }
+
+    /// What the app shows after each line that changed it: the subagents
+    /// running, each with how many calls it has out, and the agent's words.
+    fn shown(lines: &str) -> Vec<String> {
+        let mut task = tasks::from_stored(
+            r#"{"version": 1, "transcript": [{"kind": "user", "text": "hi"}], "task": {
+                "id": 1, "project": "p", "title": "hi", "status": {"kind": "in_progress"},
+                "harness": "claude", "model": null, "session_id": null,
+                "run": {"id": 0, "usage": null}}}"#,
+        )
+        .unwrap();
+        let mut p = Parser::default();
+        let mut seen: Vec<String> = vec![];
+        for line in lines.lines() {
+            for event in p.line(line) {
+                if let AgentEvent::Text { text } = &event {
+                    seen.push(format!("says {}", text.chars().take(16).collect::<String>()));
+                }
+                tasks::apply(&mut task, event);
+            }
+            let subagents = activity(&task, &Default::default()).subagents;
+            let now = format!("{:?}", subagents.iter().map(|s| s.calls.len()).collect::<Vec<_>>());
+            if seen.iter().rfind(|s| s.starts_with('[')) != Some(&now) {
+                seen.push(now);
+            }
+        }
+        seen
+    }
+
+    /// Real runs (haiku; ids renumbered, fields and lines not read dropped).
+    #[test]
+    fn a_background_subagent_shows_until_it_ends_and_its_words_do_not() {
+        // It ends, and is sent a message that starts it again.
+        let log = include_str!("fixtures/claude-background.jsonl");
+        assert_eq!(
+            shown(log),
+            [
+                "[0]",
+                "[1]",
+                "[0]",
+                "says The first subage",
+                "[]",
+                "[0]",
+                "[1]",
+                "[0]",
+                "[1]",
+                "[0]",
+                "says The first report",
+                "[]",
+                "says Both reports are",
+            ]
+        );
+        // It is stopped during a call.
+        let log = include_str!("fixtures/claude-stopped.jsonl");
+        assert_eq!(shown(log), ["[0]", "[1]", "[]", "says Stopped. The sub", "says The background s"]);
+    }
+
+    #[test]
+    fn a_subagent_moved_to_the_background_shows_until_it_ends() {
+        let log = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Agent","input":{}}]}}
+{"type":"system","subtype":"task_started","task_id":"a","tool_use_id":"t","is_backgrounded":false}
+{"type":"system","subtype":"task_updated","task_id":"a","patch":{"is_backgrounded":true}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"moved"}]}}
+{"type":"assistant","parent_tool_use_id":"t","message":{"content":[{"type":"tool_use","id":"r","name":"Read","input":{}}]}}
+{"type":"system","subtype":"task_updated","task_id":"a","patch":{"status":"killed"}}"#;
+        assert_eq!(shown(log), ["[0]", "[1]", "[]"]);
+        // Not moved, it ends with its call.
+        let fore: Vec<&str> = log.lines().filter(|l| !l.contains("backgrounded\":true")).collect();
+        assert_eq!(shown(&fore.join("\n")), ["[0]", "[]"]);
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //! events map onto the task's transcript here, purely; the shell runs the
 //! agent and feeds them in.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -184,6 +186,10 @@ pub struct Run {
     #[serde(skip)]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub held: Option<String>,
+    /// The calls whose subagents run in the background.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub background: BTreeSet<String>,
     /// The agent reported its start, so it has the run's messages.
     #[serde(default)]
     pub started: bool,
@@ -481,6 +487,12 @@ pub enum AgentEvent {
         #[serde(default)]
         is_error: Option<bool>,
     },
+    /// The subagent that call `id` started runs in the background, the call
+    /// having returned at once; or, not `running`, has ended.
+    Background {
+        id: String,
+        running: bool,
+    },
     /// Cumulative for the run.
     Usage {
         input: u64,
@@ -622,6 +634,14 @@ fn apply_event(task: &mut Task, event: AgentEvent) -> Vec<usize> {
         }
         // Nothing held: its result was paired already, or never came.
         AgentEvent::ToolResultMeta { .. } => vec![],
+        AgentEvent::Background { id, running: true } => {
+            run.background.insert(id);
+            vec![]
+        }
+        AgentEvent::Background { id, running: false } => {
+            run.background.remove(&id);
+            vec![]
+        }
         AgentEvent::Usage { input, output } => {
             run.usage = Some(Usage { input, output });
             vec![]
@@ -711,7 +731,7 @@ pub fn has_change(task: &Task) -> bool {
 }
 
 /// The last run's `Finished` or `Stopped`: the last one after its user message.
-fn run_outcome(items: &[Item]) -> Option<&Item> {
+pub fn run_outcome(items: &[Item]) -> Option<&Item> {
     items
         .iter()
         .rev()

@@ -2487,6 +2487,191 @@ else Option.None\n"
         }
     }
 
+    /// A failure input causes while scrubbed back settles once, on resume,
+    /// whether or not an edit in between recomputes the history (`update`
+    /// opts out of that), and whether one model breaks the rule or a change.
+    #[test]
+    fn a_reload_keeps_a_failure_injected_while_scrubbed() {
+        let update = "let update = (m, msg) => m\n";
+        for (update, replays) in [("", true), (update, false)] {
+            for (key, rule, sides) in [
+                ("50.0", "(m) => m.n < 10.0", "50 < 10"),
+                ("0.0 - 50.0", "(before, after) => after.n >= before.n", "-50 >= 2"),
+            ] {
+                let source = format!(
+                    "let init = {{ n: 0.0 }}\n\
+                     let input = (m, key, isDown) => {{ n: {key} }}\n\
+                     let tick = (m, dt, tts) => {{ n: m.n + 1.0 }}\n\
+                     let invariant = {rule}\n{update}\
+                     let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                     Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+                );
+                let case = format!("{rule}, replays: {replays}");
+                let mut game = embedded(&source);
+                for i in 1..=4 {
+                    game.tick(frame_time(i as f32 * 0.016, 0.016));
+                }
+                game.seek_scene_to(1).expect("seeks"); // state frame 2
+                game.key_event(crate::Key::Space as i32, true);
+                let status =
+                    game.reload_source(&source.replace("m.n + 1.0", "m.n + 2.0")).expect("reloads");
+                assert_eq!(status.contains("history recomputed"), replays, "{case}: {status}");
+                assert_eq!(game.invariant_failures(), 0, "{case}: observed, not settled");
+                for i in 5..=6 {
+                    game.tick(frame_time(i as f32 * 0.016, 0.016));
+                    assert_eq!(game.invariant_failures(), 1, "{case}: once");
+                }
+                assert_eq!(game.invariant_violation().map(|v| v.frame), Some(3), "{case}");
+                let (_, compared) = game.invariant_condition().expect("the failed condition");
+                assert_eq!(compared.as_deref(), Some(sides), "{case}");
+            }
+        }
+    }
+
+    /// With no failure pending, a replay re-checks a model input changed under
+    /// the new rule: passing it re-arms, failing it is the edit's doing.
+    #[test]
+    fn a_replay_rechecks_a_parked_model_with_no_failure_pending() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => if isDown then { n: 50.0 } else m\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (m) => m.n < 3.0\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        // Frame 3 (n = 3) breaks the first rule and passes the second; frame 2
+        // the other way round. Then a key breaks the model, or changes nothing.
+        for (rule, edited, seek, breaks, reported) in
+            [("n < 3.0", "n < 9.0", 2, true, 1), ("n < 9.0", "n > 9.0", 1, false, 0)]
+        {
+            let source = source.replace("n < 3.0", rule);
+            let mut game = embedded(&source);
+            for i in 1..=4 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+            }
+            game.seek_scene_to(seek).expect("seeks");
+            game.key_event(crate::Key::Space as i32, false); // changes nothing
+            let before = game.invariant_failures();
+            let status = game.reload_source(&source.replace(rule, edited)).expect("reloads");
+            assert!(status.contains("history recomputed"), "a counterfactual replay: {status}");
+            game.key_event(crate::Key::Space as i32, breaks);
+            game.tick(frame_time(0.08, 0.016));
+            assert_eq!(game.invariant_failures() - before, reported, "{rule} -> {edited}");
+        }
+    }
+
+    /// The failure input caused is the one that settles, though more input
+    /// repaired the model and an edit makes the resumed step fail too.
+    #[test]
+    fn a_reload_keeps_a_pending_failure_input_repaired() {
+        let update = "let update = (m, msg) => m\n";
+        for (update, replays) in [("", true), (update, false)] {
+            for (rule, step, edited, failed) in [
+                ("(m) => m.n < 10.0", "m.n + 1.0", "m.n + 20.0", "50 < 10"),
+                ("(m) => m.n < 10.0", "(m) => m.n < 10.0", "(m) => m.n < 1.0", "50 < 10"),
+                ("(a, b) => b.n - a.n < 10.0", "m.n + 1.0", "m.n * 20.0", "48 < 10"),
+            ] {
+                let source = format!(
+                    "let init = {{ n: 0.0 }}\n\
+                     let input = (m, key, isDown) => if isDown then {{ n: 50.0 }} else {{ n: 2.0 }}\n\
+                     let tick = (m, dt, tts) => {{ n: m.n + 1.0 }}\n\
+                     let invariant = {rule}\n{update}\
+                     let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                     Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+                );
+                let case = format!("{rule}, {edited}, replays: {replays}");
+                let mut game = embedded(&source);
+                for i in 1..=4 {
+                    game.tick(frame_time(i as f32 * 0.016, 0.016));
+                }
+                game.seek_scene_to(1).expect("seeks");
+                game.key_event(crate::Key::Space as i32, true);
+                game.key_event(crate::Key::Space as i32, false);
+                let status = game.reload_source(&source.replace(step, edited)).expect("reloads");
+                assert_eq!(status.contains("history recomputed"), replays, "{case}: {status}");
+                game.tick(frame_time(0.08, 0.016));
+                assert_eq!(game.invariant_failures(), 1, "{case}");
+                let (_, compared) = game.invariant_condition().expect("the failed condition");
+                assert_eq!(compared.as_deref(), Some(failed), "{case}");
+            }
+        }
+    }
+
+    /// Input made the hook raise, then broke the model: the reload drops the
+    /// raise, not the broken model's failure.
+    #[test]
+    fn a_reload_keeps_a_broken_model_pending_after_a_raise() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => \
+              if isDown then { n: 50.0 } else if m.n == 50.0 then { n: 2.0 } else { n: 70.0 }\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (m) => if m.n == 50.0 then m.missing else m.n < 10.0\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        let mut game = embedded(source);
+        for i in 1..=4 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+        }
+        game.seek_scene_to(1).expect("seeks");
+        for is_down in [true, false, false] {
+            game.key_event(crate::Key::Space as i32, is_down); // raises, holds, fails
+        }
+        game.reload_source(&format!("{source}// edited\n")).expect("reloads");
+        game.tick(frame_time(0.08, 0.016));
+        assert_eq!(game.invariant_failures(), 1);
+        let failure = game.invariant_violation().expect("settled");
+        assert!(failure.message.contains("n: 70"), "{}", failure.message);
+    }
+
+    /// Which pending failures a replay keeps: a broken model's, even if the
+    /// edit relaxes the rule, but not a raise's, a deleted hook's, or that of
+    /// a model the replay replaced (a paused tick's, which no input logged).
+    #[test]
+    fn a_replay_keeps_only_a_surviving_broken_models_pending_failure() {
+        let rule = "invariant = (m) => m.n < 10.0";
+        let raises = "invariant = (m) => if m.n < 10.0 then true else m.missing";
+        let relaxed = "invariant = (m) => m.n < 100.0";
+        let deleted = "unused = (m) => m.n < 10.0";
+        for (hook, edited, by_input, failures) in [
+            (rule, relaxed, true, 1),
+            (raises, relaxed, true, 0),
+            (rule, deleted, true, 0),
+            (rule, relaxed, false, 0),
+        ] {
+            let source = format!(
+                "let init = {{ n: 0.0 }}\n\
+                 let input = (m, key, isDown) => {{ n: 50.0 }}\n\
+                 let tick = (m, dt, tts) => if dt == 0.0 then {{ n: 50.0 }} else {{ n: m.n + 1.0 }}\n\
+                 let {hook}\n\
+                 let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                 Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+            );
+            let case = format!("{hook} -> {edited}, by input: {by_input}");
+            let mut game = embedded(&source);
+            for i in 1..=4 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+            }
+            game.seek_scene_to(1).expect("seeks");
+            if by_input {
+                game.key_event(crate::Key::Space as i32, true);
+            } else {
+                game.tick(frame_time(0.064, 0.0));
+            }
+            assert!(game.reporter.invariant_pending(), "{case}");
+            let status = game.reload_source(&source.replace(hook, edited)).expect("reloads");
+            assert!(status.contains("history recomputed"), "{case}: {status}");
+            assert_eq!(game.invariant_failures(), 0, "{case}: settles on resume");
+            for i in 5..=6 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+                assert_eq!(game.invariant_failures(), failures, "{case}");
+            }
+            if failures > 0 {
+                let (rule, compared) = game.invariant_condition().expect("the failed condition");
+                let failed = (rule.as_str(), compared.as_deref());
+                assert_eq!(failed, ("m.n < 10.0", Some("50 < 10")), "{case}");
+            }
+        }
+    }
+
     /// A counterfactual replay moves the frame shown but keeps a model input
     /// changed while parked on it: no step made that difference, so it must
     /// not hold back the resumed step's failure.

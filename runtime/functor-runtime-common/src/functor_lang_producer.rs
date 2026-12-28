@@ -2460,20 +2460,22 @@ impl FrameCtx<'_> {
     /// A hot reload swapped in the new program. `branched`: it committed a
     /// scrub (keeping the live model); `delta_dropped`: it went back to the
     /// newest frame instead; `replayed`: a counterfactual replay rewrote the
-    /// history and the live model.
+    /// history, and the live model too unless Δ holds input it took since the
+    /// frame shown.
     pub fn invariant_reloaded(&mut self, branched: bool, delta_dropped: bool, replayed: bool) {
-        if delta_dropped {
+        if delta_dropped || (replayed && self.next.is_empty()) {
             self.reporter.discard_invariant();
         }
         if branched {
             self.reporter.invariant_branched(self.recorder.shown_frame());
         }
         if replayed {
-            self.reporter.forget_invariant();
+            // Its frame was rewritten. A pending failure has none yet.
+            self.reporter.invariant = None;
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
         self.reporter.invariant_reloaded(has_invariant);
-        if delta_dropped || replayed || (branched && !self.reporter.invariant_pending()) {
+        if (delta_dropped || branched || replayed) && !self.reporter.invariant_pending() {
             self.resync_invariant();
         }
     }
@@ -2516,6 +2518,13 @@ impl FrameCtx<'_> {
             ),
             Err(err) => reporter.render_frame_error(names.invariant, &err),
         };
+        reporter.invariant_held_broken = model_failure;
+        reporter.report_keyed(INVARIANT_CHANNEL, message.clone());
+        // The first broken model settles, though input repaired it since. Not
+        // the first raise: a reload drops that, and must not hide this one.
+        if reporter.invariant_pending.as_ref().is_some_and(|r| r.broken_model) {
+            return;
+        }
         // Now, while the model and the physics world are the ones that failed.
         let condition = model_failure.then(|| {
             // A `Debug.log` in the hook has already printed.
@@ -2525,8 +2534,6 @@ impl FrameCtx<'_> {
             let text = reporter.source.text(failed.span)?.to_string();
             Some((text, failed.sides.map(failure_caption::compared)))
         });
-        reporter.invariant_held_broken = model_failure;
-        reporter.report_keyed(INVARIANT_CHANNEL, message.clone());
         reporter.invariant_pending = Some(InvariantReport {
             message,
             broken_model: model_failure,
