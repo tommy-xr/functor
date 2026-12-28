@@ -1481,7 +1481,7 @@ fn review_fixture(dir: &Path, extra: &[&str]) -> PathBuf {
     ];
     lines.extend(extra);
     lines.extend([
-        r#"{"ms":0,"mcp":{"tool":"report","arguments":{"summary":"The agent renamed `x` to `xx` in game.fun. Check the places that use `x`.","notes":["Nobody ran the game after the change."],"evidence":[]}}}"#,
+        r#"{"ms":0,"mcp":{"tool":"report","arguments":{"summary":"The agent renamed `x` to `xx` in game.fun. Check the places that use `x`.","notes":["Nobody ran the game after the change."],"evidence":[],"steps":[{"title":"The rename","view":{"kind":"file","path":"game.fun","lines":[1,1]}}]}}}"#,
         r#"{"ms":0,"event":{"type":"usage","input":21000,"output":300}}"#,
         r#"{"ms":0,"event":{"type":"finished","ok":true,"summary":"Reported."}}"#,
     ]);

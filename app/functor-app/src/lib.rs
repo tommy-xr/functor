@@ -760,7 +760,9 @@ async fn run_task(
         use std::io::Write;
         let _ = write!(std::io::stdout(), "{}", print_change(&change));
     }
-    Ok(match (signal, items.last()) {
+    // A review's walkthrough and the app's draft PR come after the run's end.
+    let end = (items.iter()).rfind(|i| !matches!(i, Item::Walkthrough { .. } | Item::DraftPr { .. }));
+    Ok(match (signal, end) {
         (Some(signal), _) => ExitCode::from(128 + signal),
         (None, Some(Item::Finished { ok: true, .. })) => ExitCode::SUCCESS,
         (None, _) => ExitCode::FAILURE,
