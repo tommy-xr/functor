@@ -6,7 +6,8 @@
 //! pass records a test tone (`debug.functor.voice_tone`), so the stub can
 //! check the audio, and records again when the stub asks as a desktop's
 //! composer does (D50); a second records the real microphone (room sound),
-//! checked for shape only; a third revokes `RECORD_AUDIO` and walks the
+//! checked for shape only. Both must name the floor of a pushed game, past
+//! the hand it draws at the controller; a third revokes `RECORD_AUDIO` and walks the
 //! permission prompt. The stub sends statuses the toast must show, then
 //! spoken replies the headset must play, and stop. The headset's pairing
 //! file, properties and permission are put back afterwards; stills land in
@@ -40,6 +41,27 @@ const PROPS: [&str; 3] = [
     "debug.functor.pair_input",
     "debug.functor.voice_tone",
 ];
+
+/// A floor with crates, and a hand of eight parts along the controller's aim.
+const GAME: &str = r#"
+let floor = Scene.plane() |> Scene.scale(20.0) |> Scene.lit(Color.rgb(0.35, 0.37, 0.45))
+let crate = (x, z) => Scene.cube() |> Scene.scale(0.6) |> Scene.translate(Vec3.make(x, 0.3, z)) |> Scene.lit(Color.rgb(0.8, 0.5, 0.25))
+let part = (i) => Scene.sphere() |> Scene.scale(0.03) |> Scene.translate(Vec3.make(0.0, 0.0, 0.04 + 0.03 * i)) |> Scene.lit(Color.rgb(0.8, 0.8, 0.85))
+let init = { aim: Option.None }
+let sampledInput = (m, s: Input.snapshot) =>
+  { m with aim: match s.xr with
+    | Option.Some(xr) => xr.right.aim
+    | Option.None => Option.None }
+let tick = (m, dt, tts) => m
+let camera = Camera3D.lookAt(Vec3.make(0.0, 1.6, 0.0), Vec3.make(0.0, 1.6, -1.0))
+let draw = (m, tts) =>
+  let hand = match m.aim with
+    | Option.Some(pose) => [Scene.group(List.range(8.0) |> List.map(part)) |> Scene.atPose(Camera3D.mapTrackedPose(camera, pose))]
+    | Option.None => [] in
+  Frame.createLit(camera, Scene.group([floor, crate(0.8, -2.5), crate(-0.9, -3.0), ..hand]), [
+    Light.ambient(Color.rgb(0.4, 0.4, 0.45)),
+    Light.directional(Vec3.make(-0.4, -1.0, -0.3), Color.rgb(1.0, 0.95, 0.9), 0.8)])
+"#;
 
 struct Quest {
     serial: String,
@@ -119,6 +141,8 @@ impl Quest {
         let rendered = || self.state().ok()?["rendered_frames"].as_u64();
         let first = until("the app answers", rendered);
         until("it renders", || rendered().filter(|n| *n > first));
+        // It starts in the boot scene.
+        self.load(GAME);
     }
 
     fn microphone_granted(&self) -> bool {
@@ -169,6 +193,13 @@ impl Quest {
             .extend(fields.as_object().unwrap().clone());
         let sample = json!({"type": "xr", "right": right}).to_string();
         let (status, body) = http(&self.debug, "POST", "/input", sample.as_bytes()).unwrap();
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    }
+
+    /// Starts `source` as the game.
+    fn load(&self, source: &str) {
+        let project = json!([["game.fun", source]]).to_string();
+        let (status, body) = http(&self.debug, "POST", "/load-project", project.as_bytes()).unwrap();
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     }
 
@@ -290,6 +321,11 @@ fn received_utterance(stub: &stub::Stub) -> (u64, Vec<i16>) {
     let utterance = *utterance;
     let parsed = Capsule::from_json(capsule).expect("a capsule");
     assert!(parsed.frame.is_some() && parsed.tts.is_some(), "{capsule}");
+    let spot = parsed.spot.expect("the floor it aims at");
+    // 1.3 m down at 35 degrees, from the hand `talk` holds out.
+    let off = [0.2, 0.0, -2.16].iter().zip(spot.position).map(|(want, got): (&f32, f32)| (want - got).abs());
+    assert!(off.fold(0.0, f32::max) < 0.05, "{capsule}");
+    assert!(spot.code.is_some_and(|c| c.within.as_deref() == Some("floor") && c.file == "game.fun"), "{capsule}");
     assert_eq!(clips.last(), Some(&Clip::End { utterance }));
     let mut pcm = Vec::new();
     for (seq, clip) in clips[1..clips.len() - 1].iter().enumerate() {
@@ -312,7 +348,9 @@ fn received_utterance(stub: &stub::Stub) -> (u64, Vec<i16>) {
 /// seconds); how long it was held.
 fn talk(quest: &Quest, name: &str, loud: bool) -> Duration {
     let held = Instant::now();
-    quest.hold(json!({"thumbstick_pressed": true}));
+    // Down at the floor, a little ahead.
+    let aim = json!({"position": [0.2, -0.3, -0.3], "orientation": [-0.3007, 0.0, 0.0, 0.9537]});
+    quest.hold(json!({"thumbstick_pressed": true, "aim": aim}));
     let listening = until("listening", || {
         let voice = quest.voice();
         assert_ne!(voice["stage"], "not_sent", "{voice}");

@@ -666,6 +666,7 @@ fn utterance(
     let capsule = Capsule {
         frame: Some(runtime.frame),
         pointing_at: Some("the stub".to_string()),
+        spot: Some(voice::Spot { position: [1.0, 0.5, 2.0], code: None }),
         asked,
         ..Capsule::default()
     };

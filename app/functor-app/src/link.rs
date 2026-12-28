@@ -1404,6 +1404,7 @@ impl Connection {
                 utterance,
                 text,
                 context: crate::voice::render(capsule),
+                pointed: crate::voice::pointed(capsule),
                 timing,
             });
         }

@@ -218,6 +218,36 @@ pub fn hold_ring_place() -> Matrix4<f32> {
     Matrix4::from_translation(cgmath::vec3(0.0, 0.0, -0.8))
 }
 
+/// The mark's ring and dots, as seen a metre away.
+const MARK_RADIUS: f32 = 0.022;
+const MARK_DOT: f32 = 0.006;
+const MARK_DOTS: usize = 16;
+
+/// The mark on the spot a spoken request is about: a dotted ring and its
+/// middle, on dark squares that show over a bright scene.
+pub fn aim_mark() -> Vec<Shape> {
+    let ring = (0..MARK_DOTS).map(|i| {
+        let angle = i as f32 / MARK_DOTS as f32 * std::f32::consts::TAU;
+        [MARK_RADIUS * angle.sin(), MARK_RADIUS * angle.cos()]
+    });
+    let dots: Vec<[f32; 2]> = ring.chain([[0.0, 0.0]]).collect();
+    let squares = |size: f32, [r, g, b]: [f32; 3], alpha: f32| {
+        dots.iter().map(move |[x, y]| Shape::Rect {
+            rect: [x - size / 2.0, y - size / 2.0, size, size],
+            color: [r, g, b, alpha],
+        })
+    };
+    squares(MARK_DOT * 1.6, [0.0; 3], 0.6).chain(squares(MARK_DOT, CYAN, 1.0)).collect()
+}
+
+/// Where [`aim_mark`] sits in head space to be on world `spot`, for a head
+/// that sees as `viewer`: the same size at any distance. `None` behind it.
+pub fn aim_place(viewer: &crate::Camera, spot: [f32; 3]) -> Option<Matrix4<f32>> {
+    let at = (viewer.view_matrix() * cgmath::Vector3::from(spot).extend(1.0)).truncate();
+    let distance = -at.z;
+    (distance > 0.05).then(|| Matrix4::from_translation(at) * Matrix4::from_scale(distance))
+}
+
 /// What the game samples while the overlay shows: poses, no presses.
 pub fn without_presses(xr: &mut XrInputSnapshot) {
     for hand in [&mut xr.left, &mut xr.right] {
@@ -1123,6 +1153,19 @@ impl LinkOverlayPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mark_sits_on_its_spot_at_one_size() {
+        let viewer = crate::Camera { eye: [0.0, 1.0, 0.0], target: [1.0, 1.0, 0.0], ..Default::default() };
+        // 4 m ahead (+X) and 1 m to the right (+Z).
+        for (spot, at) in [([4.0, 1.0, 1.0], [1.0, 0.0, -4.0]), ([40.0, 1.0, 10.0], [10.0, 0.0, -40.0])] {
+            let place = aim_place(&viewer, spot).unwrap();
+            let seen: [f32; 3] = place.w.truncate().into();
+            assert!(seen.iter().zip(at).all(|(a, b)| (a - b).abs() < 1e-4), "{seen:?}");
+            assert!((place.x.x / -at[2] - 1.0).abs() < 1e-4);
+        }
+        assert_eq!(aim_place(&viewer, [-4.0, 1.0, 0.0]), None);
+    }
 
     #[test]
     fn a_screen_card_sits_top_centre_within_the_width() {

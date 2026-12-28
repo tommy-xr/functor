@@ -830,19 +830,20 @@ const Row = memo(function Row({
   project: string;
 }) {
   switch (item.kind) {
-    case "user":
+    case "user": {
+      const pointed = item.points && (
+        <div className="spoken-from pointed" data-testid="pointed">
+          <Icon name="point" />
+          Pointing at
+          {item.points.map((p, i) => (
+            <Spot key={i} at={p} index={i} walk={walk} />
+          ))}
+        </div>
+      );
       if (!item.spoken) {
         return (
           <div className="msg msg-user">
-            {item.points && (
-              <div className="spoken-from pointed" data-testid="pointed">
-                <Icon name="point" />
-                Pointing at
-                {item.points.map((p, i) => (
-                  <Spot key={i} at={p} index={i} walk={walk} />
-                ))}
-              </div>
-            )}
+            {pointed}
             {item.text}
           </div>
         );
@@ -854,9 +855,11 @@ const Row = memo(function Row({
             <Icon name="mic" />
             Said in {item.spoken.headset}
           </div>
+          {pointed}
           {item.text}
         </div>
       );
+    }
     case "agent":
       return <AgentText text={item.text} partial={item.partial} />;
     case "tool":
