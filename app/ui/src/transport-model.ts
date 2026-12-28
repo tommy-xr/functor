@@ -101,7 +101,7 @@ export type KeyAction = { seek: number } | { past: number } | { step: true } | n
 
 /**
  * What a key on the playhead does: the web scrubber's seek, except forward
- * from the window's end. A pause freezes the window, so steps after it are
+ * from the window's end. Steps this page never showed (an agent's) can be
  * recorded past it: forward walks them (`past`, not clamped to the window),
  * and from the newest recorded frame steps the game.
  */

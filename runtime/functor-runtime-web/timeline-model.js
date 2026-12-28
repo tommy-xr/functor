@@ -121,8 +121,10 @@ export function reduceTimeline(state, action) {
       }
 
       if (runtime.paused) {
-        // Pause captures the viewport exactly once. Subsequent history/config /
-        // selection updates cannot resize it.
+        // Pause captures the viewport once: history, config and selection
+        // updates cannot resize it. Only stepping past its end extends it, so
+        // the new frames can be seen and dragged back to.
+        if (runtime.frame > viewport.hi) viewport = { lo: viewport.lo, hi: runtime.frame };
       } else if (continuity) {
         const span = Math.max(continuity.span, recorded.hi - recorded.lo);
         const hi = Math.max(continuity.anchorHi, recorded.hi);
@@ -248,8 +250,8 @@ export function unitToFrame(unit, viewport) {
 export function deriveTimelineView(state) {
   if (!state.runtime || !state.viewport || state.selectedFrame === null) return null;
 
-  // The logical frame may move beyond a deliberately frozen paused viewport
-  // after Step. Keep that truth in labels/ARIA and clamp only its coordinate.
+  // The logical frame may lie outside a frozen paused viewport. Keep that
+  // truth in labels/ARIA and clamp only its coordinate.
   const selectedFrame = Math.round(state.selectedFrame);
   const visibleSelectedFrame = clamp(selectedFrame, state.viewport.lo, state.viewport.hi);
   const previewFrames = state.preview.enabled

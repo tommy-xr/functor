@@ -7,10 +7,11 @@
 //      follows, so a reload opens what the page shows;
 //   4. a second share link opened in the same tab opens;
 //   5. a program that doesn't load says so, and runs once it is fixed;
-//   6. a sample's edits are there when it is picked again, until Reset;
-//   7. a click on a game that needs the mouse says how to give it, and on a
+//   6. Back leaves the sandbox, however many samples were opened in it;
+//   7. a sample's edits are there when it is picked again, until Reset;
+//   8. a click on a game that needs the mouse says how to give it, and on a
 //      phone a finger turns instead;
-//   8. a sample that leaves some models out opens with no warning about them.
+//   9. a sample that leaves some models out opens with no warning about them.
 //
 // Run manually (needs the web-runtime wasm bundle):
 //
@@ -378,7 +379,37 @@ const link = async (mark, page) => {
   await slow.close();
 }
 
-// --- 6. Edits outlast a look at another sample. -------------------------------
+// --- 6. Samples add no steps to the browser's history. ------------------------
+{
+  const page = await open("index.html");
+  await page.goto(`${BASE}/sandbox.html?example=counter#clients=2`);
+  /** Every pane's player is a new page, and the sample it plays runs. */
+  const fresh = async (id, act) => {
+    await page.evaluate(() => {
+      for (const frame of document.querySelectorAll("#player, .mp-pane iframe"))
+        if (frame.contentWindow) frame.contentWindow.old = true;
+    });
+    await act();
+    return (await comes(page, (id) =>
+      window.__sandbox.files().paths[0].includes(id) &&
+      [...document.querySelectorAll("#player, .mp-pane iframe")].every((frame) => !frame.contentWindow.old), id)) &&
+      (await live(page));
+  };
+  const panes = () => page.locator("#player, .mp-pane iframe").count();
+  check(await live(page), "a sample loads after another page");
+  check(await fresh("netpong", () => pick(page, "netpong")), "a second one does");
+  check((await panes()) === 3, "with two clients and a server", String(await panes()));
+  check(await fresh("netpong", () => page.click("#reset")), "Reset starts them again");
+  check((await panes()) === 3, "all three", String(await panes()));
+  check(await fresh("bounce", () => pick(page, "bounce")), "a third sample loads");
+  await page.goBack();
+  check(new URL(page.url()).pathname.replace("/index.html", "/") === "/", "Back returns to the first page", page.url());
+  await page.goForward();
+  check((await live(page)) && (await picked(page)) === "bounce", "and Forward to the last sample");
+  await page.close();
+}
+
+// --- 7. Edits outlast a look at another sample. -------------------------------
 {
   const page = await open("sandbox.html?example=counter");
   check(await live(page), "counter loads");
@@ -438,7 +469,7 @@ const link = async (mark, page) => {
   await page.close();
 }
 
-// --- 7. The mouse. ------------------------------------------------------------
+// --- 8. The mouse. ------------------------------------------------------------
 {
   const page = await open("sandbox.html?example=shooting-range");
   check(await live(page), "a game for the mouse loads");
@@ -481,7 +512,7 @@ const link = async (mark, page) => {
   await context.close();
 }
 
-// --- 8. Models left out. --------------------------------------------------------
+// --- 9. Models left out. --------------------------------------------------------
 {
   const page = await open("sandbox.html?example=night-terrain");
   check(await live(page), "Night forest loads");

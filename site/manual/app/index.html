@@ -86,11 +86,13 @@
         <section id="install">
           <h2>Build and open it</h2>
           <p>
-            You need the same tools as the <a href="../#get-started">CLI build</a> (Rust, Node 22,
+            You need the same tools as the <a href="../#from-source">CLI build</a> (Rust, Node 22.18,
             <code>wasm-pack</code>), plus an agent on your <code>PATH</code>: Claude Code (<code>claude</code>) or Codex
             (<code>codex</code>). From a checkout of the repository:
           </p>
-          <pre class="shell">npm run build                          # everything, the app built in
+          <pre class="shell">rustup target add wasm32-unknown-unknown
+npm ci                                 # once
+npm run build                          # everything, the app built in
 npm run app -- -d examples/primitives  # rebuild what changed, open it
 npm run package:app                    # Functor.app</pre>
           <p>
