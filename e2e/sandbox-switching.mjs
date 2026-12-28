@@ -397,17 +397,23 @@ const link = async (mark, page) => {
   check((await visit("bounce")) && (await visit("counter", original)), "for good");
 
   // Typed while the next sample is still on its way.
-  let go;
-  await page.route("**/examples/bounce.fun", async (route) => {
-    await new Promise((done) => (go = done));
-    await route.continue();
-  });
+  let route;
+  await page.route("**/examples/bounce.fun", (held) => (route = held));
   await pick(page, "bounce");
+  while (!route) await sleep(50);
   await type(page, "// late\n");
   const late = await source(page);
-  go();
-  await comes(page, () => window.__sandbox.files().paths[0].includes("bounce"));
-  check((await live(page)) && (await visit("counter", late)), "what was typed while another loaded is kept");
+  await route.continue();
+  await page.unroute("**/examples/bounce.fun");
+  check(late.startsWith("// late") && (await comes(page, () => window.__sandbox.files().paths[0].includes("bounce"))), "a slow sample opens");
+  check((await live(page)) && (await visit("counter", late)), "what was typed while it loaded is kept");
+
+  // A Reset that can't reach the site changes nothing.
+  await page.route("**/examples/counter.fun", (refused) => refused.fulfill({ status: 503 }));
+  await page.click("#reset");
+  check(await comes(page, () => window.__sandbox.status().state === "error"), "a Reset can fail");
+  await page.unroute("**/examples/counter.fun");
+  check((await visit("bounce")) && (await visit("counter", late)), "and leaves the edits");
   await page.close();
 }
 
@@ -447,9 +453,10 @@ const link = async (mark, page) => {
   check((await yaw()) === after, "a second finger doesn't", `${after} to ${await yaw()}`);
   // The page forgets its fingers when it loses the focus.
   await phone.evaluate(() => document.getElementById("player").contentWindow.dispatchEvent(new Event("blur")));
-  await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...at(0.51)[0], id: 0 }, two(0.8)[1]] });
+  for (const part of [0.6, 0.7, 0.8])
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...at(part)[0], id: 0 }, two(0.8)[1]] });
   await sleep(500);
-  check(Math.abs((await yaw()) - after) < 0.1, "nor does a finger from before a blur jump", `${after} to ${await yaw()}`);
+  check((await yaw()) === after, "nor does a finger from before a blur", `${after} to ${await yaw()}`);
   await context.close();
 }
 
@@ -459,6 +466,11 @@ const link = async (mark, page) => {
   check(await live(page), "Night forest loads");
   await sleep(1500);
   check((await page.locator(".share-banner-text").count()) === 0, "with no warning");
+  const advice = page.locator(".share-banner-text");
+  await page.click("#share");
+  check(await advice.filter({ hasText: "won't travel" }).waitFor({ timeout: 20000 }).then(() => true, () => false), "until it is shared");
+  await pick(page, "counter");
+  check(await comes(page, () => !document.querySelector(".share-banner-text")?.textContent), "and another sample drops it");
   await page.close();
 }
 

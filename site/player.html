@@ -619,13 +619,14 @@
           if (debugCameraOwnsInput()) return;
           const rect = canvas.getBoundingClientRect();
           for (const touch of e.changedTouches) {
-            const known = touchOrdinals.has(touch.identifier); // not after a blur
+            // A finger the page let go of (a blur) counts again once it is lifted.
+            if (phase !== 0 && !touchOrdinals.has(touch.identifier)) continue;
             const entry = touchEntry(touch.identifier);
             const x = touch.clientX - rect.left;
             const y = touch.clientY - rect.top;
             // The first finger's drag is the mouse of a game that captures it.
             // Doubled: a screen is narrower than the room a mouse has.
-            if (known && phase === 1 && entry.ordinal === 0 && gameOwnsCapturedMouse()) {
+            if (phase === 1 && entry.ordinal === 0 && gameOwnsCapturedMouse()) {
               ax += 2 * (x - entry.x);
               ay += 2 * (y - entry.y);
               functor_lang_mouse_move(Math.round(ax), Math.round(ay));

@@ -292,7 +292,10 @@ const saveMine = () => {
   }
   // Sharing leaves its link in the URL; a reload would open that older copy.
   sharing.abandon();
-  if (new URLSearchParams(window.location.hash.slice(1)).has("code")) writeLoadedUrl(MY_GAME);
+  if (new URLSearchParams(window.location.hash.slice(1)).has("code")) {
+    writeLoadedUrl(MY_GAME);
+    sharing.dropAdvice(); // it was about that link
+  }
 };
 
 // Another tab saved the game. Take its version, or the next edit here would
@@ -490,6 +493,8 @@ onDiagnostics((diags) => {
 /** The open example and its own text, and what the visitor made of the ones left. */
 let sample: { id: string; sources: string[] } | null = null;
 const keptEdits = new Map<string, ProjectFile[]>();
+/** The example being reset: its edits go, unless the fetch for it fails. */
+let resetting: string | null = null;
 
 /** Keep the open example's edits, for when it is picked again. */
 const keepEdits = () => {
@@ -498,7 +503,7 @@ const keepEdits = () => {
   const files = projectFiles();
   const same =
     files.length === sources.length && files.every((file, i) => file.source === sources[i]);
-  if (same) keptEdits.delete(id);
+  if (same || id === resetting) keptEdits.delete(id);
   else keptEdits.set(id, files.map((file) => ({ ...file })));
 };
 
@@ -533,6 +538,7 @@ const setDoc = (
   }
   fileHistory.forget(); // the other files hold nothing of the reader's now
   sample = null;
+  resetting = null;
   programmaticEdit = false;
   // …and drop the outgoing program's decorations: if the incoming source doesn't
   // analyze cleanly, the keep-stale lens rule would otherwise pin the old
@@ -812,6 +818,7 @@ const loadExample = async (id: string, reset = false): Promise<boolean> => {
   if (token !== loadToken) return false; // a newer load superseded this one
   const failed = responses.findIndex((response) => !response.ok);
   if (failed !== -1) {
+    resetting = null;
     dismissBootLoader(); // it would cover the error, and no player is coming
     setStatus(
       "error",
@@ -867,12 +874,8 @@ const loadRow = async (value: string, reset = false): Promise<boolean> => {
 // Load the picked row. The URL follows, so a reload opens the same thing: an
 // example drops any project the hash carried, which would otherwise outrank it.
 const selectExample = (value: string, reset = false) => {
-  if (reset) {
-    keptEdits.delete(value);
-    sample = null; // what is typed until it has reloaded goes too
-  } else {
-    keepEdits();
-  }
+  if (reset) resetting = value;
+  keepEdits();
   picker.set({ ...picker.getSnapshot(), selected: value });
   sharing.abandon();
   sharing.dropAdvice();
