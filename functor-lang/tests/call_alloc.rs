@@ -1,5 +1,6 @@
-//! A call costs the same in a big program as in a small one: it shares the
-//! session's globals. Measured with a counting allocator; one test per binary
+//! A call costs the same in a big program as in a small one, since it shares
+//! the session's globals, and less the second time, since the session keeps
+//! the builtins and constructors it looked up. Measured with a counting allocator; one test per binary
 //! keeps the count clean.
 
 use functor_lang::{NoHost, Session};
@@ -22,9 +23,9 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
-/// Bytes one `tick` allocates beside `defs` other functions.
-fn bytes_per_call(defs: usize) -> usize {
-    let mut src = "let tick = (m) => m\n".to_string();
+/// Bytes a first and a second `tick` allocate beside `defs` other functions.
+fn bytes_per_call(defs: usize) -> [usize; 2] {
+    let mut src = "let tick = (m) => Math.max(m, 0.0)\n".to_string();
     for i in 0..defs {
         src += &format!("let other{i} = (x) => x\n");
     }
@@ -32,13 +33,17 @@ fn bytes_per_call(defs: usize) -> usize {
     let Ok(session) = Session::load(&module, &mut NoHost) else {
         panic!("module should load");
     };
-    let args = vec![functor_lang::Value::Number(1.0)];
-    let before = BYTES.load(Ordering::Relaxed);
-    session.call("tick", args, &mut NoHost).unwrap();
-    BYTES.load(Ordering::Relaxed) - before
+    [(); 2].map(|()| {
+        let args = vec![functor_lang::Value::Number(1.0)];
+        let before = BYTES.load(Ordering::Relaxed);
+        session.call("tick", args, &mut NoHost).unwrap();
+        BYTES.load(Ordering::Relaxed) - before
+    })
 }
 
 #[test]
-fn a_call_costs_the_same_in_a_big_program() {
-    assert_eq!(bytes_per_call(2000), bytes_per_call(1));
+fn a_call_costs_the_same_in_a_big_program_and_less_again() {
+    let [first, second] = bytes_per_call(1);
+    assert_eq!(bytes_per_call(2000), [first, second]);
+    assert!(second < first, "{second} bytes after {first}");
 }

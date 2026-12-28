@@ -39,6 +39,7 @@ use crate::reuse::{HostInput, Planner, Records, ReuseStats};
 use crate::span::Span;
 use crate::value::{bounded_display, canonicalize_map_entries, Closure, Env, MapKey, Value};
 use crate::RunError;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::hash::BuildHasherDefault;
@@ -755,6 +756,8 @@ pub fn run_expects_budgeted(
 pub struct Session {
     globals: Rc<HashMap<String, Value>>,
     brand_ops: BrandOps,
+    /// [`Interp::constants`], kept from one call to the next.
+    constants: RefCell<Constants>,
     /// What [`Session::load_reusing`] learned, for the next reload to reuse;
     /// `None` from the other loaders.
     records: Option<Records>,
@@ -876,6 +879,7 @@ impl Session {
         match loaded {
             Ok(()) => Ok(Session {
                 brand_ops: interp.brand_ops.clone(),
+                constants: RefCell::default(),
                 globals: interp.globals,
                 records: None,
             }),
@@ -961,6 +965,7 @@ impl Session {
             Ok(()) => Ok((
                 Session {
                     brand_ops: interp.brand_ops.clone(),
+                    constants: RefCell::default(),
                     globals: interp.globals,
                     records: Some(planner.records),
                 },
@@ -1014,6 +1019,7 @@ impl Session {
         match adopt() {
             Ok(()) => Ok(Session {
                 brand_ops: interp.brand_ops.clone(),
+                constants: RefCell::default(),
                 globals: interp.globals,
                 records: Some(records),
             }),
@@ -1070,8 +1076,11 @@ impl Session {
             message: format!("no top-level `let {name}` in the module"),
             span: Span::new(0, 0),
         })?;
-        self.interp(host, stop)
-            .call(callee, args, Label::Text(name), Span::new(0, 0), None)
+        let mut interp = self.interp(host, stop);
+        interp.constants = self.constants.take();
+        let result = interp.call(callee, args, Label::Text(name), Span::new(0, 0), None);
+        self.constants.replace(interp.constants);
+        result
     }
 
     #[inline]
@@ -1302,9 +1311,11 @@ struct Interp<'h> {
     /// path and searches the builtin table and the host, and a constructor
     /// allocates its name — work a hot call site (`List.nth` per vertex)
     /// would repeat.
-    constants: HashMap<usize, Constant, BuildHasherDefault<AddressHasher>>,
+    constants: Constants,
     host: &'h mut dyn Host,
 }
+
+type Constants = HashMap<usize, Constant, BuildHasherDefault<AddressHasher>>;
 
 /// A cached node value with what it was resolved from, compared on each hit:
 /// a freed node's address can be reused by another.
