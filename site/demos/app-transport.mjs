@@ -37,8 +37,8 @@ import {
 } from "./lib/app.mjs";
 
 const { out, still } = outputs("app-transport");
-const WIDTH = 1280;
-const HEIGHT = 720;
+const WIDTH = 1120; // small, so the timeline reads on the page; under 1100 the app stacks
+const HEIGHT = 700;
 const FPS = 12;
 
 requireBuilt();
@@ -87,7 +87,7 @@ try {
   await runAndJump(page, view, debugUrl);
   if (!(await land(page, debugUrl))) throw new Error("the jump fell short");
   await sleep(900);
-  gif(await rec.stop(), out, { fps: FPS, clip, width: 960 });
+  gif(await rec.stop(), out, { fps: FPS, clip });
 } finally {
   await browser.close();
   await stopServer(server);

@@ -7,7 +7,7 @@
 // tool server as an agent's would.
 //
 // What it records, cropped to the canvas and the chat beside it: the
-// walkthrough card started: the changed line of game.fun marked in a pane
+// walkthrough card on its first step: the changed line of game.fun marked in a pane
 // beside the game → Next: the change's diff → Next:
 // back to the game → Keep change.
 //
@@ -19,11 +19,14 @@
 import { chromium } from "@playwright/test";
 import {
   ROOT,
+  checkFixBuilds,
   gif,
+  land,
   outputs,
   platformerCopy,
   record,
   requireBuilt,
+  runAndJump,
   saveStill,
   sleep,
   startApp,
@@ -34,25 +37,37 @@ import {
 
 const { out, still } = outputs("app-review");
 const WIDTH = 1600; // wide enough for the game, the code beside it and the conversation
-const HEIGHT = 900; // tall enough for the whole conversation under the agent card
+const HEIGHT = 1100; // tall enough for the walkthrough card and the review card under it
 const FPS = 8;
 
 requireBuilt();
+checkFixBuilds();
 const server = await startApp({ dir: platformerCopy("8.0"), fakeAgent: `${ROOT}site/demos/fixtures/jump-walkthrough.jsonl` });
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
   const app = watchState(page);
-  await startGame(page, app, server);
+  const { view, debugUrl } = await startGame(page, app, server);
+  // A jump into the gap, for the app to predict the path from.
+  await runAndJump(page, view, debugUrl);
+  if (await land(page, debugUrl)) throw new Error("the weakened jump cleared the gap");
   const chat = page.locator(".chat");
   const input = chat.getByLabel("Message the agent");
   await input.fill("The jump falls short. Make it clear the gap.");
   await input.press("Enter");
 
-  // The run ends. Started, its first step opens game.fun beside the game, line 22 marked.
+  // The run ends, and the app draws the path before and after its change.
+  await chat.getByTestId("task-status").filter({ hasText: "Ready for review" }).waitFor({ timeout: 30_000 });
+  const evidence = () => app.state.tasks[0].evidence?.state.kind;
+  for (let i = 0; evidence() !== "shown"; i++) {
+    if (i > 180) throw new Error(`no path before and after: ${evidence()}`);
+    await sleep(500);
+  }
+  // Started, the walkthrough's first step opens game.fun beside the game, line 22 marked.
   const card = chat.getByTestId("walkthrough");
-  await card.getByRole("button", { name: "Start" }).click({ timeout: 30_000 });
+  await card.getByRole("button", { name: "Start" }).click();
   await page.getByTestId("code-mark").waitFor();
+  await card.evaluate((el) => el.scrollIntoView({ block: "start" }));
   // From the canvas to the page's right edge, below the title bar.
   const canvas = await page.locator(".canvas").boundingBox();
   const [x, y] = [Math.round(canvas.x), Math.round(canvas.y)];

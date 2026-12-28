@@ -28,6 +28,7 @@
 import { chromium } from "@playwright/test";
 import {
   ROOT,
+  checkFixBuilds,
   dragBeforeRun,
   extrapolate,
   gif,
@@ -55,6 +56,7 @@ const FPS = 12;
 const ASK = "The jump falls short. Make it clear the gap.";
 
 requireBuilt();
+checkFixBuilds();
 const server = await startApp({ dir: platformerCopy("8.0"), fakeAgent: `${ROOT}site/demos/fixtures/jump.jsonl` });
 const browser = await chromium.launch();
 try {

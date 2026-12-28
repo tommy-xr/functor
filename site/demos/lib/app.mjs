@@ -75,6 +75,11 @@ export function platformerCopy(velocity) {
   return dir;
 }
 
+/** The recorded runs report that `functor build` passes on the fixed game: throws unless it does. */
+export function checkFixBuilds() {
+  execFileSync(FUNCTOR, ["-d", platformerCopy("16.0"), "build"], { stdio: ["ignore", "ignore", "inherit"] });
+}
+
 /** The session's frame, clock and model. */
 export async function gameState(debugUrl) {
   return (await fetch(`${debugUrl}/state`)).json();
