@@ -7,10 +7,12 @@ use std::pin::Pin;
 use std::process::Stdio;
 
 use anyhow::Context;
-use functor_app_core::AgentEvent;
+use functor_app_core::{AgentEvent, Scope};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
+
+use crate::cli::executable;
 
 pub mod claude;
 pub mod codex;
@@ -64,21 +66,10 @@ pub struct RunOpts<'a> {
     /// Deny merging PRs and pushing to main (see `claude::NO_MERGE`). Codex
     /// has no deny rules, so it ignores this.
     pub no_merge: bool,
-    pub setup: Setup,
-}
-
-/// How much of the user's own setup a run reads: instructions (CLAUDE.md,
-/// AGENTS.md), settings, skills, plugins, memory and MCP servers. Settings
-/// include permission rules and hooks, so a narrowed setup drops those too.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Setup {
-    /// The user's global setup and the project's.
-    #[default]
-    UserAndProject,
-    /// The project's only, without its MCP servers. Codex can't: the run fails.
-    Project,
-    /// Neither. Codex can't: the run fails.
-    Isolated,
+    /// How much of the user's own setup to read: instructions, settings,
+    /// skills, plugins, memory and MCP servers. Codex can't narrow it: such a
+    /// run fails.
+    pub scope: Scope,
 }
 
 pub trait Agent: Send + Sync {
@@ -113,18 +104,15 @@ pub async fn run_guarded(
     let _ = tx.send(failed).await;
 }
 
-/// Runs `bin`, sending the events `parse` reads from each line of its stdout,
+/// Runs `cmd` (named `name` in errors), sending the events `parse` reads from each line of its stdout,
 /// then a `Finished` from its exit status if there was none.
-async fn stream(
-    bin: &str,
-    args: Vec<String>,
-    env: &[(&str, &str)],
+pub async fn stream(
+    name: &str,
+    mut cmd: Command,
     opts: RunOpts<'_>,
     tx: mpsc::Sender<AgentEvent>,
     mut parse: impl FnMut(&str) -> Vec<AgentEvent>,
 ) -> anyhow::Result<()> {
-    let mut cmd = Command::new(bin);
-    cmd.args(args).envs(env.iter().copied());
     if let Some(mcp) = opts.mcp {
         cmd.env(MCP_TOKEN_ENV, &mcp.token);
     }
@@ -136,7 +124,7 @@ async fn stream(
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
-    let mut child = cmd.spawn().with_context(|| format!("spawning {bin}"))?;
+    let mut child = cmd.spawn().with_context(|| format!("spawning {name}"))?;
     // Declared after `child`, so it drops first, while the tree still hangs off it.
     let mut tree = Tree(child.id());
     let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
@@ -157,7 +145,7 @@ async fn stream(
         let status = status?;
         let ended = AgentEvent::Finished {
             ok: status.success(),
-            summary: Some(format!("{bin} exited: {status}")),
+            summary: Some(format!("{name} exited: {status}")),
         };
         let _ = tx.send(ended).await;
     }
@@ -228,15 +216,22 @@ pub fn check(p: &Permissions) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `bin` is on `PATH`.
+/// Whether `bin` can be run from `PATH`.
 pub fn which(bin: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|dir| dir.join(bin).is_file())
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(bin))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `events` without tool ids and usage detail.
+    pub(super) fn plain(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+        use AgentEvent::{ToolResultMeta, ToolUseMeta, UsageDetail};
+        let detail = |e: &AgentEvent| matches!(e, ToolUseMeta { .. } | ToolResultMeta { .. } | UsageDetail(_));
+        events.into_iter().filter(|e| !detail(e)).collect()
+    }
 
     /// Whether `pid` still runs (a zombie waiting to be reaped doesn't count).
     #[cfg(unix)]
@@ -276,13 +271,34 @@ mod tests {
         assert!(gone, "sleep {sleep} outlived its tree");
     }
 
+    /// Cancelling a run drops its future: what the agent started dies too.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_run_takes_its_processes_with_it() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let mut sh = Command::new("sh");
+        sh.args(["-c", "set -m; sleep 37 & echo $!; wait"]);
+        let said = |line: &str| vec![AgentEvent::Text { text: line.into() }];
+        let run = stream("sh", sh, RunOpts::default(), tx, said);
+        let sleep: u32 = tokio::select! {
+            _ = run => panic!("the run ended"),
+            Some(AgentEvent::Text { text }) = rx.recv() => text.parse().unwrap(),
+        };
+        let gone = (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            !alive(sleep)
+        });
+        assert!(gone, "sleep {sleep} outlived its run");
+    }
+
     /// The events `sh -c script` ends with, read as claude's.
     #[cfg(unix)]
     async fn streamed(script: &str) -> Vec<AgentEvent> {
         let (tx, mut rx) = mpsc::channel(64);
-        let args = vec!["-c".to_string(), script.to_string()];
+        let mut sh = Command::new("sh");
+        sh.args(["-c", script]);
         let mut parser = claude::Parser::default();
-        stream("sh", args, &[], RunOpts::default(), tx, |l| parser.line(l))
+        stream("sh", sh, RunOpts::default(), tx, |l| parser.line(l))
             .await
             .unwrap();
         std::iter::from_fn(|| rx.try_recv().ok()).collect()

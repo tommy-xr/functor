@@ -10,14 +10,13 @@ use std::time::Duration;
 
 use functor_app_core::tasks::mcp_listening_url;
 use functor_app_core::{AgentEvent, Event, Harness, ReviewEvent, ReviewSpec, RunEvent, RunSpec, Scope};
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::changes::Git;
-use crate::harness::{self, kill_tree, run_guarded, Agent, BoxFut, Mcp, Permissions, RunOpts, Setup};
+use crate::harness::{self, kill_tree, run_guarded, Agent, BoxFut, Mcp, Permissions, RunOpts};
 use crate::scenes::Input;
 
 /// The env var `functor mcp --http` reads its bearer token from.
@@ -107,11 +106,11 @@ fn functor_commands(repo: &Path) -> Vec<String> {
 }
 
 /// What a run may do unattended: folder-scoped on the repo root. Edits
-/// anywhere in the repo are accepted, the run's tool server is allowed and anything no rule allows is denied, never
-/// asked. Shell commands run sandboxed to the repo: claude's need an allow
+/// anywhere in the repo are accepted, the run's tool server is allowed, and
+/// anything no rule allows is denied, never asked. Shell commands run sandboxed to the repo: claude's need an allow
 /// rule (none here), codex runs any. At [`Scope::UserAndProject`] the run
 /// also loads the user's own agent settings, hooks and MCP servers, as in
-/// their terminal (D19), so their allow rules apply too ([`setup`]).
+/// their terminal (D19), so their allow rules apply too.
 /// With a `functor_repo`, that checkout is a second folder and
 /// [`functor_commands`] run.
 pub fn permissions(repo_root: &Path, functor_repo: Option<&Path>) -> Permissions {
@@ -121,21 +120,6 @@ pub fn permissions(repo_root: &Path, functor_repo: Option<&Path>) -> Permissions
     Permissions {
         folders,
         commands: functor_repo.map(functor_commands).unwrap_or_default(),
-    }
-}
-
-/// What a run at `scope` reads of the user's setup (D39). For Claude, both
-/// narrower levels leave out the user's instructions, skills, memory, MCP
-/// servers (and the project's `.mcp.json`), and the rules and hooks in their
-/// own settings; [`Scope::Project`] keeps the project's checked-in settings
-/// and `.claude/settings.local.json`. The app's [`permissions`] apply at
-/// every level. Codex refuses them, so the core never
-/// asks (`Scope::for_harness`).
-fn setup(scope: Scope) -> Setup {
-    match scope {
-        Scope::UserAndProject => Setup::UserAndProject,
-        Scope::Project => Setup::Project,
-        Scope::Isolated => Setup::Isolated,
     }
 }
 
@@ -617,7 +601,7 @@ async fn run(
         cwd: Some(&cwd),
         mcp: Some(&mcp),
         resume: spec.resume.as_deref(),
-        setup: setup(spec.scope),
+        scope: spec.scope,
         permissions: Some(&permissions),
         // With git allowed, pushing to main is denied.
         no_merge: functor_repo.is_some(),
@@ -789,7 +773,7 @@ async fn review(
         read_only: true,
         // Read-only runs read no settings or MCP servers already; this also
         // leaves out auto memory.
-        setup: Setup::Isolated,
+        scope: Scope::Isolated,
         ..RunOpts::default()
     };
     let prompt = review_prompt(spec.instructions.as_deref());
@@ -1013,7 +997,7 @@ impl Agent for FakeAgent {
         Box::pin(async move {
             let mut command = crate::this_app()?;
             // What a test checks reached the runner.
-            eprintln!("[fake agent] setup: {:?}", opts.setup);
+            eprintln!("[fake agent] setup: {:?}", opts.scope);
             if let Some(p) = opts.permissions {
                 eprintln!("[fake agent] folders: {:?}", p.folders);
             }
@@ -1021,39 +1005,16 @@ impl Agent for FakeAgent {
             if let Some(session) = opts.resume {
                 command.arg(format!("--replay-resume={session}"));
             }
-            if let Some(dir) = opts.cwd {
-                command.current_dir(dir);
-            }
             // Its scripted tool calls go to the run's real tool server, as an agent's do.
             if let Some(mcp) = opts.mcp {
                 command
                     .env(FAKE_MCP_URL_ENV, &mcp.url)
                     .env(FAKE_MCP_TOKEN_ENV, &mcp.token);
             }
-            let mut child = command
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .kill_on_drop(true)
-                .spawn()?;
-            let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
-            let mut finished = false;
-            while let Some(line) = lines.next_line().await? {
-                let event: AgentEvent = serde_json::from_str(&line)?;
-                finished |= matches!(event, AgentEvent::Finished { .. });
-                if tx.send(event).await.is_err() {
-                    return Ok(());
-                }
-            }
-            let status = child.wait().await?;
-            if !finished {
-                let summary = Some(format!("fake agent exited: {status}"));
-                let ok = status.success();
-                let _ = tx
-                    .send(AgentEvent::Finished { ok, summary })
-                    .await;
-            }
-            Ok(())
+            harness::stream("fake agent", command, opts, tx, |line| {
+                vec![serde_json::from_str(line).expect("an agent event")]
+            })
+            .await
         })
     }
 }

@@ -44,7 +44,8 @@ app/
   in-process: GLFW and the webview both need the macOS main thread.
 - **The agent** runs through `functor-app`'s `harness` module (the
   `mis-agent` crate named below, moved in 2026-12-27): `Agent::run(prompt,
-  RunOpts, tx)` streaming `AgentEvent`s. It is offered one loopback HTTP MCP server per run.
+  RunOpts, tx)` streaming `AgentEvent`s. It is offered one loopback HTTP
+  MCP server per run.
 - **The agent's game tools** are the existing `functor mcp` tools, served over
   HTTP as well as stdio (task 1.6) so they fit that one-server slot. The tool
   router lives in the `functor` binary, so the core runs `functor mcp --http`

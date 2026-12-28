@@ -1,11 +1,12 @@
 //! Codex CLI: `codex exec --json <prompt>`.
 
 use functor_app_core::tasks::{TokenUsage, UsageDetail};
-use functor_app_core::AgentEvent;
+use functor_app_core::{AgentEvent, Scope};
 use serde_json::Value;
+use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use super::{Agent, BoxFut, Permissions, RunOpts, Setup, MCP_SERVER, MCP_TOKEN_ENV};
+use super::{Agent, BoxFut, Permissions, RunOpts, MCP_SERVER, MCP_TOKEN_ENV};
 
 pub struct CodexAgent;
 
@@ -27,7 +28,8 @@ fn mcp_args(url: &str) -> Vec<String> {
 
 /// `-c` overrides for `p` (which passed `check`): the workspace-write sandbox
 /// (cwd plus `folders` writable, network on, as git push and package installs
-/// need it). `exec` refuses any MCP call but to the run's server.
+/// need it). `exec` refuses MCP calls no config approves: the run's server is
+/// approved in [`mcp_args`], and the user's config may approve others.
 fn permission_args(p: &Permissions) -> Vec<String> {
     let roots = toml::Value::Array(p.folders.iter().map(|f| f.clone().into()).collect());
     [
@@ -154,6 +156,31 @@ fn with_result_meta(result: AgentEvent, item: &Value) -> Vec<AgentEvent> {
     std::iter::once(result).chain(meta).collect()
 }
 
+/// [`parse_line`], with what a line alone doesn't say.
+struct Reader<'a> {
+    /// The model asked for: `thread.started` names none.
+    model: Option<&'a str>,
+    /// The last message, which is the run's summary: codex reports none.
+    last_text: Option<String>,
+}
+
+impl Reader<'_> {
+    fn line(&mut self, line: &str) -> Vec<AgentEvent> {
+        let mut events = parse_line(line);
+        for event in &mut events {
+            match event {
+                AgentEvent::Started { model, .. } => *model = self.model.map(String::from),
+                AgentEvent::Text { text } => self.last_text = Some(text.clone()),
+                AgentEvent::Finished { summary, .. } if summary.is_none() => {
+                    *summary = self.last_text.take()
+                }
+                _ => {}
+            }
+        }
+        events
+    }
+}
+
 impl CodexAgent {
     /// `codex`'s argv for one run: `exec [opts] -- <prompt>`, or `exec resume
     /// [opts] -- <session> <prompt>` to continue a session.
@@ -183,42 +210,25 @@ impl Agent for CodexAgent {
             // Nothing skips the user's AGENTS.md or skills (`--ignore-user-config`
             // skips only config.toml), so codex can't read less than all of it.
             anyhow::ensure!(
-                opts.setup == Setup::UserAndProject,
+                opts.scope == Scope::UserAndProject,
                 "codex can't run without the user's own instructions and skills ({:?} setup)",
-                opts.setup
+                opts.scope
             );
-            // Codex has no result payload; the last assistant message is the summary.
-            let mut last_text = None;
-            let parse = |line: &str| {
-                let mut events = parse_line(line);
-                for event in &mut events {
-                    match event {
-                        // `thread.started` names no model: report the one asked for.
-                        AgentEvent::Started { model, .. } => *model = opts.model.map(String::from),
-                        AgentEvent::Text { text } => last_text = Some(text.clone()),
-                        AgentEvent::Finished { summary, .. } if summary.is_none() => {
-                            *summary = last_text.take()
-                        }
-                        _ => {}
-                    }
-                }
-                events
+            let mut reader = Reader {
+                model: opts.model,
+                last_text: None,
             };
-            super::stream("codex", self.argv(prompt, &opts), &[], opts, tx, parse).await
+            let mut codex = Command::new("codex");
+            codex.args(self.argv(prompt, &opts));
+            super::stream("codex", codex, opts, tx, |line| reader.line(line)).await
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::plain;
     use super::*;
-
-    /// `events` without tool ids and usage detail.
-    fn plain(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
-        use AgentEvent::{ToolResultMeta, ToolUseMeta, UsageDetail};
-        let detail = |e: &AgentEvent| matches!(e, ToolUseMeta { .. } | ToolResultMeta { .. } | UsageDetail(_));
-        events.into_iter().filter(|e| !detail(e)).collect()
-    }
 
     #[test]
     fn parses_probe_output() {
@@ -357,12 +367,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_run_reports_the_model_asked_for_and_its_last_message_as_summary() {
+        let mut reader = Reader {
+            model: Some("gpt-5"),
+            last_text: None,
+        };
+        let fixture = include_str!("fixtures/codex-exit.jsonl");
+        let events: Vec<AgentEvent> = fixture.lines().flat_map(|l| reader.line(l)).collect();
+        let started = |e: &AgentEvent| matches!(e, AgentEvent::Started { model: Some(m), .. } if m == "gpt-5");
+        assert!(events.iter().any(started), "{events:?}");
+        let said = events.iter().rev().find_map(|e| match e {
+            AgentEvent::Text { text } => Some(text.clone()),
+            _ => None,
+        });
+        assert!(said.is_some());
+        assert_eq!(events.last(), Some(&AgentEvent::Finished { ok: true, summary: said }));
+    }
+
     #[tokio::test]
     async fn a_narrowed_setup_fails_before_codex_starts() {
         // Rather than reading more than asked.
         let (tx, mut rx) = mpsc::channel(4);
         let opts = RunOpts {
-            setup: Setup::Project,
+            scope: Scope::Project,
             ..Default::default()
         };
         super::super::run_guarded(&CodexAgent, "hi", opts, tx).await;

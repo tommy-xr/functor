@@ -3,11 +3,12 @@
 use std::collections::{HashMap, HashSet};
 
 use functor_app_core::tasks::{TokenUsage, UsageDetail, Usd};
-use functor_app_core::AgentEvent;
+use functor_app_core::{AgentEvent, Scope};
 use serde_json::Value;
+use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use super::{Agent, BoxFut, Mcp, Permissions, RunOpts, Setup, MCP_SERVER, MCP_TOKEN_ENV};
+use super::{Agent, BoxFut, Mcp, Permissions, RunOpts, MCP_SERVER, MCP_TOKEN_ENV};
 
 #[derive(Default)]
 pub struct ClaudeAgent {
@@ -366,7 +367,7 @@ impl ClaudeAgent {
         match o.permissions {
             Some(p) if o.read_only => a.extend(read_only_args(p)),
             p => {
-                a.extend(setup_args(o.setup));
+                a.extend(scope_args(o.scope));
                 a.extend(p.into_iter().flat_map(|p| permission_args(p, &mut allowed)));
             }
         }
@@ -392,19 +393,19 @@ impl ClaudeAgent {
 /// decide which CLAUDE.md files, skills, agents, commands and plugins load; MCP
 /// servers come from their own files, so only the run's `--mcp-config` stays. A
 /// read-only run already reads no setting sources or MCP servers.
-fn setup_args(s: Setup) -> Vec<String> {
+fn scope_args(s: Scope) -> Vec<String> {
     let sources = match s {
-        Setup::UserAndProject => return vec![],
-        Setup::Project => "--setting-sources=project,local",
-        Setup::Isolated => "--setting-sources=",
+        Scope::UserAndProject => return vec![],
+        Scope::Project => "--setting-sources=project,local",
+        Scope::Isolated => "--setting-sources=",
     };
     vec![sources.into(), "--strict-mcp-config".into()]
 }
 
 /// Env turning off claude's auto memory, kept under the user's home, for any
-/// narrowed `Setup` (the setting sources don't cover it).
-fn setup_env(s: Setup) -> Option<(&'static str, &'static str)> {
-    (s != Setup::UserAndProject).then_some(("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"))
+/// narrowed [`Scope`] (the setting sources don't cover it).
+fn scope_env(s: Scope) -> Option<(&'static str, &'static str)> {
+    (s != Scope::UserAndProject).then_some(("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"))
 }
 
 impl Agent for ClaudeAgent {
@@ -417,33 +418,27 @@ impl Agent for ClaudeAgent {
         Box::pin(async move {
             // Current models get no checklist tool unless asked; tasks off picks
             // `TodoWrite` over the TaskCreate/TaskUpdate set, which would show.
-            let mut env = vec![
-                ("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1"),
-                ("CLAUDE_CODE_ENABLE_TASKS", "0"),
-            ];
-            env.extend(setup_env(opts.setup));
+            let mut claude = Command::new("claude");
+            claude
+                .args(self.argv(prompt, &opts))
+                .env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")
+                .env("CLAUDE_CODE_ENABLE_TASKS", "0")
+                .envs(scope_env(opts.scope));
             let mut parser = Parser::default();
-            let args = self.argv(prompt, &opts);
-            super::stream("claude", args, &env, opts, tx, |line| parser.line(line)).await
+            super::stream("claude", claude, opts, tx, |line| parser.line(line)).await
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::plain;
     use super::*;
 
     /// Events for one line on its own, without usage.
     fn parse_line(line: &str) -> Vec<AgentEvent> {
         let mut hidden = HashSet::new();
         serde_json::from_str(line).map_or(vec![], |v| events(&v, &mut hidden))
-    }
-
-    /// `events` without tool ids and usage detail.
-    fn plain(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
-        use AgentEvent::{ToolResultMeta, ToolUseMeta, UsageDetail};
-        let detail = |e: &AgentEvent| matches!(e, ToolUseMeta { .. } | ToolResultMeta { .. } | UsageDetail(_));
-        events.into_iter().filter(|e| !detail(e)).collect()
     }
 
     /// A real `--include-partial-messages` run (haiku: a sentence, a Bash call, a
@@ -814,42 +809,42 @@ mod tests {
     }
 
     #[test]
-    fn setup_narrows_what_is_read_and_keeps_permissions_and_our_server() {
+    fn scope_narrows_what_is_read_and_keeps_permissions_and_our_server() {
         let mcp = mcp();
         let p = Permissions {
             folders: vec!["/u/game".into()],
             ..Default::default()
         };
-        let argv = |setup, read_only| {
+        let argv = |scope, read_only| {
             let o = RunOpts {
                 mcp: Some(&mcp),
                 permissions: Some(&p),
                 read_only,
-                setup,
+                scope,
                 ..Default::default()
             };
             ClaudeAgent::default().argv("hi", &o)
         };
-        let user = argv(Setup::UserAndProject, false);
+        let user = argv(Scope::UserAndProject, false);
         assert!(!user.iter().any(|a| a.starts_with("--setting-sources")));
         assert!(!user.contains(&"--strict-mcp-config".into()));
-        assert_eq!(setup_env(Setup::UserAndProject), None);
-        for (setup, sources) in [
-            (Setup::Project, "--setting-sources=project,local"),
-            (Setup::Isolated, "--setting-sources="),
+        assert_eq!(scope_env(Scope::UserAndProject), None);
+        for (scope, sources) in [
+            (Scope::Project, "--setting-sources=project,local"),
+            (Scope::Isolated, "--setting-sources="),
         ] {
-            let mut a = argv(setup, false);
+            let mut a = argv(scope, false);
             let i = a.iter().position(|x| x == sources).unwrap();
-            assert_eq!(a[i + 1], "--strict-mcp-config", "{setup:?}");
+            assert_eq!(a[i + 1], "--strict-mcp-config", "{scope:?}");
             // The rest is as the caller set it: our server, the folders' rules.
             a.drain(i..i + 2);
             assert_eq!(a, user);
             assert_eq!(
-                setup_env(setup),
+                scope_env(scope),
                 Some(("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"))
             );
             // Read-only already reads no setting sources: no second set of flags.
-            assert_eq!(argv(setup, true), argv(Setup::UserAndProject, true));
+            assert_eq!(argv(scope, true), argv(Scope::UserAndProject, true));
         }
     }
 }
