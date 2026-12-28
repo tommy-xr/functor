@@ -256,18 +256,20 @@ fn rig(harness: &mut Harness) {
             Light::ambient(0.2, 0.2, 0.2),
             Light::directional(0.3, -1.0, 0.5, 1.0, 1.0, 1.0, 1.0).cast_shadows(),
         ];
-        harness.render(&frame);
         gpu_counters().take_window();
-        (harness.render(&frame), gpu_counters().frame_skinned().draws)
+        harness.render(&frame);
+        let uploaded = gpu_counters().take_window().instance_upload_bytes;
+        (harness.render(&frame), gpu_counters().frame_skinned().draws, uploaded)
     };
-    let (empty, _) = draw(vec![]);
-    let (want, _) = draw(vec![loose]);
+    let (empty, ..) = draw(vec![]);
+    let (want, ..) = draw(vec![loose]);
     let differ = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 3)).count();
     let figure = differ(&want, &empty);
     assert!(figure > 1500, "the loose shapes drew {figure} pixels");
     let copies = Scene3D::instanced(node.clone(), vec![InstanceData::at([0.0; 3])]);
     for (path, scene) in [("plain", node), ("instanced", copies)] {
-        let (drawn, draws) = draw(vec![scene]);
+        let (drawn, draws, uploaded) = draw(vec![scene]);
+        assert_eq!(uploaded > 0, path == "instanced", "{path}: instanced path ran");
         let wrong = differ(&drawn, &want);
         assert!(wrong * 200 < figure, "{path}: {wrong} of {figure} pixels differ");
         // Four surfaces, in the picture and in the shadow.

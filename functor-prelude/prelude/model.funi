@@ -178,8 +178,8 @@ let fromScene : (Scene.t) => t
 /// most. A joint that only carries others has `scene: Scene.group([])`. The
 /// scenes take what `Model.fromScene` takes, except a `Model.static` group with
 /// `emissive`. Shapes look as they do in the scene, highlight included; a
-/// static model inside is lit like `Scene.lit`, so it gains the highlight and
-/// is black in a frame with no lights. A `Scene.litWorldTexture` is laid out at
+/// static model's lit groups are lit like `Scene.lit`, so they gain the highlight
+/// and are black in a frame with no lights. A `Scene.litWorldTexture` is laid out at
 /// rest and moves with its joint.
 ///
 /// ```
