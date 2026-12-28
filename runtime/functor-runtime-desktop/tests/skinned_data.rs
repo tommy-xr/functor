@@ -296,8 +296,9 @@ fn rig(harness: &mut Harness) {
     let figure = differ(&want, &empty);
     assert!(figure > 1000, "the ball drew {figure} pixels");
     for instanced in [false, true] {
-        let (drawn, ..) = draw(vec![stretch(textured_frame(&ball_rig, instanced).scene)]);
+        let (drawn, _, uploaded) = draw(vec![stretch(textured_frame(&ball_rig, instanced).scene)]);
         let wrong = differ(&drawn, &want);
+        assert_eq!(uploaded > 0, instanced, "instanced path ran");
         println!("test stretched_reflection (instanced {instanced}) ... {wrong} of {figure} pixels differ");
         assert_eq!(wrong, 0);
     }
