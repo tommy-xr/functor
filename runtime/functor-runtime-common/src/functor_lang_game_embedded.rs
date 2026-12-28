@@ -2528,6 +2528,37 @@ else Option.None\n"
         }
     }
 
+    /// With no failure pending, a replay re-checks a model input changed under
+    /// the new rule: passing it re-arms, failing it is the edit's doing.
+    #[test]
+    fn a_replay_rechecks_a_parked_model_with_no_failure_pending() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => if isDown then { n: 50.0 } else m\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (m) => m.n < 3.0\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        // Frame 3 (n = 3) breaks the first rule and passes the second; frame 2
+        // the other way round. Then a key breaks the model, or changes nothing.
+        for (rule, edited, seek, breaks, reported) in
+            [("n < 3.0", "n < 9.0", 2, true, 1), ("n < 9.0", "n > 9.0", 1, false, 0)]
+        {
+            let source = source.replace("n < 3.0", rule);
+            let mut game = embedded(&source);
+            for i in 1..=4 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+            }
+            game.seek_scene_to(seek).expect("seeks");
+            game.key_event(crate::Key::Space as i32, false); // changes nothing
+            let before = game.invariant_failures();
+            let status = game.reload_source(&source.replace(rule, edited)).expect("reloads");
+            assert!(status.contains("history recomputed"), "a counterfactual replay: {status}");
+            game.key_event(crate::Key::Space as i32, breaks);
+            game.tick(frame_time(0.08, 0.016));
+            assert_eq!(game.invariant_failures() - before, reported, "{rule} -> {edited}");
+        }
+    }
+
     /// A counterfactual replay moves the frame shown but keeps a model input
     /// changed while parked on it: no step made that difference, so it must
     /// not hold back the resumed step's failure.

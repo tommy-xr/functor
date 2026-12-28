@@ -2463,8 +2463,7 @@ impl FrameCtx<'_> {
     /// history, and the live model too unless Δ holds input it took since the
     /// frame shown.
     pub fn invariant_reloaded(&mut self, branched: bool, delta_dropped: bool, replayed: bool) {
-        let model_replaced = delta_dropped || (replayed && self.next.is_empty());
-        if model_replaced {
+        if delta_dropped || (replayed && self.next.is_empty()) {
             self.reporter.discard_invariant();
         }
         if branched {
@@ -2476,7 +2475,7 @@ impl FrameCtx<'_> {
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
         self.reporter.invariant_reloaded(has_invariant);
-        if model_replaced || (branched && !self.reporter.invariant_pending()) {
+        if (delta_dropped || branched || replayed) && !self.reporter.invariant_pending() {
             self.resync_invariant();
         }
     }
