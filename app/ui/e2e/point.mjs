@@ -206,13 +206,13 @@ let draw = (m, tts) =>
   }
 }
 
-/** The agent's character works where the message pointed, shows its edit, and leaves once it is kept. */
+/** The agent's character works where the message pointed, shows its edit, has its subagent's beside it, and leaves once the change is kept. */
 async function character(browser) {
   const server = await startServer(0, { dir: tempProject("examples/primitives"), gpu: true, fakeAgent: `${ROOT}app/ui/e2e/fixtures/pointed-edit.jsonl` });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   // Its violet shell and, near the pin, the pink of a removed line (a reload's
   // trail from the red light is pink too): how many pixels of each, and the
-  // shell's middle.
+  // shell's middle. `beside`: the violet of a subagent's, to the right of it.
   let [x, y] = [0, 0];
   const look = async () => {
     const shot = (await page.getByTestId("game-view").screenshot()).toString("base64");
@@ -221,7 +221,7 @@ async function character(browser) {
       const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
       context.drawImage(bitmap, 0, 0);
       const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
-      const seen = { shell: 0, removed: 0, x: 0, y: 0 };
+      const seen = { shell: 0, removed: 0, beside: 0, x: 0, y: 0 };
       for (let i = 0; i < data.length; i += 4) {
         const [r, g, b] = data.subarray(i, i + 3);
         if (r > 60 && r < 130 && g < 90 && b > 190) {
@@ -229,7 +229,9 @@ async function character(browser) {
           seen.x += (i / 4) % bitmap.width;
           seen.y += Math.floor(i / 4 / bitmap.width);
         }
-        const near = Math.hypot((i / 4) % bitmap.width - x, Math.floor(i / 4 / bitmap.width) - y) < 170;
+        const [right, down] = [(i / 4) % bitmap.width - x, Math.floor(i / 4 / bitmap.width) - y];
+        if (right > 60 && right < 130 && Math.abs(down) < 80 && b > r + 40 && b > g + 70 && r < 150) seen.beside++;
+        const near = Math.hypot(right, down) < 170;
         if (near && r > 170 && g < 80 && b > 90 && b < 200) seen.removed++;
       }
       return { ...seen, x: seen.x / seen.shell, y: seen.y / seen.shell };
@@ -247,6 +249,7 @@ async function character(browser) {
     const before = await look();
     expect(before.shell).toBe(0);
     expect(before.removed).toBeLessThan(10);
+    expect(before.beside).toBeLessThan(10);
     await page.getByLabel("Message the agent").press("Enter");
     await expect.poll(async () => (await look()).shell, { timeout: 60_000 }).toBeGreaterThan(80);
     // The edit is over in 50 ms; its lines stay, circling.
@@ -259,8 +262,15 @@ async function character(browser) {
     expect(Math.abs(at.x - x), "over the spot").toBeLessThan(40);
     expect(y - at.y, "above it").toBeGreaterThan(0);
     expect(y - at.y, "near it").toBeLessThan(120);
+    await expect.poll(async () => (await look()).beside, { timeout: 20_000 }).toBeGreaterThan(200);
+    await page.waitForTimeout(1500);
+    await shot(page, "point-subagent");
+    // The subagent is done before the agent is.
+    await expect.poll(async () => (await look()).beside, { timeout: 20_000 }).toBeLessThan(10);
     const bar = page.getByTestId("review-bar");
     const keep = bar.getByRole("button", { name: "Keep change" });
+    await expect(keep).toHaveCount(0);
+    expect((await look()).shell, "still at work").toBeGreaterThan(80);
     await expect(keep).toBeVisible({ timeout: 60_000 });
     expect((await look()).shell, "waits for the review").toBeGreaterThan(80);
     await keep.click();
