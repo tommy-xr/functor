@@ -354,11 +354,13 @@ async function gpu(browser) {
       await expect.poll(async () => (await now()).frame).toBe(frame + i + 1);
       if (i % 4 === 3) await still();
     }
+    await expect.poll(() => shown(bar)).toBe(frame + 12);
     await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "a step moves it" }).toBeGreaterThan(0.25);
 
     // Dragged back, then from the window's end (the last step) to where it
     // paused: that frame's picture again, with the steps after it kept.
     await dragTo(page, bar, 0.4);
+    await expect.poll(async () => (await now()).frame).toBeLessThan(frame);
     await expect.poll(async () => (await now()).frame === (await shown(bar))).toBe(true);
     await page.waitForTimeout(400);
     await still();
@@ -370,7 +372,7 @@ async function gpu(browser) {
     }
     expect((await now()).recorded.newest).toBe(frame + 12);
     // The picture follows the clock, later on a busy machine.
-    await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "the earlier picture" }).toBeLessThan(0.5);
+    await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "the earlier picture" }).toBeLessThan(0.25);
     await still();
 
     // Resumed, it moves on.
