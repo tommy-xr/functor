@@ -30,6 +30,10 @@ pub(crate) const REFLECTION_GLSL: &str = r#"
         }
 "#;
 
+/// Before a skinned vertex shader: interpolate unit normals, as the unskinned
+/// reflection does, so a stretched rig reflects like its loose shapes.
+pub(crate) const UNIT_NORMALS: &str = "#define UNIT_NORMALS\n";
+
 /// The [`REFLECTION_GLSL`] uniforms of one program.
 pub(crate) struct ReflectionUniforms {
     horizon: UniformLocation,
@@ -129,10 +133,15 @@ impl Material for ReflectionMaterial {
         unsafe {
             #[allow(static_mut_refs)]
             if SHADER_PROGRAMS[self.skinned as usize].is_none() {
+                let vertex_source = if self.skinned {
+                    format!("{UNIT_NORMALS}{}", super::skinned_material::VERTEX_SHADER_SOURCE)
+                } else {
+                    VERTEX_SHADER_SOURCE.to_string()
+                };
                 let vertex_shader = Shader::build(
                     ctx.gl,
                     ShaderType::Vertex,
-                    if self.skinned { super::skinned_material::VERTEX_SHADER_SOURCE } else { VERTEX_SHADER_SOURCE },
+                    &vertex_source,
                     ctx.shader_version,
                 );
                 let fragment_source = format!(

@@ -944,6 +944,36 @@ mod tests {
     }
 
     #[test]
+    fn layers_are_for_skinned_groups() {
+        let whole = |source: &ModelSource, layer, texture| GroupSource {
+            first: 0,
+            count: source.triangles.len() as u32,
+            texture,
+            unlit: true,
+            emissive: 0.0,
+            layer: Some(layer),
+        };
+        let with = |mut source: ModelSource, layer, texture| {
+            source.triangles = vec![[0, 1, 1]];
+            source.groups = vec![whole(&source, layer, texture)];
+            source.uvs = vec![[0.0; 2]; source.positions.len()];
+            let wire = serde_json::to_string(&source).unwrap();
+            ModelData::new(serde_json::from_str(&wire).unwrap()).map(|model| model.has_layers())
+        };
+        let texture = || Some(TextureDescription::File("wall.png".into()));
+        assert_eq!(with(source(), GroupLayer::Additive, texture()), Ok(true));
+        assert_eq!(with(source(), GroupLayer::Reflection(0.4), None), Ok(true));
+        for (source, layer, texture, says) in [
+            (static_source(), GroupLayer::Additive, None, "only a skinned model's may have a layer"),
+            (source(), GroupLayer::Reflection(0.4), texture(), "a reflection has no texture"),
+            (source(), GroupLayer::Reflection(1.5), None, "base must be from 0 to 1"),
+        ] {
+            let error = with(source, layer, texture).err().expect(says);
+            assert!(error.contains(says), "{error}");
+        }
+    }
+
+    #[test]
     fn static_models_have_no_rig_and_round_trip() {
         let data = ModelData::new(static_source()).unwrap();
         assert!(data.is_static());

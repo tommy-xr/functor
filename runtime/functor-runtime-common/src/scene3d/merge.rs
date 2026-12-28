@@ -464,14 +464,7 @@ mod tests {
     fn models_merge_under_their_own_colours() {
         let mesh = MeshData { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], triangles: vec![[0, 1, 2]] };
         let inner = merge(&lit([0.0, 1.0, 0.0], node(SceneObject::Geometry(Shape::Mesh { mesh: std::sync::Arc::new(mesh) })))).unwrap();
-        let model = Scene3D::model(crate::scene3d::ModelDescription {
-            handle: ModelHandle::Data(std::sync::Arc::new(crate::model::ModelData::new(inner.clone()).unwrap())),
-            overrides: Vec::new(),
-            animation: None,
-            while_pending: Vec::new(),
-            parts: Vec::new(),
-        });
-        assert_eq!(merge(&model).unwrap(), inner);
+        assert_eq!(merge(&model(inner.clone())).unwrap(), inner);
     }
 
     fn model(source: ModelSource) -> Scene3D {

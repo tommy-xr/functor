@@ -286,6 +286,21 @@ fn rig(harness: &mut Harness) {
         assert_eq!(draws, 11, "{path}: draws");
         println!("test rig_draws_as_its_shapes ({path}) ... ok ({wrong} of {figure} pixels differ)");
     }
+
+    // Stretched unevenly from outside, a reflection still matches.
+    let ball = || paint(shine(1.0, 1.0, 1.0, Some(0.3)), Scene3D::sphere());
+    let ball_rig = functor_runtime_common::rig(&[joint("ball", None, [0.0; 3], ball())]);
+    let ball_rig = Arc::new(ModelData::new(ball_rig.expect("a rig")).expect("valid model"));
+    let stretch = |scene| group(vec![scene], at(cgmath::vec3(0.0, 1.2, 0.0)) * cgmath::Matrix4::from_nonuniform_scale(2.5, 0.6, 1.0));
+    let (want, ..) = draw(vec![stretch(ball())]);
+    let figure = differ(&want, &empty);
+    assert!(figure > 1000, "the ball drew {figure} pixels");
+    for instanced in [false, true] {
+        let (drawn, ..) = draw(vec![stretch(textured_frame(&ball_rig, instanced).scene)]);
+        let wrong = differ(&drawn, &want);
+        println!("test stretched_reflection (instanced {instanced}) ... {wrong} of {figure} pixels differ");
+        assert_eq!(wrong, 0);
+    }
 }
 
 /// Pixel `(x, y)` of a read-back frame (row 0 at the bottom).

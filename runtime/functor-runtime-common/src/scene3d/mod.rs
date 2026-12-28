@@ -4116,8 +4116,8 @@ impl Scene3D {
                             &[],
                         );
                     } else {
-                        // The depth material samples no albedo.
-                        if !depth_pass {
+                        // The depth and reflection materials sample no albedo.
+                        if !depth_pass && !matches!(mesh.layer, Some(GroupLayer::Reflection(_))) {
                             bind_model_base_color(
                                 mesh,
                                 render_context,

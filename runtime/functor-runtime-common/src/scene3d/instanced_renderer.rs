@@ -307,6 +307,9 @@ const SKINNED_VERTEX_SHADER_SOURCE: &str = r#"
             vec3 safeScale = mix(instanceScale, vec3(1.0),
                 vec3(lessThan(abs(instanceScale), vec3(1e-8))));
             worldNormal = normalMatrix * rotate(instanceRotation, ln / safeScale);
+#ifdef UNIT_NORMALS
+            worldNormal = normalize(worldNormal);
+#endif
             vec3 lt = mat3(local) * (mat3(skin) * inTangent.xyz);
             worldTangent = mat3(world) * rotate(instanceRotation, lt * instanceScale);
             gl_Position = projection * view * wp;
@@ -472,7 +475,8 @@ struct ReflectionProgram {
 impl ReflectionProgram {
     fn new(gl: &glow::Context, shader_version: &str, skinned: bool) -> Self {
         let vertex = if skinned {
-            format!("{}\n{}\n{}", instance_transform_glsl(6), SKINNING_GLSL, SKINNED_VERTEX_SHADER_SOURCE)
+            let unit_normals = crate::material::reflection_material::UNIT_NORMALS;
+            format!("{unit_normals}{}\n{}\n{}", instance_transform_glsl(6), SKINNING_GLSL, SKINNED_VERTEX_SHADER_SOURCE)
         } else {
             format!("{}\n{}", instance_transform_glsl(4), VERTEX_SHADER_SOURCE)
         };

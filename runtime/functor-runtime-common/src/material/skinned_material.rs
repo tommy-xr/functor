@@ -54,6 +54,9 @@ pub(super) const VERTEX_SHADER_SOURCE: &str = r#"
 
             texCoord = inTex;
             worldNormal = normalMatrix * mat3(skinMatrix) * inNormal;
+#ifdef UNIT_NORMALS
+            worldNormal = normalize(worldNormal);
+#endif
 
             // Apply the skinning transformation
             vec4 skinnedPos = skinMatrix * vec4(inPos, 1.0);

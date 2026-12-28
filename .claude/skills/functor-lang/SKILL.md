@@ -1536,7 +1536,7 @@ file is an error naming it.
 joints: one skinned model, a draw per texture (lit and unlit apart), posed by
 `Scene.animate`, lit like `Scene.lit` (highlight included). A `Model.static` group
 with `emissive` is an error; `Scene.additive`/`additiveTexture`/`reflection` around
-bare shapes are kept (one more draw per kind). `scene`
+bare shapes are kept: one more draw per additive texture and per reflection `base`. `scene`
 is in the joint's own space, whose origin rests at `at` in its parent's; parents
 come first. Use it for a character built from primitives.
 `Model.static(data)` is the static counterpart for world geometry: the same
