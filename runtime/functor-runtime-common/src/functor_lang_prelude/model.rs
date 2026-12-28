@@ -262,6 +262,7 @@ pub(super) fn static_source(value: &Value, span: Span) -> Result<ModelSource, Ru
                 texture: texture_option(get("texture")?, &format!("{what}.texture"), span)?,
                 unlit,
                 emissive: emissive as f32,
+                layer: None,
             })
         })
         .collect::<Result<_, RunError>>()?;

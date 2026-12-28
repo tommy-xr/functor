@@ -21,11 +21,11 @@ use crate::{
     geometry::{self, Geometry},
     material::{
         BasicMaterial, DepthMaterial, LitMaterial, Material, NormalDebugMaterial, SkinnedDepthMaterial,
-        SkinnedMaterial, SkinnedNormalDebugMaterial, SkinnedTangentDebugMaterial,
+        ReflectionMaterial, SkinnedMaterial, SkinnedNormalDebugMaterial, SkinnedTangentDebugMaterial,
         TangentDebugMaterial,
     },
     math::Angle,
-    model::Model,
+    model::{GroupLayer, Model},
     render_target::{
         warn_line, PassStamp, RenderTargetBuffers, RenderTargetDescriptor, RetainedPass,
         RETAINED_MAX_WAIT,
@@ -538,6 +538,17 @@ fn bind_model_base_color(
     }
 }
 
+/// Whether a rig has parts for the additive blend pass.
+fn has_layers(description: &ModelDescription) -> bool {
+    matches!(&description.handle, ModelHandle::Data(data) if data.has_layers())
+}
+
+/// Whether `mesh` draws now: a layer in the additive blend pass, the rest in
+/// the others. Inside a blend material the whole model takes its pass.
+fn draws_layer(ctx: &RenderContext, mesh: &crate::model::ModelMesh) -> bool {
+    ctx.blend_inside.get() || mesh.layer.is_some() == ctx.blend_stage.is_some()
+}
+
 /// Draw a static data model: one draw per group with its base texture (and
 /// the model's lightmap, its texture replaced by `lightmap_texture` if set),
 /// or one draw of every triangle under a pass/debug `override_material`.
@@ -585,6 +596,7 @@ fn draw_static_model(
         texture: None,
         unlit: false,
         emissive: 0.0,
+        layer: None,
     }];
     let groups = if source.groups.is_empty() {
         &whole[..]
@@ -3600,10 +3612,8 @@ impl Scene3D {
             | SceneObject::Facing(items) => items.iter().any(|i| i.has_blend(mode)),
             SceneObject::Instanced { template, .. } => template.has_blend(mode),
             // Under `Scene.opacity` a blend material draws nothing.
-            SceneObject::Opacity(..)
-            | SceneObject::Geometry(_)
-            | SceneObject::Model(_)
-            | SceneObject::Terrain(_) => false,
+            SceneObject::Opacity(..) | SceneObject::Geometry(_) | SceneObject::Terrain(_) => false,
+            SceneObject::Model(description) => mode == BlendMode::Additive && has_layers(description),
             SceneObject::Shared(_) => unreachable!("resolved"),
         }
     }
@@ -3918,15 +3928,14 @@ impl Scene3D {
         {
             return;
         }
-        // A blend pass draws leaves only inside the blend material it draws.
-        if render_context.blend_stage.is_some()
-            && !render_context.blend_inside.get()
-            && matches!(
-                self.obj.resolved(),
-                SceneObject::Geometry(_) | SceneObject::Model(_) | SceneObject::Terrain(_)
-            )
-        {
-            return;
+        // A blend pass draws leaves only inside the blend material it draws,
+        // and a rig's layers.
+        if let Some(stage) = render_context.blend_stage.filter(|_| !render_context.blend_inside.get()) {
+            match self.obj.resolved() {
+                SceneObject::Geometry(_) | SceneObject::Terrain(_) => return,
+                SceneObject::Model(description) if stage != BlendMode::Additive || !has_layers(description) => return,
+                _ => {}
+            }
         }
 
         match self.obj.resolved() {
@@ -3958,6 +3967,10 @@ impl Scene3D {
                 if scene_context.portal_hidden.get() {
                     scene_context.keep_model_texture(render_context.gl, &model_description.handle);
                     return;
+                }
+
+                if let Some(queue) = queue.filter(|_| has_layers(model_description)) {
+                    queue.push(self, world_matrix, BlendMode::Additive, scene_context);
                 }
 
                 let matrix = world_matrix * self.xform;
@@ -4037,7 +4050,7 @@ impl Scene3D {
                 for mesh in hydrated_model
                     .meshes
                     .iter()
-                    .filter(|mesh| draws_mesh(model_description, selected, mesh))
+                    .filter(|mesh| draws_mesh(model_description, selected, mesh) && draws_layer(render_context, mesh))
                 {
                     // Go through selectors, and adjust
                     // let override_material_description = Some(MaterialDescription::Texture(
@@ -4103,8 +4116,8 @@ impl Scene3D {
                             &[],
                         );
                     } else {
-                        // The depth material samples no albedo.
-                        if !depth_pass {
+                        // The depth and reflection materials sample no albedo.
+                        if !depth_pass && !matches!(mesh.layer, Some(GroupLayer::Reflection(_))) {
                             bind_model_base_color(
                                 mesh,
                                 render_context,
@@ -4113,10 +4126,17 @@ impl Scene3D {
                         }
                         // The depth and diagnostic materials draw unlit
                         // meshes like the rest.
-                        let material: &dyn Material = if mesh.unlit && !depth_pass && !debug_override {
-                            &SkinnedMaterial::UNLIT
-                        } else {
-                            model_material.as_ref()
+                        let reflection;
+                        let material: &dyn Material = match mesh.layer {
+                            _ if depth_pass || debug_override => model_material.as_ref(),
+                            Some(GroupLayer::Reflection(base)) => {
+                                let mut material = ReflectionMaterial::skinned(base);
+                                material.initialize(render_context);
+                                reflection = material;
+                                &reflection
+                            }
+                            _ if mesh.unlit => &SkinnedMaterial::UNLIT,
+                            _ => model_material.as_ref(),
                         };
                         material.draw_opaque(
                             &render_context,
@@ -4473,6 +4493,9 @@ impl Scene3D {
                             {
                                 render_context.blend_inside.get() || hardware_blend == Some(stage)
                             }
+                            Some(instancing::RecognizedTemplate::Model(model)) if has_layers(model.description) => {
+                                render_context.blend_inside.get() || stage == BlendMode::Additive
+                            }
                             Some(_) => render_context.blend_inside.get(),
                             None => true,
                         };
@@ -4484,6 +4507,9 @@ impl Scene3D {
                         if let Some(queue) = queue {
                             for mode in BLEND_MODES {
                                 let has = match &recognized {
+                                    Some(instancing::RecognizedTemplate::Model(model)) => {
+                                        mode == BlendMode::Additive && has_layers(model.description)
+                                    }
                                     Some(_) => hardware_blend == Some(mode),
                                     None => template.has_blend(mode),
                                 };
@@ -4639,7 +4665,7 @@ impl Scene3D {
                             return;
                         }
                         let draws = |mesh: &crate::model::ModelMesh| {
-                            draws_mesh(recognized.description, selected, mesh)
+                            draws_mesh(recognized.description, selected, mesh) && draws_layer(render_context, mesh)
                         };
                         if is_skinned {
                             renderer.draw_skinned_model(
