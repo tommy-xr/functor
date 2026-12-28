@@ -31,6 +31,7 @@ import {
   checkFixBuilds,
   dragBeforeRun,
   extrapolate,
+  fallShort,
   gif,
   land,
   outputs,
@@ -56,8 +57,9 @@ const FPS = 12;
 const ASK = "The jump falls short. Make it clear the gap.";
 
 requireBuilt();
-checkFixBuilds();
-const server = await startApp({ dir: platformerCopy("8.0"), fakeAgent: `${ROOT}site/demos/fixtures/jump.jsonl` });
+const fakeAgent = `${ROOT}site/demos/fixtures/jump.jsonl`;
+checkFixBuilds(fakeAgent);
+const server = await startApp({ dir: platformerCopy("8.0"), fakeAgent });
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
@@ -69,12 +71,7 @@ try {
   await sleep(700);
 
   // The problem: the jump falls into the gap.
-  await runAndJump(page, view, debugUrl);
-  // Right stays held past where a full jump would land: the path replays the
-  // recorded keys, and an earlier release would stop the new arc mid-air.
-  await untilState(debugUrl, (s) => s.model.grounded, "the fall");
-  await sleep(1300);
-  if (await land(page, debugUrl)) throw new Error("the weakened jump cleared the gap");
+  await fallShort(page, view, debugUrl);
   await sleep(700);
 
   // Back to before the run, paused, and the predicted path: into the gap.

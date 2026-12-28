@@ -20,13 +20,12 @@ import { chromium } from "@playwright/test";
 import {
   ROOT,
   checkFixBuilds,
+  fallShort,
   gif,
-  land,
   outputs,
   platformerCopy,
   record,
   requireBuilt,
-  runAndJump,
   saveStill,
   sleep,
   startApp,
@@ -41,16 +40,16 @@ const HEIGHT = 1100; // tall enough for the walkthrough card and the review card
 const FPS = 8;
 
 requireBuilt();
-checkFixBuilds();
-const server = await startApp({ dir: platformerCopy("8.0"), fakeAgent: `${ROOT}site/demos/fixtures/jump-walkthrough.jsonl` });
+const fakeAgent = `${ROOT}site/demos/fixtures/jump-walkthrough.jsonl`;
+checkFixBuilds(fakeAgent);
+const server = await startApp({ dir: platformerCopy("8.0"), fakeAgent });
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
   const app = watchState(page);
   const { view, debugUrl } = await startGame(page, app, server);
   // A jump into the gap, for the app to predict the path from.
-  await runAndJump(page, view, debugUrl);
-  if (await land(page, debugUrl)) throw new Error("the weakened jump cleared the gap");
+  await fallShort(page, view, debugUrl);
   const chat = page.locator(".chat");
   const input = chat.getByLabel("Message the agent");
   await input.fill("The jump falls short. Make it clear the gap.");

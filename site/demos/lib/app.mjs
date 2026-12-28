@@ -75,9 +75,18 @@ export function platformerCopy(velocity) {
   return dir;
 }
 
-/** The recorded runs report that `functor build` passes on the fixed game: throws unless it does. */
-export function checkFixBuilds() {
-  execFileSync(FUNCTOR, ["-d", platformerCopy("16.0"), "build"], { stdio: ["ignore", "ignore", "inherit"] });
+/** `fakeAgent`'s run reports that `functor build` passes: makes its edits on the weakened game, and throws unless it does. */
+export function checkFixBuilds(fakeAgent) {
+  const dir = platformerCopy("8.0");
+  const edits = readFileSync(fakeAgent, "utf8").trim().split("\n").flatMap((line) => JSON.parse(line).edit ?? []);
+  if (!edits.length) throw new Error(`${fakeAgent} edits nothing`);
+  for (const { path, old, new: text } of edits) {
+    const file = join(dir, path);
+    const code = readFileSync(file, "utf8");
+    if (!code.includes(old)) throw new Error(`${path} has no "${old}"`);
+    writeFileSync(file, code.replace(old, () => text));
+  }
+  execFileSync(FUNCTOR, ["-d", dir, "build"], { stdio: ["ignore", "ignore", "inherit"] });
 }
 
 /** The session's frame, clock and model. */
@@ -155,6 +164,18 @@ export async function land(page, debugUrl) {
   await page.keyboard.press("ArrowRight");
   await release(page);
   return model.x > 3;
+}
+
+/**
+ * The weakened jump, into the gap. Right stays held past where a full jump
+ * would land: the predicted paths replay the recorded keys, and an earlier
+ * release would stop the new arc mid-air.
+ */
+export async function fallShort(page, view, debugUrl) {
+  await runAndJump(page, view, debugUrl);
+  await untilState(debugUrl, (s) => s.model.grounded, "the fall");
+  await sleep(1300);
+  if (await land(page, debugUrl)) throw new Error("the weakened jump cleared the gap");
 }
 
 /** Drags the transport's playhead to `unit` (0–1) of its rail, slowly enough to follow. */
