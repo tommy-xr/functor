@@ -121,12 +121,16 @@ pub enum Tracing {
     On,
     /// Calls go to [`Host::enter_call`] instead of a trace.
     Host,
+    /// Calls are timed ([`crate::profile`]) instead of traced.
+    Profile,
 }
 
 impl Tracing {
     fn for_host(host: &dyn Host) -> Tracing {
         if host.traces_calls() {
             Tracing::Host
+        } else if crate::profile::armed() {
+            Tracing::Profile
         } else {
             Tracing::Off
         }
@@ -2937,6 +2941,9 @@ definition (a top-level initializer may only use globals defined above it)",
         if self.tracing == Tracing::Host {
             return self.host_enter(value, callee, args, site);
         }
+        if self.tracing == Tracing::Profile {
+            return crate::profile::enter(value);
+        }
         if self.trace.len() >= MAX_TRACE_EVENTS {
             if !matches!(self.trace.last(), Some(TraceEvent::Truncated)) {
                 self.trace.push(TraceEvent::Truncated);
@@ -2959,6 +2966,9 @@ definition (a top-level initializer may only use globals defined above it)",
                 self.host.exit_call();
             }
             return;
+        }
+        if self.tracing == Tracing::Profile {
+            return crate::profile::exit(callee);
         }
         let Ok(result) = result else { return };
         if self.trace.len() >= MAX_TRACE_EVENTS {

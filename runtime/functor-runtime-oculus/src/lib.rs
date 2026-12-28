@@ -1301,6 +1301,9 @@ fn service_debug_request(
         DebugRequest::Spikes(response) => {
             let _ = response.send(debug.telemetry.spikes());
         }
+        DebugRequest::Profile(command, until, resp) => {
+            sim.post(move |g| functor_runtime_common::function_profile::start(g, command, until, resp));
+        }
         DebugRequest::InputLog(from, response) => {
             sim.post(move |g| {
                 let _ = response.send(functor_runtime_common::protocol::input_log(g, from));
@@ -2599,6 +2602,7 @@ pub fn android_main(app: AndroidApp) {
             FrameRequest {
                 time: frame_time,
                 alpha,
+                paused: clock.is_paused(),
                 ui: false,
                 webview: false,
                 audio_scene: false,

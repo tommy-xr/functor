@@ -17,6 +17,7 @@ use crate::debug_protocol::{
     RewindCommand, RuntimeState, TimeRequest,
 };
 use crate::frame_stream;
+use crate::function_profile::{self, ProfileCommand};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -389,6 +390,55 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 return runtime_gone(&mut stream, cors_origin);
             }
             respond_report(&mut stream, cors_origin, recv(resp_rx));
+        }
+        // Answered only once its frames have run, so it waits on its own thread
+        // and the accept loop stays free for `/input`, `/state` and the rest.
+        ("POST", "/profile") => {
+            let command = parse_json::<ProfileCommand>(&mut reader, content_length)
+                .and_then(ProfileCommand::check);
+            let command = match command {
+                Ok(command) => command,
+                Err(error) => {
+                    let message = format!("bad profile json: {error}");
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &message);
+                    return Some(());
+                }
+            };
+            let (resp_tx, resp_rx) = mpsc::channel();
+            let until = Instant::now() + function_profile::DEADLINE;
+            if tx.send(DebugRequest::Profile(command, until, resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            let cors_origin = cors_origin.map(str::to_string);
+            let _ = std::thread::Builder::new()
+                .name("functor-debug-profile".to_string())
+                .spawn(move || {
+                    let cors_origin = cors_origin.as_deref();
+                    match resp_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                        Ok(Ok(profile)) => respond_report(&mut stream, cors_origin, Ok(profile)),
+                        Ok(Err(message)) => {
+                            respond_text(&mut stream, cors_origin, 409, "Conflict", &message)
+                        }
+                        Err(_) if Instant::now() >= until => respond_text(
+                            &mut stream,
+                            cors_origin,
+                            503,
+                            "Service Unavailable",
+                            &format!(
+                                "the game didn't run {} frames in {} s: ask for fewer, or wake it if it sleeps",
+                                command.frames,
+                                function_profile::DEADLINE.as_secs()
+                            ),
+                        ),
+                        Err(_) => respond_text(
+                            &mut stream,
+                            cors_origin,
+                            409,
+                            "Conflict",
+                            "another profile was started before this one finished",
+                        ),
+                    }
+                });
         }
         ("GET", "/project") => {
             let (resp_tx, resp_rx) = mpsc::channel();
@@ -1611,6 +1661,36 @@ mod tests {
 
         assert_eq!(query_number::<usize>("", "last"), Ok(None));
         assert!(query_number::<usize>("last=many", "last").is_err());
+    }
+
+    #[test]
+    fn a_profile_waits_without_holding_up_the_server() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let ask = |body: &str| {
+            let request = format!("POST /profile HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            let client = connect(&listener, request);
+            // Back before the answer is sent, free for the next connection.
+            handle(listener.accept().unwrap().0, &tx).unwrap();
+            client
+        };
+        let asked = || match rx.try_recv() {
+            Ok(DebugRequest::Profile(command, _, respond)) => (command.frames, respond),
+            _ => panic!("expected a profile request"),
+        };
+        assert!(ask(r#"{"frames": 0}"#).join().unwrap().starts_with("HTTP/1.1 400"));
+
+        let client = ask("{}");
+        let (frames, respond) = asked();
+        assert_eq!(frames, function_profile::DEFAULT_FRAMES);
+        respond.send(Ok(function_profile::FunctionProfile { frames, functions: vec![] })).unwrap();
+        let answer = client.join().unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with(r#"{"frames":120,"functions":[]}"#), "{answer}");
+
+        // Replaced by another, its sender is dropped.
+        let client = ask(r#"{"frames": 5}"#);
+        drop(asked());
+        assert!(client.join().unwrap().starts_with("HTTP/1.1 409"));
     }
 
     /// `GET /mirror` answered with `snapshot`: the raw response.

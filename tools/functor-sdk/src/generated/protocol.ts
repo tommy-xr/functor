@@ -280,6 +280,37 @@ export type FramesReport = { stats: FrameStats,
  */
 frames: Array<FrameRecord>, };
 
+export type FunctionKind = "function" | "lambda" | "builtin" | "engine";
+
+/**
+ * `POST /profile`'s answer. Timing each call adds to `total_us`, so compare
+ * functions with each other rather than with `GET /frames`.
+ */
+export type FunctionProfile = { 
+/**
+ * Frames recorded; every number below is a mean per frame.
+ */
+frames: number, 
+/**
+ * Every function called, the most `self_us` first.
+ */
+functions: Array<FunctionTime>, };
+
+export type FunctionTime = { name: string, kind: FunctionKind, 
+/**
+ * Where it is defined, `waves.fun:12`, and the column of a
+ * lambda's body; none for a builtin or the engine's.
+ */
+at?: string, calls: number, 
+/**
+ * In it, but not in what it called.
+ */
+self_us: number, 
+/**
+ * In it and all it called.
+ */
+total_us: number, };
+
 /**
  * `GET /state.xr.mesh` (debug protocol v25): the room fused from the
  * environment depth (`Frame.withFusedRoom`).
@@ -772,6 +803,16 @@ source?: boolean, };
  * mouse hook) or with a visible cursor.
  */
 export type PointerMode = "captured" | "visible";
+
+/**
+ * `POST /profile`'s body.
+ */
+export type ProfileCommand = { 
+/**
+ * How many frames to record, 1 to [`MAX_FRAMES`]; [`DEFAULT_FRAMES`]
+ * when left out.
+ */
+frames: number, };
 
 /**
  * The oldest and newest frames of a recorded window, inclusive.

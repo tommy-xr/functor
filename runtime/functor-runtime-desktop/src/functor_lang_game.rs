@@ -2162,6 +2162,15 @@ impl Game for FunctorLangGame {
         )
     }
 
+    fn function_profile(
+        &self,
+        frames: u32,
+        times: Vec<functor_lang::profile::CallTime>,
+    ) -> Result<functor_runtime_common::function_profile::FunctionProfile, String> {
+        let sources = self.reporter.source().project().ok_or("no program is loaded")?;
+        Ok(functor_runtime_common::function_profile::report(&self.module, sources, frames, times))
+    }
+
     /// The paused-inspector trace (visual-debugger PR2). When NOT paused, a
     /// cheap early-out: `paused: false` with empty invocations — and NO
     /// `frame`/`tts`, which change every frame: the LSP's idle poll dedups on

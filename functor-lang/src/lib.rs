@@ -25,6 +25,7 @@ pub mod lexer;
 mod lower;
 mod parser;
 pub mod pmap;
+pub mod profile;
 pub mod project;
 pub mod reads;
 pub mod rebind;

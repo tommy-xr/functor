@@ -1699,6 +1699,15 @@ impl GameProducer for FunctorLangEmbeddedGame {
         )
     }
 
+    fn function_profile(
+        &self,
+        frames: u32,
+        times: Vec<functor_lang::profile::CallTime>,
+    ) -> Result<crate::function_profile::FunctionProfile, String> {
+        let sources = self.reporter.source().project().ok_or("no program is loaded")?;
+        Ok(crate::function_profile::report(&self.module, sources, frames, times))
+    }
+
     fn net_drain_commands(&self) -> String {
         // HttpRequest commands (Effect.httpGet/httpPost), which the shell
         // performs.

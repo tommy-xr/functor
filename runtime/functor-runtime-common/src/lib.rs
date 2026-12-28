@@ -95,6 +95,7 @@ pub mod loading;
 pub mod manifest;
 pub mod material;
 pub mod math;
+pub mod function_profile;
 pub mod functor_lang_game_embedded;
 pub mod functor_lang_prelude;
 pub mod host_registry;
