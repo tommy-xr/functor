@@ -293,16 +293,23 @@ mod tests {
         use VisitorMood::*;
         let session = load().unwrap();
         for (mood, flat) in [(Curious, false), (Focused, false), (Focused, true), (Pleased, false), (Waiting, false), (Stuck, false)] {
-            let mut visitor = Visitor::default();
-            visitor.spot = Some(Spot { at: [0.0; 3], up: [0.0, 1.0, 0.0], size: 1.0, mood, diff: lines("-let a = 1\n+let a = 2"), helpers: vec![mood] });
-            let mut model = session.global("init").unwrap();
-            // 1.4 s to come, as long for its helper, then a while at it.
-            for i in 0..40 {
-                let ask = Ask { spot: visitor.spot.clone(), eye: [0.0, 1.0, 5.0], right: [1.0, 0.0, 0.0], flat, dt: 0.1 };
-                let (next, frame) = step(&session, model, &ask).unwrap_or_else(|e| panic!("{mood:?}: {}", e.message));
-                assert!(frame.is_some(), "{mood:?} {i}");
-                model = next;
-            }
+            let settled = |helpers: &[VisitorMood]| {
+                let diff = lines("-let a = 1\n+let a = 2");
+                let spot = Some(Spot { at: [0.0; 3], up: [0.0, 1.0, 0.0], size: 1.0, mood, diff, helpers: helpers.to_vec() });
+                let mut model = session.global("init").unwrap();
+                let mut last = None;
+                // 1.4 s to come, as long for its helpers, then a while at it.
+                for i in 0..40 {
+                    let ask = Ask { spot: spot.clone(), eye: [0.0, 1.0, 5.0], right: [1.0, 0.0, 0.0], flat, dt: 0.1 };
+                    let (next, frame) = step(&session, model, &ask).unwrap_or_else(|e| panic!("{mood:?}: {}", e.message));
+                    assert!(frame.is_some(), "{mood:?} {i}");
+                    (model, last) = (next, frame);
+                }
+                last
+            };
+            let other = if mood == Stuck { Curious } else { Stuck };
+            assert!(settled(&[mood]) != settled(&[]), "{mood:?}: its helper shows");
+            assert!(settled(&[mood, mood]) != settled(&[mood, other]), "{mood:?}: each in its own mood");
         }
     }
 

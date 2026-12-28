@@ -77,7 +77,7 @@ let flatOn = (n: Vec3.t, other: Vec3.t, way: Vec3.t): Vec3.t =>
   let along = way |> Vec3.sub(n |> Vec3.scale(Vec3.dot(way, n))) in
   if Vec3.length(along) < 0.05 then other else Vec3.normalize(along)
 /// The player's right along the surface facing `n`: `right` on the screen, and on a
-/// wall the way that is right from anywhere in front of it.
+/// wall the level way that is right from anywhere in front of it.
 let sideOf = (n: Vec3.t, right: Vec3.t): Vec3.t =>
   if Math.abs(Vec3.y(n)) < 0.3 then Vec3.normalize(up |> Vec3.cross(n)) else right |> flatOn(n, across(n))
 /// It faces the player, seen along `look`; down a wall seen head on, and down the
@@ -148,10 +148,12 @@ expect shownOf(init |> after(40.0, helping([Neon.Focused, Neon.Curious]))) == [1
 expect (init |> after(40.0, helping([Neon.Focused])) |> after(12.0, helping([]))).shown == 1.0
 expect shownOf(init |> after(40.0, helping([Neon.Focused])) |> after(12.0, helping([]))) == [0.0, 0.0, 0.0]
 expect away(init |> after(40.0, helping([Neon.Focused])) |> after(12.0, leave))
+expect shownOf(init |> after(20.0, helping([Neon.Focused])) |> after(12.0, leave)) == [0.0, 0.0, 0.0]
 // Each is drawn, in its own mood; the next in its place starts afresh.
 let two = init |> after(40.0, helping([Neon.Focused, Neon.Curious]))
 expect not Frame.equals(seen(two), seen({ two with helpers: two.helpers |> List.take(1.0) }))
-expect not Frame.equals(seen(two), seen({ two with helpers: two.helpers |> List.map((h: Helper) => { h with mood: Neon.Pleased }) }))
+expect ((two |> after(3.0, helping([Neon.Focused, Neon.Stuck]))).helpers |> List.map((h: Helper) => h.mood)) == [Neon.Focused, Neon.Stuck, Neon.Curious]
+expect ((two |> after(3.0, helping([Neon.Focused, Neon.Stuck]))).helpers |> List.map((h: Helper) => h.since < 0.5)) == [false, true, true]
 expect (init |> after(40.0, helping([Neon.Pleased])) |> after(12.0, helping([])) |> after(1.0, helping([Neon.Pleased]))).helpers |> List.all((h: Helper) => h.since < 0.2)
 // On a floor they stand along the screen, whichever way that is, and face the player.
 let east = Vec3.make(1.0, 0.0, 0.0)
