@@ -1,11 +1,11 @@
 //! `Frame.withPortal`: another frame seen through an opening in this one.
 //!
-//! The other frame draws straight into the main pass, before the main scene:
-//! the opening is stencilled and filled with that frame's background, its
-//! scene drawn there, and the opening's own depth written over the result. The
-//! main scene then draws as usual: what stands in front of the opening covers
-//! it, what lies behind is hidden. Nothing is resampled, so each eye of a
-//! stereo pair sees true depth through it at full resolution.
+//! The other frame draws straight into the main pass, over the main scene's
+//! solid surfaces: the opening is stencilled where none stands in front of it
+//! and filled with that frame's background, its scene drawn there, and the
+//! opening's own depth written over the result, so the main scene's sky and
+//! blended surfaces, which follow, are hidden behind it. Nothing is resampled,
+//! so each eye of a stereo pair sees true depth through it at full resolution.
 
 use std::borrow::Cow;
 
@@ -393,7 +393,7 @@ impl PortalMask {
     }
 
     /// Draw what one eye sees through `openings`, and through the openings in
-    /// those frames, before the scene that stands around them.
+    /// those frames, which go before the scene that stands around them.
     ///
     /// The stencil counts how many openings deep a pixel is. Each opening
     /// counts its own pixels up, and back down once its frame is drawn and its
