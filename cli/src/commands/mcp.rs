@@ -6333,23 +6333,6 @@ mod tests {
     }
 
     #[test]
-    fn no_tool_uses_a_name_an_embedding_agent_runner_reserves() {
-        // An embedding agent runner reserves these for its own tools and hides them.
-        let all = FunctorMcp::tool_router()
-            + FunctorMcp::app_tool_router()
-            + FunctorMcp::review_tool_router();
-        let names: Vec<String> = all
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
-        assert!(names.iter().any(|name| name == "app_context"), "{names:?}");
-        for reserved in ["report_status", "report_evidence", "report_result", "approve", "merge_pr"] {
-            assert!(!names.iter().any(|name| name == reserved), "{reserved} is reserved");
-        }
-    }
-
-    #[test]
     fn the_router_drops_the_code_runner_on_request_and_app_context_off_http() {
         let names = |server: FunctorMcp| -> Vec<String> {
             let router = server.router();

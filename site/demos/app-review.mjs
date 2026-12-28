@@ -1,5 +1,5 @@
-// Reproducible capture of the landing page's "It shows its work" GIF: the
-// desktop app's end-of-run walkthrough and review, on examples/platformer.
+// Reproducible capture of the app manual's walkthrough GIF: the desktop
+// app's end-of-run walkthrough and review, on examples/platformer.
 //
 // Staged as app-loop.mjs is: a throwaway copy of the platformer with its jump
 // weakened to 8.0, and the app's recorded-run seam replaying
@@ -7,8 +7,8 @@
 // tool server as an agent's would.
 //
 // What it records, cropped to the canvas and the chat beside it: the
-// walkthrough card's first step, with the changed line of game.fun marked in
-// a pane the agent opened beside the game → Next: the change's diff → Next:
+// walkthrough card on its first step: the changed line of game.fun marked in a pane
+// beside the game → Next: the change's diff → Next:
 // back to the game → Keep change.
 //
 // Prereqs: npm run build:app && npm run build:cli, @playwright/test's
@@ -19,6 +19,8 @@
 import { chromium } from "@playwright/test";
 import {
   ROOT,
+  checkFixBuilds,
+  fallShort,
   gif,
   outputs,
   platformerCopy,
@@ -33,26 +35,38 @@ import {
 } from "./lib/app.mjs";
 
 const { out, still } = outputs("app-review");
-const WIDTH = 1280; // wide enough for the canvas to split, so the agent's file opens beside the game
-const HEIGHT = 860; // tall enough for the whole conversation under the agent card
+const WIDTH = 1600; // wide enough for the game, the code beside it and the conversation
+const HEIGHT = 1100; // tall enough for the walkthrough card and the review card under it
 const FPS = 8;
 
 requireBuilt();
-const server = await startApp({ dir: platformerCopy("8.0"), fakeAgent: `${ROOT}site/demos/fixtures/jump-walkthrough.jsonl` });
+const fakeAgent = `${ROOT}site/demos/fixtures/jump-walkthrough.jsonl`;
+checkFixBuilds(fakeAgent);
+const server = await startApp({ dir: platformerCopy("8.0"), fakeAgent });
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
   const app = watchState(page);
-  await startGame(page, app, server);
+  const { view, debugUrl } = await startGame(page, app, server);
+  // A jump into the gap, for the app to predict the path from.
+  await fallShort(page, view, debugUrl);
   const chat = page.locator(".chat");
   const input = chat.getByLabel("Message the agent");
   await input.fill("The jump falls short. Make it clear the gap.");
   await input.press("Enter");
 
-  // The run ends: its first step opens game.fun beside the game, line 22 marked.
+  // The run ends, and the app draws the path before and after its change.
+  await chat.getByTestId("task-status").filter({ hasText: "Ready for review" }).waitFor({ timeout: 30_000 });
+  const evidence = () => app.state.tasks[0].evidence?.state.kind;
+  for (let i = 0; evidence() !== "shown"; i++) {
+    if (i > 180) throw new Error(`no path before and after: ${evidence()}`);
+    await sleep(500);
+  }
+  // Started, the walkthrough's first step opens game.fun beside the game, line 22 marked.
   const card = chat.getByTestId("walkthrough");
-  await card.locator(".walk-count").filter({ hasText: "Step 1 of 3" }).waitFor({ timeout: 30_000 });
+  await card.getByRole("button", { name: "Start" }).click();
   await page.getByTestId("code-mark").waitFor();
+  await card.evaluate((el) => el.scrollIntoView({ block: "start" }));
   // From the canvas to the page's right edge, below the title bar.
   const canvas = await page.locator(".canvas").boundingBox();
   const [x, y] = [Math.round(canvas.x), Math.round(canvas.y)];
@@ -72,7 +86,7 @@ try {
   await chat.getByTestId("review-card").getByRole("button", { name: "Keep change" }).click();
   await chat.getByTestId("task-status").filter({ hasText: "Kept" }).waitFor();
   await sleep(800);
-  gif(await rec.stop(), out, { fps: FPS, clip });
+  gif(await rec.stop(), out, { fps: FPS, clip, width: 1200 });
 } finally {
   await browser.close();
   await stopServer(server);

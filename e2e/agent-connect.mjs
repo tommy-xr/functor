@@ -185,12 +185,15 @@ const release = () => page.evaluate(() => {
 const middle = async () => (await page.evaluate(async () => {
   const win = document.querySelector("#player, iframe").contentWindow;
   const canvas = win.document.getElementById("canvas");
-  return new Promise((done) => win.requestAnimationFrame(() => {
-    const small = Object.assign(document.createElement("canvas"), { width: 3, height: 3 });
-    const pen = small.getContext("2d");
-    pen.drawImage(canvas, canvas.width / 2 - 1, canvas.height / 2 - 1, 3, 3, 0, 0, 3, 3);
-    done([...pen.getImageData(1, 1, 1, 1).data].slice(0, 3));
-  }));
+  return new Promise((done) => {
+    setTimeout(() => done([0, 0, 0]), 1000); // a restart takes its frames away
+    win.requestAnimationFrame(() => {
+      const small = Object.assign(document.createElement("canvas"), { width: 3, height: 3 });
+      const pen = small.getContext("2d");
+      pen.drawImage(canvas, canvas.width / 2 - 1, canvas.height / 2 - 1, 3, 3, 0, 0, 3, 3);
+      done([...pen.getImageData(1, 1, 1, 1).data].slice(0, 3));
+    });
+  });
 })).map((part) => part > 128);
 const turns = async (color) => {
   for (let i = 0; i < 100; i++, await page.waitForTimeout(100)) if (String(await middle()) === String(color)) return true;
@@ -260,8 +263,28 @@ await release();
 check((await writing).status === 409 && (await turns(PINK)), "what loaded runs on under broken code", String(await middle()));
 await page.evaluate((source) => window.__sandbox.setSource(source), pink);
 await live(page);
+// A picture that a restart cuts off is refused at once; one that was taken leaves nothing waiting.
+await page.evaluate(() => {
+  const player = document.getElementById("player").contentWindow;
+  window.__waits = new Set();
+  for (const [name, step] of [["addEventListener", "add"], ["removeEventListener", "delete"]]) {
+    const real = player[name];
+    player[name] = (type, heard, options) => {
+      if (type === "pagehide") window.__waits[step](heard);
+      return real.call(player, type, heard, options);
+    };
+  }
+});
+check((await ask("POST", "/capture")).status === 200 && (await page.evaluate(() => window.__waits.size)) === 0, "a picture taken no longer waits for a restart");
+await page.evaluate(() => (document.getElementById("player").contentWindow.requestAnimationFrame = () => 0));
+const cut = ask("POST", "/capture");
+check(await comes(page, () => window.__waits.size === 1), "(a picture is on its way)");
+await page.click("#reset");
+check((await cut).status === 409, "a picture cut off by a restart is refused", (await cut).text.slice(0, 80));
+await live(page);
 // Another game is read before it is added to.
 await pick(page, "counter");
+check(await comes(page, () => window.__sandbox.files().paths[0].includes("counter")), "another game opens");
 await live(page);
 await read("game.fun");
 await pick(page, "my-game");

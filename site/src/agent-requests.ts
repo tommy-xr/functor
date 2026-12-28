@@ -246,9 +246,15 @@ export const answerAgent = (game: AgentGame): Answer => {
       case "/capture": {
         const canvas = player.document.getElementById("canvas") as HTMLCanvasElement;
         // Right after the runtime draws, before the browser clears the buffer.
-        const url = await new Promise<string>((done) =>
-          player.requestAnimationFrame(() => done(canvas.toDataURL("image/png"))),
-        );
+        const url = await new Promise<string>((done) => {
+          const gone = () => done("");
+          player.addEventListener("pagehide", gone, { once: true });
+          player.requestAnimationFrame(() => {
+            player.removeEventListener("pagehide", gone);
+            done(canvas.toDataURL("image/png"));
+          });
+        });
+        if (!url) return refuse(409, "The game started over. Ask again.");
         did("Took a picture");
         return { status: 200, base64: url.slice(url.indexOf(",") + 1), type: "image/png" };
       }

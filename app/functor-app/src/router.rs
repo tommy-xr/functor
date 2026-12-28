@@ -1,5 +1,5 @@
 //! The model router (D29): one small, bounded call per utterance that has a
-//! choice to make, through `mis-agent`'s claude in its cheapest form: the
+//! choice to make, through claude in its cheapest form: the
 //! small model, no tools, one turn, no session kept, a spend cap, and none
 //! of the user's settings, hooks, MCP servers or project files (it runs in
 //! the temp directory). It returns a [`Choice`] only; the core checks it
@@ -8,10 +8,11 @@
 use std::time::Duration;
 
 use functor_app_core::route::{self, Choice, RouteRequest};
-use mis_agent::{run_guarded, RunOpts};
+use functor_app_core::AgentEvent;
 use tokio::sync::mpsc;
 
 use crate::agent::Agents;
+use crate::harness::{self, run_guarded, RunOpts};
 
 /// Past this the fixed rule decides.
 pub const TIMEOUT: Duration = Duration::from_secs(3);
@@ -47,7 +48,7 @@ impl Router {
         if let Some(reply) = std::env::var_os("FUNCTOR_APP_FAKE_ROUTE") {
             return Some(Router::Fake(reply.to_string_lossy().into_owned()));
         }
-        (matches!(agents, Agents::Real) && mis_agent::which("claude")).then_some(Router::Claude)
+        (matches!(agents, Agents::Real) && harness::which("claude")).then_some(Router::Claude)
     }
 
     /// Where `request`'s utterance goes, within [`TIMEOUT`].
@@ -82,7 +83,7 @@ async fn ask_claude(request: &RouteRequest) -> Result<String, String> {
         "--system-prompt",
         SYSTEM,
     ];
-    let agent = mis_agent::claude::ClaudeAgent {
+    let agent = harness::claude::ClaudeAgent {
         extra_args: args.map(String::from).to_vec(),
     };
     let dir = std::env::temp_dir();
@@ -94,13 +95,13 @@ async fn ask_claude(request: &RouteRequest) -> Result<String, String> {
     };
     let prompt = serde_json::to_string(request).expect("a request serializes");
     let (tx, mut rx) = mpsc::channel(64);
-    let run = run_guarded(&agent, uuid::Uuid::new_v4(), &prompt, opts, tx);
+    let run = run_guarded(&agent, &prompt, opts, tx);
     let read = async {
         let mut text = None;
         while let Some(event) = rx.recv().await {
             match event {
-                mis_types::AgentEvent::Text { text: t } => text = Some(t),
-                mis_types::AgentEvent::Finished { ok: false, summary } => {
+                AgentEvent::Text { text: t } => text = Some(t),
+                AgentEvent::Finished { ok: false, summary } => {
                     return Err(summary.unwrap_or_else(|| "the router failed".to_string()))
                 }
                 _ => {}
