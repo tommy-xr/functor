@@ -873,7 +873,8 @@ of its changed lines types itself above and below the character (made-up signs w
 one). It stands about a sixth of the view tall, as seen when it was called; another
 `stand` at the same position changes only its mood and diff (and `normal`, if given), and one
 elsewhere moves it there. Things nearer the camera hide it, but not a 3D game's sprites, which it
-covers. It moves on while the game is paused. Its drawing counts in the frame timings (`/frames`).
+covers. It moves on while the game is paused. `helpers` (v68) are the moods of the agent's
+subagents, `["focused","curious"]`: each has a small character, Stilt, beside it, up to three. Its drawing counts in the frame timings (`/frames`).
 
 The shell draws it over the game's picture, in the window and `/stream`. The model,
 input log, replay and `/pick` never have it, and a `/capture` waits for a frame

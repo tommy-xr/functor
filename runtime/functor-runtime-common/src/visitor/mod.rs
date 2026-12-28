@@ -1,5 +1,5 @@
 //! A visitor in a running game (`POST /visitor`): the agent's character, Lop,
-//! standing on a spot the user pointed at. A shell steps and draws it over the
+//! standing on a spot the user pointed at, and a Stilt beside it per subagent. A shell steps and draws it over the
 //! finished 3D picture ([`crate::render_over`]), so the game's model, replay,
 //! picks and captures never have it.
 //!
@@ -31,6 +31,8 @@ struct Spot {
     mood: VisitorMood,
     /// What it is changing: lines that start with `+` or `-`.
     diff: std::sync::Arc<[String]>,
+    /// Its helpers' moods.
+    helpers: Vec<VisitorMood>,
 }
 
 /// One step: where to, seen from where, after how long.
@@ -60,7 +62,7 @@ impl Visitor {
     /// Does as told, for a view from `camera`.
     pub fn command(&mut self, command: VisitorCommand, camera: &Camera) -> Result<(), String> {
         self.spot = match command {
-            VisitorCommand::Stand { position, normal, mood, diff } => {
+            VisitorCommand::Stand { position, normal, mood, diff, helpers } => {
                 // A new mood, or a camera that moved, neither turns nor resizes it.
                 let same = self.spot.as_ref().filter(|spot| spot.at == position);
                 let up = normal.or(same.map(|spot| spot.up)).unwrap_or([0.0, 1.0, 0.0]);
@@ -72,7 +74,7 @@ impl Visitor {
                     Some(spot) => spot.size,
                     None => size(camera, position).ok_or("position is too far from the camera")?,
                 };
-                Some(Spot { at: position, up: up.map(|v| v / length), size, mood, diff: lines(&diff) })
+                Some(Spot { at: position, up: up.map(|v| v / length), size, mood, diff: lines(&diff), helpers })
             }
             VisitorCommand::Leave => None,
         };
@@ -184,11 +186,12 @@ fn start() -> (Sender<Ask>, Receiver<Option<Frame>>) {
     (ask, answers)
 }
 
-/// The character's code: Lop, how it visits, and the examples' own neon.
+/// The characters' code: Lop, Stilt, how they visit, and the examples' own neon.
 fn project() -> Result<functor_lang::project::Project, String> {
     let sources = [
         ("visitor.fun", include_str!("visitor.fun")),
         ("lop.fun", include_str!("lop.fun")),
+        ("stilt.fun", include_str!("stilt.fun")),
         ("curtain.fun", include_str!("curtain.fun")),
         ("neon.fun", include_str!("../../../../examples/neon-run/neon.fun")),
     ]
@@ -216,12 +219,13 @@ fn step(
     let vec3 = |v: [f32; 3]| vec3_value(v.map(f64::from));
     let to = match &ask.spot {
         Some(spot) => {
-            let mood = Value::Variant {
-                ctor: format!("Neon.{:?}", spot.mood).into(),
+            let mood = |mood: &VisitorMood| Value::Variant {
+                ctor: format!("Neon.{mood:?}").into(),
                 args: Default::default(),
             };
+            let helpers = Value::List(spot.helpers.iter().map(mood).collect::<Vec<_>>().into());
             let diff = Value::List(spot.diff.iter().map(|l| Value::String(l.as_str().into())).collect::<Vec<_>>().into());
-            session.call("to_", vec![vec3(spot.at), vec3(spot.up), number(spot.size), mood, diff], host)?
+            session.call("to_", vec![vec3(spot.at), vec3(spot.up), number(spot.size), mood(&spot.mood), diff, helpers], host)?
         }
         None => session.global("leave").expect("visitor.fun has `leave`"),
     };
@@ -243,7 +247,7 @@ mod tests {
     }
 
     fn stand(position: [f32; 3], normal: Option<[f32; 3]>, mood: VisitorMood) -> VisitorCommand {
-        VisitorCommand::Stand { position, normal, mood, diff: "+let a = 1".into() }
+        VisitorCommand::Stand { position, normal, mood, diff: "+let a = 1".into(), helpers: Vec::new() }
     }
 
     #[test]
@@ -282,10 +286,10 @@ mod tests {
         let session = load().unwrap();
         for (mood, flat) in [(Curious, false), (Focused, false), (Focused, true), (Pleased, false), (Waiting, false), (Stuck, false)] {
             let mut visitor = Visitor::default();
-            visitor.spot = Some(Spot { at: [0.0; 3], up: [0.0, 1.0, 0.0], size: 1.0, mood, diff: lines("-let a = 1\n+let a = 2") });
+            visitor.spot = Some(Spot { at: [0.0; 3], up: [0.0, 1.0, 0.0], size: 1.0, mood, diff: lines("-let a = 1\n+let a = 2"), helpers: vec![mood] });
             let mut model = session.global("init").unwrap();
-            // 1.4 s to come, then two more at it.
-            for i in 0..34 {
+            // 1.4 s to come, as long for its helper, then a while at it.
+            for i in 0..40 {
                 let ask = Ask { spot: visitor.spot.clone(), eye: [0.0, 1.0, 5.0], flat, dt: 0.1 };
                 let (next, frame) = step(&session, model, &ask).unwrap_or_else(|e| panic!("{mood:?}: {}", e.message));
                 assert!(frame.is_some(), "{mood:?} {i}");

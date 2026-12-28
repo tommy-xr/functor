@@ -335,7 +335,8 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// 67 adds `POST /visitor` ([`VisitorCommand`]): the agent's character stands
 /// on a spot in the picture, outside the game and its captures.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 67;
+/// 68 adds the visitor's `helpers`: a small character beside it for each.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 68;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -1463,6 +1464,11 @@ pub enum VisitorCommand {
         #[serde(default)]
         #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
         diff: String,
+        /// The agent's subagents at work, by mood: each has a small character
+        /// beside it, up to three.
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<VisitorMood>>"))]
+        helpers: Vec<VisitorMood>,
     },
     Leave,
 }
