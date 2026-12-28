@@ -881,9 +881,14 @@ curl -s -X POST $H/visitor -d '{"type":"leave"}'
 up. The body may be up to 4 MiB. `diff` is what the agent is changing, as a unified diff: while `focused`, the start
 of its changed lines types itself above and below the character (made-up signs without
 one). It stands about a sixth of the view tall, as seen when it was called; another
-`stand` at the same position changes only its mood and diff (and `normal`, if given), and one
-elsewhere moves it there. Things nearer the camera hide it, but not a 3D game's sprites, which it
-covers. It moves on while the game is paused. Its drawing counts in the frame timings (`/frames`).
+`stand` at the same position changes only its mood, diff and helpers (and `normal`, if given),
+and one elsewhere moves it there. Things nearer the camera hide it, but not a 3D game's sprites, which it
+covers. It moves on while the game is paused. Its drawing counts in the frame timings
+(`/frames`).
+
+`helpers` (v68; an earlier runtime refuses it) are the moods of the agent's subagents, such as
+`["focused","curious"]`: each of the first three has a small character, Stilt, beside Lop. Every
+`stand` gives the whole list; without it, they leave.
 
 The shell draws it over the game's picture, in the window and `/stream`. The model,
 input log, replay and `/pick` never have it, and a `/capture` waits for a frame

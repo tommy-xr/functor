@@ -1295,7 +1295,12 @@ normal?: [number, number, number], mood: VisitorMood,
  * What the agent is changing, as a unified diff: its first changed
  * lines run round the character while it is `focused`.
  */
-diff?: string, } | { "type": "leave" };
+diff?: string, 
+/**
+ * The agent's subagents at work, by mood: each has a small character
+ * beside it, up to three.
+ */
+helpers?: Array<VisitorMood>, } | { "type": "leave" };
 
 /**
  * How the visitor looks: its variants are `Neon.Mood`'s.
