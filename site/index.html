@@ -42,31 +42,30 @@
                 src="media/landing/poster.jpg"
                 alt="The Functor F falling into the gap in a neon track, where the floor sinks away"
               />
-              <div class="point" id="point" hidden>
-                <button class="target" id="target" aria-label="The edge of the gap"></button>
-              </div>
-              <i class="pin" id="pin" hidden></i>
+              <!-- The waiting reply again, where it applies: no second tab stop. -->
+              <div class="pin" id="pin" aria-hidden="true" hidden></div>
             </div>
             <div class="time" id="time" role="group" aria-label="Time"></div>
           </div>
           <div class="talk" id="talk">
-            <div class="seat" id="seat" hidden><b>Gyro</b><span id="doing"></span></div>
-            <div class="log" id="log" role="log" aria-label="Conversation"></div>
-            <div class="composer" id="composer" tabindex="-1" aria-live="polite"></div>
-            <p class="fine">
-              Scripted replies, live game. <a id="more" href="sandbox.html?example=neon-run">Do more in the sandbox</a>
-            </p>
+            <div class="seat" id="seat">
+              <p id="who"><b>Lop</b><span>Scripted replies, real edits</span></p>
+            </div>
+            <div class="log" id="log" role="log" aria-label="Conversation with Lop" tabindex="-1"></div>
           </div>
           <div class="code" id="code">
             <header>
               <span>game.fun</span>
               <button id="reset" hidden>Reset</button>
               <span id="status" role="status"></span>
+              <a id="more" href="sandbox.html?example=neon-run">Open in sandbox</a>
             </header>
             <div class="editor" id="editor"></div>
             <p class="oops" id="oops" role="alert" hidden></p>
           </div>
-          <div class="visitor" id="visitor" aria-hidden="true" inert></div>
+          <div class="visitor" id="visitor" aria-hidden="true" inert>
+            <img src="media/landing/lop-waits.jpg" alt="" />
+          </div>
           <svg class="beam" id="beam" aria-hidden="true" hidden><line /></svg>
         </div>
       </section>
@@ -140,23 +139,23 @@
       </section>
 
       <section class="crew">
-        <div class="game" id="gyro-stage">
-          <img src="media/landing/gyro.jpg" alt="Gyro, a gyroscope of chrome rings with an eye at its centre" loading="lazy" />
+        <div class="game" id="lop-stage">
+          <img src="media/landing/lop.jpg" alt="Lop, a small rabbit-shaped robot with loop antennas for ears, balanced on a needle of light" loading="lazy" />
         </div>
         <div class="copy">
-          <h2>This is Gyro</h2>
+          <h2>This is Lop</h2>
           <p>
-            On this page, Gyro stands for the coding agent working on your game. You can tell how
-            it's going from its light.
+            On this page, Lop stands for the coding agent working on your game. You can tell how
+            it's going from the way it stands.
           </p>
-          <button class="btn line" id="gyro-run">Run Gyro here</button>
+          <button class="btn line" id="lop-run">Run Lop here</button>
         </div>
-        <div class="moods" id="moods" role="group" aria-label="Gyro's moods">
-          <button aria-pressed="true">Listening<span>You asked for something and it's having a look.</span></button>
-          <button aria-pressed="false">Working<span>Rings lined up, eye narrowed. It's changing the code.</span></button>
-          <button aria-pressed="false">Pleased<span>It's done, and waiting for you to keep it or undo it.</span></button>
-          <button class="need" aria-pressed="false">Needs you<span>It has a question. The light turns amber until you answer.</span></button>
-          <button class="stuck" aria-pressed="false">Stuck<span>Something failed. It says what, and stops.</span></button>
+        <div class="moods" id="moods" role="group" aria-label="Lop's moods">
+          <button aria-pressed="true">Listening<span>One ear up, one ear out. It's having a look at what you asked for.</span></button>
+          <button aria-pressed="false">Working<span>Ears back, lid half down. It's changing the code.</span></button>
+          <button aria-pressed="false">Pleased<span>A hop. It's done, and waiting for you to keep it or undo it.</span></button>
+          <button class="need" aria-pressed="false">Needs you<span>It stands tall and waves an amber ear until you answer.</span></button>
+          <button class="stuck" aria-pressed="false">Stuck<span>It sinks, one ear down. It says what failed, and stops.</span></button>
         </div>
       </section>
 
