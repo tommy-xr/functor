@@ -8,7 +8,7 @@ use super::{instancing::expand_instanced, MaterialDescription, ModelHandle, Scen
 use crate::color_space::srgb_to_linear3;
 use crate::geometry::{cube_mesh_data, cylinder_mesh_data, plane_mesh_data, quad_mesh_data, sphere_mesh_data};
 use crate::math::normal_matrix;
-use crate::model::{GroupSource, JointSource, ModelSource, MAX_JOINTS};
+use crate::model::{GroupSource, JointSource, GroupLayer, ModelSource, MAX_JOINTS};
 use crate::render::VertexPositionTexture;
 
 /// What the triangles of one group share.
@@ -17,6 +17,7 @@ struct Surface {
     texture: Option<TextureDescription>,
     unlit: bool,
     emissive: f32,
+    layer: Option<GroupLayer>,
 }
 
 /// The enclosing material, as a merged model can draw it.
@@ -62,6 +63,7 @@ impl Merged {
                 texture: surface.texture,
                 unlit: surface.unlit,
                 emissive: surface.emissive,
+                layer: surface.layer,
             });
             source.triangles.extend(triangles.iter().map(|t| t.map(|i| i + base)));
             for v in vertices {
@@ -83,6 +85,9 @@ impl Merged {
 pub fn merge(scene: &Scene3D) -> Result<ModelSource, String> {
     let mut merged = Merged::default();
     walk(scene, &Matrix4::identity(), None, &mut merged)?;
+    if merged.0.iter().any(|(surface, ..)| surface.layer.is_some()) {
+        return Err("Scene.additive, Scene.additiveTexture and Scene.reflection can't be merged: they blend (Model.rig takes them)".to_string());
+    }
     merged.into_source()
 }
 
@@ -151,12 +156,18 @@ fn walk(node: &Scene3D, outer: &Matrix4<f32>, paint: Option<&Paint>, out: &mut M
         }
         // The renderer ignores a material node's own transform.
         SceneObject::Material(material, items) => {
+            if paint.is_some_and(|paint| paint.surface.layer.is_some()) {
+                return Err("a material inside Scene.additive or Scene.reflection can't be merged".to_string());
+            }
             let paint = paint_of(material)?;
             items.iter().try_for_each(|item| walk(item, outer, Some(&paint), out))
         }
         SceneObject::Group(items) => items.iter().try_for_each(|item| walk(item, &world, paint, out)),
         SceneObject::Instanced { template, instances, paints } => {
             walk(&expand_instanced(template, instances, paints.as_ref()), &world, paint, out)
+        }
+        SceneObject::Model(_) if paint.is_some_and(|paint| paint.surface.layer.is_some()) => {
+            Err("a model inside Scene.additive or Scene.reflection can't be merged".to_string())
         }
         SceneObject::Model(description) => match &description.handle {
             ModelHandle::Data(data) if data.is_static() && data.source().lightmap.is_none() => {
@@ -205,7 +216,7 @@ fn paint_of(material: &MaterialDescription) -> Result<Paint, String> {
             return Err("a see-through colour can't be merged: it blends".to_string());
         }
         Ok(Paint {
-            surface: Surface { texture: texture.clone(), unlit, emissive: 0.0 },
+            surface: Surface { texture: texture.clone(), unlit, emissive: 0.0, layer: None },
             color: srgb_to_linear3([color[0], color[1], color[2]]),
             tile,
         })
@@ -224,9 +235,12 @@ fn paint_of(material: &MaterialDescription) -> Result<Paint, String> {
             paint((*color).into(), texture, false, *world_tile)
         }
         MaterialDescription::SpriteTexture { .. } => Err("a sprite can't be merged".to_string()),
-        MaterialDescription::Multiply { .. } | MaterialDescription::Additive { .. } => {
-            Err("Scene.multiply, Scene.additive, Scene.additiveTexture and Scene.reflection can't be merged: they blend".to_string())
+        MaterialDescription::Additive { color, fresnel, texture } => {
+            let mut paint = paint((*color).into(), texture, true, None)?;
+            paint.surface.layer = Some(fresnel.map_or(GroupLayer::Additive, GroupLayer::Reflection));
+            Ok(paint)
         }
+        MaterialDescription::Multiply { .. } => Err("Scene.multiply can't be merged: it blends".to_string()),
     }
 }
 
@@ -298,10 +312,10 @@ fn add(vertices: &[VertexPositionTexture], indices: &[u32], world: &Matrix4<f32>
 fn add_model(source: &ModelSource, world: &Matrix4<f32>, out: &mut Merged) {
     let normals = normal_matrix(world);
     let wound = winding(world);
-    let whole = [GroupSource { first: 0, count: source.triangles.len() as u32, texture: None, unlit: false, emissive: 0.0 }];
+    let whole = [GroupSource { first: 0, count: source.triangles.len() as u32, texture: None, unlit: false, emissive: 0.0, layer: None }];
     let groups = if source.groups.is_empty() { &whole[..] } else { &source.groups };
     for group in groups {
-        let surface = Surface { texture: group.texture.clone(), unlit: group.unlit, emissive: group.emissive };
+        let surface = Surface { texture: group.texture.clone(), unlit: group.unlit, emissive: group.emissive, layer: group.layer };
         let (to, triangles) = out.group(&surface);
         let mut moved = std::collections::HashMap::new();
         for t in &source.triangles[group.first as usize..][..group.count as usize] {
@@ -514,12 +528,17 @@ mod tests {
             while_pending: Vec::new(),
             parts: Vec::new(),
         });
+        let additive = |child| {
+            let additive = MaterialDescription::Additive { color: cgmath::vec4(1.0, 1.0, 1.0, 1.0), fresnel: None, texture: None };
+            node(SceneObject::Material(additive, vec![child]))
+        };
         let built = |joints: &[RigJoint]| rig(joints).and_then(crate::model::ModelData::new).map(|_| ()).unwrap_err();
         for (joints, says) in [
             (vec![joint("a", Some("b"), [0.0; 3], shape()), joint("b", None, [0.0; 3], shape())], "joint \"a\": no joint named \"b\" comes before it"),
             (vec![joint("a", None, [0.0; 3], shape()), joint("a", None, [0.0; 3], shape())], "\"a\" repeats"),
             (vec![joint("a", None, [0.0; 3], node(SceneObject::Opacity(0.5, vec![shape()])))], "joint \"a\": Scene.opacity"),
             (vec![joint("a", None, [0.0; 3], shape()), joint("b", None, [0.0; 3], bright)], "joint \"b\": a Model.static group with emissive"),
+            (vec![joint("a", None, [0.0; 3], additive(shape()))], "joint \"a\": a material inside Scene.additive"),
             (vec![joint("a", None, [0.0; 3], group(vec![]))], "nothing to draw"),
             (vec![], "nothing to draw"),
             ((0..=MAX_JOINTS).map(|i| joint(&i.to_string(), None, [0.0; 3], shape())).collect(), "at most 200"),

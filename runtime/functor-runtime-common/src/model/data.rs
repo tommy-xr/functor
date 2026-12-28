@@ -61,7 +61,8 @@ pub struct ModelSource {
 
 /// `count` triangles from `first`, drawn with one base texture (`None` is
 /// white); `unlit` draws it fullbright; `emissive` adds that much of the
-/// base to a lit group (static only).
+/// base to a lit group (static only); `layer` adds it to what is behind
+/// (skinned only).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroupSource {
     pub first: u32,
@@ -72,6 +73,17 @@ pub struct GroupSource {
     pub unlit: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub emissive: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<GroupLayer>,
+}
+
+/// How a group adds to what is behind it, drawn in the additive blend pass.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum GroupLayer {
+    /// `Scene.additive` and `Scene.additiveTexture`.
+    Additive,
+    /// `Scene.reflection`, with its `base`.
+    Reflection(f32),
 }
 
 fn is_zero(x: &f32) -> bool {
@@ -202,6 +214,11 @@ impl ModelData {
 
     /// No skeleton (validation gives every skinned model a joint): drawn by
     /// the static path, in groups.
+    /// Whether part of it draws in the additive blend pass.
+    pub(crate) fn has_layers(&self) -> bool {
+        self.source.groups.iter().any(|group| group.layer.is_some())
+    }
+
     pub fn is_static(&self) -> bool {
         self.source.skeleton.is_empty()
     }
@@ -238,7 +255,7 @@ impl ModelData {
             .collect();
         // White, so lighting alone shades it; a `texture` binds over it at
         // draw time (see `scene3d::bind_model_base_color`).
-        let mesh = |vertices: Vec<VertexPositionTextureSkinned>, indices, texture, unlit| ModelMesh {
+        let mesh = |vertices: Vec<VertexPositionTextureSkinned>, indices, texture, unlit, layer| ModelMesh {
             base_color_texture: Texture2D::init_from_data(
                 TextureData::solid_color([255; 4]),
                 TextureOptions {
@@ -248,6 +265,7 @@ impl ModelData {
             ),
             texture,
             unlit,
+            layer,
             bounds: crate::scene3d::MeshBounds::of(&vertices),
             mesh: IndexedMesh::create(vertices, indices),
             transform: Matrix4::identity(),
@@ -255,7 +273,7 @@ impl ModelData {
         };
         let meshes = if s.groups.is_empty() {
             let indices = s.triangles.iter().flatten().copied().collect();
-            vec![mesh(vertices, indices, s.texture.clone(), false)]
+            vec![mesh(vertices, indices, s.texture.clone(), false, None)]
         } else {
             // One mesh per group, of the vertices it uses.
             let part = |group: &GroupSource| {
@@ -270,7 +288,7 @@ impl ModelData {
                         })
                     })
                     .collect();
-                mesh(used, indices, group.texture.clone(), group.unlit)
+                mesh(used, indices, group.texture.clone(), group.unlit, group.layer)
             };
             s.groups.iter().map(part).collect()
         };
@@ -475,6 +493,9 @@ fn validate_groups(s: &ModelSource) -> Result<(), String> {
         }
         if !(0.0..=1.0).contains(&group.emissive) {
             return Err(format!("groups[{i}]: emissive must be from 0 to 1, got {}", group.emissive));
+        }
+        if matches!(group.layer, Some(GroupLayer::Reflection(base)) if !(0.0..=1.0).contains(&base)) {
+            return Err(format!("groups[{i}]: a reflection's base must be from 0 to 1"));
         }
         next += group.count as u64;
     }
@@ -895,13 +916,14 @@ mod tests {
             weights: vec![],
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             groups: vec![
-                GroupSource { first: 0, count: 1, texture: None, unlit: false, emissive: 0.0 },
+                GroupSource { first: 0, count: 1, texture: None, unlit: false, emissive: 0.0, layer: None },
                 GroupSource {
                     first: 1,
                     count: 1,
                     texture: Some(TextureDescription::File("wall.png".into())),
                     unlit: true,
                     emissive: 0.0,
+                    layer: None,
                 },
             ],
             lightmap: Some(LightmapSource {

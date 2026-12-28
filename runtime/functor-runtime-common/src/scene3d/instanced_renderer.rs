@@ -23,7 +23,7 @@ use crate::geometry::{
 };
 use crate::light::{lighting_glsl, LightingUniforms};
 use crate::math::normal_matrix;
-use crate::model::Model;
+use crate::model::{GroupLayer, Model};
 use crate::render::vertex::{BuiltInVertexChannel, Vertex, VertexAttributeType};
 use crate::render::{VertexPositionTexture, VertexPositionTextureSkinned};
 use crate::texture::RuntimeTexture;
@@ -453,6 +453,8 @@ const REFLECTION_FRAGMENT_SHADER_SOURCE: &str = r#"
 /// The instanced `Scene.reflection` program and its uniforms.
 struct ReflectionProgram {
     program: ShaderProgram,
+    /// The skinned one's only.
+    joints: Option<UniformLocation>,
     world: UniformLocation,
     local: UniformLocation,
     normal_matrix: UniformLocation,
@@ -460,18 +462,24 @@ struct ReflectionProgram {
     view: UniformLocation,
     projection: UniformLocation,
     base_color: UniformLocation,
-    billboard_mode: UniformLocation,
+    /// `None` when skinned, as in [`ForwardUniforms`].
+    billboard_mode: Option<UniformLocation>,
     reflection: crate::material::reflection_material::ReflectionUniforms,
     fog: FogUniforms,
     output: crate::color_space::OutputEncodeUniform,
 }
 
 impl ReflectionProgram {
-    fn new(gl: &glow::Context, shader_version: &str) -> Self {
+    fn new(gl: &glow::Context, shader_version: &str, skinned: bool) -> Self {
+        let vertex = if skinned {
+            format!("{}\n{}\n{}", instance_transform_glsl(6), SKINNING_GLSL, SKINNED_VERTEX_SHADER_SOURCE)
+        } else {
+            format!("{}\n{}", instance_transform_glsl(4), VERTEX_SHADER_SOURCE)
+        };
         let program = build_program(
             gl,
             shader_version,
-            &format!("{}\n{}", instance_transform_glsl(4), VERTEX_SHADER_SOURCE),
+            &vertex,
             &format!(
                 "{}\n{}\n{}",
                 FOG_GLSL,
@@ -487,7 +495,8 @@ impl ReflectionProgram {
             view: program.get_uniform_location(gl, "view"),
             projection: program.get_uniform_location(gl, "projection"),
             base_color: program.get_uniform_location(gl, "baseColor"),
-            billboard_mode: program.get_uniform_location(gl, "billboardMode"),
+            billboard_mode: (!skinned).then(|| program.get_uniform_location(gl, "billboardMode")),
+            joints: skinned.then(|| program.get_uniform_location(gl, "jointTransforms")),
             reflection: crate::material::reflection_material::ReflectionUniforms::get(&program, gl),
             fog: FogUniforms::get(&program, gl),
             output: crate::color_space::OutputEncodeUniform::get(&program, gl),
@@ -516,7 +525,9 @@ impl ReflectionProgram {
         p.set_uniform_matrix4(ctx.gl, &self.view, view);
         p.set_uniform_matrix4(ctx.gl, &self.projection, projection);
         p.set_uniform_vec4(ctx.gl, &self.base_color, color);
-        p.set_uniform_1i(ctx.gl, &self.billboard_mode, billboard as i32);
+        if let Some(mode) = &self.billboard_mode {
+            p.set_uniform_1i(ctx.gl, mode, billboard as i32);
+        }
         self.reflection.set(p, ctx, base);
         self.fog.set(p, ctx.gl, ctx.fog, ctx.sky_gradient, &ctx.camera_pos);
         self.output.set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
@@ -560,8 +571,9 @@ pub(super) struct InstancedRenderer {
     depth_uniforms: DepthUniforms,
     // Lazily built (see `SkinnedPrograms`); needs the shader version kept.
     skinned: Option<SkinnedPrograms>,
-    // `Scene.reflection` templates' program, built on first use.
+    // `Scene.reflection` templates' program and rigs', built on first use.
     reflection: Option<ReflectionProgram>,
+    skinned_reflection: Option<ReflectionProgram>,
     shader_version: String,
     instance_buffers: InstanceBufferCache<glow::Buffer>,
     paint_buffers: InstanceBufferCache<glow::Buffer, PaintList>,
@@ -599,6 +611,7 @@ impl InstancedRenderer {
             depth_uniforms,
             skinned: None,
             reflection: None,
+            skinned_reflection: None,
             shader_version: shader_version.to_string(),
             instance_buffers: InstanceBufferCache::default(),
             paint_buffers: InstanceBufferCache::default(),
@@ -809,7 +822,7 @@ impl InstancedRenderer {
                     ..
                 } => {
                     let reflection = self.reflection.get_or_insert_with(|| {
-                        ReflectionProgram::new(ctx.gl, &self.shader_version)
+                        ReflectionProgram::new(ctx.gl, &self.shader_version, false)
                     });
                     reflection.set(ctx, world, &template.local, projection, view, &color, *base, billboard);
                 }
@@ -1035,6 +1048,15 @@ impl InstancedRenderer {
                     projection,
                     view,
                 );
+            } else if let Some(GroupLayer::Reflection(base)) = mesh.layer {
+                let reflection = self
+                    .skinned_reflection
+                    .get_or_insert_with(|| ReflectionProgram::new(ctx.gl, &self.shader_version, true));
+                let white = cgmath::vec4(1.0, 1.0, 1.0, 1.0);
+                reflection.set(ctx, world, local, projection, view, &white, base, false);
+                if let Some(joints) = &reflection.joints {
+                    reflection.program.set_uniform_matrix4fv(ctx.gl, joints, &joint_matrices);
+                }
             } else {
                 bind_base_color(mesh);
                 set_forward_uniforms(

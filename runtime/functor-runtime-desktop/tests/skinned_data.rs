@@ -177,7 +177,7 @@ fn main() {
     rig(&mut harness);
 }
 
-/// A two-joint rig of lit, unlit and textured shapes against the same shapes placed by
+/// A two-joint rig of lit, unlit, textured, additive and reflective shapes against the same shapes placed by
 /// hand: the same picture, in one draw per surface.
 fn rig(harness: &mut Harness) {
     use functor_runtime_common::MaterialDescription;
@@ -197,6 +197,8 @@ fn rig(harness: &mut Harness) {
         let pixels = PixelData::new(2, 1, PixelEncoding::Rgb8, ColorSpace::Srgb, &texels);
         TextureDescription::Data(Arc::new(pixels.expect("valid pixels")))
     };
+    // As `Scene.additive` and `Scene.reflection`.
+    let shine = |r, g, b, fresnel| MaterialDescription::Additive { color: cgmath::vec4(r, g, b, 1.0), fresnel, texture: None };
     let warm = texture([255, 40, 40, 255, 220, 40]);
     let cool = texture([40, 60, 255, 40, 230, 90]);
     let body = || {
@@ -204,6 +206,7 @@ fn rig(harness: &mut Harness) {
         group(
             vec![
                 paint(red(), shape(Scene3D::sphere(), 0.0, 0.8)),
+                paint(shine(0.1, 0.25, 0.1, None), shape(Scene3D::sphere(), 0.0, 0.81)),
                 paint(glow(), shape(Scene3D::cube(), -0.6, 0.3)),
                 paint(MaterialDescription::lit_texture(warm.clone()), hat),
             ],
@@ -214,6 +217,7 @@ fn rig(harness: &mut Harness) {
         let blue = MaterialDescription::lit(0.2, 0.4, 0.9, 1.0);
         group(vec![
             paint(blue, shape(Scene3D::cylinder(), 0.5, 0.4)),
+            paint(shine(0.9, 0.8, 1.0, Some(0.5)), shape(Scene3D::cylinder(), 0.5, 0.41)),
             paint(glow(), shape(Scene3D::sphere(), 0.9, 0.3)),
             // Mirrored and stretched.
             paint(
@@ -251,7 +255,9 @@ fn rig(harness: &mut Harness) {
     );
     let floor = || paint(MaterialDescription::lit(0.8, 0.8, 0.8, 1.0), group(vec![Scene3D::plane()], cgmath::Matrix4::from_scale(6.0)));
     let mut draw = |figure: Vec<Scene3D>| {
-        let mut frame = lit_frame(figure.into_iter().chain([floor()]).collect());
+        let frame = lit_frame(figure.into_iter().chain([floor()]).collect());
+        // Something to reflect.
+        let mut frame = Frame::with_sky_gradient(frame, [0.2, 0.5, 1.0]);
         frame.lights = vec![
             Light::ambient(0.2, 0.2, 0.2),
             Light::directional(0.3, -1.0, 0.5, 1.0, 1.0, 1.0, 1.0).cast_shadows(),
@@ -272,8 +278,8 @@ fn rig(harness: &mut Harness) {
         assert_eq!(uploaded > 0, path == "instanced", "{path}: instanced path ran");
         let wrong = differ(&drawn, &want);
         assert!(wrong * 200 < figure, "{path}: {wrong} of {figure} pixels differ");
-        // Four surfaces, in the picture and in the shadow.
-        assert_eq!(draws, 8, "{path}: draws");
+        // Four surfaces, in the picture and in the shadow, and two layers.
+        assert_eq!(draws, 10, "{path}: draws");
         println!("test rig_draws_as_its_shapes ({path}) ... ok ({wrong} of {figure} pixels differ)");
     }
 }

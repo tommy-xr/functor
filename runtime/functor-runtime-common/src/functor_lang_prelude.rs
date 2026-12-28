@@ -17951,7 +17951,7 @@ mean(0.0, Anim.rotate(\"lower\", 0deg, 0deg, 90deg, Anim.rest())), mean(1.0, Ani
             eval_with_prelude(&format!("{src}let main = arm\n")).err().expect("should fail")
         };
         assert_eq!(error("Some(\"upper\")", "Some(\"uper\")"), "Model.rig: joint \"lower\": no joint named \"uper\" comes before it");
-        assert!(error("Scene.lit(Color.rgb(1.0, 0.0, 0.0))", "Scene.additive(Color.rgb(1.0, 0.0, 0.0))").contains("joint \"upper\": Scene.multiply, Scene.additive"));
+        assert!(error("Scene.lit(Color.rgb(1.0, 0.0, 0.0))", "Scene.opacity(0.5)").contains("joint \"upper\": Scene.opacity"));
     }
 
     /// A unit quad of two triangles, one group each: the first textured by

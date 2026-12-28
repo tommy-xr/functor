@@ -17,7 +17,7 @@ use super::Material;
 // shared lighting GLSL, so skinned glTF models are lit (and receive shadows)
 // exactly like lit static geometry. Albedo is the mesh's base-color texture
 // (unit 0, bound by the model draw path).
-const VERTEX_SHADER_SOURCE: &str = r#"
+pub(super) const VERTEX_SHADER_SOURCE: &str = r#"
         #define MAX_JOINTS 200
 
         layout (location = 0) in vec3 inPos;
