@@ -1481,7 +1481,7 @@ fn review_fixture(dir: &Path, extra: &[&str]) -> PathBuf {
     ];
     lines.extend(extra);
     lines.extend([
-        r#"{"ms":0,"mcp":{"tool":"report","arguments":{"summary":"The agent renamed `x` to `xx` in game.fun. Check the places that use `x`.","notes":["Nobody ran the game after the change."],"evidence":[]}}}"#,
+        r#"{"ms":0,"mcp":{"tool":"report","arguments":{"summary":"The agent renamed `x` to `xx` in game.fun. Check the places that use `x`.","notes":["Nobody ran the game after the change."],"evidence":[],"steps":[{"title":"The rename","view":{"kind":"file","path":"game.fun","lines":[1,1]}}]}}}"#,
         r#"{"ms":0,"event":{"type":"usage","input":21000,"output":300}}"#,
         r#"{"ms":0,"event":{"type":"finished","ok":true,"summary":"Reported."}}"#,
     ]);
@@ -1531,6 +1531,8 @@ fn a_change_is_reviewed_through_the_real_tool_server() {
         assert_eq!(m["input_tokens"], Value::Null);
         match ended {
             "prepared" => {
+                let printed = String::from_utf8_lossy(&out.stdout);
+                assert!(printed.contains("walkthrough: The rename"), "{printed}");
                 assert!(review["summary"].as_str().unwrap().starts_with("The agent renamed"));
                 assert_eq!(review["notes"][0], "Nobody ran the game after the change.");
                 assert_eq!(review["style"], serde_json::json!([]));
