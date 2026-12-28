@@ -51,7 +51,7 @@ try {
   const failureContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const failurePage = await failureContext.newPage();
   await failurePage.route("**/assets/sandbox-dist.js", (route) => route.abort("failed"));
-  await failurePage.goto(`${BASE}/sandbox.html`);
+  await failurePage.goto(`${BASE}/sandbox.html?example=hero`);
   await failurePage.waitForFunction(() => window.__sandbox);
   await failurePage.click("#editor-keybindings");
   await failurePage.waitForFunction(() => window.__sandbox.keybindings().error);
@@ -91,7 +91,7 @@ try {
   // yields (truncates) rather than pushing the control past the viewport.
   const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const mobilePage = await mobileContext.newPage();
-  await mobilePage.goto(`${BASE}/sandbox.html`);
+  await mobilePage.goto(`${BASE}/sandbox.html?example=hero`);
   await mobilePage.waitForFunction(() => window.__sandbox);
   await mobilePage.click("[data-view=code]");
   await mobilePage.evaluate(() => window.__sandbox.setKeybindings("vim"));
@@ -115,7 +115,7 @@ try {
   page.on("request", (request) => requested.push(new URL(request.url()).pathname));
 
   // Standard is the default and keeps the adapter off the network.
-  await page.goto(`${BASE}/sandbox.html`);
+  await page.goto(`${BASE}/sandbox.html?example=hero`);
   await page.waitForFunction(() => window.__sandbox);
   await sleep(100);
   check(

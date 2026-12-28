@@ -654,6 +654,23 @@ impl Walk {
                 self.ty(ret);
                 self.expr(body);
             }
+            // The rest only words a failure: the def's name, its parameters
+            // (hashed by the lambda) and the clauses' text.
+            ExprKind::Contract {
+                clauses,
+                result,
+                body,
+                ..
+            } => {
+                self.tag(25);
+                self.bind(*result);
+                clauses.len().hash(&mut self.hasher);
+                for clause in clauses {
+                    clause.kind.hash(&mut self.hasher);
+                    self.expr(&clause.expr);
+                }
+                self.expr(body);
+            }
             ExprKind::Call { callee, args } => {
                 self.tag(18);
                 self.expr(callee);

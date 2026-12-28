@@ -75,6 +75,10 @@ pub struct AppState {
     /// The active project's game session; `None` until one first starts.
     /// It runs as its project's game placement says (`Layout::game`).
     pub session: Option<Session>,
+    /// The agent's character in the session's game.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub visitor: crate::visitor::Visitor,
     /// Sessions run `--headless` (`functor-app --no-gpu`), so there are no frames.
     pub no_gpu: bool,
     /// This app turns speech into text, so the composer has a mic.
@@ -298,6 +302,7 @@ impl AppState {
             git: None,
             tracks_changes: false,
             session: None,
+            visitor: Default::default(),
             no_gpu: false,
             speech: false,
             speak: false,
@@ -1426,6 +1431,7 @@ pub fn update(mut state: AppState, event: Event) -> (AppState, Vec<Command>) {
     state.decisions = decided;
     state.queues = queues;
     state.routes = routes;
+    crate::visitor::refresh(&mut state, &mut commands);
     refresh_contexts(&mut state, &mut commands);
     refresh_panels(&mut state, &mut commands);
     // A client message that changed nothing still answers with the state, so
@@ -1699,6 +1705,7 @@ fn opened(
         route_seq: _,
         router: _,
         session: _,
+        visitor: _,
         no_gpu: _,
         start_on_open: _,
         auto_start: _,

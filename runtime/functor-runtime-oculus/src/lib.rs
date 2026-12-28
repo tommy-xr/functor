@@ -1575,6 +1575,11 @@ desktop runtime's --headless/--debug-port path"
                 "the headset sets its own picture size; POST /surface is desktop-only".to_string(),
             ));
         }
+        DebugRequest::Visitor(_, response) => {
+            let _ = response.send(Err(
+                "the headset draws no visitor yet; POST /visitor is desktop-only".to_string(),
+            ));
+        }
         DebugRequest::Preview(_, response) => {
             let _ = response.send(Err(
                 "the headset draws no extrapolation; POST /preview is desktop-only".to_string(),

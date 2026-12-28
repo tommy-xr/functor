@@ -3,8 +3,7 @@
 //   - build.mjs (Node)   uses `id` + `source` to copy the .fun into
 //     dist/examples/<id>.fun at build time;
 //   - sandbox.tsx (browser) builds the game chooser from it.
-// The site e2e derives its per-example smoke test from the rendered picker, so
-// it tracks this list automatically too.
+// The site e2e's per-example smoke test follows it too.
 //
 // `source` is a path relative to the repo root. Most entries are a single,
 // asset-free .fun (or use absolute CDN assets). A project that needs sibling
@@ -55,7 +54,8 @@ export interface Example {
   id: string;
   /** Its name in the game chooser. */
   label: string;
-  shelf: (typeof SHELVES)[number];
+  /** Without one it isn't in the chooser, and opens only from a link. */
+  shelf?: (typeof SHELVES)[number];
   /** A few words under the name. */
   hint: string;
   /** Path relative to the repo root; copied to `examples/<id>.fun`. */
@@ -133,7 +133,6 @@ export const EXAMPLES: Example[] = [
   {
     id: "hero",
     label: "Neon grid",
-    shelf: "Places",
     hint: "A pulsing sun over a field of cubes",
     source: "site/examples/hero.fun",
   },
@@ -254,6 +253,22 @@ export const EXAMPLES: Example[] = [
       "impostor-fir-c-far.glb",
     ].map((file) => ({ source: `examples/night-terrain/${file}`, output: file })),
   },
+  {
+    id: "liminal",
+    label: "Liminal",
+    shelf: "Places",
+    hint: "Sheds that are bigger inside",
+    source: "examples/liminal/game.fun",
+    keyNames: { Space: "Throw" },
+    siblings: ["furniture", "gate", "kit", "room", "shaft", "shed", "tunnel", "warehouse", "yard"].map((name) => ({
+      source: `examples/liminal/${name}.fun`,
+      output: `examples/liminal/${name}.fun`,
+    })),
+    assets: ["block", "boards", "carpet", "concrete", "grass", "paper", "roof", "steel", "tile"].map((name) => ({
+      source: `examples/liminal/${name}.png`,
+      output: `${name}.png`,
+    })),
+  },
   // A seeded procedural city: every tower and neon sign is one of a handful of
   // `Scene.instanced` draws. The generated skybox faces are checked in.
   {
@@ -328,7 +343,7 @@ export const EXAMPLES: Example[] = [
   {
     id: "orbs",
     label: "Orbs",
-    shelf: "Games",
+    // The manual teaches from it.
     hint: "Race other players to each orb",
     source: "examples/orbs/game.fun",
     keyNames: { Space: "Claim" },
@@ -338,13 +353,6 @@ export const EXAMPLES: Example[] = [
     // the same file at `module Server` (`?module=Server`).
     module: "Client",
     server: { file: exampleEntryPath("orbs"), module: "Server" },
-    gallery: {
-      title: "Orbs",
-      blurb:
-        "The multiplayer reference: rival pilots and an authoritative server, all in ONE file, racing to claim the arena's orbs.",
-      controls: "A/D turn · W thrusts · hold Space over an orb to claim it",
-      order: 10,
-    },
   },
   // The other half of the multiplayer pair: orbs keeps both roles in one
   // buffer, netpong keeps them in separate FILES. So the role is the file
@@ -446,18 +454,11 @@ export const EXAMPLES: Example[] = [
   {
     id: "gravity-hop",
     label: "Gravity hop",
-    shelf: "Games",
+    // Slingshot is the gravity game in the chooser.
     hint: "Swing from planet to planet",
     source: "examples/gravity-hop/game.fun",
     // Tapped anywhere, like its functor.json.
     cursor: "visible",
-    gallery: {
-      title: "Gravity hop",
-      blurb:
-        "Let go of one planet and be caught by the next. Gravity, the launch and the gaps are the first lines of the file, so bend them mid-flight.",
-      controls: "Tap, click or Space lets go",
-      order: 12,
-    },
   },
   {
     id: "tiny-golf",
@@ -489,6 +490,70 @@ export const EXAMPLES: Example[] = [
         "Bend a shot round the planets to knock down the ships. Every level is a short list of planets, ships and rocks, so move one mid-flight and see where the shot goes instead.",
       controls: "Drag back and let go to shoot",
       order: 14,
+    },
+  },
+  {
+    id: "sky-jump",
+    label: "Sky jump",
+    shelf: "Games",
+    hint: "Bounce up a tower you write",
+    source: "examples/sky-jump/game.fun",
+    // Steered by pointing, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Sky jump",
+      blurb:
+        "The F bounces by itself and you steer. The tower is one line of words: plain, sliding, spring, crumbly. Rewrite it and climb what you wrote.",
+      controls: "Point, touch or left and right keys steer",
+      order: 15,
+    },
+  },
+  {
+    id: "neon-road",
+    label: "Neon road",
+    shelf: "Games",
+    hint: "Jump the holes in an endless road",
+    source: "examples/neon-road/game.fun",
+    // Steered by pointing too, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Neon road",
+      blurb:
+        "An endless road in the sky, built from pieces you draw with letters: road, holes, blocks, springs and sparks. Draw a new piece and it turns up on the way.",
+      controls: "Arrows steer and Space jumps. On a phone, drag and tap",
+      order: 18,
+    },
+  },
+  {
+    id: "light-bikes",
+    label: "Light bikes",
+    shelf: "Games",
+    hint: "Outride rivals you program",
+    source: "examples/light-bikes/game.fun",
+    // Tapped anywhere, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Light bikes",
+      blurb:
+        "Ride through sparks to grow your wall, and box the rivals in with it. How they think is one short function: make them clever, or careless.",
+      controls: "Tap beside your bike, or arrow keys, to turn",
+      order: 16,
+    },
+  },
+  {
+    id: "run-and-gun",
+    label: "Run and gun",
+    shelf: "Games",
+    hint: "Aim the F's arm and shoot",
+    source: "examples/run-and-gun/game.fun",
+    // Aimed with the pointer, like its functor.json.
+    cursor: "visible",
+    gallery: {
+      title: "Run and gun",
+      blurb:
+        "The F's little arm points where it shoots. The level is three lines of letters: type a turret in, or draw yourself a bridge, while you play.",
+      controls: "A/D run, W jumps, S drops, the mouse aims and shoots",
+      order: 17,
     },
   },
   {
@@ -613,20 +678,12 @@ export const EXAMPLES: Example[] = [
   {
     id: "synthwave",
     label: "Synthwave",
-    shelf: "Places",
     hint: "An endless neon road",
     source: "examples/synthwave/game.fun",
     assets: [
       { source: "examples/synthwave/grid-neon.png", output: "grid-neon.png" },
       { source: "examples/synthwave/sky.png", output: "sky.png" },
     ],
-    gallery: {
-      title: "Synthwave",
-      blurb:
-        "A neon wireframe landscape rolling under a low sun — the whole scene is a pure function of time, with no model at all.",
-      controls: "Nothing to press: it draws itself from the clock",
-      order: 9,
-    },
   },
   // --- Runtime showcases -------------------------------------------------
   // Single-file, and every model is an absolute Babylon CDN URL — the wasm

@@ -31,6 +31,7 @@ pub mod session;
 pub mod state;
 pub mod tasks;
 pub mod transport;
+pub mod visitor;
 pub mod voice;
 pub mod voice_timing;
 
@@ -50,6 +51,7 @@ pub use session::{
 pub use state::{update, AppState, Command, Event, GitInfo, RunSpec};
 pub use tasks::{AgentEvent, Harness, Item, RunEvent, Scope, Task, TaskStatus};
 pub use transport::{LogPage, SessionCall, Transport, TransportCall};
+pub use visitor::Visit;
 
 #[cfg(all(test, feature = "ts"))]
 mod ts_bindings;

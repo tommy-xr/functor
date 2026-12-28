@@ -157,7 +157,9 @@ Tests sit next to the code: `expect` checks an example, `expect forall` checks a
 generated inputs (`Gen.float`, `Gen.int`, `Gen.bool`, `Gen.list`, or every element of a list) and reports
 a simple input that breaks it. `functor -d my-game test` runs them all headlessly — see
 [Tests and contracts](https://functor.games/manual/#testing) in the manual. Add `--play` to have it
-also play the game with random input, looking for a way to break its `invariant`.
+also play the game with random input, looking for a way to break its `invariant`. A top-level function
+can state its own contract, checked on every call: `requires amt >= 0.0` on what it is given and
+`ensures result.balance >= 0.0` on what it returns, before its `=>`.
 
 ```functor
 expect forall (x in Gen.float(-100.0, 100.0)) => clamp(x) >= 0.0
@@ -201,7 +203,8 @@ functor -d examples/night-terrain run native
 functor -d examples/portal run native
 
 # Four sheds at night: a tunnel, a warehouse, a room inside itself, and a hole in the
-# floor that is the hole in the ceiling (Space throws a ball)
+# floor that is the hole in the ceiling (Space throws a ball); and a door frame in the
+# grass that you never get past
 functor -d examples/liminal run native
 
 # A procedural synthwave city at night: thousands of instanced towers and neon signs

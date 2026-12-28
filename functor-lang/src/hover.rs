@@ -137,6 +137,12 @@ fn visit(
                 visit(&arm.body, types, headers, consider);
             }
         }
+        // Its keywords are the enclosing function's, not a value's.
+        ExprKind::Contract { .. } => {
+            for child in children(expr) {
+                visit(child, types, headers, consider);
+            }
+        }
         _ => {
             consider(expr.span, ty.to_string());
             for child in children(expr) {
@@ -209,6 +215,11 @@ pub(crate) fn children(expr: &Expr) -> Vec<&Expr> {
         } => vec![cond, then_branch, else_branch],
         ExprKind::Let { value, body, .. } => vec![value, body],
         ExprKind::Assign { value, rest, .. } => vec![value, rest],
+        ExprKind::Contract { clauses, body, .. } => clauses
+            .iter()
+            .map(|clause| &clause.expr)
+            .chain(std::iter::once(body.as_ref()))
+            .collect(),
         // Match is caller-handled (see the doc comment): `visit` must walk
         // pattern-var spans too, which are not expression nodes.
         ExprKind::Match { .. }

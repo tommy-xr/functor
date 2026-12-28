@@ -1,0 +1,125 @@
+# Box art drive (site/demos/box-art.mjs): runs, jumps the gaps and shoots what is nearest.
+
+1 D down
+4 Mouse.Move 190 291
+8 Mouse.Move 203 291
+12 Mouse.Move 219 291
+16 Mouse.Move 235 291
+20 Mouse.Move 251 291
+24 Mouse.Move 268 291
+28 Mouse.Move 284 291
+32 Mouse.Move 301 291
+36 Mouse.Move 317 291
+40 Mouse.Move 333 291
+44 Mouse.Move 350 291
+48 Mouse.Move 366 291
+52 Mouse.Move 383 291
+56 Mouse.Move 399 291
+60 Mouse.Move 415 291
+64 Mouse.Move 430 291
+72 Mouse.Move 429 291
+110 Mouse.Left down
+112 Mouse.Move 427 264
+116 Mouse.Move 427 263
+120 Mouse.Move 427 262
+124 Mouse.Move 426 261
+128 Mouse.Move 426 259
+132 Mouse.Move 426 258
+136 Mouse.Move 425 256
+140 Mouse.Move 425 254
+144 Mouse.Move 424 252
+148 Mouse.Move 424 249
+152 Mouse.Move 412 219
+156 Mouse.Move 410 215
+160 Mouse.Move 407 211
+164 Mouse.Move 404 206
+168 Mouse.Move 401 201
+172 Mouse.Move 397 196
+176 Mouse.Move 392 190
+180 Mouse.Move 386 184
+184 Mouse.Move 380 178
+187 W down
+188 Mouse.Move 375 163
+188 W up
+192 Mouse.Move 378 129
+196 Mouse.Move 380 100
+200 Mouse.Move 379 75
+204 Mouse.Move 374 54
+208 Mouse.Move 364 36
+212 Mouse.Move 423 202
+216 Mouse.Move 423 205
+220 Mouse.Move 423 214
+224 Mouse.Move 424 226
+228 Mouse.Move 424 234
+232 Mouse.Move 423 236
+236 Mouse.Move 422 239
+240 Mouse.Move 421 242
+244 Mouse.Move 420 246
+245 Mouse.Left up
+247 W down
+248 Mouse.Move 429 182
+248 W up
+252 Mouse.Move 429 145
+256 Mouse.Move 429 115
+260 Mouse.Move 429 91
+264 Mouse.Move 429 74
+268 Mouse.Move 429 65
+272 Mouse.Move 429 64
+276 Mouse.Move 429 69
+280 Mouse.Move 429 78
+284 Mouse.Move 429 92
+288 Mouse.Move 429 113
+292 Mouse.Move 429 140
+296 Mouse.Move 429 175
+300 Mouse.Move 429 216
+304 Mouse.Move 429 264
+308 Mouse.Move 429 292
+316 Mouse.Move 429 291
+320 Mouse.Move 413 222
+320 Mouse.Left down
+324 Mouse.Move 412 219
+328 Mouse.Move 410 217
+332 Mouse.Move 409 214
+336 Mouse.Move 407 210
+340 Mouse.Move 405 207
+344 Mouse.Move 402 204
+348 Mouse.Move 400 200
+352 Mouse.Move 396 196
+352 W down
+353 W up
+356 Mouse.Move 403 167
+360 Mouse.Move 410 145
+364 Mouse.Move 415 129
+368 Mouse.Move 418 118
+372 Mouse.Move 412 234
+376 Mouse.Move 409 234
+380 Mouse.Move 407 238
+384 Mouse.Move 406 247
+388 Mouse.Move 408 259
+392 Mouse.Move 411 274
+396 Mouse.Move 416 289
+400 Mouse.Move 424 302
+400 D up
+404 Mouse.Move 422 305
+405 D down
+408 Mouse.Move 410 243
+412 Mouse.Move 412 243
+416 Mouse.Move 414 242
+420 Mouse.Move 415 241
+424 Mouse.Move 417 240
+428 Mouse.Move 417 238
+432 Mouse.Move 417 236
+434 Mouse.Left up
+436 Mouse.Move 428 291
+444 Mouse.Move 429 291
+460 Mouse.Move 427 262
+460 Mouse.Left down
+468 Mouse.Move 426 261
+476 Mouse.Move 416 228
+480 Mouse.Move 414 225
+484 Mouse.Move 413 221
+488 Mouse.Move 411 218
+492 Mouse.Move 409 214
+496 Mouse.Move 406 209
+500 Mouse.Move 425 253
+501 Mouse.Left up

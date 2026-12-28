@@ -105,16 +105,18 @@ pub enum TransportCall {
 pub enum SessionCall {
     Input(GameInput),
     Transport(TransportCall),
+    /// Where the agent's character stands; `None`: nowhere.
+    Visitor(Option<crate::visitor::Visit>),
     /// `GET /state?model=0`, sent after `after` seeks.
     Poll {
         after: u64,
     },
 }
 
-/// Queues `call`. A mouse move or seek still waiting at the back is replaced
-/// by a newer one: only the latest pointer position or drag target matters.
+/// Queues `call`. A mouse move, seek or visitor still waiting at the back is
+/// replaced by a newer one: only the latest matters.
 pub fn enqueue(queue: &mut VecDeque<SessionCall>, call: SessionCall) {
-    use SessionCall::{Input, Transport};
+    use SessionCall::{Input, Transport, Visitor};
     let replaces = matches!(
         (queue.back(), &call),
         (
@@ -123,7 +125,7 @@ pub fn enqueue(queue: &mut VecDeque<SessionCall>, call: SessionCall) {
         ) | (
             Some(Transport(TransportCall::Seek { .. })),
             Transport(TransportCall::Seek { .. })
-        )
+        ) | (Some(Visitor(_)), Visitor(_))
     );
     if replaces {
         queue.pop_back();

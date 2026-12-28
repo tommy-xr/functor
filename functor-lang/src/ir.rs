@@ -17,7 +17,7 @@
 //! - **Type annotations stay symbolic** ([`TypeName`] carried through
 //!   verbatim) — no inference or checking until B4.
 
-use crate::ast::{BinOp, LogicalOp, TypeBody, TypeName};
+use crate::ast::{BinOp, ClauseKind, LogicalOp, TypeBody, TypeName};
 use crate::span::Span;
 use std::fmt;
 use std::rc::Rc;
@@ -270,6 +270,20 @@ pub enum ExprKind {
         ret: Option<TypeName>,
         body: Rc<Expr>,
     },
+    /// A function's `requires`/`ensures` clauses around its body — always a
+    /// top-level function's whole [`Self::Lambda`] body, so a function
+    /// without clauses has no trace of them. Its type and value are the
+    /// body's.
+    Contract {
+        /// The def's canonical name and its parameters, for a failure to name.
+        function: String,
+        params: Rc<Vec<Param>>,
+        /// In source order.
+        clauses: Vec<Clause>,
+        /// `result` in the `ensures` clauses: the body's value.
+        result: BindingId,
+        body: Box<Expr>,
+    },
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
@@ -313,6 +327,15 @@ pub enum ExprKind {
         scrutinee: Box<Expr>,
         arms: Vec<MatchArm>,
     },
+}
+
+/// One lowered contract clause (see [`crate::ast::Clause`]).
+#[derive(Debug)]
+pub struct Clause {
+    pub kind: ClauseKind,
+    pub expr: Expr,
+    pub text: String,
+    pub span: Span,
 }
 
 #[derive(Debug)]

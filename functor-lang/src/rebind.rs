@@ -434,6 +434,19 @@ fn collect(expr: &Expr, def: &str, path: &mut Vec<String>, index: &mut ModuleInd
             );
             seg(body, "fn".to_string(), path, index);
         }
+        // The body is transparent, so adding a clause shifts no ids in it.
+        ExprKind::Contract {
+            clauses,
+            result,
+            body,
+            ..
+        } => {
+            index.binder_kinds.insert(result.0, BinderKind::Let);
+            for (i, clause) in clauses.iter().enumerate() {
+                seg(&clause.expr, format!("{}{i}", clause.kind.word()), path, index);
+            }
+            collect(body, def, path, index);
+        }
         ExprKind::Let {
             binding,
             name,
@@ -553,6 +566,11 @@ fn free_vars(expr: &Expr, bound: &mut Vec<BindingId>, free: &mut Vec<(String, Bi
             free_vars(body, bound, free);
             bound.pop();
         }
+        ExprKind::Contract { result, .. } => {
+            bound.push(*result);
+            each_child(expr, &mut |child| free_vars(child, bound, free));
+            bound.pop();
+        }
         ExprKind::Match { scrutinee, arms } => {
             free_vars(scrutinee, bound, free);
             for arm in arms {
@@ -652,6 +670,12 @@ pub(crate) fn each_child<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
         }
         ExprKind::FieldAccess { object, .. } => f(object),
         ExprKind::Lambda { body, .. } => f(body),
+        ExprKind::Contract { clauses, body, .. } => {
+            for clause in clauses {
+                f(&clause.expr);
+            }
+            f(body);
+        }
         ExprKind::Call { callee, args } => {
             f(callee);
             for arg in args {

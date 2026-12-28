@@ -120,7 +120,8 @@
 ///
 /// Also: openings onto another frame — `Frame.portals` (`Frame.withPortal`),
 /// omitted when empty, and `Frame.portals_from` (`Frame.withPortalsFrom`),
-/// omitted when absent, so other frames keep their shape.
+/// omitted when absent, so other frames keep their shape. A portal's `there`
+/// (`Frame.withPortalTo`) is omitted where both sides share coordinates.
 ///
 /// v24: UI meters and disabled subtrees — the [`crate::ui::View`] variants
 /// `Progress` (`Ui.progress`) and `Disabled` (`Ui.disabled(true, …)`). Trees

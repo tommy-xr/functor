@@ -1,7 +1,7 @@
 // Sandbox multiplayer e2e: the SERVER PANE, end to end.
 //
 // e2e/net-coordinator.mjs proves the routing substrate on a bare fixture page.
-// This one proves the PRODUCT: pick "Orbs" in the sandbox and
+// This one proves the PRODUCT: open Orbs in the sandbox and
 // you get a working session in the pane grid — a server pane plus N client
 // panes, wired by the same host coordinator, with the clients actually seated
 // in the server's arena.
@@ -557,6 +557,23 @@ try {
       timeout: 40000,
     });
     await installProbe(page);
+    // The keyboard goes from one player straight to the other, and back.
+    const marked = [];
+    for (const player of [1, 0]) {
+      await page.evaluate(
+        (at) => document.querySelectorAll(".mp-pane iframe")[at].contentWindow.focus(),
+        player
+      );
+      await sleep(150);
+      marked.push(
+        await page.evaluate(() =>
+          [...document.querySelectorAll(".mp-pane")]
+            .flatMap((pane, at) => (pane.querySelector(".mp-you:not([hidden])") ? [at] : []))
+            .join("+")
+        )
+      );
+    }
+    check(marked.join() === "1,0", "the player with the keyboard is the one marked", marked.join());
     const roles = await page.evaluate(() => window.__mpProbe.roles());
     check(
       roles.join(", ") === "client 1, client 2, server",

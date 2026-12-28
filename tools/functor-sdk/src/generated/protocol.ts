@@ -1177,7 +1177,11 @@ entry: string,
 /**
  * `path:line:col`; empty when unknown (an effect drain's report).
  */
-at: string, message: string, 
+at: string, 
+/**
+ * As last raised: it can name values that differ each time.
+ */
+message: string, 
 /**
  * `/state.frame` of the step that last raised it.
  */
@@ -1277,6 +1281,26 @@ export type TrackingPose = { position: [number, number, number], orientation: [n
  * new value (a slider / text input).
  */
 export type UiEventKind = "Clicked" | { "SliderChanged": number } | { "TextChanged": string };
+
+/**
+ * What the visitor should do, sent through `POST /visitor`.
+ */
+export type VisitorCommand = { "type": "stand", position: [number, number, number], 
+/**
+ * Which way the surface faces. Without it: as before at the same
+ * position, else up.
+ */
+normal?: [number, number, number], mood: VisitorMood, 
+/**
+ * What the agent is changing, as a unified diff: its first changed
+ * lines run round the character while it is `focused`.
+ */
+diff?: string, } | { "type": "leave" };
+
+/**
+ * How the visitor looks: its variants are `Neon.Mood`'s.
+ */
+export type VisitorMood = "curious" | "focused" | "pleased" | "waiting" | "stuck";
 
 /**
  * The headset's push-to-talk toast: where an utterance is, and what the
