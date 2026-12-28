@@ -40,7 +40,7 @@ pub use eval::{
     Host, HostApply, HostReturn, NoHost, RecordedBinding, RecordedInvocation, RecordedKind, RecordedSite, RunFailure,
     RunOutcome, RunRecord, Session, Tracing,
 };
-pub use fill::{fill_fields, FillReport};
+pub use fill::{fill_fields, fill_history, FillReport};
 pub use lower::lower;
 pub use parser::{parse, parse_interface};
 pub use rebind::{rebind_value, RebindReport};

@@ -788,7 +788,7 @@ impl FunctorLangEmbeddedGame {
         self.options
             .reload(loaded.config, loaded.settings, &mut self.reporter);
         self.reporter.reset();
-        self.reporter.note_filled(filled);
+        self.ctx().model_filled(filled, history_replay.is_some());
         self.ctx()
             .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
         // The shell may have hidden the draw-error overlay out-of-band during
@@ -2817,7 +2817,10 @@ else Option.None\n"
         let status = game
             .reload_source(&scrolling("{ y: 0.0 }", "{ y: model.scroll.y }"))
             .expect("the push loads");
-        assert!(!status.contains("filled"), "{status}");
+        assert!(
+            status.contains("model preserved; `scroll` is a number, a record in `init`: if the game fails, `POST /reset`"),
+            "{status}"
+        );
         for i in 3..=5 {
             step(&mut game, i);
         }
@@ -2923,6 +2926,24 @@ else Option.None\n"
         }
     }
 
+    /// A recomputed model has the new `init`'s shape, so a field that changed
+    /// shape is no conflict; unless input since the frame keeps the old model.
+    #[test]
+    fn a_recomputing_reload_resolves_a_changed_shape() {
+        for (input, model) in [(false, "{ n: 20, by: { x: 10 } }"), (true, "{ n: 102, by: 1 }")] {
+            let mut game = embedded(&counting(", by: 1.0", "m.by"));
+            play(&mut game, 1..=4);
+            game.seek_scene_to(1).expect("seeks");
+            if input {
+                game.key_event(crate::Key::Space as i32, true);
+            }
+            let status = game.reload_source(&counting(", by: { x: 10.0 }", "m.by.x")).expect("reloads");
+            assert!(status.contains("history recomputed"), "{status}");
+            assert_eq!(status.contains("`by` is a number, a record in `init`"), input, "{status}");
+            assert_eq!(game.model.to_string(), model);
+        }
+    }
+
     /// An added function runs the new code, and rebinds on later reloads.
     /// History from before it stays seekable until one, as for any function
     /// in the model.
@@ -2940,8 +2961,8 @@ else Option.None\n"
         assert!(play(&mut game, 5..=5).starts_with("{ n: 61, "));
     }
 
-    /// What fills it is the `init` the reload evaluated or reused, not
-    /// another evaluation; and the role's, not the file's.
+    /// What fills it is the session's own `init` (a list built in it is the
+    /// same one), with its reused values; and the role's, not the file's.
     #[test]
     fn a_reload_fills_from_the_sessions_own_init() {
         let server = |fields: &str, table: &str| {
@@ -2955,18 +2976,22 @@ else Option.None\n"
             Box::new(NativePlatform),
         )
         .expect("loads");
-        let table = |value: Value| match value {
-            Value::Record(fields) => match &fields.iter().find(|(name, _)| name == "table").unwrap().1 {
-                Value::List(items) => items.clone(),
+        let list = |value: &Value, name: &str| match value {
+            Value::Record(fields) => match &fields.iter().find(|(field, _)| field == name).unwrap().1 {
+                Value::List(items) => std::rc::Rc::as_ptr(items),
                 other => panic!("{other}"),
             },
-            Value::List(items) => items,
+            Value::List(items) => std::rc::Rc::as_ptr(items),
             other => panic!("{other}"),
         };
-        let before = table(game.session.global("table").unwrap());
-        let status = game.reload_source(&server(", table: table", "2.0")).expect("reloads");
-        assert!(status.contains("filled `table` from"), "{status}");
-        assert!(std::rc::Rc::ptr_eq(&before, &table(game.model.clone())));
+        let before = list(&game.session.global("table").unwrap(), "");
+        let status = game
+            .reload_source(&server(", table: table, own: List.range(9.0)", "2.0"))
+            .expect("reloads");
+        assert!(status.contains("filled `table`, `own` from"), "{status}");
+        assert_eq!(list(&game.model, "table"), before);
+        let init = game.session.global("Server.init").unwrap();
+        assert_eq!(list(&game.model, "own"), list(&init, "own"));
         assert!(play(&mut game, 1..=1).starts_with("{ n: 8, table: "));
     }
 

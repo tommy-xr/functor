@@ -1234,7 +1234,7 @@ program plays until it lands"
                     None
                 }
             };
-        self.reporter.note_filled(filled);
+        self.ctx().model_filled(filled, history_replay.is_some());
         self.ctx()
             .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
         (report.rebound, history_replay)
@@ -2945,10 +2945,11 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         std::fs::write(
             &entry,
             format!(
-                "{BASE}let a = Bytes.length(File.bytes(Path.of(\"a.bin\")))\n\
+                "{}let a = Bytes.length(File.bytes(Path.of(\"a.bin\")))\n\
                  let b = Bytes.length(File.bytes(Path.of(\"b.bin\")))\n\
                  let c = if File.exists(Path.of(\"flag\")) then \
-                 Bytes.length(File.bytes(Path.of(\"c.bin\"))) else 0.0\n"
+                 Bytes.length(File.bytes(Path.of(\"c.bin\"))) else 0.0\n",
+                BASE.replace("{ n: 0.0 }", "if b > 3.0 then { n: 0.0, big: b } else { n: 0.0 }")
             ),
         )
         .unwrap();
@@ -2988,6 +2989,8 @@ Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n\
         game.check_data_reload(at(800));
         let status = game.check_data_reload(at(1000)).unwrap().unwrap();
         assert!(status.contains("data changed: b.bin"), "{status}");
+        assert!(status.ends_with("; filled `big` from the new `init`)"), "{status}");
+        assert_eq!(game.model.to_string(), "{ n: 0, big: 5 }");
         assert_eq!(global(&game, "b"), "5");
 
         // Deleted: the reload fails and keeps the program; recreated, it loads.

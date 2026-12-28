@@ -2305,7 +2305,7 @@ can land in one save. Limits:
   `Option.Some({ … })`) are not filled: `init` doesn't say which value each
   would get. Give those a default in code, or start over.
 - A field that changed shape (a number, now a record) keeps its old value: the
-  log names it, and steps that read it fail. Start over with `POST /reset`.
+  same line names it, and steps that read it fail. Start over with `POST /reset`.
 PENDING EFFECTS are reset by a reload — an in-flight `Effect.httpGet` tagger
 would dangle, so its message never arrives.
 The time-travel history also survives the reload when every retained model is
