@@ -12,8 +12,8 @@ type Model = { spot: Spot, pose: Lop.Pose, shown: float, t: float, since: float,
 
 let origin = Vec3.make(0.0, 0.0, 0.0)
 let nowhere: Spot = { at: origin, up: up, size: 1.0, mood: Neon.Curious, diff: [], helpers: [] }
-// Where each helper stands, in Lop's units along the surface from its foot.
-let places = [70.0, -70.0, 118.0]
+// Where each helper stands, in Lop's units to the player's right of its foot.
+let places = [70.0, -70.0, -118.0]
 let empty: Helper = { mood: Neon.Curious, pose: Stilt.still, shown: 0.0, since: 0.0 }
 let init: Model = { spot: nowhere, pose: Lop.still, shown: 0.0, t: 0.0, since: 0.0, worked: 0.0, helpers: places |> List.map((_) => empty) }
 // What the shell builds a step's arguments with.
@@ -73,12 +73,12 @@ let hang = (s: Spot, eye: Vec3.t, flat: bool, yaw: float, middle: Vec3.t, k: flo
   let reach = k * (Curtain.across * Math.abs(Vec3.dot(right, s.up)) + Curtain.high * Math.abs(Vec3.y(s.up))) in
   let near = if flat then 1.0 else nearer(over(eye), over(middle) - reach) in
   curtain |> Scene.scale(k * near) |> Scene.rotateY(Angle.radians(yaw)) |> Scene.translate(eye |> Vec3.lerp(middle, near))
-/// The way along the surface facing `n` that comes nearest to `look`; down a wall
-/// seen head on.
-let ahead = (n: Vec3.t, look: Vec3.t): Vec3.t =>
-  let way = Vec3.normalize(look) |> Vec3.sub(up |> Vec3.scale(0.4)) in
+/// `way` along the surface facing `n`; any way there when it points straight at it.
+let flatOn = (n: Vec3.t, way: Vec3.t): Vec3.t =>
   let along = way |> Vec3.sub(n |> Vec3.scale(Vec3.dot(way, n))) in
   if Vec3.length(along) < 0.05 then across(n) else Vec3.normalize(along)
+/// It faces the player; down a wall seen head on.
+let ahead = (n: Vec3.t, look: Vec3.t): Vec3.t => Vec3.normalize(look) |> Vec3.sub(up |> Vec3.scale(0.15)) |> flatOn(n)
 // Its height in Lop's.
 let small = 0.62
 /// The helper `place` along the surface: its four feet on it, whichever way it faces.
@@ -86,7 +86,8 @@ let helper = (m: Model, eye: Vec3.t, flat: bool, yaw: float, place: float, h: He
   if h.shown <= 0.0 then none else
   let s = m.spot in let k = s.size / tall in
   let front = ahead(s.up, eye |> Vec3.sub(s.at)) in
-  let foot = s.at |> Vec3.add(front |> Vec3.cross(s.up) |> Vec3.scale(place * k)) in
+  let side = Vec3.make(Math.cos(yaw), 0.0, 0.0 - Math.sin(yaw)) |> flatOn(s.up) in
+  let foot = s.at |> Vec3.add(side |> Vec3.scale(place * k)) in
   Scene.group([
     Scene.group([if isSolid(h.shown) then Stilt.stand(h.mood, m.t, h.pose) else none, shining((c) => Stilt.glint(m.t, h.pose, c), h.shown)]) |> Scene.scale(k * small) |> pose(foot, front, s.up),
     if h.shown < 1.0 then Curtain.draw(m.t + place, h.shown, false, 0.0, [], Neon.pink) |> hang(s, eye, flat, yaw, foot |> Vec3.add(s.up |> Vec3.scale(30.0 * k * small)), k * small) else none])
