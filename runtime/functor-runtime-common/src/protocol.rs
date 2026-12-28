@@ -902,6 +902,15 @@ pub trait GameProducer {
         Err("this producer has no .fun source to pick".to_string())
     }
 
+    /// Name what [`crate::function_profile`] timed over `frames` frames.
+    fn function_profile(
+        &self,
+        _frames: u32,
+        _times: Vec<functor_lang::profile::CallTime>,
+    ) -> Result<crate::function_profile::FunctionProfile, String> {
+        Err("this producer has no .fun source to profile".to_string())
+    }
+
     /// The shell delivered debug-injected input (`POST /input`) while the clock
     /// is PAUSED (visual-debugger PR2): no `tick` will run to sweep the
     /// journaled entry-point calls into the last-frame journal, so the producer

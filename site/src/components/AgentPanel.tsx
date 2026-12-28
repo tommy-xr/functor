@@ -15,7 +15,7 @@ const WORDS: Record<Exclude<LinkState["is"], "off" | "agent">, string> = {
   taken: "Another sandbox tab is using this connection. Close it, or get a new line here.",
   wrong: "That connection was started for another line. Get a new line and give it to your agent.",
   open: "Connected to your computer. Waiting for your agent to do something.",
-  lost: "The connection dropped. Your code is safe here. Trying again.",
+  lost: "Your agent stopped, or the connection dropped. Your game is still here, and connects again if the agent comes back.",
 };
 /** The control's light: `runtime-target`'s names for its colours. */
 const LIGHT: Record<LinkState["is"], string> = {
@@ -43,7 +43,8 @@ export const AgentPanel = ({ link }: { link: AgentLink }) => {
       () => {}, // the line is there to select
     );
   return (
-    <details className="runtime-target agent-panel" data-state={LIGHT[state.is]}>
+    // One `name`, so that opening one of the toolbar's panels closes the other.
+    <details name="toolbar" className="runtime-target agent-panel" data-state={LIGHT[state.is]}>
       <summary data-state={LIGHT[state.is]}>
         <span className="runtime-target-dot" aria-hidden="true"></span>
         <span>{state.is === "agent" ? "Agent connected" : "Connect your agent"}</span>

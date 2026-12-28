@@ -1356,6 +1356,13 @@ pub struct FramesArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ProfileArgs {
+    pub session: String,
+    /// How many frames to record, 1 to 600 (default 120).
+    pub frames: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct CaptureFailureArgs {
     pub session: String,
     /// Directory to write into, created if missing. Defaults to one under the
@@ -2082,6 +2089,22 @@ MCP server before reconnecting or reusing that runtime URL.",
         self.proxy_get(&args.session, "/spikes").await
     }
 
+    /// Time per `.fun` function over the next frames: `{frames, functions:
+    /// [{name, kind, at, calls, self_us, total_us}]}`, means per frame, the most
+    /// time in the function alone first. The game must be running, not paused.
+    /// Which stage is slow is `get_frames`; which function is this.
+    /// `POST /profile`.
+    #[tool]
+    async fn profile_functions(
+        &self,
+        Parameters(args): Parameters<ProfileArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let frames = args.frames.unwrap_or(functor_runtime_common::function_profile::DEFAULT_FRAMES);
+        let url = resolve!(self.read_url(&args.session).await);
+        let body = serde_json::json!({ "frames": frames }).to_string();
+        ok_text(resolve!(self.post(&url, "/profile", body).await))
+    }
+
     /// The current frame as data: the camera, the scene graph, and the lights
     /// the game's `draw` produced. Works headlessly (it never renders).
     #[tool]
@@ -2495,7 +2518,7 @@ in the list have already advanced; the group is no longer in lockstep."
     }
 
     /// Start the game over from its `init`, keeping the code: for a model a
-    /// reload left without a field its code now reads. Physics, effects and
+    /// reload left in a shape its code no longer reads. Physics, effects and
     /// history start fresh; a paused clock stays paused.
     #[tool]
     async fn reset(

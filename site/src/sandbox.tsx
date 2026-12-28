@@ -1035,29 +1035,26 @@ const runAgents = async (files: ProjectFile[], over: AbortSignal) => {
   return { ...result, ok: false };
 };
 
-// Behind `?agent` until a released `functor` has the `connect` command.
-const agent = pageParams.has("agent")
-  ? createAgentLink(() =>
-      answerAgent({
-        player: () => frame.contentWindow,
-        files: () => projectFiles(),
-        growable: isMine,
-        pointer: () => boot.cursor === "visible",
-        run: runAgents,
-        problems: () => projectErrors(projectFiles()),
-        trouble() {
-          const { state, detail } = pill.getSnapshot();
-          return state === "error" ? (detail ?? "") : "";
-        },
-        restart() {
-          stopPanes();
-          setStatus("busy", "◌ loading…");
-          bootPanes();
-          return bridge.push(project);
-        },
-      })
-    )
-  : null;
+const agent = createAgentLink(() =>
+  answerAgent({
+    player: () => frame.contentWindow,
+    files: () => projectFiles(),
+    growable: isMine,
+    pointer: () => boot.cursor === "visible",
+    run: runAgents,
+    problems: () => projectErrors(projectFiles()),
+    trouble() {
+      const { state, detail } = pill.getSnapshot();
+      return state === "error" ? (detail ?? "") : "";
+    },
+    restart() {
+      stopPanes();
+      setStatus("busy", "◌ loading…");
+      bootPanes();
+      return bridge.push(project);
+    },
+  })
+);
 
 // Mount the islands into the static shell's containers. Both keep their
 // element ids and class names, so styles.css and every e2e selector match the

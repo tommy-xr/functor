@@ -223,6 +223,7 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 | `get_trace` | The paused inspector trace: every entry point's binder and variable values for the last real frame. Pause first. |
 | `get_frames` | The last `last` frames' stage times (µs) and counters (`GET /frames`), plus p50/p99/max per stage. |
 | `get_spikes` | Frames over the spike threshold, each naming the stage that dominated, with up to 4 frames either side (`GET /spikes`). |
+| `profile_functions` | Time per `.fun` function over the next `frames` (default 120), the most time in the function alone first (`POST /profile`). Not while paused. |
 | `capture_frame` | A PNG of the next rendered frame, returned as an MCP image block, plus the error as text while the game is failing. |
 | `capture_failure` | How the game's `invariant` failed, for a runtime that wrote no `invariant.gif` (a Quest, an older one) or to include `ui` and `webview` overlays: writes `invariant-<frame>.gif`, the last 120 recorded steps (two seconds at 60 Hz) up to the failure, held and outlined in red, and `invariant-<frame>.png`, the failing frame at full size. Returns `{gif, png, frame, message}` with absolute paths, and the PNG as an image block; `step_error` names the first frame shown in which the game was failing, whose picture may be stale. `dir` defaults to one under the system temp directory. It redraws the recording through `POST /seek`, so nothing is simulated or branched, and leaves the session paused on the frame it showed, without any input sent since that frame. A failure no recorded step holds (`recorded: false`: input while paused, or a failing `init`) is refused before anything changes; `capture_frame` shows it while it is on screen. |
 | `wire_log` | Every packet the coordinator routed for a session group, as data: `{seq, frame, at_ms, from, to, conn, kind, size, payload_text}`, with `since` / `limit` / `link` / `direction` filters. Group sessions only. |
@@ -238,8 +239,8 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 | `resume` | Follow wall-clock time again. |
 | `send_input` | Inject one `POST /input` command verbatim — key, mouse move/wheel/button, `ui_event`, or an `xr` sample. |
 | `rewind` | Restore model + physics to a recorded frame, as `get_state` numbers `frame` (it pins the clock first, as `/rewind` requires). |
-| `reload_source` / `reload_project` | Hot-reload the entry, or every sibling module, with the live model preserved. |
-| `reset` | Start the game over from its `init`, keeping the code (`POST /reset`): for a model a reload left without a field the code now reads. |
+| `reload_source` / `reload_project` | Hot-reload the entry, or every sibling module, with the live model preserved; fields it lacks are filled from the new `init`. |
+| `reset` | Start the game over from its `init`, keeping the code (`POST /reset`): for a model a reload left in a shape the code no longer reads. |
 | `run_game_code_unsafe` | Run a JavaScript function against an injected game SDK in a local Node child, returning its JSON value, SDK-call trace, logs, captures, and final state. This is deliberately RCE-equivalent; see below. Absent under `--no-unsafe-code`. |
 
 **Authoring.**

@@ -53,7 +53,7 @@ impl ReloadShown {
 }
 
 /// How the last pushed reload settled.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReloadOutcome {
     /// False when the reload was rejected (the old program keeps running) or
@@ -70,10 +70,17 @@ pub struct ReloadOutcome {
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_step_ok: Option<bool>,
+    /// The fields the kept model lacked, added from the new `init`, by dotted
+    /// path (`player.eyeY`); a reload that recomputed the timeline plays them
+    /// on from there. Omitted when none, and as `first_step_ok` is once
+    /// another program replaces the pushed one.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filled_fields: Option<Vec<String>>,
 }
 
 /// `/state.reload`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReloadState {
     /// A pushed reload has not answered yet.
@@ -153,7 +160,7 @@ impl ReloadIndicator {
     /// Forward answered pushes to their pushers, recording each outcome. Call
     /// once per shell loop, before reading [`Self::state`].
     pub fn poll(&mut self, now: Instant, rendered_frames: u64) {
-        let mut last = self.last;
+        let mut last = self.last.take();
         let mut settled = false;
         let mut ended = None;
         self.in_flight.retain(|push| {
@@ -169,6 +176,7 @@ impl ReloadIndicator {
                 ms: (now - push.started).as_secs_f64() * 1000.0,
                 rendered_frame: rendered_frames,
                 first_step_ok: None,
+                filled_fields: None,
             };
             last = Some((outcome, now));
             settled = true;
@@ -211,8 +219,8 @@ impl ReloadIndicator {
             (through.min(1.0) * std::f32::consts::PI).sin().powi(2)
         });
         let (shown, turns, alpha) = if self.in_flight.is_empty() {
-            let (outcome, at) = self.last?;
-            let since = now.saturating_duration_since(at);
+            let (outcome, at) = self.last.as_ref()?;
+            let since = now.saturating_duration_since(*at);
             let left = (HOLD + FADE).checked_sub(since)?;
             if left.is_zero() {
                 return None;
@@ -222,7 +230,7 @@ impl ReloadIndicator {
                 (ReloadShown::Ok, turns_at(now), alpha)
             } else {
                 // Swing the short way round to rest facing the viewer.
-                let stopped = turns_at(at);
+                let stopped = turns_at(*at);
                 (ReloadShown::Failed, stopped + (stopped.round() - stopped) * ramp(since), alpha)
             }
         } else {
@@ -235,17 +243,18 @@ impl ReloadIndicator {
         ReloadState {
             in_progress: !self.in_flight.is_empty(),
             shown: self.look(now).map(|look| look.shown),
-            last: self.last.map(|(outcome, _)| outcome),
+            last: self.last.as_ref().map(|(outcome, _)| outcome.clone()),
         }
     }
 }
 
 impl ReloadState {
-    /// `last.first_step_ok` from the program's step errors, for a reload
-    /// that swapped in.
+    /// `last.first_step_ok` and `filled_fields` from the program's step
+    /// errors, for a reload that swapped in.
     pub fn with_first_step(mut self, errors: Option<&crate::step_errors::ErrorLog>) -> Self {
         if let Some(last) = self.last.as_mut().filter(|last| last.ok) {
             last.first_step_ok = errors.and_then(|errors| errors.pushed_first_step_ok());
+            last.filled_fields = errors.and_then(|errors| errors.pushed_filled());
         }
         self
     }

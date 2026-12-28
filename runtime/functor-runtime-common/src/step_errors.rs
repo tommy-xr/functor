@@ -113,6 +113,8 @@ pub struct ErrorLog {
     /// The program came from a file watch or a load, which no pushed
     /// reload's outcome describes.
     untracked: bool,
+    /// What its hot reload added to the kept model from its `init`.
+    filled: functor_lang::FillReport,
 }
 
 /// Consecutive recorded steps `from..=to` that failed with one `error`, its
@@ -281,6 +283,32 @@ impl ErrorLog {
     /// another program's first step.
     pub fn pushed_first_step_ok(&self) -> Option<bool> {
         self.first_step_ok().filter(|_| !self.untracked)
+    }
+
+    /// The program's hot reload filled the kept model.
+    pub fn note_filled(&mut self, report: functor_lang::FillReport) {
+        self.filled = report;
+    }
+
+    /// The fill, for the reload's status line: empty, or
+    /// `` ; filled `eyeY` from the new `init` `` and the fields it couldn't.
+    pub fn filled_status(&self) -> String {
+        let functor_lang::FillReport { added, conflicts } = &self.filled;
+        let mut status = String::new();
+        if !added.is_empty() {
+            status = format!("; filled `{}` from the new `init`", added.join("`, `"));
+        }
+        if !conflicts.is_empty() {
+            status += &format!("; {}: if the game fails, `POST /reset` or a restart starts over", conflicts.join(", "));
+        }
+        status
+    }
+
+    /// The fields a pushed reload filled, under [`Self::pushed_first_step_ok`]'s
+    /// rule; `None` for none.
+    pub fn pushed_filled(&self) -> Option<Vec<String>> {
+        let added = &self.filled.added;
+        (!added.is_empty() && !self.untracked).then(|| added.clone())
     }
 
     pub fn state(&self) -> StepErrors {

@@ -3021,7 +3021,7 @@ fn http_post(
     )
 }
 
-fn http_post_bytes(
+pub(super) fn http_post_bytes(
     addr: &str,
     path: &str,
     content_type: &str,

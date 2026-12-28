@@ -336,7 +336,10 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 67 adds `POST /visitor` ([`VisitorCommand`]): the agent's character stands
 /// on a spot in the picture, outside the game and its captures.
 /// 68 adds the visitor's `helpers`: a small character beside it for each.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 68;
+///
+/// 69 adds `POST /profile` ([`crate::function_profile`]): time per `.fun`
+/// function over the next frames. A pre-v69 runtime answers 404.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 69;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -406,6 +409,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "GET",
         path: "/spikes",
         description: "frames over the spike threshold (1.5 display periods, or FUNCTOR_SPIKE_MS) with the stage that dominated and up to 4 frames either side: {threshold_us, total, spikes}",
+    },
+    DebugRoute {
+        method: "POST",
+        path: "/profile",
+        description: "time per .fun function over the next {\"frames\":N} frames (1-600, default 120), answered once they have run: {frames, functions: [{name, kind (function | lambda | builtin | engine), at (file:line, and a lambda's column), calls, self_us, total_us}]}, means per frame, most self_us first. 409 while the game is paused",
     },
     DebugRoute {
         method: "GET",
@@ -505,7 +513,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/visitor",
-        description: "the agent's character, over the game — {\"type\":\"stand\",\"position\":[0,0,3],\"normal\":[0,1,0],\"mood\":\"focused\"} has it come (or move) to stand on that spot, as POST /pick answers it (normal default up; mood: curious, focused, pleased, waiting, stuck); {\"type\":\"leave\"} sends it away. Drawn into the window and /stream only: the model, input log, replay, /pick and /capture never have it. 400 without a single rendered 3D view (--headless, side-by-side stereo, a 2D game, a capture run, the headset)",
+        description: "the agent's character, over the game — {\"type\":\"stand\",\"position\":[0,0,3],\"normal\":[0,1,0],\"mood\":\"focused\"} has it come (or move) to stand on that spot, as POST /pick answers it (normal default up; mood: curious, focused, pleased, waiting, stuck); {\"type\":\"leave\"} sends it away. Drawn into the window, /stream and the headset's two views only: the model, input log, replay, /pick and /capture never have it. A stand is 400 without a rendered 3D view (--headless, side-by-side stereo, a 2D game, a capture run, a headset that isn't drawing)",
     },
     DebugRoute {
         method: "GET",
@@ -2006,6 +2014,13 @@ pub enum DebugRequest {
     /// `GET /frames`: the newest `last` frames (all when `None`).
     Frames(Option<usize>, Sender<crate::frame_telemetry::FramesReport>),
     Spikes(Sender<crate::frame_telemetry::SpikesReport>),
+    /// `POST /profile`: answered once the frames have run. `Err` while paused.
+    Profile(
+        crate::function_profile::ProfileCommand,
+        /// When the asker stops waiting.
+        std::time::Instant,
+        Sender<Result<crate::function_profile::FunctionProfile, String>>,
+    ),
     /// `GET /input-log`: retained steps from this state frame on.
     InputLog(u64, Sender<InputLog>),
     Input(InputCommand, Sender<Result<(), String>>),
@@ -2085,6 +2100,7 @@ impl DebugRequest {
             DebugRequest::Trace(..) => "GET /trace",
             DebugRequest::Frames(..) => "GET /frames",
             DebugRequest::Spikes(..) => "GET /spikes",
+            DebugRequest::Profile(..) => "POST /profile",
             DebugRequest::InputLog(..) => "GET /input-log",
             DebugRequest::Input(..) => "POST /input",
             DebugRequest::Time(..) => "POST /time",
@@ -2911,6 +2927,7 @@ mod tests {
             "GET /state",
             "GET /frames",
             "GET /spikes",
+            "POST /profile",
             "GET /input-log",
             "GET /scene",
             "GET /mirror",
