@@ -90,7 +90,8 @@
             <code>wasm-pack</code>), plus an agent on your <code>PATH</code>: Claude Code (<code>claude</code>) or Codex
             (<code>codex</code>). From a checkout of the repository:
           </p>
-          <pre class="shell">npm ci                                 # once
+          <pre class="shell">rustup target add wasm32-unknown-unknown
+npm ci                                 # once
 npm run build                          # everything, the app built in
 npm run app -- -d examples/primitives  # rebuild what changed, open it
 npm run package:app                    # Functor.app</pre>

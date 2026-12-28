@@ -378,17 +378,25 @@ const link = async (mark, page) => {
 // --- 6. Samples add no steps to the browser's history. ------------------------
 {
   const page = await open("index.html");
-  await page.goto(`${BASE}/sandbox.html?example=counter`);
+  await page.goto(`${BASE}/sandbox.html?example=counter#clients=2`);
+  /** Every pane's player is a new page, and the sample it plays runs. */
+  const fresh = async (id, act) => {
+    await page.evaluate(() => {
+      for (const frame of document.querySelectorAll("#player, .mp-pane iframe"))
+        if (frame.contentWindow) frame.contentWindow.old = true;
+    });
+    await act();
+    return (await comes(page, (id) =>
+      window.__sandbox.files().paths[0].includes(id) &&
+      [...document.querySelectorAll("#player, .mp-pane iframe")].every((frame) => !frame.contentWindow.old), id)) &&
+      (await live(page));
+  };
+  const panes = () => page.locator("#player, .mp-pane iframe").count();
   check(await live(page), "a sample loads after another page");
-  await pick(page, "netpong"); // two panes, so the server's iframe counts too
-  await sleep(500);
-  check(await live(page), "a second one does");
-  await pick(page, "bounce");
-  await sleep(500);
-  check((await live(page)) && (await picked(page)) === "bounce", "and a third");
-  await page.click("#reset");
-  await sleep(500);
-  check(await live(page), "Reset starts it again");
+  check(await fresh("netpong", () => pick(page, "netpong")), "a second one does");
+  check((await panes()) === 3, "with two clients and a server", String(await panes()));
+  check(await fresh("netpong", () => page.click("#reset")), "Reset starts all three again");
+  check(await fresh("bounce", () => pick(page, "bounce")), "a third sample loads");
   await page.goBack();
   check(new URL(page.url()).pathname.replace("/index.html", "/") === "/", "Back returns to the first page", page.url());
   await page.goForward();

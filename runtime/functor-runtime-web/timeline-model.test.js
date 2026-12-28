@@ -133,8 +133,9 @@ test("stepping past the end of a paused viewport extends it to the new frame", (
   assert.equal(view.selectedFrame, 301);
   assert.equal(view.playheadUnit, 1);
   assert.equal(view.playheadClippedAfter, false);
-  state = reduceTimeline(state, { type: "seek-requested", id: 1, frame: 301 });
-  assert.equal(state.selectedFrame, 301);
+  state = reduceTimeline(state, { type: "seek-requested", id: 1, frame: 200 });
+  state = reduceTimeline(state, { type: "seek-requested", id: 2, frame: 301 });
+  assert.equal(state.requestedFrame, 301);
 });
 
 test("a shortened branch paints only the still-recorded part of a frozen viewport", () => {

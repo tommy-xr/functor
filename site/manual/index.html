@@ -82,18 +82,21 @@
 
           <h3>Set up</h3>
           <p>
-            Install <code>functor</code>, a single program. The installer prints the line that adds
-            it to your <code>PATH</code>:
+            Install <code>functor</code>, a single program. If it isn't on your <code>PATH</code>
+            yet, the installer prints the line that adds it:
           </p>
-          <pre class="shell"># macOS / Linux
+          <pre class="shell"># macOS / Linux (x86-64)
 curl -fsSL https://raw.githubusercontent.com/tommy-xr/functor/main/install.sh | sh
 
 # Windows (PowerShell)
 irm https://raw.githubusercontent.com/tommy-xr/functor/main/install.ps1 | iex</pre>
           <p id="from-source">
-            Or build the newest version yourself, with Rust (stable), Node 22.18 or later, and
-            <code>wasm-pack</code>. It is written to <code>target/release/functor</code>, so use
-            that path, or put it on your <code>PATH</code>:
+            This manual follows the newest code, so a release may not have everything in it yet.
+            To build that yourself you need Rust (stable), Node 22.18 or later and
+            <code>wasm-pack</code>, and on Linux
+            <a href="https://github.com/tommy-xr/functor/blob/main/DEVELOPMENT.md#prerequisites">a few packages more</a>.
+            Use the program at <code>target/release/functor</code>, or put it on your
+            <code>PATH</code>:
           </p>
           <pre class="shell">git clone https://github.com/tommy-xr/functor && cd functor
 rustup target add wasm32-unknown-unknown

@@ -265,7 +265,7 @@ await page.evaluate((source) => window.__sandbox.setSource(source), pink);
 await live(page);
 // Another game is read before it is added to.
 await pick(page, "counter");
-await comes(page, () => window.__sandbox.files().paths[0].includes("counter"));
+check(await comes(page, () => window.__sandbox.files().paths[0].includes("counter")), "another game opens");
 await live(page);
 await read("game.fun");
 await pick(page, "my-game");
