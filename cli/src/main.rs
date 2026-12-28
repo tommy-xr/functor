@@ -383,8 +383,6 @@ enum Command {
     /// Connect a coding agent to the game in a browser tab: `code` is on the
     /// line the site's sandbox gives you. Prints how the agent reads, changes
     /// and plays that game, then serves until stopped.
-    // Hidden until the sandbox gives out codes.
-    #[command(hide = true)]
     Connect {
         code: commands::connect::Pair,
         /// The site the tab is on, when developing it.

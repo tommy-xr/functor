@@ -57,7 +57,7 @@ const openTab = async (permission, query = "") => {
     origin: SITE,
     browserContextId: targetInfo.browserContextId,
   });
-  await page.goto(`${SITE}/sandbox.html?agent&example=my-game${query}`);
+  await page.goto(`${SITE}/sandbox.html?example=my-game${query}`);
   await live(page);
   await page.click(".agent-panel summary");
   await page.click(".agent-panel button");
