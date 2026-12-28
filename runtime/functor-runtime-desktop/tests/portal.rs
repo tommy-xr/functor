@@ -369,7 +369,8 @@ fn it_shows_in_a_wall_without_a_hole(gl: &Gl) {
         let seen = gl.draw(&frame, &camera);
         assert_eq!(at(&seen, 0.0, 0.0), RED);
         assert_eq!(at(&seen, -0.8, 0.0), GREEN, "the wall beside it");
-        assert!(seen.chunks(4).any(|p| p[..3] == WHITE), "the post before it");
+        let post = 0.5 / 3.85 / (camera.fov_radians / 2.0).tan();
+        assert_eq!(at(&seen, post, 0.0), WHITE, "a post before it");
         assert_eq!(seen.chunks(4).filter(|p| p[..3] == BLUE).count(), 0);
     }
 }
