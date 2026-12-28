@@ -150,7 +150,8 @@ enum Command {
     /// expect fails. E.g. `functor -d examples/platformer test`.
     Test {
         /// Then play the game headlessly with random input (the keys and
-        /// mouse it reads), until its `invariant` fails or an entry point
+        /// mouse it reads) and HTTP requests that fail, answer nonsense or
+        /// answer late, until its `invariant` fails or an entry point
         /// raises an error. A failure prints the shortest input found that
         /// causes it, and writes a GIF of the steps up to it. The same games are played every time.
         #[arg(long)]
