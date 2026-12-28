@@ -1012,7 +1012,11 @@ impl Agent for FakeAgent {
                     .env(FAKE_MCP_TOKEN_ENV, &mcp.token);
             }
             harness::stream("fake agent", command, opts, tx, |line| {
-                vec![serde_json::from_str(line).expect("an agent event")]
+                let bad = |e| AgentEvent::Finished {
+                    ok: false,
+                    summary: Some(format!("not an agent event: {e}: {line}")),
+                };
+                vec![serde_json::from_str(line).unwrap_or_else(bad)]
             })
             .await
         })

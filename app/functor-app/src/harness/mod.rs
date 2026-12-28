@@ -37,8 +37,9 @@ pub struct Mcp {
     pub token: String,
 }
 
-/// What a run may do without asking: write in its working directory and
-/// `folders`, and run `commands`. Anything else is denied.
+/// What the app lets a run do without asking: write in its working directory
+/// and `folders`, and run `commands`. What nothing allows is denied; the
+/// user's own settings, when read ([`RunOpts::scope`]), can allow more.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Permissions {
     /// Extra writable directories, absolute.
@@ -57,8 +58,8 @@ pub struct RunOpts<'a> {
     pub mcp: Option<&'a Mcp>,
     /// Session to continue.
     pub resume: Option<&'a str>,
-    /// Must pass [`check`]. `None` leaves the harness's headless default,
-    /// which denies writes, shell and MCP.
+    /// Must pass [`check`]. `None` leaves it to the harness's defaults and
+    /// the settings it reads.
     pub permissions: Option<&'a Permissions>,
     /// Narrow `permissions` to reads (see `claude::read_only_args`). Claude
     /// only.
