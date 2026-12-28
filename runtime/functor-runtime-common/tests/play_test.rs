@@ -17,10 +17,14 @@ Sprite.circle(Color.rgb(1.0, 0.4, 0.7), 1.0))\n";
 /// why these are not unit tests, beside others that use them).
 static PLAYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn load(source: &str) -> Game {
+    let source = if source.contains("let draw") { source.to_string() } else { format!("{source}{DRAW}") };
+    Game::load(vec![("game.fun".to_string(), source)], EntryRole::Prefix(String::new())).expect("loads")
+}
+
 fn find(source: &str, games: u64) -> (Game, Option<Found>) {
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
-    let sources = vec![("game.fun".to_string(), if source.contains("let draw") { source.to_string() } else { format!("{source}{DRAW}") })];
-    let game = Game::load(sources, EntryRole::Prefix(String::new())).expect("loads");
+    let game = load(source);
     let found = search(&game, games).expect("plays");
     let found = found.map(|found| shrink(&game, found));
     // The input and faults reported are the ones that fail.
@@ -192,8 +196,8 @@ let invariant = (m) => m < 50.0",
 #[test]
 fn effects_answer_from_the_run_alone() {
     // A save, a request, the clock and a die: each must answer, and never
-    // from this machine. The request fails where no fault answers it.
-    let (_, found) = find(
+    // from this machine.
+    let game = load(
         "type Msg =
   | Loaded(slot: Option.t<float>)
   | Got(response: Net.HttpResponse)
@@ -220,10 +224,9 @@ let update = (m, msg) =>
 let invariant = (m) =>
   not (m.step >= 5.0 && m.saved == 7.0 && m.failed && m.now > 1700000000.0 && m.now < 1700000001.0
     && List.length(m.rolls) == 1.0)",
-        20,
     );
-    let found = found.expect("every effect answered");
-    assert_eq!((found.failure.step, found.faults), (5, vec![]));
+    let failure = play_faults(&game, &[]).expect("every effect answered");
+    assert_eq!(failure.step, 5);
 }
 
 #[test]
@@ -407,11 +410,6 @@ let invariant = (m) => m > 4.0"
     assert!(error.contains("gone.png"), "{error}");
 }
 
-fn load(source: &str) -> Game {
-    let sources = vec![("game.fun".to_string(), format!("{source}{DRAW}"))];
-    Game::load(sources, EntryRole::Prefix(String::new())).expect("loads")
-}
-
 /// How `source` fails under `faults`, with no input, within 100 steps.
 fn play_faults(game: &Game, faults: &[Fault]) -> Option<Failure> {
     let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
@@ -489,7 +487,7 @@ fn a_late_answer_over_a_newer_page_is_found() {
     // Sent at steps 1 and 3, and answered at steps 5 and 4.
     assert_eq!(found.faults, [Fault { request: 1, late: 3, answer: Answer::Failure }]);
     assert_eq!(found.failure.step, 5);
-    assert_eq!(found.failure.requests, [2, 3].map(|n| format!("GET https://example.invalid/scores?page={n}")));
+    assert_eq!(found.failure.requests, ["GET https://example.invalid/scores?…"; 2]);
     // The same games every time.
     let again = find(PAGES, 20).1.expect("found again");
     assert_eq!((again.game, again.acts, again.faults), (found.game, found.acts, found.faults));
@@ -530,6 +528,41 @@ let invariant = (before, after) => after.best >= before.best"#;
     assert_eq!((failure.step, failure.requests.len()), (74, 3));
     let shrunk = shrink(&loaded, Found { game: 1, failure, acts, faults });
     assert_eq!((shrunk.failure.step, shrunk.acts, shrunk.faults), (2, found.acts, found.faults));
+}
+
+#[test]
+fn many_faults_leave_runs_to_shorten_the_input() {
+    // Two in five requests must be answered empty; the keys do nothing.
+    let game = "type Msg = | Got(r: Net.HttpResponse)
+let init = { empty: 0.0, presses: 0.0 }
+let input = (m, key, isDown) => if key == Key.Space then { m with presses: m.presses + 1.0 } else m
+let tick = (m, dt, tts) => (m, Effect.httpGet(\"https://example.invalid/\", Got))
+let update = (m, msg) => match msg with
+  | Got(r) => (match r with
+    | Net.Response(status, body) => if body == \"\" then { m with empty: m.empty + 1.0 } else m
+    | Net.Failure(e) => m)
+let invariant = (m) => m.empty < 60.0";
+    let found = find(game, 1).1.expect("found");
+    assert!(found.faults.len() >= 60, "{}", found.faults.len());
+    assert_eq!(found.acts, []);
+}
+
+#[test]
+fn a_status_that_matters_is_not_reported_as_an_empty_answer() {
+    // 503 and an empty 200 both break it; 500, 404 and a failure don't.
+    let game = load("type Msg = | Got(r: Net.HttpResponse)
+let init = true
+let tick = (m, dt, tts) => if dt == 0.0 then (m, Effect.httpGet(\"https://example.invalid/\", Got)) else m
+let update = (m, msg) => match msg with
+  | Got(r) => (match r with
+    | Net.Response(status, body) => status != 503.0 && body != \"\"
+    | Net.Failure(e) => m)
+let invariant = (m) => m");
+    let faults = vec![Fault { request: 1, late: 0, answer: Answer::Status(503) }];
+    let failure = play_faults(&game, &faults).expect("fails");
+    let _playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    let shrunk = shrink(&game, Found { game: 1, failure, acts: vec![], faults: faults.clone() });
+    assert_eq!(shrunk.faults, faults);
 }
 
 #[test]

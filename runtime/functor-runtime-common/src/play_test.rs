@@ -234,7 +234,8 @@ pub struct Failure {
     pub step: u32,
     pub kind: Kind,
     pub message: String,
-    /// The HTTP requests sent by then, in order: `GET https://…`.
+    /// The HTTP requests sent by then, in order: `GET https://…`, the
+    /// URL as [`shown_url`] cuts it.
     pub requests: Vec<String>,
 }
 
@@ -713,7 +714,7 @@ impl<'a> Player<'a> {
             _ => (step + 1, c),
         }));
         for NetCommand::HttpRequest { token, method, url, .. } in http {
-            requests.push(format!("{} {url}", format!("{method:?}").to_uppercase()));
+            requests.push(format!("{} {}", method.as_str(), shown_url(&url)));
             let fault = faults.iter().find(|f| f.request as usize == requests.len());
             let (late, answer) = fault.map_or((0, Answer::Failure), |f| (f.late, f.answer));
             self.due.push((step + 1 + late, Completion::Http(token, answer)));
@@ -741,6 +742,18 @@ impl<'a> Player<'a> {
     }
 }
 
+/// `url` without what may be secret, since reports end up in CI logs: its
+/// credentials, and all after `?` or `#`.
+fn shown_url(url: &str) -> String {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    let (address, rest) = url.split_at(end);
+    let more = if rest.is_empty() { String::new() } else { format!("{}…", &rest[..1]) };
+    let start = address.find("://").map_or(0, |i| i + 3);
+    let host_end = address[start..].find('/').map_or(end, |i| start + i);
+    let host = address[start..host_end].rfind('@').map_or(start, |i| start + i + 1);
+    format!("{}{}{more}", &address[..start], &address[host..])
+}
+
 /// Empty the queues a shell would perform: what the game waits on, HTTP
 /// requests apart.
 fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>) {
@@ -763,15 +776,16 @@ fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>) {
 /// fewer faults, sooner and plainer, then fewer acts, then shorter holds, then
 /// shorter waits, until none helps.
 pub fn shrink(game: &Game, mut found: Found) -> Found {
-    let mut runs = 0;
+    // Runs so far, and how many the passes under way may reach.
+    let (runs, limit) = (Cell::new(0), Cell::new(SHRINK_RUNS));
     // Adopt `candidate` if it still fails. Presses are joined before the
     // replay, since joining can reorder releases: what is kept is what failed.
     let mut attempt = |found: &mut Found, mut candidate: Found| {
         candidate.cut();
-        if runs == SHRINK_RUNS || (&candidate.acts, &candidate.faults) == (&found.acts, &found.faults) {
+        if runs.get() >= limit.get() || (&candidate.acts, &candidate.faults) == (&found.acts, &found.faults) {
             return false;
         }
-        runs += 1;
+        runs.set(runs.get() + 1);
         match play(game, found.game, &candidate.acts, &candidate.faults, found.failure.step) {
             Ok(Some(f)) if f.kind == found.failure.kind => {
                 candidate.failure = f;
@@ -788,6 +802,8 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
     // so each index is checked again.
     loop {
         let before = (found.acts.clone(), found.faults.clone());
+        // Many faults must leave runs for the input.
+        limit.set(runs.get() + (SHRINK_RUNS - runs.get()) / 2);
         drop_chunks(&mut found, |f| &mut f.faults, &mut attempt);
         let mut i = 0;
         while i < found.faults.len() {
@@ -810,7 +826,9 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
                 less /= 2;
             }
             for answer in [Answer::Failure, Answer::Status(STATUSES[0]), Answer::Status(STATUSES[1]), Answer::Empty] {
-                if found.faults.get(i).is_none_or(|f| f.answer == answer) {
+                // No plainer one is left; a status is plainer than an empty 200.
+                let done = |f: &Fault| f.answer == answer || matches!((f.answer, answer), (Answer::Status(_), Answer::Empty));
+                if found.faults.get(i).is_none_or(done) {
                     break;
                 }
                 let mut candidate = found.clone();
@@ -821,6 +839,7 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
             }
             i += 1;
         }
+        limit.set(SHRINK_RUNS);
         drop_chunks(&mut found, |f| &mut f.acts, &mut attempt);
         let mut i = 0;
         while i < found.acts.len() {
@@ -960,6 +979,21 @@ mod tests {
             assert!(text.contains(from), "{from}: {text}");
             let error = Replay::parse(&text.replacen(from, to, 1)).expect_err(to);
             assert!(error.contains(why), "{to}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_reported_url_keeps_no_secrets() {
+        for (url, shown) in [
+            ("https://a.example/level/2", "https://a.example/level/2"),
+            ("https://a.example/s?token=secret#top", "https://a.example/s?…"),
+            ("https://a.example?token=a@b/c", "https://a.example?…"),
+            ("https://me:pass@a.example:8080/@me#secret", "https://a.example:8080/@me#…"),
+            ("https://me:p@ss@a.example", "https://a.example"),
+            ("me@odd…?", "odd…?…"),
+            ("", ""),
+        ] {
+            assert_eq!(shown_url(url), shown);
         }
     }
 
