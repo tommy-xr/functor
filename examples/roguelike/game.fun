@@ -575,7 +575,7 @@ let draw = (model: Model, tts: float): Frame.t =>
         Sprite.rectangle(panel, 13.0, 2.2),
         Sprite.rectangle(if model.phase == Victory then lime else pink, 12.5, 0.08)
           |> Sprite.moveY(1.02),
-        Sprite.text(white, 0.56, phaseText(model.phase)),
+        Sprite.text(white, 0.44, phaseText(model.phase)),
       ])
         |> Sprite.move(-4.9, -0.2) in
   Frame.create2D(
