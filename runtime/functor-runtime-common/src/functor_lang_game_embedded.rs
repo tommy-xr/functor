@@ -2559,6 +2559,33 @@ else Option.None\n"
         }
     }
 
+    /// Input repaired the model, then an edit tightened the rule past it: the
+    /// pending failure is still the one that settles.
+    #[test]
+    fn a_replay_keeps_a_pending_failure_input_repaired() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => if isDown then { n: 50.0 } else { n: 2.0 }\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (m) => m.n < 10.0\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        let mut game = embedded(source);
+        for i in 1..=4 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+        }
+        game.seek_scene_to(1).expect("seeks");
+        game.key_event(crate::Key::Space as i32, true);
+        game.key_event(crate::Key::Space as i32, false);
+        let status = game.reload_source(&source.replace("< 10.0", "< 1.0")).expect("reloads");
+        assert!(status.contains("history recomputed"), "a counterfactual replay: {status}");
+        for i in 5..=6 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+            assert_eq!(game.invariant_failures(), 1);
+        }
+        let (_, compared) = game.invariant_condition().expect("the failed condition");
+        assert_eq!(compared.as_deref(), Some("50 < 10"));
+    }
+
     /// A counterfactual replay moves the frame shown but keeps a model input
     /// changed while parked on it: no step made that difference, so it must
     /// not hold back the resumed step's failure.

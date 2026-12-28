@@ -2475,7 +2475,10 @@ impl FrameCtx<'_> {
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
         self.reporter.invariant_reloaded(has_invariant);
-        if (delta_dropped || branched || replayed) && !self.reporter.invariant_pending() {
+        // A pending failure still holding the channel is the live model's own.
+        let held_by_pending =
+            self.reporter.invariant_pending() && self.reporter.reporting(INVARIANT_CHANNEL);
+        if (delta_dropped || branched || replayed) && !held_by_pending {
             self.resync_invariant();
         }
     }
