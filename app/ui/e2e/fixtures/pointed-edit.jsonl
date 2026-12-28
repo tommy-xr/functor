@@ -4,5 +4,13 @@
 {"ms": 3500, "event": {"type": "tool_use", "name": "Edit", "input": {"file_path": "game.fun", "old_string": "  ]) |> Scene.lit(Color.rgb(0.9, 0.9, 0.9))", "new_string": "    // Mint, to stand out from the floor.\n  ]) |> Scene.lit(Color.rgb(0.35, 0.95, 0.65))"}}}
 {"ms": 3520, "edit": {"path": "game.fun", "old": "  ]) |> Scene.lit(Color.rgb(0.9, 0.9, 0.9))", "new": "    // Mint, to stand out from the floor.\n  ]) |> Scene.lit(Color.rgb(0.35, 0.95, 0.65))"}}
 {"ms": 3550, "event": {"type": "tool_result", "content": "The file has been updated."}}
-{"ms": 12000, "event": {"type": "text", "text": "The shapes are mint now."}}
-{"ms": 12100, "event": {"type": "finished", "ok": true, "summary": "The shapes are mint now."}}
+{"ms": 12000, "event": {"type": "tool_use", "name": "Agent", "input": {"description": "Check the other scenes", "prompt": "Which scenes use these shapes?", "subagent_type": "general-purpose"}}}
+{"ms": 12000, "event": {"type": "tool_use_meta", "id": "toolu_h", "parent_id": null}}
+{"ms": 12200, "event": {"type": "tool_use", "name": "Read", "input": {"file_path": "game.fun"}}}
+{"ms": 12200, "event": {"type": "tool_use_meta", "id": "toolu_i", "parent_id": "toolu_h"}}
+{"ms": 19000, "event": {"type": "tool_result", "content": "25\\t  ]) |> Scene.lit(Color.rgb(0.35, 0.95, 0.65))"}}
+{"ms": 19000, "event": {"type": "tool_result_meta", "id": "toolu_i", "is_error": false}}
+{"ms": 24000, "event": {"type": "tool_result", "content": "Only this one."}}
+{"ms": 24000, "event": {"type": "tool_result_meta", "id": "toolu_h", "is_error": null}}
+{"ms": 32000, "event": {"type": "text", "text": "The shapes are mint now."}}
+{"ms": 32100, "event": {"type": "finished", "ok": true, "summary": "The shapes are mint now."}}
