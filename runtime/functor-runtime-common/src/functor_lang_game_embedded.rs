@@ -758,7 +758,6 @@ impl FunctorLangEmbeddedGame {
             .configure_origin_replay_for_sampled_input(self.has_sampled_input);
         self.recorder
             .finish_reload(&self.model, self.physics_frame, live_model_was_safe);
-        self.recorder.fill_history(&loaded.init);
         let replay_started = now_ms();
         let history_replay = match crate::functor_lang_producer::materialize_counterfactual_history(
             &self.session,
@@ -788,6 +787,9 @@ impl FunctorLangEmbeddedGame {
         self.options
             .reload(loaded.config, loaded.settings, &mut self.reporter);
         self.reporter.reset();
+        if history_replay.is_none() {
+            self.recorder.fill_history(&loaded.init);
+        }
         self.ctx().model_filled(filled, history_replay.is_some());
         self.ctx()
             .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
@@ -2958,6 +2960,9 @@ else Option.None\n"
         assert!(play(&mut game, 4..=4).starts_with("{ n: 11, "));
         let status = game.reload_source(&grown("50.0")).expect("reloads");
         assert!(status.contains("1 stored closure(s) rebound"), "{status}");
+        // A new history, from the live frame.
+        let (oldest, newest) = game.recorder.scene_frame_range().unwrap();
+        assert_eq!((oldest, game.model.to_string().starts_with("{ n: 11, ")), (newest, true));
         assert!(play(&mut game, 5..=5).starts_with("{ n: 61, "));
     }
 

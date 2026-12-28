@@ -1214,7 +1214,6 @@ program plays until it lands"
             .configure_origin_replay_for_sampled_input(self.has_sampled_input);
         self.recorder
             .finish_reload(&self.model, self.physics_frame, live_model_was_safe);
-        self.recorder.fill_history(&loaded.init);
         let replay_started = Instant::now();
         let history_replay =
             match functor_runtime_common::functor_lang_producer::materialize_counterfactual_history(
@@ -1234,6 +1233,9 @@ program plays until it lands"
                     None
                 }
             };
+        if history_replay.is_none() {
+            self.recorder.fill_history(&loaded.init);
+        }
         self.ctx().model_filled(filled, history_replay.is_some());
         self.ctx()
             .invariant_reloaded(branched, delta_dropped, history_replay.is_some());

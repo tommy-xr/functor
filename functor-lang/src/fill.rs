@@ -5,7 +5,7 @@
 //! list, map, tuple or variant have no counterpart in `init` to fill from.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::eval::is_function;
 use crate::value::Value;
@@ -46,9 +46,9 @@ pub fn fill_history<'a>(models: impl IntoIterator<Item = &'a mut Value>, init: &
 /// What a fill leaves besides the value.
 enum Pass {
     Report(FillReport),
-    /// By a record's address and its `init`'s, the record (which keeps the
-    /// address its own) and what it became.
-    History(HashMap<(*const (), *const ()), (Value, Option<Value>)>),
+    /// By a record's address and its `init`'s, what it became. The `Weak`
+    /// keeps the address from being reused, but not the record alive.
+    History(HashMap<(*const (), *const ()), (Weak<Vec<(String, Value)>>, Option<Value>)>),
 }
 
 /// The filled value, or `None` when it lacks nothing. `path` leads to it,
@@ -93,7 +93,7 @@ fn fill<'a>(value: &Value, init: &'a Value, path: &mut Vec<&'a str>, pass: &mut 
     }
     let filled = out.map(|fields| Value::Record(Rc::new(fields)));
     if let Pass::History(done) = pass {
-        done.insert(key, (value.clone(), filled.clone()));
+        done.insert(key, (Rc::downgrade(fields), filled.clone()));
     }
     filled
 }
