@@ -50,9 +50,7 @@ impl Merged {
         let (_, vertices, triangles) = &mut self.0[at];
         (vertices, triangles)
     }
-}
 
-impl Merged {
     /// One model of every group that has triangles.
     fn into_source(self) -> Result<ModelSource, String> {
         let mut source = ModelSource::default();
