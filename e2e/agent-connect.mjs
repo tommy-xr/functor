@@ -62,7 +62,7 @@ const openTab = async (permission, query = "") => {
   await page.click(".agent-panel summary");
   await page.click(".agent-panel button");
   const line = await page.textContent(".agent-line");
-  return { page, pair: line.split(" ").at(-1) };
+  return { page, line, pair: line.split(" ").at(-1) };
 };
 const says = (page, is) =>
   comes(page, (is) => document.querySelector(".agent-status")?.dataset.is === is, is, 15000);
@@ -82,7 +82,9 @@ const connect = async (pair) => {
 const shot = (page, name) =>
   SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, clip: { x: 0, y: 0, width: 1280, height: 620 } });
 
-const { page, pair } = await openTab("granted", "&cursor=visible");
+const { page, line, pair } = await openTab("granted", "&cursor=visible");
+const guide = await page.evaluate((url) => fetch(url).then((r) => r.text()), line.match(/https:\S+/)[0]);
+check(guide.includes("functor connect <code>"), "the page its line names tells an agent what to do", guide.slice(0, 80));
 check(await says(page, "waiting"), "with no command running, the page waits");
 await shot(page, "agent-waiting");
 let { child, url } = await connect(pair);
@@ -374,5 +376,23 @@ const no = await openTab("denied");
 await connect(no.pair);
 check(await says(no.page, "refused"), "a browser that says no is told from a command that isn't there");
 await shot(no.page, "agent-refused");
+
+// A game with one more control, in windows where the bar is short of room.
+{
+  const page = await browser.newPage();
+  await page.goto(`${BASE}/sandbox.html?example=netpong`);
+  await page.waitForSelector("#client-count");
+  for (const width of [1440, 1241, 1240, 821, 761]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const host of ["#agent", "#runtime-target"]) {
+      await page.click(`${host} summary`);
+      const { x, y, width: wide } = await page.locator(`${host} .runtime-target-panel`).boundingBox();
+      const button = await page.locator(`${host} summary`).boundingBox();
+      check(x >= 0 && x + wide <= width && y >= button.y + button.height, `${host}'s panel fits under its button at ${width}`, `${x} to ${x + wide}, ${y}`);
+      await page.click(`${host} summary`);
+    }
+  }
+  await page.close();
+}
 
 await finish();

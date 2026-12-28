@@ -30,7 +30,7 @@
       -->
       <div class="sandbox-controls">
         <button id="example-picker" type="button">Loading</button>
-        <button id="reset" type="button" title="Reload the example (resets the model)">
+        <button id="reset" aria-label="Reset" type="button" title="Reload the example (resets the model)">
           ↺ <span>reset</span>
         </button>
         <button
@@ -49,6 +49,14 @@
         >
           ↓ <span>download</span>
         </button>
+        <div id="agent" class="runtime-target-host">
+          <details class="runtime-target agent-panel" data-state="off">
+            <summary data-state="off">
+              <span class="runtime-target-dot" aria-hidden="true"></span>
+              <span>Connect your agent</span>
+            </summary>
+          </details>
+        </div>
         <div id="runtime-target"></div>
         <span id="status" class="status-pill" data-state="busy">◌ loading…</span>
       </div>

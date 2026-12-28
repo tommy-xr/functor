@@ -544,7 +544,7 @@ a:hover {
 }
 
 /* Where the bar is short of room, the arrows say enough. */
-@media (max-width: 1560px) {
+@media (max-width: 1720px) {
   .sandbox-page .version-badge,
   #reset span,
   #download span,
@@ -553,21 +553,32 @@ a:hover {
   }
 }
 
-@media (max-width: 1360px) {
+@media (max-width: 1440px) {
+  .sandbox-page .picker-label,
   .sandbox-page .wordmark-accent {
     display: none;
   }
 }
 
-/* The controls get a row of their own; a phone's one bar is further down. */
-@media (min-width: 761px) and (max-width: 1100px) and (min-height: 501px) {
+/* The controls get a row of their own, and their panels open at its left end,
+   where they fit. A phone's one bar is further down. */
+@media (min-width: 761px) and (max-width: 1240px) and (min-height: 501px) {
   .sandbox-page .sandbox-controls {
+    position: relative;
     order: 1;
     flex-basis: 100%;
   }
 
-  .sandbox-page .site-nav {
-    margin-left: auto;
+  .sandbox-page :is(.runtime-target-host, .runtime-target) {
+    position: static;
+  }
+
+  .sandbox-page .runtime-target-panel {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: auto;
+    left: 0;
+    width: 430px;
   }
 }
 
