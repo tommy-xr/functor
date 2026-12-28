@@ -123,11 +123,12 @@ let round : (float, t) => t
 /// under the thinnest wall. For a part a game draws many of, or far away: 0.1
 /// on a 40 mm part drops more than half, and under 0.01 changes little. A
 /// group becomes the `union` of its pieces. Like a boolean, evaluated once at
-/// its own scale, with corners snapped to a 1/65536 mm grid; simplify last,
-/// after booleans and rounding. A coat drawn just over a part should be the
-/// simplified part scaled up: two solids simplified apart can poke through
-/// each other. A part whose corners would end up too close to export is kept
-/// whole.
+/// its own scale; simplify last, after booleans and rounding. Corners first snap
+/// to a 1/65536 mm grid whatever the tolerance, so anything thinner than that
+/// is lost. If simplifying would then leave corners too close to export, the
+/// snapped part keeps all its triangles. A coat drawn just over a part should
+/// be the simplified part scaled up: two solids simplified apart can poke
+/// through each other.
 ///
 /// ```
 /// let far = Solid.sphere(10.0) |> Solid.simplify(0.1)
