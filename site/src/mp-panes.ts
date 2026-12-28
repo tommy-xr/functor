@@ -31,6 +31,7 @@
 // OUTSIDE the React islands (like CodeMirror owns #editor), and publishes to
 // the page through the injected `setPill` / `statusBar` seams.
 
+import { openFrame } from "./open-frame.js";
 import { ProjectBridge } from "./project-bridge.js";
 import { asPlayerMessage } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
@@ -1824,7 +1825,7 @@ export function initMultiplayerPanes({
       for (const { pane, bridge } of mirrors) {
         bridge.reset();
         setPaneState(pane, "busy");
-        pane.iframe.src = src;
+        openFrame(pane.iframe, src);
         // The push IS the boot under `?project=inline`, so re-arm it after the
         // reset: the fresh document announces project-waiting and gets this.
         bridge.setProject(files);
@@ -1834,7 +1835,7 @@ export function initMultiplayerPanes({
       else if (serverPane) {
         serverPane.bridge.reset();
         setPaneState(serverPane.pane, "busy");
-        serverPane.pane.iframe.src = server.src;
+        openFrame(serverPane.pane.iframe, server.src);
         serverPane.bridge.setProject(serverFiles(files));
       } else {
         mountServer(server, files);

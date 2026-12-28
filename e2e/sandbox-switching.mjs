@@ -6,7 +6,8 @@
 //   3. picking a sample and going back to the shared project works, and the URL
 //      follows, so a reload opens what the page shows;
 //   4. a second share link opened in the same tab opens;
-//   5. a program that doesn't load says so, and runs once it is fixed.
+//   5. a program that doesn't load says so, and runs once it is fixed;
+//   6. Back leaves the sandbox, however many samples were opened in it.
 //
 // Run manually (needs the web-runtime wasm bundle):
 //
@@ -372,6 +373,36 @@ const link = async (mark, page) => {
     "Share waits for the link being opened"
   );
   await slow.close();
+}
+
+// --- 6. Samples add no steps to the browser's history. ------------------------
+{
+  const page = await open("index.html");
+  await page.goto(`${BASE}/sandbox.html?example=counter#clients=2`);
+  /** Every pane's player is a new page, and the sample it plays runs. */
+  const fresh = async (id, act) => {
+    await page.evaluate(() => {
+      for (const frame of document.querySelectorAll("#player, .mp-pane iframe"))
+        if (frame.contentWindow) frame.contentWindow.old = true;
+    });
+    await act();
+    return (await comes(page, (id) =>
+      window.__sandbox.files().paths[0].includes(id) &&
+      [...document.querySelectorAll("#player, .mp-pane iframe")].every((frame) => !frame.contentWindow.old), id)) &&
+      (await live(page));
+  };
+  const panes = () => page.locator("#player, .mp-pane iframe").count();
+  check(await live(page), "a sample loads after another page");
+  check(await fresh("netpong", () => pick(page, "netpong")), "a second one does");
+  check((await panes()) === 3, "with two clients and a server", String(await panes()));
+  check(await fresh("netpong", () => page.click("#reset")), "Reset starts them again");
+  check((await panes()) === 3, "all three", String(await panes()));
+  check(await fresh("bounce", () => pick(page, "bounce")), "a third sample loads");
+  await page.goBack();
+  check(new URL(page.url()).pathname.replace("/index.html", "/") === "/", "Back returns to the first page", page.url());
+  await page.goForward();
+  check((await live(page)) && (await picked(page)) === "bounce", "and Forward to the last sample");
+  await page.close();
 }
 
 await finish();

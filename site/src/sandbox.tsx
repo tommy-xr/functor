@@ -73,6 +73,7 @@ import type { MultiplayerPanes, PaneProgram } from "./mp-panes.js";
 import { mountTouchPad } from "./touch-pad.js";
 import type { PillState } from "./components/StatusPill.js";
 import { StatusBar } from "./components/StatusBar.js";
+import { openFrame } from "./open-frame.js";
 import { asPlayerMessage, entryFirst, fileName } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
 import { EXAMPLES, exampleEntryPath } from "./examples.js";
@@ -655,7 +656,7 @@ const bootPanes = () => {
   // …or the transitional prefixed contract (clientInit/clientTick/…); the
   // player takes one of the two.
   if (boot.prefix) params.set("prefix", boot.prefix);
-  frame.src = `player.html?${params}`;
+  openFrame(frame, `player.html?${params}`);
   bridge.setProject(project);
   // A project with a SERVER role also boots a server pane: the SAME file set
   // re-entered at the server file. The pushed project is entry-first, so the

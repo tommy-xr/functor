@@ -643,17 +643,19 @@ const playerFrame = (page) => {
   });
   await phone.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
   // Hold the check that comes before the request is sent, and scroll away during it.
-  const holdCheck = (page) => page.evaluate(() => {
+  // Lop checks the code twice: before the talk, and (`after` 1) before the typing.
+  const holdCheck = (page, after = 0) => page.evaluate((after) => {
     const game = window.__landing.game();
     const push = game.push;
     window.__held = 0;
     game.push = async (source) => {
+      if (after-- > 0) return push.call(game, source);
       game.push = push;
       window.__held = 1;
       await new Promise((go) => (window.__release = go));
       return push.call(game, source);
     };
-  });
+  }, after);
   await holdCheck(phone);
   await phone.locator("#log .say.spot").tap();
   await phone.waitForFunction(() => window.__held);
@@ -712,6 +714,7 @@ const playerFrame = (page) => {
   check("a change that was there already can be kept",
     (await quiet.locator("#log .theirs").last().textContent()).startsWith("Good."));
   // Paused during the check before the typing, Lop writes nothing until play.
+  await holdCheck(quiet, 1);
   await quiet.keyboard.press("Enter");
   await quiet.waitForSelector("#log .typing", { timeout: 30000 });
   check("the conversation shows it has the focus", await quiet.evaluate(() => {
@@ -719,7 +722,6 @@ const playerFrame = (page) => {
     const { maskImage, outlineStyle } = getComputedStyle(log);
     return log.matches(":focus-visible") && maskImage === "none" && outlineStyle === "solid";
   }));
-  await holdCheck(quiet);
   await quiet.waitForFunction(() => window.__held, null, { timeout: 30000 });
   await toggle();
   const untouched = await typedIn();
@@ -740,9 +742,8 @@ const playerFrame = (page) => {
   // Paused at the same point with nothing wrong, Lop goes on after play.
   await edit("let towers = ", "let towers = 0.0");
   await quiet.locator("#oops").waitFor({ state: "hidden", timeout: 30000 });
+  await holdCheck(quiet, 1);
   await quiet.locator("#log .say.spot").click();
-  await quiet.waitForSelector("#log .typing", { timeout: 30000 });
-  await holdCheck(quiet);
   await quiet.waitForFunction(() => window.__held, null, { timeout: 30000 });
   await toggle();
   await quiet.evaluate(() => window.__release());
@@ -2212,10 +2213,10 @@ for (const example of [...examples, ...unlisted]) {
   );
   const frozenAfterStep = await player.evaluate(() => window.__scrub.view());
   check(
-    "step advances logically without moving the frozen paused endpoint",
+    "stepping past the paused endpoint extends the timeline to the new frame",
     frozenAfterStep.selectedFrame === frozenBeforeStep.selectedFrame + 1 &&
-      frozenAfterStep.viewport.hi === frozenBeforeStep.viewport.hi &&
-      frozenAfterStep.playheadClippedAfter,
+      frozenAfterStep.viewport.hi === frozenAfterStep.selectedFrame &&
+      !frozenAfterStep.playheadClippedAfter,
     JSON.stringify(frozenAfterStep)
   );
 
