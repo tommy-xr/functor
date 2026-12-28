@@ -2622,6 +2622,50 @@ else Option.None\n"
         assert!(failure.message.contains("n: 70"), "{}", failure.message);
     }
 
+    /// Which pending failures a replay keeps: a broken model's, even if the
+    /// edit relaxes the rule, but not a raise's, a deleted hook's, or that of
+    /// a model the replay replaced (a paused tick's, which no input logged).
+    #[test]
+    fn a_replay_keeps_only_a_surviving_broken_models_pending_failure() {
+        let rule = "invariant = (m) => m.n < 10.0";
+        let raises = "invariant = (m) => if m.n < 10.0 then true else m.missing";
+        let relaxed = "invariant = (m) => m.n < 100.0";
+        let deleted = "unused = (m) => m.n < 10.0";
+        for (hook, edited, by_input, failures) in [
+            (rule, relaxed, true, 1),
+            (raises, relaxed, true, 0),
+            (rule, deleted, true, 0),
+            (rule, relaxed, false, 0),
+        ] {
+            let source = format!(
+                "let init = {{ n: 0.0 }}\n\
+                 let input = (m, key, isDown) => {{ n: 50.0 }}\n\
+                 let tick = (m, dt, tts) => if dt == 0.0 then {{ n: 50.0 }} else {{ n: m.n + 1.0 }}\n\
+                 let {hook}\n\
+                 let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                 Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+            );
+            let case = format!("{hook} -> {edited}, by input: {by_input}");
+            let mut game = embedded(&source);
+            for i in 1..=4 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+            }
+            game.seek_scene_to(1).expect("seeks");
+            if by_input {
+                game.key_event(crate::Key::Space as i32, true);
+            } else {
+                game.tick(frame_time(0.064, 0.0));
+            }
+            assert!(game.reporter.invariant_pending(), "{case}");
+            let status = game.reload_source(&source.replace(hook, edited)).expect("reloads");
+            assert!(status.contains("history recomputed"), "{case}: {status}");
+            for i in 5..=6 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+                assert_eq!(game.invariant_failures(), failures, "{case}");
+            }
+        }
+    }
+
     /// A counterfactual replay moves the frame shown but keeps a model input
     /// changed while parked on it: no step made that difference, so it must
     /// not hold back the resumed step's failure.
