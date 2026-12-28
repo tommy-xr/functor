@@ -121,8 +121,9 @@ functor -d . test            # run the inline expect tests, no window</pre>
             <strong>Hot reload preserves the model.</strong> Under <code>develop</code> (and in
             the sandbox), saving an edit swaps the program under the <em>running</em> state: a
             bouncing ball keeps bouncing, mid-arc, with your new gravity. A broken edit keeps the
-            old program running and shows the error. An edited <code>init</code> takes effect on
-            restart, not on reload.
+            old program running and shows the error. A field you add to <code>init</code> appears in
+            the running state; an edited <code>init</code> value takes effect on restart, not on
+            reload.
           </p>
           <p>
             <a href="#projects">Projects and files</a> covers splitting a game across files and

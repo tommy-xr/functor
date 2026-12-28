@@ -2495,7 +2495,7 @@ in the list have already advanced; the group is no longer in lockstep."
     }
 
     /// Start the game over from its `init`, keeping the code: for a model a
-    /// reload left without a field its code now reads. Physics, effects and
+    /// reload left in a shape its code no longer reads. Physics, effects and
     /// history start fresh; a paused clock stays paused.
     #[tool]
     async fn reset(

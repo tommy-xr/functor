@@ -399,6 +399,16 @@ impl SceneRecorder {
         ReloadHistory::RestartedAt(frame)
     }
 
+    /// Fill every retained model snapshot from the new program's `init`, as
+    /// the live model was ([`functor_lang::fill_fields`]), so a frame from
+    /// before the edit draws, resumes and compares under the new code. After
+    /// [`Self::finish_reload`], which judges the snapshots as recorded.
+    pub fn fill_history(&mut self, init: &Value) {
+        for model in &mut self.model.model_history.snapshots {
+            functor_lang::fill_fields(model, init);
+        }
+    }
+
     /// Whether every retained model snapshot is independent of the loaded
     /// module and can therefore remain seekable across a hot reload.
     pub fn reload_history_is_safe(&self) -> bool {

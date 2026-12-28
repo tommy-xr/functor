@@ -1160,6 +1160,18 @@ impl Reporter {
         self.errors.show_frame(frame);
     }
 
+    /// A hot reload filled the kept model ([`functor_lang::fill_fields`]), to
+    /// report after [`Self::reset`]. A field it couldn't is logged here.
+    pub fn note_filled(&mut self, report: functor_lang::FillReport) {
+        for conflict in report.conflicts {
+            (self.emit)(&format!(
+                "[functor-lang] reload: {conflict}, so the old value was kept; start over from `init` \
+(`POST /reset`, or relaunch) if the game fails"
+            ));
+        }
+        self.errors.note_filled(report.added);
+    }
+
     /// The program's per-frame errors.
     pub fn errors(&self) -> &crate::step_errors::ErrorLog {
         &self.errors
@@ -4438,6 +4450,21 @@ Xr.streamCamera({{ url: \"http://h/\", hz: 5.0 }}))\n"
         // Removing the hook drops the settings.
         options.reload(contract.config, None, &mut reporter);
         assert_eq!(options.settings(), None);
+    }
+
+    /// A field a reload couldn't fill is logged, with the way out.
+    #[test]
+    fn a_reload_conflict_suggests_a_reset() {
+        EMITTED.with(|e| e.borrow_mut().clear());
+        let mut reporter = Reporter::new(SpanSource::Single { src: String::new(), path: String::new() }, capture);
+        reporter.note_filled(functor_lang::FillReport {
+            added: vec!["eye".to_string()],
+            conflicts: vec!["`hp` is a number, a record in `init`".to_string()],
+        });
+        let line = EMITTED.with(|e| e.borrow().join("\n"));
+        assert!(line.starts_with("[functor-lang] reload: `hp` is a number, a record in `init`"), "{line}");
+        assert!(line.contains("POST /reset") && !line.contains("eye"), "{line}");
+        assert_eq!(reporter.errors().filled_status(), "; filled `eye` from the new `init`");
     }
 
     #[test]

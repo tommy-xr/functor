@@ -113,6 +113,8 @@ pub struct ErrorLog {
     /// The program came from a file watch or a load, which no pushed
     /// reload's outcome describes.
     untracked: bool,
+    /// The fields its hot reload added to the kept model, from its `init`.
+    filled: Vec<String>,
 }
 
 /// Consecutive recorded steps `from..=to` that failed with one `error`, its
@@ -281,6 +283,26 @@ impl ErrorLog {
     /// another program's first step.
     pub fn pushed_first_step_ok(&self) -> Option<bool> {
         self.first_step_ok().filter(|_| !self.untracked)
+    }
+
+    /// The program's hot reload added these fields to the kept model.
+    pub fn note_filled(&mut self, fields: Vec<String>) {
+        self.filled = fields;
+    }
+
+    /// The fields the hot reload filled, for its status line: empty, or
+    /// `` ; filled `eyeY` from the new `init` ``.
+    pub fn filled_status(&self) -> String {
+        if self.filled.is_empty() {
+            return String::new();
+        }
+        format!("; filled `{}` from the new `init`", self.filled.join("`, `"))
+    }
+
+    /// The fields a pushed reload filled, under [`Self::pushed_first_step_ok`]'s
+    /// rule; `None` for none.
+    pub fn pushed_filled(&self) -> Option<Vec<String>> {
+        Some(self.filled.clone()).filter(|fields| !fields.is_empty() && !self.untracked)
     }
 
     pub fn state(&self) -> StepErrors {

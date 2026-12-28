@@ -1,8 +1,8 @@
 //! `GET /state.errors` and `reload.last.first_step_ok` end to end through the
-//! real binary, headless: a push whose `tick` reads a field the kept model
-//! lacks fails every step, and `/state` says so; a fix clears it, and a file
-//! edit's reload or a load is no push's. `POST /reset` recovers such a game
-//! from its new `init`. `/state.pointing_at` carries the game's `pointingAt`
+//! real binary, headless: a push whose `tick` reads a field as another type
+//! than the kept model's fails every step, and `/state` says so; a fix clears
+//! it, and a file edit's reload or a load is no push's. `POST /reset` recovers
+//! such a game from its new `init`. A field the kept model lacks is filled. `/state.pointing_at` carries the game's `pointingAt`
 //! answer, and a failing hook is a step error that fails no step.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -103,9 +103,54 @@ fn step(port: u16, n: u32) {
     }
 }
 
-fn push(port: u16, source: &str) {
+fn push(port: u16, source: &str) -> String {
     let body = serde_json::json!([["game.fun", source]]).to_string();
-    http(port, "POST", "/reload-project", &body);
+    http(port, "POST", "/reload-project", &body)
+}
+
+/// `GAME` with `spin` a record, which the kept model's isn't.
+fn reshaped() -> String {
+    GAME.replace("{ spin: 0.0 }", "{ spin: { turns: 2.0 } }")
+        .replace("{ spin: model.spin + dt }", "{ spin: { turns: model.spin.turns + dt } }")
+}
+
+/// A pushed or saved edit that adds a field and its reader plays on from the
+/// kept model; `reload.last` names the field for a push.
+#[test]
+fn a_reload_fills_the_fields_the_kept_model_lacks() {
+    let (session, port) = launch("filled");
+    http(port, "POST", "/time", r#"{"type":"set","tts":0}"#);
+    step(port, 3);
+    let spin = full_state(port)["model"]["spin"].as_f64().unwrap();
+    assert!(spin > 0.0);
+
+    let grown = GAME
+        .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 2.0 }")
+        .replace("{ spin: model.spin + dt }", "{ spin: model.spin, scroll: model.scroll + 1.0 }");
+    let status = push(port, &grown);
+    assert!(status.contains("filled `scroll` from the new `init`"), "{status}");
+    step(port, 1);
+    let s = full_state(port);
+    assert_eq!(s["model"], serde_json::json!({ "spin": spin, "scroll": 3.0 }));
+    assert_eq!(s["errors"]["count"], 0, "{}", s["errors"]);
+    assert_eq!(s["reload"]["last"]["first_step_ok"], true, "{}", s["reload"]);
+    assert_eq!(s["reload"]["last"]["filled_fields"], serde_json::json!(["scroll"]));
+
+    // The next push fills nothing; nor does a save's field name a push's.
+    push(port, &format!("{grown}// edited\n"));
+    assert!(state(port)["reload"]["last"].get("filled_fields").is_none());
+    let saved = grown
+        .replace("scroll: 2.0 }", "scroll: 2.0, zoom: 4.0 }")
+        .replace("scroll + 1.0 }", "scroll, zoom: model.zoom }");
+    std::fs::write(session.1.join("game.fun"), saved).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while full_state(port)["model"].get("zoom").is_none() {
+        assert!(Instant::now() < deadline, "the file edit never reloaded");
+        step(port, 1);
+    }
+    let s = full_state(port);
+    assert_eq!((&s["model"]["zoom"], &s["errors"]["count"]), (&4.0.into(), &0.into()), "{s}");
+    assert!(s["reload"]["last"].get("filled_fields").is_none(), "{}", s["reload"]);
 }
 
 #[test]
@@ -116,11 +161,7 @@ fn state_reports_a_failing_tick_and_the_reload_that_caused_it() {
     let s = state(port);
     assert_eq!(s["errors"], serde_json::json!({ "count": 0, "failing": false, "last": [] }));
 
-    // The kept model has no `scroll`.
-    let grown = GAME
-        .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 0.0 }")
-        .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
-    push(port, &grown);
+    push(port, &reshaped());
     step(port, 1);
     let s = state(port);
     assert_eq!(s["reload"]["last"]["first_step_ok"], false, "one step settles it: {}", s["reload"]);
@@ -132,12 +173,12 @@ fn state_reports_a_failing_tick_and_the_reload_that_caused_it() {
     let tick = &errors["last"][0];
     assert_eq!(tick["entry"], "tick", "{tick}");
     assert!(tick["at"].as_str().unwrap().contains("game.fun:3:"), "{tick}");
-    assert!(tick["message"].as_str().unwrap().contains("scroll"), "{tick}");
+    assert!(tick["message"].as_str().unwrap().contains("turns"), "{tick}");
     assert_eq!(tick["frame"], s["frame"], "raised by the latest step");
     assert_eq!(s["reload"]["last"]["ok"], true, "the code swapped in");
     assert_eq!(s["reload"]["last"]["first_step_ok"], false, "{}", s["reload"]);
 
-    let fixed = grown.replace("scroll: model.scroll", "scroll: 0.0");
+    let fixed = GAME.replace("spin + dt", "spin + dt + dt");
     push(port, &fixed);
     step(port, 1);
     let s = state(port);
@@ -175,10 +216,7 @@ fn reset_recovers_a_model_a_reload_outgrew() {
     http(port, "POST", "/time", r#"{"type":"set","tts":0}"#);
     step(port, 3);
 
-    // The kept model has no `scroll`, so every step fails.
-    let grown = GAME
-        .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 2.0 }")
-        .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
+    let grown = reshaped();
     push(port, &grown);
     step(port, 2);
     let before = state(port);
@@ -191,7 +229,7 @@ fn reset_recovers_a_model_a_reload_outgrew() {
     assert!(status.contains("model initialized"), "{status}");
     let s = full_state(port);
     assert_eq!(s["errors"], serde_json::json!({ "count": 0, "failing": false, "last": [] }));
-    assert_eq!(s["model"], serde_json::json!({ "spin": 0.0, "scroll": 2.0 }), "the new init");
+    assert_eq!(s["model"], serde_json::json!({ "spin": { "turns": 2.0 } }), "the new init");
     assert_eq!(s["tts"], 0.0);
     assert!(s["frame"].as_u64().unwrap() < frame, "{}", s["frame"]);
     assert_ne!(s["clock"]["generation"], before["clock"]["generation"], "a new history");
@@ -203,7 +241,7 @@ fn reset_recovers_a_model_a_reload_outgrew() {
     step(port, 1);
     let s = full_state(port);
     assert_eq!(s["errors"]["failing"], false, "{}", s["errors"]);
-    assert_eq!(s["model"]["scroll"], 2.0, "{}", s["model"]);
+    assert!(s["model"]["spin"]["turns"].as_f64() > Some(2.0), "{}", s["model"]);
 }
 
 #[test]
@@ -222,11 +260,8 @@ else Option.None\n"
     assert_eq!(full_state(port)["pointing_at"], "panel:tasks");
     assert!(state(port).get("pointing_at").is_none(), "?model=0 skips it");
 
-    // The kept model has no `name`: the hook fails, and says so.
-    let failing = GAME
-        .replace("{ spin: 0.0 }", "{ spin: 0.0, name: \"panel:tasks\" }")
-        .replace("{ spin: model.spin + dt }", "{ model with spin: model.spin + dt }")
-        + "let pointingAt = (model) => Option.Some(model.name)\n";
+    // The model has no `name`: the hook fails, and says so.
+    let failing = format!("{GAME}let pointingAt = (model) => Option.Some(model.name)\n");
     push(port, &failing);
     step(port, 1);
     let s = full_state(port);
