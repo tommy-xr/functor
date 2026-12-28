@@ -99,7 +99,7 @@ binary is not notarized.
 
 ## Building
 
-Three commands cover it:
+Run `npm ci` once. Then three commands cover it:
 
 ```sh
 npm run build                          # everything, release: ./target/release/functor works with nothing else

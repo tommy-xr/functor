@@ -154,12 +154,12 @@ async function noGpu(browser) {
     await view.click();
     await expect(view.getByRole("status")).toHaveText("Paused");
 
-    // Step: one frame, past the window the pause froze (as on the web).
+    // Step: one frame, which extends the window the pause froze (as on the web).
     await expect(bar.getByTestId("transport-frame")).toHaveText(`${paused} / ${paused}`);
     await bar.getByRole("button", { name: "Step one frame forward" }).click();
     await expect.poll(async () => (await now()).frame).toBe(paused + 1);
     await expect.poll(() => shown(bar)).toBe(paused + 1);
-    await expect(bar.getByTestId("transport-frame")).toHaveText(`${paused + 1} outside / ${paused}`);
+    await expect(bar.getByTestId("transport-frame")).toHaveText(`${paused + 1} / ${paused + 1}`);
     await shot(page, "transport-1440");
 
     // Drag back: the session shows that earlier frame, still paused, and keeps the future.
@@ -183,8 +183,7 @@ async function noGpu(browser) {
     await expect.poll(async () => (await now()).frame).toBeGreaterThan(head * 0.5);
 
     // Keys on the playhead: arrows a frame, Home and End the window's ends
-    // (it froze at the pause); forward from its end walks the step recorded
-    // past it, then steps on from the newest.
+    // (the step extended it); forward from its end steps on from the newest.
     const at = (await now()).frame;
     await playhead.focus();
     await page.keyboard.press("ArrowLeft");
@@ -194,10 +193,8 @@ async function noGpu(browser) {
     await page.keyboard.press("Home");
     await expect.poll(async () => (await now()).frame).toBe(state.recorded.oldest);
     await page.keyboard.press("End");
-    await expect.poll(async () => (await now()).frame).toBe(paused);
-    await page.keyboard.press("ArrowRight");
     await expect.poll(async () => (await now()).frame).toBe(head);
-    expect((await now()).recorded.newest, "walked, not branched").toBe(head);
+    expect((await now()).recorded.newest, "not branched").toBe(head);
     await page.keyboard.press("ArrowRight");
     await expect.poll(async () => (await now()).frame).toBe(head + 1);
 
