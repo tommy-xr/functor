@@ -29,6 +29,7 @@ const GAME_TOOLS = new Map(
     get_scene: "Read the scene",
     get_frames: "Read the frame timings",
     get_spikes: "Read the frame spikes",
+    profile_functions: "Timed the game's functions",
     get_trace: "Read the frame trace",
     capture_frame: "Captured a frame",
     capture_failure: "Recorded the failure",

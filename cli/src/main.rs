@@ -374,6 +374,29 @@ enum Command {
         #[arg(long, value_name = "URL", requires = "http")]
         app_url: Option<String>,
 
+    /// Time each `.fun` function of a running game over its next frames, through
+    /// its debug server: calls, and the time in it alone and with what it called,
+    /// per frame. E.g. `functor profile` for a `functor develop` session,
+    /// `functor profile 127.0.0.1:8123` for one `run vr` started on a headset.
+    /// `--json` prints the whole answer.
+    Profile {
+        /// The game's debug server, host:port.
+        #[arg(default_value = "127.0.0.1:8077")]
+        addr: String,
+
+        /// How many frames to record, up to 600.
+        #[arg(long, default_value_t = functor_runtime_common::function_profile::DEFAULT_FRAMES)]
+        frames: u32,
+
+        /// How many functions to list.
+        #[arg(long, default_value_t = 30)]
+        top: usize,
+
+        /// Most time in the function alone first, or with what it called.
+        #[arg(long, value_enum, default_value = "self")]
+        sort: commands::profile::Sort,
+    },
+
         /// Serve a review's tools instead: read-only ones, `task_change`
         /// returning this file (the change to present), and `report`
         /// forwarding to `--app-url`. No game can be attached.
@@ -587,6 +610,10 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
         };
         return finish_inspect(res);
     }
+    // Data too, from a running game rather than a project.
+    if let Command::Profile { addr, frames, top, sort } = &args.command {
+        return finish_inspect(commands::profile::execute(addr, *frames, *top, *sort, args.json));
+    }
     if let Command::Docs {
         format,
         output,
@@ -743,6 +770,7 @@ async fn run(args: &Args) -> io::Result<()> {
             Command::Docs { .. }
             | Command::Init { .. }
             | Command::Inspect { .. }
+            | Command::Profile { .. }
             | Command::Mcp { .. }
             | Command::Connect { .. }
             | Command::App { .. }
@@ -955,7 +983,7 @@ async fn run(args: &Args) -> io::Result<()> {
             "push requires a Functor Lang project (functor.json with \"language\": \"functor-lang\")",
         )),
         // Handled earlier (before functor.json validation).
-        Command::Inspect { .. } => unreachable!(),
+        Command::Inspect { .. } | Command::Profile { .. } => unreachable!(),
         // Handled earlier (before the output stream is initialized).
         Command::Mcp { .. }
         | Command::Connect { .. }
@@ -1031,6 +1059,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Inspect { .. } => "inspect",
         Command::Import => "import",
         Command::Push { .. } => "push",
+        Command::Profile { .. } => "profile",
     }
 }
 

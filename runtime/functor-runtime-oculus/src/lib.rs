@@ -1301,6 +1301,21 @@ fn service_debug_request(
         DebugRequest::Spikes(response) => {
             let _ = response.send(debug.telemetry.spikes());
         }
+        DebugRequest::Profile(command, resp) => {
+            if clock.is_paused() {
+                let _ = resp.send(Err("the game is paused: resume it to profile".to_string()));
+            } else {
+                sim.post(move |g| {
+                    functor_runtime_common::function_profile::start(
+                        g,
+                        command,
+                        Box::new(move |profile| {
+                            let _ = resp.send(profile);
+                        }),
+                    );
+                });
+            }
+        }
         DebugRequest::InputLog(from, response) => {
             sim.post(move |g| {
                 let _ = response.send(functor_runtime_common::protocol::input_log(g, from));

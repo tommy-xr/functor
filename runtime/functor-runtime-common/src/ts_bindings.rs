@@ -9,6 +9,7 @@ use ts_rs::{Config, TypeVisitor, TS};
 
 use crate::debug_protocol::{InputCommand, InputLog, Pick, PickCommand, RuntimeState, SurfaceCommand, VisitorCommand};
 use crate::frame_telemetry::{FramesReport, SpikesReport};
+use crate::function_profile::{FunctionProfile, ProfileCommand};
 use crate::Camera;
 
 const OUT: &str = concat!(
@@ -60,6 +61,8 @@ fn render() -> String {
     decls.visit::<InputCommand>();
     decls.visit::<FramesReport>();
     decls.visit::<SpikesReport>();
+    decls.visit::<ProfileCommand>();
+    decls.visit::<FunctionProfile>();
     decls.visit::<InputLog>();
     decls.visit::<Camera>();
     decls.visit::<PickCommand>();

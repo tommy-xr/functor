@@ -17,6 +17,7 @@ use crate::debug_protocol::{
     RewindCommand, RuntimeState, TimeRequest,
 };
 use crate::frame_stream;
+use crate::function_profile::ProfileCommand;
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -26,6 +27,8 @@ const RUNTIME_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A capture is answered at the end of the next rendered frame; give up
 /// before the SDK client's 10 s timeout so the caller gets a reason, not a hang.
 const CAPTURE_REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+/// A profile is answered once its frames have run; give up before MCP's 30 s.
+const PROFILE_REPLY_TIMEOUT: Duration = Duration::from_secs(25);
 /// A push is answered when its load lands, which off the frame thread can
 /// take a heavy decode's time.
 pub const LOAD_REPLY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -389,6 +392,54 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 return runtime_gone(&mut stream, cors_origin);
             }
             respond_report(&mut stream, cors_origin, recv(resp_rx));
+        }
+        // Answered only once its frames have run, so it waits on its own thread
+        // and the accept loop stays free for `/input`, `/state` and the rest.
+        ("POST", "/profile") => {
+            let command = parse_json::<ProfileCommand>(&mut reader, content_length)
+                .and_then(ProfileCommand::check);
+            let command = match command {
+                Ok(command) => command,
+                Err(error) => {
+                    let message = format!("bad profile json: {error}");
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &message);
+                    return Some(());
+                }
+            };
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Profile(command, resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            let cors_origin = cors_origin.map(str::to_string);
+            let _ = std::thread::Builder::new()
+                .name("functor-debug-profile".to_string())
+                .spawn(move || {
+                    let cors_origin = cors_origin.as_deref();
+                    match resp_rx.recv_timeout(PROFILE_REPLY_TIMEOUT) {
+                        Ok(Ok(profile)) => respond_report(&mut stream, cors_origin, Ok(profile)),
+                        Ok(Err(message)) => {
+                            respond_text(&mut stream, cors_origin, 409, "Conflict", &message)
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => respond_text(
+                            &mut stream,
+                            cors_origin,
+                            503,
+                            "Service Unavailable",
+                            &format!(
+                                "the game didn't run {} frames in {} s",
+                                command.frames,
+                                PROFILE_REPLY_TIMEOUT.as_secs()
+                            ),
+                        ),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => respond_text(
+                            &mut stream,
+                            cors_origin,
+                            409,
+                            "Conflict",
+                            "another profile was started before this one finished",
+                        ),
+                    }
+                });
         }
         ("GET", "/project") => {
             let (resp_tx, resp_rx) = mpsc::channel();

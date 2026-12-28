@@ -134,6 +134,7 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 | `GET /mirror` | the frame on screen, the view it was seen from and its clock, compact, for `run native --mirror` — see [below](#get-mirror-and---mirror--draw-another-sessions-frames-protocol-v44) (protocol v44) |
 | `GET /frames` | the shell's last `?last=N` frames (default the whole 600-frame ring) as `{stats, frames}` — see [Frame telemetry](#frame-telemetry-get-frames-and-get-spikes-protocol-v30) (protocol v30) |
 | `GET /spikes` | frames over the spike threshold, each with the stage that dominated and its neighbours (protocol v30); and `stalls`: the newest 16 frames over 250 ms since launch, each with its dominant stage and `during`, the debug requests served in that frame and the one before, e.g. `["POST /capture"]` (protocol v48) |
+| `POST /profile` | `{"frames": 120}`: time per `.fun` function over the next frames, answered once they have run (protocol v69; see below) |
 | `GET /trace` | paused-inspector trace: the last real frame's entry-point invocations plus a synthesized `draw` pass, replayed while paused. Each site (binders AND variable reads, `site`) carries the full `value`, a depth-limited `preview`, and `kind` (primitive/composite — the editor's inline-vs-hover policy); `{ "paused": false, "invocations": [] }` while playing. Each invocation carries its returned value both as text (`result`, `result_preview`) and as STRUCTURE (`result_json`, the same grammar as `/state`'s `model` — so a client can tree it instead of parsing a rendering), under a 1 MiB budget shared by the document's structured results (the `result`/`preview` TEXT is not bounded by it): a value that would exceed the remaining budget is emitted as `{"$truncated": "trace budget"}` with `result_json_truncated: true` on that invocation, and the first refusal spends the rest of the budget. Paused docs also carry `coverage` (per-file span starts with the frame OFFSETS they executed on, over a ±120-frame journal ring — positive offsets appear when scrubbed behind the live head) and `runnable` (the static could-run set) — the recency gutter's data |
 | `POST /input` | inject input (see below) |
 | `POST /time` | control the frame clock (see below) |
@@ -282,6 +283,33 @@ it allocates only on a frame that served a debug request or stalled, so it is
 always on. On Android each sim stage is also an
 ATrace section (`functor.tick`, `functor.physics.reconcile`, …) that Perfetto
 shows under the `app` category.
+
+### Time per function: `POST /profile` (protocol v69)
+
+`GET /frames` says which stage is slow; this says which function. The body is
+`{"frames": N}`, 1 to 600 (120 when left out), and the answer comes once those
+frames have run:
+
+```jsonc
+{"frames": 120, "functions": [
+  {"name": "Block.turn", "kind": "function", "at": "block.fun:27", "calls": 341.0, "self_us": 614.2, "total_us": 681.0},
+  {"name": "List.filter", "kind": "builtin", "calls": 94.4, "self_us": 120.3, "total_us": 1344.1}
+]}
+```
+
+- Every number is a mean per frame; the list starts with the most `self_us`,
+  the time in the function but not in what it called. `total_us` includes what
+  it called; a recursive call counts once.
+- `kind` is `function`, `lambda` (`name` is the definition it is written in),
+  `builtin` (`List.map`) or `engine` (`Scene.cube`). `at` is where it is defined.
+- Timing every call has a cost, so compare functions with each other, not with
+  `GET /frames`. Nothing is timed between recordings.
+- A paused game answers 409, and so does a recording another one replaces; one
+  whose frames don't come in 25 s answers 503. A reload starts the count over.
+
+`functor profile [host:port]` prints it as a table (`--sort total`, `--top`,
+`--frames`, `--json`). On a headset, `run vr` forwards the port:
+`functor profile 127.0.0.1:8123`.
 
 ### `POST /input`
 

@@ -602,7 +602,7 @@ fn snapshot(game: &mut dyn Game, req: FrameRequest, drain_preloads: bool) -> Sim
     let terrain_pending = terrain_requests
         .iter()
         .any(|source| crate::terrain::hydrated_heightmap(source).is_none());
-    SimSnapshot {
+    let snapshot = SimSnapshot {
         seq: 0,
         sim_ns: 0,
         time: game.render_time(req.time),
@@ -649,7 +649,9 @@ fn snapshot(game: &mut dyn Game, req: FrameRequest, drain_preloads: bool) -> Sim
         step_error: game.step_errors().and_then(|errors| errors.failing_error().cloned()),
         invariant_failures: game.invariant_failures(),
         stages: crate::frame_telemetry::take_sim(),
-    }
+    };
+    crate::function_profile::end_frame(game);
+    snapshot
 }
 
 #[cfg(test)]
@@ -718,5 +720,27 @@ mod tests {
         }
         // At 120 Hz, frames between steps draw between the stepped poses.
         assert!(inline[..12].iter().any(|(_, x)| x.fract() != 0.0), "{inline:?}");
+    }
+
+    #[test]
+    fn a_profile_names_what_the_next_frames_ran() {
+        let _guard = crate::haptics::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _mic = crate::microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::function_profile::{start, FunctionKind, FunctionProfile, ProfileCommand};
+        // Recorded on the producer's own thread, over 3 of the frames drawn.
+        let mut sim = SimDriver::spawn(interpolated);
+        let (tx, rx) = mpsc::channel::<Result<FunctionProfile, String>>();
+        sim.post(move |g| start(g, ProfileCommand { frames: 3 }, Box::new(move |p| tx.send(p).unwrap())));
+        drawn(sim, &[1.0 / 60.0; 5], true);
+
+        let profile = rx.try_recv().expect("answered by its last frame").unwrap();
+        assert_eq!(profile.frames, 3);
+        let of = |name: &str| profile.functions.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("{name}: {profile:?}"));
+        let draw = of("draw");
+        assert_eq!((draw.kind, draw.calls), (FunctionKind::Function, 1.0));
+        assert!(draw.at.as_ref().unwrap().starts_with("game.fun:"), "{draw:?}");
+        assert!(draw.total_us >= draw.self_us && draw.self_us > 0.0);
+        assert_eq!((of("Frame.create").kind, &of("Frame.create").at), (FunctionKind::Engine, &None));
+        assert!(profile.functions.windows(2).all(|f| f[0].self_us >= f[1].self_us));
     }
 }
