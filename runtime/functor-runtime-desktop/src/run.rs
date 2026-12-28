@@ -4443,6 +4443,7 @@ Escape again to quit"
                         &scene_context,
                         over,
                         &view_camera,
+                        None,
                         frame_time.clone(),
                         viewport,
                     );
