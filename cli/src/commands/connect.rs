@@ -592,33 +592,33 @@ mod tests {
         assert_eq!(asking.await.unwrap(), (200, "now".into()));
     }
 
+    // Windows takes in megabytes for a socket nobody reads, so none gets stuck there.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_tab_that_stops_reading_is_dropped() {
         let write = Duration::from_millis(200);
         let port = serve_with(Waits { write, ..WAITS }).await;
         let _stuck = FakeTab::pair(port).await;
-        // More than the socket holds; Windows takes in one such write whole.
+        // More than the socket holds.
         let big = "x".repeat(MAX_MESSAGE / 2);
-        let write = || send(port, "POST /s3cret/reload-source", &[], &big);
-        let left = (503, TAB_LEFT.into());
-        assert_eq!(tokio::join!(write(), write()), (left.clone(), left));
+        assert_eq!(send(port, "POST /s3cret/reload-source", &[], &big).await, (503, TAB_LEFT.into()));
         FakeTab::pair(port).await;
 
         // Nor may one take a request in after the agent was told it failed.
-        let reply = Duration::from_secs(4);
+        let reply = Duration::from_secs(2);
         let port = serve_with(Waits { reply, ..WAITS }).await;
         let mut stuck = FakeTab::pair(port).await;
         let queued = async {
-            tokio::time::sleep(reply * 3 / 4).await;
+            tokio::time::sleep(reply / 2).await;
             send(port, "POST /s3cret/reload-source", &[], "queued").await
         };
-        let write = || send(port, "POST /s3cret/reload-source", &[], &big);
-        let (first, second, third) = tokio::join!(write(), write(), queued);
-        assert!(first.0 >= 503 && second.0 >= 503 && third.0 >= 503);
+        let (first, second) = tokio::join!(send(port, "POST /s3cret/reload-source", &[], &big), queued);
+        assert!(first.0 >= 503 && second.0 >= 503);
         tokio::time::sleep(reply).await;
-        // Reading again, it finds the last never sent.
+        // Reading again, it finds the first cut off and the second never sent.
         let mut rest = Vec::new();
         let _ = stuck.0.read_to_end(&mut rest).await;
+        assert!(rest.len() < big.len());
         assert!(!rest.windows(6).any(|bytes| bytes == b"queued"));
         FakeTab::pair(port).await;
     }
