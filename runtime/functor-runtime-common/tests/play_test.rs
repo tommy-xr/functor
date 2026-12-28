@@ -472,7 +472,7 @@ let input = (m, key, isDown) =>
   if isDown && key == Key.Right then
     let page = m.page + 1.0 in
     ({ m with page: page, waiting: m.waiting + 1.0 },
-     Effect.httpGet($"https://example.invalid/scores?page={page}", (r) => Got(page, r)))
+     Effect.httpGet($"https://me:secret@example.invalid/scores?page={page}", (r) => Got(page, r)))
   else m
 let tick = (m, dt, tts) => m
 let update = (m, msg) => match msg with
@@ -487,7 +487,7 @@ fn a_late_answer_over_a_newer_page_is_found() {
     // Sent at steps 1 and 3, and answered at steps 5 and 4.
     assert_eq!(found.faults, [Fault { request: 1, late: 3, answer: Answer::Failure }]);
     assert_eq!(found.failure.step, 5);
-    assert_eq!(found.failure.requests, ["GET https://example.invalid/scores?…"; 2]);
+    assert_eq!(found.failure.requests, ["GET …@example.invalid/scores?…"; 2]);
     // The same games every time.
     let again = find(PAGES, 20).1.expect("found again");
     assert_eq!((again.game, again.acts, again.faults), (found.game, found.acts, found.faults));

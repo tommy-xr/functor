@@ -812,11 +812,12 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   gamepad, touch or XR input, or click `ui`/`webview` widgets.
 - `draw`, `ui`, `webview` and `soundScape` run every 10th step, so an error in
   one is found only if it lasts that long.
-- Each HTTP request gets a random fault: a `Net.Failure`, or a `Net.Response`
-  with an error status (HTML body), a 200 with an empty body, or a 200 with a
-  garbled one, on the next step or up to 600 steps late, so answers can come out
-  of order. None is ever valid: cover that with an `expect`. The faults the
-  failure needs are listed after its input, by the order requests are sent:
+- Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
+  the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
+  body), a 200 with an empty body, or a 200 with a garbled one, on the next step
+  or up to 600 steps late, so answers can come out of order. None is ever valid:
+  cover that with an `expect`. The faults the failure needs are listed after its
+  input, by the order requests are sent:
   ```text
     faults:
       the 1st HTTP request (GET https://…/level/2): answers 503, 90 steps late

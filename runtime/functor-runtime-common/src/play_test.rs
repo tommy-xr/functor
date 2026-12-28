@@ -742,16 +742,16 @@ impl<'a> Player<'a> {
     }
 }
 
-/// `url` without what may be secret, since reports end up in CI logs: its
-/// credentials, and all after `?` or `#`.
+/// `url` without what may be secret, since reports end up in CI logs: all up
+/// to the last `@` (credentials), and all after `?` or `#`.
 fn shown_url(url: &str) -> String {
     let end = url.find(['?', '#']).unwrap_or(url.len());
-    let (address, rest) = url.split_at(end);
-    let more = if rest.is_empty() { String::new() } else { format!("{}…", &rest[..1]) };
-    let start = address.find("://").map_or(0, |i| i + 3);
-    let host_end = address[start..].find('/').map_or(end, |i| start + i);
-    let host = address[start..host_end].rfind('@').map_or(start, |i| start + i + 1);
-    format!("{}{}{more}", &address[..start], &address[host..])
+    let more = if end < url.len() { "…" } else { "" };
+    let address = match url[..end].rsplit_once('@') {
+        Some((_, rest)) => format!("…@{rest}"),
+        None => url[..end].to_string(),
+    };
+    format!("{address}{}{more}", url[end..].get(..1).unwrap_or_default())
 }
 
 /// Empty the queues a shell would perform: what the game waits on, HTTP
@@ -806,7 +806,7 @@ pub fn shrink(game: &Game, mut found: Found) -> Found {
         limit.set(runs.get() + (SHRINK_RUNS - runs.get()) / 2);
         drop_chunks(&mut found, |f| &mut f.faults, &mut attempt);
         let mut i = 0;
-        while i < found.faults.len() {
+        while i < found.faults.len() && runs.get() < limit.get() {
             // Of an earlier request, which needs less input to reach.
             let last = if i == 0 { 0 } else { found.faults[i - 1].request };
             let mut less = found.faults[i].request - last - 1;
@@ -988,9 +988,10 @@ mod tests {
             ("https://a.example/level/2", "https://a.example/level/2"),
             ("https://a.example/s?token=secret#top", "https://a.example/s?…"),
             ("https://a.example?token=a@b/c", "https://a.example?…"),
-            ("https://me:pass@a.example:8080/@me#secret", "https://a.example:8080/@me#…"),
-            ("https://me:p@ss@a.example", "https://a.example"),
-            ("me@odd…?", "odd…?…"),
+            ("https://me:p@ss@a.example:8080/x#secret", "…@a.example:8080/x#…"),
+            ("//me:pass@a.example/x", "…@a.example/x"),
+            ("https:/me:pass@a.example/x", "…@a.example/x"),
+            ("https://é.example/ü", "https://é.example/ü"),
             ("", ""),
         ] {
             assert_eq!(shown_url(url), shown);
