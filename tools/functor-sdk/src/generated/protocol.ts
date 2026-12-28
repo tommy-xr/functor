@@ -298,7 +298,8 @@ functions: Array<FunctionTime>, };
 
 export type FunctionTime = { name: string, kind: FunctionKind, 
 /**
- * Where it is defined, `waves.fun:12`, and a lambda's column; none for a builtin or the engine's.
+ * Where it is defined, `waves.fun:12`, and the column of a
+ * lambda's body; none for a builtin or the engine's.
  */
 at?: string, calls: number, 
 /**

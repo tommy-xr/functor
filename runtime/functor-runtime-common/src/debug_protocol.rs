@@ -413,7 +413,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/profile",
-        description: "time per .fun function over the next {\"frames\":N} frames (1-600, default 120), answered once they have run: {frames, functions: [{name, kind (function | lambda | builtin | engine), at (file:line), calls, self_us, total_us}]}, means per frame, most self_us first. 409 while the game is paused",
+        description: "time per .fun function over the next {\"frames\":N} frames (1-600, default 120), answered once they have run: {frames, functions: [{name, kind (function | lambda | builtin | engine), at (file:line, and a lambda's column), calls, self_us, total_us}]}, means per frame, most self_us first. 409 while the game is paused",
     },
     DebugRoute {
         method: "GET",

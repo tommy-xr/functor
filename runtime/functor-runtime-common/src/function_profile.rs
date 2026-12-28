@@ -72,7 +72,8 @@ pub enum FunctionKind {
 pub struct FunctionTime {
     pub name: String,
     pub kind: FunctionKind,
-    /// Where it is defined, `waves.fun:12`, and a lambda's column; none for a builtin or the engine's.
+    /// Where it is defined, `waves.fun:12`, and the column of a
+    /// lambda's body; none for a builtin or the engine's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub at: Option<String>,
@@ -269,8 +270,25 @@ mod tests {
         assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
         let (tx, rx) = channel();
         start(&game, ProfileCommand { frames: 1 }, Instant::now(), tx);
-        frame(&mut game, false);
         assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
+        frame(&mut game, false);
         assert!(functor_lang::profile::stop().is_empty());
+    }
+
+    #[test]
+    fn a_lambda_is_told_from_its_neighbour_and_a_bundled_file_from_a_projects() {
+        let twice = "let up = (x) => Option.Some(x) |> Option.map((y) => y) |> Option.map((z) => z)\n";
+        let source = format!("{twice}{}", INTERPOLATED.replace("Scene.cube()", "(match up(1.0) with | Option.Some(_) => Scene.cube() | Option.None => Scene.group([]))"));
+        let mut game = FunctorLangEmbeddedGame::create(files(&source), Box::new(NativePlatform)).expect("loads");
+        let (tx, rx) = channel();
+        start(&game, ProfileCommand { frames: 1 }, later(), tx);
+        frame(&mut game, false);
+        let profile = rx.try_recv().unwrap().unwrap();
+        let mut lambdas: Vec<_> = profile.functions.iter().filter(|f| f.kind == FunctionKind::Lambda).map(|f| f.at.clone().unwrap()).collect();
+        lambdas.sort();
+        let at = |body: &str| format!("game.fun:1:{}", twice.find(body).unwrap() + 1);
+        assert_eq!(lambdas, [at("y) |>"), at("z)\n")]);
+        let map = profile.functions.iter().find(|f| f.name == "Option.map").unwrap();
+        assert!(map.at.as_ref().unwrap().starts_with("<stdlib>/"), "{map:?}");
     }
 }
