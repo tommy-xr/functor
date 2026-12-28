@@ -83,7 +83,7 @@
     <canvas id="canvas"></canvas>
     <div id="webview"></div>
     <button id="mouselook" title="Capture mouse; Esc to release" hidden>🖱 mouse</button>
-    <div id="capture-hint" role="status" aria-hidden="true">Press <kbd>Esc</kbd> to release mouse</div>
+    <div id="capture-hint" role="status" aria-hidden="true"></div>
     <script type="module">
 
       // Forward console traces to the embedding page's Output panel. Functor Lang
@@ -316,8 +316,9 @@
         const mouseLook = document.getElementById("mouselook");
         const captureHint = document.getElementById("capture-hint");
         let captureHintTimer = 0;
-        const showCaptureHint = (visible) => {
+        const showCaptureHint = (visible, html = "Press <kbd>Esc</kbd> to release mouse") => {
           window.clearTimeout(captureHintTimer);
+          if (visible) captureHint.innerHTML = html;
           captureHint.classList.toggle("visible", visible);
           captureHint.setAttribute("aria-hidden", String(!visible));
           if (visible) {
@@ -332,8 +333,10 @@
           !visiblePointer &&
           functor_lang_is_running() &&
           functor_lang_uses_captured_mouse_input();
+        const anyMouse = window.matchMedia("(any-hover: hover)");
         const syncGameMouseCaptureUi = () => {
-          mouseLook.hidden = !gameOwnsCapturedMouse();
+          // A finger turns by dragging; a touch screen alone has no mouse to give.
+          mouseLook.hidden = !gameOwnsCapturedMouse() || !anyMouse.matches;
           if (
             mouseLook.hidden &&
             document.pointerLockElement === canvas &&
@@ -479,6 +482,13 @@
           mouseLook.addEventListener("click", () => {
             if (gameOwnsCapturedMouse()) canvas.requestPointerLock();
           });
+          // A click on the game does nothing until then, so say what would.
+          canvas.addEventListener("click", () => {
+            if (mouseLook.hidden || debugCameraOwnsInput()) return;
+            if (document.pointerLockElement !== canvas) {
+              showCaptureHint(true, "Press <b>🖱 mouse</b> to play with the mouse");
+            }
+          });
         }
         let ax = 0;
         let ay = 0;
@@ -610,8 +620,17 @@
           const rect = canvas.getBoundingClientRect();
           for (const touch of e.changedTouches) {
             const entry = touchEntry(touch.identifier);
-            entry.x = touch.clientX - rect.left;
-            entry.y = touch.clientY - rect.top;
+            const x = touch.clientX - rect.left;
+            const y = touch.clientY - rect.top;
+            // The first finger's drag is the mouse of a game that captures it.
+            // Doubled: a screen is narrower than the room a mouse has.
+            if (phase === 1 && entry.ordinal === 0 && gameOwnsCapturedMouse()) {
+              ax += 2 * (x - entry.x);
+              ay += 2 * (y - entry.y);
+              functor_lang_mouse_move(Math.round(ax), Math.round(ay));
+            }
+            entry.x = x;
+            entry.y = y;
             functor_lang_touch_event(phase, entry.ordinal, entry.x, entry.y);
             if (release) touchOrdinals.delete(touch.identifier);
           }

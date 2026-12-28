@@ -6,7 +6,11 @@
 //   3. picking a sample and going back to the shared project works, and the URL
 //      follows, so a reload opens what the page shows;
 //   4. a second share link opened in the same tab opens;
-//   5. a program that doesn't load says so, and runs once it is fixed.
+//   5. a program that doesn't load says so, and runs once it is fixed;
+//   6. a sample's edits are there when it is picked again, until Reset;
+//   7. a click on a game that needs the mouse says how to give it, and on a
+//      phone a finger turns instead;
+//   8. a sample that leaves some models out opens with no warning about them.
 //
 // Run manually (needs the web-runtime wasm bundle):
 //
@@ -372,6 +376,67 @@ const link = async (mark, page) => {
     "Share waits for the link being opened"
   );
   await slow.close();
+}
+
+// --- 6. Edits outlast a look at another sample. -------------------------------
+{
+  const page = await open("sandbox.html?example=counter");
+  check(await live(page), "counter loads");
+  const original = await source(page);
+  const visit = async (id, text) => {
+    await pick(page, id);
+    return (await comes(page, (id) => window.__sandbox.files().paths[0].includes(id), id)) &&
+      (await live(page)) && (text === undefined || (await source(page)) === text);
+  };
+  await type(page, "// mine\n");
+  const mine = await source(page);
+  check(await visit("bounce"), "another sample opens");
+  check(await visit("counter", mine), "the first still has its edit");
+  await page.click("#reset");
+  check(await comes(page, (t) => window.__sandbox.source() === t, original), "Reset takes it out");
+  check((await visit("bounce")) && (await visit("counter", original)), "for good");
+  await page.close();
+}
+
+// --- 7. The mouse. ------------------------------------------------------------
+{
+  const page = await open("sandbox.html?example=shooting-range");
+  check(await live(page), "a game for the mouse loads");
+  const player = page.frameLocator("#player");
+  await player.locator("#mouselook").waitFor();
+  await player.locator("#canvas").click();
+  check(
+    await player.locator("#capture-hint.visible", { hasText: "Press 🖱 mouse" }).waitFor({ timeout: 5000 }).then(() => true, () => false),
+    "a click on it says how to give it the mouse"
+  );
+  await page.close();
+
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await context.newPage();
+  await phone.goto(`${BASE}/sandbox.html?example=shooting-range`);
+  check(await live(phone), "it loads on a phone");
+  const yaw = () => phone.evaluate(() => document.getElementById("player").contentWindow.__state().model.yaw);
+  const before = await yaw();
+  const { x, y, width, height } = await phone.locator("#player").boundingBox();
+  const touch = await context.newCDPSession(phone);
+  const at = (part) => [{ x: x + width * part, y: y + height * 0.5 }];
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0.3) });
+  for (const part of [0.4, 0.5, 0.6, 0.7]) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(part) });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await sleep(500);
+  const after = await yaw();
+  check(before - after > 0.4, "dragging a finger turns", `${before} to ${after}`);
+  check(await phone.frameLocator("#player").locator("#mouselook").isHidden(), "with no mouse to ask for");
+  await context.close();
+}
+
+// --- 8. Models left out. --------------------------------------------------------
+{
+  const page = await open("sandbox.html?example=night-terrain");
+  check(await live(page), "Night forest loads");
+  await sleep(1500);
+  check((await page.locator(".share-banner-text").count()) === 0, "with no warning");
+  await page.close();
 }
 
 await finish();

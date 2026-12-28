@@ -179,9 +179,13 @@ export const createShareController = ({
   // A generation counter, not a cancellation: a probe that started under the
   // previous project must not paint its verdict over this one.
   let probe = 0;
+  const dropAdvice = () => {
+    probe += 1;
+    banner.set({ text: "" });
+  };
   const checkAssets = () => {
-    const token = ++probe;
-    banner.set({ text: "" }); // the outgoing project's advisory is not this one's
+    dropAdvice();
+    const token = probe;
     void unservedAssets(files()).then((missing) => {
       if (token !== probe || missing.length === 0) return;
       const text = assetWarning(missing);
@@ -197,6 +201,7 @@ export const createShareController = ({
   let link = 0;
   const abandon = () => {
     link += 1;
+    dropAdvice();
   };
 
   const shareLink = async () => {
