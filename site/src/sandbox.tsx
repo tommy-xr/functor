@@ -832,6 +832,7 @@ const loadExample = async (id: string, reset = false): Promise<boolean> => {
   if (token !== loadToken) return false;
   // A fresh iframe (fresh model: init runs) rather than a hot-swap push, so
   // switching examples resets state; the project-waiting handshake boots it.
+  keepEdits(); // the old sample could be typed in until now
   const mine = reset ? undefined : keptEdits.get(id);
   setDoc(mine ?? files.map((path, index): ProjectFile => ({ path, source: sources[index] })), {
     assets,
@@ -866,9 +867,15 @@ const loadRow = async (value: string, reset = false): Promise<boolean> => {
 // Load the picked row. The URL follows, so a reload opens the same thing: an
 // example drops any project the hash carried, which would otherwise outrank it.
 const selectExample = (value: string, reset = false) => {
-  keepEdits();
+  if (reset) {
+    keptEdits.delete(value);
+    sample = null; // what is typed until it has reloaded goes too
+  } else {
+    keepEdits();
+  }
   picker.set({ ...picker.getSnapshot(), selected: value });
   sharing.abandon();
+  sharing.dropAdvice();
   if (value === SHARED_OPTION) {
     // That option only exists once a fragment has been decoded into `shared`.
     writeLoadedUrl(null);

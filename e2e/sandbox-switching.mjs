@@ -395,6 +395,19 @@ const link = async (mark, page) => {
   await page.click("#reset");
   check(await comes(page, (t) => window.__sandbox.source() === t, original), "Reset takes it out");
   check((await visit("bounce")) && (await visit("counter", original)), "for good");
+
+  // Typed while the next sample is still on its way.
+  let go;
+  await page.route("**/examples/bounce.fun", async (route) => {
+    await new Promise((done) => (go = done));
+    await route.continue();
+  });
+  await pick(page, "bounce");
+  await type(page, "// late\n");
+  const late = await source(page);
+  go();
+  await comes(page, () => window.__sandbox.files().paths[0].includes("bounce"));
+  check((await live(page)) && (await visit("counter", late)), "what was typed while another loaded is kept");
   await page.close();
 }
 
@@ -427,6 +440,16 @@ const link = async (mark, page) => {
   const after = await yaw();
   check(before - after > 0.4, "dragging a finger turns", `${before} to ${after}`);
   check(await phone.frameLocator("#player").locator("#mouselook").isHidden(), "with no mouse to ask for");
+  const two = (part) => [{ ...at(0.5)[0], id: 0 }, { x: x + width * part, y: y + height * 0.7, id: 1 }];
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: two(0.2) });
+  for (const part of [0.4, 0.6, 0.8]) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: two(part) });
+  await sleep(500);
+  check((await yaw()) === after, "a second finger doesn't", `${after} to ${await yaw()}`);
+  // The page forgets its fingers when it loses the focus.
+  await phone.evaluate(() => document.getElementById("player").contentWindow.dispatchEvent(new Event("blur")));
+  await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...at(0.51)[0], id: 0 }, two(0.8)[1]] });
+  await sleep(500);
+  check(Math.abs((await yaw()) - after) < 0.1, "nor does a finger from before a blur jump", `${after} to ${await yaw()}`);
   await context.close();
 }
 

@@ -132,10 +132,13 @@ export interface ShareController {
   /** Encode the project into the page's URL, copy it, and report. */
   shareLink: () => Promise<void>;
   /**
-   * Re-run the assets advisory for the project as it now stands — call it on
-   * every LOAD, so the strip describes what is open rather than what used to be.
+   * Re-run the assets advisory for the project as it now stands — call it when
+   * the visitor's own or a shared project loads. A stock sample may leave assets
+   * out on purpose, so it is checked only when shared.
    */
   checkAssets: () => void;
+  /** Clear the advisory: the project it was about is being replaced. */
+  dropAdvice: () => void;
   /** What was open is being replaced: a link still being made is not its link. */
   abandon: () => void;
   refuse: (detail: string) => void;
@@ -201,7 +204,6 @@ export const createShareController = ({
   let link = 0;
   const abandon = () => {
     link += 1;
-    dropAdvice();
   };
 
   const shareLink = async () => {
@@ -236,5 +238,5 @@ export const createShareController = ({
     checkAssets();
   };
 
-  return { shareLink, checkAssets, abandon, refuse };
+  return { shareLink, checkAssets, dropAdvice, abandon, refuse };
 };
