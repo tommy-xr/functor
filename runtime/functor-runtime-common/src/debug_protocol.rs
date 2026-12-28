@@ -1466,7 +1466,7 @@ pub enum VisitorCommand {
         diff: String,
         /// The agent's subagents at work, by mood: each has a small character
         /// beside it, up to three.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<VisitorMood>>"))]
         helpers: Vec<VisitorMood>,
     },

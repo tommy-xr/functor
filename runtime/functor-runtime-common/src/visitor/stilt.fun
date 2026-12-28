@@ -5,19 +5,15 @@ let color = Color.rgb
 let deg = Angle.degrees
 let v = Vec3.make
 
-let painted = (node) => Scene.group([
-  node |> Scene.lit(color(0.26, 0.15, 0.44)),
-  node |> Scene.scale(1.007) |> Scene.additive(color(0.24, 0.16, 0.34))])
-let trim = (node) => Scene.group([
-  node |> Scene.lit(color(0.11, 0.07, 0.24)),
-  node |> Scene.scale(1.007) |> Scene.additive(color(0.095, 0.065, 0.15))])
-let porcelain = (node) => Scene.group([
-  node |> Scene.lit(color(0.53, 0.52, 0.69)),
-  node |> Scene.scale(1.007) |> Scene.additive(color(0.29, 0.26, 0.37))])
+// A thin glowing coat keeps each paint bright at night.
+let coated = (paint, glow, node) => Scene.group([node |> Scene.lit(paint), node |> Scene.scale(1.007) |> Scene.additive(glow)])
+let painted = coated(color(0.26, 0.15, 0.44), color(0.24, 0.16, 0.34))
+let trim = coated(color(0.11, 0.07, 0.24), color(0.095, 0.065, 0.15))
+let porcelain = coated(color(0.53, 0.52, 0.69), color(0.29, 0.26, 0.37))
 let metal = (node) => Scene.group([
   node |> Scene.lit(color(0.38, 0.36, 0.49)),
   node |> Scene.scale(1.007) |> Scene.reflection(color(0.9, 0.84, 1.0), 0.38)])
-let pink = (node) => node |> Scene.emissive(color(1.0, 0.17, 0.63))
+let pink = (node) => node |> Scene.emissive(Neon.times(1.0, Neon.pink))
 
 let slab = (depth, radius, profile) =>
   profile |> Solid.extrudeWith({ top: Solid.Round(radius), bottom: Solid.Round(radius) }, depth)
@@ -105,18 +101,6 @@ let leg = (axle, joint, pad, turn, shoe) =>
     knee |> Scene.rotateY(deg(turn)) |> Scene.translate(joint),
     shoe |> Scene.rotateY(deg(turn)) |> Scene.translate(pad)])
 
-// Apply the same pitch, roll and turn to the shell and its four hip sockets.
-let rotate = (pitch, roll, yaw, local) =>
-  let p = pitch * 0.0174532925 in
-  let r = roll * 0.0174532925 in
-  let h = yaw * 0.0174532925 in
-  let x = Vec3.x(local) in
-  let y = Vec3.y(local) * Math.cos(p) - Vec3.z(local) * Math.sin(p) in
-  let z = Vec3.y(local) * Math.sin(p) + Vec3.z(local) * Math.cos(p) in
-  let rx = x * Math.cos(r) - y * Math.sin(r) in
-  let ry = x * Math.sin(r) + y * Math.cos(r) in
-  v(rx * Math.cos(h) + z * Math.sin(h), ry, z * Math.cos(h) - rx * Math.sin(h))
-
 /// Where its body is over the probe and how it leans, in degrees; `lens`: how far
 /// its eye is open, `look` up or down, and how bright (`gain`); where its free foot
 /// is; how high its knees are and how far they reach.
@@ -141,7 +125,11 @@ let pose = (mood: Neon.Mood, t: float, since: float): Pose =>
 
 // Its body's middle, and a way from there as its body leans.
 let middle = (t: float, p: Pose): Vec3.t => v(5.0, p.height + 0.34 * Math.sin(t * 1.9), p.fore)
-let leant = (p: Pose, local: Vec3.t): Vec3.t => rotate(p.pitch, p.roll, p.yaw, local)
+let leant = (p: Pose, local: Vec3.t): Vec3.t =>
+  let about = (axis, angle) => Quat.axisAngle(Neon.point(axis), deg(angle)) in
+  let lean = about(v(1.0, 0.0, 0.0), p.pitch) |> Quat.multiply(about(v(0.0, 0.0, 1.0), p.roll)) |> Quat.multiply(about(Neon.up, p.yaw)) in
+  let r = Quat.rotate(lean, Neon.point(local)) in
+  v(r.x, r.y, r.z)
 let held = (t: float, p: Pose, node) => node |> Neon.pose(middle(t, p), leant(p, v(0.0, 0.0, 1.0)), leant(p, Neon.up))
 /// Its body as light alone, for beaming it in and out.
 let glint = (t: float, p: Pose, c: Color.t): Scene.t => Scene.group([baseShape, lidShape]) |> Scene.scale(1.02) |> held(t, p) |> Scene.additive(c)
