@@ -207,7 +207,7 @@ pub struct Usage {
     pub output: u64,
 }
 
-/// Tokens split by how the prompt side was billed (`mis-agent`'s).
+/// Tokens split by how the prompt side was billed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
@@ -441,8 +441,7 @@ impl Task {
     }
 }
 
-/// The app's mirror of `mis-agent`'s `AgentEvent` (which has no TS types),
-/// limited to what a transcript shows. Same JSON shape.
+/// What a coding agent does during a run, limited to what a transcript shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -889,13 +888,12 @@ mod tests {
     use serde_json::json;
 
     /// A fixture's events, as the shell would hand them in: each line is
-    /// `{"ms": …, "event": <mis-agent AgentEvent>}`; events the app does not
-    /// mirror (`limits`) fail to parse and are skipped.
+    /// `{"ms": …, "event": <AgentEvent>}`.
     fn fixture(text: &str) -> Vec<AgentEvent> {
         text.lines()
-            .filter_map(|line| {
+            .map(|line| {
                 let line: Value = serde_json::from_str(line).unwrap();
-                serde_json::from_value(line["event"].clone()).ok()
+                serde_json::from_value(line["event"].clone()).unwrap()
             })
             .collect()
     }
