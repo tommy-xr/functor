@@ -1,4 +1,4 @@
-// Reproducible capture of the landing page's lead GIF: the desktop app's
+// Reproducible capture of the app manual's lead GIF: the desktop app's
 // fall → pause and drag back → predicted path → describe → edit → reload →
 // the path changes → replay → keep loop, on examples/platformer.
 //
@@ -49,8 +49,8 @@ import {
 } from "./lib/app.mjs";
 
 const { out, still } = outputs("app-loop");
-const WIDTH = 1200; // past the app's 1100px stacking breakpoint: the chat sits beside the game
-const HEIGHT = 675;
+const WIDTH = 1440; // wide enough for the far side of the gap to show beside the conversation
+const HEIGHT = 810;
 const FPS = 12;
 const ASK = "The jump falls short. Make it clear the gap.";
 
@@ -107,7 +107,7 @@ try {
   await chat.getByTestId("task-status").filter({ hasText: "Kept" }).waitFor();
   await untilState(debugUrl, (s) => s.model.x > 3, "the hero still across the gap");
   await sleep(600);
-  gif(await rec.stop(), out, { fps: FPS });
+  gif(await rec.stop(), out, { fps: FPS, width: 1200 });
 } finally {
   await browser.close();
   await stopServer(server);

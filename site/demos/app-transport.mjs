@@ -1,4 +1,4 @@
-// Reproducible capture of the landing page's "Rewind before you decide" GIF:
+// Reproducible capture of the app manual's timeline GIF:
 // the desktop app's transport bar under a live game, on a throwaway copy of
 // examples/platformer. No agent runs; the one edit is this script saving
 // game.fun (jumpVelocity 13.0 → 16.0) as an editor would.
@@ -23,6 +23,7 @@ import {
   pause,
   platformerCopy,
   record,
+  release,
   requireBuilt,
   runAndJump,
   saveStill,
@@ -37,7 +38,7 @@ import {
 
 const { out, still } = outputs("app-transport");
 const WIDTH = 1280;
-const HEIGHT = 560;
+const HEIGHT = 720;
 const FPS = 12;
 
 requireBuilt();
@@ -61,7 +62,8 @@ try {
 
   // Play, pause in mid-air, then walk back and forward a frame at a time.
   await runAndJump(page, view, debugUrl);
-  await untilState(debugUrl, (s) => s.model.vy < 9, "the jump's rise");
+  await untilState(debugUrl, (s) => s.model.vy < 13, "the jump's rise");
+  await release(page);
   await pause(bar, debugUrl);
   await page.keyboard.up("ArrowRight");
   await sleep(900);
@@ -85,7 +87,7 @@ try {
   await runAndJump(page, view, debugUrl);
   if (!(await land(page, debugUrl))) throw new Error("the jump fell short");
   await sleep(900);
-  gif(await rec.stop(), out, { fps: FPS, clip });
+  gif(await rec.stop(), out, { fps: FPS, clip, width: 960 });
 } finally {
   await browser.close();
   await stopServer(server);

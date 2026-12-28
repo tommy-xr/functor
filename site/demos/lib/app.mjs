@@ -119,6 +119,12 @@ export async function extrapolate(bar, on) {
   await bar.locator(`.transport-extrapolate[aria-pressed="${on}"]`).waitFor();
 }
 
+/** Gives the input back to the app, whose tools hide while the game has it. */
+export async function release(page) {
+  await page.keyboard.press("Meta+Escape");
+  await page.getByRole("group", { name: "Transport" }).waitFor();
+}
+
 /**
  * Plays the platformer through the view: holds Right from the spawn point and
  * jumps on the way to the left platform's edge (x = -3), resolving once the
@@ -142,7 +148,7 @@ export async function land(page, debugUrl) {
   // A tap of Right clears the held direction on either outcome.
   await page.keyboard.up("ArrowRight");
   await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Escape");
+  await release(page);
   return model.x > 3;
 }
 
@@ -232,23 +238,24 @@ export async function saveStill(page, path, clip) {
 
 /**
  * Assembles a recording into a looping GIF at `fps`, cropped to `clip` (page
- * pixels) when given, each frame shown for as long as it was on screen and
- * the last one held `hold` seconds.
+ * pixels) and scaled to `width` when given, each frame shown for as long as
+ * it was on screen and the last one held `hold` seconds.
  */
-export function gif({ dir, frames, length }, out, { fps, clip, hold = 2 }) {
+export function gif({ dir, frames, length }, out, { fps, clip, width, hold = 2 }) {
   const list = frames
     .map(({ at, file }, i) => `file '${file}'\nduration ${((frames[i + 1]?.at ?? length + hold) - at).toFixed(3)}`)
     .join("\n");
   // The concat demuxer needs the last file named again to honour its duration.
   writeFileSync(join(dir, "frames.txt"), `${list}\nfile '${frames.at(-1).file}'\n`);
   const crop = clip ? `,crop=${clip.width}:${clip.height}:${clip.x}:${clip.y}` : "";
+  const scale = width ? `,scale=${width}:-1:flags=lanczos` : "";
   mkdirSync(dirname(out), { recursive: true });
   // Resampled to stills first: the palette graph read straight off the concat
   // input dropped a long recording's opening seconds (ffmpeg 7).
   const stills = join(dir, "f%05d.png");
   execFileSync(
     "ffmpeg",
-    ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", `fps=${fps}${crop}`, stills],
+    ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(dir, "frames.txt"), "-vf", `fps=${fps}${crop}${scale}`, stills],
     { stdio: "inherit" },
   );
   execFileSync(
