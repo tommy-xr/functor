@@ -2460,20 +2460,23 @@ impl FrameCtx<'_> {
     /// A hot reload swapped in the new program. `branched`: it committed a
     /// scrub (keeping the live model); `delta_dropped`: it went back to the
     /// newest frame instead; `replayed`: a counterfactual replay rewrote the
-    /// history and the live model.
+    /// history, and the live model too unless Δ holds input it took since the
+    /// frame shown.
     pub fn invariant_reloaded(&mut self, branched: bool, delta_dropped: bool, replayed: bool) {
-        if delta_dropped {
+        let model_replaced = delta_dropped || (replayed && self.next.is_empty());
+        if model_replaced {
             self.reporter.discard_invariant();
         }
         if branched {
             self.reporter.invariant_branched(self.recorder.shown_frame());
         }
         if replayed {
-            self.reporter.forget_invariant();
+            // Its frame was rewritten. A pending failure has none yet.
+            self.reporter.invariant = None;
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
         self.reporter.invariant_reloaded(has_invariant);
-        if delta_dropped || replayed || (branched && !self.reporter.invariant_pending()) {
+        if model_replaced || (branched && !self.reporter.invariant_pending()) {
             self.resync_invariant();
         }
     }
