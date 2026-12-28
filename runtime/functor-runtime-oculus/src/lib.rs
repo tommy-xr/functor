@@ -45,7 +45,7 @@ use functor_runtime_common::runtime_settings::FoveationLevel;
 use functor_runtime_common::haptics::{Hand, HapticPulse};
 use functor_runtime_common::net::ws_host;
 use functor_runtime_common::sim_driver::{FrameRequest, SimDriver, SimSnapshot};
-use functor_runtime_common::source_pick::Pointer;
+use functor_runtime_common::source_pick::{self, Pointer};
 use functor_runtime_common::{
     rig_reference, Frame, FrameTime, GameClock, InputSnapshot, Key, SceneContext, TrackingPose,
     Viewport, XrControllerSnapshot, XrInputSnapshot,
@@ -918,6 +918,8 @@ struct DebugLoopState {
     panel: panel::HeadsetPanel,
     /// The wrist light's place in head space, from the overlay's sample.
     wrist_at: Option<[f32; 3]>,
+    /// The spot the request being spoken is about, in the world.
+    aimed: Option<[f32; 3]>,
     /// The load status card, the lines it last showed (`/state.load_status`),
     /// and where it sits.
     load_status: functor_runtime_common::load_status::LoadStatus,
@@ -1938,6 +1940,7 @@ pub fn android_main(app: AndroidApp) {
     // The pairing overlay, built the first time it shows.
     let mut link_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
     let mut wrist_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
+    let mut mark_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
     let mut ring_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
     // The wrist light's pulse.
     let pulse_clock = Instant::now();
@@ -2424,13 +2427,35 @@ pub fn android_main(app: AndroidApp) {
             let (frame, tts) = (debug.frame_count, clock.current_tts());
             // The frame and the game's target from one sim call: the model
             // `pointingAt` reads is the one `frame` names.
-            let capsule = |asked| {
-                let (state_frame, pointing_at) = sim.call(|g| (g.state_frame(), g.pointing_at()));
-                voice::capsule(state_frame.unwrap_or(frame), tts.into(), sample, pointing_at, asked)
+            let feed = scene_context.passthrough_composited();
+            let mut aimed = None;
+            let capsule = |asked: Option<u64>| {
+                // A request for the composer is typed on: it means no place.
+                let aim = sample
+                    .filter(|_| asked.is_none())
+                    .and_then(|xr| Pointer::from_hand(xr, Hand::Right, feed).ok());
+                let asked_at = Instant::now();
+                let (state_frame, pointing_at, pick) = sim.call(move |g| {
+                    (g.state_frame(), g.pointing_at(), aim.map(|aim| g.pick_source(aim)))
+                });
+                let spot = match pick {
+                    Some(Ok(pick)) => {
+                        log::info!("voice: found what is pointed at in {:?}", asked_at.elapsed());
+                        source_pick::aimed(&pick)
+                    }
+                    Some(Err(e)) => {
+                        log::warn!("voice: cannot tell what is pointed at: {e}");
+                        None
+                    }
+                    None => None,
+                };
+                aimed = spot.as_ref().map(|spot| spot.position);
+                voice::capsule(state_frame.unwrap_or(frame), tts.into(), sample, pointing_at, spot, asked)
             };
             // Not while the pairing panel hides the toast.
             let armed = client.paired() && pairing.is_none();
             debug.voice.frame(client, &received, sample, armed, capsule, Instant::now());
+            debug.aimed = aimed.or(debug.aimed).filter(|_| debug.voice.listening());
             // The agent's step (the panel's progress line) under the toast's WORKING.
             debug.voice.doing(debug.panel.doing());
             // Push-to-talk and the desktop's ask win: they drop the game's
@@ -2890,6 +2915,11 @@ images cannot be posed"
                 (shapes, alpha, Matrix4::from_translation(at.into()))
             });
 
+        let mark = debug
+            .aimed
+            .and_then(|spot| functor_runtime_common::link_overlay::aim_place(&lod_camera, spot))
+            .map(|place| (functor_runtime_common::link_overlay::aim_mark(), place));
+
         for (index, (eye, view)) in eyes.iter_mut().zip(views.iter()).enumerate() {
             use glow::HasContext;
             let image_index = eye.swapchain.acquire_image().expect("acquire") as usize;
@@ -2943,7 +2973,7 @@ images cannot be posed"
             // Head-locked over the game, placed from the head center so both
             // eyes agree on their depth.
             let eye_in_head = tracked_center
-                .filter(|_| reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some())
+                .filter(|_| reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some() || mark.is_some())
                 .and_then(|center| tracking_pose_from_view(view).relative_to(center));
             if let Some(eye_in_head) = eye_in_head {
                 let fov = [view.fov.angle_left, view.fov.angle_right, view.fov.angle_down, view.fov.angle_up];
@@ -2957,6 +2987,19 @@ images cannot be posed"
                         &gl,
                         functor_runtime_common::reload_indicator::head_locked_transform(fov, eye_in_head, &look),
                         &look,
+                        (eye.width, eye.height),
+                        scene_context.output_srgb_encode(),
+                    );
+                }
+                if let Some((shapes, place)) = &mark {
+                    let painter = mark_painter.get_or_insert_with(|| {
+                        functor_runtime_common::link_overlay::LinkOverlayPainter::new(&gl, "#version 300 es")
+                    });
+                    painter.draw(
+                        &gl,
+                        shapes,
+                        1.0,
+                        functor_runtime_common::reload_indicator::head_to_clip(fov, eye_in_head) * place,
                         (eye.width, eye.height),
                         scene_context.output_srgb_encode(),
                     );

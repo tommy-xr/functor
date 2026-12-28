@@ -1,12 +1,13 @@
 //! Random play-testing (`functor test --play`): play a game headlessly from
-//! `init` with seeded random input until its `invariant` fails or an entry
-//! point raises an error, then shrink the input that did it.
+//! `init` with seeded random input, and a host that misbehaves, until its
+//! `invariant` fails or an entry point raises an error, then shrink what did
+//! it.
 //!
 //! It drives the embedded (web + Quest) producer as a shell does, one fixed
 //! step at a time, drawing now and then. A run depends on the project's files,
-//! its seed and its input alone: the clock, `Effect.random` and saves are the
-//! run's own, jobs finish on the next step, and HTTP requests fail instead of
-//! leaving the machine.
+//! its seed, its input and its faults alone: the clock, `Effect.random` and
+//! saves are the run's own, jobs finish on the next step, and HTTP requests
+//! never leave the machine: each fails, or gets the answer its [`Fault`] names.
 //!
 //! The shells' outbound queues (audio, HTTP, preloads) are process-wide, so
 //! only one run may be in progress at a time.
@@ -16,7 +17,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,7 @@ use crate::functor_lang_game_embedded::{FunctorLangEmbeddedGame, NativePlatform}
 use crate::functor_lang_prelude::{EffectRunner, EffectValue, FakeEffects, RealEffects};
 use crate::functor_lang_producer::EntryRole;
 use crate::game_clock::FIXED_DT;
+use crate::net::NetCommand;
 use crate::protocol::GameProducer;
 use crate::input::{apply_key_transition_to_snapshot, apply_mouse_transition_to_snapshot};
 use crate::timetravel::fuzz::{catch_panic, keys_read, mentions, Rng};
@@ -156,6 +157,65 @@ impl fmt::Display for Act {
     }
 }
 
+/// How one HTTP request goes wrong. A request without one fails on the next
+/// step.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fault {
+    /// Which request, from 1, in the order the game sends them: unlike a
+    /// step, this holds while the input is shortened.
+    pub request: u32,
+    /// Steps the answer comes after the next one.
+    pub late: u32,
+    pub answer: Answer,
+}
+
+/// An answer any shell's host can give, plainest first.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Answer {
+    /// No response: a transport failure.
+    Failure,
+    /// An error status, with the HTML page a proxy sends.
+    Status(u16),
+    /// A 200 with no body.
+    Empty,
+    /// A 200 whose body is not the game's data: [`GARBLED`].
+    Garbled,
+}
+
+/// The error statuses drawn, plainest first.
+const STATUSES: [u16; 8] = [500, 404, 400, 401, 403, 429, 502, 503];
+
+/// A sign-in page put in the way, with a byte that wasn't UTF-8.
+const GARBLED: &str = "<html><body>Sign in to continue \u{FFFD}</body></html>";
+
+impl Fault {
+    /// `requests`: [`Failure::requests`], to say what was asked for.
+    pub fn describe(&self, requests: &[String]) -> String {
+        let n = self.request;
+        let ordinal = match (n % 10, n % 100) {
+            (1, tens) if tens != 11 => "st",
+            (2, tens) if tens != 12 => "nd",
+            (3, tens) if tens != 13 => "rd",
+            _ => "th",
+        };
+        let asked = requests.get(n as usize - 1).map(|r| format!(" ({r})")).unwrap_or_default();
+        let answer = match self.answer {
+            Answer::Failure => "fails".to_string(),
+            Answer::Status(status) => format!("answers {status}"),
+            Answer::Empty => "answers 200 with an empty body".to_string(),
+            Answer::Garbled => "answers 200 with a garbled body".to_string(),
+        };
+        let late = match self.late {
+            0 => String::new(),
+            1 => ", 1 step late".to_string(),
+            n => format!(", {n} steps late"),
+        };
+        format!("the {n}{ordinal} HTTP request{asked}: {answer}{late}")
+    }
+}
+
 /// What went wrong, and what counts as the same thing going wrong again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -174,19 +234,27 @@ pub struct Failure {
     pub step: u32,
     pub kind: Kind,
     pub message: String,
+    /// The HTTP requests sent by then, in order: `GET https://…`, the
+    /// URL as [`shown_url`] cuts it.
+    pub requests: Vec<String>,
 }
 
-/// A failure and the input that reaches it.
+/// A failure, and the input and faults that reach it.
 #[derive(Clone, Debug)]
 pub struct Found {
     /// Which game failed, from 1.
     pub game: u64,
     pub failure: Failure,
     pub acts: Vec<Act>,
+    /// By rising [`Fault::request`].
+    pub faults: Vec<Fault>,
 }
 
-/// [`Replay::version`]: raised when an older file would play differently.
-const REPLAY_VERSION: u32 = 1;
+/// [`Replay::version`]: 2 if it has faults, which a reader of version 1
+/// would ignore, and play another game.
+fn replay_version(faults: &[Fault]) -> u32 {
+    if faults.is_empty() { 1 } else { 2 }
+}
 
 /// A failure's file (`functor test --play --replay`): what [`play`] needs to
 /// reach it again.
@@ -203,17 +271,20 @@ pub struct Replay {
     #[serde(default)]
     pub fingerprint: u64,
     pub acts: Vec<Act>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faults: Vec<Fault>,
 }
 
 impl Replay {
     pub fn new(fingerprint: u64, found: &Found) -> Replay {
         Replay {
-            version: REPLAY_VERSION,
+            version: replay_version(&found.faults),
             game: found.game,
             step: found.failure.step,
             failure: found.failure.message.clone(),
             fingerprint,
             acts: found.acts.clone(),
+            faults: found.faults.clone(),
         }
     }
 
@@ -223,25 +294,42 @@ impl Replay {
 
     pub fn parse(text: &str) -> Result<Replay, String> {
         let replay: Replay = serde_json::from_str(text).map_err(|e| format!("not a play-test replay: {e}"))?;
-        if replay.version != REPLAY_VERSION {
-            return Err(format!("replay version {} is not {REPLAY_VERSION}", replay.version));
+        if !(1..=2).contains(&replay.version) {
+            return Err(format!("replay version {} is not 1 or 2", replay.version));
+        }
+        if replay.version != replay_version(&replay.faults) {
+            return Err("a replay with `faults` is version 2, and one without is version 1".to_string());
         }
         // A step the game never plays would be dropped without a word.
         let played = |a: &Act| a.at >= 1 && a.hold >= 1 && a.at <= STEPS && a.hold <= STEPS + 1 - a.at;
         if let Some(act) = replay.acts.iter().find(|a| !played(a)) {
             return Err(format!("`{act}`: a game's steps run from 1 to {STEPS}"));
         }
+        let mut last = 0;
+        for Fault { request, late, answer } in &replay.faults {
+            if *request <= last {
+                return Err(format!("fault for request {request}: they count up from 1"));
+            }
+            last = *request;
+            if *late > STEPS {
+                return Err(format!("fault for request {request}: {late} steps late, but a game has {STEPS}"));
+            }
+            if matches!(answer, Answer::Status(status) if !(400..600).contains(status)) {
+                return Err(format!("fault for request {request}: an error status is 400 to 599"));
+            }
+        }
         Ok(replay)
     }
 }
 
 /// Play up to `games` games of [`STEPS`] steps, stopping at the first failure,
-/// its input as played ([`shrink`] shortens it).
+/// its input and faults as played ([`shrink`] shortens them).
 pub fn search(game: &Game, games: u64) -> Result<Option<Found>, String> {
     for n in 1..=games {
         let acts = random_acts(game, n);
-        if let Some(failure) = play(game, n, &acts, STEPS)? {
-            return Ok(Some(Found { game: n, failure, acts }));
+        let faults = random_faults(n);
+        if let Some(failure) = play(game, n, &acts, &faults, STEPS)? {
+            return Ok(Some(Found { game: n, failure, acts, faults }));
         }
     }
     Ok(None)
@@ -289,6 +377,29 @@ fn random_acts(game: &Game, seed: u64) -> Vec<Act> {
     acts
 }
 
+/// Game `seed`'s faults, for as many requests as it has steps. Drawn apart
+/// from its input, which is the same whether or not it sends any.
+fn random_faults(seed: u64) -> Vec<Fault> {
+    let mut rng = Rng::new(!seed);
+    let mut faults = Vec::new();
+    for request in 1..=STEPS {
+        let answer = match rng.below(4) {
+            0 => Answer::Failure,
+            1 => Answer::Status(STATUSES[rng.below(STATUSES.len() as u64) as usize]),
+            2 => Answer::Empty,
+            _ => Answer::Garbled,
+        };
+        // Half on time; the rest mostly behind a request or two sent soon
+        // after, and some by up to ten seconds.
+        let longest = if rng.chance(0.7) { 30 } else { 600 };
+        let late = if rng.chance(0.5) { 0 } else { 1 + rng.below(longest) as u32 };
+        if (answer, late) != (Answer::Failure, 0) {
+            faults.push(Fault { request, late, answer });
+        }
+    }
+    faults
+}
+
 /// The run's own world: a clock that follows the game's, seeded randomness,
 /// and saves in memory.
 struct PlayEffects {
@@ -315,15 +426,26 @@ impl EffectRunner for PlayEffects {
     }
 }
 
-/// Play `acts` for up to `steps` steps on a fresh thread, whose thread-locals
-/// (the physics world, memo tables) start clean. The first failure, if any;
-/// `Err` if the program or its terrain doesn't load.
-pub fn play(game: &Game, seed: u64, acts: &[Act], steps: u32) -> Result<Option<Failure>, String> {
-    let step = AtomicU32::new(0);
-    on_own_thread(|| Player::new(game, seed)?.play(acts, steps, &step))?.unwrap_or_else(|panic| {
-        let message = format!("the engine panicked: {panic}");
-        Ok(Some(Failure { step: step.load(Ordering::Relaxed), kind: Kind::Panic(panic), message }))
-    })
+/// How far a run got, kept outside it for when it panics.
+#[derive(Default)]
+struct Progress {
+    step: u32,
+    /// [`Failure::requests`].
+    requests: Vec<String>,
+}
+
+/// Play `acts` and `faults` for up to `steps` steps on a fresh thread, whose
+/// thread-locals (the physics world, memo tables) start clean. The first
+/// failure, if any; `Err` if the program or its terrain doesn't load.
+pub fn play(game: &Game, seed: u64, acts: &[Act], faults: &[Fault], steps: u32) -> Result<Option<Failure>, String> {
+    let progress = Mutex::default();
+    let failed = on_own_thread(|| Player::new(game, seed)?.play(acts, faults, steps, &progress))?
+        .unwrap_or_else(|panic| {
+            let message = format!("the engine panicked: {panic}");
+            Ok(Some((Kind::Panic(panic), message)))
+        })?;
+    let Progress { step, requests } = progress.into_inner().unwrap_or_else(|e| e.into_inner());
+    Ok(failed.map(|(kind, message)| Failure { step, kind, message, requests }))
 }
 
 /// `run`'s result on a fresh thread, or its panic; `Err` if none can start.
@@ -355,14 +477,15 @@ pub struct Picture {
     pub frames: Vec<(Frame, FrameTime)>,
 }
 
-/// Play `acts` again to their failure, for its picture; `None` if they don't
-/// fail.
-pub fn picture(game: &Game, seed: u64, acts: &[Act]) -> Result<Option<Picture>, String> {
-    let step = AtomicU32::new(0);
+/// Play `acts` and `faults` again to their failure, for its picture; `None`
+/// if they don't fail.
+pub fn picture(game: &Game, seed: u64, acts: &[Act], faults: &[Fault]) -> Result<Option<Picture>, String> {
+    let progress = Mutex::default();
     on_own_thread(|| {
         let mut player = Player::new(game, seed)?;
-        let Some(failure) = player.play(acts, STEPS, &step)? else { return Ok(None) };
-        player.picture(failure).map(Some)
+        let Some((kind, message)) = player.play(acts, faults, STEPS, &progress)? else { return Ok(None) };
+        let step = progress.lock().expect("this thread's own").step;
+        player.picture(step, kind, message).map(Some)
     })?
     .unwrap_or_else(|panic| Err(format!("the engine panicked: {panic}")))
 }
@@ -371,7 +494,7 @@ pub fn picture(game: &Game, seed: u64, acts: &[Act]) -> Result<Option<Picture>, 
 enum Completion {
     Sound(u64),
     Preload(u64),
-    Http(u64),
+    Http(u64, Answer),
 }
 
 struct Player<'a> {
@@ -427,12 +550,18 @@ impl<'a> Player<'a> {
         })
     }
 
-    /// `at` follows the step being played.
-    fn play(&mut self, acts: &[Act], steps: u32, at: &AtomicU32) -> Result<Option<Failure>, String> {
+    /// The first failure, if any, in the step `progress` stopped at.
+    fn play(
+        &mut self,
+        acts: &[Act],
+        faults: &[Fault],
+        steps: u32,
+        progress: &Mutex<Progress>,
+    ) -> Result<Option<(Kind, String)>, String> {
         // A shell's bootstrap: a zero-delta first frame.
         self.tick(0.0);
         for step in 0..=steps {
-            at.store(step, Ordering::Relaxed);
+            progress.lock().expect("this thread's own").step = step;
             if step > 0 {
                 self.deliver(step);
                 self.feed(acts, step);
@@ -442,17 +571,17 @@ impl<'a> Player<'a> {
             if step % DRAW_EVERY == 0 && self.failure().is_none() {
                 self.game.render(FrameTime { dts: 0.0, tts: self.clock.current_tts() });
             }
-            if let Some((kind, message)) = self.failure() {
-                return Ok(Some(Failure { step, kind, message }));
+            if let Some(failure) = self.failure() {
+                return Ok(Some(failure));
             }
-            self.collect(step);
+            self.collect(step, faults, &mut progress.lock().expect("this thread's own").requests);
             self.load_terrain()?;
         }
         Ok(None)
     }
 
-    /// The recorded steps up to `failure`, which just ended the run.
-    fn picture(&mut self, failure: Failure) -> Result<Picture, String> {
+    /// The recorded steps up to the failure in `step`, which just ended the run.
+    fn picture(&mut self, step: u32, kind: Kind, message: String) -> Result<Picture, String> {
         let (oldest, newest) = self.game.scene_frame_range().unwrap_or_default();
         let mut picks = frames_shown(newest, oldest);
         picks.reverse();
@@ -470,16 +599,16 @@ impl<'a> Player<'a> {
             last = (tts / FIXED_DT).round() as u32;
             frames.push((frame.clone(), FrameTime { dts: 0.0, tts }));
         }
-        let (what, details) = match failure.kind {
+        let (what, details) = match kind {
             Kind::Invariant(_) => ("INVARIANT FAILED", self.game.failure_details(newest)),
             _ => ("ERROR", FailureDetails::default()),
         };
         // An error can come before its step is recorded, or from drawing it.
-        let shown = if last == failure.step { String::new() } else { format!(" (STEP {last} SHOWN)") };
+        let shown = if last == step { String::new() } else { format!(" (STEP {last} SHOWN)") };
         Ok(Picture {
-            step: failure.step,
-            heading: format!("{what} AT STEP {}{shown}", failure.step),
-            message: failure.message,
+            step,
+            heading: format!("{what} AT STEP {step}{shown}"),
+            message,
             details,
             frames,
         })
@@ -559,20 +688,37 @@ impl<'a> Player<'a> {
             match completion {
                 Completion::Sound(token) => self.game.audio_push_finished(token as i32),
                 Completion::Preload(token) => self.game.preload_push_settled(token),
-                Completion::Http(token) => self
-                    .game
-                    .net_push_http_error(token as i32, "play-testing runs offline".to_string()),
+                Completion::Http(token, answer) => {
+                    let token = token as i32;
+                    match answer {
+                        Answer::Failure => {
+                            self.game.net_push_http_error(token, "play-testing runs offline".to_string())
+                        }
+                        Answer::Status(status) => {
+                            let page = format!("<html><body><h1>Error {status}</h1></body></html>");
+                            self.game.net_push_http_response(token, status as i32, page)
+                        }
+                        Answer::Empty => self.game.net_push_http_response(token, 200, String::new()),
+                        Answer::Garbled => self.game.net_push_http_response(token, 200, GARBLED.to_string()),
+                    }
+                }
             }
         }
     }
 
-    /// Take what the game sent out in this step.
-    fn collect(&mut self, step: u32) {
-        let sent = drain_outbound();
+    /// Take what the game sent out in this step, adding to its `requests`.
+    fn collect(&mut self, step: u32, faults: &[Fault], requests: &mut Vec<String>) {
+        let (sent, http) = drain_outbound();
         self.due.extend(sent.into_iter().map(|c| match c {
             Completion::Sound(_) => (step + SOUND_STEPS, c),
             _ => (step + 1, c),
         }));
+        for NetCommand::HttpRequest { token, method, url, .. } in http {
+            requests.push(format!("{} {}", method.as_str(), shown_url(&url)));
+            let fault = faults.iter().find(|f| f.request as usize == requests.len());
+            let (late, answer) = fault.map_or((0, Answer::Failure), |f| (f.late, f.answer));
+            self.due.push((step + 1 + late, Completion::Http(token, answer)));
+        }
     }
 
     fn failure(&self) -> Option<(Kind, String)> {
@@ -596,8 +742,21 @@ impl<'a> Player<'a> {
     }
 }
 
-/// Empty the queues a shell would perform: what the game waits on.
-fn drain_outbound() -> Vec<Completion> {
+/// `url` without what may be secret, since reports end up in CI logs: all up
+/// to the last `@` (credentials), and all after `?` or `#`.
+fn shown_url(url: &str) -> String {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    let more = if end < url.len() { "…" } else { "" };
+    let address = match url[..end].rsplit_once('@') {
+        Some((_, rest)) => format!("…@{rest}"),
+        None => url[..end].to_string(),
+    };
+    format!("{address}{}{more}", url[end..].get(..1).unwrap_or_default())
+}
+
+/// Empty the queues a shell would perform: what the game waits on, HTTP
+/// requests apart.
+fn drain_outbound() -> (Vec<Completion>, Vec<NetCommand>) {
     let mut sent = Vec::new();
     for command in crate::audio::drain_commands() {
         let crate::audio::AudioCommand::PlayOneShot { token, .. } = command;
@@ -606,63 +765,89 @@ fn drain_outbound() -> Vec<Completion> {
     for command in crate::asset::preload::drain_commands() {
         sent.extend(command.token.map(Completion::Preload));
     }
-    for command in crate::net::drain_commands() {
-        let crate::net::NetCommand::HttpRequest { token, .. } = command;
-        sent.push(Completion::Http(token));
-    }
     // Connections, haptics and the microphone never answer.
     crate::net::drain_conn_commands();
     crate::haptics::take();
     crate::microphone::drain_commands();
-    sent
+    (sent, crate::net::drain_commands())
 }
 
-/// The simplest input found that still fails the same way, no later: fewer
-/// acts, then shorter holds, then shorter waits, until none helps.
-pub fn shrink(game: &Game, found: Found) -> Found {
-    let Found { game: seed, mut failure, mut acts } = found;
-    let mut runs = 0;
+/// The simplest input and faults found that still fail the same way, no later:
+/// fewer faults, sooner and plainer, then fewer acts, then shorter holds, then
+/// shorter waits, until none helps.
+pub fn shrink(game: &Game, mut found: Found) -> Found {
+    // Runs so far, and how many the passes under way may reach.
+    let (runs, limit) = (Cell::new(0), Cell::new(SHRINK_RUNS));
     // Adopt `candidate` if it still fails. Presses are joined before the
     // replay, since joining can reorder releases: what is kept is what failed.
-    let mut attempt = |acts: &mut Vec<Act>, failure: &mut Failure, candidate: Vec<Act>| {
-        let candidate = cut(candidate, failure.step);
-        if runs == SHRINK_RUNS || candidate == *acts {
+    let mut attempt = |found: &mut Found, mut candidate: Found| {
+        candidate.cut();
+        if runs.get() >= limit.get() || (&candidate.acts, &candidate.faults) == (&found.acts, &found.faults) {
             return false;
         }
-        runs += 1;
-        match play(game, seed, &candidate, failure.step) {
-            Ok(Some(f)) if f.kind == failure.kind => {
-                *acts = cut(candidate, f.step);
-                *failure = f;
+        runs.set(runs.get() + 1);
+        match play(game, found.game, &candidate.acts, &candidate.faults, found.failure.step) {
+            Ok(Some(f)) if f.kind == found.failure.kind => {
+                candidate.failure = f;
+                candidate.cut();
+                *found = candidate;
                 true
             }
             // `Err`: it reached terrain that can't be read.
             _ => false,
         }
     };
-    acts = cut(acts, failure.step);
+    found.cut();
+    // An accepted candidate may drop acts and faults past an earlier failure,
+    // so each index is checked again.
     loop {
-        let before = acts.clone();
-        let mut chunk = acts.len();
-        while chunk > 0 {
-            let mut i = 0;
-            while i < acts.len() {
-                let mut candidate = acts.clone();
-                candidate.drain(i..(i + chunk).min(acts.len()));
-                if !attempt(&mut acts, &mut failure, candidate) {
-                    i += chunk;
+        let before = (found.acts.clone(), found.faults.clone());
+        // Many faults must leave runs for the input.
+        limit.set(runs.get() + (SHRINK_RUNS - runs.get()) / 2);
+        drop_chunks(&mut found, |f| &mut f.faults, &mut attempt);
+        let mut i = 0;
+        while i < found.faults.len() && runs.get() < limit.get() {
+            // Of an earlier request, which needs less input to reach.
+            let last = if i == 0 { 0 } else { found.faults[i - 1].request };
+            let mut less = found.faults[i].request - last - 1;
+            while less > 0 && i < found.faults.len() {
+                let mut candidate = found.clone();
+                candidate.faults[i..].iter_mut().for_each(|f| f.request -= less);
+                if attempt(&mut found, candidate) {
+                    break;
+                }
+                less /= 2;
+            }
+            let mut less = found.faults.get(i).map_or(0, |f| f.late);
+            while less > 0 && found.faults.get(i).is_some_and(|f| f.late >= less) {
+                let mut candidate = found.clone();
+                candidate.faults[i].late -= less;
+                attempt(&mut found, candidate);
+                less /= 2;
+            }
+            for answer in [Answer::Failure, Answer::Status(STATUSES[0]), Answer::Status(STATUSES[1]), Answer::Empty] {
+                // No plainer one is left; a status is plainer than an empty 200.
+                let done = |f: &Fault| f.answer == answer || matches!((f.answer, answer), (Answer::Status(_), Answer::Empty));
+                if found.faults.get(i).is_none_or(done) {
+                    break;
+                }
+                let mut candidate = found.clone();
+                candidate.faults[i].answer = answer;
+                if attempt(&mut found, candidate) {
+                    break;
                 }
             }
-            chunk /= 2;
+            i += 1;
         }
-        // An accepted candidate may drop acts past an earlier failure.
+        limit.set(SHRINK_RUNS);
+        drop_chunks(&mut found, |f| &mut f.acts, &mut attempt);
         let mut i = 0;
-        while i < acts.len() {
+        while i < found.acts.len() {
             let mut hold = 1;
-            while i < acts.len() && hold < acts[i].hold {
-                let mut candidate = acts.clone();
-                candidate[i].hold = hold;
-                if attempt(&mut acts, &mut failure, candidate) {
+            while i < found.acts.len() && hold < found.acts[i].hold {
+                let mut candidate = found.clone();
+                candidate.acts[i].hold = hold;
+                if attempt(&mut found, candidate) {
                     break;
                 }
                 hold *= 2;
@@ -670,22 +855,53 @@ pub fn shrink(game: &Game, found: Found) -> Found {
             i += 1;
         }
         let mut i = 0;
-        while i < acts.len() {
-            let start = if i == 0 { 1 } else { acts[i - 1].at };
-            let mut earlier = acts[i].at - start;
-            while i < acts.len() && earlier > 0 {
-                let mut candidate = acts.clone();
-                candidate[i..].iter_mut().for_each(|a| a.at -= earlier);
-                if attempt(&mut acts, &mut failure, candidate) {
+        while i < found.acts.len() {
+            let start = if i == 0 { 1 } else { found.acts[i - 1].at };
+            let mut earlier = found.acts[i].at - start;
+            while i < found.acts.len() && earlier > 0 {
+                let mut candidate = found.clone();
+                candidate.acts[i..].iter_mut().for_each(|a| a.at -= earlier);
+                if attempt(&mut found, candidate) {
                     break;
                 }
                 earlier /= 2;
             }
             i += 1;
         }
-        if acts == before {
-            return Found { game: seed, failure, acts };
+        if (&found.acts, &found.faults) == (&before.0, &before.1) {
+            return found;
         }
+    }
+}
+
+/// Drop runs of `list` that `attempt` finds aren't needed: all of it, then
+/// halves, down to single items.
+fn drop_chunks<T>(
+    found: &mut Found,
+    list: fn(&mut Found) -> &mut Vec<T>,
+    attempt: &mut impl FnMut(&mut Found, Found) -> bool,
+) {
+    let mut chunk = list(found).len();
+    while chunk > 0 {
+        let mut i = 0;
+        while i < list(found).len() {
+            let mut candidate = found.clone();
+            let items = list(&mut candidate);
+            items.drain(i..(i + chunk).min(items.len()));
+            if !attempt(found, candidate) {
+                i += chunk;
+            }
+        }
+        chunk /= 2;
+    }
+}
+
+impl Found {
+    /// Leave out what comes after the failure: later input, and faults of
+    /// requests not sent by then.
+    fn cut(&mut self) {
+        self.acts = cut(std::mem::take(&mut self.acts), self.failure.step);
+        self.faults.retain(|f| f.request as usize <= self.failure.requests.len());
     }
 }
 
@@ -728,13 +944,70 @@ mod tests {
             act(3, Input::Pointer { x: -4, y: 5 }),
             act(3, Input::Wheel(-1)),
         ];
-        let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string() };
-        let replay = Replay::new(u64::MAX, &Found { game: 7, failure, acts });
+        let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string(), requests: vec![] };
+        let replay = Replay::new(u64::MAX, &Found { game: 7, failure, acts, faults: vec![] });
         let text = replay.to_json();
         assert_eq!(Replay::parse(&text), Ok(replay));
         for (from, to) in [("\"version\": 1", "\"version\": 2"), ("\"at\": 1", "\"at\": 0"), ("\"at\": 1", "\"at\": 9999"), ("\"hold\": 1", "\"hold\": 1800"), ("Space", "Spice")] {
             assert!(text.contains(from));
             assert!(Replay::parse(&text.replace(from, to)).is_err(), "{to}");
+        }
+    }
+
+    #[test]
+    fn a_replay_file_with_faults_is_version_2() {
+        let v1 = r#"{ "version": 1, "game": 7, "step": 3, "failure": "broke", "acts": [] }"#;
+        assert_eq!(Replay::parse(v1).expect("an older file").faults, []);
+        let faults = [Answer::Failure, Answer::Status(503), Answer::Empty, Answer::Garbled];
+        let faults = (1..).zip(faults).map(|(request, answer)| Fault { request, late: 90, answer }).collect();
+        let failure = Failure { step: 3, kind: Kind::Panic(String::new()), message: "broke".to_string(), requests: vec![] };
+        let replay = Replay::new(0, &Found { game: 7, failure, acts: vec![], faults });
+        let text = replay.to_json();
+        assert_eq!(Replay::parse(&text), Ok(replay));
+        for (from, to, why) in [
+            // A reader of version 1 would ignore them.
+            ("\"version\": 2", "\"version\": 1", "version 2"),
+            ("\"version\": 2", "\"version\": 3", "not 1 or 2"),
+            ("\"faults\"", "\"fautls\"", "version 1"),
+            ("\"late\"", "\"after\"", "after"),
+            ("\"request\": 1", "\"request\": 0", "count up from 1"),
+            ("\"request\": 2", "\"request\": 1", "count up from 1"),
+            ("\"late\": 90", "\"late\": 9999", "9999 steps late"),
+            ("503", "200", "400 to 599"),
+            ("garbled", "scrambled", "scrambled"),
+        ] {
+            assert!(text.contains(from), "{from}: {text}");
+            let error = Replay::parse(&text.replacen(from, to, 1)).expect_err(to);
+            assert!(error.contains(why), "{to}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_reported_url_keeps_no_secrets() {
+        for (url, shown) in [
+            ("https://a.example/level/2", "https://a.example/level/2"),
+            ("https://a.example/s?token=secret#top", "https://a.example/s?…"),
+            ("https://a.example?token=a@b/c", "https://a.example?…"),
+            ("https://me:p@ss@a.example:8080/x#secret", "…@a.example:8080/x#…"),
+            ("//me:pass@a.example/x", "…@a.example/x"),
+            ("https:/me:pass@a.example/x", "…@a.example/x"),
+            ("https://é.example/ü", "https://é.example/ü"),
+            ("", ""),
+        ] {
+            assert_eq!(shown_url(url), shown);
+        }
+    }
+
+    #[test]
+    fn a_fault_reads_as_a_sentence() {
+        let asked = ["GET https://a.example/scores".to_string()];
+        for (request, late, answer, said) in [
+            (1, 0, Answer::Empty, "the 1st HTTP request (GET https://a.example/scores): answers 200 with an empty body"),
+            (2, 1, Answer::Status(503), "the 2nd HTTP request: answers 503, 1 step late"),
+            (13, 90, Answer::Failure, "the 13th HTTP request: fails, 90 steps late"),
+            (23, 0, Answer::Garbled, "the 23rd HTTP request: answers 200 with a garbled body"),
+        ] {
+            assert_eq!(Fault { request, late, answer }.describe(&asked), said);
         }
     }
 }

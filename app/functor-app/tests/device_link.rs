@@ -3076,9 +3076,10 @@ async fn a_spoken_clip_starts_a_task_and_reports_the_reload() {
     assert_eq!(items[0]["spoken"]["headset"], "Test Quest");
     let context = items[0]["spoken"]["context"].as_str().unwrap();
     assert!(
-        context.starts_with("at frame ") && context.ends_with("pointing at \"the stub\""),
+        context.starts_with("at frame ") && context.ends_with("the game says \"the stub\" is pointed at"),
         "{context}"
     );
+    assert_eq!(items[0]["points"][0]["position"], json!([1.0, 0.5, 2.0]));
     drop(quest);
 
     // A cancelled clip: idle, and no second task.

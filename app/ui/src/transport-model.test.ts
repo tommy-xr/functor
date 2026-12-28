@@ -23,10 +23,10 @@ test("the core's clock drives the web timeline's playhead and window", () => {
   assert.equal(view.selectedFrame, 31);
   assert.deepEqual(view.viewport, { lo: 1, hi: 31 });
   assert.equal(view.paused, false);
-  // Paused, the window freezes while a step moves the playhead past it.
+  // Paused, only a step past the window's end extends it.
   state = follow(state, at(31, { paused: true }));
   state = follow(state, at(32, { paused: true }));
-  assert.deepEqual(deriveTimelineView(state)!.viewport, { lo: 1, hi: 31 });
+  assert.deepEqual(deriveTimelineView(state)!.viewport, { lo: 1, hi: 32 });
   assert.equal(deriveTimelineView(state)!.selectedFrame, 32);
 });
 

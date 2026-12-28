@@ -40,6 +40,12 @@ export class ProjectBridge {
   // Correlates results with pushes: each push gets a fresh id, the runtime
   // echoes it, and a result for anything but the LATEST push is stale.
   private pushId = 0;
+  private boot = { id: 0, files: [] as ProjectFile[] }; // the push that booted the current document
+  private sent: ProjectFile[] = []; // the latest push, as it was then
+  /** What runs, as far as the player has said. */
+  loaded: ProjectFile[] | null = null;
+  // Who waits for the latest push, when it wasn't the visitor's typing.
+  private answered: ((result: { ok: boolean; message: string }) => void) | null = null;
 
   constructor(
     iframe: HTMLIFrameElement,
@@ -70,19 +76,40 @@ export class ProjectBridge {
 
   // Debounced whole-project push: swap in the file set once edits settle.
   setProject(files: ProjectFile[]): void {
+    this.#supersede("Newer code took this one's place.");
     this.files = files;
     clearTimeout(this.pushTimer);
     this.pushTimer = setTimeout(() => this.#send(), this.debounceMs);
   }
 
+  /**
+   * Swap in `files` now, or boot them if nothing runs, and say how it went.
+   * Refused, they are still the ones to push: `setProject` has the last word.
+   */
+  push(files: ProjectFile[]): Promise<{ ok: boolean; message: string }> {
+    this.#supersede("Newer code took this one's place.");
+    this.files = files;
+    return new Promise((done) => {
+      this.answered = done;
+      this.#send();
+    });
+  }
+
+  #supersede(message: string): void {
+    this.answered?.({ ok: false, message });
+    this.answered = null;
+  }
+
   // Reset for a fresh iframe (a new project=inline load): drop the handshake
   // state until the next `functor-lang-project-waiting`.
   reset(): void {
+    this.#supersede("The game was loaded again meanwhile.");
     clearTimeout(this.pushTimer);
     clearTimeout(this.errorTimer);
     this.waiting = false;
     this.booted = false;
     this.ran = false;
+    this.loaded = null;
   }
 
   // Surface a hot-swap result — but hold errors back. A rejected edit keeps the
@@ -112,9 +139,11 @@ export class ProjectBridge {
     // The BOOT push is this document's load — the host already says "loading…",
     // and calling it a reload would report a program that has never run as one
     // being swapped. Every later push is a real hot-swap.
-    if (this.booted) this.onReloading();
-    else this.booted = true;
     this.pushId += 1;
+    if (this.booted) this.onReloading();
+    this.sent = this.files.map((file) => ({ ...file }));
+    if (!this.booted) this.boot = { id: this.pushId, files: this.sent };
+    this.booted = true;
     const message: SetProject = {
       type: "functor-lang-set-project",
       files: this.files,
@@ -133,6 +162,7 @@ export class ProjectBridge {
     if (data.type === "functor-lang-project-waiting") {
       // The player is armed: flush the initial (or any held) project to boot it.
       this.waiting = true;
+      this.booted = false; // also when the player reloaded itself
       this.ran = false;
       if (this.files) this.#send();
     } else if (data.type === "functor-lang-preview-ready") {
@@ -146,12 +176,25 @@ export class ProjectBridge {
       // The boot push carries an id but a good boot sends no result — the
       // ready signal is the boot's "ok". Later edits get result messages.
       this.ran = true;
+      this.loaded = this.boot.files;
+      // A push since then has a result of its own to come.
+      if (this.pushId === this.boot.id) {
+        this.answered?.({ ok: true, message: "" });
+        this.answered = null;
+      }
       this.onLive();
     } else if (data.type === "functor-lang-set-source-result") {
       if (!this.waiting) return;
       // A result whose id isn't the latest push's is stale — a newer push is
       // already in flight; its reply supersedes this one.
       if (data.id !== undefined && data.id !== this.pushId) return;
+      if (data.ok) this.loaded = this.sent;
+      if (this.answered) {
+        // Refused, that error is only the pusher's: the editor hasn't that code.
+        this.answered(data);
+        this.answered = null;
+        if (!data.ok && this.ran) return this.onLive();
+      }
       this.#deliverResult(data.ok, data.message);
     }
   }

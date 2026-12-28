@@ -153,7 +153,7 @@ impl Cli {
 }
 
 /// A file `path` that can be run, as `execvp` looks for one on PATH.
-fn executable(path: &Path) -> bool {
+pub(crate) fn executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -82,10 +82,26 @@
 
           <h3>Set up</h3>
           <p>
-            Local development needs Rust (stable), Node 22, and <code>wasm-pack</code>:
+            Install <code>functor</code>, a single program. If it isn't on your <code>PATH</code>
+            yet, the installer prints the line that adds it:
+          </p>
+          <pre class="shell"># macOS, or Linux on x86-64
+curl -fsSL https://raw.githubusercontent.com/tommy-xr/functor/main/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/tommy-xr/functor/main/install.ps1 | iex</pre>
+          <p id="from-source">
+            This manual follows the newest code, so a release may not have everything in it yet.
+            To build that yourself you need Rust (stable), Node 22.18 or later and
+            <code>wasm-pack</code>, and on Linux
+            <a href="https://github.com/tommy-xr/functor/blob/main/DEVELOPMENT.md#prerequisites">a few packages more</a>.
+            Use the program at <code>target/release/functor</code>, or put it on your
+            <code>PATH</code>:
           </p>
           <pre class="shell">git clone https://github.com/tommy-xr/functor && cd functor
-npm run build:cli                    # builds the functor CLI + runtimes</pre>
+rustup target add wasm32-unknown-unknown
+npm ci                               # once
+npm run build:cli                    # builds target/release/functor</pre>
           <p>A Functor Lang project is a directory with two files — a manifest and the game:</p>
           <pre class="shell"># functor.json
 { "language": "functor-lang", "entry": "game.fun" }</pre>
@@ -1192,13 +1208,24 @@ expect withdraw({ balance: 20.0 }, 5.0).balance == 15.0</pre>
           <p>
             A step is 1/60 of a second. It plays 20 games of 30 seconds, the same ones every
             time; <code>--games 200</code> looks harder. Saves stay in memory and HTTP requests
-            fail, so nothing outside the run changes. It draws only every tenth step, so it can miss
-            a brief error in <code>draw</code>, and it doesn't send gamepad, touch or VR input
-            yet, or click on-screen buttons.
+            are never sent, so nothing outside the run changes. It draws only every tenth step, so
+            it can miss a brief error in <code>draw</code>, and it doesn't send gamepad, touch or VR
+            input yet, or click on-screen buttons.
           </p>
           <p>
-            The last line is a command that plays the same input again, and passes once that input no
-            longer fails. Then run <code>test --play</code> again: other input may reach the same
+            Each HTTP request goes wrong at random: it fails, or gets an error status, an empty body
+            or a garbled one, on time or up to ten seconds late, so answers can come out of order. The report lists the faults the failure needs, after the input:
+          </p>
+          <pre>  faults:
+    the 1st HTTP request (GET https://…/level/2): answers 503, 90 steps late
+    every other HTTP request: fails</pre>
+          <p>
+            No request gets a valid answer, so check what the game does with one in an
+            <code>expect</code>.
+          </p>
+          <p>
+            The <code>replay</code> line is a command that plays the same input and faults again, and passes once
+            they no longer cause a failure. Then run <code>test --play</code> again: other input may reach the same
             bug. On a machine with a display, it also writes a GIF of the two seconds before the
             failure and prints its path.
           </p>

@@ -4,7 +4,6 @@
 {"event":{"input":{"description":"Read notes.txt first line","prompt":"Read notes.txt with the Read tool and reply with its first line.","run_in_background":false,"subagent_type":"general-purpose"},"name":"Agent","type":"tool_use"},"ms":1887}
 {"event":{"id":"toolu_01UxGpkNjBiyL1tcQdh4i6Hp","parent_id":null,"type":"tool_use_meta"},"ms":1888}
 {"event":{"api_ms":null,"context_window":null,"cost_usd":null,"last":{"cache_creation":8885,"cache_read":11649,"input":2,"output":237,"reasoning_output":84},"total":{"cache_creation":8885,"cache_read":11649,"input":2,"output":5,"reasoning_output":null},"turns":null,"type":"usage_detail"},"ms":1917}
-{"event":{"type":"limits","windows":[{"name":"7d","observed_at":0,"overage":false,"resets_at":1794654000000,"used_pct":55.0}]},"ms":1919}
 {"event":{"input":34881,"output":11,"type":"usage"},"ms":3087}
 {"event":{"api_ms":null,"context_window":null,"cost_usd":null,"last":{"cache_creation":8885,"cache_read":11649,"input":2,"output":237,"reasoning_output":84},"total":{"cache_creation":23228,"cache_read":11649,"input":4,"output":11,"reasoning_output":null},"turns":null,"type":"usage_detail"},"ms":3087}
 {"event":{"input":{"file_path":"/tmp/demo/notes.txt"},"name":"Read","type":"tool_use"},"ms":3087}

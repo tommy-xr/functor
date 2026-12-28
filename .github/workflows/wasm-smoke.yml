@@ -182,6 +182,9 @@ jobs:
       - name: Run click-to-source browser test
         run: npm run test:pick-web
 
+      - name: Run web player state browser test
+        run: npm run test:state-web
+
       - name: Run site sandbox browser tests
         run: npm run test:site
 
@@ -193,6 +196,9 @@ jobs:
 
       - name: Run sandbox my-game browser tests
         run: npm run test:sandbox-my-game
+
+      - name: Run agent connection browser test
+        run: npm run test:agent-connect
 
       - name: Run sandbox project browser tests
         run: npm run test:sandbox-project

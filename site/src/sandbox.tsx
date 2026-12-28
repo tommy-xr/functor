@@ -43,6 +43,7 @@ import {
   refreshIntel,
   refreshLiveValues,
   onDiagnostics,
+  projectErrors,
   wireLiveTrace,
   currentLiveHints,
   currentCoverage,
@@ -50,6 +51,8 @@ import {
 } from "./lang-intel.js";
 import { ProjectBridge } from "./project-bridge.js";
 import { createStatusBarStore } from "./status-bar-store.js";
+import { createAgentLink } from "./agent-link.js";
+import { answerAgent } from "./agent-requests.js";
 import { createRuntimeTargetCore } from "./runtime-target-core.js";
 import type { RuntimeTargetState } from "./runtime-target-core.js";
 import { createStore } from "./store.js";
@@ -70,6 +73,7 @@ import type { MultiplayerPanes, PaneProgram } from "./mp-panes.js";
 import { mountTouchPad } from "./touch-pad.js";
 import type { PillState } from "./components/StatusPill.js";
 import { StatusBar } from "./components/StatusBar.js";
+import { openFrame } from "./open-frame.js";
 import { asPlayerMessage, entryFirst, fileName } from "./protocol.js";
 import type { ProjectFile } from "./protocol.js";
 import { EXAMPLES, exampleEntryPath } from "./examples.js";
@@ -289,7 +293,10 @@ const saveMine = () => {
   }
   // Sharing leaves its link in the URL; a reload would open that older copy.
   sharing.abandon();
-  if (new URLSearchParams(window.location.hash.slice(1)).has("code")) writeLoadedUrl(MY_GAME);
+  if (new URLSearchParams(window.location.hash.slice(1)).has("code")) {
+    writeLoadedUrl(MY_GAME);
+    sharing.dropAdvice(); // it was about that link
+  }
 };
 
 // Another tab saved the game. Take its version, or the next edit here would
@@ -484,6 +491,21 @@ onDiagnostics((diags) => {
   expects: () => currentExpects(view),
 };
 
+/** The open example and its own text, and what the visitor made of the ones left. */
+let sample: { id: string; sources: string[] } | null = null;
+const keptEdits = new Map<string, ProjectFile[]>();
+
+/** Keep the open example's edits, for when it is picked again. */
+const keepEdits = () => {
+  if (!sample) return;
+  const { id, sources } = sample;
+  const files = projectFiles();
+  const same =
+    files.length === sources.length && files.every((file, i) => file.source === sources[i]);
+  if (same) keptEdits.delete(id);
+  else keptEdits.set(id, files.map((file) => ({ ...file })));
+};
+
 // Load a fresh file set (example switch, inline load, reset): `files[0]` is the
 // entry and becomes the editor's buffer. A RESET is one more edit to the entry,
 // so it can be undone there; its siblings' edits are gone.
@@ -514,6 +536,7 @@ const setDoc = (
     fileHistory.show(view, active, files[0].source, true);
   }
   fileHistory.forget(); // the other files hold nothing of the reader's now
+  sample = null;
   programmaticEdit = false;
   // …and drop the outgoing program's decorations: if the incoming source doesn't
   // analyze cleanly, the keep-stale lens rule would otherwise pin the old
@@ -652,7 +675,7 @@ const bootPanes = () => {
   // …or the transitional prefixed contract (clientInit/clientTick/…); the
   // player takes one of the two.
   if (boot.prefix) params.set("prefix", boot.prefix);
-  frame.src = `player.html?${params}`;
+  openFrame(frame, `player.html?${params}`);
   bridge.setProject(project);
   // A project with a SERVER role also boots a server pane: the SAME file set
   // re-entered at the server file. The pushed project is entry-first, so the
@@ -761,14 +784,19 @@ const bootMine = () => {
   sharing.checkAssets();
 };
 
+/** Let go of what runs, to boot the same files again. */
+const stopPanes = () => {
+  bridge.reset();
+  mp?.reset();
+  projectFiles();
+  runtimeTarget.projectChanged({ fresh: true });
+};
+
 /** Open the visitor's own game, or (on a reset) start it over with its files as they are. */
 const loadMine = (reset = false) => {
   loadToken += 1; // supersede any in-flight example fetch
   if (reset && isMine()) {
-    bridge.reset();
-    mp?.reset();
-    projectFiles();
-    runtimeTarget.projectChanged({ fresh: true });
+    stopPanes();
   } else {
     showMine();
   }
@@ -808,10 +836,14 @@ const loadExample = async (id: string, reset = false): Promise<boolean> => {
   if (token !== loadToken) return false;
   // A fresh iframe (fresh model: init runs) rather than a hot-swap push, so
   // switching examples resets state; the project-waiting handshake boots it.
-  setDoc(
-    files.map((path, index): ProjectFile => ({ path, source: sources[index] })),
-    { assets, reset }
-  );
+  keepEdits(); // the old sample could be typed in until now
+  if (reset) keptEdits.delete(id); // only now: a Reset that never lands loses nothing
+  const mine = keptEdits.get(id);
+  setDoc(mine ?? files.map((path, index): ProjectFile => ({ path, source: sources[index] })), {
+    assets,
+    reset,
+  });
+  sample = { id, sources };
   setStatus("busy", "◌ loading…");
   const cursorPolicy = example?.cursor ?? pageCursorPolicy;
   boot = {
@@ -827,7 +859,6 @@ const loadExample = async (id: string, reset = false): Promise<boolean> => {
       !cursorPolicy && (example?.mouseCapture ?? pageMouseCapture) === false ? false : undefined,
   };
   bootPanes();
-  sharing.checkAssets();
   return true;
 };
 
@@ -841,8 +872,10 @@ const loadRow = async (value: string, reset = false): Promise<boolean> => {
 // Load the picked row. The URL follows, so a reload opens the same thing: an
 // example drops any project the hash carried, which would otherwise outrank it.
 const selectExample = (value: string, reset = false) => {
+  keepEdits();
   picker.set({ ...picker.getSnapshot(), selected: value });
   sharing.abandon();
+  sharing.dropAdvice();
   if (value === SHARED_OPTION) {
     // That option only exists once a fragment has been decoded into `shared`.
     writeLoadedUrl(null);
@@ -951,6 +984,81 @@ const sharing = createShareController({
   },
 });
 
+/** Put files that already run in the editor. */
+const showAgents = (files: ProjectFile[]) => {
+  for (const { path, source } of files) {
+    if (!project.some((file) => file.path === path)) project.push({ path, source: "" });
+    openFile(path);
+    const old = view.state.doc.toString();
+    let from = 0;
+    while (from < Math.min(old.length, source.length) && old[from] === source[from]) from++;
+    let end = 0;
+    const most = Math.min(old.length, source.length) - from;
+    while (end < most && old.at(-1 - end) === source.at(-1 - end)) end++;
+    programmaticEdit = true;
+    view.dispatch({
+      changes: { from, to: old.length - end, insert: source.slice(from, source.length - end) },
+      effects: EditorView.scrollIntoView(from, { y: "center" }),
+      annotations: isolateHistory.of("full"), // one undo takes it out
+    });
+    programmaticEdit = false;
+  }
+  const now = projectFiles();
+  publishFiles();
+  mp?.push(now);
+  updatePad();
+  runtimeTarget.projectChanged();
+  saveMine();
+};
+
+const runAgents = async (files: ProjectFile[], over: AbortSignal) => {
+  const theirs = project;
+  const before = projectFiles().map((file) => ({ ...file }));
+  const unchanged = () => JSON.stringify(projectFiles()) === JSON.stringify(before);
+  const running = bridge.loaded;
+  const result = await bridge.push(files);
+  if (project !== theirs) return { ok: false, message: "Another game was opened." };
+  if (result.ok && !over.aborted && unchanged()) {
+    showAgents(files.filter(({ path, source }) => source !== before.find((file) => file.path === path)?.source));
+    return result;
+  }
+  // The agent's may run by now. Theirs goes on: what ran before, in case what
+  // they have typed doesn't load, and then that.
+  if (result.ok || !unchanged()) {
+    if (running) void bridge.push(running);
+    else {
+      stopPanes();
+      bootPanes();
+    }
+  }
+  bridge.setProject(projectFiles());
+  return { ...result, ok: false };
+};
+
+// Behind `?agent` until a released `functor` has the `connect` command.
+const agent = pageParams.has("agent")
+  ? createAgentLink(() =>
+      answerAgent({
+        player: () => frame.contentWindow,
+        files: () => projectFiles(),
+        growable: isMine,
+        pointer: () => boot.cursor === "visible",
+        run: runAgents,
+        problems: () => projectErrors(projectFiles()),
+        trouble() {
+          const { state, detail } = pill.getSnapshot();
+          return state === "error" ? (detail ?? "") : "";
+        },
+        restart() {
+          stopPanes();
+          setStatus("busy", "◌ loading…");
+          bootPanes();
+          return bridge.push(project);
+        },
+      })
+    )
+  : null;
+
 // Mount the islands into the static shell's containers. Both keep their
 // element ids and class names, so styles.css and every e2e selector match the
 // rendered DOM exactly as they matched the hand-built one.
@@ -961,6 +1069,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     clients={clients}
     share={share}
     runtimeTarget={runtimeTarget}
+    agent={agent}
     onSelect={(value) => {
       if (value === NEW_GAME) return startOver();
       selectExample(value);

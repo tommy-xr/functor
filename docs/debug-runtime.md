@@ -810,7 +810,8 @@ curl -s -X POST $H/pick -d '{"hand":"right"}'
 It runs `draw` once more, decodes the scene's model files again and casts the
 controller's ray through them. No new frame shows meanwhile: large models can freeze the
 picture for a moment. `distance` is from the controller. A hand or tool the game draws
-there can be the hit; the target is then in `behind`, which keeps the nearest four.
+there can be the hit; the target is then in `behind`, which keeps the nearest four, and
+the first thing over 35 cm away if none of those is.
 `skipped` names what could not be tested and might be in front. It hits translucent
 surfaces too. 2D layers are flat on the screen, so a controller never hits them. Pause first for an exact match, as above. `400` for a hand that isn't
 tracked, before the first frame after a load, reload, reset, seek or rewind, and with no
@@ -837,6 +838,16 @@ Not told apart: a sprite's image or text is hit where it is transparent, UI and 
 ghosts are not hit, and under a detached camera terrain is hit even where it isn't
 drawn (it is only drawn in the game camera's view). Terrain lost entirely in
 fog is hit too.
+
+`__state()` in the same page is the browser's `GET /state`, playing or paused:
+
+```js
+const { frame, tts, model_revision, errors, clock, invariant, model, error } = iframe.contentWindow.__state();
+```
+
+After a seek it is the moment on screen. `__scrub.seek(n)` counts from zero, so it shows
+`frame` `n + 1`. Keys sent with `__scrub.scheduleKeyInputs([{ frame, code, isDown }])` land on
+their step while paused too; `frame` 0 is the next one.
 
 ### `POST /surface` — a hidden session's size (protocol v62)
 
@@ -870,9 +881,14 @@ curl -s -X POST $H/visitor -d '{"type":"leave"}'
 up. The body may be up to 4 MiB. `diff` is what the agent is changing, as a unified diff: while `focused`, the start
 of its changed lines types itself above and below the character (made-up signs without
 one). It stands about a sixth of the view tall, as seen when it was called; another
-`stand` at the same position changes only its mood and diff (and `normal`, if given), and one
-elsewhere moves it there. Things nearer the camera hide it, but not a 3D game's sprites, which it
-covers. It moves on while the game is paused. Its drawing counts in the frame timings (`/frames`).
+`stand` at the same position changes only its mood, diff and helpers (and `normal`, if given),
+and one elsewhere moves it there. Things nearer the camera hide it, but not a 3D game's sprites, which it
+covers. It moves on while the game is paused. Its drawing counts in the frame timings
+(`/frames`).
+
+`helpers` (v68; an earlier runtime refuses it) are the moods of the agent's subagents, such as
+`["focused","curious"]`: each of the first three has a small character, Stilt, beside Lop. Every
+`stand` gives the whole list; without it, they leave.
 
 The shell draws it over the game's picture, in the window and `/stream`. The model,
 input log, replay and `/pick` never have it, and a `/capture` waits for a frame

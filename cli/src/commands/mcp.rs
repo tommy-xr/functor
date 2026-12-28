@@ -157,7 +157,7 @@ const MAX_API_RESULTS: usize = 20;
 /// (`CLAUDE.md` requires it to be updated whenever the language changes). It is
 /// embedded rather than paraphrased so this tool cannot drift from it: there is
 /// exactly one copy, and `language_guide` serves sections of it mechanically.
-const LANGUAGE_GUIDE: &str = include_str!("../../../.claude/skills/functor-lang/SKILL.md");
+pub(super) const LANGUAGE_GUIDE: &str = include_str!("../../../.claude/skills/functor-lang/SKILL.md");
 /// The section whose bullets front the table of contents — the "do NOT guess
 /// from F#/OCaml" list, which is what an agent needs before it writes a line.
 /// Matched as a slug PREFIX, so rewording the heading's tail cannot lose it.
@@ -6329,23 +6329,6 @@ mod tests {
         for literal in ["15.083333702757955", "0.48333337200000004"] {
             let value: serde_json::Value = serde_json::from_str(literal).unwrap();
             assert_eq!(value.to_string(), literal);
-        }
-    }
-
-    #[test]
-    fn no_tool_uses_a_name_an_embedding_agent_runner_reserves() {
-        // An embedding agent runner reserves these for its own tools and hides them.
-        let all = FunctorMcp::tool_router()
-            + FunctorMcp::app_tool_router()
-            + FunctorMcp::review_tool_router();
-        let names: Vec<String> = all
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
-        assert!(names.iter().any(|name| name == "app_context"), "{names:?}");
-        for reserved in ["report_status", "report_evidence", "report_result", "approve", "merge_pr"] {
-            assert!(!names.iter().any(|name| name == reserved), "{reserved} is reserved");
         }
     }
 

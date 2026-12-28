@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use functor_app_core::tasks::{PointedAt, PointedCode};
 use functor_device_link::voice::{self, Capsule, Clip, Pose, Stage, Status, MAX_CLIP};
 
 /// A clip that stops arriving this long is dropped.
@@ -202,6 +203,8 @@ impl Assembler {
 pub fn render(json: &str) -> Option<String> {
     let c = Capsule::from_json(json)?;
     let at = functor_app_core::tasks::coordinates;
+    // The spot is in the game's world; these are not.
+    let rig = if c.spot.is_some() { " (tracking space)" } else { "" };
     let mut parts = Vec::new();
     match (c.frame, c.tts) {
         (Some(f), Some(t)) => parts.push(format!("at frame {f} ({t:.1} s in)")),
@@ -212,20 +215,37 @@ pub fn render(json: &str) -> Option<String> {
     if let Some(head) = c.head {
         let look = forward(head.orientation);
         parts.push(format!(
-            "head at {} looking along {}",
+            "head at {} looking along {}{rig}",
             at(&head.position),
             at(&look)
         ));
     }
     for (hand, pose) in [("left", c.left), ("right", c.right)] {
         if let Some(p) = pose {
-            parts.push(format!("{hand} hand at {}", at(&p.position)));
+            parts.push(format!("{hand} hand at {}{rig}", at(&p.position)));
         }
     }
     if let Some(name) = c.pointing_at.filter(|n| !n.trim().is_empty()) {
-        parts.push(format!("pointing at {name:?}"));
+        // What the game says, which may be a thing near the hand.
+        parts.push(match c.spot {
+            Some(_) => format!("the game says {name:?} is pointed at"),
+            None => format!("pointing at {name:?}"),
+        });
     }
     (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// The spot the capsule says the controller aimed at.
+pub fn pointed(json: &str) -> Option<PointedAt> {
+    let c = Capsule::from_json(json)?;
+    let spot = c.spot?;
+    Some(PointedAt {
+        position: spot.position,
+        normal: None,
+        frame: c.frame.unwrap_or_default(),
+        layer: None,
+        code: spot.code.map(|c| PointedCode { shape: c.shape, within: c.within, file: c.file, line: c.line }),
+    })
 }
 
 /// A capsule from a debug runtime's `GET /state`: its frame and game time,
@@ -252,6 +272,7 @@ pub fn capsule_from_state(state: &serde_json::Value) -> Capsule {
         left: pose(&xr["left"]["grip"]),
         right: pose(&xr["right"]["grip"]),
         pointing_at: state["pointing_at"].as_str().map(str::to_string),
+        spot: None,
         asked: None,
     }
 }
@@ -432,6 +453,15 @@ mod tests {
     }
 
     #[test]
+    fn the_spot_aimed_at_reads_as_a_point() {
+        let json = r#"{"frame":9,"spot":{"position":[1,0,2],"code":{"shape":"cube","within":"draw","file":"game.fun","line":3}}}"#;
+        let at = pointed(json).unwrap();
+        assert_eq!((at.position, at.frame), ([1.0, 0.0, 2.0], 9));
+        assert_eq!(at.code.unwrap().line, 3);
+        assert_eq!(pointed(r#"{"frame":9}"#), None);
+    }
+
+    #[test]
     fn a_clip_is_assembled_in_order_then_one_at_a_time() {
         let mut a = Assembler::default();
         assert_eq!(a.receive(&start(1), 0), None);
@@ -598,6 +628,11 @@ mod tests {
 (0.000, 0.000, -1.000), right hand at (0.200, 1.100, -0.300), pointing at \"crate\""
             )
         );
+        // With a spot in the world: the poses are not, and it is what is aimed at.
+        let spot = json.replacen('{', r#"{"spot":{"position":[1,0,-2]},"#, 1);
+        let said = render(&spot).unwrap();
+        assert!(said.contains("right hand at (0.200, 1.100, -0.300) (tracking space)"), "{said}");
+        assert!(said.ends_with("the game says \"crate\" is pointed at"), "{said}");
         assert_eq!(render(""), None);
         assert_eq!(render("{}"), None);
     }

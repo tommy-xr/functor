@@ -1,6 +1,7 @@
 //! The agent's character in the running game (the runtime's `POST
 //! /visitor`): it stands where the user pointed for its task, looking as its
-//! activity does, until the change is kept or reverted.
+//! activity does, until the change is kept or reverted. Each subagent at work
+//! has a small one beside it.
 
 use std::collections::BTreeSet;
 
@@ -16,6 +17,8 @@ use crate::transport::SessionCall;
 /// more.
 const LINES: usize = 64;
 const LINE: usize = 200;
+/// The subagents that show; the game has no place for more.
+const HELPERS: usize = 3;
 
 /// Where it stands, and its mood as `POST /visitor` names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +28,8 @@ pub struct Visit {
     pub mood: &'static str,
     /// While it works: the task's latest edit, as a diff's changed lines.
     pub diff: String,
+    /// The moods of its subagents at work.
+    pub helpers: Vec<&'static str>,
 }
 
 /// From a `PointedAt`, whose equality is total.
@@ -77,16 +82,17 @@ fn visit(state: &AppState) -> Option<Visit> {
         Display::Hidden | Display::Window => {}
     }
     // The task being worked on, else the last active still open.
-    let (task, stance, spot) = state
+    let (task, activity, spot) = state
         .tasks
         .iter()
         .filter(|t| t.project == project && state.visitor.ran.contains(&t.id))
         .filter_map(|t| {
-            let stance = state.activity.get(&t.id)?.stance;
-            (stance != Stance::Done).then_some(())?;
-            Some((t, stance, spot(t)?))
+            let activity = state.activity.get(&t.id)?;
+            (activity.stance != Stance::Done).then_some(())?;
+            Some((t, activity, spot(t)?))
         })
         .max_by_key(|(t, ..)| (t.run.is_some(), t.updated_at, t.id))?;
+    let stance = activity.stance;
     let edit = match stance {
         Stance::Thinking | Stance::Working => latest_edit(task),
         _ => None,
@@ -104,6 +110,10 @@ fn visit(state: &AppState) -> Option<Visit> {
             Stance::Done => return None,
         },
         diff: edit.unwrap_or_default(),
+        // Thinking between calls, or in one.
+        helpers: (activity.subagents.iter().take(HELPERS))
+            .map(|s| if s.calls.is_empty() { "curious" } else { "focused" })
+            .collect(),
     })
 }
 
@@ -269,6 +279,48 @@ mod tests {
         assert_eq!(latest_edit(&s.tasks[0]).as_deref(), Some("-b\n+c"), "a failed one changed nothing");
         s.tasks[0].transcript.push(says(vec![]));
         assert_eq!(latest_edit(&s.tasks[0]), None, "not the last turn's");
+    }
+
+    #[test]
+    fn each_subagent_at_work_has_one_beside_it() {
+        let call = |name: &str, id: &str, parent: Option<&str>, result: Option<&str>| Item::Tool {
+            name: name.into(),
+            input: serde_json::json!({"description": "look"}),
+            result: result.map(Into::into),
+            id: Some(id.into()),
+            parent_id: parent.map(Into::into),
+            is_error: None,
+        };
+        let mut s = state(1);
+        add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)])]);
+        told(&mut s);
+        // What the game is told as the calls change; nothing when no helper does.
+        let mut helpers = |calls: Vec<Item>| {
+            s.tasks[0].transcript.truncate(1);
+            s.tasks[0].transcript.extend(calls);
+            s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+            let mut commands = vec![];
+            refresh(&mut s, &mut commands);
+            commands.pop().map(|c| match c {
+                Command::Call { call: SessionCall::Visitor(Some(v)), .. } => v.helpers,
+                other => panic!("{other:?}"),
+            })
+        };
+        let one = call("Agent", "a", None, None);
+        assert_eq!(helpers(vec![one.clone()]).unwrap(), ["curious"]);
+        assert_eq!(helpers(vec![one.clone()]), None);
+        let two = call("Agent", "b", None, None);
+        let reads = call("Read", "c", Some("a"), None);
+        assert_eq!(helpers(vec![one.clone(), reads.clone()]).unwrap(), ["focused"]);
+        assert_eq!(helpers(vec![one.clone()]).unwrap(), ["curious"]);
+        assert_eq!(helpers(vec![one.clone(), two, reads]).unwrap(), ["focused", "curious"]);
+        assert_eq!(helpers(vec![one.clone(); 5]).unwrap().len(), HELPERS);
+        assert_eq!(helpers(vec![call("Agent", "a", None, Some("found it"))]).unwrap(), [""; 0], "it is done");
+        // Stopped with one still out.
+        helpers(vec![one]).unwrap();
+        s.tasks[0].run = None;
+        s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+        assert_eq!(visit(&s).unwrap().helpers, [""; 0]);
     }
 
     #[test]

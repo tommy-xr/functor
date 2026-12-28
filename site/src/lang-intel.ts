@@ -231,6 +231,24 @@ export const analyzeCached = (docString: string): AnalyzeResult | null => {
   return result;
 };
 
+/** The errors in every file of a project, as `game.fun:3: …`; none while the analyzer is loading. */
+export const projectErrors = (files: ProjectFile[]): string[] =>
+  files.flatMap(({ path, source }) => {
+    if (!analyzeProjectFn) return [];
+    let found: AnalyzeResult;
+    try {
+      found = JSON.parse(analyzeProjectFn(JSON.stringify(files), path));
+    } catch {
+      return []; // as in `analyzeCached`: the analyzer broke, not the code
+    }
+    // A file that doesn't parse is reported in every other one too, by name.
+    const elsewhere = (message: string) =>
+      files.some((file) => file.path !== path && message.startsWith(`${pathFileName(file.path)}: `));
+    return found.diagnostics
+      .filter(({ severity, message }) => severity === "error" && !elsewhere(message))
+      .map(({ from, message }) => `${pathFileName(path)}:${source.slice(0, from).split("\n").length}: ${message}`);
+  });
+
 // Raw completion at a UTF-16 offset — the test/introspection seam
 // (window.__lang.complete). Returns the parsed `{ items }`, or null when the
 // wasm isn't loaded.

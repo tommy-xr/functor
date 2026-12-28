@@ -6,7 +6,12 @@
 //   3. picking a sample and going back to the shared project works, and the URL
 //      follows, so a reload opens what the page shows;
 //   4. a second share link opened in the same tab opens;
-//   5. a program that doesn't load says so, and runs once it is fixed.
+//   5. a program that doesn't load says so, and runs once it is fixed;
+//   6. Back leaves the sandbox, however many samples were opened in it;
+//   7. a sample's edits are there when it is picked again, until Reset;
+//   8. a click on a game that needs the mouse says how to give it, and on a
+//      phone a finger turns instead;
+//   9. a sample that leaves some models out opens with no warning about them.
 //
 // Run manually (needs the web-runtime wasm bundle):
 //
@@ -372,6 +377,154 @@ const link = async (mark, page) => {
     "Share waits for the link being opened"
   );
   await slow.close();
+}
+
+// --- 6. Samples add no steps to the browser's history. ------------------------
+{
+  const page = await open("index.html");
+  await page.goto(`${BASE}/sandbox.html?example=counter#clients=2`);
+  /** Every pane's player is a new page, and the sample it plays runs. */
+  const fresh = async (id, act) => {
+    await page.evaluate(() => {
+      for (const frame of document.querySelectorAll("#player, .mp-pane iframe"))
+        if (frame.contentWindow) frame.contentWindow.old = true;
+    });
+    await act();
+    return (await comes(page, (id) =>
+      window.__sandbox.files().paths[0].includes(id) &&
+      [...document.querySelectorAll("#player, .mp-pane iframe")].every((frame) => !frame.contentWindow.old), id)) &&
+      (await live(page));
+  };
+  const panes = () => page.locator("#player, .mp-pane iframe").count();
+  check(await live(page), "a sample loads after another page");
+  check(await fresh("netpong", () => pick(page, "netpong")), "a second one does");
+  check((await panes()) === 3, "with two clients and a server", String(await panes()));
+  check(await fresh("netpong", () => page.click("#reset")), "Reset starts them again");
+  check((await panes()) === 3, "all three", String(await panes()));
+  check(await fresh("bounce", () => pick(page, "bounce")), "a third sample loads");
+  await page.goBack();
+  check(new URL(page.url()).pathname.replace("/index.html", "/") === "/", "Back returns to the first page", page.url());
+  await page.goForward();
+  check((await live(page)) && (await picked(page)) === "bounce", "and Forward to the last sample");
+  await page.close();
+}
+
+// --- 7. Edits outlast a look at another sample. -------------------------------
+{
+  const page = await open("sandbox.html?example=counter");
+  check(await live(page), "counter loads");
+  const original = await source(page);
+  const visit = async (id, text) => {
+    await pick(page, id);
+    return (await comes(page, (id) => window.__sandbox.files().paths[0].includes(id), id)) &&
+      (await live(page)) && (text === undefined || (await source(page)) === text);
+  };
+  await type(page, "// mine\n");
+  const mine = await source(page);
+  check(await visit("bounce"), "another sample opens");
+  check(await visit("counter", mine), "the first still has its edit");
+  await page.click("#reset");
+  check(await comes(page, (t) => window.__sandbox.source() === t, original), "Reset takes it out");
+  check((await visit("bounce")) && (await visit("counter", original)), "for good");
+
+  // Typed while the next sample is still on its way.
+  let route;
+  await page.route("**/examples/bounce.fun", (held) => (route = held));
+  await pick(page, "bounce");
+  for (let i = 0; !route && i < 200; i++) await sleep(50);
+  if (!route) throw new Error("the page never asked for bounce.fun");
+  await type(page, "// late\n");
+  const late = await source(page);
+  await route.continue();
+  await page.unroute("**/examples/bounce.fun");
+  check(late.startsWith("// late") && (await comes(page, () => window.__sandbox.files().paths[0].includes("bounce"))), "a slow sample opens");
+  check((await live(page)) && (await visit("counter", late)), "what was typed while it loaded is kept");
+
+  // A Reset that can't reach the site changes nothing.
+  await page.route("**/examples/counter.fun", (refused) => refused.fulfill({ status: 503 }));
+  await page.click("#reset");
+  check(await comes(page, () => window.__sandbox.status().state === "error"), "a Reset can fail");
+  await page.unroute("**/examples/counter.fun");
+  check((await visit("bounce")) && (await visit("counter", late)), "and leaves the edits");
+  await page.route("**/examples/counter.fun", (lost) => lost.abort());
+  const lost = page.waitForEvent("requestfailed");
+  await page.click("#reset");
+  await lost;
+  await page.unroute("**/examples/counter.fun");
+  check((await visit("bounce")) && (await visit("counter", late)), "so does one with no connection");
+  let answer;
+  await page.route("**/examples/counter.fun", (held) => (answer = held));
+  const asked = page.waitForRequest("**/examples/counter.fun");
+  await page.click("#reset");
+  await asked;
+  const left = await visit("bounce");
+  const answered = page.waitForResponse("**/examples/counter.fun");
+  await answer.continue();
+  await (await answered).finished();
+  await page.unroute("**/examples/counter.fun");
+  await sleep(300);
+  const still = await page.evaluate(() => window.__sandbox.files().paths[0].includes("bounce"));
+  check(left && still, "a Reset answered late leaves the sample picked since");
+  check(await visit("counter", late), "and the edits");
+  await page.close();
+}
+
+// --- 8. The mouse. ------------------------------------------------------------
+{
+  const page = await open("sandbox.html?example=shooting-range");
+  check(await live(page), "a game for the mouse loads");
+  const player = page.frameLocator("#player");
+  await player.locator("#mouselook").waitFor();
+  await player.locator("#canvas").click();
+  check(
+    await player.locator("#capture-hint.visible", { hasText: "Press 🖱 mouse" }).waitFor({ timeout: 5000 }).then(() => true, () => false),
+    "a click on it says how to give it the mouse"
+  );
+  await page.close();
+
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await context.newPage();
+  await phone.goto(`${BASE}/sandbox.html?example=shooting-range`);
+  check(await live(phone), "it loads on a phone");
+  const yaw = () => phone.evaluate(() => document.getElementById("player").contentWindow.__state().model.yaw);
+  const before = await yaw();
+  const { x, y, width, height } = await phone.locator("#player").boundingBox();
+  const touch = await context.newCDPSession(phone);
+  const at = (part) => [{ x: x + width * part, y: y + height * 0.5 }];
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0.3) });
+  for (const part of [0.4, 0.5, 0.6, 0.7]) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(part) });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await sleep(500);
+  const after = await yaw();
+  check(before - after > 0.4, "dragging a finger turns", `${before} to ${after}`);
+  check(await phone.frameLocator("#player").locator("#mouselook").isHidden(), "with no mouse to ask for");
+  const two = (part) => [{ ...at(0.5)[0], id: 0 }, { x: x + width * part, y: y + height * 0.7, id: 1 }];
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: two(0.2) });
+  for (const part of [0.4, 0.6, 0.8]) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: two(part) });
+  await sleep(500);
+  check((await yaw()) === after, "a second finger doesn't", `${after} to ${await yaw()}`);
+  // The page forgets its fingers when it loses the focus.
+  await phone.evaluate(() => document.getElementById("player").contentWindow.dispatchEvent(new Event("blur")));
+  for (const part of [0.6, 0.7, 0.8])
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...at(part)[0], id: 0 }, two(0.8)[1]] });
+  await sleep(500);
+  check((await yaw()) === after, "nor does a finger from before a blur", `${after} to ${await yaw()}`);
+  await context.close();
+}
+
+// --- 9. Models left out. --------------------------------------------------------
+{
+  const page = await open("sandbox.html?example=night-terrain");
+  check(await live(page), "Night forest loads");
+  await sleep(1500);
+  check((await page.locator(".share-banner-text").count()) === 0, "with no warning");
+  const advice = page.locator(".share-banner-text");
+  await page.click("#share");
+  const warned = await advice.filter({ hasText: "won't travel" }).waitFor({ timeout: 60000 }).then(() => true, () => false);
+  check(warned, "until it is shared", await page.textContent("#share"));
+  await pick(page, "counter");
+  check(await comes(page, () => !document.querySelector(".share-banner-text")?.textContent), "and another sample drops it");
+  await page.close();
 }
 
 await finish();

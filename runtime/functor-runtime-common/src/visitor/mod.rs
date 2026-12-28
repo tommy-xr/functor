@@ -1,7 +1,7 @@
 //! A visitor in a running game (`POST /visitor`): the agent's character, Lop,
-//! standing on a spot the user pointed at. A shell steps and draws it over the
-//! finished 3D picture ([`crate::render_over`]), so the game's model, replay,
-//! picks and captures never have it.
+//! standing on a spot the user pointed at, and a Stilt beside it per subagent. A
+//! shell steps and draws it over the finished 3D picture ([`crate::render_over`]),
+//! so the game's model, replay, picks and captures never have it.
 //!
 //! It is Functor Lang itself (`visitor.fun`), run on a thread of its own:
 //! loading it, or a slow step, never holds the game up.
@@ -18,6 +18,8 @@ use crate::{Camera, Frame};
 /// The lines of a diff it shows, and how much of each.
 const LINES: usize = 64;
 const LINE: usize = 22;
+/// How many helpers it has places for.
+const HELPERS: usize = 3;
 
 /// How much of the view's height it takes, seen from where it was called.
 const SHARE: f32 = 0.17;
@@ -31,13 +33,17 @@ struct Spot {
     mood: VisitorMood,
     /// What it is changing: lines that start with `+` or `-`.
     diff: std::sync::Arc<[String]>,
+    /// Its helpers' moods.
+    helpers: Vec<VisitorMood>,
 }
 
 /// One step: where to, seen from where, after how long.
 struct Ask {
     spot: Option<Spot>,
+    /// The camera's place, or without perspective (`flat`) the way back to it.
     eye: [f32; 3],
-    /// Seen without perspective.
+    /// The screen's right.
+    right: [f32; 3],
     flat: bool,
     dt: f32,
 }
@@ -60,7 +66,8 @@ impl Visitor {
     /// Does as told, for a view from `camera`.
     pub fn command(&mut self, command: VisitorCommand, camera: &Camera) -> Result<(), String> {
         self.spot = match command {
-            VisitorCommand::Stand { position, normal, mood, diff } => {
+            VisitorCommand::Stand { position, normal, mood, diff, mut helpers } => {
+                helpers.truncate(HELPERS);
                 // A new mood, or a camera that moved, neither turns nor resizes it.
                 let same = self.spot.as_ref().filter(|spot| spot.at == position);
                 let up = normal.or(same.map(|spot| spot.up)).unwrap_or([0.0, 1.0, 0.0]);
@@ -72,7 +79,7 @@ impl Visitor {
                     Some(spot) => spot.size,
                     None => size(camera, position).ok_or("position is too far from the camera")?,
                 };
-                Some(Spot { at: position, up: up.map(|v| v / length), size, mood, diff: lines(&diff) })
+                Some(Spot { at: position, up: up.map(|v| v / length), size, mood, diff: lines(&diff), helpers })
             }
             VisitorCommand::Leave => None,
         };
@@ -108,13 +115,16 @@ impl Visitor {
                 return None;
             }
         }
-        let seen = camera.eye.iter().all(|v| v.is_finite());
-        if !self.asked && seen && (self.spot.is_some() || self.frame.is_some()) {
+        let Some(view) = camera.world_basis() else {
+            return self.frame.as_ref();
+        };
+        if !self.asked && (self.spot.is_some() || self.frame.is_some()) {
             // Not all at once after a wait.
             let dt = std::mem::take(&mut self.since).min(0.1);
             let flat = camera.ortho_half_height.is_some();
+            let eye = if flat { (-view.forward).into() } else { camera.eye };
             // A failed send shows as `Disconnected` above.
-            let sent = ask.send(Ask { spot: self.spot.clone(), eye: camera.eye, flat, dt });
+            let sent = ask.send(Ask { spot: self.spot.clone(), eye, right: view.right.into(), flat, dt });
             self.asked = true;
             self.fresh &= sent.is_err();
         }
@@ -184,11 +194,12 @@ fn start() -> (Sender<Ask>, Receiver<Option<Frame>>) {
     (ask, answers)
 }
 
-/// The character's code: Lop, how it visits, and the examples' own neon.
+/// The characters' code: how they visit, Stilt, and Lop and its neon, which the site shows too.
 fn project() -> Result<functor_lang::project::Project, String> {
     let sources = [
         ("visitor.fun", include_str!("visitor.fun")),
-        ("lop.fun", include_str!("lop.fun")),
+        ("lop.fun", include_str!("../../../../examples/neon-run/lop.fun")),
+        ("stilt.fun", include_str!("stilt.fun")),
         ("curtain.fun", include_str!("curtain.fun")),
         ("neon.fun", include_str!("../../../../examples/neon-run/neon.fun")),
     ]
@@ -216,12 +227,13 @@ fn step(
     let vec3 = |v: [f32; 3]| vec3_value(v.map(f64::from));
     let to = match &ask.spot {
         Some(spot) => {
-            let mood = Value::Variant {
-                ctor: format!("Neon.{:?}", spot.mood).into(),
+            let mood = |mood: &VisitorMood| Value::Variant {
+                ctor: format!("Neon.{mood:?}").into(),
                 args: Default::default(),
             };
+            let helpers = Value::List(spot.helpers.iter().map(mood).collect::<Vec<_>>().into());
             let diff = Value::List(spot.diff.iter().map(|l| Value::String(l.as_str().into())).collect::<Vec<_>>().into());
-            session.call("to_", vec![vec3(spot.at), vec3(spot.up), number(spot.size), mood, diff], host)?
+            session.call("to_", vec![vec3(spot.at), vec3(spot.up), number(spot.size), mood(&spot.mood), diff, helpers], host)?
         }
         None => session.global("leave").expect("visitor.fun has `leave`"),
     };
@@ -229,7 +241,7 @@ fn step(
     if matches!(session.call("away", vec![model.clone()], host)?, Value::Bool(true)) {
         return Ok((model, None));
     }
-    let frame = session.call("draw", vec![model.clone(), vec3(ask.eye), Value::Bool(ask.flat)], host)?;
+    let frame = session.call("draw", vec![model.clone(), vec3(ask.eye), vec3(ask.right), Value::Bool(ask.flat)], host)?;
     Ok((model, frame_value(&frame).cloned()))
 }
 
@@ -243,7 +255,7 @@ mod tests {
     }
 
     fn stand(position: [f32; 3], normal: Option<[f32; 3]>, mood: VisitorMood) -> VisitorCommand {
-        VisitorCommand::Stand { position, normal, mood, diff: "+let a = 1".into() }
+        VisitorCommand::Stand { position, normal, mood, diff: "+let a = 1".into(), helpers: Vec::new() }
     }
 
     #[test]
@@ -281,17 +293,38 @@ mod tests {
         use VisitorMood::*;
         let session = load().unwrap();
         for (mood, flat) in [(Curious, false), (Focused, false), (Focused, true), (Pleased, false), (Waiting, false), (Stuck, false)] {
-            let mut visitor = Visitor::default();
-            visitor.spot = Some(Spot { at: [0.0; 3], up: [0.0, 1.0, 0.0], size: 1.0, mood, diff: lines("-let a = 1\n+let a = 2") });
-            let mut model = session.global("init").unwrap();
-            // 1.4 s to come, then two more at it.
-            for i in 0..34 {
-                let ask = Ask { spot: visitor.spot.clone(), eye: [0.0, 1.0, 5.0], flat, dt: 0.1 };
-                let (next, frame) = step(&session, model, &ask).unwrap_or_else(|e| panic!("{mood:?}: {}", e.message));
-                assert!(frame.is_some(), "{mood:?} {i}");
-                model = next;
-            }
+            let settled = |helpers: &[VisitorMood]| {
+                let diff = lines("-let a = 1\n+let a = 2");
+                let spot = Some(Spot { at: [0.0; 3], up: [0.0, 1.0, 0.0], size: 1.0, mood, diff, helpers: helpers.to_vec() });
+                let mut model = session.global("init").unwrap();
+                let mut last = None;
+                // 1.4 s to come, as long for its helpers, then a while at it.
+                for i in 0..40 {
+                    let ask = Ask { spot: spot.clone(), eye: [0.0, 1.0, 5.0], right: [1.0, 0.0, 0.0], flat, dt: 0.1 };
+                    let (next, frame) = step(&session, model, &ask).unwrap_or_else(|e| panic!("{mood:?}: {}", e.message));
+                    assert!(frame.is_some(), "{mood:?} {i}");
+                    (model, last) = (next, frame);
+                }
+                last
+            };
+            let other = if mood == Stuck { Curious } else { Stuck };
+            assert!(settled(&[mood]) != settled(&[]), "{mood:?}: its helper shows");
+            assert!(settled(&[mood, mood]) != settled(&[mood, other]), "{mood:?}: each in its own mood");
         }
+    }
+
+    #[test]
+    fn it_has_as_many_places_as_it_takes_helpers() {
+        let mut visitor = Visitor::default();
+        let mut command = stand([0.0, 0.0, 10.0], None, VisitorMood::Curious);
+        if let VisitorCommand::Stand { helpers, .. } = &mut command {
+            *helpers = vec![VisitorMood::Focused; 1000];
+        }
+        visitor.command(command, &camera([0.0; 3])).unwrap();
+        assert_eq!(visitor.spot.unwrap().helpers.len(), HELPERS);
+        let Some(Value::Record(model)) = load().unwrap().global("init") else { panic!() };
+        let Some((_, Value::List(places))) = model.iter().find(|(name, _)| name == "helpers") else { panic!() };
+        assert_eq!(places.len(), HELPERS);
     }
 
     #[test]
