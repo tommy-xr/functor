@@ -8,6 +8,8 @@ use crate::model::{
     ClipSource, GroupSource, JointSource, LightmapSource, ModelData, ModelSource, TrackSource,
 };
 
+use crate::scene3d::RigJoint;
+
 use super::bytes::{ByteView, FunctorLangBytes};
 use super::*;
 
@@ -35,6 +37,9 @@ struct SourceArg(ModelSource);
 
 /// `Model.static`'s data record, unpacked.
 struct StaticArg(ModelSource);
+
+/// `Model.rig`'s joints, unpacked.
+struct RigArg(Vec<RigJoint>);
 
 /// Errors here name the field (`skeleton[1].parent: …`); the constructor's
 /// name is prefixed by [`named`].
@@ -328,6 +333,31 @@ fn skinned_source(value: &Value, span: Span) -> Result<ModelSource, RunError> {
     })
 }
 
+impl crate::host_registry::FromArg for RigArg {
+    fn from_arg(value: &Value, _path: &str, span: Span) -> Result<Self, RunError> {
+        let joints = list(value, "joints", span).and_then(|joints| {
+            let joints = joints.iter().enumerate();
+            joints.map(|(i, j)| rig_joint(j, &format!("joints[{i}]"), span)).collect()
+        });
+        named("Model.rig", joints).map(RigArg)
+    }
+}
+
+fn rig_joint(value: &Value, what: &str, span: Span) -> Result<RigJoint, RunError> {
+    let fields = record(value, what, span)?;
+    let get = |name: &str| field(fields, name, what, span);
+    let parent = format!("{what}.parent");
+    let (x, y, z) = vec3_of(get("at")?, &format!("{what}.at"), span)?;
+    let scene = format!("{what}.scene");
+    let scene = <FunctorLangScene as crate::host_registry::FromArg>::from_arg(get("scene")?, &scene, span)?;
+    Ok(RigJoint {
+        name: string(get("name")?, &format!("{what}.name"), span)?,
+        parent: option(get("parent")?, &parent, "name", span, |v| string(v, &parent, span))?,
+        at: [x, y, z],
+        scene: scene.0,
+    })
+}
+
 pub(super) fn register(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Model.skinned", "Model.skinned(data)", |data: SourceArg| {
         ModelData::new(data.0)
@@ -344,6 +374,12 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
             .and_then(ModelData::new)
             .map(|model| FunctorLangModel(Arc::new(model)))
             .map_err(|e| format!("Model.fromScene: {e}"))
+    });
+    reg.fn1("Model.rig", "Model.rig(joints)", |joints: RigArg| {
+        crate::scene3d::rig(&joints.0)
+            .and_then(ModelData::new)
+            .map(|model| FunctorLangModel(Arc::new(model)))
+            .map_err(|e| format!("Model.rig: {e}"))
     });
     reg.fn2(
         "Model.pose",

@@ -1233,7 +1233,7 @@ The generated modules:
 | `Asset` | branded model / texture / sound locators, and `whilePending` placeholders |
 | `Path` | branded, normalized project-relative paths — what `File.bytes` / `File.exists` take (`"data/x.bin" \|> Path.of \|> File.bytes`; a bare string is a check error). `File.load(path, tagger)` is the effect form for hooks: read on a worker, `Result.t<Bytes.t, File.error>` delivered through `update` (a same-path load in flight drops the new one; `File.cancel(path)`) |
 | `Anim` | animation poses: clips, blends, masks, additive layers, joint rotation, look-at, two-bone `reach`, and `orient` — a joint's complete model-space rotation as an `Input.quaternion` `{ x, y, z, w }` (non-unit normalized, `q` ≡ `-q`), applied after the pose below it, so `orient` over `reach` keeps the reached position; and `place([(joint, pose), …])` — named joints' complete model-space `Input.pose`s (position and rotation, parents applied first), a rig driven from joint poses the game computes (WebXR hand models hang every joint off the root). Compose orientations with `Quat` |
-| `Model` | models built from decoded data — skinned (`Model.skinned`), static world geometry in textured groups (`Model.static`), or a scene of primitives merged into one mesh (`Model.fromScene`) — drawn with `Scene.modelOf` |
+| `Model` | models built from decoded data — skinned (`Model.skinned`), static world geometry in textured groups (`Model.static`), a scene of primitives merged into one mesh (`Model.fromScene`), or several on joints (`Model.rig`) — drawn with `Scene.modelOf` |
 | `Lightmap` | `Lightmap.unwrap` — lightmap UVs (`uvs2`) for `Model.staticData`: planar charts packed into one atlas at a fixed `texelsPerMeter`, seam vertices duplicated; `bakeJob` — what `functor bake` reads from a top-level `let bakes` (it writes `<name>.png` + `<name>.mesh.bin`, skipping jobs whose mesh, lights and settings are unchanged; `functor bake <name>…` bakes only those); `readMesh` loads the baked mesh back (`Texture.fromPng(…, Texture.Srgb)` the light) |
 | `Terrain` | finite asset-backed heightfield terrain shared by rendering and physics |
 | `Physics` | shapes, bodies, the `physics` hook's world, live reads, commands, raycasts, events |
@@ -1532,6 +1532,10 @@ static models into one static model that draws once per texture, colours kept pe
 vertex: build an asset of many cubes in a top-level `let` and draw it with
 `Scene.modelOf`. No highlight; whatever blends, faces the camera or loads from a
 file is an error naming it.
+`Model.rig([{ name, parent: Option.Some("body"), at, scene }])` is the same with
+joints: one skinned model, a draw per texture, posed by `Scene.animate`. `scene`
+is in the joint's own space, whose origin rests at `at` in its parent's; parents
+come first. Use it for a character built from primitives.
 `Model.static(data)` is the static counterpart for world geometry: the same
 packed positions/normals/uvs/triangles plus `uvs2` (a second UV set) and
 `groups` — consecutive triangle ranges, each with its own optional base

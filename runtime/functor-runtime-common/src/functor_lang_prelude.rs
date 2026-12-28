@@ -17922,6 +17922,38 @@ can separate where items 0 and 1 (counting from 0) nearly meet, at 4 points with
         assert_eq!(err, "Model.skinned: uvs: 4 bytes is not a whole number of 8-byte entries");
     }
 
+    /// `Model.rig`: named joints carry scenes, and a pose moves them.
+    #[test]
+    fn rig_joints_carry_their_scenes() {
+        const RIG: &str = "let box = Scene.cube() |> Scene.lit(Color.rgb(1.0, 0.0, 0.0))\n\
+            let arm = Model.rig([\n\
+            { name: \"upper\", parent: Option.None, at: Vec3.make(0.0, 1.0, 0.0), scene: box },\n\
+            { name: \"lower\", parent: Option.Some(\"upper\"), at: Vec3.make(2.0, 0.0, 0.0), scene: Scene.translate(Vec3.make(2.0, 0.0, 0.0), box) }])\n";
+        let eval = |main: &str| eval_with_prelude(&format!("{RIG}let main = {main}\n"));
+        let Ok(Value::Record(info)) = eval("Model.inspect(arm)") else { panic!("expected info") };
+        assert!(info.iter().any(|(k, v)| k == "triangles" && matches!(v, Value::Number(n) if *n == 24.0)));
+        // The lower box's 24 vertices, about (4, 1, 0), swing up over the elbow at (2, 1, 0).
+        let mean = "(axis, anim) => (\n\
+            let at = (i) => Result.defaultValue(0.0, Bytes.f32le(((24.0 + i) * 3.0 + axis) * 4.0, Model.pose(anim, arm))) in\n\
+            List.fold((sum, i) => sum + at(i), 0.0, List.range(24.0)) / 24.0)";
+        let Value::Tuple(at) = eval(&format!(
+            "(let mean = {mean} in (mean(0.0, Anim.rest()), mean(1.0, Anim.rest()), \
+mean(0.0, Anim.rotate(\"lower\", 0deg, 0deg, 90deg, Anim.rest())), mean(1.0, Anim.rotate(\"lower\", 0deg, 0deg, 90deg, Anim.rest()))))"
+        ))
+        .unwrap() else { panic!("expected a tuple") };
+        for (value, want) in at.iter().zip([4.0, 1.0, 2.0, 3.0]) {
+            let Value::Number(n) = value else { panic!("expected a number") };
+            assert!((n - want).abs() < 1e-4, "{n} is not {want}");
+        }
+        let error = |from: &str, to: &str| {
+            let src = RIG.replace(from, to);
+            assert_ne!(src, RIG);
+            eval_with_prelude(&format!("{src}let main = arm\n")).err().expect("should fail")
+        };
+        assert_eq!(error("Some(\"upper\")", "Some(\"uper\")"), "Model.rig: joint \"lower\": no joint named \"uper\" comes before it");
+        assert!(error("Scene.lit(Color.rgb(1.0, 0.0, 0.0))", "Scene.additive(Color.rgb(1.0, 0.0, 0.0))").contains("joint \"upper\": Scene.multiply, Scene.additive"));
+    }
+
     /// A unit quad of two triangles, one group each: the first textured by
     /// pixels, the second unlit and untextured.
     const ROOM: &str = "let none = Bytes.fromF32le([])\n\

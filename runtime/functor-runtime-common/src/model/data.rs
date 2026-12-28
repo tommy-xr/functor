@@ -19,7 +19,7 @@ use crate::texture::{Texture2D, TextureData, TextureOptions};
 
 /// A model's inputs, Y up. Quaternions are `[x, y, z, w]`. Skinned models
 /// have joints, weights and a skeleton; static ones have none of the four
-/// skin fields (omitted on the wire) and may have `uvs2` and `groups`.
+/// skin fields (omitted on the wire) and may have `uvs2` and a lightmap.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelSource {
     pub positions: Vec<[f32; 3]>,
@@ -29,7 +29,7 @@ pub struct ModelSource {
     /// Static only: a second UV set (lightmaps); empty, or one per vertex.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uvs2: Vec<[f32; 2]>,
-    /// Static only, from `Model.fromScene`: a linear colour the base is
+    /// From `Model.fromScene` and `Model.rig`: a linear colour the base is
     /// multiplied by; empty (white), or one per vertex.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colors: Vec<[f32; 3]>,
@@ -40,8 +40,8 @@ pub struct ModelSource {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub weights: Vec<[f32; 4]>,
     pub triangles: Vec<[u32; 3]>,
-    /// Static only: consecutive triangle ranges, each drawn with its own
-    /// base texture. Empty draws every triangle untextured.
+    /// Consecutive triangle ranges, each drawn with its own base texture.
+    /// Empty draws every triangle with `texture`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<GroupSource>,
     /// Static only: baked light, sampled at `uvs2` (which it needs).
@@ -52,7 +52,8 @@ pub struct ModelSource {
     pub skeleton: Vec<JointSource>,
     #[serde(default)]
     pub clips: Vec<ClipSource>,
-    /// The base color, sampled at `uvs`; `None` draws white. A locator, so
+    /// Skinned without groups: the base color, sampled at `uvs`; `None`
+    /// draws white. A locator, so
     /// the image loads (and is shared) through the asset cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<TextureDescription>,
@@ -60,7 +61,7 @@ pub struct ModelSource {
 
 /// `count` triangles from `first`, drawn with one base texture (`None` is
 /// white); `unlit` draws it fullbright; `emissive` adds that much of the
-/// base to a lit group.
+/// base to a lit group (static only).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroupSource {
     pub first: u32,
@@ -231,28 +232,50 @@ impl ModelData {
                     tangent: vec4(1.0, 0.0, 0.0, 1.0),
                     joint_indices: vec4(j[0], j[1], j[2], j[3]),
                     weights: vec4(w[0], w[1], w[2], w[3]),
-                    color: vec4(1.0, 1.0, 1.0, 1.0),
+                    color: Vector3::from(s.colors.get(i).copied().unwrap_or([1.0; 3])).extend(1.0),
                 }
             })
             .collect();
-        let indices = s.triangles.iter().flatten().copied().collect();
         // White, so lighting alone shades it; a `texture` binds over it at
         // draw time (see `scene3d::bind_model_base_color`).
-        let white = Texture2D::init_from_data(
-            TextureData::solid_color([255; 4]),
-            TextureOptions {
-                srgb: true,
-                ..TextureOptions::default()
-            },
-        );
+        let mesh = |vertices: Vec<VertexPositionTextureSkinned>, indices, texture, unlit| ModelMesh {
+            base_color_texture: Texture2D::init_from_data(
+                TextureData::solid_color([255; 4]),
+                TextureOptions {
+                    srgb: true,
+                    ..TextureOptions::default()
+                },
+            ),
+            texture,
+            unlit,
+            bounds: crate::scene3d::MeshBounds::of(&vertices),
+            mesh: IndexedMesh::create(vertices, indices),
+            transform: Matrix4::identity(),
+            part: String::new(),
+        };
+        let meshes = if s.groups.is_empty() {
+            let indices = s.triangles.iter().flatten().copied().collect();
+            vec![mesh(vertices, indices, s.texture.clone(), false)]
+        } else {
+            // One mesh per group, of the vertices it uses.
+            let part = |group: &GroupSource| {
+                let (mut used, mut at) = (Vec::new(), std::collections::HashMap::new());
+                let indices = s.triangles[group.first as usize..][..group.count as usize]
+                    .iter()
+                    .flatten()
+                    .map(|&i| {
+                        *at.entry(i).or_insert_with(|| {
+                            used.push(vertices[i as usize].clone());
+                            used.len() as u32 - 1
+                        })
+                    })
+                    .collect();
+                mesh(used, indices, group.texture.clone(), group.unlit)
+            };
+            s.groups.iter().map(part).collect()
+        };
         Model {
-            meshes: vec![ModelMesh {
-                base_color_texture: white,
-                bounds: crate::scene3d::MeshBounds::of(&vertices),
-                mesh: IndexedMesh::create(vertices, indices),
-                transform: Matrix4::identity(),
-                part: String::new(),
-            }],
+            meshes,
             skeleton: self.skeleton.clone(),
             animations: self.animations.clone(),
         }
@@ -415,6 +438,26 @@ fn validate_static(s: &ModelSource) -> Result<(), String> {
             return Err(format!("{field}: a static model has none (it has no joints)"));
         }
     }
+    validate_groups(s)?;
+    if let Some(lightmap) = &s.lightmap {
+        if s.uvs2.is_empty() {
+            return Err("lightmap: needs uvs2 (one per vertex)".to_string());
+        }
+        if !(lightmap.scale.is_finite() && lightmap.scale >= 0.0) {
+            return Err(format!(
+                "lightmap: scale must be a finite number from 0, got {}",
+                lightmap.scale
+            ));
+        }
+        if !finite(&[lightmap.floor]) {
+            return Err("lightmap: floor is not a finite colour".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Groups tile the triangles in order.
+fn validate_groups(s: &ModelSource) -> Result<(), String> {
     let mut next = 0u64;
     for (i, group) in s.groups.iter().enumerate() {
         if group.first as u64 != next {
@@ -441,20 +484,6 @@ fn validate_static(s: &ModelSource) -> Result<(), String> {
             "groups: cover {next} triangles, but there are {triangles}"
         ));
     }
-    if let Some(lightmap) = &s.lightmap {
-        if s.uvs2.is_empty() {
-            return Err("lightmap: needs uvs2 (one per vertex)".to_string());
-        }
-        if !(lightmap.scale.is_finite() && lightmap.scale >= 0.0) {
-            return Err(format!(
-                "lightmap: scale must be a finite number from 0, got {}",
-                lightmap.scale
-            ));
-        }
-        if !finite(&[lightmap.floor]) {
-            return Err("lightmap: floor is not a finite colour".to_string());
-        }
-    }
     Ok(())
 }
 
@@ -470,13 +499,18 @@ fn validate_skin(s: &mut ModelSource) -> Result<(), String> {
     }
     for (field, empty) in [
         ("uvs2", s.uvs2.is_empty()),
-        ("colors", s.colors.is_empty()),
-        ("groups", s.groups.is_empty()),
         ("lightmap", s.lightmap.is_none()),
     ] {
         if !empty {
             return Err(format!("{field}: only static models have them"));
         }
+    }
+    validate_groups(s)?;
+    if s.groups.iter().any(|group| group.emissive > 0.0) {
+        return Err("groups: only a static model's may have emissive above 0".to_string());
+    }
+    if s.texture.is_some() && !s.groups.is_empty() {
+        return Err("texture: with groups, each group has its own".to_string());
     }
 
     let joints = s.skeleton.len();
