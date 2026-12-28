@@ -21,41 +21,43 @@ pub struct FillReport {
 }
 
 /// Add to `model` each field of `init` it lacks. What it has never changes.
+/// A record two fields share is named by the first path to it.
 pub fn fill_fields(model: &mut Value, init: &Value) -> FillReport {
-    let mut pass = Pass::Report(FillReport::default());
-    if let Some(filled) = fill(model, init, &mut Vec::new(), &mut pass) {
-        *model = filled;
-    }
-    match pass {
-        Pass::Report(report) => report,
-        Pass::History(_) => unreachable!("a report pass stays one"),
+    let mut pass = Pass { report: Some(FillReport::default()), done: HashMap::new() };
+    pass.apply(model, init);
+    pass.report.unwrap_or_default()
+}
+
+/// [`fill_fields`] for a history of models, unreported.
+pub fn fill_history<'a>(models: impl IntoIterator<Item = &'a mut Value>, init: &Value) {
+    let mut pass = Pass { report: None, done: HashMap::new() };
+    for model in models {
+        pass.apply(model, init);
     }
 }
 
-/// [`fill_fields`] for a history of models, unreported. A record frames share
-/// is filled once and stays shared.
-pub fn fill_history<'a>(models: impl IntoIterator<Item = &'a mut Value>, init: &Value) {
-    let mut pass = Pass::History(HashMap::new());
-    for model in models {
-        if let Some(filled) = fill(model, init, &mut Vec::new(), &mut pass) {
+/// One fill, of one model or a history.
+struct Pass {
+    report: Option<FillReport>,
+    /// What each shared record became, by its address and its `init`'s, so it
+    /// is filled once and stays shared. The `Weak` keeps the address from
+    /// being reused, but not the record alive.
+    done: HashMap<(*const (), *const ()), (Weak<Vec<(String, Value)>>, Option<Value>)>,
+}
+
+impl Pass {
+    fn apply(&mut self, model: &mut Value, init: &Value) {
+        if let Some(filled) = fill(model, init, &mut Vec::new(), self) {
             *model = filled;
         }
     }
-}
-
-/// What a fill leaves besides the value.
-enum Pass {
-    Report(FillReport),
-    /// By a record's address and its `init`'s, what it became. The `Weak`
-    /// keeps the address from being reused, but not the record alive.
-    History(HashMap<(*const (), *const ()), (Weak<Vec<(String, Value)>>, Option<Value>)>),
 }
 
 /// The filled value, or `None` when it lacks nothing. `path` leads to it,
 /// joined only to report.
 fn fill<'a>(value: &Value, init: &'a Value, path: &mut Vec<&'a str>, pass: &mut Pass) -> Option<Value> {
     let (Value::Record(fields), Value::Record(wanted)) = (value, init) else {
-        if let Pass::Report(report) = pass {
+        if let Some(report) = &mut pass.report {
             if kind(value) != kind(init) {
                 let place = if path.is_empty() { "the model".to_string() } else { format!("`{}`", path.join(".")) };
                 report.conflicts.push(format!("{place} is {}, {} in `init`", kind(value), kind(init)));
@@ -64,8 +66,10 @@ fn fill<'a>(value: &Value, init: &'a Value, path: &mut Vec<&'a str>, pass: &mut 
         return None;
     };
     let key = (Rc::as_ptr(fields) as *const (), Rc::as_ptr(wanted) as *const ());
-    if let Pass::History(done) = pass {
-        if let Some((_, filled)) = done.get(&key) {
+    // The last owner of a record met before still has its `Weak`.
+    let shared = Rc::strong_count(fields) > 1 || Rc::weak_count(fields) > 0;
+    if shared {
+        if let Some((_, filled)) = pass.done.get(&key) {
             return filled.clone();
         }
     }
@@ -84,7 +88,7 @@ fn fill<'a>(value: &Value, init: &'a Value, path: &mut Vec<&'a str>, pass: &mut 
             }
             None => {
                 out.get_or_insert_with(|| fields.to_vec()).push((name.clone(), init.clone()));
-                if let Pass::Report(report) = pass {
+                if let Some(report) = &mut pass.report {
                     report.added.push(path.join("."));
                 }
             }
@@ -92,8 +96,8 @@ fn fill<'a>(value: &Value, init: &'a Value, path: &mut Vec<&'a str>, pass: &mut 
         path.pop();
     }
     let filled = out.map(|fields| Value::Record(Rc::new(fields)));
-    if let Pass::History(done) = pass {
-        done.insert(key, (Rc::downgrade(fields), filled.clone()));
+    if shared {
+        pass.done.insert(key, (Rc::downgrade(fields), filled.clone()));
     }
     filled
 }
@@ -178,6 +182,28 @@ mod tests {
         assert_eq!(frames[0].1, frames[1].1, "the record they share");
         assert_eq!(frames[1], frames[2], "one model, drawn twice");
         assert_ne!(frames[0].0, frames[1].0);
+    }
+
+    /// A record nested in itself twice over, 64 deep: 2^64 paths, 65 records.
+    #[test]
+    fn a_shared_record_is_filled_once() {
+        let deep = |leaf: &[&str]| {
+            let leaf = leaf.iter().map(|name| (name.to_string(), Value::Number(1.0))).collect();
+            (0..64).fold(Value::Record(Rc::new(leaf)), |inner, _| {
+                Value::Record(Rc::new(vec![("left".to_string(), inner.clone()), ("right".to_string(), inner)]))
+            })
+        };
+        let mut model = deep(&["a"]);
+        let report = fill_fields(&mut model, &deep(&["a", "b"]));
+        assert_eq!(report.added, [format!("{}b", "left.".repeat(64))]);
+        for _ in 0..64 {
+            let Value::Record(fields) = &model else { panic!("{model}") };
+            let (Value::Record(left), Value::Record(right)) = (&fields[0].1, &fields[1].1) else { panic!() };
+            assert!(Rc::ptr_eq(left, right));
+            let left = Value::Record(left.clone());
+            model = left;
+        }
+        assert_eq!(model.to_string(), "{ a: 1, b: 1 }");
     }
 
     #[test]

@@ -71,8 +71,9 @@ pub struct ReloadOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_step_ok: Option<bool>,
     /// The fields the kept model lacked, added from the new `init`, by dotted
-    /// path (`player.eyeY`). Omitted when none, and as `first_step_ok` is
-    /// once another program replaces the pushed one.
+    /// path (`player.eyeY`); a reload that recomputed the timeline plays them
+    /// on from there. Omitted when none, and as `first_step_ok` is once
+    /// another program replaces the pushed one.
     #[cfg_attr(feature = "ts", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filled_fields: Option<Vec<String>>,

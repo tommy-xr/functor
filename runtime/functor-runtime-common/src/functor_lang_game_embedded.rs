@@ -922,7 +922,11 @@ impl FunctorLangEmbeddedGame {
         let started = now_ms();
         let compiled = compile(&files, &self.role)?;
         match evaluate(compiled, Some(&self.session), &mut self.costs, self.background)? {
-            Evaluation::Loaded(loaded) => Ok(self.install_reload(files, loaded, started, from)),
+            Evaluation::Loaded(loaded) => {
+                let status = self.install_reload(files, loaded, started, from);
+                log::info!("[functor-lang] {status}");
+                Ok(status)
+            }
             Evaluation::Heavy(compiled, def) => self.begin_reload(compiled, files, &def),
         }
     }
@@ -933,7 +937,9 @@ impl FunctorLangEmbeddedGame {
         let Some(job) = self.loader.start(source, self.recorder.job_reader(), Some(&self.session)) else {
             let started = now_ms();
             let loaded = evaluate_now(compiled, Some(&self.session), &mut self.costs)?;
-            return Ok(self.install_reload(files, loaded, started, ""));
+            let status = self.install_reload(files, loaded, started, "");
+            log::info!("[functor-lang] {status}");
+            return Ok(status);
         };
         let status = format!(
             "reloading {} off the frame thread (it reaches `{def}`, which may be heavy); the running program \
@@ -945,7 +951,7 @@ plays until it lands",
         Ok(status)
     }
 
-    /// Swap in a reloaded program; its status line.
+    /// Swap in a reloaded program; its status line, for the caller to log.
     fn install_reload(&mut self, files: Vec<(String, String)>, loaded: Loaded, started: f64, from: &str) -> String {
         let reused = reused_status(&loaded.reuse, &loaded.sources);
         self.path = files[0].0.clone();
@@ -963,7 +969,6 @@ plays until it lands",
             self.path,
             now_ms() - started
         );
-        log::info!("[functor-lang] {status}");
         status
     }
 
@@ -2923,6 +2928,11 @@ else Option.None\n"
             game.seek_scene_to(0).expect("seeks");
             game.seek_scene_to(1).expect("seeks");
             assert_eq!(game.model.to_string(), shown, "{case}");
+            // Played on from there, as the recorded frames and as ghosts.
+            let replayed = game.replay_scene(2).expect("replays");
+            assert_eq!(replayed[0].0, resumed, "{case}");
+            assert_eq!(game.ghost_frames(2, 0.016, 0.032, None).len(), 2, "{case}");
+            assert_eq!(game.history_frames(1, 0.016).len(), 1, "{case}");
             let _ = game.render(frame_time(0.032, 0.0));
             assert_eq!(play(&mut game, 5..=5), resumed, "{case}");
         }

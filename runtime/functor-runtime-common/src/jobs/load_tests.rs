@@ -334,6 +334,19 @@ fn a_function_kept_in_the_model_still_reads_its_values_after_a_reload_off_the_fr
 }
 
 #[test]
+fn a_reload_off_the_frame_fills_the_fields_the_kept_model_lacks() {
+    let mut game = FunctorLangEmbeddedGame::create(thinking("Ai.flee", "0.0", AI), Box::new(NativePlatform))
+        .expect("loads")
+        .load_in_background();
+    let mut grown = thinking("Ai.flee", "0.0", AI);
+    grown[0].1 = grown[0].1.replace("sum: 0.0 }", "sum: 0.0, by: 10.0 }").replace("m.act(1.0)", "m.act(m.by)");
+    let status = reload_off_frame(&mut game, &grown).expect("reloads");
+    assert!(status.contains("filled `by` from the new `init`"), "{status}");
+    game.tick(FrameTime { dts: 0.016, tts: 1.0 });
+    assert!(game.state_debug().contains("sum: -10, by: 10"), "{}", game.state_debug());
+}
+
+#[test]
 fn a_reload_ignores_what_a_rejected_one_reached() {
     let mut game = FunctorLangEmbeddedGame::create(thinking("Ai.flee", "0.0", AI), Box::new(NativePlatform))
         .expect("loads")

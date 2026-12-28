@@ -804,8 +804,9 @@ rendered_frame: number,
 first_step_ok?: boolean, 
 /**
  * The fields the kept model lacked, added from the new `init`, by dotted
- * path (`player.eyeY`). Omitted when none, and as `first_step_ok` is
- * once another program replaces the pushed one.
+ * path (`player.eyeY`); a reload that recomputed the timeline plays them
+ * on from there. Omitted when none, and as `first_step_ok` is once
+ * another program replaces the pushed one.
  */
 filled_fields?: Array<string>, };
 
