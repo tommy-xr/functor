@@ -1248,6 +1248,7 @@ fn forward_pass(
             .unwrap_or_else(|| default_lod_projection.y.y.abs()),
         viewport_height: lod_viewport_height.unwrap_or(viewport_height),
         lod_fog: fog.filter(|_| skybox.is_none()),
+        other_eye: scene_context.other_eye(),
         pass_serial: crate::next_pass_serial(),
         fog_cull_distance,
         shadow_casters: false,

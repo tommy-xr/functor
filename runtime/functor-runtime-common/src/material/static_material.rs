@@ -105,9 +105,17 @@ struct Uniforms {
     fog: FogUniforms,
     output: crate::color_space::OutputEncodeUniform,
     pass: crate::PassUniforms,
+    /// `functorOtherEye`, in the program that draws both eyes at once.
+    other_eye_loc: Option<UniformLocation>,
 }
 
-static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
+/// The program that draws one view, and the one that draws both eyes at once
+/// ([`crate::multiview`]): index with [`eyes_at_once`].
+static mut SHADER_PROGRAMS: [Option<(ShaderProgram, Uniforms)>; 2] = [None, None];
+
+fn eyes_at_once(ctx: &RenderContext) -> usize {
+    ctx.other_eye.is_some() as usize
+}
 
 /// A static model's shader: `draw_opaque` sets the model's uniforms, then
 /// [`StaticMaterial::set_group`] each group's (its texture bound to unit 0).
@@ -123,13 +131,12 @@ impl Material for StaticMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
-            if SHADER_PROGRAM.is_none() {
-                let vertex_shader = Shader::build(
-                    ctx.gl,
-                    ShaderType::Vertex,
-                    VERTEX_SHADER_SOURCE,
-                    ctx.shader_version,
-                );
+            if SHADER_PROGRAMS[eyes_at_once(ctx)].is_none() {
+                let vertex_shader = if ctx.other_eye.is_some() {
+                    Shader::build_multiview_vertex(ctx.gl, VERTEX_SHADER_SOURCE, ctx.shader_version)
+                } else {
+                    Shader::build(ctx.gl, ShaderType::Vertex, VERTEX_SHADER_SOURCE, ctx.shader_version)
+                };
                 let fragment_source =
                     format!("{}\n{}\n{}", FOG_GLSL, lighting_glsl(), FRAGMENT_SHADER_SOURCE);
                 let fragment_shader =
@@ -153,8 +160,9 @@ impl Material for StaticMaterial {
                     fog: FogUniforms::get(&shader, ctx.gl),
                     output: crate::color_space::OutputEncodeUniform::get(&shader, ctx.gl),
                     pass: Default::default(),
+                    other_eye_loc: shader.find_uniform_location(ctx.gl, "functorOtherEye"),
                 };
-                SHADER_PROGRAM = Some((shader, uniforms));
+                SHADER_PROGRAMS[eyes_at_once(ctx)] = Some((shader, uniforms));
             }
         }
     }
@@ -169,11 +177,14 @@ impl Material for StaticMaterial {
     ) -> bool {
         unsafe {
             #[allow(static_mut_refs)]
-            if let Some((p, uniforms)) = &SHADER_PROGRAM {
+            if let Some((p, uniforms)) = &SHADER_PROGRAMS[eyes_at_once(ctx)] {
                 p.use_program(ctx.gl);
                 if uniforms.pass.begin(ctx) {
                     p.set_uniform_matrix4(ctx.gl, &uniforms.view_loc, view_matrix);
                     p.set_uniform_matrix4(ctx.gl, &uniforms.projection_loc, projection_matrix);
+                    if let Some((loc, other_eye)) = uniforms.other_eye_loc.as_ref().zip(ctx.other_eye) {
+                        p.set_uniform_matrix4(ctx.gl, loc, &other_eye);
+                    }
                     p.set_uniform_1i(ctx.gl, &uniforms.texture_loc, 0);
                     p.set_uniform_1i(ctx.gl, &uniforms.lightmap_loc, 3);
                     uniforms.lighting.set_pass(p, ctx, view_matrix);
@@ -204,7 +215,7 @@ impl StaticMaterial {
     pub fn set_group(&self, ctx: &RenderContext, use_texture: bool, unlit: bool, emissive: f32) {
         unsafe {
             #[allow(static_mut_refs)]
-            if let Some((p, uniforms)) = &SHADER_PROGRAM {
+            if let Some((p, uniforms)) = &SHADER_PROGRAMS[eyes_at_once(ctx)] {
                 p.set_uniform_1i(ctx.gl, &uniforms.use_texture_loc, use_texture as i32);
                 p.set_uniform_1i(ctx.gl, &uniforms.unlit_loc, unlit as i32);
                 p.set_uniform_1f(ctx.gl, &uniforms.emissive_loc, emissive);
