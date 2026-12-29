@@ -45,6 +45,7 @@ pub(crate) mod cull;
 mod instanced_renderer;
 mod instancing;
 mod instance_cache;
+pub(crate) mod residency;
 mod instance_raycast;
 mod material_description;
 mod merge;
@@ -62,6 +63,7 @@ pub use material_description::*;
 pub use merge::{merge, rig, RigJoint};
 
 use instanced_renderer::InstancedRenderer;
+use residency::Used;
 pub(crate) use instancing::expand_instanced;
 pub use model_description::*;
 pub use texture_description::*;
@@ -128,7 +130,7 @@ pub struct SceneContext {
     // (`None`: all). `portal_hidden` is set inside a `Scene.inCells` whose
     // cells are all hidden; its leaves stay resident but draw nothing:
     // models and instanced nodes resolve (and acquire their buffer) then
-    // return, meshes mark `last_used` then `culled()` says yes, and
+    // return, meshes mark `used` then `culled()` says yes, and
     // primitives (shared, never swept) return at once. Terrain still draws.
     portal_visible: RefCell<Option<Vec<bool>>>,
     portal_hidden: Cell<bool>,
@@ -267,13 +269,13 @@ enum PreloadHandle {
 /// renderer's `DETAIL_TEXTURE_UNIT0` (unit 0 is the height texture).
 const TERRAIN_DETAIL_UNIT0: u32 = 1;
 
-/// Decoded terrain sources receive one unused shell frame of grace before
-/// eviction. This retains ordinary frame-to-frame reuse without keeping every
-/// level/hot-reload heightmap alive for the process lifetime.
+/// Which decoded terrain sources to keep (`Used::keep`): as long as their
+/// height textures, which a new decode replaces, but not every level/hot-reload
+/// heightmap for the process lifetime.
 #[derive(Default)]
 struct TerrainDecodeResidency {
     epoch: u64,
-    last_used: HashMap<String, u64>,
+    used: HashMap<String, Used>,
 }
 
 impl TerrainDecodeResidency {
@@ -283,10 +285,10 @@ impl TerrainDecodeResidency {
 
     fn mark<'a>(&mut self, locators: impl IntoIterator<Item = &'a str>) {
         for locator in locators {
-            if let Some(last_used) = self.last_used.get_mut(locator) {
-                *last_used = self.epoch;
+            if let Some(used) = self.used.get_mut(locator) {
+                used.mark(self.epoch);
             } else {
-                self.last_used.insert(locator.to_string(), self.epoch);
+                self.used.insert(locator.to_string(), Used::at(self.epoch));
             }
         }
     }
@@ -318,8 +320,8 @@ impl TerrainDecodeResidency {
 
     fn evict_stale(&mut self, mut evict: impl FnMut(&str)) {
         let epoch = self.epoch;
-        self.last_used.retain(|locator, last_used| {
-            let recent = epoch.wrapping_sub(*last_used) <= 1;
+        self.used.retain(|locator, used| {
+            let recent = used.keep(epoch);
             if !recent {
                 evict(locator);
             }
@@ -881,6 +883,8 @@ impl SceneContext {
         self.terrain_splat_pipeline.evict(path);
         self.raw_image_pipeline.evict(path);
         self.heightmap_pipeline.evict(path);
+        // The new decode starts its own count.
+        self.terrain_decode_residency.borrow_mut().used.remove(path);
         self.skyboxes
             .borrow_mut()
             .retain(|faces, _| !faces.split('\n').any(|face| face == path));
@@ -1419,7 +1423,7 @@ impl SceneContext {
         let mut meshes = self.meshes.borrow_mut();
         let stale: Vec<usize> = meshes
             .iter()
-            .filter(|(_, entry)| frame.wrapping_sub(entry.last_used) > 1)
+            .filter(|(_, entry)| !entry.used.keep(frame))
             .map(|(key, _)| *key)
             .collect();
         for key in stale {
@@ -1430,7 +1434,7 @@ impl SceneContext {
         let mut data_models = self.data_models.borrow_mut();
         let mut instanced = self.instanced.borrow_mut();
         data_models.retain(|id, entry| {
-            let keep = frame.wrapping_sub(entry.last_used) <= 1;
+            let keep = entry.used.keep(frame);
             if !keep {
                 if let Some(instanced) = instanced.as_mut() {
                     instanced.forget_model(gl, &instanced_renderer::ModelKey::Data(*id));
@@ -1443,7 +1447,7 @@ impl SceneContext {
             keep
         });
         self.pixel_textures.borrow_mut().retain(|_, entry| {
-            let keep = frame.wrapping_sub(entry.last_used) <= 1;
+            let keep = entry.used.keep(frame);
             if !keep {
                 unsafe { gl.delete_texture(entry.texture) };
                 crate::gpu_counters::gpu_counters().texture_deleted();
@@ -1507,7 +1511,7 @@ impl SceneContext {
                 counters.cache_miss();
                 e.insert(RetainedTexture {
                     texture: pixels.texture_data().hydrate(gl, &options),
-                    last_used: frame,
+                    used: Used::at(frame),
                     levels: vec![0.0; pixels.layers().iter().map(|i| i.layers.len()).sum()],
                     // Not this frame: the first composition isn't a second.
                     composed_frame: frame.wrapping_sub(1),
@@ -1515,7 +1519,7 @@ impl SceneContext {
                 })
             }
         };
-        entry.last_used = frame;
+        entry.used.mark(frame);
         if !pixels.layers().is_empty() {
             let levels = crate::texture::layer_levels(pixels.layers(), intensities);
             if levels != entry.levels {
@@ -1566,11 +1570,11 @@ frame: correct, but each bind re-uploads (atlas {})",
                 };
                 e.insert(RetainedModel {
                     gpu,
-                    last_used: frame,
+                    used: Used::at(frame),
                 })
             }
         };
-        entry.last_used = frame;
+        entry.used.mark(frame);
         entry.gpu.clone()
     }
 
@@ -1595,7 +1599,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         };
         let srgb = pixels.color_space() == crate::texture::ColorSpace::Srgb;
         if let Some(entry) = self.pixel_textures.borrow_mut().get_mut(&pixels.id()) {
-            entry.last_used = self.current_frame.get();
+            entry.used.mark(self.current_frame.get());
             if !(mips && srgb && !entry.mipmapped) {
                 return;
             }
@@ -2961,14 +2965,14 @@ struct RetainedMesh {
     _source: Arc<MeshData>,
     gpu: geometry::TriangleMesh,
     bounds: Aabb,
-    last_used: u64,
+    used: Used,
 }
 
 /// A data model's upload (GPU buffers hydrate on first draw and are deleted
 /// on eviction).
 struct RetainedModel {
     gpu: DataModelGpu,
-    last_used: u64,
+    used: Used,
 }
 
 /// A data model's upload: a drawable rig, or a static model's one mesh and
@@ -2981,7 +2985,7 @@ enum DataModelGpu {
 
 struct RetainedTexture {
     texture: glow::Texture,
-    last_used: u64,
+    used: Used,
     // A layered atlas's composition on the GPU (one level per layer; all 0
     // is the base), and the frame it last changed.
     levels: Vec<f32>,
@@ -4914,11 +4918,11 @@ leaf under transforms)"
                             _source: mesh.clone(),
                             gpu: geometry::TriangleMesh::create(gl, mesh),
                             bounds,
-                            last_used: frame,
+                            used: Used::at(frame),
                         })
                     }
                 };
-                entry.last_used = frame;
+                entry.used.mark(frame);
                 if scene_context.culled(projection_matrix, view_matrix, &xform, &entry.bounds) {
                     return;
                 }
@@ -5201,7 +5205,7 @@ mod preload_tests {
         residency.mark_source("world.png", &pending, false, |_| false);
         residency.evict_stale(|locator| evicted.push(locator.to_string()));
         assert_eq!(evicted, ["world-low.png"]);
-        assert!(residency.last_used.contains_key("world.png"));
+        assert!(residency.used.contains_key("world.png"));
     }
 
     #[test]
@@ -5268,7 +5272,7 @@ mod preload_tests {
         assert!(
             ctx.terrain_decode_residency
                 .borrow()
-                .last_used
+                .used
                 .contains_key(&stand_in),
             "the pre-poll mark retains a synchronously settled decode"
         );

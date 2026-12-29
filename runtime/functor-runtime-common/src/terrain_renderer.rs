@@ -11,6 +11,7 @@ use std::{collections::HashMap, sync::Arc};
 use cgmath::{InnerSpace, Matrix4, SquareMatrix, Vector3, Vector4};
 use glow::HasContext;
 
+use crate::scene3d::residency::Used;
 use crate::{
     asset::pipelines::HeightmapData,
     fog::{Fog, FogUniforms, FOG_GLSL},
@@ -919,7 +920,7 @@ struct HeightTexture {
     macro_texture: glow::Texture,
     /// See `exact_grid`.
     exact_grid: bool,
-    last_used_frame: u64,
+    used: Used,
 }
 
 impl HeightTexture {
@@ -956,7 +957,7 @@ impl TerrainRenderer {
         self.current_frame = frame;
         crate::gpu_counters::gpu_counters().begin_terrain_frame();
         self.height_textures.retain(|_, entry| {
-            let recent = frame.wrapping_sub(entry.last_used_frame) <= 1;
+            let recent = entry.used.keep(frame);
             if !recent {
                 entry.delete(gl);
             }
@@ -1733,7 +1734,7 @@ impl TerrainRenderer {
             .filter(|entry| entry.revision == source.revision)
         {
             crate::gpu_counters::gpu_counters().cache_hit();
-            entry.last_used_frame = self.current_frame;
+            entry.used.mark(self.current_frame);
             return (entry.texture, entry.macro_texture, entry.exact_grid);
         }
 
@@ -1869,7 +1870,7 @@ rendering a {}x{} height copy",
                 texture,
                 macro_texture,
                 exact_grid,
-                last_used_frame: self.current_frame,
+                used: Used::at(self.current_frame),
             },
         );
         (texture, macro_texture, exact_grid)

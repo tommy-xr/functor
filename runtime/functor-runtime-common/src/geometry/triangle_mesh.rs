@@ -9,8 +9,8 @@ use crate::scene3d::MeshData;
 /// gets its own three vertices carrying its face normal, so faceted solids
 /// read as crisp CAD surfaces instead of smoothed blobs.
 ///
-/// Unlike the per-size meshes, these are evicted once undrawn for a frame
-/// (e.g. a hot reload rebuilt the part), so [`TriangleMesh::delete`] frees the
+/// Unlike the per-size meshes, these are evicted some time after they were last
+/// drawn (e.g. a hot reload rebuilt the part), so [`TriangleMesh::delete`] frees the
 /// GL objects explicitly — there is no `Drop`, which would have no context.
 pub struct TriangleMesh {
     vao: VertexArray,

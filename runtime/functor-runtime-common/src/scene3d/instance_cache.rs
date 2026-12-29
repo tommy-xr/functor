@@ -21,6 +21,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
+use super::residency::Used;
 use super::{Aabb, InstanceList, PaintList};
 
 /// A retained per-copy stream: the instance records, or the paints beside
@@ -54,11 +55,6 @@ impl Records for PaintList {
     fn extent(&self) {}
 }
 
-/// An entry not drawn in the previous frame is evicted at the next frame's
-/// start (the terrain renderer's retention rule), so a game that rebuilds
-/// changing lists holds at most two buffers per node.
-const RETAIN_FRAMES: u64 = 1;
-
 struct Retained<L: Records, B> {
     // Pins the `Arc`: its address cannot be reused while retained, so a
     // pointer match is a sound identity check.
@@ -66,7 +62,7 @@ struct Retained<L: Records, B> {
     buffer: B,
     capacity: usize,
     extent: L::Extent,
-    last_used: u64,
+    used: Used,
 }
 
 /// Where a list's copies reach, for culling: the box of their positions,
@@ -133,7 +129,7 @@ impl<B: Copy, L: Records> InstanceBufferCache<B, L> {
         let released = self.spare.drain(..).map(|(buffer, _)| buffer).collect();
         let spare = &mut self.spare;
         self.entries.retain(|_, entry| {
-            let recent = frame.wrapping_sub(entry.last_used) <= RETAIN_FRAMES;
+            let recent = entry.used.keep(frame);
             if !recent {
                 spare.push((entry.buffer, entry.capacity));
             }
@@ -160,7 +156,7 @@ impl<B: Copy, L: Records> InstanceBufferCache<B, L> {
                 let unchanged =
                     entry.list.ptr_eq(list) || slice_bytes(&entry.list) == slice_bytes(list);
                 entry.list = list.clone();
-                entry.last_used = frame;
+                entry.used.mark(frame);
                 if !unchanged {
                     entry.extent = list.extent();
                 }
@@ -177,7 +173,7 @@ impl<B: Copy, L: Records> InstanceBufferCache<B, L> {
                     buffer,
                     capacity,
                     extent: list.extent(),
-                    last_used: frame,
+                    used: Used::at(frame),
                 });
                 Acquired {
                     buffer: entry.buffer,
@@ -297,6 +293,26 @@ mod tests {
         assert_eq!(cache.begin_frame(21).unwrap().len(), 1);
         assert!(cache.entries.is_empty());
         assert_eq!(cache.begin_frame(22).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_list_not_drawn_for_a_while_is_still_there() {
+        let mut cache = InstanceBufferCache::default();
+        let mut next = 0;
+        let trees = list(&[1.0, 2.0]);
+        for frame in 1..=10 {
+            cache.begin_frame(frame);
+            draw(&mut cache, &trees, &mut next);
+        }
+        for frame in 11..=20 {
+            cache.begin_frame(frame);
+        }
+        assert_eq!(draw(&mut cache, &trees, &mut next), (1, false));
+        // Drawn in 11 frames now: gone after as many without.
+        for frame in 21..=32 {
+            cache.begin_frame(frame);
+        }
+        assert_eq!(draw(&mut cache, &trees, &mut next).1, true);
     }
 
     #[test]

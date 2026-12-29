@@ -72,10 +72,10 @@ fn main() {
     );
     println!("test one_upload_for_many_nodes ... ok ({mesh_bytes} bytes)");
 
-    // Undrawn, it is evicted: every GL object it created is deleted.
+    // Undrawn for longer than it was drawn, it is evicted: every GL object it created is deleted.
     let resident = gpu_counters().live();
     assert!(resident.buffers > before.buffers && resident.vaos > before.vaos);
-    for _ in 0..3 {
+    for _ in 0..5 {
         harness.render(&frame(&arm, 0, false, None));
     }
     let after = gpu_counters().live();
@@ -140,6 +140,10 @@ fn main() {
         )
     };
     let textured = skin();
+    // Without the resources of the tests above.
+    for _ in 0..20 {
+        harness.render(&frame(&arm, 0, false, None));
+    }
     for instanced in [false, true] {
         let frame = textured_frame(&textured, instanced);
         gpu_counters().take_window();
