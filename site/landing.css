@@ -969,6 +969,9 @@ h3 {
   border-top: 1px solid var(--line);
   color: var(--mute);
 }
+.note span {
+  max-width: 68ch;
+}
 .note .btn {
   color: var(--text);
 }
