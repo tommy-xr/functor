@@ -32,9 +32,9 @@ let baseProfile = Sketch.polygon([
 ]) |> Sketch.offset(1.4)
 let baseMesh = baseProfile
   |> Solid.extrudeWith({ top: Solid.Bevel(1.15), bottom: Solid.Bevel(3.45) }, 11.5)
-  |> Neon.part
+  |> Neon.part |> at(0.0, -5.75, 0.0)
 let lidMesh = slab(19.0, 9.0, puck)
-let inBase = (node) => node |> at(0.0, -11.9, 0.0)
+let inBase = (node) => node |> at(0.0, -6.15, 0.0)
 let inLid = (node) => node |> Scene.scaleXYZ(1.0, 1.0, 0.92) |> at(0.0, 7.2, 0.0)
 let base = baseMesh |> trim |> inBase
 let lid = lidMesh |> painted |> inLid
@@ -167,10 +167,13 @@ let stand = (mood: Neon.Mood, t: float, p: Pose): Scene.t =>
 // In no mood does a piston leave its sleeve, or come out past the knee, or an arm's
 // halves come apart or reach past its ends.
 let spans = (name: string, long: float) => Neon.moods |> List.all((mood) => List.range(60.0) |> List.all((i) =>
-  let t = i * 0.1 in let p = pose(mood, t, t) in let all = joints(t, p, camera(t, p)) in
-  let find = (part: string) => all |> List.filter((j) => let (n, _) = j in n == $"{name} {part}") |> List.map((j) => let (_, q) = j in v(q.position.x, q.position.y, q.position.z)) in
-  match List.flatten([find("hip"), find("knee"), find("piston")]) with
-  | [hip, knee, ankle] => let d = Vec3.distance(knee, ankle) in let reach = Vec3.distance(hip, knee) in
-    d < cuff + long && long < d + 4.0 && reach < 2.0 * arm - 1.0 && arm < reach + 3.0
-  | _ => false))
+  let t = i * 0.1 in let p = pose(mood, t, t) in
+  let own = joints(t, p, camera(t, p)) |> List.filter((j) => let (n, _) = j in Text.contains($"{name} ", n)) in
+  // Where `z` along a part is.
+  let end = (part: string, z: float) => own |> List.fold((sum, j) => let (n, q) = j in
+    if n == $"{name} {part}" then Vec3.add(sum, Vec3.add(v(q.position.x, q.position.y, q.position.z), let r = Quat.rotate(q.orientation, { x: 0.0, y: 0.0, z: z }) in v(r.x, r.y, r.z))) else sum, v(0.0, 0.0, 0.0)) in
+  let (hip, knee, ankle) = (end("hip", 0.0), end("sleeve", 0.0), end("piston", 0.0)) in
+  List.length(own) == 7.0
+    && Vec3.distance(end("sleeve", 0.0 - cuff), ankle) < long && Vec3.distance(end("piston", long), knee) < cuff && long < Vec3.distance(knee, ankle) + 4.0
+    && Vec3.distance(end("hip arm", arm), knee) < arm - 1.0 && Vec3.distance(end("knee arm", 0.0 - arm), hip) < arm - 1.0 && arm < Vec3.distance(hip, knee) + 3.0))
 expect pistons |> List.all((l) => let (name, long) = l in spans(name, long))
