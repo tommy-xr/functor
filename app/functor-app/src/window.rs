@@ -18,7 +18,7 @@ use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
 use tao::platform::macos::{EventLoopExtMacOS, WindowBuilderExtMacOS};
 use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Theme, Window, WindowBuilder};
-use wry::{NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder};
+use wry::{NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder, WebViewBuilderExtMacos};
 
 use functor_app_core::folders::MAX_RECENTS;
 use functor_app_core::Recent;
@@ -377,6 +377,11 @@ pub fn run(
         }
         if smoke && close.is_some() && docked {
             eprintln!("[functor-app] window smoke: its window closed and its tabs docked");
+            // One that does can abort the app when it is freed.
+            if crate::screen_time::observed(&webview) {
+                eprintln!("functor-app: window smoke: the web view observes Screen Time's settings");
+                smoke_failed = true;
+            }
             stop(&mut close, geometry.as_deref(), &window);
         }
         if *flow != ControlFlow::Exit {
@@ -464,6 +469,7 @@ pub(crate) fn page_webview<'a>(
 ) -> WebViewBuilder<'a> {
     let nav_origin = origin.to_string();
     WebViewBuilder::new()
+        .with_webview_configuration(crate::screen_time::off())
         .with_url(url)
         .with_background_color(BACKGROUND)
         // A press on a window behind others acts at once, so its title bar
