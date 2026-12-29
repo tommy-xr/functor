@@ -687,6 +687,7 @@ impl FunctorLangEmbeddedGame {
             retry_tts_before_reload,
             self.prev_tts,
         );
+        let failing = self.ctx().failing_alone();
         let (model, report) = functor_lang::rebind_value(&self.model, &self.module, &loaded.module);
         self.model = model;
         // The new code may read fields the edit added.
@@ -792,7 +793,7 @@ impl FunctorLangEmbeddedGame {
         }
         self.ctx().model_filled(filled, history_replay.is_some());
         self.ctx()
-            .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
+            .invariant_reloaded(failing, branched, delta_dropped, history_replay.is_some());
         // The shell may have hidden the draw-error overlay out-of-band during
         // the reload; reset the platform's dedupe shadow so the reloaded
         // program's first draw re-shows it if that program's `draw` still errors.
@@ -2549,6 +2550,8 @@ else Option.None\n"
         }
     }
 
+    const FROM_EDIT: &str = "exposed by an edit, not a step";
+
     /// `{ n }`, up 1 a step and 100 a key press, judged by `rule`. With
     /// `replays`, an edit made while scrubbed back recomputes the timeline
     /// (`update` opts out).
@@ -2556,8 +2559,6 @@ else Option.None\n"
         let update = if replays { "" } else { "let update = (m, msg) => m\n" };
         format!("{}let invariant = {rule}\n{update}", counting("", "1.0"))
     }
-
-    const FROM_EDIT: &str = "exposed by an edit, not a step";
 
     /// The live model fails the edited rule: no step will say so, so the next
     /// one reports it, once, as the edit's.
@@ -2592,6 +2593,9 @@ else Option.None\n"
                     assert_eq!(compared, sides, "{case}");
                     let said = if sides.is_some() { FROM_EDIT } else { "invariant error at" };
                     assert!(failure.message.contains(said), "{case}: {}", failure.message);
+                    if sides.is_some() {
+                        assert_eq!(game.failure_details(2).changed, [FROM_EDIT], "{case}");
+                    }
                 }
             }
         }
@@ -2682,7 +2686,7 @@ else Option.None\n"
     /// the frame that input was made on, though edits recomputed the timeline
     /// since: no false report, and no real one missed.
     #[test]
-    fn a_resumed_step_is_compared_with_the_frame_input_left() {
+    fn a_resumed_step_is_compared_with_the_frame_input_was_made_on() {
         for replays in [true, false] {
             for (rule, edits, compared) in [
                 ("(a, b) => b.n >= a.n", &["200.0"][..], None), // 3 → 203
@@ -2715,7 +2719,7 @@ else Option.None\n"
     }
 
     /// With no failure pending, a replay re-checks a model input changed under
-    /// the new rule: passing it re-arms, failing it is the edit's doing.
+    /// the new rule: passing it re-arms, failing it is one report, the edit's.
     #[test]
     fn a_replay_rechecks_a_parked_model_with_no_failure_pending() {
         let source = "let init = { n: 0.0 }\n\
@@ -2727,7 +2731,7 @@ else Option.None\n"
         // Frame 3 (n = 3) breaks the first rule and passes the second; frame 2
         // the other way round. Then a key breaks the model, or changes nothing.
         for (rule, edited, seek, breaks, reported) in
-            [("n < 3.0", "n < 9.0", 2, true, 1), ("n < 9.0", "n > 9.0", 1, false, 0)]
+            [("n < 3.0", "n < 9.0", 2, true, 1), ("n < 9.0", "n > 9.0", 1, false, 1)]
         {
             let source = source.replace("n < 3.0", rule);
             let mut game = embedded(&source);
@@ -2886,7 +2890,7 @@ else Option.None\n"
         game.tick(frame_time(0.08, 0.016)); // 3 → 1
         assert_eq!(game.invariant_failures(), 1);
         let (_, compared) = game.invariant_condition().expect("the failed condition");
-        assert_eq!(compared.as_deref(), Some("1 >= 20"));
+        assert_eq!(compared.as_deref(), Some("1 >= 2"));
     }
 
     /// Resuming lets go of a key held in the frame shown but not now. What the

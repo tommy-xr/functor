@@ -1060,6 +1060,9 @@ impl SpanSource {
 /// The [`Reporter`] channel a violated `invariant` reports on.
 const INVARIANT_CHANNEL: &str = "invariant";
 
+/// Why the live model fails when no step or input caused it.
+const EXPOSED: &str = "exposed by an edit, not a step";
+
 /// How much of a violating model the report prints.
 const INVARIANT_MODEL_CHARS: usize = 400;
 
@@ -1098,6 +1101,9 @@ pub struct Reporter {
     /// While [`INVARIANT_CHANNEL`] is held: whether by a broken model
     /// (`false`), not an erroring or non-bool hook.
     invariant_held_broken: bool,
+    /// An edit made the live model fail: the next step reports it, if the
+    /// model it starts from still does.
+    invariant_exposed: bool,
 }
 
 /// An observed `invariant` failure: its report, and whether the model failed
@@ -1123,6 +1129,7 @@ impl Reporter {
             invariant_unrecorded: false,
             invariant_failures: 0,
             invariant_held_broken: false,
+            invariant_exposed: false,
         }
     }
 
@@ -1177,6 +1184,7 @@ impl Reporter {
         self.invariant_pending = None;
         self.invariant = None;
         self.invariant_unrecorded = false;
+        self.invariant_exposed = false;
     }
 
     /// A hot reload kept the model. A still-broken one is the same failure
@@ -1669,6 +1677,9 @@ impl FrameCtx<'_> {
                     return false;
                 }
             }
+        }
+        if std::mem::take(&mut self.reporter.invariant_exposed) {
+            self.report_exposed();
         }
         // A step begins, numbered as `/state.frame` will number it: a
         // zero-dt step records no frame.
@@ -2416,15 +2427,15 @@ impl FrameCtx<'_> {
 
     /// `invariant`'s arguments: the live model, after the model the last step
     /// ended with (`init` until one has) if the hook takes two. A reload that
-    /// restarts history restarts this from the live model too.
+    /// restarts history restarts this from the live model too; one that
+    /// recomputes it under pending input doesn't change it
+    /// ([`SceneRecorder::step_base`]).
     fn invariant_args(&self) -> Vec<Value> {
         let after = self.model.clone();
         match self.session.global(self.names.invariant) {
             Some(Value::Closure(c)) if c.params.len() == 2 => {
-                let last = self.recorder.current_scene_frame();
-                let last = last.and_then(|frame| self.recorder.recorded_frame(frame));
-                let before = match last {
-                    Some((model, ..)) => Some(model.clone()),
+                let before = match self.recorder.step_base() {
+                    Some(model) => Some(model.clone()),
                     None => self.session.global(self.names.init),
                 };
                 vec![before.unwrap_or_else(|| after.clone()), after]
@@ -2441,28 +2452,56 @@ impl FrameCtx<'_> {
         if self.suppress_outbound {
             return;
         }
+        self.reporter.hold_invariant(self.failing_alone());
+    }
+
+    /// The live model alone as `invariant`'s arguments (`before` too): input or
+    /// a replay can part it from the frame shown, a difference no step made.
+    fn invariant_args_alone(&self) -> Vec<Value> {
+        let takes = match self.session.global(self.names.invariant) {
+            Some(Value::Closure(c)) => c.params.len(),
+            _ => 1,
+        };
+        vec![self.model.clone(); takes]
+    }
+
+    /// Whether the live model alone fails `invariant`, silently:
+    /// `Some(broken_model)` as for [`Reporter::hold_invariant`].
+    pub fn failing_alone(&self) -> Option<bool> {
+        self.session.global(self.names.invariant)?;
         // Observation only: a `Debug.log` in the hook already printed live.
         let _mute = functor_lang::suppress_trace();
-        let held = self.session.global(self.names.invariant).map(|hook| {
-            // By itself (`before` too): input or a replay can part the live model
-            // from the frame shown, a difference no step made.
-            let takes = if let Value::Closure(c) = &hook { c.params.len() } else { 1 };
-            let args = vec![self.model.clone(); takes];
-            self.session.call(self.names.invariant, args, &mut FunctorHost)
-        });
-        self.reporter.hold_invariant(match held {
-            None | Some(Ok(Value::Bool(true))) => None,
-            Some(Ok(Value::Bool(false))) => Some(true),
-            Some(_) => Some(false),
-        });
+        let args = self.invariant_args_alone();
+        match self.session.call(self.names.invariant, args, &mut FunctorHost) {
+            Ok(Value::Bool(true)) => None,
+            Ok(Value::Bool(false)) => Some(true),
+            _ => Some(false),
+        }
+    }
+
+    /// A step begins after an edit the live model failed: report that as the
+    /// edit's, for this step to settle, unless the model now holds or input
+    /// broke it first.
+    fn report_exposed(&mut self) {
+        if !self.reporter.invariant_pending() {
+            self.reporter.clear(INVARIANT_CHANNEL);
+            self.check_invariant_of(Self::invariant_args_alone, &format!(": {EXPOSED}"));
+        }
     }
 
     /// A hot reload swapped in the new program. `branched`: it committed a
     /// scrub (keeping the live model); `delta_dropped`: it went back to the
     /// newest frame instead; `replayed`: a counterfactual replay rewrote the
     /// history, and the live model too unless Δ holds input it took since the
-    /// frame shown.
-    pub fn invariant_reloaded(&mut self, branched: bool, delta_dropped: bool, replayed: bool) {
+    /// frame shown. `failing`: [`Self::failing_alone`] under the old program,
+    /// so a model that only the edit fails is reported ([`Self::report_exposed`]).
+    pub fn invariant_reloaded(
+        &mut self,
+        failing: Option<bool>,
+        branched: bool,
+        delta_dropped: bool,
+        replayed: bool,
+    ) {
         if delta_dropped || (replayed && self.next.is_empty()) {
             self.reporter.discard_invariant();
         }
@@ -2474,9 +2513,18 @@ impl FrameCtx<'_> {
             self.reporter.invariant = None;
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
+        // Failing by an edit not yet reported counts as passing before.
+        let unreported = std::mem::take(&mut self.reporter.invariant_exposed);
+        let failing = failing.filter(|_| !unreported);
         self.reporter.invariant_reloaded(has_invariant);
-        if (delta_dropped || branched || replayed) && !self.reporter.invariant_pending() {
-            self.resync_invariant();
+        if self.reporter.invariant_pending() {
+            return;
+        }
+        // Worse than before: passing < raising < failing.
+        let now = self.failing_alone();
+        self.reporter.invariant_exposed = now > failing;
+        if delta_dropped || branched || replayed || self.reporter.invariant_exposed {
+            self.reporter.hold_invariant(now);
         }
     }
 
@@ -2502,8 +2550,13 @@ impl FrameCtx<'_> {
         if self.suppress_outbound || self.session.global(self.names.invariant).is_none() {
             return;
         }
+        self.check_invariant_of(Self::invariant_args, "");
+    }
+
+    /// [`Self::check_invariant`] on `args`; `why` follows "failed".
+    fn check_invariant_of(&mut self, args: fn(&Self) -> Vec<Value>, why: &str) {
         let names = self.names;
-        let result = self.session.call(names.invariant, self.invariant_args(), &mut FunctorHost);
+        let result = self.session.call(names.invariant, args(self), &mut FunctorHost);
         if matches!(result, Ok(Value::Bool(true))) {
             self.reporter.clear(INVARIANT_CHANNEL);
             return;
@@ -2512,13 +2565,13 @@ impl FrameCtx<'_> {
         if self.reporter.reporting(INVARIANT_CHANNEL) {
             return;
         }
-        let args = self.invariant_args();
+        let args = args(self);
         let model = &*self.model;
         let reporter = &mut *self.reporter;
         let model_failure = matches!(result, Ok(Value::Bool(false)));
         let message = match result {
             Ok(Value::Bool(_)) => format!(
-                "[functor-lang] `{}` failed — model: {}",
+                "[functor-lang] `{}` failed{why} — model: {}",
                 names.invariant,
                 bounded_display(model, INVARIANT_MODEL_CHARS)
             ),
@@ -3580,6 +3633,7 @@ pub fn materialize_counterfactual_history(
         );
     };
     *model = selected;
+    recorder.fill_step_base(&init);
     Ok(Some(recorded_frames))
 }
 
@@ -3798,13 +3852,16 @@ pub fn history_frames(
 }
 
 /// The condition behind the latest failure, and the fields the step recorded
-/// as `frame` changed.
+/// as `frame` changed, or that an edit exposed it.
 pub fn failure_details(
     recorder: &SceneRecorder,
     reporter: &Reporter,
     frame: u64,
 ) -> FailureDetails {
     let condition = reporter.invariant_condition.clone();
+    if reporter.invariant().is_some_and(|v| v.message.contains(EXPOSED)) {
+        return FailureDetails { condition, changed: vec![EXPOSED.to_string()] };
+    }
     let recorded = |frame| recorder.recorded_frame(frame).map(|(model, ..)| model);
     let changed = match (frame.checked_sub(1).and_then(recorded), recorded(frame)) {
         (Some(before), Some(after)) => {

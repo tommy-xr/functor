@@ -1127,6 +1127,7 @@ program plays until it lands"
             retry_tts_before_reload,
             self.prev_tts,
         );
+        let failing = self.ctx().failing_alone();
         let (model, report) = functor_lang::rebind_value(&self.model, &self.module, &loaded.module);
         self.model = model;
         // The new code may read fields the edit added.
@@ -1238,7 +1239,7 @@ program plays until it lands"
         }
         self.ctx().model_filled(filled, history_replay.is_some());
         self.ctx()
-            .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
+            .invariant_reloaded(failing, branched, delta_dropped, history_replay.is_some());
         (report.rebound, history_replay)
     }
 

@@ -1107,7 +1107,8 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
             changed, and prints its path (for the first 20 failures of a run). Resuming
             continues; it pauses again only after the invariant has held in between. Saving an
             edit keeps a still-broken model from pausing again; rewinding to before the failure
-            re-arms it.
+            re-arms it. If an edit makes the current model fail, the next step reports it once, as
+            exposed by the edit.
             Check it in tests too, so a broken
             <code>init</code> or step is caught before you play:
           </p>
@@ -1144,9 +1145,8 @@ expect forall (x in Gen.float(-5.0, 5.0),
             During the first step, <code>before</code> is <code>init</code>. The rule must also
             hold when nothing changes, so test it with <code>expect invariant(init, init)</code>.
             A hot reload can change what the next step is compared with: the edited
-            <code>init</code> if no step has run yet, the recomputed model if you had scrubbed
-            back and the edit recomputed the timeline, or the model on screen if the timeline had to restart (it held a function or an
-            engine handle).
+            <code>init</code> if no step has run yet, or the model on screen if the timeline had
+            to restart (it held a function or an engine handle).
           </p>
 
           <h3>Function contracts: <code>requires</code> and <code>ensures</code></h3>
