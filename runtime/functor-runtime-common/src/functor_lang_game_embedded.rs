@@ -2797,6 +2797,18 @@ else Option.None\n"
             play(&mut game, 7..=8);
             assert_eq!(game.invariant_failures(), 1, "deleted, replays: {replays}");
 
+            // Deleted, then restored after a key: none if it changed nothing.
+            for (add, reports) in [("0.0", 1), ("1.0", 2)] {
+                let keyed = |source: String| source.replace("m.n + 100.0", &format!("m.n + {add}"));
+                let mut game = embedded(&keyed(judged(tight, replays)));
+                play(&mut game, 1..=6);
+                game.reload_source(&keyed(counting("", "1.0"))).expect("reloads");
+                game.key_event(crate::Key::Space as i32, true);
+                game.reload_source(&keyed(judged(tight, replays))).expect("reloads");
+                play(&mut game, 7..=8);
+                assert_eq!(game.invariant_failures(), reports, "deleted, key adds {add}");
+            }
+
             // A key that changes nothing doesn't make it another model.
             let keyed = |rule: &str| judged(rule, replays).replace("m.n + 100.0", "m.n");
             let mut game = embedded(&keyed(loose));
@@ -2906,6 +2918,16 @@ else Option.None\n"
         assert_eq!(game.invariant_failures(), 2);
         let failure = game.invariant_violation().expect("settled");
         assert!(failure.message.contains("n: 4") && !failure.message.contains(FROM_EDIT));
+
+        // So does relaxing one that failed the frame rewound to, unreported.
+        let mut game = embedded(&judged("(m) => m.n < 99.0", true));
+        play(&mut game, 1..=6);
+        game.reload_source(&judged("(m) => m.n < 3.0", true)).expect("reloads");
+        play(&mut game, 7..=7); // the edit's
+        game.rewind_scene_to(3).expect("rewinds"); // 4
+        game.reload_source(&judged("(m) => m.n < 5.0", true)).expect("reloads");
+        play(&mut game, 8..=8);
+        assert_eq!(game.invariant_failures(), 2, "rewound");
     }
 
     /// A save that leaves the rule's verdict alone exposes nothing, on this

@@ -217,10 +217,18 @@ pub fn equal(a: &Value, b: &Value) -> bool {
                 }
             }
             (Value::Map(a), Value::Map(b)) if a.iter().map(|e| &e.0).eq(b.iter().map(|e| &e.0)) => {
-                pending.extend(a.iter().zip(b.iter()).map(|(a, b)| (&a.1, &b.1)));
+                if !again(a.root_ptr(), b.root_ptr()) {
+                    pending.extend(a.iter().zip(b.iter()).map(|(a, b)| (&a.1, &b.1)));
+                }
             }
             (Value::HostData(a), Value::HostData(b)) if same_host(a, b) => {}
             (Value::Closure(a), Value::Closure(b)) if Rc::ptr_eq(a, b) => {}
+            (Value::Partial(a), Value::Partial(b)) if Rc::ptr_eq(a, b) => {}
+            // They print their names.
+            (Value::Ctor { .. }, Value::Ctor { .. })
+            | (Value::Builtin(_), Value::Builtin(_))
+            | (Value::HostFn(_), Value::HostFn(_))
+                if a.to_string() == b.to_string() => {}
             _ => return false,
         }
     }
@@ -283,6 +291,7 @@ fn short(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use functor_lang::{pmap::PMap, value::MapKey};
 
     fn value(source: &str) -> Value {
         let project =
@@ -323,11 +332,19 @@ mod tests {
         // They print alike.
         assert!(!equal(&value("(x) => x"), &value("(x) => 2.0 * x")));
 
+        let named = value("List.map");
+        assert!(equal(&named, &named.clone()) && !equal(&named, &value("List.filter")));
+
         // 2^64 paths to one leaf.
-        let shared = |leaf| (0..64).fold(Value::Number(leaf), |inner, _| {
-            Value::Tuple(Rc::new(vec![inner.clone(), inner]))
-        });
-        assert!(equal(&shared(1.0), &shared(1.0)) && !equal(&shared(1.0), &shared(2.0)));
+        let tuple = |inner: Value| Value::Tuple(Rc::new(vec![inner.clone(), inner]));
+        let map = |inner: Value| {
+            let entries = ["a", "b"].map(|key| (MapKey::String(key.into()), inner.clone()));
+            Value::Map(PMap::from_sorted(entries.into()).0)
+        };
+        for wrap in [&tuple as &dyn Fn(Value) -> Value, &map] {
+            let shared = |leaf| (0..64).fold(Value::Number(leaf), |inner, _| wrap(inner));
+            assert!(equal(&shared(1.0), &shared(1.0)) && !equal(&shared(1.0), &shared(2.0)));
+        }
     }
 
     #[test]

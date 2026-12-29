@@ -1289,8 +1289,7 @@ impl Reporter {
     fn remember_told(&mut self, model: &Value) {
         if let Some(told) = self.invariant_told {
             // A model stuck failing counts once.
-            let latest = self.invariant_told_of.back();
-            if latest.is_some_and(|(m, t)| *t == told && failure_caption::equal(m, model)) {
+            if self.told_last(model) == Some(told) {
                 return;
             }
             self.invariant_told_of.push_back((model.clone(), told));
@@ -1299,6 +1298,12 @@ impl Reporter {
                 self.invariant_told_of.pop_front();
             }
         }
+    }
+
+    /// [`Self::told_of`], if it is the latest remembered.
+    fn told_last(&self, model: &Value) -> Option<bool> {
+        let last = self.invariant_told_of.back();
+        last.filter(|(m, _)| failure_caption::equal(m, model)).map(|(_, told)| *told)
     }
 
     /// The failure already reported on a model equal to `model`.
@@ -2586,7 +2591,7 @@ impl FrameCtx<'_> {
             return;
         }
         // Otherwise a step's failure stays held: a changed model isn't judged alone.
-        let settled = told == Some(true) && now != failing;
+        let settled = now != failing && (told == Some(true) || now.is_none());
         if delta_dropped || branched || replayed || exposes || was_exposed || settled {
             self.resync_invariant();
         }
@@ -2615,7 +2620,11 @@ impl FrameCtx<'_> {
             return;
         }
         if self.session.global(self.names.invariant).is_none() {
-            self.reporter.invariant_told = None;
+            // Kept for the hook's return while the model is as the reload that
+            // deleted it left it.
+            if self.reporter.invariant_told.is_some() {
+                self.reporter.invariant_told = self.reporter.told_last(self.model);
+            }
             return;
         }
         // Input repaired what an edit exposed: what fails now is its own.
