@@ -469,6 +469,7 @@ const playerFrame = (page) => {
   const beforeUndo = await source();
   check("one undo takes back all that Lop typed, however slowly",
     beforeUndo.includes("rise: 1.2 }]") && /^let ramps = \[(\]|\{ at: -6)/m.test(await undoKey(1)));
+  check("and the mark on it", (await page.locator(".written").count()) === 0);
   await type("let ramps = [", "let ramps =  [ // nothing of Lop's\n  ");
   await log.getByRole("button", { name: "Keep it" }).click();
   check("Keep it doesn't claim a change that is gone", (await said()).startsWith("It's out."));
