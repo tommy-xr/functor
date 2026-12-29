@@ -313,6 +313,27 @@ fn vec3_arithmetic_rejects_unbranded_values_at_check_time() {
     );
 }
 
+/// `Color`'s accessors and arithmetic check in the pipeline spelling, and
+/// refuse a bare number, another brand, or swapped arguments.
+#[test]
+fn color_arithmetic_checks_and_stays_branded() {
+    let diags = check(
+        "let day = Color.rgb(1.0, 0.9, 0.8)\n\
+         let dusk = day |> Color.lerp(Color.rgb(0.1, 0.1, 0.3), 0.5) |> Color.scale(2.0)\n\
+         let luma: float = Color.r(dusk) + Color.g(dusk) + Color.b(dusk)\n\
+         let scene = Scene.cube() |> Scene.emissive(dusk)",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    for bad in [
+        "let bad = Color.r(1.0)",
+        "let bad = Color.g(Vec3.make(1.0, 2.0, 3.0))",
+        "let bad = Color.scale(Color.rgb(1.0, 1.0, 1.0), 2.0)",
+        "let bad: float = Color.rgb(1.0, 1.0, 1.0) |> Color.scale(2.0)",
+    ] {
+        assert!(!check(bad).is_empty(), "should be refused: {bad}");
+    }
+}
+
 // ------------------------------------------------------ unit-suffix literals
 
 /// The prelude's own `unit` declarations resolve under the engine bundle: a

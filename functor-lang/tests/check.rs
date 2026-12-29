@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::Path;
 
+use functor_lang::LowerError;
+
 /// Parse + lower `src` and typecheck it; returns each diagnostic as
 /// (message, line, col).
 fn check_src(src: &str) -> Vec<(String, usize, usize)> {
@@ -505,6 +507,53 @@ fn error_return_annotation_mismatch() {
     let (message, line, col) = single_diag("let f = (): bool => 1.0");
     assert_eq!(message, "return value: expected bool, got float");
     assert_eq!((line, col), (1, 21));
+}
+
+/// Operators bind tighter than `|>`, so an unparenthesized pipeline feeds the
+/// whole comparison. One error, naming the missing parentheses.
+#[test]
+fn error_piping_into_an_operator_names_the_parentheses() {
+    let xs = "let xs = [1.0, 2.0]\n";
+    for (expr, stage, op) in [
+        ("xs |> List.length == 2.0", "List.length", "=="),
+        ("xs |> List.length != 2.0", "List.length", "!="),
+        ("xs |> List.length > 1.0 && true", "List.length", ">"),
+        ("xs |> List.isEmpty || false", "List.isEmpty", "||"),
+        ("xs |> List.length + 1.0 < 4.0", "List.length", "+"),
+        ("xs |> List.map((x) => x) == xs", "List.map(…)", "=="),
+        ("xs |> List.map((x) => x) |> List.length == 2.0", "List.length", "=="),
+    ] {
+        let src = format!("{xs}expect {expr}");
+        let LowerError { message, span } =
+            functor_lang::lower(functor_lang::parse(&src).unwrap()).unwrap_err();
+        let (line, col) = functor_lang::line_col(&src, span.start);
+        assert_eq!(
+            message,
+            format!(
+                "`|>` pipes into the whole `{stage} {op} …` — put parentheses around \
+the pipeline: `(… |> {stage}) {op} …`"
+            ),
+            "{expr}"
+        );
+        let start = "expect ".len() + expr.rfind(stage.trim_end_matches("(…)")).unwrap() + 1;
+        assert_eq!((line, col), (2, start), "{expr}");
+    }
+    // The suggested spelling checks clean, and so does a pipe on the right.
+    assert_clean(&format!(
+        "{xs}expect (xs |> List.length) == 2.0\nexpect 2.0 == (xs |> List.length)"
+    ));
+}
+
+/// Nothing to parenthesize: no piped function, or an ordinary call.
+#[test]
+fn calling_an_operator_result_without_a_piped_name_keeps_its_error() {
+    for src in [
+        "let a = 1.0 |> 2.0 + 3.0",
+        "let n = 2.0\nlet a = (n + 3.0)(1.0)",
+    ] {
+        let (message, _, _) = single_diag(src);
+        assert_eq!(message, "cannot call float, not a function", "{src}");
+    }
 }
 
 #[test]
