@@ -12,6 +12,8 @@
   --pink: #e858b8;
   --cyan: #41d8e6;
   --amber: #eec877;
+  /* What a coding agent does; as on the landing page. */
+  --agent: #ff3db8;
   --green: #6fdc92;
   --red: #f2637f;
   --font-display: "Orbitron", system-ui, sans-serif;
@@ -928,6 +930,73 @@ a:hover {
 
 .agent-panel .agent-status {
   margin: 0;
+}
+
+/* A connected agent, over the game (AgentPresence.tsx) and in the code. */
+.agent-here {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  border: 2px solid var(--agent);
+}
+
+.agent-tag {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px 5px 6px;
+  border: 1px solid var(--agent);
+  border-radius: 10px;
+  background: #000;
+  animation: agent-arrives 0.35s ease-out;
+}
+
+.agent-tag img {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.agent-tag p {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.agent-tag :is(b, span) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agent-tag b {
+  color: var(--agent);
+}
+
+@keyframes agent-arrives {
+  from {
+    translate: 0 40px;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-tag {
+    animation: none;
+  }
+}
+
+#editor .written {
+  background: #ff3db833;
+  box-shadow: inset 2px 0 0 var(--agent);
 }
 
 .runtime-target-label {

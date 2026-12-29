@@ -53,9 +53,11 @@ import { ProjectBridge } from "./project-bridge.js";
 import { createStatusBarStore } from "./status-bar-store.js";
 import { createAgentLink } from "./agent-link.js";
 import { answerAgent } from "./agent-requests.js";
+import { lineEdits, setWritten, written } from "./written-lines.js";
 import { createRuntimeTargetCore } from "./runtime-target-core.js";
 import type { RuntimeTargetState } from "./runtime-target-core.js";
 import { createStore } from "./store.js";
+import { AgentPresence } from "./components/AgentPresence.js";
 import { SandboxControls } from "./components/SandboxControls.js";
 import type { ClientsState } from "./components/SandboxControls.js";
 import type { OwnRow, PickerState } from "./components/GamePicker.js";
@@ -412,6 +414,7 @@ const view = new EditorView({
     keymap.of([editorIndentWithTab]),
     functorLangLanguage,
     synthwaveEditorTheme,
+    written,
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !programmaticEdit) projectEdited();
     }),
@@ -984,21 +987,16 @@ const sharing = createShareController({
   },
 });
 
-/** Put files that already run in the editor. */
+/** Put files that already run in the editor, and mark what is new in them. */
 const showAgents = (files: ProjectFile[]) => {
   for (const { path, source } of files) {
     if (!project.some((file) => file.path === path)) project.push({ path, source: "" });
     openFile(path);
-    const old = view.state.doc.toString();
-    let from = 0;
-    while (from < Math.min(old.length, source.length) && old[from] === source[from]) from++;
-    let end = 0;
-    const most = Math.min(old.length, source.length) - from;
-    while (end < most && old.at(-1 - end) === source.at(-1 - end)) end++;
+    const { changes, spans } = lineEdits(view.state.doc.toString(), source);
     programmaticEdit = true;
     view.dispatch({
-      changes: { from, to: old.length - end, insert: source.slice(from, source.length - end) },
-      effects: EditorView.scrollIntoView(from, { y: "center" }),
+      changes,
+      effects: [setWritten.of(spans), EditorView.scrollIntoView(spans[0]?.from ?? 0, { y: "center" })],
       annotations: isolateHistory.of("full"), // one undo takes it out
     });
     programmaticEdit = false;
@@ -1079,6 +1077,7 @@ createRoot(document.querySelector(".sandbox-controls")!).render(
     onShare={() => void shareOpened()}
   />
 );
+createRoot(document.querySelector(".agent-presence")!).render(<AgentPresence link={agent} />);
 // The one thing a link can't promise (share.ts): a strip above the editor, so
 // it is read where the sources it is about are.
 createRoot(document.querySelector(".share-banner-host")!).render(

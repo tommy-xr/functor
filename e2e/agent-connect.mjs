@@ -83,12 +83,18 @@ const shot = (page, name) =>
   SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, clip: { x: 0, y: 0, width: 1280, height: 620 } });
 
 const { page, line, pair } = await openTab("granted", "&cursor=visible");
+/** What the tag over the game says, or null. */
+const tag = () => page.evaluate(() => document.querySelector(".agent-tag")?.innerText.replace(/\s+/g, " ").trim() ?? null);
+/** The lines marked as the agent's. */
+const marked = () => page.$$eval("#editor .written", (lines) => lines.map((line) => line.textContent));
 const guide = await page.evaluate((url) => fetch(url).then((r) => r.text()), line.match(/https:\S+/)[0]);
 check(guide.includes("functor connect <code>"), "the page its line names tells an agent what to do", guide.slice(0, 80));
 check(await says(page, "waiting"), "with no command running, the page waits");
 await shot(page, "agent-waiting");
+check((await tag()) === null, "and nothing is over the game");
 let { child, url } = await connect(pair);
 check(await says(page, "open"), "it connects once the command runs");
+check((await tag()) === null, "but the game doesn't say so until the agent does something");
 
 const ask = async (method, path, body) => {
   const answer = await fetch(url + path, { method, body: typeof body === "object" ? JSON.stringify(body) : body });
@@ -113,6 +119,14 @@ const pink = GAME.replace("0.1, 0.8, 0.9", "0.9, 0.1, 0.6");
 const cyan = await picture();
 const changed = await ask("POST", "/files/game.fun", pink);
 check(changed.status === 200 && changed.text === "ok", "a good change is ok", changed.text);
+const [mark, ...more] = await marked();
+check(mark?.includes("let color") && !more.length, "the line it changed is marked, alone", JSON.stringify([mark, ...more]));
+check((await tag()) === "Your agent Changed game.fun", "and the game says what it did", String(await tag()));
+const under = await page.evaluate(() => {
+  const { left, bottom } = document.querySelector(".agent-tag").getBoundingClientRect();
+  return document.elementFromPoint(left + 9, bottom - 9)?.id;
+});
+check(under === "player", "a click on that goes to the game", String(under));
 check((await state()).model.steps === steps, "and the paused game keeps its state");
 const after = await picture();
 check(after.subarray(1, 4).toString() === "PNG" && !after.equals(cyan), "a paused game's picture shows it");
@@ -135,6 +149,11 @@ const two = [["game.fun", pink.replace("Color.rgb(0.9, 0.1, 0.6)", "Paint.main")
 const added = await ask("POST", "/reload-project", two);
 const paths = () => page.evaluate(() => window.__sandbox.files().paths.join(" "));
 check(added.text === "ok" && (await paths()) === "game.fun palette.fun paint.fun", "it adds a file with the change that needs it", added.text);
+check((await page.textContent(".cm-content")).includes("let main") && (await marked()).length === 1, "of several files, the last is shown and marked", JSON.stringify(await marked()));
+await page.click('.file-name[title^="game.fun"]');
+check((await marked()).join().includes("Paint.main"), "each file keeps its own marks", JSON.stringify(await marked()));
+await page.click('.file-name[title="palette.fun"]');
+check(!(await marked()).length, "and one it left alone has none", JSON.stringify(await marked()));
 await ask("POST", "/files/game.fun", pink);
 
 // Playing.
@@ -293,6 +312,16 @@ await pick(page, "my-game");
 await live(page);
 check((await ask("POST", "/files/extra.fun", "let extra = 1.0")).status === 409, "a game the agent hasn't read takes no new file");
 check((await paths()) === "game.fun palette.fun paint.fun", "and has none", await paths());
+await read("game.fun");
+{
+  // More lines than are compared one by one.
+  const long = `${await editor()}${"// long\n".repeat(3000)}`;
+  await ask("POST", "/files/game.fun", long);
+  const other = long.replaceAll("// long", "// other");
+  const wrote = await ask("POST", "/files/game.fun", other);
+  check(wrote.text === "ok" && (await editor()) === other, "a rewrite of a long file lands whole", wrote.text);
+  await ask("POST", "/files/game.fun", pink);
+}
 // A file the visitor deleted stays deleted.
 const all = JSON.parse((await ask("GET", "/project")).text);
 page.once("dialog", (ask) => ask.accept());
@@ -308,12 +337,35 @@ await page.keyboard.type("// mine\n");
 const clash = await ask("POST", "/files/game.fun", GAME);
 check(clash.status === 409 && (await editor()).startsWith("// mine"), "a write over what the visitor typed since is refused", clash.text);
 const theirs = (await ask("GET", "/files/game.fun")).text;
-await ask("POST", "/files/game.fun", `// agent\n${theirs}`);
-check((await editor()).startsWith("// agent\n// mine"), "read again, it goes through");
+const both = `// agent\n${theirs.replace("jumps: 0.0", "jumps: 5.0").replace("  | _ => m\n", "")}`;
+const marks = (await marked()).join();
+await ask("POST", "/files/game.fun", both);
+check((await editor()) === both && both.startsWith("// agent\n// mine"), "read again, it goes through");
+const places = (await marked()).map((line) => line.trim().slice(0, 9));
+check(places.join() === "// agent,let init:,let mouse", "each place it changed is marked, and where it cut", places.join());
 await shot(page, "agent-connected");
-await page.click(".cm-content");
+await page.click("#editor .written");
+await page.keyboard.press("Home");
+await page.keyboard.insertText("// above\n");
+check((await marked()).length === 3 && !(await marked()).join().includes("above"), "a line pasted above a marked one isn't marked", JSON.stringify(await marked()));
+while ((await editor()) !== both) await page.keyboard.press("ControlOrMeta+z");
+check((await marked()).length === 3, "undoing one's own typing leaves its marks", JSON.stringify(await marked()));
+await page.keyboard.press("Home");
+await page.keyboard.press("Shift+ArrowDown");
+await page.keyboard.press("Backspace");
+const left = (await marked()).length;
+await page.keyboard.press("ControlOrMeta+z");
+check(left === 2 && (await editor()) === both && (await marked()).length === 3, "a marked line deleted and undone is marked again", `${left}, then ${(await marked()).length}`);
+const before = (await marked()).join();
+await page.locator("#editor .written").nth(1).click();
+await page.keyboard.press("Home");
+await page.keyboard.press("Backspace");
+const joined = (await marked()).join() !== before;
+await page.keyboard.press("ControlOrMeta+z");
+check(joined && (await editor()) === both && (await marked()).join() === before, "so is one joined to the line above", JSON.stringify(await marked()));
 await page.keyboard.press("ControlOrMeta+z");
 check((await editor()) === theirs, "and one undo takes it out");
+check((await marked()).join() === marks, "and its marks", JSON.stringify([marks, await marked()]));
 
 // The same address in an agent's MCP tools.
 const mcp = new Rpc(start(["mcp", "--no-unsafe-code", "--attach", url]));
@@ -346,7 +398,7 @@ await hold();
 writing = ask("POST", "/files/game.fun", pink);
 await held();
 await page.click(".agent-buttons button:nth-child(2)");
-check(await says(page, "waiting"), "a new line lets go of the old one");
+check((await says(page, "waiting")) && (await tag()) === null, "a new line lets go of the old one");
 check(!(await page.textContent(".agent-line")).includes(pair), "and has a new code");
 await release();
 check((await writing).status === 503 && (await ask("GET", "/state")).status === 503, "the old agent is told so");
