@@ -147,11 +147,10 @@ let tick = (model, dt, tts) =>
 
 // --- 2D rendering ---
 
-let skyBlue = Color.rgb(0.20, 0.64, 0.88)
-let sky = () =>
-  Sprite.rectangle(skyBlue, 24.0, 13.5)
-
 // A window taller than the level shows more sky above and grass below.
+let sky = () =>
+  Sprite.rectangle(Color.rgb(0.20, 0.64, 0.88), 24.0, 60.0)
+
 let meadow = () =>
   Sprite.rectangle(Color.rgb(0.29, 0.66, 0.45), 24.0, 60.0) |> Sprite.moveY(-36.75)
 
@@ -213,4 +212,4 @@ let character = (model, tts) =>
 let draw = (model, tts) =>
   let tall = Math.max(13.5, 24.0 / model.aspect) in
   Frame.create2D(Camera2D.create(24.0, tall), world(model, tts))
-    |> Frame.withClearColor(skyBlue)
+    |> Frame.withClearColor(Color.rgb(0.08, 0.16, 0.25))

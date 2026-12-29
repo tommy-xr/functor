@@ -182,8 +182,9 @@ for (const [source, arrows, others, what] of [
   check(found[0] === arrows && found[1] === others, `keys: ${what}`, found.join(" | "));
 }
 check(
-  !padKeys([KEYS], { R: "" })[1].some(({ key }) => key === "R"),
-  "a key with an empty name stays off the pad"
+  JSON.stringify(padKeys(["Key.Up Key.Down Key.R"], { Up: "", R: "" })).match(/"key":"\w+"/g).join() ===
+    '"key":"Down"',
+  "keys: an empty name keeps one off the pad"
 );
 
 const playsByTouch = async () => {
@@ -252,6 +253,9 @@ const playsByTouch = async () => {
   await page.goto(`${BASE}/sandbox.html?example=platformer`);
   await live(page);
   check((await labels()) === "← ↑ → Jump", "touch: a sample names its keys", await labels());
+  await page.goto(`${BASE}/sandbox.html?example=neon-run`);
+  await live(page);
+  check((await labels()) === "Jump", "touch: and leaves out the ones not for players", await labels());
   await page.close();
 
   const desk = await browser.newPage({ viewport: { width: 1280, height: 800 } });

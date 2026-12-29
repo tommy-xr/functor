@@ -135,7 +135,8 @@ let fresh = {
   clearTimer: 0.0,
   flashRows: [],
   heldKeys: [],
-  aspect: 4.0 / 3.0
+  aspect: 4.0 / 3.0,
+  keys: true
 }
 
 let init = fresh
@@ -287,7 +288,7 @@ let softDrop = (model) =>
 let keyHeld = (model, key) => model.heldKeys |> List.any((held) => held == key)
 
 let handlePress = (model, key) =>
-  if key == Key.R then { fresh with heldKeys: model.heldKeys, aspect: model.aspect }
+  if key == Key.R then { fresh with heldKeys: model.heldKeys, aspect: model.aspect, keys: model.keys }
   else if model.phase != Playing then model
   else if key == Key.A || key == Key.Left then tryMove(model, -1.0, 0.0)
   else if key == Key.D || key == Key.Right then tryMove(model, 1.0, 0.0)
@@ -307,11 +308,11 @@ let input = (model, key, isDown) =>
   else
     { model with heldKeys: model.heldKeys |> List.filter((held) => held != key) }
 
-// The window's shape decides the layout.
+// The window's shape decides the layout. One as narrow as a phone has no keys to name.
 let sampledInput = (model, snapshot: Input.snapshot) =>
   let mouse = snapshot.mouse in
   if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0
-  then { model with aspect: mouse.surfaceWidth / mouse.surfaceHeight }
+  then { model with aspect: mouse.surfaceWidth / mouse.surfaceHeight, keys: mouse.surfaceWidth >= 500.0 }
   else model
 
 let gravityStep = (interval, model) =>
@@ -438,7 +439,7 @@ let statusOverlay = (model) =>
     Sprite.group([
       Sprite.rectangle(dark, 9.4, 4.4) |> Sprite.opacity(0.92) |> Sprite.move(boardMiddle, 0.0),
       Sprite.text(pink, 0.92, "STACK OVER") |> Sprite.move(boardMiddle, 0.65),
-      Sprite.text(ink, 0.4, "R TO RESTART") |> Sprite.move(boardMiddle, -0.65)
+      Sprite.text(ink, 0.4, "PRESS RESTART (R)") |> Sprite.move(boardMiddle, -0.65)
     ])
   else if model.phase == Clearing then
     Sprite.text(white, 0.58, "LINE CLEAR")
@@ -460,12 +461,11 @@ let slimPanel = (model) =>
     entry("SCORE", model.score, 4.0),
     entry("LINES", model.lines, 1.0),
     entry("LEVEL", model.level + 1.0, -2.0),
-    // A phone held upright has buttons, not keys.
-    if model.aspect < 0.85 then Sprite.blank()
+    if not model.keys then Sprite.blank()
     else
-      ["A/D MOVE", "W TURN", "S DOWN", "SPACE DROP", "R RESTART"]
+      ["A/D MOVE", "W TURN", "Z BACK", "S DOWN", "SPACE DROP", "R RESTART"]
       |> List.indexedMap((i, keys) =>
-          Sprite.text(Color.rgb(0.58, 0.65, 0.82), 0.4, keys) |> Sprite.moveY(-5.6 - i * 0.9))
+          Sprite.text(Color.rgb(0.58, 0.65, 0.82), 0.4, keys) |> Sprite.moveY(-5.2 - i * 0.85))
       |> Sprite.group
   ])
 
@@ -485,7 +485,7 @@ let draw = (model, tts) =>
       else Sprite.blank(),
       statusOverlay(model)
     ]) in
-  let panel =
+  let panel = () =>
     Sprite.group([
       Sprite.rectangle(Color.rgb(0.045, 0.05, 0.13), 9.0, 20.8) |> Sprite.move(7.0, 0.0),
       Sprite.text(cyan, 0.92, "NEON") |> Sprite.move(7.0, 9.0),
@@ -509,8 +509,8 @@ let draw = (model, tts) =>
       Sprite.text(Color.rgb(0.25, 0.78, 0.92), 0.3, "PURE DATA  //  ZERO PHYSICS")
       |> Sprite.move(7.0, -9.25)
     ]) in
-  // A tall window drops the wide panel for a slim one, so the board fills it.
-  let narrow = model.aspect < 1.1 in
+  // A tall or small window drops the wide panel for a slim one, so the board fills it.
+  let narrow = model.aspect < 1.1 || not model.keys in
   let tall = if narrow then Math.max(21.6, 16.2 / model.aspect) else Math.max(24.0, 32.0 / model.aspect) in
   let wide = tall * model.aspect in
   Frame.create2D(
@@ -521,5 +521,5 @@ let draw = (model, tts) =>
       Sprite.circle(Color.rgb(0.5, 0.05, 0.3), 6.0) |> Sprite.opacity(0.14) |> Sprite.move(12.0, -8.0),
       if narrow
       then Sprite.group([playfield |> Sprite.moveX(0.5), slimPanel(model) |> Sprite.moveX(5.4)])
-      else Sprite.group([playfield, panel])
+      else Sprite.group([playfield, panel()])
     ]))

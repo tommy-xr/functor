@@ -48,7 +48,10 @@ export const padKeys = (sources: string[], names: KeyNames = {}): [PadKey[], Pad
       ...code.matchAll(
         /\bKey\.([A-Z]|Num\d|Left|Up|Down|Right|Space|Enter|Shift|Control|Alt|Tab|Escape)\b/g
       ),
-    ].map(([, key]) => key)
+    ]
+      .map(([, key]) => key)
+      // An empty name keeps a key off the pad.
+      .filter((key) => names[key] !== "")
   );
   // Only a pair steers: A without D is just a letter.
   const both = (a: string, b: string) => used.has(a) && used.has(b);
@@ -62,8 +65,6 @@ export const padKeys = (sources: string[], names: KeyNames = {}): [PadKey[], Pad
     used.delete(key);
   }
   const others = [...used]
-    // An empty name keeps a key off the pad.
-    .filter((key) => names[key] !== "")
     .sort((a, b) => Number(a === "Space") - Number(b === "Space") || a.localeCompare(b))
     .map((key) => ({ key, code: codeOf(key), label: names[key] ?? key.replace("Num", "") }));
   return [arrows, others];
