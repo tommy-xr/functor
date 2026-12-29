@@ -133,7 +133,8 @@ let face = (mood: Neon.Mood): Model.t =>
       |> Scene.scaleXYZ(size, size, 1.0) |> at(side * 7.7, 0.0, 12.9) |> Scene.rotateX(-9deg) in
   Model.rig([
     Neon.joint("head", Scene.group([line |> flat(light(mood), 1.0), eye(-1.0), eye(1.0)])),
-    Neon.joint("left ear", lining |> dark),
+    // Posed like the body, whose lid this one has no part of.
+    Neon.joint("lid", Neon.none), Neon.joint("left ear", lining |> dark),
     Neon.joint("right ear", lining |> (if mood == Neon.Waiting then flat(Neon.amber, 1.0) else dark))])
 let faces = Neon.moods |> List.map((mood) => (mood, face(mood)))
 /// Its head, centred on the axles.
