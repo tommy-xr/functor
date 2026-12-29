@@ -2796,7 +2796,41 @@ else Option.None\n"
             game.reload_source(&judged(tight, replays)).expect("reloads");
             play(&mut game, 7..=8);
             assert_eq!(game.invariant_failures(), 1, "deleted, replays: {replays}");
+
+            // A key that changes nothing doesn't make it another model.
+            let keyed = |rule: &str| judged(rule, replays).replace("m.n + 100.0", "m.n");
+            let mut game = embedded(&keyed(loose));
+            play(&mut game, 1..=6);
+            game.key_event(crate::Key::Space as i32, true);
+            game.reload_source(&keyed(tight)).expect("reloads");
+            play(&mut game, 7..=7);
+            game.reload_source(&keyed(loose)).expect("reloads");
+            game.rewind_scene_to(5).expect("rewinds");
+            game.reload_source(&keyed(tight)).expect("reloads");
+            play(&mut game, 8..=8);
+            assert_eq!(game.invariant_failures(), 1, "keyed, replays: {replays}");
         }
+
+        // A `tick` edit that recomputes the reported model, undone.
+        let mut game = embedded(&judged(tight, true));
+        play(&mut game, 1..=6);
+        game.seek_scene_to(4).expect("seeks");
+        let slow = judged(tight, true).replace("m.n + 1.0", "m.n + 0.1");
+        game.reload_source(&slow).expect("reloads");
+        game.reload_source(&judged(tight, true)).expect("reloads");
+        play(&mut game, 7..=8);
+        assert_eq!(game.invariant_failures(), 1, "recomputed");
+
+        // A field the edit adds.
+        let mut game = embedded(&judged(tight, false));
+        play(&mut game, 1..=6);
+        let wider = |rule: &str| judged(rule, false).replace("{ n: 0.0", "{ more: 1.0, n: 0.0");
+        assert_ne!(wider(loose), judged(loose, false));
+        game.reload_source(&wider(loose)).expect("reloads");
+        game.seek_scene_to(4).expect("seeks");
+        game.reload_source(&wider(tight)).expect("reloads");
+        play(&mut game, 7..=8);
+        assert_eq!(game.invariant_failures(), 1, "filled");
     }
 
     /// A report is of a model, not of its frame: another model there, before

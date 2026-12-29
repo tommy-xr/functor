@@ -227,8 +227,6 @@ pub struct SceneRecorder {
     /// See [`Self::step_base`]: a frame input was made on, as it was before a
     /// counterfactual replay rewrote it.
     kept_base: Option<(Frame, Value)>,
-    /// See [`Self::take_replaced`].
-    replaced: Vec<(Frame, Value)>,
 }
 
 impl Default for SceneRecorder {
@@ -263,7 +261,6 @@ impl SceneRecorder {
             counterfactual_replay: false,
             scrub_pos: None,
             kept_base: None,
-            replaced: Vec::new(),
         }
     }
 
@@ -584,9 +581,7 @@ impl SceneRecorder {
             Some(_) => self.step_base(selected).cloned().map(|base| (selected, base)),
             None => None,
         };
-        self.replaced.clear();
         for (frame, rebuilt) in (lo..=hi).zip(models) {
-            self.replaced.push((frame, self.model.model_history.seek(frame).clone()));
             self.model.model_history.replace(frame, rebuilt);
         }
         self.counterfactual_replay = false;
@@ -595,11 +590,6 @@ impl SceneRecorder {
                 .unwrap_or_else(|| self.model.model_history.seek(selected))
                 .clone(),
         ))
-    }
-
-    /// The models the last counterfactual replay replaced.
-    pub fn take_replaced(&mut self) -> Vec<(Frame, Value)> {
-        std::mem::take(&mut self.replaced)
     }
 
     /// Commit a non-destructive scrub before an UNSAFE reload replaces the

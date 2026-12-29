@@ -25,7 +25,7 @@
 //! differently); live input still funnels through [`FrameCtx::absorb`], so the
 //! frame body begins at the scrub-commit and never absorbs live input itself.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(crate) use functor_lang::value::bounded_display;
 use functor_lang::{line_col, project::SourceMap, RunError, Session, Span, Value};
@@ -1110,8 +1110,9 @@ pub struct Reporter {
     /// The live model's failure already reported, whatever the rule is now:
     /// [`FrameCtx::failing_alone`] then.
     invariant_told: Option<bool>,
-    /// The same for the recorded models that have one, by state frame.
-    invariant_told_at: BTreeMap<u64, bool>,
+    /// The latest models with one, for a seek, a rewind or a recompute that
+    /// brings one back.
+    invariant_told_of: VecDeque<(Value, bool)>,
 }
 
 /// An observed `invariant` failure: its report, and whether the model failed
@@ -1140,7 +1141,7 @@ impl Reporter {
             invariant_edited: false,
             invariant_exposed: false,
             invariant_told: None,
-            invariant_told_at: BTreeMap::new(),
+            invariant_told_of: VecDeque::new(),
         }
     }
 
@@ -1198,7 +1199,7 @@ impl Reporter {
         self.invariant_edited = false;
         self.invariant_exposed = false;
         self.invariant_told = None;
-        self.invariant_told_at.clear();
+        self.invariant_told_of.clear();
     }
 
     /// A hot reload kept the model. A still-broken one is the same failure
@@ -1208,9 +1209,9 @@ impl Reporter {
     pub fn invariant_reloaded(&mut self, has_invariant: bool) {
         if !has_invariant {
             // Restoring the hook doesn't report the same failure again.
-            let told = (self.invariant_told, std::mem::take(&mut self.invariant_told_at));
+            let told = (self.invariant_told, std::mem::take(&mut self.invariant_told_of));
             self.forget_invariant();
-            (self.invariant_told, self.invariant_told_at) = told;
+            (self.invariant_told, self.invariant_told_of) = told;
             return;
         }
         if self.invariant_pending.as_ref().is_some_and(|r| !r.broken_model) {
@@ -1240,13 +1241,6 @@ impl Reporter {
     /// `/state` numbers it, and count it.
     pub fn settle_invariant(&mut self, frame: u64) {
         self.settle_invariant_as(frame, true);
-        if let Some(told) = self.invariant_told {
-            self.invariant_told_at.insert(frame, told);
-            // No more than the frames a seek can reach.
-            if self.invariant_told_at.len() > crate::timetravel::DEFAULT_HISTORY_FRAMES {
-                self.invariant_told_at.pop_first();
-            }
-        }
     }
 
     fn settle_invariant_as(&mut self, frame: u64, recorded: bool) {
@@ -1289,12 +1283,23 @@ impl Reporter {
         if self.invariant.as_ref().is_some_and(|(v, _)| v.frame > newest) {
             self.invariant = None;
         }
-        self.invariant_told_at.split_off(&(newest + 1));
     }
 
-    /// The model recorded as state frame `frame` is live again.
-    fn invariant_restored(&mut self, frame: u64) {
-        self.invariant_told = self.invariant_told_at.get(&frame).copied();
+    /// Remember that the live `model`'s failure was reported, if it was.
+    fn remember_told(&mut self, model: &Value) {
+        if let Some(told) = self.invariant_told {
+            self.invariant_told_of.push_back((model.clone(), told));
+            // About the frames a seek can reach.
+            if self.invariant_told_of.len() > crate::timetravel::DEFAULT_HISTORY_FRAMES {
+                self.invariant_told_of.pop_front();
+            }
+        }
+    }
+
+    /// The failure already reported on a model equal to `model`.
+    fn told_of(&self, model: &Value) -> Option<bool> {
+        let of = self.invariant_told_of.iter().rev();
+        of.filter(|(told, _)| failure_caption::equal(told, model)).map(|(_, told)| *told).max()
     }
 
     /// The latest settled `invariant` failure.
@@ -1789,7 +1794,7 @@ impl FrameCtx<'_> {
             self.reporter.discard_invariant();
             self.reporter.show_frame(self.recorder.shown_frame());
             self.reporter.invariant_branched(self.recorder.shown_frame());
-            self.reporter.invariant_restored(self.recorder.shown_frame());
+            self.reporter.invariant_told = self.reporter.told_of(self.model);
             self.resync_invariant();
             self.deferred_queries.clear();
             self.pending_events.clear();
@@ -1824,7 +1829,7 @@ impl FrameCtx<'_> {
             self.deferred_queries.clear();
             self.reporter.discard_invariant();
             self.reporter.show_frame(self.recorder.shown_frame());
-            self.reporter.invariant_restored(self.recorder.shown_frame());
+            self.reporter.invariant_told = self.reporter.told_of(self.model);
             self.resync_invariant();
         }
         result
@@ -2056,6 +2061,7 @@ impl FrameCtx<'_> {
         if frame_time.dts > 0.0 {
             // A failure seen this step lands in the frame recorded below.
             self.reporter.settle_invariant(self.recorder.next_frame() + 1);
+            self.reporter.remember_told(self.model);
             // Record this frame's inputs FIRST (keyed at the recorder's current
             // `rendered_frame`), then the model — `record` advances the clock, so
             // both must land on the same frame (docs/time-travel.md T6b).
@@ -2521,10 +2527,7 @@ impl FrameCtx<'_> {
         if std::mem::take(&mut self.reporter.invariant_exposed) {
             self.reporter.clear(INVARIANT_CHANNEL);
             self.check_invariant_of(Self::invariant_args_alone, EXPOSED);
-            // The recorded model too, unless input has changed it since.
-            if let Some(told) = self.reporter.invariant_told.filter(|_| self.next.is_empty()) {
-                self.reporter.invariant_told_at.insert(self.recorder.shown_frame(), told);
-            }
+            self.reporter.remember_told(self.model);
         }
     }
 
@@ -2552,13 +2555,18 @@ impl FrameCtx<'_> {
             self.reporter.invariant = None;
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
-        if delta_dropped {
-            self.reporter.invariant_restored(self.recorder.shown_frame());
+        // As the history was, so its models still match.
+        if let Some(init) = self.session.global(self.names.init) {
+            let told_of = self.reporter.invariant_told_of.iter_mut();
+            functor_lang::fill_history(told_of.map(|(model, _)| model), &init);
         }
         let now = self.failing_alone();
-        if replayed {
-            self.forget_replaced_reports(now);
+        if delta_dropped || (replayed && self.next.is_empty()) {
+            // Another model, unless a replay left it failing: the same failure.
+            let kept = self.reporter.invariant_told.filter(|_| now.is_some() && !delta_dropped);
+            self.reporter.invariant_told = kept.max(self.reporter.told_of(self.model));
         }
+        self.reporter.remember_told(self.model);
         // Worse than reported, or than before the edit unless that is still to
         // report: passing < raising < failing.
         let told = self.reporter.invariant_told;
@@ -2575,28 +2583,6 @@ impl FrameCtx<'_> {
         let settled = told == Some(true) && now != failing;
         if delta_dropped || branched || replayed || exposes || was_exposed || settled {
             self.resync_invariant();
-        }
-    }
-
-    /// A replay gave recorded frames other models, whose failures nothing has
-    /// reported. The live one, failing before and after (`now`), is the same
-    /// failure.
-    fn forget_replaced_reports(&mut self, now: Option<bool>) {
-        let shown = self.recorder.shown_frame();
-        for (frame, old) in self.recorder.take_replaced() {
-            let state = frame + 1;
-            let live = state == shown && self.next.is_empty();
-            if !live && !self.reporter.invariant_told_at.contains_key(&state) {
-                continue;
-            }
-            let Some((new, ..)) = self.recorder.recorded_frame(frame) else { continue };
-            if failure_caption::changed_fields(&old, new, "").is_empty() {
-                continue;
-            }
-            self.reporter.invariant_told_at.remove(&state);
-            if live && now.is_none() {
-                self.reporter.invariant_told = None;
-            }
         }
     }
 

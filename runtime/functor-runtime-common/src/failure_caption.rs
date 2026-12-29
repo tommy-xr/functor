@@ -175,6 +175,40 @@ fn differences(before: &Value, after: &Value) -> Vec<(String, String)> {
     found
 }
 
+/// Whether two models are equal; functions and host values that print alike
+/// are. A work list, as in [`differences`], but not cut short.
+pub fn equal(a: &Value, b: &Value) -> bool {
+    let mut pending = vec![(a, b)];
+    while let Some((a, b)) = pending.pop() {
+        if same(a, b) {
+            continue;
+        }
+        match (a, b) {
+            (Value::Record(a), Value::Record(b))
+                if a.iter().map(|f| &f.0).eq(b.iter().map(|f| &f.0)) =>
+            {
+                pending.extend(a.iter().zip(b.iter()).map(|(a, b)| (&a.1, &b.1)));
+            }
+            (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b))
+                if a.len() == b.len() =>
+            {
+                pending.extend(a.iter().zip(b.iter()));
+            }
+            (Value::Variant { ctor, args: a }, Value::Variant { ctor: other, args: b })
+                if ctor == other && a.len() == b.len() =>
+            {
+                pending.extend(a.iter().zip(b.iter()));
+            }
+            (Value::Map(a), Value::Map(b)) if a.iter().map(|e| &e.0).eq(b.iter().map(|e| &e.0)) => {
+                pending.extend(a.iter().zip(b.iter()).map(|(a, b)| (&a.1, &b.1)));
+            }
+            _ if leaf_change(a, b).is_some() => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
 /// Whether two values are equal at a glance: one shared, or equal scalars.
 fn same(before: &Value, after: &Value) -> bool {
     match (before, after) {
@@ -230,6 +264,25 @@ mod tests {
             .expect("loads")
             .global("m")
             .expect("m")
+    }
+
+    /// Past what the caption compares, too.
+    #[test]
+    fn equal_compares_all_of_a_model() {
+        let model = |last: f64| {
+            let point = |n| Value::Record(Rc::new(vec![("n".into(), Value::Number(n))]));
+            let mut points: Vec<Value> = (0..COMPARED).map(|n| point(n as f64)).collect();
+            points.insert(0, point(last));
+            points.push(point(last));
+            Value::List(Rc::new(points))
+        };
+        assert!(equal(&model(1.0), &model(1.0)));
+        assert!(!equal(&model(1.0), &model(2.0)));
+        let source = "{ at: Option.Some((1.0, 2.0)), by: Map.fromList([(\"a\", [1.0])]), f: (x) => x }";
+        assert!(equal(&value(source), &value(source)));
+        for (from, to) in [("2.0", "3.0"), ("[1.0]", "[4.0]"), ("[1.0]", "[1.0, 1.0]"), ("by", "of")] {
+            assert!(!equal(&value(source), &value(&source.replace(from, to))), "{from} → {to}");
+        }
     }
 
     #[test]
