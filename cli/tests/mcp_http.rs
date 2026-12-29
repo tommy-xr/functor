@@ -601,7 +601,8 @@ fn a_hanging_node_does_not_hold_up_the_server() {
     // A retry goes on for later callers when the one that began it gives up.
     let code = json!({"session": "s1", "code": "async () => 1", "timeout_ms": 1000});
     for _ in 0..2 {
-        call_error(&mut mcp, "run_game_code_unsafe", code.clone());
+        let error = call_error(&mut mcp, "run_game_code_unsafe", code.clone());
+        assert!(error.contains("1000ms wall-clock timeout during the Node check"), "{error}");
     }
     assert_eq!(fake.runs(), "run\nrun\n");
 }
