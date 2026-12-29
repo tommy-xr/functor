@@ -2060,8 +2060,6 @@ type LogReader = std::sync::Arc<std::sync::Mutex<tokio::process::Child>>;
 /// like `run native`'s console. `-T 1` starts at now (no history replay).
 fn spawn_logcat(serial: &str) -> Option<LogReader> {
     use tokio::io::AsyncBufReadExt;
-    #[cfg(unix)]
-    let terminated = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
     let mut cmd = tokio::process::Command::new("adb");
     cmd.args([
         "-s", serial, "logcat", "-T", "1", "-v", "brief", "-s", "functor",
@@ -2092,7 +2090,9 @@ fn spawn_logcat(serial: &str) -> Option<LogReader> {
     // SIGTERM ends a process without dropping anything. In its own task: a
     // push blocks the run's.
     #[cfg(unix)]
-    if let Ok(mut terminated) = terminated {
+    if let Ok(mut terminated) =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
         let reader = std::sync::Arc::downgrade(&reader);
         tokio::spawn(async move {
             terminated.recv().await;
