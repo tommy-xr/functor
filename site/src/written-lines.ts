@@ -49,9 +49,11 @@ export const writtenIn = (state: EditorState): Span[] => {
 
 export const written = [
   marks,
-  // Undoing what the agent wrote puts the marks back as they were.
-  invertedEffects.of(({ effects, startState }) =>
-    effects.some((effect) => effect.is(setWritten)) ? [setWritten.of(writtenIn(startState))] : []
+  // Undoing an edit that set or lost marks puts them back. Marks alone are not an undo step.
+  invertedEffects.of(({ docChanged, effects, startState, state }) =>
+    docChanged && (effects.some((effect) => effect.is(setWritten)) || state.field(marks).size < startState.field(marks).size)
+      ? [setWritten.of(writtenIn(startState))]
+      : []
   ),
 ];
 
