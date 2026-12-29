@@ -443,7 +443,7 @@ fn create_swapchain(
     session: &xr::Session<xr::OpenGlEs>,
     view: &xr::ViewConfigurationView,
     layers: u32,
-) -> (xr::Swapchain<xr::OpenGlEs>, bool) {
+) -> xr::Result<(xr::Swapchain<xr::OpenGlEs>, bool)> {
     let create = |usage_flags| {
         session.create_swapchain(&xr::SwapchainCreateInfo {
             create_flags: xr::SwapchainCreateFlags::EMPTY,
@@ -463,14 +463,14 @@ fn create_swapchain(
     // available and `/capture` reports 503 instead.
     let base_usage = xr::SwapchainUsageFlags::COLOR_ATTACHMENT | xr::SwapchainUsageFlags::SAMPLED;
     match create(base_usage | xr::SwapchainUsageFlags::TRANSFER_SRC) {
-        Ok(swapchain) => (swapchain, true),
+        Ok(swapchain) => Ok((swapchain, true)),
         Err(xr::sys::Result::ERROR_FEATURE_UNSUPPORTED) => {
             log::warn!(
                 "OpenXR runtime does not support transfer-source swapchains; capture disabled"
             );
-            (create(base_usage).expect("create swapchain"), false)
+            Ok((create(base_usage)?, false))
         }
-        Err(error) => panic!("create swapchain: {error}"),
+        Err(error) => Err(error),
     }
 }
 
@@ -479,7 +479,7 @@ fn create_eye_target(
     session: &xr::Session<xr::OpenGlEs>,
     view: &xr::ViewConfigurationView,
 ) -> EyeTarget {
-    let (swapchain, capture_supported) = create_swapchain(session, view, 1);
+    let (swapchain, capture_supported) = create_swapchain(session, view, 1).expect("create swapchain");
     let images = swapchain.enumerate_images().expect("swapchain images");
 
     let mut eye = EyeTarget {
@@ -2770,8 +2770,10 @@ images cannot be posed"
             for eye in &mut eyes {
                 eye.set_samples(&gl, msaa, msrtt);
             }
-            if let Some(shared) = &mut shared {
-                shared.set_samples(&gl, msaa, msrtt);
+            shared = shared.and_then(|mut shared| shared.set_samples(&gl, msaa, msrtt).then_some(shared));
+            if shared.as_ref().is_some_and(|shared| (shared.samples > 1) != (eyes[0].samples > 1)) {
+                log::warn!("multiview off: it can't do this game's MSAA");
+                shared = None;
             }
             let missing = if msrtt.is_none() && msaa > 1 {
                 " (GL_EXT_multisampled_render_to_texture unavailable)"
@@ -3012,15 +3014,20 @@ images cannot be posed"
             .as_ref()
             .filter(|shared| {
                 views.len() == 2
-                    // Never at the cost of the game's `Xr.msaa`.
-                    && shared.samples == eyes[0].samples
+                    && (captured_eyes.is_none() || shared.capture_supported)
                     && !overlaid
                     && visitor.is_none()
                     && depth_image.is_none()
                     && EnvironmentDepthSource::stand_in(debug.config) == EnvironmentDepthSource::None
                     && functor_runtime_common::multiview::supports(&frame)
             })
-            .and_then(|_| functor_runtime_common::multiview::other_eye(&lod_view_projections[0], &lod_view_projections[1]));
+            .and_then(|_| {
+                let [left, right] = [&views[0], &views[1]].map(|view| {
+                    let (camera, projection) = eye_camera(view);
+                    [projection, camera.view_matrix()]
+                });
+                functor_runtime_common::multiview::other_eye(left, right)
+            });
         let at_once = shared.as_mut().filter(|_| other_eye.is_some());
         if let Some(target) = at_once {
             let (camera, projection) = eye_camera(&views[0]);

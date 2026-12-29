@@ -54,14 +54,14 @@ pub struct SharedTarget {
     textures: Vec<u32>,
     images: Vec<Image>,
     attach: Attach,
-    pub requested_samples: u32,
     pub samples: u32,
+    pub capture_supported: bool,
     pub width: u32,
     pub height: u32,
 }
 
 impl SharedTarget {
-    /// `None`, logged, when the driver can't or the eyes differ in size.
+    /// `None`, logged, when this headset can't: the eyes' own targets remain.
     pub fn new(
         gl: &glow::Context,
         egl: &EglContext,
@@ -80,24 +80,31 @@ impl SharedTarget {
             return None;
         }
         let (width, height) = size(left);
-        let (swapchain, _) = create_swapchain(session, left, 2);
-        let textures = swapchain.enumerate_images().expect("swapchain images");
+        let created = create_swapchain(session, left, 2)
+            .and_then(|(swapchain, capture)| Ok((swapchain.enumerate_images()?, swapchain, capture)));
+        let (textures, swapchain, capture_supported) = match created {
+            Ok(created) => created,
+            Err(error) => {
+                log::warn!("multiview unavailable: two-layer swapchain: {error}");
+                return None;
+            }
+        };
         let mut target = Self {
             swapchain,
             textures,
             images: Vec::new(),
             attach,
-            requested_samples: 1,
             samples: 1,
+            capture_supported,
             width,
             height,
         };
-        target.set_samples(gl, 1, None);
-        Some(target)
+        target.set_samples(gl, 1, None).then_some(target)
     }
 
     /// Rebuild the framebuffers at `requested` samples, as `EyeTarget` does.
-    pub fn set_samples(&mut self, gl: &glow::Context, requested: u32, msrtt: Option<Msrtt>) {
+    /// `false`, logged, when the driver takes them at no sample count.
+    pub fn set_samples(&mut self, gl: &glow::Context, requested: u32, msrtt: Option<Msrtt>) -> bool {
         for image in self.images.drain(..) {
             unsafe {
                 for fbo in [image.both, image.eyes[0], image.eyes[1]] {
@@ -151,19 +158,14 @@ impl SharedTarget {
                 });
                 gl.bind_framebuffer(glow::FRAMEBUFFER, None);
                 self.images.push(Image { both, eyes, depth });
-                if status != glow::FRAMEBUFFER_COMPLETE && samples > 1 {
-                    log::warn!("{samples}x MSAA multiview framebuffer incomplete (0x{status:x}); rendering with 1");
-                    return self.set_samples(gl, requested, None);
+                if status != glow::FRAMEBUFFER_COMPLETE {
+                    log::warn!("multiview framebuffer incomplete at {samples}x MSAA: 0x{status:x}");
+                    return samples > 1 && self.set_samples(gl, requested, None);
                 }
-                assert_eq!(
-                    status,
-                    glow::FRAMEBUFFER_COMPLETE,
-                    "multiview framebuffer incomplete: 0x{status:x}"
-                );
             }
         }
-        self.requested_samples = requested;
         self.samples = samples;
+        true
     }
 
     /// Acquire the next image, `draw` both eyes into it, and with `capture`

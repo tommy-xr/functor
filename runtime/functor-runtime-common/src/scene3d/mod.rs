@@ -1647,7 +1647,7 @@ frame: correct, but each bind re-uploads (atlas {})",
     /// Whether a draw of `bounds` under `projection * view * world` can be
     /// skipped, counting the test. Callers still mark the draw's GPU
     /// resources used, so a culled node stays resident.
-    fn culled(
+    pub(crate) fn culled(
         &self,
         projection: &Matrix4<f32>,
         view: &Matrix4<f32>,
