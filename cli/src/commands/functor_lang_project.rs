@@ -1136,12 +1136,9 @@ machine's mounts, which `run vr` sends to the headset",
                         .to_string(),
                 });
             }
-            // SIGTERM ends a process without dropping anything: end the run
-            // first, which stops its adb.
-            return tokio::select! {
-                result = self.run_vr(working_directory, refresh_rate, limits, device) => result,
-                () = terminated() => std::process::exit(143),
-            };
+            return self
+                .run_vr(working_directory, refresh_rate, limits, device)
+                .await;
         }
         if matches!(environment, Environment::Wasm) {
             return self.run_wasm(working_directory, runner_args, develop).await;
@@ -1286,7 +1283,7 @@ with --debug-port (and --debug-bind 0.0.0.0 if remote)?"
 
     /// `run vr` over the cable: launch the app, forward its debug port and
     /// declared `reverse` ports, stream its log. The forwarded address.
-    async fn adb_vr(&self) -> Result<(String, Option<tokio::process::Child>), Error> {
+    async fn adb_vr(&self) -> Result<(String, Option<LogReader>), Error> {
         let serial = adb_device().await?;
         adb_require_runtime(&serial).await?;
         // `am start` on the running singleTask activity is a no-op resume —
@@ -2054,23 +2051,14 @@ adb install -r target-android/debug/apk/functor_runtime_oculus.apk"
     }
 }
 
-/// Resolves on SIGTERM; never where there is none.
-async fn terminated() {
-    #[cfg(unix)]
-    if let Ok(mut signal) =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-    {
-        signal.recv().await;
-        return;
-    }
-    std::future::pending().await
-}
+/// The adb streaming the headset's log, stopped when this is dropped: left
+/// alone, it outlives this process.
+type LogReader = std::sync::Arc<std::sync::Mutex<tokio::process::Child>>;
 
 /// Stream the headset's runtime log (`adb logcat -s functor`) into the CLI's
 /// event stream, so on-device `[functor-lang]` errors and `Debug.log` traces read
 /// like `run native`'s console. `-T 1` starts at now (no history replay).
-/// Dropping the returned adb stops it; left alone, it outlives this process.
-fn spawn_logcat(serial: &str) -> Option<tokio::process::Child> {
+fn spawn_logcat(serial: &str) -> Option<LogReader> {
     use tokio::io::AsyncBufReadExt;
     let mut cmd = tokio::process::Command::new("adb");
     cmd.args([
@@ -2098,7 +2086,25 @@ fn spawn_logcat(serial: &str) -> Option<tokio::process::Child> {
             }
         }
     });
-    Some(child)
+    let reader = std::sync::Arc::new(std::sync::Mutex::new(child));
+    // SIGTERM ends a process without dropping anything. In its own task: a
+    // push blocks the run's.
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let reader = std::sync::Arc::downgrade(&reader);
+        if let Ok(mut terminated) = signal(SignalKind::terminate()) {
+            tokio::spawn(async move {
+                terminated.recv().await;
+                if let Some(reader) = reader.upgrade() {
+                    let _ = reader.lock().unwrap().start_kill();
+                }
+                crate::output::cleanup();
+                std::process::exit(143);
+            });
+        }
+    }
+    Some(reader)
 }
 
 /// One synchronizable project asset and the cheap metadata fingerprint used by
