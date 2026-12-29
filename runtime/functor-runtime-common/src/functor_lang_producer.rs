@@ -2521,7 +2521,8 @@ impl FrameCtx<'_> {
         if std::mem::take(&mut self.reporter.invariant_exposed) {
             self.reporter.clear(INVARIANT_CHANNEL);
             self.check_invariant_of(Self::invariant_args_alone, EXPOSED);
-            if let Some(told) = self.reporter.invariant_told {
+            // The recorded model too, unless input has changed it since.
+            if let Some(told) = self.reporter.invariant_told.filter(|_| self.next.is_empty()) {
                 self.reporter.invariant_told_at.insert(self.recorder.shown_frame(), told);
             }
         }
@@ -2554,11 +2555,15 @@ impl FrameCtx<'_> {
         if delta_dropped {
             self.reporter.invariant_restored(self.recorder.shown_frame());
         }
+        let now = self.failing_alone();
+        if replayed {
+            self.forget_replaced_reports(now);
+        }
         // Worse than reported, or than before the edit unless that is still to
         // report: passing < raising < failing.
         let told = self.reporter.invariant_told;
         let was_exposed = std::mem::take(&mut self.reporter.invariant_exposed);
-        let exposes = self.failing_alone() > if was_exposed { told } else { failing.max(told) };
+        let exposes = now > if was_exposed { told } else { failing.max(told) };
         if exposes || was_exposed {
             self.reporter.invariant_edited = exposes;
         }
@@ -2567,9 +2572,31 @@ impl FrameCtx<'_> {
             return;
         }
         // Otherwise a step's failure stays held: a changed model isn't judged alone.
-        let broken = told == Some(true);
-        if delta_dropped || branched || replayed || exposes || was_exposed || broken {
+        let settled = told == Some(true) && now != failing;
+        if delta_dropped || branched || replayed || exposes || was_exposed || settled {
             self.resync_invariant();
+        }
+    }
+
+    /// A replay gave recorded frames other models, whose failures nothing has
+    /// reported. The live one, failing before and after (`now`), is the same
+    /// failure.
+    fn forget_replaced_reports(&mut self, now: Option<bool>) {
+        let shown = self.recorder.shown_frame();
+        for (frame, old) in self.recorder.take_replaced() {
+            let state = frame + 1;
+            let live = state == shown && self.next.is_empty();
+            if !live && !self.reporter.invariant_told_at.contains_key(&state) {
+                continue;
+            }
+            let Some((new, ..)) = self.recorder.recorded_frame(frame) else { continue };
+            if failure_caption::changed_fields(&old, new, "").is_empty() {
+                continue;
+            }
+            self.reporter.invariant_told_at.remove(&state);
+            if live && now.is_none() {
+                self.reporter.invariant_told = None;
+            }
         }
     }
 
