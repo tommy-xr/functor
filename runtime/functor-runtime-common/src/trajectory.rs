@@ -207,6 +207,7 @@ fn collect_sample_leaves<'a>(
         | SceneObject::Opacity(_, children)
         | SceneObject::Cells(_, children)
         | SceneObject::CastShadows(_, children)
+        | SceneObject::Daylight(_, children)
         | SceneObject::Facing(children) => {
             let count = children.len();
             for (i, child) in children.iter().enumerate() {
@@ -1099,6 +1100,7 @@ fn scale_presence(scene: &mut Scene3D, presence: f32) {
         SceneObject::Group(items)
         | SceneObject::Cells(_, items)
         | SceneObject::CastShadows(_, items)
+        | SceneObject::Daylight(_, items)
         | SceneObject::Facing(items) => {
             for item in items {
                 scale_presence(item, presence);
@@ -2230,6 +2232,7 @@ mod tests {
             | SceneObject::Opacity(_, items)
             | SceneObject::Cells(_, items)
             | SceneObject::CastShadows(_, items)
+            | SceneObject::Daylight(_, items)
             | SceneObject::Facing(items) => {
                 for item in items {
                     material_alphas(item, out);

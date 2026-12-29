@@ -303,6 +303,7 @@ fn paint_scene(scene: Scene3D, tint: [f32; 3], glow: f32) -> Scene3D {
         SceneObject::Opacity(alpha, items) => SceneObject::Opacity(alpha, map(items)),
         SceneObject::Cells(node, items) => SceneObject::Cells(node, map(items)),
         SceneObject::CastShadows(casts, items) => SceneObject::CastShadows(casts, map(items)),
+        SceneObject::Daylight(amount, items) => SceneObject::Daylight(amount, map(items)),
         SceneObject::Resident(items) => SceneObject::Resident(map(items)),
         SceneObject::Facing(items) => SceneObject::Facing(map(items)),
         SceneObject::Instanced {
@@ -522,6 +523,8 @@ pub(crate) fn recognize(template: &Scene3D) -> Option<RecognizedTemplate<'_>> {
                 [only] => walk(only, local * node.xform, material, Some(*casts)),
                 _ => None,
             },
+            // The hardware draw takes the node's own amount, not its template's.
+            SceneObject::Daylight(..) => None,
             // A `Material` node's own xform is ignored by the renderer, so it
             // does not compose here either.
             SceneObject::Material(description, items) => {
@@ -603,6 +606,16 @@ pub(crate) fn template_summary(template: &Scene3D) -> String {
             SceneObject::Resident(_) => out.push_str("resident"),
             SceneObject::CastShadows(_, items) => {
                 out.push_str("castShadows[");
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        out.push(' ');
+                    }
+                    describe(item, depth + 1, out);
+                }
+                out.push(']');
+            }
+            SceneObject::Daylight(_, items) => {
+                out.push_str("daylight[");
                 for (index, item) in items.iter().enumerate() {
                     if index > 0 {
                         out.push(' ');

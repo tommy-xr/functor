@@ -182,6 +182,7 @@ fn draws_only_itself(obj: &SceneObject) -> bool {
         | Opacity(_, children)
         | Cells(_, children)
         | CastShadows(_, children)
+        | Daylight(_, children)
         | Resident(children)
         | Facing(children) => all(children),
         Instanced { template, .. } => draws_only_itself(&template.obj),

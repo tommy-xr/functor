@@ -228,6 +228,9 @@ pub struct RenderContext<'a> {
     /// In a `shadow_casters` pass, inside a `Scene.castShadows(false, …)`
     /// subtree with no nearer `true`. A `Cell` like `opacity`.
     pub shadow_off: std::cell::Cell<bool>,
+    /// The nearest enclosing `Scene.daylight` amount, 1 outside any. A `Cell`
+    /// like `opacity`.
+    pub daylight: std::cell::Cell<f32>,
     /// The blend pass in flight (`Scene.multiply` / `Scene.additive` /
     /// `Scene.reflection` materials), or `None` in every other pass, where
     /// blend materials draw nothing.

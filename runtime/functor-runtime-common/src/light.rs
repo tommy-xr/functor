@@ -310,6 +310,8 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
         uniform int lightBaked[MAX_LIGHTS];      // 1 = Light.baked
         // Set by lightmapped draws, whose lightmap already holds baked lights.
         uniform int skipBakedLights;
+        // `Scene.daylight`: scales the ambient and directional lights.
+        uniform float daylight;
 
         // Camera world position, for the Blinn-Phong specular view direction.
         uniform highp vec3 viewPos;
@@ -366,7 +368,7 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
                 }
                 int t = lightType[i];
                 if (t == 0) {
-                    diffuseLight += lightColor[i]; // ambient: never shadowed
+                    diffuseLight += lightColor[i] * daylight; // ambient: never shadowed
                     continue;
                 }
 
@@ -375,6 +377,7 @@ const LIGHTING_GLSL_TEMPLATE: &str = r#"
                 float atten = 1.0;
                 if (t == 1) {
                     l = -normalize(lightDirection[i]);
+                    atten = daylight;
                 } else {
                     // Point (t == 2) or spot (t == 3): both attenuate by distance.
                     highp vec3 toLight = lightPosition[i] - worldPos;
@@ -447,7 +450,7 @@ pub fn lighting_glsl() -> String {
 /// (the `FogUniforms` pattern). Every material whose fragment shader includes
 /// [`lighting_glsl`] looks these up in `initialize` and uploads via
 /// [`LightingUniforms::set`] each draw (or `set_pass` once per pass plus
-/// `bind_shadow_map` each draw).
+/// [`set_draw`](LightingUniforms::set_draw) each draw).
 pub struct LightingUniforms {
     num_lights_loc: UniformLocation,
     light_type_loc: UniformLocation,
@@ -457,6 +460,7 @@ pub struct LightingUniforms {
     light_range_loc: UniformLocation,
     light_cone_cos_loc: UniformLocation,
     light_baked_loc: UniformLocation,
+    daylight_loc: UniformLocation,
     view_pos_loc: UniformLocation,
     shadow_map_loc: UniformLocation,
     light_space_matrix_loc: UniformLocation,
@@ -475,6 +479,7 @@ impl LightingUniforms {
             light_range_loc: shader.get_uniform_location(gl, "lightRange"),
             light_cone_cos_loc: shader.get_uniform_location(gl, "lightConeCos"),
             light_baked_loc: shader.get_uniform_location(gl, "lightBaked"),
+            daylight_loc: shader.get_uniform_location(gl, "daylight"),
             view_pos_loc: shader.get_uniform_location(gl, "viewPos"),
             shadow_map_loc: shader.get_uniform_location(gl, "shadowMap"),
             light_space_matrix_loc: shader.get_uniform_location(gl, "lightSpaceMatrix"),
@@ -489,10 +494,11 @@ impl LightingUniforms {
     /// active.
     pub fn set(&self, p: &ShaderProgram, ctx: &RenderContext, view_matrix: &Matrix4<f32>) {
         self.set_pass(p, ctx, view_matrix);
-        Self::bind_shadow_map(ctx);
+        self.set_draw(p, ctx);
     }
 
-    /// The pass-constant half of [`set`](Self::set): every uniform, no binding.
+    /// The pass-constant half of [`set`](Self::set): every uniform but the
+    /// subtree's `Scene.daylight`, no binding.
     pub fn set_pass(&self, p: &ShaderProgram, ctx: &RenderContext, view_matrix: &Matrix4<f32>) {
         let gl = ctx.gl;
         let lights = pack_lights(ctx.lights);
@@ -527,9 +533,11 @@ impl LightingUniforms {
         }
     }
 
-    /// Bind the shadow map to unit 1 — per draw, since other draws (terrain
-    /// detail maps) rebind that unit.
-    pub fn bind_shadow_map(ctx: &RenderContext) {
+    /// The per-draw half of [`set`](Self::set): the subtree's `Scene.daylight`,
+    /// and the shadow map on unit 1, which other draws (terrain detail maps)
+    /// rebind.
+    pub fn set_draw(&self, p: &ShaderProgram, ctx: &RenderContext) {
+        p.set_uniform_1f(ctx.gl, &self.daylight_loc, ctx.daylight.get());
         if let Some(shadow) = ctx.shadow {
             unsafe {
                 ctx.gl.active_texture(glow::TEXTURE0 + 1);

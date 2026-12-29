@@ -282,7 +282,7 @@ impl Material for LitMaterial {
                 p.set_uniform_1f(ctx.gl, &uniforms.world_tile_loc, self.world_tile);
                 p.set_uniform_1f(ctx.gl, &uniforms.glow_loc, self.glow.clamp(0.0, 1.0));
 
-                LightingUniforms::bind_shadow_map(ctx);
+                uniforms.lighting.set_draw(p, ctx);
                 // Per draw: a translucent subtree switches the alpha mode.
                 uniforms.output.set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
                 crate::render::pin_white_vertex_color(ctx.gl, crate::render::VERTEX_COLOR_LOCATION);

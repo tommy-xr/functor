@@ -191,7 +191,7 @@ impl Material for StaticMaterial {
                 p.set_uniform_1i(ctx.gl, &uniforms.skip_baked_loc, lightmapped);
                 p.set_uniform_1f(ctx.gl, &uniforms.lightmap_scale_loc, scale);
                 p.set_uniform_vec3(ctx.gl, &uniforms.lightmap_floor_loc, &floor.into());
-                LightingUniforms::bind_shadow_map(ctx);
+                uniforms.lighting.set_draw(p, ctx);
                 uniforms.output.set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
             }
         }
