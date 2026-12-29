@@ -818,6 +818,13 @@ if (startsAlone) {
   });
 }
 
+// The video of an agent at work plays while it is in view.
+const video = get<HTMLVideoElement>("#agent-video");
+watch(video, "-25% 0px", (visible) => {
+  if (!visible) video.pause();
+  else if (!calm.matches) video.play().catch(() => {}); // the controls are there
+});
+
 // A menu link to a section of this page leaves the phone menu open over it: close it.
 for (const link of document.querySelectorAll<HTMLAnchorElement>('.site-nav a[href*="#"]')) {
   link.addEventListener("click", () => {

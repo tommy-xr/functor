@@ -576,6 +576,14 @@ const playerFrame = (page) => {
   check("Lop runs once it is near the screen", true);
   await page.waitForFunction(() => document.querySelector("#game iframe").style.display === "none", null, { timeout: 30000 });
   check("the first game stops drawing off screen", true);
+  const film = (playing) =>
+    page.waitForFunction((playing) => document.querySelector("#agent-video").paused !== playing, playing, { timeout: 10000 });
+  const still = await page.locator("#agent-video").evaluate((video) => video.paused);
+  await page.locator("#agent-video").scrollIntoViewIfNeeded();
+  await film(true);
+  await page.evaluate(() => scrollTo(0, 0));
+  await film(false);
+  check("the agent's video plays only in view", still);
   check("landing page has no errors", errors.length === 0, errors.join("; "));
   await page.close();
 
