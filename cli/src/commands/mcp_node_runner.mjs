@@ -372,19 +372,21 @@ async function run(code) {
   }
 }
 
-// `probe_node` (mcp.rs) refuses an old Node first; this catches one switched
-// to since. Keep the two minimums the same.
 const major = Number(process.versions.node.split(".")[0]);
 if (!Number.isInteger(major) || major < 20) {
   finish(
     {
       type: "fatal",
-      error: `run_game_code_unsafe requires Node.js 20 or newer; found ${process.version}`,
+      error: `run_game_code_unsafe requires Node.js 20 or newer; found ${process.version} (${process.execPath})`,
     },
     1,
   );
 } else {
-  write({ type: "ready", node_version: process.version });
+  write({
+    type: "ready",
+    node_version: process.version,
+    node_path: process.execPath,
+  });
 }
 
 const lines = readline.createInterface({

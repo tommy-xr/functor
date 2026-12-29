@@ -101,7 +101,7 @@ const OPERATION_TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
 /// Maximum time spent confirming termination of the direct Node child after
 /// code completes, throws, times out, or is cancelled.
 const NODE_CHILD_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long the Node preflight waits for `node` to print its version (a cold
+/// How long the Node preflight waits for `node` to start (a cold
 /// version-manager shim can take seconds).
 const NODE_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum time spent confirming termination of a runtime process owned by
@@ -490,6 +490,7 @@ impl CodeOutputBudget {
 enum NodeMessage {
     Ready {
         node_version: String,
+        node_path: String,
     },
     Call {
         id: u64,
@@ -2302,10 +2303,11 @@ MCP server before reconnecting or reusing that runtime URL.",
             Err(message) => return code_tool_error(message),
         };
         // Before the gate, so a slow Node doesn't hold up the session's others.
+        let started = Instant::now();
         let node = await_code_phase(
             &target,
             &context,
-            Instant::now() + timeout,
+            started + timeout,
             timeout,
             "the Node check",
             self.resolved_node(),
@@ -2314,6 +2316,9 @@ MCP server before reconnecting or reusing that runtime URL.",
             Ok(node) => node,
             Err(message) => return code_tool_error(message),
         };
+        // The code gets the time that left (whole ms: a known Node takes none).
+        let spent = Duration::from_millis(started.elapsed().as_millis() as u64);
+        let timeout = timeout.saturating_sub(spent);
         let _operation = match self.acquire_operation(&target, &context).await {
             Ok(operation) => operation,
             Err(message) => return code_tool_error(message),
@@ -3817,7 +3822,7 @@ still be alive; stop an owned session, or restart both an attached runtime and t
         W: AsyncWrite + Unpin,
     {
         match read_node_message(stdout).await? {
-            Some(NodeMessage::Ready { node_version }) => {
+            Some(NodeMessage::Ready { node_version, .. }) => {
                 output.node_version = node_version;
             }
             Some(NodeMessage::Fatal { error }) => return Err(error),
@@ -4733,49 +4738,28 @@ struct NodeRuntime {
     version: String,
 }
 
-/// Run `program` once, launched as submitted code is, for its real path and
-/// version; `Err` if it cannot run that code.
+/// Start the code runner in `program`, only for the path and version it reports
+/// (or the version it refuses).
 async fn probe_node(program: String, timeout: Duration) -> Result<NodeRuntime, String> {
-    let mut child = spawn_node(
-        &program,
-        "console.log(JSON.stringify([process.execPath, process.version]))",
-        std::process::Stdio::null(),
-    )?;
+    let mut child = spawn_node_child(&program)?;
     let stderr_tail = Arc::default();
     let mut stderr = drain_into(child.stderr.take().expect("piped"), Arc::clone(&stderr_tail), None);
-    // Its first line is the answer, as with submitted code: a wrapper may leave
-    // the pipe open, and a wrong executable may print without end.
     let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
-    let line = read_bounded_line(&mut stdout, LOG_TAIL_BYTES, "Node version");
-    let line = tokio::time::timeout(timeout, line).await;
-    drop(stdout);
-    let reported = match &line {
-        Ok(Ok(Some(line))) => serde_json::from_slice::<(String, String)>(line).ok(),
-        _ => None,
+    let why = match tokio::time::timeout(timeout, read_node_message(&mut stdout)).await {
+        Ok(Ok(Some(NodeMessage::Ready { node_version, node_path }))) => {
+            stderr.abort();
+            return Ok(NodeRuntime { command: program, path: node_path, version: node_version });
+        }
+        Ok(Ok(Some(NodeMessage::Fatal { error }))) => format!("cannot be used: {error}"),
+        Err(_) => format!("did not start within {timeout:?}"),
+        Ok(_) => {
+            // Its last words.
+            let _ = tokio::time::timeout(Duration::from_millis(500), &mut stderr).await;
+            format!("did not start as Node.js 20 or newer: {}", tail(&stderr_tail).trim())
+        }
     };
-    if reported.is_none() && line.is_ok() {
-        // Its last words, for the error.
-        let _ = tokio::time::timeout(Duration::from_millis(500), &mut stderr).await;
-    }
     stderr.abort();
-    let Some((path, version)) = reported else {
-        let why = match line {
-            Err(_) => format!("did not report its version within {timeout:?}"),
-            Ok(_) => "did not answer as Node.js".to_string(),
-        };
-        return Err(format!(
-            "{program:?} {why}. {NODE_FIX}\nstderr: {}",
-            tail(&stderr_tail).trim(),
-        ));
-    };
-    let major = version.trim_start_matches('v').split('.').next();
-    if !major.and_then(|major| major.parse().ok()).is_some_and(|major: u32| major >= 20) {
-        return Err(format!(
-            "run_game_code_unsafe requires Node.js 20 or newer, but {program:?} is {version} ({path}). \
-{NODE_FIX}"
-        ));
-    }
-    Ok(NodeRuntime { command: program, path, version })
+    Err(format!("Node.js executable {program:?} {why}\n{NODE_FIX}"))
 }
 
 const NODE_FIX: &str = "Install Node.js 20 or newer, or set FUNCTOR_NODE to its executable and \
@@ -4797,23 +4781,14 @@ fn node_launch_error(program: impl AsRef<Path>, error: &io::Error) -> String {
 }
 
 fn spawn_node_child(program: impl AsRef<Path>) -> Result<Child, String> {
-    spawn_node(program, NODE_RUNNER_SOURCE, std::process::Stdio::piped())
-}
-
-/// `program` evaluating the ES module `source`, without this server's secrets.
-fn spawn_node(
-    program: impl AsRef<Path>,
-    source: &str,
-    stdin: std::process::Stdio,
-) -> Result<Child, String> {
     let program = program.as_ref();
     Command::new(program)
         .env_remove(super::mcp_http::TOKEN_ENV)
         .env_remove(super::mcp_app::APP_TOKEN_ENV)
         .arg("--input-type=module")
         .arg("--eval")
-        .arg(source)
-        .stdin(stdin)
+        .arg(NODE_RUNNER_SOURCE)
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)

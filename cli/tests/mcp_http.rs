@@ -464,14 +464,21 @@ fn functor_node_is_probed_once_and_runs_the_code() {
 #[cfg(unix)]
 #[test]
 fn an_unusable_node_is_named_and_spares_the_other_tools() {
-    let old = FakeNode::new(r#"echo '["/opt/old/bin/node","v18.19.1"]'"#);
+    // The real Node, made to believe it is 18.
+    let real = real_node();
+    let old = FakeNode::new(&format!(
+        r#"exec {} --import 'data:text/javascript,
+for (const [key, value] of [["version", "v18.19.1"], ["versions", {{ node: "18.19.1" }}]])
+  Object.defineProperty(process, key, {{ value }});' "$@""#,
+        real[0]
+    ));
     let other = FakeNode::new("echo 'not node' >&2; exit 3");
     let endless = FakeNode::new("exec yes");
     let runtime = fake_debug_runtime();
     for (node, says) in [
-        (old.path(), vec!["v18.19.1", "/opt/old/bin/node", "Node.js 20 or newer"]),
-        (other.path(), vec!["did not answer as Node.js", "not node"]),
-        (endless.path(), vec!["did not answer as Node.js"]),
+        (old.path(), vec!["v18.19.1", real[0].as_str().unwrap(), "Node.js 20 or newer"]),
+        (other.path(), vec!["did not start as Node.js 20", "not node"]),
+        (endless.path(), vec!["did not start as Node.js 20"]),
         ("/nowhere/node".to_string(), vec!["was not found", "Node.js 20 or newer"]),
         (std::env::temp_dir().to_str().unwrap().to_string(), vec!["could not start"]),
     ] {
@@ -488,17 +495,25 @@ fn an_unusable_node_is_named_and_spares_the_other_tools() {
 }
 
 /// A failure is not remembered: Node installed later works without a restart.
+/// `timeout_ms` covers the check that finds it and the code together.
 #[cfg(unix)]
 #[test]
-fn a_node_installed_later_is_found() {
-    let fake = FakeNode::new(r#"echo '["/opt/node","v20.0.0"]'"#);
+fn a_node_installed_later_is_found_within_the_calls_timeout() {
+    let fake = FakeNode::new(&format!("sleep 1\nexec {} \"$@\"", real_node()[0]));
     let (script, away) = (fake.0.path().join("node"), fake.0.path().join("away"));
     std::fs::rename(&script, &away).unwrap();
-    let server = HttpServer::start_env(&[], &[("FUNCTOR_NODE", &fake.path())]);
+    let runtime = fake_debug_runtime();
+    let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
     let mut mcp = HttpMcp::connect(&server.url);
     assert!(call_error(&mut mcp, "node_runtime", json!({})).contains("was not found"));
     std::fs::rename(&away, &script).unwrap();
-    assert_eq!(node_runtime(&mut mcp)["version"], "v20.0.0");
+    // A second for the check, then another to launch the code's own Node.
+    let mut code = json!({"session": "s1", "code": "async () => 1", "timeout_ms": 1900});
+    let error = call_error(&mut mcp, "run_game_code_unsafe", code.clone());
+    assert!(error.contains("wall-clock timeout"), "{error}");
+    code["timeout_ms"] = json!(30_000);
+    let ran: Value = serde_json::from_str(&mcp.call("run_game_code_unsafe", code)).unwrap();
+    assert_eq!(ran["return_value"], 1, "{ran}");
 }
 
 /// A wrapper may leave a process behind holding its output open.
@@ -530,8 +545,19 @@ fn a_hanging_node_does_not_hold_up_the_server() {
     assert_eq!(fake.runs(), "run\n");
     assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
 
+    // The same session's other calls go ahead of a code call waiting on Node.
+    let url = server.url.clone();
+    let waiting = std::thread::spawn(move || {
+        let code = json!({"session": "s1", "code": "async () => 1"});
+        call_error(&mut HttpMcp::connect(&url), "run_game_code_unsafe", code)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    mcp.request("tools/call", json!({"name": "pause", "arguments": {"session": "s1"}}));
+    assert!(!waiting.is_finished(), "pause waited for the Node check");
+
     let error = call_error(&mut mcp, "node_runtime", json!({}));
-    assert!(error.contains("did not report its version within 10s"), "{error}");
+    assert_eq!(waiting.join().unwrap(), error);
+    assert!(error.contains("did not start within 10s"), "{error}");
     assert!(error.contains(&fake.path()) && error.contains("set FUNCTOR_NODE"), "{error}");
     assert_eq!(fake.runs(), "run\n", "it waited for the startup probe, not its own");
 
