@@ -2162,32 +2162,47 @@ if this position is deliberately untyped"
     }
 
     /// `xs |> List.length == 2.0` pipes into the whole comparison, since every
-    /// operator binds tighter than `|>`. An operator never answers a function,
-    /// so that is always a mistake: where the operator's left side is a
-    /// function still wanting an argument, report the missing parentheses,
-    /// check the other operands, and answer `true`.
-    fn pipe_into_operator(&mut self, callee: &Expr, args: &[Expr], span: Span) -> bool {
+    /// operator binds tighter than `|>`. Called once `callee` is inferred: if
+    /// its leftmost operand is a function, report the missing parentheses in
+    /// place of the operator's complaint about that function, and answer
+    /// `true`. `reported` is where `callee`'s own diagnostics start.
+    fn pipe_into_operator(
+        &mut self,
+        callee: &Expr,
+        args: &[Expr],
+        span: Span,
+        reported: usize,
+    ) -> bool {
         // Only a pipe puts an argument before its callee in the source.
         if !args.first().is_some_and(|arg| arg.span.start < callee.span.start) {
             return false;
         }
         let mut operator = None;
-        let mut operands = args.iter().collect::<Vec<_>>();
         let mut stage = callee;
         loop {
-            let (symbol, lhs, rhs) = match &stage.kind {
-                ExprKind::Binary { op, lhs, rhs } => (op.symbol(), lhs, rhs),
-                ExprKind::Logical { op, lhs, rhs } => (op.symbol(), lhs, rhs),
+            let (symbol, lhs) = match &stage.kind {
+                ExprKind::Binary { op, lhs, .. } => (op.symbol(), lhs),
+                ExprKind::Logical { op, lhs, .. } => (op.symbol(), lhs),
                 _ => break,
             };
-            operator = Some(symbol);
-            operands.push(rhs);
+            operator = Some((symbol, stage.span));
             stage = lhs;
         }
-        let Some(symbol) = operator else { return false };
-        let (head, given) = match &stage.kind {
-            ExprKind::Call { callee, args } => (&**callee, args.len()),
-            _ => (stage, 0),
+        let Some((symbol, operator_span)) = operator else { return false };
+        // An under-applied engine function is `Unknown`, but a noted partial.
+        let is_function = self.partials.contains_key(&stage.id.raw())
+            || matches!(self.expr_types.get(&stage.id.raw()), Some(Type::Fn(..)));
+        if !is_function {
+            return false;
+        }
+        let misread = |at: Span| at == stage.span || at == operator_span;
+        let mut own = self.diags.split_off(reported);
+        own.retain(|diag| !misread(diag.span));
+        self.diags.append(&mut own);
+        self.pending_ops.retain(|op| !misread(op.lhs_span));
+        let (head, applied) = match &stage.kind {
+            ExprKind::Call { callee, .. } => (&**callee, "(…)"),
+            _ => (stage, ""),
         };
         let name = match &head.kind {
             ExprKind::Global(_)
@@ -2195,30 +2210,15 @@ if this position is deliberately untyped"
             | ExprKind::External(_)
             | ExprKind::Ctor { .. } => callee_label(head),
             ExprKind::FieldAccess { field, .. } => format!("….{field}"),
-            _ => return false,
+            _ => "…".to_string(),
         };
-        let head_ty = self.infer(head);
-        let wants_argument = match self.zonk(&head_ty) {
-            Type::Fn(params, ret) => {
-                given < params.len()
-                    || matches!(*ret, Type::Fn(..) | Type::Var(_) | Type::Unknown)
-            }
-            ty => matches!(ty, Type::Var(_) | Type::Unknown),
-        };
-        if !wants_argument {
-            return false;
-        }
-        let stage = if given > 0 { format!("{name}(…)") } else { name };
         self.diag(
             span,
             format!(
-                "`|>` pipes into the whole `{stage} {symbol} …` — put parentheses around the \
-pipeline: `(… |> {stage}) {symbol} …`"
+                "`|>` pipes into the whole `{name}{applied} {symbol} …` — put parentheses \
+around the pipeline: `(… |> {name}{applied}) {symbol} …`"
             ),
         );
-        for operand in operands {
-            self.infer(operand);
-        }
         true
     }
 
@@ -2791,10 +2791,14 @@ pipeline: `(… |> {stage}) {symbol} …`"
                 result
             }
             ExprKind::Call { callee, args } => {
-                if self.pipe_into_operator(callee, args, expr.span) {
+                let reported = self.diags.len();
+                let callee_ty = self.infer(callee);
+                if self.pipe_into_operator(callee, args, expr.span, reported) {
+                    for arg in args {
+                        self.infer(arg);
+                    }
                     return Type::Unknown;
                 }
-                let callee_ty = self.infer(callee);
                 // Constructors apply FULLY: `Rect(1.0)` on a two-field ctor is
                 // an arity error here, not a partial (the interpreter refuses
                 // it too, for calls that reach it through a gradual seam).
@@ -2867,6 +2871,7 @@ pipeline: `(… |> {stage}) {symbol} …`"
 the rest, or wrap the call in a lambda to supply them later",
                                         self.under_applied(&info)
                                     );
+                                    self.partials.insert(expr.id.raw(), info);
                                     self.diag(expr.span, message);
                                     return Type::Unknown;
                                 }

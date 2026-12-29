@@ -334,6 +334,20 @@ fn color_arithmetic_checks_and_stays_branded() {
     }
 }
 
+/// An engine function piped into an operator is under-applied there, which is
+/// not the mistake: the one error names the parentheses. `*` waits for `k`.
+#[test]
+fn piping_an_engine_function_into_an_operator_names_the_parentheses() {
+    for src in [
+        "let far = (v, w) => v |> Vec3.dot(w) > 0.5",
+        "let far = (v, k) => v |> Vec3.length * k",
+    ] {
+        let diags = check(src);
+        assert_eq!(diags.len(), 1, "{src}: {diags:?}");
+        assert!(diags[0].contains("put parentheses around the pipeline"), "{diags:?}");
+    }
+}
+
 // ------------------------------------------------------ unit-suffix literals
 
 /// The prelude's own `unit` declarations resolve under the engine bundle: a
