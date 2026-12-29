@@ -226,10 +226,22 @@ fn op_name(op: BoolOp) -> &'static str {
     }
 }
 
-/// Reduce a closed mesh's triangle count, moving no surface more than
-/// `tolerance` mm and keeping it closed (Manifold's topology-safe collapse).
+/// Reduce a closed mesh's triangle count, keeping it closed (Manifold's
+/// topology-safe collapse). `tolerance` (mm) is a target: surfaces move by
+/// about that at most, up to twice it where they curve both ways, plus [`SNAP`].
 pub fn simplify(mesh: &Mesh, tolerance: f64) -> Result<Mesh, String> {
     from_manifold(&to_manifold(mesh)?.simplify(tolerance))
+}
+
+/// A solid's mesh, simplified; a group becomes its pieces' union. Kept whole
+/// if simplifying would leave corners too close to export.
+pub(crate) fn simplified(solid: &Solid, tolerance: f64) -> Result<Mesh, String> {
+    let full = evaluate(solid)?;
+    let lean = simplify(&full, tolerance)?;
+    Ok(match lean.shared_positions() {
+        0 => lean,
+        _ => full,
+    })
 }
 
 pub(crate) fn node(solid: &Solid, xform: Matrix4<f64>) -> Result<CsgNode, String> {

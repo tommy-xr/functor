@@ -119,6 +119,13 @@ pub enum Solid {
         grow: f64,
         result: MeshCache,
     },
+    /// `child` with fewer triangles, its surface moved by about `tolerance`
+    /// mm at most (its own frame). Build with [`Solid::simplified`].
+    Simplify {
+        child: Arc<Solid>,
+        tolerance: f64,
+        result: MeshCache,
+    },
     /// `child` with everything on the side `plane`'s normal points away
     /// from removed. Evaluated like a boolean. Build with [`Solid::trim`].
     Trim {
@@ -270,6 +277,15 @@ got {diameter}, {pitch}, {length}, {offset}"
     /// back. Features thinner than 2 × `radius` vanish.
     pub fn rounded(self: Arc<Self>, radius: f64) -> Solid {
         self.morph(radius, radius)
+    }
+
+    /// The same shape in fewer triangles: see [`simplify`].
+    pub fn simplified(self: Arc<Self>, tolerance: f64) -> Solid {
+        Solid::Simplify {
+            child: self,
+            tolerance,
+            result: MeshCache::default(),
+        }
     }
 
     fn morph(self: Arc<Self>, shrink: f64, grow: f64) -> Solid {
@@ -508,6 +524,17 @@ got {diameter}, {pitch}, {length}, {offset}"
                     .clone()?;
                 out.append(&mesh, xform);
             }
+            Solid::Simplify {
+                child,
+                tolerance,
+                result,
+            } => {
+                let mesh = result
+                    .0
+                    .get_or_init(|| csg::simplified(child, *tolerance).map(Arc::new))
+                    .clone()?;
+                out.append(&mesh, xform);
+            }
         }
         Ok(())
     }
@@ -541,6 +568,76 @@ mod tests {
 
     fn arc(solid: Solid) -> Arc<Solid> {
         Arc::new(solid)
+    }
+
+    /// How far apart two surfaces get, sampled at corners and face centres.
+    fn gap(a: &Mesh, b: &Mesh) -> f64 {
+        let corners = |m: &Mesh, tri: &[u32; 3]| tri.map(|i| m.vertices[i as usize]);
+        let one_way = |from: &Mesh, to: &Mesh| {
+            let centres = from.triangles.iter().map(|tri| {
+                let [a, b, c] = corners(from, tri);
+                std::array::from_fn(|k| (a[k] + b[k] + c[k]) / 3.0)
+            });
+            let nearest = |p: [f64; 3]| {
+                let to_tri = |tri| {
+                    let [a, b, c] = corners(to, tri);
+                    remesh::dist2_tri(p, a, b, c)
+                };
+                to.triangles.iter().map(to_tri).fold(f64::MAX, f64::min)
+            };
+            let points = from.vertices.iter().copied().chain(centres);
+            points.map(nearest).fold(0.0, f64::max).sqrt()
+        };
+        one_way(a, b).max(one_way(b, a))
+    }
+
+    /// The surface moves by about the tolerance; twice it is the limit where
+    /// a surface curves both ways.
+    #[test]
+    fn simplified_stays_near_the_surface() {
+        let washer = Sketch::circle(3.0).subtract(&Sketch::circle(1.8));
+        let edge = EdgeShape::Round(0.5);
+        let ball = arc(Solid::Sphere { radius: 3.0 });
+        let block = arc(Solid::Box {
+            size: [5.0, 5.0, 2.0],
+        });
+        let above = arc(ball.clone().translate([0.0, 0.0, 3.0]));
+        // A plate whose top waves 0.15 mm up and down.
+        let mut wave = vec![[0.0, 0.0], [10.0, 0.0]];
+        wave.extend((0..=40).rev().map(|i| {
+            let x = f64::from(i) * 0.25;
+            [x, 2.0 + 0.15 * (x * 3.2).sin()]
+        }));
+        let sharp = EdgeShape::Sharp;
+        let parts = [
+            arc(Solid::extrude_with(washer.into(), 1.2, edge, edge).unwrap()),
+            arc(Solid::boolean(BoolOp::Subtract, vec![block, above])),
+            arc(Solid::extrude_with(Sketch::polygon(wave).into(), 2.0, sharp, sharp).unwrap()),
+            ball,
+        ];
+        for part in parts {
+            let full = part.mesh().unwrap();
+            for (tolerance, limit) in [(0.1, 0.1), (0.2, 0.4)] {
+                let lean = arc(part.clone().simplified(tolerance)).mesh().unwrap();
+                assert!(lean.triangles.len() * 2 < full.triangles.len());
+                let gap = gap(&full, &lean);
+                assert!(gap <= limit, "{tolerance}: moved {gap}");
+            }
+        }
+    }
+
+    /// The tolerance is in the solid's own frame, so scaling it up afterwards
+    /// changes no triangle count.
+    #[test]
+    fn simplified_has_fewer_triangles_and_stays_closed() {
+        let ball = arc(Solid::Sphere { radius: 10.0 });
+        let full = ball.mesh().unwrap();
+        let lean = arc(ball.simplified(0.1));
+        let mesh = lean.mesh().unwrap();
+        assert!(mesh.triangles.len() * 2 < full.triangles.len());
+        assert_eq!(mesh.non_manifold_edges(), 0);
+        let big = arc(lean.transform(Matrix4::from_scale(5.0)));
+        assert_eq!(big.mesh().unwrap().triangles.len(), mesh.triangles.len());
     }
 
     #[test]
