@@ -5027,8 +5027,13 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         let _mic = microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _ = microphone::drain_commands();
         let (got_tx, got_rx) = std::sync::mpsc::channel();
+        // The server answers only once told to: an answer already in by the
+        // release frame's `host.frame` would go to the game there, leaving
+        // the wait below nothing to see.
+        let (answer_tx, answer_rx) = std::sync::mpsc::channel::<()>();
         let port = crate::net::http_client::tests::serve_once(move |head, body| {
             got_tx.send((head.to_string(), body.to_vec())).unwrap();
+            let _ = answer_rx.recv();
             b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nheard".to_vec()
         });
         let url = format!("http://127.0.0.1:{port}/clip");
@@ -5067,6 +5072,7 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         assert_eq!(u32::from_le_bytes(body[24..28].try_into().unwrap()), microphone::SAMPLE_RATE);
         // The fake source's one second, 16-bit mono.
         assert_eq!(body.len(), 44 + 2 * microphone::SAMPLE_RATE as usize);
+        answer_tx.send(()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let answer = loop {
             host.frame();
