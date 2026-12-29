@@ -42,6 +42,8 @@ pub struct Visitor {
     session: u64,
     /// What the game was last told.
     told: Option<Visit>,
+    /// The headset linked again: its game may be a new load that never heard.
+    unsure: bool,
     /// The tasks that ran while it did: an older one's spot may be gone.
     ran: BTreeSet<u64>,
 }
@@ -64,15 +66,16 @@ pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
         return;
     }
     state.visitor.session = *id;
-    // A headset whose app restarted, until the game is loaded on it again: that
-    // game is told afresh.
+    // A headset just linked, or whose app restarted: the game is told again once
+    // it is known to be on it.
     let headset = headset_game(state).and_then(|id| state.devices.list.iter().find(|d| d.id == id));
     if headset.is_some_and(|d| matches!(d.state, DeviceState::Connected { project: None, .. })) {
-        state.visitor.told = None;
+        state.visitor.unsure = true;
         return;
     }
     let visit = visit(state);
-    if visit != state.visitor.told {
+    let unsure = std::mem::take(&mut state.visitor.unsure) && state.visitor.told.is_some();
+    if visit != state.visitor.told || unsure {
         commands.push(Command::Call {
             id: *id,
             debug_url: debug_url.clone(),
@@ -397,17 +400,24 @@ mod tests {
         (game.placement, game.headset) = (Placement::Headset, Some("q3".into()));
         s.tasks.clear();
         add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)])]);
-        let mut runs = |project: Option<&str>| {
+        let runs = |s: &mut AppState, project: Option<&str>| {
             let d = s.devices.list.iter_mut().find(|d| d.id == "q3").unwrap();
             let DeviceState::Connected { project: p, .. } = &mut d.state else { panic!() };
             *p = project.map(String::from);
             s.session = session.clone();
-            told(&mut s)
+            told(s)
         };
-        assert_eq!(runs(None), [], "the game is not on it yet");
-        assert_eq!(runs(Some("a")), [Some((1.0, "curious"))]);
-        assert_eq!(runs(Some("a")), []);
-        assert_eq!(runs(None), [], "it restarted");
-        assert_eq!(runs(Some("a")), [Some((1.0, "curious"))]);
+        assert_eq!(runs(&mut s, None), [], "the game is not on it yet");
+        assert_eq!(runs(&mut s, Some("a")), [Some((1.0, "curious"))]);
+        assert_eq!(runs(&mut s, Some("a")), []);
+        assert_eq!(runs(&mut s, None), [], "it restarted");
+        assert_eq!(runs(&mut s, Some("a")), [Some((1.0, "curious"))]);
+        // Kept while the link came back to a game that ran on.
+        assert_eq!(runs(&mut s, None), []);
+        s.tasks[0].status = TaskStatus::Kept;
+        s.tasks[0].run = None;
+        s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+        assert_eq!(runs(&mut s, Some("a")), [None], "it leaves");
+        assert_eq!(runs(&mut s, Some("a")), []);
     }
 }
