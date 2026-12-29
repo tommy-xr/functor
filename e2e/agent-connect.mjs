@@ -83,12 +83,18 @@ const shot = (page, name) =>
   SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png`, clip: { x: 0, y: 0, width: 1280, height: 620 } });
 
 const { page, line, pair } = await openTab("granted", "&cursor=visible");
+/** What the tag over the game says, or null. */
+const tag = () => page.evaluate(() => document.querySelector(".agent-tag")?.innerText.replace(/\s+/g, " ").trim() ?? null);
+/** The lines marked as the agent's. */
+const marked = () => page.$$eval("#editor .written", (lines) => lines.map((line) => line.textContent));
 const guide = await page.evaluate((url) => fetch(url).then((r) => r.text()), line.match(/https:\S+/)[0]);
 check(guide.includes("functor connect <code>"), "the page its line names tells an agent what to do", guide.slice(0, 80));
 check(await says(page, "waiting"), "with no command running, the page waits");
 await shot(page, "agent-waiting");
+check((await tag()) === null, "and nothing is over the game");
 let { child, url } = await connect(pair);
 check(await says(page, "open"), "it connects once the command runs");
+check((await tag()) === "Your agent Connected", "the game says so too", String(await tag()));
 
 const ask = async (method, path, body) => {
   const answer = await fetch(url + path, { method, body: typeof body === "object" ? JSON.stringify(body) : body });
@@ -113,6 +119,14 @@ const pink = GAME.replace("0.1, 0.8, 0.9", "0.9, 0.1, 0.6");
 const cyan = await picture();
 const changed = await ask("POST", "/files/game.fun", pink);
 check(changed.status === 200 && changed.text === "ok", "a good change is ok", changed.text);
+const [mark, ...more] = await marked();
+check(mark?.includes("let color") && !more.length, "the line it changed is marked, alone", JSON.stringify([mark, ...more]));
+check((await tag()) === "Your agent Changed game.fun", "and the game says what it did", String(await tag()));
+const under = await page.evaluate(() => {
+  const { left, bottom } = document.querySelector(".agent-tag").getBoundingClientRect();
+  return document.elementFromPoint(left + 9, bottom - 9)?.id;
+});
+check(under === "player", "a click on that goes to the game", String(under));
 check((await state()).model.steps === steps, "and the paused game keeps its state");
 const after = await picture();
 check(after.subarray(1, 4).toString() === "PNG" && !after.equals(cyan), "a paused game's picture shows it");
@@ -308,12 +322,16 @@ await page.keyboard.type("// mine\n");
 const clash = await ask("POST", "/files/game.fun", GAME);
 check(clash.status === 409 && (await editor()).startsWith("// mine"), "a write over what the visitor typed since is refused", clash.text);
 const theirs = (await ask("GET", "/files/game.fun")).text;
-await ask("POST", "/files/game.fun", `// agent\n${theirs}`);
-check((await editor()).startsWith("// agent\n// mine"), "read again, it goes through");
+const both = `// agent\n${theirs.replace("jumps: 0.0", "jumps: 5.0").replace("  | _ => m\n", "")}`;
+await ask("POST", "/files/game.fun", both);
+check((await editor()) === both && both.startsWith("// agent\n// mine"), "read again, it goes through");
+const places = (await marked()).map((line) => line.trim().slice(0, 9));
+check(places.join() === "// agent,let init:,let mouse", "each place it changed is marked, and where it cut", places.join());
 await shot(page, "agent-connected");
 await page.click(".cm-content");
 await page.keyboard.press("ControlOrMeta+z");
 check((await editor()) === theirs, "and one undo takes it out");
+check(!(await marked()).length, "and its marks", JSON.stringify(await marked()));
 
 // The same address in an agent's MCP tools.
 const mcp = new Rpc(start(["mcp", "--no-unsafe-code", "--attach", url]));
@@ -346,7 +364,7 @@ await hold();
 writing = ask("POST", "/files/game.fun", pink);
 await held();
 await page.click(".agent-buttons button:nth-child(2)");
-check(await says(page, "waiting"), "a new line lets go of the old one");
+check((await says(page, "waiting")) && (await tag()) === null, "a new line lets go of the old one");
 check(!(await page.textContent(".agent-line")).includes(pair), "and has a new code");
 await release();
 check((await writing).status === 503 && (await ask("GET", "/state")).status === 503, "the old agent is told so");

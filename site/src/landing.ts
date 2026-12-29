@@ -1,10 +1,11 @@
 // The landing page: the live game with a conversation about it over its code,
 // the loop in stills, and Lop.
 
-import { Compartment, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
-import { Decoration, EditorView } from "@codemirror/view";
+import { Compartment, EditorState, Transaction } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { delayWhile, mountGame } from "./live-game.js";
 import type { LiveGame } from "./live-game.js";
+import { setWritten, written } from "./written-lines.js";
 import { createMiniEditor } from "./mini-editor.js";
 import type { ProjectFile } from "./protocol.js";
 import { encodeShare } from "./share-link.js";
@@ -136,29 +137,6 @@ const place = () => {
 
 // ---- the code
 
-/** Marks what Lop wrote; `null` clears it. */
-const setWritten = StateEffect.define<{ from: number; to: number } | null>();
-const written = StateField.define({
-  create: () => Decoration.none,
-  update(marks, transaction) {
-    let next = marks.map(transaction.changes);
-    for (const effect of transaction.effects) {
-      if (!effect.is(setWritten)) continue;
-      const { doc } = transaction.state;
-      const range = effect.value;
-      const lines = [];
-      if (range) {
-        const last = doc.lineAt(range.to).number;
-        for (let n = doc.lineAt(range.from).number; n <= last; n++)
-          lines.push(Decoration.line({ class: "written" }).range(doc.line(n).from));
-      }
-      next = Decoration.set(lines);
-    }
-    return next;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
-
 const status = get("#status");
 const oops = get("#oops");
 const reset = get<HTMLButtonElement>("#reset");
@@ -280,7 +258,7 @@ const write = async (request: PreparedRequest): Promise<{ problem: string; befor
   splice(from + same, from + text.length, "", began);
   for (let end = same; end < to.length; end += 2) {
     splice(from + end, from + end, to.slice(end, end + 2), began);
-    editor.dispatch({ effects: setWritten.of({ from, to: from + Math.min(end + 2, to.length) }) });
+    editor.dispatch({ effects: setWritten.of([{ from, to: from + Math.min(end + 2, to.length) }]) });
     if (where === "code") aim(caret(from + end));
     await beat(65);
   }
@@ -293,7 +271,7 @@ const write = async (request: PreparedRequest): Promise<{ problem: string; befor
   }
   return { problem, before: text };
 };
-const clearWritten = () => editor.dispatch({ effects: setWritten.of(null) });
+const clearWritten = () => editor.dispatch({ effects: setWritten.of([]) });
 
 /** Scroll the code only if the request's change won't fit in view at `from`. */
 const showLine = (from: number, { to }: PreparedRequest) => {
