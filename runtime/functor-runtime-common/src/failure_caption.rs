@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use functor_lang::Value;
 
-use crate::functor_lang_producer::bounded_display;
+use crate::functor_lang_producer::{bounded_display, EXPOSED};
 use crate::link_overlay::{Shape, CYAN, PINK, WHITE};
 use crate::overlay_font::{self, Style};
 
@@ -53,6 +53,8 @@ pub fn layout(heading: &str, message: &str, details: &FailureDetails, width: u32
         }
         None => {
             let message = message.strip_prefix("[functor-lang] ").unwrap_or(message);
+            // `changed` says it, on a line of its own.
+            let message = message.strip_suffix(EXPOSED).unwrap_or(message);
             add(message, WHITE, Style::REGULAR, 2);
         }
     }

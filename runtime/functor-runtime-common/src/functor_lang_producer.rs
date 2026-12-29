@@ -25,7 +25,7 @@
 //! differently); live input still funnels through [`FrameCtx::absorb`], so the
 //! frame body begins at the scrub-commit and never absorbs live input itself.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) use functor_lang::value::bounded_display;
 use functor_lang::{line_col, project::SourceMap, RunError, Session, Span, Value};
@@ -1061,7 +1061,7 @@ impl SpanSource {
 const INVARIANT_CHANNEL: &str = "invariant";
 
 /// Ends the report of a failure no step or input caused.
-const EXPOSED: &str = " (exposed by an edit, not a step)";
+pub(crate) const EXPOSED: &str = " (exposed by an edit, not a step)";
 
 /// How much of a violating model the report prints.
 const INVARIANT_MODEL_CHARS: usize = 400;
@@ -1101,13 +1101,17 @@ pub struct Reporter {
     /// While [`INVARIANT_CHANNEL`] is held: whether by a broken model
     /// (`false`), not an erroring or non-bool hook.
     invariant_held_broken: bool,
-    /// An edit made the live model fail, at this frame: the step that leaves
-    /// it reports that ([`FrameCtx::report_exposed`]).
-    invariant_exposed: Option<u64>,
-    /// The worst verdict reloads found on the live model since it was last
-    /// checked, [`FrameCtx::failing_alone`]'s: a failure already reported, or
-    /// that a later edit undid.
-    invariant_worst: Option<bool>,
+    /// The program was edited since the last step: a model that fails
+    /// unreported does so by that edit.
+    invariant_edited: bool,
+    /// Such a failure holds [`INVARIANT_CHANNEL`], for the next step to report
+    /// ([`FrameCtx::report_exposed`]).
+    invariant_exposed: bool,
+    /// The live model's failure already reported, whatever the rule is now:
+    /// [`FrameCtx::failing_alone`] then.
+    invariant_told: Option<bool>,
+    /// The same for the recorded models that have one, by state frame.
+    invariant_told_at: BTreeMap<u64, bool>,
 }
 
 /// An observed `invariant` failure: its report, and whether the model failed
@@ -1133,8 +1137,10 @@ impl Reporter {
             invariant_unrecorded: false,
             invariant_failures: 0,
             invariant_held_broken: false,
-            invariant_exposed: None,
-            invariant_worst: None,
+            invariant_edited: false,
+            invariant_exposed: false,
+            invariant_told: None,
+            invariant_told_at: BTreeMap::new(),
         }
     }
 
@@ -1189,8 +1195,10 @@ impl Reporter {
         self.invariant_pending = None;
         self.invariant = None;
         self.invariant_unrecorded = false;
-        self.invariant_exposed = None;
-        self.invariant_worst = None;
+        self.invariant_edited = false;
+        self.invariant_exposed = false;
+        self.invariant_told = None;
+        self.invariant_told_at.clear();
     }
 
     /// A hot reload kept the model. A still-broken one is the same failure
@@ -1228,6 +1236,13 @@ impl Reporter {
     /// `/state` numbers it, and count it.
     pub fn settle_invariant(&mut self, frame: u64) {
         self.settle_invariant_as(frame, true);
+        if let Some(told) = self.invariant_told {
+            self.invariant_told_at.insert(frame, told);
+            // No more than the frames a seek can reach.
+            if self.invariant_told_at.len() > crate::timetravel::DEFAULT_HISTORY_FRAMES {
+                self.invariant_told_at.pop_first();
+            }
+        }
     }
 
     fn settle_invariant_as(&mut self, frame: u64, recorded: bool) {
@@ -1270,6 +1285,12 @@ impl Reporter {
         if self.invariant.as_ref().is_some_and(|(v, _)| v.frame > newest) {
             self.invariant = None;
         }
+        self.invariant_told_at.split_off(&(newest + 1));
+    }
+
+    /// The model recorded as state frame `frame` is live again.
+    fn invariant_restored(&mut self, frame: u64) {
+        self.invariant_told = self.invariant_told_at.get(&frame).copied();
     }
 
     /// The latest settled `invariant` failure.
@@ -1764,6 +1785,7 @@ impl FrameCtx<'_> {
             self.reporter.discard_invariant();
             self.reporter.show_frame(self.recorder.shown_frame());
             self.reporter.invariant_branched(self.recorder.shown_frame());
+            self.reporter.invariant_restored(self.recorder.shown_frame());
             self.resync_invariant();
             self.deferred_queries.clear();
             self.pending_events.clear();
@@ -1798,6 +1820,7 @@ impl FrameCtx<'_> {
             self.deferred_queries.clear();
             self.reporter.discard_invariant();
             self.reporter.show_frame(self.recorder.shown_frame());
+            self.reporter.invariant_restored(self.recorder.shown_frame());
             self.resync_invariant();
         }
         result
@@ -2457,8 +2480,10 @@ impl FrameCtx<'_> {
         if self.suppress_outbound {
             return;
         }
-        self.reporter.invariant_worst = None;
-        self.reporter.hold_invariant(self.failing_alone());
+        let now = self.failing_alone();
+        self.reporter.invariant_exposed =
+            self.reporter.invariant_edited && now > self.reporter.invariant_told;
+        self.reporter.hold_invariant(now);
     }
 
     /// The live model alone as `invariant`'s arguments (`before` too): input or
@@ -2485,11 +2510,11 @@ impl FrameCtx<'_> {
         }
     }
 
-    /// A step begins: if it leaves the frame an edit made fail, report that as
-    /// the edit's, for this step to settle.
+    /// A step begins: report a failure an edit exposed on the model it starts
+    /// from as the edit's, for this step to settle.
     fn report_exposed(&mut self) {
-        let exposed = self.reporter.invariant_exposed.take();
-        if exposed == Some(self.recorder.shown_frame()) {
+        self.reporter.invariant_edited = false;
+        if std::mem::take(&mut self.reporter.invariant_exposed) {
             self.reporter.clear(INVARIANT_CHANNEL);
             self.check_invariant_of(Self::invariant_args_alone, EXPOSED);
         }
@@ -2519,22 +2544,24 @@ impl FrameCtx<'_> {
             self.reporter.invariant = None;
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
-        // What an earlier edit exposed at this frame is still to report.
-        let shown = self.recorder.shown_frame();
-        let unreported = self.reporter.invariant_exposed.take() == Some(shown);
-        if !unreported {
-            self.reporter.invariant_worst = self.reporter.invariant_worst.max(failing);
+        if delta_dropped {
+            self.reporter.invariant_restored(self.recorder.shown_frame());
+        }
+        let was_exposed = std::mem::take(&mut self.reporter.invariant_exposed);
+        // A model the old rule failed unreported, though no edit exposed it, had
+        // passed as a step: such a rule can't judge a model alone.
+        if was_exposed || failing <= self.reporter.invariant_told {
+            self.reporter.invariant_edited = true;
         }
         self.reporter.invariant_reloaded(has_invariant);
         if self.reporter.invariant_pending() {
             return;
         }
-        // Worse than before: passing < raising < failing.
-        let now = self.failing_alone();
-        let exposed = now > self.reporter.invariant_worst;
-        self.reporter.invariant_exposed = exposed.then_some(shown);
-        if delta_dropped || branched || replayed || exposed || unreported {
-            self.reporter.hold_invariant(now);
+        // Worse than reported: passing < raising < failing.
+        let exposes =
+            self.reporter.invariant_edited && self.failing_alone() > self.reporter.invariant_told;
+        if delta_dropped || branched || replayed || exposes || was_exposed {
+            self.resync_invariant();
         }
     }
 
@@ -2561,11 +2588,10 @@ impl FrameCtx<'_> {
             return;
         }
         // Input repaired what an edit exposed: what fails now is its own.
-        if self.reporter.invariant_exposed.is_some() && self.failing_alone().is_none() {
-            self.reporter.invariant_exposed = None;
+        if self.reporter.invariant_exposed && self.failing_alone().is_none() {
+            self.reporter.invariant_exposed = false;
             self.reporter.clear(INVARIANT_CHANNEL);
         }
-        self.reporter.invariant_worst = None;
         self.check_invariant_of(Self::invariant_args, "");
     }
 
@@ -2575,12 +2601,14 @@ impl FrameCtx<'_> {
         let result = self.session.call(names.invariant, args(self), &mut FunctorHost);
         if matches!(result, Ok(Value::Bool(true))) {
             self.reporter.clear(INVARIANT_CHANNEL);
+            self.reporter.invariant_told = None;
             return;
         }
         // Still failing since it was reported: nothing to render.
         if self.reporter.reporting(INVARIANT_CHANNEL) {
             return;
         }
+        self.reporter.invariant_told = self.failing_alone();
         let args = args(self);
         let model = &*self.model;
         let reporter = &mut *self.reporter;
@@ -3877,9 +3905,8 @@ pub fn failure_details(
 ) -> FailureDetails {
     let condition = reporter.invariant_condition.clone();
     if reporter.invariant().is_some_and(|v| v.message.ends_with(EXPOSED)) {
-        // Without a condition the caption shows the report, which says it.
-        let said = condition.iter().map(|_| EXPOSED.trim_matches([' ', '(', ')']).to_string());
-        return FailureDetails { changed: said.collect(), condition };
+        let said = EXPOSED.trim_matches([' ', '(', ')']).to_string();
+        return FailureDetails { condition, changed: vec![said] };
     }
     let before = frame.checked_sub(1).and_then(|frame| recorder.step_base(frame));
     let changed = match (before, recorder.recorded_frame(frame).map(|(model, ..)| model)) {

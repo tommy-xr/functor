@@ -101,8 +101,8 @@ name (contract in the `functor-lang` skill; reference: `examples/hello/game.fun`
   run also writes a GIF of the steps up to it (`failure_recorder.rs`; path in `.gif`). Resuming
   continues; it pauses again only after the invariant held in between. A hot reload keeps it while
   the new program still has `invariant` and the report was a failing model (an erroring or deleted
-  hook is forgotten), and an edit the live model fails is reported as the edit's by the next step
-  from that frame; a project load clears it; a branch or rewind before its
+  hook is forgotten), and an edit the live model fails is reported as the edit's by the next step;
+  a project load clears it; a branch or rewind before its
   frame drops and re-arms it (a rewind out of the pause leaves `paused_by: invariant` with no `/state.invariant`)
 - `pointingAt = (model) => Option.t<string>` — OPTIONAL; what the user points at, by the game's
   name for it (`"panel:tasks"`). Evaluated on demand, never per frame: in the same sim call as the
