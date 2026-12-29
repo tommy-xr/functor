@@ -2060,6 +2060,8 @@ type LogReader = std::sync::Arc<std::sync::Mutex<tokio::process::Child>>;
 /// like `run native`'s console. `-T 1` starts at now (no history replay).
 fn spawn_logcat(serial: &str) -> Option<LogReader> {
     use tokio::io::AsyncBufReadExt;
+    #[cfg(unix)]
+    let terminated = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
     let mut cmd = tokio::process::Command::new("adb");
     cmd.args([
         "-s", serial, "logcat", "-T", "1", "-v", "brief", "-s", "functor",
@@ -2090,19 +2092,16 @@ fn spawn_logcat(serial: &str) -> Option<LogReader> {
     // SIGTERM ends a process without dropping anything. In its own task: a
     // push blocks the run's.
     #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
+    if let Ok(mut terminated) = terminated {
         let reader = std::sync::Arc::downgrade(&reader);
-        if let Ok(mut terminated) = signal(SignalKind::terminate()) {
-            tokio::spawn(async move {
-                terminated.recv().await;
-                if let Some(reader) = reader.upgrade() {
-                    let _ = reader.lock().unwrap().start_kill();
-                }
-                crate::output::cleanup();
-                std::process::exit(143);
-            });
-        }
+        tokio::spawn(async move {
+            terminated.recv().await;
+            // None: the run has ended, and is stopping it.
+            let Some(reader) = reader.upgrade() else { return };
+            let _ = reader.lock().unwrap().start_kill();
+            crate::output::cleanup();
+            std::process::exit(143);
+        });
     }
     Some(reader)
 }
