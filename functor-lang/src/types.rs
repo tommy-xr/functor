@@ -1574,46 +1574,6 @@ struct PendingOp {
     node_span: Span,
 }
 
-/// `xs |> List.length == 2.0` pipes into the whole comparison, since every
-/// operator binds tighter than `|>`. An operator never answers a function, so
-/// that is always a mistake; this is the error naming the missing parentheses.
-/// `None` for any other call, or with no function name to point at.
-fn pipe_into_operator(callee: &Expr, args: &[Expr]) -> Option<String> {
-    // Only a pipe puts an argument before its callee in the source.
-    if args.first()?.span.start >= callee.span.start {
-        return None;
-    }
-    let mut symbol = None;
-    let mut leaf = callee;
-    loop {
-        leaf = match &leaf.kind {
-            ExprKind::Binary { op, lhs, .. } => {
-                symbol = Some(op.symbol());
-                lhs
-            }
-            ExprKind::Logical { op, lhs, .. } => {
-                symbol = Some(op.symbol());
-                lhs
-            }
-            _ => break,
-        };
-    }
-    let symbol = symbol?;
-    let (head, applied) = match &leaf.kind {
-        ExprKind::Call { callee, .. } => (&**callee, "(…)"),
-        _ => (leaf, ""),
-    };
-    let named = matches!(
-        head.kind,
-        ExprKind::Global(_) | ExprKind::Local { .. } | ExprKind::External(_) | ExprKind::Ctor { .. }
-    );
-    let stage = named.then(|| format!("{}{applied}", callee_label(head)))?;
-    Some(format!(
-        "`|>` pipes into the whole `{stage} {symbol} …` — put parentheses around the \
-pipeline: `(… |> {stage}) {symbol} …`"
-    ))
-}
-
 /// An under-applied call's provenance: enough to say `` `shift` is applied to
 /// 1 of 2 arguments here — missing `dy: Float` `` when that partial later
 /// flows into a position wanting a concrete non-function value. The
@@ -2201,6 +2161,67 @@ if this position is deliberately untyped"
         }
     }
 
+    /// `xs |> List.length == 2.0` pipes into the whole comparison, since every
+    /// operator binds tighter than `|>`. An operator never answers a function,
+    /// so that is always a mistake: where the operator's left side is a
+    /// function still wanting an argument, report the missing parentheses,
+    /// check the other operands, and answer `true`.
+    fn pipe_into_operator(&mut self, callee: &Expr, args: &[Expr], span: Span) -> bool {
+        // Only a pipe puts an argument before its callee in the source.
+        if !args.first().is_some_and(|arg| arg.span.start < callee.span.start) {
+            return false;
+        }
+        let mut operator = None;
+        let mut operands = args.iter().collect::<Vec<_>>();
+        let mut stage = callee;
+        loop {
+            let (symbol, lhs, rhs) = match &stage.kind {
+                ExprKind::Binary { op, lhs, rhs } => (op.symbol(), lhs, rhs),
+                ExprKind::Logical { op, lhs, rhs } => (op.symbol(), lhs, rhs),
+                _ => break,
+            };
+            operator = Some(symbol);
+            operands.push(rhs);
+            stage = lhs;
+        }
+        let Some(symbol) = operator else { return false };
+        let (head, given) = match &stage.kind {
+            ExprKind::Call { callee, args } => (&**callee, args.len()),
+            _ => (stage, 0),
+        };
+        let name = match &head.kind {
+            ExprKind::Global(_)
+            | ExprKind::Local { .. }
+            | ExprKind::External(_)
+            | ExprKind::Ctor { .. } => callee_label(head),
+            ExprKind::FieldAccess { field, .. } => format!("….{field}"),
+            _ => return false,
+        };
+        let head_ty = self.infer(head);
+        let wants_argument = match self.zonk(&head_ty) {
+            Type::Fn(params, ret) => {
+                given < params.len()
+                    || matches!(*ret, Type::Fn(..) | Type::Var(_) | Type::Unknown)
+            }
+            ty => matches!(ty, Type::Var(_) | Type::Unknown),
+        };
+        if !wants_argument {
+            return false;
+        }
+        let stage = if given > 0 { format!("{name}(…)") } else { name };
+        self.diag(
+            span,
+            format!(
+                "`|>` pipes into the whole `{stage} {symbol} …` — put parentheses around the \
+pipeline: `(… |> {stage}) {symbol} …`"
+            ),
+        );
+        for operand in operands {
+            self.infer(operand);
+        }
+        true
+    }
+
     /// Over-application: a call supplied more args than the callee's `params`.
     /// The first `arity` args are already checked against the params; here the
     /// surplus args (from index `arity` on) are applied to `ret`, which must
@@ -2770,12 +2791,7 @@ if this position is deliberately untyped"
                 result
             }
             ExprKind::Call { callee, args } => {
-                // Its own operands would only add errors about the misreading.
-                if let Some(message) = pipe_into_operator(callee, args) {
-                    self.diag(expr.span, message);
-                    for arg in args {
-                        self.infer(arg);
-                    }
+                if self.pipe_into_operator(callee, args, expr.span) {
                     return Type::Unknown;
                 }
                 let callee_ty = self.infer(callee);

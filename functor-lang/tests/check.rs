@@ -511,7 +511,7 @@ fn error_return_annotation_mismatch() {
 /// whole comparison. One error, naming the missing parentheses.
 #[test]
 fn error_piping_into_an_operator_names_the_parentheses() {
-    let xs = "let xs = [1.0, 2.0]\n";
+    let xs = "let r = { f: List.length }\nlet xs = [1.0, 2.0]\n";
     for (expr, stage, op) in [
         ("xs |> List.length == 2.0", "List.length", "=="),
         ("xs |> List.length != 2.0", "List.length", "!="),
@@ -520,6 +520,7 @@ fn error_piping_into_an_operator_names_the_parentheses() {
         ("xs |> List.length + 1.0 < 4.0", "List.length", "+"),
         ("xs |> List.map((x) => x) == xs", "List.map(…)", "=="),
         ("xs |> List.map((x) => x) |> List.length == 2.0", "List.length", "=="),
+        ("xs |> r.f == 2.0", "….f", "=="),
     ] {
         let (message, line, col) = single_diag(&format!("{xs}expect {expr}"));
         assert_eq!(
@@ -530,8 +531,8 @@ the pipeline: `(… |> {stage}) {op} …`"
             ),
             "{expr}"
         );
-        let start = "expect ".len() + expr.rfind(stage.trim_end_matches("(…)")).unwrap() + 1;
-        assert_eq!((line, col), (2, start), "{expr}");
+        let start = "expect ".len() + expr.rfind("|> ").unwrap() + 4;
+        assert_eq!((line, col), (3, start), "{expr}");
     }
     // The suggested spelling checks clean, and so does a pipe on the right.
     assert_clean(&format!(
@@ -539,11 +540,28 @@ the pipeline: `(… |> {stage}) {op} …`"
     ));
 }
 
-/// Nothing to parenthesize: no piped function, or an ordinary call.
+/// The other operands, and the rest of the file, are still checked.
 #[test]
-fn calling_an_operator_result_without_a_piped_name_keeps_its_error() {
+fn piping_into_an_operator_keeps_other_errors() {
+    let diags = check_src(
+        "let a = [1.0] |> List.length == (false + 1.0)\n\
+         let b: string = 1.0",
+    );
+    let messages: Vec<&str> = diags.iter().map(|d| d.0.as_str()).collect();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(messages.iter().any(|m| m.contains("put parentheses around the pipeline")));
+    assert!(messages.contains(&"`+` needs float operands, got bool"), "{messages:?}");
+    assert!(messages.contains(&"`b`: expected string, got float"), "{messages:?}");
+}
+
+/// Parentheses would not help: the stage takes no argument, or nothing is
+/// piped.
+#[test]
+fn calling_an_operator_result_without_a_piped_function_keeps_its_error() {
     for src in [
         "let a = 1.0 |> 2.0 + 3.0",
+        "let n = 2.0\nlet a = 1.0 |> n + 3.0",
+        "let f = (x: float): float => x\nlet a = 1.0 |> f(2.0) + 3.0",
         "let n = 2.0\nlet a = (n + 3.0)(1.0)",
     ] {
         let (message, _, _) = single_diag(src);
