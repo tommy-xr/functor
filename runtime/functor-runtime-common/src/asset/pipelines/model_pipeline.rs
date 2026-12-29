@@ -329,6 +329,7 @@ fn process_node(
                 base_color_texture: texture,
                 texture: None,
                 unlit: false,
+                layer: None,
                 transform,
                 part: part.clone(),
             };

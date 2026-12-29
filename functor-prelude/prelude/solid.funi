@@ -117,6 +117,23 @@ let offset : (float, t) => t
 /// let knob = Solid.cylinder(10.0, 8.0) |> Solid.round(1.5)
 /// ```
 let round : (float, t) => t
+/// The same solid in fewer triangles: curves get coarser facets and details
+/// under `tolerance` mm go. `tolerance` is a target: surfaces move by about
+/// that at most (up to twice it where they curve both ways), so keep it well
+/// under the thinnest wall. For a part a game draws many of, or far away: 0.1
+/// on a 40 mm part drops more than half, and under 0.01 changes little. A
+/// group becomes the `union` of its pieces. Like a boolean, evaluated once at
+/// its own scale; simplify last, after booleans and rounding. Corners first snap
+/// to a 1/65536 mm grid whatever the tolerance, so anything thinner than that
+/// is lost. If simplifying would then leave corners too close to export, the
+/// snapped part keeps all its triangles. A coat drawn just over a part should
+/// be the simplified part scaled up: two solids simplified apart can poke
+/// through each other.
+///
+/// ```
+/// let far = Solid.sphere(10.0) |> Solid.simplify(0.1)
+/// ```
+let simplify : (float, t) => t
 
 /// A plane: the points `p` where `Vec3.dot(normal, p) == offset`, in mm.
 /// Normal and offset scale together: `{ normal: Vec3.make(0.0, 0.0, 2.0),

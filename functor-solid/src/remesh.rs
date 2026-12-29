@@ -256,7 +256,7 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// Squared distance from `p` to triangle `abc` (Ericson, Real-Time Collision
 /// Detection §5.1.5).
-fn dist2_tri(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+pub(crate) fn dist2_tri(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
     let (d1, d2) = (dot(ab, ap), dot(ac, ap));
     let at = |q: [f64; 3]| dot(sub(p, q), sub(p, q));

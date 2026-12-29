@@ -17161,6 +17161,39 @@ so the shrink must be under 5.00 mm",
         }
     }
 
+    /// `Solid.simplify` keeps a part's shape within the tolerance, closed, and
+    /// can be cut again; a bad tolerance is an error.
+    #[test]
+    fn simplify_keeps_the_shape() {
+        let prelude = "let near = (a: float, b: float) => Math.abs(a / b - 1.0) < 0.03\n\
+             let ball = Solid.sphere(10.0)\n\
+             let lean = ball |> Solid.simplify(0.1)\n\
+             let box = Solid.box(10.0, 10.0, 10.0)\n\
+             let near2 = box |> Solid.translate(Vec3.make(5.0, 0.0, 0.0))\n";
+        for check in [
+            "near(Solid.volume(lean), Solid.volume(ball))",
+            "Math.abs(Vec3.x(Solid.bounds(lean).max) - 10.0) <= 0.1",
+            "Solid.check(lean).ok",
+            "Solid.check(lean |> Solid.subtract(box)).ok",
+            // A flat-sided part has nothing to lose.
+            "Solid.volume(box |> Solid.simplify(0.1)) == 1000.0",
+            // Overlapping pieces count once.
+            "Math.abs(Solid.volume(Solid.group([box, near2]) |> Solid.simplify(0.1)) - 1500.0) < 0.001",
+        ] {
+            let src = format!("{prelude}let main = {check}\n");
+            assert!(
+                matches!(eval_with_prelude(&src), Ok(Value::Bool(true))),
+                "{check}: {:?}",
+                eval_with_prelude(&src).map(|v| v.to_string())
+            );
+        }
+        for bad in ["0.0", "-1.0"] {
+            let src = format!("{prelude}let main = Solid.volume(ball |> Solid.simplify({bad}))\n");
+            let err = eval_with_prelude(&src).err().expect("should fail");
+            assert!(err.contains("Solid.simplify tolerance must be positive"), "{err}");
+        }
+    }
+
     /// `Solid.check` reports what `functor export` refuses, meshing failures
     /// included, instead of erroring.
     #[test]
@@ -17951,7 +17984,7 @@ mean(0.0, Anim.rotate(\"lower\", 0deg, 0deg, 90deg, Anim.rest())), mean(1.0, Ani
             eval_with_prelude(&format!("{src}let main = arm\n")).err().expect("should fail")
         };
         assert_eq!(error("Some(\"upper\")", "Some(\"uper\")"), "Model.rig: joint \"lower\": no joint named \"uper\" comes before it");
-        assert!(error("Scene.lit(Color.rgb(1.0, 0.0, 0.0))", "Scene.additive(Color.rgb(1.0, 0.0, 0.0))").contains("joint \"upper\": Scene.multiply, Scene.additive"));
+        assert!(error("Scene.lit(Color.rgb(1.0, 0.0, 0.0))", "Scene.opacity(0.5)").contains("joint \"upper\": Scene.opacity"));
     }
 
     /// A unit quad of two triangles, one group each: the first textured by

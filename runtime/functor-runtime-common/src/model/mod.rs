@@ -28,6 +28,9 @@ pub struct ModelMesh {
     /// Drawn fullbright, ignoring the lights. Skinned models only.
     pub unlit: bool,
 
+    /// Drawn in the additive blend pass instead. Skinned models only.
+    pub layer: Option<GroupLayer>,
+
     pub mesh: IndexedMesh<VertexPositionTextureSkinned>,
 
     pub transform: Matrix4<f32>,

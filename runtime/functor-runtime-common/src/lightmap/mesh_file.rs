@@ -109,6 +109,7 @@ pub fn read_mesh(bytes: &[u8]) -> Result<ModelSource, String> {
             texture: None,
             unlit: g[2] != 0,
             emissive: 0.0,
+            layer: None,
         })
         .collect();
     if at != bytes.len() {
@@ -159,6 +160,7 @@ mod tests {
                     texture: None,
                     unlit: false,
                     emissive: 0.0,
+                    layer: None,
                 },
                 GroupSource {
                     first: 1,
@@ -166,6 +168,7 @@ mod tests {
                     texture: None,
                     unlit: true,
                     emissive: 0.0,
+                    layer: None,
                 },
             ],
             lightmap: None,
