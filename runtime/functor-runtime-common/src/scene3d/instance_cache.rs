@@ -296,6 +296,26 @@ mod tests {
     }
 
     #[test]
+    fn a_list_not_drawn_for_a_while_is_still_there() {
+        let mut cache = InstanceBufferCache::default();
+        let mut next = 0;
+        let trees = list(&[1.0, 2.0]);
+        for frame in 1..=10 {
+            cache.begin_frame(frame);
+            draw(&mut cache, &trees, &mut next);
+        }
+        for frame in 11..=20 {
+            cache.begin_frame(frame);
+        }
+        assert_eq!(draw(&mut cache, &trees, &mut next), (1, false));
+        // Drawn in 11 frames now: gone after as many without.
+        for frame in 21..=32 {
+            cache.begin_frame(frame);
+        }
+        assert_eq!(draw(&mut cache, &trees, &mut next).1, true);
+    }
+
+    #[test]
     fn the_extent_covers_scale_and_a_non_unit_rotation() {
         let mut far = InstanceData::at([5.0, 0.0, -1.0]);
         far.scale = [1.0, -3.0, 1.0];

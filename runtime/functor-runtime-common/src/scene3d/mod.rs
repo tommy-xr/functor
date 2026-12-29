@@ -269,8 +269,9 @@ enum PreloadHandle {
 /// renderer's `DETAIL_TEXTURE_UNIT0` (unit 0 is the height texture).
 const TERRAIN_DETAIL_UNIT0: u32 = 1;
 
-/// Which decoded terrain sources to keep (`Used::keep`): not every
-/// level/hot-reload heightmap for the process lifetime.
+/// Which decoded terrain sources to keep (`Used::keep`): as long as their
+/// height textures, which a new decode replaces, but not every level/hot-reload
+/// heightmap for the process lifetime.
 #[derive(Default)]
 struct TerrainDecodeResidency {
     epoch: u64,

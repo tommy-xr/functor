@@ -100,6 +100,7 @@ fn file_texture_mips(harness: &mut Harness) {
             texture: Some(file.clone()),
             unlit: true,
             emissive: 0.0,
+            layer: None,
         }],
         ..self::room(&file, &file)
     });
@@ -158,6 +159,7 @@ fn lightmapped(
             texture: Some(base),
             unlit: false,
             emissive: 0.0,
+            layer: None,
         }],
         lightmap: Some(LightmapSource {
             texture: lightmap,
@@ -383,6 +385,7 @@ fn room(red: &TextureDescription, green: &TextureDescription) -> ModelSource {
                 texture: Some(red.clone()),
                 unlit: false,
                 emissive: 0.0,
+                layer: None,
             },
             GroupSource {
                 first: 2,
@@ -390,6 +393,7 @@ fn room(red: &TextureDescription, green: &TextureDescription) -> ModelSource {
                 texture: Some(green.clone()),
                 unlit: true,
                 emissive: 0.0,
+                layer: None,
             },
         ],
         lightmap: None,

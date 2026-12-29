@@ -137,7 +137,9 @@ fn main() {
                 let now = gpu_counters().live();
                 live.push((now.vaos, now.buffers, now.textures));
             }
-            assert!(live.iter().all(|counts| *counts == live[0]), "{kind}/{path}: GPU objects grew: {live:?}");
+            // Fewer, where what the case before drew goes meanwhile.
+            let grew = |a: &(_, _, _), b: &(_, _, _)| b.0 > a.0 || b.1 > a.1 || b.2 > a.2;
+            assert!(!live.windows(2).any(|w| grew(&w[0], &w[1])), "{kind}/{path}: GPU objects grew: {live:?}");
             println!("test {kind}_{path}_url_versions_hold_flat_gpu_objects ... ok {:?}", live[0]);
         }
     }

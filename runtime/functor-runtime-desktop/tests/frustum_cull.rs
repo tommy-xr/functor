@@ -43,6 +43,7 @@ fn main() {
     let mut harness = Harness::new();
     behind_the_camera_culls_and_turning_back_uploads_nothing(&mut harness);
     a_static_model_behind_the_camera_culls_and_keeps_its_textures(&mut harness);
+    what_is_left_out_stays_as_long_as_it_was_in(&mut harness);
     a_static_part_is_bounded_by_its_own_triangles(&mut harness);
     a_ring_culls_most_and_matches_culling_off(&mut harness);
     stereo_culls_per_eye(&mut harness);
@@ -87,7 +88,8 @@ fn behind_the_camera_culls_and_turning_back_uploads_nothing(h: &mut Harness) {
     let live = gpu_counters().live();
     gpu_counters().take_window();
 
-    for _ in 0..10 {
+    // More than the few they have been in use for: only marking keeps them.
+    for _ in 0..40 {
         let pixels = h.render(&away, &[0], true);
         assert!(blank(&pixels[0]), "something drew behind the camera");
         assert_eq!(
@@ -130,17 +132,20 @@ fn a_static_model_behind_the_camera_culls_and_keeps_its_textures(h: &mut Harness
         scene,
         false,
     );
-    // A few frames first, so the previous test's resources are released.
-    for _ in 0..3 {
-        h.render(&toward, &[0], true);
+    // Without the previous test's resources, for longer than it used them.
+    let nothing = frame(toward.camera.clone(), group(vec![]), false);
+    for _ in 0..100 {
+        h.render(&nothing, &[0], true);
     }
+    h.render(&toward, &[0], true);
     let before = h.render(&toward, &[0], true);
     let one = |culled| CullCounts { tested: 1, culled };
     assert_eq!(gpu_counters().frame_cull(), one(0));
     assert!(!blank(&before[0]), "the static model drew nothing");
     let live = gpu_counters().live();
     gpu_counters().take_window();
-    for _ in 0..10 {
+    // More than the few they have been in use for: only marking keeps them.
+    for _ in 0..40 {
         let pixels = h.render(&away, &[0], true);
         assert!(blank(&pixels[0]), "the static model drew behind the camera");
         assert_eq!(gpu_counters().frame_cull(), one(1));
@@ -155,6 +160,38 @@ fn a_static_model_behind_the_camera_culls_and_keeps_its_textures(h: &mut Harness
     );
     assert!(after == before, "turning back changed the image");
     println!("test a_static_model_behind_the_camera_culls_and_keeps_its_textures ... ok");
+}
+
+/// Left out of the frame altogether, not culled in it.
+fn what_is_left_out_stays_as_long_as_it_was_in(h: &mut Harness) {
+    let camera = Camera::look_at([0.0, 1.0, -6.0], [0.0, 1.0, 6.0], UP, fov());
+    let row = (0..4).map(|i| InstanceData::at([i as f32 - 1.5, 3.0, 6.0])).collect::<Vec<_>>();
+    let shown = frame(
+        camera.clone(),
+        group(vec![
+            static_model(quad(6.0).to_vec(), vec![[0, 1, 2], [0, 2, 3]]),
+            Scene3D::instanced(lit(scaled(Scene3D::sphere(), 0.3)), row),
+        ]),
+        false,
+    );
+    let nothing = frame(camera, group(vec![]), false);
+    for _ in 0..20 {
+        h.render(&shown, &[0], true);
+    }
+    let live = gpu_counters().live();
+    gpu_counters().take_window();
+    for _ in 0..19 {
+        h.render(&nothing, &[0], true);
+    }
+    h.render(&shown, &[0], true);
+    assert_eq!(gpu_counters().take_window().bytes_uploaded, 0, "re-uploaded");
+    for _ in 0..30 {
+        h.render(&nothing, &[0], true);
+    }
+    assert!(gpu_counters().live().textures < live.textures, "never released");
+    h.render(&shown, &[0], true);
+    assert!(gpu_counters().take_window().bytes_uploaded > 0);
+    println!("test what_is_left_out_stays_as_long_as_it_was_in ... ok");
 }
 
 fn a_static_part_is_bounded_by_its_own_triangles(h: &mut Harness) {
@@ -354,6 +391,7 @@ fn static_model(positions: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Scene3D {
             texture: Some(pixels(ColorSpace::Srgb, [200, 80, 40])),
             unlit: false,
             emissive: 0.0,
+            layer: None,
         }],
         triangles,
         // Layered, so its residency (keyed by the base) is covered too.
