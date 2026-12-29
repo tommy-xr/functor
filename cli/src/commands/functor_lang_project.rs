@@ -1136,9 +1136,12 @@ machine's mounts, which `run vr` sends to the headset",
                         .to_string(),
                 });
             }
-            return self
-                .run_vr(working_directory, refresh_rate, limits, device)
-                .await;
+            // SIGTERM ends a process without dropping anything: end the run
+            // first, which stops its adb.
+            return tokio::select! {
+                result = self.run_vr(working_directory, refresh_rate, limits, device) => result,
+                () = terminated() => std::process::exit(143),
+            };
         }
         if matches!(environment, Environment::Wasm) {
             return self.run_wasm(working_directory, runner_args, develop).await;
@@ -1283,7 +1286,7 @@ with --debug-port (and --debug-bind 0.0.0.0 if remote)?"
 
     /// `run vr` over the cable: launch the app, forward its debug port and
     /// declared `reverse` ports, stream its log. The forwarded address.
-    async fn adb_vr(&self) -> Result<String, Error> {
+    async fn adb_vr(&self) -> Result<(String, Option<tokio::process::Child>), Error> {
         let serial = adb_device().await?;
         adb_require_runtime(&serial).await?;
         // `am start` on the running singleTask activity is a no-op resume —
@@ -1309,8 +1312,7 @@ connected (`adb devices`) and the port free on it? (`adb reverse --list` shows e
                 ),
             });
         }
-        spawn_logcat(&serial);
-        Ok(format!("127.0.0.1:{VR_PORT}"))
+        Ok((format!("127.0.0.1:{VR_PORT}"), spawn_logcat(&serial)))
     }
 
     /// `run vr` / `develop vr`: run the game on an adb-attached headset
@@ -1348,9 +1350,13 @@ connected (`adb devices`) and the port free on it? (`adb reverse --list` shows e
         warn_escaped_links(&scan.escaped, &mut escaped);
         check_push_limits(&scan.files, limits)?;
         let linked = device.is_some();
-        let (addr, via) = match device {
-            Some(addr) => (addr, "through the device link"),
-            None => (self.adb_vr().await?, "via adb forward"),
+        // `_log` streams the headset's log until this run ends.
+        let (addr, via, _log) = match device {
+            Some(addr) => (addr, "through the device link", None),
+            None => {
+                let (addr, log) = self.adb_vr().await?;
+                (addr, "via adb forward", log)
+            }
         };
         if linked && !self.reverse.is_empty() {
             emit(Event::Warning {
@@ -2048,30 +2054,39 @@ adb install -r target-android/debug/apk/functor_runtime_oculus.apk"
     }
 }
 
+/// Resolves on SIGTERM; never where there is none.
+async fn terminated() {
+    #[cfg(unix)]
+    if let Ok(mut signal) =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
+        signal.recv().await;
+        return;
+    }
+    std::future::pending().await
+}
+
 /// Stream the headset's runtime log (`adb logcat -s functor`) into the CLI's
 /// event stream, so on-device `[functor-lang]` errors and `Debug.log` traces read
 /// like `run native`'s console. `-T 1` starts at now (no history replay).
-fn spawn_logcat(serial: &str) {
-    let serial = serial.to_string();
+/// Dropping the returned adb stops it; left alone, it outlives this process.
+fn spawn_logcat(serial: &str) -> Option<tokio::process::Child> {
+    use tokio::io::AsyncBufReadExt;
+    let mut cmd = tokio::process::Command::new("adb");
+    cmd.args([
+        "-s", serial, "logcat", "-T", "1", "-v", "brief", "-s", "functor",
+    ])
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null())
+    .kill_on_drop(true);
+    let Ok(mut child) = cmd.spawn() else {
+        emit(Event::Warning {
+            message: "cannot stream the headset log (adb logcat failed to start)".to_string(),
+        });
+        return None;
+    };
+    let mut lines = tokio::io::BufReader::new(child.stdout.take()?).lines();
     tokio::spawn(async move {
-        use tokio::io::AsyncBufReadExt;
-        let mut cmd = tokio::process::Command::new("adb");
-        cmd.args([
-            "-s", &serial, "logcat", "-T", "1", "-v", "brief", "-s", "functor",
-        ])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-        let Ok(mut child) = cmd.spawn() else {
-            emit(Event::Warning {
-                message: "cannot stream the headset log (adb logcat failed to start)".to_string(),
-            });
-            return;
-        };
-        let Some(stdout) = child.stdout.take() else {
-            return;
-        };
-        let mut lines = tokio::io::BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             // brief format: `I/functor (12345): <message>` — keep the
             // message, drop the logcat framing (separator lines have no
@@ -2083,6 +2098,7 @@ fn spawn_logcat(serial: &str) {
             }
         }
     });
+    Some(child)
 }
 
 /// One synchronizable project asset and the cheap metadata fingerprint used by
