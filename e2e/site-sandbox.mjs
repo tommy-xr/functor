@@ -576,14 +576,34 @@ const playerFrame = (page) => {
   check("Lop runs once it is near the screen", true);
   await page.waitForFunction(() => document.querySelector("#game iframe").style.display === "none", null, { timeout: 30000 });
   check("the first game stops drawing off screen", true);
-  const film = (playing) =>
-    page.waitForFunction((playing) => document.querySelector("#agent-video").paused !== playing, playing, { timeout: 10000 });
-  const still = await page.locator("#agent-video").evaluate((video) => video.paused);
-  await page.locator("#agent-video").scrollIntoViewIfNeeded();
-  await film(true);
-  await page.evaluate(() => scrollTo(0, 0));
-  await film(false);
-  check("the agent's video plays only in view", still);
+  const film = page.locator("#agent-video");
+  const filmed = () => film.evaluate((video) => video.currentTime);
+  const plays = async () => {
+    await page.waitForTimeout(500); // the page notices the scroll
+    const from = await filmed();
+    await page.waitForTimeout(1500);
+    return (await filmed()) !== from;
+  };
+  const show = () => film.evaluate((video) => video.scrollIntoView({ block: "center", behavior: "instant" }));
+  const leave = () => page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  const runs = [await plays()];
+  await show();
+  await page.waitForFunction(() => document.querySelector("#agent-video").currentTime > 0, null, { timeout: 30000 });
+  runs.push(await plays());
+  await leave();
+  runs.push(await plays());
+  await show();
+  runs.push(await plays());
+  check("the agent's video plays only in view", runs.join() === "false,true,false,true", runs.join());
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  check("it stops when motion is reduced", !(await plays()));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await film.evaluate((video) => video.play());
+  await film.evaluate((video) => video.pause());
+  await leave();
+  await plays();
+  await show();
+  check("and stays stopped once the visitor stopped it", !(await plays()));
   check("landing page has no errors", errors.length === 0, errors.join("; "));
   await page.close();
 

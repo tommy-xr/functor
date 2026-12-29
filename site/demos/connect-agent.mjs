@@ -3,12 +3,13 @@
 //
 // The site, the game, the agent and its terminal are real; xterm.js draws what
 // Claude Code prints. Staged, and named here: a script plays the game with the
-// Space bar, the browser's permission is granted beforehand, the stretches
-// where nothing but the terminal moves run FAST times faster (and say so), and
+// Space bar, the browser's permission is granted beforehand, the waits
+// between the agent's changes run FAST times faster, game and all (and say so),
 // the account's plan is blanked out and your user name reads "you".
 //
-// Every take differs: look at it before you commit it. The script stops if the
-// terminal showed your user name or home directory.
+// Every take differs: look at it before you commit it. The script stops
+// if it sees your user name, an email address or your plan in the terminal, but
+// it can't know everything that is private to you.
 //
 // Prereqs: Claude Code, signed in; the released `functor` as FUNCTOR_BIN;
 // python3 and ffmpeg on PATH; @playwright/test's chromium; a quiet computer.
@@ -18,7 +19,7 @@ import { chromium } from "@playwright/test";
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -158,22 +159,31 @@ delete env.TERM_PROGRAM;
 const agent = spawn(
   "python3",
   // prettier-ignore
-  ["-I", "-c", PTY, game, COLS, ROWS, claude, "--model", "sonnet", "--setting-sources", "project", "--strict-mcp-config", "--allowedTools", TOOLS],
+  ["-I", "-c", PTY, game, COLS, ROWS, claude, "--model", "sonnet", "--permission-mode", "auto", "--setting-sources", "project", "--strict-mcp-config", "--allowedTools", TOOLS],
   { env, stdio: ["pipe", "pipe", "inherit"] }
 );
 process.on("exit", () => agent.kill());
 const user = userInfo().username;
+const PERSONAL = new RegExp([user, "@[\\w-]+\\.\\w+", "Claude (Max|Pro|Team|Enterprise)"].join("|"));
 let heard = Date.now();
+let drawn; // when what it printed last is on the screen, and checked
 agent.stdout.on("data", (data) => {
   heard = Date.now();
   const shown = data
     .toString("latin1") // a chunk can end inside a character
     .replace(/\xc2\xb7 Claude (Max|Pro|Team|Enterprise)/g, (plan) => " ".repeat(plan.length - 1))
     .replaceAll(user, "you".padEnd(user.length).slice(0, user.length));
-  void terminal.evaluate(
-    (bytes) => window.tty.write(Uint8Array.from(bytes, (c) => c.charCodeAt(0))),
-    shown
-  );
+  drawn = terminal
+    .evaluate(
+      (bytes) => new Promise((done) => window.tty.write(Uint8Array.from(bytes, (c) => c.charCodeAt(0)), done)),
+      shown
+    )
+    .then(screen)
+    .then((text) => {
+      // A name cut in two by a chunk gets past the replacing above.
+      const personal = text.split("\n").find((row) => PERSONAL.test(row));
+      if (personal) throw new Error(`the terminal shows something personal: ${personal}`);
+    });
 });
 const type = (keys) => agent.stdin.write(keys);
 await shows(/trust this folder/i); // the empty one made above
@@ -212,6 +222,7 @@ await sleep(1300);
 await page.click(".agent-panel .runtime-target-panel button");
 await sleep(1700);
 const line = await page.textContent(".agent-line");
+process.on("exit", () => spawnSync("pkill", ["-f", `connect ${line.split(" ").at(-1)}`]));
 await page.click(".agent-buttons button"); // Copy
 await sleep(1300);
 type(`\x1b[200~${line}. \x1b[201~`); // pasted
@@ -230,13 +241,10 @@ let last = await code();
 let changes = 0;
 let linked = 0;
 let calm = 0;
-const names = new RegExp([user, homedir(), "@\\w+\\.\\w+"].join("|"));
 while (calm < 12) {
   await sleep(250);
   if (now() > 420) throw new Error(`the agent never finished:\n${await screen()}`);
   const text = await screen();
-  const personal = text.split("\n").find((row) => names.test(row));
-  if (personal) throw new Error(`the terminal shows something personal: ${personal}`);
   if (!linked && (await page.locator('.agent-status:is([data-is="open"], [data-is="agent"])').count())) {
     linked = now();
     live.push([linked - 0.5, linked + 4]);
@@ -264,7 +272,7 @@ live.push([done, end]);
 for (const { stop } of films) await stop();
 agent.stdout.removeAllListeners("data"); // its goodbye
 agent.kill();
-spawnSync("pkill", ["-f", `connect ${line.split(" ").at(-1)}`]);
+await drawn;
 await terminal.setContent(
   `<body style="margin:0;font:13px -apple-system,sans-serif;color:#f2b05e;background:#2a2345"><p id="fast" style="display:inline-block;margin:0">Sped up ${FAST} times</p>`
 );
