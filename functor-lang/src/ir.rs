@@ -261,7 +261,7 @@ pub enum ExprKind {
     /// `position.x`
     FieldAccess {
         object: Box<Expr>,
-        field: FieldName,
+        field: String,
     },
     /// Params and body are `Rc` (not `Box`) so a closure *value* can share
     /// them without lifetimes tied to the [`Module`] — see [`crate::eval`].

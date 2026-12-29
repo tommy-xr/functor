@@ -2227,9 +2227,10 @@ implementation",
             ExprKind::FieldAccess { object, field } => {
                 let object_value = self.eval(object, env)?;
                 match &object_value {
-                    Value::Record(fields) => field
-                        .find(fields)
-                        .cloned()
+                    Value::Record(fields) => fields
+                        .iter()
+                        .find(|(name, _)| name == field)
+                        .map(|(_, value)| value.clone())
                         .ok_or_else(|| RunError {
                             message: format!("record has no field `{field}`"),
                             span: expr.span,

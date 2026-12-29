@@ -23,27 +23,11 @@ impl FieldName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// The value of field `name`. Names from one module are shared, so an
-    /// address usually finds it without reading any text.
-    pub(crate) fn find<'a>(&self, fields: &'a [(FieldName, Value)]) -> Option<&'a Value> {
-        fields
-            .iter()
-            .find(|(name, _)| Rc::ptr_eq(&name.0, &self.0))
-            .or_else(|| fields.iter().find(|(name, _)| name == self))
-            .map(|(_, value)| value)
-    }
 }
 
 impl std::ops::Deref for FieldName {
     type Target = str;
     fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::borrow::Borrow<str> for FieldName {
-    fn borrow(&self) -> &str {
         &self.0
     }
 }

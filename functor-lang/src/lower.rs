@@ -101,7 +101,6 @@
 use crate::ast;
 use crate::ir::*;
 use crate::span::Span;
-use crate::value::FieldName;
 use crate::LowerError;
 use std::collections::{HashMap, HashSet};
 
@@ -663,7 +662,6 @@ qualify uses (`{prev}.{name}` / `{}.{name}`)",
         open_types,
         deps,
         def: String::new(),
-        field_names: HashSet::new(),
         scopes: Vec::new(),
         next_binding: bases.binding,
         next_expr: bases.expr,
@@ -722,8 +720,6 @@ impl OpenedName {
 }
 
 struct Lowerer<'p> {
-    /// Every record field name used so far; see [`Lowerer::field_name`].
-    field_names: HashSet<FieldName>,
     globals: HashSet<String>,
     /// Declared variant constructors: name → declared field count. Part of
     /// the value namespace (pass 1 guarantees no overlap with `globals`).
@@ -780,17 +776,6 @@ struct Resolved {
 }
 
 impl Lowerer<'_> {
-    /// The one shared copy of a field name, so `p.x` finds the `x` that
-    /// `{ x: 1.0 }` made by address.
-    fn field_name(&mut self, name: &str) -> FieldName {
-        if let Some(shared) = self.field_names.get(name) {
-            return shared.clone();
-        }
-        let shared = FieldName::from(name);
-        self.field_names.insert(shared.clone());
-        shared
-    }
-
     fn expr_id(&mut self) -> ExprId {
         let id = ExprId(self.next_expr);
         self.next_expr += 1;
@@ -1316,7 +1301,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                         });
                     }
                     lowered.push(Field {
-                        name: self.field_name(&field.name),
+                        name: field.name.into(),
                         value: self.expr(field.value)?,
                         span: field.span,
                     });
@@ -1360,7 +1345,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                         });
                     }
                     lowered.push(Field {
-                        name: self.field_name(&field.name),
+                        name: field.name.into(),
                         value: self.expr(field.value)?,
                         span: field.span,
                     });
@@ -1434,7 +1419,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
             }
             ast::ExprKind::FieldAccess { object, field } => ExprKind::FieldAccess {
                 object: Box::new(self.expr(*object)?),
-                field: self.field_name(&field),
+                field,
             },
             ast::ExprKind::Lambda { params, ret, body } => {
                 let mut scope: Vec<(String, BindingId, bool)> = Vec::new();
@@ -1935,7 +1920,7 @@ module — constructors resolve bare: write `{}`",
                 id: self.expr_id(),
                 kind: ExprKind::FieldAccess {
                     object: Box::new(expr),
-                    field: self.field_name(&field),
+                    field,
                 },
                 span,
             };
