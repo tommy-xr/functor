@@ -92,6 +92,7 @@ function minimalGlb() {
 // CORS-visible too.
 function startAssetServer() {
   const glb = minimalGlb();
+  let answerLate;
   const server = http.createServer((req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     if (req.url === "/model.glb") {
@@ -101,14 +102,18 @@ function startAssetServer() {
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end("<html><body>totally not a model</body></html>");
     } else {
-      // /late.glb answers once the game has stopped drawing it.
-      setTimeout(
-        () => {
-          res.writeHead(404, { "Content-Type": "text/plain" });
-          res.end("not found");
-        },
-        req.url === "/late.glb" ? 1500 : 0,
-      );
+      const notFound = () => {
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("not found");
+      };
+      // The game draws /gone.glb in place of /late.glb, whose answer waits for
+      // that: it has left the scene, for a few frames.
+      if (req.url === "/late.glb") {
+        answerLate = notFound;
+        return;
+      }
+      notFound();
+      if (req.url === "/gone.glb") setTimeout(() => answerLate?.(), 250);
     }
   });
   return new Promise((resolve) => {
@@ -165,7 +170,7 @@ function buildBundle(goodUrl, badUrl, softUrl, lateUrl) {
     ? `\n      Scene.model(Asset.model("${softUrl}")) |> Scene.translate(Vec3.make(0.0 - 3.0, 0.0, 0.0)),`
     : "";
   const late = lateUrl
-    ? `\n      Scene.group(if model.frame < 3.0 then [Scene.model(Asset.model("${lateUrl}"))] else []),`
+    ? `\n      Scene.model(if model.frame < 30.0 then Asset.model("${lateUrl}") else Asset.model("${new URL("/gone.glb", lateUrl)}")),`
     : "";
   writeFileSync(
     join(dir, "game.fun"),

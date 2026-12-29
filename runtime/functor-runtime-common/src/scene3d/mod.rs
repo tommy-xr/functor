@@ -194,9 +194,8 @@ pub struct SceneContext {
     // The screen-space compositor's fullscreen-average program, built lazily on
     // first use and cached like the skybox program (docs/time-travel.md T5).
     composite_program: RefCell<Option<(ShaderProgram, CompositeUniforms)>>,
-    // In-flight `Effect.preload` loads (B.5), polled each frame by
-    // `drive_preloads` until they settle — asset futures advance only when
-    // polled, and nothing else polls an asset `draw` isn't referencing yet.
+    // In-flight `Effect.preload` loads (B.5), kept by `drive_preloads` until
+    // they settle, to report their `preloadThen` tokens.
     preloads: RefCell<Vec<PreloadEntry>>,
     // What the shell's output surface stores — declared ONCE at shell init via
     // `set_output_colorspace` and read by the renderer to derive the shader
@@ -316,6 +315,15 @@ impl TerrainDecodeResidency {
                 .filter(|locator| is_unsettled(locator))
                 .map(String::as_str),
         );
+    }
+
+    /// Keep the sources `held` picks this epoch, as if nothing had used them.
+    fn hold(&mut self, held: impl Fn(&str) -> bool) {
+        for (locator, used) in &mut self.used {
+            if held(locator) {
+                used.hold(self.epoch);
+            }
+        }
     }
 
     fn evict_stale(&mut self, mut evict: impl FnMut(&str)) {
@@ -1702,7 +1710,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         // Evicting one mid-load would drop the load.
         self.terrain_decode_residency
             .borrow_mut()
-            .mark(self.heightmap_pipeline.loading().iter().map(String::as_str));
+            .hold(|locator| self.heightmap_pipeline.is_loading(locator));
         self.terrain_decode_residency
             .borrow_mut()
             .evict_stale(|locator| self.heightmap_pipeline.evict(locator));
@@ -5161,9 +5169,8 @@ mod preload_tests {
         assert!(done.send(fallback).is_ok(), "the load is still waited for");
         ctx.drive_preloads(&cache, vec![]);
         assert!(handle.loaded().is_some());
-        for _ in 0..20 {
-            ctx.drive_preloads(&cache, vec![]);
-        }
+        // Used for one frame, so kept for one more: waiting wasn't using it.
+        ctx.drive_preloads(&cache, vec![]);
         assert!(ctx.heightmap_pipeline.get_opt(path).is_none());
     }
 

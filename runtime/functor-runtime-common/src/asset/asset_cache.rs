@@ -119,8 +119,8 @@ impl AssetCache {
 
     /// A stamp of what assets can draw: it changes whenever a load starts or
     /// settles, or bytes are evicted, replaced or forgotten. `None` while a
-    /// started load has not settled — a pass drawing then may show a fallback
-    /// (and drawing is what polls the load along). An evicted path not
+    /// started load has not settled — a pass drawing then may show a fallback.
+    /// An evicted path not
     /// requested again isn't loading, so it doesn't count.
     pub fn settled_revision(&self) -> Option<u64> {
         let state = self.progress.lock().unwrap();
@@ -311,7 +311,6 @@ impl AssetCache {
 
         let self_arc = Arc::clone(self);
         self.start_progress(asset_path);
-        let progress = self.progress.clone();
 
         // Check cache
         if let Some(cached_bytes) = self.bytes_cache.lock().unwrap().get(&asset_path_owned) {
@@ -348,11 +347,7 @@ impl AssetCache {
             let bytes = match load_bytes_async2(asset_path_owned.clone()).await {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    progress
-                        .lock()
-                        .unwrap()
-                        .failed
-                        .insert(asset_path_owned, e.clone());
+                    self_arc.count_decoded(&asset_path_owned, Some(&e));
                     return Err(e);
                 }
             };
@@ -393,17 +388,25 @@ impl AssetCache {
         }
     }
 
-    /// Count `path`'s finished decode as loaded, or failed with `error`.
+    /// Count `path`'s finished load as loaded, or failed with `error`.
     /// Not a path forgotten meanwhile: it would count past the total.
+    /// One path can load through several pipelines, but counts once: as failed
+    /// if any of them did, in either order.
     fn count_decoded(&self, path: &str, error: Option<&String>) {
         let mut progress = self.progress.lock().unwrap();
         if !progress.started.contains(path) {
             return;
         }
         match error {
-            None => progress.loaded.insert(path.to_string()),
-            Some(error) => progress.failed.insert(path.to_string(), error.clone()).is_none(),
-        };
+            None if progress.failed.contains_key(path) => {}
+            None => {
+                progress.loaded.insert(path.to_string());
+            }
+            Some(error) => {
+                progress.loaded.remove(path);
+                progress.failed.insert(path.to_string(), error.clone());
+            }
+        }
         progress.revision += 1;
     }
 }
@@ -515,14 +518,12 @@ ignored files aren't pushed"
 /// falls back exactly like a chainless one — failure is not pending, and a
 /// placeholder must not mask it (`Sub.assets` still reports it).
 ///
-/// Liveness contract: asset futures only advance when POLLED, here or by
-/// `SceneContext::drive_preloads`. So new entries are requested only
-/// while the primary is pending (a warm-cache primary never touches its
-/// placeholders), but every entry the cache has STARTED keeps being driven
-/// here until it settles — even once the primary (or an earlier entry) has
-/// landed, and even after a hot-reload eviction. An abandoned in-flight
-/// placeholder would otherwise sit in `Sub.assets`' `total` forever and
-/// hold the settled gate (`loaded + failed == total`) open.
+/// New entries are requested only while the primary is pending (a warm-cache
+/// primary never touches its placeholders), but every entry the cache has
+/// STARTED is requested again here until it settles, even once the primary (or
+/// an earlier entry) has landed: a hot reload evicts its handle, and nothing
+/// else would load it again. It would otherwise sit in `Sub.assets`' `total`
+/// forever and hold the settled gate (`loaded + failed == total`) open.
 pub fn resolve_while_pending<T: Send + 'static>(
     cache: &Arc<AssetCache>,
     pipeline: &Arc<super::BuiltAssetPipeline<T>>,
@@ -705,6 +706,42 @@ mod tests {
                 "load {i}"
             );
         }
+    }
+
+    /// A path loading through two pipelines whose outcomes differ counts once,
+    /// or `loaded + failed == total` never holds.
+    #[test]
+    fn a_path_loaded_and_failed_counts_as_failed_in_either_order() {
+        for failure_first in [true, false] {
+            let cache = AssetCache::new();
+            cache.start_progress("a.png");
+            let error = "404".to_string();
+            let mut outcomes = [Some(&error), None];
+            if !failure_first {
+                outcomes.reverse();
+            }
+            for outcome in outcomes {
+                cache.count_decoded("a.png", outcome);
+            }
+            let progress = cache.progress();
+            assert_eq!((progress.loaded, progress.failed.len(), progress.total), (0, 1, 1));
+        }
+    }
+
+    /// An evicted load isn't driven on: it would count the old bytes.
+    #[test]
+    fn an_evicted_load_is_no_longer_driven() {
+        let pipeline = super::super::build_pipeline(Box::new(BytesLen));
+        let polled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = polled.clone();
+        let load = async move {
+            seen.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(Arc::new(1))
+        };
+        pipeline.cache("a.png", Arc::new(AssetHandle::new(load, Arc::new(0))));
+        pipeline.evict("a.png");
+        pipeline.drive_loads();
+        assert!(!polled.load(std::sync::atomic::Ordering::Relaxed));
     }
 
     #[test]
