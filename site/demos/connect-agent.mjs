@@ -165,7 +165,7 @@ const agent = spawn(
 process.on("exit", () => agent.kill());
 for (const stop of ["SIGINT", "SIGTERM"]) process.on(stop, () => process.exit(1));
 const user = userInfo().username;
-const PERSONAL = new RegExp([user, "@[\\w-]+\\.\\w+", "Claude (Max|Pro|Team|Enterprise)"].join("|"));
+const PERSONAL = new RegExp([user, "@[\\w-]+\\.\\w+", "Claude ?(Max|Pro|Team|Enterprise)"].join("|"));
 let heard = Date.now();
 let drawn; // when what it printed last is on the screen, and checked
 agent.stdout.on("data", (data) => {
