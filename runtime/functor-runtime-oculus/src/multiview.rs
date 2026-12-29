@@ -155,6 +155,16 @@ impl SharedTarget {
                     }
                 }
                 let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+                // A refused depth attachment leaves a complete, depthless target.
+                let attached = [glow::COLOR_ATTACHMENT0, glow::DEPTH_ATTACHMENT, glow::STENCIL_ATTACHMENT]
+                    .into_iter()
+                    .all(|attachment| {
+                        gl.get_framebuffer_attachment_parameter_i32(
+                            glow::FRAMEBUFFER,
+                            attachment,
+                            glow::FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+                        ) != glow::NONE as i32
+                    });
                 let eyes = [0, 1].map(|layer| {
                     let fbo = gl.create_framebuffer().expect("fbo");
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
@@ -169,8 +179,8 @@ impl SharedTarget {
                 });
                 gl.bind_framebuffer(glow::FRAMEBUFFER, None);
                 self.images.push(Image { both, eyes, depth });
-                if status != glow::FRAMEBUFFER_COMPLETE {
-                    log::warn!("multiview framebuffer incomplete at {samples}x MSAA: 0x{status:x}");
+                if status != glow::FRAMEBUFFER_COMPLETE || !attached {
+                    log::warn!("multiview framebuffer refused at {samples}x MSAA: 0x{status:x}, attached: {attached}");
                     self.release(gl);
                     if samples > 1 {
                         self.set_samples(gl, requested, None);
