@@ -514,7 +514,7 @@ pub fn run_with_host(
     host: &mut dyn Host,
 ) -> Result<RunRecord, RunFailure> {
     let mut interp = Interp {
-        globals: HashMap::new(),
+        globals: Rc::default(),
         mut_slots: HashMap::new(),
         trace: Vec::new(),
         tracing,
@@ -706,7 +706,7 @@ pub fn run_expects_budgeted(
     budget: Option<u64>,
 ) -> Result<Vec<ExpectReport>, RunFailure> {
     let mut interp = Interp {
-        globals: HashMap::new(),
+        globals: Rc::default(),
         mut_slots: HashMap::new(),
         trace: Vec::new(),
         tracing: Tracing::Off,
@@ -747,12 +747,13 @@ pub fn run_expects_budgeted(
 
 /// A persistent interpreter session for embedding (the C2 producer): load a
 /// module once, then call top-level functions per frame. Globals are
-/// evaluated at load; each `call` runs with a fresh interpreter over the
-/// session's globals (Rc-cheap clones), so per-frame state lives entirely in
-/// the VALUES passed in and returned — the model stays data (hot-reload can
-/// swap the session and keep the model; docs/functor-lang.md C3).
+/// evaluated at load; each `call` runs with a fresh interpreter sharing the
+/// session's globals (never a copy: a frame makes many calls), so per-frame
+/// state lives entirely in the VALUES passed in and returned — the model stays
+/// data (hot-reload can swap the session and keep the model;
+/// docs/functor-lang.md C3).
 pub struct Session {
-    globals: HashMap<String, Value>,
+    globals: Rc<HashMap<String, Value>>,
     brand_ops: BrandOps,
     /// What [`Session::load_reusing`] learned, for the next reload to reuse;
     /// `None` from the other loaders.
@@ -854,7 +855,7 @@ impl Session {
         stop: Option<&AtomicBool>,
     ) -> Result<Session, RunFailure> {
         let mut interp = Interp {
-            globals: HashMap::new(),
+            globals: Rc::default(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
             tracing: Tracing::Off,
@@ -921,9 +922,9 @@ impl Session {
             host,
             calls: &calls,
         };
-        let previous = previous.and_then(|p| Some((&p.globals, p.records.as_ref()?)));
+        let previous = previous.and_then(|p| Some((&*p.globals, p.records.as_ref()?)));
         let mut interp = Interp {
-            globals: HashMap::new(),
+            globals: Rc::default(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
             tracing: Tracing::Off,
@@ -984,7 +985,7 @@ impl Session {
         records: Records,
     ) -> Result<Session, RunFailure> {
         let mut interp = Interp {
-            globals: HashMap::new(),
+            globals: Rc::default(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
             tracing: Tracing::for_host(host),
@@ -1005,7 +1006,7 @@ impl Session {
                     Some(value) => value,
                     None => interp.eval(&def.value, &Env::empty())?,
                 };
-                interp.globals.insert(def.name.clone(), value);
+                Rc::make_mut(&mut interp.globals).insert(def.name.clone(), value);
                 interp.retry_unit_operators(module)?;
             }
             interp.settle_unit_operators(module)
@@ -1076,7 +1077,7 @@ impl Session {
     #[inline]
     fn interp<'a>(&self, host: &'a mut dyn Host, stop: Option<&'a AtomicBool>) -> Interp<'a> {
         Interp {
-            globals: self.globals.clone(),
+            globals: Rc::clone(&self.globals),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
             tracing: Tracing::for_host(host),
@@ -1266,7 +1267,7 @@ impl std::fmt::Write for FuelWriter<'_> {
 }
 
 struct Interp<'h> {
-    globals: HashMap<String, Value>,
+    globals: Rc<HashMap<String, Value>>,
     /// Live `let mut` slots, keyed by binding, as a stack per binding (the
     /// same binding can be re-entered through indirect recursion). Lowering
     /// guarantees a slot is only touched within its `let`'s dynamic extent —
@@ -1340,7 +1341,7 @@ impl Interp<'_> {
         let mut bindings = Vec::new();
         for def in module.defs.iter().filter(|def| keep(&def.name)) {
             let value = self.eval(&def.value, &Env::empty())?;
-            self.globals.insert(def.name.clone(), value.clone());
+            Rc::make_mut(&mut self.globals).insert(def.name.clone(), value.clone());
             bindings.push((def.name.clone(), value));
             self.retry_unit_operators(module)?;
         }
@@ -1398,7 +1399,7 @@ impl Interp<'_> {
                     value
                 }
             };
-            self.globals.insert(def.name.clone(), value);
+            Rc::make_mut(&mut self.globals).insert(def.name.clone(), value);
             self.retry_unit_operators(module)?;
         }
         Ok(())

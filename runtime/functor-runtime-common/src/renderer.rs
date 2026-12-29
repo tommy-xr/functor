@@ -325,6 +325,7 @@ are ignored — declare Frame.withWebPage on the main frame",
             None,
             None,
             None,
+            None,
             width as f32 / height as f32,
             height as f32,
             &pass.frame.camera,
@@ -456,10 +457,9 @@ are ignored — declare Frame.withWebPage on the main frame",
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT);
     }
 
-    // Before the main scene, which covers them where it stands in front. The
-    // transparent view blends over one background and resets depth midway: no
-    // openings there.
-    if debug_render_mode != DebugRenderMode::Transparent {
+    // The transparent view blends over one background and resets depth midway:
+    // no openings there.
+    let openings = || {
         let scene = |seen: &Frame, place: Place, clipped: &Matrix4<f32>| {
             let lod_moved = lod_projections_at(place);
             if !std::ptr::eq(seen, frame) && seen.lights.iter().any(Light::casts_shadows) {
@@ -490,6 +490,7 @@ are ignored — declare Frame.withWebPage on the main frame",
                 None,
                 None,
                 None,
+                None,
                 viewport.aspect(),
                 viewport.height as f32,
                 &place.camera(lod_camera),
@@ -503,19 +504,27 @@ are ignored — declare Frame.withWebPage on the main frame",
             );
             scene_context.through_opening.set(false);
         };
-        if !through.is_empty() {
-            scene_context.portal_mask(gl, shader_version).draw(
-                gl,
-                &Eye {
-                    projection: &main_projection,
-                    camera,
-                    place,
-                    background: &background_of,
-                    scene: &scene,
-                },
-                &through,
-            );
-        }
+        scene_context.portal_mask(gl, shader_version).draw(
+            gl,
+            &Eye {
+                projection: &main_projection,
+                camera,
+                place,
+                background: &background_of,
+                scene: &scene,
+            },
+            &through,
+        );
+    };
+    let openings = (!through.is_empty() && debug_render_mode != DebugRenderMode::Transparent).then_some(&openings as &dyn Fn());
+    // After the solid scene: their depth resets cost a tiled GPU (Quest) its
+    // rejection of hidden surfaces for the rest of the pass. With the real
+    // room in the frame they go first, so its depth doesn't hide them and its
+    // grid lines draw over them.
+    let real_room = inside.passthrough || inside.surface_grid.is_some() || inside.fused_room.is_some();
+    let (before, after) = if real_room { (openings, None) } else { (None, openings) };
+    if let Some(openings) = before {
+        openings();
     }
 
     forward_pass(
@@ -542,6 +551,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         // Only over the real room: elsewhere a hole shows the clear, not it.
         environment_depth
             .filter(|_| inside.room_occlusion && inside.passthrough && scene_context.passthrough_composited()),
+        after,
         viewport.aspect(),
         viewport.height as f32,
         &place.camera(lod_camera),
@@ -612,6 +622,7 @@ pub fn render_over(
         None,
         None,
         None,
+        None,
         viewport.aspect(),
         viewport.height as f32,
         camera,
@@ -671,6 +682,7 @@ pub(crate) fn render_stand_in_view(
         true,
         None,
         frame.stand_in_room.as_deref(),
+        None,
         None,
         None,
         None,
@@ -761,6 +773,7 @@ fn render_sprite_layers(
             None,
             ([0.0; 3], [0.0; 3]),
             false,
+            None,
             None,
             None,
             None,
@@ -932,6 +945,7 @@ pub fn render_composited_frames_with_view(
             frame.passthrough,
             frame.fog_cull_distance(),
             frame.drawn_stand_in_room(false),
+            None,
             None,
             None,
             None,
@@ -1147,6 +1161,10 @@ fn forward_pass(
     // `Frame.withRoomOcclusion` over this pass's environment depth: written
     // into the depth buffer before the scene, so the room hides what's behind.
     room_occlusion: Option<crate::environment_depth::EnvironmentDepthView>,
+    // Draws what is seen through openings (`crate::portal`), once the solid
+    // scene is down and before the sky gradient and what blends over them both
+    // (but for the extrapolation preview's ghosts, which blend in the walk).
+    openings: Option<&dyn Fn()>,
     aspect: f32,
     viewport_height: f32,
     lod_camera: &Camera,
@@ -1385,6 +1403,12 @@ fn forward_pass(
         }
     } else {
         render_scene(true);
+        if let Some(openings) = openings {
+            // Each is a pass of its own: it would drop the text queued here.
+            let texts = scene_context.take_texts();
+            openings();
+            scene_context.queue_texts(texts);
+        }
         draw_sky();
         // The normals/tangents views show surfaces only.
         if !pass_blends
