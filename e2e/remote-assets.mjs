@@ -288,7 +288,11 @@ async function runCase({ goodUrl, badUrl, softUrl, lateUrl, label }) {
 
     // A download outliving its place in the scene still settles (a loading
     // screen waits for it): its failure is reported like any other.
-    if (lateUrl && !assetError(lateUrl)) {
+    for (let i = 0; lateUrl && !assetError(lateUrl); i++) {
+      if (i < 80) {
+        await sleep(250);
+        continue;
+      }
       throw new Error(
         `[${label}] no console.error for ${lateUrl}, which failed after the game stopped drawing it. Log tail: ${log
           .slice(-8)
