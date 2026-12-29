@@ -62,6 +62,7 @@ const EXPECTED_TOOLS = [
   "reload_project",
   "api_reference",
   "language_guide",
+  "node_runtime",
   "run_game_code_unsafe",
   "init_game",
   "save_project",

@@ -358,7 +358,7 @@ size—instead of retaining the structured model and `model_debug`. The string i
 JavaScript evaluated by Node, not a TypeScript source file, so omit type
 annotations. Node.js 20 or newer must be installed; `FUNCTOR_NODE` can point to
 a non-default executable. The server checks it once, in the background at
-startup, and `node_runtime` reports the result before any game is launched:
+startup, and `node_runtime` reports what it found before any game is launched:
 
 ```json
 {"command": "node", "path": "/opt/homebrew/Cellar/node/22.20.0/bin/node", "version": "v22.20.0"}

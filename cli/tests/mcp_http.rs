@@ -13,7 +13,7 @@ const TOKEN: &str = "test-token-0123456789";
 
 fn functor() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_functor"));
-    command.env_remove("FUNCTOR_MCP_TOKEN");
+    command.env_remove("FUNCTOR_MCP_TOKEN").env_remove("FUNCTOR_NODE");
     command
 }
 
@@ -376,31 +376,43 @@ fn no_unsafe_code_hides_and_refuses_the_code_runner() {
     assert!(stdio[1]["error"]["message"].as_str().unwrap().contains("not found"), "{}", stdio[1]);
 }
 
-/// An executable script standing in for `node`, in its own directory.
+/// An executable script standing in for `node`, alone in its directory.
 #[cfg(unix)]
-struct FakeNode(std::path::PathBuf);
+struct FakeNode(tempfile::TempDir);
 
 #[cfg(unix)]
 impl FakeNode {
-    fn new(name: &str, body: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("functor-fake-node-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("node");
-        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fn new(body: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // Written by a child: a file this process holds open for writing can
+        // be inherited by another test's fork, and running it then fails with
+        // "Text file busy".
+        let wrote = Command::new("/bin/sh")
+            .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(dir.path().join("node"))
+            .arg(body)
+            .status()
+            .unwrap();
+        assert!(wrote.success());
         Self(dir)
     }
 
     fn path(&self) -> String {
-        self.0.join("node").to_str().unwrap().to_string()
+        self.0.path().join("node").to_str().unwrap().to_string()
     }
-}
 
-#[cfg(unix)]
-impl Drop for FakeNode {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+    /// The lines the script appended to `runs` beside itself.
+    fn runs(&self) -> String {
+        std::fs::read_to_string(self.0.path().join("runs")).unwrap_or_default()
+    }
+
+    /// Wait for the first run, before any tool call asked for one.
+    fn wait_for_startup_run(&self) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.runs().is_empty() {
+            assert!(Instant::now() < deadline, "the server probed Node at startup");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -429,12 +441,10 @@ fn node_runtime_reports_the_default_node_before_any_game() {
 #[test]
 fn functor_node_is_probed_once_and_runs_the_code() {
     let real = real_node();
-    let fake = FakeNode::new(
-        "override",
-        &format!("echo \"$1\" >> \"$(dirname \"$0\")/runs\"\nexec {} \"$@\"", real[0]),
-    );
+    let fake = FakeNode::new(&format!("echo run >> \"$(dirname \"$0\")/runs\"\nexec {} \"$@\"", real[0]));
     let runtime = fake_debug_runtime();
     let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
+    fake.wait_for_startup_run();
     let mut mcp = HttpMcp::connect(&server.url);
     for _ in 0..3 {
         let node = node_runtime(&mut mcp);
@@ -445,8 +455,7 @@ fn functor_node_is_probed_once_and_runs_the_code() {
         let ran: Value = serde_json::from_str(&mcp.call("run_game_code_unsafe", code.clone())).unwrap();
         assert_eq!(ran["return_value"], 7, "{ran}");
     }
-    let runs = std::fs::read_to_string(fake.0.join("runs")).unwrap();
-    assert_eq!(runs, "-p\n--input-type=module\n--input-type=module\n");
+    assert_eq!(fake.runs(), "run\n".repeat(3), "the probe, then each code call");
 }
 
 /// An old, missing or non-Node executable fails both tools with what was
@@ -454,12 +463,14 @@ fn functor_node_is_probed_once_and_runs_the_code() {
 #[cfg(unix)]
 #[test]
 fn an_unusable_node_is_named_and_spares_the_other_tools() {
-    let old = FakeNode::new("old", r#"echo '["/opt/old/bin/node","v18.19.1"]'"#);
-    let other = FakeNode::new("other", "echo 'not node' >&2; exit 3");
+    let old = FakeNode::new(r#"echo '["/opt/old/bin/node","v18.19.1"]'"#);
+    let other = FakeNode::new("echo 'not node' >&2; exit 3");
+    let failing = FakeNode::new(r#"echo '["/opt/node","v22.0.0"]'; exit 1"#);
     let runtime = fake_debug_runtime();
     for (node, says) in [
         (old.path(), vec!["v18.19.1", "/opt/old/bin/node", "Node.js 20 or newer"]),
         (other.path(), vec!["did not answer as Node.js", "not node"]),
+        (failing.path(), vec!["did not answer as Node.js", "exit status: 1"]),
         ("/nowhere/node".to_string(), vec!["was not found", "Node.js 20 or newer"]),
         (std::env::temp_dir().to_str().unwrap().to_string(), vec!["could not start"]),
     ] {
@@ -479,8 +490,8 @@ fn an_unusable_node_is_named_and_spares_the_other_tools() {
 #[cfg(unix)]
 #[test]
 fn a_node_installed_later_is_found() {
-    let fake = FakeNode::new("later", r#"echo '["/opt/node","v20.0.0"]'"#);
-    let (script, away) = (fake.0.join("node"), fake.0.join("away"));
+    let fake = FakeNode::new(r#"echo '["/opt/node","v20.0.0"]'"#);
+    let (script, away) = (fake.0.path().join("node"), fake.0.path().join("away"));
     std::fs::rename(&script, &away).unwrap();
     let server = HttpServer::start_env(&[], &[("FUNCTOR_NODE", &fake.path())]);
     let mut mcp = HttpMcp::connect(&server.url);
@@ -489,17 +500,29 @@ fn a_node_installed_later_is_found() {
     assert_eq!(node_runtime(&mut mcp)["version"], "v20.0.0");
 }
 
-/// A Node that hangs delays neither startup nor the other tools.
+/// A Node that hangs (and never stops printing) holds up neither startup nor
+/// other tools; what needs it fails within one probe's time, or its own.
 #[cfg(unix)]
 #[test]
 fn a_hanging_node_does_not_hold_up_the_server() {
-    let fake = FakeNode::new("hang", "exec sleep 60");
+    let fake = FakeNode::new("echo run >> \"$(dirname \"$0\")/runs\"\nexec yes");
+    let runtime = fake_debug_runtime();
+    let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
+    fake.wait_for_startup_run();
     let started = Instant::now();
-    let server = HttpServer::start_env(&[], &[("FUNCTOR_NODE", &fake.path())]);
     let mut mcp = HttpMcp::connect(&server.url);
     mcp.call("api_reference", json!({"query": "cube"}));
-    // Under the 10 s the preflight allows Node.
+    let code = json!({"session": "s1", "code": "async () => 1", "timeout_ms": 200});
+    let error = call_error(&mut mcp, "run_game_code_unsafe", code);
+    assert!(error.contains("200ms wall-clock timeout during the Node check"), "{error}");
+    // Still the startup probe, which gives Node 10 s.
+    assert_eq!(fake.runs(), "run\n");
     assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+
+    let error = call_error(&mut mcp, "node_runtime", json!({}));
+    assert!(error.contains("did not report its version within 10s"), "{error}");
+    assert!(error.contains(&fake.path()) && error.contains("set FUNCTOR_NODE"), "{error}");
+    assert_eq!(fake.runs(), "run\n", "it waited for the startup probe, not its own");
 }
 
 #[test]

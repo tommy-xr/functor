@@ -372,6 +372,8 @@ async function run(code) {
   }
 }
 
+// `probe_node` (mcp.rs) refuses an old Node first; this catches one switched
+// to since. Keep the two minimums the same.
 const major = Number(process.versions.node.split(".")[0]);
 if (!Number.isInteger(major) || major < 20) {
   finish(
