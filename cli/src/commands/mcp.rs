@@ -2301,6 +2301,19 @@ MCP server before reconnecting or reusing that runtime URL.",
             Ok(target) => target,
             Err(message) => return code_tool_error(message),
         };
+        // Before the gate, so a slow Node doesn't hold up the session's others.
+        let node = await_code_phase(
+            &target,
+            &context,
+            Instant::now() + timeout,
+            timeout,
+            "the Node check",
+            self.resolved_node(),
+        );
+        let node = match node.await {
+            Ok(node) => node,
+            Err(message) => return code_tool_error(message),
+        };
         let _operation = match self.acquire_operation(&target, &context).await {
             Ok(operation) => operation,
             Err(message) => return code_tool_error(message),
@@ -2309,6 +2322,7 @@ MCP server before reconnecting or reusing that runtime URL.",
         match self
             .execute_node_code(
                 &target,
+                &node.command,
                 &args.code,
                 timeout,
                 args.include_final_state.unwrap_or(true),
@@ -2721,7 +2735,8 @@ impl FunctorMcp {
     }
 
     /// The Node executable for submitted code. Callers share one probe and a
-    /// usable answer is kept; a call after a failure probes again.
+    /// usable answer is kept; a call after a failure probes again. Its own
+    /// task: a caller that gives up must not cancel it for the others.
     async fn resolved_node(&self) -> Result<NodeRuntime, String> {
         let probe = {
             let mut latest = self.node.lock().expect("mcp node probe poisoned");
@@ -2730,10 +2745,12 @@ impl FunctorMcp {
             }
             latest.clone()
         };
-        probe
-            .get_or_init(|| probe_node(node_executable(), NODE_PROBE_TIMEOUT))
-            .await
-            .clone()
+        tokio::spawn(async move {
+            let run = || probe_node(node_executable(), NODE_PROBE_TIMEOUT);
+            probe.get_or_init(run).await.clone()
+        })
+        .await
+        .map_err(|error| format!("the Node check failed: {error}"))?
     }
 
     /// The prelude API reference, generated once per process.
@@ -3582,6 +3599,7 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
     async fn execute_node_code(
         &self,
         target: &SessionTarget,
+        node: &str,
         code: &str,
         timeout: Duration,
         include_final_state: bool,
@@ -3589,16 +3607,7 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
     ) -> Result<NodeCodeOutput, String> {
         let timeout = timeout.min(OPERATION_TOTAL_TIMEOUT);
         let operation_deadline = Instant::now() + timeout;
-        let node = await_code_phase(
-            target,
-            context,
-            operation_deadline,
-            timeout,
-            "the Node check",
-            self.resolved_node(),
-        )
-        .await?;
-        let mut child = spawn_node_child(&node.command)?;
+        let mut child = spawn_node_child(node)?;
         let mut stdin = child
             .stdin
             .take()
@@ -4732,35 +4741,32 @@ async fn probe_node(program: String, timeout: Duration) -> Result<NodeRuntime, S
         "console.log(JSON.stringify([process.execPath, process.version]))",
         std::process::Stdio::null(),
     )?;
-    // Bounded: a wrong executable may print without end.
-    let (stdout, stderr) = (Arc::default(), Arc::default());
-    let drained = [
-        drain_into(child.stdout.take().expect("piped"), Arc::clone(&stdout), None),
-        drain_into(child.stderr.take().expect("piped"), Arc::clone(&stderr), None),
-    ];
-    let exited = async {
-        for drain in drained {
-            let _ = drain.await;
-        }
-        child.wait().await
+    let stderr_tail = Arc::default();
+    let mut stderr = drain_into(child.stderr.take().expect("piped"), Arc::clone(&stderr_tail), None);
+    // Its first line is the answer, as with submitted code: a wrapper may leave
+    // the pipe open, and a wrong executable may print without end.
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
+    let line = read_bounded_line(&mut stdout, LOG_TAIL_BYTES, "Node version");
+    let line = tokio::time::timeout(timeout, line).await;
+    drop(stdout);
+    let reported = match &line {
+        Ok(Ok(Some(line))) => serde_json::from_slice::<(String, String)>(line).ok(),
+        _ => None,
     };
-    let status = tokio::time::timeout(timeout, exited)
-        .await
-        .map_err(|_| {
-            format!(
-                "Node.js executable {program:?} did not report its version within {timeout:?}. {NODE_FIX}"
-            )
-        })?
-        .map_err(|error| node_launch_error(&program, &error))?;
-    let reported = serde_json::from_str::<(String, String)>(tail(&stdout).trim());
-    let (path, version) = match reported {
-        Ok(reported) if status.success() => reported,
-        _ => {
-            return Err(format!(
-                "{program:?} did not answer as Node.js ({status}). {NODE_FIX}\nstderr: {}",
-                tail(&stderr).trim(),
-            ))
-        }
+    if reported.is_none() && line.is_ok() {
+        // Its last words, for the error.
+        let _ = tokio::time::timeout(Duration::from_millis(500), &mut stderr).await;
+    }
+    stderr.abort();
+    let Some((path, version)) = reported else {
+        let why = match line {
+            Err(_) => format!("did not report its version within {timeout:?}"),
+            Ok(_) => "did not answer as Node.js".to_string(),
+        };
+        return Err(format!(
+            "{program:?} {why}. {NODE_FIX}\nstderr: {}",
+            tail(&stderr_tail).trim(),
+        ));
     };
     let major = version.trim_start_matches('v').split('.').next();
     if !major.and_then(|major| major.parse().ok()).is_some_and(|major: u32| major >= 20) {

@@ -422,7 +422,8 @@ fn node_runtime(mcp: &mut HttpMcp) -> Value {
 
 /// The real Node on this machine: `[execPath, version]`, asked directly.
 fn real_node() -> Value {
-    let args = ["-p", "JSON.stringify([process.execPath, process.version])"];
+    let code = "console.log(JSON.stringify([process.execPath, process.version]))";
+    let args = ["--input-type=module", "--eval", code];
     let output = Command::new("node").args(args).output().expect("Node.js is installed");
     serde_json::from_slice(&output.stdout).unwrap()
 }
@@ -465,12 +466,12 @@ fn functor_node_is_probed_once_and_runs_the_code() {
 fn an_unusable_node_is_named_and_spares_the_other_tools() {
     let old = FakeNode::new(r#"echo '["/opt/old/bin/node","v18.19.1"]'"#);
     let other = FakeNode::new("echo 'not node' >&2; exit 3");
-    let failing = FakeNode::new(r#"echo '["/opt/node","v22.0.0"]'; exit 1"#);
+    let endless = FakeNode::new("exec yes");
     let runtime = fake_debug_runtime();
     for (node, says) in [
         (old.path(), vec!["v18.19.1", "/opt/old/bin/node", "Node.js 20 or newer"]),
         (other.path(), vec!["did not answer as Node.js", "not node"]),
-        (failing.path(), vec!["did not answer as Node.js", "exit status: 1"]),
+        (endless.path(), vec!["did not answer as Node.js"]),
         ("/nowhere/node".to_string(), vec!["was not found", "Node.js 20 or newer"]),
         (std::env::temp_dir().to_str().unwrap().to_string(), vec!["could not start"]),
     ] {
@@ -500,12 +501,22 @@ fn a_node_installed_later_is_found() {
     assert_eq!(node_runtime(&mut mcp)["version"], "v20.0.0");
 }
 
-/// A Node that hangs (and never stops printing) holds up neither startup nor
+/// A wrapper may leave a process behind holding its output open.
+#[cfg(unix)]
+#[test]
+fn a_wrapper_with_a_background_process_works() {
+    let fake = FakeNode::new(&format!("sleep 30 &\nexec {} \"$@\"", real_node()[0]));
+    let server = HttpServer::start_env(&[], &[("FUNCTOR_NODE", &fake.path())]);
+    let node = node_runtime(&mut HttpMcp::connect(&server.url));
+    assert_eq!(node["version"], real_node()[1]);
+}
+
+/// A Node that hangs holds up neither startup nor
 /// other tools; what needs it fails within one probe's time, or its own.
 #[cfg(unix)]
 #[test]
 fn a_hanging_node_does_not_hold_up_the_server() {
-    let fake = FakeNode::new("echo run >> \"$(dirname \"$0\")/runs\"\nexec yes");
+    let fake = FakeNode::new("echo run >> \"$(dirname \"$0\")/runs\"\nexec sleep 60");
     let runtime = fake_debug_runtime();
     let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
     fake.wait_for_startup_run();
@@ -523,6 +534,13 @@ fn a_hanging_node_does_not_hold_up_the_server() {
     assert!(error.contains("did not report its version within 10s"), "{error}");
     assert!(error.contains(&fake.path()) && error.contains("set FUNCTOR_NODE"), "{error}");
     assert_eq!(fake.runs(), "run\n", "it waited for the startup probe, not its own");
+
+    // A retry goes on for later callers when the one that began it gives up.
+    let code = json!({"session": "s1", "code": "async () => 1", "timeout_ms": 1000});
+    for _ in 0..2 {
+        call_error(&mut mcp, "run_game_code_unsafe", code.clone());
+    }
+    assert_eq!(fake.runs(), "run\nrun\n");
 }
 
 #[test]
