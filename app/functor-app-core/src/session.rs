@@ -95,7 +95,7 @@ pub enum SessionMode {
 pub enum Display {
     /// `--headless`: no window or GL, so no frames to show.
     Headless,
-    /// `--hidden`.
+    /// `--hidden`, its sound on: somebody plays the streamed view.
     Hidden,
     /// A visible window.
     Window,
@@ -117,7 +117,7 @@ impl Display {
     pub fn flags(self) -> &'static [&'static str] {
         match self {
             Self::Headless => &["--headless", "--paused"],
-            Self::Hidden => &["--hidden", "--paused"],
+            Self::Hidden => &["--hidden", "--paused", "--audio"],
             Self::Window => &[],
         }
     }
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn sessions_the_app_shows_open_paused() {
-        assert_eq!(Display::Hidden.flags(), ["--hidden", "--paused"]);
+        assert_eq!(Display::Hidden.flags(), ["--hidden", "--paused", "--audio"]);
         assert_eq!(Display::Headless.flags(), ["--headless", "--paused"]);
         assert!(Display::Window.flags().is_empty());
     }
