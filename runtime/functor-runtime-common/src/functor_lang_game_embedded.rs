@@ -2770,6 +2770,63 @@ else Option.None\n"
             game.reload_source(&judged(tight, replays)).expect("reloads");
             play(&mut game, 8..=9);
             assert_eq!(game.invariant_failures(), 1, "stepped, replays: {replays}");
+
+            let mut game = embedded(&judged(tight, replays));
+            play(&mut game, 1..=6);
+            game.reload_source(&judged(loose, replays)).expect("reloads");
+            game.rewind_scene_to(4).expect("rewinds");
+            game.reload_source(&judged(tight, replays)).expect("reloads");
+            play(&mut game, 7..=8);
+            assert_eq!(game.invariant_failures(), 1, "rewound, replays: {replays}");
+
+            let mut game = embedded(&judged(tight, replays));
+            play(&mut game, 1..=6);
+            game.reload_source(&counting("", "1.0")).expect("reloads"); // no hook
+            game.reload_source(&judged(tight, replays)).expect("reloads");
+            play(&mut game, 7..=8);
+            assert_eq!(game.invariant_failures(), 1, "deleted, replays: {replays}");
+        }
+    }
+
+    /// Relaxing a rule already reported lets the relaxed one report.
+    #[test]
+    fn a_relaxed_rule_reports_its_own_failure() {
+        let mut game = embedded(&judged("(m) => m.n < 3.0", true));
+        play(&mut game, 1..=3);
+        game.reload_source(&judged("(m) => m.n < 4.0", true)).expect("reloads");
+        play(&mut game, 4..=4);
+        assert_eq!(game.invariant_failures(), 2);
+        let failure = game.invariant_violation().expect("settled");
+        assert!(failure.message.contains("n: 4") && !failure.message.contains(FROM_EDIT));
+    }
+
+    /// A save that leaves the rule's verdict alone exposes nothing, on this
+    /// frame or one resumed from later: not after its report, and not for a
+    /// rule that fails a model alone though its steps pass.
+    #[test]
+    fn a_save_that_exposes_nothing_reports_nothing_elsewhere() {
+        for replays in [true, false] {
+            for (rule, edited) in [
+                ("(m) => m.n < 99.0", "(m) => m.n < 3.0"),
+                // Really fails at 5, where `tick` sticks.
+                ("(a, b) => b.n > a.n", "(a, b) => b.n > a.n"),
+                ("(a, b) => b.n < 3.0 || b.n > a.n", "(a, b) => b.n < 3.0 || b.n > a.n"),
+            ] {
+                for seek in [2, 3, 5] {
+                    let source = |rule: &str, step: &str| judged(rule, replays).replace("m.n + 1.0", step);
+                    let sticks = "(if m.n < 5.0 || m.n > 5.5 then m.n + 1.0 else m.n)";
+                    let first = if rule == edited { sticks } else { "m.n + 1.0" };
+                    let mut game = embedded(&source(rule, first));
+                    play(&mut game, 1..=6);
+                    game.reload_source(&source(edited, first)).expect("reloads");
+                    play(&mut game, 7..=7);
+                    assert_eq!(game.invariant_failures(), 1, "{edited}");
+                    game.reload_source(&format!("{}//", source(edited, "m.n + 1.0"))).expect("reloads");
+                    game.seek_scene_to(seek).expect("seeks");
+                    play(&mut game, 8..=8);
+                    assert_eq!(game.invariant_failures(), 1, "{edited}, seek {seek}, {replays}");
+                }
+            }
         }
     }
 

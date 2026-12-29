@@ -1101,8 +1101,8 @@ pub struct Reporter {
     /// While [`INVARIANT_CHANNEL`] is held: whether by a broken model
     /// (`false`), not an erroring or non-bool hook.
     invariant_held_broken: bool,
-    /// The program was edited since the last step: a model that fails
-    /// unreported does so by that edit.
+    /// An edit since the last step made the live model fail: another frame that
+    /// fails unreported does so by that edit too.
     invariant_edited: bool,
     /// Such a failure holds [`INVARIANT_CHANNEL`], for the next step to report
     /// ([`FrameCtx::report_exposed`]).
@@ -1207,7 +1207,11 @@ impl Reporter {
     /// a deleted hook reports nothing.
     pub fn invariant_reloaded(&mut self, has_invariant: bool) {
         if !has_invariant {
-            return self.forget_invariant();
+            // Restoring the hook doesn't report the same failure again.
+            let told = (self.invariant_told, std::mem::take(&mut self.invariant_told_at));
+            self.forget_invariant();
+            (self.invariant_told, self.invariant_told_at) = told;
+            return;
         }
         if self.invariant_pending.as_ref().is_some_and(|r| !r.broken_model) {
             self.invariant_pending = None;
@@ -2517,6 +2521,9 @@ impl FrameCtx<'_> {
         if std::mem::take(&mut self.reporter.invariant_exposed) {
             self.reporter.clear(INVARIANT_CHANNEL);
             self.check_invariant_of(Self::invariant_args_alone, EXPOSED);
+            if let Some(told) = self.reporter.invariant_told {
+                self.reporter.invariant_told_at.insert(self.recorder.shown_frame(), told);
+            }
         }
     }
 
@@ -2547,20 +2554,21 @@ impl FrameCtx<'_> {
         if delta_dropped {
             self.reporter.invariant_restored(self.recorder.shown_frame());
         }
+        // Worse than reported, or than before the edit unless that is still to
+        // report: passing < raising < failing.
+        let told = self.reporter.invariant_told;
         let was_exposed = std::mem::take(&mut self.reporter.invariant_exposed);
-        // A model the old rule failed unreported, though no edit exposed it, had
-        // passed as a step: such a rule can't judge a model alone.
-        if was_exposed || failing <= self.reporter.invariant_told {
-            self.reporter.invariant_edited = true;
+        let exposes = self.failing_alone() > if was_exposed { told } else { failing.max(told) };
+        if exposes || was_exposed {
+            self.reporter.invariant_edited = exposes;
         }
         self.reporter.invariant_reloaded(has_invariant);
         if self.reporter.invariant_pending() {
             return;
         }
-        // Worse than reported: passing < raising < failing.
-        let exposes =
-            self.reporter.invariant_edited && self.failing_alone() > self.reporter.invariant_told;
-        if delta_dropped || branched || replayed || exposes || was_exposed {
+        // Otherwise a step's failure stays held: a changed model isn't judged alone.
+        let broken = told == Some(true);
+        if delta_dropped || branched || replayed || exposes || was_exposed || broken {
             self.resync_invariant();
         }
     }
@@ -2584,7 +2592,11 @@ impl FrameCtx<'_> {
     /// model remains broken, and re-arms once the invariant holds. Dry-run replays
     /// (`suppress_outbound`) don't check: their frames aren't the live game.
     fn check_invariant(&mut self) {
-        if self.suppress_outbound || self.session.global(self.names.invariant).is_none() {
+        if self.suppress_outbound {
+            return;
+        }
+        if self.session.global(self.names.invariant).is_none() {
+            self.reporter.invariant_told = None;
             return;
         }
         // Input repaired what an edit exposed: what fails now is its own.

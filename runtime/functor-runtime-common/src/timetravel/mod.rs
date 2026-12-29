@@ -674,6 +674,7 @@ impl SceneRecorder {
         // One retention window for every participant and the display clock.
         let floor = retention_floor(frame).max(self.job_bytes_floor(frame));
         self.log.drop_ops_before(floor);
+        self.kept_base.take_if(|(at, _)| *at < floor);
         self.job_payloads = self.job_payloads.split_off(&floor);
         for participant in self.participants_mut() {
             participant.prune(floor);
