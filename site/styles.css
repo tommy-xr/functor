@@ -957,19 +957,24 @@ a:hover {
 }
 
 .agent-tag img {
+  flex: none;
   width: 44px;
   height: 44px;
-  object-fit: cover;
-  /* Lop, without the empty space around. */
-  object-view-box: inset(17% 16% 13% 24%);
 }
 
 .agent-tag p {
   margin: 0;
-  display: grid;
+  min-width: 0;
   font-size: 0.75rem;
   line-height: 1.45;
   color: var(--text);
+}
+
+.agent-tag :is(b, span) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .agent-tag b {

@@ -94,7 +94,7 @@ await shot(page, "agent-waiting");
 check((await tag()) === null, "and nothing is over the game");
 let { child, url } = await connect(pair);
 check(await says(page, "open"), "it connects once the command runs");
-check((await tag()) === "Your agent Connected", "the game says so too", String(await tag()));
+check((await tag()) === null, "but the game doesn't say so until the agent does something");
 
 const ask = async (method, path, body) => {
   const answer = await fetch(url + path, { method, body: typeof body === "object" ? JSON.stringify(body) : body });
@@ -149,6 +149,9 @@ const two = [["game.fun", pink.replace("Color.rgb(0.9, 0.1, 0.6)", "Paint.main")
 const added = await ask("POST", "/reload-project", two);
 const paths = () => page.evaluate(() => window.__sandbox.files().paths.join(" "));
 check(added.text === "ok" && (await paths()) === "game.fun palette.fun paint.fun", "it adds a file with the change that needs it", added.text);
+check((await page.textContent(".cm-content")).includes("let main") && (await marked()).length === 1, "of several files, the last is shown and marked", JSON.stringify(await marked()));
+await page.click('.file-name[title^="game.fun"]');
+check(!(await marked()).length, "opening another file leaves the marks behind", JSON.stringify(await marked()));
 await ask("POST", "/files/game.fun", pink);
 
 // Playing.
@@ -307,6 +310,16 @@ await pick(page, "my-game");
 await live(page);
 check((await ask("POST", "/files/extra.fun", "let extra = 1.0")).status === 409, "a game the agent hasn't read takes no new file");
 check((await paths()) === "game.fun palette.fun paint.fun", "and has none", await paths());
+await read("game.fun");
+{
+  // More lines than are compared one by one.
+  const long = `${await editor()}${"// long\n".repeat(3000)}`;
+  await ask("POST", "/files/game.fun", long);
+  const other = long.replaceAll("// long", "// other");
+  const wrote = await ask("POST", "/files/game.fun", other);
+  check(wrote.text === "ok" && (await editor()) === other, "a rewrite of a long file lands whole", wrote.text);
+  await ask("POST", "/files/game.fun", pink);
+}
 // A file the visitor deleted stays deleted.
 const all = JSON.parse((await ask("GET", "/project")).text);
 page.once("dialog", (ask) => ask.accept());
@@ -328,7 +341,10 @@ check((await editor()) === both && both.startsWith("// agent\n// mine"), "read a
 const places = (await marked()).map((line) => line.trim().slice(0, 9));
 check(places.join() === "// agent,let init:,let mouse", "each place it changed is marked, and where it cut", places.join());
 await shot(page, "agent-connected");
-await page.click(".cm-content");
+await page.click(".cm-line:not(.written)");
+await page.keyboard.type("mine");
+await page.keyboard.press("ControlOrMeta+z");
+check((await editor()) === both && (await marked()).length === 3, "undoing one's own typing leaves its marks", JSON.stringify(await marked()));
 await page.keyboard.press("ControlOrMeta+z");
 check((await editor()) === theirs, "and one undo takes it out");
 check(!(await marked()).length, "and its marks", JSON.stringify(await marked()));

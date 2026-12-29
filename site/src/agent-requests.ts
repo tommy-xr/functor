@@ -132,7 +132,7 @@ export const answerAgent = (game: AgentGame): Answer => {
     const result = await game.run(files, over);
     if (!result.ok) return JSON.stringify(game.files()) === before ? refuse(400, result.message) : refuse(409, CHANGED);
     see(changed);
-    did(`Changed ${changed.map(({ path }) => fileName(path)).join(", ")}`);
+    did(`Changed ${files.filter((file) => changed.includes(file)).map(({ path }) => fileName(path)).join(", ")}`); // the editor shows the last
     await delay(250); // a few frames, for `draw` to fail in
     return verdict();
   };
