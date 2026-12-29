@@ -1288,6 +1288,11 @@ impl Reporter {
     /// Remember that the live `model`'s failure was reported, if it was.
     fn remember_told(&mut self, model: &Value) {
         if let Some(told) = self.invariant_told {
+            // A model stuck failing counts once.
+            let latest = self.invariant_told_of.back();
+            if latest.is_some_and(|(m, t)| *t == told && failure_caption::equal(m, model)) {
+                return;
+            }
             self.invariant_told_of.push_back((model.clone(), told));
             // About the frames a seek can reach.
             if self.invariant_told_of.len() > crate::timetravel::DEFAULT_HISTORY_FRAMES {
@@ -2563,7 +2568,8 @@ impl FrameCtx<'_> {
         let now = self.failing_alone();
         if delta_dropped || (replayed && self.next.is_empty()) {
             // Another model, unless a replay left it failing: the same failure.
-            let kept = self.reporter.invariant_told.filter(|_| now.is_some() && !delta_dropped);
+            let same = failing.is_some() && now.is_some() && !delta_dropped;
+            let kept = self.reporter.invariant_told.filter(|_| same);
             self.reporter.invariant_told = kept.max(self.reporter.told_of(self.model));
         }
         self.reporter.remember_told(self.model);

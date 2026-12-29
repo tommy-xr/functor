@@ -2858,6 +2858,28 @@ else Option.None\n"
             game.seek_scene_to(seek).expect("seeks");
             play(&mut game, 5..=5);
             assert_eq!(game.invariant_failures(), 2, "recomputed at {scrub}");
+
+            // The rule and the recompute in one save.
+            let mut game = embedded(&judged("(m) => m.n < 3.0", true));
+            play(&mut game, 1..=4);
+            game.seek_scene_to(2).expect("seeks");
+            game.reload_source(&judged("(m) => m.n < 99.0", true)).expect("reloads");
+            game.reload_source(&tens("(m) => m.n < 9.0")).expect("reloads");
+            play(&mut game, 5..=5);
+            assert_eq!(game.invariant_failures(), 2, "one save");
+
+            // Models that print alike.
+            let at = |rule: &str| {
+                let source = judged(rule, true).replace("n: 0.0", "n: Vec3.make(0.0, 0.0, 0.0)");
+                source.replace("m.n + 1.0", "Vec3.add(m.n, Vec3.make(1.0, 0.0, 0.0))")
+                    .replace("m.n + 100.0", "m.n")
+            };
+            let mut game = embedded(&at("(m) => Vec3.length(m.n) < 3.0"));
+            play(&mut game, 1..=4);
+            game.rewind_scene_to(0).expect("rewinds"); // length 1
+            game.reload_source(&at("(m) => Vec3.length(m.n) < 0.5")).expect("reloads");
+            play(&mut game, 5..=5);
+            assert_eq!(game.invariant_failures(), 2, "Vec3");
         }
     }
 

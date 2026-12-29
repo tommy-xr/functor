@@ -1,10 +1,13 @@
 //! The caption under a failure's GIF: which part of `invariant` was false,
 //! its two sides, and the model fields the failing step changed.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
+use functor_lang::value::HostData;
 use functor_lang::Value;
 
+use crate::functor_lang_prelude::{FunctorLangColor, FunctorLangVec3};
 use crate::functor_lang_producer::{bounded_display, EXPOSED};
 use crate::link_overlay::{Shape, CYAN, PINK, WHITE};
 use crate::overlay_font::{self, Style};
@@ -175,38 +178,65 @@ fn differences(before: &Value, after: &Value) -> Vec<(String, String)> {
     found
 }
 
-/// Whether two models are equal; functions and host values that print alike
-/// are. A work list, as in [`differences`], but not cut short.
+/// Whether two models are equal, records in any field order. A work list, as
+/// in [`differences`], but not cut short.
 pub fn equal(a: &Value, b: &Value) -> bool {
     let mut pending = vec![(a, b)];
+    // A shared value is compared once, not once per path to it.
+    let mut seen = HashSet::new();
     while let Some((a, b)) = pending.pop() {
         if same(a, b) {
             continue;
         }
+        let mut again = |a: *const (), b: *const ()| !seen.insert((a, b));
         match (a, b) {
-            (Value::Record(a), Value::Record(b))
-                if a.iter().map(|f| &f.0).eq(b.iter().map(|f| &f.0)) =>
-            {
-                pending.extend(a.iter().zip(b.iter()).map(|(a, b)| (&a.1, &b.1)));
+            (Value::Record(a), Value::Record(b)) if a.len() == b.len() => {
+                if again(Rc::as_ptr(a).cast(), Rc::as_ptr(b).cast()) {
+                    continue;
+                }
+                for (index, (name, a)) in a.iter().enumerate() {
+                    let named = |field: &&(String, Value)| field.0 == *name;
+                    match b.get(index).filter(named).or_else(|| b.iter().find(named)) {
+                        Some((_, b)) => pending.push((a, b)),
+                        None => return false,
+                    }
+                }
             }
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b))
                 if a.len() == b.len() =>
             {
-                pending.extend(a.iter().zip(b.iter()));
+                if !again(Rc::as_ptr(a).cast(), Rc::as_ptr(b).cast()) {
+                    pending.extend(a.iter().zip(b.iter()));
+                }
             }
             (Value::Variant { ctor, args: a }, Value::Variant { ctor: other, args: b })
                 if ctor == other && a.len() == b.len() =>
             {
-                pending.extend(a.iter().zip(b.iter()));
+                if !again(Rc::as_ptr(a).cast(), Rc::as_ptr(b).cast()) {
+                    pending.extend(a.iter().zip(b.iter()));
+                }
             }
             (Value::Map(a), Value::Map(b)) if a.iter().map(|e| &e.0).eq(b.iter().map(|e| &e.0)) => {
                 pending.extend(a.iter().zip(b.iter()).map(|(a, b)| (&a.1, &b.1)));
             }
-            _ if leaf_change(a, b).is_some() => return false,
-            _ => {}
+            (Value::HostData(a), Value::HostData(b)) if same_host(a, b) => {}
+            (Value::Closure(a), Value::Closure(b)) if Rc::ptr_eq(a, b) => {}
+            _ => return false,
         }
     }
     true
+}
+
+/// Whether two host values are one, or equal ones of the plain kinds models
+/// keep. Others can't be compared.
+fn same_host(a: &Rc<dyn HostData>, b: &Rc<dyn HostData>) -> bool {
+    fn both<'a, T: 'static>(a: &'a dyn HostData, b: &'a dyn HostData) -> Option<(&'a T, &'a T)> {
+        Some((a.as_any().downcast_ref()?, b.as_any().downcast_ref()?))
+    }
+    let (x, y) = (&**a, &**b);
+    Rc::ptr_eq(a, b)
+        || both::<FunctorLangVec3>(x, y).is_some_and(|(x, y)| x.0 == y.0)
+        || both::<FunctorLangColor>(x, y).is_some_and(|(x, y)| x.0 == y.0)
 }
 
 /// Whether two values are equal at a glance: one shared, or equal scalars.
@@ -278,11 +308,26 @@ mod tests {
         };
         assert!(equal(&model(1.0), &model(1.0)));
         assert!(!equal(&model(1.0), &model(2.0)));
-        let source = "{ at: Option.Some((1.0, 2.0)), by: Map.fromList([(\"a\", [1.0])]), f: (x) => x }";
+        let source = "{ at: Option.Some((1.0, 2.0)), by: Map.fromList([(\"a\", [1.0])]) }";
         assert!(equal(&value(source), &value(source)));
+        assert!(equal(&value("{ a: 1.0, b: 2.0 }"), &value("{ b: 2.0, a: 1.0 }")));
         for (from, to) in [("2.0", "3.0"), ("[1.0]", "[4.0]"), ("[1.0]", "[1.0, 1.0]"), ("by", "of")] {
             assert!(!equal(&value(source), &value(&source.replace(from, to))), "{from} → {to}");
         }
+
+        let host = |x| Value::HostData(Rc::new(FunctorLangVec3((x, 0.0, 0.0))));
+        assert!(equal(&host(1.0), &host(1.0)) && !equal(&host(1.0), &host(2.0)));
+        let color = |r| Value::HostData(Rc::new(FunctorLangColor((r, 0.0, 0.0))));
+        assert!(equal(&color(1.0), &color(1.0)) && !equal(&color(1.0), &color(0.5)));
+        assert!(!equal(&color(1.0), &host(1.0)));
+        // They print alike.
+        assert!(!equal(&value("(x) => x"), &value("(x) => 2.0 * x")));
+
+        // 2^64 paths to one leaf.
+        let shared = |leaf| (0..64).fold(Value::Number(leaf), |inner, _| {
+            Value::Tuple(Rc::new(vec![inner.clone(), inner]))
+        });
+        assert!(equal(&shared(1.0), &shared(1.0)) && !equal(&shared(1.0), &shared(2.0)));
     }
 
     #[test]
