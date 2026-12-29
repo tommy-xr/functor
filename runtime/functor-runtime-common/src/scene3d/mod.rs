@@ -209,6 +209,8 @@ pub struct SceneContext {
     // `Xr.scene`'s environment depth: where the shell says it comes from, and
     // the stand-in room's rendered depth (`crate::environment_depth`).
     environment_depth_source: Cell<crate::environment_depth::EnvironmentDepthSource>,
+    // The right eye while both are drawn at once (`set_other_eye`).
+    other_eye: Cell<Option<Matrix4<f32>>>,
     pub(crate) stand_in_depth: RefCell<Option<crate::environment_depth::StandInDepth>>,
     // That depth read back to the CPU, carrying what each readback read.
     depth_readback: RefCell<Option<crate::depth_readback::DepthReadback<DepthCapture>>>,
@@ -1004,6 +1006,7 @@ impl SceneContext {
             output_colorspace: Cell::new(crate::color_space::OutputColorspace::NonSrgb),
             passthrough_composited: Cell::new(false),
             environment_depth_source: Cell::new(Default::default()),
+            other_eye: Cell::new(None),
             stand_in_depth: RefCell::new(None),
             depth_readback: RefCell::new(None),
             depth_stream: RefCell::new(None),
@@ -1039,6 +1042,18 @@ impl SceneContext {
 
     pub fn passthrough_composited(&self) -> bool {
         self.passthrough_composited.get()
+    }
+
+    /// Draw both eyes at once from the next main pass on: it draws the left
+    /// eye, and this ([`crate::multiview::other_eye`]) moves it to the right.
+    /// The bound framebuffer must have two views, and the frame pass
+    /// [`crate::multiview::supports`]. `None` (the default) draws one view.
+    pub fn set_other_eye(&self, other_eye: Option<Matrix4<f32>>) {
+        self.other_eye.set(other_eye);
+    }
+
+    pub(crate) fn other_eye(&self) -> Option<Matrix4<f32>> {
+        self.other_eye.get()
     }
 
     /// Declare (before each main pass) where `Xr.scene`'s environment depth
@@ -1645,7 +1660,10 @@ frame: correct, but each bind re-uploads (atlas {})",
         if !self.cull.get() {
             return false;
         }
-        let culled = cull::outside(&(projection * view * world), bounds);
+        let clip = projection * view * world;
+        // Both eyes at once: outside each of them.
+        let culled = cull::outside(&clip, bounds)
+            && self.other_eye().is_none_or(|other| cull::outside(&(other * clip), bounds));
         crate::gpu_counters::gpu_counters().cull_tested(culled);
         culled
     }

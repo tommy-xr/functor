@@ -224,6 +224,7 @@ pub(crate) fn depth_only_context<'a>(
         lod_projection_scale: 1.0,
         viewport_height,
         lod_fog: None,
+        other_eye: None,
         pass_serial: crate::next_pass_serial(),
         fog_cull_distance: None,
         shadow_casters: false,
