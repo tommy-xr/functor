@@ -167,7 +167,8 @@ let tick = (m: Model, dt, tts) => m
 let draw = (m: Model, tts) =>
   Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -4.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
 `;
-const keysOf = (source) => padKeys([source]).map((keys) => keys.map(({ key }) => key).join(" "));
+const keysOf = (source, names) =>
+  padKeys([source], names).map((keys) => keys.map(({ key }) => key).join(" "));
 for (const [source, arrows, others, what] of [
   ["Key.Left Key.Right Key.A Key.B", "Left Right", "A B", "a lone A keeps its button"],
   ["Key.A Key.D Key.W Key.Left", "Left Up Right", "", "WASD is the arrows"],
@@ -181,10 +182,11 @@ for (const [source, arrows, others, what] of [
   const found = keysOf(source);
   check(found[0] === arrows && found[1] === others, `keys: ${what}`, found.join(" | "));
 }
+const hidden = keysOf("Key.A Key.D Key.Left Key.Right Key.R Key.Z", { Left: "", R: "" });
 check(
-  JSON.stringify(padKeys(["Key.Up Key.Down Key.R"], { Up: "", R: "" })).match(/"key":"\w+"/g).join() ===
-    '"key":"Down"',
-  "keys: an empty name keeps one off the pad"
+  hidden[0] === "Right" && hidden[1] === "Z",
+  "keys: an empty name keeps one off the pad",
+  hidden.join(" | ")
 );
 
 const playsByTouch = async () => {

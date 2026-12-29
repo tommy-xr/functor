@@ -149,7 +149,7 @@ let tick = (model, dt, tts) =>
 
 // A window taller than the level shows more sky above and grass below.
 let sky = () =>
-  Sprite.rectangle(Color.rgb(0.20, 0.64, 0.88), 24.0, 60.0)
+  Sprite.rectangle(Color.rgb(0.20, 0.64, 0.88), 24.0, 100.0)
 
 let meadow = () =>
   Sprite.rectangle(Color.rgb(0.29, 0.66, 0.45), 24.0, 60.0) |> Sprite.moveY(-36.75)

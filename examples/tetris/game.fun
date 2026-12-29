@@ -308,11 +308,11 @@ let input = (model, key, isDown) =>
   else
     { model with heldKeys: model.heldKeys |> List.filter((held) => held != key) }
 
-// The window's shape decides the layout. One as narrow as a phone has no keys to name.
+// The window's shape decides the layout. One as small as a phone has no keys to name.
 let sampledInput = (model, snapshot: Input.snapshot) =>
   let mouse = snapshot.mouse in
   if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0
-  then { model with aspect: mouse.surfaceWidth / mouse.surfaceHeight, keys: mouse.surfaceWidth >= 500.0 }
+  then { model with aspect: mouse.surfaceWidth / mouse.surfaceHeight, keys: Math.min(mouse.surfaceWidth, mouse.surfaceHeight) >= 500.0 }
   else model
 
 let gravityStep = (interval, model) =>

@@ -60,7 +60,7 @@ export const padKeys = (sources: string[], names: KeyNames = {}): [PadKey[], Pad
   for (const { key, twin, label } of ARROWS) {
     const twinned = twins.includes(twin) && used.has(twin);
     const send = used.has(key) ? key : twinned ? twin : null;
-    if (send) arrows.push({ key, code: codeOf(send), label });
+    if (send && names[key] !== "") arrows.push({ key, code: codeOf(send), label });
     if (twinned) used.delete(twin);
     used.delete(key);
   }
