@@ -76,10 +76,8 @@ pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
 
 fn visit(state: &AppState) -> Option<Visit> {
     let project = state.active.as_deref()?;
-    // Only a picture drawn on this computer has a visitor.
-    match Display::new(placement(state, project).session_mode(), state.no_gpu)? {
-        Display::Headless => return None,
-        Display::Hidden | Display::Window => {}
+    if Display::new(placement(state, project).session_mode(), state.no_gpu) == Some(Display::Headless) {
+        return None;
     }
     // The task being worked on, else the last active still open.
     let (task, activity, spot) = state
@@ -166,6 +164,7 @@ fn spot(task: &Task) -> Option<&PointedAt> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Placement;
     use crate::state::tests::with_session;
     use crate::tasks::Run;
     use crate::transport::Timeline;
@@ -374,5 +373,8 @@ mod tests {
         add(&mut s, 2, true, TaskStatus::InProgress, vec![says(vec![at(2.0, None)])]);
         s.no_gpu = true;
         assert_eq!(told(&mut s), []);
+        let project = s.active.clone().unwrap();
+        s.layouts.entry(project).or_default().game.placement = Placement::Headset;
+        assert_eq!(told(&mut s), [Some((2.0, "curious"))], "a headset draws its own");
     }
 }
