@@ -317,15 +317,6 @@ impl TerrainDecodeResidency {
         );
     }
 
-    /// Keep the sources `held` picks this epoch, as if nothing had used them.
-    fn hold(&mut self, held: impl Fn(&str) -> bool) {
-        for (locator, used) in &mut self.used {
-            if held(locator) {
-                used.hold(self.epoch);
-            }
-        }
-    }
-
     fn evict_stale(&mut self, mut evict: impl FnMut(&str)) {
         let epoch = self.epoch;
         self.used.retain(|locator, used| {
@@ -1707,10 +1698,6 @@ frame: correct, but each bind re-uploads (atlas {})",
         self.capture_terrain_requests();
         self.drive_terrain_requests(asset_cache);
         self.drive_loads();
-        // Evicting one mid-load would drop the load.
-        self.terrain_decode_residency
-            .borrow_mut()
-            .hold(|locator| self.heightmap_pipeline.is_loading(locator));
         self.terrain_decode_residency
             .borrow_mut()
             .evict_stale(|locator| self.heightmap_pipeline.evict(locator));
@@ -5145,33 +5132,6 @@ mod preload_tests {
         for path in paths {
             let _ = std::fs::remove_file(path);
         }
-    }
-
-    /// A terrain's height map leaving the scene mid-load keeps its handle
-    /// until it settles, then goes like any unused one.
-    #[test]
-    fn a_heightmap_unused_while_loading_settles_then_is_evicted() {
-        let ctx = SceneContext::new();
-        let cache = Arc::new(AssetCache::new());
-        let path = "http://h/unseen-heightmap.png";
-        let (done, loading) = futures::channel::oneshot::channel();
-        let load = async move { loading.await.map_err(|e| e.to_string()) };
-        let fallback = Arc::new(crate::asset::AssetPipeline::unloaded_asset(
-            &HeightmapPipeline,
-            crate::asset::AssetPipelineContext {},
-        ));
-        ctx.heightmap_pipeline.cache(path, Arc::new(AssetHandle::new(load, fallback.clone())));
-        ctx.terrain_decode_residency.borrow_mut().mark([path]);
-        for _ in 0..5 {
-            ctx.drive_preloads(&cache, vec![]);
-        }
-        let handle = ctx.heightmap_pipeline.get_opt(path).expect("kept while loading");
-        assert!(done.send(fallback).is_ok(), "the load is still waited for");
-        ctx.drive_preloads(&cache, vec![]);
-        assert!(handle.loaded().is_some());
-        // Used for one frame, so kept for one more: waiting wasn't using it.
-        ctx.drive_preloads(&cache, vec![]);
-        assert!(ctx.heightmap_pipeline.get_opt(path).is_none());
     }
 
     /// Duplicate commands for one (kind, locator) MERGE into a single

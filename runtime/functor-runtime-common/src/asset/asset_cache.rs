@@ -120,8 +120,7 @@ impl AssetCache {
     /// A stamp of what assets can draw: it changes whenever a load starts or
     /// settles, or bytes are evicted, replaced or forgotten. `None` while a
     /// started load has not settled — a pass drawing then may show a fallback.
-    /// An evicted path not
-    /// requested again isn't loading, so it doesn't count.
+    /// An evicted path not requested again isn't loading, so it doesn't count.
     pub fn settled_revision(&self) -> Option<u64> {
         let state = self.progress.lock().unwrap();
         let settled = |path: &String| {
@@ -390,20 +389,20 @@ impl AssetCache {
 
     /// Count `path`'s finished load as loaded, or failed with `error`.
     /// Not a path forgotten meanwhile: it would count past the total.
-    /// One path can load through several pipelines, but counts once: as failed
-    /// if any of them did, in either order.
+    /// One path can load through several pipelines, but counts once: as loaded
+    /// if any of them loaded it, in either order.
     fn count_decoded(&self, path: &str, error: Option<&String>) {
         let mut progress = self.progress.lock().unwrap();
         if !progress.started.contains(path) {
             return;
         }
         match error {
-            None if progress.failed.contains_key(path) => {}
             None => {
+                progress.failed.remove(path);
                 progress.loaded.insert(path.to_string());
             }
+            Some(_) if progress.loaded.contains(path) => {}
             Some(error) => {
-                progress.loaded.remove(path);
                 progress.failed.insert(path.to_string(), error.clone());
             }
         }
@@ -711,7 +710,7 @@ mod tests {
     /// A path loading through two pipelines whose outcomes differ counts once,
     /// or `loaded + failed == total` never holds.
     #[test]
-    fn a_path_loaded_and_failed_counts_as_failed_in_either_order() {
+    fn a_path_loaded_and_failed_counts_as_loaded_in_either_order() {
         for failure_first in [true, false] {
             let cache = AssetCache::new();
             cache.start_progress("a.png");
@@ -724,7 +723,7 @@ mod tests {
                 cache.count_decoded("a.png", outcome);
             }
             let progress = cache.progress();
-            assert_eq!((progress.loaded, progress.failed.len(), progress.total), (0, 1, 1));
+            assert_eq!((progress.loaded, progress.failed.len(), progress.total), (1, 0, 1));
         }
     }
 

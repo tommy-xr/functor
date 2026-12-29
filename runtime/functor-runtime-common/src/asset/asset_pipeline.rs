@@ -55,11 +55,6 @@ impl<TRuntimeAsset> BuiltAssetPipeline<TRuntimeAsset> {
             .retain(|_, handle| matches!(handle.poll_state(), AssetPollState::Loading));
     }
 
-    /// Whether [`Self::drive_loads`] is still waiting for `asset_name`.
-    pub fn is_loading(&self, asset_name: &str) -> bool {
-        self.loading.borrow().contains_key(asset_name)
-    }
-
     /// Drop the cached handle for `asset_name` so the next lookup rebuilds it
     /// from (re-read) bytes — asset hot-reload. Scenes still holding the old
     /// handle keep rendering the old decode until their next draw resolves the

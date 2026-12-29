@@ -22,11 +22,6 @@ impl Used {
         }
     }
 
-    /// Keep it through `frame`, without counting a use.
-    pub fn hold(&mut self, frame: u64) {
-        self.last = frame;
-    }
-
     /// Whether to keep it in `frame`. It outlives its last use by as many frames
     /// as it was used in, so what a player looks away from is there when they
     /// look back, a mesh or list rebuilt every frame goes at once, and content
