@@ -822,17 +822,23 @@ if (startsAlone) {
 const video = get<HTMLVideoElement>("#agent-video");
 let inView = false;
 let stopped = false;
-let film: Promise<void> | undefined;
-/** Safari plays a video only from a host that sends parts of it. Ours sends all of it: play it from memory. */
+let film: Promise<unknown> | undefined;
+/** Safari may need a host that sends a video in parts. Ours sends it whole: play it from memory. */
 const loadFilm = async () => {
   const file = await fetch(video.src);
-  if (file.ok) video.src = URL.createObjectURL(await file.blob());
+  if (!file.ok) throw new Error(`${file.status}`);
+  const whole = await file.blob();
+  // The visitor may have pressed play meanwhile.
+  const { currentTime, paused } = video;
+  video.src = URL.createObjectURL(whole);
+  video.currentTime = currentTime;
+  if (!paused) video.play().catch(() => {});
 };
 video.onpause = () => (stopped = inView && video.paused);
 watch(video, "-25% 0px", async (visible) => {
   inView = visible;
   if (!visible) return video.pause();
-  await (film ??= loadFilm().catch(() => {}));
+  await (film ??= loadFilm().catch(() => (film = undefined)));
   if (inView && !calm.matches && !stopped) video.play().catch(() => {}); // the controls are there
 });
 calm.addEventListener("change", () => calm.matches && video.pause());

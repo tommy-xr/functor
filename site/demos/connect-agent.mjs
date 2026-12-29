@@ -112,16 +112,16 @@ await terminal.evaluate(
   ([cols, rows]) => {
     window.tty = new Terminal({ cols, rows, scrollback: 0, fontSize: 14, fontFamily: "Menlo, monospace", theme: { background: "#0c0917" } });
     window.tty.open(document.getElementById("screen"));
+    /** The text on the screen. */
+    window.shown = () => {
+      const { active } = window.tty.buffer;
+      const line = (_, i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "";
+      return Array.from({ length: rows }, line).join("\n");
+    };
   },
   [COLS, ROWS]
 );
-/** The text on the terminal's screen. */
-const screen = () =>
-  terminal.evaluate(() => {
-    const { active } = window.tty.buffer;
-    const line = (_, i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "";
-    return Array.from({ length: window.tty.rows }, line).join("\n");
-  });
+const screen = () => terminal.evaluate(() => window.shown());
 const shows = async (text, tries = 80) => {
   for (let i = 0; i < tries; i++) {
     if (text.test(await screen())) return;
@@ -163,6 +163,7 @@ const agent = spawn(
   { env, stdio: ["pipe", "pipe", "inherit"] }
 );
 process.on("exit", () => agent.kill());
+for (const stop of ["SIGINT", "SIGTERM"]) process.on(stop, () => process.exit(1));
 const user = userInfo().username;
 const PERSONAL = new RegExp([user, "@[\\w-]+\\.\\w+", "Claude (Max|Pro|Team|Enterprise)"].join("|"));
 let heard = Date.now();
@@ -175,14 +176,16 @@ agent.stdout.on("data", (data) => {
     .replaceAll(user, "you".padEnd(user.length).slice(0, user.length));
   drawn = terminal
     .evaluate(
-      (bytes) => new Promise((done) => window.tty.write(Uint8Array.from(bytes, (c) => c.charCodeAt(0)), done)),
+      (bytes) =>
+        new Promise((done) =>
+          window.tty.write(Uint8Array.from(bytes, (c) => c.charCodeAt(0)), () => done(window.shown()))
+        ),
       shown
     )
-    .then(screen)
     .then((text) => {
-      // A name cut in two by a chunk gets past the replacing above.
-      const personal = text.split("\n").find((row) => PERSONAL.test(row));
-      if (personal) throw new Error(`the terminal shows something personal: ${personal}`);
+      // A name cut in two by a chunk gets past the replacing above. It can go over two rows.
+      const personal = PERSONAL.exec(text) ?? PERSONAL.exec(text.replace(/\n */g, ""));
+      if (personal) throw new Error(`the terminal shows something personal: ${personal[0]}`);
     });
 });
 const type = (keys) => agent.stdin.write(keys);
