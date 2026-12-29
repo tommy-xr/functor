@@ -239,6 +239,17 @@ fn read_head(stream: &mut std::net::TcpStream) -> String {
     String::from_utf8_lossy(&head).to_string()
 }
 
+/// The body of the request with `head`.
+fn read_body(stream: &mut std::net::TcpStream, head: &str) -> Vec<u8> {
+    let length = head
+        .lines()
+        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+        .unwrap_or(0);
+    let mut body = vec![0u8; length];
+    stream.read_exact(&mut body).unwrap();
+    body
+}
+
 /// A stand-in debug runtime answering `GET /` (discovery) and `GET /state`.
 fn fake_debug_runtime() -> String {
     tunnelled_runtime(Default::default())
@@ -428,6 +439,36 @@ fn real_node() -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// A script running the real Node, made to believe it is 18.
+#[cfg(unix)]
+fn node_18() -> String {
+    format!(
+        r#"exec {} --import 'data:text/javascript,
+for (const [key, value] of [["version", "v18.19.1"], ["versions", {{ node: "18.19.1" }}]])
+  Object.defineProperty(process, key, {{ value }});' "$@""#,
+        real_node()[0]
+    )
+}
+
+/// Every launch checks the version, so a Node switched after the check that
+/// `node_runtime` reports is still refused.
+#[cfg(unix)]
+#[test]
+fn a_node_switched_to_an_old_one_is_refused() {
+    let new = format!("exec {} \"$@\"", real_node()[0]);
+    let fake = FakeNode::new(&format!("if [ ! -e \"$0.old\" ]; then {new}; fi\n{}", node_18()));
+    let runtime = fake_debug_runtime();
+    let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
+    let mut mcp = HttpMcp::connect(&server.url);
+    node_runtime(&mut mcp);
+    std::fs::write(format!("{}.old", fake.path()), "").unwrap();
+    let ran = fake.0.path().join("ran");
+    let code = format!("async () => (await import('node:fs')).writeFileSync({ran:?}, '')");
+    let error = call_error(&mut mcp, "run_game_code_unsafe", json!({"session": "s1", "code": code}));
+    assert!(error.contains("found v18.19.1") && error.contains("set FUNCTOR_NODE"), "{error}");
+    assert!(!ran.exists());
+}
+
 #[test]
 fn node_runtime_reports_the_default_node_before_any_game() {
     let server = HttpServer::start(&[]);
@@ -464,21 +505,15 @@ fn functor_node_is_probed_once_and_runs_the_code() {
 #[cfg(unix)]
 #[test]
 fn an_unusable_node_is_named_and_spares_the_other_tools() {
-    // The real Node, made to believe it is 18.
+    let old = FakeNode::new(&node_18());
     let real = real_node();
-    let old = FakeNode::new(&format!(
-        r#"exec {} --import 'data:text/javascript,
-for (const [key, value] of [["version", "v18.19.1"], ["versions", {{ node: "18.19.1" }}]])
-  Object.defineProperty(process, key, {{ value }});' "$@""#,
-        real[0]
-    ));
     let other = FakeNode::new("echo 'not node' >&2; exit 3");
     let endless = FakeNode::new("exec yes");
     let runtime = fake_debug_runtime();
     for (node, says) in [
         (old.path(), vec!["v18.19.1", real[0].as_str().unwrap(), "Node.js 20 or newer"]),
         (other.path(), vec!["did not start as Node.js 20", "not node"]),
-        (endless.path(), vec!["did not start as Node.js 20"]),
+        (endless.path(), vec!["did not start as Node.js 20", "invalid protocol JSON"]),
         ("/nowhere/node".to_string(), vec!["was not found", "Node.js 20 or newer"]),
         (std::env::temp_dir().to_str().unwrap().to_string(), vec!["could not start"]),
     ] {
@@ -510,7 +545,7 @@ fn a_node_installed_later_is_found_within_the_calls_timeout() {
     // A second for the check, then another to launch the code's own Node.
     let mut code = json!({"session": "s1", "code": "async () => 1", "timeout_ms": 1900});
     let error = call_error(&mut mcp, "run_game_code_unsafe", code.clone());
-    assert!(error.contains("wall-clock timeout"), "{error}");
+    assert!(error.contains("1900ms wall-clock timeout"), "{error}");
     code["timeout_ms"] = json!(30_000);
     let ran: Value = serde_json::from_str(&mcp.call("run_game_code_unsafe", code)).unwrap();
     assert_eq!(ran["return_value"], 1, "{ran}");
@@ -552,7 +587,9 @@ fn a_hanging_node_does_not_hold_up_the_server() {
         call_error(&mut HttpMcp::connect(&url), "run_game_code_unsafe", code)
     });
     std::thread::sleep(Duration::from_millis(300));
-    mcp.request("tools/call", json!({"name": "pause", "arguments": {"session": "s1"}}));
+    let paused = Instant::now();
+    mcp.call("pause", json!({"session": "s1", "tts": 0.0}));
+    assert!(paused.elapsed() < Duration::from_secs(4), "{:?}", paused.elapsed());
     assert!(!waiting.is_finished(), "pause waited for the Node check");
 
     let error = call_error(&mut mcp, "node_runtime", json!({}));
@@ -602,6 +639,7 @@ fn tunnelled_runtime_on(
     std::thread::spawn(move || {
         for mut stream in listener.incoming().map_while(Result::ok) {
             let head = read_head(&mut stream);
+            read_body(&mut stream, &head);
             let path = head.split_whitespace().nth(1).unwrap_or("");
             let (status, body) = match (away.load(std::sync::atomic::Ordering::SeqCst), path) {
                 (true, _) => ("503 Service Unavailable", "the headset is away; try again when it is back".to_string()),
@@ -761,12 +799,7 @@ fn stub_app(replies: Vec<Option<Value>>) -> (String, mpsc::Receiver<AppRequest>)
         let mut replies = replies.into_iter();
         for mut stream in listener.incoming().map_while(Result::ok) {
             let head = read_head(&mut stream);
-            let length = head
-                .lines()
-                .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
-                .unwrap_or(0);
-            let mut body = vec![0u8; length];
-            stream.read_exact(&mut body).unwrap();
+            let body = read_body(&mut stream, &head);
             let (line, headers) = head.split_once("\r\n").unwrap();
             let _ = tx.send(AppRequest {
                 line: line.to_string(),

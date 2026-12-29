@@ -377,7 +377,9 @@ if (!Number.isInteger(major) || major < 20) {
   finish(
     {
       type: "fatal",
-      error: `run_game_code_unsafe requires Node.js 20 or newer; found ${process.version} (${process.execPath})`,
+      error:
+        `run_game_code_unsafe requires Node.js 20 or newer; found ${process.version} (${process.execPath}). ` +
+        "Install Node.js 20 or newer, or set FUNCTOR_NODE to its executable and restart `functor mcp`.",
     },
     1,
   );

@@ -2316,9 +2316,7 @@ MCP server before reconnecting or reusing that runtime URL.",
             Ok(node) => node,
             Err(message) => return code_tool_error(message),
         };
-        // The code gets the time that left (whole ms: a known Node takes none).
-        let spent = Duration::from_millis(started.elapsed().as_millis() as u64);
-        let timeout = timeout.saturating_sub(spent);
+        let spent = started.elapsed();
         let _operation = match self.acquire_operation(&target, &context).await {
             Ok(operation) => operation,
             Err(message) => return code_tool_error(message),
@@ -2330,6 +2328,7 @@ MCP server before reconnecting or reusing that runtime URL.",
                 &node.command,
                 &args.code,
                 timeout,
+                spent,
                 args.include_final_state.unwrap_or(true),
                 &context,
             )
@@ -3601,17 +3600,20 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
         Ok((body, step_error))
     }
 
+    /// `spent` of `timeout` has gone on checking Node.
+    #[allow(clippy::too_many_arguments)]
     async fn execute_node_code(
         &self,
         target: &SessionTarget,
         node: &str,
         code: &str,
         timeout: Duration,
+        spent: Duration,
         include_final_state: bool,
         context: &RequestContext<RoleServer>,
     ) -> Result<NodeCodeOutput, String> {
         let timeout = timeout.min(OPERATION_TOTAL_TIMEOUT);
-        let operation_deadline = Instant::now() + timeout;
+        let operation_deadline = Instant::now() + timeout.saturating_sub(spent);
         let mut child = spawn_node_child(node)?;
         let mut stdin = child
             .stdin
@@ -4745,21 +4747,26 @@ async fn probe_node(program: String, timeout: Duration) -> Result<NodeRuntime, S
     let stderr_tail = Arc::default();
     let mut stderr = drain_into(child.stderr.take().expect("piped"), Arc::clone(&stderr_tail), None);
     let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
-    let why = match tokio::time::timeout(timeout, read_node_message(&mut stdout)).await {
+    let answer = tokio::time::timeout(timeout, read_node_message(&mut stdout)).await;
+    if matches!(answer, Ok(Ok(None) | Err(_))) {
+        // Its last words.
+        let _ = tokio::time::timeout(Duration::from_millis(500), &mut stderr).await;
+    }
+    stderr.abort();
+    let why = match answer {
         Ok(Ok(Some(NodeMessage::Ready { node_version, node_path }))) => {
-            stderr.abort();
-            return Ok(NodeRuntime { command: program, path: node_path, version: node_version });
+            return Ok(NodeRuntime { command: program, path: node_path, version: node_version })
         }
-        Ok(Ok(Some(NodeMessage::Fatal { error }))) => format!("cannot be used: {error}"),
-        Err(_) => format!("did not start within {timeout:?}"),
-        Ok(_) => {
-            // Its last words.
-            let _ = tokio::time::timeout(Duration::from_millis(500), &mut stderr).await;
-            format!("did not start as Node.js 20 or newer: {}", tail(&stderr_tail).trim())
+        Ok(Ok(Some(NodeMessage::Fatal { error }))) => {
+            return Err(format!("Node.js executable {program:?} cannot be used: {error}"))
+        }
+        Err(_) => format!("did not start within {timeout:?}."),
+        Ok(answer) => {
+            format!("did not start as Node.js 20 or newer. {}", answer.err().unwrap_or_default())
         }
     };
-    stderr.abort();
-    Err(format!("Node.js executable {program:?} {why}\n{NODE_FIX}"))
+    let stderr = tail(&stderr_tail);
+    Err(format!("Node.js executable {program:?} {why}\n{NODE_FIX}\n{}", stderr.trim()).trim_end().into())
 }
 
 const NODE_FIX: &str = "Install Node.js 20 or newer, or set FUNCTOR_NODE to its executable and \
