@@ -1686,10 +1686,10 @@ frame: correct, but each bind re-uploads (atlas {})",
     /// `Effect.preload` commands (from `GameProducer::preload_drain_commands`)
     /// into cache loads, and POLL every load in flight, preloaded or drawn,
     /// until it settles — futures advance only when polled, and an unpolled
-    /// load would strand in `Sub.assets`' total. Returns the `preloadThen` tokens that settled this frame
-    /// (loaded or failed), for the shell to report via
-    /// `GameProducer::preload_push_settled`. Once `draw` starts referencing
-    /// a warmed asset it hits the same cached handle.
+    /// load would strand in `Sub.assets`' total. Returns the `preloadThen`
+    /// tokens that settled this frame (loaded or failed), for the shell to
+    /// report via `GameProducer::preload_push_settled`. Once `draw` starts
+    /// referencing a warmed asset it hits the same cached handle.
     pub fn drive_preloads(
         &self,
         asset_cache: &Arc<AssetCache>,
