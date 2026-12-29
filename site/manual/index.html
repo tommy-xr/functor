@@ -1390,7 +1390,8 @@ get_state { "session": "s3" }</pre>
 }</pre>
           <p>
             This is ordinary JavaScript, not TypeScript. It requires Node.js 20 or newer;
-            <code>FUNCTOR_NODE</code> can name a non-default executable. The
+            <code>FUNCTOR_NODE</code> can name a non-default executable, and
+            <code>node_runtime</code> reports which one runs and its version. The
             <code>unsafe</code> suffix is literal: submitted code can import modules, access files,
             environment variables, and the network, and start processes with the same OS authority
             as <code>functor mcp</code>. It is RCE-equivalent and the child process is

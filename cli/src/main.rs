@@ -363,8 +363,8 @@ enum Command {
         #[arg(long, value_name = "URL")]
         attach: Vec<String>,
 
-        /// Leave out `run_game_code_unsafe` (arbitrary Node.js code) and refuse
-        /// calls to it, for a host that sandboxes its agent.
+        /// Leave out `run_game_code_unsafe` (arbitrary Node.js code) and
+        /// `node_runtime`, and refuse calls to them, for a host that sandboxes its agent.
         #[arg(long)]
         no_unsafe_code: bool,
 

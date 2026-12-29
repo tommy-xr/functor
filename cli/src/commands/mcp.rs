@@ -101,6 +101,9 @@ const OPERATION_TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
 /// Maximum time spent confirming termination of the direct Node child after
 /// code completes, throws, times out, or is cancelled.
 const NODE_CHILD_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the Node preflight waits for `node` to start (a cold
+/// version-manager shim can take seconds).
+const NODE_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum time spent confirming termination of a runtime process owned by
 /// this MCP server. Failure preserves the exact-URL quarantine tombstone.
 const RUNTIME_CHILD_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -189,6 +192,12 @@ pub async fn execute(
         review,
         ..FunctorMcp::new()
     };
+    // In the background: a slow or missing Node must not hold up the handshake
+    // or any other tool. `node_runtime` waits for it or reports the failure.
+    if server.router().has_route("node_runtime") {
+        let server = server.clone();
+        tokio::spawn(async move { server.resolved_node().await.map(|_| ()) });
+    }
     for raw in attach {
         let url = raw.trim_end_matches('/');
         // Not answering now (a stopped game, a headset that is away, a slow
@@ -481,6 +490,7 @@ impl CodeOutputBudget {
 enum NodeMessage {
     Ready {
         node_version: String,
+        node_path: String,
     },
     Call {
         id: u64,
@@ -1175,7 +1185,10 @@ pub struct FunctorMcp {
     app_context: Arc<Mutex<Option<Value>>>,
     /// Served over HTTP, where an app can set the context: lists `app_context`.
     http_mode: bool,
-    /// `--no-unsafe-code`: `run_game_code_unsafe` is neither listed nor callable.
+    /// The Node executable `run_game_code_unsafe` launches, probed at startup.
+    node: Arc<Mutex<NodeProbe>>,
+    /// `--no-unsafe-code`: `run_game_code_unsafe` and `node_runtime` are
+    /// neither listed nor callable.
     no_unsafe_code: bool,
     /// `--app-url`: the view tools exist and forward there.
     pub(super) app: Option<super::mcp_app::AppLink>,
@@ -1464,6 +1477,7 @@ impl FunctorMcp {
                 .expect("failed to build the MCP HTTP client"),
             sessions: Arc::new(Mutex::new(Registry::default())),
             docs: Arc::new(OnceLock::new()),
+            node: Arc::default(),
             app_context: Arc::new(Mutex::new(None)),
             http_mode: false,
             no_unsafe_code: false,
@@ -2225,6 +2239,18 @@ MCP server before reconnecting or reusing that runtime URL.",
             .await
     }
 
+    /// Which Node.js `run_game_code_unsafe` will run submitted code with:
+    /// `{command, path, version}`, or an error saying what is wrong with it
+    /// and how to fix it (missing, older than 20, not starting). `command` is
+    /// `FUNCTOR_NODE`, else `node` from PATH; `path` is the executable it
+    /// resolved to when first checked. Needs no session, so check it before
+    /// launching a game.
+    #[tool]
+    async fn node_runtime(&self) -> Result<CallToolResult, ErrorData> {
+        let node = resolve!(self.resolved_node().await);
+        ok_text(serde_json::to_string(&node).expect("strings serialize"))
+    }
+
     /// Run one Playwright-style JavaScript function in a Node child process,
     /// invoked as `await program(game)`. The injected `game` object mirrors the
     /// TypeScript SDK method surface, within this runner's documented bounds:
@@ -2241,7 +2267,8 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// Node crash and lets the parent kill that direct child on timeout; it is
     /// NOT a security sandbox or a process-tree sandbox. Use only with code you
     /// trust as much as the MCP client itself. Node.js 20+ must be installed
-    /// (`FUNCTOR_NODE` may name a non-default executable).
+    /// (`FUNCTOR_NODE` may name a non-default executable); `node_runtime`
+    /// reports which one will run.
     #[tool]
     async fn run_game_code_unsafe(
         &self,
@@ -2275,6 +2302,21 @@ MCP server before reconnecting or reusing that runtime URL.",
             Ok(target) => target,
             Err(message) => return code_tool_error(message),
         };
+        // Before the gate, so a slow Node doesn't hold up the session's others.
+        let started = Instant::now();
+        let node = await_code_phase(
+            &target,
+            &context,
+            started + timeout,
+            timeout,
+            "the Node check",
+            self.resolved_node(),
+        );
+        let node = match node.await {
+            Ok(node) => node,
+            Err(message) => return code_tool_error(message),
+        };
+        let spent = started.elapsed();
         let _operation = match self.acquire_operation(&target, &context).await {
             Ok(operation) => operation,
             Err(message) => return code_tool_error(message),
@@ -2283,8 +2325,10 @@ MCP server before reconnecting or reusing that runtime URL.",
         match self
             .execute_node_code(
                 &target,
+                &node.command,
                 &args.code,
                 timeout,
+                spent,
                 args.include_final_state.unwrap_or(true),
                 &context,
             )
@@ -2666,6 +2710,7 @@ impl FunctorMcp {
         let mut router = Self::tool_router();
         if self.no_unsafe_code {
             router.remove_route("run_game_code_unsafe");
+            router.remove_route("node_runtime");
         }
         if !self.http_mode {
             router.remove_route("app_context");
@@ -2691,6 +2736,25 @@ impl FunctorMcp {
             }
         }
         router
+    }
+
+    /// The Node executable for submitted code. Callers share one probe and a
+    /// usable answer is kept; a call after a failure probes again. Its own
+    /// task: a caller that gives up must not cancel it for the others.
+    async fn resolved_node(&self) -> Result<NodeRuntime, String> {
+        let probe = {
+            let mut latest = self.node.lock().expect("mcp node probe poisoned");
+            if matches!(latest.get(), Some(Err(_))) {
+                *latest = NodeProbe::default();
+            }
+            latest.clone()
+        };
+        tokio::spawn(async move {
+            let run = || probe_node(node_executable(), NODE_PROBE_TIMEOUT);
+            probe.get_or_init(run).await.clone()
+        })
+        .await
+        .map_err(|error| format!("the Node check failed: {error}"))?
     }
 
     /// The prelude API reference, generated once per process.
@@ -3536,17 +3600,21 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
         Ok((body, step_error))
     }
 
+    /// `spent` of `timeout` has gone on checking Node.
+    #[allow(clippy::too_many_arguments)]
     async fn execute_node_code(
         &self,
         target: &SessionTarget,
+        node: &str,
         code: &str,
         timeout: Duration,
+        spent: Duration,
         include_final_state: bool,
         context: &RequestContext<RoleServer>,
     ) -> Result<NodeCodeOutput, String> {
         let timeout = timeout.min(OPERATION_TOTAL_TIMEOUT);
-        let operation_deadline = Instant::now() + timeout;
-        let mut child = spawn_node_child(node_executable())?;
+        let operation_deadline = Instant::now() + timeout.saturating_sub(spent);
+        let mut child = spawn_node_child(node)?;
         let mut stdin = child
             .stdin
             .take()
@@ -3756,7 +3824,7 @@ still be alive; stop an owned session, or restart both an attached runtime and t
         W: AsyncWrite + Unpin,
     {
         match read_node_message(stdout).await? {
-            Some(NodeMessage::Ready { node_version }) => {
+            Some(NodeMessage::Ready { node_version, .. }) => {
                 output.node_version = node_version;
             }
             Some(NodeMessage::Fatal { error }) => return Err(error),
@@ -4657,10 +4725,71 @@ fn node_executable() -> String {
     std::env::var("FUNCTOR_NODE").unwrap_or_else(|_| "node".into())
 }
 
+/// One probe of the Node executable: in flight, or its answer.
+type NodeProbe = Arc<tokio::sync::OnceCell<Result<NodeRuntime, String>>>;
+
+/// The Node.js that runs submitted code, as `node_runtime` reports it.
+#[derive(Clone, Debug, Serialize)]
+struct NodeRuntime {
+    /// What is launched: `FUNCTOR_NODE`, else `node`. Kept as given, not
+    /// swapped for `path`: it may be a wrapper script or an upgraded symlink.
+    command: String,
+    /// The executable that turned out to be (`process.execPath`).
+    path: String,
+    /// `process.version`, e.g. `v22.20.0`.
+    version: String,
+}
+
+/// Start the code runner in `program`, only for the path and version it reports
+/// (or the version it refuses).
+async fn probe_node(program: String, timeout: Duration) -> Result<NodeRuntime, String> {
+    let mut child = spawn_node_child(&program)?;
+    let stderr_tail = Arc::default();
+    let mut stderr = drain_into(child.stderr.take().expect("piped"), Arc::clone(&stderr_tail), None);
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
+    let answer = tokio::time::timeout(timeout, read_node_message(&mut stdout)).await;
+    if matches!(answer, Ok(Ok(None) | Err(_))) {
+        // Its last words.
+        let _ = tokio::time::timeout(Duration::from_millis(500), &mut stderr).await;
+    }
+    stderr.abort();
+    let why = match answer {
+        Ok(Ok(Some(NodeMessage::Ready { node_version, node_path }))) => {
+            return Ok(NodeRuntime { command: program, path: node_path, version: node_version })
+        }
+        Ok(Ok(Some(NodeMessage::Fatal { error }))) => {
+            return Err(format!("Node.js executable {program:?} cannot be used: {error}"))
+        }
+        Err(_) => format!("did not start within {timeout:?}."),
+        Ok(answer) => {
+            format!("did not start as Node.js 20 or newer. {}", answer.err().unwrap_or_default())
+        }
+    };
+    let stderr = tail(&stderr_tail);
+    Err(format!("Node.js executable {program:?} {why}\n{NODE_FIX}\n{}", stderr.trim()).trim_end().into())
+}
+
+const NODE_FIX: &str = "Install Node.js 20 or newer, or set FUNCTOR_NODE to its executable and \
+restart `functor mcp`.";
+
+fn node_launch_error(program: impl AsRef<Path>, error: &io::Error) -> String {
+    let program = program.as_ref();
+    if error.kind() == io::ErrorKind::NotFound {
+        format!(
+            "run_game_code_unsafe requires Node.js 20 or newer, but {program:?} was not found. \
+{NODE_FIX}"
+        )
+    } else {
+        format!(
+            "could not start Node.js executable {program:?} for run_game_code_unsafe: {error}. \
+{NODE_FIX}"
+        )
+    }
+}
+
 fn spawn_node_child(program: impl AsRef<Path>) -> Result<Child, String> {
     let program = program.as_ref();
-    let mut command = Command::new(program);
-    command
+    Command::new(program)
         .env_remove(super::mcp_http::TOKEN_ENV)
         .env_remove(super::mcp_app::APP_TOKEN_ENV)
         .arg("--input-type=module")
@@ -4669,21 +4798,9 @@ fn spawn_node_child(program: impl AsRef<Path>) -> Result<Child, String> {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    command.spawn().map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            format!(
-                "run_game_code_unsafe requires Node.js 20 or newer on PATH, but {:?} was not found. \
-Install Node.js, set FUNCTOR_NODE to its executable, and restart `functor mcp`.",
-                program
-            )
-        } else {
-            format!(
-                "could not start Node.js executable {:?} for run_game_code_unsafe: {error}",
-                program
-            )
-        }
-    })
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| node_launch_error(program, &error))
 }
 
 async fn terminate_node_child(child: &mut Child) -> Result<(), String> {
@@ -6370,7 +6487,8 @@ mod tests {
             ..FunctorMcp::new()
         });
         assert!(!has(&app, "run_game_code_unsafe") && has(&app, "app_context"), "{app:?}");
-        assert_eq!(app.len(), stdio.len());
+        assert!(has(&stdio, "node_runtime") && !has(&app, "node_runtime"), "{app:?}");
+        assert_eq!(app.len(), stdio.len() - 1);
         // The view tools exist only with an app to forward to.
         for names in [&stdio, &app] {
             assert!(!has(names, "show_view") && !has(names, "present"), "{names:?}");

@@ -13,7 +13,7 @@ const TOKEN: &str = "test-token-0123456789";
 
 fn functor() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_functor"));
-    command.env_remove("FUNCTOR_MCP_TOKEN");
+    command.env_remove("FUNCTOR_MCP_TOKEN").env_remove("FUNCTOR_NODE");
     command
 }
 
@@ -239,6 +239,17 @@ fn read_head(stream: &mut std::net::TcpStream) -> String {
     String::from_utf8_lossy(&head).to_string()
 }
 
+/// The body of the request with `head`.
+fn read_body(stream: &mut std::net::TcpStream, head: &str) -> Vec<u8> {
+    let length = head
+        .lines()
+        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+        .unwrap_or(0);
+    let mut body = vec![0u8; length];
+    stream.read_exact(&mut body).unwrap();
+    body
+}
+
 /// A stand-in debug runtime answering `GET /` (discovery) and `GET /state`.
 fn fake_debug_runtime() -> String {
     tunnelled_runtime(Default::default())
@@ -366,6 +377,7 @@ fn no_unsafe_code_hides_and_refuses_the_code_runner() {
     let mut mcp = HttpMcp::connect(&server.url);
     let http = tool_names(&mcp.request("tools/list", json!({})));
     assert!(!http.contains(&UNSAFE.to_string()) && http.contains(&"get_state".to_string()), "{http:?}");
+    assert!(!http.contains(&"node_runtime".to_string()), "{http:?}");
     let refused = mcp.response("tools/call", call.clone());
     assert!(refused["error"]["message"].as_str().unwrap().contains("not found"), "{refused}");
 
@@ -373,6 +385,226 @@ fn no_unsafe_code_hides_and_refuses_the_code_runner() {
     let names = tool_names(&stdio[0]["result"]);
     assert!(!names.contains(&UNSAFE.to_string()) && names.contains(&"get_state".to_string()), "{names:?}");
     assert!(stdio[1]["error"]["message"].as_str().unwrap().contains("not found"), "{}", stdio[1]);
+}
+
+/// An executable script standing in for `node`, alone in its directory.
+#[cfg(unix)]
+struct FakeNode(tempfile::TempDir);
+
+#[cfg(unix)]
+impl FakeNode {
+    fn new(body: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // Written by a child: a file this process holds open for writing can
+        // be inherited by another test's fork, and running it then fails with
+        // "Text file busy".
+        let wrote = Command::new("/bin/sh")
+            .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(dir.path().join("node"))
+            .arg(body)
+            .status()
+            .unwrap();
+        assert!(wrote.success());
+        Self(dir)
+    }
+
+    fn path(&self) -> String {
+        self.0.path().join("node").to_str().unwrap().to_string()
+    }
+
+    /// The lines the script appended to `runs` beside itself.
+    fn runs(&self) -> String {
+        std::fs::read_to_string(self.0.path().join("runs")).unwrap_or_default()
+    }
+
+    /// Wait for the first run, before any tool call asked for one.
+    fn wait_for_startup_run(&self) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.runs().is_empty() {
+            assert!(Instant::now() < deadline, "the server probed Node at startup");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+fn node_runtime(mcp: &mut HttpMcp) -> Value {
+    serde_json::from_str(&mcp.call("node_runtime", json!({}))).unwrap()
+}
+
+/// The real Node on this machine: `[execPath, version]`, asked directly.
+fn real_node() -> Value {
+    let code = "console.log(JSON.stringify([process.execPath, process.version]))";
+    let args = ["--input-type=module", "--eval", code];
+    let output = Command::new("node").args(args).output().expect("Node.js is installed");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// A script running the real Node, made to believe it is 18.
+#[cfg(unix)]
+fn node_18() -> String {
+    format!(
+        r#"exec {} --import 'data:text/javascript,
+for (const [key, value] of [["version", "v18.19.1"], ["versions", {{ node: "18.19.1" }}]])
+  Object.defineProperty(process, key, {{ value }});' "$@""#,
+        real_node()[0]
+    )
+}
+
+/// Every launch checks the version, so a Node switched after the check that
+/// `node_runtime` reports is still refused.
+#[cfg(unix)]
+#[test]
+fn a_node_switched_to_an_old_one_is_refused() {
+    let new = format!("exec {} \"$@\"", real_node()[0]);
+    let fake = FakeNode::new(&format!("if [ ! -e \"$0.old\" ]; then {new}; fi\n{}", node_18()));
+    let runtime = fake_debug_runtime();
+    let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
+    let mut mcp = HttpMcp::connect(&server.url);
+    node_runtime(&mut mcp);
+    std::fs::write(format!("{}.old", fake.path()), "").unwrap();
+    let ran = fake.0.path().join("ran");
+    let code = format!("async () => (await import('node:fs')).writeFileSync({ran:?}, '')");
+    let error = call_error(&mut mcp, "run_game_code_unsafe", json!({"session": "s1", "code": code}));
+    assert!(error.contains("found v18.19.1") && error.contains("set FUNCTOR_NODE"), "{error}");
+    assert!(!ran.exists());
+}
+
+#[test]
+fn node_runtime_reports_the_default_node_before_any_game() {
+    let server = HttpServer::start(&[]);
+    let node = node_runtime(&mut HttpMcp::connect(&server.url));
+    let real = real_node();
+    assert_eq!(node, json!({"command": "node", "path": real[0], "version": real[1]}));
+}
+
+/// `FUNCTOR_NODE` wins over `node` on PATH, is probed once however often it is
+/// asked for or runs code, and is what runs the code.
+#[cfg(unix)]
+#[test]
+fn functor_node_is_probed_once_and_runs_the_code() {
+    let real = real_node();
+    let fake = FakeNode::new(&format!("echo run >> \"$(dirname \"$0\")/runs\"\nexec {} \"$@\"", real[0]));
+    let runtime = fake_debug_runtime();
+    let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
+    fake.wait_for_startup_run();
+    let mut mcp = HttpMcp::connect(&server.url);
+    for _ in 0..3 {
+        let node = node_runtime(&mut mcp);
+        assert_eq!(node, json!({"command": fake.path(), "path": real[0], "version": real[1]}));
+    }
+    let code = json!({"session": "s1", "code": "async (game) => (await game.state()).model.count"});
+    for _ in 0..2 {
+        let ran: Value = serde_json::from_str(&mcp.call("run_game_code_unsafe", code.clone())).unwrap();
+        assert_eq!(ran["return_value"], 7, "{ran}");
+    }
+    assert_eq!(fake.runs(), "run\n".repeat(3), "the probe, then each code call");
+}
+
+/// An old, missing or non-Node executable fails both tools with what was
+/// selected and the fix; every other tool still works.
+#[cfg(unix)]
+#[test]
+fn an_unusable_node_is_named_and_spares_the_other_tools() {
+    let old = FakeNode::new(&node_18());
+    let real = real_node();
+    let other = FakeNode::new("echo 'not node' >&2; exit 3");
+    let endless = FakeNode::new("exec yes");
+    let runtime = fake_debug_runtime();
+    for (node, says) in [
+        (old.path(), vec!["v18.19.1", real[0].as_str().unwrap(), "Node.js 20 or newer"]),
+        (other.path(), vec!["did not start as Node.js 20", "not node"]),
+        (endless.path(), vec!["did not start as Node.js 20", "invalid protocol JSON"]),
+        ("/nowhere/node".to_string(), vec!["was not found", "Node.js 20 or newer"]),
+        (std::env::temp_dir().to_str().unwrap().to_string(), vec!["could not start"]),
+    ] {
+        let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &node)]);
+        let mut mcp = HttpMcp::connect(&server.url);
+        let error = call_error(&mut mcp, "node_runtime", json!({}));
+        for text in says.into_iter().chain([node.as_str(), "set FUNCTOR_NODE"]) {
+            assert!(error.contains(text), "{text:?} in {error}");
+        }
+        let code = json!({"session": "s1", "code": "async () => 1"});
+        assert_eq!(call_error(&mut mcp, "run_game_code_unsafe", code), error);
+        assert!(mcp.call("get_state", json!({"session": "s1"})).contains("model"));
+    }
+}
+
+/// A failure is not remembered: Node installed later works without a restart.
+/// `timeout_ms` covers the check that finds it and the code together.
+#[cfg(unix)]
+#[test]
+fn a_node_installed_later_is_found_within_the_calls_timeout() {
+    let fake = FakeNode::new(&format!("sleep 1\nexec {} \"$@\"", real_node()[0]));
+    let (script, away) = (fake.0.path().join("node"), fake.0.path().join("away"));
+    std::fs::rename(&script, &away).unwrap();
+    let runtime = fake_debug_runtime();
+    let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
+    let mut mcp = HttpMcp::connect(&server.url);
+    assert!(call_error(&mut mcp, "node_runtime", json!({})).contains("was not found"));
+    std::fs::rename(&away, &script).unwrap();
+    // A second for the check, then another to launch the code's own Node.
+    let mut code = json!({"session": "s1", "code": "async () => 1", "timeout_ms": 1900});
+    let error = call_error(&mut mcp, "run_game_code_unsafe", code.clone());
+    assert!(error.contains("1900ms wall-clock timeout"), "{error}");
+    code["timeout_ms"] = json!(30_000);
+    let ran: Value = serde_json::from_str(&mcp.call("run_game_code_unsafe", code)).unwrap();
+    assert_eq!(ran["return_value"], 1, "{ran}");
+}
+
+/// A wrapper may leave a process behind holding its output open.
+#[cfg(unix)]
+#[test]
+fn a_wrapper_with_a_background_process_works() {
+    let fake = FakeNode::new(&format!("sleep 30 &\nexec {} \"$@\"", real_node()[0]));
+    let server = HttpServer::start_env(&[], &[("FUNCTOR_NODE", &fake.path())]);
+    let node = node_runtime(&mut HttpMcp::connect(&server.url));
+    assert_eq!(node["version"], real_node()[1]);
+}
+
+/// A Node that hangs holds up neither startup nor
+/// other tools; what needs it fails within one probe's time, or its own.
+#[cfg(unix)]
+#[test]
+fn a_hanging_node_does_not_hold_up_the_server() {
+    let fake = FakeNode::new("echo run >> \"$(dirname \"$0\")/runs\"\nexec sleep 60");
+    let runtime = fake_debug_runtime();
+    let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
+    fake.wait_for_startup_run();
+    let started = Instant::now();
+    let mut mcp = HttpMcp::connect(&server.url);
+    mcp.call("api_reference", json!({"query": "cube"}));
+    let code = json!({"session": "s1", "code": "async () => 1", "timeout_ms": 200});
+    let error = call_error(&mut mcp, "run_game_code_unsafe", code);
+    assert!(error.contains("200ms wall-clock timeout during the Node check"), "{error}");
+    // Still the startup probe, which gives Node 10 s.
+    assert_eq!(fake.runs(), "run\n");
+    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+
+    // The same session's other calls go ahead of a code call waiting on Node.
+    let url = server.url.clone();
+    let waiting = std::thread::spawn(move || {
+        let code = json!({"session": "s1", "code": "async () => 1"});
+        call_error(&mut HttpMcp::connect(&url), "run_game_code_unsafe", code)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let paused = Instant::now();
+    mcp.call("pause", json!({"session": "s1", "tts": 0.0}));
+    assert!(paused.elapsed() < Duration::from_secs(4), "{:?}", paused.elapsed());
+    assert!(!waiting.is_finished(), "pause waited for the Node check");
+
+    let error = call_error(&mut mcp, "node_runtime", json!({}));
+    assert_eq!(waiting.join().unwrap(), error);
+    assert!(error.contains("did not start within 10s"), "{error}");
+    assert!(error.contains(&fake.path()) && error.contains("set FUNCTOR_NODE"), "{error}");
+    assert_eq!(fake.runs(), "run\n", "it waited for the startup probe, not its own");
+
+    // A retry goes on for later callers when the one that began it gives up.
+    let code = json!({"session": "s1", "code": "async () => 1", "timeout_ms": 1000});
+    for _ in 0..2 {
+        let error = call_error(&mut mcp, "run_game_code_unsafe", code.clone());
+        assert!(error.contains("1000ms wall-clock timeout during the Node check"), "{error}");
+    }
+    assert_eq!(fake.runs(), "run\nrun\n");
 }
 
 #[test]
@@ -408,6 +640,7 @@ fn tunnelled_runtime_on(
     std::thread::spawn(move || {
         for mut stream in listener.incoming().map_while(Result::ok) {
             let head = read_head(&mut stream);
+            read_body(&mut stream, &head);
             let path = head.split_whitespace().nth(1).unwrap_or("");
             let (status, body) = match (away.load(std::sync::atomic::Ordering::SeqCst), path) {
                 (true, _) => ("503 Service Unavailable", "the headset is away; try again when it is back".to_string()),
@@ -567,12 +800,7 @@ fn stub_app(replies: Vec<Option<Value>>) -> (String, mpsc::Receiver<AppRequest>)
         let mut replies = replies.into_iter();
         for mut stream in listener.incoming().map_while(Result::ok) {
             let head = read_head(&mut stream);
-            let length = head
-                .lines()
-                .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
-                .unwrap_or(0);
-            let mut body = vec![0u8; length];
-            stream.read_exact(&mut body).unwrap();
+            let body = read_body(&mut stream, &head);
             let (line, headers) = head.split_once("\r\n").unwrap();
             let _ = tx.send(AppRequest {
                 line: line.to_string(),
