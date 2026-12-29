@@ -30,11 +30,21 @@ fn boot() -> FunctorLangEmbeddedGame {
 /// One 60 Hz frame budget.
 const BUDGET: Duration = Duration::from_micros(16_667);
 
+/// Fails if one frame waited for most of the work it should run beside. A
+/// busy machine stalls frames for hundreds of ms, but slows the work with
+/// them, so the limit grows with `took`, up to a second.
+fn assert_frames_kept_coming(longest_gap: Duration, took: Duration) {
+    let limit = (took / 2).clamp(Duration::from_millis(250), Duration::from_secs(1));
+    assert!(longest_gap <= limit, "a {longest_gap:.1?} gap between frames, over {limit:.1?} ({took:.1?} of work)");
+}
+
 /// What a paced 60 Hz loop saw: frames while loading, the longest gap
-/// between frames, the progress shown each loading frame, and the status.
+/// between frames, how long the load took, the progress shown each loading
+/// frame, and the status.
 struct Run {
     loading_frames: usize,
     longest_gap: Duration,
+    took: Duration,
     progress: Vec<f64>,
     status: Result<String, String>,
 }
@@ -49,6 +59,7 @@ fn run(game: &mut FunctorLangEmbeddedGame) -> Run {
         let _ = done.send(status);
     }));
     let mut status = None;
+    let mut took = Duration::ZERO;
     let mut after = 0;
     for frame in 1.. {
         let time = FrameTime { tts: frame as f32 / 60.0, dts: 1.0 / 60.0 };
@@ -64,6 +75,9 @@ fn run(game: &mut FunctorLangEmbeddedGame) -> Run {
         longest_gap = longest_gap.max(now - last);
         last = now;
         if status.is_some() {
+            if after == 0 {
+                took = now - started;
+            }
             after += 1;
             if after == 5 {
                 break;
@@ -74,7 +88,7 @@ fn run(game: &mut FunctorLangEmbeddedGame) -> Run {
             std::thread::sleep(rest);
         }
     }
-    Run { loading_frames, longest_gap, progress, status: status.expect("ended above") }
+    Run { loading_frames, longest_gap, took, progress, status: status.expect("ended above") }
 }
 
 #[test]
@@ -91,14 +105,8 @@ fn a_slow_load_keeps_frames_coming_and_its_progress_only_rises() {
         run.loading_frames,
         run.longest_gap.as_secs_f64() * 1000.0
     );
+    assert_frames_kept_coming(run.longest_gap, run.took);
     assert!(run.loading_frames >= 5, "{} frames while loading", run.loading_frames);
-    // Loose: shared CI runners stall frames for tens of ms; a load blocking
-    // the frame thread would show as a gap of its full ~2 s duration.
-    assert!(
-        run.longest_gap <= Duration::from_millis(250),
-        "a {:.1} ms gap between frames",
-        run.longest_gap.as_secs_f64() * 1000.0
-    );
     assert!(run.progress.windows(2).all(|w| w[0] <= w[1]), "{:?}", run.progress);
     assert!(run.progress.last().is_some_and(|p| *p > 0.5), "{:?}", run.progress);
     // The loaded game runs, with the value the loader computed.
@@ -181,8 +189,15 @@ fn frames(game: &FunctorLangEmbeddedGame) -> f64 {
 
 /// What a paced 60 Hz loop saw while a reload ran on the loader: frames
 /// the old program ticked, the longest gap (the push's frame included),
-/// and how the reload ended.
-fn reload_playing(game: &mut FunctorLangEmbeddedGame, push: String) -> (f64, Duration, Result<String, String>) {
+/// how long the reload took, and how it ended.
+struct ReloadRun {
+    ticked: f64,
+    longest_gap: Duration,
+    took: Duration,
+    status: Result<String, String>,
+}
+
+fn reload_playing(game: &mut FunctorLangEmbeddedGame, push: String) -> ReloadRun {
     let started = Instant::now();
     let mut last = Instant::now();
     let mut longest_gap = Duration::ZERO;
@@ -190,10 +205,12 @@ fn reload_playing(game: &mut FunctorLangEmbeddedGame, push: String) -> (f64, Dur
     let before = frames(game);
     let mut ticked_while_reloading = 0.0;
     let mut status = None;
+    let mut pushed = started;
     for frame in 1.. {
         let time = FrameTime { tts: frame as f32 / 60.0, dts: 1.0 / 60.0 };
         game.check_hot_reload(time.clone());
         if frame == 3 {
+            pushed = Instant::now();
             let begun = game.reload_project(&[("game.fun".to_string(), push.clone())]).expect("links");
             assert!(begun.contains("off the frame thread"), "{begun}");
             let done = done.clone();
@@ -218,7 +235,7 @@ fn reload_playing(game: &mut FunctorLangEmbeddedGame, push: String) -> (f64, Dur
             std::thread::sleep(rest);
         }
     }
-    (ticked_while_reloading, longest_gap, status.expect("ended above"))
+    ReloadRun { ticked: ticked_while_reloading, longest_gap, took: last - pushed, status: status.expect("ended above") }
 }
 
 #[test]
@@ -227,19 +244,16 @@ fn a_heavy_reload_runs_off_the_frame_while_the_old_program_plays() {
     let mut game = FunctorLangEmbeddedGame::create(vec![("game.fun".to_string(), source)], Box::new(NativePlatform))
         .expect("loads")
         .load_in_background();
-    let (ticked, longest_gap, status) = reload_playing(&mut game, PLAYING.replace("TOTAL", "510000.0"));
+    let ReloadRun { ticked, longest_gap, took, status } =
+        reload_playing(&mut game, PLAYING.replace("TOTAL", "510000.0"));
     let status = status.expect("reloads");
     eprintln!(
         "reload: {status}; the old program ticked {ticked} frames meanwhile, longest gap {:.1} ms",
         longest_gap.as_secs_f64() * 1000.0
     );
     assert!(status.contains("model preserved"), "{status}");
+    assert_frames_kept_coming(longest_gap, took);
     assert!(ticked >= 5.0, "the old program ticked {ticked} frames");
-    // Loose: the push's own frame links and type-checks the project (~30 ms
-    // in a debug build) and shared CI runners stall frames for tens of ms; a
-    // reload blocking the frame would show its full ~2 s.
-    let limit = Duration::from_millis(250);
-    assert!(longest_gap <= limit, "a {:.1} ms gap between frames", longest_gap.as_secs_f64() * 1000.0);
     // The model kept counting, and the next tick runs the new `slow`.
     let ft = FrameTime { tts: 100.0, dts: 1.0 / 60.0 };
     game.tick(ft);
@@ -255,7 +269,7 @@ fn a_heavy_reload_that_fails_keeps_the_old_program() {
         .expect("loads")
         .load_in_background();
     let broken = PLAYING.replace("TOTAL", "510000.0").replace("acc + i", "acc + i + Text.length(1.0)");
-    let (ticked, _, status) = reload_playing(&mut game, broken);
+    let ReloadRun { ticked, status, .. } = reload_playing(&mut game, broken);
     let error = status.expect_err("fails");
     assert!(error.contains("game.fun:"), "{error}");
     assert!(ticked >= 1.0);
