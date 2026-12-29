@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 /// subcommand, an output it reads). 1: `run native --paused`/`--hidden`,
 /// `run vr --device-url`, `mcp --http`/`--review`/`--app-url`,
 /// `init --list --json` and `run native --replay-input`. 2: `run native
-/// --offline`. 3: `POST /pick` with `source`.
-pub const APP_PROTOCOL: u32 = 3;
+/// --offline`. 3: `POST /pick` with `source`. 4: `run native --audio`.
+pub const APP_PROTOCOL: u32 = 4;
 
 /// `functor app-compat`'s answer: one JSON line the app checks before its
 /// first use of this CLI.

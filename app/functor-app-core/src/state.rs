@@ -8642,7 +8642,7 @@ pub(crate) mod tests {
                 &start_cmd(3, "examples/a", Display::Hidden)
             ]
         );
-        assert_eq!(Display::Hidden.flags(), ["--hidden", "--paused"]);
+        assert_eq!(Display::Hidden.flags(), ["--hidden", "--paused", "--audio"]);
     }
 
     /// With two connected, each is a choice; moving between them restarts.

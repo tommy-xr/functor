@@ -13,7 +13,7 @@
 //! `Panned` source — the same model the wasm backend uses (we don't use rodio's
 //! `SpatialSink`, whose pan law is too gentle to localize).
 //!
-//! A hidden run is silent: it opens no device (macOS can keep the system awake
+//! A hidden run without `--audio` is silent: it opens no device (macOS can keep the system awake
 //! for one whose process was killed), but `playThen` still completes on time.
 
 use std::cell::RefCell;
@@ -170,7 +170,8 @@ impl AudioPlayer {
         })
     }
 
-    /// A sink on the device; in a silent run, one nothing pulls from.
+    /// A sink on the device; in a silent run, one nothing pulls from, so a
+    /// missing or undecodable soundscape file is still reported.
     fn new_sink(&self) -> Result<Sink, PlayError> {
         match &self.output {
             Some((_, handle)) => Sink::try_new(handle),
@@ -427,21 +428,11 @@ mod tests {
         assert!(!first_failure(&warned, "other.ogg"));
     }
 
-    /// A silent player opens no device, yet `playThen` completes, and not
-    /// before the sound's length.
+    /// A silent player opens no device, yet a one-shot counts as played, and
+    /// `playThen` completes no sooner than the sound's length.
     #[test]
     fn silent_play_then_completes_after_the_sounds_length() {
-        // 0.2 s of 8 kHz mono 16-bit WAV.
-        let data = vec![0u8; 3200];
-        let mut wav = b"RIFF".to_vec();
-        wav.extend((36 + data.len() as u32).to_le_bytes());
-        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-        wav.extend(8000u32.to_le_bytes());
-        wav.extend(16000u32.to_le_bytes());
-        wav.extend(b"\x02\0\x10\0data");
-        wav.extend((data.len() as u32).to_le_bytes());
-        wav.extend(data);
-
+        let wav = functor_runtime_common::microphone::wav(&[0; 1600], 8000); // 0.2 s
         let cache = Arc::new(AssetCache::new());
         cache.replace_uploaded("beep.wav", wav);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -454,6 +445,8 @@ mod tests {
             gain: 1.0,
             position: None,
         });
+        let counts = functor_runtime_common::audio::one_shot_counts();
+        assert_eq!((counts.played, counts.dropped), (1, 0));
         assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(7));
         assert!(start.elapsed() >= Duration::from_millis(200));
     }
