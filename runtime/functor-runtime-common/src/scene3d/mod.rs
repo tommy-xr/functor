@@ -883,6 +883,8 @@ impl SceneContext {
         self.terrain_splat_pipeline.evict(path);
         self.raw_image_pipeline.evict(path);
         self.heightmap_pipeline.evict(path);
+        // The new decode starts its own count.
+        self.terrain_decode_residency.borrow_mut().used.remove(path);
         self.skyboxes
             .borrow_mut()
             .retain(|faces, _| !faces.split('\n').any(|face| face == path));

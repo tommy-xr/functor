@@ -123,6 +123,12 @@ fn main() {
             }
             println!("test {kind}_{path}_vertex_colour_tints_like_base_colour ... ok");
 
+            // Without what the case before drew, for longer than it did.
+            let mut nothing = scene_frame(model(body, &[]), instanced);
+            nothing.scene = Scene3D::keep_resident(vec![]);
+            for _ in 0..700 {
+                harness.render(&nothing);
+            }
             // Each version is drawn until the one before it has been released.
             let mut live = Vec::new();
             for version in 0..5 {
@@ -137,9 +143,7 @@ fn main() {
                 let now = gpu_counters().live();
                 live.push((now.vaos, now.buffers, now.textures));
             }
-            // Fewer, where what the case before drew goes meanwhile.
-            let grew = |a: &(_, _, _), b: &(_, _, _)| b.0 > a.0 || b.1 > a.1 || b.2 > a.2;
-            assert!(!live.windows(2).any(|w| grew(&w[0], &w[1])), "{kind}/{path}: GPU objects grew: {live:?}");
+            assert!(live.iter().all(|counts| *counts == live[0]), "{kind}/{path}: GPU objects grew: {live:?}");
             println!("test {kind}_{path}_url_versions_hold_flat_gpu_objects ... ok {:?}", live[0]);
         }
     }

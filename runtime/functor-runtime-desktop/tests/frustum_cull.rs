@@ -175,22 +175,32 @@ fn what_is_left_out_stays_as_long_as_it_was_in(h: &mut Harness) {
         false,
     );
     let nothing = frame(camera, group(vec![]), false);
+    let live = || {
+        let now = gpu_counters().live();
+        (now.buffers, now.vaos, now.textures)
+    };
+    // Without the previous test's resources, for longer than it used them.
+    h.render(&shown, &[0], true);
+    for _ in 0..100 {
+        h.render(&nothing, &[0], true);
+    }
+    let without = live();
     for _ in 0..20 {
         h.render(&shown, &[0], true);
     }
-    let live = gpu_counters().live();
+    let with = live();
+    assert!(with.0 > without.0 && with.1 > without.1 && with.2 > without.2);
     gpu_counters().take_window();
     for _ in 0..19 {
         h.render(&nothing, &[0], true);
     }
     h.render(&shown, &[0], true);
     assert_eq!(gpu_counters().take_window().bytes_uploaded, 0, "re-uploaded");
+    assert_eq!(live(), with);
     for _ in 0..30 {
         h.render(&nothing, &[0], true);
     }
-    assert!(gpu_counters().live().textures < live.textures, "never released");
-    h.render(&shown, &[0], true);
-    assert!(gpu_counters().take_window().bytes_uploaded > 0);
+    assert_eq!(live(), without, "not all released");
     println!("test what_is_left_out_stays_as_long_as_it_was_in ... ok");
 }
 
