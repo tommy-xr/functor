@@ -366,6 +366,7 @@ fn no_unsafe_code_hides_and_refuses_the_code_runner() {
     let mut mcp = HttpMcp::connect(&server.url);
     let http = tool_names(&mcp.request("tools/list", json!({})));
     assert!(!http.contains(&UNSAFE.to_string()) && http.contains(&"get_state".to_string()), "{http:?}");
+    assert!(!http.contains(&"node_runtime".to_string()), "{http:?}");
     let refused = mcp.response("tools/call", call.clone());
     assert!(refused["error"]["message"].as_str().unwrap().contains("not found"), "{refused}");
 
@@ -373,6 +374,132 @@ fn no_unsafe_code_hides_and_refuses_the_code_runner() {
     let names = tool_names(&stdio[0]["result"]);
     assert!(!names.contains(&UNSAFE.to_string()) && names.contains(&"get_state".to_string()), "{names:?}");
     assert!(stdio[1]["error"]["message"].as_str().unwrap().contains("not found"), "{}", stdio[1]);
+}
+
+/// An executable script standing in for `node`, in its own directory.
+#[cfg(unix)]
+struct FakeNode(std::path::PathBuf);
+
+#[cfg(unix)]
+impl FakeNode {
+    fn new(name: &str, body: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("functor-fake-node-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("node");
+        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self) -> String {
+        self.0.join("node").to_str().unwrap().to_string()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FakeNode {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn node_runtime(mcp: &mut HttpMcp) -> Value {
+    serde_json::from_str(&mcp.call("node_runtime", json!({}))).unwrap()
+}
+
+/// The real Node on this machine: `[execPath, version]`, asked directly.
+fn real_node() -> Value {
+    let args = ["-p", "JSON.stringify([process.execPath, process.version])"];
+    let output = Command::new("node").args(args).output().expect("Node.js is installed");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn node_runtime_reports_the_default_node_before_any_game() {
+    let server = HttpServer::start(&[]);
+    let node = node_runtime(&mut HttpMcp::connect(&server.url));
+    let real = real_node();
+    assert_eq!(node, json!({"command": "node", "path": real[0], "version": real[1]}));
+}
+
+/// `FUNCTOR_NODE` wins over `node` on PATH, is probed once however often it is
+/// asked for or runs code, and is what runs the code.
+#[cfg(unix)]
+#[test]
+fn functor_node_is_probed_once_and_runs_the_code() {
+    let real = real_node();
+    let fake = FakeNode::new(
+        "override",
+        &format!("echo \"$1\" >> \"$(dirname \"$0\")/runs\"\nexec {} \"$@\"", real[0]),
+    );
+    let runtime = fake_debug_runtime();
+    let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &fake.path())]);
+    let mut mcp = HttpMcp::connect(&server.url);
+    for _ in 0..3 {
+        let node = node_runtime(&mut mcp);
+        assert_eq!(node, json!({"command": fake.path(), "path": real[0], "version": real[1]}));
+    }
+    let code = json!({"session": "s1", "code": "async (game) => (await game.state()).model.count"});
+    for _ in 0..2 {
+        let ran: Value = serde_json::from_str(&mcp.call("run_game_code_unsafe", code.clone())).unwrap();
+        assert_eq!(ran["return_value"], 7, "{ran}");
+    }
+    let runs = std::fs::read_to_string(fake.0.join("runs")).unwrap();
+    assert_eq!(runs, "-p\n--input-type=module\n--input-type=module\n");
+}
+
+/// An old, missing or non-Node executable fails both tools with what was
+/// selected and the fix; every other tool still works.
+#[cfg(unix)]
+#[test]
+fn an_unusable_node_is_named_and_spares_the_other_tools() {
+    let old = FakeNode::new("old", r#"echo '["/opt/old/bin/node","v18.19.1"]'"#);
+    let other = FakeNode::new("other", "echo 'not node' >&2; exit 3");
+    let runtime = fake_debug_runtime();
+    for (node, says) in [
+        (old.path(), vec!["v18.19.1", "/opt/old/bin/node", "Node.js 20 or newer"]),
+        (other.path(), vec!["did not answer as Node.js", "not node"]),
+        ("/nowhere/node".to_string(), vec!["was not found", "Node.js 20 or newer"]),
+        (std::env::temp_dir().to_str().unwrap().to_string(), vec!["could not start"]),
+    ] {
+        let server = HttpServer::start_env(&["--attach", &runtime], &[("FUNCTOR_NODE", &node)]);
+        let mut mcp = HttpMcp::connect(&server.url);
+        let error = call_error(&mut mcp, "node_runtime", json!({}));
+        for text in says.into_iter().chain([node.as_str(), "set FUNCTOR_NODE"]) {
+            assert!(error.contains(text), "{text:?} in {error}");
+        }
+        let code = json!({"session": "s1", "code": "async () => 1"});
+        assert_eq!(call_error(&mut mcp, "run_game_code_unsafe", code), error);
+        assert!(mcp.call("get_state", json!({"session": "s1"})).contains("model"));
+    }
+}
+
+/// A failure is not remembered: Node installed later works without a restart.
+#[cfg(unix)]
+#[test]
+fn a_node_installed_later_is_found() {
+    let fake = FakeNode::new("later", r#"echo '["/opt/node","v20.0.0"]'"#);
+    let (script, away) = (fake.0.join("node"), fake.0.join("away"));
+    std::fs::rename(&script, &away).unwrap();
+    let server = HttpServer::start_env(&[], &[("FUNCTOR_NODE", &fake.path())]);
+    let mut mcp = HttpMcp::connect(&server.url);
+    assert!(call_error(&mut mcp, "node_runtime", json!({})).contains("was not found"));
+    std::fs::rename(&away, &script).unwrap();
+    assert_eq!(node_runtime(&mut mcp)["version"], "v20.0.0");
+}
+
+/// A Node that hangs delays neither startup nor the other tools.
+#[cfg(unix)]
+#[test]
+fn a_hanging_node_does_not_hold_up_the_server() {
+    let fake = FakeNode::new("hang", "exec sleep 60");
+    let started = Instant::now();
+    let server = HttpServer::start_env(&[], &[("FUNCTOR_NODE", &fake.path())]);
+    let mut mcp = HttpMcp::connect(&server.url);
+    mcp.call("api_reference", json!({"query": "cube"}));
+    // Under the 10 s the preflight allows Node.
+    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
 }
 
 #[test]

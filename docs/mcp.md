@@ -52,7 +52,8 @@ on it fails with why until it answers, then it works. Attached sessions are neve
 killed on shutdown.
 
 `--no-unsafe-code` leaves out [`run_game_code_unsafe`](#unsafe-sdk-code-in-a-node-child):
-it is not listed, and a call to it is refused (`tool not found`). A host that
+it is not listed, and a call to it is refused (`tool not found`); so is
+`node_runtime`. A host that
 holds its agent to a sandbox passes it, since that tool runs arbitrary Node.js;
 the desktop app always does.
 
@@ -241,6 +242,7 @@ New and already-queued mutations on a closing id reject without runtime I/O.
 | `rewind` | Restore model + physics to a recorded frame, as `get_state` numbers `frame` (it pins the clock first, as `/rewind` requires). |
 | `reload_source` / `reload_project` | Hot-reload the entry, or every sibling module, with the live model preserved; fields it lacks are filled from the new `init`. |
 | `reset` | Start the game over from its `init`, keeping the code (`POST /reset`): for a model a reload left in a shape the code no longer reads. |
+| `node_runtime` | Which Node.js `run_game_code_unsafe` will use: `{command, path, version}`, or an error saying what is wrong with it and how to fix it. Needs no session. Absent under `--no-unsafe-code`. |
 | `run_game_code_unsafe` | Run a JavaScript function against an injected game SDK in a local Node child, returning its JSON value, SDK-call trace, logs, captures, and final state. This is deliberately RCE-equivalent; see below. Absent under `--no-unsafe-code`. |
 
 **Authoring.**
@@ -355,8 +357,18 @@ takes the final `/state` snapshot, but returns only a
 size—instead of retaining the structured model and `model_debug`. The string is
 JavaScript evaluated by Node, not a TypeScript source file, so omit type
 annotations. Node.js 20 or newer must be installed; `FUNCTOR_NODE` can point to
-a non-default executable. If Node is missing or too old, the tool fails before
-running submitted code or mutating the game.
+a non-default executable. The server checks it once, in the background at
+startup, and `node_runtime` reports the result before any game is launched:
+
+```json
+{"command": "node", "path": "/opt/homebrew/Cellar/node/22.20.0/bin/node", "version": "v22.20.0"}
+```
+
+If Node is missing, too old or does not start, `node_runtime` and
+`run_game_code_unsafe` fail naming the executable (and version) selected and the
+fix, before running submitted code or mutating the game; the other tools are
+unaffected. A failure is checked again on the next call, so a Node installed
+later is picked up; changing `FUNCTOR_NODE` needs a restart.
 
 The injected object mirrors the standalone `@functor/sdk` method surface within
 the runner's documented bounds: observation, clock, input, project reload,

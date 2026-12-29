@@ -240,7 +240,7 @@ The `unsafe` suffix is part of the contract:
 
 Node.js 20 or newer must be installed. If `node` is absent, the tool returns an
 installation error before submitted code or game mutation runs. `FUNCTOR_NODE`
-can name a non-default executable.
+can name a non-default executable; `node_runtime` reports which one is used.
 
 A hosted or multi-tenant version needs a real container/VM boundary, separate
 filesystem/process/network namespaces, resource quotas, and a narrow
