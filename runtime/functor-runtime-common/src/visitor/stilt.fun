@@ -15,11 +15,17 @@ let metal = (node) => Scene.group([
   node |> Scene.scale(1.007) |> Scene.reflection(color(0.9, 0.84, 1.0), 0.38)])
 let pink = (node) => node |> Scene.emissive(Neon.times(1.0, Neon.pink))
 
-let slab = (depth, radius, profile) =>
-  profile |> Solid.extrudeWith({ top: Solid.Round(radius), bottom: Solid.Round(radius) }, depth)
-    |> Neon.part |> at(0.0, 0.0 - depth / 2.0, 0.0)
+// Curves get facets for the size they are made at. Made this many times smaller, then
+// scaled up, they get few and even ones.
+let coarse = 8.0
+let circle = (r: float) => Sketch.circle(r / coarse) |> Sketch.scale(coarse)
+let rounded = (w: float, h: float, r: float) => Sketch.roundedRect(w / coarse, h / coarse, r / coarse) |> Sketch.scale(coarse)
+let slab = (depth: float, radius: float, profile) =>
+  let edge = Solid.Round(radius / coarse) in
+  profile |> Sketch.scale(1.0 / coarse) |> Solid.extrudeWith({ top: edge, bottom: edge }, depth / coarse)
+    |> Neon.whole |> Scene.scale(coarse) |> at(0.0, 0.0 - depth / 2.0, 0.0)
 let face = (depth, radius, profile) => slab(depth, radius, profile) |> Scene.rotateX(90deg)
-let puck = Sketch.circle(19.1)
+let puck = circle(19.1)
 let baseProfile = Sketch.polygon([
   { x: -9.2, y: -14.0 }, { x: 9.2, y: -14.0 }, { x: 16.4, y: -7.3 }, { x: 16.4, y: 7.3 },
   { x: 9.2, y: 14.0 }, { x: -9.2, y: 14.0 }, { x: -16.4, y: 7.3 }, { x: -16.4, y: -7.3 }
@@ -34,25 +40,25 @@ let base = baseMesh |> trim |> inBase
 let lid = lidMesh |> painted |> inLid
 let baseShape = baseMesh |> inBase
 let lidShape = lidMesh |> inLid
-let gasket = slab(4.7, 1.45, Sketch.circle(19.7)) |> Scene.scaleXYZ(1.0, 1.0, 0.92) |> trim
+let gasket = slab(4.7, 1.45, circle(19.7)) |> Scene.scaleXYZ(1.0, 1.0, 0.92) |> trim
 // The light follows the lower case, below the camera barrel.
 let railMesh = slab(1.75, 0.45, baseProfile |> Sketch.offset(0.55))
 let rail = Scene.group([railMesh |> pink,
   railMesh |> Scene.scaleXYZ(1.012, 1.55, 1.012) |> Scene.additive(color(0.25, 0.04, 0.15))])
   |> at(0.0, -7.7, 0.0)
-let hatchProfile = Sketch.roundedRect(16.4, 9.2, 3.8)
+let hatchProfile = rounded(16.4, 9.2, 3.8)
 let hatchFrame = slab(3.6, 1.3, hatchProfile) |> trim |> at(0.0, 16.5, -2.0)
 let hatch = slab(1.6, 0.5, hatchProfile |> Sketch.offset(-1.2)) |> porcelain |> at(0.0, 17.9, -2.0)
 
-let cameraBore = face(7.2, 2.6, Sketch.circle(11.1)) |> trim
+let cameraBore = face(7.2, 2.6, circle(11.1)) |> trim
 let cameraRim =
-  Sketch.circle(10.3) |> Sketch.subtract(Sketch.circle(8.2))
+  circle(10.3) |> Sketch.subtract(circle(8.2))
     |> face(3.0, 0.55) |> porcelain |> at(0.0, 0.0, 4.1)
-let cameraGlass = face(2.4, 0.8, Sketch.circle(8.2)) |> Scene.lit(color(0.027, 0.02, 0.065)) |> at(0.0, 0.0, 3.6)
-let aperture = face(1.35, 0.48, Sketch.roundedRect(12.7, 10.8, 4.8))
+let cameraGlass = face(2.4, 0.8, circle(8.2)) |> Scene.lit(color(0.027, 0.02, 0.065)) |> at(0.0, 0.0, 3.6)
+let aperture = face(1.35, 0.48, rounded(12.7, 10.8, 4.8))
 let upturn =
-  Sketch.circle(8.1)
-    |> Sketch.subtract(Sketch.circle(7.4) |> Sketch.translate(0.0, 2.55))
+  circle(8.1)
+    |> Sketch.subtract(circle(7.4) |> Sketch.translate(0.0, 2.55))
     |> Sketch.intersect(Sketch.rect(12.9, 5.0) |> Sketch.translate(0.0, -4.5))
     |> Sketch.translate(0.0, 4.2)
     |> face(1.35, 0.48)
@@ -60,42 +66,43 @@ let upturn =
 let light = (open_, gain, pleased) =>
   (if pleased then upturn else aperture |> Scene.scaleXYZ(1.0, open_, 1.0))
     |> Scene.emissive(color(gain, 0.89 * gain, 0.68 * gain)) |> at(0.0, 0.0, 5.25)
-let rearFrame = face(3.9, 1.35, Sketch.roundedRect(14.6, 7.5, 3.2)) |> trim
-let rearInset = face(1.05, 0.36, Sketch.roundedRect(8.9, 2.45, 1.1)) |> metal |> at(0.0, 0.0, -1.98)
+let rearFrame = face(3.9, 1.35, rounded(14.6, 7.5, 3.2)) |> trim
+let rearInset = face(1.05, 0.36, rounded(8.9, 2.45, 1.1)) |> metal |> at(0.0, 0.0, -1.98)
 let rear = Scene.group([rearFrame, rearInset]) |> at(0.0, 6.2, -16.6)
 
-let yoke = face(8.6, 1.55, Sketch.circle(5.5)) |> trim
-let bearing = face(8.95, 1.1, Sketch.circle(4.1)) |> metal
-let rivet = face(9.25, 0.36, Sketch.circle(1.85)) |> painted
+let yoke = face(8.6, 1.55, circle(5.5)) |> trim
+let bearing = face(8.95, 1.1, circle(4.1)) |> metal
+let rivet = face(9.25, 0.36, circle(1.85)) |> painted
 let knee = Scene.group([yoke, bearing, rivet])
-let hip = face(8.0, 2.1, Sketch.circle(5.0)) |> trim
+let hip = face(8.0, 2.1, circle(5.0)) |> trim
 
 // Beams run up local +Z from their lower end. Their lengths are fixed: the sleeve
 // slides over the piston as a leg flexes, and an arm's end is inside the body.
 let cuff = 19.0
-let armMesh = 27.0
-let liftArm = face(armMesh, 2.6, Sketch.roundedRect(8.0, 6.1, 2.5)) |> painted |> at(0.0, 0.0, armMesh / 2.0)
-let sleeve = face(cuff, 2.5, Sketch.roundedRect(7.8, 6.2, 2.6)) |> porcelain |> at(0.0, 0.0, 0.0 - cuff / 2.0)
+let arm = 27.0
+let liftArm = face(arm, 2.6, rounded(8.0, 6.1, 2.5)) |> painted |> at(0.0, 0.0, arm / 2.0)
+let sleeve = face(cuff, 2.5, rounded(7.8, 6.2, 2.6)) |> porcelain |> at(0.0, 0.0, 0.0 - cuff / 2.0)
 let piston = (long: float) =>
-  let mesh = face(long, 1.3, Sketch.roundedRect(4.5, 4.3, 1.9)) in
+  let mesh = face(long, 1.3, rounded(4.5, 4.3, 1.9)) in
   Scene.group([mesh |> metal, mesh |> Scene.scale(1.011) |> Scene.additive(color(0.13, 0.11, 0.18))]) |> at(0.0, 0.0, long / 2.0)
-let tread = slab(5.0, 2.0, Sketch.roundedRect(9.3, 10.4, 4.35)) |> porcelain |> at(0.0, 2.5, 0.0)
-let sole = slab(2.4, 0.65, Sketch.roundedRect(8.8, 10.0, 4.05)) |> trim |> at(0.0, 0.80, 0.0)
+let tread = slab(5.0, 2.0, rounded(9.3, 10.4, 4.35)) |> porcelain |> at(0.0, 2.5, 0.0)
+let sole = slab(2.4, 0.65, rounded(8.8, 10.0, 4.05)) |> trim |> at(0.0, 0.80, 0.0)
 let foot = Scene.group([tread, sole])
 let probe = Scene.group([
-  slab(3.8, 1.55, Sketch.circle(4.35)) |> trim |> at(0.0, 2.6, 0.0),
-  slab(1.8, 0.55, Sketch.circle(3.7)) |> pink |> at(0.0, 0.62, 0.0)])
+  slab(3.8, 1.55, circle(4.35)) |> trim |> at(0.0, 2.6, 0.0),
+  slab(1.8, 0.55, circle(3.7)) |> pink |> at(0.0, 0.62, 0.0)])
 let reticle = Neon.hoopFine(7.8, 0.44) |> Neon.glow(Neon.pink, 0.78) |> Scene.rotateX(-90deg)
 let mark = reticle |> at(0.0, 0.40, 0.0)
 
 let legParts = (name: string, long: float, shoe) => [
   Neon.joint($"{name} hip", hip), Neon.joint($"{name} arm", liftArm), Neon.joint($"{name} sleeve", sleeve),
   Neon.joint($"{name} piston", piston(long)), Neon.joint($"{name} knee", knee), Neon.joint($"{name} foot", shoe)]
+// Each piston spans its leg's longest pose and stays inside the knee in its shortest.
+let pistons = [("probe", 38.0), ("free", 25.0), ("left", 33.0), ("right", 32.0)]
 let rig = Model.rig(List.flatten([
   [Neon.joint("mark", mark), Neon.joint("body", Scene.group([base, lid, gasket, rail, hatchFrame, hatch, rear])),
     Neon.joint("camera", Scene.group([cameraBore, cameraRim, cameraGlass]))],
-  // Each piston spans its leg's longest pose and stays inside the knee in its shortest.
-  legParts("probe", 38.0, probe), legParts("free", 25.0, foot), legParts("left", 33.0, foot), legParts("right", 32.0, foot)]))
+  pistons |> List.map((l) => let (name, long) = l in legParts(name, long, if name == "probe" then probe else foot)) |> List.flatten]))
 let leg = (name: string, axle, joint, pad, turn: float) =>
   let ankle = Vec3.add(pad, v(0.0, 3.7, 0.0)) in
   let along = Neon.facing(Vec3.sub(ankle, joint), v(0.0, 0.0, 1.0)) in
@@ -134,17 +141,27 @@ let leant = (p: Pose, local: Vec3.t): Vec3.t =>
 let held = (t: float, p: Pose, node) => node |> Neon.pose(middle(t, p), leant(p, v(0.0, 0.0, 1.0)), leant(p, Neon.up))
 /// Its body as light alone, for beaming it in and out.
 let glint = (t: float, p: Pose, c: Color.t): Scene.t => Scene.group([baseShape, lidShape]) |> Scene.scale(1.02) |> held(t, p) |> Scene.additive(c)
-/// All of it, its probe on the origin.
-let stand = (mood: Neon.Mood, t: float, p: Pose): Scene.t =>
+let camera = (t: float, p: Pose): Input.pose =>
+  Neon.placed(Vec3.add(middle(t, p), leant(p, v(0.0, 4.6, 15.5))), Quat.multiply(lean(p), Neon.turnX(p.look)))
+// Where every joint is.
+let joints = (t: float, p: Pose): List<(string, Input.pose)> =>
   let socket = (x, z) => Vec3.add(middle(t, p), leant(p, v(x, -4.5, z))) in
   let (fx, fz) = (Vec3.x(p.free), Vec3.z(p.free)) in
-  let eye = Vec3.add(middle(t, p), leant(p, v(0.0, 4.6, 15.5))) in
-  let looking = Quat.multiply(lean(p), Neon.turnX(p.look)) in
-  let poses = List.flatten([
-    [("body", Neon.placed(middle(t, p), lean(p))), ("camera", Neon.placed(eye, looking))],
+  List.flatten([
+    [("body", Neon.placed(middle(t, p), lean(p))), ("camera", camera(t, p))],
     leg("probe", socket(-14.8, 7.0), v(0.0 - p.reachL, p.knee + 2.0, 0.5), v(0.0, 0.0, 0.0), -22.0),
     leg("free", socket(14.8, 8.0), v(p.reachR, p.knee - p.low, fz - 5.0), v(fx, Vec3.y(p.free), fz), 27.0),
     leg("left", socket(-13.2, -9.0), v(-24.2, p.knee - 2.0, -33.0), v(-20.0, 0.0, -41.0), -26.0),
-    leg("right", socket(13.2, -9.0), v(34.0, p.knee - 3.1, -35.0), v(31.0, 0.0, -42.0), 26.0)]) in
-  Scene.group([rig |> Neon.posed(poses),
-    light(p.lens, p.gain, mood == Neon.Pleased) |> Scene.atPose(Quat.toMappedPose(Neon.point(eye), looking))])
+    leg("right", socket(13.2, -9.0), v(34.0, p.knee - 3.1, -35.0), v(31.0, 0.0, -42.0), 26.0)])
+/// All of it, its probe on the origin.
+let stand = (mood: Neon.Mood, t: float, p: Pose): Scene.t =>
+  let eye = camera(t, p) in
+  Scene.group([rig |> Neon.posed(joints(t, p)),
+    light(p.lens, p.gain, mood == Neon.Pleased) |> Scene.atPose(Quat.toMappedPose(eye.position, eye.orientation))])
+
+// In no mood does a piston leave its sleeve, or come out past the knee.
+let spans = (name: string, long: float) => Neon.moods |> List.all((mood) => List.range(60.0) |> List.all((i) =>
+  let t = i * 0.1 in let all = joints(t, pose(mood, t, t)) in
+  let find = (part: string) => all |> List.filter((j) => let (n, _) = j in n == $"{name} {part}") |> List.map((j) => let (_, q) = j in v(q.position.x, q.position.y, q.position.z)) in
+  List.zip(find("knee"), find("piston")) |> List.all((k) => let (a, b) = k in let d = Vec3.distance(a, b) in d < cuff + long && long < d + 4.0)))
+expect pistons |> List.all((l) => let (name, long) = l in spans(name, long))
