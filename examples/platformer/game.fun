@@ -65,7 +65,7 @@ let fallLimit = -2.0      // fall past this (into the chasm) and respawn.
 
 let startModel =
   { x: startX, y: groundTop, vx: 0.0, vy: 0.0,
-    grounded: true, leftHeld: false, rightHeld: false }
+    grounded: true, leftHeld: false, rightHeld: false, aspect: 16.0 / 9.0 }
 
 let init = startModel
 
@@ -125,6 +125,12 @@ let input = (model, key, isDown) =>
   | Key.Space => jump(model, isDown)
   | _ => model
 
+let sampledInput = (model, snapshot: Input.snapshot) =>
+  let mouse = snapshot.mouse in
+  if mouse.surfaceWidth > 0.0 && mouse.surfaceHeight > 0.0
+  then { model with aspect: mouse.surfaceWidth / mouse.surfaceHeight }
+  else model
+
 let tick = (model, dt, tts) =>
   let vx = dirOf(model) * runSpeed in
   let vy1 = model.vy - gravity * dt in
@@ -135,14 +141,19 @@ let tick = (model, dt, tts) =>
     { model with x: nx, y: groundTop, vx: vx, vy: 0.0, grounded: true }
   | false =>
     (match ny < fallLimit with
-     | true => startModel
+     | true => { startModel with aspect: model.aspect }
      | false =>
        { model with x: nx, y: ny, vx: vx, vy: vy1, grounded: false })
 
 // --- 2D rendering ---
 
+let skyBlue = Color.rgb(0.20, 0.64, 0.88)
 let sky = () =>
-  Sprite.rectangle(Color.rgb(0.20, 0.64, 0.88), 24.0, 13.5)
+  Sprite.rectangle(skyBlue, 24.0, 13.5)
+
+// A window taller than the level shows more sky above and grass below.
+let meadow = () =>
+  Sprite.rectangle(Color.rgb(0.29, 0.66, 0.45), 24.0, 60.0) |> Sprite.moveY(-36.75)
 
 // Simple geometric scenery keeps the Elm-playground flavor alongside the
 // image sprites. Earlier group entries draw behind later ones.
@@ -157,6 +168,7 @@ let backdrop = () =>
     hill(-8.0, -3.0, 8.0, Color.rgb(0.35, 0.73, 0.52)),
     hill(-1.0, -3.8, 7.0, Color.rgb(0.29, 0.66, 0.45)),
     hill(7.0, -3.2, 9.0, Color.rgb(0.38, 0.76, 0.50)),
+    meadow(),
   ])
 
 let groundTile = (x) =>
@@ -199,5 +211,6 @@ let character = (model, tts) =>
     |> Sprite.move(model.x, model.y + 0.8)
 
 let draw = (model, tts) =>
-  Frame.create2D(Camera2D.create(24.0, 13.5), world(model, tts))
-    |> Frame.withClearColor(Color.rgb(0.08, 0.16, 0.25))
+  let tall = Math.max(13.5, 24.0 / model.aspect) in
+  Frame.create2D(Camera2D.create(24.0, tall), world(model, tts))
+    |> Frame.withClearColor(skyBlue)

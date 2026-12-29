@@ -181,6 +181,10 @@ for (const [source, arrows, others, what] of [
   const found = keysOf(source);
   check(found[0] === arrows && found[1] === others, `keys: ${what}`, found.join(" | "));
 }
+check(
+  !padKeys([KEYS], { R: "" })[1].some(({ key }) => key === "R"),
+  "a key with an empty name stays off the pad"
+);
 
 const playsByTouch = async () => {
   const page = await browser.newPage({
