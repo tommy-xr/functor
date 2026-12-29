@@ -3279,6 +3279,11 @@ async fn a_slow_transcription_still_reports_every_stage_in_order() {
     );
     assert!(heard.elapsed() >= Duration::from_secs(10), "{:?}", heard.elapsed());
     assert_eq!(quest.line("voice "), "voice 1 working");
+    // The agent's character comes to where the headset pointed.
+    let visit = quest.line("visitor ");
+    let visit: Value = serde_json::from_str(visit.strip_prefix("visitor ").unwrap()).unwrap();
+    assert_eq!(visit["type"], "stand");
+    assert_eq!(visit["position"], json!([1.0, 0.5, 2.0]));
 }
 
 /// Voice with the real app and a Quest (`FUNCTOR_QUEST_E2E=1`, needs
