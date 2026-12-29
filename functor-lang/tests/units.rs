@@ -631,6 +631,64 @@ fn squaring_one_unsolved_operand_is_not_ambiguous() {
     );
 }
 
+/// A brand that declares `-` can be negated, and keeps its brand.
+const SUB: &str = "unit px (-) = (a, b) => Px(unwrap(a) - unwrap(b))\n";
+
+#[test]
+fn a_brand_that_subtracts_negates() {
+    let src = format!(
+        "{PX}{SUB}let gap = 3px\n\
+         let flip = (p: Px) => -p\n\
+         let main = () => (-gap, -flip(gap), -(1px + gap), 5px - -gap, [gap] |> List.map((p) => -p))\n"
+    );
+    assert!(check_src(&src).is_empty(), "{:?}", check_src(&src));
+    assert_eq!(main_result(&src), "(Px(-3), Px(3), Px(-4), Px(8), [Px(-3)])");
+    let diags = check_src(&format!("{PX}{SUB}let gap = 3px\nlet bad: float = -gap\n"));
+    assert!(diags.iter().any(|d| d.contains("expected float, got Px")), "{diags:?}");
+}
+
+/// An operand nothing else pins down is a float, as without units, so
+/// `(x) => -x` needs no annotation; a result or a use that names the brand
+/// decides it.
+#[test]
+fn an_unannotated_negation_is_a_float_unless_something_says_otherwise() {
+    let clean = |src: &str| {
+        let diags = check_src(&format!("{PX}{SUB}{src}\n"));
+        assert!(diags.is_empty(), "{src}: {diags:?}");
+    };
+    clean("let neg = (x) => -x\nlet n: float = neg(2.0)");
+    clean("let f = (x, y) => -x - y\nlet n: float = f(2.0, 1.0)");
+    clean("let neg = (x): Px => -x\nlet n = neg(2px)");
+    clean("let left = (x) => -x + 1px\nlet n = left(2px)");
+    let diags = check_src(&format!("{PX}{SUB}let neg = (x) => -x\nlet n = neg(2px)\n"));
+    assert!(diags.iter().any(|d| d.contains("expected float, got Px")), "{diags:?}");
+}
+
+/// Without a declared `-`, both the checker and the interpreter say what the
+/// brand does have; a plain variant gets no unit advice.
+#[test]
+fn a_brand_that_does_not_subtract_cannot_be_negated() {
+    let src = format!("{PX}let gap = 3px\nlet main = () => -gap\n");
+    let diags = check_src(&src);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(
+        diags[0].contains("unary `-` needs a float operand, got Px — `Px` declares `+`, `*`, but not `-`"),
+        "{diags:?}"
+    );
+    let run_error = |src: &str| {
+        let module = functor_lang::lower(functor_lang::parse(src).expect("parses")).expect("lowers");
+        functor_lang::run(&module, Tracing::Off).err().expect("refused").error.message
+    };
+    assert_eq!(
+        run_error(&src),
+        "cannot negate a variant — `Px` declares `+`, `*`, but not `-`"
+    );
+    assert_eq!(
+        run_error("type T = | T(n: float)\nlet main = () => -T(1.0)\n"),
+        "cannot negate a variant"
+    );
+}
+
 /// With no operator declared anywhere, arithmetic infers exactly as it always
 /// has: the ambiguity error can only fire where an ambiguity exists.
 #[test]

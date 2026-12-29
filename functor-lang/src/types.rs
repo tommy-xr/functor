@@ -1572,6 +1572,8 @@ struct Checker<'s> {
 /// its result, and the spans its diagnostics need.
 struct PendingOp {
     op: BinOp,
+    /// Unary `-`, typed as the `-` of its operand with itself.
+    negation: bool,
     lhs: Type,
     lhs_span: Span,
     rhs: Type,
@@ -2952,16 +2954,7 @@ the rest, or wrap the call in a lambda to supply them later",
             }
             ExprKind::Neg(inner) => {
                 let ty = self.infer(inner);
-                let ty = self.zonk(&ty);
-                if let Type::Var(_) = ty {
-                    self.unify(&ty, &Type::Float, inner.span, "unary `-` operand");
-                } else if !compatible(&ty, &Type::Float) {
-                    self.diag(
-                        inner.span,
-                        format!("unary `-` needs a float operand, got {ty}"),
-                    );
-                }
-                Type::Float
+                self.negation(&ty, inner.span, expr.span)
             }
             ExprKind::Not(inner) => {
                 let ty = self.infer(inner);
@@ -3650,6 +3643,7 @@ is {other}"
             };
             self.pending_ops.push(PendingOp {
                 op,
+                negation: false,
                 lhs,
                 lhs_span,
                 rhs,
@@ -3662,6 +3656,42 @@ is {other}"
         self.require_float(op, &lhs, lhs_span);
         self.require_float(op, &rhs, rhs_span);
         result_type(op, &Type::Float)
+    }
+
+    /// Unary `-`: a float's, or that of any brand declaring `-` (the
+    /// interpreter derives it, `(x - x) - x`). An operand still unsolved is
+    /// deferred like a binary node's, but one that stays unsolved is a float
+    /// rather than an error, so `(x) => -x` needs no annotation.
+    fn negation(&mut self, operand: &Type, span: Span, node_span: Span) -> Type {
+        let ty = self.zonk(operand);
+        let declared = |name: String| self.brand_ops.contains_key(&(name, BinOp::Sub));
+        if brand_name(&ty).is_some_and(declared) {
+            return ty;
+        }
+        if matches!(ty, Type::Var(_)) {
+            if self.brand_ops.keys().any(|(_, op)| *op == BinOp::Sub) {
+                let result = self.fresh();
+                self.pending_ops.push(PendingOp {
+                    op: BinOp::Sub,
+                    negation: true,
+                    lhs: ty.clone(),
+                    lhs_span: span,
+                    rhs: ty,
+                    rhs_span: span,
+                    result: result.clone(),
+                    node_span,
+                });
+                return result;
+            }
+            self.unify(&ty, &Type::Float, span, "unary `-` operand");
+        } else if !compatible(&ty, &Type::Float) {
+            let teaching = self.brand_operator_hint(BinOp::Sub, &ty);
+            self.diag(
+                span,
+                format!("unary `-` needs a float operand, got {ty}{teaching}"),
+            );
+        }
+        Type::Float
     }
 
     /// Resolve an arithmetic node against the declared unit operators.
@@ -3755,6 +3785,20 @@ is {other}"
     /// float (the rule that makes `unit` operators safe to add).
     fn flush_pending_ops(&mut self) {
         for node in std::mem::take(&mut self.pending_ops) {
+            if node.negation {
+                // Either side may say which it is; with neither, it is float.
+                let result = self.zonk(&node.result);
+                let ty = match brand_name(&result) {
+                    Some(_) => result,
+                    None => Type::Float,
+                };
+                if matches!(self.zonk(&node.lhs), Type::Var(_)) {
+                    self.unify(&node.lhs, &ty, node.lhs_span, "unary `-` operand");
+                }
+                let got = self.negation(&node.lhs, node.lhs_span, node.node_span);
+                self.unify(&got, &node.result, node.node_span, "the result of unary `-`");
+                continue;
+            }
             let mut lhs = self.zonk(&node.lhs);
             let mut rhs = self.zonk(&node.rhs);
             // The RESULT can decide the node on its own: an annotated

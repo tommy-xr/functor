@@ -352,6 +352,32 @@ fn piping_an_engine_function_into_an_operator_names_the_parentheses() {
     assert!(diags.iter().any(|d| d.contains("`*` needs float operands, got bool")), "{diags:?}");
 }
 
+/// `-` works on the brands that subtract, and only those.
+#[test]
+fn angles_and_durations_negate_and_other_engine_values_do_not() {
+    let diags = check(
+        "let heading = 90deg\n\
+         let back: Angle.t = -heading\n\
+         let waits = [1s, 200ms] |> List.map((t) => -t)\n\
+         let draw = Scene.cube() |> Scene.rotateY(-(heading + 45deg))\n\
+         let neg = (x) => -x\n\
+         let n: float = neg(2.0)",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    for (value, ty) in [
+        ("Vec3.make(1.0, 2.0, 3.0)", "Vec3.t"),
+        ("Color.rgb(1.0, 1.0, 1.0)", "Color.t"),
+        ("Physics.tag(\"ball\")", "Physics.tag"),
+    ] {
+        let diags = check(&format!("let bad = -{value}"));
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert!(
+            diags[0].contains(&format!("unary `-` needs a float operand, got {ty}")),
+            "{diags:?}"
+        );
+    }
+}
+
 // ------------------------------------------------------ unit-suffix literals
 
 /// The prelude's own `unit` declarations resolve under the engine bundle: a

@@ -234,6 +234,31 @@ expect List.length([Scene.cube(), Scene.sphere()]) == 2
         assert!(run.cases[1].failure.is_none());
     }
 
+    /// Angles and durations report as the literal that builds them, nested in
+    /// data and interpolated too; other engine values stay opaque.
+    #[test]
+    fn a_failed_expect_on_branded_values_shows_what_they_were() {
+        let cases = [
+            ("90deg == 47deg", "left == right — left: 90deg, right: 47deg"),
+            ("22.5deg * 0.5 > 0.1rad * 2.0", "left > right — left: 11.25deg, right: 11.459156deg"),
+            ("-(1.5s) == 200ms", "left == right — left: -1.5s, right: 0.2s"),
+            ("2min - 30s < 1min", "left < right — left: 90s, right: 60s"),
+            ("0deg - 90deg != -90deg", "left != right — left: -90deg, right: -90deg"),
+            ("$\"{90deg} in {200ms}\" == \"\"", "left == right — left: \"90deg in 0.2s\", right: \"\""),
+            (
+                "$\"{ [{ yaw: 90deg, at: Vec3.make(1.0, 2.0, 3.0) }] }\" == \"\"",
+                "left == right — left: \"[{ yaw: 90deg, at: <Vec3> }]\", right: \"\"",
+            ),
+        ];
+        let src: String = cases.iter().map(|(expr, _)| format!("expect {expr}\n")).collect();
+        let (_dir, entry) = project("game.fun", &[("game.fun", &src)]);
+        let run = run_project_expects(&entry).expect("project runs");
+        for (case, (expr, shown)) in run.cases.iter().zip(cases) {
+            let failure = case.failure.as_deref().unwrap_or("passed");
+            assert_eq!(failure, format!("expect failed: {shown}"), "{expr}");
+        }
+    }
+
     #[test]
     fn a_sibling_module_contributes_its_expects() {
         let (_dir, entry) = project(

@@ -660,7 +660,11 @@ expect (                                      // any expression works — a
   rest; exit 1 on any failure). Sibling-module expects load and run with
   the project.
 - A failed TOP-LEVEL comparison (`==`/`<`/`>`) is decomposed: the report
-  carries both sides' actual values (`left: 12, right: 12.5`).
+  carries both sides' actual values (`left: 12, right: 12.5`). Angles and
+  durations print as literals that build exactly that value (`90deg`, `0.2s`;
+  an angle with no 32-bit degrees prints radians, `1.0000001rad`), here and
+  wherever a value displays: `$"{a}"`, `Debug.log`, `/state`, live values.
+  Other engine values print `<Scene>`.
 - Pipe-then-compare needs parens (pipelines bind loosest):
   `expect (xs |> List.map(f)) == ys` — without them the `==` folds into
   the pipe's argument, which `check` reports by naming the parentheses. The
@@ -858,8 +862,11 @@ let beat = Sub.every(0.5s, Tick)    // == Sub.every(Time.seconds(0.5), Tick)
 - **Adjacency is the rule**: the suffix must touch the digits. `90 deg` is
   still a number and a name; `16px2` is one suffix (`px2`), never a split.
 - **A prefix minus folds in**: `-90deg` is `Angle.degrees(-90.0)`, not a
-  negation of the branded value (unary minus on a brand is not declarable).
-  Binary subtraction is untouched.
+  negation of the branded value. Binary subtraction is untouched.
+- **`-x` on a branded value** works when its brand declares `-` (so on angles
+  and durations): it is `(x - x) - x`, never declared itself. A brand without
+  `-` is an error naming the operators it has. `(x) => -x` is a float function
+  unless an annotation or a use names the brand.
 - **Units are project-wide**, like constructors: a suffix declared in ANY
   module means the same thing in every module, and declaring one twice
   anywhere in the project is an error.

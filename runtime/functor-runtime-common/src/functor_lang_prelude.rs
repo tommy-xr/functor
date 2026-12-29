@@ -1601,6 +1601,9 @@ impl HostData for FunctorLangDuration {
     fn type_name(&self) -> &'static str {
         "Duration"
     }
+    fn literal(&self) -> Option<String> {
+        Some(format!("{}s", self.0))
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1657,6 +1660,22 @@ impl HostData for FunctorLangVec3 {
 impl HostData for FunctorLangAngle {
     fn type_name(&self) -> &'static str {
         "Angle"
+    }
+    /// The shortest degrees that build exactly this angle, else its radians:
+    /// not every 32-bit radian has a 32-bit degree that rounds to it.
+    fn literal(&self) -> Option<String> {
+        let radians = self.0.radians();
+        let degrees = (radians as f64).to_degrees();
+        let exact = (0..=9)
+            .map(|places| format!("{degrees:.places$}"))
+            .find(|text| {
+                text.parse::<f64>()
+                    .is_ok_and(|n| Angle::from_degrees(n as f32).radians() == radians)
+            });
+        Some(match exact {
+            Some(degrees) => format!("{degrees}deg"),
+            None => format!("{radians}rad"),
+        })
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -10929,6 +10948,24 @@ Vec3.make(x, y, z)"
             eval_vec3(&format!("{from} |> Vec3.lerp({target}, 0.5)")),
             (0.0, 0.0, 0.0),
         );
+    }
+
+    /// Every angle's text builds that angle again, so two that differ never
+    /// print alike, whatever the bits.
+    #[test]
+    fn an_angle_literal_is_exact() {
+        for step in 0..20_000u32 {
+            let radians = f32::from_bits(0x3a00_0000 + step * 9_973);
+            let text = FunctorLangAngle(Angle::from_radians(radians)).literal().unwrap();
+            let built = match text.strip_suffix("deg") {
+                Some(degrees) => Angle::from_degrees(degrees.parse::<f64>().unwrap() as f32),
+                None => {
+                    let radians = text.strip_suffix("rad").unwrap();
+                    Angle::from_radians(radians.parse::<f64>().unwrap() as f32)
+                }
+            };
+            assert_eq!(built.radians(), radians, "{text}");
+        }
     }
 
     /// A `Color` expression's channels, read through the public accessors.
