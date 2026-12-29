@@ -2599,7 +2599,9 @@ definition (a top-level initializer may only use globals defined above it)",
     }
 
     /// Unary `-` on a value that is not a number. A brand that declares `-`
-    /// has a zero, `x - x`, so its negation is `(x - x) - x`.
+    /// has a zero, `x - x`, so its negation is `(x - x) - x`. Out of
+    /// line, to keep `eval`'s frame small.
+    #[inline(never)]
     fn negate_brand(&mut self, value: Value, span: Span) -> Result<Value, RunError> {
         use crate::ast::BinOp::Sub;
         let declared = brand_tag(&value)
