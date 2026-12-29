@@ -5,8 +5,6 @@
 use std::fs;
 use std::path::Path;
 
-use functor_lang::LowerError;
-
 /// Parse + lower `src` and typecheck it; returns each diagnostic as
 /// (message, line, col).
 fn check_src(src: &str) -> Vec<(String, usize, usize)> {
@@ -523,10 +521,7 @@ fn error_piping_into_an_operator_names_the_parentheses() {
         ("xs |> List.map((x) => x) == xs", "List.map(…)", "=="),
         ("xs |> List.map((x) => x) |> List.length == 2.0", "List.length", "=="),
     ] {
-        let src = format!("{xs}expect {expr}");
-        let LowerError { message, span } =
-            functor_lang::lower(functor_lang::parse(&src).unwrap()).unwrap_err();
-        let (line, col) = functor_lang::line_col(&src, span.start);
+        let (message, line, col) = single_diag(&format!("{xs}expect {expr}"));
         assert_eq!(
             message,
             format!(

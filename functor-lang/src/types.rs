@@ -1574,6 +1574,46 @@ struct PendingOp {
     node_span: Span,
 }
 
+/// `xs |> List.length == 2.0` pipes into the whole comparison, since every
+/// operator binds tighter than `|>`. An operator never answers a function, so
+/// that is always a mistake; this is the error naming the missing parentheses.
+/// `None` for any other call, or with no function name to point at.
+fn pipe_into_operator(callee: &Expr, args: &[Expr]) -> Option<String> {
+    // Only a pipe puts an argument before its callee in the source.
+    if args.first()?.span.start >= callee.span.start {
+        return None;
+    }
+    let mut symbol = None;
+    let mut leaf = callee;
+    loop {
+        leaf = match &leaf.kind {
+            ExprKind::Binary { op, lhs, .. } => {
+                symbol = Some(op.symbol());
+                lhs
+            }
+            ExprKind::Logical { op, lhs, .. } => {
+                symbol = Some(op.symbol());
+                lhs
+            }
+            _ => break,
+        };
+    }
+    let symbol = symbol?;
+    let (head, applied) = match &leaf.kind {
+        ExprKind::Call { callee, .. } => (&**callee, "(…)"),
+        _ => (leaf, ""),
+    };
+    let named = matches!(
+        head.kind,
+        ExprKind::Global(_) | ExprKind::Local { .. } | ExprKind::External(_) | ExprKind::Ctor { .. }
+    );
+    let stage = named.then(|| format!("{}{applied}", callee_label(head)))?;
+    Some(format!(
+        "`|>` pipes into the whole `{stage} {symbol} …` — put parentheses around the \
+pipeline: `(… |> {stage}) {symbol} …`"
+    ))
+}
+
 /// An under-applied call's provenance: enough to say `` `shift` is applied to
 /// 1 of 2 arguments here — missing `dy: Float` `` when that partial later
 /// flows into a position wanting a concrete non-function value. The
@@ -2730,6 +2770,14 @@ if this position is deliberately untyped"
                 result
             }
             ExprKind::Call { callee, args } => {
+                // Its own operands would only add errors about the misreading.
+                if let Some(message) = pipe_into_operator(callee, args) {
+                    self.diag(expr.span, message);
+                    for arg in args {
+                        self.infer(arg);
+                    }
+                    return Type::Unknown;
+                }
                 let callee_ty = self.infer(callee);
                 // Constructors apply FULLY: `Rect(1.0)` on a two-field ctor is
                 // an arity error here, not a partial (the interpreter refuses

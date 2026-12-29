@@ -294,39 +294,6 @@ struct Names {
     ctor_types: HashMap<String, String>,
 }
 
-/// `xs |> List.length == 2.0` pipes into the whole comparison, since every
-/// operator binds tighter than `|>`. An operator never answers a function, so
-/// that is always a mistake; this is the error naming the missing parentheses.
-/// `None` for any other stage, or one with no function name to point at.
-fn pipe_into_operator(stage: &ast::Expr) -> Option<String> {
-    let mut symbol = None;
-    let mut leaf = stage;
-    loop {
-        leaf = match &leaf.kind {
-            ast::ExprKind::Binary { op, lhs, .. } => {
-                symbol = Some(op.symbol());
-                lhs
-            }
-            ast::ExprKind::Logical { op, lhs, .. } => {
-                symbol = Some(op.symbol());
-                lhs
-            }
-            _ => break,
-        };
-    }
-    let symbol = symbol?;
-    let (head, applied) = match &leaf.kind {
-        ast::ExprKind::Call { callee, .. } => (&callee.kind, "(…)"),
-        kind => (kind, ""),
-    };
-    let ast::ExprKind::Ident(name) = head else { return None };
-    let stage = format!("{}{applied}", name.join("."));
-    Some(format!(
-        "`|>` pipes into the whole `{stage} {symbol} …` — put parentheses around the \
-pipeline: `(… |> {stage}) {symbol} …`"
-    ))
-}
-
 /// Pass 1 over one namespace's items: collect names so defs are mutually
 /// visible (see module docs) and duplicates fail loud. Types and values are
 /// separate namespaces; constructors join the VALUE namespace (they resolve
@@ -1776,9 +1743,6 @@ can't have that name — rename it"
     /// `piped` value becomes the first argument of the stage's call.
     fn pipe_stage(&mut self, piped: Expr, stage: ast::Expr) -> Result<Expr, LowerError> {
         let span = stage.span;
-        if let Some(message) = pipe_into_operator(&stage) {
-            return Err(LowerError { message, span });
-        }
         let (callee, rest) = match stage.kind {
             // `x |> g(a)` → `g(a, x)`
             ast::ExprKind::Call { callee, args } => (*callee, args),
