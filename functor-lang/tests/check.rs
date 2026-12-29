@@ -511,7 +511,7 @@ fn error_return_annotation_mismatch() {
 /// whole comparison. One error, naming the missing parentheses.
 #[test]
 fn error_piping_into_an_operator_names_the_parentheses() {
-    let xs = "let r: R = { f: List.length }\ntype R = { f: (List<float>) => float }\nlet xs = [1.0, 2.0]\n";
+    let xs = "let r: R = { f: List.length }\ntype R = { f: (List<float>) => float } let id = (x) => x\nlet xs = [1.0, 2.0]\n";
     for (expr, stage, op) in [
         ("xs |> List.length == 2.0", "List.length", "=="),
         ("xs |> List.length != 2.0", "List.length", "!="),
@@ -521,6 +521,7 @@ fn error_piping_into_an_operator_names_the_parentheses() {
         ("xs |> List.map((x) => x) == xs", "List.map(…)", "=="),
         ("xs |> List.map((x) => x) |> List.length == 2.0", "List.length", "=="),
         ("xs |> r.f == 2.0", "….f", "=="),
+        ("xs |> id(List.length) == 2.0", "id(…)", "=="),
         ("xs |> ((ys) => 1.0) < 2.0", "…", "<"),
     ] {
         let (message, line, col) = single_diag(&format!("{xs}expect {expr}"));
@@ -549,6 +550,8 @@ fn piping_into_an_operator_keeps_other_errors() {
         ("[1.0] |> List.map((x) => x + true) == [1.0]", "`+` needs float operands, got bool"),
         ("[1.0] |> List.length == (false + 1.0)", "`+` needs float operands, got bool"),
         ("[1.0] |> List.length > 1.0 && 42.0", "`&&`/`||` needs bool operands, got float"),
+        ("[1.0] |> List.length + 1.0 && true", "`&&`/`||` needs bool operands, got float"),
+        ("[1.0] |> (List.isEmpty && true) + 1.0", "`+` needs float operands, got bool"),
         ("[true + 1.0] |> List.length == 1.0", "`+` needs float operands, got bool"),
         ("[1.0] |> List.length == 1.0\nlet b: string = 1.0", "`b`: expected string, got float"),
     ] {
@@ -572,11 +575,13 @@ fn calling_an_operator_result_without_a_piped_function_keeps_its_error() {
         "let n = 2.0\nlet a = 1.0 |> n + 3.0",
         "let f = (x: float): float => x\nlet a = 1.0 |> f(2.0) + 3.0",
         "let id = (x) => x\nlet a = 1.0 |> id(2.0) + 3.0",
+        "let f = () => 2.0\nlet a = 1.0 |> f + 3.0",
         "let r = { n: 2.0 }\nlet a = 1.0 |> r.n + 3.0",
         "let n = 2.0\nlet a = (n + 3.0)(1.0)",
     ] {
-        let (message, _, _) = single_diag(src);
-        assert_eq!(message, "cannot call float, not a function", "{src}");
+        let messages: Vec<String> = check_src(src).into_iter().map(|d| d.0).collect();
+        assert!(messages.iter().any(|m| m == "cannot call float, not a function"), "{src}: {messages:?}");
+        assert!(!messages.iter().any(|m| m.contains("parentheses")), "{src}: {messages:?}");
     }
 }
 

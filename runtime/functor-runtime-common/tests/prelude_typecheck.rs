@@ -346,6 +346,10 @@ fn piping_an_engine_function_into_an_operator_names_the_parentheses() {
         assert_eq!(diags.len(), 1, "{src}: {diags:?}");
         assert!(diags[0].contains("put parentheses around the pipeline"), "{diags:?}");
     }
+    // The waiting `*` still holds `k` to a float.
+    let diags = check("let far = (v, k) => v |> Vec3.length * k * true");
+    assert_eq!(diags.len(), 2, "{diags:?}");
+    assert!(diags.iter().any(|d| d.contains("`*` needs float operands, got bool")), "{diags:?}");
 }
 
 // ------------------------------------------------------ unit-suffix literals
