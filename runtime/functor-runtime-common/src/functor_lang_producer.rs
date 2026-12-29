@@ -1060,8 +1060,8 @@ impl SpanSource {
 /// The [`Reporter`] channel a violated `invariant` reports on.
 const INVARIANT_CHANNEL: &str = "invariant";
 
-/// Why the live model fails when no step or input caused it.
-const EXPOSED: &str = "exposed by an edit, not a step";
+/// Ends the report of a failure no step or input caused.
+const EXPOSED: &str = " (exposed by an edit, not a step)";
 
 /// How much of a violating model the report prints.
 const INVARIANT_MODEL_CHARS: usize = 400;
@@ -1101,9 +1101,13 @@ pub struct Reporter {
     /// While [`INVARIANT_CHANNEL`] is held: whether by a broken model
     /// (`false`), not an erroring or non-bool hook.
     invariant_held_broken: bool,
-    /// An edit made the live model fail: the next step reports it, if the
-    /// model it starts from still does.
-    invariant_exposed: bool,
+    /// An edit made the live model fail, at this frame: the step that leaves
+    /// it reports that ([`FrameCtx::report_exposed`]).
+    invariant_exposed: Option<u64>,
+    /// The worst verdict reloads found on the live model since it was last
+    /// checked, [`FrameCtx::failing_alone`]'s: a failure already reported, or
+    /// that a later edit undid.
+    invariant_worst: Option<bool>,
 }
 
 /// An observed `invariant` failure: its report, and whether the model failed
@@ -1129,7 +1133,8 @@ impl Reporter {
             invariant_unrecorded: false,
             invariant_failures: 0,
             invariant_held_broken: false,
-            invariant_exposed: false,
+            invariant_exposed: None,
+            invariant_worst: None,
         }
     }
 
@@ -1184,7 +1189,8 @@ impl Reporter {
         self.invariant_pending = None;
         self.invariant = None;
         self.invariant_unrecorded = false;
-        self.invariant_exposed = false;
+        self.invariant_exposed = None;
+        self.invariant_worst = None;
     }
 
     /// A hot reload kept the model. A still-broken one is the same failure
@@ -1678,9 +1684,7 @@ impl FrameCtx<'_> {
                 }
             }
         }
-        if std::mem::take(&mut self.reporter.invariant_exposed) {
-            self.report_exposed();
-        }
+        self.report_exposed();
         // A step begins, numbered as `/state.frame` will number it: a
         // zero-dt step records no frame.
         let recorded = self.recorder.current_scene_frame().map_or(0, |f| f + 1);
@@ -2434,7 +2438,8 @@ impl FrameCtx<'_> {
         let after = self.model.clone();
         match self.session.global(self.names.invariant) {
             Some(Value::Closure(c)) if c.params.len() == 2 => {
-                let before = match self.recorder.step_base() {
+                let shown = self.recorder.current_scene_frame();
+                let before = match shown.and_then(|frame| self.recorder.step_base(frame)) {
                     Some(model) => Some(model.clone()),
                     None => self.session.global(self.names.init),
                 };
@@ -2452,6 +2457,7 @@ impl FrameCtx<'_> {
         if self.suppress_outbound {
             return;
         }
+        self.reporter.invariant_worst = None;
         self.reporter.hold_invariant(self.failing_alone());
     }
 
@@ -2479,13 +2485,13 @@ impl FrameCtx<'_> {
         }
     }
 
-    /// A step begins after an edit the live model failed: report that as the
-    /// edit's, for this step to settle, unless the model now holds or input
-    /// broke it first.
+    /// A step begins: if it leaves the frame an edit made fail, report that as
+    /// the edit's, for this step to settle.
     fn report_exposed(&mut self) {
-        if !self.reporter.invariant_pending() {
+        let exposed = self.reporter.invariant_exposed.take();
+        if exposed == Some(self.recorder.shown_frame()) {
             self.reporter.clear(INVARIANT_CHANNEL);
-            self.check_invariant_of(Self::invariant_args_alone, &format!(": {EXPOSED}"));
+            self.check_invariant_of(Self::invariant_args_alone, EXPOSED);
         }
     }
 
@@ -2513,17 +2519,21 @@ impl FrameCtx<'_> {
             self.reporter.invariant = None;
         }
         let has_invariant = self.session.global(self.names.invariant).is_some();
-        // Failing by an edit not yet reported counts as passing before.
-        let unreported = std::mem::take(&mut self.reporter.invariant_exposed);
-        let failing = failing.filter(|_| !unreported);
+        // What an earlier edit exposed at this frame is still to report.
+        let shown = self.recorder.shown_frame();
+        let unreported = self.reporter.invariant_exposed.take() == Some(shown);
+        if !unreported {
+            self.reporter.invariant_worst = self.reporter.invariant_worst.max(failing);
+        }
         self.reporter.invariant_reloaded(has_invariant);
         if self.reporter.invariant_pending() {
             return;
         }
         // Worse than before: passing < raising < failing.
         let now = self.failing_alone();
-        self.reporter.invariant_exposed = now > failing;
-        if delta_dropped || branched || replayed || self.reporter.invariant_exposed {
+        let exposed = now > self.reporter.invariant_worst;
+        self.reporter.invariant_exposed = exposed.then_some(shown);
+        if delta_dropped || branched || replayed || exposed || unreported {
             self.reporter.hold_invariant(now);
         }
     }
@@ -2550,10 +2560,16 @@ impl FrameCtx<'_> {
         if self.suppress_outbound || self.session.global(self.names.invariant).is_none() {
             return;
         }
+        // Input repaired what an edit exposed: what fails now is its own.
+        if self.reporter.invariant_exposed.is_some() && self.failing_alone().is_none() {
+            self.reporter.invariant_exposed = None;
+            self.reporter.clear(INVARIANT_CHANNEL);
+        }
+        self.reporter.invariant_worst = None;
         self.check_invariant_of(Self::invariant_args, "");
     }
 
-    /// [`Self::check_invariant`] on `args`; `why` follows "failed".
+    /// [`Self::check_invariant`] on `args`; `why` ends the report.
     fn check_invariant_of(&mut self, args: fn(&Self) -> Vec<Value>, why: &str) {
         let names = self.names;
         let result = self.session.call(names.invariant, args(self), &mut FunctorHost);
@@ -2569,9 +2585,9 @@ impl FrameCtx<'_> {
         let model = &*self.model;
         let reporter = &mut *self.reporter;
         let model_failure = matches!(result, Ok(Value::Bool(false)));
-        let message = match result {
+        let mut message = match result {
             Ok(Value::Bool(_)) => format!(
-                "[functor-lang] `{}` failed{why} — model: {}",
+                "[functor-lang] `{}` failed — model: {}",
                 names.invariant,
                 bounded_display(model, INVARIANT_MODEL_CHARS)
             ),
@@ -2582,6 +2598,7 @@ impl FrameCtx<'_> {
             ),
             Err(err) => reporter.render_frame_error(names.invariant, &err),
         };
+        message.push_str(why);
         reporter.invariant_held_broken = model_failure;
         reporter.report_keyed(INVARIANT_CHANNEL, message.clone());
         // The first broken model settles, though input repaired it since. Not
@@ -3859,11 +3876,13 @@ pub fn failure_details(
     frame: u64,
 ) -> FailureDetails {
     let condition = reporter.invariant_condition.clone();
-    if reporter.invariant().is_some_and(|v| v.message.contains(EXPOSED)) {
-        return FailureDetails { condition, changed: vec![EXPOSED.to_string()] };
+    if reporter.invariant().is_some_and(|v| v.message.ends_with(EXPOSED)) {
+        // Without a condition the caption shows the report, which says it.
+        let said = condition.iter().map(|_| EXPOSED.trim_matches([' ', '(', ')']).to_string());
+        return FailureDetails { changed: said.collect(), condition };
     }
-    let recorded = |frame| recorder.recorded_frame(frame).map(|(model, ..)| model);
-    let changed = match (frame.checked_sub(1).and_then(recorded), recorded(frame)) {
+    let before = frame.checked_sub(1).and_then(|frame| recorder.step_base(frame));
+    let changed = match (before, recorder.recorded_frame(frame).map(|(model, ..)| model)) {
         (Some(before), Some(after)) => {
             let condition = condition.as_ref().map_or("", |(text, _)| text);
             failure_caption::changed_fields(before, after, condition)

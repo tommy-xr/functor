@@ -1983,8 +1983,7 @@ let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
                                             // unless the hook errored or is gone.
                                             // An edit the live model fails is
                                             // reported as the edit's by the next
-                                            // step, unless the model it starts
-                                            // from passes. A project
+                                            // step from that frame. A project
                                             // load clears it; a branch
                                             // before its frame drops + re-arms it.
                                             // Test it too: `expect invariant(init)`

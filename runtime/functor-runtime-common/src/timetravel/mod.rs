@@ -224,9 +224,9 @@ pub struct SceneRecorder {
     /// While dragging: the frame the scrubber has non-destructively seeked to.
     /// `Some` = "scrubbing" (future intact); committed on resume.
     scrub_pos: Option<u64>,
-    /// See [`Self::step_base`]: the frame shown as it was before a
-    /// counterfactual replay rewrote it, while Δ holds input made on it.
-    kept_base: Option<Value>,
+    /// See [`Self::step_base`]: a frame input was made on, as it was before a
+    /// counterfactual replay rewrote it.
+    kept_base: Option<(Frame, Value)>,
 }
 
 impl Default for SceneRecorder {
@@ -416,16 +416,18 @@ impl SceneRecorder {
 
     /// [`Self::fill_history`] for a base a replay kept.
     pub fn fill_step_base(&mut self, init: &Value) {
-        if let Some(base) = &mut self.kept_base {
+        if let Some((_, base)) = &mut self.kept_base {
             functor_lang::fill_fields(base, init);
         }
     }
 
-    /// The model the next step starts from, before any input since: the frame
-    /// shown, as that input found it. `None` before anything is recorded.
-    pub fn step_base(&self) -> Option<&Value> {
-        let shown = || self.recorded_frame(self.current_scene_frame()?).map(|(model, ..)| model);
-        self.kept_base.as_ref().or_else(shown)
+    /// The model the step after `frame` starts from: the recorded one, as
+    /// input made on it since found it.
+    pub fn step_base(&self, frame: Frame) -> Option<&Value> {
+        match &self.kept_base {
+            Some((at, base)) if *at == frame => Some(base),
+            _ => self.recorded_frame(frame).map(|(model, ..)| model),
+        }
     }
 
     /// Whether every retained model snapshot is independent of the loaded
@@ -576,7 +578,7 @@ impl SceneRecorder {
             );
         }
         self.kept_base = match selected_override {
-            Some(_) => self.step_base().cloned(),
+            Some(_) => self.step_base(selected).cloned().map(|base| (selected, base)),
             None => None,
         };
         for (frame, rebuilt) in (lo..=hi).zip(models) {
@@ -658,7 +660,6 @@ impl SceneRecorder {
         in_flight: Vec<PhysicsCommand>,
         frame_time: FrameTime,
     ) {
-        self.kept_base = None;
         let frame = self.rendered_frame;
         let end = FrameEnd {
             model,
