@@ -172,8 +172,9 @@ let spans = (name: string, long: float) => Neon.moods |> List.all((mood) => List
   // Where `z` along a part is.
   let end = (part: string, z: float) => own |> List.fold((sum, j) => let (n, q) = j in
     if n == $"{name} {part}" then Vec3.add(sum, Vec3.add(v(q.position.x, q.position.y, q.position.z), let r = Quat.rotate(q.orientation, { x: 0.0, y: 0.0, z: z }) in v(r.x, r.y, r.z))) else sum, v(0.0, 0.0, 0.0)) in
-  let (hip, knee, ankle) = (end("hip", 0.0), end("sleeve", 0.0), end("piston", 0.0)) in
-  List.length(own) == 7.0
+  let (hip, knee, ankle) = (end("hip", 0.0), end("knee", 0.0), Vec3.add(end("foot", 0.0), v(0.0, 3.7, 0.0))) in
+  (["hip", "hip arm", "knee arm", "knee", "sleeve", "piston", "foot"] |> List.all((part) => List.length(own |> List.filter((j) => let (n, _) = j in n == $"{name} {part}")) == 1.0))
+    && ([("hip arm", hip), ("knee arm", knee), ("sleeve", knee), ("piston", ankle)] |> List.all((a) => let (part, start) = a in Vec3.distance(end(part, 0.0), start) < 0.01))
     && Vec3.distance(end("sleeve", 0.0 - cuff), ankle) < long && Vec3.distance(end("piston", long), knee) < cuff && long < Vec3.distance(knee, ankle) + 4.0
     && Vec3.distance(end("hip arm", arm), knee) < arm - 1.0 && Vec3.distance(end("knee arm", 0.0 - arm), hip) < arm - 1.0 && arm < Vec3.distance(hip, knee) + 3.0))
 expect pistons |> List.all((l) => let (name, long) = l in spans(name, long))
