@@ -2798,15 +2798,19 @@ else Option.None\n"
             assert_eq!(game.invariant_failures(), 1, "deleted, replays: {replays}");
 
             // Deleted, then restored after a key: none if it changed nothing.
-            for (add, reports) in [("0.0", 1), ("1.0", 2)] {
+            for (add, seek, reports) in [("0.0", None, 1), ("0.0", Some(4), 1), ("1.0", None, 2)] {
                 let keyed = |source: String| source.replace("m.n + 100.0", &format!("m.n + {add}"));
                 let mut game = embedded(&keyed(judged(tight, replays)));
                 play(&mut game, 1..=6);
-                game.reload_source(&keyed(counting("", "1.0"))).expect("reloads");
+                let bare = judged(tight, replays).replace("let invariant", "let unused");
+                game.reload_source(&keyed(bare)).expect("reloads");
+                if let Some(frame) = seek {
+                    game.seek_scene_to(frame).expect("seeks");
+                }
                 game.key_event(crate::Key::Space as i32, true);
                 game.reload_source(&keyed(judged(tight, replays))).expect("reloads");
                 play(&mut game, 7..=8);
-                assert_eq!(game.invariant_failures(), reports, "deleted, key adds {add}");
+                assert_eq!(game.invariant_failures(), reports, "deleted, {seek:?}, key adds {add}");
             }
 
             // A key that changes nothing doesn't make it another model.

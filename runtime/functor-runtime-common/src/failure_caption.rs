@@ -216,9 +216,15 @@ pub fn equal(a: &Value, b: &Value) -> bool {
                     pending.extend(a.iter().zip(b.iter()));
                 }
             }
-            (Value::Map(a), Value::Map(b)) if a.iter().map(|e| &e.0).eq(b.iter().map(|e| &e.0)) => {
-                if !again(a.root_ptr(), b.root_ptr()) {
-                    pending.extend(a.iter().zip(b.iter()).map(|(a, b)| (&a.1, &b.1)));
+            (Value::Map(a), Value::Map(b)) if a.len() == b.len() => {
+                if again(a.root_ptr(), b.root_ptr()) {
+                    continue;
+                }
+                for ((key, a), (other, b)) in a.iter().zip(b.iter()) {
+                    if key != other {
+                        return false;
+                    }
+                    pending.push((a, b));
                 }
             }
             (Value::HostData(a), Value::HostData(b)) if same_host(a, b) => {}
@@ -320,7 +326,7 @@ mod tests {
         let source = "{ at: Option.Some((1.0, 2.0)), by: Map.fromList([(\"a\", [1.0])]) }";
         assert!(equal(&value(source), &value(source)));
         assert!(equal(&value("{ a: 1.0, b: 2.0 }"), &value("{ b: 2.0, a: 1.0 }")));
-        for (from, to) in [("2.0", "3.0"), ("[1.0]", "[4.0]"), ("[1.0]", "[1.0, 1.0]"), ("by", "of")] {
+        for (from, to) in [("2.0", "3.0"), ("[1.0]", "[4.0]"), ("\"a\"", "\"b\""), ("[1.0]", "[1.0, 1.0]"), ("by", "of")] {
             assert!(!equal(&value(source), &value(&source.replace(from, to))), "{from} → {to}");
         }
 

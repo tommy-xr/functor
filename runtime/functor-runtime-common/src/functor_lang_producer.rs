@@ -1289,7 +1289,8 @@ impl Reporter {
     fn remember_told(&mut self, model: &Value) {
         if let Some(told) = self.invariant_told {
             // A model stuck failing counts once.
-            if self.told_last(model) == Some(told) {
+            let latest = self.invariant_told_of.back();
+            if latest.is_some_and(|(m, t)| *t == told && failure_caption::equal(m, model)) {
                 return;
             }
             self.invariant_told_of.push_back((model.clone(), told));
@@ -1298,12 +1299,6 @@ impl Reporter {
                 self.invariant_told_of.pop_front();
             }
         }
-    }
-
-    /// [`Self::told_of`], if it is the latest remembered.
-    fn told_last(&self, model: &Value) -> Option<bool> {
-        let last = self.invariant_told_of.back();
-        last.filter(|(m, _)| failure_caption::equal(m, model)).map(|(_, told)| *told)
     }
 
     /// The failure already reported on a model equal to `model`.
@@ -2620,10 +2615,9 @@ impl FrameCtx<'_> {
             return;
         }
         if self.session.global(self.names.invariant).is_none() {
-            // Kept for the hook's return while the model is as the reload that
-            // deleted it left it.
+            // Kept for the hook's return while the model is one reported.
             if self.reporter.invariant_told.is_some() {
-                self.reporter.invariant_told = self.reporter.told_last(self.model);
+                self.reporter.invariant_told = self.reporter.told_of(self.model);
             }
             return;
         }
