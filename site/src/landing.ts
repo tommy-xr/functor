@@ -818,6 +818,31 @@ if (startsAlone) {
   });
 }
 
+// The video of an agent at work plays while it is in view, unless the visitor stopped it.
+const video = get<HTMLVideoElement>("#agent-video");
+let inView = false;
+let stopped = false;
+let film: Promise<unknown> | undefined;
+/** Safari may need a host that sends a video in parts. Ours sends it whole: play it from memory. */
+const loadFilm = async () => {
+  const file = await fetch(video.src);
+  if (!file.ok) throw new Error(`${file.status}`);
+  const whole = await file.blob();
+  // The visitor may have pressed play meanwhile.
+  const { currentTime, paused } = video;
+  video.src = URL.createObjectURL(whole);
+  video.currentTime = currentTime;
+  if (!paused) video.play().catch(() => {});
+};
+video.onpause = () => (stopped = inView && video.paused);
+watch(video, "-25% 0px", async (visible) => {
+  inView = visible;
+  if (!visible) return video.pause();
+  await (film ??= loadFilm().catch(() => (film = undefined)));
+  if (inView && !calm.matches && !stopped) video.play().catch(() => {}); // the controls are there
+});
+calm.addEventListener("change", () => calm.matches && video.pause());
+
 // A menu link to a section of this page leaves the phone menu open over it: close it.
 for (const link of document.querySelectorAll<HTMLAnchorElement>('.site-nav a[href*="#"]')) {
   link.addEventListener("click", () => {

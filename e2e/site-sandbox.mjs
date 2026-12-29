@@ -576,6 +576,35 @@ const playerFrame = (page) => {
   check("Lop runs once it is near the screen", true);
   await page.waitForFunction(() => document.querySelector("#game iframe").style.display === "none", null, { timeout: 30000 });
   check("the first game stops drawing off screen", true);
+  const film = page.locator("#agent-video");
+  const filmed = () => film.evaluate((video) => video.currentTime);
+  const plays = async () => {
+    await page.waitForTimeout(500); // the page notices the scroll
+    const from = await filmed();
+    await page.waitForTimeout(1500);
+    return (await filmed()) !== from;
+  };
+  const show = () => film.evaluate((video) => video.scrollIntoView({ block: "center", behavior: "instant" }));
+  const leave = () => page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  const runs = [await plays()];
+  await show();
+  await page.waitForFunction(() => document.querySelector("#agent-video").currentTime > 0, null, { timeout: 30000 });
+  runs.push(await plays());
+  await leave();
+  runs.push(await plays());
+  await show();
+  runs.push(await plays());
+  check("the agent's video plays only in view", runs.join() === "false,true,false,true", runs.join());
+  check("from memory", await film.evaluate((video) => video.src.startsWith("blob:")));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  check("it stops when motion is reduced", !(await plays()));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await film.evaluate((video) => video.play());
+  await film.evaluate((video) => video.pause());
+  await leave();
+  await plays();
+  await show();
+  check("and stays stopped once the visitor stopped it", !(await plays()));
   check("landing page has no errors", errors.length === 0, errors.join("; "));
   await page.close();
 
@@ -676,6 +705,30 @@ const playerFrame = (page) => {
   await phone.waitForTimeout(700);
   check("a phone stays where the visitor scrolled to", Math.abs((await readingAt()) - reading) < 3, `${reading} -> ${await readingAt()}`);
   await phone.close();
+
+  // The agent's video on a bad connection: the first download fails, and play is pressed during the second.
+  const slow = await gpu.newPage({ ...pixels, viewport: { width: 1280, height: 720 }, reducedMotion: "reduce" });
+  let downloads = 0;
+  await slow.route("**/connect-agent.mp4", async (route) => {
+    if (route.request().resourceType() !== "fetch") return route.continue();
+    if (!downloads++) return route.fulfill({ status: 503 });
+    await new Promise((done) => setTimeout(done, 3000));
+    return route.continue();
+  });
+  await slow.goto(BASE);
+  const clip = slow.locator("#agent-video");
+  const toClip = () => clip.evaluate((video) => video.scrollIntoView({ block: "center", behavior: "instant" }));
+  await toClip();
+  await slow.waitForTimeout(800);
+  await slow.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  await slow.waitForTimeout(500);
+  await toClip();
+  await slow.waitForTimeout(700);
+  await clip.evaluate((video) => video.play());
+  await slow.waitForTimeout(4500);
+  const goesOn = await clip.evaluate((video) => [video.src.slice(0, 5), video.paused, video.currentTime]);
+  check("the agent's video goes on when its download ends", goesOn[0] === "blob:" && !goesOn[1] && goesOn[2] > 2.5, goesOn.join());
+  await slow.close();
 
   // By keyboard, with reduced motion: nothing starts alone, and focus follows the conversation.
   const quiet = await gpu.newPage({ ...pixels, viewport: { width: 1280, height: 720 }, reducedMotion: "reduce" });
