@@ -2,7 +2,7 @@
 //! host that stops providing a function is obeyed (the interpreter caches
 //! resolved externals per call site).
 
-use functor_lang::{Host, HostReturn, RunError, Span, Tracing, Value};
+use functor_lang::{Host, HostReturn, RunError, Session, Span, Tracing, Value};
 
 /// Provides `T.once` until it's been called once.
 #[derive(Default)]
@@ -29,4 +29,19 @@ fn a_withdrawn_host_function_is_an_unknown_external() {
         .err()
         .expect("the second call should fail");
     assert!(failure.error.message.contains("T.once"), "{}", failure.error.message);
+}
+
+#[test]
+fn each_call_of_a_session_asks_its_own_host() {
+    let src = "let tick = (m) => T.once(m)";
+    let module = functor_lang::lower(functor_lang::parse(src).expect("parse")).expect("lower");
+    let mut host = OnceHost::default();
+    let Ok(session) = Session::load(&module, &mut host) else {
+        panic!("module should load");
+    };
+    let tick = |host: &mut OnceHost| session.call("tick", vec![Value::Number(1.0)], host);
+    assert!(tick(&mut host).is_ok());
+    let error = tick(&mut host).err().expect("withdrawn since the last call");
+    assert!(error.message.contains("T.once"), "{}", error.message);
+    assert!(tick(&mut OnceHost::default()).is_ok());
 }
