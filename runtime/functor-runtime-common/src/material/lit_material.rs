@@ -7,7 +7,7 @@ use crate::fog::{FogUniforms, FOG_GLSL};
 use crate::light::{lighting_glsl, LightingUniforms};
 use crate::shader_program::ShaderProgram;
 use crate::shader_program::UniformLocation;
-use crate::RenderContext;
+use crate::{PerView, RenderContext};
 
 use super::Material;
 
@@ -163,7 +163,7 @@ struct Uniforms {
     pass: crate::PassUniforms,
 }
 
-static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
+static mut SHADER_PROGRAM: PerView<(ShaderProgram, Uniforms)> = PerView::new();
 
 pub struct LitMaterial {
     color: Vector4<f32>,
@@ -185,7 +185,7 @@ impl Material for LitMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
-            if SHADER_PROGRAM.is_none() {
+            if SHADER_PROGRAM.get(ctx).is_none() {
                 let vertex_shader = Shader::build(
                     ctx.gl,
                     ShaderType::Vertex,
@@ -228,7 +228,7 @@ impl Material for LitMaterial {
                     pass: Default::default(),
                 };
 
-                SHADER_PROGRAM = Some((shader, uniforms));
+                SHADER_PROGRAM.set(ctx, (shader, uniforms));
             }
         }
     }
@@ -243,7 +243,7 @@ impl Material for LitMaterial {
     ) -> bool {
         unsafe {
             #[allow(static_mut_refs)]
-            if let Some((shader, uniforms)) = &SHADER_PROGRAM {
+            if let Some((shader, uniforms)) = SHADER_PROGRAM.get(ctx) {
                 let p = shader;
                 p.use_program(ctx.gl);
 

@@ -29,7 +29,7 @@ use crate::render::{VertexPositionTexture, VertexPositionTextureSkinned};
 use crate::texture::RuntimeTexture;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
-use crate::{DebugRenderMode, RenderContext, RenderPass};
+use crate::{DebugRenderMode, PerView, RenderContext, RenderPass};
 
 use std::sync::Arc;
 
@@ -556,35 +556,21 @@ impl ModelKey {
     }
 }
 
-/// Persistent GPU state for `Scene.instanced`'s hardware path.
-pub(super) struct InstancedRenderer {
-    meshes: HashMap<InstancedPrimitive, MeshBuffers>,
-    // Keyed by the model's asset locator (or data id), so the entry count is
-    // bounded by the model FILES a session actually instanced (data entries
-    // go with their model's eviction) — a hot reload/evict
-    // replaces the entry in place (each draw validates the cached VAOs
-    // against the meshes' live vertex-buffer handles and rebuilds on
-    // mismatch) instead of stranding a dead generation.
-    model_meshes: HashMap<ModelKey, ModelInstancedState>,
-    // The skinned twin — same state shape, but its VAOs enable the joint
-    // channels and carry the instance layout at locations 6-8.
-    skinned_model_meshes: HashMap<ModelKey, ModelInstancedState>,
+/// The programs, all built for the same number of views.
+struct Programs {
     forward: ShaderProgram,
     forward_uniforms: ForwardUniforms,
     depth: ShaderProgram,
     depth_uniforms: DepthUniforms,
-    // Lazily built (see `SkinnedPrograms`); needs the shader version kept.
+    // Lazily built (see `SkinnedPrograms`).
     skinned: Option<SkinnedPrograms>,
     // `Scene.reflection` templates' program and rigs', built on first use.
     reflection: Option<ReflectionProgram>,
     skinned_reflection: Option<ReflectionProgram>,
-    shader_version: String,
-    instance_buffers: InstanceBufferCache<glow::Buffer>,
-    paint_buffers: InstanceBufferCache<glow::Buffer, PaintList>,
 }
 
-impl InstancedRenderer {
-    pub(super) fn new(gl: &glow::Context, shader_version: &str) -> Self {
+impl Programs {
+    fn new(gl: &glow::Context, shader_version: &str) -> Self {
         let forward = build_program(
             gl,
             shader_version,
@@ -606,9 +592,6 @@ impl InstancedRenderer {
         let depth_uniforms = depth_uniforms_of(&depth, gl);
 
         Self {
-            meshes: HashMap::new(),
-            model_meshes: HashMap::new(),
-            skinned_model_meshes: HashMap::new(),
             forward,
             forward_uniforms,
             depth,
@@ -616,7 +599,35 @@ impl InstancedRenderer {
             skinned: None,
             reflection: None,
             skinned_reflection: None,
-            shader_version: shader_version.to_string(),
+        }
+    }
+}
+
+/// Persistent GPU state for `Scene.instanced`'s hardware path.
+pub(super) struct InstancedRenderer {
+    meshes: HashMap<InstancedPrimitive, MeshBuffers>,
+    // Keyed by the model's asset locator (or data id), so the entry count is
+    // bounded by the model FILES a session actually instanced (data entries
+    // go with their model's eviction) — a hot reload/evict
+    // replaces the entry in place (each draw validates the cached VAOs
+    // against the meshes' live vertex-buffer handles and rebuilds on
+    // mismatch) instead of stranding a dead generation.
+    model_meshes: HashMap<ModelKey, ModelInstancedState>,
+    // The skinned twin — same state shape, but its VAOs enable the joint
+    // channels and carry the instance layout at locations 6-8.
+    skinned_model_meshes: HashMap<ModelKey, ModelInstancedState>,
+    programs: PerView<Programs>,
+    instance_buffers: InstanceBufferCache<glow::Buffer>,
+    paint_buffers: InstanceBufferCache<glow::Buffer, PaintList>,
+}
+
+impl InstancedRenderer {
+    pub(super) fn new() -> Self {
+        Self {
+            meshes: HashMap::new(),
+            model_meshes: HashMap::new(),
+            skinned_model_meshes: HashMap::new(),
+            programs: PerView::new(),
             instance_buffers: InstanceBufferCache::default(),
             paint_buffers: InstanceBufferCache::default(),
         }
@@ -788,10 +799,13 @@ impl InstancedRenderer {
             }
             (mesh.index_buffer, mesh.index_count)
         };
+        let programs = self
+            .programs
+            .get_or_insert_with(ctx, || Programs::new(ctx.gl, ctx.shader_version));
         if depth_pass {
             set_depth_uniforms(
-                &self.depth,
-                &self.depth_uniforms,
+                &programs.depth,
+                &programs.depth_uniforms,
                 ctx,
                 world,
                 &template.local,
@@ -825,14 +839,14 @@ impl InstancedRenderer {
                     fresnel: Some(base),
                     ..
                 } => {
-                    let reflection = self.reflection.get_or_insert_with(|| {
-                        ReflectionProgram::new(ctx.gl, &self.shader_version, false)
+                    let reflection = programs.reflection.get_or_insert_with(|| {
+                        ReflectionProgram::new(ctx.gl, ctx.shader_version, false)
                     });
                     reflection.set(ctx, world, &template.local, projection, view, &color, *base, billboard);
                 }
                 _ => set_forward_uniforms(
-                    &self.forward,
-                    &self.forward_uniforms,
+                    &programs.forward,
+                    &programs.forward_uniforms,
                     ctx,
                     world,
                     &template.local,
@@ -917,6 +931,9 @@ impl InstancedRenderer {
             ctx.gl.vertex_attrib_3_f32(7, 1.0, 1.0, 1.0);
             pin_identity_paint(ctx.gl);
         }
+        let programs = self
+            .programs
+            .get_or_insert_with(ctx, || Programs::new(ctx.gl, ctx.shader_version));
         for ((mesh, live), vao) in model.meshes.iter().zip(handles.iter()).zip(vaos.iter()) {
             if !draws(mesh) {
                 continue;
@@ -926,8 +943,8 @@ impl InstancedRenderer {
             let mesh_local = local * mesh.transform;
             if depth_pass {
                 set_depth_uniforms(
-                    &self.depth,
-                    &self.depth_uniforms,
+                    &programs.depth,
+                    &programs.depth_uniforms,
                     ctx,
                     world,
                     &mesh_local,
@@ -937,8 +954,8 @@ impl InstancedRenderer {
             } else {
                 mesh.base_color_texture.bind(0, ctx);
                 set_forward_uniforms(
-                    &self.forward,
-                    &self.forward_uniforms,
+                    &programs.forward,
+                    &programs.forward_uniforms,
                     ctx,
                     world,
                     &mesh_local,
@@ -1009,10 +1026,12 @@ impl InstancedRenderer {
             .collect();
         // The programs compile on the first skinned draw (see
         // `SkinnedPrograms`).
-        if self.skinned.is_none() {
-            self.skinned = Some(SkinnedPrograms::new(ctx.gl, &self.shader_version));
-        }
-        let programs = self.skinned.as_ref().expect("just built");
+        let all = self
+            .programs
+            .get_or_insert_with(ctx, || Programs::new(ctx.gl, ctx.shader_version));
+        let programs = all
+            .skinned
+            .get_or_insert_with(|| SkinnedPrograms::new(ctx.gl, ctx.shader_version));
         let vaos = unsafe {
             acquire_model_vaos(
                 ctx.gl,
@@ -1058,9 +1077,9 @@ impl InstancedRenderer {
                     view,
                 );
             } else if let Some(GroupLayer::Reflection(base)) = mesh.layer {
-                let reflection = self
+                let reflection = all
                     .skinned_reflection
-                    .get_or_insert_with(|| ReflectionProgram::new(ctx.gl, &self.shader_version, true));
+                    .get_or_insert_with(|| ReflectionProgram::new(ctx.gl, ctx.shader_version, true));
                 let white = cgmath::vec4(1.0, 1.0, 1.0, 1.0);
                 reflection.set(ctx, world, local, projection, view, &white, base, false);
                 if let Some(joints) = reflection.joints.as_ref().filter(|_| !std::mem::replace(&mut posed_reflection, true)) {
