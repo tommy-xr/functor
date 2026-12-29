@@ -54,7 +54,7 @@ pub struct SharedTarget {
     textures: Vec<u32>,
     images: Vec<Image>,
     attach: Attach,
-    pub samples: u32,
+    samples: u32,
     pub capture_supported: bool,
     pub width: u32,
     pub height: u32,
@@ -99,12 +99,17 @@ impl SharedTarget {
             width,
             height,
         };
-        target.set_samples(gl, 1, None).then_some(target)
+        target.set_samples(gl, 1, None);
+        (!target.images.is_empty()).then_some(target)
     }
 
-    /// Rebuild the framebuffers at `requested` samples, as `EyeTarget` does.
-    /// `false`, logged, when the driver takes them at no sample count.
-    pub fn set_samples(&mut self, gl: &glow::Context, requested: u32, msrtt: Option<Msrtt>) -> bool {
+    /// Whether it can stand in for eye targets of `eye_samples`: never at the
+    /// cost of the game's `Xr.msaa`.
+    pub fn matches(&self, eye_samples: u32) -> bool {
+        !self.images.is_empty() && (self.samples > 1) == (eye_samples > 1)
+    }
+
+    fn release(&mut self, gl: &glow::Context) {
         for image in self.images.drain(..) {
             unsafe {
                 for fbo in [image.both, image.eyes[0], image.eyes[1]] {
@@ -113,6 +118,12 @@ impl SharedTarget {
                 gl.delete_texture(image.depth);
             }
         }
+    }
+
+    /// Rebuild the framebuffers at `requested` samples, as `EyeTarget` does.
+    /// Left with none, logged, when the driver takes them at no sample count.
+    pub fn set_samples(&mut self, gl: &glow::Context, requested: u32, msrtt: Option<Msrtt>) {
+        self.release(gl);
         let multisample = self.attach.multisample.zip(msrtt).filter(|_| requested > 1);
         let samples = multisample.map_or(1, |(_, msrtt)| requested.min(msrtt.max_samples));
         for &texture in &self.textures {
@@ -160,12 +171,15 @@ impl SharedTarget {
                 self.images.push(Image { both, eyes, depth });
                 if status != glow::FRAMEBUFFER_COMPLETE {
                     log::warn!("multiview framebuffer incomplete at {samples}x MSAA: 0x{status:x}");
-                    return samples > 1 && self.set_samples(gl, requested, None);
+                    self.release(gl);
+                    if samples > 1 {
+                        self.set_samples(gl, requested, None);
+                    }
+                    return;
                 }
             }
         }
         self.samples = samples;
-        true
     }
 
     /// Acquire the next image, `draw` both eyes into it, and with `capture`

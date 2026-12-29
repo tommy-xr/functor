@@ -2770,10 +2770,11 @@ images cannot be posed"
             for eye in &mut eyes {
                 eye.set_samples(&gl, msaa, msrtt);
             }
-            shared = shared.and_then(|mut shared| shared.set_samples(&gl, msaa, msrtt).then_some(shared));
-            if shared.as_ref().is_some_and(|shared| (shared.samples > 1) != (eyes[0].samples > 1)) {
-                log::warn!("multiview off: it can't do this game's MSAA");
-                shared = None;
+            if let Some(shared) = &mut shared {
+                shared.set_samples(&gl, msaa, msrtt);
+                if !shared.matches(eyes[0].samples) {
+                    log::warn!("multiview off: unavailable at this game's MSAA");
+                }
             }
             let missing = if msrtt.is_none() && msaa > 1 {
                 " (GL_EXT_multisampled_render_to_texture unavailable)"
@@ -3014,6 +3015,7 @@ images cannot be posed"
             .as_ref()
             .filter(|shared| {
                 views.len() == 2
+                    && shared.matches(eyes[0].samples)
                     && (captured_eyes.is_none() || shared.capture_supported)
                     && !overlaid
                     && visitor.is_none()
