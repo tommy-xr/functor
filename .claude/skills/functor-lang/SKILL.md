@@ -1980,8 +1980,11 @@ let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
                                             // steps up to it. Resuming continues.
                                             // A hot reload keeps it (a still-
                                             // broken model doesn't pause again)
-                                            // unless the hook errored or is gone;
-                                            // a project load clears it; a branch
+                                            // unless the hook errored or is gone.
+                                            // An edit the live model fails is
+                                            // reported as the edit's by the next
+                                            // step. A project load clears
+                                            // it; a branch
                                             // before its frame drops + re-arms it.
                                             // Test it too: `expect invariant(init)`
                                             // Or `(before, after) => …`, for how a
