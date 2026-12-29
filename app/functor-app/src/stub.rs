@@ -21,7 +21,8 @@
 //! `panel progress -`. With `--mic <wav>` it opens its "mic" for the
 //! desktop's composer (`listen start 1`, `listen stop 1`, `listen cancel
 //! 1`), worn until `POST /stub-worn` says `0`. With `--mirror <json>` it answers
-//! `GET /mirror` with that recorded snapshot, for a desktop mirror to draw.
+//! `GET /mirror` with that recorded snapshot, for a desktop mirror to draw. It
+//! prints where the agent's character is to stand: `visitor {"type":"stand",…}`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -638,6 +639,10 @@ fn canned(
             (200, "text/plain", "ok".to_string())
         }
         ("POST", "/reload-asset" | "/sync-assets" | "/stub-worn") => {
+            (200, "text/plain", "ok".to_string())
+        }
+        ("POST", "/visitor") => {
+            say(&format!("visitor {}", String::from_utf8_lossy(body)));
             (200, "text/plain", "ok".to_string())
         }
         ("GET", "/mirror") if runtime.mirror.is_some() => {

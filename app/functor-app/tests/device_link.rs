@@ -3268,7 +3268,11 @@ async fn a_slow_transcription_still_reports_every_stage_in_order() {
     let devices = app
         .devices_where("it connects", |d| state_of(d, "Test Quest") == "connected")
         .await;
-    let id = card(&devices, "Test Quest").unwrap()["id"].clone();
+    let card = card(&devices, "Test Quest").unwrap();
+    let id = card["id"].clone();
+    // As `run vr` would: the game is on it.
+    let tunnel = card["tunnel"].as_str().unwrap();
+    assert_eq!(post(tunnel, "/load-project?name=game", "").unwrap().0, 200);
     app.send(json!({"type": "layout", "op": {"type": "place_on_headset", "device": id}}))
         .await;
     assert_eq!(quest.line("voice "), "voice 1 heard");
@@ -3279,6 +3283,11 @@ async fn a_slow_transcription_still_reports_every_stage_in_order() {
     );
     assert!(heard.elapsed() >= Duration::from_secs(10), "{:?}", heard.elapsed());
     assert_eq!(quest.line("voice "), "voice 1 working");
+    // The agent's character comes to where the headset pointed.
+    let visit = quest.line("visitor ");
+    let visit: Value = serde_json::from_str(visit.strip_prefix("visitor ").unwrap()).unwrap();
+    assert_eq!(visit["type"], "stand");
+    assert_eq!(visit["position"], json!([1.0, 0.5, 2.0]));
 }
 
 /// Voice with the real app and a Quest (`FUNCTOR_QUEST_E2E=1`, needs
@@ -3328,12 +3337,24 @@ async fn quest_shows_every_voice_step_from_the_real_app() {
     .await;
 
     let voice = || quest.link()["voice"].clone();
-    quest
-        .press(&quest.debug, "right", "thumbstick_pressed", 2500)
-        .await;
+    // The cubes have no jointed models: any drawn is the agent's character.
+    let jointed = || {
+        let (_, body) = get(&quest.debug, "/state?model=0").unwrap();
+        serde_json::from_str::<Value>(&body).unwrap()["skinned"]["draws"].as_u64().unwrap()
+    };
+    assert_eq!(jointed(), 0);
+    // Held at the ball ahead, so the request has a place.
+    let ahead = json!({"position": [0, 0, 0], "orientation": [0, 0, 0, 1]});
+    for held in [true, false] {
+        let sample = json!({"type": "xr", "right": {"active": true, "aim": ahead, "thumbstick_pressed": held}});
+        let sent = post(&quest.debug, "/input", &sample.to_string()).unwrap();
+        assert_eq!(sent.0, 200, "{}", sent.1);
+        tokio::time::sleep(Duration::from_millis(if held { 2500 } else { 0 })).await;
+    }
     let released = Instant::now();
     // What the toast shows, each time it changes.
     let mut seen: Vec<(f32, String)> = Vec::new();
+    let mut came = false;
     while released.elapsed() < Duration::from_secs(50) {
         let v = voice();
         let shown = match v["stage"].as_str() {
@@ -3349,8 +3370,13 @@ async fn quest_shows_every_voice_step_from_the_real_app() {
             eprintln!("toast at {:5.1} s: {shown}", released.elapsed().as_secs_f32());
             seen.push((released.elapsed().as_secs_f32(), shown));
         }
-        if seen.iter().any(|(_, s)| s.starts_with("failed") || s.starts_with("reloaded")) {
+        if seen.iter().any(|(_, s)| s.starts_with("failed") || s.starts_with("answered")) {
             break;
+        }
+        let draws = jointed();
+        if !came && draws > 0 {
+            eprintln!("the character at {:5.1} s: {draws} jointed draws", released.elapsed().as_secs_f32());
+            came = true;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -3363,9 +3389,10 @@ async fn quest_shows_every_voice_step_from_the_real_app() {
     }
     assert_eq!(at, order.len(), "every step, in order: {seen:?}");
     assert!(
-        seen.iter().any(|(_, s)| s.starts_with("failed") || s.starts_with("reloaded")),
-        "an outcome: {seen:?}"
+        seen.iter().any(|(_, s)| s.starts_with("answered")),
+        "its answer: {seen:?}"
     );
+    assert!(came, "the agent's character came");
 }
 
 /// Voice latency on this machine, stage by stage (`FUNCTOR_VOICE_BENCH=1`;

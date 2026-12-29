@@ -8,8 +8,9 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::activity::Stance;
+use crate::devices::DeviceState;
 use crate::session::{Display, Session, SessionStatus};
-use crate::state::{placement, AppState, Command};
+use crate::state::{headset_game, placement, AppState, Command};
 use crate::tasks::{Item, PointedAt, Task, TaskStatus};
 use crate::transport::SessionCall;
 
@@ -41,6 +42,8 @@ pub struct Visitor {
     session: u64,
     /// What the game was last told.
     told: Option<Visit>,
+    /// The headset linked again: its game may be a new load that never heard.
+    unsure: bool,
     /// The tasks that ran while it did: an older one's spot may be gone.
     ran: BTreeSet<u64>,
 }
@@ -63,8 +66,16 @@ pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
         return;
     }
     state.visitor.session = *id;
+    // A headset just linked, or whose app restarted: the game is told again once
+    // it is known to be on it.
+    let headset = headset_game(state).and_then(|id| state.devices.list.iter().find(|d| d.id == id));
+    if headset.is_some_and(|d| matches!(d.state, DeviceState::Connected { project: None, .. })) {
+        state.visitor.unsure = true;
+        return;
+    }
     let visit = visit(state);
-    if visit != state.visitor.told {
+    let unsure = std::mem::take(&mut state.visitor.unsure) && state.visitor.told.is_some();
+    if visit != state.visitor.told || unsure {
         commands.push(Command::Call {
             id: *id,
             debug_url: debug_url.clone(),
@@ -76,10 +87,8 @@ pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
 
 fn visit(state: &AppState) -> Option<Visit> {
     let project = state.active.as_deref()?;
-    // Only a picture drawn on this computer has a visitor.
-    match Display::new(placement(state, project).session_mode(), state.no_gpu)? {
-        Display::Headless => return None,
-        Display::Hidden | Display::Window => {}
+    if Display::new(placement(state, project).session_mode(), state.no_gpu) == Some(Display::Headless) {
+        return None;
     }
     // The task being worked on, else the last active still open.
     let (task, activity, spot) = state
@@ -166,7 +175,8 @@ fn spot(task: &Task) -> Option<&PointedAt> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::with_session;
+    use crate::layout::Placement;
+    use crate::state::tests::{with_headsets, with_session};
     use crate::tasks::Run;
     use crate::transport::Timeline;
 
@@ -374,5 +384,40 @@ mod tests {
         add(&mut s, 2, true, TaskStatus::InProgress, vec![says(vec![at(2.0, None)])]);
         s.no_gpu = true;
         assert_eq!(told(&mut s), []);
+        let project = s.active.clone().unwrap();
+        s.layouts.entry(project).or_default().game.placement = Placement::Headset;
+        assert_eq!(told(&mut s), [Some((2.0, "curious"))], "a headset draws its own");
+    }
+
+    /// Its app restarts within one session: the game loaded on it again never
+    /// had the character.
+    #[test]
+    fn a_headset_that_restarted_is_told_again_once_the_game_is_back() {
+        let mut s = with_headsets(state(1), &["q3"], &["q3"]);
+        let session = state(1).session;
+        let project = s.active.clone().unwrap();
+        let game = &mut s.layouts.entry(project).or_default().game;
+        (game.placement, game.headset) = (Placement::Headset, Some("q3".into()));
+        s.tasks.clear();
+        add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)])]);
+        let runs = |s: &mut AppState, project: Option<&str>| {
+            let d = s.devices.list.iter_mut().find(|d| d.id == "q3").unwrap();
+            let DeviceState::Connected { project: p, .. } = &mut d.state else { panic!() };
+            *p = project.map(String::from);
+            s.session = session.clone();
+            told(s)
+        };
+        assert_eq!(runs(&mut s, None), [], "the game is not on it yet");
+        assert_eq!(runs(&mut s, Some("a")), [Some((1.0, "curious"))]);
+        assert_eq!(runs(&mut s, Some("a")), []);
+        assert_eq!(runs(&mut s, None), [], "it restarted");
+        assert_eq!(runs(&mut s, Some("a")), [Some((1.0, "curious"))]);
+        // Kept while the link came back to a game that ran on.
+        assert_eq!(runs(&mut s, None), []);
+        s.tasks[0].status = TaskStatus::Kept;
+        s.tasks[0].run = None;
+        s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+        assert_eq!(runs(&mut s, Some("a")), [None], "it leaves");
+        assert_eq!(runs(&mut s, Some("a")), []);
     }
 }
