@@ -151,7 +151,9 @@ const paths = () => page.evaluate(() => window.__sandbox.files().paths.join(" ")
 check(added.text === "ok" && (await paths()) === "game.fun palette.fun paint.fun", "it adds a file with the change that needs it", added.text);
 check((await page.textContent(".cm-content")).includes("let main") && (await marked()).length === 1, "of several files, the last is shown and marked", JSON.stringify(await marked()));
 await page.click('.file-name[title^="game.fun"]');
-check(!(await marked()).length, "opening another file leaves the marks behind", JSON.stringify(await marked()));
+check((await marked()).join().includes("Paint.main"), "each file keeps its own marks", JSON.stringify(await marked()));
+await page.click('.file-name[title="palette.fun"]');
+check(!(await marked()).length, "and one it left alone has none", JSON.stringify(await marked()));
 await ask("POST", "/files/game.fun", pink);
 
 // Playing.
@@ -336,18 +338,21 @@ const clash = await ask("POST", "/files/game.fun", GAME);
 check(clash.status === 409 && (await editor()).startsWith("// mine"), "a write over what the visitor typed since is refused", clash.text);
 const theirs = (await ask("GET", "/files/game.fun")).text;
 const both = `// agent\n${theirs.replace("jumps: 0.0", "jumps: 5.0").replace("  | _ => m\n", "")}`;
+const marks = (await marked()).join();
 await ask("POST", "/files/game.fun", both);
 check((await editor()) === both && both.startsWith("// agent\n// mine"), "read again, it goes through");
 const places = (await marked()).map((line) => line.trim().slice(0, 9));
 check(places.join() === "// agent,let init:,let mouse", "each place it changed is marked, and where it cut", places.join());
 await shot(page, "agent-connected");
-await page.click(".cm-line:not(.written)");
-await page.keyboard.type("mine");
-await page.keyboard.press("ControlOrMeta+z");
-check((await editor()) === both && (await marked()).length === 3, "undoing one's own typing leaves its marks", JSON.stringify(await marked()));
+await page.click("#editor .written");
+await page.keyboard.press("Home");
+await page.keyboard.insertText("// above\n");
+check((await marked()).length === 3 && !(await marked()).join().includes("above"), "a line pasted above a marked one isn't marked", JSON.stringify(await marked()));
+while ((await editor()) !== both) await page.keyboard.press("ControlOrMeta+z");
+check((await marked()).length === 3, "undoing one's own typing leaves its marks", JSON.stringify(await marked()));
 await page.keyboard.press("ControlOrMeta+z");
 check((await editor()) === theirs, "and one undo takes it out");
-check(!(await marked()).length, "and its marks", JSON.stringify(await marked()));
+check((await marked()).join() === marks, "and its marks", JSON.stringify([marks, await marked()]));
 
 // The same address in an agent's MCP tools.
 const mcp = new Rpc(start(["mcp", "--no-unsafe-code", "--attach", url]));

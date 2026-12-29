@@ -1,7 +1,8 @@
 // The lines an agent wrote, marked in the editor (`.written`).
 
+import { invertedEffects } from "@codemirror/commands";
 import { StateEffect, StateField } from "@codemirror/state";
-import type { ChangeSpec } from "@codemirror/state";
+import type { ChangeSpec, EditorState } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 
 export interface Span {
@@ -10,34 +11,49 @@ export interface Span {
 }
 
 /** Marks the lines these spans touch, and no others. */
-export const setWritten = StateEffect.define<Span[]>();
+export const setWritten = StateEffect.define<Span[]>({
+  map: (spans, changes) => spans.map(({ from, to }) => ({ from: changes.mapPos(from, 1), to: changes.mapPos(to, 1) })),
+});
 
-export const written = StateField.define({
+const marks = StateField.define({
   create: () => Decoration.none,
-  update(marks, transaction) {
-    const { startState, changes } = transaction;
-    let kept = marks;
-    // A marked line that undo changes, or that goes with its file, isn't what the agent wrote.
-    const undone = transaction.isUserEvent("undo") || transaction.isUserEvent("redo");
-    changes.iterChangedRanges((from, to) => {
-      if (undone || (from === 0 && to === startState.doc.length))
-        kept = kept.update({ filter: (at) => startState.doc.lineAt(at).to < from || at > to });
-    });
-    let next = kept.map(changes);
-    for (const effect of transaction.effects) {
-      if (!effect.is(setWritten)) continue;
-      const { doc } = transaction.state;
-      const lines = new Set<number>();
-      for (const { from, to } of effect.value) {
+  update(marks, { changes, docChanged, effects, startState, state: { doc } }) {
+    const set = effects.filter((effect) => effect.is(setWritten)).at(-1);
+    if (!docChanged && !set) return marks;
+    const lines = new Set<number>();
+    if (set) {
+      for (const { from, to } of set.value) {
         const last = doc.lineAt(to).number;
         for (let n = doc.lineAt(from).number; n <= last; n++) lines.add(doc.line(n).from);
       }
-      next = Decoration.set([...lines].map((at) => Decoration.line({ class: "written" }).range(at)), true);
+    } else {
+      // A mark stays with its line when one is put in above, and goes when the line does.
+      marks.between(0, startState.doc.length, (at) => {
+        const end = startState.doc.lineAt(at).to;
+        let gone = false;
+        changes.iterChangedRanges((from, to) => (gone ||= from < to && from <= at && to >= end));
+        if (!gone) lines.add(doc.lineAt(changes.mapPos(at, 1)).from);
+      });
     }
-    return next;
+    return Decoration.set([...lines].map((at) => Decoration.line({ class: "written" }).range(at)), true);
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+/** What is marked, for `setWritten` to put back. */
+export const writtenIn = (state: EditorState): Span[] => {
+  const spans: Span[] = [];
+  state.field(marks, false)?.between(0, state.doc.length, (at) => void spans.push({ from: at, to: at }));
+  return spans;
+};
+
+export const written = [
+  marks,
+  // Undoing what the agent wrote puts the marks back as they were.
+  invertedEffects.of(({ effects, startState }) =>
+    effects.some((effect) => effect.is(setWritten)) ? [setWritten.of(writtenIn(startState))] : []
+  ),
+];
 
 /** The most pairs of lines to compare: more would hold the page up. */
 const MOST = 4e6;
@@ -56,12 +72,16 @@ export const lineEdits = (old: string, text: string): { changes: ChangeSpec[]; s
   let end = 0;
   while (end < Math.min(a.length, b.length) && a.at(-1 - end) === b.at(-1 - end)) end++;
   [a, b] = [a.slice(0, a.length - end), b.slice(0, b.length - end)];
-  if (a.length * b.length > MOST) [a, b] = [[a.join("")], [b.join("")]];
-  // common[i][j]: how many lines a[i..] and b[j..] can share.
-  const common = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  if (!a.length || !b.length || a.length * b.length > MOST) [a, b] = [[a.join("")], [b.join("")]];
+  // At i * wide + j: how many lines a[i..] and b[j..] can share.
+  const wide = b.length + 1;
+  const common = new Uint32Array((a.length + 1) * wide);
   for (let i = a.length - 1; i >= 0; i--)
     for (let j = b.length - 1; j >= 0; j--)
-      common[i]![j] = a[i] === b[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+      common[i * wide + j] =
+        a[i] === b[j]
+          ? common[(i + 1) * wide + j + 1]! + 1
+          : Math.max(common[(i + 1) * wide + j]!, common[i * wide + j + 1]!);
   const changes: ChangeSpec[] = [];
   const spans: Span[] = [];
   let [i, j, was, is] = [0, 0, start, start];
@@ -74,7 +94,7 @@ export const lineEdits = (old: string, text: string): { changes: ChangeSpec[]; s
     const from = was;
     let insert = "";
     while ((i < a.length || j < b.length) && a[i] !== b[j]) {
-      if (j === b.length || (i < a.length && common[i + 1]![j]! >= common[i]![j + 1]!)) was += a[i++]!.length;
+      if (j === b.length || (i < a.length && common[(i + 1) * wide + j]! >= common[i * wide + j + 1]!)) was += a[i++]!.length;
       else insert += b[j++]!;
     }
     // Leave the characters that stay, and so a cursor among them.
