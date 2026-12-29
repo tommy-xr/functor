@@ -8,8 +8,9 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::activity::Stance;
+use crate::devices::DeviceState;
 use crate::session::{Display, Session, SessionStatus};
-use crate::state::{placement, AppState, Command};
+use crate::state::{headset_game, placement, AppState, Command};
 use crate::tasks::{Item, PointedAt, Task, TaskStatus};
 use crate::transport::SessionCall;
 
@@ -63,6 +64,13 @@ pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
         return;
     }
     state.visitor.session = *id;
+    // A headset whose app restarted, until the game is loaded on it again: that
+    // game is told afresh.
+    let headset = headset_game(state).and_then(|id| state.devices.list.iter().find(|d| d.id == id));
+    if headset.is_some_and(|d| matches!(d.state, DeviceState::Connected { project: None, .. })) {
+        state.visitor.told = None;
+        return;
+    }
     let visit = visit(state);
     if visit != state.visitor.told {
         commands.push(Command::Call {
@@ -165,7 +173,7 @@ fn spot(task: &Task) -> Option<&PointedAt> {
 mod tests {
     use super::*;
     use crate::layout::Placement;
-    use crate::state::tests::with_session;
+    use crate::state::tests::{with_headsets, with_session};
     use crate::tasks::Run;
     use crate::transport::Timeline;
 
@@ -376,5 +384,30 @@ mod tests {
         let project = s.active.clone().unwrap();
         s.layouts.entry(project).or_default().game.placement = Placement::Headset;
         assert_eq!(told(&mut s), [Some((2.0, "curious"))], "a headset draws its own");
+    }
+
+    /// Its app restarts within one session: the game loaded on it again never
+    /// had the character.
+    #[test]
+    fn a_headset_that_restarted_is_told_again_once_the_game_is_back() {
+        let mut s = with_headsets(state(1), &["q3"], &["q3"]);
+        let session = state(1).session;
+        let project = s.active.clone().unwrap();
+        let game = &mut s.layouts.entry(project).or_default().game;
+        (game.placement, game.headset) = (Placement::Headset, Some("q3".into()));
+        s.tasks.clear();
+        add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)])]);
+        let mut runs = |project: Option<&str>| {
+            let d = s.devices.list.iter_mut().find(|d| d.id == "q3").unwrap();
+            let DeviceState::Connected { project: p, .. } = &mut d.state else { panic!() };
+            *p = project.map(String::from);
+            s.session = session.clone();
+            told(&mut s)
+        };
+        assert_eq!(runs(None), [], "the game is not on it yet");
+        assert_eq!(runs(Some("a")), [Some((1.0, "curious"))]);
+        assert_eq!(runs(Some("a")), []);
+        assert_eq!(runs(None), [], "it restarted");
+        assert_eq!(runs(Some("a")), [Some((1.0, "curious"))]);
     }
 }
