@@ -259,9 +259,10 @@ let castShadows : (bool, t) => t
 /// lightmap) upload the first frame it appears; `Model.skinned` models and
 /// their textures, meshes and instance lists stay loaded once drawn.
 /// Otherwise the GPU drops data models, pixel textures, meshes and instance
-/// lists a frame didn't use, and drawing them again re-uploads. Use it for
-/// content that comes and goes: building interiors activated by distance,
-/// the other hour's lightmap. Memory stays held, so declare only what will
+/// lists after going unused for as long as they were in use (3600 frames at
+/// most), and drawing them again re-uploads. Use it for content that comes
+/// and goes: building interiors activated by distance, the other hour's
+/// lightmap. Memory stays held, so declare only what will
 /// return soon. Terrain and `Scene.opacity` subtrees inside are skipped.
 ///
 /// ```
