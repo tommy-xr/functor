@@ -590,18 +590,16 @@ export const EXAMPLES: Example[] = [
   },
   {
     id: "roguelike",
-    label: "Roguelike",
+    label: "Neon depths",
     shelf: "Games",
-    hint: "Explore the dark, a turn at a time",
+    hint: "Red tiles get hit next. Run at foes to stab them, slide past to cut them",
     source: "examples/roguelike/game.fun",
-    keyNames: { Space: "Wait", R: "Restart" },
-    // Keyboard-only, like its functor.json.
-    mouseCapture: false,
+    cursor: "visible",
     gallery: {
-      title: "Neon Depths",
+      title: "Neon depths",
       blurb:
-        "A deterministic, turn-based roguelike: fog-of-war corridors, pure enemy AI, and no luck the seed didn't hand you.",
-      controls: "Arrows or WASD move/attack · Space waits · R restarts",
+        "Every foe shows where it hits next. Step out of the way, let them hit each other, and take a boon down with you.",
+      controls: "Arrows or WASD to move, Space to wait, or tap a direction",
       order: 2,
     },
   },
