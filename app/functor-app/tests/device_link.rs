@@ -3333,12 +3333,24 @@ async fn quest_shows_every_voice_step_from_the_real_app() {
     .await;
 
     let voice = || quest.link()["voice"].clone();
-    quest
-        .press(&quest.debug, "right", "thumbstick_pressed", 2500)
-        .await;
+    // The cubes have no jointed models: any drawn is the agent's character.
+    let jointed = || {
+        let (_, body) = get(&quest.debug, "/state?model=0").unwrap();
+        serde_json::from_str::<Value>(&body).unwrap()["skinned"]["draws"].as_u64().unwrap()
+    };
+    assert_eq!(jointed(), 0);
+    // Held at the ball ahead, so the request has a place.
+    let ahead = json!({"position": [0, 0, 0], "orientation": [0, 0, 0, 1]});
+    for held in [true, false] {
+        let sample = json!({"type": "xr", "right": {"active": true, "aim": ahead, "thumbstick_pressed": held}});
+        let sent = post(&quest.debug, "/input", &sample.to_string()).unwrap();
+        assert_eq!(sent.0, 200, "{}", sent.1);
+        tokio::time::sleep(Duration::from_millis(if held { 2500 } else { 0 })).await;
+    }
     let released = Instant::now();
     // What the toast shows, each time it changes.
     let mut seen: Vec<(f32, String)> = Vec::new();
+    let mut came = false;
     while released.elapsed() < Duration::from_secs(50) {
         let v = voice();
         let shown = match v["stage"].as_str() {
@@ -3357,6 +3369,10 @@ async fn quest_shows_every_voice_step_from_the_real_app() {
         if seen.iter().any(|(_, s)| s.starts_with("failed") || s.starts_with("reloaded")) {
             break;
         }
+        if !came && jointed() > 0 {
+            eprintln!("the character at {:5.1} s: {} jointed draws", released.elapsed().as_secs_f32(), jointed());
+            came = true;
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let order = ["heard", "heard \"make the ball red\"", "working \"make the ball red\""];
@@ -3371,6 +3387,7 @@ async fn quest_shows_every_voice_step_from_the_real_app() {
         seen.iter().any(|(_, s)| s.starts_with("failed") || s.starts_with("reloaded")),
         "an outcome: {seen:?}"
     );
+    assert!(came, "the agent's character came");
 }
 
 /// Voice latency on this machine, stage by stage (`FUNCTOR_VOICE_BENCH=1`;
