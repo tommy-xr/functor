@@ -662,7 +662,7 @@ expect (                                      // any expression works — a
 - A failed TOP-LEVEL comparison (`==`/`<`/`>`) is decomposed: the report
   carries both sides' actual values (`left: 12, right: 12.5`). Angles and
   durations print as literals that build exactly that value (`90deg`, `0.2s`;
-  an angle with no 32-bit degrees prints radians, `1.0000001rad`), here and
+  an angle no 32-bit degrees build prints radians, `0.01rad`), here and
   wherever a value displays: `$"{a}"`, `Debug.log`, `/state`, live values.
   Other engine values print `<Scene>`.
 - Pipe-then-compare needs parens (pipelines bind loosest):

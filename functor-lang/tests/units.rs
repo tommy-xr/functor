@@ -633,6 +633,7 @@ fn squaring_one_unsolved_operand_is_not_ambiguous() {
 
 /// A brand that declares `-` can be negated, and keeps its brand.
 const SUB: &str = "unit px (-) = (a, b) => Px(unwrap(a) - unwrap(b))\n";
+const LESS: &str = "unit px (<) = (a, b) => unwrap(a) < unwrap(b)\n";
 
 #[test]
 fn a_brand_that_subtracts_negates() {
@@ -660,6 +661,34 @@ fn an_unannotated_negation_is_a_float_unless_something_says_otherwise() {
     clean("let f = (x, y) => -x - y\nlet n: float = f(2.0, 1.0)");
     clean("let neg = (x): Px => -x\nlet n = neg(2px)");
     clean("let left = (x) => -x + 1px\nlet n = left(2px)");
+    // Beside a binary node that is itself undecided, in either order.
+    for body in [
+        "-(x + y)",
+        "-(x * y)",
+        "(x - y) * -x",
+        "if x < y then -x else y",
+        "if x < y then -y else 0.0 - x",
+        "let d = x - y in -d",
+    ] {
+        clean(&format!("{LESS}let f = (x, y) => {body}\nlet n: float = f(2.0, 1.0)"));
+    }
+    clean("let f = (x, y) => (x + y, -x)\nlet n: (float, float) = f(2.0, 1.0)");
+    // The brand reaches an operand through any chain of `+`, `-` and unary `-`.
+    for (body, shown) in [
+        ("-(-x) - y", "1"),
+        ("-(x + y)", "-3"),
+        ("-x + y", "-1"),
+        ("-x + -y", "-3"),
+        ("(-x + y) - (y - x)", "0"),
+    ] {
+        let src = format!("{PX}{SUB}let f = (x, y): Px => {body}\nlet main = () => f(2px, 1px)\n");
+        assert!(check_src(&src).is_empty(), "{body}: {:?}", check_src(&src));
+        assert_eq!(main_result(&src), format!("Px({shown})"), "{body}");
+    }
+    // A negation does not settle a node it says nothing about.
+    let diags = check_src(&format!("{PX}{SUB}let f = (x, y, z) => (x + y, -z)\n"));
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(diags[0].contains("annotate an operand"), "{diags:?}");
     let diags = check_src(&format!("{PX}{SUB}let neg = (x) => -x\nlet n = neg(2px)\n"));
     assert!(diags.iter().any(|d| d.contains("expected float, got Px")), "{diags:?}");
 }

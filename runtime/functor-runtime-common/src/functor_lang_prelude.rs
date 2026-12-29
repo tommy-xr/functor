@@ -1665,17 +1665,13 @@ impl HostData for FunctorLangAngle {
     /// not every 32-bit radian has a 32-bit degree that rounds to it.
     fn literal(&self) -> Option<String> {
         let radians = self.0.radians();
-        let degrees = (radians as f64).to_degrees();
-        let exact = (0..=9)
-            .map(|places| format!("{degrees:.places$}"))
-            .find(|text| {
-                text.parse::<f64>()
-                    .is_ok_and(|n| Angle::from_degrees(n as f32).radians() == radians)
-            });
-        Some(match exact {
-            Some(degrees) => format!("{degrees}deg"),
-            None => format!("{radians}rad"),
-        })
+        let nearest = (radians as f64).to_degrees() as f32;
+        let exact = [nearest, nearest.next_down(), nearest.next_up()]
+            .into_iter()
+            .filter(|degrees| Angle::from_degrees(*degrees).radians() == radians)
+            .map(|degrees| format!("{degrees}deg"))
+            .min_by_key(String::len);
+        Some(exact.unwrap_or_else(|| format!("{radians}rad")))
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -10954,8 +10950,11 @@ Vec3.make(x, y, z)"
     /// print alike, whatever the bits.
     #[test]
     fn an_angle_literal_is_exact() {
-        for step in 0..20_000u32 {
-            let radians = f32::from_bits(0x3a00_0000 + step * 9_973);
+        // Every sign and finite exponent.
+        let finite = (0..200_000u32)
+            .map(|step| f32::from_bits(step.wrapping_mul(2_654_435_761)))
+            .filter(|radians| radians.is_finite());
+        for radians in finite {
             let text = FunctorLangAngle(Angle::from_radians(radians)).literal().unwrap();
             let built = match text.strip_suffix("deg") {
                 Some(degrees) => Angle::from_degrees(degrees.parse::<f64>().unwrap() as f32),
@@ -10965,6 +10964,13 @@ Vec3.make(x, y, z)"
                 }
             };
             assert_eq!(built.radians(), radians, "{text}");
+        }
+        // Any degrees that can be written come back as degrees, no longer.
+        for step in 0..100_000u32 {
+            let degrees = f32::from_bits(0x2e00_0000 + step * 3_491);
+            let text = FunctorLangAngle(Angle::from_degrees(degrees)).literal().unwrap();
+            assert!(text.ends_with("deg"), "{degrees}: {text}");
+            assert!(text.len() <= format!("{degrees}deg").len(), "{degrees}: {text}");
         }
     }
 

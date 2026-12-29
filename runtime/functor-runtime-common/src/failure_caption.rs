@@ -297,6 +297,7 @@ fn short(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::functor_lang_prelude::FunctorLangAngle;
     use functor_lang::{pmap::PMap, value::MapKey};
 
     fn value(source: &str) -> Value {
@@ -362,6 +363,11 @@ mod tests {
             ["piece.y: 16 → 15", "t: 0.100 → 0.117", "board[1]: 2 → 5", "log: 1 → 0 items"]
         );
         assert!(changed_fields(&before, &before, "").is_empty());
+        let turned = |deg| {
+            let yaw = FunctorLangAngle(crate::math::Angle::from_degrees(deg));
+            Value::Record(Rc::new(vec![("yaw".into(), Value::HostData(Rc::new(yaw)))]))
+        };
+        assert_eq!(changed_fields(&turned(45.0), &turned(90.0), ""), ["yaw: 45deg → 90deg"]);
     }
 
     #[test]

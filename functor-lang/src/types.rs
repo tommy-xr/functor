@@ -947,6 +947,7 @@ fn check_impl(
         host_types: HashSet::new(),
         brand_ops: HashMap::new(),
         pending_ops: Vec::new(),
+        pending_negations: Vec::new(),
         pending_eq: Vec::new(),
     };
 
@@ -1561,6 +1562,8 @@ struct Checker<'s> {
     /// and after each expect/unit target). Ad-hoc overloading is resolved
     /// AFTER inference, never during unification.
     pending_ops: Vec<PendingOp>,
+    /// Unary `-` operands still unsolved when seen, deferred the same way.
+    pending_negations: Vec<(Type, Span)>,
     /// `==`/`!=` nodes whose operand type was still unsolved when they were
     /// seen: equality types the same either way (it answers `bool`), so
     /// nothing about INFERENCE is deferred — only the host-opacity verdict,
@@ -1572,8 +1575,6 @@ struct Checker<'s> {
 /// its result, and the spans its diagnostics need.
 struct PendingOp {
     op: BinOp,
-    /// Unary `-`, typed as the `-` of its operand with itself.
-    negation: bool,
     lhs: Type,
     lhs_span: Span,
     rhs: Type,
@@ -2954,7 +2955,7 @@ the rest, or wrap the call in a lambda to supply them later",
             }
             ExprKind::Neg(inner) => {
                 let ty = self.infer(inner);
-                self.negation(&ty, inner.span, expr.span)
+                self.negation(&ty, inner.span)
             }
             ExprKind::Not(inner) => {
                 let ty = self.infer(inner);
@@ -3643,7 +3644,6 @@ is {other}"
             };
             self.pending_ops.push(PendingOp {
                 op,
-                negation: false,
                 lhs,
                 lhs_span,
                 rhs,
@@ -3659,10 +3659,11 @@ is {other}"
     }
 
     /// Unary `-`: a float's, or that of any brand declaring `-` (the
-    /// interpreter derives it, `(x - x) - x`). An operand still unsolved is
-    /// deferred like a binary node's, but one that stays unsolved is a float
-    /// rather than an error, so `(x) => -x` needs no annotation.
-    fn negation(&mut self, operand: &Type, span: Span, node_span: Span) -> Type {
+    /// interpreter derives it, `(x - x) - x`). It answers its operand's type,
+    /// so an unsolved one stays the same variable until the flush, where it
+    /// is a float unless something said otherwise: `(x) => -x` needs no
+    /// annotation.
+    fn negation(&mut self, operand: &Type, span: Span) -> Type {
         let ty = self.zonk(operand);
         let declared = |name: String| self.brand_ops.contains_key(&(name, BinOp::Sub));
         if brand_name(&ty).is_some_and(declared) {
@@ -3670,18 +3671,8 @@ is {other}"
         }
         if matches!(ty, Type::Var(_)) {
             if self.brand_ops.keys().any(|(_, op)| *op == BinOp::Sub) {
-                let result = self.fresh();
-                self.pending_ops.push(PendingOp {
-                    op: BinOp::Sub,
-                    negation: true,
-                    lhs: ty.clone(),
-                    lhs_span: span,
-                    rhs: ty,
-                    rhs_span: span,
-                    result: result.clone(),
-                    node_span,
-                });
-                return result;
+                self.pending_negations.push((ty.clone(), span));
+                return ty;
             }
             self.unify(&ty, &Type::Float, span, "unary `-` operand");
         } else if !compatible(&ty, &Type::Float) {
@@ -3779,119 +3770,143 @@ is {other}"
         }
     }
 
-    /// Resolve every deferred arithmetic node, now that inference has
-    /// settled. A node whose operands are ALL still unsolved is genuinely
-    /// ambiguous — it asks for an annotation rather than silently guessing
-    /// float (the rule that makes `unit` operators safe to add).
+    /// Resolve every deferred node, now that inference has settled. One node
+    /// can decide another in either order (`(a, b): Px => -a + b` types `a`
+    /// from the `+`), so this repeats until nothing more is decided. What is
+    /// left has no brand near it: negations are floats, and only then is an
+    /// undecided binary node reported.
     fn flush_pending_ops(&mut self) {
-        for node in std::mem::take(&mut self.pending_ops) {
-            if node.negation {
-                // Either side may say which it is; with neither, it is float.
-                let result = self.zonk(&node.result);
-                let ty = match brand_name(&result) {
-                    Some(_) => result,
-                    None => Type::Float,
-                };
-                if matches!(self.zonk(&node.lhs), Type::Var(_)) {
-                    self.unify(&node.lhs, &ty, node.lhs_span, "unary `-` operand");
-                }
-                let got = self.negation(&node.lhs, node.lhs_span, node.node_span);
-                self.unify(&got, &node.result, node.node_span, "the result of unary `-`");
+        let mut nodes = std::mem::take(&mut self.pending_ops);
+        let negations = std::mem::take(&mut self.pending_negations);
+        while !nodes.is_empty() {
+            let before = nodes.len();
+            nodes.retain(|node| !self.resolve_op(node, false));
+            if nodes.is_empty() || nodes.len() < before {
                 continue;
             }
-            let mut lhs = self.zonk(&node.lhs);
-            let mut rhs = self.zonk(&node.rhs);
-            // The RESULT can decide the node on its own: an annotated
-            // `(a, b): Px => a + b` says the operands are `Px`, because `+`
-            // stays inside its brand. (`*`//` cannot be decided this way —
-            // which SIDE is the brand would still be unknown.)
-            let result = self.zonk(&node.result);
-            if matches!(node.op, BinOp::Add | BinOp::Sub) {
-                if let Some(name) = brand_name(&result) {
-                    if self.brand_ops.contains_key(&(name.clone(), node.op)) {
-                        let what = format!("an operand of `{}` on `{name}`", node.op.symbol());
-                        self.unify(&lhs, &result, node.lhs_span, &what);
-                        self.unify(&rhs, &result, node.rhs_span, &what);
-                        lhs = self.zonk(&node.lhs);
-                        rhs = self.zonk(&node.rhs);
-                    }
+            if !self.default_negations(&negations) {
+                self.resolve_op(&nodes.remove(0), true);
+            }
+        }
+        self.default_negations(&negations);
+        for (ty, span) in &negations {
+            self.negation(ty, *span);
+        }
+        self.flush_pending_eq();
+    }
+
+    /// Make every still-unsolved negation a float; whether there was one.
+    fn default_negations(&mut self, negations: &[(Type, Span)]) -> bool {
+        let mut any = false;
+        for (ty, span) in negations {
+            if matches!(self.zonk(ty), Type::Var(_)) {
+                self.unify(ty, &Type::Float, *span, "unary `-` operand");
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Resolve one deferred node. A node whose operands are ALL still
+    /// unsolved is ambiguous: it asks for an annotation rather than silently
+    /// guessing float (the rule that makes `unit` operators safe to add), or,
+    /// without `report`, answers `false` and is left for later.
+    fn resolve_op(&mut self, node: &PendingOp, report: bool) -> bool {
+        let mut lhs = self.zonk(&node.lhs);
+        let mut rhs = self.zonk(&node.rhs);
+        // The RESULT can decide the node on its own: an annotated
+        // `(a, b): Px => a + b` says the operands are `Px`, because `+`
+        // stays inside its brand. (`*`//` cannot be decided this way —
+        // which SIDE is the brand would still be unknown.)
+        let result = self.zonk(&node.result);
+        if matches!(node.op, BinOp::Add | BinOp::Sub) {
+            if let Some(name) = brand_name(&result) {
+                if self.brand_ops.contains_key(&(name.clone(), node.op)) {
+                    let what = format!("an operand of `{}` on `{name}`", node.op.symbol());
+                    self.unify(&lhs, &result, node.lhs_span, &what);
+                    self.unify(&rhs, &result, node.rhs_span, &what);
+                    lhs = self.zonk(&node.lhs);
+                    rhs = self.zonk(&node.rhs);
                 }
             }
-            if let Some(ty) = self.brand_binary(
-                node.op,
-                &lhs,
-                node.lhs_span,
-                &rhs,
-                node.rhs_span,
-                node.node_span,
-            ) {
-                self.unify(
-                    &ty,
-                    &node.result,
-                    node.node_span,
-                    &format!("the result of `{}`", node.op.symbol()),
-                );
-                continue;
-            }
-            // `v * v` (the SAME unsolved operand twice) can only be float:
-            // the scalar form's operands have different types, so no brand
-            // reading exists to be ambiguous with. `v + v` has one, and stays
-            // ambiguous.
-            let one_operand_twice = matches!((&lhs, &rhs), (Type::Var(a), Type::Var(b)) if a == b);
-            let branded_reading_exists =
-                !(one_operand_twice && matches!(node.op, BinOp::Mul | BinOp::Div));
-            // Nothing about the node — neither operand, nor (for arithmetic)
-            // the type its result flows into — says which reading this is. A
-            // comparison's result is `bool` either way, so it never carries
-            // evidence and only the operands can decide it.
-            let result_undecided = node.op.is_comparison()
-                || matches!(self.zonk(&node.result), Type::Var(_));
-            if branded_reading_exists
-                && matches!(lhs, Type::Var(_))
-                && matches!(rhs, Type::Var(_))
-                && result_undecided
-            {
-                let declarable = node.op.declarable();
-                let mut brands: Vec<&str> = self
-                    .brand_ops
-                    .keys()
-                    .filter(|(_, declared)| *declared == declarable)
-                    .map(|(brand, _)| brand.as_str())
-                    .collect();
-                brands.sort_unstable();
-                let symbol = node.op.symbol();
-                let kind = if node.op.is_comparison() {
-                    "comparison"
-                } else {
-                    "arithmetic"
-                };
-                self.diag(
-                    node.node_span,
-                    format!(
-                        "`{symbol}` here could be float {kind} or {} — annotate an operand \
-(e.g. `(a: {})`) so the operator can be resolved",
-                        brands
-                            .iter()
-                            .map(|brand| format!("`{brand}` {kind}"))
-                            .collect::<Vec<_>>()
-                            .join(" or "),
-                        brands.first().copied().unwrap_or("float"),
-                    ),
-                );
-            }
-            // Either way the node is the float reading from here on: the
-            // ambiguous case has already been reported, so this keeps one
-            // unannotated operand from cascading through the rest of the def.
-            self.require_float(node.op, &lhs, node.lhs_span);
-            self.require_float(node.op, &rhs, node.rhs_span);
+        }
+        if let Some(ty) = self.brand_binary(
+            node.op,
+            &lhs,
+            node.lhs_span,
+            &rhs,
+            node.rhs_span,
+            node.node_span,
+        ) {
             self.unify(
-                &result_type(node.op, &Type::Float),
+                &ty,
                 &node.result,
                 node.node_span,
                 &format!("the result of `{}`", node.op.symbol()),
             );
+            return true;
         }
-        self.flush_pending_eq();
+        // `v * v` (the SAME unsolved operand twice) can only be float:
+        // the scalar form's operands have different types, so no brand
+        // reading exists to be ambiguous with. `v + v` has one, and stays
+        // ambiguous.
+        let one_operand_twice = matches!((&lhs, &rhs), (Type::Var(a), Type::Var(b)) if a == b);
+        let branded_reading_exists =
+            !(one_operand_twice && matches!(node.op, BinOp::Mul | BinOp::Div));
+        // Nothing about the node — neither operand, nor (for arithmetic)
+        // the type its result flows into — says which reading this is. A
+        // comparison's result is `bool` either way, so it never carries
+        // evidence and only the operands can decide it.
+        let result_undecided = node.op.is_comparison()
+            || matches!(self.zonk(&node.result), Type::Var(_));
+        if branded_reading_exists
+            && matches!(lhs, Type::Var(_))
+            && matches!(rhs, Type::Var(_))
+            && result_undecided
+        {
+            if !report {
+                return false;
+            }
+            let declarable = node.op.declarable();
+            let mut brands: Vec<&str> = self
+                .brand_ops
+                .keys()
+                .filter(|(_, declared)| *declared == declarable)
+                .map(|(brand, _)| brand.as_str())
+                .collect();
+            brands.sort_unstable();
+            let symbol = node.op.symbol();
+            let kind = if node.op.is_comparison() {
+                "comparison"
+            } else {
+                "arithmetic"
+            };
+            self.diag(
+                node.node_span,
+                format!(
+                    "`{symbol}` here could be float {kind} or {} — annotate an operand \
+(e.g. `(a: {})`) so the operator can be resolved",
+                    brands
+                        .iter()
+                        .map(|brand| format!("`{brand}` {kind}"))
+                        .collect::<Vec<_>>()
+                        .join(" or "),
+                    brands.first().copied().unwrap_or("float"),
+                ),
+            );
+        }
+        // Either way the node is the float reading from here on: the
+        // ambiguous case has already been reported, so this keeps one
+        // unannotated operand from cascading through the rest of the def.
+        self.require_float(node.op, &lhs, node.lhs_span);
+        self.require_float(node.op, &rhs, node.rhs_span);
+        self.unify(
+            &result_type(node.op, &Type::Float),
+            &node.result,
+            node.node_span,
+            &format!("the result of `{}`", node.op.symbol()),
+        );
+        true
     }
 
     /// Resolve every deferred `==`/`!=` node's HOST-OPACITY verdict, now that

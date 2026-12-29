@@ -39,7 +39,8 @@ never a negation of the branded value), matching how number patterns already
 absorb a leading `-`. Binary subtraction is untouched.
 
 On any other branded value, unary `-` derives from the brand's declared `(-)`:
-the brand's zero is `x - x`, so `-x` is `(x - x) - x`. A brand without `(-)`
+the brand's zero is `x - x`, so `-x` is `(x - x) - x` (NaN for an infinite
+value, whose zero is too). A brand without `(-)`
 refuses it, naming the operators it has. An unannotated operand that nothing
 pins down is a float, so `(x) => -x` keeps its type.
 
