@@ -47,10 +47,10 @@ let axle = wheel(6.4, 1.2, 4.0) |> Solid.rotateY(90deg) |> Neon.part
 let axleCap = wheel(3.4, 0.6, 1.4) |> Solid.rotateY(90deg) |> Neon.part
 
 // Eyes: a short barrel with a lit window whose shape the shutter sets.
-let face = (d: float, s) => s |> Neon.front(d, 0.35)
-let bezel = Neon.washer(6.6, 0.8) |> face(5.0) |> chrome
-let well = Sketch.circle(6.2) |> face(3.0) |> dark
-let lit = (shape) => (shape |> face(1.4), shape |> Sketch.offset(-1.0) |> face(1.4))
+let plate = (d: float, s) => s |> Neon.front(d, 0.35)
+let bezel = Neon.washer(6.6, 0.8) |> plate(5.0) |> chrome
+let well = Sketch.circle(6.2) |> plate(3.0) |> dark
+let lit = (shape) => (shape |> plate(1.4), shape |> Sketch.offset(-1.0) |> plate(1.4))
 let disc = Sketch.circle(5.3)
 let open = lit(disc)
 let narrow = lit(disc |> Sketch.subtract(Sketch.rect(14.0, 8.0) |> Sketch.translate(0.0, -6.6)))
@@ -63,7 +63,7 @@ let hoopSolid = (g: float) => loop(g) |> Sketch.subtract(loop(-3.2 - g)) |> Soli
   |> Solid.translate(v(0.0, 0.0, -2.5 - g)) |> Solid.rotateX(90deg) |> Neon.whole
 let hoop = hoopSolid(0.0)
 let hoopCoat = hoopSolid(0.07)
-let lining = loop(-2.9) |> Sketch.subtract(loop(-4.1)) |> face(2.6)
+let lining = loop(-2.9) |> Sketch.subtract(loop(-4.1)) |> plate(2.6)
 let stem = Neon.rod(1.9, (0.0, 0.0, 0.0), 1.9, (0.0, 6.5, 0.0)) |> Neon.part
 let ball = Solid.sphere(3.6) |> Neon.part
 
@@ -116,28 +116,32 @@ let glint = (p: Pose, c: Color.t): Scene.t =>
     core, cup, lid |> Scene.rotateX(deg(0.0 - p.lid)) |> Scene.rotateZ(deg(p.skew)), hoop |> ear(-1.0), hoop |> ear(1.0),
     axle |> at(-2.0, 0.0, 0.0) |> onAxle(-1.0), axle |> at(-2.0, 0.0, 0.0) |> onAxle(1.0)])
   |> Scene.scale(1.01) |> held(p) |> Scene.additive(c)
-// One baked head per mood: its eyes and lights change with it.
-let bake = (mood: Neon.Mood): Model.t =>
+// Its head is baked in two: a body for every mood, and a face for each, as its eyes
+// and lights change with it.
+let body =
+  let ear = Scene.group([ball |> chrome, stem |> chrome, pearl(hoop, hoopCoat)]) in
+  let hub = (side: float) => Scene.group([axle |> chrome |> at(-2.0, 0.0, 0.0), violet(axleCap, axleCap |> grown) |> at(1.6, 0.0, 0.0)]) |> onAxle(side) in
+  Model.rig([
+    Neon.joint("head", Scene.group([core |> inside, nape |> chrome, violet(cup, cup |> grown), seat |> dark, hub(-1.0), hub(1.0)])),
+    Neon.joint("lid", pearl(lid, lidCoat)), Neon.joint("left ear", ear), Neon.joint("right ear", ear)])
+let face = (mood: Neon.Mood): Model.t =>
   let eye = (side: float) =>
     let (big, small) = (match mood with | Neon.Focused => narrow | Neon.Pleased => arch | Neon.Stuck => if side > 0.0 then half else open | _ => open) in
     let glow = (match mood with | Neon.Waiting => 1.12 | Neon.Stuck => if side > 0.0 then 0.38 else 0.85 | _ => 0.95) in
     let size = (match mood with | Neon.Curious => if side < 0.0 then 1.16 else 0.88 | Neon.Waiting => 1.1 | _ => 1.0) in
     Scene.group([bezel, well |> at(0.0, 0.0, 0.6), window(glow, big, small) |> at(0.0, 0.0, 2.2)])
       |> Scene.scaleXYZ(size, size, 1.0) |> at(side * 7.7, 0.0, 12.9) |> Scene.rotateX(-9deg) in
-  let ear = (side: float) => Scene.group([ball |> chrome, stem |> chrome, pearl(hoop, hoopCoat),
-    lining |> (if mood == Neon.Waiting && side > 0.0 then flat(Neon.amber, 1.0) else dark)]) in
-  let hub = (side: float) => Scene.group([axle |> chrome |> at(-2.0, 0.0, 0.0), violet(axleCap, axleCap |> grown) |> at(1.6, 0.0, 0.0)]) |> onAxle(side) in
   Model.rig([
-    Neon.joint("head", Scene.group([
-      core |> inside, nape |> chrome, violet(cup, cup |> grown), seat |> dark, line |> flat(light(mood), 1.0),
-      hub(-1.0), hub(1.0), eye(-1.0), eye(1.0)])),
-    Neon.joint("lid", pearl(lid, lidCoat)), Neon.joint("left ear", ear(-1.0)), Neon.joint("right ear", ear(1.0))])
-let heads = Neon.moods |> List.map((mood) => (mood, bake(mood)))
+    Neon.joint("head", Scene.group([line |> flat(light(mood), 1.0), eye(-1.0), eye(1.0)])),
+    Neon.joint("left ear", lining |> dark),
+    Neon.joint("right ear", lining |> (if mood == Neon.Waiting then flat(Neon.amber, 1.0) else dark))])
+let faces = Neon.moods |> List.map((mood) => (mood, face(mood)))
 /// Its head, centred on the axles.
 let head = (mood: Neon.Mood, t: float, p: Pose): Scene.t =>
   let blink = if mood != Neon.Stuck && Math.mod(t + 2.9, 4.1) < 0.14 then 1.0 else 0.0 in
-  heads |> List.filter((h) => let (m, _) = h in m == mood)
-    |> List.map((h) => let (_, rig) = h in rig |> Neon.posed(headPoses(p, p.lid * (1.0 - blink))))
+  let poses = headPoses(p, p.lid * (1.0 - blink)) in
+  let own = faces |> List.filter((f) => let (m, _) = f in m == mood) |> List.map((f) => let (_, rig) = f in rig) in
+  [body, ..own] |> List.map((rig) => rig |> Neon.posed(poses))
     |> Scene.group |> Scene.castShadows(false) |> held(p)
 // What stands on the spot is lit amber when it waits.
 let lamps = (build: (Neon.Mood) => Scene.t) =>
