@@ -515,8 +515,8 @@ ignored files aren't pushed"
 /// falls back exactly like a chainless one — failure is not pending, and a
 /// placeholder must not mask it (`Sub.assets` still reports it).
 ///
-/// Liveness contract: asset futures only advance when POLLED, and this is
-/// the only poll site for chain entries. So new entries are requested only
+/// Liveness contract: asset futures only advance when POLLED, here or by
+/// `SceneContext::drive_preloads`. So new entries are requested only
 /// while the primary is pending (a warm-cache primary never touches its
 /// placeholders), but every entry the cache has STARTED keeps being driven
 /// here until it settles — even once the primary (or an earlier entry) has

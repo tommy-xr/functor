@@ -1684,10 +1684,9 @@ frame: correct, but each bind re-uploads (atlas {})",
 
     /// The shell's per-frame preload step (B.5): turn this frame's
     /// `Effect.preload` commands (from `GameProducer::preload_drain_commands`)
-    /// into cache loads, and POLL every in-flight preload until it settles —
-    /// futures advance only when polled, and an unpolled preload would
-    /// strand in `Sub.assets`' total (the `resolve_while_pending` liveness
-    /// rule). Returns the `preloadThen` tokens that settled this frame
+    /// into cache loads, and POLL every load in flight, preloaded or drawn,
+    /// until it settles — futures advance only when polled, and an unpolled
+    /// load would strand in `Sub.assets`' total. Returns the `preloadThen` tokens that settled this frame
     /// (loaded or failed), for the shell to report via
     /// `GameProducer::preload_push_settled`. Once `draw` starts referencing
     /// a warmed asset it hits the same cached handle.
@@ -1699,6 +1698,11 @@ frame: correct, but each bind re-uploads (atlas {})",
         self.terrain_decode_residency.borrow_mut().begin_epoch();
         self.capture_terrain_requests();
         self.drive_terrain_requests(asset_cache);
+        self.drive_loads();
+        // Evicting one mid-load would drop the load.
+        self.terrain_decode_residency
+            .borrow_mut()
+            .mark(self.heightmap_pipeline.loading().iter().map(String::as_str));
         self.terrain_decode_residency
             .borrow_mut()
             .evict_stale(|locator| self.heightmap_pipeline.evict(locator));
@@ -1764,6 +1768,19 @@ frame: correct, but each bind re-uploads (atlas {})",
             false
         });
         settled
+    }
+
+    /// Advance every asset load in flight, drawn this frame or not.
+    fn drive_loads(&self) {
+        self.model_pipeline.drive_loads();
+        self.texture_pipeline.drive_loads();
+        self.linear_texture_pipeline.drive_loads();
+        self.terrain_detail_pipeline.drive_loads();
+        self.terrain_colormap_pipeline.drive_loads();
+        self.terrain_normal_map_pipeline.drive_loads();
+        self.terrain_splat_pipeline.drive_loads();
+        self.raw_image_pipeline.drive_loads();
+        self.heightmap_pipeline.drive_loads();
     }
 
     /// Claim terrain hydration requests emitted by the producer that just ran.
@@ -5089,6 +5106,65 @@ mod preload_tests {
         for f in [model, texture] {
             let _ = std::fs::remove_file(&f);
         }
+    }
+
+    /// Whatever asked for it, a load requested once (drawn for one frame) and
+    /// never again settles, from frames that don't use it.
+    #[test]
+    fn a_load_nothing_draws_any_more_settles() {
+        let ctx = SceneContext::new();
+        let cache = Arc::new(AssetCache::new());
+        let paths: Vec<String> = (0..9).map(|n| temp_glb(&format!("unseen-{n}.png"))).collect();
+        cache.load_asset_with_pipeline(ctx.model_pipeline.clone(), &paths[0]);
+        cache.load_asset_with_pipeline(ctx.raw_image_pipeline.clone(), &paths[1]);
+        cache.load_asset_with_pipeline(ctx.heightmap_pipeline.clone(), &paths[2]);
+        for (pipeline, path) in [
+            &ctx.texture_pipeline,
+            &ctx.linear_texture_pipeline,
+            &ctx.terrain_detail_pipeline,
+            &ctx.terrain_colormap_pipeline,
+            &ctx.terrain_normal_map_pipeline,
+            &ctx.terrain_splat_pipeline,
+        ]
+        .into_iter()
+        .zip(&paths[3..])
+        {
+            cache.load_asset_with_pipeline(pipeline.clone(), path);
+        }
+        assert_eq!((cache.progress().loaded, cache.progress().total), (0, 9));
+        ctx.drive_preloads(&cache, vec![]);
+        assert_eq!((cache.progress().loaded, cache.progress().total), (9, 9));
+        for path in paths {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// A terrain's height map leaving the scene mid-load keeps its handle
+    /// until it settles, then goes like any unused one.
+    #[test]
+    fn a_heightmap_unused_while_loading_settles_then_is_evicted() {
+        let ctx = SceneContext::new();
+        let cache = Arc::new(AssetCache::new());
+        let path = "http://h/unseen-heightmap.png";
+        let (done, loading) = futures::channel::oneshot::channel();
+        let load = async move { loading.await.map_err(|e| e.to_string()) };
+        let fallback = Arc::new(crate::asset::AssetPipeline::unloaded_asset(
+            &HeightmapPipeline,
+            crate::asset::AssetPipelineContext {},
+        ));
+        ctx.heightmap_pipeline.cache(path, Arc::new(AssetHandle::new(load, fallback.clone())));
+        ctx.terrain_decode_residency.borrow_mut().mark([path]);
+        for _ in 0..5 {
+            ctx.drive_preloads(&cache, vec![]);
+        }
+        let handle = ctx.heightmap_pipeline.get_opt(path).expect("kept while loading");
+        assert!(done.send(fallback).is_ok(), "the load is still waited for");
+        ctx.drive_preloads(&cache, vec![]);
+        assert!(handle.loaded().is_some());
+        for _ in 0..20 {
+            ctx.drive_preloads(&cache, vec![]);
+        }
+        assert!(ctx.heightmap_pipeline.get_opt(path).is_none());
     }
 
     /// Duplicate commands for one (kind, locator) MERGE into a single
