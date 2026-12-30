@@ -693,7 +693,7 @@ fn an_unannotated_negation_is_a_float_unless_something_says_otherwise() {
     clean("let f = (x, y) => (x + y + 1px, -x * 2.0)\nlet n = f(1px, 2px)");
     // A gradual operand is whatever its use wants, and a float without one.
     clean("let f = (m): Px => -m.yaw\nlet g = (m) => -m.yaw + 1px\nlet h = (m) => -m.yaw\nlet n: float = h({ yaw: 1.0 })");
-    // An operator's operands and answer are never records.
+    // Neither a negation nor what it makes a float is ever a record…
     for body in [
         "(-x).len",
         "let y = -x in y.len",
@@ -707,6 +707,8 @@ fn an_unannotated_negation_is_a_float_unless_something_says_otherwise() {
         assert_eq!(diags.len(), 1, "{body}: {diags:?}");
         assert!(diags[0].contains("on float, not a record"), "{body}: {diags:?}");
     }
+    // …and nothing else is refused: only one branch runs.
+    clean("let pick = (a, b) => if -b == 1.0 then a * 2.0 else a.size");
     // A negation does not settle a node it says nothing about.
     let diags = check_src(&format!("{PX}{SUB}let f = (x, y, z) => (x + y, -z)\n"));
     assert_eq!(diags.len(), 1, "{diags:?}");

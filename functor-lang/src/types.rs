@@ -3694,17 +3694,26 @@ is {other}"
     }
 
     /// The type of a value about to be read as a record. No brand is one, so
-    /// a variable in a deferred operator is a float here: `(-x * 2.0).len` is
-    /// refused as it would be with no brand to wait for.
+    /// here a deferred negation is a float, with whatever that settles in the
+    /// operators since: `(-x * 2.0).len` is refused like `(-1.0 * 2.0).len`.
     fn record_operand(&mut self, ty: &Type, span: Span) -> Type {
         let ty = self.zonk(ty);
-        if matches!(ty, Type::Var(_)) {
-            let nodes = self.pending_ops.iter().flat_map(|n| [&n.lhs, &n.rhs, &n.result]);
-            let negations = self.pending_negations.iter().map(|(ty, _)| ty);
-            if nodes.chain(negations).any(|operand| self.zonk(operand) == ty) {
-                self.unify(&ty, &Type::Float, span, "an operator");
-                return Type::Float;
+        if self.pending_negations.is_empty() || !matches!(ty, Type::Var(_)) {
+            return ty;
+        }
+        let mut floats: Vec<Type> =
+            self.pending_negations.iter().map(|(ty, _)| self.zonk(ty)).collect();
+        for node in &self.pending_ops {
+            let sides = [&node.lhs, &node.rhs].map(|side| self.zonk(side));
+            let read = |side: &Type| if floats.contains(side) { Type::Float } else { side.clone() };
+            if !may_be_branded(node.op, &read(&sides[0]), &read(&sides[1])) {
+                floats.extend(sides);
+                floats.push(self.zonk(&node.result));
             }
+        }
+        if floats.contains(&ty) {
+            self.unify(&ty, &Type::Float, span, "unary `-`");
+            return Type::Float;
         }
         ty
     }
