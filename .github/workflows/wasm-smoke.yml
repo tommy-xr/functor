@@ -149,6 +149,11 @@ jobs:
       - name: Run touch wasm e2e
         run: npm run test:touch-wasm
 
+      # The CLI's page and the site's player.html handle input, UI, the webview
+      # and touch the same way, through the module they share.
+      - name: Run page glue e2e
+        run: npm run test:page-glue
+
       # The multiplayer session hosted in the browser: a server + two client
       # panes, each its own `player.html?net=embedder` runtime, routed by the
       # host page's net coordinator over the embedder seam. Same "works native,
