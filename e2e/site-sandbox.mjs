@@ -2930,7 +2930,7 @@ expect height() == 0.0
   await tip.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
   check("an edit closes an open tooltip", open !== "" && (await tip.count()) === 0);
   const error = page.locator(".cm-lintRange-error, .cm-lintPoint-error").first();
-  const failed = await error.waitFor({ timeout: 15000 }).then(() => true, () => false);
+  const failed = await error.waitFor({ state: "attached", timeout: 15000 }).then(() => true, () => false);
   const kept = await marked();
   check("the marks survive broken code", failed && kept === ALL, kept);
   const broken = await hover(marks.nth(1));
