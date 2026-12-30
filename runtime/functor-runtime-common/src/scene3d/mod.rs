@@ -2467,9 +2467,7 @@ skybox disabled for this set",
         }
         let mut renderer = self.text_renderer.borrow_mut();
         renderer
-            .get_or_insert_with(|| {
-                text_renderer::TextRenderer::new(render_context.gl)
-            })
+            .get_or_insert_with(|| text_renderer::TextRenderer::new(render_context.gl))
             .draw(render_context, &mut texts, projection_matrix, view_matrix);
         texts.clear();
     }
@@ -2675,7 +2673,7 @@ skybox disabled for this set",
             (shader, uniforms)
         });
 
-        let eyes = about_each_eye(projection_matrix, view_matrix, self.other_eye());
+        let eyes = about_each_eye(projection_matrix, view_matrix, None);
         unsafe {
             shader.use_program(gl);
             shader.set_uniform_matrix4s(gl, &uniforms.view_projection_loc, eyes);

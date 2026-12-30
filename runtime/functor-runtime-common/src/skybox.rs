@@ -82,7 +82,7 @@ pub const SKYBOX_FRAGMENT_SHADER_SOURCE: &str = r#"
 pub const SKY_GRADIENT_VERTEX_SHADER_SOURCE: &str = r#"
         #define functorPlacesBothEyes
         // Of `multiview::about_each_eye`.
-        uniform mat4 inverseViewProjection[2];
+        uniform highp mat4 inverseViewProjection[2];
 
         out highp vec4 farPoint;
 
