@@ -37,8 +37,11 @@ use crate::ir::{
 use crate::pmap::{PMap, Search};
 use crate::reuse::{HostInput, Planner, Records, ReuseStats};
 use crate::span::Span;
-use crate::value::{bounded_display, canonicalize_map_entries, Closure, Env, MapKey, Value};
+use crate::value::{
+    bounded_display, canonicalize_map_entries, sort_map_entries, Closure, Env, MapKey, Value,
+};
 use crate::RunError;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::hash::BuildHasherDefault;
@@ -121,12 +124,16 @@ pub enum Tracing {
     On,
     /// Calls go to [`Host::enter_call`] instead of a trace.
     Host,
+    /// Calls are timed ([`crate::profile`]) instead of traced.
+    Profile,
 }
 
 impl Tracing {
     fn for_host(host: &dyn Host) -> Tracing {
         if host.traces_calls() {
             Tracing::Host
+        } else if crate::profile::armed() {
+            Tracing::Profile
         } else {
             Tracing::Off
         }
@@ -510,7 +517,7 @@ pub fn run_with_host(
     host: &mut dyn Host,
 ) -> Result<RunRecord, RunFailure> {
     let mut interp = Interp {
-        globals: HashMap::new(),
+        globals: Rc::default(),
         mut_slots: HashMap::new(),
         trace: Vec::new(),
         tracing,
@@ -702,7 +709,7 @@ pub fn run_expects_budgeted(
     budget: Option<u64>,
 ) -> Result<Vec<ExpectReport>, RunFailure> {
     let mut interp = Interp {
-        globals: HashMap::new(),
+        globals: Rc::default(),
         mut_slots: HashMap::new(),
         trace: Vec::new(),
         tracing: Tracing::Off,
@@ -743,13 +750,16 @@ pub fn run_expects_budgeted(
 
 /// A persistent interpreter session for embedding (the C2 producer): load a
 /// module once, then call top-level functions per frame. Globals are
-/// evaluated at load; each `call` runs with a fresh interpreter over the
-/// session's globals (Rc-cheap clones), so per-frame state lives entirely in
-/// the VALUES passed in and returned — the model stays data (hot-reload can
-/// swap the session and keep the model; docs/functor-lang.md C3).
+/// evaluated at load; each `call` runs with a fresh interpreter sharing the
+/// session's globals (never a copy: a frame makes many calls), so per-frame
+/// state lives entirely in the VALUES passed in and returned — the model stays
+/// data (hot-reload can swap the session and keep the model;
+/// docs/functor-lang.md C3).
 pub struct Session {
-    globals: HashMap<String, Value>,
+    globals: Rc<HashMap<String, Value>>,
     brand_ops: BrandOps,
+    /// [`Interp::constants`], kept from one [`Session::call`] to the next.
+    constants: RefCell<Constants>,
     /// What [`Session::load_reusing`] learned, for the next reload to reuse;
     /// `None` from the other loaders.
     records: Option<Records>,
@@ -850,7 +860,7 @@ impl Session {
         stop: Option<&AtomicBool>,
     ) -> Result<Session, RunFailure> {
         let mut interp = Interp {
-            globals: HashMap::new(),
+            globals: Rc::default(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
             tracing: Tracing::Off,
@@ -871,6 +881,7 @@ impl Session {
         match loaded {
             Ok(()) => Ok(Session {
                 brand_ops: interp.brand_ops.clone(),
+                constants: RefCell::default(),
                 globals: interp.globals,
                 records: None,
             }),
@@ -917,9 +928,9 @@ impl Session {
             host,
             calls: &calls,
         };
-        let previous = previous.and_then(|p| Some((&p.globals, p.records.as_ref()?)));
+        let previous = previous.and_then(|p| Some((&*p.globals, p.records.as_ref()?)));
         let mut interp = Interp {
-            globals: HashMap::new(),
+            globals: Rc::default(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
             tracing: Tracing::Off,
@@ -956,6 +967,7 @@ impl Session {
             Ok(()) => Ok((
                 Session {
                     brand_ops: interp.brand_ops.clone(),
+                    constants: RefCell::default(),
                     globals: interp.globals,
                     records: Some(planner.records),
                 },
@@ -980,7 +992,7 @@ impl Session {
         records: Records,
     ) -> Result<Session, RunFailure> {
         let mut interp = Interp {
-            globals: HashMap::new(),
+            globals: Rc::default(),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
             tracing: Tracing::for_host(host),
@@ -1001,7 +1013,7 @@ impl Session {
                     Some(value) => value,
                     None => interp.eval(&def.value, &Env::empty())?,
                 };
-                interp.globals.insert(def.name.clone(), value);
+                Rc::make_mut(&mut interp.globals).insert(def.name.clone(), value);
                 interp.retry_unit_operators(module)?;
             }
             interp.settle_unit_operators(module)
@@ -1009,6 +1021,7 @@ impl Session {
         match adopt() {
             Ok(()) => Ok(Session {
                 brand_ops: interp.brand_ops.clone(),
+                constants: RefCell::default(),
                 globals: interp.globals,
                 records: Some(records),
             }),
@@ -1065,14 +1078,17 @@ impl Session {
             message: format!("no top-level `let {name}` in the module"),
             span: Span::new(0, 0),
         })?;
-        self.interp(host, stop)
-            .call(callee, args, Label::Text(name), Span::new(0, 0), None)
+        let mut interp = self.interp(host, stop);
+        interp.constants = self.constants.take();
+        let result = interp.call(callee, args, Label::Text(name), Span::new(0, 0), None);
+        self.constants.replace(interp.constants);
+        result
     }
 
     #[inline]
     fn interp<'a>(&self, host: &'a mut dyn Host, stop: Option<&'a AtomicBool>) -> Interp<'a> {
         Interp {
-            globals: self.globals.clone(),
+            globals: Rc::clone(&self.globals),
             mut_slots: HashMap::new(),
             trace: Vec::new(),
             tracing: Tracing::for_host(host),
@@ -1262,7 +1278,7 @@ impl std::fmt::Write for FuelWriter<'_> {
 }
 
 struct Interp<'h> {
-    globals: HashMap<String, Value>,
+    globals: Rc<HashMap<String, Value>>,
     /// Live `let mut` slots, keyed by binding, as a stack per binding (the
     /// same binding can be re-entered through indirect recursion). Lowering
     /// guarantees a slot is only touched within its `let`'s dynamic extent —
@@ -1297,9 +1313,11 @@ struct Interp<'h> {
     /// path and searches the builtin table and the host, and a constructor
     /// allocates its name — work a hot call site (`List.nth` per vertex)
     /// would repeat.
-    constants: HashMap<usize, Constant, BuildHasherDefault<AddressHasher>>,
+    constants: Constants,
     host: &'h mut dyn Host,
 }
+
+type Constants = HashMap<usize, Constant, BuildHasherDefault<AddressHasher>>;
 
 /// A cached node value with what it was resolved from, compared on each hit:
 /// a freed node's address can be reused by another.
@@ -1336,7 +1354,7 @@ impl Interp<'_> {
         let mut bindings = Vec::new();
         for def in module.defs.iter().filter(|def| keep(&def.name)) {
             let value = self.eval(&def.value, &Env::empty())?;
-            self.globals.insert(def.name.clone(), value.clone());
+            Rc::make_mut(&mut self.globals).insert(def.name.clone(), value.clone());
             bindings.push((def.name.clone(), value));
             self.retry_unit_operators(module)?;
         }
@@ -1394,7 +1412,7 @@ impl Interp<'_> {
                     value
                 }
             };
-            self.globals.insert(def.name.clone(), value);
+            Rc::make_mut(&mut self.globals).insert(def.name.clone(), value);
             self.retry_unit_operators(module)?;
         }
         Ok(())
@@ -1945,6 +1963,32 @@ implementation",
         })
     }
 
+    /// Refuse an over-budget key sort (and the pass that folds equal keys)
+    /// before its first comparison. Returns the bound, which is conservative;
+    /// charge the actual comparison work afterward.
+    fn preflight_map_sort(&self, entries: &[(MapKey, Value)], span: Span) -> Result<u64, RunError> {
+        let widest = entries
+            .iter()
+            .map(|(key, _)| key.comparison_unit_ceiling())
+            .max()
+            .unwrap_or(1);
+        let comparisons = stable_sort_comparison_ceiling(entries.len())
+            .saturating_add(entries.len().saturating_sub(1) as u64);
+        let ceiling = comparisons.saturating_mul(widest);
+        self.preflight_charge(ceiling, span)?;
+        Ok(ceiling)
+    }
+
+    /// Bulk-build a map from entries in strict key order. The entries are
+    /// already charged and move into leaves; charge the internal nodes added
+    /// (~n/15, none for a one-leaf map), refusing first on a bound (≤ n/4).
+    fn build_map(&mut self, entries: Vec<(MapKey, Value)>, span: Span) -> Result<Value, RunError> {
+        self.preflight_charge(entries.len() as u64 / 4, span)?;
+        let (map, units) = PMap::from_sorted(entries);
+        self.charge(units, span)?;
+        Ok(Value::Map(map))
+    }
+
     fn eval(&mut self, expr: &Expr, env: &Env) -> Result<Value, RunError> {
         self.depth += 1;
         if self.depth > MAX_EVAL_DEPTH {
@@ -2300,10 +2344,7 @@ implementation",
             }
             ExprKind::Neg(inner) => match self.eval(inner, env)? {
                 Value::Number(n) => Ok(Value::Number(-n)),
-                other => Err(RunError {
-                    message: format!("cannot negate {}", other.kind_name()),
-                    span: expr.span,
-                }),
+                other => self.negate_brand(other, expr.span),
             },
             ExprKind::Not(inner) => {
                 Ok(Value::Bool(!as_bool(&self.eval(inner, env)?, inner.span)?))
@@ -2585,6 +2626,29 @@ definition (a top-level initializer may only use globals defined above it)",
         }
     }
 
+    /// Unary `-` on a value that is not a number. A brand that declares `-`
+    /// has a zero, `x - x`, so its negation is `(x - x) - x`. Out of
+    /// line, to keep `eval`'s frame small.
+    #[inline(never)]
+    fn negate_brand(&mut self, value: Value, span: Span) -> Result<Value, RunError> {
+        use crate::ast::BinOp::Sub;
+        let declared = brand_tag(&value)
+            .and_then(|tag| self.brand_ops.get(tag))
+            .is_some_and(|row| row[op_slot(Sub)].is_some());
+        if !declared {
+            return Err(RunError {
+                message: format!(
+                    "cannot negate {}{}",
+                    value.kind_name(),
+                    self.brand_arith_hint(Sub, &value, &value)
+                ),
+                span,
+            });
+        }
+        let zero = self.brand_arith(Sub, value.clone(), value.clone(), span)?;
+        self.brand_arith(Sub, zero, value, span)
+    }
+
     /// What a failed branded arithmetic adds to its error: which operators
     /// the brand DOES declare, or how to declare one — the same teaching the
     /// checker gives, for the paths that reach the interpreter first.
@@ -2811,11 +2875,11 @@ definition (a top-level initializer may only use globals defined above it)",
     fn external_constant(&mut self, path: &[String], span: Span) -> Result<Value, RunError> {
         let key = path.as_ptr() as usize;
         if let Some(Constant::External(cached, value)) = self.constants.get(&key) {
-            let provided = match value {
-                Value::HostFn(name) => self.host.provides(name),
+            let provided = |host: &dyn Host| match value {
+                Value::HostFn(name) => host.provides(name),
                 _ => true,
             };
-            if cached == path && provided {
+            if cached == path && provided(self.host) {
                 return Ok(value.clone());
             }
         }
@@ -2937,6 +3001,9 @@ definition (a top-level initializer may only use globals defined above it)",
         if self.tracing == Tracing::Host {
             return self.host_enter(value, callee, args, site);
         }
+        if self.tracing == Tracing::Profile {
+            return crate::profile::enter(value);
+        }
         if self.trace.len() >= MAX_TRACE_EVENTS {
             if !matches!(self.trace.last(), Some(TraceEvent::Truncated)) {
                 self.trace.push(TraceEvent::Truncated);
@@ -2959,6 +3026,9 @@ definition (a top-level initializer may only use globals defined above it)",
                 self.host.exit_call();
             }
             return;
+        }
+        if self.tracing == Tracing::Profile {
+            return crate::profile::exit(callee);
         }
         let Ok(result) = result else { return };
         if self.trace.len() >= MAX_TRACE_EVENTS {
@@ -3825,8 +3895,7 @@ most 1000000 cells"
                     // comparison. The preflight is conservative; actual
                     // comparison work is charged afterward.
                     self.charge(items.len() as u64, span)?;
-                    let mut sorted = Vec::with_capacity(items.len());
-                    let mut max_comparison_units = 1u64;
+                    let mut entries = Vec::with_capacity(items.len());
                     for (index, item) in items.iter().enumerate() {
                         let Value::Tuple(pair) = item else {
                             return err(format!(
@@ -3846,28 +3915,13 @@ most 1000000 cells"
                                 span,
                             }
                         })?;
-                        max_comparison_units =
-                            max_comparison_units.max(key.comparison_unit_ceiling());
-                        sorted.push((key, value.clone()));
+                        entries.push((key, value.clone()));
                     }
-                    let comparison_count_ceiling = stable_sort_comparison_ceiling(items.len())
-                        .saturating_add(
-                            u64::try_from(items.len().saturating_sub(1))
-                                .unwrap_or(u64::MAX),
-                        );
-                    let comparison_work_ceiling =
-                        comparison_count_ceiling.saturating_mul(max_comparison_units);
-                    self.preflight_charge(comparison_work_ceiling, span)?;
-                    let (out, comparison_work) = canonicalize_map_entries(sorted);
-                    debug_assert!(comparison_work <= comparison_work_ceiling);
+                    let ceiling = self.preflight_map_sort(&entries, span)?;
+                    let (entries, comparison_work) = canonicalize_map_entries(entries);
+                    debug_assert!(comparison_work <= ceiling);
                     self.charge(comparison_work, span)?;
-                    // The bulk build moves the (already charged) entries into
-                    // leaves; charge the internal nodes it adds (~n/15, none
-                    // for a one-leaf map), refusing first on a bound (≤ n/4).
-                    self.preflight_charge(out.len() as u64 / 4, span)?;
-                    let (map, units) = PMap::from_sorted(out);
-                    self.charge(units, span)?;
-                    Ok(Value::Map(map))
+                    self.build_map(entries, span)
                 }
                 _ => {
                     err("Map.fromList(entries) expects one list of (key, value) tuples".to_string())
@@ -3966,13 +4020,66 @@ most 1000000 cells"
                         )?;
                         out.push((key.clone(), mapped));
                     }
-                    // The Map.fromList bulk-build charge: internal nodes only.
-                    self.preflight_charge(out.len() as u64 / 4, span)?;
-                    let (map, units) = PMap::from_sorted(out);
-                    self.charge(units, span)?;
-                    Ok(Value::Map(map))
+                    self.build_map(out, span)
                 }
                 _ => err("Map.map(fn, map) expects a function and a map".to_string()),
+            },
+            // Subject-LAST: `xs |> Map.groupBy(key)`. A stable sort by key,
+            // then one list per run of equal keys, so each group keeps the
+            // list's order.
+            Builtin::MapGroupBy => match args.as_slice() {
+                [f, Value::List(items)] => {
+                    // Element cloning, charged up front like Map.fromList.
+                    self.charge(items.len() as u64, span)?;
+                    let mut entries = Vec::with_capacity(items.len());
+                    for (i, item) in items.iter().enumerate() {
+                        let key = self.call(
+                            f.clone(),
+                            vec![item.clone()],
+                            Label::Element(builtin_name(b), i),
+                            span,
+                            Some(builtin_name(b)),
+                        )?;
+                        let key = map_key_from_value(&key, builtin_name(b)).map_err(|message| {
+                            RunError {
+                                message: format!("{message} at element {i}"),
+                                span,
+                            }
+                        })?;
+                        entries.push((key, item.clone()));
+                    }
+                    let ceiling = self.preflight_map_sort(&entries, span)?;
+                    let mut comparison_work = sort_map_entries(&mut entries);
+                    let mut groups: Vec<(MapKey, Vec<Value>)> = Vec::new();
+                    for (key, item) in entries {
+                        if let Some((last, group)) = groups.last_mut() {
+                            comparison_work += key.comparison_units(last);
+                            if key == *last {
+                                group.push(item);
+                                continue;
+                            }
+                        }
+                        groups.push((key, vec![item]));
+                    }
+                    debug_assert!(comparison_work <= ceiling);
+                    self.charge(comparison_work, span)?;
+                    let groups = groups
+                        .into_iter()
+                        .map(|(key, group)| (key, Value::List(Rc::new(group))))
+                        .collect();
+                    self.build_map(groups, span)
+                }
+                _ => err("Map.groupBy(fn, list) expects a function and a list".to_string()),
+            },
+            // `Map.get |> Option.defaultValue` without the Option or the call.
+            Builtin::MapGetOr => match args.as_slice() {
+                [key, fallback, Value::Map(entries)] => {
+                    let key = map_key_from_value(key, builtin_name(b))
+                        .map_err(|message| RunError { message, span })?;
+                    Ok(self.map_get(entries, &key, span)?.unwrap_or(fallback).clone())
+                }
+                _ => err("Map.getOr(key, fallback, map) expects a key, a fallback, and a map"
+                    .to_string()),
             },
             Builtin::TextConcat => match args.as_slice() {
                 [Value::String(a), Value::String(b)] => {
@@ -5012,7 +5119,7 @@ impl Label<'_> {
 
 /// Is `v` something `self.call` can apply? (Used to validate a callback
 /// argument up front, before a loop, rather than mid-iteration.)
-fn is_function(v: &Value) -> bool {
+pub(crate) fn is_function(v: &Value) -> bool {
     matches!(
         v,
         Value::Closure(_)
@@ -5081,6 +5188,7 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::MathSmoothstep
         | Builtin::BitsExtract
         | Builtin::MapInsert
+        | Builtin::MapGetOr
         | Builtin::MapUpdate
         | Builtin::MapFold
         | Builtin::ListSet
@@ -5123,6 +5231,7 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::ListPartition
         | Builtin::ListCons
         | Builtin::MapMap
+        | Builtin::MapGroupBy
         | Builtin::TextRepeat
         | Builtin::MathHypot => 2,
         Builtin::ListRange
@@ -5272,6 +5381,8 @@ pub enum Builtin {
     ListCons,
     ListSet,
     MapMap,
+    MapGroupBy,
+    MapGetOr,
     TextRepeat,
     TextPadLeft,
     MathHypot,
@@ -5393,7 +5504,7 @@ const TEXT_REPEAT_MAX_BYTES: usize = 4_000_000;
 /// [`builtin`] so the members the CHECKER knows about (for its
 /// unknown-member diagnostic and its suggestions) and the ones the
 /// interpreter DISPATCHES come from one place.
-pub const ALL_BUILTINS: [Builtin; 100] = [
+pub const ALL_BUILTINS: [Builtin; 102] = [
     Builtin::ListMap,
     Builtin::ListFilter,
     Builtin::ListFold,
@@ -5490,6 +5601,8 @@ pub const ALL_BUILTINS: [Builtin; 100] = [
     Builtin::ListCons,
     Builtin::ListSet,
     Builtin::MapMap,
+    Builtin::MapGroupBy,
+    Builtin::MapGetOr,
     Builtin::TextRepeat,
     Builtin::TextPadLeft,
     Builtin::MathHypot,
@@ -5588,6 +5701,8 @@ pub fn builtin(path: &[String]) -> Option<Builtin> {
         "List.cons" => Builtin::ListCons,
         "List.set" => Builtin::ListSet,
         "Map.map" => Builtin::MapMap,
+        "Map.groupBy" => Builtin::MapGroupBy,
+        "Map.getOr" => Builtin::MapGetOr,
         "Text.repeat" => Builtin::TextRepeat,
         "Text.padLeft" => Builtin::TextPadLeft,
         "Math.hypot" => Builtin::MathHypot,
@@ -5695,6 +5810,8 @@ pub fn builtin_name(b: Builtin) -> &'static str {
         Builtin::ListCons => "List.cons",
         Builtin::ListSet => "List.set",
         Builtin::MapMap => "Map.map",
+        Builtin::MapGroupBy => "Map.groupBy",
+        Builtin::MapGetOr => "Map.getOr",
         Builtin::TextRepeat => "Text.repeat",
         Builtin::TextPadLeft => "Text.padLeft",
         Builtin::MathHypot => "Math.hypot",
@@ -5955,6 +6072,8 @@ mod builtin_registry_tests {
                 | Builtin::ListCons
                 | Builtin::ListSet
                 | Builtin::MapMap
+                | Builtin::MapGroupBy
+                | Builtin::MapGetOr
                 | Builtin::TextRepeat
                 | Builtin::TextPadLeft
                 | Builtin::MathHypot
@@ -5963,7 +6082,7 @@ mod builtin_registry_tests {
         }
         assert_eq!(
             ALL_BUILTINS.len(),
-            100,
+            102,
             "ALL_BUILTINS must list every Builtin"
         );
 

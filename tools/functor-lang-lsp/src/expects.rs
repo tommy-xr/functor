@@ -232,17 +232,21 @@ mod tests {
         let src = "let area = (w, h) => w * h\n\
                    expect area(3.0, 4.0) == 12.0\n\
                    expect area(3.0, 4.0) == 12.5\n\
-                   expect Scene.cube() == Scene.cube()\n";
+                   expect Scene.cube() == Scene.cube()\n\
+                   expect 47deg == 90deg\n";
         let rows = rows_for(src, DEFAULT_BUDGET);
         assert_eq!(
             rows.iter().map(|r| (r.line, r.state)).collect::<Vec<_>>(),
-            vec![(1, "pass"), (2, "fail"), (3, "unrunnable")]
+            vec![(1, "pass"), (2, "fail"), (3, "unrunnable"), (4, "unrunnable")]
         );
         assert_eq!(
             rows[1].detail.as_deref(),
             Some("left == right — left: 12, right: 12.5")
         );
-        assert!(rows[2].detail.as_deref().unwrap().contains("Scene.cube"));
+        for (row, call) in rows[2..].iter().zip(["Scene.cube", "Angle.degrees"]) {
+            let detail = row.detail.as_deref().unwrap();
+            assert!(detail.contains(call) && detail.contains("run `functor test`"), "{detail}");
+        }
     }
 
     #[test]

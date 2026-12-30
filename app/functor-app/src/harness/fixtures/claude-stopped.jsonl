@@ -1,0 +1,14 @@
+{"type": "assistant", "message": {"id": "msg_01", "content": [{"type": "tool_use", "id": "toolu_01", "name": "Agent", "input": {"description": "Sleep then read n1.txt", "prompt": "Run `sleep 60` in Bash, then read the file n1.txt and report its contents.", "run_in_background": true}}]}, "parent_tool_use_id": null}
+{"type": "system", "subtype": "task_started", "task_id": "agent_01", "tool_use_id": "toolu_01", "description": "Sleep then read n1.txt", "is_backgrounded": true}
+{"type": "user", "message": {"id": null, "content": [{"tool_use_id": "toolu_01", "type": "tool_result", "content": "[{\"type\": \"text\", \"text\": \"Async agent launched successfully"}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"id": "msg_02", "content": [{"type": "tool_use", "id": "toolu_02", "name": "ToolSearch", "input": {"query": "select:TaskStop"}}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"id": null, "content": [{"type": "tool_result", "tool_use_id": "toolu_02", "content": "[{\"type\": \"tool_reference\", \"tool_name\": \"TaskStop\"}]"}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"id": "msg_03", "content": [{"type": "tool_use", "id": "toolu_03", "name": "Bash", "input": {"command": "sleep 60", "description": "Sleep for 60 seconds"}}]}, "parent_tool_use_id": "toolu_01"}
+{"type": "assistant", "message": {"id": "msg_04", "content": [{"type": "tool_use", "id": "toolu_04", "name": "TaskStop", "input": {"task_id": "agent_01"}}]}, "parent_tool_use_id": null}
+{"type": "system", "subtype": "task_updated", "task_id": "agent_01", "patch": {"status": "killed", "end_time": 1798436497143}}
+{"type": "system", "subtype": "task_notification", "task_id": "agent_01", "tool_use_id": "toolu_01", "status": "stopped"}
+{"type": "user", "message": {"id": null, "content": [{"tool_use_id": "toolu_04", "type": "tool_result", "content": "{\"message\":\"Successfully stopped task: agent_01 (Sl"}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"id": "msg_05", "content": [{"type": "text", "text": "Stopped. The subagent was launched in the background and then stopped with TaskStop right after; it never ran `sleep 60` to completion."}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"id": null, "content": [{"type": "tool_result", "content": "[Tool call not completed: your task was stopped. The call ma", "is_error": true, "tool_use_id": "toolu_03"}]}, "parent_tool_use_id": "toolu_01"}
+{"type": "user", "message": {"id": null, "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}, "parent_tool_use_id": "toolu_01"}
+{"type": "assistant", "message": {"id": "msg_06", "content": [{"type": "text", "text": "The background subagent is confirmed stopped (status: killed), so it won't finish `sleep 60` or read n1.txt."}]}, "parent_tool_use_id": null}

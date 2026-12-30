@@ -43,8 +43,13 @@ export class HttpClient {
   }
 
   /** POST a JSON body to an endpoint that replies with binary (e.g. a PNG). */
-  async postBinary(path: string, body?: unknown): Promise<Buffer> {
+  async postBinary(
+    path: string,
+    body?: unknown,
+    checkHeaders?: (headers: Headers) => void,
+  ): Promise<Buffer> {
     const res = await this.send("POST", path, body);
+    checkHeaders?.(res.headers);
     // A capture of a failing game is still a picture; don't let it pass quietly.
     const failing = res.headers.get("x-functor-step-error");
     if (failing) console.warn(`${path}: the game is failing: ${failing}`);

@@ -170,6 +170,17 @@ impl ShaderProgram {
         }
     }
 
+    /// A `mat4[N]`.
+    pub fn set_uniform_matrix4s<const N: usize>(
+        &self,
+        gl: &glow::Context,
+        location: &UniformLocation,
+        matrices: [Matrix4<f32>; N],
+    ) {
+        let columns = matrices.map(Into::<[[f32; 4]; 4]>::into);
+        self.set_uniform_matrix4fv(gl, location, columns.as_flattened().as_flattened());
+    }
+
     pub fn set_uniform_matrix4fv(
         &self,
         gl: &glow::Context,

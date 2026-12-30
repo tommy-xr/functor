@@ -527,7 +527,7 @@ try {
     await page.click("[data-runtime-close]");
     check(
       "sandbox panel closes from its in-panel control at 390px",
-      !(await page.locator(".runtime-target").evaluate((details) => details.open))
+      !(await page.locator("#runtime-target .runtime-target").evaluate((details) => details.open))
     );
     await page.close();
   }

@@ -1,5 +1,5 @@
 // The landing page's stills, rendered by examples/neon-run itself: the loop's
-// five pictures and Gyro's portrait. Needs a built site (npm run site:build).
+// five pictures and Lop's portraits. Needs a built site (npm run site:build).
 //
 //   node site/demos/landing-stills.mjs [out-dir]     # -> site/media/landing/*.jpg
 import { mkdirSync } from "node:fs";
@@ -98,9 +98,15 @@ await scene(GAME[0], GAME[1], { width: 3000, height: 800 }, async (game) => {
   await game.playTo(119);
   await game.shoot("poster");
 });
-await scene("examples/neon-run/moods.fun", ["neon", "gyro"], { width: 1600, height: 1200 }, async (game) => {
-  await game.playTo(40);
-  await game.shoot("gyro");
-});
+// Lop: its own section, and on black, waiting beside the game.
+for (const [entry, siblings, viewport, name] of [
+  ["moods", ["neon", "lop"], { width: 1600, height: 1200 }, "lop"],
+  ["visitor", ["neon", "lop", "moods"], { width: 640, height: 640 }, "lop-waits"],
+]) {
+  await scene(`examples/neon-run/${entry}.fun`, siblings, viewport, async (game) => {
+    await game.playTo(40);
+    await game.shoot(name);
+  });
+}
 await browser.close();
 process.exit(0);

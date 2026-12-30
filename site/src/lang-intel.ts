@@ -30,7 +30,7 @@ import {
 } from "@codemirror/view";
 import type { DecorationSet, Tooltip, ViewUpdate } from "@codemirror/view";
 import { RangeSet, StateEffect, StateField } from "@codemirror/state";
-import type { EditorState, Extension, Range, Text } from "@codemirror/state";
+import type { EditorState, Extension, Range, Text, Transaction } from "@codemirror/state";
 import type { CompletionContext } from "@codemirror/autocomplete";
 import { functorLangLanguage } from "./functor-lang.js";
 import { fileName as pathFileName } from "./protocol.js";
@@ -86,11 +86,12 @@ interface AnalyzeDiagnostic {
  * present. `inlays`/`lenses` are NULL (together) when the check pass didn't
  * run — a parse/link failure mid-typing — meaning "keep the previous set";
  * an empty array is authoritative (clears them). Diagnostics are always
- * fresh.
+ * fresh. An inlay is a parameter's type, or a `!` after a call that reads host
+ * state, with the class and the path to the read as its `tooltip`.
  */
 interface AnalyzeResult {
   diagnostics: AnalyzeDiagnostic[];
-  inlays: { pos: number; label: string }[] | null;
+  inlays: { pos: number; label: string; tooltip: string | null }[] | null;
   lenses: { from: number; text: string }[] | null;
 }
 
@@ -231,6 +232,24 @@ export const analyzeCached = (docString: string): AnalyzeResult | null => {
   return result;
 };
 
+/** The errors in every file of a project, as `game.fun:3: …`; none while the analyzer is loading. */
+export const projectErrors = (files: ProjectFile[]): string[] =>
+  files.flatMap(({ path, source }) => {
+    if (!analyzeProjectFn) return [];
+    let found: AnalyzeResult;
+    try {
+      found = JSON.parse(analyzeProjectFn(JSON.stringify(files), path));
+    } catch {
+      return []; // as in `analyzeCached`: the analyzer broke, not the code
+    }
+    // A file that doesn't parse is reported in every other one too, by name.
+    const elsewhere = (message: string) =>
+      files.some((file) => file.path !== path && message.startsWith(`${pathFileName(file.path)}: `));
+    return found.diagnostics
+      .filter(({ severity, message }) => severity === "error" && !elsewhere(message))
+      .map(({ from, message }) => `${pathFileName(path)}:${source.slice(0, from).split("\n").length}: ${message}`);
+  });
+
 // Raw completion at a UTF-16 offset — the test/introspection seam
 // (window.__lang.complete). Returns the parsed `{ items }`, or null when the
 // wasm isn't loaded.
@@ -310,7 +329,7 @@ const toDiagnostics = (view: EditorView): Diagnostic[] => {
 // and render it monospace in a small calm-theme tooltip. One source serves two
 // triggers: the pointer (hoverTooltip below) and Vim's `gh` at the caret
 // (showHoverAtCursor).
-const hoverSourceAt = (view: EditorView, pos: number): Tooltip | null => {
+const hoverSourceAt = (view: EditorView, pos: number, atCaret = false): Tooltip | null => {
   if (!hoverFn) return null;
   // The live value first (the paused inspector's inline-vs-hover policy:
   // previews render inline, the FULL value lives here). ALL recorded sites
@@ -333,25 +352,28 @@ const hoverSourceAt = (view: EditorView, pos: number): Tooltip | null => {
         nameEnd: hit.nameEnd,
       }
     : null;
+  const doc = view.state.doc.toString();
+  const mark = readMarkAt(view.state, pos, atCaret);
   let info: HoverInfo | null;
   try {
-    const doc = view.state.doc.toString();
+    // Over a `!`, hover the name before it.
+    const at = mark?.pos === pos ? pos - 1 : pos;
     const args = projectArgs(doc);
     info = JSON.parse(
-      (args ? hoverProjectFn!(args.filesJson, args.active, pos) : hoverFn(doc, pos)) || ""
+      (args ? hoverProjectFn!(args.filesJson, args.active, at) : hoverFn(doc, at)) || ""
     );
   } catch {
     info = null;
   }
-  if (!live && (!info || !info.text)) return null;
+  if (!info?.text) info = null;
+  if (!live && !info && !mark) return null;
   // Clamp to the current doc, exactly like toDiagnostics/buildDecorations: the
   // wasm offsets can lag the live buffer by a keystroke.
   const len = view.state.doc.length;
-  // Without a live hit the guard above proved `info.text`, so `info` is set.
-  const from = live
-    ? live.nameStart
-    : Math.max(0, Math.min(info!.from | 0, len));
-  const to = live ? live.nameEnd : Math.max(from, Math.min(info!.to | 0, len));
+  // A mark can have no type to show: in an `expect`, or while the code is broken.
+  const range = info ?? { from: pos, to: mark?.pos ?? pos };
+  const from = live ? live.nameStart : Math.max(0, Math.min(range.from | 0, len));
+  const to = live ? live.nameEnd : Math.max(from, Math.min(range.to | 0, len));
   return {
     pos: from,
     end: to,
@@ -367,9 +389,15 @@ const hoverSourceAt = (view: EditorView, pos: number): Tooltip | null => {
             : `${live.name} = ${live.value}`;
         dom.appendChild(line);
       }
-      if (info && info.text) {
+      if (info) {
         const line = document.createElement("div");
         line.textContent = info.text;
+        dom.appendChild(line);
+      }
+      if (mark) {
+        const line = document.createElement("div");
+        line.className = "cm-hover-reads";
+        line.textContent = mark.tooltip;
         dom.appendChild(line);
       }
       return { dom };
@@ -377,7 +405,14 @@ const hoverSourceAt = (view: EditorView, pos: number): Tooltip | null => {
   };
 };
 
-const hoverTypes = hoverTooltip(hoverSourceAt);
+// An edit, or the analysis that follows it, can change what a tooltip says: it
+// closes.
+const outdatesHover = (tr: Transaction) =>
+  tr.docChanged || tr.effects.some((e) => e.is(refreshDecorations) || e.is(clearDecorations));
+
+const hoverTypes = hoverTooltip((view, pos) => hoverSourceAt(view, pos), {
+  hideOn: outdatesHover,
+});
 
 // --- Keyboard hover (Vim `gh`) -------------------------------------------------
 // The same tooltip, summoned at the caret instead of the pointer. It clears on
@@ -387,7 +422,7 @@ const setCursorHover = StateEffect.define<Tooltip | null>();
 const cursorHover = StateField.define<Tooltip | null>({
   create: () => null,
   update(value, tr) {
-    if (value && (tr.docChanged || tr.selection)) value = null;
+    if (value && (outdatesHover(tr) || tr.selection)) value = null;
     for (const effect of tr.effects) if (effect.is(setCursorHover)) value = effect.value;
     return value;
   },
@@ -396,7 +431,7 @@ const cursorHover = StateField.define<Tooltip | null>({
 
 /** Show the type/live-value tooltip at the main cursor (Vim's `gh`). */
 export const showHoverAtCursor = (view: EditorView): boolean => {
-  const tooltip = hoverSourceAt(view, view.state.selection.main.head);
+  const tooltip = hoverSourceAt(view, view.state.selection.main.head, true);
   view.dispatch({
     effects: setCursorHover.of(tooltip ? { ...tooltip, above: true } : null),
   });
@@ -464,10 +499,12 @@ const functorCompletions = (context: CompletionContext) => {
 
 class InlayWidget extends WidgetType {
   declare readonly label: string;
+  declare readonly tooltip: string | null;
 
-  constructor(label: string) {
+  constructor(label: string, tooltip: string | null) {
     super();
     this.label = label;
+    this.tooltip = tooltip;
   }
   eq(other: InlayWidget) {
     return other.label === this.label;
@@ -523,7 +560,10 @@ const buildDecorations = (state: EditorState): DecorationSet | null => {
   for (const it of result.inlays) {
     const pos = Math.max(0, Math.min(it.pos | 0, len));
     ranges.push(
-      Decoration.widget({ widget: new InlayWidget(String(it.label ?? "")), side: 1 }).range(pos)
+      Decoration.widget({
+        widget: new InlayWidget(String(it.label ?? ""), it.tooltip),
+        side: 1,
+      }).range(pos)
     );
   }
   for (const it of result.lenses) {
@@ -592,7 +632,20 @@ const decorationField = StateField.define<DecorationSet>({
     let decos = value;
     // Keep decorations glued to their text between refreshes (no jitter under a
     // keystroke storm) — they only re-derive when the lint pass refreshes.
-    if (tr.docChanged) decos = decos.map(tr.changes);
+    // A `!` goes when its name is edited: it was about the old one. After a `)`
+    // (`(height)!()`), when the line before it is.
+    if (tr.docChanged) {
+      const name = (at: number) => {
+        const line = tr.startState.doc.lineAt(at);
+        return line.from + (line.text.slice(0, at - line.from).match(/[\w.]+$/)?.index ?? 0);
+      };
+      decos = decos
+        .update({
+          filter: (at, _to, deco) =>
+            !deco.spec.widget?.tooltip || !tr.changes.touchesRange(name(at), at),
+        })
+        .map(tr.changes);
+    }
     for (const effect of tr.effects) {
       if (effect.is(refreshDecorations)) {
         const built = buildDecorations(tr.state);
@@ -604,6 +657,21 @@ const decorationField = StateField.define<DecorationSet>({
   },
   provide: (f) => EditorView.decorations.from(f),
 });
+
+// The `!` on the name at `pos`. A pointer over the `!` itself is at the name's
+// end; a caret there is on the next character. Read from the drawn decorations,
+// so a mark kept through broken code still explains itself.
+const readMarkAt = (state: EditorState, pos: number, atCaret: boolean) => {
+  const line = state.doc.lineAt(pos);
+  const end = pos + state.sliceDoc(pos, line.to).match(/^\w*/)![0].length;
+  if (end === pos && atCaret) return null;
+  let mark: { pos: number; tooltip: string } | null = null;
+  state.field(decorationField).between(end, end, (at, _to, deco) => {
+    const tooltip: string | null | undefined = deco.spec.widget?.tooltip;
+    if (at === end && tooltip) mark = { pos: at, tooltip };
+  });
+  return mark as { pos: number; tooltip: string } | null;
+};
 
 // --- Live values (paused-inspector overlay) ------------------------------------
 // The player relays the paused trace (`functor-inspector-trace` postMessage,
@@ -1423,6 +1491,12 @@ const intelTheme = EditorView.theme({
   },
   ".cm-hover-live": {
     color: "#41d8e6",
+  },
+  // What a call marked `!` reads.
+  ".cm-hover-reads": {
+    color: "#9d96b8",
+    whiteSpace: "pre-wrap",
+    maxWidth: "min(80vw, 60ch)",
   },
   // The recency gutter: a slim execution-state bar per line. Colors match
   // the calm theme (green live / cyan accent / pink future — the scrubber's

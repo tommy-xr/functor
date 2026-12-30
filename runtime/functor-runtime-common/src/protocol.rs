@@ -142,6 +142,11 @@
 /// omitted when absent) and `"baked": true` on `Light.baked` lights
 /// (omitted when false, so other frames keep their shape).
 ///
+/// Also: rigs — a `Model.rig` model is a skinned one that may carry `colors`
+/// and `groups` (omitted when empty, so other skinned models keep their
+/// shape). An older reader refuses one that does. A group's `layer` marks one
+/// that adds to what is behind; a reader from before it draws an ordinary surface.
+///
 /// Also: static data models — `Model.static` data on the `ModelHandle::Data`
 /// wire: `uvs2` and `groups` (omitted when empty), and no `joints`/
 /// `weights`/`skeleton` (omitted when empty; a skinned model always has
@@ -167,8 +172,8 @@
 /// defaulted and omitted when false, so every other frame keeps its v17 shape.
 ///
 /// v17: triangle meshes — the `SceneObject::Geometry(Shape::Mesh)` variant,
-/// carrying positions and index triples inline. Emitted only by
-/// `Solid.toScene`, so frames without one keep their v16 shape.
+/// carrying positions and index triples inline. Emitted by
+/// `Solid.toScene` and `Scene.line`'s family, so frames without one keep their v16 shape.
 ///
 /// v16: camera-facing billboards — the `SceneObject::Geometry(Shape::Billboard)`
 /// variant (a unit quad whose local XY maps to the active pass's camera
@@ -777,6 +782,16 @@ pub trait GameProducer {
     /// text overlay drawn on top of the frame.
     fn ui(&self) -> crate::ui::View;
 
+    /// Whether each slot of [`GameProducer::ui`] takes its event, and of
+    /// [`GameProducer::webview`]: one past the end does not, as every slot of a
+    /// producer that drops them.
+    fn open_ui_slots(&self) -> Vec<bool> {
+        Vec::new()
+    }
+    fn open_webview_slots(&self) -> Vec<bool> {
+        Vec::new()
+    }
+
     /// The game's HTML/CSS webview tree (`webview model`), or `None` when the
     /// game defines no `webview`. The shell renders it above the frame: blitz
     /// composited as a GL texture natively, a real DOM overlay on wasm.
@@ -896,6 +911,15 @@ pub trait GameProducer {
         _pointer: crate::source_pick::Pointer,
     ) -> Result<crate::debug_protocol::Pick, String> {
         Err("this producer has no .fun source to pick".to_string())
+    }
+
+    /// Name what [`crate::function_profile`] timed over `frames` frames.
+    fn function_profile(
+        &self,
+        _frames: u32,
+        _times: Vec<functor_lang::profile::CallTime>,
+    ) -> Result<crate::function_profile::FunctionProfile, String> {
+        Err("this producer has no .fun source to profile".to_string())
     }
 
     /// The shell delivered debug-injected input (`POST /input`) while the clock

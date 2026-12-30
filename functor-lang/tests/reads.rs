@@ -33,13 +33,17 @@ fn prelude() -> Vec<BundledModule> {
     ]
 }
 
-fn load(files: &[(&str, &str)]) -> (Project, Inferred) {
+fn project(files: &[(&str, &str)]) -> Project {
     let sources = files
         .iter()
         .map(|(path, src)| (PathBuf::from(path), src.to_string()))
         .collect();
-    let project = functor_lang::project::load_sources_with_bundled_modules(sources, &prelude())
-        .unwrap_or_else(|e| panic!("{}", e.render()));
+    functor_lang::project::load_sources_with_bundled_modules(sources, &prelude())
+        .unwrap_or_else(|e| panic!("{}", e.render()))
+}
+
+fn load(files: &[(&str, &str)]) -> (Project, Inferred) {
+    let project = project(files);
     let (errors, types) = project.check_with_types();
     assert!(errors.is_empty(), "{errors:?}");
     let inferred = infer(&project.module, &types);
@@ -552,4 +556,333 @@ fn a_job_function_may_read_files_but_not_live_state() {
         ["5: a `Job.run` function can't read the live physics world (job → live → Physics.height): it \
 runs on a worker, off the frame — read it in a hook and put it in the input"]
     );
+}
+
+/// `game.fun` as an editor shows it: each `!` hint in place, then its
+/// tooltips in order. Parameter type hints are left out.
+fn marked(files: &[(&str, &str)]) -> (String, Vec<String>) {
+    let project = project(files);
+    let (errors, types) = project.check_with_types();
+    assert!(errors.is_empty(), "{errors:?}");
+    let file = project
+        .sources
+        .file_by_path(std::path::Path::new("game.fun"))
+        .expect("the entry");
+    let ours = |offset| (file.base..=file.base + file.src.len()).contains(&offset);
+    let hints = functor_lang::inlay::read_hints(&project.module, &types, ours);
+    let mut shown = file.src.to_string();
+    for hint in hints.iter().rev() {
+        shown.insert_str(hint.offset - file.base, &hint.label);
+    }
+    let tooltips = hints.into_iter().filter_map(|hint| hint.tooltip).collect();
+    (shown, tooltips)
+}
+
+/// Asserts `expected` is what the editor shows for it without its `!`s.
+/// (`!=` and `!x` would lose theirs, so cases don't use them.)
+fn assert_marked(expected: &str) {
+    let (shown, _) = marked(&[("game.fun", &expected.replace('!', ""))]);
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn a_call_that_reads_is_marked_with_its_class_and_path() {
+    let (shown, tooltips) = marked(&[
+        (
+            "game.fun",
+            "let level = File.size(\"a\")\n\
+             let ground = (tag) => Physics.height(tag)\n\
+             let feet = (m) => ground(\"player\") + m\n\
+             let tick = (m) => feet(m) + Physics.gravity()\n\
+             let ui = (m) => Ui.button(\"go\", m)\n\
+             let world = World.load(\"b\")\n\
+             let both = (p) => if File.exists(p) then Physics.height(p) else 0.0\n\
+             let all = (m) => both(\"c\")\n",
+        ),
+        ("world.fun", "let load = (p) => File.size(p) * 2.0\n"),
+    ]);
+    assert_eq!(
+        shown,
+        "let level = File.size!(\"a\")\n\
+         let ground = (tag) => Physics.height!(tag)\n\
+         let feet = (m) => ground!(\"player\") + m\n\
+         let tick = (m) => feet!(m) + Physics.gravity()\n\
+         let ui = (m) => Ui.button!(\"go\", m)\n\
+         let world = World.load!(\"b\")\n\
+         let both = (p) => if File.exists!(p) then Physics.height!(p) else 0.0\n\
+         let all = (m) => both!(\"c\")\n"
+    );
+    assert_eq!(
+        tooltips,
+        [
+            "reads file (project files): File.size",
+            "reads physics (the live physics world): Physics.height",
+            "reads physics (the live physics world): ground → Physics.height",
+            "reads physics (the live physics world): feet → ground → Physics.height",
+            "reads ui (UI handler slots): Ui.button",
+            "reads file (project files): World.load → File.size",
+            "reads file (project files): File.exists",
+            "reads physics (the live physics world): Physics.height",
+            "reads file (project files): both → File.exists\n\
+             reads physics (the live physics world): both → Physics.height",
+        ]
+    );
+}
+
+#[test]
+fn a_piped_call_is_marked_after_its_name() {
+    assert_marked("let f = (p) => p |> File.exists!\n");
+    assert_marked("let f = (ps) => ps |> List.map!(File.size) |> List.length\n");
+}
+
+/// The call that runs a function it's handed reads what that function reads.
+#[test]
+fn a_function_handed_to_a_call_is_charged_when_it_runs() {
+    assert_marked("let f = (ps) => List.map!((p) => File.size!(p), ps)\n");
+    assert_marked("let apply = (f, x) => f(x)\nlet g = (p) => apply!(File.exists, p)\n");
+    assert_marked(
+        "let each = (f, xs) => List.map(f, xs)\nlet g = (ps) => each!(File.exists, ps)\n",
+    );
+}
+
+#[test]
+fn effects_and_stored_functions_are_not_marked() {
+    assert_marked("let f = (m) => (m, Effect.log(m))\n");
+    // The lambda's own call reads, whenever it runs; building the effect doesn't.
+    assert_marked("let f = (m) => (m, Effect.after(() => File.exists!(\"x\")))\n");
+    assert_marked(
+        "type Msg = | Done(r: float)\n\
+         let size = (p) => File.size!(p)\n\
+         let f = (m) => (m, Job.run(\"a\", size, \"x\", Done))\n",
+    );
+    assert_marked("let has = (a, b) => File.exists!(a) && b\nlet f = (m) => has(\"x\")\n");
+}
+
+/// Names a call goes through: aliases, partial calls, local functions and
+/// record fields.
+#[test]
+fn a_call_is_followed_to_the_function_it_runs() {
+    assert_marked("let has = File.exists\nlet f = (p) => has!(p)\n");
+    assert_marked(
+        "let has = (a, b) => File.exists!(a) && b\nlet x = has(\"x\")\nlet f = (b) => x!(b)\n",
+    );
+    assert_marked("let f = (p) => let has = (q) => File.exists!(q) in has!(p)\n");
+    assert_marked("let f = (m) => let has = (q) => File.exists!(q) in m\n");
+    assert_marked(
+        "type Api = { read: (string) => bool, step: (float) => float }\n\
+         let api: Api = { read: (p) => File.exists!(p), step: (x) => x }\n\
+         let f = (p) => let a = api in a.read!(p)\n\
+         let g = (x) => api.step(x)\n\
+         let h = (x) => g(x)\n",
+    );
+}
+
+/// Where [`infer`] charges what it can't tell apart, a mark would be wrong.
+#[test]
+fn a_call_that_only_might_read_is_not_marked() {
+    // A nested record's sibling field.
+    let (_, inferred) = load(&[(
+        "game.fun",
+        "let api = { io: { read: (p) => File.exists(p), step: (x) => x } }\n\
+         let f = (x) => api.io.step(x)\n",
+    )]);
+    assert_eq!(classes(&inferred, "f"), ["file"]);
+    assert_marked(
+        "let api = { io: { read: (p) => File.exists!(p), step: (x) => x } }\n\
+         let f = (x) => api.io.step(x)\n\
+         let g = (x) => f(x)\n\
+         let h = (p) => api.io.read!(p)\n",
+    );
+    // Code a call only returns.
+    assert_marked(
+        "let api = { mk: () => () => File.exists!(\"x\") }\n\
+         let f = (m) => let g = api.mk() in m\n",
+    );
+    assert_marked(
+        "let mk = () => () => File.exists!(\"x\")\n\
+         let alias = mk\n\
+         let f = (m) => let g = alias() in m\n",
+    );
+}
+
+#[test]
+fn calls_in_expects_and_modules_are_marked() {
+    assert_marked(
+        "module World {\n  let has = (p) => File.exists!(p)\n}\nexpect World.has!(\"x\")\n",
+    );
+}
+
+/// A type error leaves the marks, its own call's included.
+#[test]
+fn a_type_error_keeps_the_marks() {
+    let src = "let bad = 1.0 + \"x\"\nlet f = (p) => File.exists(p)\nlet g = (m) => File.size(m + 1.0)\n";
+    let project = project(&[("game.fun", src)]);
+    let (errors, types) = project.check_with_types();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    let hints = functor_lang::inlay::read_hints(&project.module, &types, |_| true);
+    assert_eq!(hints.len(), 2);
+}
+
+/// A function that is handed over but never called reads nothing.
+#[test]
+fn a_function_that_is_only_passed_around_is_not_marked() {
+    let name = "let name = (f: (string) => bool) => \"f\"\n";
+    for body in [
+        // Ignored, directly and by the function it's forwarded to.
+        "let g = (m) => name(File.exists)",
+        "let via = (f: (string) => bool) => name(f)\nlet g = (m) => via(File.exists)",
+        // Called only by a lambda nothing runs.
+        "let mk = (f: (string) => bool) => let later = () => f(\"x\") in 1.0\n\
+         let g = (m) => mk(File.exists)",
+        // Kept by an effect or a variant.
+        "let mk = (f: () => bool) => let e = Effect.after(f) in 1.0\n\
+         let g = (m) => mk(() => File.exists!(\"x\"))",
+        "type Box = | Boxed(f: (string) => bool)\n\
+         let mk = (f: (string) => bool) => match Boxed(f) with | Boxed(_) => 1.0\n\
+         let g = (m) => mk(File.exists)",
+        // Given too few arguments.
+        "let has = (a, b) => File.exists!(a) && b\n\
+         let ap = (f: (string, bool) => bool) => let h = f(\"x\") in 1.0\n\
+         let g = (m) => ap(has)",
+        // Given its arguments in two calls, which a host function refuses.
+        "let ap = (f: (string, float) => Ui.view) => let part = f(\"a\") in part(1.0)\n\
+         let g = (m) => ap(Ui.button)",
+        // Handed over second, after a partial call: only the first is called.
+        "let pick = (f: (string) => bool, g: (string) => bool) => f(\"x\")\n\
+         let p = pick((x) => true)\n\
+         let g = (m) => p(File.exists)",
+        // Handed to a function that is itself a parameter.
+        "let later = (f: (string) => bool, wrap: (() => bool) => 'r) => wrap(() => f(\"x\"))\n\
+         let g = (wrap) => later(File.exists, wrap)\n\
+         let h = (m) => g(Effect.after)",
+    ] {
+        assert_marked(&format!("{name}{body}\n"));
+    }
+    // The same shapes, called.
+    for body in [
+        "let use = (f: (string) => bool) => f(\"x\")\n\
+         let via = (f: (string) => bool) => use(f)\n\
+         let g = (m) => via!(File.exists)",
+        "let mk = (f: (string) => bool) => let now = () => f(\"x\") in now()\n\
+         let g = (m) => mk!(File.exists)",
+        "let any = (f: (string) => bool, ps) => List.map((p) => f(p), ps)\n\
+         let g = (ps) => any!(File.exists, ps)",
+    ] {
+        assert_marked(&format!("{body}\n"));
+    }
+}
+
+/// `unknown` hides how many arguments a function takes, not the function's
+/// own definition.
+#[test]
+fn a_partial_call_through_unknown_is_not_marked() {
+    assert_marked(
+        "let read = (a, b) => File.exists!(a) && b\n\
+         let erased: unknown = read\n\
+         let unary: (string) => bool = erased\n\
+         let g = (m) => unary(\"x\")\n",
+    );
+    // A host function refuses a call with too few or too many arguments.
+    assert_marked(
+        "let erased: unknown = File.exists\n\
+         let two: (string, bool) => bool = erased\n\
+         let none: () => (string) => bool = erased\n\
+         let part = none()\n\
+         let f = (m) => two(\"x\", true)\n\
+         let g = (m) => part(\"x\")\n",
+    );
+}
+
+/// The path starts at the name called, so an alias isn't skipped.
+#[test]
+fn a_path_starts_at_the_called_name() {
+    let (shown, tooltips) = marked(&[(
+        "game.fun",
+        "let alias = File.exists\n\
+         let f = (p) => alias(p)\n\
+         let g = (ps) => List.map(alias, ps)\n\
+         let h = (p) => let api = { read: File.exists } in api.read(p)\n",
+    )]);
+    assert_eq!(shown.matches('!').count(), 3, "{shown}");
+    assert_eq!(
+        tooltips,
+        [
+            "reads file (project files): alias → File.exists",
+            "reads file (project files): List.map → File.exists",
+            "reads file (project files): api.read → File.exists",
+        ]
+    );
+    assert_marked("let f = (p) => ((q) => File.exists!(q))(p)\n");
+}
+
+/// A sum nests a term per level, and each function it calls does too.
+#[test]
+fn long_expressions_do_not_overflow() {
+    let mut src = "let r0 = { ok: () => File.size!(\"x\") }\n".to_string();
+    let terms = " + 1.0".repeat(3000);
+    for i in 1..20 {
+        src += &format!("let r{i} = {{ ok: () => r{}.ok!(){terms} }}\n", i - 1);
+    }
+    assert_marked(&src);
+}
+
+/// Each lambda is worked out once, however many calls reach it, and a
+/// recursive record or callback ends.
+#[test]
+fn deep_and_recursive_calls_end() {
+    let mut src = "let r0 = { ok: () => File.exists!(\"x\") }\n".to_string();
+    for i in 1..30 {
+        src += &format!("let r{i} = {{ ok: () => r{0}.ok!() && r{0}.ok!() }}\n", i - 1);
+    }
+    assert_marked(&src);
+    assert_marked(
+        "let each = (f: (float) => bool, n: float): bool =>\n  \
+           if n > 0.0 then f(n) && each(f, n - 1.0) else true\n\
+         let g = (m) => each!((n) => File.exists!(\"x\"), m)\n",
+    );
+}
+
+/// A value defined by calling itself doesn't check (mostly), but an editor
+/// asks for its hints while it's typed.
+#[test]
+fn a_value_that_calls_itself_ends() {
+    for src in [
+        "let a = a(1.0)",
+        "let a: unknown = a(1.0)",
+        "let a = b(1.0)\nlet b = a(1.0)",
+        "let a = a",
+        "let r = { go: r.go(1.0) }\nlet f = () => r.go(2.0)",
+        "let add = (a, b) => a\nlet p = add(1.0)\nlet c = c(p)",
+        "module M {\n  let size = size(\"a\")\n}",
+    ] {
+        let project = project(&[("game.fun", src)]);
+        let (_, types) = project.check_with_types();
+        let hints = functor_lang::inlay::read_hints(&project.module, &types, |_| true);
+        assert!(hints.is_empty(), "{src}");
+    }
+}
+
+/// Which calls are asked for doesn't change what they're marked with.
+#[test]
+fn marks_do_not_depend_on_what_is_shown() {
+    let project = project(&[(
+        "game.fun",
+        "let api = { a: (n) => api.b(n) || File.exists(n), b: (n) => api.a(n) }\n\
+         let y = api.b(\"q\")\n\
+         let x = api.a(\"q\")\n",
+    )]);
+    let (_, types) = project.check_with_types();
+    let at = |shown: &dyn Fn(usize) -> bool| -> Vec<usize> {
+        functor_lang::inlay::read_hints(&project.module, &types, shown)
+            .into_iter()
+            .map(|hint| hint.offset)
+            .collect()
+    };
+    let all = at(&|_| true);
+    let sources = &project.sources;
+    let game = sources.file_by_path(std::path::Path::new("game.fun")).unwrap();
+    for offset in game.base..game.base + game.src.len() {
+        let alone = at(&|o| o == offset);
+        assert_eq!(!alone.is_empty(), all.contains(&offset), "{offset}");
+    }
 }

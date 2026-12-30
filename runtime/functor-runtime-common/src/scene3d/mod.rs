@@ -21,15 +21,16 @@ use crate::{
     geometry::{self, Geometry},
     material::{
         BasicMaterial, DepthMaterial, LitMaterial, Material, NormalDebugMaterial, SkinnedDepthMaterial,
-        SkinnedMaterial, SkinnedNormalDebugMaterial, SkinnedTangentDebugMaterial,
+        ReflectionMaterial, SkinnedMaterial, SkinnedNormalDebugMaterial, SkinnedTangentDebugMaterial,
         TangentDebugMaterial,
     },
     math::Angle,
-    model::Model,
+    model::{GroupLayer, Model},
     render_target::{
         warn_line, PassStamp, RenderTargetBuffers, RenderTargetDescriptor, RetainedPass,
         RETAINED_MAX_WAIT,
     },
+    multiview::{about_each_eye, OtherEye},
     shader::{Shader, ShaderType},
     shader_program::{ShaderProgram, UniformLocation},
     skybox::{
@@ -38,13 +39,14 @@ use crate::{
     },
     terrain_renderer::TerrainRenderer,
     texture::{RuntimeTexture, Texture2D, TextureData},
-    DebugRenderMode, Frame, RenderContext, RenderPass,
+    DebugRenderMode, Frame, PerView, RenderContext, RenderPass,
 };
 
 pub(crate) mod cull;
 mod instanced_renderer;
 mod instancing;
 mod instance_cache;
+pub(crate) mod residency;
 mod instance_raycast;
 mod material_description;
 mod merge;
@@ -59,9 +61,10 @@ pub use cull::{Aabb, MeshBounds};
 pub use instance_raycast::{raycast_instances, BoxHit};
 pub use instancing::{InstanceData, InstanceList, PaintData, PaintList};
 pub use material_description::*;
-pub use merge::merge;
+pub use merge::{merge, rig, RigJoint};
 
 use instanced_renderer::InstancedRenderer;
+use residency::Used;
 pub(crate) use instancing::expand_instanced;
 pub use model_description::*;
 pub use texture_description::*;
@@ -128,7 +131,7 @@ pub struct SceneContext {
     // (`None`: all). `portal_hidden` is set inside a `Scene.inCells` whose
     // cells are all hidden; its leaves stay resident but draw nothing:
     // models and instanced nodes resolve (and acquire their buffer) then
-    // return, meshes mark `last_used` then `culled()` says yes, and
+    // return, meshes mark `used` then `culled()` says yes, and
     // primitives (shared, never swept) return at once. Terrain still draws.
     portal_visible: RefCell<Option<Vec<bool>>>,
     portal_hidden: Cell<bool>,
@@ -179,9 +182,9 @@ pub struct SceneContext {
     // the cubemap uploads once when all six are ready.
     raw_image_pipeline: Arc<BuiltAssetPipeline<TextureData>>,
     skyboxes: RefCell<HashMap<String, SkyboxEntry>>,
-    skybox_program: RefCell<Option<(ShaderProgram, SkyboxUniforms)>>,
+    skybox_program: RefCell<PerView<(ShaderProgram, SkyboxUniforms)>>,
     // `Frame.withSkyGradient`'s program, built lazily like the skybox's.
-    sky_gradient_program: RefCell<Option<(ShaderProgram, SkyGradientUniforms)>>,
+    sky_gradient_program: RefCell<PerView<(ShaderProgram, SkyGradientUniforms)>>,
     // `Frame.withPortal`'s openings; created on first use.
     portal_mask: std::cell::OnceCell<crate::portal::PortalMask>,
     // The emulated passthrough room's program, built lazily like the skybox's.
@@ -192,9 +195,8 @@ pub struct SceneContext {
     // The screen-space compositor's fullscreen-average program, built lazily on
     // first use and cached like the skybox program (docs/time-travel.md T5).
     composite_program: RefCell<Option<(ShaderProgram, CompositeUniforms)>>,
-    // In-flight `Effect.preload` loads (B.5), polled each frame by
-    // `drive_preloads` until they settle — asset futures advance only when
-    // polled, and nothing else polls an asset `draw` isn't referencing yet.
+    // In-flight `Effect.preload` loads (B.5), kept by `drive_preloads` until
+    // they settle, to report their `preloadThen` tokens.
     preloads: RefCell<Vec<PreloadEntry>>,
     // What the shell's output surface stores — declared ONCE at shell init via
     // `set_output_colorspace` and read by the renderer to derive the shader
@@ -207,6 +209,10 @@ pub struct SceneContext {
     // `Xr.scene`'s environment depth: where the shell says it comes from, and
     // the stand-in room's rendered depth (`crate::environment_depth`).
     environment_depth_source: Cell<crate::environment_depth::EnvironmentDepthSource>,
+    // The right eye while both are drawn at once (`set_other_eye`).
+    other_eye: Cell<Option<OtherEye>>,
+    // Its uniform block, made on first use.
+    other_eye_buffer: std::cell::OnceCell<glow::Buffer>,
     pub(crate) stand_in_depth: RefCell<Option<crate::environment_depth::StandInDepth>>,
     // That depth read back to the CPU, carrying what each readback read.
     depth_readback: RefCell<Option<crate::depth_readback::DepthReadback<DepthCapture>>>,
@@ -267,13 +273,13 @@ enum PreloadHandle {
 /// renderer's `DETAIL_TEXTURE_UNIT0` (unit 0 is the height texture).
 const TERRAIN_DETAIL_UNIT0: u32 = 1;
 
-/// Decoded terrain sources receive one unused shell frame of grace before
-/// eviction. This retains ordinary frame-to-frame reuse without keeping every
-/// level/hot-reload heightmap alive for the process lifetime.
+/// Which decoded terrain sources to keep (`Used::keep`): as long as their
+/// height textures, which a new decode replaces, but not every level/hot-reload
+/// heightmap for the process lifetime.
 #[derive(Default)]
 struct TerrainDecodeResidency {
     epoch: u64,
-    last_used: HashMap<String, u64>,
+    used: HashMap<String, Used>,
 }
 
 impl TerrainDecodeResidency {
@@ -283,10 +289,10 @@ impl TerrainDecodeResidency {
 
     fn mark<'a>(&mut self, locators: impl IntoIterator<Item = &'a str>) {
         for locator in locators {
-            if let Some(last_used) = self.last_used.get_mut(locator) {
-                *last_used = self.epoch;
+            if let Some(used) = self.used.get_mut(locator) {
+                used.mark(self.epoch);
             } else {
-                self.last_used.insert(locator.to_string(), self.epoch);
+                self.used.insert(locator.to_string(), Used::at(self.epoch));
             }
         }
     }
@@ -318,8 +324,8 @@ impl TerrainDecodeResidency {
 
     fn evict_stale(&mut self, mut evict: impl FnMut(&str)) {
         let epoch = self.epoch;
-        self.last_used.retain(|locator, last_used| {
-            let recent = epoch.wrapping_sub(*last_used) <= 1;
+        self.used.retain(|locator, used| {
+            let recent = used.keep(epoch);
             if !recent {
                 evict(locator);
             }
@@ -337,8 +343,7 @@ enum SkyboxEntry {
 }
 
 struct SkyboxUniforms {
-    view_loc: UniformLocation,
-    projection_loc: UniformLocation,
+    view_projection_loc: UniformLocation,
     skybox_loc: UniformLocation,
     output: crate::color_space::OutputEncodeUniform,
 }
@@ -354,8 +359,7 @@ struct SkyGradientUniforms {
 }
 
 struct RoomUniforms {
-    view_loc: UniformLocation,
-    projection_loc: UniformLocation,
+    view_projection_loc: UniformLocation,
     eye_loc: UniformLocation,
     output: crate::color_space::OutputEncodeUniform,
 }
@@ -516,20 +520,15 @@ Scene.modelParts draws nothing for it (its parts: {}; Assets.<name>Parts has the
     }
 }
 
-/// Bind a model mesh's base color to unit 0: a `Model.skinned` texture
+/// Bind a model mesh's base color to unit 0: a data model's texture
 /// through the asset cache (one load shared by every node; the checkerboard
 /// stand-in until it lands, like `Scene.litTexture`), else the mesh's own.
 fn bind_model_base_color(
-    handle: &ModelHandle,
     mesh: &crate::model::ModelMesh,
     render_context: &RenderContext,
     scene_context: &SceneContext,
 ) {
-    let texture = match handle {
-        ModelHandle::Data(data) => data.source().texture.as_ref(),
-        ModelHandle::File(_) => None,
-    };
-    match texture {
+    match &mesh.texture {
         Some(texture) => material_description::bind_texture_description(
             texture,
             0,
@@ -541,6 +540,17 @@ fn bind_model_base_color(
         ),
         None => mesh.base_color_texture.bind(0, render_context),
     }
+}
+
+/// Whether a rig has parts for the additive blend pass.
+fn has_layers(description: &ModelDescription) -> bool {
+    matches!(&description.handle, ModelHandle::Data(data) if data.has_layers())
+}
+
+/// Whether `mesh` draws now: a layer in the additive blend pass, the rest in
+/// the others. Inside a blend material the whole model takes its pass.
+fn draws_layer(ctx: &RenderContext, mesh: &crate::model::ModelMesh) -> bool {
+    ctx.blend_inside.get() || mesh.layer.is_some() == ctx.blend_stage.is_some()
 }
 
 /// Draw a static data model: one draw per group with its base texture (and
@@ -590,6 +600,7 @@ fn draw_static_model(
         texture: None,
         unlit: false,
         emissive: 0.0,
+        layer: None,
     }];
     let groups = if source.groups.is_empty() {
         &whole[..]
@@ -874,6 +885,8 @@ impl SceneContext {
         self.terrain_splat_pipeline.evict(path);
         self.raw_image_pipeline.evict(path);
         self.heightmap_pipeline.evict(path);
+        // The new decode starts its own count.
+        self.terrain_decode_residency.borrow_mut().used.remove(path);
         self.skyboxes
             .borrow_mut()
             .retain(|faces, _| !faces.split('\n').any(|face| face == path));
@@ -992,8 +1005,8 @@ impl SceneContext {
             builtin_textures: RefCell::new(HashMap::new()),
             raw_image_pipeline: asset::build_pipeline(Box::new(RawImagePipeline)),
             skyboxes: RefCell::new(HashMap::new()),
-            skybox_program: RefCell::new(None),
-            sky_gradient_program: RefCell::new(None),
+            skybox_program: RefCell::new(PerView::new()),
+            sky_gradient_program: RefCell::new(PerView::new()),
             portal_mask: std::cell::OnceCell::new(),
             passthrough_room_program: RefCell::new(None),
             surface_grid_program: RefCell::new(None),
@@ -1003,6 +1016,8 @@ impl SceneContext {
             output_colorspace: Cell::new(crate::color_space::OutputColorspace::NonSrgb),
             passthrough_composited: Cell::new(false),
             environment_depth_source: Cell::new(Default::default()),
+            other_eye: Cell::new(None),
+            other_eye_buffer: std::cell::OnceCell::new(),
             stand_in_depth: RefCell::new(None),
             depth_readback: RefCell::new(None),
             depth_stream: RefCell::new(None),
@@ -1038,6 +1053,35 @@ impl SceneContext {
 
     pub fn passthrough_composited(&self) -> bool {
         self.passthrough_composited.get()
+    }
+
+    /// Draw both eyes at once from the next main pass on: it draws the left
+    /// eye, and this moves it to the right.
+    /// The bound framebuffer must have two views, and the frame pass
+    /// [`crate::multiview::supports`]. `None` (the default) draws one view.
+    pub fn set_other_eye(&self, other_eye: Option<OtherEye>) {
+        self.other_eye.set(other_eye);
+    }
+
+    pub(crate) fn other_eye(&self) -> Option<OtherEye> {
+        self.other_eye.get()
+    }
+
+    /// Hand `other_eye` to every program built for both eyes.
+    pub(crate) fn bind_other_eye(&self, gl: &glow::Context, other_eye: &OtherEye) {
+        let counters = crate::gpu_counters::gpu_counters();
+        let buffer = *self.other_eye_buffer.get_or_init(|| {
+            counters.buffer_created();
+            unsafe { gl.create_buffer() }.expect("other-eye uniforms")
+        });
+        let block = other_eye.block();
+        let bytes = crate::terrain_renderer::slice_bytes(&block);
+        counters.uploaded(bytes.len());
+        unsafe {
+            // Binding point 0, a program's default.
+            gl.bind_buffer_base(glow::UNIFORM_BUFFER, 0, Some(buffer));
+            gl.buffer_data_u8_slice(glow::UNIFORM_BUFFER, bytes, glow::STREAM_DRAW);
+        }
     }
 
     /// Declare (before each main pass) where `Xr.scene`'s environment depth
@@ -1422,7 +1466,7 @@ impl SceneContext {
         let mut meshes = self.meshes.borrow_mut();
         let stale: Vec<usize> = meshes
             .iter()
-            .filter(|(_, entry)| frame.wrapping_sub(entry.last_used) > 1)
+            .filter(|(_, entry)| !entry.used.keep(frame))
             .map(|(key, _)| *key)
             .collect();
         for key in stale {
@@ -1433,7 +1477,7 @@ impl SceneContext {
         let mut data_models = self.data_models.borrow_mut();
         let mut instanced = self.instanced.borrow_mut();
         data_models.retain(|id, entry| {
-            let keep = frame.wrapping_sub(entry.last_used) <= 1;
+            let keep = entry.used.keep(frame);
             if !keep {
                 if let Some(instanced) = instanced.as_mut() {
                     instanced.forget_model(gl, &instanced_renderer::ModelKey::Data(*id));
@@ -1446,7 +1490,7 @@ impl SceneContext {
             keep
         });
         self.pixel_textures.borrow_mut().retain(|_, entry| {
-            let keep = frame.wrapping_sub(entry.last_used) <= 1;
+            let keep = entry.used.keep(frame);
             if !keep {
                 unsafe { gl.delete_texture(entry.texture) };
                 crate::gpu_counters::gpu_counters().texture_deleted();
@@ -1510,7 +1554,7 @@ impl SceneContext {
                 counters.cache_miss();
                 e.insert(RetainedTexture {
                     texture: pixels.texture_data().hydrate(gl, &options),
-                    last_used: frame,
+                    used: Used::at(frame),
                     levels: vec![0.0; pixels.layers().iter().map(|i| i.layers.len()).sum()],
                     // Not this frame: the first composition isn't a second.
                     composed_frame: frame.wrapping_sub(1),
@@ -1518,7 +1562,7 @@ impl SceneContext {
                 })
             }
         };
-        entry.last_used = frame;
+        entry.used.mark(frame);
         if !pixels.layers().is_empty() {
             let levels = crate::texture::layer_levels(pixels.layers(), intensities);
             if levels != entry.levels {
@@ -1569,11 +1613,11 @@ frame: correct, but each bind re-uploads (atlas {})",
                 };
                 e.insert(RetainedModel {
                     gpu,
-                    last_used: frame,
+                    used: Used::at(frame),
                 })
             }
         };
-        entry.last_used = frame;
+        entry.used.mark(frame);
         entry.gpu.clone()
     }
 
@@ -1598,7 +1642,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         };
         let srgb = pixels.color_space() == crate::texture::ColorSpace::Srgb;
         if let Some(entry) = self.pixel_textures.borrow_mut().get_mut(&pixels.id()) {
-            entry.last_used = self.current_frame.get();
+            entry.used.mark(self.current_frame.get());
             if !(mips && srgb && !entry.mipmapped) {
                 return;
             }
@@ -1612,11 +1656,12 @@ frame: correct, but each bind re-uploads (atlas {})",
         }
     }
 
-    /// Keep a `Model.skinned` model's pixel texture resident, for a hidden
+    /// Keep a skinned data model's pixel textures resident, for a hidden
     /// node that returns before binding it.
     fn keep_model_texture(&self, gl: &glow::Context, handle: &ModelHandle) {
         if let ModelHandle::Data(data) = handle {
-            if let Some(texture) = &data.source().texture {
+            let source = data.source();
+            for texture in source.texture.iter().chain(source.groups.iter().filter_map(|g| g.texture.as_ref())) {
                 self.keep_texture(gl, texture, true);
             }
         }
@@ -1630,7 +1675,7 @@ frame: correct, but each bind re-uploads (atlas {})",
     /// Whether a draw of `bounds` under `projection * view * world` can be
     /// skipped, counting the test. Callers still mark the draw's GPU
     /// resources used, so a culled node stays resident.
-    fn culled(
+    pub(crate) fn culled(
         &self,
         projection: &Matrix4<f32>,
         view: &Matrix4<f32>,
@@ -1643,7 +1688,10 @@ frame: correct, but each bind re-uploads (atlas {})",
         if !self.cull.get() {
             return false;
         }
-        let culled = cull::outside(&(projection * view * world), bounds);
+        let clip = projection * view * world;
+        // Both eyes at once: outside each of them.
+        let culled = cull::outside(&clip, bounds)
+            && self.other_eye().is_none_or(|other| cull::outside(&(other.clip * clip), bounds));
         crate::gpu_counters::gpu_counters().cull_tested(culled);
         culled
     }
@@ -1673,7 +1721,7 @@ frame: correct, but each bind re-uploads (atlas {})",
     fn instanced_renderer(&self, ctx: &RenderContext) -> std::cell::RefMut<'_, InstancedRenderer> {
         std::cell::RefMut::map(self.instanced.borrow_mut(), |slot| {
             slot.get_or_insert_with(|| {
-                let mut renderer = InstancedRenderer::new(ctx.gl, ctx.shader_version);
+                let mut renderer = InstancedRenderer::new();
                 renderer.begin_frame(ctx.gl, self.current_frame.get());
                 renderer
             })
@@ -1682,13 +1730,12 @@ frame: correct, but each bind re-uploads (atlas {})",
 
     /// The shell's per-frame preload step (B.5): turn this frame's
     /// `Effect.preload` commands (from `GameProducer::preload_drain_commands`)
-    /// into cache loads, and POLL every in-flight preload until it settles —
-    /// futures advance only when polled, and an unpolled preload would
-    /// strand in `Sub.assets`' total (the `resolve_while_pending` liveness
-    /// rule). Returns the `preloadThen` tokens that settled this frame
-    /// (loaded or failed), for the shell to report via
-    /// `GameProducer::preload_push_settled`. Once `draw` starts referencing
-    /// a warmed asset it hits the same cached handle.
+    /// into cache loads, and POLL every load in flight, preloaded or drawn,
+    /// until it settles — futures advance only when polled, and an unpolled
+    /// load would strand in `Sub.assets`' total. Returns the `preloadThen`
+    /// tokens that settled this frame (loaded or failed), for the shell to
+    /// report via `GameProducer::preload_push_settled`. Once `draw` starts
+    /// referencing a warmed asset it hits the same cached handle.
     pub fn drive_preloads(
         &self,
         asset_cache: &Arc<AssetCache>,
@@ -1697,6 +1744,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         self.terrain_decode_residency.borrow_mut().begin_epoch();
         self.capture_terrain_requests();
         self.drive_terrain_requests(asset_cache);
+        self.drive_loads();
         self.terrain_decode_residency
             .borrow_mut()
             .evict_stale(|locator| self.heightmap_pipeline.evict(locator));
@@ -1762,6 +1810,19 @@ frame: correct, but each bind re-uploads (atlas {})",
             false
         });
         settled
+    }
+
+    /// Advance every asset load in flight, drawn this frame or not.
+    fn drive_loads(&self) {
+        self.model_pipeline.drive_loads();
+        self.texture_pipeline.drive_loads();
+        self.linear_texture_pipeline.drive_loads();
+        self.terrain_detail_pipeline.drive_loads();
+        self.terrain_colormap_pipeline.drive_loads();
+        self.terrain_normal_map_pipeline.drive_loads();
+        self.terrain_splat_pipeline.drive_loads();
+        self.raw_image_pipeline.drive_loads();
+        self.heightmap_pipeline.drive_loads();
     }
 
     /// Claim terrain hydration requests emitted by the producer that just ran.
@@ -2416,9 +2477,7 @@ skybox disabled for this set",
         }
         let mut renderer = self.text_renderer.borrow_mut();
         renderer
-            .get_or_insert_with(|| {
-                text_renderer::TextRenderer::new(render_context.gl, &render_context.shader_version)
-            })
+            .get_or_insert_with(|| text_renderer::TextRenderer::new(render_context.gl))
             .draw(render_context, &mut texts, projection_matrix, view_matrix);
         texts.clear();
     }
@@ -2428,6 +2487,16 @@ skybox disabled for this set",
     pub fn discard_texts(&self) {
         self.texts.borrow_mut().clear();
         self.text_state.set(TextState::ROOT);
+    }
+
+    /// The text leaves queued so far, to put back with `queue_texts` once a
+    /// pass within this one has drawn.
+    pub(crate) fn take_texts(&self) -> Vec<TextDraw> {
+        self.texts.take()
+    }
+
+    pub(crate) fn queue_texts(&self, texts: Vec<TextDraw>) {
+        self.texts.replace(texts);
     }
 
     /// Set what text leaves take from above, returning the previous state.
@@ -2454,42 +2523,33 @@ skybox disabled for this set",
             return;
         };
 
-        {
-            let mut program = self.skybox_program.borrow_mut();
-            if program.is_none() {
-                let vertex = Shader::build(
-                    gl,
-                    ShaderType::Vertex,
-                    SKYBOX_VERTEX_SHADER_SOURCE,
-                    render_context.shader_version,
-                );
-                let fragment = Shader::build(
-                    gl,
-                    ShaderType::Fragment,
-                    SKYBOX_FRAGMENT_SHADER_SOURCE,
-                    render_context.shader_version,
-                );
-                let shader = ShaderProgram::link(gl, &vertex, &fragment);
-                let uniforms = SkyboxUniforms {
-                    view_loc: shader.get_uniform_location(gl, "view"),
-                    projection_loc: shader.get_uniform_location(gl, "projection"),
-                    skybox_loc: shader.get_uniform_location(gl, "skybox"),
-                    output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
-                };
-                *program = Some((shader, uniforms));
-            }
-        }
+        let mut program = self.skybox_program.borrow_mut();
+        let (shader, uniforms) = program.get_or_insert_with(render_context, || {
+            let vertex = Shader::build(
+                gl,
+                ShaderType::Vertex,
+                SKYBOX_VERTEX_SHADER_SOURCE,
+                render_context.shader_version,
+            );
+            let fragment = Shader::build(
+                gl,
+                ShaderType::Fragment,
+                SKYBOX_FRAGMENT_SHADER_SOURCE,
+                render_context.shader_version,
+            );
+            let shader = ShaderProgram::link(gl, &vertex, &fragment);
+            let uniforms = SkyboxUniforms {
+                view_projection_loc: shader.get_uniform_location(gl, "viewProjection"),
+                skybox_loc: shader.get_uniform_location(gl, "skybox"),
+                output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
+            };
+            (shader, uniforms)
+        });
 
-        // Strip the view translation so the box is centered on the camera.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
-
-        let program = self.skybox_program.borrow();
-        let (shader, uniforms) = program.as_ref().expect("skybox program just initialized");
+        let eyes = about_each_eye(projection_matrix, view_matrix, self.other_eye());
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.view_loc, &view);
-            shader.set_uniform_matrix4(gl, &uniforms.projection_loc, projection_matrix);
+            shader.set_uniform_matrix4s(gl, &uniforms.view_projection_loc, eyes);
             shader.set_uniform_1i(gl, &uniforms.skybox_loc, 0);
             uniforms
                 .output
@@ -2526,7 +2586,7 @@ skybox disabled for this set",
     ) {
         let gl = render_context.gl;
         let mut program = self.sky_gradient_program.borrow_mut();
-        let (shader, uniforms) = program.get_or_insert_with(|| {
+        let (shader, uniforms) = program.get_or_insert_with(render_context, || {
             let vertex = Shader::build(
                 gl,
                 ShaderType::Vertex,
@@ -2551,17 +2611,16 @@ skybox disabled for this set",
             (shader, uniforms)
         });
 
-        // Without the view translation, unprojected points are eye-relative.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
-        let Some(inverse) = (projection_matrix * view).invert() else {
+        // Unprojected points are relative to each eye.
+        let [left, right] = about_each_eye(projection_matrix, view_matrix, self.other_eye());
+        let (Some(left), Some(right)) = (left.invert(), right.invert()) else {
             return;
         };
         let [hr, hg, hb] = crate::color_space::srgb_to_linear3(horizon);
         let [zr, zg, zb] = crate::color_space::srgb_to_linear3(zenith);
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.inverse_view_projection_loc, &inverse);
+            shader.set_uniform_matrix4s(gl, &uniforms.inverse_view_projection_loc, [left, right]);
             shader.set_uniform_vec3(gl, &uniforms.horizon_loc, &cgmath::vec3(hr, hg, hb));
             shader.set_uniform_vec3(gl, &uniforms.zenith_loc, &cgmath::vec3(zr, zg, zb));
             uniforms.output.set(
@@ -2617,21 +2676,17 @@ skybox disabled for this set",
             );
             let shader = ShaderProgram::link(gl, &vertex, &fragment);
             let uniforms = RoomUniforms {
-                view_loc: shader.get_uniform_location(gl, "view"),
-                projection_loc: shader.get_uniform_location(gl, "projection"),
+                view_projection_loc: shader.get_uniform_location(gl, "viewProjection"),
                 eye_loc: shader.get_uniform_location(gl, "eye"),
                 output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
             };
             (shader, uniforms)
         });
 
-        // Strip the view translation so the cube is centered on the camera.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
+        let eyes = about_each_eye(projection_matrix, view_matrix, None);
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.view_loc, &view);
-            shader.set_uniform_matrix4(gl, &uniforms.projection_loc, projection_matrix);
+            shader.set_uniform_matrix4s(gl, &uniforms.view_projection_loc, eyes);
             shader.set_uniform_vec3(gl, &uniforms.eye_loc, &cgmath::Vector3::from(eye));
             uniforms
                 .output
@@ -2927,6 +2982,24 @@ pub enum Shape {
     },
 }
 
+impl Shape {
+    /// What perf notes and `GET /scene/summary` call it.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Shape::Cube => "cube",
+            Shape::Sphere => "sphere",
+            Shape::Cylinder => "cylinder",
+            Shape::Quad => "quad",
+            Shape::Billboard => "billboard",
+            Shape::Plane => "plane",
+            Shape::Heightmap { .. } => "heightmap",
+            Shape::ConvexPolygon { .. } => "polygon",
+            Shape::Mesh { .. } => "mesh",
+            Shape::Text { .. } => "text",
+        }
+    }
+}
+
 // The unit primitives' local bounds (see `geometry`). The cylinder fits
 // the cube's box.
 pub(crate) const CUBE_BOUNDS: Aabb = Aabb::new([-0.5; 3], [0.5; 3]);
@@ -2953,14 +3026,14 @@ struct RetainedMesh {
     _source: Arc<MeshData>,
     gpu: geometry::TriangleMesh,
     bounds: Aabb,
-    last_used: u64,
+    used: Used,
 }
 
 /// A data model's upload (GPU buffers hydrate on first draw and are deleted
 /// on eviction).
 struct RetainedModel {
     gpu: DataModelGpu,
-    last_used: u64,
+    used: Used,
 }
 
 /// A data model's upload: a drawable rig, or a static model's one mesh and
@@ -2973,7 +3046,7 @@ enum DataModelGpu {
 
 struct RetainedTexture {
     texture: glow::Texture,
-    last_used: u64,
+    used: Used,
     // A layered atlas's composition on the GPU (one level per layer; all 0
     // is the base), and the frame it last changed.
     levels: Vec<f32>,
@@ -3037,8 +3110,8 @@ pub enum SceneObject {
     /// `Scene.facing` — every text leaf in the subtree turns to each pass's
     /// camera. Otherwise a group.
     Facing(Vec<Scene3D>),
-    /// A `Scene.memo` result, held by reference so a node wrapping it (a
-    /// group, a transform) copies a pointer, not the subtree. Transparent:
+    /// A `Scene.memo` or `Scene.group` result, held by reference so a node
+    /// wrapping it (a group, a transform) copies a pointer, not the subtree. Transparent:
     /// it compares, serializes and draws as the object it holds.
     #[serde(untagged, skip_deserializing, serialize_with = "serialize_resolved")]
     Shared(Arc<SceneObject>),
@@ -3614,10 +3687,8 @@ impl Scene3D {
             | SceneObject::Facing(items) => items.iter().any(|i| i.has_blend(mode)),
             SceneObject::Instanced { template, .. } => template.has_blend(mode),
             // Under `Scene.opacity` a blend material draws nothing.
-            SceneObject::Opacity(..)
-            | SceneObject::Geometry(_)
-            | SceneObject::Model(_)
-            | SceneObject::Terrain(_) => false,
+            SceneObject::Opacity(..) | SceneObject::Geometry(_) | SceneObject::Terrain(_) => false,
+            SceneObject::Model(description) => mode == BlendMode::Additive && has_layers(description),
             SceneObject::Shared(_) => unreachable!("resolved"),
         }
     }
@@ -3932,15 +4003,14 @@ impl Scene3D {
         {
             return;
         }
-        // A blend pass draws leaves only inside the blend material it draws.
-        if render_context.blend_stage.is_some()
-            && !render_context.blend_inside.get()
-            && matches!(
-                self.obj.resolved(),
-                SceneObject::Geometry(_) | SceneObject::Model(_) | SceneObject::Terrain(_)
-            )
-        {
-            return;
+        // A blend pass draws leaves only inside the blend material it draws,
+        // and a rig's layers.
+        if let Some(stage) = render_context.blend_stage.filter(|_| !render_context.blend_inside.get()) {
+            match self.obj.resolved() {
+                SceneObject::Geometry(_) | SceneObject::Terrain(_) => return,
+                SceneObject::Model(description) if stage != BlendMode::Additive || !has_layers(description) => return,
+                _ => {}
+            }
         }
 
         match self.obj.resolved() {
@@ -3972,6 +4042,10 @@ impl Scene3D {
                 if scene_context.portal_hidden.get() {
                     scene_context.keep_model_texture(render_context.gl, &model_description.handle);
                     return;
+                }
+
+                if let Some(queue) = queue.filter(|_| has_layers(model_description)) {
+                    queue.push(self, world_matrix, BlendMode::Additive, scene_context);
                 }
 
                 let matrix = world_matrix * self.xform;
@@ -4051,7 +4125,7 @@ impl Scene3D {
                 for mesh in hydrated_model
                     .meshes
                     .iter()
-                    .filter(|mesh| draws_mesh(model_description, selected, mesh))
+                    .filter(|mesh| draws_mesh(model_description, selected, mesh) && draws_layer(render_context, mesh))
                 {
                     // Go through selectors, and adjust
                     // let override_material_description = Some(MaterialDescription::Texture(
@@ -4117,16 +4191,29 @@ impl Scene3D {
                             &[],
                         );
                     } else {
-                        // The depth material samples no albedo.
-                        if !depth_pass {
+                        // The depth and reflection materials sample no albedo.
+                        if !depth_pass && !matches!(mesh.layer, Some(GroupLayer::Reflection(_))) {
                             bind_model_base_color(
-                                &model_description.handle,
                                 mesh,
                                 render_context,
                                 scene_context,
                             );
                         }
-                        model_material.draw_opaque(
+                        // The depth and diagnostic materials draw unlit
+                        // meshes like the rest.
+                        let reflection;
+                        let material: &dyn Material = match mesh.layer {
+                            _ if depth_pass || debug_override => model_material.as_ref(),
+                            Some(GroupLayer::Reflection(base)) => {
+                                let mut material = ReflectionMaterial::skinned(base);
+                                material.initialize(render_context);
+                                reflection = material;
+                                &reflection
+                            }
+                            _ if mesh.unlit => &SkinnedMaterial::UNLIT,
+                            _ => model_material.as_ref(),
+                        };
+                        material.draw_opaque(
                             &render_context,
                             projection_matrix,
                             view_matrix,
@@ -4481,6 +4568,9 @@ impl Scene3D {
                             {
                                 render_context.blend_inside.get() || hardware_blend == Some(stage)
                             }
+                            Some(instancing::RecognizedTemplate::Model(model)) if has_layers(model.description) => {
+                                render_context.blend_inside.get() || stage == BlendMode::Additive
+                            }
                             Some(_) => render_context.blend_inside.get(),
                             None => true,
                         };
@@ -4492,6 +4582,9 @@ impl Scene3D {
                         if let Some(queue) = queue {
                             for mode in BLEND_MODES {
                                 let has = match &recognized {
+                                    Some(instancing::RecognizedTemplate::Model(model)) => {
+                                        mode == BlendMode::Additive && has_layers(model.description)
+                                    }
                                     Some(_) => hardware_blend == Some(mode),
                                     None => template.has_blend(mode),
                                 };
@@ -4647,7 +4740,7 @@ impl Scene3D {
                             return;
                         }
                         let draws = |mesh: &crate::model::ModelMesh| {
-                            draws_mesh(recognized.description, selected, mesh)
+                            draws_mesh(recognized.description, selected, mesh) && draws_layer(render_context, mesh)
                         };
                         if is_skinned {
                             renderer.draw_skinned_model(
@@ -4657,7 +4750,6 @@ impl Scene3D {
                                 &draws,
                                 &|mesh| {
                                     bind_model_base_color(
-                                        &recognized.description.handle,
                                         mesh,
                                         render_context,
                                         scene_context,
@@ -4887,11 +4979,11 @@ leaf under transforms)"
                             _source: mesh.clone(),
                             gpu: geometry::TriangleMesh::create(gl, mesh),
                             bounds,
-                            last_used: frame,
+                            used: Used::at(frame),
                         })
                     }
                 };
-                entry.last_used = frame;
+                entry.used.mark(frame);
                 if scene_context.culled(projection_matrix, view_matrix, &xform, &entry.bounds) {
                     return;
                 }
@@ -5060,6 +5152,37 @@ mod preload_tests {
         }
     }
 
+    /// Whatever asked for it, a load requested once (drawn for one frame) and
+    /// never again settles, from frames that don't use it.
+    #[test]
+    fn a_load_nothing_draws_any_more_settles() {
+        let ctx = SceneContext::new();
+        let cache = Arc::new(AssetCache::new());
+        let paths: Vec<String> = (0..9).map(|n| temp_glb(&format!("unseen-{n}.png"))).collect();
+        cache.load_asset_with_pipeline(ctx.model_pipeline.clone(), &paths[0]);
+        cache.load_asset_with_pipeline(ctx.raw_image_pipeline.clone(), &paths[1]);
+        cache.load_asset_with_pipeline(ctx.heightmap_pipeline.clone(), &paths[2]);
+        for (pipeline, path) in [
+            &ctx.texture_pipeline,
+            &ctx.linear_texture_pipeline,
+            &ctx.terrain_detail_pipeline,
+            &ctx.terrain_colormap_pipeline,
+            &ctx.terrain_normal_map_pipeline,
+            &ctx.terrain_splat_pipeline,
+        ]
+        .into_iter()
+        .zip(&paths[3..])
+        {
+            cache.load_asset_with_pipeline(pipeline.clone(), path);
+        }
+        assert_eq!((cache.progress().loaded, cache.progress().total), (0, 9));
+        ctx.drive_preloads(&cache, vec![]);
+        assert_eq!((cache.progress().loaded, cache.progress().total), (9, 9));
+        for path in paths {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     /// Duplicate commands for one (kind, locator) MERGE into a single
     /// in-flight entry (no unbounded growth from spamming a stalled URL),
     /// and every waiting token still reports on settlement.
@@ -5174,7 +5297,7 @@ mod preload_tests {
         residency.mark_source("world.png", &pending, false, |_| false);
         residency.evict_stale(|locator| evicted.push(locator.to_string()));
         assert_eq!(evicted, ["world-low.png"]);
-        assert!(residency.last_used.contains_key("world.png"));
+        assert!(residency.used.contains_key("world.png"));
     }
 
     #[test]
@@ -5241,7 +5364,7 @@ mod preload_tests {
         assert!(
             ctx.terrain_decode_residency
                 .borrow()
-                .last_used
+                .used
                 .contains_key(&stand_in),
             "the pre-poll mark retains a synchronously settled decode"
         );

@@ -2,10 +2,8 @@
   <!-- The site's runtime host page: the sibling of the CLI dev server's
        index-functor-lang.html (runtime/functor-runtime-web/index-functor-lang.html), except the
        .fun entry comes from the `?game=` query instead of being substituted
-       server-side — so one static page can host every example. The input
-       mapping, the explicit mouse-capture button, the time-travel scrubber, and
-       the postMessage set-source seam are copied from that page; keep them in
-       sync when the runtime's functor_lang_* exports change. -->
+       server-side — so one static page can host every example. Both
+       import scrubber.js and page-glue.js. -->
   <head>
     <meta content="text/html;charset=utf-8" http-equiv="Content-Type" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -83,7 +81,7 @@
     <canvas id="canvas"></canvas>
     <div id="webview"></div>
     <button id="mouselook" title="Capture mouse; Esc to release" hidden>🖱 mouse</button>
-    <div id="capture-hint" role="status" aria-hidden="true">Press <kbd>Esc</kbd> to release mouse</div>
+    <div id="capture-hint" role="status" aria-hidden="true"></div>
     <script type="module">
 
       // Forward console traces to the embedding page's Output panel. Functor Lang
@@ -132,37 +130,25 @@
       }
 
       import init, {
-        functor_lang_key_event,
-        functor_lang_mouse_move,
-        functor_lang_mouse_wheel,
-        functor_lang_mouse_button,
-        functor_lang_touch_event,
-        functor_lang_uses_captured_mouse_input,
-        functor_lang_ui_pointer,
-        functor_lang_ui_pointer_leave,
-        functor_lang_ui_wants_keyboard,
-        functor_lang_ui_key,
-        functor_lang_webview_html,
-        functor_lang_webview_gen,
-        functor_lang_webview_click,
-        functor_lang_webview_input,
         functor_lang_is_running,
         functor_lang_scene_frame,
-        functor_lang_inspector_trace,
-        functor_lang_pick_source,
-        functor_lang_inspector_trace_gen,
         functor_lang_set_source,
         functor_lang_set_project,
         functor_lang_net_deliver,
-        functor_lang_viewer_detached,
-        functor_lang_viewer_look,
-        functor_lang_viewer_move,
-        functor_lang_viewer_zoom,
       } from "./pkg/functor_runtime_web.js";
       // The time-travel scrubber is the shared component, served next to
       // pkg/ (see runtime/functor-runtime-web/scrubber.js). It wires the
       // functor_lang_scrub_* exports itself.
       import { mountScrubber } from "./scrubber.js";
+      // Input, the webview overlay and the host seams, shared with
+      // index-functor-lang.html (see runtime/functor-runtime-web/page-glue.js).
+      import {
+        setupHostSeams,
+        setupInput,
+        setupInspectorRelay,
+        setupWebview,
+        warnMissingMouseCapture,
+      } from "./page-glue.js";
 
       // The Functor Lang entry, from `?game=<path>` (a path relative to this page).
       // Must be set before init(): the runtime reads it at start to choose the
@@ -177,22 +163,6 @@
       const gameMouseCapture =
         window.__functorCursorPolicy !== "visible" &&
         params.get("mouseCapture") !== "false";
-      const warnMissingMouseCapture = () => {
-        if (gameMouseCapture || window.__functorCursorPolicy === "visible") return;
-        const poll = () => {
-          if (functor_lang_is_running() && functor_lang_uses_captured_mouse_input()) {
-            console.warn(
-              '[functor-lang] captured mouse hooks are inert because mouseCapture is false; ' +
-              'reload this manifest-less host without ?mouseCapture=false'
-            );
-            return;
-          }
-          // Keep watching after the initial program loads: a hot reload can
-          // add one of these hooks. The return above makes this warn once.
-          setTimeout(poll, 250);
-        };
-        poll();
-      };
       // ?src=<base64url> carries an inline program (the docs' "try it"
       // buttons): the runtime fetches __functorLangGamePath as a URL, and a data:
       // URL delivers the source with a fresh init — unlike a set-source
@@ -261,482 +231,6 @@
           );
         }
       }
-
-      // Map a browser KeyboardEvent.code to the canonical key code expected by
-      // the game (functor_runtime_common::Key as i32). Keep in sync with
-      // index-functor-lang.html / index.html: A=1..Z=26, then the entries below.
-      const keyCode = (code) => {
-        if (code.length === 4 && code.startsWith("Key")) {
-          return code.charCodeAt(3) - 64;
-        }
-        // "Digit0".."Digit9" / "Numpad0".."Numpad9" -> Num0=34..Num9=43.
-        if (code.startsWith("Digit") && code.length === 6) {
-          return code.charCodeAt(5) - 48 + 34;
-        }
-        if (code.startsWith("Numpad") && code.length === 7) {
-          return code.charCodeAt(6) - 48 + 34;
-        }
-        switch (code) {
-          case "ArrowUp": return 27;
-          case "ArrowDown": return 28;
-          case "ArrowLeft": return 29;
-          case "ArrowRight": return 30;
-          case "Space": return 31;
-          case "Enter": return 32;
-          case "Escape": return 33;
-          case "Tab": return 44;
-          case "ShiftLeft": case "ShiftRight": return 45;
-          case "ControlLeft": case "ControlRight": return 46;
-          case "AltLeft": case "AltRight": return 47;
-          case "Minus": return 60;
-          case "Equal": return 61;
-          case "BracketLeft": return 62;
-          case "BracketRight": return 63;
-          case "Backslash": return 64;
-          case "Semicolon": return 65;
-          case "Quote": return 66;
-          case "Comma": return 67;
-          case "Period": return 68;
-          case "Slash": return 69;
-          default: {
-            // "F1".."F12" -> 48..59.
-            const f = /^F([1-9]|1[0-2])$/.exec(code);
-            return f ? 47 + Number(f[1]) : 0;
-          }
-        }
-      };
-      // Keys the game hears that keep their browser action too: Tab moves
-      // focus and the function keys reload, go full screen or open devtools.
-      const browserKey = (code) => code === "Tab" || /^F([1-9]|1[0-2])$/.test(code);
-
-      const setupInput = () => {
-        const canvas = document.getElementById("canvas");
-        const visiblePointer = window.__functorCursorPolicy === "visible";
-        const mouseLook = document.getElementById("mouselook");
-        const captureHint = document.getElementById("capture-hint");
-        let captureHintTimer = 0;
-        const showCaptureHint = (visible) => {
-          window.clearTimeout(captureHintTimer);
-          captureHint.classList.toggle("visible", visible);
-          captureHint.setAttribute("aria-hidden", String(!visible));
-          if (visible) {
-            captureHintTimer = window.setTimeout(() => {
-              captureHint.classList.remove("visible");
-              captureHint.setAttribute("aria-hidden", "true");
-            }, 2500);
-          }
-        };
-        const gameOwnsCapturedMouse = () =>
-          gameMouseCapture &&
-          !visiblePointer &&
-          functor_lang_is_running() &&
-          functor_lang_uses_captured_mouse_input();
-        const syncGameMouseCaptureUi = () => {
-          mouseLook.hidden = !gameOwnsCapturedMouse();
-          if (
-            mouseLook.hidden &&
-            document.pointerLockElement === canvas &&
-            !debugCameraOwnsInput()
-          ) {
-            document.exitPointerLock();
-          }
-          setTimeout(syncGameMouseCaptureUi, 250);
-        };
-        // While a Ui.textInput is focused (the runtime reports it after each
-        // frame), keydowns route to the OVERLAY instead — the game's input
-        // hook is suppressed (docs/ui-interaction.md U4; repeats pass through
-        // so held backspace repeats). `gameHeld` tracks the presses the GAME
-        // actually received, so a release whose press was swallowed by a
-        // focused field never leaks a phantom release edge. Kept in sync with
-        // index-functor-lang.html.
-        const gameHeld = new Set();
-        const debugHeld = new Set();
-        const debugKeys = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE"]);
-        // Pointer lock can begin before the runtime applies the queued detach.
-        // The scrubber claims shell ownership for that entire handshake so the
-        // first captured event can never leak into the game/replay.
-        const debugCameraOwnsInput = () =>
-          functor_lang_viewer_detached() ||
-          window.__scrub?.ownsDetachedInput?.() === true;
-        const debugCameraCapturesKeys = () =>
-          debugCameraOwnsInput() &&
-          (document.pointerLockElement === canvas ||
-            !functor_lang_viewer_detached());
-        syncGameMouseCaptureUi();
-        // The webview keyboard gate (native parity): while an Html.input in
-        // the webview's shadow root is focused, keys are the BROWSER's —
-        // they type into the real DOM field — and the game's input hook
-        // hears none of it. Escape DEFOCUSES the field first (the
-        // Ui.textInput rule); the release-side gameHeld discipline already
-        // keeps a swallowed press from leaking a phantom release.
-        const webviewActiveInput = () => {
-          const shadow = document.getElementById("webview").shadowRoot;
-          const active = shadow && shadow.activeElement;
-          return active && active.hasAttribute("data-fn-input") ? active : null;
-        };
-        // What a click would have done, so keys reach the game.
-        canvas.tabIndex = -1;
-        canvas.style.outline = "none";
-        const takeKeyboard = () => {
-          window.focus();
-          canvas.focus({ preventScroll: true });
-        };
-        window.addEventListener("keydown", (e) => {
-          const code = keyCode(e.code);
-          // Pointer-locked debug navigation is shell-owned even if an in-game
-          // text field retained focus from before detaching. Other keys keep
-          // their ordinary focused-field behavior.
-          if (
-            code !== 0 &&
-            debugCameraCapturesKeys() &&
-            debugKeys.has(e.code) &&
-            !gameHeld.has(code)
-          ) {
-            e.preventDefault();
-            if (!e.repeat) {
-              debugHeld.add(e.code);
-            }
-            return;
-          }
-          const webviewInput = webviewActiveInput();
-          if (webviewInput) {
-            if (e.key === "Escape") {
-              webviewInput.blur();
-              e.preventDefault();
-            }
-            return;
-          }
-          if (functor_lang_ui_wants_keyboard()) {
-            if (e.metaKey || e.ctrlKey || e.altKey) return;
-            if (functor_lang_ui_key(e.key)) e.preventDefault();
-            return;
-          }
-          if (code === 0) return;
-          if (!browserKey(e.code)) e.preventDefault();
-          if (!e.repeat) {
-            functor_lang_key_event(code, true);
-            gameHeld.add(code);
-          }
-        });
-        window.addEventListener("keyup", (e) => {
-          const code = keyCode(e.code);
-          if (code === 0) return;
-          if (debugHeld.delete(e.code)) {
-            e.preventDefault();
-            return;
-          }
-          if (gameHeld.delete(code)) functor_lang_key_event(code, false);
-        });
-        // A key released while the tab/window lacks focus may never emit a
-        // keyup here. Synthesize releases for every press the game saw so both
-        // its edge hook and the next sampled held-key snapshot recover.
-        window.addEventListener("blur", () => {
-          for (const code of gameHeld) functor_lang_key_event(code, false);
-          gameHeld.clear();
-          debugHeld.clear();
-        });
-
-        // Sample shell-owned debug movement independently of game time. These
-        // keys never enter the model or replay; pointer unlock pauses movement
-        // until the viewport is clicked to recapture.
-        let debugWasActive = false;
-        let lastDebugTick = performance.now();
-        const debugTick = (now) => {
-          const active = functor_lang_viewer_detached();
-          if (!active && debugWasActive) {
-            debugHeld.clear();
-          }
-          const axis = (positive, negative) =>
-            (debugHeld.has(positive) ? 1 : 0) - (debugHeld.has(negative) ? 1 : 0);
-          if (active && document.pointerLockElement === canvas) {
-            const forward = axis("KeyW", "KeyS");
-            const right = axis("KeyD", "KeyA");
-            const vertical = axis("KeyE", "KeyQ");
-            if (forward || right || vertical) {
-              functor_lang_viewer_move(
-                forward,
-                right,
-                vertical,
-                Math.min((now - lastDebugTick) / 1000, 0.05),
-              );
-            }
-          }
-          debugWasActive = active;
-          lastDebugTick = now;
-          requestAnimationFrame(debugTick);
-        };
-        requestAnimationFrame(debugTick);
-
-        // Mouse free-look. Pointer Lock is the browser equivalent of the
-        // desktop runtime's cursor capture, giving movementX/Y relative motion.
-        // Entered EXPLICITLY via the mouse-capture button (not on every canvas
-        // click) so the cursor stays free for the time-travel scrubber; Esc
-        // releases the lock (browser default). We accumulate movement into a
-        // running position so the game's "delta = current - lastMouse" works
-        // the same as on native.
-        if (gameMouseCapture && !visiblePointer) {
-          mouseLook.addEventListener("click", () => {
-            if (gameOwnsCapturedMouse()) canvas.requestPointerLock();
-          });
-        }
-        let ax = 0;
-        let ay = 0;
-        document.addEventListener("mousemove", (e) => {
-          // Only drive the camera while in look mode (pointer locked); otherwise
-          // moving the cursor to the scrubber must not rotate the view.
-          if (document.pointerLockElement !== canvas) return;
-          if (debugCameraOwnsInput()) {
-            if (functor_lang_viewer_detached()) {
-              functor_lang_viewer_look(e.movementX, e.movementY);
-            }
-            return;
-          }
-          if (!gameOwnsCapturedMouse()) return;
-          ax += e.movementX;
-          ay += e.movementY;
-          functor_lang_mouse_move(ax, ay);
-        });
-        // Visible-pointer games consume absolute canvas coordinates instead of
-        // pointer-lock deltas. Listen at window scope so movement over overlays
-        // still reaches the game, matching the canonical web host.
-        window.addEventListener("mousemove", (e) => {
-          if (!visiblePointer || debugCameraOwnsInput()) return;
-          const rect = canvas.getBoundingClientRect();
-          // The wasm export takes integers. Floor explicitly so a fractional
-          // point just outside the top/left remains negative.
-          functor_lang_mouse_move(
-            Math.floor(e.clientX - rect.left),
-            Math.floor(e.clientY - rect.top)
-          );
-        }, { capture: true });
-
-        canvas.addEventListener("wheel", (e) => {
-          if (document.pointerLockElement !== canvas) return;
-          if (debugCameraOwnsInput()) {
-            e.preventDefault();
-            if (functor_lang_viewer_detached()) {
-              functor_lang_viewer_zoom(-Math.sign(e.deltaY));
-            }
-            return;
-          }
-          if (!gameOwnsCapturedMouse()) return;
-          e.preventDefault();
-          functor_lang_mouse_wheel(Math.sign(e.deltaY));
-        });
-
-        // Escape, focus loss, or a denied initial request can leave a detached
-        // view intentionally preserved but unlocked. A left click on the
-        // viewport recaptures it, mirroring native, and is consumed by the
-        // shell rather than leaking into game/UI input.
-        canvas.addEventListener("mousedown", (e) => {
-          if (
-            e.button !== 0 ||
-            !functor_lang_viewer_detached() ||
-            document.pointerLockElement === canvas
-          ) return;
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          takeKeyboard();
-          canvas.requestPointerLock();
-        });
-
-        // Captured projects deliver buttons only while pointer-locked. Visible
-        // projects keep absolute buttons live, with primary-widget arbitration
-        // matching native.
-        // MouseEvent.button (0 left, 1 middle, 2 right) → the runtime's
-        // canonical MouseButton discriminants (1 left, 2 right, 3 middle).
-        // Kept in sync with index-functor-lang.html.
-        const buttonCode = (button) =>
-          button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 3 : 0;
-        const gameButtons = new Set();
-        canvas.addEventListener("mousedown", (e) => {
-          if (
-            debugCameraOwnsInput() ||
-            (!visiblePointer &&
-              (!gameOwnsCapturedMouse() || document.pointerLockElement !== canvas))
-          ) return;
-          const code = buttonCode(e.button);
-          if (code === 0) return;
-          e.preventDefault();
-          takeKeyboard();
-          functor_lang_mouse_button(code, true);
-          gameButtons.add(code);
-        });
-        window.addEventListener("mouseup", (e) => {
-          const code = buttonCode(e.button);
-          // Deliver the release only if the game saw the press, so a button
-          // pressed before locking (or on an overlay) can't leak a phantom up.
-          if (code !== 0 && gameButtons.delete(code)) functor_lang_mouse_button(code, false);
-        });
-        // Right-click while aiming must fire, not open the context menu.
-        canvas.addEventListener("contextmenu", (e) => {
-          if (
-            visiblePointer ||
-            ((gameOwnsCapturedMouse() || debugCameraOwnsInput()) &&
-              document.pointerLockElement === canvas)
-          ) e.preventDefault();
-        });
-        // A button released outside the window (or after the lock drops) may
-        // never emit a mouseup here — synthesize releases so the edge hook and
-        // the next sampled snapshot both recover, mirroring `blur` for keys.
-        const releaseGameButtons = () => {
-          for (const code of gameButtons) functor_lang_mouse_button(code, false);
-          gameButtons.clear();
-        };
-        window.addEventListener("blur", releaseGameButtons);
-
-        // Touch contacts (mobile): forwarded into the sampled-input touch
-        // domain with page-assigned small ordinals (browsers hand out
-        // arbitrary Touch.identifiers). CSS pixels relative to the canvas,
-        // like the visible-pointer path. No preventDefault: the canvas's
-        // `touch-action: none` already stops scrolling/zooming, while the
-        // browser's compatibility mouse events stay alive so `Ui.*` widgets
-        // and mouse-driven games remain tappable on touch devices (a
-        // touch-aware game simply ignores the synthesized mouse input).
-        const touchOrdinals = new Map(); // Touch.identifier -> { ordinal, x, y }
-        const touchEntry = (identifier) => {
-          if (touchOrdinals.has(identifier)) return touchOrdinals.get(identifier);
-          const used = new Set([...touchOrdinals.values()].map((e) => e.ordinal));
-          let ordinal = 0;
-          while (used.has(ordinal)) ordinal++;
-          const entry = { ordinal, x: 0, y: 0 };
-          touchOrdinals.set(identifier, entry);
-          return entry;
-        };
-        // Phases mirror TouchPhase::from_i32: 0 begin, 1 move, 2 end, 3 cancel.
-        const forwardTouches = (e, phase, release) => {
-          if (debugCameraOwnsInput()) return;
-          const rect = canvas.getBoundingClientRect();
-          for (const touch of e.changedTouches) {
-            const entry = touchEntry(touch.identifier);
-            entry.x = touch.clientX - rect.left;
-            entry.y = touch.clientY - rect.top;
-            functor_lang_touch_event(phase, entry.ordinal, entry.x, entry.y);
-            if (release) touchOrdinals.delete(touch.identifier);
-          }
-        };
-        // `?touch=passive` opts a decorative embed out of the game touch
-        // domain entirely: the landing page's hero iframe sits where a
-        // phone's first scroll swipe lands, and `touch-action: none` there
-        // would turn it into a scroll trap. Passive embeds keep native
-        // scrolling and receive no touch domain.
-        const passiveTouch = params.get("touch") === "passive";
-        if (passiveTouch) {
-          canvas.style.touchAction = "pan-y";
-          canvas.style.overscrollBehavior = "auto";
-        } else {
-          canvas.addEventListener("touchstart", (e) => forwardTouches(e, 0, false));
-          canvas.addEventListener("touchmove", (e) => forwardTouches(e, 1, false));
-          canvas.addEventListener("touchend", (e) => forwardTouches(e, 2, true));
-          canvas.addEventListener("touchcancel", (e) => forwardTouches(e, 3, true));
-        }
-        // The touch twin of releaseGameButtons: a contact whose touchend the
-        // page never sees (tab switch, system gesture, incoming call) must
-        // not stay held forever — sweep every active contact as CANCELLED
-        // (the platform stole it) and free its ordinal.
-        const releaseTouches = () => {
-          for (const entry of touchOrdinals.values()) {
-            functor_lang_touch_event(3, entry.ordinal, entry.x, entry.y);
-          }
-          touchOrdinals.clear();
-        };
-        window.addEventListener("blur", releaseTouches);
-        window.addEventListener("pagehide", releaseTouches);
-        document.addEventListener("visibilitychange", () => {
-          if (document.hidden) releaseTouches();
-        });
-
-        // Interactive game UI (docs/ui-interaction.md U3): while the pointer
-        // is FREE (not look mode), its canvas position + primary button drive
-        // the game's `Ui.*` widgets. CSS px — the runtime scales by the
-        // device pixel ratio. Pointer lock engaging counts as leaving. Kept
-        // in sync with index-functor-lang.html.
-        let uiButtonDown = false;
-        const uiPointer = (e) => {
-          if (document.pointerLockElement === canvas) return;
-          functor_lang_ui_pointer(e.offsetX, e.offsetY, uiButtonDown);
-        };
-        canvas.addEventListener("mousemove", uiPointer);
-        canvas.addEventListener("mousedown", (e) => {
-          if (e.button !== 0) return;
-          uiButtonDown = true;
-          uiPointer(e);
-        });
-        canvas.addEventListener("mouseup", (e) => {
-          if (e.button !== 0) return;
-          uiButtonDown = false;
-          uiPointer(e);
-        });
-        canvas.addEventListener("mouseleave", () => {
-          uiButtonDown = false;
-          functor_lang_ui_pointer_leave();
-        });
-        document.addEventListener("pointerlockchange", () => {
-          const captured = document.pointerLockElement === canvas;
-          showCaptureHint(captured);
-          if (captured) functor_lang_ui_pointer_leave();
-          else {
-            releaseGameButtons();
-            debugHeld.clear();
-          }
-        });
-      };
-
-      // The webview overlay (the `webview model` hook): poll the runtime's
-      // revision each frame and swap innerHTML only on change. The tree
-      // renders inside a SHADOW ROOT so the game's <style> can't leak onto
-      // the page chrome. Kept in sync with index-functor-lang.html.
-      const setupWebview = () => {
-        const shadow = document.getElementById("webview").attachShadow({ mode: "open" });
-        const baseCss =
-          "<style>[data-fn-click], [data-fn-input] { pointer-events: auto; }</style>";
-        let lastGen = -1;
-        const poll = () => {
-          const gen = functor_lang_webview_gen();
-          if (gen !== lastGen) {
-            lastGen = gen;
-            const html = functor_lang_webview_html();
-            // Focus survival across re-renders (the native slot-restore rule):
-            // swapping innerHTML destroys the focused <input> mid-typing, so
-            // remember its data-fn-input slot + selection and re-focus the
-            // matching element in the new tree. Selection is restored only
-            // when the value round-tripped unchanged; a transforming update
-            // resets the caret to the end (the documented Ui.textInput
-            // semantics).
-            const active = shadow.activeElement;
-            const focusSlot = active && active.getAttribute("data-fn-input");
-            const focusState = focusSlot != null && {
-              value: active.value,
-              start: active.selectionStart,
-              end: active.selectionEnd,
-            };
-            shadow.innerHTML = html ? baseCss + html : "";
-            if (focusSlot != null) {
-              const el = shadow.querySelector(`[data-fn-input="${focusSlot}"]`);
-              if (el) {
-                el.focus();
-                if (el.setSelectionRange) {
-                  if (el.value === focusState.value) {
-                    el.setSelectionRange(focusState.start, focusState.end);
-                  } else {
-                    el.setSelectionRange(el.value.length, el.value.length);
-                  }
-                }
-              }
-            }
-          }
-          requestAnimationFrame(poll);
-        };
-        requestAnimationFrame(poll);
-        shadow.addEventListener("click", (e) => {
-          const el = e.target.closest("[data-fn-click]");
-          if (el) functor_lang_webview_click(Number(el.getAttribute("data-fn-click")));
-        });
-        shadow.addEventListener("input", (e) => {
-          const el = e.target.closest("[data-fn-input]");
-          if (el) functor_lang_webview_input(Number(el.getAttribute("data-fn-input")), e.target.value);
-        });
-      };
 
       // The live-edit seam: the hosting page (the sandbox) posts
       // .fun source (`functor-lang-set-source`, the VSCode preview panel) or a
@@ -904,7 +398,12 @@
         if (deterministic) {
           document.getElementById("mouselook").style.display = "none";
         } else {
-          setupInput();
+          setupInput({
+            mouseCapture: gameMouseCapture,
+            // `?touch=passive`: a decorative embed, like the landing page's
+            // games, where a phone's first scroll swipe lands.
+            pageScrolls: params.get("touch") === "passive",
+          });
           if (!scrubberOff) {
             mountScrubber({
               hidden: scrubberMode === "hidden",
@@ -915,51 +414,16 @@
         // part of the frame's visual output); paused clocks drop its
         // interactions runtime-side.
         setupWebview();
-        // For a same-origin host (the sandbox): what a click at this page's
-        // `clientX`/`clientY` is on, and the .fun code that drew it.
-        window.__pick = (clientX, clientY) => {
-          const canvas = document.getElementById("canvas");
-          const { left, top, width, height } = canvas.getBoundingClientRect();
-          // In buffer pixels: under ?fixed-time a resize stretches the picture.
-          return JSON.parse(functor_lang_pick_source(
-            (clientX - left) * canvas.width / width,
-            (clientY - top) * canvas.height / height,
-            canvas.width,
-            canvas.height
-          ));
-        };
-        setupInspectorRelay();
+        setupHostSeams();
+        // Same-origin parents only: like the console relay above, this carries
+        // game-visible data outward.
+        if (sameOriginParent) setupInspectorRelay(window.location.origin);
         announceWhenReady();
-        warnMissingMouseCapture();
+        warnMissingMouseCapture(
+          gameMouseCapture,
+          "mouseCapture is false; reload this manifest-less host without ?mouseCapture=false"
+        );
       });
-
-      // Relay the paused-inspector trace to the embedding sandbox page
-      // (live values in the editor). The runtime bumps a generation counter
-      // only when the trace CONTENT changes (pause, paused-frame change);
-      // poll it once per frame and post the doc on change. Same-origin
-      // parents only — like the console relay above, this carries
-      // game-visible data outward.
-      const setupInspectorRelay = () => {
-        if (!sameOriginParent) return;
-        let lastTraceGen = -1;
-        const poll = () => {
-          const traceGen = functor_lang_inspector_trace_gen();
-          if (traceGen !== lastTraceGen) {
-            lastTraceGen = traceGen;
-            try {
-              const trace = JSON.parse(functor_lang_inspector_trace());
-              window.parent.postMessage(
-                { type: "functor-inspector-trace", trace },
-                window.location.origin
-              );
-            } catch {
-              // A malformed doc (shouldn't happen) must not kill the poll loop.
-            }
-          }
-          requestAnimationFrame(poll);
-        };
-        requestAnimationFrame(poll);
-      };
 
       if (inlineProject) {
         // Tell the host the listener is armed — it then pushes the initial

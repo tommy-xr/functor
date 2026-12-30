@@ -325,6 +325,7 @@ are ignored — declare Frame.withWebPage on the main frame",
             None,
             None,
             None,
+            None,
             width as f32 / height as f32,
             height as f32,
             &pass.frame.camera,
@@ -456,10 +457,9 @@ are ignored — declare Frame.withWebPage on the main frame",
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT);
     }
 
-    // Before the main scene, which covers them where it stands in front. The
-    // transparent view blends over one background and resets depth midway: no
-    // openings there.
-    if debug_render_mode != DebugRenderMode::Transparent {
+    // The transparent view blends over one background and resets depth midway:
+    // no openings there.
+    let openings = || {
         let scene = |seen: &Frame, place: Place, clipped: &Matrix4<f32>| {
             let lod_moved = lod_projections_at(place);
             if !std::ptr::eq(seen, frame) && seen.lights.iter().any(Light::casts_shadows) {
@@ -490,6 +490,7 @@ are ignored — declare Frame.withWebPage on the main frame",
                 None,
                 None,
                 None,
+                None,
                 viewport.aspect(),
                 viewport.height as f32,
                 &place.camera(lod_camera),
@@ -503,19 +504,27 @@ are ignored — declare Frame.withWebPage on the main frame",
             );
             scene_context.through_opening.set(false);
         };
-        if !through.is_empty() {
-            scene_context.portal_mask(gl, shader_version).draw(
-                gl,
-                &Eye {
-                    projection: &main_projection,
-                    camera,
-                    place,
-                    background: &background_of,
-                    scene: &scene,
-                },
-                &through,
-            );
-        }
+        scene_context.portal_mask(gl, shader_version).draw(
+            gl,
+            &Eye {
+                projection: &main_projection,
+                camera,
+                place,
+                background: &background_of,
+                scene: &scene,
+            },
+            &through,
+        );
+    };
+    let openings = (!through.is_empty() && debug_render_mode != DebugRenderMode::Transparent).then_some(&openings as &dyn Fn());
+    // After the solid scene: their depth resets cost a tiled GPU (Quest) its
+    // rejection of hidden surfaces for the rest of the pass. With the real
+    // room in the frame they go first, so its depth doesn't hide them and its
+    // grid lines draw over them.
+    let real_room = inside.passthrough || inside.surface_grid.is_some() || inside.fused_room.is_some();
+    let (before, after) = if real_room { (openings, None) } else { (None, openings) };
+    if let Some(openings) = before {
+        openings();
     }
 
     forward_pass(
@@ -542,6 +551,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         // Only over the real room: elsewhere a hole shows the clear, not it.
         environment_depth
             .filter(|_| inside.room_occlusion && inside.passthrough && scene_context.passthrough_composited()),
+        after,
         viewport.aspect(),
         viewport.height as f32,
         &place.camera(lod_camera),
@@ -569,7 +579,8 @@ are ignored — declare Frame.withWebPage on the main frame",
 
 /// Draws `over`'s scene, lit by its own lights, into the picture `camera` just
 /// drew, behind what stands nearer there. For what a shell adds to a game's
-/// picture; `over`'s own camera, sky, fog and layers are not used.
+/// picture; `over`'s own camera, sky, fog and layers are not used. A headset
+/// passes the eye's `projection`; without one it is `camera`'s.
 #[allow(clippy::too_many_arguments)]
 pub fn render_over(
     gl: &glow::Context,
@@ -578,6 +589,7 @@ pub fn render_over(
     scene_context: &SceneContext,
     over: &Frame,
     camera: &Camera,
+    projection: Option<&Matrix4<f32>>,
     frame_time: FrameTime,
     viewport: Viewport,
 ) {
@@ -610,13 +622,14 @@ pub fn render_over(
         None,
         None,
         None,
+        None,
         viewport.aspect(),
         viewport.height as f32,
         camera,
         None,
         None,
         None,
-        None,
+        projection,
         None,
         false,
         scene_context.output_srgb_encode(),
@@ -669,6 +682,7 @@ pub(crate) fn render_stand_in_view(
         true,
         None,
         frame.stand_in_room.as_deref(),
+        None,
         None,
         None,
         None,
@@ -759,6 +773,7 @@ fn render_sprite_layers(
             None,
             ([0.0; 3], [0.0; 3]),
             false,
+            None,
             None,
             None,
             None,
@@ -933,6 +948,7 @@ pub fn render_composited_frames_with_view(
             None,
             None,
             None,
+            None,
             width as f32 / height as f32,
             height as f32,
             &frame.camera,
@@ -1013,7 +1029,10 @@ fn shadow_pass(
 ) -> Option<ShadowUniforms> {
     // Whatever this pass draws replaces the cached main-pass map.
     scene_context.main_shadow.set(None);
-    lights
+    // The light's view has no other eye.
+    let other_eye = scene_context.other_eye();
+    scene_context.set_other_eye(None);
+    let shadow = lights
         .iter()
         .enumerate()
         .find_map(|(i, l)| shadow::light_space_matrix(l).map(|m| (i, m)))
@@ -1034,7 +1053,9 @@ fn shadow_pass(
                 light_space_matrix,
                 light_index: light_index as i32,
             }
-        })
+        });
+    scene_context.set_other_eye(other_eye);
+    shadow
 }
 
 /// The framebuffer currently bound — captured before an offscreen section and
@@ -1145,6 +1166,10 @@ fn forward_pass(
     // `Frame.withRoomOcclusion` over this pass's environment depth: written
     // into the depth buffer before the scene, so the room hides what's behind.
     room_occlusion: Option<crate::environment_depth::EnvironmentDepthView>,
+    // Draws what is seen through openings (`crate::portal`), once the solid
+    // scene is down and before the sky gradient and what blends over them both
+    // (but for the extrapolation preview's ghosts, which blend in the walk).
+    openings: Option<&dyn Fn()>,
     aspect: f32,
     viewport_height: f32,
     lod_camera: &Camera,
@@ -1162,6 +1187,14 @@ fn forward_pass(
     // needs the shader epilogue's sRGB encode.
     output_srgb_encode: bool,
 ) {
+    let other_eye = scene_context.other_eye();
+    let shader_version = match other_eye {
+        Some(other_eye) => {
+            scene_context.bind_other_eye(gl, &other_eye);
+            crate::multiview::SHADER_VERSION
+        }
+        None => shader_version,
+    };
     let default_lod_projection = lod_camera.projection_matrix(aspect);
     let mut terrain_frusta = [Matrix4::from_scale(1.0); 2];
     let supplied_frusta = lod_view_projections.unwrap_or(&[]);
@@ -1228,6 +1261,7 @@ fn forward_pass(
             .unwrap_or_else(|| default_lod_projection.y.y.abs()),
         viewport_height: lod_viewport_height.unwrap_or(viewport_height),
         lod_fog: fog.filter(|_| skybox.is_none()),
+        both_eyes: other_eye.is_some(),
         pass_serial: crate::next_pass_serial(),
         fog_cull_distance,
         shadow_casters: false,
@@ -1383,6 +1417,12 @@ fn forward_pass(
         }
     } else {
         render_scene(true);
+        if let Some(openings) = openings {
+            // Each is a pass of its own: it would drop the text queued here.
+            let texts = scene_context.take_texts();
+            openings();
+            scene_context.queue_texts(texts);
+        }
         draw_sky();
         // The normals/tangents views show surfaces only.
         if !pass_blends

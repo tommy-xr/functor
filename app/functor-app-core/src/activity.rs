@@ -22,8 +22,7 @@ pub struct Activity {
     /// user's next message, and a refusal by the run ending well.
     pub error: Option<String>,
     /// The subagents running, oldest first: while the call that started
-    /// them is out, or (one started in the background, whose call returns
-    /// at once; its end is not reported) while a call of its own is.
+    /// them is out, or, in the background, until their end is reported.
     pub subagents: Vec<Subagent>,
     /// How full the main agent's context is, once both its use and its
     /// model's window are known.
@@ -152,10 +151,8 @@ pub fn activity(task: &Task, windows: &BTreeMap<String, u64>) -> Activity {
         }
     };
     let calls = running(None);
-    // Running while its call is out, or (one started in the background,
-    // whose call returns at once) while a call of its own is.
-    let subagents = match task.run {
-        Some(_) => last
+    let subagents = match &task.run {
+        Some(run) => last
             .iter()
             .filter_map(|i| match i {
                 Item::Tool {
@@ -165,10 +162,9 @@ pub fn activity(task: &Task, windows: &BTreeMap<String, u64>) -> Activity {
                     id: Some(id),
                     ..
                 } if is_subagent(name) => {
-                    let calls = running(Some(id));
-                    (result.is_none() || !calls.is_empty()).then(|| Subagent {
+                    (result.is_none() || run.background.contains(id)).then(|| Subagent {
                         label: cut(input["description"].as_str().unwrap_or("subagent")),
-                        calls,
+                        calls: running(Some(id)),
                     })
                 }
                 _ => None,
@@ -730,12 +726,12 @@ mod tests {
         assert!(call.label.ends_with('…'));
     }
 
-    /// A fixture's events (`{"ms", "event"}` lines; `limits` skipped).
+    /// A fixture's events (`{"ms", "event"}` lines).
     fn events(text: &str) -> Vec<AgentEvent> {
         text.lines()
-            .filter_map(|l| {
+            .map(|l| {
                 let line: Value = serde_json::from_str(l).unwrap();
-                serde_json::from_value(line["event"].clone()).ok()
+                serde_json::from_value(line["event"].clone()).unwrap()
             })
             .collect()
     }
@@ -927,32 +923,29 @@ mod tests {
         );
     }
 
-    /// A subagent started in the background: its call returns at once, and
-    /// it shows while a call of its own runs.
+    /// A recorded run: a subagent started in the background, whose call
+    /// returns at once, shows until its end, also between its calls and as
+    /// the main agent speaks.
     #[test]
-    fn a_background_subagent_shows_while_its_calls_run() {
-        let call = |name: &str, input, result: Option<&str>, id: &str, parent: Option<&str>| Item::Tool {
-            name: name.into(),
-            input,
-            result: result.map(Into::into),
-            id: Some(id.into()),
-            parent_id: parent.map(Into::into),
-            is_error: None,
-        };
+    fn a_background_subagent_shows_until_it_ends() {
         let mut task = running();
-        let started = Some("Async agent launched");
-        task.transcript.push(call("Agent", json!({"description": "Scan"}), started, "a", None));
-        task.transcript.push(call("Grep", json!({"pattern": "x"}), None, "b", Some("a")));
-        let a = activity(&task, &BTreeMap::new());
-        assert_eq!(a.calls, []);
-        assert_eq!(a.subagents.len(), 1);
-        assert_eq!((a.subagents[0].label.as_str(), a.subagents[0].calls.len()), ("Scan", 1));
-        // Its call answered: gone.
-        let Item::Tool { result, .. } = task.transcript.last_mut().unwrap() else {
-            unreachable!()
-        };
-        *result = Some("hit".into());
-        assert_eq!(activity(&task, &BTreeMap::new()).subagents, []);
+        assert_eq!(
+            replay(&mut task, include_str!("../fixtures/agent/claude-background.jsonl")),
+            [
+                "Thinking",
+                "Working Agents:subagent: Read notes",
+                "Working Agents:subagent: Read notes [Read notes]",
+                "Thinking [Read notes]",
+                "Thinking [Read notes Files:reading n1.txt]",
+                "Thinking [Read notes]",
+                "Thinking [Read notes Files:reading n2.txt]",
+                "Thinking [Read notes]",
+                "Thinking [Read notes Files:reading n3.txt]",
+                "Thinking [Read notes]",
+                "Thinking",
+                "Done",
+            ]
+        );
     }
 
     /// Claude flags a refusal and a failing command alike (`is_error`), so

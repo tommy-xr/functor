@@ -11,15 +11,15 @@ use functor_runtime_common::play_test::{self, Found, Game, Replay, STEPS};
 
 use super::functor_lang_project::{read_project_files, FunctorLangProject};
 use crate::{command_line, quote};
-use crate::output::{emit, Event, Severity};
+use crate::output::{emit, CodedError, Event, Severity};
 
 /// Longer than a failure takes to draw, slow assets included.
 const DRAW_WITHIN: Duration = Duration::from_secs(60);
 
 /// Play `games` games of the selected entry, or the one in the file `replay`;
-/// `Err` (exit 1) on a failure, after printing it, the input that causes it,
-/// how to replay it and, if new, its GIF. `flags` select the project again. With `gif`,
-/// only draw the replay's.
+/// `Err` (exit 1) on a failure, after printing it, the input and faults that
+/// cause it, how to replay it and, if new, its GIF. `flags` select the project
+/// again. With `gif`, only draw the replay's.
 pub fn execute(
     project: &FunctorLangProject,
     working_directory: &str,
@@ -36,10 +36,26 @@ pub fn execute(
         }
         None => None,
     };
-    let sources = read_project_files(&project.entry_path(working_directory)?)?;
-    let game = Game::load(sources, project.entry_role()).map_err(Error::other)?;
-    if let (Some(gif), Some(Replay { game: seed, acts, fingerprint, step, failure, .. })) = (gif, &replay) {
-        let picture = play_test::picture(&game, *seed, acts).map_err(Error::other)?;
+    let entry = project.entry_path(working_directory)?;
+    let sources = read_project_files(&entry)
+        .map_err(|e| CodedError::new(functor_lang::Code::LoadUnreadable, e.to_string()))?;
+    let game = Game::load(sources.clone(), project.entry_role()).map_err(|message| {
+        // It fails with only text; loading the same files again finds the
+        // code and position.
+        let folder = entry.parent().unwrap_or(Path::new(""));
+        let sources = sources.into_iter().map(|(name, src)| (folder.join(name), src)).collect();
+        let bundled = functor_prelude::bundled_modules();
+        let fault = functor_lang::project::load_sources_with_bundled_modules(sources, &bundled)
+            .map_err(CodedError::located)
+            .and_then(|loaded| project.check_contract(&loaded))
+            .err();
+        match fault.as_ref().and_then(CodedError::of) {
+            Some(fault) => fault.reworded(message),
+            None => Error::other(message),
+        }
+    })?;
+    if let (Some(gif), Some(Replay { game: seed, acts, faults, fingerprint, step, failure, .. })) = (gif, &replay) {
+        let picture = play_test::picture(&game, *seed, acts, faults).map_err(Error::other)?;
         // Not the game that failed if its code was edited since, or a data
         // file that changes the failure. (An edited image isn't noticed.)
         let picture = picture
@@ -64,8 +80,8 @@ pub fn execute(
     log::set_max_level(log::LevelFilter::Off);
     let found = match &replay {
         // To the end: an edit may only have put the failure off.
-        Some(Replay { game: seed, acts, .. }) => play_test::play(&game, *seed, acts, STEPS)
-            .map(|failure| Some(Found { game: *seed, failure: failure?, acts: acts.clone() })),
+        Some(Replay { game: seed, acts, faults, .. }) => play_test::play(&game, *seed, acts, faults, STEPS)
+            .map(|failure| Some(Found { game: *seed, failure: failure?, acts: acts.clone(), faults: faults.clone() })),
         None => play_test::search(&game, games).map(|found| {
             let found = found?;
             // Replaying a late failure many times can take a minute.
@@ -89,6 +105,21 @@ pub fn execute(
         acts => acts.iter().map(|act| format!("\n    {act}")).collect(),
     };
     let mut message = format!("at step {}: {}\n  input:{input}", found.failure.step, found.failure.message);
+    let requests = &found.failure.requests;
+    if !requests.is_empty() {
+        message += "\n  faults:";
+        // An edited game may send fewer than its replay has faults for.
+        let sent: Vec<_> = found.faults.iter().filter(|f| f.request as usize <= requests.len()).collect();
+        for fault in &sent {
+            message += &format!("\n    {}", fault.describe(requests));
+        }
+        // A request without one still fails, which may be what matters.
+        match sent.len() {
+            0 => message += "\n    every HTTP request: fails",
+            n if n < requests.len() => message += "\n    every other HTTP request: fails",
+            _ => {}
+        }
+    }
     // A replay draws nothing: it is the quick check of an edit.
     let saved = replay.is_none().then(|| save(&game, &found));
     match &saved {
@@ -101,9 +132,12 @@ pub fn execute(
     }
     emit(Event::Diagnostic {
         severity: Severity::Error,
+        code: functor_lang::Code::PlayFailed,
         file: None,
         line: None,
         col: None,
+        end_line: None,
+        end_col: None,
         message,
         source_line: None,
     });

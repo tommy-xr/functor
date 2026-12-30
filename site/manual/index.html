@@ -82,10 +82,26 @@
 
           <h3>Set up</h3>
           <p>
-            Local development needs Rust (stable), Node 22, and <code>wasm-pack</code>:
+            Install <code>functor</code>, a single program. If it isn't on your <code>PATH</code>
+            yet, the installer prints the line that adds it:
+          </p>
+          <pre class="shell"># macOS, or Linux on x86-64
+curl -fsSL https://raw.githubusercontent.com/tommy-xr/functor/main/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/tommy-xr/functor/main/install.ps1 | iex</pre>
+          <p id="from-source">
+            This manual follows the newest code, so a release may not have everything in it yet.
+            To build that yourself you need Rust (stable), Node 22.18 or later and
+            <code>wasm-pack</code>, and on Linux
+            <a href="https://github.com/tommy-xr/functor/blob/main/DEVELOPMENT.md#prerequisites">a few packages more</a>.
+            Use the program at <code>target/release/functor</code>, or put it on your
+            <code>PATH</code>:
           </p>
           <pre class="shell">git clone https://github.com/tommy-xr/functor && cd functor
-npm run build:cli                    # builds the functor CLI + runtimes</pre>
+rustup target add wasm32-unknown-unknown
+npm ci                               # once
+npm run build:cli                    # builds target/release/functor</pre>
           <p>A Functor Lang project is a directory with two files — a manifest and the game:</p>
           <pre class="shell"># functor.json
 { "language": "functor-lang", "entry": "game.fun" }</pre>
@@ -105,8 +121,9 @@ functor -d . test            # run the inline expect tests, no window</pre>
             <strong>Hot reload preserves the model.</strong> Under <code>develop</code> (and in
             the sandbox), saving an edit swaps the program under the <em>running</em> state: a
             bouncing ball keeps bouncing, mid-arc, with your new gravity. A broken edit keeps the
-            old program running and shows the error. An edited <code>init</code> takes effect on
-            restart, not on reload.
+            old program running and shows the error. A field you add to <code>init</code> appears in
+            the running state; an edited <code>init</code> value takes effect on restart, not on
+            reload.
           </p>
           <p>
             <a href="#projects">Projects and files</a> covers splitting a game across files and
@@ -599,6 +616,11 @@ let draw = (model, tts, alpha) =&gt;
             see the previous frame's — so on the very first frame declared bodies don't exist
             yet. Keep physics reads in <code>draw</code>.
           </p>
+          <p>
+            Editors show a faint <code>!</code> after a call that reads physics, project files or UI
+            slots, even through another function; hover it for the path to the read. It isn't part
+            of the source, and it can miss a read reached through a function the editor can't name.
+          </p>
         </section>
 
         <section id="projects">
@@ -775,6 +797,61 @@ type Wire =
             assigns connection ids, and routes events back into the panes. No browser socket or
             separate server process is involved; the page is the network. &ldquo;My game&rdquo;,
             your own saved game, opens real connections instead.
+          </p>
+
+          <h3 id="reconnecting">Reconnecting</h3>
+          <p>
+            <strong>When one address should stay connected, plain
+            <code>Sub.connect</code> is all you need.</strong> While it stays declared it
+            retries by itself, waiting 250&nbsp;ms after the first failure and doubling to at
+            most 8&nbsp;s, and starts over from 250&nbsp;ms once connected. It never gives up.
+          </p>
+          <p>
+            Pace the attempts yourself when the game picks the address, has to finish a handshake
+            before it counts as connected, or should stop at some point. Dropping the
+            subscription also drops the runtime's wait, so a client that goes back to a menu or a
+            server list on each failure retries at once unless it waits on its own. Write that
+            as a pure state machine: events go in, the next state comes out, and
+            <code>subscriptions</code> declares the connection only while the state calls for
+            one.
+          </p>
+          <pre class="functor-lang checked">type Phase = | Joining | Waiting(until: float) | Joined | GivenUp
+type Retry = { phase: Phase, attempt: float, failures: float, now: float }
+type Event = | Time(now: float) | Failed(attempt: float) | Welcomed(attempt: float) | Dropped
+
+let wait = (r: Retry): Retry =>
+  { r with failures: r.failures + 1.0,
+           phase: Waiting(r.now + Math.min(8.0, 0.25 * Math.pow(2.0, r.failures))) }
+
+let step = (event: Event, r: Retry): Retry =>
+  match event with
+  | Time(now) =>
+      let r = { r with now: now } in
+      (match r.phase with
+       | Waiting(until) =>
+           if now >= until then { r with phase: Joining, attempt: r.attempt + 1.0 } else r
+       | _ => r)
+  | Welcomed(n) =>
+      if r.phase == Joining &amp;&amp; n == r.attempt then { r with phase: Joined, failures: 0.0 }
+      else r
+  | Failed(n) =>
+      if r.phase != Joining || n != r.attempt then r            // a late answer
+      else if r.failures >= 9.0 then { r with phase: GivenUp }  // the tenth in a row
+      else wait(r)
+  | Dropped => if r.phase == Joined then { r with phase: Waiting(r.now + 0.25) } else r
+
+// No network needed: an answer to an earlier attempt changes nothing.
+expect forall (n in Gen.int(1.0, 9.0), age in Gen.int(1.0, 9.0)) =>
+  let r = { phase: Joining, attempt: n, failures: 0.0, now: 0.0 } in
+  step(Failed(n - age), r) == r &amp;&amp; step(Welcomed(n - age), r) == r</pre>
+          <p>
+            <code>tick</code> feeds it <code>Time(tts)</code> and <code>update</code> feeds it the
+            answers. Send the attempt number with each request and have the server repeat it in
+            the reply; without that, a slow reply to attempt 1 looks like the answer to
+            attempt 2.
+            <a href="https://github.com/tommy-xr/functor/tree/main/examples/lobby"><code>examples/lobby</code></a>
+            does this. Its <code>retry.fun</code> adds a timeout, an empty answer that isn't a
+            failure, and a fresh start after giving up; it copies into another game unchanged.
           </p>
 
           <h3>The sandbox is the instrument</h3>
@@ -1090,7 +1167,8 @@ expect forall (scale in [0.5, 1.0, 2.0], x in Gen.float(0.0, 40.0)) =>
             changed, and prints its path (for the first 20 failures of a run). Resuming
             continues; it pauses again only after the invariant has held in between. Saving an
             edit keeps a still-broken model from pausing again; rewinding to before the failure
-            re-arms it.
+            re-arms it. If an edit makes the current model fail, the next step reports it once, as
+            exposed by the edit.
             Check it in tests too, so a broken
             <code>init</code> or step is caught before you play:
           </p>
@@ -1127,9 +1205,8 @@ expect forall (x in Gen.float(-5.0, 5.0),
             During the first step, <code>before</code> is <code>init</code>. The rule must also
             hold when nothing changes, so test it with <code>expect invariant(init, init)</code>.
             A hot reload can change what the next step is compared with: the edited
-            <code>init</code> if no step has run yet, the recomputed model if you had scrubbed
-            back and the edit recomputed the timeline, or the model on screen if the timeline had to restart (it held a function or an
-            engine handle).
+            <code>init</code> if no step has run yet, or the model on screen if the timeline had
+            to restart (it held a function or an engine handle).
           </p>
 
           <h3>Function contracts: <code>requires</code> and <code>ensures</code></h3>
@@ -1192,13 +1269,24 @@ expect withdraw({ balance: 20.0 }, 5.0).balance == 15.0</pre>
           <p>
             A step is 1/60 of a second. It plays 20 games of 30 seconds, the same ones every
             time; <code>--games 200</code> looks harder. Saves stay in memory and HTTP requests
-            fail, so nothing outside the run changes. It draws only every tenth step, so it can miss
-            a brief error in <code>draw</code>, and it doesn't send gamepad, touch or VR input
-            yet, or click on-screen buttons.
+            are never sent, so nothing outside the run changes. It draws only every tenth step, so
+            it can miss a brief error in <code>draw</code>, and it doesn't send gamepad, touch or VR
+            input yet, or click on-screen buttons.
           </p>
           <p>
-            The last line is a command that plays the same input again, and passes once that input no
-            longer fails. Then run <code>test --play</code> again: other input may reach the same
+            Each HTTP request goes wrong at random: it fails, or gets an error status, an empty body
+            or a garbled one, on time or up to ten seconds late, so answers can come out of order. The report lists the faults the failure needs, after the input:
+          </p>
+          <pre>  faults:
+    the 1st HTTP request (GET https://…/level/2): answers 503, 90 steps late
+    every other HTTP request: fails</pre>
+          <p>
+            No request gets a valid answer, so check what the game does with one in an
+            <code>expect</code>.
+          </p>
+          <p>
+            The <code>replay</code> line is a command that plays the same input and faults again, and passes once
+            they no longer cause a failure. Then run <code>test --play</code> again: other input may reach the same
             bug. On a machine with a display, it also writes a GIF of the two seconds before the
             failure and prints its path.
           </p>
@@ -1362,7 +1450,8 @@ get_state { "session": "s3" }</pre>
 }</pre>
           <p>
             This is ordinary JavaScript, not TypeScript. It requires Node.js 20 or newer;
-            <code>FUNCTOR_NODE</code> can name a non-default executable. The
+            <code>FUNCTOR_NODE</code> can name a non-default executable, and
+            <code>node_runtime</code> reports which one runs and its version. The
             <code>unsafe</code> suffix is literal: submitted code can import modules, access files,
             environment variables, and the network, and start processes with the same OS authority
             as <code>functor mcp</code>. It is RCE-equivalent and the child process is

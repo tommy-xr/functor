@@ -522,6 +522,7 @@ fn recursion_through_callbacks_is_a_clean_error() {
             "let down = (n) => Map.fold((a, k, v) => a + down(v + 1.0), 0.0, Map.fromList([(0.0, n)]))",
             one,
         ),
+        ("Map.groupBy", "let down = (n) => Map.size(Map.groupBy((x) => down(x + 1.0), [n]))", one),
         ("a partial", "let down = (k, n) => 1.0 + down(k)(n + 1.0)", two),
         ("over-application", "let down = (n) => (m) => 1.0 + down(n + 1.0, m)", two),
     ] {

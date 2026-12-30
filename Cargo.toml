@@ -18,7 +18,7 @@ members = [
     "tools/functor-lang-wasm",
 ]
 # A bare `cargo build`/`cargo test` at the root skips the desktop app
-# (axum, sysinfo, the git-pinned agent crate); name it with `-p functor-app`.
+# (axum, sysinfo); name it with `-p functor-app`.
 default-members = [
     "cli",
     "functor-prelude",
@@ -75,6 +75,8 @@ opt-level = 3
 
 # `/stream`'s pictures: unoptimized, a debug session sends about one a second.
 [profile.dev.package.jpeg-encoder]
+opt-level = 3
+[profile.dev.package.turbojpeg-sys]
 opt-level = 3
 
 # The device link's cipher (and its handshake): unoptimized, a debug desktop

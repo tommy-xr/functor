@@ -26,7 +26,7 @@ use functor_lang::project::SourceMap;
 use functor_lang::{Session, Value};
 
 use crate::functor_lang_prelude::{
-    audio_scene_of, frame_value, html_node_value, now_ms, take_ui_handlers, view_value,
+    audio_scene_of, frame_value, html_node_value, now_ms, take_ui_handlers, take_webview_handlers, view_value,
     EffectRunner, EffectTree, FunctorHost, NetEventKind, RealEffects, UiHandler,
 };
 use crate::functor_lang_producer::{
@@ -657,9 +657,9 @@ impl FunctorLangEmbeddedGame {
     }
 
     /// Swap in a freshly loaded program, KEEPING THE MODEL — the desktop
-    /// producer's `swap_in`, verbatim. `init` from the new program is
-    /// deliberately unused: state survives the edit, and closures stored in
-    /// the model rebind to the edited code (B5 part 2,
+    /// producer's `swap_in`, verbatim. `init` from the new program only fills
+    /// the fields the model lacks: state survives the edit, and closures
+    /// stored in the model rebind to the edited code (B5 part 2,
     /// `functor_lang::rebind_value`). The physics world is deliberately KEPT
     /// too, like the model: it lives in this process's registry, so bodies
     /// stay where they are across the edit (removing the `physics` hook drops
@@ -687,8 +687,11 @@ impl FunctorLangEmbeddedGame {
             retry_tts_before_reload,
             self.prev_tts,
         );
+        let failing = self.ctx().failing_alone();
         let (model, report) = functor_lang::rebind_value(&self.model, &self.module, &loaded.module);
         self.model = model;
+        // The new code may read fields the edit added.
+        let filled = functor_lang::fill_fields(&mut self.model, &loaded.init);
         for warning in &report.warnings {
             log::warn!("[functor-lang] reload: {warning}");
         }
@@ -785,8 +788,12 @@ impl FunctorLangEmbeddedGame {
         self.options
             .reload(loaded.config, loaded.settings, &mut self.reporter);
         self.reporter.reset();
+        if history_replay.is_none() {
+            self.recorder.fill_history(&loaded.init);
+        }
+        self.ctx().model_filled(filled, history_replay.is_some());
         self.ctx()
-            .invariant_reloaded(branched, delta_dropped, history_replay.is_some());
+            .invariant_reloaded(failing, branched, delta_dropped, history_replay.is_some());
         // The shell may have hidden the draw-error overlay out-of-band during
         // the reload; reset the platform's dedupe shadow so the reloaded
         // program's first draw re-shows it if that program's `draw` still errors.
@@ -916,7 +923,11 @@ impl FunctorLangEmbeddedGame {
         let started = now_ms();
         let compiled = compile(&files, &self.role)?;
         match evaluate(compiled, Some(&self.session), &mut self.costs, self.background)? {
-            Evaluation::Loaded(loaded) => Ok(self.install_reload(files, loaded, started, from)),
+            Evaluation::Loaded(loaded) => {
+                let status = self.install_reload(files, loaded, started, from);
+                log::info!("[functor-lang] {status}");
+                Ok(status)
+            }
             Evaluation::Heavy(compiled, def) => self.begin_reload(compiled, files, &def),
         }
     }
@@ -927,7 +938,9 @@ impl FunctorLangEmbeddedGame {
         let Some(job) = self.loader.start(source, self.recorder.job_reader(), Some(&self.session)) else {
             let started = now_ms();
             let loaded = evaluate_now(compiled, Some(&self.session), &mut self.costs)?;
-            return Ok(self.install_reload(files, loaded, started, ""));
+            let status = self.install_reload(files, loaded, started, "");
+            log::info!("[functor-lang] {status}");
+            return Ok(status);
         };
         let status = format!(
             "reloading {} off the frame thread (it reaches `{def}`, which may be heavy); the running program \
@@ -939,7 +952,7 @@ plays until it lands",
         Ok(status)
     }
 
-    /// Swap in a reloaded program; its status line.
+    /// Swap in a reloaded program; its status line, for the caller to log.
     fn install_reload(&mut self, files: Vec<(String, String)>, loaded: Loaded, started: f64, from: &str) -> String {
         let reused = reused_status(&loaded.reuse, &loaded.sources);
         self.path = files[0].0.clone();
@@ -950,13 +963,13 @@ plays until it lands",
         } else {
             String::new()
         };
+        let filled = self.reporter.errors().filled_status();
         let history = replay_status(history_replay);
         let status = format!(
-            "reloaded {}{from} in {:.2}ms ({reused}model preserved{stored}{history})",
+            "reloaded {}{from} in {:.2}ms ({reused}model preserved{filled}{stored}{history})",
             self.path,
             now_ms() - started
         );
-        log::info!("[functor-lang] {status}");
         status
     }
 
@@ -1539,8 +1552,8 @@ impl GameProducer for FunctorLangEmbeddedGame {
             ) {
                 Ok(value) => match html_node_value(&value) {
                     Some(node) => {
+                        self.webview_handlers = take_webview_handlers(node);
                         self.last_webview = Some(node.clone());
-                        self.webview_handlers = take_ui_handlers();
                     }
                     None => {
                         let _ = take_ui_handlers();
@@ -1582,6 +1595,14 @@ impl GameProducer for FunctorLangEmbeddedGame {
         // On failure this is the last good frame — a bad draw must not blank
         // the screen.
         self.last_frame.clone()
+    }
+
+    fn open_ui_slots(&self) -> Vec<bool> {
+        crate::functor_lang_prelude::open_slots(&self.session, self.names.update, &self.ui_handlers)
+    }
+
+    fn open_webview_slots(&self) -> Vec<bool> {
+        crate::functor_lang_prelude::open_slots(&self.session, self.names.update, &self.webview_handlers)
     }
 
     fn ui(&self) -> View {
@@ -1685,6 +1706,15 @@ impl GameProducer for FunctorLangEmbeddedGame {
             self.reporter.source().project(),
             pointer,
         )
+    }
+
+    fn function_profile(
+        &self,
+        frames: u32,
+        times: Vec<functor_lang::profile::CallTime>,
+    ) -> Result<crate::function_profile::FunctionProfile, String> {
+        let sources = self.reporter.source().project().ok_or("no program is loaded")?;
+        Ok(crate::function_profile::report(&self.module, sources, frames, times))
     }
 
     fn net_drain_commands(&self) -> String {
@@ -1805,6 +1835,125 @@ let draw = (model, tts, alpha) =>
       Vec3.make(0.0, 0.0, 0.0)),
     Scene.cube())
 "#;
+
+    /// `GET /ui`: each enabled control takes the event it names, and each
+    /// disabled one refuses it, however the view was put together.
+    #[test]
+    fn the_controls_listed_are_the_ones_that_work() {
+        use crate::ui::{UiEvent, UiEventKind};
+        use crate::ui_controls::{list, UiQuery, UiTrees};
+        const GAME: &str = r#"
+type Msg = | Add | Buy | Speed(v: float) | Name(s: string) | Page | Note(s: string)
+let init = { adds: 0.0, buys: 0.0, speed: 0.0, name: "", pages: 0.0, note: "" }
+let tick = (m, dt, tts) => m
+let update = (m, msg) =>
+  match msg with
+  | Add => { m with adds: m.adds + 1.0 }
+  | Buy => { m with buys: m.buys + 1.0 }
+  | Speed(v) => { m with speed: v }
+  | Name(s) => { m with name: s }
+  | Page => { m with pages: m.pages + 1.0 }
+  | Note(s) => { m with note: s }
+let ui = (m) =>
+  let add = Ui.button("add", Add) in
+  let buy = Ui.button("buy", Buy) in
+  Ui.column([add, buy, Ui.disabled(true, buy), Ui.slider(0.0, 5.0, m.speed, Speed), Ui.textInput(m.name, Name)])
+let webview = (m) =>
+  Html.div([], [Html.button([Attr.onClick(Page)], [Html.text("page")]), Html.input([Attr.onInput(Note)])])
+let draw = (m, tts) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+        let mut game = embedded(GAME);
+        let time = frame_time(0.0, 0.1);
+        game.tick(time.clone());
+        game.render(time.clone());
+        let controls = list(&UiTrees::of(&game), UiQuery::parse("").unwrap()).controls.items;
+        let enabled: Vec<_> = controls.iter().map(|control| (control.slot, control.enabled)).collect();
+        // `buy` is shown twice, and disabling one disables the slot they share.
+        assert_eq!(enabled, [(0, true), (1, false), (1, false), (2, true), (3, true), (0, true), (1, true)]);
+        for control in controls {
+            let kind = match control.kind {
+                "slider" => UiEventKind::SliderChanged(4.0),
+                "text_input" => UiEventKind::TextChanged("kit".into()),
+                _ => UiEventKind::Clicked,
+            };
+            let event = UiEvent { slot: control.slot, kind };
+            match control.event {
+                "ui_event" => game.ui_event(event),
+                _ => game.webview_event(event),
+            }
+        }
+        game.tick(time);
+        assert_eq!(
+            game.state_json(),
+            serde_json::json!({ "adds": 1.0, "buys": 0.0, "speed": 4.0, "name": "kit", "pages": 1.0, "note": "kit" })
+        );
+
+        let mut deaf = embedded(&GAME.replace("let update =", "let unused ="));
+        deaf.render(frame_time(0.0, 0.1));
+        let controls = list(&UiTrees::of(&deaf), UiQuery::parse("").unwrap()).controls.items;
+        assert!(controls.len() == 7 && controls.iter().all(|control| !control.enabled), "nothing receives them");
+    }
+
+    /// A disabled control in the webview refuses its event, and `GET /ui` says
+    /// so. A slot also shown on an enabled control still works from there.
+    #[test]
+    fn a_disabled_webview_control_refuses_its_event() {
+        use crate::ui::{UiEvent, UiEventKind};
+        use crate::ui_controls::{list, UiQuery, UiTrees};
+        const GAME: &str = r#"
+type Msg = | Hit(name: string) | Typed(text: string)
+let init = { hits: [], locked: true }
+let tick = (m, dt, tts) => m
+let update = (m, msg) =>
+  match msg with
+  | Hit("unlock") => { m with locked: false }
+  | Hit(name) => { m with hits: List.append([name], m.hits) }
+  | Typed(text) => { m with hits: List.append([text], m.hits) }
+let webview = (m) =>
+  let off = if m.locked then [Attr.attr("disabled", "")] else [] in
+  let shared = Attr.onClick(Hit("shared")) in
+  // Its other element is text in a textarea, which nobody can click.
+  let quoted = Attr.onClick(Hit("quoted")) in
+  Html.div([Attr.onClick(Hit("page"))], [
+    Html.button(List.append(off, [Attr.onClick(Hit("buy"))]), [
+      Html.span([Attr.onClick(Hit("inside"))], [Html.text("Buy")])]),
+    Html.input(List.append(off, [Attr.onInput(Typed)])),
+    Html.element("fieldset", off, [
+      Html.element("legend", [], [Html.button([Attr.onClick(Hit("legend"))], [])]),
+      Html.button([Attr.onClick(Hit("fenced"))], []),
+      Html.div([Attr.onClick(Hit("div"))], []),
+      Html.button([shared], [])]),
+    Html.button([shared], []),
+    Html.button(List.append(off, [quoted]), []),
+    Html.element("textarea", [], [Html.span([quoted], [])]),
+    Html.button([Attr.onClick(Hit("unlock"))], [Html.text("unlock")])])
+let draw = (m, tts) =>
+  Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), Scene.cube())
+"#;
+        let mut game = embedded(GAME);
+        let time = frame_time(0.0, 0.1);
+        // Use every control listed, `unlock` last.
+        let mut use_all = |game: &mut FunctorLangEmbeddedGame| {
+            game.render(time.clone());
+            let controls = list(&UiTrees::of(game), UiQuery::parse("").unwrap()).controls.items;
+            for control in &controls {
+                let kind = match control.kind {
+                    "text_input" => UiEventKind::TextChanged("typed".into()),
+                    _ => UiEventKind::Clicked,
+                };
+                game.webview_event(UiEvent { slot: control.slot, kind });
+            }
+            controls.iter().map(|control| control.enabled).collect::<Vec<_>>()
+        };
+        // page, buy, inside, typed, legend, fenced, div, shared twice, quoted, unlock.
+        let enabled = use_all(&mut game);
+        assert_eq!(enabled, [true, false, false, false, true, false, true, false, true, false, true]);
+        // `shared` is one slot: its event arrives for both, by the enabled one.
+        assert_eq!(game.state_json()["hits"], serde_json::json!(["page", "legend", "div", "shared", "shared"]));
+        assert!(use_all(&mut game).iter().all(|enabled| *enabled), "unlocked");
+        assert_eq!(game.state_json()["hits"].as_array().unwrap().len(), 5 + 10);
+    }
 
     /// The headset's `POST /pick`: the model, time and alpha of the last frame
     /// drawn, not `init`'s, and a hand's aim from the sample. The running game
@@ -2337,6 +2486,63 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         assert!(matches!(global(&game, "size"), Value::Number(n) if n == 4.0), "and its readers");
     }
 
+    /// A `Physics.reset` returned on a frame too short to step stays queued
+    /// through a hot reload that rebuilds the body, and through a rewind to
+    /// that frame. Every frame shows the old throw or the whole reset.
+    #[test]
+    fn a_reset_queued_across_a_hot_reload_and_a_rewind_applies_whole() {
+        const GAME: &str = r#"
+let ballTag = Physics.tag("ball")
+let still = Vec3.make(0.0, 0.0, 0.0)
+let tee = {
+  position: { x: 9.0, y: 1.0, z: 0.0 }, forward: { x: 0.0, y: 0.0, z: 1.0 }, up: { x: 0.0, y: 1.0, z: 0.0 }
+}
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if m == 10.0 then (m + 1.0, Physics.reset(ballTag, { pose: tee, velocity: still, angularVelocity: still }))
+  else (m + 1.0, Effect.none())
+let physics = (m) =>
+  Physics.scene(still, [
+    Physics.dynamic(ballTag, Physics.sphere(0.5)) |> Physics.mass(1.0) |> Physics.velocity(Vec3.make(2.0, 0.0, 0.0))])
+let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), still), Scene.cube())
+"#;
+        let files = vec![("game.fun".to_string(), GAME.to_string())];
+        let mut game = FunctorLangEmbeddedGame::create(files, Box::new(NativePlatform)).expect("loads");
+        let mut tts = 0.0;
+        let mut step = |game: &mut FunctorLangEmbeddedGame, dts: f32| {
+            tts += dts;
+            game.tick(frame_time(tts, dts));
+        };
+        // Where the ball is along x, and how fast it moves.
+        let ball = || {
+            physics::with_world(physics::DEFAULT_WORLD, |w| {
+                (w.body_transform("ball").unwrap().0[0], w.body_velocity("ball").unwrap()[0])
+            })
+            .unwrap()
+        };
+        for _ in 0..10 {
+            step(&mut game, physics::FIXED_DT);
+        }
+        let thrown = ball();
+        assert!(thrown.0 < 1.0 && thrown.1 == 2.0, "{thrown:?}");
+        step(&mut game, physics::FIXED_DT * 0.25);
+        let short = game.current_scene_frame().unwrap();
+        assert_eq!(game.physics_rt.pending_commands().len(), 1);
+        assert_eq!(ball(), thrown, "no step yet, so nothing of it shows");
+
+        game.reload_source(&GAME.replace("Physics.mass(1.0)", "Physics.mass(5.0)")).expect("reloads");
+        assert_eq!(ball(), thrown);
+        for _ in 0..5 {
+            step(&mut game, physics::FIXED_DT);
+            assert_eq!(ball(), (9.0, 0.0));
+        }
+
+        game.rewind_scene_to(short).expect("rewinds");
+        assert_eq!(ball(), thrown, "in flight again");
+        step(&mut game, physics::FIXED_DT);
+        assert_eq!(ball(), (9.0, 0.0));
+    }
+
     /// A hot reload keeps the recorded `invariant` failure (the model
     /// survives it, so it is the same failure); a project load drops it.
     #[test]
@@ -2487,6 +2693,663 @@ else Option.None\n"
         }
     }
 
+    /// A failure input causes while scrubbed back settles once, on resume,
+    /// whether or not an edit in between recomputes the history (`update`
+    /// opts out of that), and whether one model breaks the rule or a change.
+    #[test]
+    fn a_reload_keeps_a_failure_injected_while_scrubbed() {
+        let update = "let update = (m, msg) => m\n";
+        for (update, replays) in [("", true), (update, false)] {
+            for (key, rule, sides) in [
+                ("50.0", "(m) => m.n < 10.0", "50 < 10"),
+                ("0.0 - 50.0", "(before, after) => after.n >= before.n", "-50 >= 2"),
+            ] {
+                let source = format!(
+                    "let init = {{ n: 0.0 }}\n\
+                     let input = (m, key, isDown) => {{ n: {key} }}\n\
+                     let tick = (m, dt, tts) => {{ n: m.n + 1.0 }}\n\
+                     let invariant = {rule}\n{update}\
+                     let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                     Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+                );
+                let case = format!("{rule}, replays: {replays}");
+                let mut game = embedded(&source);
+                for i in 1..=4 {
+                    game.tick(frame_time(i as f32 * 0.016, 0.016));
+                }
+                game.seek_scene_to(1).expect("seeks"); // state frame 2
+                game.key_event(crate::Key::Space as i32, true);
+                let status =
+                    game.reload_source(&source.replace("m.n + 1.0", "m.n + 2.0")).expect("reloads");
+                assert_eq!(status.contains("history recomputed"), replays, "{case}: {status}");
+                assert_eq!(game.invariant_failures(), 0, "{case}: observed, not settled");
+                for i in 5..=6 {
+                    game.tick(frame_time(i as f32 * 0.016, 0.016));
+                    assert_eq!(game.invariant_failures(), 1, "{case}: once");
+                }
+                assert_eq!(game.invariant_violation().map(|v| v.frame), Some(3), "{case}");
+                let (_, compared) = game.invariant_condition().expect("the failed condition");
+                assert_eq!(compared.as_deref(), Some(sides), "{case}");
+            }
+        }
+    }
+
+    const FROM_EDIT: &str = "exposed by an edit, not a step";
+
+    /// `{ n }`, up 1 a step and 100 a key press, judged by `rule`. With
+    /// `replays`, an edit made while scrubbed back recomputes the timeline
+    /// (`update` opts out).
+    fn judged(rule: &str, replays: bool) -> String {
+        let update = if replays { "" } else { "let update = (m, msg) => m\n" };
+        format!("{}let invariant = {rule}\n{update}", counting("", "1.0"))
+    }
+
+    /// The live model fails the edited rule: no step will say so, so the next
+    /// one reports it, once, as the edit's.
+    #[test]
+    fn an_edit_the_live_model_fails_is_reported_once() {
+        for replays in [true, false] {
+            for (rule, edited, sides) in [
+                ("(m) => m.n < 9.0", "(m) => m.n < 1.0", Some("2 < 1")),
+                ("(m) => m.n < m.cap", "(m) => m.n < 1.0", Some("2 < 1")), // raised
+                ("(m) => m.n < 9.0", "(m) => m.n < m.cap", None),          // raises now
+                ("(a, b) => b.n >= a.n", "(a, b) => b.n >= a.n && b.n < 1.0", Some("2 < 1")),
+            ] {
+                for scrubbed in [true, false] {
+                    let case = format!("{rule} -> {edited}, {replays}, scrubbed: {scrubbed}");
+                    let mut game = embedded(&judged(rule, replays));
+                    play(&mut game, 1..=if scrubbed { 4 } else { 2 });
+                    if scrubbed {
+                        game.seek_scene_to(1).expect("seeks"); // n = 2
+                    }
+                    let before = game.invariant_failures();
+                    let status = game.reload_source(&judged(edited, replays)).expect("reloads");
+                    assert_eq!(status.contains("recomputed"), scrubbed && replays, "{case}");
+                    let _ = game.render(frame_time(0.064, 0.0));
+                    assert_eq!(game.invariant_failures(), before, "{case}: waits for a step");
+                    for i in 5..=6 {
+                        play(&mut game, i..=i);
+                        assert_eq!(game.invariant_failures(), before + 1, "{case}: step {i}");
+                    }
+                    let failure = game.invariant_violation().expect("settled");
+                    assert_eq!((failure.frame, failure.recorded), (3, true), "{case}");
+                    let compared = game.invariant_condition().and_then(|(_, sides)| sides.as_deref());
+                    assert_eq!(compared, sides, "{case}");
+                    assert!(failure.message.contains(FROM_EDIT), "{case}: {}", failure.message);
+                    assert_eq!(game.failure_details(2).changed, [FROM_EDIT], "{case}");
+                }
+            }
+        }
+    }
+
+    /// Only an edit the model fails by reports: not one that relaxes the rule,
+    /// one undone before a step, or one saved over a failure already reported.
+    #[test]
+    fn an_edit_that_exposes_nothing_new_reports_nothing() {
+        let (loose, tight, tighter) = ("(m) => m.n < 9.0", "(m) => m.n < 2.0", "(m) => m.n < 1.0");
+        let raises = "(m) => m.n < m.cap";
+        for replays in [true, false] {
+            for scrubbed in [true, false] {
+                for (rules, reported) in [
+                    (&[loose, "(m) => m.n < 99.0"][..], 0),
+                    (&[loose, tight, loose], 0),
+                    (&[loose, tight, tighter, tight], 1), // still one report
+                    (&[tight, tighter], 1),               // the step's own
+                    (&[tight, loose], 1),
+                    (&[tight, loose, tight], 1), // an edit undone
+                    (&[tight, raises, tight], 1),
+                    (&[tight, loose, tight, loose, tighter], 1),
+                    (&["(a, b) => b.n > a.n", "(a, b) => b.n > a.n && true"], 0),
+                    (&["(a, b) => b.n >= a.n", "(a, b) => b.n > a.n", "(a, b) => b.n > a.n"], 1),
+                ] {
+                    let case = format!("{rules:?}, replays: {replays}, scrubbed: {scrubbed}");
+                    let mut game = embedded(&judged(rules[0], replays));
+                    play(&mut game, 1..=3);
+                    if scrubbed {
+                        game.seek_scene_to(1).expect("seeks"); // n = 2
+                    }
+                    for rule in &rules[1..] {
+                        game.reload_source(&judged(rule, replays)).expect("reloads");
+                        let _ = game.render(frame_time(0.048, 0.0));
+                    }
+                    play(&mut game, 4..=5);
+                    assert_eq!(game.invariant_failures(), reported, "{case}");
+                }
+            }
+        }
+    }
+
+    /// Input that breaks the model and then an edit that would expose it are
+    /// one failure, the input's; input that repairs what an edit exposed
+    /// leaves nothing to report.
+    #[test]
+    fn an_edit_and_input_report_one_failure() {
+        for replays in [true, false] {
+            let mut game = embedded(&judged("(m) => m.n < 9.0", replays));
+            play(&mut game, 1..=4);
+            game.seek_scene_to(1).expect("seeks");
+            game.key_event(crate::Key::Space as i32, true); // 102
+            game.reload_source(&judged("(m) => m.n < 1.0", replays)).expect("reloads");
+            play(&mut game, 5..=6);
+            assert_eq!(game.invariant_failures(), 1);
+            let failure = game.invariant_violation().expect("settled");
+            assert!(!failure.message.contains(FROM_EDIT), "{}", failure.message);
+
+            let mut game = embedded(&judged("(m) => m.n < 9.0", replays));
+            play(&mut game, 1..=4);
+            game.seek_scene_to(1).expect("seeks");
+            game.reload_source(&judged("(m) => m.n > 99.0", replays)).expect("reloads");
+            game.key_event(crate::Key::Space as i32, true); // 102
+            play(&mut game, 5..=6);
+            assert_eq!(game.invariant_failures(), 0);
+        }
+    }
+
+    /// An edit undone before a step leaves the next failure to report.
+    #[test]
+    fn an_undone_edit_hides_no_later_failure() {
+        for replays in [true, false] {
+            for scrubbed in [true, false] {
+                let case = format!("replays: {replays}, scrubbed: {scrubbed}");
+                let mut game = embedded(&judged("(m) => m.n < 3.0", replays));
+                play(&mut game, 1..=2);
+                if scrubbed {
+                    play(&mut game, 3..=4); // fails at 3
+                    game.seek_scene_to(1).expect("seeks"); // n = 2
+                }
+                let before = game.invariant_failures();
+                for rule in ["(m) => m.n < 1.0", "(m) => m.n < 3.0"] {
+                    game.reload_source(&judged(rule, replays)).expect("reloads");
+                }
+                play(&mut game, 5..=5); // 3
+                assert_eq!(game.invariant_failures(), before + 1, "{case}");
+                let failure = game.invariant_violation().expect("settled");
+                assert!(!failure.message.contains(FROM_EDIT), "{case}: {}", failure.message);
+            }
+        }
+    }
+
+    /// At the newest frame too, input that repairs what an edit exposed and
+    /// then fails by itself is one failure, the input's.
+    #[test]
+    fn input_after_an_edit_reports_its_own_failure() {
+        // Key up takes 1 from n = 3, key down makes it 50.
+        for (rule, edited, keys, sides) in [
+            ("(m) => m.n < 99.0", "(m) => m.n < 2.0", &[false, false, true][..], "50 < 2"),
+            // The change fails, though the model it leaves holds by itself.
+            ("(a, b) => b.n >= a.n", "(a, b) => b.n >= a.n && b.n != 3.0", &[false], "2 >= 3"),
+        ] {
+            let source = |rule: &str| {
+                judged(rule, true).replace("m.n + 100.0", "if isDown then 50.0 else m.n - 1.0")
+            };
+            let mut game = embedded(&source(rule));
+            play(&mut game, 1..=3);
+            game.reload_source(&source(edited)).expect("reloads");
+            for down in keys {
+                game.key_event(crate::Key::Space as i32, *down);
+            }
+            let _ = game.render(frame_time(0.048, 0.0)); // settles input's
+            play(&mut game, 4..=4);
+            assert_eq!(game.invariant_failures(), 1, "{rule}");
+            let failure = game.invariant_violation().expect("settled");
+            assert!(!failure.message.contains(FROM_EDIT), "{}", failure.message);
+            let compared = game.invariant_condition().and_then(|(_, sides)| sides.as_deref());
+            assert_eq!(compared, Some(sides), "{rule}");
+        }
+    }
+
+    /// Whichever frame play resumes from is judged: it reports what the edit
+    /// exposed there, not a failure the old rule had reported. Input made on
+    /// the way, which a seek drops, changes neither.
+    #[test]
+    fn a_seek_after_the_edit_reports_what_it_exposed_there() {
+        for replays in [true, false] {
+            for (seek, reported) in [(0, 0), (1, 1), (2, 1), (3, 0), (4, 0)] {
+                for (away, down) in [(0, false), (4, false), (seek, true)] {
+                    let case = format!("seek {seek}, {away}, {down}, replays: {replays}");
+                    let source = |rule: &str| {
+                        judged(rule, replays).replace("m.n + 100.0", "if isDown then 0.0 else m.n")
+                    };
+                    let mut game = embedded(&source("(m) => m.n < 4.0"));
+                    play(&mut game, 1..=5);
+                    assert_eq!(game.invariant_failures(), 1, "{case}"); // from 4 on
+                    game.seek_scene_to(1).expect("seeks");
+                    game.reload_source(&source("(m) => m.n < 2.0")).expect("reloads");
+                    game.seek_scene_to(away).expect("seeks");
+                    game.key_event(crate::Key::Space as i32, down); // nothing, or n = 0
+                    game.reload_source(&format!("{}//", source("(m) => m.n < 2.0"))).expect("reloads");
+                    game.seek_scene_to(seek).expect("seeks");
+                    let _ = game.render(frame_time(0.08, 0.0));
+                    game.tick(frame_time(0.096, 0.016));
+                    let said = game.invariant_violation().is_some_and(|v| v.message.contains(FROM_EDIT));
+                    assert_eq!(u64::from(said), reported, "{case}");
+                    // From n = 1 the step itself fails, at 2.
+                    let step = u64::from(seek == 0);
+                    assert_eq!(game.invariant_failures(), 1 + reported + step, "{case}");
+                }
+            }
+        }
+    }
+
+    /// A failure already reported isn't the edit's that restores its rule,
+    /// though the model was scrubbed away from, or stepped on while the hook
+    /// raised, in between.
+    #[test]
+    fn a_reported_failure_is_not_a_restored_rules() {
+        let (tight, loose) = ("(m) => m.n < 3.0", "(m) => m.n < 99.0");
+        for replays in [true, false] {
+            let mut game = embedded(&judged(tight, replays));
+            play(&mut game, 1..=6);
+            game.seek_scene_to(4).expect("seeks");
+            game.reload_source(&judged(loose, replays)).expect("reloads");
+            game.seek_scene_to(1).expect("seeks");
+            game.seek_scene_to(4).expect("seeks");
+            game.reload_source(&judged(tight, replays)).expect("reloads");
+            play(&mut game, 7..=8);
+            assert_eq!(game.invariant_failures(), 1, "scrubbed, replays: {replays}");
+
+            let mut game = embedded(&judged(tight, replays));
+            play(&mut game, 1..=6);
+            game.reload_source(&judged("(m) => m.nn < 3.0", replays)).expect("reloads");
+            play(&mut game, 7..=7);
+            game.reload_source(&judged(tight, replays)).expect("reloads");
+            play(&mut game, 8..=9);
+            assert_eq!(game.invariant_failures(), 1, "stepped, replays: {replays}");
+
+            let mut game = embedded(&judged(tight, replays));
+            play(&mut game, 1..=6);
+            game.reload_source(&judged(loose, replays)).expect("reloads");
+            game.rewind_scene_to(4).expect("rewinds");
+            game.reload_source(&judged(tight, replays)).expect("reloads");
+            play(&mut game, 7..=8);
+            assert_eq!(game.invariant_failures(), 1, "rewound, replays: {replays}");
+
+            let mut game = embedded(&judged(loose, replays));
+            play(&mut game, 1..=6);
+            game.reload_source(&judged(tight, replays)).expect("reloads");
+            play(&mut game, 7..=7); // the edit's report, on n = 6
+            game.reload_source(&judged(loose, replays)).expect("reloads");
+            game.rewind_scene_to(5).expect("rewinds");
+            game.reload_source(&judged(tight, replays)).expect("reloads");
+            play(&mut game, 8..=8);
+            assert_eq!(game.invariant_failures(), 1, "exposed, replays: {replays}");
+
+            let mut game = embedded(&judged(tight, replays));
+            play(&mut game, 1..=6);
+            game.reload_source(&counting("", "1.0")).expect("reloads"); // no hook
+            game.reload_source(&judged(tight, replays)).expect("reloads");
+            play(&mut game, 7..=8);
+            assert_eq!(game.invariant_failures(), 1, "deleted, replays: {replays}");
+
+            // Deleted, then restored after a key: none if it changed nothing.
+            for (add, seek, reports) in [("0.0", None, 1), ("0.0", Some(4), 1), ("1.0", None, 2)] {
+                let keyed = |source: String| source.replace("m.n + 100.0", &format!("m.n + {add}"));
+                let mut game = embedded(&keyed(judged(tight, replays)));
+                play(&mut game, 1..=6);
+                let bare = judged(tight, replays).replace("let invariant", "let unused");
+                game.reload_source(&keyed(bare)).expect("reloads");
+                if let Some(frame) = seek {
+                    game.seek_scene_to(frame).expect("seeks");
+                }
+                game.key_event(crate::Key::Space as i32, true);
+                game.reload_source(&keyed(judged(tight, replays))).expect("reloads");
+                play(&mut game, 7..=8);
+                assert_eq!(game.invariant_failures(), reports, "deleted, {seek:?}, key adds {add}");
+            }
+
+            // A key that changes nothing doesn't make it another model.
+            let keyed = |rule: &str| judged(rule, replays).replace("m.n + 100.0", "m.n");
+            let mut game = embedded(&keyed(loose));
+            play(&mut game, 1..=6);
+            game.key_event(crate::Key::Space as i32, true);
+            game.reload_source(&keyed(tight)).expect("reloads");
+            play(&mut game, 7..=7);
+            game.reload_source(&keyed(loose)).expect("reloads");
+            game.rewind_scene_to(5).expect("rewinds");
+            game.reload_source(&keyed(tight)).expect("reloads");
+            play(&mut game, 8..=8);
+            assert_eq!(game.invariant_failures(), 1, "keyed, replays: {replays}");
+        }
+
+        // A `tick` edit that recomputes the reported model, undone.
+        let mut game = embedded(&judged(tight, true));
+        play(&mut game, 1..=6);
+        game.seek_scene_to(4).expect("seeks");
+        let slow = judged(tight, true).replace("m.n + 1.0", "m.n + 0.1");
+        game.reload_source(&slow).expect("reloads");
+        game.reload_source(&judged(tight, true)).expect("reloads");
+        play(&mut game, 7..=8);
+        assert_eq!(game.invariant_failures(), 1, "recomputed");
+
+        // A field the edit adds.
+        let mut game = embedded(&judged(tight, false));
+        play(&mut game, 1..=6);
+        let wider = |rule: &str| judged(rule, false).replace("{ n: 0.0", "{ more: 1.0, n: 0.0");
+        assert_ne!(wider(loose), judged(loose, false));
+        game.reload_source(&wider(loose)).expect("reloads");
+        game.seek_scene_to(4).expect("seeks");
+        game.reload_source(&wider(tight)).expect("reloads");
+        play(&mut game, 7..=8);
+        assert_eq!(game.invariant_failures(), 1, "filled");
+    }
+
+    /// A report is of a model, not of its frame: another model there, before
+    /// input or after a recompute, is still to report.
+    #[test]
+    fn a_report_does_not_cover_another_model_on_its_frame() {
+        let mut game = embedded(&judged("(m) => m.n < 200.0", true));
+        play(&mut game, 1..=2);
+        game.key_event(crate::Key::Space as i32, true); // 102
+        game.reload_source(&judged("(m) => m.n < 100.0", true)).expect("reloads");
+        play(&mut game, 3..=3);
+        assert_eq!(game.invariant_failures(), 1);
+        game.rewind_scene_to(1).expect("rewinds"); // 2
+        game.reload_source(&judged("(m) => m.n < 2.0", true)).expect("reloads");
+        play(&mut game, 4..=4);
+        assert_eq!(game.invariant_failures(), 2, "before input");
+
+        for (scrub, seek) in [(2, 2), (0, 2)] {
+            let tens = |rule: &str| judged(rule, true).replace("m.n + 1.0", "m.n + 10.0");
+            let mut game = embedded(&judged("(m) => m.n < 3.0", true));
+            play(&mut game, 1..=4); // reported at 3
+            game.seek_scene_to(scrub).expect("seeks");
+            game.reload_source(&tens("(m) => m.n < 99.0")).expect("reloads"); // 3 is now 30
+            game.reload_source(&tens("(m) => m.n < 9.0")).expect("reloads");
+            game.seek_scene_to(seek).expect("seeks");
+            play(&mut game, 5..=5);
+            assert_eq!(game.invariant_failures(), 2, "recomputed at {scrub}");
+
+            // The rule and the recompute in one save.
+            let mut game = embedded(&judged("(m) => m.n < 3.0", true));
+            play(&mut game, 1..=4);
+            game.seek_scene_to(2).expect("seeks");
+            game.reload_source(&judged("(m) => m.n < 99.0", true)).expect("reloads");
+            game.reload_source(&tens("(m) => m.n < 9.0")).expect("reloads");
+            play(&mut game, 5..=5);
+            assert_eq!(game.invariant_failures(), 2, "one save");
+
+            // Models that print alike.
+            let at = |rule: &str| {
+                let source = judged(rule, true).replace("n: 0.0", "n: Vec3.make(0.0, 0.0, 0.0)");
+                source.replace("m.n + 1.0", "Vec3.add(m.n, Vec3.make(1.0, 0.0, 0.0))")
+                    .replace("m.n + 100.0", "m.n")
+            };
+            let mut game = embedded(&at("(m) => Vec3.length(m.n) < 3.0"));
+            play(&mut game, 1..=4);
+            game.rewind_scene_to(0).expect("rewinds"); // length 1
+            game.reload_source(&at("(m) => Vec3.length(m.n) < 0.5")).expect("reloads");
+            play(&mut game, 5..=5);
+            assert_eq!(game.invariant_failures(), 2, "Vec3");
+        }
+    }
+
+    /// Saving over a two-model rule that keeps failing by its change alone
+    /// doesn't report it again.
+    #[test]
+    fn a_save_does_not_rearm_a_change_that_keeps_failing() {
+        let source = judged("(a, b) => b.n >= 3.0 && b.n <= a.n", true);
+        let mut game = embedded(&source);
+        play(&mut game, 1..=4);
+        assert_eq!(game.invariant_failures(), 1); // n < 3, then n rises
+        game.reload_source(&format!("{source}//")).expect("reloads");
+        play(&mut game, 5..=6);
+        assert_eq!(game.invariant_failures(), 1);
+    }
+
+    /// Relaxing a rule already reported lets the relaxed one report.
+    #[test]
+    fn a_relaxed_rule_reports_its_own_failure() {
+        let mut game = embedded(&judged("(m) => m.n < 3.0", true));
+        play(&mut game, 1..=3);
+        game.reload_source(&judged("(m) => m.n < 4.0", true)).expect("reloads");
+        play(&mut game, 4..=4);
+        assert_eq!(game.invariant_failures(), 2);
+        let failure = game.invariant_violation().expect("settled");
+        assert!(failure.message.contains("n: 4") && !failure.message.contains(FROM_EDIT));
+
+        // So does relaxing one that failed the frame rewound to, unreported.
+        let mut game = embedded(&judged("(m) => m.n < 99.0", true));
+        play(&mut game, 1..=6);
+        game.reload_source(&judged("(m) => m.n < 3.0", true)).expect("reloads");
+        play(&mut game, 7..=7); // the edit's
+        game.rewind_scene_to(3).expect("rewinds"); // 4
+        game.reload_source(&judged("(m) => m.n < 5.0", true)).expect("reloads");
+        play(&mut game, 8..=8);
+        assert_eq!(game.invariant_failures(), 2, "rewound");
+    }
+
+    /// A save that leaves the rule's verdict alone exposes nothing, on this
+    /// frame or one resumed from later: not after its report, and not for a
+    /// rule that fails a model alone though its steps pass.
+    #[test]
+    fn a_save_that_exposes_nothing_reports_nothing_elsewhere() {
+        for replays in [true, false] {
+            for (rule, edited) in [
+                ("(m) => m.n < 99.0", "(m) => m.n < 3.0"),
+                // Really fails at 5, where `tick` sticks.
+                ("(a, b) => b.n > a.n", "(a, b) => b.n > a.n"),
+                ("(a, b) => b.n < 3.0 || b.n > a.n", "(a, b) => b.n < 3.0 || b.n > a.n"),
+            ] {
+                for seek in [2, 3, 5] {
+                    let source = |rule: &str, step: &str| judged(rule, replays).replace("m.n + 1.0", step);
+                    let sticks = "(if m.n < 5.0 || m.n > 5.5 then m.n + 1.0 else m.n)";
+                    let first = if rule == edited { sticks } else { "m.n + 1.0" };
+                    let mut game = embedded(&source(rule, first));
+                    play(&mut game, 1..=6);
+                    game.reload_source(&source(edited, first)).expect("reloads");
+                    play(&mut game, 7..=7);
+                    assert_eq!(game.invariant_failures(), 1, "{edited}");
+                    game.reload_source(&format!("{}//", source(edited, "m.n + 1.0"))).expect("reloads");
+                    game.seek_scene_to(seek).expect("seeks");
+                    play(&mut game, 8..=8);
+                    assert_eq!(game.invariant_failures(), 1, "{edited}, seek {seek}, {replays}");
+                }
+            }
+        }
+    }
+
+    /// Input repaired a frame that had failed and been reported, an edit then
+    /// fails the repaired model, and a seek drops the input: the frame's own
+    /// failure is still the reported one.
+    #[test]
+    fn a_seek_that_drops_a_repair_reports_nothing_new() {
+        let source = |rule: &str| judged(rule, false).replace("m.n + 100.0", "1.0");
+        let mut game = embedded(&source("(m) => m.n < 2.0"));
+        play(&mut game, 1..=3);
+        game.seek_scene_to(1).expect("seeks"); // n = 2
+        game.key_event(crate::Key::Space as i32, true); // 1
+        game.reload_source(&source("(m) => m.n < 1.0")).expect("reloads");
+        game.seek_scene_to(1).expect("seeks");
+        play(&mut game, 4..=5);
+        assert_eq!(game.invariant_failures(), 1);
+    }
+
+    /// After input made while scrubbed back, the resumed step is compared with
+    /// the frame that input was made on, though edits recomputed the timeline
+    /// since: no false report, and no real one missed.
+    #[test]
+    fn a_resumed_step_is_compared_with_the_frame_input_was_made_on() {
+        for replays in [true, false] {
+            for (rule, edits, compared) in [
+                ("(a, b) => b.n >= a.n", &["200.0"][..], None), // 3 → 203
+                ("(a, b) => b.n >= a.n", &["200.0", "300.0"], None),
+                ("(a, b) => b.n - a.n <= 1.0", &["200.0"], Some("200 <= 1")),
+                ("(a, b) => b.n - a.n <= 1.0", &["200.0", "300.0"], Some("300 <= 1")),
+            ] {
+                let case = format!("{rule}, {edits:?}, replays: {replays}");
+                // The key press itself changes nothing.
+                let source = judged(rule, replays).replace("m.n + 100.0", "m.n");
+                let mut game = embedded(&source);
+                play(&mut game, 1..=6);
+                game.seek_scene_to(2).expect("seeks"); // n = 3
+                game.key_event(crate::Key::Space as i32, true);
+                for step in edits {
+                    // The frame compared with gains the added `cap` too.
+                    let edited = source
+                        .replace("m.n + 1.0", &format!("m.n + {step}"))
+                        .replace("{ n: 0.0", "{ n: 0.0, cap: 0.0")
+                        .replace("b.n", "b.n - a.cap");
+                    let status = game.reload_source(&edited).expect("reloads");
+                    assert_eq!(status.contains("recomputed"), replays, "{case}: {status}");
+                }
+                play(&mut game, 7..=7);
+                assert_eq!(game.invariant_failures(), u64::from(compared.is_some()), "{case}");
+                let failed = game.invariant_condition().and_then(|(_, sides)| sides.as_deref());
+                assert_eq!(failed, compared, "{case}");
+                if compared.is_some() {
+                    // The GIF's caption starts from the same model.
+                    let to = if edits.len() == 1 { 203 } else { 303 };
+                    let changed = game.failure_details(3).changed;
+                    assert_eq!(changed, [format!("n: 3 → {to}")], "{case}");
+                }
+            }
+        }
+    }
+
+    /// With no failure pending, a replay re-checks a model input changed under
+    /// the new rule: passing it re-arms, failing it is one report, the edit's.
+    #[test]
+    fn a_replay_rechecks_a_parked_model_with_no_failure_pending() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => if isDown then { n: 50.0 } else m\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (m) => m.n < 3.0\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        // Frame 3 (n = 3) breaks the first rule and passes the second; frame 2
+        // the other way round. Then a key breaks the model, or changes nothing.
+        for (rule, edited, seek, breaks, reported) in
+            [("n < 3.0", "n < 9.0", 2, true, 1), ("n < 9.0", "n > 9.0", 1, false, 1)]
+        {
+            let source = source.replace("n < 3.0", rule);
+            let mut game = embedded(&source);
+            for i in 1..=4 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+            }
+            game.seek_scene_to(seek).expect("seeks");
+            game.key_event(crate::Key::Space as i32, false); // changes nothing
+            let before = game.invariant_failures();
+            let status = game.reload_source(&source.replace(rule, edited)).expect("reloads");
+            assert!(status.contains("history recomputed"), "a counterfactual replay: {status}");
+            game.key_event(crate::Key::Space as i32, breaks);
+            game.tick(frame_time(0.08, 0.016));
+            assert_eq!(game.invariant_failures() - before, reported, "{rule} -> {edited}");
+        }
+    }
+
+    /// The failure input caused is the one that settles, though more input
+    /// repaired the model and an edit makes the resumed step fail too.
+    #[test]
+    fn a_reload_keeps_a_pending_failure_input_repaired() {
+        let update = "let update = (m, msg) => m\n";
+        for (update, replays) in [("", true), (update, false)] {
+            for (rule, step, edited, failed) in [
+                ("(m) => m.n < 10.0", "m.n + 1.0", "m.n + 20.0", "50 < 10"),
+                ("(m) => m.n < 10.0", "(m) => m.n < 10.0", "(m) => m.n < 1.0", "50 < 10"),
+                ("(a, b) => b.n - a.n < 10.0", "m.n + 1.0", "m.n * 20.0", "48 < 10"),
+            ] {
+                let source = format!(
+                    "let init = {{ n: 0.0 }}\n\
+                     let input = (m, key, isDown) => if isDown then {{ n: 50.0 }} else {{ n: 2.0 }}\n\
+                     let tick = (m, dt, tts) => {{ n: m.n + 1.0 }}\n\
+                     let invariant = {rule}\n{update}\
+                     let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                     Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+                );
+                let case = format!("{rule}, {edited}, replays: {replays}");
+                let mut game = embedded(&source);
+                for i in 1..=4 {
+                    game.tick(frame_time(i as f32 * 0.016, 0.016));
+                }
+                game.seek_scene_to(1).expect("seeks");
+                game.key_event(crate::Key::Space as i32, true);
+                game.key_event(crate::Key::Space as i32, false);
+                let status = game.reload_source(&source.replace(step, edited)).expect("reloads");
+                assert_eq!(status.contains("history recomputed"), replays, "{case}: {status}");
+                game.tick(frame_time(0.08, 0.016));
+                assert_eq!(game.invariant_failures(), 1, "{case}");
+                let (_, compared) = game.invariant_condition().expect("the failed condition");
+                assert_eq!(compared.as_deref(), Some(failed), "{case}");
+            }
+        }
+    }
+
+    /// Input made the hook raise, then broke the model: the reload drops the
+    /// raise, not the broken model's failure.
+    #[test]
+    fn a_reload_keeps_a_broken_model_pending_after_a_raise() {
+        let source = "let init = { n: 0.0 }\n\
+            let input = (m, key, isDown) => \
+              if isDown then { n: 50.0 } else if m.n == 50.0 then { n: 2.0 } else { n: 70.0 }\n\
+            let tick = (m, dt, tts) => { n: m.n + 1.0 }\n\
+            let invariant = (m) => if m.n == 50.0 then m.missing else m.n < 10.0\n\
+            let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+            Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n";
+        let mut game = embedded(source);
+        for i in 1..=4 {
+            game.tick(frame_time(i as f32 * 0.016, 0.016));
+        }
+        game.seek_scene_to(1).expect("seeks");
+        for is_down in [true, false, false] {
+            game.key_event(crate::Key::Space as i32, is_down); // raises, holds, fails
+        }
+        game.reload_source(&format!("{source}// edited\n")).expect("reloads");
+        game.tick(frame_time(0.08, 0.016));
+        assert_eq!(game.invariant_failures(), 1);
+        let failure = game.invariant_violation().expect("settled");
+        assert!(failure.message.contains("n: 70"), "{}", failure.message);
+    }
+
+    /// Which pending failures a replay keeps: a broken model's, even if the
+    /// edit relaxes the rule, but not a raise's, a deleted hook's, or that of
+    /// a model the replay replaced (a paused tick's, which no input logged).
+    #[test]
+    fn a_replay_keeps_only_a_surviving_broken_models_pending_failure() {
+        let rule = "invariant = (m) => m.n < 10.0";
+        let raises = "invariant = (m) => if m.n < 10.0 then true else m.missing";
+        let relaxed = "invariant = (m) => m.n < 100.0";
+        let deleted = "unused = (m) => m.n < 10.0";
+        for (hook, edited, by_input, failures) in [
+            (rule, relaxed, true, 1),
+            (raises, relaxed, true, 0),
+            (rule, deleted, true, 0),
+            (rule, relaxed, false, 0),
+        ] {
+            let source = format!(
+                "let init = {{ n: 0.0 }}\n\
+                 let input = (m, key, isDown) => {{ n: 50.0 }}\n\
+                 let tick = (m, dt, tts) => if dt == 0.0 then {{ n: 50.0 }} else {{ n: m.n + 1.0 }}\n\
+                 let {hook}\n\
+                 let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+                 Vec3.make(0.0, 0.0, 0.0)), Scene.cube())\n"
+            );
+            let case = format!("{hook} -> {edited}, by input: {by_input}");
+            let mut game = embedded(&source);
+            for i in 1..=4 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+            }
+            game.seek_scene_to(1).expect("seeks");
+            if by_input {
+                game.key_event(crate::Key::Space as i32, true);
+            } else {
+                game.tick(frame_time(0.064, 0.0));
+            }
+            assert!(game.reporter.invariant_pending(), "{case}");
+            let status = game.reload_source(&source.replace(hook, edited)).expect("reloads");
+            assert!(status.contains("history recomputed"), "{case}: {status}");
+            assert_eq!(game.invariant_failures(), 0, "{case}: settles on resume");
+            for i in 5..=6 {
+                game.tick(frame_time(i as f32 * 0.016, 0.016));
+                assert_eq!(game.invariant_failures(), failures, "{case}");
+            }
+            if failures > 0 {
+                let (rule, compared) = game.invariant_condition().expect("the failed condition");
+                let failed = (rule.as_str(), compared.as_deref());
+                assert_eq!(failed, ("m.n < 10.0", Some("50 < 10")), "{case}");
+            }
+        }
+    }
+
     /// A counterfactual replay moves the frame shown but keeps a model input
     /// changed while parked on it: no step made that difference, so it must
     /// not hold back the resumed step's failure.
@@ -2515,7 +3378,7 @@ else Option.None\n"
         game.tick(frame_time(0.08, 0.016)); // 3 → 1
         assert_eq!(game.invariant_failures(), 1);
         let (_, compared) = game.invariant_condition().expect("the failed condition");
-        assert_eq!(compared.as_deref(), Some("1 >= 20"));
+        assert_eq!(compared.as_deref(), Some("1 >= 2"));
     }
 
     /// Resuming lets go of a key held in the frame shown but not now. What the
@@ -2601,16 +3464,18 @@ else Option.None\n"
         let _ = game.render(ft); // still renders under the old program
     }
 
-    /// A reload whose code wants a field the kept model lacks fails every
-    /// step: `/state.errors` and the reload's first step say so, and a fix
-    /// clears them.
+    /// `BOOT` with a `scroll` field too, that `tick` sets to `step`.
+    fn scrolling(init: &str, step: &str) -> String {
+        BOOT.replace("{ spin: 0.0 }", &format!("{{ spin: 0.0, scroll: {init} }}"))
+            .replace("{ spin: model.spin + dt }", &format!("{{ spin: model.spin + dt, scroll: {step} }}"))
+    }
+
+    /// A reload whose code wants a field in a shape the kept model's doesn't
+    /// have fails every step: `/state.errors` and the reload's first step say
+    /// so, and a fix clears them.
     #[test]
     fn a_reload_that_outgrows_the_kept_model_reports_its_step_errors() {
-        let mut game = FunctorLangEmbeddedGame::create(
-            vec![("game.fun".to_string(), BOOT.to_string())],
-            Box::new(NativePlatform),
-        )
-        .expect("boot scene loads");
+        let mut game = embedded(&scrolling("0.0", "model.scroll"));
         let step = |game: &mut FunctorLangEmbeddedGame, i: u32| {
             let ft = frame_time(i as f32 * 0.016, 0.016);
             game.tick(ft.clone());
@@ -2622,10 +3487,13 @@ else Option.None\n"
         let errors = || game.step_errors().unwrap().state();
         assert_eq!((errors().count, errors().failing), (0, false));
 
-        let grown = BOOT
-            .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 0.0 }")
-            .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
-        game.reload_source(&grown).expect("the push loads");
+        let status = game
+            .reload_source(&scrolling("{ y: 0.0 }", "{ y: model.scroll.y }"))
+            .expect("the push loads");
+        assert!(
+            status.contains("model preserved; `scroll` is a number, a record in `init`: if the game fails, `POST /reset`"),
+            "{status}"
+        );
         for i in 3..=5 {
             step(&mut game, i);
         }
@@ -2636,13 +3504,12 @@ else Option.None\n"
         let tick = &state.last[0];
         assert_eq!(tick.entry, "tick");
         assert!(tick.at.starts_with("game.fun:4:"), "{tick:?}");
-        assert!(tick.message.contains("scroll"), "{tick:?}");
+        assert_eq!(tick.message, "`.y` on a number, not a record");
         assert_eq!((tick.count, tick.frame), (3, game.state_frame().unwrap()));
         assert_eq!(log.first_step_ok(), Some(false));
         assert_eq!(log.failing_error().map(|e| e.entry.as_str()), Some("tick"));
 
-        let fixed = grown.replace("scroll: model.scroll", "scroll: 0.0");
-        game.reload_source(&fixed).expect("the fix loads");
+        game.reload_source(&scrolling("{ y: 0.0 }", "{ y: 0.0 }")).expect("the fix loads");
         for i in 6..=7 {
             step(&mut game, i);
         }
@@ -2650,6 +3517,197 @@ else Option.None\n"
         assert_eq!((log.state().count, log.state().failing), (0, false));
         assert_eq!(log.first_step_ok(), Some(true));
         assert_eq!(log.failing_error(), None);
+    }
+
+    /// A game whose `init` has `fields` besides `n`; `tick` adds `step`.
+    fn counting(fields: &str, step: &str) -> String {
+        format!(
+            "let init = {{ n: 0.0{fields} }}\n\
+             let input = (m, key, isDown) => {{ m with n: m.n + 100.0 }}\n\
+             let tick = (m, dt, tts) => {{ m with n: m.n + {step} }}\n\
+             let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), \
+             Vec3.make({step}, 0.0, 0.0)), Scene.cube())\n"
+        )
+    }
+
+    /// Step and draw `frames`; the model then, which no error stopped.
+    fn play(game: &mut FunctorLangEmbeddedGame, frames: std::ops::RangeInclusive<u32>) -> String {
+        for i in frames {
+            let ft = frame_time(i as f32 * 0.016, 0.016);
+            game.tick(ft.clone());
+            let _ = game.render(ft);
+        }
+        assert_eq!(game.step_errors().unwrap().state().last, vec![]);
+        game.model.to_string()
+    }
+
+    /// An edit that adds a field and the code reading it, in one save: the
+    /// kept model gains it from the new `init` and plays on. Removing it
+    /// again leaves it there, so adding it back finds the kept value.
+    #[test]
+    fn a_reload_fills_the_fields_the_kept_model_lacks() {
+        let mut game = embedded(&counting(", eye: { y: 1.0 }", "m.eye.y"));
+        assert_eq!(play(&mut game, 1..=2), "{ n: 2, eye: { y: 1 } }");
+
+        let grown = counting(", scale: 2.0, eye: { y: 5.0, x: 10.0 }", "m.eye.x * m.scale");
+        let status = game.reload_source(&grown).expect("reloads");
+        assert!(status.contains("model preserved; filled `scale`, `eye.x` from the new `init`"), "{status}");
+        let filled = Some(vec!["scale".to_string(), "eye.x".to_string()]);
+        assert_eq!(game.step_errors().unwrap().pushed_filled(), filled);
+        assert_eq!(play(&mut game, 3..=3), "{ n: 22, eye: { y: 1, x: 10 }, scale: 2 }");
+        assert_eq!(game.step_errors().unwrap().first_step_ok(), Some(true));
+
+        for (source, model) in [
+            (counting("", "1.0"), "{ n: 23, eye: { y: 1, x: 10 }, scale: 2 }"),
+            (counting(", scale: 3.0", "m.scale"), "{ n: 25, eye: { y: 1, x: 10 }, scale: 2 }"),
+        ] {
+            let status = game.reload_source(&source).expect("reloads");
+            assert!(!status.contains("filled"), "{status}");
+            assert_eq!(game.step_errors().unwrap().pushed_filled(), None);
+            assert_eq!(play(&mut game, 4..=4), model);
+        }
+    }
+
+    /// Frames recorded before the edit lack the field too: they are filled,
+    /// so one draws, and resumes, whether the reload came before the seek or
+    /// after it. Scrubbed, the reload may recompute them from the new `init`
+    /// instead (`update` opts out).
+    #[test]
+    fn a_reload_fills_the_recorded_frames() {
+        let update = "let update = (m, msg) => m\n";
+        for (extra, seek_first, shown, resumed) in [
+            ("", false, "{ n: 2, eye: 10 }", "{ n: 12, eye: 10 }"),
+            (update, false, "{ n: 2, eye: 10 }", "{ n: 12, eye: 10 }"),
+            (update, true, "{ n: 2, eye: 10 }", "{ n: 12, eye: 10 }"),
+            ("", true, "{ n: 20, eye: 10 }", "{ n: 30, eye: 10 }"),
+        ] {
+            let case = format!("{extra:?}, seek first: {seek_first}");
+            let mut game = embedded(&format!("{}{extra}", counting("", "1.0")));
+            play(&mut game, 1..=4);
+            let grown = format!("{}{extra}", counting(", eye: 10.0", "m.eye"));
+            if seek_first {
+                game.seek_scene_to(1).expect("seeks");
+            }
+            let status = game.reload_source(&grown).expect("reloads");
+            assert!(status.contains("filled `eye`"), "{case}: {status}");
+            assert_eq!(status.contains("history recomputed"), seek_first && extra.is_empty(), "{case}: {status}");
+            game.seek_scene_to(0).expect("seeks");
+            game.seek_scene_to(1).expect("seeks");
+            assert_eq!(game.model.to_string(), shown, "{case}");
+            // Played on from there, as the recorded frames and as ghosts.
+            let replayed = game.replay_scene(2).expect("replays");
+            assert_eq!(replayed[0].0, resumed, "{case}");
+            assert_eq!(game.ghost_frames(2, 0.016, 0.032, None).len(), 2, "{case}");
+            assert_eq!(game.history_frames(1, 0.016).len(), 1, "{case}");
+            let _ = game.render(frame_time(0.032, 0.0));
+            assert_eq!(play(&mut game, 5..=5), resumed, "{case}");
+        }
+    }
+
+    /// A recomputed model has the new `init`'s shape, so a field that changed
+    /// shape is no conflict; unless input since the frame keeps the old model.
+    #[test]
+    fn a_recomputing_reload_resolves_a_changed_shape() {
+        for (input, model) in [(false, "{ n: 20, by: { x: 10 } }"), (true, "{ n: 102, by: 1 }")] {
+            let mut game = embedded(&counting(", by: 1.0", "m.by"));
+            play(&mut game, 1..=4);
+            game.seek_scene_to(1).expect("seeks");
+            if input {
+                game.key_event(crate::Key::Space as i32, true);
+            }
+            let status = game.reload_source(&counting(", by: { x: 10.0 }", "m.by.x")).expect("reloads");
+            assert!(status.contains("history recomputed"), "{status}");
+            assert_eq!(status.contains("`by` is a number, a record in `init`"), input, "{status}");
+            assert_eq!(game.model.to_string(), model);
+        }
+    }
+
+    /// An added function runs the new code, and rebinds on later reloads.
+    /// History from before it stays seekable until one, as for any function
+    /// in the model.
+    #[test]
+    fn a_reload_fills_a_function() {
+        let grown = |by: &str| counting(&format!(", grow: (x) => x + {by}"), "m.grow(0.0)");
+        let mut game = embedded(&counting("", "1.0"));
+        play(&mut game, 1..=2);
+        game.reload_source(&grown("10.0")).expect("reloads");
+        assert!(play(&mut game, 3..=3).starts_with("{ n: 12, "));
+        game.seek_scene_to(0).expect("seeks");
+        assert!(play(&mut game, 4..=4).starts_with("{ n: 11, "));
+        let status = game.reload_source(&grown("50.0")).expect("reloads");
+        assert!(status.contains("1 stored closure(s) rebound"), "{status}");
+        // A new history, from the live frame.
+        let (oldest, newest) = game.recorder.scene_frame_range().unwrap();
+        assert_eq!((oldest, game.model.to_string().starts_with("{ n: 11, ")), (newest, true));
+        assert!(play(&mut game, 5..=5).starts_with("{ n: 61, "));
+    }
+
+    /// What fills it is the session's own `init` (a list built in it is the
+    /// same one), with its reused values; and the role's, not the file's.
+    #[test]
+    fn a_reload_fills_from_the_sessions_own_init() {
+        let server = |fields: &str, table: &str| {
+            let table = format!("let table = List.range(1000.0)\nlet size = {table}\n");
+            let role = counting(fields, "1.0").replace("n: 0.0", "n: 7.0");
+            format!("{}{table}module Server {{\n{role}}}\n", counting(", eye: 1.0", "m.eye"))
+        };
+        let mut game = FunctorLangEmbeddedGame::create_for_role(
+            vec![("game.fun".to_string(), server("", "1.0"))],
+            EntryRole::Module("Server".to_string()),
+            Box::new(NativePlatform),
+        )
+        .expect("loads");
+        let list = |value: &Value, name: &str| match value {
+            Value::Record(fields) => match &fields.iter().find(|(field, _)| field == name).unwrap().1 {
+                Value::List(items) => std::rc::Rc::as_ptr(items),
+                other => panic!("{other}"),
+            },
+            Value::List(items) => std::rc::Rc::as_ptr(items),
+            other => panic!("{other}"),
+        };
+        let before = list(&game.session.global("table").unwrap(), "");
+        let status = game
+            .reload_source(&server(", table: table, own: List.range(9.0)", "2.0"))
+            .expect("reloads");
+        assert!(status.contains("filled `table`, `own` from"), "{status}");
+        assert_eq!(list(&game.model, "table"), before);
+        let init = game.session.global("Server.init").unwrap();
+        assert_eq!(list(&game.model, "own"), list(&init, "own"));
+        assert!(play(&mut game, 1..=1).starts_with("{ n: 8, table: "));
+    }
+
+    /// The step after a reload is compared with a frame from before it, which
+    /// has the field too; a failure already reported, or pending, is still
+    /// the same one when the rule now reads the added field.
+    #[test]
+    fn a_filled_field_keeps_the_invariants_state() {
+        let game_of = |fields: &str, rule: &str, extra: &str| {
+            format!("{}let invariant = {rule}\n{extra}", counting(fields, "1.0"))
+        };
+        let mut game = embedded(&game_of("", "(before, after) => true", ""));
+        play(&mut game, 1..=2);
+        game.reload_source(&game_of(", cap: 5.0", "(before, after) => after.cap >= before.cap", ""))
+            .expect("reloads");
+        play(&mut game, 3..=3);
+        assert_eq!(game.invariant_violation(), None);
+
+        let mut game = embedded(&game_of("", "(m) => m.n < 2.0", ""));
+        play(&mut game, 1..=3);
+        assert_eq!(game.invariant_failures(), 1);
+        let failure = game.invariant_violation();
+        game.reload_source(&game_of(", cap: 2.0", "(m) => m.n < m.cap", "")).expect("reloads");
+        play(&mut game, 4..=4);
+        assert_eq!((game.invariant_failures(), game.invariant_violation()), (1, failure));
+
+        for extra in ["", "let update = (m, msg) => m\n"] {
+            let mut game = embedded(&game_of("", "(m) => m.n < 50.0", extra));
+            play(&mut game, 1..=3);
+            game.seek_scene_to(0).expect("seeks");
+            game.key_event(crate::Key::Space as i32, true); // 1 → 101
+            game.reload_source(&game_of(", cap: 50.0", "(m) => m.n < m.cap", extra)).expect("reloads");
+            assert_eq!(play(&mut game, 4..=5), "{ n: 103, cap: 50 }");
+            assert_eq!(game.invariant_failures(), 1, "{extra:?}");
+        }
     }
 
     /// After a seek or rewind the frame shown decides: it fails if its own
@@ -2784,11 +3842,7 @@ let tick =",
     /// and a new history generation that pre-reset frames are not part of.
     #[test]
     fn a_reset_starts_the_running_program_over_from_init() {
-        let mut game = FunctorLangEmbeddedGame::create(
-            vec![("game.fun".to_string(), BOOT.to_string())],
-            Box::new(NativePlatform),
-        )
-        .expect("boot scene loads");
+        let mut game = embedded(&scrolling("0.0", "model.scroll"));
         let step = |game: &mut FunctorLangEmbeddedGame, i: u32| {
             let ft = frame_time(i as f32 * 0.016, 0.016);
             game.tick(ft.clone());
@@ -2797,10 +3851,8 @@ let tick =",
         for i in 1..=3 {
             step(&mut game, i);
         }
-        let grown = BOOT
-            .replace("{ spin: 0.0 }", "{ spin: 0.0, scroll: 2.0 }")
-            .replace("{ spin: model.spin + dt }", "{ spin: model.spin + dt, scroll: model.scroll }");
-        game.reload_source(&grown).expect("the push loads");
+        let reshaped = scrolling("{ y: 2.0 }", "{ y: model.scroll.y }");
+        game.reload_source(&reshaped).expect("the push loads");
         for i in 4..=5 {
             step(&mut game, i);
         }
@@ -2811,21 +3863,21 @@ let tick =",
 
         let status = game.reset().expect("the reset loads");
         assert!(status.contains("model initialized"), "{status}");
-        assert_eq!(game.state_json(), serde_json::json!({ "spin": 0.0, "scroll": 2.0 }));
+        assert_eq!(game.state_json(), serde_json::json!({ "spin": 0.0, "scroll": { "y": 2.0 } }));
         let log = game.step_errors().unwrap();
         assert_eq!((log.state().count, log.failing()), (0, false));
         assert_eq!(log.pushed_first_step_ok(), None, "no push describes a reset");
         assert_ne!(game.scene_timeline_generation(), generation);
         assert_eq!(game.scene_branches().last(), Some(&0), "nothing is shared across a reset");
-        assert_eq!(game.project_sources().unwrap()[0].1, grown, "the code is kept");
+        assert_eq!(game.project_sources().unwrap()[0].1, reshaped, "the code is kept");
 
         step(&mut game, 1);
         assert!(!game.step_errors().unwrap().failing());
         assert!(game.state_frame().unwrap() < before, "frames number from the reset");
         // Rewinding as far as the old numbering went lands in the new history:
-        // every pre-reset model lacked `scroll`.
+        // every pre-reset model's `scroll` was a number.
         crate::protocol::rewind_to_state_frame(&mut game, before).expect("clamped");
-        assert_eq!(game.state_json()["scroll"], 2.0);
+        assert_eq!(game.state_json()["scroll"]["y"], 2.0);
     }
 
     /// An effect-result `update` that fails every step is a step error too,
@@ -4159,8 +5211,13 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         let _mic = microphone::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _ = microphone::drain_commands();
         let (got_tx, got_rx) = std::sync::mpsc::channel();
+        // The server answers only once told to: an answer already in by the
+        // release frame's `host.frame` would go to the game there, leaving
+        // the wait below nothing to see.
+        let (answer_tx, answer_rx) = std::sync::mpsc::channel::<()>();
         let port = crate::net::http_client::tests::serve_once(move |head, body| {
             got_tx.send((head.to_string(), body.to_vec())).unwrap();
+            let _ = answer_rx.recv();
             b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nheard".to_vec()
         });
         let url = format!("http://127.0.0.1:{port}/clip");
@@ -4199,6 +5256,7 @@ let draw = (model, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0
         assert_eq!(u32::from_le_bytes(body[24..28].try_into().unwrap()), microphone::SAMPLE_RATE);
         // The fake source's one second, 16-bit mono.
         assert_eq!(body.len(), 44 + 2 * microphone::SAMPLE_RATE as usize);
+        answer_tx.send(()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let answer = loop {
             host.frame();

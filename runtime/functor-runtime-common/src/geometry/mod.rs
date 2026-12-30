@@ -13,6 +13,7 @@ mod quad;
 mod sphere;
 mod tangents;
 mod triangle_mesh;
+pub mod tube;
 pub use cube::*;
 pub use cylinder::*;
 pub use empty_mesh::*;

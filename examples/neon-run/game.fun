@@ -24,7 +24,7 @@ let ground = (x: float): float =>
   | [r, ..rest] => deck + r.rise * (x - r.at) / r.run
   | _ => deck
 
-// `plan` shows the outline of the ramp Gyro is about to add; `gone` is when it fell in.
+// `plan` shows the outline of the ramp Lop is about to add; `gone` is when it fell in.
 type Model = { t: float, x: float, y: float, vy: float, plan: bool, gone: float }
 let init: Model = { t: 0.0, x: startX, y: deck, vy: 0.0, plan: false, gone: 0.0 }
 

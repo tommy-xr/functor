@@ -6,7 +6,7 @@ use crate::fog::{FogUniforms, FOG_GLSL};
 use crate::light::{lighting_glsl, LightingUniforms};
 use crate::shader_program::ShaderProgram;
 use crate::shader_program::UniformLocation;
-use crate::RenderContext;
+use crate::{PerView, RenderContext};
 
 use super::Material;
 
@@ -107,7 +107,7 @@ struct Uniforms {
     pass: crate::PassUniforms,
 }
 
-static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
+static mut SHADER_PROGRAM: PerView<(ShaderProgram, Uniforms)> = PerView::new();
 
 /// A static model's shader: `draw_opaque` sets the model's uniforms, then
 /// [`StaticMaterial::set_group`] each group's (its texture bound to unit 0).
@@ -123,13 +123,9 @@ impl Material for StaticMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
-            if SHADER_PROGRAM.is_none() {
-                let vertex_shader = Shader::build(
-                    ctx.gl,
-                    ShaderType::Vertex,
-                    VERTEX_SHADER_SOURCE,
-                    ctx.shader_version,
-                );
+            if SHADER_PROGRAM.get(ctx).is_none() {
+                let vertex_shader =
+                    Shader::build(ctx.gl, ShaderType::Vertex, VERTEX_SHADER_SOURCE, ctx.shader_version);
                 let fragment_source =
                     format!("{}\n{}\n{}", FOG_GLSL, lighting_glsl(), FRAGMENT_SHADER_SOURCE);
                 let fragment_shader =
@@ -154,7 +150,7 @@ impl Material for StaticMaterial {
                     output: crate::color_space::OutputEncodeUniform::get(&shader, ctx.gl),
                     pass: Default::default(),
                 };
-                SHADER_PROGRAM = Some((shader, uniforms));
+                SHADER_PROGRAM.set(ctx, (shader, uniforms));
             }
         }
     }
@@ -169,7 +165,7 @@ impl Material for StaticMaterial {
     ) -> bool {
         unsafe {
             #[allow(static_mut_refs)]
-            if let Some((p, uniforms)) = &SHADER_PROGRAM {
+            if let Some((p, uniforms)) = SHADER_PROGRAM.get(ctx) {
                 p.use_program(ctx.gl);
                 if uniforms.pass.begin(ctx) {
                     p.set_uniform_matrix4(ctx.gl, &uniforms.view_loc, view_matrix);
@@ -204,7 +200,7 @@ impl StaticMaterial {
     pub fn set_group(&self, ctx: &RenderContext, use_texture: bool, unlit: bool, emissive: f32) {
         unsafe {
             #[allow(static_mut_refs)]
-            if let Some((p, uniforms)) = &SHADER_PROGRAM {
+            if let Some((p, uniforms)) = SHADER_PROGRAM.get(ctx) {
                 p.set_uniform_1i(ctx.gl, &uniforms.use_texture_loc, use_texture as i32);
                 p.set_uniform_1i(ctx.gl, &uniforms.unlit_loc, unlit as i32);
                 p.set_uniform_1f(ctx.gl, &uniforms.emissive_loc, emissive);

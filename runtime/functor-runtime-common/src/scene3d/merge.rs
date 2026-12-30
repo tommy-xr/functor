@@ -1,13 +1,14 @@
 //! `Model.fromScene`: a scene of primitives as one static model, so an asset
 //! built from many boxes costs a draw per texture instead of one per node.
+//! `Model.rig`: the same with joints that move.
 
-use cgmath::{InnerSpace, Matrix3, Matrix4, SquareMatrix, Vector3};
+use cgmath::{InnerSpace, Matrix3, Matrix4, SquareMatrix, Vector3, Zero};
 
 use super::{instancing::expand_instanced, MaterialDescription, ModelHandle, Scene3D, SceneObject, Shape, TextureDescription};
 use crate::color_space::srgb_to_linear3;
 use crate::geometry::{cube_mesh_data, cylinder_mesh_data, plane_mesh_data, quad_mesh_data, sphere_mesh_data};
 use crate::math::normal_matrix;
-use crate::model::{GroupSource, ModelSource};
+use crate::model::{GroupSource, JointSource, GroupLayer, ModelSource, MAX_JOINTS};
 use crate::render::VertexPositionTexture;
 
 /// What the triangles of one group share.
@@ -16,9 +17,10 @@ struct Surface {
     texture: Option<TextureDescription>,
     unlit: bool,
     emissive: f32,
+    layer: Option<GroupLayer>,
 }
 
-/// The enclosing material, as a static model can draw it.
+/// The enclosing material, as a merged model can draw it.
 #[derive(Clone)]
 struct Paint {
     surface: Surface,
@@ -49,6 +51,33 @@ impl Merged {
         let (_, vertices, triangles) = &mut self.0[at];
         (vertices, triangles)
     }
+
+    /// One model of every group that has triangles.
+    fn into_source(self) -> Result<ModelSource, String> {
+        let mut source = ModelSource::default();
+        for (surface, vertices, triangles) in self.0.into_iter().filter(|(_, _, t)| !t.is_empty()) {
+            let base = source.positions.len() as u32;
+            source.groups.push(GroupSource {
+                first: source.triangles.len() as u32,
+                count: triangles.len() as u32,
+                texture: surface.texture,
+                unlit: surface.unlit,
+                emissive: surface.emissive,
+                layer: surface.layer,
+            });
+            source.triangles.extend(triangles.iter().map(|t| t.map(|i| i + base)));
+            for v in vertices {
+                source.positions.push(v.position);
+                source.normals.push(v.normal);
+                source.uvs.push(v.uv);
+                source.colors.push(v.color);
+            }
+        }
+        if source.triangles.is_empty() {
+            return Err("the scene has nothing to draw".to_string());
+        }
+        Ok(source)
+    }
 }
 
 /// `scene` as one static model in the scene's own space. What a static model
@@ -56,28 +85,64 @@ impl Merged {
 pub fn merge(scene: &Scene3D) -> Result<ModelSource, String> {
     let mut merged = Merged::default();
     walk(scene, &Matrix4::identity(), None, &mut merged)?;
-    let mut source = ModelSource::default();
-    for (surface, vertices, triangles) in merged.0.into_iter().filter(|(_, _, t)| !t.is_empty()) {
-        let base = source.positions.len() as u32;
-        source.groups.push(GroupSource {
-            first: source.triangles.len() as u32,
-            count: triangles.len() as u32,
-            texture: surface.texture,
-            unlit: surface.unlit,
-            emissive: surface.emissive,
-        });
-        source.triangles.extend(triangles.iter().map(|t| t.map(|i| i + base)));
-        for v in vertices {
-            source.positions.push(v.position);
-            source.normals.push(v.normal);
-            source.uvs.push(v.uv);
-            source.colors.push(v.color);
+    if merged.0.iter().any(|(surface, ..)| surface.layer.is_some()) {
+        return Err("Scene.additive, Scene.additiveTexture and Scene.reflection can't be merged: they blend (Model.rig takes them)".to_string());
+    }
+    merged.into_source()
+}
+
+/// One joint of [`rig`]: `scene` is in the joint's own space, whose origin
+/// rests at `at` in its parent's.
+pub struct RigJoint {
+    pub name: String,
+    pub parent: Option<String>,
+    pub at: [f32; 3],
+    pub scene: Scene3D,
+}
+
+/// `joints`' scenes as one skinned model, each following its joint rigidly.
+pub fn rig(joints: &[RigJoint]) -> Result<ModelSource, String> {
+    // Vertices name their joint in a byte.
+    if joints.len() > MAX_JOINTS {
+        return Err(format!("{} joints, but a model has at most {MAX_JOINTS}", joints.len()));
+    }
+    let mut merged = Merged::default();
+    let mut skeleton: Vec<JointSource> = Vec::with_capacity(joints.len());
+    // Where each joint rests in the model, and each group's vertices' joints.
+    let mut rests: Vec<Vector3<f32>> = Vec::with_capacity(joints.len());
+    let mut owners: Vec<Vec<u8>> = Vec::new();
+    for (i, joint) in joints.iter().enumerate() {
+        let of = |e: String| format!("joint {:?}: {e}", joint.name);
+        let parent = match &joint.parent {
+            None => None,
+            Some(name) => Some(
+                skeleton
+                    .iter()
+                    .position(|j| j.name == *name)
+                    .ok_or_else(|| of(format!("no joint named {name:?} comes before it")))?,
+            ),
+        };
+        let rest = Vector3::from(joint.at) + parent.map_or(Vector3::zero(), |p| rests[p]);
+        walk(&joint.scene, &Matrix4::from_translation(rest), None, &mut merged).map_err(of)?;
+        if merged.0.iter().any(|(surface, ..)| surface.emissive > 0.0) {
+            return Err(of("a Model.static group with emissive can't go in a rig".to_string()));
         }
+        owners.resize(merged.0.len(), Vec::new());
+        for (owners, (_, vertices, _)) in owners.iter_mut().zip(&merged.0) {
+            owners.resize(vertices.len(), i as u8);
+        }
+        rests.push(rest);
+        skeleton.push(JointSource {
+            name: joint.name.clone(),
+            parent: parent.map(|p| p as u32),
+            translation: joint.at,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        });
     }
-    if source.triangles.is_empty() {
-        return Err("the scene has nothing to draw".to_string());
-    }
-    Ok(source)
+    let drawn = owners.into_iter().zip(&merged.0).filter(|(_, (_, _, t))| !t.is_empty());
+    let joints: Vec<[u8; 4]> = drawn.flat_map(|(owners, _)| owners).map(|j| [j, 0, 0, 0]).collect();
+    let weights = vec![[1.0, 0.0, 0.0, 0.0]; joints.len()];
+    Ok(ModelSource { joints, weights, skeleton, ..merged.into_source()? })
 }
 
 fn walk(node: &Scene3D, outer: &Matrix4<f32>, paint: Option<&Paint>, out: &mut Merged) -> Result<(), String> {
@@ -91,12 +156,18 @@ fn walk(node: &Scene3D, outer: &Matrix4<f32>, paint: Option<&Paint>, out: &mut M
         }
         // The renderer ignores a material node's own transform.
         SceneObject::Material(material, items) => {
+            if paint.is_some_and(|paint| paint.surface.layer.is_some()) {
+                return Err("a material inside Scene.additive or Scene.reflection can't be merged".to_string());
+            }
             let paint = paint_of(material)?;
             items.iter().try_for_each(|item| walk(item, outer, Some(&paint), out))
         }
         SceneObject::Group(items) => items.iter().try_for_each(|item| walk(item, &world, paint, out)),
         SceneObject::Instanced { template, instances, paints } => {
             walk(&expand_instanced(template, instances, paints.as_ref()), &world, paint, out)
+        }
+        SceneObject::Model(_) if paint.is_some_and(|paint| paint.surface.layer.is_some()) => {
+            Err("a model inside Scene.additive or Scene.reflection can't be merged".to_string())
         }
         SceneObject::Model(description) => match &description.handle {
             ModelHandle::Data(data) if data.is_static() && data.source().lightmap.is_none() => {
@@ -145,7 +216,7 @@ fn paint_of(material: &MaterialDescription) -> Result<Paint, String> {
             return Err("a see-through colour can't be merged: it blends".to_string());
         }
         Ok(Paint {
-            surface: Surface { texture: texture.clone(), unlit, emissive: 0.0 },
+            surface: Surface { texture: texture.clone(), unlit, emissive: 0.0, layer: None },
             color: srgb_to_linear3([color[0], color[1], color[2]]),
             tile,
         })
@@ -164,9 +235,12 @@ fn paint_of(material: &MaterialDescription) -> Result<Paint, String> {
             paint((*color).into(), texture, false, *world_tile)
         }
         MaterialDescription::SpriteTexture { .. } => Err("a sprite can't be merged".to_string()),
-        MaterialDescription::Multiply { .. } | MaterialDescription::Additive { .. } => {
-            Err("Scene.multiply, Scene.additive, Scene.additiveTexture and Scene.reflection can't be merged: they blend".to_string())
+        MaterialDescription::Additive { color, fresnel, texture } => {
+            let mut paint = paint((*color).into(), texture, true, None)?;
+            paint.surface.layer = Some(fresnel.map_or(GroupLayer::Additive, GroupLayer::Reflection));
+            Ok(paint)
         }
+        MaterialDescription::Multiply { .. } => Err("Scene.multiply can't be merged: it blends".to_string()),
     }
 }
 
@@ -238,10 +312,10 @@ fn add(vertices: &[VertexPositionTexture], indices: &[u32], world: &Matrix4<f32>
 fn add_model(source: &ModelSource, world: &Matrix4<f32>, out: &mut Merged) {
     let normals = normal_matrix(world);
     let wound = winding(world);
-    let whole = [GroupSource { first: 0, count: source.triangles.len() as u32, texture: None, unlit: false, emissive: 0.0 }];
+    let whole = [GroupSource { first: 0, count: source.triangles.len() as u32, texture: None, unlit: false, emissive: 0.0, layer: None }];
     let groups = if source.groups.is_empty() { &whole[..] } else { &source.groups };
     for group in groups {
-        let surface = Surface { texture: group.texture.clone(), unlit: group.unlit, emissive: group.emissive };
+        let surface = Surface { texture: group.texture.clone(), unlit: group.unlit, emissive: group.emissive, layer: group.layer };
         let (to, triangles) = out.group(&surface);
         let mut moved = std::collections::HashMap::new();
         for t in &source.triangles[group.first as usize..][..group.count as usize] {
@@ -390,14 +464,86 @@ mod tests {
     fn models_merge_under_their_own_colours() {
         let mesh = MeshData { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], triangles: vec![[0, 1, 2]] };
         let inner = merge(&lit([0.0, 1.0, 0.0], node(SceneObject::Geometry(Shape::Mesh { mesh: std::sync::Arc::new(mesh) })))).unwrap();
-        let model = Scene3D::model(crate::scene3d::ModelDescription {
-            handle: ModelHandle::Data(std::sync::Arc::new(crate::model::ModelData::new(inner.clone()).unwrap())),
+        assert_eq!(merge(&model(inner.clone())).unwrap(), inner);
+    }
+
+    fn model(source: ModelSource) -> Scene3D {
+        Scene3D::model(crate::scene3d::ModelDescription {
+            handle: ModelHandle::Data(std::sync::Arc::new(crate::model::ModelData::new(source).unwrap())),
             overrides: Vec::new(),
             animation: None,
             while_pending: Vec::new(),
             parts: Vec::new(),
-        });
-        assert_eq!(merge(&model).unwrap(), inner);
+        })
+    }
+
+    fn additive(child: Scene3D) -> Scene3D {
+        let additive = MaterialDescription::Additive { color: cgmath::vec4(1.0, 1.0, 1.0, 1.0), fresnel: None, texture: None };
+        node(SceneObject::Material(additive, vec![child]))
+    }
+
+    fn joint(name: &str, parent: Option<&str>, at: [f32; 3], scene: Scene3D) -> RigJoint {
+        RigJoint { name: name.to_string(), parent: parent.map(str::to_string), at, scene }
+    }
+
+    #[test]
+    fn a_rigs_shapes_follow_their_joints() {
+        let glow = |child| node(SceneObject::Material(MaterialDescription::emissive(0.0, 1.0, 1.0, 1.0), vec![child]));
+        // The hand's lit shape comes after the forearm's unlit one, so each
+        // group holds vertices of several joints.
+        let s = rig(&[
+            joint("arm", None, [0.0, 1.0, 0.0], lit([1.0, 0.0, 0.0], cube())),
+            joint("forearm", Some("arm"), [2.0, 0.0, 0.0], glow(cube())),
+            joint("pivot", Some("forearm"), [0.0; 3], group(vec![])),
+            joint("hand", Some("pivot"), [2.0, 0.0, 0.0], group(vec![lit([0.0, 1.0, 0.0], cube()), glow(cube())])),
+        ])
+        .unwrap();
+        assert_eq!(s.groups.iter().map(|g| (g.count, g.unlit)).collect::<Vec<_>>(), [(24, false), (24, true)]);
+        let centre = |positions: &[[f32; 3]], joint: u8| {
+            let mine: Vec<_> = positions.iter().zip(&s.joints).filter(|(_, j)| j[0] == joint).map(|(p, _)| Vector3::from(*p)).collect();
+            mine.iter().sum::<Vector3<f32>>() / mine.len() as f32
+        };
+        let near = |a: Vector3<f32>, b: [f32; 3]| assert!((a - Vector3::from(b)).magnitude() < 1e-4, "{a:?} is not {b:?}");
+        near(centre(&s.positions, 0), [0.0, 1.0, 0.0]);
+        near(centre(&s.positions, 1), [2.0, 1.0, 0.0]);
+        near(centre(&s.positions, 3), [4.0, 1.0, 0.0]);
+        // A quarter turn of the forearm swings the hand up, about the forearm.
+        let model = crate::model::ModelData::new(s.clone()).unwrap();
+        let turned = crate::anim::AnimExpr::Rotate {
+            joint: "forearm".to_string(),
+            euler: [0.0, 0.0, std::f32::consts::FRAC_PI_2],
+            expr: Box::new(crate::anim::AnimExpr::Rest),
+        };
+        let palette = crate::anim::rig_skinning_transforms(model.skeleton(), model.animations(), &turned, &mut |_| panic!("a warning"));
+        let posed = model.skin_positions(&palette);
+        near(centre(&posed, 0), [0.0, 1.0, 0.0]);
+        near(centre(&posed, 1), [2.0, 1.0, 0.0]);
+        near(centre(&posed, 3), [2.0, 3.0, 0.0]);
+        // One mesh per group, of its own vertices.
+        let drawn = model.to_model();
+        assert_eq!(drawn.meshes.iter().map(|m| m.unlit).collect::<Vec<_>>(), [false, true]);
+    }
+
+    #[test]
+    fn a_bad_rig_says_so() {
+        let shape = || lit([1.0; 3], cube());
+        let mut bright = merge(&shape()).unwrap();
+        bright.groups[0].emissive = 1.0;
+        let bright = model(bright);
+        let built = |joints: &[RigJoint]| rig(joints).and_then(crate::model::ModelData::new).map(|_| ()).unwrap_err();
+        for (joints, says) in [
+            (vec![joint("a", Some("b"), [0.0; 3], shape()), joint("b", None, [0.0; 3], shape())], "joint \"a\": no joint named \"b\" comes before it"),
+            (vec![joint("a", None, [0.0; 3], shape()), joint("a", None, [0.0; 3], shape())], "\"a\" repeats"),
+            (vec![joint("a", None, [0.0; 3], node(SceneObject::Opacity(0.5, vec![shape()])))], "joint \"a\": Scene.opacity"),
+            (vec![joint("a", None, [0.0; 3], shape()), joint("b", None, [0.0; 3], bright)], "joint \"b\": a Model.static group with emissive"),
+            (vec![joint("a", None, [0.0; 3], additive(shape()))], "joint \"a\": a material inside Scene.additive"),
+            (vec![joint("a", None, [0.0; 3], group(vec![]))], "nothing to draw"),
+            (vec![], "nothing to draw"),
+            ((0..=MAX_JOINTS).map(|i| joint(&i.to_string(), None, [0.0; 3], shape())).collect(), "at most 200"),
+        ] {
+            let error = built(&joints);
+            assert!(error.contains(says), "{error}");
+        }
     }
 
     #[test]
@@ -419,6 +565,9 @@ mod tests {
             (billboard, "Scene.billboard"),
             (node(SceneObject::CastShadows(false, vec![lit([1.0; 3], cube())])), "Scene.castShadows"),
             (node(SceneObject::Opacity(0.5, vec![cube()])), "Scene.opacity"),
+            (node(SceneObject::Material(MaterialDescription::Multiply { color: cgmath::vec4(1.0, 1.0, 1.0, 1.0), texture: None }, vec![cube()])), "Scene.multiply"),
+            (additive(cube()), "Model.rig takes them"),
+            (additive(model(merge(&lit([1.0; 3], cube())).unwrap())), "a model inside Scene.additive"),
         ] {
             let error = merge(&scene).unwrap_err();
             assert!(error.contains(says), "{error}");

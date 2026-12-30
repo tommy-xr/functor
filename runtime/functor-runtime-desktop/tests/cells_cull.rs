@@ -97,8 +97,8 @@ fn a_doorway_shows_the_far_room_and_a_wall_hides_it(h: &mut Harness) {
 
 fn turning_back_uploads_nothing(h: &mut Harness) {
     // Each room's contents also hold a mesh (its own `Arc`), an instanced
-    // row and a lightmapped static model: each is released after a frame
-    // it isn't used.
+    // row and a lightmapped static model: each is released once unused for
+    // as long as it was in use.
     let extras = (0..3)
         .map(|i| {
             let x = 4.0 * i as f32 + 2.0;
@@ -133,7 +133,8 @@ fn turning_back_uploads_nothing(h: &mut Harness) {
     let before = h.render(&toward, &[0], true);
     let live = gpu_counters().live();
     gpu_counters().take_window();
-    for _ in 0..10 {
+    // More than the few they have been in use for: only marking keeps them.
+    for _ in 0..40 {
         h.render(&away, &[0], true);
         // Rooms 1 and 2: their crates and extras.
         assert_eq!(gpu_counters().frame_cells().hidden, 4);
@@ -512,6 +513,7 @@ fn static_quad(x: f32, z: f32) -> Scene3D {
             texture: Some(pixels(ColorSpace::Srgb, [40, 200, 200])),
             unlit: false,
             emissive: 0.0,
+            layer: None,
         }],
         lightmap: Some(LightmapSource {
             texture: pixels(ColorSpace::Linear, [255, 255, 255]),

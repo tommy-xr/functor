@@ -1,14 +1,16 @@
 //! The agent's character in the running game (the runtime's `POST
 //! /visitor`): it stands where the user pointed for its task, looking as its
-//! activity does, until the change is kept or reverted.
+//! activity does, until the change is kept or reverted. Each subagent at work
+//! has a small one beside it.
 
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
 use crate::activity::Stance;
+use crate::devices::DeviceState;
 use crate::session::{Display, Session, SessionStatus};
-use crate::state::{placement, AppState, Command};
+use crate::state::{headset_game, placement, AppState, Command};
 use crate::tasks::{Item, PointedAt, Task, TaskStatus};
 use crate::transport::SessionCall;
 
@@ -16,6 +18,8 @@ use crate::transport::SessionCall;
 /// more.
 const LINES: usize = 64;
 const LINE: usize = 200;
+/// The subagents that show; the game has no place for more.
+const HELPERS: usize = 3;
 
 /// Where it stands, and its mood as `POST /visitor` names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +29,8 @@ pub struct Visit {
     pub mood: &'static str,
     /// While it works: the task's latest edit, as a diff's changed lines.
     pub diff: String,
+    /// The moods of its subagents at work.
+    pub helpers: Vec<&'static str>,
 }
 
 /// From a `PointedAt`, whose equality is total.
@@ -36,6 +42,8 @@ pub struct Visitor {
     session: u64,
     /// What the game was last told.
     told: Option<Visit>,
+    /// The headset linked again: its game may be a new load that never heard.
+    unsure: bool,
     /// The tasks that ran while it did: an older one's spot may be gone.
     ran: BTreeSet<u64>,
 }
@@ -58,8 +66,16 @@ pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
         return;
     }
     state.visitor.session = *id;
+    // A headset just linked, or whose app restarted: the game is told again once
+    // it is known to be on it.
+    let headset = headset_game(state).and_then(|id| state.devices.list.iter().find(|d| d.id == id));
+    if headset.is_some_and(|d| matches!(d.state, DeviceState::Connected { project: None, .. })) {
+        state.visitor.unsure = true;
+        return;
+    }
     let visit = visit(state);
-    if visit != state.visitor.told {
+    let unsure = std::mem::take(&mut state.visitor.unsure) && state.visitor.told.is_some();
+    if visit != state.visitor.told || unsure {
         commands.push(Command::Call {
             id: *id,
             debug_url: debug_url.clone(),
@@ -71,22 +87,21 @@ pub(crate) fn refresh(state: &mut AppState, commands: &mut Vec<Command>) {
 
 fn visit(state: &AppState) -> Option<Visit> {
     let project = state.active.as_deref()?;
-    // Only a picture drawn on this computer has a visitor.
-    match Display::new(placement(state, project).session_mode(), state.no_gpu)? {
-        Display::Headless => return None,
-        Display::Hidden | Display::Window => {}
+    if Display::new(placement(state, project).session_mode(), state.no_gpu) == Some(Display::Headless) {
+        return None;
     }
     // The task being worked on, else the last active still open.
-    let (task, stance, spot) = state
+    let (task, activity, spot) = state
         .tasks
         .iter()
         .filter(|t| t.project == project && state.visitor.ran.contains(&t.id))
         .filter_map(|t| {
-            let stance = state.activity.get(&t.id)?.stance;
-            (stance != Stance::Done).then_some(())?;
-            Some((t, stance, spot(t)?))
+            let activity = state.activity.get(&t.id)?;
+            (activity.stance != Stance::Done).then_some(())?;
+            Some((t, activity, spot(t)?))
         })
         .max_by_key(|(t, ..)| (t.run.is_some(), t.updated_at, t.id))?;
+    let stance = activity.stance;
     let edit = match stance {
         Stance::Thinking | Stance::Working => latest_edit(task),
         _ => None,
@@ -104,6 +119,10 @@ fn visit(state: &AppState) -> Option<Visit> {
             Stance::Done => return None,
         },
         diff: edit.unwrap_or_default(),
+        // Thinking between calls, or in one.
+        helpers: (activity.subagents.iter().take(HELPERS))
+            .map(|s| if s.calls.is_empty() { "curious" } else { "focused" })
+            .collect(),
     })
 }
 
@@ -156,7 +175,8 @@ fn spot(task: &Task) -> Option<&PointedAt> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::with_session;
+    use crate::layout::Placement;
+    use crate::state::tests::{with_headsets, with_session};
     use crate::tasks::Run;
     use crate::transport::Timeline;
 
@@ -272,6 +292,48 @@ mod tests {
     }
 
     #[test]
+    fn each_subagent_at_work_has_one_beside_it() {
+        let call = |name: &str, id: &str, parent: Option<&str>, result: Option<&str>| Item::Tool {
+            name: name.into(),
+            input: serde_json::json!({"description": "look"}),
+            result: result.map(Into::into),
+            id: Some(id.into()),
+            parent_id: parent.map(Into::into),
+            is_error: None,
+        };
+        let mut s = state(1);
+        add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)])]);
+        told(&mut s);
+        // What the game is told as the calls change; nothing when no helper does.
+        let mut helpers = |calls: Vec<Item>| {
+            s.tasks[0].transcript.truncate(1);
+            s.tasks[0].transcript.extend(calls);
+            s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+            let mut commands = vec![];
+            refresh(&mut s, &mut commands);
+            commands.pop().map(|c| match c {
+                Command::Call { call: SessionCall::Visitor(Some(v)), .. } => v.helpers,
+                other => panic!("{other:?}"),
+            })
+        };
+        let one = call("Agent", "a", None, None);
+        assert_eq!(helpers(vec![one.clone()]).unwrap(), ["curious"]);
+        assert_eq!(helpers(vec![one.clone()]), None);
+        let two = call("Agent", "b", None, None);
+        let reads = call("Read", "c", Some("a"), None);
+        assert_eq!(helpers(vec![one.clone(), reads.clone()]).unwrap(), ["focused"]);
+        assert_eq!(helpers(vec![one.clone()]).unwrap(), ["curious"]);
+        assert_eq!(helpers(vec![one.clone(), two, reads]).unwrap(), ["focused", "curious"]);
+        assert_eq!(helpers(vec![one.clone(); 5]).unwrap().len(), HELPERS);
+        assert_eq!(helpers(vec![call("Agent", "a", None, Some("found it"))]).unwrap(), [""; 0], "it is done");
+        // Stopped with one still out.
+        helpers(vec![one]).unwrap();
+        s.tasks[0].run = None;
+        s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+        assert_eq!(visit(&s).unwrap().helpers, [""; 0]);
+    }
+
+    #[test]
     fn each_edit_tool_reads_as_changed_lines() {
         let j = |s: &str| serde_json::from_str::<Value>(s).unwrap();
         for (name, input, lines) in [
@@ -322,5 +384,40 @@ mod tests {
         add(&mut s, 2, true, TaskStatus::InProgress, vec![says(vec![at(2.0, None)])]);
         s.no_gpu = true;
         assert_eq!(told(&mut s), []);
+        let project = s.active.clone().unwrap();
+        s.layouts.entry(project).or_default().game.placement = Placement::Headset;
+        assert_eq!(told(&mut s), [Some((2.0, "curious"))], "a headset draws its own");
+    }
+
+    /// Its app restarts within one session: the game loaded on it again never
+    /// had the character.
+    #[test]
+    fn a_headset_that_restarted_is_told_again_once_the_game_is_back() {
+        let mut s = with_headsets(state(1), &["q3"], &["q3"]);
+        let session = state(1).session;
+        let project = s.active.clone().unwrap();
+        let game = &mut s.layouts.entry(project).or_default().game;
+        (game.placement, game.headset) = (Placement::Headset, Some("q3".into()));
+        s.tasks.clear();
+        add(&mut s, 1, true, TaskStatus::InProgress, vec![says(vec![at(1.0, None)])]);
+        let runs = |s: &mut AppState, project: Option<&str>| {
+            let d = s.devices.list.iter_mut().find(|d| d.id == "q3").unwrap();
+            let DeviceState::Connected { project: p, .. } = &mut d.state else { panic!() };
+            *p = project.map(String::from);
+            s.session = session.clone();
+            told(s)
+        };
+        assert_eq!(runs(&mut s, None), [], "the game is not on it yet");
+        assert_eq!(runs(&mut s, Some("a")), [Some((1.0, "curious"))]);
+        assert_eq!(runs(&mut s, Some("a")), []);
+        assert_eq!(runs(&mut s, None), [], "it restarted");
+        assert_eq!(runs(&mut s, Some("a")), [Some((1.0, "curious"))]);
+        // Kept while the link came back to a game that ran on.
+        assert_eq!(runs(&mut s, None), []);
+        s.tasks[0].status = TaskStatus::Kept;
+        s.tasks[0].run = None;
+        s.activity = crate::activity::activities(&s.tasks, &Default::default(), None);
+        assert_eq!(runs(&mut s, Some("a")), [None], "it leaves");
+        assert_eq!(runs(&mut s, Some("a")), []);
     }
 }

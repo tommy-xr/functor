@@ -635,6 +635,18 @@ got {b} and {t}"
             Ok(solid(s.0.rounded(r)))
         },
     );
+    reg.fn2(
+        "Solid.simplify",
+        "Solid.simplify(tolerance, solid)",
+        |tolerance: f64, s: FunctorLangSolid| {
+            if tolerance <= 0.0 {
+                return Err(format!(
+                    "Solid.simplify tolerance must be positive, got {tolerance}"
+                ));
+            }
+            Ok(solid(s.0.simplified(tolerance)))
+        },
+    );
     reg.fn1(
         "Solid.group",
         "Solid.group([solid, …]) — at least one solid",

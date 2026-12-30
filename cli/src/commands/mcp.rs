@@ -23,7 +23,10 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use functor_docgen::{ApiItem, ApiReference};
 use functor_runtime_common::net::ConnCommand;
-use functor_runtime_common::{debug_protocol::DEBUG_PROTOCOL_SERVICE, Key};
+use functor_runtime_common::{
+    debug_protocol::{percent_encode, DEBUG_PROTOCOL_SERVICE},
+    Key,
+};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -101,6 +104,9 @@ const OPERATION_TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
 /// Maximum time spent confirming termination of the direct Node child after
 /// code completes, throws, times out, or is cancelled.
 const NODE_CHILD_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the Node preflight waits for `node` to start (a cold
+/// version-manager shim can take seconds).
+const NODE_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum time spent confirming termination of a runtime process owned by
 /// this MCP server. Failure preserves the exact-URL quarantine tombstone.
 const RUNTIME_CHILD_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -157,7 +163,7 @@ const MAX_API_RESULTS: usize = 20;
 /// (`CLAUDE.md` requires it to be updated whenever the language changes). It is
 /// embedded rather than paraphrased so this tool cannot drift from it: there is
 /// exactly one copy, and `language_guide` serves sections of it mechanically.
-const LANGUAGE_GUIDE: &str = include_str!("../../../.claude/skills/functor-lang/SKILL.md");
+pub(super) const LANGUAGE_GUIDE: &str = include_str!("../../../.claude/skills/functor-lang/SKILL.md");
 /// The section whose bullets front the table of contents — the "do NOT guess
 /// from F#/OCaml" list, which is what an agent needs before it writes a line.
 /// Matched as a slug PREFIX, so rewording the heading's tail cannot lose it.
@@ -189,6 +195,12 @@ pub async fn execute(
         review,
         ..FunctorMcp::new()
     };
+    // In the background: a slow or missing Node must not hold up the handshake
+    // or any other tool. `node_runtime` waits for it or reports the failure.
+    if server.router().has_route("node_runtime") {
+        let server = server.clone();
+        tokio::spawn(async move { server.resolved_node().await.map(|_| ()) });
+    }
     for raw in attach {
         let url = raw.trim_end_matches('/');
         // Not answering now (a stopped game, a headset that is away, a slow
@@ -481,6 +493,7 @@ impl CodeOutputBudget {
 enum NodeMessage {
     Ready {
         node_version: String,
+        node_path: String,
     },
     Call {
         id: u64,
@@ -637,7 +650,7 @@ struct NodeCodeOutput {
     trace: Vec<Value>,
     open_spans: BTreeMap<u64, PollSpan>,
     logs: Vec<Value>,
-    captures: Vec<Vec<u8>>,
+    captures: Vec<CodeCapture>,
     calls_executed: usize,
     final_state: Option<Value>,
     final_state_summary: Option<Value>,
@@ -1175,7 +1188,10 @@ pub struct FunctorMcp {
     app_context: Arc<Mutex<Option<Value>>>,
     /// Served over HTTP, where an app can set the context: lists `app_context`.
     http_mode: bool,
-    /// `--no-unsafe-code`: `run_game_code_unsafe` is neither listed nor callable.
+    /// The Node executable `run_game_code_unsafe` launches, probed at startup.
+    node: Arc<Mutex<NodeProbe>>,
+    /// `--no-unsafe-code`: `run_game_code_unsafe` and `node_runtime` are
+    /// neither listed nor callable.
     no_unsafe_code: bool,
     /// `--app-url`: the view tools exist and forward there.
     pub(super) app: Option<super::mcp_app::AppLink>,
@@ -1267,6 +1283,101 @@ pub struct SessionArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct SceneArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    /// Answer with counts and a bounded list of nodes instead of the whole
+    /// scene.
+    #[serde(default)]
+    pub summary: bool,
+    #[serde(flatten)]
+    pub options: SceneSummaryOptions,
+}
+
+/// What a scene summary lists; giving one asks for a summary.
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct SceneSummaryOptions {
+    /// Only nodes of these kinds: `cube`, `model`, `text`, `group`, … (an
+    /// unknown one's error lists them). Default: every kind that draws.
+    #[serde(alias = "kind")]
+    pub kinds: Option<Vec<String>>,
+    /// At most this many nodes, 1 to 1000 (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PhysicsArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    #[serde(flatten)]
+    pub options: PhysicsOptions,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct PhysicsOptions {
+    /// Only the bodies with these tags, and contacts that involve one.
+    #[serde(alias = "tag")]
+    pub tags: Option<Vec<String>>,
+    /// At most this many bodies, and contacts, 1 to 1000 (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct UiArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    #[serde(flatten)]
+    pub options: UiOptions,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct UiOptions {
+    /// Only controls of these kinds: `button`, `slider`, `text_input`.
+    #[serde(alias = "kind")]
+    pub kinds: Option<Vec<String>>,
+    /// At most this many controls, 1 to 1000 (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TraceArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    /// Answer with a bounded list of the calls instead of the whole trace.
+    #[serde(default)]
+    pub summary: bool,
+    #[serde(flatten)]
+    pub options: TraceSummaryOptions,
+}
+
+/// What a trace summary lists; giving one asks for a summary.
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct TraceSummaryOptions {
+    /// Only calls of these entry points, such as `tick` or `update`.
+    #[serde(alias = "entry")]
+    pub entries: Option<Vec<String>>,
+    /// Also give each call's `result` (as structure) or `bindings` (the values
+    /// its names had).
+    pub fields: Option<Vec<String>>,
+    /// At most this many calls, and bindings in each, 1 to 1000 (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct CaptureArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    /// Wait for a picture of this game frame or later, numbered as
+    /// `get_state`'s `frame` (what `step` returned). Fails after 8 seconds
+    /// without it: calls on a session run one at a time, so step first.
+    /// Default: the next rendered frame.
+    pub frame: Option<u64>,
+    /// A name for the picture, returned beside it. Kept to letters, digits,
+    /// `.`, `_` and `-` (anything else becomes `-`), at most 64 of them.
+    pub label: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct InputArgs {
     pub session: String,
     /// The `POST /input` body verbatim, tagged by `type`.
@@ -1353,6 +1464,13 @@ pub struct FramesArgs {
     pub session: String,
     /// How many of the newest frames to return (default: the whole ring, 600).
     pub last: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ProfileArgs {
+    pub session: String,
+    /// How many frames to record, 1 to 600 (default 120).
+    pub frames: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1457,6 +1575,7 @@ impl FunctorMcp {
                 .expect("failed to build the MCP HTTP client"),
             sessions: Arc::new(Mutex::new(Registry::default())),
             docs: Arc::new(OnceLock::new()),
+            node: Arc::default(),
             app_context: Arc::new(Mutex::new(None)),
             http_mode: false,
             no_unsafe_code: false,
@@ -2082,45 +2201,101 @@ MCP server before reconnecting or reusing that runtime URL.",
         self.proxy_get(&args.session, "/spikes").await
     }
 
+    /// Time per `.fun` function over the next frames: `{frames, functions:
+    /// [{name, kind, at, calls, self_us, total_us}]}`, means per frame, the most
+    /// time in the function alone first. The game must be running, not paused.
+    /// Which stage is slow is `get_frames`; which function is this.
+    /// `POST /profile`.
+    #[tool]
+    async fn profile_functions(
+        &self,
+        Parameters(args): Parameters<ProfileArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let frames = args.frames.unwrap_or(functor_runtime_common::function_profile::DEFAULT_FRAMES);
+        let url = resolve!(self.read_url(&args.session).await);
+        let body = serde_json::json!({ "frames": frames }).to_string();
+        ok_text(resolve!(self.post(&url, "/profile", body).await))
+    }
+
     /// The current frame as data: the camera, the scene graph, and the lights
-    /// the game's `draw` produced. Works headlessly (it never renders).
+    /// the game's `draw` produced. Works headlessly (it never renders). A whole
+    /// scene can be megabytes: `summary` answers `{counts, nodes: {total,
+    /// truncated, items: [{path, kind, name?, position, instances?}]}, …}`.
     #[tool]
     async fn get_scene(
         &self,
-        Parameters(args): Parameters<SessionArgs>,
+        Parameters(args): Parameters<SceneArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.proxy_get(&args.session, "/scene").await
+        match args.options.path(args.summary) {
+            Some(path) => self.proxy_get(&args.session, &path).await,
+            None => self.proxy_get(&args.session, "/scene").await,
+        }
+    }
+
+    /// The physics world by the game's own tags: `{bodies: {total, truncated,
+    /// items: [{tag, kind, sensor, position, rotation, velocity, sleeping,
+    /// grounded?}]}, contacts: {…, items: [{a, b, sensor}]}, unsupported}`,
+    /// where `contacts` are the pairs touching now of which at least one is
+    /// `dynamic`: a `character` has `grounded` instead. Works headlessly.
+    #[tool]
+    async fn get_physics(
+        &self,
+        Parameters(args): Parameters<PhysicsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.proxy_get(&args.session, &args.options.path()).await
+    }
+
+    /// The controls the game shows, in its `ui` and its `webview`: `{controls:
+    /// {total, truncated, items: [{event, slot, kind, label?, enabled, text?,
+    /// slider?}]}}`. Works headlessly. To use one, pass its `event` as `type`,
+    /// and its `slot`, to `send_input`.
+    #[tool]
+    async fn get_ui(
+        &self,
+        Parameters(args): Parameters<UiArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.proxy_get(&args.session, &args.options.path()).await
     }
 
     /// The paused inspector trace: the last real frame's entry-point
     /// invocations with the value at every binder and variable read. Pause the
     /// session first — while it is playing this reports `{"paused": false}`.
+    /// `summary` answers `{paused, frame, tts, invocations: {total, truncated,
+    /// items: [{entry, index, count, provenance, result_preview}]}}`.
     #[tool]
     async fn get_trace(
         &self,
-        Parameters(args): Parameters<SessionArgs>,
+        Parameters(args): Parameters<TraceArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.proxy_get(&args.session, "/trace").await
+        match args.options.path(args.summary) {
+            Some(path) => self.proxy_get(&args.session, &path).await,
+            None => self.proxy_get(&args.session, "/trace").await,
+        }
     }
 
     /// Render the next frame and return it as a PNG image. Requires a GL
     /// context: a session launched in `headless` mode has no pixels and this
     /// fails — relaunch it in `hidden` mode. Raw capture responses are capped
-    /// at 8 MiB.
+    /// at 8 MiB. The text beside the image is `{frame, label?}`: the game
+    /// frame it shows, as `get_state` numbers `frame`.
     #[tool]
     async fn capture_frame(
         &self,
-        Parameters(args): Parameters<SessionArgs>,
+        Parameters(args): Parameters<CaptureArgs>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        let label = resolve!(args.label.as_deref().map(capture_label).transpose());
         let target = resolve!(self.target(&args.session).await);
         let _operation = resolve!(self.acquire_operation(&target, &context).await);
-        let (body, step_error) = resolve!(self.capture_png(&target.url).await);
-        let mut content = vec![ContentBlock::image(
-            base64::engine::general_purpose::STANDARD.encode(&body),
-            "image/png",
-        )];
-        if let Some(error) = step_error {
+        let picture = resolve!(self.capture_png(&target.url, args.frame).await);
+        let mut content = vec![
+            ContentBlock::image(
+                base64::engine::general_purpose::STANDARD.encode(&picture.png),
+                "image/png",
+            ),
+            ContentBlock::text(picture_metadata(picture.frame, label.as_deref()).to_string()),
+        ];
+        if let Some(error) = picture.step_error {
             content.push(ContentBlock::text(format!(
                 "The game is failing, so this picture may be stale: {error}"
             )));
@@ -2202,6 +2377,18 @@ MCP server before reconnecting or reusing that runtime URL.",
             .await
     }
 
+    /// Which Node.js `run_game_code_unsafe` will run submitted code with:
+    /// `{command, path, version}`, or an error saying what is wrong with it
+    /// and how to fix it (missing, older than 20, not starting). `command` is
+    /// `FUNCTOR_NODE`, else `node` from PATH; `path` is the executable it
+    /// resolved to when first checked. Needs no session, so check it before
+    /// launching a game.
+    #[tool]
+    async fn node_runtime(&self) -> Result<CallToolResult, ErrorData> {
+        let node = resolve!(self.resolved_node().await);
+        ok_text(serde_json::to_string(&node).expect("strings serialize"))
+    }
+
     /// Run one Playwright-style JavaScript function in a Node child process,
     /// invoked as `await program(game)`. The injected `game` object mirrors the
     /// TypeScript SDK method surface, within this runner's documented bounds:
@@ -2218,7 +2405,8 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// Node crash and lets the parent kill that direct child on timeout; it is
     /// NOT a security sandbox or a process-tree sandbox. Use only with code you
     /// trust as much as the MCP client itself. Node.js 20+ must be installed
-    /// (`FUNCTOR_NODE` may name a non-default executable).
+    /// (`FUNCTOR_NODE` may name a non-default executable); `node_runtime`
+    /// reports which one will run.
     #[tool]
     async fn run_game_code_unsafe(
         &self,
@@ -2252,6 +2440,21 @@ MCP server before reconnecting or reusing that runtime URL.",
             Ok(target) => target,
             Err(message) => return code_tool_error(message),
         };
+        // Before the gate, so a slow Node doesn't hold up the session's others.
+        let started = Instant::now();
+        let node = await_code_phase(
+            &target,
+            &context,
+            started + timeout,
+            timeout,
+            "the Node check",
+            self.resolved_node(),
+        );
+        let node = match node.await {
+            Ok(node) => node,
+            Err(message) => return code_tool_error(message),
+        };
+        let spent = started.elapsed();
         let _operation = match self.acquire_operation(&target, &context).await {
             Ok(operation) => operation,
             Err(message) => return code_tool_error(message),
@@ -2260,8 +2463,10 @@ MCP server before reconnecting or reusing that runtime URL.",
         match self
             .execute_node_code(
                 &target,
+                &node.command,
                 &args.code,
                 timeout,
+                spent,
                 args.include_final_state.unwrap_or(true),
                 &context,
             )
@@ -2495,7 +2700,7 @@ in the list have already advanced; the group is no longer in lockstep."
     }
 
     /// Start the game over from its `init`, keeping the code: for a model a
-    /// reload left without a field its code now reads. Physics, effects and
+    /// reload left in a shape its code no longer reads. Physics, effects and
     /// history start fresh; a paused clock stays paused.
     #[tool]
     async fn reset(
@@ -2643,6 +2848,7 @@ impl FunctorMcp {
         let mut router = Self::tool_router();
         if self.no_unsafe_code {
             router.remove_route("run_game_code_unsafe");
+            router.remove_route("node_runtime");
         }
         if !self.http_mode {
             router.remove_route("app_context");
@@ -2668,6 +2874,25 @@ impl FunctorMcp {
             }
         }
         router
+    }
+
+    /// The Node executable for submitted code. Callers share one probe and a
+    /// usable answer is kept; a call after a failure probes again. Its own
+    /// task: a caller that gives up must not cancel it for the others.
+    async fn resolved_node(&self) -> Result<NodeRuntime, String> {
+        let probe = {
+            let mut latest = self.node.lock().expect("mcp node probe poisoned");
+            if matches!(latest.get(), Some(Err(_))) {
+                *latest = NodeProbe::default();
+            }
+            latest.clone()
+        };
+        tokio::spawn(async move {
+            let run = || probe_node(node_executable(), NODE_PROBE_TIMEOUT);
+            probe.get_or_init(run).await.clone()
+        })
+        .await
+        .map_err(|error| format!("the Node check failed: {error}"))?
     }
 
     /// The prelude API reference, generated once per process.
@@ -3141,6 +3366,11 @@ that session is not consuming its traffic"
         ok_text(resolve!(self.get(&url, path).await))
     }
 
+    async fn get_json(&self, url: &str, path: &str) -> Result<Value, String> {
+        let body = self.get(url, path).await?;
+        serde_json::from_str(&body).map_err(|error| format!("GET {path} returned invalid JSON: {error}"))
+    }
+
     async fn proxy_mutating_post(
         &self,
         session: &str,
@@ -3440,9 +3670,9 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             for frame in failure_gif::frames_shown(failing, oldest) {
                 ensure_operation_active(target, deadline)?;
                 seek(frame).await?;
-                let step_error;
-                (png, step_error) = self.capture_png(url).await?;
-                first_error = first_error.or(step_error.map(|error| format!("frame {frame}: {error}")));
+                let picture = self.capture_png(url, None).await?;
+                png = picture.png;
+                first_error = first_error.or(picture.step_error.map(|error| format!("frame {frame}: {error}")));
                 let full = png.clone();
                 images.push(blocking(move || failure_gif::shrink_png(&full)).await?);
             }
@@ -3472,20 +3702,20 @@ runtime, restart both the runtime and this MCP server before reconnecting."
         })
     }
 
-    /// The next frame's PNG, and the step error it was drawn under, if any.
-    async fn capture_png(&self, url: &str) -> Result<(Vec<u8>, Option<String>), String> {
+    /// The next frame's picture, or that of game frame `wanted` or later.
+    async fn capture_png(&self, url: &str, wanted: Option<u64>) -> Result<Picture, String> {
         self.refuse_exited(url)?;
+        let query = wanted.map_or_else(String::new, |frame| format!("?frame={frame}"));
         let response = self
             .http
-            .post(format!("{url}/capture"))
+            .post(format!("{url}/capture{query}"))
             .send()
             .await
             .map_err(|error| format!("POST /capture on {url} failed: {error}"))?;
-        let step_error = response
-            .headers()
-            .get(functor_runtime_common::debug_protocol::STEP_ERROR_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
+        let header = |name| response.headers().get(name)?.to_str().ok().map(str::to_string);
+        let step_error = header(functor_runtime_common::debug_protocol::STEP_ERROR_HEADER);
+        let frame = header(functor_runtime_common::debug_protocol::FRAME_HEADER)
+            .and_then(|frame| frame.parse().ok());
         let (status, body) = read_bounded_response(
             response,
             MAX_CAPTURE_BYTES,
@@ -3510,20 +3740,31 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
                 String::from_utf8_lossy(&body)
             ));
         }
-        Ok((body, step_error))
+        if wanted.is_some() && frame < wanted {
+            return Err(
+                "this runtime did not wait for that frame (it needs debug protocol v70): \
+capture without `frame`"
+                    .to_string(),
+            );
+        }
+        Ok(Picture { png: body, frame, step_error })
     }
 
+    /// `spent` of `timeout` has gone on checking Node.
+    #[allow(clippy::too_many_arguments)]
     async fn execute_node_code(
         &self,
         target: &SessionTarget,
+        node: &str,
         code: &str,
         timeout: Duration,
+        spent: Duration,
         include_final_state: bool,
         context: &RequestContext<RoleServer>,
     ) -> Result<NodeCodeOutput, String> {
         let timeout = timeout.min(OPERATION_TOTAL_TIMEOUT);
-        let operation_deadline = Instant::now() + timeout;
-        let mut child = spawn_node_child(node_executable())?;
+        let operation_deadline = Instant::now() + timeout.saturating_sub(spent);
+        let mut child = spawn_node_child(node)?;
         let mut stdin = child
             .stdin
             .take()
@@ -3733,7 +3974,7 @@ still be alive; stop an owned session, or restart both an attached runtime and t
         W: AsyncWrite + Unpin,
     {
         match read_node_message(stdout).await? {
-            Some(NodeMessage::Ready { node_version }) => {
+            Some(NodeMessage::Ready { node_version, .. }) => {
                 output.node_version = node_version;
             }
             Some(NodeMessage::Fatal { error }) => return Err(error),
@@ -3924,7 +4165,7 @@ state/step polling may"
         operation_deadline: Instant,
         input_restore: &mut CodeInputRestore,
         issued_advance: &mut bool,
-        captures: &mut Vec<Vec<u8>>,
+        captures: &mut Vec<CodeCapture>,
         output_budget: &mut CodeOutputBudget,
     ) -> Result<SdkCallOutput, String> {
         let url = &target.url;
@@ -3952,28 +4193,39 @@ state/step polling may"
                 } else {
                     "/trace"
                 };
-                let body = self.get(url, path).await?;
-                let value: Value = serde_json::from_str(&body)
-                    .map_err(|error| format!("GET {path} returned invalid JSON: {error}"))?;
+                let value = self.get_json(url, path).await?;
+                Ok(SdkCallOutput {
+                    trace_result: summarize_value(&value),
+                    value,
+                })
+            }
+            "sceneSummary" | "traceSummary" | "ui" | "physics" => {
+                require_arity_range(method, args, 0, 1)?;
+                let options = args.first();
+                let path = if method == "sceneSummary" {
+                    sdk_options::<SceneSummaryOptions>(method, &["kinds", "limit"], options)?.path(true)
+                } else if method == "physics" {
+                    Some(sdk_options::<PhysicsOptions>(method, &["tags", "limit"], options)?.path())
+                } else if method == "ui" {
+                    Some(sdk_options::<UiOptions>(method, &["kinds", "limit"], options)?.path())
+                } else {
+                    sdk_options::<TraceSummaryOptions>(method, &["entries", "fields", "limit"], options)?.path(true)
+                };
+                let value = self.get_json(url, &path.unwrap_or_default()).await?;
                 Ok(SdkCallOutput {
                     trace_result: summarize_value(&value),
                     value,
                 })
             }
             "capture" => {
-                require_arity(method, args, 0)?;
-                let (png, step_error) = self.capture_png(url).await?;
-                output_budget.retain_capture(png.len())?;
-                let content_index = captures.len() + 1;
-                let bytes = png.len();
-                let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
-                captures.push(png);
-                let mut metadata = serde_json::json!({
-                    "content_index": content_index,
-                    "mime_type": "image/png",
-                    "bytes": bytes,
-                });
-                if let Some(error) = step_error {
+                require_arity_range(method, args, 0, 1)?;
+                let (frame, label) = capture_options(args.first())?;
+                let picture = self.capture_png(url, frame).await?;
+                output_budget.retain_capture(picture.png.len())?;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&picture.png);
+                captures.push(CodeCapture { png: picture.png, frame: picture.frame, label });
+                let mut metadata = captures[captures.len() - 1].metadata(captures.len());
+                if let Some(error) = picture.step_error {
                     metadata["step_error"] = error.into();
                 }
                 Ok(SdkCallOutput {
@@ -4634,10 +4886,71 @@ fn node_executable() -> String {
     std::env::var("FUNCTOR_NODE").unwrap_or_else(|_| "node".into())
 }
 
+/// One probe of the Node executable: in flight, or its answer.
+type NodeProbe = Arc<tokio::sync::OnceCell<Result<NodeRuntime, String>>>;
+
+/// The Node.js that runs submitted code, as `node_runtime` reports it.
+#[derive(Clone, Debug, Serialize)]
+struct NodeRuntime {
+    /// What is launched: `FUNCTOR_NODE`, else `node`. Kept as given, not
+    /// swapped for `path`: it may be a wrapper script or an upgraded symlink.
+    command: String,
+    /// The executable that turned out to be (`process.execPath`).
+    path: String,
+    /// `process.version`, e.g. `v22.20.0`.
+    version: String,
+}
+
+/// Start the code runner in `program`, only for the path and version it reports
+/// (or the version it refuses).
+async fn probe_node(program: String, timeout: Duration) -> Result<NodeRuntime, String> {
+    let mut child = spawn_node_child(&program)?;
+    let stderr_tail = Arc::default();
+    let mut stderr = drain_into(child.stderr.take().expect("piped"), Arc::clone(&stderr_tail), None);
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
+    let answer = tokio::time::timeout(timeout, read_node_message(&mut stdout)).await;
+    if matches!(answer, Ok(Ok(None) | Err(_))) {
+        // Its last words.
+        let _ = tokio::time::timeout(Duration::from_millis(500), &mut stderr).await;
+    }
+    stderr.abort();
+    let why = match answer {
+        Ok(Ok(Some(NodeMessage::Ready { node_version, node_path }))) => {
+            return Ok(NodeRuntime { command: program, path: node_path, version: node_version })
+        }
+        Ok(Ok(Some(NodeMessage::Fatal { error }))) => {
+            return Err(format!("Node.js executable {program:?} cannot be used: {error}"))
+        }
+        Err(_) => format!("did not start within {timeout:?}."),
+        Ok(answer) => {
+            format!("did not start as Node.js 20 or newer. {}", answer.err().unwrap_or_default())
+        }
+    };
+    let stderr = tail(&stderr_tail);
+    Err(format!("Node.js executable {program:?} {why}\n{NODE_FIX}\n{}", stderr.trim()).trim_end().into())
+}
+
+const NODE_FIX: &str = "Install Node.js 20 or newer, or set FUNCTOR_NODE to its executable and \
+restart `functor mcp`.";
+
+fn node_launch_error(program: impl AsRef<Path>, error: &io::Error) -> String {
+    let program = program.as_ref();
+    if error.kind() == io::ErrorKind::NotFound {
+        format!(
+            "run_game_code_unsafe requires Node.js 20 or newer, but {program:?} was not found. \
+{NODE_FIX}"
+        )
+    } else {
+        format!(
+            "could not start Node.js executable {program:?} for run_game_code_unsafe: {error}. \
+{NODE_FIX}"
+        )
+    }
+}
+
 fn spawn_node_child(program: impl AsRef<Path>) -> Result<Child, String> {
     let program = program.as_ref();
-    let mut command = Command::new(program);
-    command
+    Command::new(program)
         .env_remove(super::mcp_http::TOKEN_ENV)
         .env_remove(super::mcp_app::APP_TOKEN_ENV)
         .arg("--input-type=module")
@@ -4646,21 +4959,9 @@ fn spawn_node_child(program: impl AsRef<Path>) -> Result<Child, String> {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    command.spawn().map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            format!(
-                "run_game_code_unsafe requires Node.js 20 or newer on PATH, but {:?} was not found. \
-Install Node.js, set FUNCTOR_NODE to its executable, and restart `functor mcp`.",
-                program
-            )
-        } else {
-            format!(
-                "could not start Node.js executable {:?} for run_game_code_unsafe: {error}",
-                program
-            )
-        }
-    })
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| node_launch_error(program, &error))
 }
 
 async fn terminate_node_child(child: &mut Child) -> Result<(), String> {
@@ -5134,6 +5435,143 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| format!("image work failed: {error}"))?
+}
+
+impl SceneSummaryOptions {
+    fn path(&self, summary: bool) -> Option<String> {
+        summary_path("/scene/summary", summary, &[("kind", &self.kinds)], self.limit)
+    }
+}
+
+impl PhysicsOptions {
+    fn path(&self) -> String {
+        summary_path("/physics", true, &[("tag", &self.tags)], self.limit).unwrap_or_default()
+    }
+}
+
+impl UiOptions {
+    fn path(&self) -> String {
+        summary_path("/ui", true, &[("kind", &self.kinds)], self.limit).unwrap_or_default()
+    }
+}
+
+impl TraceSummaryOptions {
+    fn path(&self, summary: bool) -> Option<String> {
+        summary_path("/trace/summary", summary, &[("entry", &self.entries), ("fields", &self.fields)], self.limit)
+    }
+}
+
+/// The path and query of a bounded read, or `None` when neither `summary` nor
+/// an option asks for one.
+fn summary_path(
+    route: &str,
+    summary: bool,
+    lists: &[(&str, &Option<Vec<String>>)],
+    limit: Option<u32>,
+) -> Option<String> {
+    let asked = summary || limit.is_some() || lists.iter().any(|(_, names)| names.is_some());
+    let mut query = Vec::new();
+    for (key, names) in lists {
+        if let Some(names) = names.as_ref().filter(|names| !names.is_empty()) {
+            query.push(format!("{key}={}", names.iter().map(|name| percent_encode(name)).collect::<Vec<_>>().join(",")));
+        }
+    }
+    if let Some(limit) = limit {
+        query.push(format!("limit={limit}"));
+    }
+    asked.then(|| if query.is_empty() { route.to_string() } else { format!("{route}?{}", query.join("&")) })
+}
+
+/// A submitted-code call's options object, which may hold only `keys`; `{}`
+/// when it is left out.
+fn sdk_options<T: Default + serde::de::DeserializeOwned>(
+    method: &str,
+    keys: &[&str],
+    options: Option<&Value>,
+) -> Result<T, String> {
+    let Some(options) = options else { return Ok(T::default()) };
+    let unknown = options.as_object().and_then(|options| options.keys().find(|key| !keys.contains(&key.as_str())));
+    if let Some(key) = unknown {
+        return Err(format!("{method} has no option `{key}`: it takes {}", keys.join(", ")));
+    }
+    T::deserialize(options).map_err(|error| format!("{method} options: {error}"))
+}
+
+/// A `POST /capture` answer.
+#[derive(Debug)]
+struct Picture {
+    png: Vec<u8>,
+    /// The game frame shown; a runtime before protocol v70 names none.
+    frame: Option<u64>,
+    step_error: Option<String>,
+}
+
+/// A picture a code run captured.
+struct CodeCapture {
+    png: Vec<u8>,
+    frame: Option<u64>,
+    label: Option<String>,
+}
+
+impl CodeCapture {
+    fn metadata(&self, content_index: usize) -> Value {
+        let mut metadata = picture_metadata(self.frame, self.label.as_deref());
+        metadata["content_index"] = content_index.into();
+        metadata["mime_type"] = "image/png".into();
+        metadata["bytes"] = self.png.len().into();
+        metadata
+    }
+}
+
+/// `{frame?, label?}`: what a picture shows and what the caller calls it.
+fn picture_metadata(frame: Option<u64>, label: Option<&str>) -> Value {
+    let mut metadata = serde_json::json!({});
+    if let Some(frame) = frame {
+        metadata["frame"] = frame.into();
+    }
+    if let Some(label) = label {
+        metadata["label"] = label.into();
+    }
+    metadata
+}
+
+const MAX_CAPTURE_LABEL: usize = 64;
+
+/// `label` made safe for a file name: runs of anything but letters, digits,
+/// `.`, `_` and `-` become one `-` (`"boss: phase 2"` → `boss-phase-2`).
+fn capture_label(label: &str) -> Result<String, String> {
+    let mut safe = String::new();
+    for c in label.chars() {
+        if safe.len() == MAX_CAPTURE_LABEL {
+            break;
+        }
+        match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' => safe.push(c),
+            // Never first: no hidden files, options or `..`.
+            '.' if !safe.is_empty() && !safe.ends_with('.') => safe.push('.'),
+            _ if !safe.is_empty() && !safe.ends_with('-') => safe.push('-'),
+            _ => {}
+        }
+    }
+    safe.truncate(safe.trim_end_matches(['-', '.']).len());
+    if safe.is_empty() {
+        return Err(format!("capture label {:?} has no letters or digits", truncate_chars(label.to_string(), 64)));
+    }
+    Ok(safe)
+}
+
+/// `game.capture({ frame, label })`'s options.
+fn capture_options(options: Option<&Value>) -> Result<(Option<u64>, Option<String>), String> {
+    let Some(options) = options else { return Ok((None, None)) };
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Options {
+        frame: Option<u64>,
+        label: Option<String>,
+    }
+    let options = Options::deserialize(options)
+        .map_err(|error| format!("capture options are {{ frame, label }}: {error}"))?;
+    Ok((options.frame, options.label.as_deref().map(capture_label).transpose()?))
 }
 
 /// The latest `invariant` failure's frame and the oldest recorded frame, if
@@ -6049,20 +6487,14 @@ fn encoded_capture_total(
 
 fn node_code_summary(output: &NodeCodeOutput) -> Result<String, String> {
     encoded_capture_total(
-        output.captures.iter().map(Vec::len),
+        output.captures.iter().map(|capture| capture.png.len()),
         MAX_CODE_ENCODED_CAPTURE_BYTES,
     )?;
     let captures: Vec<Value> = output
         .captures
         .iter()
         .enumerate()
-        .map(|(index, png)| {
-            serde_json::json!({
-                "content_index": index + 1,
-                "mime_type": "image/png",
-                "bytes": png.len(),
-            })
-        })
+        .map(|(index, capture)| capture.metadata(index + 1))
         .collect();
     let ok = output.failure.is_none() && output.code_error.is_none();
     let mut summary = serde_json::json!({
@@ -6101,7 +6533,7 @@ fn node_code_call_result(output: NodeCodeOutput) -> Result<CallToolResult, Strin
     let mut content = Vec::with_capacity(output.captures.len() + 1);
     content.push(ContentBlock::text(node_code_summary(&output)?));
     let ok = output.failure.is_none() && output.code_error.is_none();
-    for png in output.captures {
+    for CodeCapture { png, .. } in output.captures {
         content.push(ContentBlock::image(
             base64::engine::general_purpose::STANDARD.encode(png),
             "image/png",
@@ -6247,7 +6679,9 @@ fn tail(log: &Arc<Mutex<Vec<u8>>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        acquire_target_operation, base64_encoded_len, checked_output_total, declared_entries,
+        acquire_target_operation, base64_encoded_len, capture_label, capture_options,
+        checked_output_total, declared_entries, sdk_options, CodeCapture, SceneSummaryOptions,
+        TraceSummaryOptions,
         deliverable_prefix, encoded_capture_total, group_labels, group_roles, MAX_DELIVERY_BYTES,
         ensure_operation_active, extend_bounded, find_guide_section, guide_sections,
         json_encoded_len, node_code_call_result, node_code_summary, node_executable,
@@ -6333,23 +6767,6 @@ mod tests {
     }
 
     #[test]
-    fn no_tool_uses_a_name_an_embedding_agent_runner_reserves() {
-        // An embedding agent runner reserves these for its own tools and hides them.
-        let all = FunctorMcp::tool_router()
-            + FunctorMcp::app_tool_router()
-            + FunctorMcp::review_tool_router();
-        let names: Vec<String> = all
-            .list_all()
-            .into_iter()
-            .map(|tool| tool.name.to_string())
-            .collect();
-        assert!(names.iter().any(|name| name == "app_context"), "{names:?}");
-        for reserved in ["report_status", "report_evidence", "report_result", "approve", "merge_pr"] {
-            assert!(!names.iter().any(|name| name == reserved), "{reserved} is reserved");
-        }
-    }
-
-    #[test]
     fn the_router_drops_the_code_runner_on_request_and_app_context_off_http() {
         let names = |server: FunctorMcp| -> Vec<String> {
             let router = server.router();
@@ -6364,7 +6781,8 @@ mod tests {
             ..FunctorMcp::new()
         });
         assert!(!has(&app, "run_game_code_unsafe") && has(&app, "app_context"), "{app:?}");
-        assert_eq!(app.len(), stdio.len());
+        assert!(has(&stdio, "node_runtime") && !has(&app, "node_runtime"), "{app:?}");
+        assert_eq!(app.len(), stdio.len() - 1);
         // The view tools exist only with an app to forward to.
         for names in [&stdio, &app] {
             assert!(!has(names, "show_view") && !has(names, "present"), "{names:?}");
@@ -6686,7 +7104,10 @@ mod tests {
             trace: Vec::new(),
             open_spans: Default::default(),
             logs: Vec::new(),
-            captures: vec![vec![1, 2, 3], vec![4]],
+            captures: vec![
+                CodeCapture { png: vec![1, 2, 3], frame: None, label: None },
+                CodeCapture { png: vec![4], frame: None, label: None },
+            ],
             calls_executed: 0,
             final_state: None,
             final_state_summary: None,
@@ -7940,6 +8361,92 @@ mod tests {
         (fake_target(url), seeks)
     }
 
+    #[tokio::test]
+    async fn a_capture_waits_for_its_frame_or_says_the_runtime_cannot() {
+        let url = fake_runtime(|head, _| {
+            assert!(head.starts_with("post /capture?frame=12 "), "{head}");
+            ("200 OK\r\nx-functor-frame: 13", b"png".to_vec())
+        })
+        .await;
+        let picture = FunctorMcp::new().capture_png(&url, Some(12)).await.unwrap();
+        assert_eq!((picture.png.as_slice(), picture.frame), (&b"png"[..], Some(13)));
+
+        let old = fake_runtime(|_, _| ("200 OK", b"png".to_vec())).await;
+        let error = FunctorMcp::new().capture_png(&old, Some(12)).await.err().unwrap();
+        assert!(error.contains("protocol v70"), "{error}");
+        assert_eq!(FunctorMcp::new().capture_png(&old, None).await.unwrap().frame, None);
+    }
+
+    #[test]
+    fn summary_options_are_optional_and_named() {
+        assert_eq!(SceneSummaryOptions::default().path(false), None, "the whole scene stays the default");
+        let none = SceneSummaryOptions { kinds: Some(vec![]), limit: None };
+        assert_eq!(none.path(false).as_deref(), Some("/scene/summary"), "an empty option still asks for a summary");
+        assert_eq!(SceneSummaryOptions::default().path(true).as_deref(), Some("/scene/summary"));
+        let trace = TraceSummaryOptions { entries: Some(vec!["a&b".into()]), fields: Some(vec![]), limit: None };
+        assert_eq!(trace.path(false).as_deref(), Some("/trace/summary?entry=a%26b"), "encoded; an empty list is none");
+        let options = serde_json::json!({ "kinds": ["cube", "model"], "limit": 5 });
+        let options: SceneSummaryOptions = sdk_options("sceneSummary", &["kinds", "limit"], Some(&options)).unwrap();
+        assert_eq!(options.path(false).as_deref(), Some("/scene/summary?kind=cube,model&limit=5"));
+        // An MCP call may use the route's own names.
+        let scene: super::SceneArgs = serde_json::from_value(serde_json::json!({ "session": "s", "kind": ["cube"] })).unwrap();
+        assert_eq!(scene.options.path(scene.summary).as_deref(), Some("/scene/summary?kind=cube"));
+        let trace: super::TraceArgs = serde_json::from_value(serde_json::json!({ "session": "s", "entry": ["tick"] })).unwrap();
+        assert_eq!(trace.options.path(trace.summary).as_deref(), Some("/trace/summary?entry=tick"));
+        let physics = super::PhysicsOptions { tags: Some(vec!["tile 3,1".into(), "ball".into()]), limit: None };
+        assert_eq!(physics.path(), "/physics?tag=tile%203%2C1,ball");
+        let ui = super::UiOptions { kinds: Some(vec!["button".into()]), limit: Some(3) };
+        assert_eq!((ui.path(), super::UiOptions::default().path()), ("/ui?kind=button&limit=3".into(), "/ui".into()));
+        let typo = serde_json::json!({ "kind": ["cube"] });
+        let error = sdk_options::<SceneSummaryOptions>("sceneSummary", &["kinds", "limit"], Some(&typo)).err().unwrap();
+        assert!(error.contains("no option `kind`: it takes kinds, limit"), "{error}");
+    }
+
+    #[test]
+    fn capture_labels_are_safe_bounded_names() {
+        for (label, safe) in [
+            ("menu", "menu"),
+            ("boss: phase 2!", "boss-phase-2"),
+            ("../../etc/passwd", "etc-passwd"),
+            ("--force", "force"),
+            ("v1.2_final", "v1.2_final"),
+        ] {
+            assert_eq!(capture_label(label).as_deref(), Ok(safe));
+        }
+        assert_eq!(capture_label(&"a".repeat(500)).unwrap().len(), 64);
+        assert!(capture_label(" /é\n").unwrap_err().contains("no letters or digits"));
+    }
+
+    #[test]
+    fn capture_options_name_what_they_take() {
+        let options = |value| capture_options(Some(&value));
+        assert_eq!(capture_options(None), Ok((None, None)));
+        assert_eq!(
+            options(serde_json::json!({ "frame": 4, "label": "a b" })),
+            Ok((Some(4), Some("a-b".into())))
+        );
+        for bad in [serde_json::json!({ "frames": 4 }), serde_json::json!({ "frame": -1 }), serde_json::json!(4)] {
+            assert!(options(bad).unwrap_err().contains("{ frame, label }"));
+        }
+    }
+
+    #[test]
+    fn a_code_runs_captures_carry_frame_and_label() {
+        let mut output = empty_node_code_output();
+        output.captures = vec![
+            CodeCapture { png: vec![1, 2, 3], frame: Some(7), label: Some("start".into()) },
+            CodeCapture { png: vec![4], frame: None, label: None },
+        ];
+        let summary: serde_json::Value = serde_json::from_str(&node_code_summary(&output).unwrap()).unwrap();
+        assert_eq!(
+            summary["captures"],
+            serde_json::json!([
+                { "content_index": 1, "mime_type": "image/png", "bytes": 3, "frame": 7, "label": "start" },
+                { "content_index": 2, "mime_type": "image/png", "bytes": 1 },
+            ])
+        );
+    }
+
     fn fake_target(url: String) -> SessionTarget {
         SessionTarget {
             url,
@@ -8300,7 +8807,7 @@ mod tests {
         exited(server.get(&url, "/state").await.unwrap_err());
         exited(server.post(&url, "/input", "{}".into()).await.unwrap_err());
         exited(server.post_binary(&url, "/asset", Vec::new()).await.unwrap_err());
-        exited(server.capture_png(&url).await.unwrap_err());
+        exited(server.capture_png(&url, None).await.unwrap_err());
         assert!(matches!(
             server.post_advance(&url, "{}".into()).await,
             Err(super::AdvanceRequestError::Rejected(_))

@@ -335,7 +335,23 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 ///
 /// 67 adds `POST /visitor` ([`VisitorCommand`]): the agent's character stands
 /// on a spot in the picture, outside the game and its captures.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 67;
+/// 68 adds the visitor's `helpers`: a small character beside it for each.
+///
+/// 69 adds `POST /profile` ([`crate::function_profile`]): time per `.fun`
+/// function over the next frames. A pre-v69 runtime answers 404.
+///
+/// 70: `POST /capture?frame=N` waits for the picture of game frame N or later,
+/// and every capture names the frame it shows ([`FRAME_HEADER`]). An earlier
+/// runtime ignores `frame` and omits the header.
+///
+/// 71 adds `GET /scene/summary` ([`crate::scene_summary`]) and `GET
+/// /trace/summary` ([`crate::inspector::TraceSummary`]): bounded, projected
+/// reads ([`crate::bounded_read`]).
+///
+/// 72 adds `GET /ui` ([`crate::ui_controls`]).
+///
+/// 73 adds `GET /physics` ([`crate::physics_summary`]).
+pub const DEBUG_PROTOCOL_VERSION: u32 = 73;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -384,7 +400,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/capture",
-        description: "PNG (image/png) of the next rendered frame",
+        description: "PNG (image/png) of the next rendered frame; ?frame=N waits for one showing game frame N or later, numbered as /state's frame (504 after 8 s without it). X-Functor-Frame names the frame shown. 503 without a framebuffer (--headless)",
     },
     DebugRoute {
         method: "GET",
@@ -407,9 +423,19 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         description: "frames over the spike threshold (1.5 display periods, or FUNCTOR_SPIKE_MS) with the stage that dominated and up to 4 frames either side: {threshold_us, total, spikes}",
     },
     DebugRoute {
+        method: "POST",
+        path: "/profile",
+        description: "time per .fun function over the next {\"frames\":N} frames (1-600, default 120), answered once they have run: {frames, functions: [{name, kind (function | lambda | builtin | engine), at (file:line, and a lambda's column), calls, self_us, total_us}]}, means per frame, most self_us first. 409 while the game is paused",
+    },
+    DebugRoute {
         method: "GET",
         path: "/scene",
         description: "current frame as JSON: camera + scene + lights",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/scene/summary",
+        description: "the current frame, bounded: node counts by kind and the drawn nodes as {path, kind, name?, position, instances?}; ?limit= (default 100, at most 1000), ?kind=cube,model",
     },
     DebugRoute {
         method: "GET",
@@ -420,6 +446,21 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "GET",
         path: "/trace",
         description: "paused-inspector trace: last real frame's entry-point invocations (bindings + result) replayed while paused; {paused:false, invocations:[]} while playing",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/physics",
+        description: "the simulated bodies, bounded: {bodies: {tag, kind, sensor, position, rotation, velocity, sleeping, grounded?}, contacts: {a, b, sensor} pairs touching now, one of each dynamic}; ?limit=, ?tag=ball,flipper",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/ui",
+        description: "the controls the game shows, bounded: {event, slot, kind, label?, enabled, text?, slider?}, where event and slot are the POST /input that uses one; ?limit=, ?kind=button,slider,text_input",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/trace/summary",
+        description: "the trace, bounded: its calls as {entry, index, count, provenance, result_preview}; ?limit=, ?entry=tick,update, ?fields=result,bindings",
     },
     DebugRoute {
         method: "POST",
@@ -504,7 +545,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "POST",
         path: "/visitor",
-        description: "the agent's character, over the game — {\"type\":\"stand\",\"position\":[0,0,3],\"normal\":[0,1,0],\"mood\":\"focused\"} has it come (or move) to stand on that spot, as POST /pick answers it (normal default up; mood: curious, focused, pleased, waiting, stuck); {\"type\":\"leave\"} sends it away. Drawn into the window and /stream only: the model, input log, replay, /pick and /capture never have it. 400 without a single rendered 3D view (--headless, side-by-side stereo, a 2D game, a capture run, the headset)",
+        description: "the agent's character, over the game — {\"type\":\"stand\",\"position\":[0,0,3],\"normal\":[0,1,0],\"mood\":\"focused\"} has it come (or move) to stand on that spot, as POST /pick answers it (normal default up; mood: curious, focused, pleased, waiting, stuck); {\"type\":\"leave\"} sends it away. Drawn into the window, /stream and the headset's two views only: the model, input log, replay, /pick and /capture never have it. A stand is 400 without a rendered 3D view (--headless, side-by-side stereo, a 2D game, a capture run, a headset that isn't drawing)",
     },
     DebugRoute {
         method: "GET",
@@ -1463,6 +1504,11 @@ pub enum VisitorCommand {
         #[serde(default)]
         #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
         diff: String,
+        /// The agent's subagents at work, by mood: each has a small character
+        /// beside it, up to three.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<VisitorMood>>"))]
+        helpers: Vec<VisitorMood>,
     },
     Leave,
 }
@@ -1572,6 +1618,9 @@ pub struct DisplayRefreshRateCommand {
 /// `POST /capture`'s picture.
 pub struct Captured {
     pub png: Vec<u8>,
+    /// The game frame drawn, as `/state` numbers `frame`. Answered as
+    /// [`FRAME_HEADER`].
+    pub frame: u64,
     /// The game was failing in the frame drawn, so the picture may be stale
     /// and carry an error card. Answered as [`STEP_ERROR_HEADER`].
     pub step_error: Option<crate::step_errors::StepError>,
@@ -1581,12 +1630,21 @@ pub struct Captured {
 /// drawn under; absent when the game is healthy.
 pub const STEP_ERROR_HEADER: &str = "x-functor-step-error";
 
+/// The `POST /capture` response header naming the game frame in the picture.
+pub const FRAME_HEADER: &str = "x-functor-frame";
+
 /// Why `POST /capture` could not return pixels.
 pub enum CaptureError {
     /// No framebuffer is available, such as in desktop headless mode (HTTP 503).
     Unavailable(String),
     /// Readback or PNG encoding failed (HTTP 500).
     Failed(String),
+    /// The picture still shows this earlier frame, not yet the one asked for;
+    /// the transport asks again until its deadline (HTTP 504).
+    NotYet(u64),
+    /// Another capture is being taken (HTTP 503); for a capture naming a
+    /// frame the transport asks again until its deadline.
+    Busy,
 }
 
 /// A whole-project push: `(path, source)` pairs with the entry first.
@@ -1783,7 +1841,7 @@ pub fn percent_encode(value: &str) -> String {
 }
 
 /// `%XX` escapes decoded (`my%20src` → `my src`).
-fn percent_decode(value: &str) -> Result<String, String> {
+pub(crate) fn percent_decode(value: &str) -> Result<String, String> {
     let mut out = Vec::with_capacity(value.len());
     let mut at = 0;
     while at < value.len() {
@@ -1984,7 +2042,9 @@ pub fn validate_project_asset_path(path: &str) -> Result<(), String> {
 
 /// Request delivered from a runtime's transport thread to its frame loop.
 pub enum DebugRequest {
-    Capture(Sender<Result<Captured, CaptureError>>),
+    /// Answer [`CaptureError::NotYet`] while the picture shows a game frame
+    /// before the one given.
+    Capture(Option<u64>, Sender<Result<Captured, CaptureError>>),
     /// `GET /stream`: the render loop's frame tap, which reads back a frame
     /// whenever a client requests one. `Err` (503) without a framebuffer.
     Stream(
@@ -1997,9 +2057,19 @@ pub enum DebugRequest {
     /// `GET /mirror`; `None` before the first frame.
     Mirror(Sender<Option<MirrorSnapshot>>),
     Trace(Sender<String>),
+    Physics(crate::physics_summary::PhysicsQuery, Sender<crate::physics_summary::PhysicsSummary>),
+    /// `GET /ui`: the last drawn `ui` and `webview`.
+    Ui(Sender<crate::ui_controls::UiTrees>),
     /// `GET /frames`: the newest `last` frames (all when `None`).
     Frames(Option<usize>, Sender<crate::frame_telemetry::FramesReport>),
     Spikes(Sender<crate::frame_telemetry::SpikesReport>),
+    /// `POST /profile`: answered once the frames have run. `Err` while paused.
+    Profile(
+        crate::function_profile::ProfileCommand,
+        /// When the asker stops waiting.
+        std::time::Instant,
+        Sender<Result<crate::function_profile::FunctionProfile, String>>,
+    ),
     /// `GET /input-log`: retained steps from this state frame on.
     InputLog(u64, Sender<InputLog>),
     Input(InputCommand, Sender<Result<(), String>>),
@@ -2075,10 +2145,13 @@ impl DebugRequest {
             DebugRequest::State(true, _) => "GET /state",
             DebugRequest::State(false, _) => "GET /state?model=0",
             DebugRequest::Scene(..) => "GET /scene",
-            DebugRequest::Mirror(..) => "GET /mirror",
-            DebugRequest::Trace(..) => "GET /trace",
+            DebugRequest::Mirror(..) => "GET /mirror or /scene/summary",
+            DebugRequest::Physics(..) => "GET /physics",
+            DebugRequest::Ui(..) => "GET /ui",
+            DebugRequest::Trace(..) => "GET /trace or /trace/summary",
             DebugRequest::Frames(..) => "GET /frames",
             DebugRequest::Spikes(..) => "GET /spikes",
+            DebugRequest::Profile(..) => "POST /profile",
             DebugRequest::InputLog(..) => "GET /input-log",
             DebugRequest::Input(..) => "POST /input",
             DebugRequest::Time(..) => "POST /time",
@@ -2905,10 +2978,15 @@ mod tests {
             "GET /state",
             "GET /frames",
             "GET /spikes",
+            "POST /profile",
             "GET /input-log",
             "GET /scene",
+            "GET /scene/summary",
             "GET /mirror",
             "GET /trace",
+            "GET /trace/summary",
+            "GET /ui",
+            "GET /physics",
             "GET /project",
             "POST /input",
             "POST /time",

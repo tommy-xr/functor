@@ -21,6 +21,16 @@ pub struct ModelMesh {
     // Material info
     pub base_color_texture: Texture2D,
 
+    /// A base color from the asset cache, drawn instead of
+    /// `base_color_texture`: a model built from data may have one.
+    pub texture: Option<crate::scene3d::TextureDescription>,
+
+    /// Drawn fullbright, ignoring the lights. Skinned models only.
+    pub unlit: bool,
+
+    /// Drawn in the additive blend pass instead. Skinned models only.
+    pub layer: Option<GroupLayer>,
+
     pub mesh: IndexedMesh<VertexPositionTextureSkinned>,
 
     pub transform: Matrix4<f32>,

@@ -3,13 +3,16 @@
 //! side, which uploads them on first draw. A model with no joints is static.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 use cgmath::{vec2, vec3, vec4, InnerSpace, Matrix4, Quaternion, SquareMatrix, Vector3, Zero};
+use rapier3d::prelude::SharedShape;
 use serde::{Deserialize, Serialize};
 
 use super::{Model, ModelMesh, Skeleton, SkeletonBuilder, MAX_JOINTS};
 use crate::animation::{Animation, AnimationChannel, AnimationProperty, AnimationValue, Keyframe};
 use crate::geometry::IndexedMesh;
+use crate::physics::{raycast_shape, TriMeshData, TriMeshHit};
 use crate::render::{
     VertexPositionTextureLightmap, VertexPositionTextureLightmapColor, VertexPositionTextureSkinned,
     STATIC_COLOR_LOCATION,
@@ -19,7 +22,7 @@ use crate::texture::{Texture2D, TextureData, TextureOptions};
 
 /// A model's inputs, Y up. Quaternions are `[x, y, z, w]`. Skinned models
 /// have joints, weights and a skeleton; static ones have none of the four
-/// skin fields (omitted on the wire) and may have `uvs2` and `groups`.
+/// skin fields (omitted on the wire) and may have `uvs2` and a lightmap.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelSource {
     pub positions: Vec<[f32; 3]>,
@@ -29,7 +32,7 @@ pub struct ModelSource {
     /// Static only: a second UV set (lightmaps); empty, or one per vertex.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uvs2: Vec<[f32; 2]>,
-    /// Static only, from `Model.fromScene`: a linear colour the base is
+    /// From `Model.fromScene` and `Model.rig`: a linear colour the base is
     /// multiplied by; empty (white), or one per vertex.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colors: Vec<[f32; 3]>,
@@ -40,8 +43,8 @@ pub struct ModelSource {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub weights: Vec<[f32; 4]>,
     pub triangles: Vec<[u32; 3]>,
-    /// Static only: consecutive triangle ranges, each drawn with its own
-    /// base texture. Empty draws every triangle untextured.
+    /// Consecutive triangle ranges, each drawn with its own base texture.
+    /// Empty draws every triangle with `texture`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<GroupSource>,
     /// Static only: baked light, sampled at `uvs2` (which it needs).
@@ -52,7 +55,8 @@ pub struct ModelSource {
     pub skeleton: Vec<JointSource>,
     #[serde(default)]
     pub clips: Vec<ClipSource>,
-    /// The base color, sampled at `uvs`; `None` draws white. A locator, so
+    /// Skinned without groups: the base color, sampled at `uvs`; `None`
+    /// draws white. A locator, so
     /// the image loads (and is shared) through the asset cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<TextureDescription>,
@@ -60,7 +64,8 @@ pub struct ModelSource {
 
 /// `count` triangles from `first`, drawn with one base texture (`None` is
 /// white); `unlit` draws it fullbright; `emissive` adds that much of the
-/// base to a lit group.
+/// base to a lit group (static only); `layer` adds it, fullbright, to what is
+/// behind (skinned only).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroupSource {
     pub first: u32,
@@ -71,6 +76,17 @@ pub struct GroupSource {
     pub unlit: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub emissive: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<GroupLayer>,
+}
+
+/// How a group adds to what is behind it, drawn in the additive blend pass.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum GroupLayer {
+    /// `Scene.additive` and `Scene.additiveTexture`.
+    Additive,
+    /// `Scene.reflection`, with its `base`.
+    Reflection(f32),
 }
 
 fn is_zero(x: &f32) -> bool {
@@ -158,6 +174,9 @@ pub struct ModelData {
     source: ModelSource,
     skeleton: Skeleton,
     animations: Vec<Animation>,
+    /// Its triangles' search tree for [`ModelData::raycast`], built by the
+    /// first; `None` when none has any area.
+    rays: OnceLock<Option<SharedShape>>,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -179,6 +198,7 @@ impl ModelData {
             source,
             skeleton,
             animations,
+            rays: OnceLock::new(),
         };
         let kind = if data.is_static() { "static" } else { "skinned" };
         data.label = format!("Model.{kind}#{id}");
@@ -197,6 +217,21 @@ impl ModelData {
 
     pub fn source(&self) -> &ModelSource {
         &self.source
+    }
+
+    /// Whether part of it draws in the additive blend pass.
+    pub(crate) fn has_layers(&self) -> bool {
+        self.source.groups.iter().any(|group| group.layer.is_some())
+    }
+
+    /// Where a ray in the model's space first meets its triangles as made,
+    /// from either side.
+    pub fn raycast(&self, origin: [f32; 3], direction: [f64; 3]) -> Option<TriMeshHit> {
+        let build = || {
+            let mesh = TriMeshData::new(self.source.positions.clone(), self.source.triangles.clone()).ok()?;
+            Some(mesh.shape())
+        };
+        raycast_shape(self.rays.get_or_init(build).as_ref()?, origin, direction)
     }
 
     /// No skeleton (validation gives every skinned model a joint): drawn by
@@ -231,28 +266,51 @@ impl ModelData {
                     tangent: vec4(1.0, 0.0, 0.0, 1.0),
                     joint_indices: vec4(j[0], j[1], j[2], j[3]),
                     weights: vec4(w[0], w[1], w[2], w[3]),
-                    color: vec4(1.0, 1.0, 1.0, 1.0),
+                    color: Vector3::from(s.colors.get(i).copied().unwrap_or([1.0; 3])).extend(1.0),
                 }
             })
             .collect();
-        let indices = s.triangles.iter().flatten().copied().collect();
         // White, so lighting alone shades it; a `texture` binds over it at
         // draw time (see `scene3d::bind_model_base_color`).
-        let white = Texture2D::init_from_data(
-            TextureData::solid_color([255; 4]),
-            TextureOptions {
-                srgb: true,
-                ..TextureOptions::default()
-            },
-        );
+        let mesh = |vertices: Vec<VertexPositionTextureSkinned>, indices, texture, unlit, layer| ModelMesh {
+            base_color_texture: Texture2D::init_from_data(
+                TextureData::solid_color([255; 4]),
+                TextureOptions {
+                    srgb: true,
+                    ..TextureOptions::default()
+                },
+            ),
+            texture,
+            unlit,
+            layer,
+            bounds: crate::scene3d::MeshBounds::of(&vertices),
+            mesh: IndexedMesh::create(vertices, indices),
+            transform: Matrix4::identity(),
+            part: String::new(),
+        };
+        let meshes = if s.groups.is_empty() {
+            let indices = s.triangles.iter().flatten().copied().collect();
+            vec![mesh(vertices, indices, s.texture.clone(), false, None)]
+        } else {
+            // One mesh per group, of the vertices it uses.
+            let part = |group: &GroupSource| {
+                let (mut used, mut at) = (Vec::new(), std::collections::HashMap::new());
+                let indices = s.triangles[group.first as usize..][..group.count as usize]
+                    .iter()
+                    .flatten()
+                    .map(|&i| {
+                        *at.entry(i).or_insert_with(|| {
+                            used.push(vertices[i as usize].clone());
+                            used.len() as u32 - 1
+                        })
+                    })
+                    .collect();
+                mesh(used, indices, group.texture.clone(), group.unlit || group.layer.is_some(), group.layer)
+            };
+            s.groups.iter().map(part).collect()
+        };
         Model {
-            meshes: vec![ModelMesh {
-                base_color_texture: white,
-                bounds: crate::scene3d::MeshBounds::of(&vertices),
-                mesh: IndexedMesh::create(vertices, indices),
-                transform: Matrix4::identity(),
-                part: String::new(),
-            }],
+            meshes,
             skeleton: self.skeleton.clone(),
             animations: self.animations.clone(),
         }
@@ -415,31 +473,9 @@ fn validate_static(s: &ModelSource) -> Result<(), String> {
             return Err(format!("{field}: a static model has none (it has no joints)"));
         }
     }
-    let mut next = 0u64;
-    for (i, group) in s.groups.iter().enumerate() {
-        if group.first as u64 != next {
-            return Err(format!(
-                "groups[{i}]: first is {}, but the previous group ends at {next} \
-(groups run in order, with no gaps)",
-                group.first
-            ));
-        }
-        if group.count == 0 {
-            return Err(format!("groups[{i}]: count must be at least 1"));
-        }
-        if group.texture.is_some() && s.uvs.is_empty() {
-            return Err(format!("groups[{i}]: texture needs uvs (one per vertex)"));
-        }
-        if !(0.0..=1.0).contains(&group.emissive) {
-            return Err(format!("groups[{i}]: emissive must be from 0 to 1, got {}", group.emissive));
-        }
-        next += group.count as u64;
-    }
-    let triangles = s.triangles.len() as u64;
-    if !s.groups.is_empty() && next != triangles {
-        return Err(format!(
-            "groups: cover {next} triangles, but there are {triangles}"
-        ));
+    validate_groups(s)?;
+    if s.groups.iter().any(|group| group.layer.is_some()) {
+        return Err("groups: only a skinned model's may have a layer".to_string());
     }
     if let Some(lightmap) = &s.lightmap {
         if s.uvs2.is_empty() {
@@ -458,6 +494,43 @@ fn validate_static(s: &ModelSource) -> Result<(), String> {
     Ok(())
 }
 
+/// Groups tile the triangles in order.
+fn validate_groups(s: &ModelSource) -> Result<(), String> {
+    let mut next = 0u64;
+    for (i, group) in s.groups.iter().enumerate() {
+        if group.first as u64 != next {
+            return Err(format!(
+                "groups[{i}]: first is {}, but the previous group ends at {next} \
+(groups run in order, with no gaps)",
+                group.first
+            ));
+        }
+        if group.count == 0 {
+            return Err(format!("groups[{i}]: count must be at least 1"));
+        }
+        if group.texture.is_some() && s.uvs.is_empty() {
+            return Err(format!("groups[{i}]: texture needs uvs (one per vertex)"));
+        }
+        if !(0.0..=1.0).contains(&group.emissive) {
+            return Err(format!("groups[{i}]: emissive must be from 0 to 1, got {}", group.emissive));
+        }
+        if matches!(group.layer, Some(GroupLayer::Reflection(base)) if !(0.0..=1.0).contains(&base)) {
+            return Err(format!("groups[{i}]: a reflection's base must be from 0 to 1"));
+        }
+        if matches!(group.layer, Some(GroupLayer::Reflection(_))) && group.texture.is_some() {
+            return Err(format!("groups[{i}]: a reflection has no texture"));
+        }
+        next += group.count as u64;
+    }
+    let triangles = s.triangles.len() as u64;
+    if !s.groups.is_empty() && next != triangles {
+        return Err(format!(
+            "groups: cover {next} triangles, but there are {triangles}"
+        ));
+    }
+    Ok(())
+}
+
 /// A skinned model: per-vertex joints and weights, a skeleton and clips.
 fn validate_skin(s: &mut ModelSource) -> Result<(), String> {
     let count = s.positions.len();
@@ -470,13 +543,18 @@ fn validate_skin(s: &mut ModelSource) -> Result<(), String> {
     }
     for (field, empty) in [
         ("uvs2", s.uvs2.is_empty()),
-        ("colors", s.colors.is_empty()),
-        ("groups", s.groups.is_empty()),
         ("lightmap", s.lightmap.is_none()),
     ] {
         if !empty {
             return Err(format!("{field}: only static models have them"));
         }
+    }
+    validate_groups(s)?;
+    if s.groups.iter().any(|group| group.emissive > 0.0) {
+        return Err("groups: only a static model's may have emissive above 0".to_string());
+    }
+    if s.texture.is_some() && !s.groups.is_empty() {
+        return Err("texture: with groups, each group has its own".to_string());
     }
 
     let joints = s.skeleton.len();
@@ -861,13 +939,14 @@ mod tests {
             weights: vec![],
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             groups: vec![
-                GroupSource { first: 0, count: 1, texture: None, unlit: false, emissive: 0.0 },
+                GroupSource { first: 0, count: 1, texture: None, unlit: false, emissive: 0.0, layer: None },
                 GroupSource {
                     first: 1,
                     count: 1,
                     texture: Some(TextureDescription::File("wall.png".into())),
                     unlit: true,
                     emissive: 0.0,
+                    layer: None,
                 },
             ],
             lightmap: Some(LightmapSource {
@@ -878,6 +957,36 @@ mod tests {
             skeleton: vec![],
             clips: vec![],
             texture: None,
+        }
+    }
+
+    #[test]
+    fn layers_are_for_skinned_groups() {
+        let whole = |source: &ModelSource, layer, texture| GroupSource {
+            first: 0,
+            count: source.triangles.len() as u32,
+            texture,
+            unlit: true,
+            emissive: 0.0,
+            layer: Some(layer),
+        };
+        let with = |mut source: ModelSource, layer, texture| {
+            source.triangles = vec![[0, 1, 1]];
+            source.groups = vec![whole(&source, layer, texture)];
+            source.uvs = vec![[0.0; 2]; source.positions.len()];
+            let wire = serde_json::to_string(&source).unwrap();
+            ModelData::new(serde_json::from_str(&wire).unwrap()).map(|model| model.has_layers())
+        };
+        let texture = || Some(TextureDescription::File("wall.png".into()));
+        assert_eq!(with(source(), GroupLayer::Additive, texture()), Ok(true));
+        assert_eq!(with(source(), GroupLayer::Reflection(0.4), None), Ok(true));
+        for (source, layer, texture, says) in [
+            (static_source(), GroupLayer::Additive, None, "only a skinned model's may have a layer"),
+            (source(), GroupLayer::Reflection(0.4), texture(), "a reflection has no texture"),
+            (source(), GroupLayer::Reflection(1.5), None, "base must be from 0 to 1"),
+        ] {
+            let error = with(source, layer, texture).err().expect(says);
+            assert!(error.contains(says), "{error}");
         }
     }
 

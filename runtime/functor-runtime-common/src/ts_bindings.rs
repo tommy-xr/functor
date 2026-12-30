@@ -9,6 +9,11 @@ use ts_rs::{Config, TypeVisitor, TS};
 
 use crate::debug_protocol::{InputCommand, InputLog, Pick, PickCommand, RuntimeState, SurfaceCommand, VisitorCommand};
 use crate::frame_telemetry::{FramesReport, SpikesReport};
+use crate::function_profile::{FunctionProfile, ProfileCommand};
+use crate::inspector::TraceSummary;
+use crate::scene_summary::SceneSummary;
+use crate::physics_summary::PhysicsSummary;
+use crate::ui_controls::UiControls;
 use crate::Camera;
 
 const OUT: &str = concat!(
@@ -60,12 +65,18 @@ fn render() -> String {
     decls.visit::<InputCommand>();
     decls.visit::<FramesReport>();
     decls.visit::<SpikesReport>();
+    decls.visit::<ProfileCommand>();
+    decls.visit::<FunctionProfile>();
     decls.visit::<InputLog>();
     decls.visit::<Camera>();
     decls.visit::<PickCommand>();
     decls.visit::<Pick>();
     decls.visit::<SurfaceCommand>();
     decls.visit::<VisitorCommand>();
+    decls.visit::<SceneSummary>();
+    decls.visit::<TraceSummary>();
+    decls.visit::<UiControls>();
+    decls.visit::<PhysicsSummary>();
     let body: Vec<String> = decls.out.into_values().collect();
     format!("{HEADER}\n{}\n", body.join("\n\n"))
 }

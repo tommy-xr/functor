@@ -71,7 +71,12 @@ cargo run -q -p functor-lang -- test file.fun    # run the `expect` tests: per-t
 `.fun` in its directory loads with it (file = module — see Modules below),
 so scratch files must live in their own directory, not a shared one.
 
-Errors are always `file:line:col: error: message`. Tests live in `functor-lang/tests/`
+Errors are always `file:line:col: error[code]: message`; `functor --json build`
+/ `test` give the same `code` with start and end positions. Branch on the code
+(`check.type-mismatch`, `name.unknown`, …), never the message:
+`docs/diagnostics.md` lists them all. A new rule gets a program it rejects, at
+`functor-lang/tests/must_reject/<code>/<name>.fun` (or, if it needs the engine,
+`cli/tests/must_reject/…`). Tests live in `functor-lang/tests/`
 with goldens next to `functor-lang/examples/` (`UPDATE_GOLDENS=1 cargo test -p functor-lang`
 regenerates). VSCode gets live parse/lower/type diagnostics,
 `name : Type` hover (with the doc-comment block above the definition — the
@@ -468,6 +473,13 @@ let grab = (s) =>
   `functor -d <dir> reads` lists every def's classes with the path to the
   built-in (`level : impure[file] — file: World.load → File.exists`).
   Nothing is annotated; the runtime's tracking decides reuse.
+- **Editors (VSCode, the sandbox) mark a call that reads host state with a
+  `!`** hint
+  (`Physics.position!(tag)`), directly or through the function it calls; hover
+  it for the class and the path. The `!` isn't source: don't type it. A call
+  is marked only when the function it runs is known, so some that read have no
+  mark (a function from a `match`, a parameter, or another call's result).
+  Building an `Effect.t` reads nothing.
 - **Each read class has a phase, and `functor build` enforces it.** File
   reads happen only at load (top-level values, `expect`s): a hook (`tick`,
   `draw`, `ui`, …) or anything it calls reading a file is an error — read it
@@ -660,10 +672,15 @@ expect (                                      // any expression works — a
   rest; exit 1 on any failure). Sibling-module expects load and run with
   the project.
 - A failed TOP-LEVEL comparison (`==`/`<`/`>`) is decomposed: the report
-  carries both sides' actual values (`left: 12, right: 12.5`).
+  carries both sides' actual values (`left: 12, right: 12.5`). Angles and
+  durations print as literals that build exactly that value (`90deg`, `0.2s`;
+  an angle no 32-bit degrees build prints radians, `0.01rad`), here and
+  wherever a value displays: `$"{a}"`, `Debug.log`, `/state`, live values.
+  Other engine values print `<Scene>`.
 - Pipe-then-compare needs parens (pipelines bind loosest):
   `expect (xs |> List.map(f)) == ys` — without them the `==` folds into
-  the pipe's argument.
+  the pipe's argument, which `check` reports by naming the parentheses. The
+  same goes for every operator after a pipeline, in or out of an `expect`.
 - Floats compare exactly; for computed floats prefer
   `Math.abs(a - b) < 0.001` over `==`.
 
@@ -705,8 +722,9 @@ expect forall 20 (mm in Gen.float(0.0, 40.0)) => clamp(mm) >= 0.0  // 20 cases
 - Sources are evaluated outside the binders, so `y in [x]` can't reference
   `x`. `forall` is contextual: `expect forall(1.0)` still calls a function
   named `forall`.
-- After adding a property, break the code on purpose and confirm it goes red.
-  A property that can't fail proves nothing. Never weaken a property to make it pass.
+- Prefer properties when one rule covers many inputs, such as parts fitting
+  across dimensions or a game model staying valid after each move. Keep an
+  example for a specific regression or a known sequence of moves.
 - Each case costs a step, and one budget covers the whole expect, so expensive
   bodies (CSG) cost roughly cases × body: give those a low count
   (`expect forall 10 (…)`, a literal). Every edge still runs, however low the
@@ -750,6 +768,24 @@ let withdraw = (acct: Account, amt: float): Account
   `Debug.log` in it prints, and an `impure[…]` read in it is the function's.
 - A contract takes one more eval level per call, so a recursive function meets
   the depth cap sooner (a bare tail call: 83 deep, not 126).
+
+### Checking contracts and properties
+
+After adding a check, plant a bug in the body (or pass an invalid argument
+for `requires`). Confirm the intended check fails, undo the bug and rerun.
+Keep a valid call and confirm it passes too.
+**Never weaken a contract or property to make it pass.** Fix the code. If
+the specification was wrong, explain why before changing it.
+
+Read the code and message together in `functor --json test` output. For a
+failing `forall` case, look for the `counterexample:` line in the message.
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `check.forall-count` | Invalid count or a count with only list binders | Use a whole number from 1 to 1,000,000 with a generator. Omit the count for lists alone. |
+| `expect.failed` with a counterexample | The property returned false | Write an example `expect` with those inputs and fix the failing case. |
+| `expect.error` naming `requires` | The caller broke a precondition | Fix the caller. For a property over valid inputs, construct arguments that satisfy `requires`, including boundary cases. |
+| `expect.error` naming `ensures` | The returned value broke a postcondition | Compare the reported result with the promise and fix the body. |
 
 ### Running them: `functor test` (a GAME) vs `functor-lang test` (pure logic)
 
@@ -812,13 +848,24 @@ at step 5: `invariant` failed — model: { …, health: -5 }
   gamepad, touch or XR input, or click `ui`/`webview` widgets.
 - `draw`, `ui`, `webview` and `soundScape` run every 10th step, so an error in
   one is found only if it lasts that long.
-- Nothing leaves the run: saves live in memory, HTTP requests fail, connections
-  never open, assets report loaded, and sounds finish after half a second.
+- Each of the first 1,800 HTTP requests gets a random fault (later ones fail on
+  the next step): a `Net.Failure`, or a `Net.Response` with an error status (HTML
+  body), a 200 with an empty body, or a 200 with a garbled one, on the next step
+  or up to 600 steps late, so answers can come out of order. None is ever valid:
+  cover that with an `expect`. The faults the failure needs are listed after its
+  input, by the order requests are sent:
+  ```text
+    faults:
+      the 1st HTTP request (GET https://…/level/2): answers 503, 90 steps late
+      every other HTTP request: fails
+  ```
+- Nothing leaves the run: saves live in memory, HTTP requests are never sent,
+  connections never open, assets report loaded, and sounds finish after half a second.
   Terrain is read from the project; a heightmap it can't read stops the run.
   With `--play`, `test` doesn't regenerate `assets.fun`: run `import` after
   changing assets.
-- The `replay` command plays that input again, without the expects: it exits
-  non-zero while the input still fails, and zero once it doesn't. Then run
+- The `replay` command plays that input and its faults again, without the expects: it exits
+  non-zero while the game still fails, and zero once it doesn't. Then run
   `test --play` again: other input may reach the same bug. The file is outside
   the project; copy it somewhere to keep it.
 - A new failure (not a `--replay`) is then drawn: the last two seconds up to it
@@ -846,8 +893,11 @@ let beat = Sub.every(0.5s, Tick)    // == Sub.every(Time.seconds(0.5), Tick)
 - **Adjacency is the rule**: the suffix must touch the digits. `90 deg` is
   still a number and a name; `16px2` is one suffix (`px2`), never a split.
 - **A prefix minus folds in**: `-90deg` is `Angle.degrees(-90.0)`, not a
-  negation of the branded value (unary minus on a brand is not declarable).
-  Binary subtraction is untouched.
+  negation of the branded value. Binary subtraction is untouched.
+- **`-x` on a branded value** works when its brand declares `-` (so on angles
+  and durations): it is `(x - x) - x`, never declared itself. A brand without
+  `-` is an error naming the operators it has. `(x) => -x` is a float function
+  unless an annotation or a use names the brand.
 - **Units are project-wide**, like constructors: a suffix declared in ANY
   module means the same thing in every module, and declaring one twice
   anywhere in the project is an error.
@@ -1154,6 +1204,14 @@ let message = (result: Result.t<float, string>) =>
   empty list (`List.set` is the total write: out of range is a no-op). So
   `xs |> List.maximum |> Option.defaultValue(0.0)` is the one-liner when you
   want a fallback.
+- **"What is near this?" is `Map.groupBy` by grid cell**, not a filter over
+  every object per object. Once per step group the objects by cell
+  (`things |> Map.groupBy((t) => cellKey(cellOf(t.x), cellOf(t.z)))`, cells a
+  bit wider than the search radius), then test only the 3x3 cells around each point,
+  reading each with `Map.getOr(key, [])`. Copy the tested code from
+  `Map.groupBy`'s docs. For a couple of dozen objects a plain filter is as fast.
+  `groupBy` is also how to combine duplicate keys: group, then `Map.map` over
+  each group.
 - **Recursion is capped (256 eval levels)** — see "Semantics rules" above. Deep
   iteration belongs in the iterative `List.*` builtins, which loop in the
   interpreter and consume no evaluation depth.
@@ -1212,7 +1270,7 @@ The generated modules:
 | `Light` | ambient / directional / point / spot lights and shadow casting |
 | `Fog` | linear, exponential, and height fog (`Fog.height` pools in valleys, total by `far`) |
 | `Skybox` | six-face cubemaps |
-| `Color` | `Color.rgb` — the ONE color type across 3D, lighting, fog, and UI |
+| `Color` | the ONE color type across 3D, lighting, fog, and UI: `rgb`, channel accessors, `scale` / `lerp` (never clamped) |
 | `Vec3` | branded 3D vectors and their arithmetic |
 | `Quat` | plain-data orientations over `Input.quaternion` (Functor Lang, bundled): `identity`, `axisAngle(axis, Angle.t)`, `multiply(a, b)` (applies `b` THEN `a`: `multiply(q, turn)` turns about the body's own axes, `multiply(turn, q)` about the world's), `conjugate`, `normalize`, `rotate(q, v)`, `angle`, `nlerp`/`slerp(target, t, from)` (subject-last like `Math.lerp`), `fromBasis`, and `toMappedPose(position, q)` for `Scene.atPose` / `Camera3D.fromPose` (+Z forward, +Y up). Right-handed: `axisAngle(+Y, 90deg)` turns +Z to +X; a positive turn about +X tips +Z DOWN. `Angle.t` is 32-bit, so angles round at ~1e-7 |
 | `Angle` | branded angles (`degrees` / `radians`; suffixes `deg` / `rad`; back out with `toRadians` / `toDegrees`) |
@@ -1222,7 +1280,7 @@ The generated modules:
 | `Asset` | branded model / texture / sound locators, and `whilePending` placeholders |
 | `Path` | branded, normalized project-relative paths — what `File.bytes` / `File.exists` take (`"data/x.bin" \|> Path.of \|> File.bytes`; a bare string is a check error). `File.load(path, tagger)` is the effect form for hooks: read on a worker, `Result.t<Bytes.t, File.error>` delivered through `update` (a same-path load in flight drops the new one; `File.cancel(path)`) |
 | `Anim` | animation poses: clips, blends, masks, additive layers, joint rotation, look-at, two-bone `reach`, and `orient` — a joint's complete model-space rotation as an `Input.quaternion` `{ x, y, z, w }` (non-unit normalized, `q` ≡ `-q`), applied after the pose below it, so `orient` over `reach` keeps the reached position; and `place([(joint, pose), …])` — named joints' complete model-space `Input.pose`s (position and rotation, parents applied first), a rig driven from joint poses the game computes (WebXR hand models hang every joint off the root). Compose orientations with `Quat` |
-| `Model` | models built from decoded data — skinned (`Model.skinned`), static world geometry in textured groups (`Model.static`), or a scene of primitives merged into one mesh (`Model.fromScene`) — drawn with `Scene.modelOf` |
+| `Model` | models built from decoded data — skinned (`Model.skinned`), static world geometry in textured groups (`Model.static`), a scene of primitives merged into one mesh (`Model.fromScene`), or several on joints (`Model.rig`) — drawn with `Scene.modelOf` |
 | `Lightmap` | `Lightmap.unwrap` — lightmap UVs (`uvs2`) for `Model.staticData`: planar charts packed into one atlas at a fixed `texelsPerMeter`, seam vertices duplicated; `bakeJob` — what `functor bake` reads from a top-level `let bakes` (it writes `<name>.png` + `<name>.mesh.bin`, skipping jobs whose mesh, lights and settings are unchanged; `functor bake <name>…` bakes only those); `readMesh` loads the baked mesh back (`Texture.fromPng(…, Texture.Srgb)` the light) |
 | `Terrain` | finite asset-backed heightfield terrain shared by rendering and physics |
 | `Physics` | shapes, bodies, the `physics` hook's world, live reads, commands, raycasts, events |
@@ -1364,6 +1422,18 @@ tap): textured instanced boxes of any size, tinted per instance.
 instanced node instead. `Scene.equals` compares instanced nodes structurally
 (template + every instance's channels).
 
+**Lines and rings in the world:** `Scene.line(thickness, from, to)`,
+`points |> Scene.polyline(thickness)`, `Scene.ring(thickness, radius)` (around the
+origin, flat in XZ) and `Scene.arc(thickness, radius, sweep)` (an `Angle`, from +Z
+towards +X). Eight-sided tubes in world units: they shrink with distance, and
+`Scene.scale` scales the thickness. They take transforms, `Scene.opacity` and the
+colour materials; they have no UVs, so the only texture that maps is
+`Scene.litWorldTexture`. Corners are mitred up to a 120° turn, ends flat; close a
+flat loop by starting and ending partway along a straight stretch. They cast shadows
+unless `Scene.castShadows(false)`. Too few points or a thickness of 0 draws
+nothing. Each call builds and uploads a mesh, so keep a fixed one in a top-level
+`let` or `Scene.memo`. `Plot.segments` suits thousands of separate segments.
+
 **Text in the world is `Scene.text(string)`** — a centred leaf in the XY plane
 reading from +Z, each line one unit tall, lines 1.25 apart; `\n` breaks lines.
 `Scene.textBlock(width, lines, string)` wraps to `width` (in line heights),
@@ -1439,10 +1509,11 @@ teaching error. Give every site its own `key`. The cache is shell state (never
 in the model, invisible to replay); producers sweep keys unused for ~120 frames.
 
 **`Scene.keepResident(scene)` keeps GPU data loaded without drawing it.** The
-renderer drops a data model, pixel texture, mesh or instance list after a
-frame that didn't use it, so content that comes and goes (an interior drawn
-only near its building, the other hour's lightmap) re-uploads on return. Put
-it in the frame under `Scene.keepResident` and it draws in no pass but stays
+renderer drops a data model, pixel texture, mesh or instance list once it has
+gone unused for as long as it was in use (3600 frames at most), so what was
+looked away from is still there, but content that stays away longer (an
+interior drawn only near its building, the other hour's lightmap) re-uploads
+on return. Put it in the frame under `Scene.keepResident` and it draws in no pass but stays
 loaded; a `Model.static`'s mesh and textures (a `Scene.withLightmap` one too)
 upload the first frame it appears. Memory stays held, so keep only what will
 return soon.
@@ -1513,7 +1584,8 @@ share one GPU upload and `Scene.animate` poses each with the data's own clip and
 joint names. Clips loop seamlessly (the last frame interpolates back to the
 first), and a key REPLACES the joint's rest rotation/translation, as glTF
 channels do. `Model.pose(anim, m)` skins on the CPU (positions as `Bytes`) for
-`expect` tests; `Model.inspect(m)` lists joints and clips. `texture:
+`expect` tests; `Model.inspect(m)` lists joints and clips.
+`Model.raycast(ray, m)` is where a ray, in the model's own space, first meets a static one. `texture:
 Option.Some(Asset.texture("skin.gif"))` samples a base color at the uvs (v = 0 is
 the image top, as in glTF); `Option.None` draws white. See `examples/skinned`.
 `Model.fromScene(scene)` merges primitives, solids, instanced copies and other
@@ -1521,6 +1593,13 @@ static models into one static model that draws once per texture, colours kept pe
 vertex: build an asset of many cubes in a top-level `let` and draw it with
 `Scene.modelOf`. No highlight; whatever blends, faces the camera or loads from a
 file is an error naming it.
+`Model.rig([{ name, parent: Option.Some("body"), at, scene }])` is the same with
+joints: one skinned model, a draw per texture (lit and unlit apart), posed by
+`Scene.animate`, lit like `Scene.lit` (highlight included). A `Model.static` group
+with `emissive` is an error; `Scene.additive`/`additiveTexture`/`reflection` around
+bare shapes are kept: one more draw per additive texture and per reflection `base`. `scene`
+is in the joint's own space, whose origin rests at `at` in its parent's; parents
+come first. Use it for a character built from primitives.
 `Model.static(data)` is the static counterpart for world geometry: the same
 packed positions/normals/uvs/triangles plus `uvs2` (a second UV set) and
 `groups` — consecutive triangle ranges, each with its own optional base
@@ -1592,6 +1671,9 @@ events (clicks, injected `ui_event`s, replays) against the last rendered view �
 keep the matching guard in `update`, since two clicks before the next frame both
 pass; `Ui.progress(fraction)` is a meter, the fraction clamped to
 `[0, 1]`.
+`Attr.attr("disabled", "")` does the same for a `webview` button, input, select or
+textarea, all that is inside one, and the ones in a `fieldset` that has it
+(except its first `legend`). A handler value also on an enabled element stays open.
 
 **Worked references:** `examples/hello` (models, camera, lights) ·
 `examples/counter` (Ui + update) · `examples/ui` (every widget) ·
@@ -1652,6 +1734,21 @@ local Y axis plus a radius. The cylinder is flat-capped, the same volume as
 `Scene.cylinder` is 1 tall, radius 0.5). Lay a cylinder on its side with
 `Physics.rotateX/Z`.
 
+**A height grid is one value for both sides:** `Scene.heightmap(grid) |>
+Scene.scaleXYZ(w, h, d)` draws it and `grid |> Physics.heightmap(w, h, d)`
+collides with the same triangles. It is a trimesh (next but one paragraph):
+fixed or kinematic, built once per value in a top-level `let`. Use
+`Physics.heightfield` only for a `Terrain.t`'s image.
+
+**Several solids, one body: `Physics.compound([{ shape, pose }, …])`** — a
+cup, a hammer, a table. Each `pose` is a `Camera3D.mappedPose` in the body's
+own axes (unturned: `Quat.toMappedPose(position, Quat.identity)`); draw the part with
+`Scene.atPose(part.pose, …)` inside the group you give `Physics.transformed`.
+One tag, one mass (parts by volume, `Physics.mass` for the total), one
+friction/restitution/sensor flag, one contact per pair of bodies. Boxes,
+spheres, capsules and cylinders only; an empty list, a trimesh part and a
+nested compound are errors. See `examples/physics`.
+
 **Level geometry is `Physics.trimesh`.** `Physics.fixed(tag,
 Physics.trimesh({ positions, triangles }))` collides with a triangle mesh
 (`Model.skinned`'s byte layout: f32 `x, y, z` per vertex, u32 index triples).
@@ -1690,6 +1787,14 @@ frame return `Effect.batch([Physics.setVelocity(tag, v),
 Physics.setAngularVelocity(tag, w)])` — `w` is a world-space axis × rad/s,
 dynamic, non-upright bodies only. Spin is never declared, so it lasts until
 contacts, damping or another command change it.
+
+**Put a body back with `Physics.reset`**, not a teleport: `Physics.reset(tag,
+{ pose, velocity, angularVelocity })` writes a dynamic body's
+`Camera3D.mappedPose` and both velocities in one command, so no frame (live,
+replayed or rewound) shows it moved but still moving. It drops the forces and
+impulses queued for the body before it, leaves the declaration alone, and
+survives a hot reload while queued. `examples/physics` (B) drops its ball again
+this way.
 
 **Walking a level is `Physics.character`**, not a dynamic capsule:
 `Physics.character(tag, Physics.capsule(0.6, 0.3), { stepHeight: 0.35,
@@ -1962,8 +2067,11 @@ let invariant = (model) => model.health >= 0.0  // OPTIONAL; a contract checked
                                             // steps up to it. Resuming continues.
                                             // A hot reload keeps it (a still-
                                             // broken model doesn't pause again)
-                                            // unless the hook errored or is gone;
-                                            // a project load clears it; a branch
+                                            // unless the hook errored or is gone.
+                                            // An edit the live model fails is
+                                            // reported as the edit's by the next
+                                            // step. A project load clears
+                                            // it; a branch
                                             // before its frame drops + re-arms it.
                                             // Test it too: `expect invariant(init)`
                                             // Or `(before, after) => …`, for how a
@@ -2282,13 +2390,26 @@ rising-edge input latch — GLFW key repeats arrive as `isDown = true`).
 The model shows live at the
 debug server's `GET /state`. **Hot reload is on by default**: saving the
 `.fun` file reloads it in ~1 frame with the model preserved (a broken edit
-keeps the old program running; an edited `init` takes effect on restart).
+keeps the old program running; edited `init` values take effect on restart).
+Fields you ADD to `init`'s record are the exception: the kept model gains each
+one it lacks, with `init`'s value, down through nested records on both sides
+(``filled `eyeY`, `player.hp` from the new `init` `` in the reload's log line, and a
+push's `/state.reload.last.filled_fields`). So a field and the code reading it
+can land in one save. Limits:
+- What the model has never changes, so a removed field stays, and adding it
+  back finds the old value.
+- Records inside a list, map, tuple or variant (`enemies: [{ hp: 3.0 }]`,
+  `Option.Some({ … })`) are not filled: `init` doesn't say which value each
+  would get. Give those a default in code, or start over.
+- A field that changed shape (a number, now a record) keeps its old value: the
+  same line names it, and steps that read it fail. Start over with `POST /reset`.
 PENDING EFFECTS are reset by a reload — an in-flight `Effect.httpGet` tagger
 would dangle, so its message never arrives.
 The time-travel history also survives the reload when every retained model is
 plain data (the usual constant-tweak case), so old frames are immediately
 rewindable under the new program. These are old data snapshots interpreted by
-new code, not a retroactive replay: draw-only tweaks affect every retained
+new code (with the fields they lack filled, like the model), not a
+retroactive replay: draw-only tweaks affect every retained
 frame, while `tick` changes affect evolution after resume. A history containing
 a callable or opaque host value makes the selected frame a reload boundary. An
 unsafe discarded future is dropped while a remaining plain-data prefix stays

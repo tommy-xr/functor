@@ -3,6 +3,8 @@
 // island renders the two small stores it publishes and calls back on intent.
 
 import { useRef, useSyncExternalStore } from "react";
+import type { AgentLink } from "../agent-link.js";
+import { AgentPanel } from "./AgentPanel.js";
 import { GamePicker } from "./GamePicker.js";
 import type { PickerState } from "./GamePicker.js";
 import { RuntimeTargetPanel } from "./RuntimeTargetPanel.js";
@@ -26,6 +28,7 @@ export interface SandboxControlsProps {
   clients: Store<ClientsState>;
   share: Store<ShareState>;
   runtimeTarget: RuntimeTargetCore;
+  agent: AgentLink;
   onSelect: (value: string) => boolean;
   onReset: () => void;
   onDownload: () => void;
@@ -41,6 +44,7 @@ export const SandboxControls = ({
   clients,
   share,
   runtimeTarget,
+  agent,
   onSelect,
   onReset,
   onDownload,
@@ -64,6 +68,7 @@ export const SandboxControls = ({
           </label>
           <select
             id="client-count"
+            aria-label="Clients"
             title="Run N clients of this program side by side (multiplayer prototype)"
             value={String(clientsState.count)}
             onPointerDown={() => (byPointer.current = true)}
@@ -79,7 +84,7 @@ export const SandboxControls = ({
           </select>
         </>
       )}
-      <button id="reset" type="button" title="Reload the example (resets the model)" onClick={onReset}>
+      <button id="reset" aria-label="Reset" type="button" title="Reload the example (resets the model)" onClick={onReset}>
         ↺ <span>reset</span>
       </button>
       <ShareButton store={share} onShare={onShare} />
@@ -92,6 +97,9 @@ export const SandboxControls = ({
       >
         ↓ <span>download</span>
       </button>
+      <div id="agent" className="runtime-target-host">
+        <AgentPanel link={agent} />
+      </div>
       <div id="runtime-target" className="runtime-target-host">
         <RuntimeTargetPanel core={runtimeTarget} />
       </div>

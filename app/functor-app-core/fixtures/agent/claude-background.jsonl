@@ -1,0 +1,24 @@
+{"ms":0,"event":{"type":"started","session":null,"model":"claude-haiku-4-5"}}
+{"ms":300,"event":{"type":"tool_use","name":"Agent","input":{"description":"Read notes","prompt":"I'll read three note files sequentially and report their first lines. First, I'll read n1.txt, say something brief about it, then read n2.txt, say something, then read n3.txt, say something, and finally report what I found. Let me start.","run_in_background":true}}}
+{"ms":400,"event":{"type":"tool_use_meta","id":"toolu_01","parent_id":null}}
+{"ms":500,"event":{"type":"background","id":"toolu_01","running":true}}
+{"ms":600,"event":{"type":"tool_result","content":"Async agent launched successfully. (internal metadata)"}}
+{"ms":700,"event":{"type":"tool_result_meta","id":"toolu_01","is_error":null}}
+{"ms":1000,"event":{"type":"text","text":"Started it."}}
+{"ms":1300,"event":{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/demo/n1.txt"}}}
+{"ms":1400,"event":{"type":"tool_use_meta","id":"toolu_02","parent_id":"toolu_01"}}
+{"ms":1500,"event":{"type":"tool_result","content":"1\tfile 1\n2\tfirst line\n3\t"}}
+{"ms":1600,"event":{"type":"tool_result_meta","id":"toolu_02","is_error":null}}
+{"ms":1700,"event":{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/demo/n2.txt"}}}
+{"ms":1800,"event":{"type":"tool_use_meta","id":"toolu_03","parent_id":"toolu_01"}}
+{"ms":1900,"event":{"type":"tool_result","content":"1\tfile 2\n2\tfirst line\n3\t"}}
+{"ms":2000,"event":{"type":"tool_result_meta","id":"toolu_03","is_error":null}}
+{"ms":2100,"event":{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/demo/n3.txt"}}}
+{"ms":2200,"event":{"type":"tool_use_meta","id":"toolu_04","parent_id":"toolu_01"}}
+{"ms":2300,"event":{"type":"tool_result","content":"1\tfile 3\n2\tfirst line\n3\t"}}
+{"ms":2400,"event":{"type":"tool_result_meta","id":"toolu_04","is_error":null}}
+{"ms":2700,"event":{"type":"background","id":"toolu_01","running":false}}
+{"ms":2800,"event":{"type":"started","session":null,"model":"claude-haiku-4-5"}}
+{"ms":3100,"event":{"type":"text","text":"The three files contain simple identifiers: n1.txt starts with \"file 1\", n2.txt with \"file 2\", and n3.txt with \"file 3\"."}}
+{"ms":3400,"event":{"type":"finished","ok":true,"summary":"Started it."}}
+{"ms":3700,"event":{"type":"finished","ok":true,"summary":"The three files contain simple identifiers: n1.txt starts with \"file 1\", n2.txt with \"file 2\", and n3.txt with \"file 3\"."}}

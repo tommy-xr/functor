@@ -8,6 +8,8 @@ use crate::model::{
     ClipSource, GroupSource, JointSource, LightmapSource, ModelData, ModelSource, TrackSource,
 };
 
+use crate::scene3d::RigJoint;
+
 use super::bytes::{ByteView, FunctorLangBytes};
 use super::*;
 
@@ -35,6 +37,9 @@ struct SourceArg(ModelSource);
 
 /// `Model.static`'s data record, unpacked.
 struct StaticArg(ModelSource);
+
+/// `Model.rig`'s joints, unpacked.
+struct RigArg(Vec<RigJoint>);
 
 /// Errors here name the field (`skeleton[1].parent: …`); the constructor's
 /// name is prefixed by [`named`].
@@ -257,6 +262,7 @@ pub(super) fn static_source(value: &Value, span: Span) -> Result<ModelSource, Ru
                 texture: texture_option(get("texture")?, &format!("{what}.texture"), span)?,
                 unlit,
                 emissive: emissive as f32,
+                layer: None,
             })
         })
         .collect::<Result<_, RunError>>()?;
@@ -328,6 +334,31 @@ fn skinned_source(value: &Value, span: Span) -> Result<ModelSource, RunError> {
     })
 }
 
+impl crate::host_registry::FromArg for RigArg {
+    fn from_arg(value: &Value, _path: &str, span: Span) -> Result<Self, RunError> {
+        let joints = list(value, "joints", span).and_then(|joints| {
+            let joints = joints.iter().enumerate();
+            joints.map(|(i, j)| rig_joint(j, &format!("joints[{i}]"), span)).collect()
+        });
+        named("Model.rig", joints).map(RigArg)
+    }
+}
+
+fn rig_joint(value: &Value, what: &str, span: Span) -> Result<RigJoint, RunError> {
+    let fields = record(value, what, span)?;
+    let get = |name: &str| field(fields, name, what, span);
+    let parent = format!("{what}.parent");
+    let (x, y, z) = vec3_of(get("at")?, &format!("{what}.at"), span)?;
+    let scene = format!("{what}.scene");
+    let scene = <FunctorLangScene as crate::host_registry::FromArg>::from_arg(get("scene")?, &scene, span)?;
+    Ok(RigJoint {
+        name: string(get("name")?, &format!("{what}.name"), span)?,
+        parent: option(get("parent")?, &parent, "name", span, |v| string(v, &parent, span))?,
+        at: [x, y, z],
+        scene: scene.0,
+    })
+}
+
 pub(super) fn register(reg: &mut crate::host_registry::Registry) {
     reg.fn1("Model.skinned", "Model.skinned(data)", |data: SourceArg| {
         ModelData::new(data.0)
@@ -344,6 +375,12 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
             .and_then(ModelData::new)
             .map(|model| FunctorLangModel(Arc::new(model)))
             .map_err(|e| format!("Model.fromScene: {e}"))
+    });
+    reg.fn1("Model.rig", "Model.rig(joints)", |joints: RigArg| {
+        crate::scene3d::rig(&joints.0)
+            .and_then(ModelData::new)
+            .map(|model| FunctorLangModel(Arc::new(model)))
+            .map_err(|e| format!("Model.rig: {e}"))
     });
     reg.fn2(
         "Model.pose",
@@ -419,6 +456,24 @@ pub(super) fn register(reg: &mut crate::host_registry::Registry) {
                     )),
                 ),
             ])
+        },
+    );
+    reg.fn2(
+        "Model.raycast",
+        "Model.raycast({ origin, direction }, model)",
+        |ray: super::solid::Ray, model: FunctorLangModel| {
+            if !model.0.is_static() {
+                return Err("Model.raycast: a skinned model's triangles move with its pose; pass a static one".to_string());
+            }
+            let double = |v: [f32; 3]| v.map(f64::from);
+            let hit = model.0.raycast(ray.origin.map(|c| c as f32), ray.direction);
+            Ok(crate::input::option_value(hit.map(|hit| {
+                crate::input::record([
+                    ("point", super::solid::vec3_value(double(hit.point))),
+                    ("normal", super::solid::vec3_value(double(hit.normal))),
+                    ("distance", Value::Number(hit.distance as f64)),
+                ])
+            })))
         },
     );
     reg.fn1(

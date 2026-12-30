@@ -56,6 +56,7 @@ const PAGES = [
   "demo-hero.html",
   "styles.css",
   "landing.css",
+  "connect.md", // for coding agents: how to connect to a sandbox tab
 ];
 
 // Favicons, generated from docs/media/functor-icon.svg by `npm run generate:icons`
@@ -68,6 +69,8 @@ const PKG_FILES = ["functor_runtime_web.js", "functor_runtime_web_bg.wasm"];
 // The shared time-travel scrubber, imported by player.html (served next to it,
 // like pkg/). Single source in the runtime crate — copied, never duplicated.
 const SCRUBBER = `${root}runtime/functor-runtime-web/scrubber.js`;
+// The input and webview glue player.html shares with the CLI's page.
+const PAGE_GLUE = `${root}runtime/functor-runtime-web/page-glue.js`;
 const TIMELINE_MODEL = `${root}runtime/functor-runtime-web/timeline-model.js`;
 
 // The editor's in-browser language intelligence (diagnostics/hover), a separate
@@ -226,8 +229,8 @@ await writeFile(
 - [Manual](https://functor.games/manual/): getting started, the MVU game contract, language principles, topic guides.
 - [The language](https://functor.games/manual/#language): exact syntax, every snippet typechecked — local \`let … in\`, records and nested updates, variants and exhaustive \`match\`, thread-last pipelines (\`x |> f(a)\` is \`f(a, x)\`; a one-parameter stage is bare, \`xs |> List.flatten\`). [Engine events as messages](https://functor.games/manual/#engine-messages): wrap \`Sub\`/\`Effect\` results in your own \`Msg\` with a constructor tagger. [Tests](https://functor.games/manual/#testing): inline \`expect\`, run with \`functor -d <game> test\` (not the plain-prelude \`functor-lang test\`).
 - [The desktop app](https://functor.games/manual/app/): a preview, built from source — the running game beside a coding agent (Claude Code or Codex) that drives it through the same tools; the transport bar, the decision page (Keep / Revert), Meta Quest pairing, privacy, cost, troubleshooting.
-- [Driving games with agents](https://functor.games/manual/#agents): register \`functor mcp\`, then prefer \`run_game_code_unsafe\` with one bare \`async (game) => { ... }\` JavaScript function for trusted multi-step automation. It requires Node.js 20+ (\`FUNCTOR_NODE\` overrides the executable) and is deliberately RCE-equivalent, not sandboxed. The injected SDK observes state/scene/trace/captures, controls time and release-safe input, waits deterministically, reloads/rewinds, and returns a concrete call trace plus final state; captures are MCP image blocks. Use the lower-level tools for one-offs and clients without Node.
-- [Sandbox](https://functor.games/sandbox.html): run and edit the sample games in the browser.
+- [Driving games with agents](https://functor.games/manual/#agents): register \`functor mcp\`, then prefer \`run_game_code_unsafe\` with one bare \`async (game) => { ... }\` JavaScript function for trusted multi-step automation. It requires Node.js 20+ (\`FUNCTOR_NODE\` overrides the executable; \`node_runtime\` reports it) and is deliberately RCE-equivalent, not sandboxed. The injected SDK observes state/scene/trace/captures, controls time and release-safe input, waits deterministically, reloads/rewinds, and returns a concrete call trace plus final state; captures are MCP image blocks. Use the lower-level tools for one-offs and clients without Node.
+- [Sandbox](https://functor.games/sandbox.html): run and edit the sample games in the browser. [connect.md](https://functor.games/connect.md): read, change and play the game open there from the user's own computer, with the code they give you.
 
 ## Source
 
@@ -245,6 +248,7 @@ for (const file of PKG_FILES) {
   await cp(`${PKG}/${file}`, `${dist}/pkg/${file}`);
 }
 await cp(SCRUBBER, `${dist}/scrubber.js`);
+await cp(PAGE_GLUE, `${dist}/page-glue.js`);
 await cp(TIMELINE_MODEL, `${dist}/timeline-model.js`);
 // Feature-showcase GIFs (committed + optimised in site/media) → dist/media. They
 // are regenerated from the site/demos scripts; the committed copies are what the

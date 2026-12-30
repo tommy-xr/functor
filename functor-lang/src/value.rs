@@ -101,6 +101,17 @@ impl fmt::Display for MapKey {
     }
 }
 
+/// Stable-sort validated map entries into canonical key order, so equal keys
+/// keep their input order. Returns comparison work units.
+pub(crate) fn sort_map_entries(entries: &mut [(MapKey, Value)]) -> u64 {
+    let mut comparison_units = 0u64;
+    entries.sort_by(|(a, _), (b, _)| {
+        comparison_units = comparison_units.saturating_add(a.comparison_units(b));
+        a.compare(b)
+    });
+    comparison_units
+}
+
 /// Sort validated map entries into the language's canonical order and fold
 /// duplicate keys with the public last-write-wins rule. Returns conservative
 /// comparison work units (string bytes, or one for constant-time keys) so
@@ -109,11 +120,7 @@ impl fmt::Display for MapKey {
 /// The stable sort is load-bearing: equal keys retain input order before the
 /// final value replaces earlier ones.
 pub fn canonicalize_map_entries(mut entries: Vec<(MapKey, Value)>) -> (Vec<(MapKey, Value)>, u64) {
-    let mut comparison_units = 0u64;
-    entries.sort_by(|(a, _), (b, _)| {
-        comparison_units = comparison_units.saturating_add(a.comparison_units(b));
-        a.compare(b)
-    });
+    let mut comparison_units = sort_map_entries(&mut entries);
     // Compact in place: after the stable sort, equal keys remain in input
     // order. `dedup_by` passes the later entry first; moving its value into the
     // retained earlier slot therefore implements last-write-wins without a
@@ -183,8 +190,14 @@ pub enum Value {
 /// What a host value must provide: a type name for display/errors, and
 /// `Any` access so the host can downcast its own values back out.
 pub trait HostData {
-    /// Shown as `<{type_name}>` in run/trace output and error messages.
+    /// Names the value in error messages, and is how it displays,
+    /// `<{type_name}>`, without a [`literal`](HostData::literal).
     fn type_name(&self) -> &'static str;
+    /// The source text that builds this value (`90deg`), where it has one:
+    /// how it displays, so a failed `expect` shows what it held.
+    fn literal(&self) -> Option<String> {
+        None
+    }
     fn as_any(&self) -> &dyn std::any::Any;
     /// Whether this opaque value is safe to retain in a model snapshot across
     /// a module reload. Conservative by default: host values such as effects,
@@ -640,7 +653,10 @@ impl fmt::Display for Value {
                 }
                 Value::Builtin(b) => write!(f, "<builtin {}>", builtin_name(*b))?,
                 Value::HostFn(path) => write!(f, "<host {path}>")?,
-                Value::HostData(data) => write!(f, "<{}>", data.type_name())?,
+                Value::HostData(data) => match data.literal() {
+                    Some(literal) => f.write_str(&literal)?,
+                    None => write!(f, "<{}>", data.type_name())?,
+                },
             }
         }
         Ok(())

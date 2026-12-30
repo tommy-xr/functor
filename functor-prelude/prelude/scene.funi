@@ -97,6 +97,53 @@ let model : (Asset.Model) => t
 /// Nodes drawing the same model share one GPU upload; `Scene.animate` poses
 /// each independently.
 let modelOf : (Model.t) => t
+/// A straight tube `thickness` across from one point to the other: an aiming
+/// guide, a tracer.
+///
+/// `Scene.line`, `polyline`, `ring` and `arc` are solid geometry in world units,
+/// so they look thinner further away, and `Scene.scale` scales the thickness
+/// too. They are eight-sided and flat-shaded, `thickness` from edge to edge. The
+/// ends are flat, right at the end points. A thickness or radius that isn't
+/// above 0 draws nothing.
+///
+/// They take transforms, `Scene.opacity` and the colour materials (`color`,
+/// `lit`, `emissive`), are white and unlit without one, and cast shadows unless
+/// `Scene.castShadows(false)`. They have no UVs, so for a texture use
+/// `Scene.litWorldTexture`: no other texture or normal map fits them.
+///
+/// Each call builds a mesh, uploaded when it first draws. For one that doesn't
+/// change, keep the scene in a top-level `let` or `Scene.memo`. For thousands of
+/// separate segments use `Plot.segments`.
+///
+/// ```functor
+/// let aim = (ball, target) => Scene.line(0.05, ball, target) |> Scene.emissive(Color.rgb(1.0, 0.9, 0.4))
+/// let route = (points) => points |> Scene.polyline(0.2) |> Scene.lit(Color.rgb(0.3, 0.7, 1.0))
+/// let range = (tower) => Scene.ring(0.05, 4.0) |> Scene.emissive(Color.rgb(0.4, 1.0, 0.6)) |> Scene.translate(tower)
+/// ```
+let line : (float, Vec3.t, Vec3.t) => t
+/// `Scene.line` through each point in turn: a route, a trail. The arguments are
+/// the thickness and the points.
+///
+/// Corners are mitred, keeping the full thickness, up to a turn of 120°; at a
+/// sharper one two square ends overlap. Keep the thickness below the size of
+/// the bends, or the inside of a bend folds. To close a loop that lies in a plane,
+/// start and end it at one point partway along a straight stretch, where the
+/// flat ends meet.
+///
+/// Fewer than two points draw nothing, and neighbours nearer than a thousandth
+/// of the thickness count as one, here and in `Scene.line`. (A point that isn't finite is an error in `Vec3.make`.)
+let polyline : (float, List<Vec3.t>) => t
+/// A circle around the origin, lying flat in the XZ plane like `Scene.plane`:
+/// a tower's range. The arguments are the thickness, as for `Scene.line`, and
+/// the radius to the middle of the tube. Turn it upright with `Scene.rotateX`.
+/// From a thickness of twice the radius the hole is closed and the inside
+/// overlaps itself.
+let ring : (float, float) => t
+/// Part of a `Scene.ring`: thickness, radius, and how far round it goes, from
+/// `+Z` towards `+X` as yaw does, or towards `-X` for a negative angle. For one
+/// centred on `+Z`, turn it back by half: `|> Scene.rotateY(Angle.degrees(-30.0))`
+/// for a sweep of 60°. A whole turn or more is a ring.
+let arc : (float, float, Angle.t) => t
 /// Create terrain from a rectangular grid of height values.
 ///
 /// `rows[r][c]` is the height (`y`) at `x = c / (cols - 1) - 0.5`,
@@ -105,6 +152,7 @@ let modelOf : (Model.t) => t
 /// samples exactly on the edges. Size it with `Scene.scaleXYZ` (the `y` scale
 /// multiplies the heights). It takes at least 2 rows of at least 2 heights,
 /// all rows the same length. A texture repeats once per grid cell.
+/// `Physics.heightmap` collides with the same grid.
 let heightmap : (List<List<float>>) => t
 /// Create a scene node from an asset-backed terrain descriptor.
 let terrain : (Terrain.t) => t
@@ -259,9 +307,10 @@ let castShadows : (bool, t) => t
 /// lightmap) upload the first frame it appears; `Model.skinned` models and
 /// their textures, meshes and instance lists stay loaded once drawn.
 /// Otherwise the GPU drops data models, pixel textures, meshes and instance
-/// lists a frame didn't use, and drawing them again re-uploads. Use it for
-/// content that comes and goes: building interiors activated by distance,
-/// the other hour's lightmap. Memory stays held, so declare only what will
+/// lists after going unused for as long as they were in use (3600 frames at
+/// most), and drawing them again re-uploads. Use it for content that comes
+/// and goes: building interiors activated by distance, the other hour's
+/// lightmap. Memory stays held, so declare only what will
 /// return soon. Terrain and `Scene.opacity` subtrees inside are skipped.
 ///
 /// ```

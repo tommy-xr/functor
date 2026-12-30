@@ -169,7 +169,8 @@ jobs:
               chmod +x server/functor-lang-lsp
               # The tarball nests functor-<version>-<target>/functor.
               tar -xzf "$GITHUB_WORKSPACE/cli/functor-$VERSION-$target.tar.gz" -C bin \
-                --strip-components=1 "functor-$VERSION-$target/functor"
+                --strip-components=1 "functor-$VERSION-$target/functor" \
+                "functor-$VERSION-$target/THIRD-PARTY-NOTICES.md"
               chmod +x bin/functor
             fi
             npx --yes @vscode/vsce@3.9.2 package --target "$vt" --pre-release \

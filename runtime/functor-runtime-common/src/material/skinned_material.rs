@@ -6,7 +6,7 @@ use crate::fog::{FogUniforms, FOG_GLSL};
 use crate::light::{lighting_glsl, LightingUniforms};
 use crate::shader_program::ShaderProgram;
 use crate::shader_program::UniformLocation;
-use crate::RenderContext;
+use crate::{PerView, RenderContext};
 
 use super::Material;
 
@@ -17,7 +17,7 @@ use super::Material;
 // shared lighting GLSL, so skinned glTF models are lit (and receive shadows)
 // exactly like lit static geometry. Albedo is the mesh's base-color texture
 // (unit 0, bound by the model draw path).
-const VERTEX_SHADER_SOURCE: &str = r#"
+pub(super) const VERTEX_SHADER_SOURCE: &str = r#"
         #define MAX_JOINTS 200
 
         layout (location = 0) in vec3 inPos;
@@ -54,6 +54,9 @@ const VERTEX_SHADER_SOURCE: &str = r#"
 
             texCoord = inTex;
             worldNormal = normalMatrix * mat3(skinMatrix) * inNormal;
+#ifdef UNIT_NORMALS
+            worldNormal = normalize(worldNormal);
+#endif
 
             // Apply the skinning transformation
             vec4 skinnedPos = skinMatrix * vec4(inPos, 1.0);
@@ -75,12 +78,15 @@ const FRAGMENT_SHADER_SOURCE: &str = r#"
         in vec4 vertexColor;
 
         uniform sampler2D texture1;
+        uniform bool unlit; // fullbright: no lights, no highlight
 
         void main() {
             vec3 n = normalize(worldNormal);
-            vec3 diffuseLight;
-            vec3 specularLight;
-            accumulateLights(n, worldPos, diffuseLight, specularLight);
+            vec3 diffuseLight = vec3(1.0);
+            vec3 specularLight = vec3(0.0);
+            if (!unlit) {
+                accumulateLights(n, worldPos, diffuseLight, specularLight);
+            }
 
             vec4 albedo = texture(texture1, texCoord) * vertexColor;
             fragColor = functorOutput(
@@ -94,6 +100,7 @@ struct Uniforms {
     view_loc: UniformLocation,
     projection_loc: UniformLocation,
     texture_loc: UniformLocation,
+    unlit_loc: UniformLocation,
     joint_transforms_loc: UniformLocation,
     lighting: LightingUniforms,
     fog: FogUniforms,
@@ -103,9 +110,12 @@ struct Uniforms {
 
 // TODO: We'll have to re-think this pattern
 // Maybe we need a shader repository or something to pull from
-static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
+static mut SHADER_PROGRAM: PerView<(ShaderProgram, Uniforms)> = PerView::new();
 
-pub struct SkinnedMaterial;
+/// Lit by the frame's lights, or fullbright under its fog.
+pub struct SkinnedMaterial {
+    unlit: bool,
+}
 
 use crate::shader::Shader;
 use crate::shader::ShaderType;
@@ -114,7 +124,7 @@ impl Material for SkinnedMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
-            if SHADER_PROGRAM.is_none() {
+            if SHADER_PROGRAM.get(ctx).is_none() {
                 let vertex_shader = Shader::build(
                     ctx.gl,
                     ShaderType::Vertex,
@@ -145,6 +155,7 @@ impl Material for SkinnedMaterial {
                     view_loc: shader.get_uniform_location(ctx.gl, "view"),
                     projection_loc: shader.get_uniform_location(ctx.gl, "projection"),
                     texture_loc: shader.get_uniform_location(ctx.gl, "texture1"),
+                    unlit_loc: shader.get_uniform_location(ctx.gl, "unlit"),
                     joint_transforms_loc: shader.get_uniform_location(ctx.gl, "jointTransforms"),
                     lighting: LightingUniforms::get(&shader, ctx.gl),
                     fog: FogUniforms::get(&shader, ctx.gl),
@@ -152,7 +163,7 @@ impl Material for SkinnedMaterial {
                     pass: Default::default(),
                 };
 
-                SHADER_PROGRAM = Some((shader, uniforms));
+                SHADER_PROGRAM.set(ctx, (shader, uniforms));
             }
         }
     }
@@ -168,7 +179,7 @@ impl Material for SkinnedMaterial {
         unsafe {
             // TODO: Find another approach to do this - maybe a shader repository?
             #[allow(static_mut_refs)]
-            if let Some((shader, uniforms)) = &SHADER_PROGRAM {
+            if let Some((shader, uniforms)) = SHADER_PROGRAM.get(ctx) {
                 let p = shader;
                 p.use_program(ctx.gl);
 
@@ -180,6 +191,7 @@ impl Material for SkinnedMaterial {
                     uniforms.fog.set(p, ctx.gl, ctx.fog, ctx.sky_gradient, &ctx.camera_pos);
                 }
 
+                p.set_uniform_1i(ctx.gl, &uniforms.unlit_loc, self.unlit as i32);
                 p.set_uniform_matrix4(ctx.gl, &uniforms.world_loc, world_matrix);
                 p.set_uniform_matrix3(
                     ctx.gl,
@@ -201,7 +213,9 @@ impl Material for SkinnedMaterial {
 }
 
 impl SkinnedMaterial {
+    pub const UNLIT: SkinnedMaterial = SkinnedMaterial { unlit: true };
+
     pub fn create() -> Box<dyn Material> {
-        Box::new(SkinnedMaterial)
+        Box::new(SkinnedMaterial { unlit: false })
     }
 }

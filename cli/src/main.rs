@@ -150,7 +150,8 @@ enum Command {
     /// expect fails. E.g. `functor -d examples/platformer test`.
     Test {
         /// Then play the game headlessly with random input (the keys and
-        /// mouse it reads), until its `invariant` fails or an entry point
+        /// mouse it reads) and HTTP requests that fail, answer nonsense or
+        /// answer late, until its `invariant` fails or an entry point
         /// raises an error. A failure prints the shortest input found that
         /// causes it, and writes a GIF of the steps up to it. The same games are played every time.
         #[arg(long)]
@@ -362,8 +363,8 @@ enum Command {
         #[arg(long, value_name = "URL")]
         attach: Vec<String>,
 
-        /// Leave out `run_game_code_unsafe` (arbitrary Node.js code) and refuse
-        /// calls to it, for a host that sandboxes its agent.
+        /// Leave out `run_game_code_unsafe` (arbitrary Node.js code) and
+        /// `node_runtime`, and refuse calls to them, for a host that sandboxes its agent.
         #[arg(long)]
         no_unsafe_code: bool,
 
@@ -378,6 +379,38 @@ enum Command {
         /// forwarding to `--app-url`. No game can be attached.
         #[arg(long, value_name = "BRIEF", requires = "app_url", conflicts_with = "attach")]
         review: Option<std::path::PathBuf>,
+    },
+
+    /// Time each `.fun` function of a running game over its next frames, through
+    /// its debug server: calls, and the time in it alone and with what it called,
+    /// per frame. E.g. `functor profile` for a `functor develop` session,
+    /// `functor profile 127.0.0.1:8123` for one `run vr` started on a headset.
+    /// `--json` prints the whole answer.
+    Profile {
+        /// The game's debug server, host:port.
+        #[arg(default_value = "127.0.0.1:8077")]
+        addr: String,
+
+        /// How many frames to record, up to 600.
+        #[arg(long, default_value_t = functor_runtime_common::function_profile::DEFAULT_FRAMES)]
+        frames: u32,
+
+        /// How many functions to list.
+        #[arg(long, default_value_t = 30)]
+        top: usize,
+
+        /// Most time in the function alone first, or with what it called.
+        #[arg(long, value_enum, default_value = "self")]
+        sort: commands::profile::Sort,
+    },
+    /// Connect a coding agent to the game in a browser tab: `code` is on the
+    /// line the site's sandbox gives you. Prints how the agent reads, changes
+    /// and plays that game, then serves until stopped.
+    Connect {
+        code: commands::connect::Pair,
+        /// The site the tab is on, when developing it.
+        #[arg(long, value_name = "ORIGIN", default_value = "https://functor.games")]
+        origin: String,
     },
     /// Open the desktop app (preview) on the project, with this `functor` for
     /// its game sessions: in this process when built with the app (`npm run
@@ -524,6 +557,10 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
         let serve = commands::mcp::execute(*http, attach, *no_unsafe_code, app_url, review);
         return finish_inspect(serve.await);
     }
+    // `connect` prints its guide plainly, for the agent to read.
+    if let Command::Connect { code, origin } = &args.command {
+        return finish_inspect(commands::connect::execute(code.clone(), origin.clone()).await);
+    }
     // `app` hands the terminal to another process: no output stream here.
     if let Command::App { app_args } = &args.command {
         return finish_inspect(Err(commands::app::execute(
@@ -570,6 +607,10 @@ async fn run_command(args: Args, started: Instant) -> tokio::io::Result<()> {
             }
         };
         return finish_inspect(res);
+    }
+    // Data too, from a running game rather than a project.
+    if let Command::Profile { addr, frames, top, sort } = &args.command {
+        return finish_inspect(commands::profile::execute(addr, *frames, *top, *sort, args.json));
     }
     if let Command::Docs {
         format,
@@ -727,7 +768,9 @@ async fn run(args: &Args) -> io::Result<()> {
             Command::Docs { .. }
             | Command::Init { .. }
             | Command::Inspect { .. }
+            | Command::Profile { .. }
             | Command::Mcp { .. }
+            | Command::Connect { .. }
             | Command::App { .. }
             | Command::AppCompat
             | Command::Import => {
@@ -938,9 +981,12 @@ async fn run(args: &Args) -> io::Result<()> {
             "push requires a Functor Lang project (functor.json with \"language\": \"functor-lang\")",
         )),
         // Handled earlier (before functor.json validation).
-        Command::Inspect { .. } => unreachable!(),
+        Command::Inspect { .. } | Command::Profile { .. } => unreachable!(),
         // Handled earlier (before the output stream is initialized).
-        Command::Mcp { .. } | Command::App { .. } | Command::AppCompat => unreachable!(),
+        Command::Mcp { .. }
+        | Command::Connect { .. }
+        | Command::App { .. }
+        | Command::AppCompat => unreachable!(),
         // Handled earlier (right after functor.json validation).
         Command::Import => unreachable!(),
     }
@@ -1005,11 +1051,13 @@ fn command_name(command: &Command) -> &'static str {
         Command::Run { .. } => "run",
         Command::Develop { .. } => "develop",
         Command::Mcp { .. } => "mcp",
+        Command::Connect { .. } => "connect",
         Command::App { .. } => "app",
         Command::AppCompat => "app-compat",
         Command::Inspect { .. } => "inspect",
         Command::Import => "import",
         Command::Push { .. } => "push",
+        Command::Profile { .. } => "profile",
     }
 }
 
@@ -1059,9 +1107,8 @@ fn finish(res: io::Result<()>, started: Instant) -> tokio::io::Result<()> {
             Ok(())
         }
         Err(error) => {
-            let message = error.to_string();
-            let hint = hint_for(&message);
-            emit(Event::Error { message, hint });
+            let hint = hint_for(&error.to_string());
+            emit(Event::fatal(&error, hint));
             emit(Event::CommandFinished {
                 ok: false,
                 duration_ms,

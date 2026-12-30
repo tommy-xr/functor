@@ -73,12 +73,16 @@ fn request(port: u16, method: &str, path: &str, body: &str) -> TcpStream {
 
 /// The response body; panics on a non-200.
 fn call(port: u16, method: &str, path: &str, body: &str) -> Vec<u8> {
+    call_with_head(port, method, path, body).1
+}
+
+fn call_with_head(port: u16, method: &str, path: &str, body: &str) -> (String, Vec<u8>) {
     let mut response = Vec::new();
     request(port, method, path, body).read_to_end(&mut response).unwrap();
     let split = response.windows(4).position(|w| w == b"\r\n\r\n").expect("a head");
     let head = String::from_utf8_lossy(&response[..split]);
     assert!(head.starts_with("HTTP/1.1 200"), "{method} {path}: {head}");
-    response[split + 4..].to_vec()
+    (head.into_owned(), response[split + 4..].to_vec())
 }
 
 fn state(port: u16) -> serde_json::Value {
@@ -158,6 +162,14 @@ fn a_pipelined_one_does_too() {
     sleeps_until_its_picture_can_change(&["--pipelined"]);
 }
 
+/// Send `path`, which goes back to `frame`, and a plain capture of it.
+fn rewound_capture(port: u16, path: &str, body: &str, frame: u64) -> Vec<u8> {
+    call(port, "POST", path, body);
+    let (head, picture) = call_with_head(port, "POST", "/capture", "");
+    assert!(head.contains(&format!("x-functor-frame: {frame}\r\n")), "{path}: {head}");
+    picture
+}
+
 fn sleeps_until_its_picture_can_change(extra: &[&str]) {
     let Some(functor) = functor_bin_or_skip() else {
         return;
@@ -194,6 +206,25 @@ fn sleeps_until_its_picture_can_change(extra: &[&str]) {
     assert_ne!(call(port, "POST", "/capture", ""), earlier, "a step changes the picture");
     call(port, "POST", "/seek", &format!(r#"{{"frame":{frame}}}"#));
     assert_eq!(call(port, "POST", "/capture", ""), earlier, "a seek back shows the earlier picture");
+
+    // A batch takes several rendered frames; a capture naming the last waits
+    // for them. Rewinding first leaves no higher frame to mistake for it.
+    call(port, "POST", "/rewind", r#"{"frame":1}"#);
+    call(port, "POST", "/time", r#"{"type":"advance","dts":0.016,"frames":60}"#);
+    let (head, waited) = call_with_head(port, "POST", "/capture?frame=61", "");
+    assert!(head.contains("x-functor-frame: 61"), "{head}");
+    assert_eq!(state(port)["frame"].as_u64(), Some(61));
+    assert_eq!(call(port, "POST", "/capture", ""), waited, "it is the settled picture");
+
+    // A plain capture right after the shown frame changes shows the new one.
+    let start = rewound_capture(port, "/rewind", r#"{"frame":1}"#, 1);
+    assert_ne!(start, waited);
+    call(port, "POST", "/time", r#"{"type":"advance","dts":0.016,"frames":8}"#);
+    call(port, "POST", "/capture?frame=9", "");
+    rewound_capture(port, "/reset", "", 0);
+    for _ in 0..3 {
+        call(port, "POST", "/time", r#"{"type":"advance","dts":0.016}"#);
+    }
 
     // The extrapolation fades in on its own frames, then the session sleeps.
     call(port, "POST", "/preview", r#"{"extrapolate":true}"#);

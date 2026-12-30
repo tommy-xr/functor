@@ -1008,6 +1008,37 @@ Scene.sphere() |> Scene.translate(Vec3.make(9.0, 1.0, 0.0)))\n  \
     }
 }
 
+/// Aiming is meant past the hand the game draws, and names the project's code.
+#[test]
+fn a_controller_aims_past_what_it_holds() {
+    use functor_runtime_common::debug_protocol::Pick;
+    use functor_runtime_common::source_pick::{aimed, Aimed, AimedCode};
+    let game = |far: &str| {
+        single(&format!(
+            "let init = 0.0\nlet part = (i) => Scene.sphere() |> Scene.scale(0.02) |> Scene.translate(Vec3.make(0.05 + 0.03 * i, 1.0, 0.0))\n\
+let hand = () => Scene.group(List.range(8.0) |> List.map(part))\n\
+let draw = (m, tts) =>\n  Frame.create(\n    \
+Camera3D.lookAt(Vec3.make(0.0, 1.0, 0.0), Vec3.make(1.0, 1.0, 0.0)),\n    \
+Scene.group([hand(){far}]))\n"
+        ))
+    };
+    let aim = |far: &str| {
+        let pose = TrackingPose::IDENTITY;
+        let pointer = Pointer::Controller { aim: pose, head: pose, feed_composited: false };
+        let source = Some(pick_with(&game(far), pointer));
+        aimed(&Pick { frame: 1, hit: None, source })
+    };
+    let code = |shape: &str, within: &str, line| {
+        Some(AimedCode { shape: shape.into(), within: Some(within.into()), file: "game.fun".into(), line })
+    };
+    let box_ = aim(", Scene.cube() |> Scene.translate(Vec3.make(5.0, 1.0, 0.0))").unwrap();
+    assert_eq!(box_.code, code("cube", "draw", 7));
+    assert!((box_.position[0] - 4.5).abs() < 0.01, "{box_:?}");
+    assert_eq!(aim(""), None, "the sky, past the hand");
+    let unread = ", Scene.model(Asset.model(\"gone.glb\")), Scene.cube() |> Scene.translate(Vec3.make(5.0, 1.0, 0.0))";
+    assert_eq!(aim(unread), Some(Aimed { code: None, ..box_ }), "the model might be in front");
+}
+
 /// The picture's own depth has the last word on what is in front.
 #[test]
 fn code_behind_what_the_picture_shows_is_not_named() {

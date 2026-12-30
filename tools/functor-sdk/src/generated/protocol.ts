@@ -3,7 +3,8 @@
 
 /**
  * One-shots the shell has taken from the game since launch (`GET
- * /state.audio`): `played` was handed to the output device, `dropped` didn't (no
+ * /state.audio`): `played` was handed to the output device (or, in a
+ * hidden run, played silently), `dropped` didn't (no
  * device, a missing or undecodable file). `recent` names the last few,
  * oldest first. Seeks and rewinds restore frames without re-running their
  * effects, so these stay put across one.
@@ -41,6 +42,24 @@ charge_uah: number | null, voltage_mv: number | null, temp_c: number | null,
  * Device wall clock (Unix epoch ms) when this reading was taken.
  */
 sampled_ms: number, };
+
+export type BodySummary = { tag: string, kind: "dynamic" | "kinematic" | "fixed" | "character", 
+/**
+ * It detects overlaps and pushes nothing.
+ */
+sensor: boolean, position: [number, number, number], 
+/**
+ * Unit quaternion, `[x, y, z, w]`.
+ */
+rotation: [number, number, number, number], velocity: [number, number, number], 
+/**
+ * A `dynamic` body at rest, which the solver skips until it is disturbed.
+ */
+sleeping: boolean, 
+/**
+ * Whether a `character` stands on walkable ground.
+ */
+grounded?: boolean, };
 
 /**
  * A camera description produced by the game's `draw3d`. Stores plain scalars
@@ -111,6 +130,16 @@ generation: number,
  * Successful code swaps (hot reloads) since the program loaded.
  */
 program_revision: number, };
+
+/**
+ * Two bodies that touch, `a` before `b`. Solid ones count from just before
+ * they meet, as `Physics.events` does.
+ */
+export type ContactSummary = { a: string, b: string, 
+/**
+ * One is a sensor: they overlap, and neither is pushed.
+ */
+sensor: boolean, };
 
 /**
  * One frame's frustum culling, summed over every pass (shadow, render
@@ -279,6 +308,37 @@ export type FramesReport = { stats: FrameStats,
  * The newest frames, oldest first.
  */
 frames: Array<FrameRecord>, };
+
+export type FunctionKind = "function" | "lambda" | "builtin" | "engine";
+
+/**
+ * `POST /profile`'s answer. Timing each call adds to `total_us`, so compare
+ * functions with each other rather than with `GET /frames`.
+ */
+export type FunctionProfile = { 
+/**
+ * Frames recorded; every number below is a mean per frame.
+ */
+frames: number, 
+/**
+ * Every function called, the most `self_us` first.
+ */
+functions: Array<FunctionTime>, };
+
+export type FunctionTime = { name: string, kind: FunctionKind, 
+/**
+ * Where it is defined, `waves.fun:12`, and the column of a
+ * lambda's body; none for a builtin or the engine's.
+ */
+at?: string, calls: number, 
+/**
+ * In it, but not in what it called.
+ */
+self_us: number, 
+/**
+ * In it and all it called.
+ */
+total_us: number, };
 
 /**
  * `GET /state.xr.mesh` (debug protocol v25): the room fused from the
@@ -637,6 +697,21 @@ pressed: MouseButtons,
 released: MouseButtons, };
 
 /**
+ * The first items of a list in its documented order, and how many it has in
+ * all: `{"total":812,"truncated":true,"items":[…]}`.
+ */
+export type Page<T> = { 
+/**
+ * Items that matched, whether or not they are here.
+ */
+total: number, 
+/**
+ * Some that matched are not here: the page reached its limit or its
+ * size bound.
+ */
+truncated: boolean, items: Array<T>, };
+
+/**
  * A pairing as the headset shows it.
  */
 export type PairingState = { "stage": "searching" } | { "stage": "code", desktop: string, code: string, confirmed: boolean, } | { "stage": "paired", desktop: string, } | { "stage": "failed", reason: string, };
@@ -711,6 +786,25 @@ camera?: SensorStreamState, };
 export type PausedBy = "agent" | "user" | "start" | "invariant";
 
 /**
+ * `GET /physics`: the world as of its last step, in world units.
+ */
+export type PhysicsSummary = { 
+/**
+ * By tag, whole: it is the body's identity.
+ */
+bodies: Page<BodySummary>, 
+/**
+ * The pairs the last step found touching, by tag, of which one is
+ * `dynamic`: the solver pairs no others. One that touched and parted
+ * between two reads is not here.
+ */
+contacts: Page<ContactSummary>, 
+/**
+ * What this read cannot tell.
+ */
+unsupported: Array<string>, };
+
+/**
  * `POST /pick`'s answer.
  */
 export type Pick = { 
@@ -774,6 +868,16 @@ source?: boolean, };
 export type PointerMode = "captured" | "visible";
 
 /**
+ * `POST /profile`'s body.
+ */
+export type ProfileCommand = { 
+/**
+ * How many frames to record, 1 to [`MAX_FRAMES`]; [`DEFAULT_FRAMES`]
+ * when left out.
+ */
+frames: number, };
+
+/**
  * The oldest and newest frames of a recorded window, inclusive.
  */
 export type RecordedFrames = { oldest: number, newest: number, };
@@ -801,7 +905,14 @@ rendered_frame: number,
  * that step has run, for a rejected reload, and once a file-watch reload
  * or a load replaces the pushed program.
  */
-first_step_ok?: boolean, };
+first_step_ok?: boolean, 
+/**
+ * The fields the kept model lacked, added from the new `init`, by dotted
+ * path (`player.eyeY`); a reload that recomputed the timeline plays them
+ * on from there. Omitted when none, and as `first_step_ok` is once
+ * another program replaces the pushed one.
+ */
+filled_fields?: Array<string>, };
 
 /**
  * What the indicator draws.
@@ -1065,6 +1176,47 @@ samples?: number, };
  */
 export type RuntimeViewport = { width: number, height: number, };
 
+export type SceneNodeSummary = { 
+/**
+ * Child indices from the root: `scene/0/2`, `sprite_layers/0/1`.
+ */
+path: string, kind: string, 
+/**
+ * A model's file or label, a text, or the first thing an `instanced` node
+ * copies: at most 200 characters, then `…`.
+ */
+name?: string, 
+/**
+ * Where its origin is, in the space of its root.
+ */
+position: [number, number, number], 
+/**
+ * Copies an `instanced` node draws.
+ */
+instances?: number, };
+
+/**
+ * `GET /scene/summary`.
+ */
+export type SceneSummary = { 
+/**
+ * As `/state` numbers `rendered_frames`.
+ */
+rendered_frames: number, tts: number, 
+/**
+ * Every node by kind, groups and other wrappers included. An `instanced`
+ * or `resident` node counts once, without what is inside it.
+ */
+counts: { [key in string]: number }, lights: number, 
+/**
+ * Their own frames are not counted or listed.
+ */
+render_targets: number, sprite_layers: number, 
+/**
+ * Depth-first, the 3D scene before the sprite layers.
+ */
+nodes: Page<SceneNodeSummary>, };
+
 /**
  * Where and how often `Xr.streamDepth` or `Xr.streamCamera` sends frames.
  */
@@ -1103,6 +1255,8 @@ last_error?: string, };
  * evaluations (one per skinned model per pass).
  */
 export type SkinnedWork = { draws: number, pose_evals: number, };
+
+export type SliderState = { value: number, min: number, max: number, };
 
 /**
  * A frame over the spike threshold, with its neighbours.
@@ -1264,6 +1418,54 @@ export type TouchPoint = { id: number, x: number, y: number, };
  */
 export type TouchSnapshot = { touches: Array<TouchPoint>, pressed: Array<TouchPoint>, released: Array<TouchPoint>, };
 
+export type TraceBindingSummary = { name: string, file: string, start: number, site: string, 
+/**
+ * Times this site was reached; `preview` is the last value.
+ */
+count: number, preview: string, };
+
+export type TraceInvocationSummary = { entry: string, 
+/**
+ * Which of the frame's `count` calls of `entry` this is, from 0.
+ */
+index: number, count: number, 
+/**
+ * What caused the call. It, names and previews are cut at 200 characters,
+ * with `…`.
+ */
+provenance: string, result_preview: string, 
+/**
+ * The returned value as structure, with `fields=result`; `{"$truncated":
+ * why}` in place of one over 64 KiB, or past the page's 256 KiB of detail
+ * or the whole trace's budget.
+ */
+result?: JsonValue, 
+/**
+ * The values its binders and variables had, with `fields=bindings`: at most
+ * 64 KiB. Also `truncated` when the recorder stopped at its own cap, and
+ * then `total` and the counts are of what it recorded.
+ */
+bindings?: Page<TraceBindingSummary>, };
+
+/**
+ * `GET /trace/summary`: which entry points the paused frame ran and what
+ * each returned.
+ */
+export type TraceSummary = { 
+/**
+ * `false` while the game runs, when there are no invocations.
+ */
+paused: boolean, 
+/**
+ * As the whole trace numbers it: from 0, so one less than `/state`'s
+ * once a step has run.
+ */
+frame?: number, tts?: number, 
+/**
+ * In the order they ran, `draw` last.
+ */
+invocations: Page<TraceInvocationSummary>, };
+
 /**
  * A pose reported by a tracking system, in its right-handed local space.
  *
@@ -1274,6 +1476,53 @@ export type TouchSnapshot = { touches: Array<TouchPoint>, pressed: Array<TouchPo
  * scripted/injected pose can name only the part it cares about.
  */
 export type TrackingPose = { position: [number, number, number], orientation: [number, number, number, number], };
+
+/**
+ * One control. `event` and `slot` are the `type` and `slot` of the `POST
+ * /input` that uses it.
+ */
+export type UiControl = { 
+/**
+ * `ui_event`, or `webview_event` for one in the `webview`, whose slots are
+ * its own.
+ */
+event: "ui_event" | "webview_event", slot: number, 
+/**
+ * `button`, `slider` or `text_input`: it takes `Clicked`, `SliderChanged`
+ * or `TextChanged`. In a `webview`, whatever has `Attr.onClick` is a
+ * `button`, and `Attr.onInput` a `text_input`.
+ */
+kind: "button" | "slider" | "text_input", 
+/**
+ * A button's text. In a `webview`, the element's `aria-label`, text (a
+ * button's), `title` or `placeholder`, whichever comes first. At most 200
+ * characters, then `…`; so is `text`.
+ */
+label?: string, 
+/**
+ * `false` when its event would be refused, as under `Ui.disabled` or in a
+ * game without `update`. In a `webview`, for a disabled form element, one
+ * in a disabled `fieldset`, and anything inside either; its event still
+ * works if an enabled element has the same slot.
+ */
+enabled: boolean, 
+/**
+ * What a `text_input` holds; absent when its element doesn't say.
+ */
+text?: string, 
+/**
+ * Where a `slider` stands.
+ */
+slider?: SliderState, };
+
+/**
+ * `GET /ui`.
+ */
+export type UiControls = { 
+/**
+ * In the order the trees hold them, `ui` before `webview`.
+ */
+controls: Page<UiControl>, };
 
 /**
  * What happened to the widget. `Clicked` pairs with a verbatim-msg handler
@@ -1295,7 +1544,12 @@ normal?: [number, number, number], mood: VisitorMood,
  * What the agent is changing, as a unified diff: its first changed
  * lines run round the character while it is `focused`.
  */
-diff?: string, } | { "type": "leave" };
+diff?: string, 
+/**
+ * The agent's subagents at work, by mood: each has a small character
+ * beside it, up to three.
+ */
+helpers?: Array<VisitorMood>, } | { "type": "leave" };
 
 /**
  * How the visitor looks: its variants are `Neon.Mood`'s.

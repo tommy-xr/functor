@@ -45,7 +45,7 @@ use functor_runtime_common::runtime_settings::FoveationLevel;
 use functor_runtime_common::haptics::{Hand, HapticPulse};
 use functor_runtime_common::net::ws_host;
 use functor_runtime_common::sim_driver::{FrameRequest, SimDriver, SimSnapshot};
-use functor_runtime_common::source_pick::Pointer;
+use functor_runtime_common::source_pick::{self, Pointer};
 use functor_runtime_common::{
     rig_reference, Frame, FrameTime, GameClock, InputSnapshot, Key, SceneContext, TrackingPose,
     Viewport, XrControllerSnapshot, XrInputSnapshot,
@@ -56,6 +56,7 @@ use openxr as xr;
 
 mod battery;
 mod link;
+mod multiview;
 mod environment_depth;
 mod passthrough;
 mod panel;
@@ -204,13 +205,14 @@ fn init_egl() -> EglContext {
 /// geometry — which is exactly a terrain vista.
 const FOVEATION_LEVEL: xr::sys::FoveationLevelFB = xr::sys::FoveationLevelFB::HIGH;
 
-/// Build and attach a foveation profile to every eye: `level` pins the game's
+/// Build and attach a foveation profile to every swapchain: `level` pins the game's
 /// `Xr.foveation`, `None` restores the default (HIGH, dynamic, so the runtime
 /// lowers it while the GPU has headroom). Profiles can change at any time.
 fn apply_foveation(
     instance: &xr::Instance,
     session: &xr::Session<xr::OpenGlEs>,
     eyes: &[EyeTarget],
+    shared: Option<&multiview::SharedTarget>,
     level: Option<FoveationLevel>,
 ) {
     use xr::sys::{FoveationDynamicFB as Dynamic, FoveationLevelFB as Level};
@@ -229,6 +231,9 @@ fn apply_foveation(
         Ok(profile) => {
             for (eye, target) in ["left", "right"].iter().zip(eyes.iter()) {
                 attach_foveation(instance, &target.swapchain, &profile, eye);
+            }
+            if let Some(shared) = shared {
+                attach_foveation(instance, &shared.swapchain, &profile, "shared");
             }
             let source = if level.is_some() {
                 "fixed, from settings"
@@ -432,23 +437,23 @@ impl EyeTarget {
     }
 }
 
-fn create_eye_target(
-    gl: &glow::Context,
+/// A swapchain of `layers` images of `view`'s size, and whether it can be
+/// read back.
+fn create_swapchain(
     session: &xr::Session<xr::OpenGlEs>,
     view: &xr::ViewConfigurationView,
-) -> EyeTarget {
-    let width = view.recommended_image_rect_width;
-    let height = view.recommended_image_rect_height;
+    layers: u32,
+) -> xr::Result<(xr::Swapchain<xr::OpenGlEs>, bool)> {
     let create = |usage_flags| {
         session.create_swapchain(&xr::SwapchainCreateInfo {
             create_flags: xr::SwapchainCreateFlags::EMPTY,
             usage_flags,
             format: COLOR_FORMAT,
             sample_count: 1,
-            width,
-            height,
+            width: view.recommended_image_rect_width,
+            height: view.recommended_image_rect_height,
             face_count: 1,
-            array_size: 1,
+            array_size: layers,
             mip_count: 1,
         })
     };
@@ -457,17 +462,24 @@ fn create_eye_target(
     // unstartable on a runtime that cannot provide it: rendering remains
     // available and `/capture` reports 503 instead.
     let base_usage = xr::SwapchainUsageFlags::COLOR_ATTACHMENT | xr::SwapchainUsageFlags::SAMPLED;
-    let (swapchain, capture_supported) =
-        match create(base_usage | xr::SwapchainUsageFlags::TRANSFER_SRC) {
-            Ok(swapchain) => (swapchain, true),
-            Err(xr::sys::Result::ERROR_FEATURE_UNSUPPORTED) => {
-                log::warn!(
-                    "OpenXR runtime does not support transfer-source swapchains; capture disabled"
-                );
-                (create(base_usage).expect("create swapchain"), false)
-            }
-            Err(error) => panic!("create swapchain: {error}"),
-        };
+    match create(base_usage | xr::SwapchainUsageFlags::TRANSFER_SRC) {
+        Ok(swapchain) => Ok((swapchain, true)),
+        Err(xr::sys::Result::ERROR_FEATURE_UNSUPPORTED) => {
+            log::warn!(
+                "OpenXR runtime does not support transfer-source swapchains; capture disabled"
+            );
+            Ok((create(base_usage)?, false))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn create_eye_target(
+    gl: &glow::Context,
+    session: &xr::Session<xr::OpenGlEs>,
+    view: &xr::ViewConfigurationView,
+) -> EyeTarget {
+    let (swapchain, capture_supported) = create_swapchain(session, view, 1).expect("create swapchain");
     let images = swapchain.enumerate_images().expect("swapchain images");
 
     let mut eye = EyeTarget {
@@ -477,8 +489,8 @@ fn create_eye_target(
         depth: Vec::new(),
         requested_samples: 1,
         samples: 1,
-        width,
-        height,
+        width: view.recommended_image_rect_width,
+        height: view.recommended_image_rect_height,
         capture_supported,
     };
     eye.set_samples(gl, 1, None);
@@ -883,9 +895,16 @@ struct DebugLoopState {
     /// `last_frame`'s camera composed with the head between the eyes, for
     /// `/mirror`; `None` while the head is untracked.
     last_view: Option<functor_runtime_common::Camera>,
+    /// Whether the last frame was drawn: not dozing, and the head's pose known.
+    drawn: bool,
     /// The clock `last_frame` rendered at.
     last_tts: f32,
-    pending_capture: Option<mpsc::Sender<Result<Captured, CaptureError>>>,
+    /// `POST /visitor`: the agent's character, drawn over the game, and when
+    /// it last moved.
+    visitor: functor_runtime_common::visitor::Visitor,
+    visitor_stepped: Option<Instant>,
+    /// With the game frame it waits for, if any.
+    pending_capture: Option<(Option<u64>, mpsc::Sender<Result<Captured, CaptureError>>)>,
     /// The last capture's PNG encode: one at a time (each holds ~140 MB).
     capture_encode: Option<std::thread::JoinHandle<()>>,
     /// `None` when the runtime lacks XR_FB_display_refresh_rate.
@@ -918,6 +937,8 @@ struct DebugLoopState {
     panel: panel::HeadsetPanel,
     /// The wrist light's place in head space, from the overlay's sample.
     wrist_at: Option<[f32; 3]>,
+    /// The spot the request being spoken is about, in the world.
+    aimed: Option<[f32; 3]>,
     /// The load status card, the lines it last showed (`/state.load_status`),
     /// and where it sits.
     load_status: functor_runtime_common::load_status::LoadStatus,
@@ -970,6 +991,9 @@ impl DebugLoopState {
         match result {
             Ok(_) => {
                 self.game = self.loading_game;
+                // Its spot was in the game before.
+                self.visitor = Default::default();
+                self.undrawn();
                 match self.game {
                     true => self.load_status.launched(Instant::now()),
                     false => self.load_status.succeeded(),
@@ -977,6 +1001,12 @@ impl DebugLoopState {
             }
             Err(message) => self.load_status.fail(message.clone(), Instant::now()),
         }
+    }
+
+    /// This frame drew nothing, or a new project has yet to.
+    fn undrawn(&mut self) {
+        self.drawn = false;
+        self.visitor_stepped = None;
     }
 }
 
@@ -1144,7 +1174,7 @@ fn service_debug_request(
     via_link: bool,
 ) {
     match request {
-        DebugRequest::Capture(response) => {
+        DebugRequest::Capture(frame, response) => {
             if !session_running {
                 let _ = response.send(Err(CaptureError::Unavailable(
                     "capture is unavailable while the XR session is not rendering".to_string(),
@@ -1156,11 +1186,9 @@ fn service_debug_request(
             } else if debug.pending_capture.is_some()
                 || debug.capture_encode.as_ref().is_some_and(|encode| !encode.is_finished())
             {
-                let _ = response.send(Err(CaptureError::Failed(
-                    "another capture is already pending".to_string(),
-                )));
+                let _ = response.send(Err(CaptureError::Busy));
             } else {
-                debug.pending_capture = Some(response);
+                debug.pending_capture = Some((frame, response));
             }
         }
         DebugRequest::State(with_model, response) => {
@@ -1289,6 +1317,9 @@ fn service_debug_request(
         DebugRequest::Spikes(response) => {
             let _ = response.send(debug.telemetry.spikes());
         }
+        DebugRequest::Profile(command, until, resp) => {
+            sim.post(move |g| functor_runtime_common::function_profile::start(g, command, until, resp));
+        }
         DebugRequest::InputLog(from, response) => {
             sim.post(move |g| {
                 let _ = response.send(functor_runtime_common::protocol::input_log(g, from));
@@ -1312,6 +1343,12 @@ fn service_debug_request(
                 scene,
             }));
         }
+        DebugRequest::Physics(query, response) => sim.post(move |_| {
+            let _ = response.send(functor_runtime_common::physics_summary::of_game(&query));
+        }),
+        DebugRequest::Ui(response) => sim.post(move |g| {
+            let _ = response.send(functor_runtime_common::ui_controls::UiTrees::of(g));
+        }),
         DebugRequest::Trace(response) => {
             let paused = clock.is_paused();
             sim.post(move |g| {
@@ -1575,10 +1612,16 @@ desktop runtime's --headless/--debug-port path"
                 "the headset sets its own picture size; POST /surface is desktop-only".to_string(),
             ));
         }
-        DebugRequest::Visitor(_, response) => {
-            let _ = response.send(Err(
-                "the headset draws no visitor yet; POST /visitor is desktop-only".to_string(),
-            ));
+        DebugRequest::Visitor(command, response) => {
+            let leaves = matches!(command, functor_runtime_common::debug_protocol::VisitorCommand::Leave);
+            let flat = debug.last_frame.as_ref().is_some_and(|frame| frame.is_pure_2d());
+            let told = match &debug.last_view {
+                Some(view) if leaves => debug.visitor.command(command, view),
+                Some(_) if debug.drawn && flat => Err("a 2D game has no place for a visitor to stand".to_string()),
+                Some(view) if debug.drawn => debug.visitor.command(command, view),
+                _ => Err("no view for a visitor to stand in: the headset isn't drawing".to_string()),
+            };
+            let _ = response.send(told.map(|()| "ok".to_string()));
         }
         DebugRequest::Preview(_, response) => {
             let _ = response.send(Err(
@@ -1879,12 +1922,18 @@ pub fn android_main(app: AndroidApp) {
         .iter()
         .map(|v| create_eye_target(&gl, &session, v))
         .collect();
+    // Launch-time opt-in, like `debug.functor.pipelined`: frames that can be
+    // drawn for both eyes at once go to this target, the rest to `eyes`.
+    let mut shared = (system_property("debug.functor.multiview").as_deref() == Some("1"))
+        .then(|| multiview::SharedTarget::new(&gl, &egl_ctx, &session, &view_config_views))
+        .flatten();
+    let mut shared_frames = 0_u32;
     // Foveation attaches per swapchain, so it has to happen after the eye
     // targets exist. A dynamic profile lets the runtime scale the level with
     // GPU load rather than pinning the worst case all the time; a game's
     // `settings` may pin a level instead (applied on change, below).
     if foveation_available {
-        apply_foveation(&instance, &session, &eyes, None);
+        apply_foveation(&instance, &session, &eyes, shared.as_ref(), None);
     } else {
         log::info!("fixed foveated rendering unavailable on this runtime");
     }
@@ -1950,6 +1999,7 @@ pub fn android_main(app: AndroidApp) {
     // The pairing overlay, built the first time it shows.
     let mut link_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
     let mut wrist_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
+    let mut mark_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
     let mut ring_painter: Option<functor_runtime_common::link_overlay::LinkOverlayPainter> = None;
     // The wrist light's pulse.
     let pulse_clock = Instant::now();
@@ -2159,7 +2209,7 @@ pub fn android_main(app: AndroidApp) {
                                 0,
                                 |_| false,
                             );
-                            if let Some(response) = debug.pending_capture.take() {
+                            if let Some((_, response)) = debug.pending_capture.take() {
                                 let _ = response.send(Err(CaptureError::Unavailable(
                                     "capture cancelled because the XR session stopped".to_string(),
                                 )));
@@ -2289,6 +2339,7 @@ pub fn android_main(app: AndroidApp) {
             last_rendered = Instant::now();
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             settle_unrendered(&mut sim, &mut clock);
             continue;
@@ -2330,7 +2381,7 @@ pub fn android_main(app: AndroidApp) {
             // is absent. Do not read those poses or submit them for compositor
             // reprojection; a mono authored-camera fallback would be actively
             // misleading here.
-            if let Some(response) = debug.pending_capture.take() {
+            if let Some((_, response)) = debug.pending_capture.take() {
                 let _ = response.send(Err(CaptureError::Unavailable(
                     "capture is unavailable because XR tracking is invalid".to_string(),
                 )));
@@ -2346,6 +2397,7 @@ pub fn android_main(app: AndroidApp) {
             last_frame_at = None;
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             last_rendered = Instant::now();
             settle_unrendered(&mut sim, &mut clock);
@@ -2436,13 +2488,35 @@ pub fn android_main(app: AndroidApp) {
             let (frame, tts) = (debug.frame_count, clock.current_tts());
             // The frame and the game's target from one sim call: the model
             // `pointingAt` reads is the one `frame` names.
-            let capsule = |asked| {
-                let (state_frame, pointing_at) = sim.call(|g| (g.state_frame(), g.pointing_at()));
-                voice::capsule(state_frame.unwrap_or(frame), tts.into(), sample, pointing_at, asked)
+            let feed = scene_context.passthrough_composited();
+            let mut aimed = None;
+            let capsule = |asked: Option<u64>| {
+                // A request for the composer is typed on: it means no place.
+                let aim = sample
+                    .filter(|_| asked.is_none())
+                    .and_then(|xr| Pointer::from_hand(xr, Hand::Right, feed).ok());
+                let asked_at = Instant::now();
+                let (state_frame, pointing_at, pick) = sim.call(move |g| {
+                    (g.state_frame(), g.pointing_at(), aim.map(|aim| g.pick_source(aim)))
+                });
+                let spot = match pick {
+                    Some(Ok(pick)) => {
+                        log::info!("voice: found what is pointed at in {:?}", asked_at.elapsed());
+                        source_pick::aimed(&pick)
+                    }
+                    Some(Err(e)) => {
+                        log::warn!("voice: cannot tell what is pointed at: {e}");
+                        None
+                    }
+                    None => None,
+                };
+                aimed = spot.as_ref().map(|spot| spot.position);
+                voice::capsule(state_frame.unwrap_or(frame), tts.into(), sample, pointing_at, spot, asked)
             };
             // Not while the pairing panel hides the toast.
             let armed = client.paired() && pairing.is_none();
             debug.voice.frame(client, &received, sample, armed, capsule, Instant::now());
+            debug.aimed = aimed.or(debug.aimed).filter(|_| debug.voice.listening());
             // The agent's step (the panel's progress line) under the toast's WORKING.
             debug.voice.doing(debug.panel.doing());
             // Push-to-talk and the desktop's ask win: they drop the game's
@@ -2467,7 +2541,7 @@ pub fn android_main(app: AndroidApp) {
             // `should_render` controls layer submission, not tracking
             // validity. Keep the freshly sampled input visible to `/state`
             // while honestly declining a framebuffer capture.
-            if let Some(response) = debug.pending_capture.take() {
+            if let Some((_, response)) = debug.pending_capture.take() {
                 let _ = response.send(Err(CaptureError::Unavailable(
                     "capture is unavailable because the XR compositor declined rendering"
                         .to_string(),
@@ -2484,6 +2558,7 @@ pub fn android_main(app: AndroidApp) {
             // A declined frame is the compositor's choice, not a miss.
             last_display_ns = None;
             debug.status_hidden();
+            debug.undrawn();
             debug.telemetry.idle();
             settle_unrendered(&mut sim, &mut clock);
             continue;
@@ -2562,6 +2637,7 @@ pub fn android_main(app: AndroidApp) {
             FrameRequest {
                 time: frame_time,
                 alpha,
+                paused: clock.is_paused(),
                 ui: false,
                 webview: false,
                 audio_scene: false,
@@ -2599,7 +2675,7 @@ pub fn android_main(app: AndroidApp) {
             });
             let foveation = fresh.settings.as_ref().and_then(|settings| settings.xr.foveation);
             if foveation_available && foveation != applied_foveation {
-                apply_foveation(&instance, &session, &eyes, foveation);
+                apply_foveation(&instance, &session, &eyes, shared.as_ref(), foveation);
                 applied_foveation = foveation;
             }
             stages.sim_ns += fresh.sim_ns;
@@ -2609,6 +2685,15 @@ pub fn android_main(app: AndroidApp) {
         stages.wait_ns += sim_wait_ns;
         record.sim_wait_us = us(sim_wait_ns);
         let snapshot = shown.as_ref().expect("the first frame always yields a snapshot");
+        // Not the frame asked for yet: answered before the eyes are read back.
+        let shown_frame = snapshot.state_frame();
+        if let Some((_, response)) = debug
+            .pending_capture
+            .take_if(|(wanted, _)| wanted.is_some_and(|wanted| shown_frame < wanted))
+        {
+            let _ = response.send(Err(CaptureError::NotYet(shown_frame)));
+        }
+        let capture_due = debug.pending_capture.is_some();
         // Run the camera feed while `config` asks and `settings` allows; a
         // passthrough frame clears transparent only while it is composited.
         passthrough.update(
@@ -2711,6 +2796,12 @@ images cannot be posed"
             for eye in &mut eyes {
                 eye.set_samples(&gl, msaa, msrtt);
             }
+            if let Some(shared) = &mut shared {
+                shared.set_samples(&gl, msaa, msrtt);
+                if !shared.matches(eyes[0].samples) {
+                    log::warn!("multiview off: unavailable at this game's MSAA");
+                }
+            }
             let missing = if msrtt.is_none() && msaa > 1 {
                 " (GL_EXT_multisampled_render_to_texture unavailable)"
             } else {
@@ -2765,26 +2856,30 @@ images cannot be posed"
             (Some(reference), Some(center)) => frame.camera.compose_tracked_view(reference, center),
             _ => frame.camera.clone(),
         };
-        let fallback_lod_projection = lod_camera.projection_matrix(1.0);
-        let mut lod_view_projections = [fallback_lod_projection * lod_camera.view_matrix(); 2];
-        let mut lod_frustum_count = 0;
-        let mut lod_projection_scale = 0.0_f32;
-        let mut lod_viewport_height = 1.0_f32;
-        for (slot, (eye, view)) in eyes.iter().zip(views.iter()).take(2).enumerate() {
-            let eye_camera = tracking_reference
+        let eye_camera = |view: &xr::View| {
+            let camera = tracking_reference
                 .map(|reference| {
                     frame
                         .camera
                         .compose_tracked_view(reference, tracking_pose_from_view(view))
                 })
                 .unwrap_or_else(|| frame.camera.clone());
-            let eye_projection = eye_camera.projection_matrix_from_fov_angles(
+            let projection = camera.projection_matrix_from_fov_angles(
                 view.fov.angle_left,
                 view.fov.angle_right,
                 view.fov.angle_down,
                 view.fov.angle_up,
             );
-            lod_view_projections[slot] = eye_projection * eye_camera.view_matrix();
+            (camera, projection)
+        };
+        let fallback_lod_projection = lod_camera.projection_matrix(1.0);
+        let mut lod_view_projections = [fallback_lod_projection * lod_camera.view_matrix(); 2];
+        let mut lod_frustum_count = 0;
+        let mut lod_projection_scale = 0.0_f32;
+        let mut lod_viewport_height = 1.0_f32;
+        for (slot, (eye, view)) in eyes.iter().zip(views.iter()).take(2).enumerate() {
+            let (camera, eye_projection) = eye_camera(view);
+            lod_view_projections[slot] = eye_projection * camera.view_matrix();
             lod_frustum_count += 1;
             lod_projection_scale = lod_projection_scale.max(eye_projection.y.y.abs());
             lod_viewport_height = lod_viewport_height.max(eye.height as f32);
@@ -2902,7 +2997,83 @@ images cannot be posed"
                 (shapes, alpha, Matrix4::from_translation(at.into()))
             });
 
-        for (index, (eye, view)) in eyes.iter_mut().zip(views.iter()).enumerate() {
+        let mark = debug
+            .aimed
+            .and_then(|spot| functor_runtime_common::link_overlay::aim_place(&lod_camera, spot))
+            .map(|place| (functor_runtime_common::link_overlay::aim_mark(), place));
+
+        // `POST /visitor`: one step for both eyes. `/capture` never has it.
+        let visitor = if debug.visitor.is_here() && !frame.is_pure_2d() {
+            let stepped = debug.visitor_stepped.replace(Instant::now());
+            let dt = stepped.map_or(0.0, |at| at.elapsed().as_secs_f32());
+            debug.visitor.frame(&lod_camera, dt).filter(|_| captured_eyes.is_none())
+        } else {
+            debug.visitor_stepped = None;
+            None
+        };
+
+        let overlaid = reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some() || mark.is_some();
+        let render_eye = |camera: &functor_runtime_common::Camera, projection: &Matrix4<f32>, width, height| {
+            functor_runtime_common::render_frame_with_projection(
+                &gl,
+                "#version 300 es",
+                asset_cache.clone(),
+                &scene_context,
+                &shadow_map,
+                &frame,
+                camera,
+                projection,
+                &lod_camera,
+                &lod_view_projections[..lod_frustum_count],
+                lod_projection_scale,
+                lod_viewport_height,
+                terrain_frame_id,
+                None,
+                frame_time.clone(),
+                Viewport::new(width, height),
+                functor_runtime_common::DebugRenderMode::Default,
+            )
+        };
+
+        // Both eyes at once, for a frame with nothing that needs drawing per
+        // eye; else, below, one after the other.
+        let other_eye = shared
+            .as_ref()
+            .filter(|shared| {
+                views.len() == 2
+                    && shared.matches(eyes[0].samples)
+                    && (captured_eyes.is_none() || shared.capture_supported)
+                    && !overlaid
+                    && visitor.is_none()
+                    && depth_image.is_none()
+                    && EnvironmentDepthSource::stand_in(debug.config) == EnvironmentDepthSource::None
+                    && functor_runtime_common::multiview::supports(&frame)
+            })
+            .and_then(|_| {
+                let [left, right] = [&views[0], &views[1]].map(|view| {
+                    let (camera, projection) = eye_camera(view);
+                    [projection, camera.view_matrix()]
+                });
+                functor_runtime_common::multiview::OtherEye::new(left, right)
+            });
+        let at_once = shared.as_mut().filter(|_| other_eye.is_some());
+        if let Some(target) = at_once {
+            let (camera, projection) = eye_camera(&views[0]);
+            let (width, height) = (target.width, target.height);
+            scene_context.set_environment_depth_source(EnvironmentDepthSource::None);
+            scene_context.set_other_eye(other_eye);
+            let drawn = target.draw(
+                &gl,
+                || render_eye(&camera, &projection, width, height),
+                captured_eyes.as_mut(),
+            );
+            scene_context.set_other_eye(None);
+            capture_error = drawn.err();
+            shared_frames += 1;
+        }
+
+        let each_eye = if other_eye.is_some() { &mut [][..] } else { &mut eyes[..] };
+        for (index, (eye, view)) in each_eye.iter_mut().zip(views.iter()).enumerate() {
             use glow::HasContext;
             let image_index = eye.swapchain.acquire_image().expect("acquire") as usize;
             eye.swapchain
@@ -2913,19 +3084,7 @@ images cannot be posed"
                 gl.disable(glow::SCISSOR_TEST);
                 gl.enable(glow::DEPTH_TEST);
             }
-            let camera = tracking_reference
-                .map(|reference| {
-                    frame
-                        .camera
-                        .compose_tracked_view(reference, tracking_pose_from_view(view))
-                })
-                .unwrap_or_else(|| frame.camera.clone());
-            let projection = camera.projection_matrix_from_fov_angles(
-                view.fov.angle_left,
-                view.fov.angle_right,
-                view.fov.angle_down,
-                view.fov.angle_up,
-            );
+            let (camera, projection) = eye_camera(view);
             // This eye's layer of the device depth, else the stand-in room.
             scene_context.set_environment_depth_source(match (&depth_image, tracking_reference) {
                 (Some(image), Some(reference)) => {
@@ -2933,29 +3092,27 @@ images cannot be posed"
                 }
                 _ => EnvironmentDepthSource::stand_in(debug.config),
             });
-            functor_runtime_common::render_frame_with_projection(
-                &gl,
-                "#version 300 es",
-                asset_cache.clone(),
-                &scene_context,
-                &shadow_map,
-                &frame,
-                &camera,
-                &projection,
-                &lod_camera,
-                &lod_view_projections[..lod_frustum_count],
-                lod_projection_scale,
-                lod_viewport_height,
-                terrain_frame_id,
-                None,
-                frame_time.clone(),
-                Viewport::new(eye.width, eye.height),
-                functor_runtime_common::DebugRenderMode::Default,
-            );
+            render_eye(&camera, &projection, eye.width, eye.height);
+            if let Some(over) = visitor {
+                unsafe {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(eye.framebuffers[image_index]));
+                }
+                functor_runtime_common::render_over(
+                    &gl,
+                    "#version 300 es",
+                    asset_cache.clone(),
+                    &scene_context,
+                    over,
+                    &camera,
+                    Some(&projection),
+                    frame_time.clone(),
+                    Viewport::new(eye.width, eye.height),
+                );
+            }
             // Head-locked over the game, placed from the head center so both
             // eyes agree on their depth.
             let eye_in_head = tracked_center
-                .filter(|_| reload_look.is_some() || panel.is_some() || wrist.is_some() || ring.is_some())
+                .filter(|_| overlaid)
                 .and_then(|center| tracking_pose_from_view(view).relative_to(center));
             if let Some(eye_in_head) = eye_in_head {
                 let fov = [view.fov.angle_left, view.fov.angle_right, view.fov.angle_down, view.fov.angle_up];
@@ -2969,6 +3126,19 @@ images cannot be posed"
                         &gl,
                         functor_runtime_common::reload_indicator::head_locked_transform(fov, eye_in_head, &look),
                         &look,
+                        (eye.width, eye.height),
+                        scene_context.output_srgb_encode(),
+                    );
+                }
+                if let Some((shapes, place)) = &mark {
+                    let painter = mark_painter.get_or_insert_with(|| {
+                        functor_runtime_common::link_overlay::LinkOverlayPainter::new(&gl, "#version 300 es")
+                    });
+                    painter.draw(
+                        &gl,
+                        shapes,
+                        1.0,
+                        functor_runtime_common::reload_indicator::head_to_clip(fov, eye_in_head) * place,
                         (eye.width, eye.height),
                         scene_context.output_srgb_encode(),
                     );
@@ -3041,7 +3211,13 @@ images cannot be posed"
         let projection_views: Vec<_> = views
             .iter()
             .zip(eyes.iter())
-            .map(|(view, eye)| {
+            .enumerate()
+            .map(|(index, (view, eye))| {
+                // Together, each eye is a layer of the shared swapchain.
+                let (swapchain, layer) = match &shared {
+                    Some(shared) if other_eye.is_some() => (&shared.swapchain, index as u32),
+                    _ => (&eye.swapchain, 0),
+                };
                 let rect = xr::Rect2Di {
                     offset: xr::Offset2Di { x: 0, y: 0 },
                     extent: xr::Extent2Di {
@@ -3054,7 +3230,8 @@ images cannot be posed"
                     .fov(view.fov)
                     .sub_image(
                         xr::SwapchainSubImage::new()
-                            .swapchain(&eye.swapchain)
+                            .swapchain(swapchain)
+                            .image_array_index(layer)
                             .image_rect(rect),
                     )
             })
@@ -3101,6 +3278,10 @@ images cannot be posed"
                 timings.render_ms,
                 timings.sim_wait_ms
             );
+            if shared.is_some() {
+                log::info!("multiview: {shared_frames} frames drew both eyes at once");
+                shared_frames = 0;
+            }
             debug.stages = Some(timings);
         }
 
@@ -3115,6 +3296,7 @@ images cannot be posed"
                 ..lod_camera
             }
         });
+        debug.drawn = true;
         debug.last_tts = frame_time.tts;
         if let Some(pushed) = pushed_progress {
             lockstep = feedback
@@ -3122,7 +3304,7 @@ images cannot be posed"
                 || loads_pending
                 || debug_active;
         }
-        if let Some(response) = debug.pending_capture.take() {
+        if let Some((_, response)) = debug.pending_capture.take() {
             let result = if let Some(error) = capture_error {
                 Err(CaptureError::Failed(error))
             } else if eyes.len() != 2 || captured_eyes.as_ref().map(Vec::len) != Some(2) {
@@ -3151,7 +3333,7 @@ images cannot be posed"
                             &captured[1],
                         );
                         let _ = response.send(
-                            png.map(|png| Captured { png, step_error }).map_err(CaptureError::Failed),
+                            png.map(|png| Captured { png, frame: shown_frame, step_error }).map_err(CaptureError::Failed),
                         );
                     };
                     // Unstarted, the request's sender drops: it answers 500.
@@ -3165,7 +3347,7 @@ images cannot be posed"
         }
     }
 
-    if let Some(response) = debug.pending_capture.take() {
+    if let Some((_, response)) = debug.pending_capture.take() {
         let _ = response.send(Err(CaptureError::Unavailable(
             "capture cancelled because the XR runtime is exiting".to_string(),
         )));

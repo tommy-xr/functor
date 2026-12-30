@@ -224,6 +224,9 @@ pub struct SceneRecorder {
     /// While dragging: the frame the scrubber has non-destructively seeked to.
     /// `Some` = "scrubbing" (future intact); committed on resume.
     scrub_pos: Option<u64>,
+    /// See [`Self::step_base`]: a frame input was made on, as it was before a
+    /// counterfactual replay rewrote it.
+    kept_base: Option<(Frame, Value)>,
 }
 
 impl Default for SceneRecorder {
@@ -257,6 +260,7 @@ impl SceneRecorder {
             program_revision: 0,
             counterfactual_replay: false,
             scrub_pos: None,
+            kept_base: None,
         }
     }
 
@@ -326,6 +330,7 @@ impl SceneRecorder {
             participant.restore(frame, how, live);
         }
         if how != Restore::Resume {
+            self.kept_base = None;
             self.requests.drop_delta(self.rendered_frame);
         }
         // A branch dispatches once it has cut the future.
@@ -372,6 +377,7 @@ impl SceneRecorder {
         }
 
         self.counterfactual_replay = false;
+        self.kept_base = None;
         self.set_scrub(None);
         let Some((frame, tts, in_flight)) = current_frame.map(|frame| {
             let tts = *self.tts_history.seek(frame);
@@ -397,6 +403,31 @@ impl SceneRecorder {
         self.tts_history.record(frame, &tts);
         self.requests.prune(frame + 1);
         ReloadHistory::RestartedAt(frame)
+    }
+
+    /// Fill every retained model snapshot from the new program's `init`, as
+    /// the live model was ([`functor_lang::fill_history`]), so a frame from
+    /// before the edit draws, resumes and compares under the new code. After
+    /// [`Self::finish_reload`], which judges the snapshots as recorded.
+    pub fn fill_history(&mut self, init: &Value) {
+        functor_lang::fill_history(&mut self.model.model_history.snapshots, init);
+        self.fill_step_base(init);
+    }
+
+    /// [`Self::fill_history`] for a base a replay kept.
+    pub fn fill_step_base(&mut self, init: &Value) {
+        if let Some((_, base)) = &mut self.kept_base {
+            functor_lang::fill_fields(base, init);
+        }
+    }
+
+    /// The model the step after `frame` starts from: the recorded one, as
+    /// input made on it since found it.
+    pub fn step_base(&self, frame: Frame) -> Option<&Value> {
+        match &self.kept_base {
+            Some((at, base)) if *at == frame => Some(base),
+            _ => self.recorded_frame(frame).map(|(model, ..)| model),
+        }
     }
 
     /// Whether every retained model snapshot is independent of the loaded
@@ -546,6 +577,10 @@ impl SceneRecorder {
                 "counterfactual replay target changed while rebuilding history".to_string(),
             );
         }
+        self.kept_base = match selected_override {
+            Some(_) => self.step_base(selected).cloned().map(|base| (selected, base)),
+            None => None,
+        };
         for (frame, rebuilt) in (lo..=hi).zip(models) {
             self.model.model_history.replace(frame, rebuilt);
         }
@@ -639,6 +674,7 @@ impl SceneRecorder {
         // One retention window for every participant and the display clock.
         let floor = retention_floor(frame).max(self.job_bytes_floor(frame));
         self.log.drop_ops_before(floor);
+        self.kept_base.take_if(|(at, _)| *at < floor);
         self.job_payloads = self.job_payloads.split_off(&floor);
         for participant in self.participants_mut() {
             participant.prune(floor);

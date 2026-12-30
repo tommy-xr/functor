@@ -4,7 +4,7 @@ use crate::fog::{FogUniforms, FOG_GLSL};
 use crate::math::normal_matrix;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
-use crate::RenderContext;
+use crate::{PerView, RenderContext};
 
 use super::Material;
 
@@ -19,7 +19,7 @@ pub(crate) const REFLECTION_GLSL: &str = r#"
         uniform float reflectBase;
 
         vec3 skyReflection(vec3 normal, highp vec3 worldPosition) {
-            highp vec3 v = normalize(reflectEye - worldPosition);
+            highp vec3 v = normalize(functorEye(reflectEye) - worldPosition);
             vec3 n = normalize(normal);
             float nv = dot(n, v);
             float f = reflectBase
@@ -29,6 +29,10 @@ pub(crate) const REFLECTION_GLSL: &str = r#"
             return skyGradient(reflectHorizon, reflectZenith, r) * f;
         }
 "#;
+
+/// Before a skinned vertex shader: interpolate unit normals, as the unskinned
+/// reflection does, so a stretched rig reflects like its loose shapes.
+pub(crate) const UNIT_NORMALS: &str = "#define UNIT_NORMALS\n";
 
 /// The [`REFLECTION_GLSL`] uniforms of one program.
 pub(crate) struct ReflectionUniforms {
@@ -71,8 +75,10 @@ const VERTEX_SHADER_SOURCE: &str = r#"
 
         out highp vec3 worldPos;
         out vec3 worldNormal;
+        out vec4 vertexColor;
 
         void main() {
+            vertexColor = vec4(1.0);
             vec4 wp = world * vec4(inPos, 1.0);
             worldPos = wp.xyz;
             worldNormal = normalize(normalMatrix * inNormal);
@@ -87,11 +93,12 @@ const FRAGMENT_SHADER_SOURCE: &str = r#"
 
         in highp vec3 worldPos;
         in vec3 worldNormal;
+        in vec4 vertexColor;
 
         uniform vec4 reflectColor; // linear
 
         void main() {
-            vec3 c = reflectColor.rgb * skyReflection(worldNormal, worldPos);
+            vec3 c = reflectColor.rgb * vertexColor.rgb * skyReflection(worldNormal, worldPos);
             fragColor = functorOutput(vec4(applyFog(c, worldPos), 1.0));
         }
 "#;
@@ -102,30 +109,40 @@ struct Uniforms {
     view_loc: UniformLocation,
     projection_loc: UniformLocation,
     color_loc: UniformLocation,
+    /// The skinned program's only.
+    joint_transforms_loc: Option<UniformLocation>,
     reflection: ReflectionUniforms,
     fog: FogUniforms,
     output: crate::color_space::OutputEncodeUniform,
     pass: crate::PassUniforms,
 }
 
-static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
+/// Unskinned, then skinned.
+static mut SHADER_PROGRAMS: [PerView<(ShaderProgram, Uniforms)>; 2] =
+    [PerView::new(), PerView::new()];
 
 /// `Scene.reflection`: an additive sky reflection with a fresnel term. Drawn
 /// only in the additive blend pass, which sets the blend equation.
 pub struct ReflectionMaterial {
     color: Vector4<f32>,
     base: f32,
+    skinned: bool,
 }
 
 impl Material for ReflectionMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
-            if SHADER_PROGRAM.is_none() {
+            if SHADER_PROGRAMS[self.skinned as usize].get(ctx).is_none() {
+                let vertex_source = if self.skinned {
+                    format!("{UNIT_NORMALS}{}", super::skinned_material::VERTEX_SHADER_SOURCE)
+                } else {
+                    VERTEX_SHADER_SOURCE.to_string()
+                };
                 let vertex_shader = Shader::build(
                     ctx.gl,
                     ShaderType::Vertex,
-                    VERTEX_SHADER_SOURCE,
+                    &vertex_source,
                     ctx.shader_version,
                 );
                 let fragment_source = format!(
@@ -145,12 +162,13 @@ impl Material for ReflectionMaterial {
                     view_loc: shader.get_uniform_location(ctx.gl, "view"),
                     projection_loc: shader.get_uniform_location(ctx.gl, "projection"),
                     color_loc: shader.get_uniform_location(ctx.gl, "reflectColor"),
+                    joint_transforms_loc: self.skinned.then(|| shader.get_uniform_location(ctx.gl, "jointTransforms")),
                     reflection: ReflectionUniforms::get(&shader, ctx.gl),
                     fog: FogUniforms::get(&shader, ctx.gl),
                     output: crate::color_space::OutputEncodeUniform::get(&shader, ctx.gl),
                     pass: Default::default(),
                 };
-                SHADER_PROGRAM = Some((shader, uniforms));
+                SHADER_PROGRAMS[self.skinned as usize].set(ctx, (shader, uniforms));
             }
         }
     }
@@ -161,11 +179,11 @@ impl Material for ReflectionMaterial {
         projection_matrix: &Matrix4<f32>,
         view_matrix: &Matrix4<f32>,
         world_matrix: &Matrix4<f32>,
-        _skinning_data: &[Matrix4<f32>],
+        skinning_data: &[Matrix4<f32>],
     ) -> bool {
         unsafe {
             #[allow(static_mut_refs)]
-            if let Some((p, uniforms)) = &SHADER_PROGRAM {
+            if let Some((p, uniforms)) = SHADER_PROGRAMS[self.skinned as usize].get(ctx) {
                 p.use_program(ctx.gl);
                 if uniforms.pass.begin(ctx) {
                     p.set_uniform_matrix4(ctx.gl, &uniforms.view_loc, view_matrix);
@@ -186,6 +204,9 @@ impl Material for ReflectionMaterial {
                     &uniforms.color_loc,
                     &crate::color_space::srgb_to_linear_vec4(self.color),
                 );
+                if let Some(joints) = &uniforms.joint_transforms_loc {
+                    p.set_uniform_matrix4fv(ctx.gl, joints, &crate::model::flatten_joint_matrices(skinning_data));
+                }
                 uniforms.reflection.set(p, ctx, self.base);
                 uniforms
                     .output
@@ -198,6 +219,11 @@ impl Material for ReflectionMaterial {
 
 impl ReflectionMaterial {
     pub fn create(color: Vector4<f32>, base: f32) -> Box<dyn Material> {
-        Box::new(ReflectionMaterial { color, base })
+        Box::new(ReflectionMaterial { color, base, skinned: false })
+    }
+
+    /// For a skinned mesh, whose vertex colours are the reflection's.
+    pub(crate) fn skinned(base: f32) -> Self {
+        ReflectionMaterial { color: Vector4::new(1.0, 1.0, 1.0, 1.0), base, skinned: true }
     }
 }

@@ -1,5 +1,6 @@
 //! Models built from decoded data: skinned, animatable ones
-//! (`Model.skinned`) and static world geometry (`Model.static`). Build one
+//! (`Model.skinned`) and static world geometry (`Model.static`); or from
+//! scenes (`Model.fromScene`, and `Model.rig` with joints). Build one
 //! once (a top-level `let`) and draw it with `Scene.modelOf`; its mesh
 //! uploads once however many nodes draw it. Pose a skinned model with
 //! `Scene.animate` and `Anim` exactly like a glTF model: clip and joint names
@@ -128,6 +129,11 @@ type staticData = {
   lightmap: Option.t<lightmap>
 }
 
+/// One joint of `Model.rig`. `scene` is drawn in the joint's own space: it
+/// turns about `0, 0, 0`, which rests at `at` in the parent's space (the
+/// model's, for a joint with no parent). `parent` names an earlier joint.
+type rigJoint = { name: string, parent: Option.t<string>, at: Vec3.t, scene: Scene.t }
+
 /// A clip's name and length in seconds.
 type clipInfo = { name: string, duration: float }
 
@@ -163,6 +169,35 @@ let static : (staticData) => t
 /// let draw = (model, tts) => Frame.create(camera, Scene.modelOf(post))
 /// ```
 let fromScene : (Scene.t) => t
+/// `joints` as one skinned model, posed with `Scene.animate`: a character built
+/// from many shapes draws once per texture (its plain colours together; lit and
+/// unlit apart), however many joints move, not once per shape. Each shape
+/// follows its joint rigidly. Build it once, in a top-level `let`.
+///
+/// Every joint rests unturned at its `at`; list parents first, 200 joints at
+/// most. A joint that only carries others has `scene: Scene.group([])`. The
+/// scenes take what `Model.fromScene` takes, except a `Model.static` group with
+/// `emissive`, and also `Scene.additive`, `Scene.additiveTexture` and
+/// `Scene.reflection` around bare shapes: a coat of glow or shine, drawn once
+/// per texture and once per reflection `base`. Scale a coat up slightly (1.01),
+/// so it lies clear of the shape under it. As with loose shapes, a coat draws
+/// nothing under `Scene.opacity`.
+///
+/// Shapes look as they do in the scene, highlight included; a static model's
+/// lit groups are lit like `Scene.lit`, so they gain the highlight and are black
+/// in a frame with no lights. A `Scene.litWorldTexture` is laid out at rest and
+/// moves with its joint.
+///
+/// ```
+/// let arm = Model.rig([
+///   { name: "upper", parent: Option.None, at: Vec3.make(0.0, 1.0, 0.0),
+///     scene: Scene.cube() |> Scene.scaleXYZ(1.0, 0.2, 0.2) |> Scene.translate(Vec3.make(0.5, 0.0, 0.0)) |> Scene.lit(Color.rgb(0.8, 0.8, 0.9)) },
+///   { name: "lower", parent: Option.Some("upper"), at: Vec3.make(1.0, 0.0, 0.0),
+///     scene: Scene.sphere() |> Scene.scale(0.3) |> Scene.emissive(Color.rgb(0.2, 0.9, 1.0)) }
+/// ])
+/// let bent = Scene.modelOf(arm) |> Scene.animate(Anim.rotate("lower", 0deg, 0deg, 45deg, Anim.rest()))
+/// ```
+let rig : (List<rigJoint>) => t
 /// The model's vertex positions under a pose, as f32 `x, y, z` per vertex —
 /// skinned on the CPU exactly as the GPU does, for tests and tools. What
 /// drawing would warn about (an unknown clip or joint name, a bad
@@ -170,3 +205,20 @@ let fromScene : (Scene.t) => t
 let pose : (Anim.t, t) => Bytes.t
 /// The model's counts, joint names and clips.
 let inspect : (t) => info
+/// Where a ray first meets a model: the point, the surface's unit normal on the
+/// ray's side, and the distance from the ray's origin, all in the model's space.
+type hit = { point: Vec3.t, normal: Vec3.t, distance: float }
+/// The first of a static model's triangles along a ray, met from either side,
+/// or `Option.None`: what a shot or a pointer meets, exactly as drawn, with no
+/// physics body. For a model drawn moved or turned, take the ray into the
+/// model's space first. Along a zero direction it meets nothing; a skinned model
+/// is an error. A ray that starts on a surface may or may not meet
+/// it: to carry on past a hit, start the next one a little beyond.
+///
+/// The first call builds a search tree over the triangles, so call it once
+/// while loading if a hitch would show.
+///
+/// ```
+/// let mark = Model.raycast({ origin: eye, direction: aim }, sign) |> Option.map((h) => h.point)
+/// ```
+let raycast : (Camera3D.ray, t) => Option.t<hit>

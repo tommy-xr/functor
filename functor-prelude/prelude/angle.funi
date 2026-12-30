@@ -62,7 +62,8 @@ unit rad = Angle.radians
 /// belongs to the BRAND, so it covers every angle suffix — `90deg + 1.5rad`
 /// adds too.
 unit deg (+) = Angle.add
-/// `-` on angles: `90deg - 45deg` is `Angle.sub(90deg, 45deg)`.
+/// `-` on angles: `90deg - 45deg` is `Angle.sub(90deg, 45deg)`. It gives them
+/// negation too: `-heading` turns the other way.
 unit deg (-) = Angle.sub
 /// `*` scales an angle by a number, on either side: `45deg * 2.0` and
 /// `2.0 * 45deg` are both `Angle.scale(45deg, 2.0)`. (Multiplying two angles

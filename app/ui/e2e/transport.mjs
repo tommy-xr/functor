@@ -154,12 +154,12 @@ async function noGpu(browser) {
     await view.click();
     await expect(view.getByRole("status")).toHaveText("Paused");
 
-    // Step: one frame, past the window the pause froze (as on the web).
+    // Step: one frame, which extends the window the pause froze (as on the web).
     await expect(bar.getByTestId("transport-frame")).toHaveText(`${paused} / ${paused}`);
     await bar.getByRole("button", { name: "Step one frame forward" }).click();
     await expect.poll(async () => (await now()).frame).toBe(paused + 1);
     await expect.poll(() => shown(bar)).toBe(paused + 1);
-    await expect(bar.getByTestId("transport-frame")).toHaveText(`${paused + 1} outside / ${paused}`);
+    await expect(bar.getByTestId("transport-frame")).toHaveText(`${paused + 1} / ${paused + 1}`);
     await shot(page, "transport-1440");
 
     // Drag back: the session shows that earlier frame, still paused, and keeps the future.
@@ -183,8 +183,7 @@ async function noGpu(browser) {
     await expect.poll(async () => (await now()).frame).toBeGreaterThan(head * 0.5);
 
     // Keys on the playhead: arrows a frame, Home and End the window's ends
-    // (it froze at the pause); forward from its end walks the step recorded
-    // past it, then steps on from the newest.
+    // (the step extended it); forward from its end steps on from the newest.
     const at = (await now()).frame;
     await playhead.focus();
     await page.keyboard.press("ArrowLeft");
@@ -194,10 +193,8 @@ async function noGpu(browser) {
     await page.keyboard.press("Home");
     await expect.poll(async () => (await now()).frame).toBe(state.recorded.oldest);
     await page.keyboard.press("End");
-    await expect.poll(async () => (await now()).frame).toBe(paused);
-    await page.keyboard.press("ArrowRight");
     await expect.poll(async () => (await now()).frame).toBe(head);
-    expect((await now()).recorded.newest, "walked, not branched").toBe(head);
+    expect((await now()).recorded.newest, "not branched").toBe(head);
     await page.keyboard.press("ArrowRight");
     await expect.poll(async () => (await now()).frame).toBe(head + 1);
 
@@ -357,19 +354,25 @@ async function gpu(browser) {
       await expect.poll(async () => (await now()).frame).toBe(frame + i + 1);
       if (i % 4 === 3) await still();
     }
+    await expect.poll(() => shown(bar)).toBe(frame + 12);
     await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "a step moves it" }).toBeGreaterThan(0.25);
 
-    // Dragged back, then to the window's end (where it froze at the pause):
-    // that earlier frame's picture again, with the steps after it kept.
+    // Dragged back, then from the window's end (the last step) to where it
+    // paused: that frame's picture again, with the steps after it kept.
     await dragTo(page, bar, 0.4);
+    await expect.poll(async () => (await now()).frame).toBeLessThan(frame);
     await expect.poll(async () => (await now()).frame === (await shown(bar))).toBe(true);
     await page.waitForTimeout(400);
     await still();
     await page.keyboard.press("End");
-    await expect.poll(async () => (await now()).frame).toBe(frame);
+    await expect.poll(async () => (await now()).frame).toBe(frame + 12);
+    for (let i = 11; i >= 0; i--) {
+      await page.keyboard.press("ArrowLeft");
+      await expect.poll(async () => (await now()).frame).toBe(frame + i);
+    }
     expect((await now()).recorded.newest).toBe(frame + 12);
     // The picture follows the clock, later on a busy machine.
-    await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "the earlier picture" }).toBeLessThan(0.5);
+    await expect.poll(async () => difference(page, pausedShot, await img.screenshot()), { message: "the earlier picture" }).toBeLessThan(0.25);
     await still();
 
     // Resumed, it moves on.

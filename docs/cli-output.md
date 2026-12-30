@@ -165,11 +165,15 @@ when absent (`skip_serializing_if`). Every line of `--json` output is one of the
 | `command_started`  | `command` (string), `project` (string?), `env` (string?)     | a command begins |
 | `command_finished` | `ok` (bool), `duration_ms` (number)                          | a command ends |
 | `functor_lang_loaded`       | `entry` (string), `sibling_count` (number)                   | `build` typecheck passes |
-| `diagnostic`       | `severity` (`"error"`\|`"warning"`), `file` (string?), `line` (number?), `col` (number?), `message` (string), `source_line` (string?) | a Functor Lang check / load error |
+| `diagnostic`       | `severity` (`"error"`\|`"warning"`), `code` (string), `file` (string?), `line` (number?), `col` (number?), `end_line` (number?), `end_col` (number?), `message` (string), `source_line` (string?) | a Functor Lang check / load error |
 | `server_listening` | `url` (string)                                               | the wasm dev server binds |
 | `info`             | `message` (string)                                           | neutral status (e.g. hot-reload hint, a push ack) |
 | `warning`          | `message` (string)                                           | non-fatal issue (e.g. ignored wasm runner args) |
-| `error`            | `message` (string), `hint` (string?)                         | a fatal error (before exit 1) |
+| `error`            | `message` (string), `hint` (string?); from `build` or `test`, for a fault in the program such as a missing `tick`, `code` (string), and if it has a position `file`, `line`, `col`, `end_line`, `end_col` | a fatal error (before exit 1) |
+
+`code` is stable and `message` isn't: key on the code ([diagnostics.md](diagnostics.md) lists them).
+`end_line`/`end_col` are exclusive, so a diagnostic with `line` equal to `end_line` covers
+`end_col - col` characters.
 
 Example (`functor -d examples/primitives build --json`):
 
@@ -183,7 +187,7 @@ A build with a type error:
 
 ```json
 {"type":"command_started","command":"build","project":"scratch/broken"}
-{"type":"diagnostic","severity":"error","file":"scratch/broken/game.fun","line":4,"col":11,"message":"`+` needs Float operands, got String","source_line":"  model + \"not a number\""}
+{"type":"diagnostic","severity":"error","code":"check.operand-type","file":"scratch/broken/game.fun","line":4,"col":11,"end_line":4,"end_col":25,"message":"`+` needs float operands, got string","source_line":"  model + \"not a number\""}
 {"type":"error","message":"1 check error(s) in the scratch/broken/game.fun project"}
 {"type":"command_finished","ok":false,"duration_ms":4}
 ```

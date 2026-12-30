@@ -12,6 +12,8 @@
   --pink: #e858b8;
   --cyan: #41d8e6;
   --amber: #eec877;
+  /* What a coding agent does; as on the landing page. */
+  --agent: #ff3db8;
   --green: #6fdc92;
   --red: #f2637f;
   --font-display: "Orbitron", system-ui, sans-serif;
@@ -543,10 +545,43 @@ a:hover {
   color: var(--cyan);
 }
 
-/* Its arrow says enough where the bar is short of room. */
-@media (max-width: 1240px) {
-  #download span {
+/* Where the bar is short of room, the arrows say enough. */
+@media (max-width: 1720px) {
+  .sandbox-page .version-badge,
+  #reset span,
+  #download span,
+  #runtime-target > [data-state="off"] .runtime-target-summary-state {
     display: none;
+  }
+}
+
+@media (max-width: 1440px) {
+  .sandbox-page .picker-label,
+  .sandbox-page .wordmark-accent {
+    display: none;
+  }
+}
+
+/* The controls get a row of their own, and their panels open at its left end,
+   where they fit. A phone's one bar is further down. */
+@media (min-width: 761px) and (max-width: 1240px) and (min-height: 501px) {
+  .sandbox-page .sandbox-controls {
+    position: relative;
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .sandbox-page :is(.runtime-target-host, .runtime-target) {
+    position: static;
+  }
+
+  .sandbox-page .runtime-target-panel {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: auto;
+    left: 0;
+    width: 430px;
+    max-height: calc(100vh - 150px);
   }
 }
 
@@ -786,6 +821,8 @@ a:hover {
   top: calc(100% + 10px);
   left: 0;
   width: min(430px, calc(100vw - 32px));
+  max-height: calc(100vh - 150px);
+  overflow: auto;
   padding: 16px;
   background:
     linear-gradient(135deg, rgba(65, 216, 230, 0.06), transparent 42%),
@@ -846,6 +883,120 @@ a:hover {
   color: var(--cyan);
   border-color: var(--line);
   outline: none;
+}
+
+.agent-panel > summary {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.agent-panel p {
+  margin: 0 0 12px;
+  font: 0.85rem/1.5 var(--sans, system-ui, sans-serif);
+}
+
+.agent-panel button {
+  padding: 7px 12px;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 0.8rem var(--sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+
+.agent-panel button:hover {
+  border-color: var(--cyan);
+}
+
+.agent-line {
+  display: block;
+  padding: 10px 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.agent-buttons {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+.agent-panel .agent-status {
+  margin: 0;
+}
+
+/* A connected agent, over the game (AgentPresence.tsx) and in the code. */
+.agent-here {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  border: 2px solid var(--agent);
+}
+
+.agent-tag {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px 5px 6px;
+  border: 1px solid var(--agent);
+  border-radius: 10px;
+  background: #000;
+  animation: agent-arrives 0.35s ease-out;
+}
+
+.agent-tag img {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.agent-tag p {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.agent-tag :is(b, span) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agent-tag b {
+  color: var(--agent);
+}
+
+@keyframes agent-arrives {
+  from {
+    translate: 0 40px;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-tag {
+    animation: none;
+  }
+}
+
+#editor .written {
+  background: #ff3db833;
+  box-shadow: inset 2px 0 0 var(--agent);
 }
 
 .runtime-target-label {
@@ -1236,6 +1387,7 @@ a:hover {
   .sandbox-page #client-count,
   .sandbox-page #download, /* the CLI is on a computer */
   .sandbox-page #reset span,
+  .sandbox-page #agent:has(> [data-state="off"]:not([open])),
   .sandbox-page #runtime-target:has(> [data-state="off"]:not([open])),
   .sandbox-page .status-pill, /* an error has its strip under the game */
   .sandbox-page .mp-viewseg,

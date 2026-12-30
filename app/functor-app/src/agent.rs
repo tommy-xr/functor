@@ -1,5 +1,5 @@
 //! Agent runs: per run, a `functor mcp --http` tool server child and an agent
-//! (`claude` / `codex` through `mis-agent`, or [`FakeAgent`]) offered it;
+//! (`claude` / `codex` through [`harness`](crate::harness), or [`FakeAgent`]) offered it;
 //! each agent event goes to the core as an `Event::Run`.
 
 use std::collections::{HashMap, VecDeque};
@@ -9,17 +9,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use functor_app_core::tasks::mcp_listening_url;
-use functor_app_core::tasks::{TokenUsage, UsageDetail, Usd};
 use functor_app_core::{AgentEvent, Event, Harness, ReviewEvent, ReviewSpec, RunEvent, RunSpec, Scope};
-use mis_agent::{run_guarded, Agent, BoxFut, Mcp, RunOpts, Setup};
-use mis_types::{PermissionMode, Permissions};
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::changes::Git;
+use crate::harness::{self, kill_tree, run_guarded, Agent, BoxFut, Mcp, Permissions, RunOpts};
 use crate::scenes::Input;
 
 /// The env var `functor mcp --http` reads its bearer token from.
@@ -109,12 +106,11 @@ fn functor_commands(repo: &Path) -> Vec<String> {
 }
 
 /// What a run may do unattended: folder-scoped on the repo root. Edits
-/// anywhere in the repo are accepted, the game tools are allowed (`mis-agent`
-/// allows its own MCP server) and anything no rule allows is denied, never
-/// asked. Shell commands run sandboxed to the repo: claude's need an allow
-/// rule (none here), codex runs any. At [`Scope::UserAndProject`] the run
+/// anywhere in the repo are accepted, the run's tool server is allowed, and
+/// anything no rule allows is denied, never asked. Shell commands run
+/// sandboxed to the repo: claude's need an allow rule (none here), codex runs any. At [`Scope::UserAndProject`] the run
 /// also loads the user's own agent settings, hooks and MCP servers, as in
-/// their terminal (D19), so their allow rules apply too ([`setup`]).
+/// their terminal (D19), so their allow rules apply too.
 /// With a `functor_repo`, that checkout is a second folder and
 /// [`functor_commands`] run.
 pub fn permissions(repo_root: &Path, functor_repo: Option<&Path>) -> Permissions {
@@ -122,30 +118,13 @@ pub fn permissions(repo_root: &Path, functor_repo: Option<&Path>) -> Permissions
     let second = functor_repo.filter(|f| *f != repo_root);
     folders.extend(second.map(|f| f.to_string_lossy().into_owned()));
     Permissions {
-        mode: PermissionMode::Folders,
         folders,
-        mcp: vec![],
         commands: functor_repo.map(functor_commands).unwrap_or_default(),
     }
 }
 
-/// What a run at `scope` reads of the user's setup (D39). For Claude, both
-/// narrower levels leave out the user's instructions, skills, memory, MCP
-/// servers (and the project's `.mcp.json`), and the rules and hooks in their
-/// own settings; [`Scope::Project`] keeps the project's checked-in settings
-/// and `.claude/settings.local.json`. The app's [`permissions`] apply at
-/// every level. Codex refuses them, so the core never
-/// asks (`Scope::for_harness`).
-fn setup(scope: Scope) -> Setup {
-    match scope {
-        Scope::UserAndProject => Setup::UserAndProject,
-        Scope::Project => Setup::Project,
-        Scope::Isolated => Setup::Isolated,
-    }
-}
-
-/// What a review (D31) may do: read. It runs `mis-agent`'s read-only mode
-/// (`read_only` in its `RunOpts`) on [`permissions`]: what no rule allows is
+/// What a review (D31) may do: read. It runs read-only
+/// (`RunOpts::read_only`) on [`permissions`]: what no rule allows is
 /// denied, the only rule is its MCP server's tools, and the user's own
 /// settings are not loaded, as their rules could allow writes; so, unlike a
 /// task's run, a review is isolated from them (D19). Reading files and
@@ -270,7 +249,7 @@ impl Agents {
             Self::Fake { .. } => all.to_vec(),
             Self::Real => all
                 .into_iter()
-                .filter(|h| mis_agent::which(h.name()))
+                .filter(|h| harness::which(h.name()))
                 .collect(),
         }
     }
@@ -288,8 +267,8 @@ impl Agents {
                     _ => run.clone(),
                 },
             }),
-            (Self::Real, Harness::Claude) => Box::new(mis_agent::claude::ClaudeAgent::default()),
-            (Self::Real, Harness::Codex) => Box::new(mis_agent::codex::CodexAgent::default()),
+            (Self::Real, Harness::Claude) => Box::new(harness::claude::ClaudeAgent::default()),
+            (Self::Real, Harness::Codex) => Box::new(harness::codex::CodexAgent),
         }
     }
 }
@@ -622,9 +601,7 @@ async fn run(
         cwd: Some(&cwd),
         mcp: Some(&mcp),
         resume: spec.resume.as_deref(),
-        // Follow-ups continue the session itself (claude would otherwise fork it).
-        fork: Some(false),
-        setup: setup(spec.scope),
+        scope: spec.scope,
         permissions: Some(&permissions),
         // With git allowed, pushing to main is denied.
         no_merge: functor_repo.is_some(),
@@ -641,10 +618,10 @@ async fn run(
     outcome
 }
 
-/// Runs `agent` on `prompt`, each event it reports mirrored to `send`
+/// Runs `agent` on `prompt`, each event it reports passed to `send`
 /// (the token blanked): `Some(Ok)` once it ends, `Some(Err)` if it could
 /// not start or was cut past `max_input` tokens, `None` if cancelled.
-/// Cancelling or cutting drops the run, and `mis-agent` kills the agent's
+/// Cancelling or cutting drops the run, which kills the agent's
 /// process tree with it.
 async fn drive(
     agent: &dyn Agent,
@@ -656,18 +633,15 @@ async fn drive(
     cancel: &mut oneshot::Receiver<()>,
 ) -> Option<Result<(), String>> {
     if let Some(permissions) = opts.permissions {
-        if let Err(e) = mis_agent::check(permissions) {
+        if let Err(e) = harness::check(permissions) {
             return Some(Err(e));
         }
     }
     let (tx, mut rx) = mpsc::channel(64);
-    let run = run_guarded(agent, uuid::Uuid::new_v4(), prompt, opts, tx);
+    let run = run_guarded(agent, prompt, opts, tx);
     // Ends when the run has sent its last event, or at the cut.
     let forward = async {
         while let Some(event) = rx.recv().await {
-            let Some(event) = mirror(event) else {
-                continue;
-            };
             let over = match (&event, max_input) {
                 (AgentEvent::Usage { input, .. }, Some(max)) => *input > max,
                 _ => false,
@@ -799,7 +773,7 @@ async fn review(
         read_only: true,
         // Read-only runs read no settings or MCP servers already; this also
         // leaves out auto memory.
-        setup: Setup::Isolated,
+        scope: Scope::Isolated,
         ..RunOpts::default()
     };
     let prompt = review_prompt(spec.instructions.as_deref());
@@ -858,49 +832,6 @@ pub(crate) struct AbortOnDrop(pub(crate) JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
-    }
-}
-
-/// The app's copy of an agent event; `None` for those a transcript does
-/// not show (limits, plans, status notes).
-fn mirror(event: mis_types::AgentEvent) -> Option<AgentEvent> {
-    use mis_types::AgentEvent as Up;
-    Some(match event {
-        Up::Started { session, model } => AgentEvent::Started { session, model },
-        Up::TextDelta { text } => AgentEvent::TextDelta { text },
-        Up::Text { text } => AgentEvent::Text { text },
-        Up::ToolUse { name, input } => AgentEvent::ToolUse { name, input },
-        Up::ToolResult { content } => AgentEvent::ToolResult { content },
-        Up::ToolUseMeta { id, parent_id } => AgentEvent::ToolUseMeta { id, parent_id },
-        Up::ToolResultMeta { id, is_error } => AgentEvent::ToolResultMeta { id, is_error },
-        Up::Usage { input, output } => AgentEvent::Usage { input, output },
-        Up::UsageDetail {
-            total,
-            last,
-            turns,
-            cost_usd,
-            api_ms,
-            context_window,
-        } => AgentEvent::UsageDetail(UsageDetail {
-            total: tokens(total),
-            last: last.map(tokens),
-            turns,
-            cost_usd: cost_usd.map(Usd),
-            api_ms,
-            context_window,
-        }),
-        Up::Finished { ok, summary } => AgentEvent::Finished { ok, summary },
-        _ => return None,
-    })
-}
-
-fn tokens(up: mis_types::TokenUsage) -> TokenUsage {
-    TokenUsage {
-        input: up.input,
-        cache_read: up.cache_read,
-        cache_creation: up.cache_creation,
-        output: up.output,
-        reasoning_output: up.reasoning_output,
     }
 }
 
@@ -1048,33 +979,6 @@ impl ToolServer {
     }
 }
 
-/// Kills `pid` and its descendants, found by parent pid. Best effort: a
-/// process started after the snapshot survives.
-fn kill_tree(pid: u32) {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-    let mut tree = vec![Pid::from_u32(pid)];
-    let mut i = 0;
-    while i < tree.len() {
-        let parent = tree[i];
-        let born = sys.process(parent).map_or(0, |p| p.start_time());
-        // Started after its parent: Windows keeps a dead parent's pid on its
-        // children, so an older process naming a reused pid is not one.
-        let kids = sys
-            .processes()
-            .iter()
-            .filter(|(_, p)| p.parent() == Some(parent) && p.start_time() >= born);
-        tree.extend(kids.map(|(pid, _)| *pid));
-        i += 1;
-    }
-    for pid in tree {
-        if let Some(p) = sys.process(pid) {
-            p.kill();
-        }
-    }
-}
-
 /// Replays a recorded run (`{"ms": …, "event": <AgentEvent>}` lines) from a
 /// child process, as the real agents read theirs: what follows the child's
 /// output is the code path a real run takes. Selected by
@@ -1084,25 +988,16 @@ pub struct FakeAgent {
 }
 
 impl Agent for FakeAgent {
-    fn name(&self) -> &'static str {
-        "fake"
-    }
-
-    fn models(&self) -> Vec<String> {
-        vec![]
-    }
-
     fn run<'a>(
         &'a self,
-        _task: mis_types::TaskId,
         _prompt: &'a str,
         opts: RunOpts<'a>,
-        tx: mpsc::Sender<mis_types::AgentEvent>,
+        tx: mpsc::Sender<AgentEvent>,
     ) -> BoxFut<'a> {
         Box::pin(async move {
             let mut command = crate::this_app()?;
             // What a test checks reached the runner.
-            eprintln!("[fake agent] setup: {:?}", opts.setup);
+            eprintln!("[fake agent] setup: {:?}", opts.scope);
             if let Some(p) = opts.permissions {
                 eprintln!("[fake agent] folders: {:?}", p.folders);
             }
@@ -1110,39 +1005,20 @@ impl Agent for FakeAgent {
             if let Some(session) = opts.resume {
                 command.arg(format!("--replay-resume={session}"));
             }
-            if let Some(dir) = opts.cwd {
-                command.current_dir(dir);
-            }
             // Its scripted tool calls go to the run's real tool server, as an agent's do.
             if let Some(mcp) = opts.mcp {
                 command
                     .env(FAKE_MCP_URL_ENV, &mcp.url)
                     .env(FAKE_MCP_TOKEN_ENV, &mcp.token);
             }
-            let mut child = command
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .kill_on_drop(true)
-                .spawn()?;
-            let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
-            let mut finished = false;
-            while let Some(line) = lines.next_line().await? {
-                let event: mis_types::AgentEvent = serde_json::from_str(&line)?;
-                finished |= matches!(event, mis_types::AgentEvent::Finished { .. });
-                if tx.send(event).await.is_err() {
-                    return Ok(());
-                }
-            }
-            let status = child.wait().await?;
-            if !finished {
-                let summary = Some(format!("fake agent exited: {status}"));
-                let ok = status.success();
-                let _ = tx
-                    .send(mis_types::AgentEvent::Finished { ok, summary })
-                    .await;
-            }
-            Ok(())
+            harness::stream("fake agent", command, opts, tx, |line| {
+                let bad = |e| AgentEvent::Finished {
+                    ok: false,
+                    summary: Some(format!("not an agent event: {e}: {line}")),
+                };
+                vec![serde_json::from_str(line).unwrap_or_else(bad)]
+            })
+            .await
         })
     }
 }
@@ -1378,14 +1254,14 @@ mod tests {
         let p = permissions(root, Some(functor));
         assert_eq!(p.folders, ["/u/game", "/u/functor"]);
         assert_eq!(p.commands, ["git -C /u/functor", "cargo test"]);
-        assert_eq!(mis_agent::check(&p), Ok(()));
+        assert_eq!(harness::check(&p), Ok(()));
         assert_eq!(permissions(functor, Some(functor)).folders, ["/u/functor"]);
         let opts = RunOpts {
             permissions: Some(&p),
             no_merge: true,
             ..RunOpts::default()
         };
-        let argv = mis_agent::claude::ClaudeAgent::default().argv("hi", &opts);
+        let argv = harness::claude::ClaudeAgent::default().argv("hi", &opts);
         let dirs: Vec<_> = argv.windows(2).filter(|w| w[0] == "--add-dir").map(|w| w[1].as_str()).collect();
         assert_eq!(dirs, ["/u/game", "/u/functor"], "{argv:?}");
         assert!(argv.iter().any(|a| a == "Bash(git -C /u/functor *)"), "{argv:?}");
@@ -1397,10 +1273,9 @@ mod tests {
     fn runs_are_folder_scoped_on_the_repo_root() {
         let root = std::env::temp_dir();
         let p = permissions(&root, None);
-        assert_eq!(p.mode, PermissionMode::Folders);
         assert_eq!(p.folders, [root.to_string_lossy()]);
-        assert!(p.mcp.is_empty() && p.commands.is_empty(), "{p:?}");
-        assert_eq!(mis_agent::check(&p), Ok(()));
+        assert!(p.commands.is_empty(), "{p:?}");
+        assert_eq!(harness::check(&p), Ok(()));
     }
 
     #[test]
@@ -1442,7 +1317,7 @@ mod tests {
             model: Some("sonnet"),
             ..RunOpts::default()
         };
-        let argv = mis_agent::claude::ClaudeAgent::default().argv("review", &opts);
+        let argv = harness::claude::ClaudeAgent::default().argv("review", &opts);
         let at = |flag: &str| argv.iter().position(|a| a == flag);
         let value = |flag: &str| at(flag).map(|i| argv[i + 1].as_str());
         assert_eq!(value("--permission-mode"), Some("dontAsk"), "{argv:?}");
@@ -1557,34 +1432,5 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.len(), 64);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()), "{a}");
-    }
-
-    #[test]
-    fn upstream_events_mirror_by_shape() {
-        let up = |json: serde_json::Value| -> mis_types::AgentEvent {
-            serde_json::from_value(json).unwrap()
-        };
-        for json in [
-            serde_json::json!({"type": "started", "session": "s", "model": null}),
-            serde_json::json!({"type": "text_delta", "text": "a"}),
-            serde_json::json!({"type": "text", "text": "a"}),
-            serde_json::json!({"type": "tool_use", "name": "Read", "input": {"x": 1}}),
-            serde_json::json!({"type": "tool_result", "content": "c"}),
-            serde_json::json!({"type": "usage", "input": 1, "output": 2}),
-            serde_json::json!({"type": "tool_use_meta", "id": "t2", "parent_id": "t1"}),
-            serde_json::json!({"type": "tool_result_meta", "id": "t2", "is_error": true}),
-            serde_json::json!({"type": "usage_detail",
-                "total": {"input": 10, "cache_read": 21431, "cache_creation": 14233, "output": 467, "reasoning_output": 120},
-                "last": {"input": 2, "cache_read": 8512, "cache_creation": 119, "output": 3, "reasoning_output": null},
-                "turns": 3, "cost_usd": 0.00287526, "api_ms": 4193, "context_window": 1000000}),
-            serde_json::json!({"type": "finished", "ok": true, "summary": null}),
-        ] {
-            let mirrored = mirror(up(json.clone())).unwrap();
-            assert_eq!(serde_json::to_value(mirrored).unwrap(), json);
-        }
-        assert_eq!(
-            mirror(up(serde_json::json!({"type": "limits", "windows": []}))),
-            None
-        );
     }
 }

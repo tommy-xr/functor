@@ -100,7 +100,8 @@ If you need **pixels** but not a window, add `--hidden` instead: the GL window i
 created but never shown, never takes focus, and never captures the cursor, so a
 run doesn't steal input from whoever is at the machine. A hidden window keeps a
 valid GL context and framebuffer, so rendering, `/capture`, and `--capture-frame`
-work unchanged (audio too). `--capture-frame` implies `--hidden` — a scripted
+work unchanged. Audio is silent — no device is opened — unless `--audio` is
+given, but one-shots still count as played and `Effect.playThen` completes after the sound's length. `--capture-frame` implies `--hidden` — a scripted
 screenshot run has no reason to grab your mouse. A hidden live session paces
 itself to 60 Hz, whatever the display's rate (or to `--display-hz`, so that
 simulated rate also runs in real time); `--fixed-time` and `--input-script` runs keep a fixed
@@ -127,13 +128,17 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 
 | Method & path | Purpose |
 | --- | --- |
-| `POST /capture` | PNG (`image/png`) of the next rendered frame. While the game is failing (`/state.errors.failing`) the picture may be stale under its error card, and the `X-Functor-Step-Error` response header says why |
+| `POST /capture` | PNG (`image/png`) of the next rendered frame, or with `?frame=N` of game frame N or later — see [below](#post-captureframen--the-picture-of-a-stepped-frame-protocol-v70). The `X-Functor-Frame` response header names the game frame shown (protocol v70). While the game is failing (`/state.errors.failing`) the picture may be stale under its error card, and the `X-Functor-Step-Error` response header says why |
 | `GET /stream` | live JPEG frames on one response until the client closes, for an `<img>` (`multipart/x-mixed-replace`) or `fetch` (`?octet=1`) — see below (protocol v36) |
-| `GET /state` | runtime state JSON (`?model=0` leaves `model` null, `model_debug` empty and `pointing_at` out, so a frequent poll never serializes the model or runs a game hook; protocol v37): `frame` (the recorded sim steps behind the state shown — 0 before the first, one more per step, the target after `POST /rewind` or `POST /seek`, which take this number; stays 0 under `--fixed-time`, whose zero-dt ticks record nothing; protocol v28), `clock` (`{paused, paused_by?, recorded?: {oldest, newest}, generation, program_revision}`: whether the clock is pinned, who paused it where the request said (v52), the seekable window numbered as `frame`, the history generation `GET /input-log` reports, and successful hot reloads since load — see [`POST /seek`](#post-seek--scrub-without-branching-protocol-v37); protocol v37), `rendered_frames` (frames the shell rendered and submitted since launch — one per buffer swap on desktop, one per `xrEndFrame` with layers on Quest, 0 in `--headless`; it advances while the clock is paused or pinned, so it is the "is it rendering" check — except in a paused hidden session with nothing to change its picture, which renders nothing until something can (see `--hidden`); protocol v29), `tts`, `model_revision` + `pending_net` (protocol v10 — see below), `http` (`{pending, completed, failed}`: `Effect.httpGet`/`httpPost` requests since launch — `pending` went to the transport and has not reached the game, `completed` came back with any HTTP status, `failed` came back as `Net.Failure`; a `pending` that never falls is a request that never answers; protocol v31), `reload` (`{in_progress, shown?, last?: {ok, ms, rendered_frame, first_step_ok?}}`: pushed hot reloads; `ok` means the code swapped in, `first_step_ok` whether the program's first step after the swap (and any draw before it) raised no error — omitted until that step has run, for a rejected reload, and once a desktop file-watch reload, a `POST /load-project` or a `POST /reset` replaces the pushed program; protocol v35, `first_step_ok` v55), `errors` (`{count, failing, last: [{entry, at, message, frame, count}]}`: the game's step errors since the program loaded — a reload or load starts over — `failing` when the latest step (its draw included), or anything since (an input hook, an arrival), raised one (after a seek or rewind: when the step shown did, or redrawing it does), and the 5 most recently raised distinct errors in the order first raised (raised at the same place is the same error, with its latest `message`), each with what raised it (`tick`, `draw`, `sampledInput`, a handler, or `effects` for an effect-result `update` or tagger, whose `at` is empty), its `path:line:col`, the `frame` of the step that last raised it, and how often; a failing game keeps showing its last good frame, so check `failing` rather than `stages` or `frame`; while it holds, the shell draws the error that began it over the game (desktop: top centre; Quest: where the load status card sits), and the log prints a repeating error once, then its count every 10 s; a reload that left the model without a field the code now reads fails until [`POST /reset`](#post-reset--start-over-from-init-protocol-v58) starts over from `init`; protocol v55), combined/legacy `viewport`, `views` (`main` on desktop; `left` + `right` on Quest, each with `samples`: the MSAA samples per pixel it renders with — protocol v27), `input` (keyboard/mouse held + pressed/released sets and optional typed device domains), `model` (structured JSON — see below), `model_debug` (Rust `Debug` text), `invariant` (`{frame, recorded, message, gif?}`: the latest settled failure of the game's `invariant` hook — not the first — and its report. `frame` is the frame it was observed in, numbered as `frame` so `POST /seek` takes it: the recorded step it happened during, or the frame shown when no step recorded it (a zero-delta bootstrap, `--fixed-time`, input between steps); a failing `init` names frame 0, the bootstrap, which `POST /seek` can't reach. `recorded` is whether a recorded step observed it: when `false`, frame `frame`'s recording predates the failure, and a seek drops the failing model and this report (protocol v57). `gif` is the path, on the runtime's machine, of a GIF of the last 120 recorded steps up to the failure, held on it and outlined in red, over a caption: the part of `invariant` that was false (the first false operand of its `&&`s) with its values, and the model fields that step changed (no caption in a window too short for it). A full-size PNG of the failing frame, without the caption, is beside it (`.png`). The desktop runtime writes one for each recorded failure of a dev run (not `--headless`, `--capture-frame`, `--fixed-time`, `--input-script` or a replay), the first 20 per run, skipping one that lands while another is being written; a rewind, a reload or a window resize in the first second or so ends the recording without a GIF. It redraws the recording off screen, so neither the window nor `frame` moves; the images show what `draw` returns, not `ui` or `webview` overlays. Omitted until written (protocol v59). That frame's model may hold again, since an input can break the model and the same step's `tick` repair it. The failure pauses the clock with `clock.paused_by: "invariant"`; a clock already pinned (paused, stepping, `--fixed-time`) records it without changing `paused_by`, which can stay `"agent"`. Resuming continues, and a model still broken doesn't pause again. A hot reload keeps it while the new program still defines `invariant` and the report was a failing model, so saving over a still-broken model doesn't pause again; a hook that errored or returned a non-bool, or that the edit deleted, is forgotten, and so is any failure when a reload while scrubbed recomputes the history from `init`. A project load or a `POST /reset` clears it. A branch or rewind before its frame drops it and re-arms, so replaying into the failure pauses again; a rewind out of an invariant pause leaves `paused_by: "invariant"` with no `invariant`. Omitted until one; protocol v56), `pointing_at` (the game's `pointingAt(model)` answer for the model shown, e.g. `"panel:tasks"` — what the user points at, by the game's name for it, cut to 256 bytes; evaluated per request, so it is left out under `?model=0`, omitted without the hook or when it answers `None`, and a failing hook (raising, or answering another type) is kept in `errors` (`entry: "pointingAt"`, `frame` the frame shown) without making `failing` true; a voice capsule carries the same answer; protocol v60), `instance_uploads` (`{count, bytes}`: the last rendered frame's `Scene.instanced` instance-buffer uploads — 0 after the first frame for a retained list; protocol v17), `terrain` (`{patches, vertices}`: the last rendered frame's terrain draws, summed over its eye draws — the terrain vertex budget without a GPU profiler; protocol v19), `sim_thread` (where the game logic runs and its scheduling class, e.g. `"pipelined: user-interactive"`; protocol v16), `pointer` (`captured` when the game's own window would capture the mouse for relative free-look — `"mouseCapture"` on, the cursor policy not `visible`, and the game has a mouse hook — `mouseMove`, `mouseWheel` or `mouseButton` — else `visible`, where moves are absolute; desktop only; protocol v45), `config` / `settings` (the game's launch-time `config` value and its latest `settings(model)`, e.g. `{"xr":{"refresh_rate":90}}` / `{"xr":{"foveation":"high"}}`; each omitted when the game defines none; reported on desktop and Quest; protocol v18), `passthrough` (`{mode, warning?}`: how the shell shows the real world behind `Frame.withPassthrough` frames — `composited` on a headset showing its camera feed, `emulated` on desktop's stand-in room, `paused` by `settings`, `unavailable` with the reason; omitted unless `config` requests `Xr.passthrough`; protocol v20), `skinned` (`{draws, pose_evals}`: the last rendered frame's skinned mesh draw calls and pose evaluations, summed over its shadow and eye passes; protocol v22), `cull` (`{tested, culled}`: the last rendered frame's frustum tests and the draws they skipped, summed over its shadow, render-target and eye passes; a hardware-instanced node counts once; `FUNCTOR_CULL=0` turns culling off), `cells` (`{walks, visible, hidden, graphs}`: the last rendered frame's `Scene.cells` portal walks — one per eye or render-target pass per node — the cells they reached, the `Scene.inCells` subtrees they hid, and per walk in draw order (the first 256) `{visible, portals, cut, outside, everything}`: cells reached, portal crossings, crossings cut by `Cells.withMinPortal`, whether it started outside every cell, and whether it drew everything), `frame_stats` (`{frames, spikes, spike_threshold_us, stages}`: p50/p99/max µs per stage over the frame ring — see [Frame telemetry](#frame-telemetry-get-frames-and-get-spikes-protocol-v30); omitted before the first frame; protocol v30), `stages` (`{frames, sim_ms, render_ms, sim_wait_ms, frame_ms}`: the shell's mean stage cost and wall time between rendered frames over its last completed 300-frame window; omitted until one completes and in `--headless`; protocol v22), `xr` (`{depth: {mode, width, height, frames, warning?}, mesh: {chunks, triangles, fused_frames, voxel_m, colliders, floor_m?}}`: the environment depth behind `Xr.scene` — `device` when a headset depth image arrived this frame, `waiting` before the first, `emulated` for the desktop/web stand-in room (`Frame.withStandInRoom`) rendered as depth, `unavailable` with the reason; `frames` counts images acquired or stand-in passes rendered; `mesh` is the room fused from that depth (`Frame.withFusedRoom`): chunks with surface, their triangles, depth frames fused, the voxel edge in metres, and — for a `Physics.fusedRoom` body — its `colliders` (chunk meshes plus the floor plane) and `floor_m` (the floor plane's height, absent until the floor is seen); omitted unless `config` requests `Xr.scene`; protocol v25), and on Quest `display_refresh_rate` (`current`/`requested`/`available` Hz; protocol v15, omitted on desktop), `battery` (`{level_pct, status, plugged, current_now_ma, current_avg_ma, charge_uah, voltage_mv, temp_c, sampled_ms}` from Android's `BatteryManager`, sampled at most once per second; a field the device doesn't report is `null`; protocol v21, omitted on desktop), `build` (`pr | <sha7>` for a CI-built APK, `dev` for a local one; protocol v23), and `link` (`{paired, linked, pairing, voice}`: the device link to a desktop app — the paired desktop's name, whether the link is up, and a pairing in progress or just ended as the headset's overlay shows it: `{stage: "searching"}`, `{stage: "code", desktop, code, confirmed}`, `{stage: "paired", desktop}` or `{stage: "failed", reason}`; protocol v38 — and `voice`, the push-to-talk toast while it shows: `{stage, transcript}` (`transcript` null until the desktop heard words) with `stage` one of `not_connected`, `allow_microphone`, `microphone_allowed`, `microphone_denied` (protocol v47), `listening` (+ `level`, `seconds_left`), `sending`, `heard`, `working`, `reloaded`, `answered` (+ `text`: the run changed nothing, shown as NO CHANGE; protocol v49), `switched` (+ `text`: the agent switched the project; protocol v53), `failed` (+ `reason`) or `not_sent` (+ `reason`), `waiting` (seconds a sending, heard or working step has been going, from 2 s; protocol v47), and `doing` (while `working`, the agent's step as the toast shows it, e.g. `reading game.fun`; protocol v53); protocol v42); on desktop `audio` (`{played, dropped, recent}`: one-shot sounds since launch — `played` was handed to the output device, `dropped` didn't (no device, `--headless`, a missing or undecodable file) — and the last 8 sound paths; a seek or rewind restores frames without re-running their effects; omitted on Quest), and `haptics` (`{sent, dropped, recent}`: `Effect.haptic` pulses since launch — `sent` were handed to the controller (counted without one on desktop and `--headless`), `dropped` lost their frame's per-hand arbitration (strongest wins, ties to the longer) or were refused (an unfocused headset session) — and the last 8 sent as `{hand, amplitude, seconds, frame}`; a fork, ghost, seek, rewind or hot reload never adds one; desktop and Quest; protocol v34), and on Quest `load_status` (the lines of the headset's load status card while it shows, heading first — `["WAITING FOR A DESKTOP", …]`, `["CONNECTED", …]`, `["RECEIVING PROJECT", "3 files, 18.4 MB"]`, `["STARTING", "Checking code"]`, `["LOADING ASSETS", "2 of 6"]`, `["RUNNING"]`, `["RELOADING..."]` or `["LOAD FAILED", …the error]`; protocol v50) |
+| `GET /state` | runtime state JSON (`?model=0` leaves `model` null, `model_debug` empty and `pointing_at` out, so a frequent poll never serializes the model or runs a game hook; protocol v37): `frame` (the recorded sim steps behind the state shown — 0 before the first, one more per step, the target after `POST /rewind` or `POST /seek`, which take this number; stays 0 under `--fixed-time`, whose zero-dt ticks record nothing; protocol v28), `clock` (`{paused, paused_by?, recorded?: {oldest, newest}, generation, program_revision}`: whether the clock is pinned, who paused it where the request said (v52), the seekable window numbered as `frame`, the history generation `GET /input-log` reports, and successful hot reloads since load — see [`POST /seek`](#post-seek--scrub-without-branching-protocol-v37); protocol v37), `rendered_frames` (frames the shell rendered and submitted since launch — one per buffer swap on desktop, one per `xrEndFrame` with layers on Quest, 0 in `--headless`; it advances while the clock is paused or pinned, so it is the "is it rendering" check — except in a paused hidden session with nothing to change its picture, which renders nothing until something can (see `--hidden`); protocol v29), `tts`, `model_revision` + `pending_net` (protocol v10 — see below), `http` (`{pending, completed, failed}`: `Effect.httpGet`/`httpPost` requests since launch — `pending` went to the transport and has not reached the game, `completed` came back with any HTTP status, `failed` came back as `Net.Failure`; a `pending` that never falls is a request that never answers; protocol v31), `reload` (`{in_progress, shown?, last?: {ok, ms, rendered_frame, first_step_ok?, filled_fields?}}`: pushed hot reloads; `ok` means the code swapped in, `first_step_ok` whether the program's first step after the swap (and any draw before it) raised no error — omitted until that step has run, for a rejected reload, and once a desktop file-watch reload, a `POST /load-project` or a `POST /reset` replaces the pushed program; `filled_fields` names the fields the kept model lacked, added from the new `init` (`["player.eyeY"]`), omitted when none and once another program replaces the pushed one; protocol v35, `first_step_ok` v55), `errors` (`{count, failing, last: [{entry, at, message, frame, count}]}`: the game's step errors since the program loaded — a reload or load starts over — `failing` when the latest step (its draw included), or anything since (an input hook, an arrival), raised one (after a seek or rewind: when the step shown did, or redrawing it does), and the 5 most recently raised distinct errors in the order first raised (raised at the same place is the same error, with its latest `message`), each with what raised it (`tick`, `draw`, `sampledInput`, a handler, or `effects` for an effect-result `update` or tagger, whose `at` is empty), its `path:line:col`, the `frame` of the step that last raised it, and how often; a failing game keeps showing its last good frame, so check `failing` rather than `stages` or `frame`; while it holds, the shell draws the error that began it over the game (desktop: top centre; Quest: where the load status card sits), and the log prints a repeating error once, then its count every 10 s; a reload that left the model without a field the code now reads fails until [`POST /reset`](#post-reset--start-over-from-init-protocol-v58) starts over from `init`; protocol v55), combined/legacy `viewport`, `views` (`main` on desktop; `left` + `right` on Quest, each with `samples`: the MSAA samples per pixel it renders with — protocol v27), `input` (keyboard/mouse held + pressed/released sets and optional typed device domains), `model` (structured JSON — see below), `model_debug` (Rust `Debug` text), `invariant` (`{frame, recorded, message, gif?}`: the latest settled failure of the game's `invariant` hook — not the first — and its report. `frame` is the frame it was observed in, numbered as `frame` so `POST /seek` takes it: the recorded step it happened during, or the frame shown when no step recorded it (a zero-delta bootstrap, `--fixed-time`, input between steps); a failing `init` names frame 0, the bootstrap, which `POST /seek` can't reach. `recorded` is whether a recorded step observed it: when `false`, frame `frame`'s recording predates the failure, and a seek drops the failing model and this report (protocol v57). `gif` is the path, on the runtime's machine, of a GIF of the last 120 recorded steps up to the failure, held on it and outlined in red, over a caption: the part of `invariant` that was false (the first false operand of its `&&`s) with its values, and the model fields that step changed (no caption in a window too short for it). A full-size PNG of the failing frame, without the caption, is beside it (`.png`). The desktop runtime writes one for each recorded failure of a dev run (not `--headless`, `--capture-frame`, `--fixed-time`, `--input-script` or a replay), the first 20 per run, skipping one that lands while another is being written; a rewind, a reload or a window resize in the first second or so ends the recording without a GIF. It redraws the recording off screen, so neither the window nor `frame` moves; the images show what `draw` returns, not `ui` or `webview` overlays. Omitted until written (protocol v59). That frame's model may hold again, since an input can break the model and the same step's `tick` repair it. The failure pauses the clock with `clock.paused_by: "invariant"`; a clock already pinned (paused, stepping, `--fixed-time`) records it without changing `paused_by`, which can stay `"agent"`. Resuming continues, and a model still broken doesn't pause again. A hot reload keeps it while the new program still defines `invariant` and the report was a failing model, so saving over a still-broken model doesn't pause again; a hook that errored or returned a non-bool, or that the edit deleted, is forgotten, and so is any recorded failure when a reload while scrubbed recomputes the history from `init` (one that input caused since the scrub still settles on resume). When an edit makes the live model fail, the next step reports it once, before it runs, unless the model it starts from passes or its failure was already reported: `` `invariant` failed — model: … (exposed by an edit, not a step) ``. A project load or a `POST /reset` clears it. A branch or rewind before its frame drops it and re-arms, so replaying into the failure pauses again; a rewind out of an invariant pause leaves `paused_by: "invariant"` with no `invariant`. Omitted until one; protocol v56), `pointing_at` (the game's `pointingAt(model)` answer for the model shown, e.g. `"panel:tasks"` — what the user points at, by the game's name for it, cut to 256 bytes; evaluated per request, so it is left out under `?model=0`, omitted without the hook or when it answers `None`, and a failing hook (raising, or answering another type) is kept in `errors` (`entry: "pointingAt"`, `frame` the frame shown) without making `failing` true; a voice capsule carries the same answer; protocol v60), `instance_uploads` (`{count, bytes}`: the last rendered frame's `Scene.instanced` instance-buffer uploads — 0 after the first frame for a retained list; protocol v17), `terrain` (`{patches, vertices}`: the last rendered frame's terrain draws, summed over its eye draws — the terrain vertex budget without a GPU profiler; protocol v19), `sim_thread` (where the game logic runs and its scheduling class, e.g. `"pipelined: user-interactive"`; protocol v16), `pointer` (`captured` when the game's own window would capture the mouse for relative free-look — `"mouseCapture"` on, the cursor policy not `visible`, and the game has a mouse hook — `mouseMove`, `mouseWheel` or `mouseButton` — else `visible`, where moves are absolute; desktop only; protocol v45), `config` / `settings` (the game's launch-time `config` value and its latest `settings(model)`, e.g. `{"xr":{"refresh_rate":90}}` / `{"xr":{"foveation":"high"}}`; each omitted when the game defines none; reported on desktop and Quest; protocol v18), `passthrough` (`{mode, warning?}`: how the shell shows the real world behind `Frame.withPassthrough` frames — `composited` on a headset showing its camera feed, `emulated` on desktop's stand-in room, `paused` by `settings`, `unavailable` with the reason; omitted unless `config` requests `Xr.passthrough`; protocol v20), `skinned` (`{draws, pose_evals}`: the last rendered frame's skinned mesh draw calls and pose evaluations, summed over its shadow and eye passes; protocol v22), `cull` (`{tested, culled}`: the last rendered frame's frustum tests and the draws they skipped, summed over its shadow, render-target and eye passes; a hardware-instanced node counts once; `FUNCTOR_CULL=0` turns culling off), `cells` (`{walks, visible, hidden, graphs}`: the last rendered frame's `Scene.cells` portal walks — one per eye or render-target pass per node — the cells they reached, the `Scene.inCells` subtrees they hid, and per walk in draw order (the first 256) `{visible, portals, cut, outside, everything}`: cells reached, portal crossings, crossings cut by `Cells.withMinPortal`, whether it started outside every cell, and whether it drew everything), `frame_stats` (`{frames, spikes, spike_threshold_us, stages}`: p50/p99/max µs per stage over the frame ring — see [Frame telemetry](#frame-telemetry-get-frames-and-get-spikes-protocol-v30); omitted before the first frame; protocol v30), `stages` (`{frames, sim_ms, render_ms, sim_wait_ms, frame_ms}`: the shell's mean stage cost and wall time between rendered frames over its last completed 300-frame window; omitted until one completes and in `--headless`; protocol v22), `xr` (`{depth: {mode, width, height, frames, warning?}, mesh: {chunks, triangles, fused_frames, voxel_m, colliders, floor_m?}}`: the environment depth behind `Xr.scene` — `device` when a headset depth image arrived this frame, `waiting` before the first, `emulated` for the desktop/web stand-in room (`Frame.withStandInRoom`) rendered as depth, `unavailable` with the reason; `frames` counts images acquired or stand-in passes rendered; `mesh` is the room fused from that depth (`Frame.withFusedRoom`): chunks with surface, their triangles, depth frames fused, the voxel edge in metres, and — for a `Physics.fusedRoom` body — its `colliders` (chunk meshes plus the floor plane) and `floor_m` (the floor plane's height, absent until the floor is seen); omitted unless `config` requests `Xr.scene`; protocol v25), and on Quest `display_refresh_rate` (`current`/`requested`/`available` Hz; protocol v15, omitted on desktop), `battery` (`{level_pct, status, plugged, current_now_ma, current_avg_ma, charge_uah, voltage_mv, temp_c, sampled_ms}` from Android's `BatteryManager`, sampled at most once per second; a field the device doesn't report is `null`; protocol v21, omitted on desktop), `build` (`pr | <sha7>` for a CI-built APK, `dev` for a local one; protocol v23), and `link` (`{paired, linked, pairing, voice}`: the device link to a desktop app — the paired desktop's name, whether the link is up, and a pairing in progress or just ended as the headset's overlay shows it: `{stage: "searching"}`, `{stage: "code", desktop, code, confirmed}`, `{stage: "paired", desktop}` or `{stage: "failed", reason}`; protocol v38 — and `voice`, the push-to-talk toast while it shows: `{stage, transcript}` (`transcript` null until the desktop heard words) with `stage` one of `not_connected`, `allow_microphone`, `microphone_allowed`, `microphone_denied` (protocol v47), `listening` (+ `level`, `seconds_left`), `sending`, `heard`, `working`, `reloaded`, `answered` (+ `text`: the run changed nothing, shown as NO CHANGE; protocol v49), `switched` (+ `text`: the agent switched the project; protocol v53), `failed` (+ `reason`) or `not_sent` (+ `reason`), `waiting` (seconds a sending, heard or working step has been going, from 2 s; protocol v47), and `doing` (while `working`, the agent's step as the toast shows it, e.g. `reading game.fun`; protocol v53); protocol v42); on desktop `audio` (`{played, dropped, recent}`: one-shot sounds since launch — `played` was handed to the output device (or, in a hidden run, played silently), `dropped` didn't (no device, `--headless`, a missing or undecodable file) — and the last 8 sound paths; a seek or rewind restores frames without re-running their effects; omitted on Quest), and `haptics` (`{sent, dropped, recent}`: `Effect.haptic` pulses since launch — `sent` were handed to the controller (counted without one on desktop and `--headless`), `dropped` lost their frame's per-hand arbitration (strongest wins, ties to the longer) or were refused (an unfocused headset session) — and the last 8 sent as `{hand, amplitude, seconds, frame}`; a fork, ghost, seek, rewind or hot reload never adds one; desktop and Quest; protocol v34), and on Quest `load_status` (the lines of the headset's load status card while it shows, heading first — `["WAITING FOR A DESKTOP", …]`, `["CONNECTED", …]`, `["RECEIVING PROJECT", "3 files, 18.4 MB"]`, `["STARTING", "Checking code"]`, `["LOADING ASSETS", "2 of 6"]`, `["RUNNING"]`, `["RELOADING..."]` or `["LOAD FAILED", …the error]`; protocol v50) |
 | `GET /scene` | current frame as JSON: `camera` + `scene` + `lights` |
+| `GET /scene/summary`, `GET /trace/summary` | [bounded reads](#bounded-reads-protocol-v71) of the two (protocol v71) |
 | `GET /mirror` | the frame on screen, the view it was seen from and its clock, compact, for `run native --mirror` — see [below](#get-mirror-and---mirror--draw-another-sessions-frames-protocol-v44) (protocol v44) |
 | `GET /frames` | the shell's last `?last=N` frames (default the whole 600-frame ring) as `{stats, frames}` — see [Frame telemetry](#frame-telemetry-get-frames-and-get-spikes-protocol-v30) (protocol v30) |
 | `GET /spikes` | frames over the spike threshold, each with the stage that dominated and its neighbours (protocol v30); and `stalls`: the newest 16 frames over 250 ms since launch, each with its dominant stage and `during`, the debug requests served in that frame and the one before, e.g. `["POST /capture"]` (protocol v48) |
+| `POST /profile` | `{"frames": 120}`: time per `.fun` function over the next frames, answered once they have run (protocol v69; see below) |
+| `GET /ui` | [the controls the game shows](#get-ui-protocol-v72): kind, label, enabled, and the input that uses each (protocol v72) |
+| `GET /physics` | [the physics bodies and what touches](#get-physics-protocol-v73), by the game's tags (protocol v73) |
 | `GET /trace` | paused-inspector trace: the last real frame's entry-point invocations plus a synthesized `draw` pass, replayed while paused. Each site (binders AND variable reads, `site`) carries the full `value`, a depth-limited `preview`, and `kind` (primitive/composite — the editor's inline-vs-hover policy); `{ "paused": false, "invocations": [] }` while playing. Each invocation carries its returned value both as text (`result`, `result_preview`) and as STRUCTURE (`result_json`, the same grammar as `/state`'s `model` — so a client can tree it instead of parsing a rendering), under a 1 MiB budget shared by the document's structured results (the `result`/`preview` TEXT is not bounded by it): a value that would exceed the remaining budget is emitted as `{"$truncated": "trace budget"}` with `result_json_truncated: true` on that invocation, and the first refusal spends the rest of the budget. Paused docs also carry `coverage` (per-file span starts with the frame OFFSETS they executed on, over a ±120-frame journal ring — positive offsets appear when scrubbed behind the live head) and `runnable` (the static could-run set) — the recency gutter's data |
 | `POST /input` | inject input (see below) |
 | `POST /time` | control the frame clock (see below) |
@@ -282,6 +287,147 @@ it allocates only on a frame that served a debug request or stalled, so it is
 always on. On Android each sim stage is also an
 ATrace section (`functor.tick`, `functor.physics.reconcile`, …) that Perfetto
 shows under the `app` category.
+
+### Time per function: `POST /profile` (protocol v69)
+
+`GET /frames` says which stage is slow; this says which function. The body is
+`{"frames": N}`, 1 to 600 (120 when left out), and the answer comes once those
+frames have run:
+
+```jsonc
+{"frames": 120, "functions": [
+  {"name": "Waves.heightAt", "kind": "function", "at": "waves.fun:12", "calls": 341.0, "self_us": 614.2, "total_us": 681.0},
+  {"name": "List.filter", "kind": "builtin", "calls": 94.4, "self_us": 120.3, "total_us": 1344.1}
+]}
+```
+
+- Every number is a mean per frame; the list starts with the most `self_us`,
+  the time in the function but not in what it called. `total_us` includes what
+  it called; a recursive call counts once.
+- `kind` is `function`, `lambda` (`name` is the definition it is written in),
+  `builtin` (`List.map`) or `engine` (`Scene.cube`). `at` is where it is
+  defined, `waves.fun:12`, with the column of a lambda's body.
+- Timing every call has a cost, which is in `total_us` but nobody's `self_us`, so
+  compare functions with each other, not with `GET /frames`.
+- What the debug server evaluates meanwhile is timed too (`pointingAt`, for
+  `/state`), and so is code that outlived a reload, under whatever is now where it was.
+- A game that is paused, or pauses meanwhile, answers 409, and so does a
+  recording another one replaces; one whose frames don't come in 25 s ends with 503. A reload starts the count over.
+
+`functor profile [host:port]` prints it as a table (`--sort total`, `--top`,
+`--frames`, `--json`). On a headset, `run vr` forwards the port:
+`functor profile 127.0.0.1:8123`.
+
+### Bounded reads (protocol v71)
+
+A whole scene or trace can be megabytes. Each has a summary, a projection of it
+whose lists all have one shape:
+
+```jsonc
+{"total": 812, "truncated": true, "items": [ … ]}
+```
+
+- `total` counts every match; `items` are the first of them, in an order that is the
+  same on every run. `truncated` says some matches are missing.
+- `?limit=` is 1 to 1000 (default 100). A page also ends at 256 KiB of items,
+  leaving out the one that would pass it. There is no next page: narrow the filter.
+- A filter takes names between commas; write a comma inside one as `%2C`.
+- An unknown key, `kind`, field or limit is a `400` that says what is taken. An older
+  runtime has no such route: `404`.
+
+`GET /scene/summary?kind=cube,model`
+
+```jsonc
+{"rendered_frames": 212, "tts": 3.5,
+ "counts": {"cube": 5, "group": 3, "material": 6, "plane": 1},  // every node, wrappers too
+ "lights": 2, "render_targets": 0, "sprite_layers": 0,
+ "nodes": {"total": 5, "truncated": false, "items": [
+   {"path": "scene/0/2/0", "kind": "cube", "position": [0.0, 4.2, 1.0]}, …]}}
+```
+
+Nodes come depth-first, the 3D scene before the sprite layers; `path` is the child
+indices from the root. Without `kind` they are what draws: shapes, `model`, `terrain`
+and `instanced` (with `instances`, its copies, and as `name` the first thing it copies). `name`
+is a model's file or label, or a text; over 200 characters it is cut, with `…`. What is inside an
+`instanced` or `resident` node or a render target is not listed or counted. The render loop hands over a pointer; the
+walk runs on the connection's thread.
+
+`GET /trace/summary?entry=tick,update&fields=result,bindings`
+
+```jsonc
+{"paused": true, "frame": 41, "tts": 0.68,
+ "invocations": {"total": 1, "truncated": false, "items": [
+   {"entry": "tick", "index": 0, "count": 1, "provenance": "tick dt=0.0167", "result_preview": "{ … }"}]}}
+```
+
+`frame` counts from 0, as in the whole trace: one less than `/state`'s once a step has run. Calls come in
+the order they ran, `draw` last. `fields=result` adds each one's
+`result` as structure, and `fields=bindings` its `bindings`, a list of the same shape
+and limit: `{name, file, start, site, count, preview}`. Each of the two is held to
+64 KiB, and a page's detail to 256 KiB of its own, so it never costs the page its
+calls: a `result` without room is `{"$truncated": why}` and `bindings` says
+`truncated`, as it does when the recorder itself stopped early. Names, `provenance`
+and previews are cut at 200 characters, with `…`. An `entry` that did not run, or does not exist, matches
+nothing.
+
+### `GET /ui` (protocol v72)
+
+The controls a game offers, without pixels: those of the last drawn `ui` tree, then
+those of the `webview`. A [bounded read](#bounded-reads-protocol-v71), with
+`?limit=` and `?kind=button,slider,text_input`.
+
+```jsonc
+{"controls": {"total": 5, "truncated": false, "items": [
+  {"event": "ui_event", "slot": 2, "kind": "slider", "enabled": true,
+   "slider": {"value": 1.0, "min": 0.0, "max": 10.0}},
+  {"event": "ui_event", "slot": 4, "kind": "button", "label": "Buy", "enabled": false}, …]}}
+```
+
+`event` and `slot` are the `type` and `slot` of the `POST /input` that uses it: a
+`button` takes `"Clicked"`, a `slider` `{"SliderChanged": v}`, a `text_input`
+`{"TextChanged": s}`. Slots are numbered anew each frame, so read them again after the UI
+changes.
+
+- `enabled` is `false` when the event would be refused, as under `Ui.disabled`
+  or in a game with no `update`.
+- A slider has no `label`: the game writes one beside it, as text.
+- In a `webview`, an element with `Attr.onClick` is a `button` and one with
+  `Attr.onInput` a `text_input`. `label` is its `aria-label`, text (a
+  button's), `title` or `placeholder`. `enabled` is also `false` for a form
+  element with the `disabled` attribute or in a `fieldset` with it (but not in its
+  first `legend`), and for anything inside one. Its event is refused, unless the same
+  `Attr.onClick` or `Attr.onInput` value is also on an enabled element: they share a slot.
+- It lists what the game declares, not what is visible: CSS can hide an element, and a
+  headset draws neither tree, though both take events there.
+- Widgets drawn into a texture (`Frame.withUiTarget`) take no input and are not listed.
+
+### `GET /physics` (protocol v73)
+
+The physics world by the tags the game gave its bodies, never the engine's handles. Two
+[bounded reads](#bounded-reads-protocol-v71) in one: `?limit=` bounds each, and
+`?tag=ball,flipper` keeps those bodies and the contacts that involve one.
+
+```jsonc
+{"bodies": {"total": 1, "truncated": false, "items": [
+   {"tag": "ball", "kind": "dynamic", "sensor": false, "position": [3.2, 0.6, 0.5],
+    "rotation": [0.0, 0.0, 0.0, 1.0], "velocity": [0.0, 0.0, 0.0], "sleeping": true}]},
+ "contacts": {"total": 1, "truncated": false, "items": [
+   {"a": "ball", "b": "ground", "sensor": false}]},
+ "unsupported": ["contacts.point", "contacts.normal", "contacts.impulse",
+                 "contacts without a dynamic body"]}
+```
+
+- `kind` is `dynamic`, `kinematic`, `fixed` or `character`; a `character` also has
+  `grounded`. Bodies are in tag order, contacts by their two tags.
+- `contacts` are the pairs the last step found touching (solid ones from just before they
+  meet). One that came and went between two reads is not there: have the game keep it
+  from `Physics.events`.
+- **At least one of a pair is `dynamic`.** The solver pairs no others, here or in
+  `Physics.events`: a `character` in a fixed sensor, or on a floor, is not a contact. Use
+  `grounded`, or compare positions.
+- A `Physics.compound` body is one body, at its origin's pose, and one contact with each
+  body it touches, whichever of its parts do.
+- `unsupported` names what this read cannot tell, rather than guess it.
 
 ### `POST /input`
 
@@ -724,6 +870,36 @@ While the clock is pinned (either way), **user keyboard/mouse input from the win
 ignored**, but injected `/input` still applies — so an external driver has deterministic
 control.
 
+### `POST /capture?frame=N` — the picture of a stepped frame (protocol v70)
+
+`/time` answers when a step is *queued*, so a plain `/capture` right after it can
+show the frame before. Name the frame instead: on a paused clock with no steps
+queued, `n` steps from `/state`'s `frame` F end at F + `n`.
+
+```sh
+curl -s $H/state?model=0 | jq .frame                                      # 41
+curl -s -X POST $H/time -d '{"type":"advance","dts":0.016,"frames":20}'   # ok
+curl -s -X POST "$H/capture?frame=61" -D - -o step.png                    # X-Functor-Frame: 61
+```
+
+It answers with a picture showing frame N **or later** (a running clock,
+or a batch at 8 steps per rendered frame, may pass N), and other requests are
+served while it waits. `frame` counts game steps, unlike `rendered_frames`, so N
+is known before the step runs and is the same on every run. A rewind, seek, reset
+or load answered before the capture is always in the picture.
+
+The picture is read after everything the shell composites: the scene,
+post-processing, `ui`, `webview` and the timeline bar. Two things finish on their
+own time and are not waited for: a `webview` repaints on a worker, so its change can
+land a frame or two late, and assets still loading draw as they do on screen.
+
+| Session | `?frame=N` |
+| --- | --- |
+| hidden or windowed | waits, at most 8 s, then `504` saying which frame is shown |
+| paused | the same; nothing steps it, so queue the step before the capture or during the wait |
+| headless | `503` at once: no pixels |
+| `--fixed-time` | only `frame=0`: its frame never advances |
+
 ### `POST /camera` — a spectator view (protocol v32)
 
 `set` detaches the desktop shell's debug camera (the timeline's **Debug camera**)
@@ -810,7 +986,8 @@ curl -s -X POST $H/pick -d '{"hand":"right"}'
 It runs `draw` once more, decodes the scene's model files again and casts the
 controller's ray through them. No new frame shows meanwhile: large models can freeze the
 picture for a moment. `distance` is from the controller. A hand or tool the game draws
-there can be the hit; the target is then in `behind`, which keeps the nearest four.
+there can be the hit; the target is then in `behind`, which keeps the nearest four, and
+the first thing over 35 cm away if none of those is.
 `skipped` names what could not be tested and might be in front. It hits translucent
 surfaces too. 2D layers are flat on the screen, so a controller never hits them. Pause first for an exact match, as above. `400` for a hand that isn't
 tracked, before the first frame after a load, reload, reset, seek or rewind, and with no
@@ -837,6 +1014,16 @@ Not told apart: a sprite's image or text is hit where it is transparent, UI and 
 ghosts are not hit, and under a detached camera terrain is hit even where it isn't
 drawn (it is only drawn in the game camera's view). Terrain lost entirely in
 fog is hit too.
+
+`__state()` in the same page is the browser's `GET /state`, playing or paused:
+
+```js
+const { frame, tts, model_revision, errors, clock, invariant, model, error } = iframe.contentWindow.__state();
+```
+
+After a seek it is the moment on screen. `__scrub.seek(n)` counts from zero, so it shows
+`frame` `n + 1`. Keys sent with `__scrub.scheduleKeyInputs([{ frame, code, isDown }])` land on
+their step while paused too; `frame` 0 is the next one.
 
 ### `POST /surface` — a hidden session's size (protocol v62)
 
@@ -870,16 +1057,21 @@ curl -s -X POST $H/visitor -d '{"type":"leave"}'
 up. The body may be up to 4 MiB. `diff` is what the agent is changing, as a unified diff: while `focused`, the start
 of its changed lines types itself above and below the character (made-up signs without
 one). It stands about a sixth of the view tall, as seen when it was called; another
-`stand` at the same position changes only its mood and diff (and `normal`, if given), and one
-elsewhere moves it there. Things nearer the camera hide it, but not a 3D game's sprites, which it
-covers. It moves on while the game is paused. Its drawing counts in the frame timings (`/frames`).
+`stand` at the same position changes only its mood, diff and helpers (and `normal`, if given),
+and one elsewhere moves it there. Things nearer the camera hide it, but not a 3D game's sprites, which it
+covers. It moves on while the game is paused. Its drawing counts in the frame timings
+(`/frames`).
 
-The shell draws it over the game's picture, in the window and `/stream`. The model,
-input log, replay and `/pick` never have it, and a `/capture` waits for a frame
-without it.
+`helpers` (v68; an earlier runtime refuses it) are the moods of the agent's subagents, such as
+`["focused","curious"]`: each of the first three has a small character, Stilt, beside Lop. Every
+`stand` gives the whole list; without it, they leave.
 
-`400` without a single rendered 3D view: `--headless`, side-by-side stereo, a 2D game,
-a capture run and the headset.
+The shell draws it over the game's picture, in the window, `/stream` and the headset's
+two views. The model, input log, replay and `/pick` never have it, and a `/capture` waits
+for a frame without it. On the headset it leaves when another project loads.
+
+`stand` is `400` without a rendered 3D view: `--headless`, side-by-side stereo, a 2D game,
+a capture run, and a headset that isn't drawing (asleep, or its pose unknown).
 
 ### `POST /preview` — the extrapolation (protocol v39)
 
@@ -1059,7 +1251,9 @@ alike). Poll it with `GET /state?model=0`, which skips serializing the model.
 
 The body is the raw `.fun` source. The runner validates it and swaps the session with
 **the model preserved** — the same semantics as the file-watch reload. A broken push
-returns **400** with the rendered load error and keeps the old program running; producers
+returns **400** with the rendered load error and keeps the old program running. A field of
+the new `init` the kept model lacks is added to it, and to its recorded frames (rules: the
+`functor-lang` skill); the reply names it: `` filled `eyeY` from the new `init` ``. Producers
 whose logic isn't source-shaped (e.g. the `--replay` producer) also return 400. This is the
 remote develop path: run the game on another machine or device
 (`--debug-port <P> --debug-bind 0.0.0.0`), then push from the project dir:
@@ -1103,8 +1297,9 @@ a role declared twice, or one that is not an identifier, is a **400**.
 
 ### `POST /reset` — start over from `init` (protocol v58)
 
-A hot reload keeps the model, so an edit that adds a model field the code
-reads fails every step (`/state.errors.failing`) until the game starts over.
+A hot reload keeps the model and fills the record fields it lacks, but an edit
+that gives a field another shape, or adds one to the records in a list, can
+fail every step (`/state.errors.failing`) until the game starts over.
 `POST /reset` (no body) does that without a relaunch, keeping the code:
 
 ```sh

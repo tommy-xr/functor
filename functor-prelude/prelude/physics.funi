@@ -79,6 +79,44 @@ let capsule : (float, float) => shape
 /// its side, as a wheel or a log. Both dimensions must be positive.
 let cylinder : (float, float) => shape
 
+/// One solid shape of a `Physics.compound`, at `pose` in the body's own axes.
+/// The pose is a `Camera3D.mappedPose`, as `Physics.atPose` and
+/// `Scene.atPose` take: an unturned part faces +Z with +Y up.
+type part = { shape: shape, pose: Camera3D.mappedPose }
+
+/// Join boxes, spheres, capsules and cylinders into one rigid shape: a cup, a
+/// hammer, a table.
+///
+/// It makes ONE body with one tag, so it moves as a piece, and a hollow
+/// between parts stays hollow. Use it wherever a shape goes except
+/// `Physics.character` and the swept queries (`Physics.shapeCast`,
+/// `Physics.shapeCastExcluding`, `Physics.sweep`).
+///
+/// - `Physics.at` places the body's origin; it balances about its parts'
+///   shared centre of mass. Parts weigh by volume (an overlap counts twice)
+///   and `Physics.mass` sets the total.
+/// - Friction, restitution and `Physics.sensor` are the whole body's. Every
+///   part of a sensor detects.
+/// - However many parts touch, a pair of bodies is one contact: one start,
+///   one end, and one entry in `GET /physics`. Rays, sweeps and events name
+///   the body's tag, not the part.
+///
+/// An empty list, a trimesh part and a compound inside a compound are errors.
+/// Draw each part with `Scene.atPose(part.pose, …)` in a group placed by
+/// `Physics.transformed`. A cup that never moves can as well be several
+/// `Physics.fixed` bodies.
+///
+/// ```functor
+/// let part = (y: float, shape: Physics.shape): Physics.part => {
+///   shape: shape, pose: Quat.toMappedPose({ x: 0.0, y: y, z: 0.0 }, Quat.identity)
+/// }
+/// let mallet = Physics.compound([
+///   part(0.0, Physics.cylinder(0.5, 0.04)),
+///   part(0.5, Physics.box(0.2, 0.2, 0.5)),
+/// ])
+/// ```
+let compound : (List<part>) => shape
+
 /// Triangle-mesh data for `Physics.trimesh`, in `Model.skinned`'s layout:
 /// `positions` is little-endian f32 `x, y, z` per vertex (Y up, metres) and
 /// `triangles` is u32 vertex index triples.
@@ -99,7 +137,33 @@ type triangles = { positions: Bytes.t, triangles: Bytes.t }
 /// validates the data.
 let trimesh : (triangles) => shape
 
+/// Create collision geometry from the grid of heights `Scene.heightmap` draws:
+/// hills, a curved bank, a bumpy green.
+///
+/// `Physics.heightmap(w, h, d, grid)` is the surface, triangle for triangle,
+/// of `Scene.heightmap(grid) |> Scene.scaleXYZ(w, h, d)`: `w` by `d` across,
+/// centred on the origin, with every height times `h`. Give both the same
+/// grid, and `Physics.transformed` to a node whose body moves.
+///
+/// It is a `Physics.trimesh` in every other way: `Physics.fixed` or
+/// `Physics.kinematic` only, solid from above and open from below, and built
+/// once per value, so keep it in a top-level `let` and re-declare that. Each
+/// call copies the grid, and changed heights build a new collision structure.
+/// Ground that rises past a body's centre leaves the body below it, falling:
+/// lift the body too, with `Physics.reset`. A ray's `triangle` counts two per
+/// cell, along each row. Give small, fast bodies `Physics.continuous`.
+///
+/// ```functor
+/// let hills = List.range(33.0) |> List.map((r) =>
+///   List.range(33.0) |> List.map((c) => Math.sin(r * 0.4) * Math.cos(c * 0.3)))
+/// let hillShape = hills |> Physics.heightmap(40.0, 2.0, 40.0)
+/// let hillVisual = Scene.heightmap(hills) |> Scene.scaleXYZ(40.0, 2.0, 40.0)
+/// ```
+let heightmap : (float, float, float, List<List<float>>) => shape
+
 /// Create a fixed heightfield body from a shared terrain descriptor.
+///
+/// For a heightmap image. Heights the game computes go to `Physics.heightmap`.
 ///
 /// The renderer and collider share dimensions, elevation range, asset
 /// resolution, and pending-asset chain. Collision uses at most 1025 samples
@@ -468,8 +532,39 @@ let setVelocityXZ : (tag, float, float) => Effect.t
 /// not depend on the body's mass, and unlike `Physics.setVelocity` it does not
 /// discard the horizontal momentum the character arrived with.
 let setVelocityY : (tag, float) => Effect.t
-/// Move a body immediately to a world position.
+/// Move a body to a world position at the next physics step. Its rotation
+/// stays, and a dynamic body keeps its velocities: to put one back at rest,
+/// use `Physics.reset`.
 let teleport : (tag, Vec3.t) => Effect.t
+
+/// Where `Physics.reset` puts a body and how it moves from there:
+/// `angularVelocity` is a world-space axis scaled by radians per second, and
+/// zero for both velocities is at rest.
+type motion = { pose: Camera3D.mappedPose, velocity: Vec3.t, angularVelocity: Vec3.t }
+
+/// Put a dynamic body at a pose with exactly these velocities, in one command.
+///
+/// A respawn, a re-tee, a new throw. It applies whole at the next physics
+/// step, after reconcile, so no frame, live, replayed or rewound, shows the
+/// body moved but still carrying its old velocity or spin. It also drops the
+/// forces and impulses queued for the body before it; a command queued after
+/// it applies on top. The step then runs as usual, so by the time `draw` reads
+/// the body, gravity has acted on it.
+///
+/// Like `Physics.teleport` it leaves the declaration alone: declare the body
+/// as before and it isn't moved back. Dynamic bodies only (others warn; move
+/// those by declaring the pose, or `Physics.teleport`). An
+/// upright body takes the pose and velocity and never spins.
+///
+/// ```functor
+/// let still = Vec3.make(0.0, 0.0, 0.0)
+/// let onTee = {
+///   position: { x: 0.0, y: 0.1, z: 0.0 },
+///   forward: { x: 0.0, y: 0.0, z: 1.0 }, up: { x: 0.0, y: 1.0, z: 0.0 }
+/// }
+/// Physics.reset(ballTag, { pose: onTee, velocity: still, angularVelocity: still })
+/// ```
+let reset : (tag, motion) => Effect.t
 
 /// Walk a `Physics.character` by up to a displacement, in metres, at the next
 /// step: velocity × `dt`, including the vertical speed. It collides and slides,

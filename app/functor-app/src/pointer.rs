@@ -5,6 +5,9 @@
 //! lets go on the page's unlock, on a page load, when the window loses focus
 //! (telling the page, so the game view releases) and on quitting.
 
+/// The script telling a page to release its game, as when its window loses the lock.
+pub(crate) const RELEASE: &str = "window.functorPointer?.({lost:true});";
+
 /// The lock and the motion not yet handed to the page.
 #[derive(Default)]
 pub(crate) struct PointerLock {
@@ -51,8 +54,7 @@ impl PointerLock {
     /// Lets go on the window's own account: the script telling the page, if
     /// it was locked (the caller drops the grab).
     pub(crate) fn lose(&mut self) -> Option<&'static str> {
-        self.set(false)
-            .map(|_| "window.functorPointer?.({lost:true});")
+        self.set(false).map(|_| RELEASE)
     }
 }
 

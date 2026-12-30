@@ -1,5 +1,6 @@
 pub mod app;
 pub mod bake;
+pub mod connect;
 pub mod docs;
 pub mod functor_lang_project;
 pub mod fuzz;
@@ -13,4 +14,5 @@ pub mod mcp_http;
 pub mod mcp_net;
 pub mod model_export;
 pub mod part_page;
+pub mod profile;
 pub mod project_files;

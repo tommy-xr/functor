@@ -23,13 +23,13 @@ use crate::geometry::{
 };
 use crate::light::{lighting_glsl, LightingUniforms};
 use crate::math::normal_matrix;
-use crate::model::Model;
+use crate::model::{GroupLayer, Model};
 use crate::render::vertex::{BuiltInVertexChannel, Vertex, VertexAttributeType};
 use crate::render::{VertexPositionTexture, VertexPositionTextureSkinned};
 use crate::texture::RuntimeTexture;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
-use crate::{DebugRenderMode, RenderContext, RenderPass};
+use crate::{DebugRenderMode, PerView, RenderContext, RenderPass};
 
 use std::sync::Arc;
 
@@ -268,8 +268,8 @@ const DEPTH_FRAGMENT_SHADER_SOURCE: &str = r#"
 // Skinned instanced forward vertex shader: skin in mesh space (the skeleton
 // carries the chain to the model root — glTF ignores a skinned mesh's node
 // transform), then the shared instance placement. Outputs match
-// `FRAGMENT_SHADER_SOURCE`, which draws lit+textured here (materialMode 1,
-// useTexture 1) — the same shading as `SkinnedMaterial`'s stamped copies.
+// `FRAGMENT_SHADER_SOURCE`, which draws textured here, lit unless the mesh is
+// `unlit` (materialMode 1 or 0, useTexture 1) — the same shading as `SkinnedMaterial`'s stamped copies.
 // Normals/tangents take the joint blend first (the `SkinnedMaterial`
 // convention, which assumes rigid joint transforms), then the same
 // per-stage inverse-transpose treatment as the primitive shader. The tint
@@ -307,6 +307,9 @@ const SKINNED_VERTEX_SHADER_SOURCE: &str = r#"
             vec3 safeScale = mix(instanceScale, vec3(1.0),
                 vec3(lessThan(abs(instanceScale), vec3(1e-8))));
             worldNormal = normalMatrix * rotate(instanceRotation, ln / safeScale);
+#ifdef UNIT_NORMALS
+            worldNormal = normalize(worldNormal);
+#endif
             vec3 lt = mat3(local) * (mat3(skin) * inTangent.xyz);
             worldTangent = mat3(world) * rotate(instanceRotation, lt * instanceScale);
             gl_Position = projection * view * wp;
@@ -380,56 +383,66 @@ struct ModelMeshVao {
     vertex_buffer: glow::Buffer,
 }
 
-/// The skinned program pair (forward + depth) with their uniform sets and
-/// palette locations — built lazily on the FIRST skinned instanced draw, so
-/// a scene that only instances primitives or rigid models never pays their
-/// compile/link.
-struct SkinnedPrograms {
-    forward: ShaderProgram,
-    forward_uniforms: ForwardUniforms,
-    forward_joints: UniformLocation,
-    depth: ShaderProgram,
-    depth_uniforms: DepthUniforms,
-    depth_joints: UniformLocation,
+/// A forward program and its uniforms.
+struct ForwardProgram {
+    program: ShaderProgram,
+    uniforms: ForwardUniforms,
+    /// The skinned one's joint palette.
+    joints: Option<UniformLocation>,
 }
 
-impl SkinnedPrograms {
-    fn new(gl: &glow::Context, shader_version: &str) -> Self {
-        let forward = build_program(
-            gl,
-            shader_version,
-            &format!(
+/// A depth program and its uniforms.
+struct DepthProgram {
+    program: ShaderProgram,
+    uniforms: DepthUniforms,
+    /// The skinned one's joint palette.
+    joints: Option<UniformLocation>,
+}
+
+impl ForwardProgram {
+    fn new(ctx: &RenderContext, skinned: bool) -> Self {
+        let gl = ctx.gl;
+        let vertex = if skinned {
+            format!(
                 "{}\n{}\n{}",
                 instance_transform_glsl(6),
                 SKINNING_GLSL,
                 SKINNED_VERTEX_SHADER_SOURCE
-            ),
-            &forward_fragment_source(),
-        );
-        let forward_uniforms = forward_uniforms_of(&forward, gl);
-        let forward_joints = forward.get_uniform_location(gl, "jointTransforms");
+            )
+        } else {
+            format!("{}\n{}", instance_transform_glsl(4), VERTEX_SHADER_SOURCE)
+        };
+        let program = build_program(gl, ctx.shader_version, &vertex, &forward_fragment_source());
+        Self {
+            uniforms: forward_uniforms_of(&program, gl),
+            joints: skinned.then(|| program.get_uniform_location(gl, "jointTransforms")),
+            program,
+        }
+    }
+}
 
-        let depth = build_program(
-            gl,
-            shader_version,
-            &format!(
+impl DepthProgram {
+    fn new(ctx: &RenderContext, skinned: bool) -> Self {
+        let gl = ctx.gl;
+        let vertex = if skinned {
+            format!(
                 "{}\n{}\n{}",
                 instance_transform_glsl(6),
                 SKINNING_GLSL,
                 SKINNED_DEPTH_VERTEX_SHADER_SOURCE
-            ),
-            &depth_fragment_source(),
-        );
-        let depth_uniforms = depth_uniforms_of(&depth, gl);
-        let depth_joints = depth.get_uniform_location(gl, "jointTransforms");
-
+            )
+        } else {
+            format!(
+                "{}\n{}",
+                instance_transform_glsl(4),
+                DEPTH_VERTEX_SHADER_SOURCE
+            )
+        };
+        let program = build_program(gl, ctx.shader_version, &vertex, &depth_fragment_source());
         Self {
-            forward,
-            forward_uniforms,
-            forward_joints,
-            depth,
-            depth_uniforms,
-            depth_joints,
+            uniforms: depth_uniforms_of(&program, gl),
+            joints: skinned.then(|| program.get_uniform_location(gl, "jointTransforms")),
+            program,
         }
     }
 }
@@ -453,6 +466,8 @@ const REFLECTION_FRAGMENT_SHADER_SOURCE: &str = r#"
 /// The instanced `Scene.reflection` program and its uniforms.
 struct ReflectionProgram {
     program: ShaderProgram,
+    /// The skinned one's only.
+    joints: Option<UniformLocation>,
     world: UniformLocation,
     local: UniformLocation,
     normal_matrix: UniformLocation,
@@ -460,18 +475,25 @@ struct ReflectionProgram {
     view: UniformLocation,
     projection: UniformLocation,
     base_color: UniformLocation,
-    billboard_mode: UniformLocation,
+    /// `None` when skinned, as in [`ForwardUniforms`].
+    billboard_mode: Option<UniformLocation>,
     reflection: crate::material::reflection_material::ReflectionUniforms,
     fog: FogUniforms,
     output: crate::color_space::OutputEncodeUniform,
 }
 
 impl ReflectionProgram {
-    fn new(gl: &glow::Context, shader_version: &str) -> Self {
+    fn new(gl: &glow::Context, shader_version: &str, skinned: bool) -> Self {
+        let vertex = if skinned {
+            let unit_normals = crate::material::reflection_material::UNIT_NORMALS;
+            format!("{unit_normals}{}\n{}\n{}", instance_transform_glsl(6), SKINNING_GLSL, SKINNED_VERTEX_SHADER_SOURCE)
+        } else {
+            format!("{}\n{}", instance_transform_glsl(4), VERTEX_SHADER_SOURCE)
+        };
         let program = build_program(
             gl,
             shader_version,
-            &format!("{}\n{}", instance_transform_glsl(4), VERTEX_SHADER_SOURCE),
+            &vertex,
             &format!(
                 "{}\n{}\n{}",
                 FOG_GLSL,
@@ -487,7 +509,8 @@ impl ReflectionProgram {
             view: program.get_uniform_location(gl, "view"),
             projection: program.get_uniform_location(gl, "projection"),
             base_color: program.get_uniform_location(gl, "baseColor"),
-            billboard_mode: program.get_uniform_location(gl, "billboardMode"),
+            billboard_mode: (!skinned).then(|| program.get_uniform_location(gl, "billboardMode")),
+            joints: skinned.then(|| program.get_uniform_location(gl, "jointTransforms")),
             reflection: crate::material::reflection_material::ReflectionUniforms::get(&program, gl),
             fog: FogUniforms::get(&program, gl),
             output: crate::color_space::OutputEncodeUniform::get(&program, gl),
@@ -516,7 +539,9 @@ impl ReflectionProgram {
         p.set_uniform_matrix4(ctx.gl, &self.view, view);
         p.set_uniform_matrix4(ctx.gl, &self.projection, projection);
         p.set_uniform_vec4(ctx.gl, &self.base_color, color);
-        p.set_uniform_1i(ctx.gl, &self.billboard_mode, billboard as i32);
+        if let Some(mode) = &self.billboard_mode {
+            p.set_uniform_1i(ctx.gl, mode, billboard as i32);
+        }
         self.reflection.set(p, ctx, base);
         self.fog.set(p, ctx.gl, ctx.fog, ctx.sky_gradient, &ctx.camera_pos);
         self.output.set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
@@ -541,6 +566,31 @@ impl ModelKey {
     }
 }
 
+/// The programs for one number of views, each built on its first draw: a
+/// scene pays only for what it instances. Pairs are unskinned, then skinned.
+#[derive(Default)]
+struct Programs {
+    forward: [Option<ForwardProgram>; 2],
+    depth: [Option<DepthProgram>; 2],
+    // `Scene.reflection` templates' and rigs'.
+    reflection: [Option<ReflectionProgram>; 2],
+}
+
+impl Programs {
+    fn forward(&mut self, ctx: &RenderContext, skinned: bool) -> &ForwardProgram {
+        self.forward[skinned as usize].get_or_insert_with(|| ForwardProgram::new(ctx, skinned))
+    }
+
+    fn depth(&mut self, ctx: &RenderContext, skinned: bool) -> &DepthProgram {
+        self.depth[skinned as usize].get_or_insert_with(|| DepthProgram::new(ctx, skinned))
+    }
+
+    fn reflection(&mut self, ctx: &RenderContext, skinned: bool) -> &ReflectionProgram {
+        self.reflection[skinned as usize]
+            .get_or_insert_with(|| ReflectionProgram::new(ctx.gl, ctx.shader_version, skinned))
+    }
+}
+
 /// Persistent GPU state for `Scene.instanced`'s hardware path.
 pub(super) struct InstancedRenderer {
     meshes: HashMap<InstancedPrimitive, MeshBuffers>,
@@ -554,52 +604,18 @@ pub(super) struct InstancedRenderer {
     // The skinned twin — same state shape, but its VAOs enable the joint
     // channels and carry the instance layout at locations 6-8.
     skinned_model_meshes: HashMap<ModelKey, ModelInstancedState>,
-    forward: ShaderProgram,
-    forward_uniforms: ForwardUniforms,
-    depth: ShaderProgram,
-    depth_uniforms: DepthUniforms,
-    // Lazily built (see `SkinnedPrograms`); needs the shader version kept.
-    skinned: Option<SkinnedPrograms>,
-    // `Scene.reflection` templates' program, built on first use.
-    reflection: Option<ReflectionProgram>,
-    shader_version: String,
+    programs: PerView<Programs>,
     instance_buffers: InstanceBufferCache<glow::Buffer>,
     paint_buffers: InstanceBufferCache<glow::Buffer, PaintList>,
 }
 
 impl InstancedRenderer {
-    pub(super) fn new(gl: &glow::Context, shader_version: &str) -> Self {
-        let forward = build_program(
-            gl,
-            shader_version,
-            &format!("{}\n{}", instance_transform_glsl(4), VERTEX_SHADER_SOURCE),
-            &forward_fragment_source(),
-        );
-        let forward_uniforms = forward_uniforms_of(&forward, gl);
-
-        let depth = build_program(
-            gl,
-            shader_version,
-            &format!(
-                "{}\n{}",
-                instance_transform_glsl(4),
-                DEPTH_VERTEX_SHADER_SOURCE
-            ),
-            &depth_fragment_source(),
-        );
-        let depth_uniforms = depth_uniforms_of(&depth, gl);
-
+    pub(super) fn new() -> Self {
         Self {
             meshes: HashMap::new(),
             model_meshes: HashMap::new(),
             skinned_model_meshes: HashMap::new(),
-            forward,
-            forward_uniforms,
-            depth,
-            depth_uniforms,
-            skinned: None,
-            reflection: None,
-            shader_version: shader_version.to_string(),
+            programs: PerView::new(),
             instance_buffers: InstanceBufferCache::default(),
             paint_buffers: InstanceBufferCache::default(),
         }
@@ -771,10 +787,10 @@ impl InstancedRenderer {
             }
             (mesh.index_buffer, mesh.index_count)
         };
+        let programs = self.programs.get_or_insert_with(ctx, Programs::default);
         if depth_pass {
             set_depth_uniforms(
-                &self.depth,
-                &self.depth_uniforms,
+                programs.depth(ctx, false),
                 ctx,
                 world,
                 &template.local,
@@ -808,14 +824,11 @@ impl InstancedRenderer {
                     fresnel: Some(base),
                     ..
                 } => {
-                    let reflection = self.reflection.get_or_insert_with(|| {
-                        ReflectionProgram::new(ctx.gl, &self.shader_version)
-                    });
+                    let reflection = programs.reflection(ctx, false);
                     reflection.set(ctx, world, &template.local, projection, view, &color, *base, billboard);
                 }
                 _ => set_forward_uniforms(
-                    &self.forward,
-                    &self.forward_uniforms,
+                    programs.forward(ctx, false),
                     ctx,
                     world,
                     &template.local,
@@ -900,6 +913,7 @@ impl InstancedRenderer {
             ctx.gl.vertex_attrib_3_f32(7, 1.0, 1.0, 1.0);
             pin_identity_paint(ctx.gl);
         }
+        let programs = self.programs.get_or_insert_with(ctx, Programs::default);
         for ((mesh, live), vao) in model.meshes.iter().zip(handles.iter()).zip(vaos.iter()) {
             if !draws(mesh) {
                 continue;
@@ -909,8 +923,7 @@ impl InstancedRenderer {
             let mesh_local = local * mesh.transform;
             if depth_pass {
                 set_depth_uniforms(
-                    &self.depth,
-                    &self.depth_uniforms,
+                    programs.depth(ctx, false),
                     ctx,
                     world,
                     &mesh_local,
@@ -920,8 +933,7 @@ impl InstancedRenderer {
             } else {
                 mesh.base_color_texture.bind(0, ctx);
                 set_forward_uniforms(
-                    &self.forward,
-                    &self.forward_uniforms,
+                    programs.forward(ctx, false),
                     ctx,
                     world,
                     &mesh_local,
@@ -990,12 +1002,7 @@ impl InstancedRenderer {
             .iter()
             .map(|mesh| mesh.mesh.buffers(ctx.gl))
             .collect();
-        // The programs compile on the first skinned draw (see
-        // `SkinnedPrograms`).
-        if self.skinned.is_none() {
-            self.skinned = Some(SkinnedPrograms::new(ctx.gl, &self.shader_version));
-        }
-        let programs = self.skinned.as_ref().expect("just built");
+        let programs = self.programs.get_or_insert_with(ctx, Programs::default);
         let vaos = unsafe {
             acquire_model_vaos(
                 ctx.gl,
@@ -1012,34 +1019,48 @@ impl InstancedRenderer {
         unsafe {
             ctx.gl.vertex_attrib_3_f32(9, 1.0, 1.0, 1.0);
         }
-        // ONE palette upload per node per pass — the shared-pose contract.
-        let (program, joints_loc) = if depth_pass {
-            (&programs.depth, &programs.depth_joints)
-        } else {
-            (&programs.forward, &programs.forward_joints)
-        };
-        program.use_program(ctx.gl);
+        // ONE palette upload per node, pass and program — the shared-pose
+        // contract.
         let joint_matrices = crate::model::flatten_joint_matrices(joints);
-        program.set_uniform_matrix4fv(ctx.gl, joints_loc, &joint_matrices);
+        let (mut posed, mut posed_reflection) = (false, false);
         for ((mesh, live), vao) in model.meshes.iter().zip(handles.iter()).zip(vaos.iter()) {
             if !draws(mesh) {
                 continue;
             }
+            let reflects = matches!(mesh.layer, Some(GroupLayer::Reflection(_)));
+            if !reflects && !std::mem::replace(&mut posed, true) {
+                let (program, joints) = if depth_pass {
+                    let depth = programs.depth(ctx, true);
+                    (&depth.program, &depth.joints)
+                } else {
+                    let forward = programs.forward(ctx, true);
+                    (&forward.program, &forward.joints)
+                };
+                program.use_program(ctx.gl);
+                if let Some(joints) = joints {
+                    program.set_uniform_matrix4fv(ctx.gl, joints, &joint_matrices);
+                }
+            }
             if depth_pass {
                 set_depth_uniforms(
-                    &programs.depth,
-                    &programs.depth_uniforms,
+                    programs.depth(ctx, true),
                     ctx,
                     world,
                     local,
                     projection,
                     view,
                 );
+            } else if let Some(GroupLayer::Reflection(base)) = mesh.layer {
+                let reflection = programs.reflection(ctx, true);
+                let white = cgmath::vec4(1.0, 1.0, 1.0, 1.0);
+                reflection.set(ctx, world, local, projection, view, &white, base, false);
+                if let Some(joints) = reflection.joints.as_ref().filter(|_| !std::mem::replace(&mut posed_reflection, true)) {
+                    reflection.program.set_uniform_matrix4fv(ctx.gl, joints, &joint_matrices);
+                }
             } else {
                 bind_base_color(mesh);
                 set_forward_uniforms(
-                    &programs.forward,
-                    &programs.forward_uniforms,
+                    programs.forward(ctx, true),
                     ctx,
                     world,
                     local,
@@ -1048,7 +1069,7 @@ impl InstancedRenderer {
                     &cgmath::vec4(1.0, 1.0, 1.0, 1.0),
                     true,
                     0.0,
-                    true,
+                    !mesh.unlit,
                     1.0,
                     false,
                     0.0,
@@ -1271,14 +1292,14 @@ fn depth_uniforms_of(program: &ShaderProgram, gl: &glow::Context) -> DepthUnifor
 
 /// Set a depth program's uniforms for one instanced draw.
 fn set_depth_uniforms(
-    program: &ShaderProgram,
-    u: &DepthUniforms,
+    depth: &DepthProgram,
     ctx: &RenderContext,
     world: &Matrix4<f32>,
     local: &Matrix4<f32>,
     projection: &Matrix4<f32>,
     view: &Matrix4<f32>,
 ) {
+    let DepthProgram { program, uniforms: u, .. } = depth;
     program.use_program(ctx.gl);
     program.set_uniform_matrix4(ctx.gl, &u.world, world);
     program.set_uniform_matrix4(ctx.gl, &u.local, local);
@@ -1289,8 +1310,7 @@ fn set_depth_uniforms(
 /// Set a forward program's uniforms for one instanced draw.
 #[allow(clippy::too_many_arguments)]
 fn set_forward_uniforms(
-    program: &ShaderProgram,
-    u: &ForwardUniforms,
+    forward: &ForwardProgram,
     ctx: &RenderContext,
     world: &Matrix4<f32>,
     local: &Matrix4<f32>,
@@ -1306,7 +1326,7 @@ fn set_forward_uniforms(
     billboard: bool,
     glow: f32,
 ) {
-    let p = program;
+    let ForwardProgram { program: p, uniforms: u, .. } = forward;
     p.use_program(ctx.gl);
     p.set_uniform_matrix4(ctx.gl, &u.world, world);
     p.set_uniform_matrix4(ctx.gl, &u.local, local);
@@ -1331,8 +1351,10 @@ fn set_forward_uniforms(
         p.set_uniform_1i(ctx.gl, billboard_mode, billboard as i32);
     }
     u.lighting.set(p, ctx, view);
-    u.fog.set(p, ctx.gl, ctx.fog, ctx.sky_gradient, &ctx.camera_pos);
-    u.output.set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
+    u.fog
+        .set(p, ctx.gl, ctx.fog, ctx.sky_gradient, &ctx.camera_pos);
+    u.output
+        .set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
 }
 
 /// Upload the instance records into the currently bound `ARRAY_BUFFER`.

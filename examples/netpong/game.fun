@@ -39,11 +39,12 @@ let trailSprites = (trail: List<Protocol.Point>): List<Sprite.t> =>
 
 let paddle = (x: float, y: float, color: Color.t, pulse: float): Sprite.t =>
   let glow = 0.12 + pulse * 0.22 in
+  let height = 2.0 * Protocol.paddleHalfHeight in
   Sprite.group([
-    Sprite.rectangle(color, 0.78 + pulse * 0.18, 3.25 + pulse * 0.3)
+    Sprite.rectangle(color, 0.78 + pulse * 0.18, height + 0.35 + pulse * 0.3)
       |> Sprite.opacity(glow),
-    Sprite.rectangle(color, 0.42, 2.9),
-    Sprite.rectangle(white, 0.12, 2.35) |> Sprite.opacity(0.72),
+    Sprite.rectangle(color, 0.42, height),
+    Sprite.rectangle(white, 0.12, height - 0.55) |> Sprite.opacity(0.72),
   ]) |> Sprite.move(x, y)
 
 let scanLines = (): List<Sprite.t> =>
@@ -70,7 +71,7 @@ let view = (s: Protocol.Snapshot, status: string, seat: float, autopilot: bool):
   ]) |> Sprite.move(s.ballX, s.ballY) in
   let score = Sprite.group([
     Sprite.text(cyan, 1.5, Text.fixed(s.leftScore, 0.0)) |> Sprite.move(-4.2, 7.75),
-    Sprite.text(muted, 0.52, "FIRST TO 5") |> Sprite.move(0.0, 7.8),
+    Sprite.text(muted, 0.52, $"FIRST TO {Text.fixed(Protocol.winningScore, 0.0)}") |> Sprite.move(0.0, 7.8),
     Sprite.text(pink, 1.5, Text.fixed(s.rightScore, 0.0)) |> Sprite.move(4.2, 7.75),
   ]) in
   let banner =
@@ -102,9 +103,7 @@ let view = (s: Protocol.Snapshot, status: string, seat: float, autopilot: bool):
     score,
     banner,
     Sprite.text(cyan, 0.7, "N E T P O N G") |> Sprite.moveY(9.0),
-    Sprite.text(muted, 0.3, mode) |> Sprite.moveY(-8.65),
-    Sprite.text(muted, 0.25, "SERVER TRUTH  //  CLIENT PREDICTION  //  SNAPSHOT INTERPOLATION")
-      |> Sprite.moveY(-9.18),
+    Sprite.text(muted, 0.65, mode) |> Sprite.moveY(-8.55),
     Sprite.rectangle(if s.scorePulse > 0.0 then pink else cyan, 31.0, 19.0)
       |> Sprite.opacity(s.scorePulse * 0.09),
-  ]))
+  ])) |> Frame.withClearColor(navy)

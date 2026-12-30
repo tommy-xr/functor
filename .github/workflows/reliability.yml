@@ -122,7 +122,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run_wasm_smoke == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
@@ -230,6 +230,9 @@ jobs:
 
       - name: Run sandbox my-game browser tests
         run: npm run test:sandbox-my-game
+
+      - name: Run agent connection browser test
+        run: npm run test:agent-connect
 
       - name: Run sandbox project browser tests
         run: npm run test:sandbox-project

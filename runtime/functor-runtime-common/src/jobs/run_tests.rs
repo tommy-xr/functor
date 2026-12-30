@@ -258,16 +258,21 @@ fn a_job_on_the_pool_replays_exactly_without_running_again() {
     rig.tick(1);
     let mut models = Vec::new();
     let started = std::time::Instant::now();
-    while !rig.model().contains("got: 42") {
-        assert!(started.elapsed().as_secs() < 30, "the job never landed");
-        std::thread::sleep(std::time::Duration::from_millis(1));
+    for _ in 0..3 {
         rig.tick(1);
         models.push(rig.model());
+    }
+    // No frames while the worker runs: a slow one would outlast the history
+    // the replay starts from.
+    while !rig.model().contains("got: 42") && rig.game.job_port().mailbox().tickets().is_empty() {
+        assert!(started.elapsed().as_secs() < 30, "the job never landed");
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     for _ in 0..3 {
         rig.tick(1);
         models.push(rig.model());
     }
+    assert!(rig.model().contains("got: 42"), "{}", rig.model());
     assert_eq!(counted.0.get(), 1);
     rig.game.seek_scene_to(0).expect("seek");
     let replayed = rig.game.replay_scene(models.len()).expect("replays");

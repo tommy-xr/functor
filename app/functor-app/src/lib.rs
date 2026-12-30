@@ -11,10 +11,13 @@ mod evidence;
 mod feedback;
 mod files;
 mod folders;
+mod harness;
 mod link;
 #[cfg(target_os = "macos")]
 mod pointer;
 mod reply;
+#[cfg(target_os = "macos")]
+mod screen_time;
 #[cfg(target_os = "macos")]
 mod popouts;
 mod router;
@@ -759,7 +762,8 @@ async fn run_task(
         use std::io::Write;
         let _ = write!(std::io::stdout(), "{}", print_change(&change));
     }
-    Ok(match (signal, items.last()) {
+    // Not the last item: a review's walkthrough follows it.
+    Ok(match (signal, functor_app_core::tasks::run_outcome(&items)) {
         (Some(signal), _) => ExitCode::from(128 + signal),
         (None, Some(Item::Finished { ok: true, .. })) => ExitCode::SUCCESS,
         (None, _) => ExitCode::FAILURE,

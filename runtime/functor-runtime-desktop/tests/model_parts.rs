@@ -123,6 +123,12 @@ fn main() {
             }
             println!("test {kind}_{path}_vertex_colour_tints_like_base_colour ... ok");
 
+            // Without what the case before drew, for longer than it did.
+            let mut nothing = scene_frame(model(body, &[]), instanced);
+            nothing.scene = Scene3D::keep_resident(vec![]);
+            for _ in 0..700 {
+                harness.render(&nothing);
+            }
             // Each version is drawn until the one before it has been released.
             let mut live = Vec::new();
             for version in 0..5 {

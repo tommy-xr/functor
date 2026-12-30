@@ -47,7 +47,7 @@ test("pausing captures a viewport that preview changes cannot resize", () => {
     type: "preview-changed",
     preview: { enabled: true, seconds: 5 },
   });
-  state = publish(state, 301, 301, true);
+  state = publish(state, 300, 301, true);
   assert.deepEqual(deriveTimelineView(state).viewport, { lo: 0, hi: 300 });
 });
 
@@ -124,15 +124,18 @@ test("timeline events are filtered and clustered within the viewport", () => {
   assert.equal(markers[1].category, "reload");
 });
 
-test("stepping past a frozen paused endpoint preserves the logical selected frame", () => {
+test("stepping past the end of a paused viewport extends it to the new frame", () => {
   let state = publish(createTimelineState(), 300, 300, false);
   state = publish(state, 300, 300, true);
   state = publish(state, 301, 301, true);
   const view = deriveTimelineView(state);
-  assert.deepEqual(view.viewport, { lo: 0, hi: 300 });
+  assert.deepEqual(view.viewport, { lo: 0, hi: 301 });
   assert.equal(view.selectedFrame, 301);
   assert.equal(view.playheadUnit, 1);
-  assert.equal(view.playheadClippedAfter, true);
+  assert.equal(view.playheadClippedAfter, false);
+  state = reduceTimeline(state, { type: "seek-requested", id: 1, frame: 200 });
+  state = reduceTimeline(state, { type: "seek-requested", id: 2, frame: 301 });
+  assert.equal(state.requestedFrame, 301);
 });
 
 test("a shortened branch paints only the still-recorded part of a frozen viewport", () => {

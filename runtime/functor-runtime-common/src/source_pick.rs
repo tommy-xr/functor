@@ -296,7 +296,7 @@ fn scene_value(value: &Value) -> Option<&Scene3D> {
     }
 }
 
-fn children(obj: &SceneObject) -> &[Scene3D] {
+pub(crate) fn children(obj: &SceneObject) -> &[Scene3D] {
     match obj {
         SceneObject::Shared(inner) => children(inner),
         SceneObject::Group(items)
@@ -599,9 +599,10 @@ impl<'a> Walk<'a> {
         // Drawn already, its samples (or its stand-in's) are here; headless,
         // decode the file.
         let decode = || {
-            let bytes = read_now(&terrain.heightmap)?;
+            let read = read_now(&terrain.heightmap)?;
+            let bytes: &[u8] = &read;
             // As for a model: a bad file must not take the game down.
-            let heights = std::panic::catch_unwind(|| HeightmapData::decode(&bytes));
+            let heights = std::panic::catch_unwind(|| HeightmapData::decode(bytes));
             Some(Arc::new(heights.ok()?))
         };
         let Some(heights) = hydrated_heightmap(&terrain.source()).or_else(|| {
@@ -657,20 +658,8 @@ impl<'a> Walk<'a> {
                 cols,
                 heights,
             } => self.triangles("heightmap", address(shape), world, tagged, || {
-                let (rows, cols) = (*rows as usize, *cols as usize);
-                let mut positions = Vec::with_capacity(rows * cols);
-                for r in 0..rows {
-                    for c in 0..cols {
-                        let x = c as f32 / (cols - 1) as f32 - 0.5;
-                        let z = r as f32 / (rows - 1) as f32 - 0.5;
-                        positions.push([x, heights.get(r * cols + c).copied().unwrap_or(0.0), z]);
-                    }
-                }
-                let indices = crate::geometry::build_indices(rows, cols);
-                let triangles: Vec<_> = indices
-                    .chunks_exact(3)
-                    .map(|t| [t[0], t[1], t[2]])
-                    .collect();
+                let (positions, triangles) =
+                    crate::geometry::heightmap_triangles(*rows as usize, *cols as usize, heights);
                 (positions.into(), triangles.into())
             }),
             Shape::ConvexPolygon { points } => {
@@ -780,22 +769,27 @@ fn address<L>(leaf: &L) -> (*const (), *const ()) {
     (leaf as *const L as *const (), std::ptr::null())
 }
 
+/// A file's bytes, shared with the project's reader where it holds them: a
+/// model can be tens of megabytes.
+type Bytes = Box<dyn std::ops::Deref<Target = [u8]>>;
+
 /// An asset's bytes if they are at hand: a project file, or a URL's cached
 /// download. A click neither waits for a transfer nor starts one.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_now(path: &str) -> Option<Vec<u8>> {
+fn read_now(path: &str) -> Option<Bytes> {
     if crate::io::is_remote_path(path) {
-        return crate::io::remote_cached(path);
+        return Some(Box::new(crate::io::remote_cached(path)?));
     }
-    std::fs::read(path).ok().or_else(|| {
-        crate::debug_protocol::validate_project_asset_path(path).ok()?;
-        Some(crate::storage::project_reader()?.peek(path)?.to_vec())
-    })
+    if let Ok(bytes) = std::fs::read(path) {
+        return Some(Box::new(bytes));
+    }
+    crate::debug_protocol::validate_project_asset_path(path).ok()?;
+    Some(Box::new(crate::storage::project_reader()?.peek(path)?))
 }
 
 /// A browser has none at hand.
 #[cfg(target_arch = "wasm32")]
-fn read_now(_path: &str) -> Option<Vec<u8>> {
+fn read_now(_path: &str) -> Option<Bytes> {
     None
 }
 
@@ -815,15 +809,15 @@ fn decode_model(path: &str) -> Option<Model> {
         let files = gltf_externals::external_uris(&doc).into_iter().map(|uri| {
             // Its images may stay empty: the decode below leaves them out.
             let data = match buffers.iter().any(|buffer| buffer["uri"] == uri) {
-                true => read_now(&gltf_externals::resolve(path, &uri))?,
+                true => read_now(&gltf_externals::resolve(path, &uri))?.to_vec(),
                 false => Vec::new(),
             };
             Some((uri, data))
         });
         let files = files.collect::<Option<_>>()?;
-        bytes = gltf_externals::pack_glb(doc, &files).ok()?;
+        bytes = Box::new(gltf_externals::pack_glb(doc, &files).ok()?);
     }
-    Some(ModelPipeline.decode(bytes, false))
+    Some(ModelPipeline.decode(&bytes, false))
 }
 
 /// The joint transforms a model is drawn with.
@@ -1077,6 +1071,53 @@ fn pick_answer(frame: u64, source: serde_json::Value) -> Result<Pick, String> {
     })
 }
 
+/// Nearer than this to a controller, what it hits is the hand or tool drawn
+/// there (metres).
+const HELD: f64 = 0.35;
+
+/// What the user means by aiming a controller: a place, and the project's
+/// code that drew it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aimed {
+    pub position: [f32; 3],
+    pub code: Option<AimedCode>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AimedCode {
+    pub shape: String,
+    pub within: Option<String>,
+    pub file: String,
+    pub line: u32,
+}
+
+/// What a controller's `pick` is on, past what the hand holds; `None` for the
+/// sky. It names no code while something the pick can't test (a model it can't
+/// read) might be in front.
+pub fn aimed(pick: &Pick) -> Option<Aimed> {
+    let source = pick.source.as_ref()?;
+    let behind = source["behind"].as_array().into_iter().flatten();
+    let mut hits = std::iter::once(&source["hit"]).chain(behind);
+    let hit = hits.find(|h| h["distance"].as_f64().is_some_and(|d| d > HELD))?;
+    let sure = source["skipped"].as_array().is_none_or(|skipped| skipped.is_empty());
+    // Drawn by the engine's own code (`<prelude>/…`), it is the project's call
+    // into that.
+    let stack = hit["stack"].as_array().into_iter().flatten();
+    let site = std::iter::once(&hit["source"]).chain(stack).find_map(|site| {
+        let file = site["path"].as_str().filter(|path| !path.starts_with('<'))?;
+        Some(AimedCode {
+            shape: hit["shape"].as_str()?.to_string(),
+            within: site["in"].as_str().map(str::to_string),
+            file: file.to_string(),
+            line: site["line"].as_u64()? as u32,
+        })
+    });
+    Some(Aimed {
+        position: Deserialize::deserialize(&hit["position"]).ok()?,
+        code: site.filter(|_| sure),
+    })
+}
+
 /// [`Pick::source`] for a point of the picture: `source` where the picture's
 /// own depth, `seen`, agrees with it. Something drawn in front that the replay
 /// can't test must not be passed off as the code behind it.
@@ -1221,10 +1262,17 @@ pub fn pick_json(
         sources,
         from: Point3::from(from).cast::<f64>().expect("finite"),
     };
-    let mut hits = hits.iter().rev().map(|hit| names.hit(hit));
+    let mut hits = hits.iter().rev();
+    let first = hits.next();
+    let mut behind: Vec<_> = hits.by_ref().take(4).collect();
+    // A drawn hand can be many parts: then the first thing past it as well.
+    let held = |hit: &Hit| hit.distance <= HELD;
+    if matches!(pointer, Pointer::Controller { .. }) && first.into_iter().chain(behind.iter().copied()).all(held) {
+        behind.extend(hits.find(|hit| !held(hit)));
+    }
     json!({
-        "hit": hits.next(),
-        "behind": hits.take(4).collect::<Vec<_>>(),
+        "hit": first.map(|hit| names.hit(hit)),
+        "behind": behind.iter().map(|hit| names.hit(hit)).collect::<Vec<_>>(),
         "skipped": walk.skipped,
     })
 }

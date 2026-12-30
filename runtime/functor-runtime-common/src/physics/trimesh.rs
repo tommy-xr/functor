@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::geometry::heightmap_triangles;
+
 /// Validated triangle-mesh data, shared as `Arc<TriMeshData>`. The compiled
 /// BVH is built on first spawn and lives here, so every re-declaration,
 /// keyframe and rewind holding this `Arc` reuses it.
@@ -21,6 +23,33 @@ pub struct TriMeshData {
     source: Vec<u32>,
     #[serde(skip)]
     compiled: OnceLock<SharedShape>,
+}
+
+/// Where a ray meets a mesh, in the mesh's space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TriMeshHit {
+    pub point: [f32; 3],
+    /// The face's unit normal, on the side the ray comes from.
+    pub normal: [f32; 3],
+    /// Along the ray, whatever its direction's length.
+    pub distance: f32,
+}
+
+/// The first triangle of `shape` a ray meets, from either side. `None` for a
+/// zero or non-finite direction.
+pub(crate) fn raycast(shape: &SharedShape, origin: [f32; 3], direction: [f64; 3]) -> Option<TriMeshHit> {
+    let [x, y, z] = direction;
+    let length = x.hypot(y).hypot(z);
+    if !(length > 0.0 && length.is_finite()) {
+        return None;
+    }
+    let ray = Ray::new(Vector::from(origin), Vector::from(direction.map(|v| (v / length) as f32)));
+    let hit = shape.cast_local_ray_and_get_normal(&ray, f32::MAX, true)?;
+    Some(TriMeshHit {
+        point: ray.point_at(hit.time_of_impact).into(),
+        normal: hit.normal.into(),
+        distance: hit.time_of_impact,
+    })
 }
 
 impl TriMeshData {
@@ -62,6 +91,30 @@ impl TriMeshData {
             source,
             compiled: OnceLock::new(),
         })
+    }
+
+    /// A `rows` × `cols` grid of `heights` as `Scene.heightmap` draws it: the
+    /// same samples and triangles over the unit square, scaled by `size`.
+    pub(crate) fn from_heights(
+        rows: usize,
+        cols: usize,
+        heights: &[f32],
+        [width, height, depth]: [f32; 3],
+    ) -> Result<TriMeshData, String> {
+        let (mut positions, triangles) = heightmap_triangles(rows, cols, heights);
+        for [x, y, z] in &mut positions {
+            (*x, *y, *z) = (*x * width, *y * height, *z * depth);
+        }
+        // Two triangles a cell; `new` would drop a faulty one, leaving a hole.
+        if let Some(t) = triangles.iter().position(|tri| degenerate(tri.map(|i| positions[i as usize]))) {
+            let cell = t / 2;
+            return Err(format!(
+                "cell ({}, {}) is too large or too small to collide with",
+                cell / (cols - 1),
+                cell % (cols - 1)
+            ));
+        }
+        TriMeshData::new(positions, triangles)
     }
 
     /// The source index of rapier's triangle `kept`. A ray hitting a face's
