@@ -27,6 +27,9 @@ pub(crate) fn off() -> Retained<WKWebViewConfiguration> {
         if class.class_method(sel!(_features)).is_some() && class.instance_method(set).is_some() {
             let features: Retained<NSArray<AnyObject>> = msg_send![class, _features];
             for feature in features {
+                if !feature.class().responds_to(sel!(key)) {
+                    break;
+                }
                 let key: Retained<NSString> = msg_send![&feature, key];
                 if key.isEqualToString(ns_string!("ScreenTimeEnabled")) {
                     let _: () = msg_send![&preferences, _setEnabled: false, forFeature: &*feature];
