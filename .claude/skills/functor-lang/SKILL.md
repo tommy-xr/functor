@@ -773,16 +773,18 @@ let withdraw = (acct: Account, amt: float): Account
 
 After adding a check, plant a bug in the body (or pass an invalid argument
 for `requires`). Confirm the intended check fails, undo the bug and rerun.
+Keep a valid call and confirm it passes too.
 **Never weaken a contract or property to make it pass.** Fix the code. If
 the specification was wrong, explain why before changing it.
 
-Read the code and message together in `functor --json test` output.
+Read the code and message together in `functor --json test` output. For a
+failing `forall` case, look for the inputs under `counterexample`.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `check.forall-count` | Invalid count or only list binders | Use a whole number from 1 to 1,000,000 with a generator. Omit the count for lists alone. |
-| `expect.failed` with a counterexample | The property returned false | Replay the reported inputs and fix the failing case. |
-| `expect.error` naming `requires` | The caller broke a precondition | Check the arguments and fix the caller. A generated invalid call fails the case. |
+| `expect.failed` with a counterexample | The property returned false | Write an example `expect` with those inputs and fix the failing case. |
+| `expect.error` naming `requires` | The caller broke a precondition | Fix the caller. For a property over valid inputs, generate the full domain allowed by `requires`. |
 | `expect.error` naming `ensures` | The returned value broke a postcondition | Compare the reported result with the promise and fix the body. |
 
 ### Running them: `functor test` (a GAME) vs `functor-lang test` (pure logic)
