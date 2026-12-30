@@ -86,11 +86,12 @@ interface AnalyzeDiagnostic {
  * present. `inlays`/`lenses` are NULL (together) when the check pass didn't
  * run — a parse/link failure mid-typing — meaning "keep the previous set";
  * an empty array is authoritative (clears them). Diagnostics are always
- * fresh.
+ * fresh. An inlay is a parameter's type, or a `!` after a call that reads host
+ * state, with the class and the path to the read as its `tooltip`.
  */
 interface AnalyzeResult {
   diagnostics: AnalyzeDiagnostic[];
-  inlays: { pos: number; label: string }[] | null;
+  inlays: { pos: number; label: string; tooltip: string | null }[] | null;
   lenses: { from: number; text: string }[] | null;
 }
 
@@ -351,16 +352,20 @@ const hoverSourceAt = (view: EditorView, pos: number): Tooltip | null => {
         nameEnd: hit.nameEnd,
       }
     : null;
+  const doc = view.state.doc.toString();
+  const reads = analyzeCached(doc)?.inlays?.filter((it) => it.tooltip) ?? [];
   let info: HoverInfo | null;
   try {
-    const doc = view.state.doc.toString();
+    // The pointer over a `!` is at the end of the name it follows: hover that.
+    const at = reads.some((it) => it.pos === pos) ? pos - 1 : pos;
     const args = projectArgs(doc);
     info = JSON.parse(
-      (args ? hoverProjectFn!(args.filesJson, args.active, pos) : hoverFn(doc, pos)) || ""
+      (args ? hoverProjectFn!(args.filesJson, args.active, at) : hoverFn(doc, at)) || ""
     );
   } catch {
     info = null;
   }
+  const read = reads.find((it) => it.pos === info?.to)?.tooltip;
   if (!live && (!info || !info.text)) return null;
   // Clamp to the current doc, exactly like toDiagnostics/buildDecorations: the
   // wasm offsets can lag the live buffer by a keystroke.
@@ -388,6 +393,12 @@ const hoverSourceAt = (view: EditorView, pos: number): Tooltip | null => {
       if (info && info.text) {
         const line = document.createElement("div");
         line.textContent = info.text;
+        dom.appendChild(line);
+      }
+      if (read) {
+        const line = document.createElement("div");
+        line.className = "cm-hover-reads";
+        line.textContent = read;
         dom.appendChild(line);
       }
       return { dom };
@@ -1441,6 +1452,12 @@ const intelTheme = EditorView.theme({
   },
   ".cm-hover-live": {
     color: "#41d8e6",
+  },
+  // What a call marked `!` reads.
+  ".cm-hover-reads": {
+    color: "#9d96b8",
+    whiteSpace: "pre-wrap",
+    maxWidth: "min(80vw, 60ch)",
   },
   // The recency gutter: a slim execution-state bar per line. Colors match
   // the calm theme (green live / cyan accent / pink future — the scrubber's

@@ -616,6 +616,11 @@ let draw = (model, tts, alpha) =&gt;
             see the previous frame's — so on the very first frame declared bodies don't exist
             yet. Keep physics reads in <code>draw</code>.
           </p>
+          <p>
+            Editors show a faint <code>!</code> after a call that reads physics, project files or UI
+            slots, even through another function; hover it for the path to the read. It isn't part
+            of the source, and it can miss a read reached through a function the editor can't name.
+          </p>
         </section>
 
         <section id="projects">

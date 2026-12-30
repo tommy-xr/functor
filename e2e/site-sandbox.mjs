@@ -2854,6 +2854,43 @@ for (const example of [...examples, ...unlisted]) {
   }
 }
 
+// --- 12a. Host reads: a `!` after each call that reads host state. -------------
+{
+  const src = `let ball = Physics.tag("ball")
+let height = () => Physics.position(ball).y
+let init = { t: 0.0 }
+let physics = (model) =>
+  Physics.scene(Vec3.make(0.0, -9.8, 0.0), [Physics.dynamic(ball, Physics.sphere(0.5))])
+let tick = (model, dt: float, tts: float) => { model with t: height() }
+let draw = (model, tts: float) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 0.0, -6.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.sphere() |> Physics.transformed(ball))
+`;
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.goto(`${BASE}/sandbox.html#src=${Buffer.from(src).toString("base64url")}`);
+  const marks = page.locator(".cm-inlay", { hasText: /^!$/ });
+  await marks.nth(2).waitFor({ timeout: 30000 }).catch(() => {});
+  const lines = await page.locator(".cm-line:has(.cm-inlay)").allTextContents();
+  const marked = lines.join("\n").match(/[\w.]+!/g) ?? [];
+  check(
+    "calls that read host state are marked, pure ones aren't",
+    marked.join() === "Physics.position!,height!,Physics.transformed!",
+    marked.join()
+  );
+  await marks.nth(1).hover();
+  const tip = page.locator(".cm-tooltip-hover");
+  await tip.waitFor({ timeout: 8000 }).catch(() => {});
+  const text = (await tip.count()) ? await tip.first().innerText() : "";
+  check(
+    "hovering a mark shows the class and the path to the read",
+    text.includes("height : () => float") &&
+      text.includes("reads physics (the live physics world): height → Physics.position"),
+    JSON.stringify(text)
+  );
+  await page.close();
+}
+
 // --- 12b. Status bar: Problems + Output. ---------------------------------------
 // The bottom strip's Problems tab mirrors the lint pass (count + clickable
 // rows that jump the editor), and the Output panel receives runtime console

@@ -45,11 +45,13 @@ const USER_FILE: &str = "game.fun";
 /// ```json
 /// {
 ///   "diagnostics": [{ "from": u16, "to": u16, "message": str, "severity": "error" }],
-///   "inlays":      [{ "pos": u16, "label": str }],
+///   "inlays":      [{ "pos": u16, "label": str, "tooltip": str|null }],
 ///   "lenses":      [{ "from": u16, "text": str }]
 /// }
 /// ```
 ///
+/// An inlay is a parameter's type, or a `!` after a call that reads host state,
+/// whose `tooltip` names the class and the path to the read.
 /// `from`/`to`/`pos` are whole-document UTF-16 offsets.
 /// A load-level failure (parse/link error) comes back as a single diagnostic —
 /// never an exception — with `"inlays": null, "lenses": null` meaning "the
@@ -182,10 +184,14 @@ fn analyze_impl(sources: Vec<(PathBuf, String)>, active: &Path) -> String {
         })
         .collect();
 
+    let shown = |offset: usize| owns(file, offset);
     let inlays: Vec<Value> = functor_lang::inlay::inlay_hints(&project.module, &types)
         .into_iter()
-        .filter(|h| owns(file, h.offset))
-        .map(|h| json!({ "pos": to_u16(file, h.offset), "label": h.label }))
+        .filter(|h| shown(h.offset))
+        .chain(functor_lang::inlay::read_hints(&project.module, &types, shown))
+        .map(|h| {
+            json!({ "pos": to_u16(file, h.offset), "label": h.label, "tooltip": h.tooltip })
+        })
         .collect();
 
     let lenses: Vec<Value> = functor_lang::codelens::signatures(&project.module, &types)
@@ -536,6 +542,52 @@ mod tests {
                 .iter()
                 .any(|l| l["text"].as_str().unwrap().starts_with("draw ")),
             "expected a signature lens for `draw`: {out}"
+        );
+    }
+
+    // Calls that read host state carry a `!`, in UTF-16 offsets local to the
+    // active file, whether the read is direct, through a helper or a sibling.
+    #[test]
+    fn host_reads_are_marked() {
+        let game = "let level = World.load()\n\
+                    let ground = () => Physics.position(Physics.tag(\"é\")).y\n\
+                    let tick = (m, dt, tts) => m + ground()\n\
+                    let ui = (m) => Ui.button(\"go\", m)\n\
+                    let fx = (m) => (m, Effect.now((t) => t))\n";
+        let files = json!([
+            { "path": "game.fun", "source": game },
+            { "path": "world.fun", "source": "let load = () => File.bytes(Path.of(\"é\"))\n" },
+        ])
+        .to_string();
+        let reads = |active: &str| -> Vec<(usize, String)> {
+            let out = parse(&analyze_project_json(&files, active));
+            let inlays = out["inlays"].as_array().unwrap().clone();
+            inlays
+                .iter()
+                .filter(|h| h["label"] == "!")
+                .map(|h| {
+                    let tooltip = h["tooltip"].as_str().unwrap().to_string();
+                    (h["pos"].as_u64().unwrap() as usize, tooltip)
+                })
+                .collect()
+        };
+        let at = |needle: &str| utf16_len(&game[..game.find(needle).unwrap()]);
+        assert_eq!(
+            reads("game.fun"),
+            [
+                (at("()\nlet ground"), "reads file (project files): World.load → File.bytes"),
+                (at("(Physics.tag"), "reads physics (the live physics world): Physics.position"),
+                (
+                    at("()\nlet ui"),
+                    "reads physics (the live physics world): ground → Physics.position"
+                ),
+                (at("(\"go\""), "reads ui (UI handler slots): Ui.button"),
+            ]
+            .map(|(pos, tooltip)| (pos, tooltip.to_string()))
+        );
+        assert_eq!(
+            reads("world.fun"),
+            [(27, "reads file (project files): File.bytes".to_string())]
         );
     }
 
