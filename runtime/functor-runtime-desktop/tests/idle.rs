@@ -162,11 +162,11 @@ fn a_pipelined_one_does_too() {
     sleeps_until_its_picture_can_change(&["--pipelined"]);
 }
 
-/// Send `path`, which goes back to frame 0, and a plain capture of it.
-fn rewound_capture(port: u16, path: &str, body: &str) -> Vec<u8> {
+/// Send `path`, which goes back to `frame`, and a plain capture of it.
+fn rewound_capture(port: u16, path: &str, body: &str, frame: u64) -> Vec<u8> {
     call(port, "POST", path, body);
     let (head, picture) = call_with_head(port, "POST", "/capture", "");
-    assert!(head.contains("x-functor-frame: 0"), "{path}: {head}");
+    assert!(head.contains(&format!("x-functor-frame: {frame}\r\n")), "{path}: {head}");
     picture
 }
 
@@ -217,11 +217,11 @@ fn sleeps_until_its_picture_can_change(extra: &[&str]) {
     assert_eq!(call(port, "POST", "/capture", ""), waited, "it is the settled picture");
 
     // A plain capture right after the shown frame changes shows the new one.
-    let start = rewound_capture(port, "/rewind", r#"{"frame":0}"#);
+    let start = rewound_capture(port, "/rewind", r#"{"frame":1}"#, 1);
     assert_ne!(start, waited);
     call(port, "POST", "/time", r#"{"type":"advance","dts":0.016,"frames":8}"#);
-    call(port, "POST", "/capture?frame=8", "");
-    rewound_capture(port, "/reset", "");
+    call(port, "POST", "/capture?frame=9", "");
+    rewound_capture(port, "/reset", "", 0);
     for _ in 0..3 {
         call(port, "POST", "/time", r#"{"type":"advance","dts":0.016}"#);
     }
