@@ -38,13 +38,14 @@ fn every_fixture_is_rejected_with_its_code() {
             if found.is_empty() || found.iter().any(|found| found.as_str() != code) {
                 wrong.push(format!("{}: got {found:?}", file.strip_prefix(&root).unwrap().display()));
             }
+            pinned.push(code.clone());
         }
-        pinned.push(code);
     }
     assert!(wrong.is_empty(), "not rejected with only their directory's code:\n{}", wrong.join("\n"));
 
-    // A new language code needs a program that earns it. The loader's two
-    // file-system codes have none: git can't hold an unreadable file.
+    // A new language code needs a program that earns it. Not these two: git
+    // can't hold an unreadable file, and the entry here is always `game.fun`
+    // (`cli/tests/diagnostics.rs` has a badly named one).
     let missing: Vec<&str> = Code::ALL
         .iter()
         .map(|code| code.as_str())
