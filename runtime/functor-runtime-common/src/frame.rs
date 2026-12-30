@@ -141,6 +141,10 @@ pub struct Frame {
     /// wherever the frame has environment depth.
     #[serde(default, skip_serializing_if = "is_false")]
     pub room_occlusion: bool,
+    /// A scene drawn again nearer than the camera's near plane
+    /// (`Frame.withCloseUp`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_up: Option<Box<crate::close_up::CloseUp>>,
 }
 
 /// The clear under a passthrough frame's stand-in room wherever no real feed
@@ -171,6 +175,7 @@ impl Frame {
             surface_grid: None,
             fused_room: None,
             room_occlusion: false,
+            close_up: None,
         }
     }
 
@@ -327,6 +332,13 @@ impl Frame {
         frame
     }
 
+    /// Draws `scene` once more for the slice from `near` to the camera's near
+    /// plane, over the rest. Subject-first so it pipes.
+    pub fn with_close_up(mut frame: Frame, near: f32, scene: Scene3D) -> Frame {
+        frame.close_up = Some(Box::new(crate::close_up::CloseUp { near, scene }));
+        frame
+    }
+
     /// Explicit background clear color, overriding the fog-color default.
     /// Subject-last so it pipes (`frame |> Frame.withClearColor(r, g, b)`).
     pub fn with_clear_color(mut frame: Frame, r: f32, g: f32, b: f32) -> Frame {
@@ -466,5 +478,6 @@ mod tests {
         assert_eq!(Frame::with_passthrough(sky).drawn_sky_gradient(), None);
         // Additive on the wire: a frame without one serializes without it.
         assert!(!serde_json::to_string(&bare()).unwrap().contains("sky_zenith"));
+        assert!(!serde_json::to_string(&bare()).unwrap().contains("close_up"));
     }
 }

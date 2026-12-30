@@ -142,6 +142,23 @@ let withSkybox : (Skybox.t, t) => t
 /// vanishes into the sky at any height. A `withSkybox` sky or
 /// `withPassthrough` replaces it.
 let withSkyGradient : (Color.t, t) => t
+/// Draw a scene closer than the camera's near plane; the frame is last for
+/// piping.
+///
+/// The camera's near plane cuts open what is held up to the eye, and moving
+/// it nearer costs depth precision far away. This draws `scene` once more,
+/// for only the slice from `near` to the camera's near plane, over all else.
+/// Keep the same scene in the frame's own too: that draws the rest of it.
+///
+/// ```
+/// Frame.createLit(camera, Scene.group([world, held]), lights) |> Frame.withCloseUp(0.01, held)
+/// ```
+///
+/// Pass only what may come that near: it is walked again for each eye. Only
+/// the main view draws it, and a frame keeps one. `near` must be above 0 and
+/// in front of the camera's; else, or with an orthographic camera, it does
+/// nothing.
+let withCloseUp : (float, Scene.t, t) => t
 /// Override a frame's background clear color.
 ///
 /// This overrides the default of clearing to the fog color, and paints the

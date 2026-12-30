@@ -12,7 +12,9 @@
 //! - hardware-instanced panes match plain ones;
 //! - a fully fogged pane leaves the background untouched;
 //! - `Scene.text` keeps the colour and facing around it through the blend
-//!   and `Scene.opacity` passes, and none leaks into the next frame.
+//!   and `Scene.opacity` passes, and none leaks into the next frame;
+//! - `Frame.withCloseUp` covers the world with what is nearer than the near
+//!   plane, in its own order, and leaves the depth right for `render_over`.
 //!
 //! Self-skipping like `fog_sky` (needs a GL display; GLFW on the main
 //! thread, so `harness = false`):
@@ -32,7 +34,7 @@ use functor_runtime_common::shadow::ShadowMap;
 use functor_runtime_common::text_layout::TextLayout;
 use functor_runtime_common::texture::{ColorSpace, PixelData, PixelEncoding};
 use functor_runtime_common::{
-    render_frame, Camera, DebugRenderMode, Fog, Frame, FrameTime, InstanceData,
+    render_frame, render_over, Camera, DebugRenderMode, Fog, Frame, FrameTime, InstanceData,
     MaterialDescription, OutputColorspace, Scene3D, SceneContext, SceneObject, TextureDescription, Viewport,
 };
 use glow::HasContext;
@@ -64,6 +66,8 @@ fn main() {
     println!("test nesting_matches_the_stamp ... ok");
     text_keeps_the_state_around_it(&h);
     println!("test text_keeps_the_state_around_it ... ok");
+    a_close_up_draws_before_the_near_plane(&h);
+    println!("test a_close_up_draws_before_the_near_plane ... ok");
 }
 
 const BACKGROUND: [f32; 3] = [0.8, 0.6, 0.4];
@@ -311,6 +315,38 @@ fn text_keeps_the_state_around_it(h: &Harness) {
 
 // ---- Scenes ---------------------------------------------------------------
 
+fn a_close_up_draws_before_the_near_plane(h: &Harness) {
+    let (red, blue) = ([0.9, 0.1, 0.2], [0.1, 0.2, 0.9]);
+    let solid = |c: [f32; 3], z| plain(MaterialDescription::emissive(c[0], c[1], c[2], 1.0), z, 0.0);
+    let group = |items: Vec<Scene3D>| Scene3D { obj: SceneObject::Group(items), xform: Matrix4::from_scale(1.0) };
+    // The world, and what is held: in the frame's scene and again close up.
+    let held = |items: Vec<Scene3D>| {
+        let near = group(items);
+        Frame::with_close_up(frame(vec![wall(-3.0), near.clone()]), 0.01, near)
+    };
+    let bare = h.pixel(&frame(vec![wall(-3.0)]));
+    assert_eq!(h.pixel(&frame(vec![wall(-3.0), solid(red, -0.05)])), bare, "cut off by the near plane");
+    assert_near(h.pixel(&held(vec![solid(red, -0.05)])), linear(red), "close up");
+    assert_near(h.pixel(&held(vec![solid(blue, -0.03), solid(red, -0.05)])), linear(blue), "nearest first");
+    assert_near(h.pixel(&held(vec![solid(red, -0.05), solid(blue, -0.03)])), linear(blue), "nearest last");
+    assert_near(h.pixel(&held(vec![solid(red, -0.05), solid(blue, -0.5)])), linear(red), "over the rest of it");
+    assert_eq!(h.pixel(&held(vec![solid(red, -0.005)])), bare, "nearer than its own near plane");
+    // Only the slice is drawn again: what is beyond it stays behind the wall.
+    assert_eq!(h.pixel(&held(vec![solid(red, -5.0)])), bare, "beyond the slice");
+    let sheer = Scene3D { obj: SceneObject::Opacity(0.5, vec![solid(red, -0.05)]), xform: Matrix4::from_scale(1.0) };
+    let mixed = add(mul(linear(red), [0.5; 3]), mul(bare, [0.5; 3]));
+    assert_near(h.pixel(&held(vec![sheer])), mixed, "half see-through");
+
+    // What a shell adds is still hidden by the wall, and by what is held.
+    let over = |drawn: &Frame, z| {
+        h.pixel(drawn);
+        h.over(&frame(vec![solid(blue, z)]))
+    };
+    assert_eq!(over(&held(vec![]), -5.0), bare, "over: behind the wall");
+    assert_near(over(&held(vec![]), -2.0), linear(blue), "over: before the wall");
+    assert_near(over(&held(vec![solid(red, -0.05)]), -0.2), linear(red), "over: behind what is held");
+}
+
 fn color(rgb: [f32; 3]) -> MaterialDescription {
     MaterialDescription::Color(vec4(rgb[0], rgb[1], rgb[2], 1.0))
 }
@@ -511,6 +547,27 @@ impl<'a> Harness<'a> {
             Viewport::new(1, 1),
             DebugRenderMode::Default,
         );
+        self.read()
+    }
+
+    /// `over` added to the picture `pixel` just drew.
+    fn over(&self, over: &Frame) -> [f32; 3] {
+        render_over(
+            self.gl,
+            "#version 410",
+            Arc::new(AssetCache::new()),
+            &self.context,
+            over,
+            &over.camera,
+            None,
+            FrameTime { tts: 0.0, dts: 0.0 },
+            Viewport::new(1, 1),
+        );
+        self.read()
+    }
+
+    fn read(&self) -> [f32; 3] {
+        let gl = self.gl;
         let mut pixel = [0f32; 4];
         unsafe {
             gl.read_pixels(

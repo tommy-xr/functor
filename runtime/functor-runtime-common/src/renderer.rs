@@ -334,6 +334,7 @@ are ignored — declare Frame.withWebPage on the main frame",
             None,
             None,
             None,
+            None,
             false,
             // sRGB attachment — the hardware encodes; the epilogue must not.
             false,
@@ -499,6 +500,7 @@ are ignored — declare Frame.withWebPage on the main frame",
                 lod_view.map(|(_, _, _, viewport_height)| viewport_height),
                 Some(&main_projection),
                 Some(clipped),
+                None,
                 false,
                 shell_encode,
             );
@@ -560,6 +562,7 @@ are ignored — declare Frame.withWebPage on the main frame",
         lod_view.map(|(_, _, _, viewport_height)| viewport_height),
         Some(&main_projection),
         None,
+        inside.close_up.as_deref(),
         false,
         shell_encode,
     );
@@ -631,6 +634,7 @@ pub fn render_over(
         None,
         projection,
         None,
+        None,
         false,
         scene_context.output_srgb_encode(),
     );
@@ -694,6 +698,7 @@ pub(crate) fn render_stand_in_view(
         Some(projection.y.y.abs()),
         Some(height as f32),
         Some(projection),
+        None,
         None,
         false,
         true,
@@ -789,6 +794,7 @@ fn render_sprite_layers(
             None,
             // The sprite pass already blends (straight alpha over) — a
             // translucent sprite material must not switch that back off.
+            None,
             true,
             output_srgb_encode,
         );
@@ -952,6 +958,7 @@ pub fn render_composited_frames_with_view(
             width as f32 / height as f32,
             height as f32,
             &frame.camera,
+            None,
             None,
             None,
             None,
@@ -1175,6 +1182,8 @@ fn forward_pass(
     // `projection_matrix` with its near plane on the opening this pass draws
     // through (`crate::portal`): the scene's, but not the sky's.
     clipped_projection: Option<&Matrix4<f32>>,
+    // `Frame::close_up`, for the main view.
+    close_up: Option<&crate::close_up::CloseUp>,
     // True when the CALLER has already enabled GL blending for this pass (the
     // 2D sprite pass). See `RenderContext::pass_blends`.
     caller_blends: bool,
@@ -1412,12 +1421,8 @@ fn forward_pass(
         }
         draw_sky();
         // The normals/tangents views show surfaces only.
-        if !pass_blends
-            && !matches!(
-                debug_render_mode,
-                DebugRenderMode::Normals | DebugRenderMode::Tangents
-            )
-        {
+        let surfaces_only = matches!(debug_render_mode, DebugRenderMode::Normals | DebugRenderMode::Tangents);
+        if !pass_blends && !surfaces_only {
             blend_passes(
                 gl,
                 scene_context,
@@ -1440,10 +1445,61 @@ fn forward_pass(
             );
         }
         // `Scene.text`: one blended batch over everything, depth-tested.
-        if matches!(debug_render_mode, DebugRenderMode::Normals | DebugRenderMode::Tangents) {
+        if surfaces_only {
             scene_context.discard_texts();
         } else {
             scene_context.draw_texts(&render_context, &projection_matrix, &view_matrix);
+        }
+        let slice = close_up.and_then(|close| {
+            let projection = crate::close_up::slice_projection(&projection_matrix, close.near)?;
+            Some((&close.scene, projection))
+        });
+        if let Some((close, projection)) = slice {
+            // A context of its own: shaders keep a pass's projection.
+            let context = make_context(pass_blends, render_context.opacity_stage, None);
+            let mut root_material = BasicMaterial::create();
+            root_material.initialize(&context);
+            let render_close = || {
+                close.render(
+                    &context,
+                    scene_context,
+                    &world_matrix,
+                    &projection,
+                    &view_matrix,
+                    &root_material,
+                );
+            };
+            // All of it is nearer than what is drawn, so it covers that: first
+            // push the depth behind it back, then draw it in front of all.
+            unsafe {
+                gl.color_mask(false, false, false, false);
+                gl.depth_func(glow::ALWAYS);
+                gl.depth_range_f32(1.0, 1.0);
+            }
+            render_close();
+            scene_context.discard_texts();
+            unsafe {
+                gl.color_mask(true, true, true, true);
+                gl.depth_func(glow::LESS);
+                gl.depth_range_f32(0.0, crate::close_up::DEPTH);
+            }
+            render_close();
+            transparent_pass(
+                gl,
+                scene_context,
+                close,
+                &make_context,
+                &world_matrix,
+                &projection,
+                &view_matrix,
+                pass_blends,
+            );
+            if surfaces_only {
+                scene_context.discard_texts();
+            } else {
+                scene_context.draw_texts(&context, &projection, &view_matrix);
+            }
+            unsafe { gl.depth_range_f32(0.0, 1.0) };
         }
     }
 }
