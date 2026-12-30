@@ -2178,7 +2178,14 @@ pub fn android_main(app: AndroidApp) {
                 }
                 SessionStateChanged(e) => {
                     log::info!("session state: {:?}", e.state());
-                    session_focused = e.state() == xr::SessionState::FOCUSED;
+                    let focused = e.state() == xr::SessionState::FOCUSED;
+                    if focused != session_focused {
+                        if focused {
+                            audio.player.resumed(sim.take_one_shots());
+                        }
+                        audio.set_running(focused);
+                    }
+                    session_focused = focused;
                     if session_focused {
                         passthrough.retry();
                         environment_depth.retry();
@@ -2195,8 +2202,6 @@ pub fn android_main(app: AndroidApp) {
                                 .begin(xr::ViewConfigurationType::PRIMARY_STEREO)
                                 .expect("session begin");
                             session_running = true;
-                            audio.set_running(true);
-                            audio.player.resumed(sim.take_one_shots());
                             // The system-menu/headset-off gap is not game time.
                             last_frame_at = None;
                         }
@@ -2220,7 +2225,6 @@ pub fn android_main(app: AndroidApp) {
                             session.end().expect("session end");
                             session_running = false;
                             session_focused = false;
-                            audio.set_running(false);
                             last_frame_at = None;
                             // Taken off: an open panel stands in front again
                             // when it is back on (the room may recentre).
@@ -2866,11 +2870,15 @@ images cannot be posed"
         });
         let lod_camera = frame.camera.at_head(tracking_reference, tracked_center);
         // Heard from the head, as it is seen.
-        audio.player.frame(
-            Listener::from_camera(&lod_camera),
-            one_shots,
-            snapshot.audio_scene.as_ref(),
-        );
+        if session_focused {
+            audio.player.frame(
+                Listener::from_camera(&lod_camera),
+                one_shots,
+                snapshot.audio_scene.as_ref(),
+            );
+        } else {
+            audio.player.resumed(one_shots);
+        }
         let eye_camera = |view: &xr::View| {
             let camera = frame.camera.at_head(tracking_reference, Some(tracking_pose_from_view(view)));
             let projection = camera.projection_matrix_from_fov_angles(

@@ -347,6 +347,10 @@ fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 }
 
 impl ProjectReader for DeviceFiles {
+    fn pending(&self, path: &str) -> bool {
+        self.lock().pending.contains_key(path)
+    }
+
     /// What the renderer loads from, under the path it uses.
     fn peek(&self, path: &str) -> Option<Arc<[u8]>> {
         self.pushed.cached_bytes(path)
@@ -489,6 +493,7 @@ mod tests {
         assert_eq!(read(&files, "data.bin"), Ok(vec![1]));
 
         let err = read(&files, "ss2/a.bin").unwrap_err();
+        assert!(files.pending("ss2/a.bin"));
         assert!(err.contains("no `functor run vr` is connected"), "{err}");
         assert!(!files.exists("ss2/b.bin"));
         assert_eq!(
