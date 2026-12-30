@@ -80,9 +80,13 @@ export class FunctorClient {
     return (await this.state()).input.touch;
   }
 
-  /** Capture the next rendered frame as PNG bytes. */
-  capture(): Promise<Buffer> {
-    return this.http.postBinary("/capture");
+  /** Capture the next rendered frame as PNG bytes; with `frame`, wait for a
+   * picture of that game frame or later, numbered as `state().frame`. Rejects
+   * after 8 seconds without it. */
+  capture({ frame }: { frame?: number } = {}): Promise<Buffer> {
+    return this.http.postBinary(
+      frame === undefined ? "/capture" : `/capture?frame=${frame}`,
+    );
   }
 
   // --- Program lifecycle --------------------------------------------------

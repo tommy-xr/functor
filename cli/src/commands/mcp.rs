@@ -647,7 +647,7 @@ struct NodeCodeOutput {
     trace: Vec<Value>,
     open_spans: BTreeMap<u64, PollSpan>,
     logs: Vec<Value>,
-    captures: Vec<Vec<u8>>,
+    captures: Vec<CodeCapture>,
     calls_executed: usize,
     final_state: Option<Value>,
     final_state_summary: Option<Value>,
@@ -1277,6 +1277,19 @@ pub struct ConnectArgs {
 pub struct SessionArgs {
     /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
     pub session: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct CaptureArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    /// Wait for a picture of this game frame or later, numbered as
+    /// `get_state`'s `frame` (what `step` returned). Fails after 8 seconds
+    /// without it. Default: the next rendered frame.
+    pub frame: Option<u64>,
+    /// A name for the picture, returned beside it. Kept to letters, digits,
+    /// `.`, `_` and `-` (anything else becomes `-`), at most 64 of them.
+    pub label: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2143,21 +2156,26 @@ MCP server before reconnecting or reusing that runtime URL.",
     /// Render the next frame and return it as a PNG image. Requires a GL
     /// context: a session launched in `headless` mode has no pixels and this
     /// fails — relaunch it in `hidden` mode. Raw capture responses are capped
-    /// at 8 MiB.
+    /// at 8 MiB. The text beside the image is `{frame, label?}`: the game
+    /// frame it shows, as `get_state` numbers `frame`.
     #[tool]
     async fn capture_frame(
         &self,
-        Parameters(args): Parameters<SessionArgs>,
+        Parameters(args): Parameters<CaptureArgs>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        let label = resolve!(args.label.as_deref().map(capture_label).transpose());
         let target = resolve!(self.target(&args.session).await);
         let _operation = resolve!(self.acquire_operation(&target, &context).await);
-        let (body, step_error) = resolve!(self.capture_png(&target.url).await);
-        let mut content = vec![ContentBlock::image(
-            base64::engine::general_purpose::STANDARD.encode(&body),
-            "image/png",
-        )];
-        if let Some(error) = step_error {
+        let picture = resolve!(self.capture_png(&target.url, args.frame).await);
+        let mut content = vec![
+            ContentBlock::image(
+                base64::engine::general_purpose::STANDARD.encode(&picture.png),
+                "image/png",
+            ),
+            ContentBlock::text(picture_metadata(picture.frame, label.as_deref()).to_string()),
+        ];
+        if let Some(error) = picture.step_error {
             content.push(ContentBlock::text(format!(
                 "The game is failing, so this picture may be stale: {error}"
             )));
@@ -3527,9 +3545,9 @@ runtime, restart both the runtime and this MCP server before reconnecting."
             for frame in failure_gif::frames_shown(failing, oldest) {
                 ensure_operation_active(target, deadline)?;
                 seek(frame).await?;
-                let step_error;
-                (png, step_error) = self.capture_png(url).await?;
-                first_error = first_error.or(step_error.map(|error| format!("frame {frame}: {error}")));
+                let picture = self.capture_png(url, None).await?;
+                png = picture.png;
+                first_error = first_error.or(picture.step_error.map(|error| format!("frame {frame}: {error}")));
                 let full = png.clone();
                 images.push(blocking(move || failure_gif::shrink_png(&full)).await?);
             }
@@ -3559,20 +3577,20 @@ runtime, restart both the runtime and this MCP server before reconnecting."
         })
     }
 
-    /// The next frame's PNG, and the step error it was drawn under, if any.
-    async fn capture_png(&self, url: &str) -> Result<(Vec<u8>, Option<String>), String> {
+    /// The next frame's picture, or that of game frame `wanted` or later.
+    async fn capture_png(&self, url: &str, wanted: Option<u64>) -> Result<Picture, String> {
         self.refuse_exited(url)?;
+        let query = wanted.map_or_else(String::new, |frame| format!("?frame={frame}"));
         let response = self
             .http
-            .post(format!("{url}/capture"))
+            .post(format!("{url}/capture{query}"))
             .send()
             .await
             .map_err(|error| format!("POST /capture on {url} failed: {error}"))?;
-        let step_error = response
-            .headers()
-            .get(functor_runtime_common::debug_protocol::STEP_ERROR_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
+        let header = |name| response.headers().get(name)?.to_str().ok().map(str::to_string);
+        let step_error = header(functor_runtime_common::debug_protocol::STEP_ERROR_HEADER);
+        let frame = header(functor_runtime_common::debug_protocol::FRAME_HEADER)
+            .and_then(|frame| frame.parse().ok());
         let (status, body) = read_bounded_response(
             response,
             MAX_CAPTURE_BYTES,
@@ -3597,7 +3615,14 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
                 String::from_utf8_lossy(&body)
             ));
         }
-        Ok((body, step_error))
+        if wanted.is_some() && frame.is_none() {
+            return Err(
+                "this runtime cannot wait for a frame to capture (debug protocol v70): \
+capture without `frame`"
+                    .to_string(),
+            );
+        }
+        Ok(Picture { png: body, frame, step_error })
     }
 
     /// `spent` of `timeout` has gone on checking Node.
@@ -4015,7 +4040,7 @@ state/step polling may"
         operation_deadline: Instant,
         input_restore: &mut CodeInputRestore,
         issued_advance: &mut bool,
-        captures: &mut Vec<Vec<u8>>,
+        captures: &mut Vec<CodeCapture>,
         output_budget: &mut CodeOutputBudget,
     ) -> Result<SdkCallOutput, String> {
         let url = &target.url;
@@ -4052,19 +4077,14 @@ state/step polling may"
                 })
             }
             "capture" => {
-                require_arity(method, args, 0)?;
-                let (png, step_error) = self.capture_png(url).await?;
-                output_budget.retain_capture(png.len())?;
-                let content_index = captures.len() + 1;
-                let bytes = png.len();
-                let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
-                captures.push(png);
-                let mut metadata = serde_json::json!({
-                    "content_index": content_index,
-                    "mime_type": "image/png",
-                    "bytes": bytes,
-                });
-                if let Some(error) = step_error {
+                require_arity_range(method, args, 0, 1)?;
+                let (frame, label) = capture_options(args.first())?;
+                let picture = self.capture_png(url, frame).await?;
+                output_budget.retain_capture(picture.png.len())?;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&picture.png);
+                captures.push(CodeCapture { png: picture.png, frame: picture.frame, label });
+                let mut metadata = captures[captures.len() - 1].metadata(captures.len());
+                if let Some(error) = picture.step_error {
                     metadata["step_error"] = error.into();
                 }
                 Ok(SdkCallOutput {
@@ -5276,6 +5296,82 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| format!("image work failed: {error}"))?
 }
 
+/// A `POST /capture` answer.
+struct Picture {
+    png: Vec<u8>,
+    /// The game frame shown; a runtime before protocol v70 names none.
+    frame: Option<u64>,
+    step_error: Option<String>,
+}
+
+/// A picture a code run captured.
+struct CodeCapture {
+    png: Vec<u8>,
+    frame: Option<u64>,
+    label: Option<String>,
+}
+
+impl CodeCapture {
+    fn metadata(&self, content_index: usize) -> Value {
+        let mut metadata = picture_metadata(self.frame, self.label.as_deref());
+        metadata["content_index"] = content_index.into();
+        metadata["mime_type"] = "image/png".into();
+        metadata["bytes"] = self.png.len().into();
+        metadata
+    }
+}
+
+/// `{frame?, label?}`: what a picture shows and what the caller calls it.
+fn picture_metadata(frame: Option<u64>, label: Option<&str>) -> Value {
+    let mut metadata = serde_json::json!({});
+    if let Some(frame) = frame {
+        metadata["frame"] = frame.into();
+    }
+    if let Some(label) = label {
+        metadata["label"] = label.into();
+    }
+    metadata
+}
+
+const MAX_CAPTURE_LABEL: usize = 64;
+
+/// `label` made safe for a file name: runs of anything but letters, digits,
+/// `.`, `_` and `-` become one `-` (`"boss: phase 2"` → `boss-phase-2`).
+fn capture_label(label: &str) -> Result<String, String> {
+    let mut safe = String::new();
+    for c in label.chars() {
+        if safe.len() == MAX_CAPTURE_LABEL {
+            break;
+        }
+        match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' => safe.push(c),
+            // Never first: no hidden files, options or `..`.
+            '.' if !safe.is_empty() && !safe.ends_with('.') => safe.push('.'),
+            _ if !safe.is_empty() && !safe.ends_with('-') => safe.push('-'),
+            _ => {}
+        }
+    }
+    safe.truncate(safe.trim_end_matches(['-', '.']).len());
+    if safe.is_empty() {
+        return Err(format!("capture label {:?} has no letters or digits", truncate_chars(label.to_string(), 64)));
+    }
+    Ok(safe)
+}
+
+/// `game.capture({ frame, label })`'s options.
+fn capture_options(options: Option<&Value>) -> Result<(Option<u64>, Option<String>), String> {
+    let Some(options) = options else { return Ok((None, None)) };
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Options {
+        frame: Option<u64>,
+        label: Option<String>,
+    }
+    let options = Options::deserialize(options)
+        .map_err(|error| format!("capture options are {{ frame, label }}: {error}"))?;
+    Ok((options.frame, options.label.as_deref().map(capture_label).transpose()?))
+}
+
 /// The latest `invariant` failure's frame and the oldest recorded frame, if
 /// seeking can show that failure.
 fn failure_to_redraw(state: &Value) -> Result<(u64, u64), String> {
@@ -6189,20 +6285,14 @@ fn encoded_capture_total(
 
 fn node_code_summary(output: &NodeCodeOutput) -> Result<String, String> {
     encoded_capture_total(
-        output.captures.iter().map(Vec::len),
+        output.captures.iter().map(|capture| capture.png.len()),
         MAX_CODE_ENCODED_CAPTURE_BYTES,
     )?;
     let captures: Vec<Value> = output
         .captures
         .iter()
         .enumerate()
-        .map(|(index, png)| {
-            serde_json::json!({
-                "content_index": index + 1,
-                "mime_type": "image/png",
-                "bytes": png.len(),
-            })
-        })
+        .map(|(index, capture)| capture.metadata(index + 1))
         .collect();
     let ok = output.failure.is_none() && output.code_error.is_none();
     let mut summary = serde_json::json!({
@@ -6241,7 +6331,7 @@ fn node_code_call_result(output: NodeCodeOutput) -> Result<CallToolResult, Strin
     let mut content = Vec::with_capacity(output.captures.len() + 1);
     content.push(ContentBlock::text(node_code_summary(&output)?));
     let ok = output.failure.is_none() && output.code_error.is_none();
-    for png in output.captures {
+    for CodeCapture { png, .. } in output.captures {
         content.push(ContentBlock::image(
             base64::engine::general_purpose::STANDARD.encode(png),
             "image/png",
@@ -6810,7 +6900,10 @@ mod tests {
             trace: Vec::new(),
             open_spans: Default::default(),
             logs: Vec::new(),
-            captures: vec![vec![1, 2, 3], vec![4]],
+            captures: vec![
+                CodeCapture { png: vec![1, 2, 3], frame: None, label: None },
+                CodeCapture { png: vec![4], frame: None, label: None },
+            ],
             calls_executed: 0,
             final_state: None,
             final_state_summary: None,
@@ -8064,6 +8157,67 @@ mod tests {
         (fake_target(url), seeks)
     }
 
+    #[tokio::test]
+    async fn a_capture_waits_for_its_frame_or_says_the_runtime_cannot() {
+        let url = fake_runtime(|head, _| {
+            assert!(head.starts_with("post /capture?frame=12 "), "{head}");
+            ("200 OK\r\nx-functor-frame: 13", b"png".to_vec())
+        })
+        .await;
+        let picture = FunctorMcp::new().capture_png(&url, Some(12)).await.unwrap();
+        assert_eq!((picture.png.as_slice(), picture.frame), (&b"png"[..], Some(13)));
+
+        let old = fake_runtime(|_, _| ("200 OK", b"png".to_vec())).await;
+        let error = FunctorMcp::new().capture_png(&old, Some(12)).await.err().unwrap();
+        assert!(error.contains("protocol v70"), "{error}");
+        assert_eq!(FunctorMcp::new().capture_png(&old, None).await.unwrap().frame, None);
+    }
+
+    #[test]
+    fn capture_labels_are_safe_bounded_names() {
+        for (label, safe) in [
+            ("menu", "menu"),
+            ("boss: phase 2!", "boss-phase-2"),
+            ("../../etc/passwd", "etc-passwd"),
+            ("--force", "force"),
+            ("v1.2_final", "v1.2_final"),
+        ] {
+            assert_eq!(capture_label(label).as_deref(), Ok(safe));
+        }
+        assert_eq!(capture_label(&"a".repeat(500)).unwrap().len(), 64);
+        assert!(capture_label(" /é\n").unwrap_err().contains("no letters or digits"));
+    }
+
+    #[test]
+    fn capture_options_name_what_they_take() {
+        let options = |value| capture_options(Some(&value));
+        assert_eq!(capture_options(None), Ok((None, None)));
+        assert_eq!(
+            options(serde_json::json!({ "frame": 4, "label": "a b" })),
+            Ok((Some(4), Some("a-b".into())))
+        );
+        for bad in [serde_json::json!({ "frames": 4 }), serde_json::json!({ "frame": -1 }), serde_json::json!(4)] {
+            assert!(options(bad).unwrap_err().contains("{ frame, label }"));
+        }
+    }
+
+    #[test]
+    fn a_code_runs_captures_carry_frame_and_label() {
+        let mut output = empty_node_code_output();
+        output.captures = vec![
+            CodeCapture { png: vec![1, 2, 3], frame: Some(7), label: Some("start".into()) },
+            CodeCapture { png: vec![4], frame: None, label: None },
+        ];
+        let summary: serde_json::Value = serde_json::from_str(&node_code_summary(&output).unwrap()).unwrap();
+        assert_eq!(
+            summary["captures"],
+            serde_json::json!([
+                { "content_index": 1, "mime_type": "image/png", "bytes": 3, "frame": 7, "label": "start" },
+                { "content_index": 2, "mime_type": "image/png", "bytes": 1 },
+            ])
+        );
+    }
+
     fn fake_target(url: String) -> SessionTarget {
         SessionTarget {
             url,
@@ -8424,7 +8578,7 @@ mod tests {
         exited(server.get(&url, "/state").await.unwrap_err());
         exited(server.post(&url, "/input", "{}".into()).await.unwrap_err());
         exited(server.post_binary(&url, "/asset", Vec::new()).await.unwrap_err());
-        exited(server.capture_png(&url).await.unwrap_err());
+        exited(server.capture_png(&url, None).await.unwrap_err());
         assert!(matches!(
             server.post_advance(&url, "{}".into()).await,
             Err(super::AdvanceRequestError::Rejected(_))
