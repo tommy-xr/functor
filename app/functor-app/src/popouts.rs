@@ -105,6 +105,11 @@ impl PopOuts {
         self.open.len() != before
     }
 
+    /// The pane whose window has the focus.
+    pub(crate) fn focused(&self) -> Option<u64> {
+        self.open.values().find(|o| o.window.is_focused()).map(|o| o.pane)
+    }
+
     /// Pane `pane`'s window.
     pub(crate) fn window(&self, pane: u64) -> Option<&Window> {
         self.open.values().find(|o| o.pane == pane).map(|o| &o.window)
