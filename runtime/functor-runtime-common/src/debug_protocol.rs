@@ -1614,6 +1614,9 @@ pub enum CaptureError {
     /// The picture still shows this earlier frame, not yet the one asked for;
     /// the transport asks again until its deadline (HTTP 504).
     NotYet(u64),
+    /// Another capture is being taken; the transport asks again until its
+    /// deadline (HTTP 503).
+    Busy,
 }
 
 /// A whole-project push: `(path, source)` pairs with the entry first.

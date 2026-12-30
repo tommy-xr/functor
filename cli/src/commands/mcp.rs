@@ -1285,7 +1285,8 @@ pub struct CaptureArgs {
     pub session: String,
     /// Wait for a picture of this game frame or later, numbered as
     /// `get_state`'s `frame` (what `step` returned). Fails after 8 seconds
-    /// without it. Default: the next rendered frame.
+    /// without it: calls on a session run one at a time, so step first.
+    /// Default: the next rendered frame.
     pub frame: Option<u64>,
     /// A name for the picture, returned beside it. Kept to letters, digits,
     /// `.`, `_` and `-` (anything else becomes `-`), at most 64 of them.
@@ -3615,9 +3616,9 @@ context at all — relaunch it with mode \"hidden\" to capture frames.",
                 String::from_utf8_lossy(&body)
             ));
         }
-        if wanted.is_some() && frame.is_none() {
+        if wanted.is_some() && frame < wanted {
             return Err(
-                "this runtime cannot wait for a frame to capture (debug protocol v70): \
+                "this runtime did not wait for that frame (it needs debug protocol v70): \
 capture without `frame`"
                     .to_string(),
             );

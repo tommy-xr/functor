@@ -1181,9 +1181,7 @@ fn service_debug_request(
             } else if debug.pending_capture.is_some()
                 || debug.capture_encode.as_ref().is_some_and(|encode| !encode.is_finished())
             {
-                let _ = response.send(Err(CaptureError::Failed(
-                    "another capture is already pending".to_string(),
-                )));
+                let _ = response.send(Err(CaptureError::Busy));
             } else {
                 debug.pending_capture = Some((frame, response));
             }

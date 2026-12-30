@@ -1268,22 +1268,20 @@ fn capture(
     cors_origin: Option<&str>,
 ) -> Option<()> {
     let until = Instant::now() + CAPTURE_REPLY_TIMEOUT;
-    let mut not_yet = None;
+    let mut retried = None;
     let answer = loop {
         let (resp_tx, resp_rx) = mpsc::channel();
         if tx.send(DebugRequest::Capture(frame, resp_tx)).is_err() {
             return runtime_gone(stream, cors_origin);
         }
         match resp_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(Err(CaptureError::NotYet(shown))) if Instant::now() < until => {
-                not_yet = Some(shown);
+            Ok(Err(error @ (CaptureError::NotYet(_) | CaptureError::Busy))) if Instant::now() < until => {
+                retried = Some(error);
                 std::thread::sleep(CAPTURE_RETRY);
             }
-            // The last ask ran out of time: what the one before it saw stands.
+            // The last ask ran out of time: why the one before it was refused.
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                break not_yet.map_or(Err(mpsc::RecvTimeoutError::Timeout), |shown| {
-                    Ok(Err(CaptureError::NotYet(shown)))
-                })
+                break retried.map_or(Err(mpsc::RecvTimeoutError::Timeout), |error| Ok(Err(error)))
             }
             answer => break answer,
         }
@@ -1299,12 +1297,15 @@ fn capture(
         }
         Ok(Err(CaptureError::Unavailable(message))) => (503, "Service Unavailable", message),
         Ok(Err(CaptureError::Failed(message))) => (500, "Internal Server Error", message),
+        Ok(Err(CaptureError::Busy)) => {
+            (503, "Service Unavailable", "another capture is still being taken".to_string())
+        }
         Ok(Err(CaptureError::NotYet(shown))) => (
             504,
             "Gateway Timeout",
             format!(
-                "the picture still shows game frame {shown}, not {}, after {} s: step or resume \
-                 the clock to reach it (`GET /state`: frame, pending_steps, clock.paused)",
+                "no picture of game frame {} within {} s; the last one seen shows frame {shown}: \
+                 step or resume the clock to reach it (`GET /state`: frame, pending_steps, clock.paused)",
                 frame.unwrap_or_default(),
                 CAPTURE_REPLY_TIMEOUT.as_secs()
             ),
@@ -2124,24 +2125,16 @@ Content-Length: {}\r\n\r\n{body}",
     #[test]
     fn a_capture_waits_for_its_frame_while_other_requests_are_served() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let address = listener.local_addr().unwrap();
-        let rx = spawn_listener(listener).unwrap();
-        let send = move |request: &str| {
-            let mut client = TcpStream::connect(address).unwrap();
-            client.write_all(request.as_bytes()).unwrap();
-            std::thread::spawn(move || {
-                let mut response = String::new();
-                client.read_to_string(&mut response).unwrap();
-                response
-            })
-        };
+        let rx = spawn_listener(listener.try_clone().unwrap()).unwrap();
+        let send = |request: &str| connect(&listener, request.into());
         let captured = send("POST /capture?frame=3 HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
         let mut shown = 2;
         let mut stepped = None;
         loop {
             match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
                 DebugRequest::Capture(Some(3), response) if shown < 3 => {
-                    response.send(Err(CaptureError::NotYet(shown))).unwrap();
+                    let refusal = if stepped.is_none() { CaptureError::NotYet(shown) } else { CaptureError::Busy };
+                    let _ = response.send(Err(refusal));
                     let step = r#"{"type":"advance","dts":0.016}"#;
                     stepped.get_or_insert_with(|| {
                         send(&format!(
@@ -2181,7 +2174,7 @@ Content-Length: {}\r\n\r\n{body}",
         }
         let response = client.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 504 "), "{response}");
-        assert!(response.contains("still shows game frame 2, not 9"), "{response}");
+        assert!(response.contains("no picture of game frame 9 within 8 s; the last one seen shows frame 2"), "{response}");
         assert!(started.elapsed() < CAPTURE_REPLY_TIMEOUT + Duration::from_secs(2));
     }
 

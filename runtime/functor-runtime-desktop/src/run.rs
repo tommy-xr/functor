@@ -5036,8 +5036,11 @@ Escape again to quit"
                                 let _ = resp.send(refused.map(|()| "ok".to_string()));
                                 continue;
                             }
-                            debug_server::DebugRequest::Capture(shown, resp) if visitor_drawn => {
-                                woken = Some(debug_server::DebugRequest::Capture(shown, resp));
+                            debug_server::DebugRequest::Capture(wanted, resp)
+                                if visitor_drawn
+                                    && wanted.is_none_or(|wanted| snapshot.state_frame() >= wanted) =>
+                            {
+                                woken = Some(debug_server::DebugRequest::Capture(wanted, resp));
                                 without_visitor = true;
                                 picture_request = true;
                                 break;

@@ -768,7 +768,7 @@ curl -s -X POST $H/time -d '{"type":"advance","dts":0.016,"frames":20}'   # ok
 curl -s -X POST "$H/capture?frame=61" -D - -o step.png                    # X-Functor-Frame: 61
 ```
 
-It answers with the first picture showing frame N **or later** (a running clock,
+It answers with a picture showing frame N **or later** (a running clock,
 or a batch at 8 steps per rendered frame, may pass N), and other requests are
 served while it waits. `frame` counts game steps, unlike `rendered_frames`, so N
 is known before the step runs and is the same on every run. A rewind, seek, reset

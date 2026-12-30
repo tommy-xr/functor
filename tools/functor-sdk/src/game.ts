@@ -84,9 +84,16 @@ export class FunctorClient {
    * picture of that game frame or later, numbered as `state().frame`. Rejects
    * after 8 seconds without it. */
   capture({ frame }: { frame?: number } = {}): Promise<Buffer> {
-    return this.http.postBinary(
-      frame === undefined ? "/capture" : `/capture?frame=${frame}`,
-    );
+    if (frame === undefined) return this.http.postBinary("/capture");
+    return this.http.postBinary(`/capture?frame=${frame}`, undefined, (headers) => {
+      // A runtime before protocol v70 ignores `frame` and names none.
+      const shown = headers.get("x-functor-frame");
+      if (shown === null || Number(shown) < frame) {
+        throw new Error(
+          `capture: the runtime did not wait for frame ${frame} (it needs debug protocol v70)`,
+        );
+      }
+    });
   }
 
   // --- Program lifecycle --------------------------------------------------

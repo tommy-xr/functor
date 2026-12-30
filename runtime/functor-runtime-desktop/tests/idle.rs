@@ -162,6 +162,14 @@ fn a_pipelined_one_does_too() {
     sleeps_until_its_picture_can_change(&["--pipelined"]);
 }
 
+/// Send `path`, which goes back to frame 0, and a plain capture of it.
+fn rewound_capture(port: u16, path: &str, body: &str) -> Vec<u8> {
+    call(port, "POST", path, body);
+    let (head, picture) = call_with_head(port, "POST", "/capture", "");
+    assert!(head.contains("x-functor-frame: 0"), "{path}: {head}");
+    picture
+}
+
 fn sleeps_until_its_picture_can_change(extra: &[&str]) {
     let Some(functor) = functor_bin_or_skip() else {
         return;
@@ -207,7 +215,16 @@ fn sleeps_until_its_picture_can_change(extra: &[&str]) {
     assert!(head.contains("x-functor-frame: 61"), "{head}");
     assert_eq!(state(port)["frame"].as_u64(), Some(61));
     assert_eq!(call(port, "POST", "/capture", ""), waited, "it is the settled picture");
-    call(port, "POST", "/seek", &format!(r#"{{"frame":{frame}}}"#));
+
+    // A plain capture right after the shown frame changes shows the new one.
+    let start = rewound_capture(port, "/rewind", r#"{"frame":0}"#);
+    assert_ne!(start, waited);
+    call(port, "POST", "/time", r#"{"type":"advance","dts":0.016,"frames":8}"#);
+    call(port, "POST", "/capture?frame=8", "");
+    rewound_capture(port, "/reset", "");
+    for _ in 0..3 {
+        call(port, "POST", "/time", r#"{"type":"advance","dts":0.016}"#);
+    }
 
     // The extrapolation fades in on its own frames, then the session sleeps.
     call(port, "POST", "/preview", r#"{"extrapolate":true}"#);
