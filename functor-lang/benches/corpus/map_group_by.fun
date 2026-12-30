@@ -1,6 +1,6 @@
 // BENCH: spatial buckets -- groups 500 objects by grid cell (Map.groupBy),
 // then counts each one's neighbours from the 3x3 cells around it (4.5k
-// Map.getOr, half of them misses). The pattern in `Map.groupBy`'s docs.
+// Map.getOr, a third of them misses). The pattern in `Map.groupBy`'s docs.
 //
 // Convention: `main` is the timed unit of work. Also:
 // `functor-lang run map_group_by.fun`.

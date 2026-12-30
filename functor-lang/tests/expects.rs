@@ -362,8 +362,8 @@ fn map_from_list_preflights_string_comparison_bytes() {
     assert!(matches!(out[0].outcome, ExpectOutcome::Pass));
 }
 
-/// `Map.groupBy` refuses before its sort compares anything: this budget covers
-/// the real work (two 4 KB comparisons) but not the bound on it (five).
+/// `Map.groupBy` refuses on the bound for its sort, not the work done: this
+/// budget covers the real work (two 4 KB comparisons) but not the bound (five).
 #[test]
 fn map_group_by_preflights_its_sort() {
     let prefix = "a".repeat(4096);
