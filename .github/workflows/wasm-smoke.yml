@@ -190,6 +190,9 @@ jobs:
       - name: Run web player state browser test
         run: npm run test:state-web
 
+      - name: Run native and web physics parity test
+        run: npm run test:physics-web
+
       - name: Run site sandbox browser tests
         run: npm run test:site
 

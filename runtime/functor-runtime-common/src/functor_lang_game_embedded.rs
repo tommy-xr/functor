@@ -2486,6 +2486,63 @@ let probe = Physics.cast(Vec3.make(0.0, 10.0, 0.0), Vec3.make(0.0, -1.0, 0.0), 1
         assert!(matches!(global(&game, "size"), Value::Number(n) if n == 4.0), "and its readers");
     }
 
+    /// A `Physics.reset` returned on a frame too short to step stays queued
+    /// through a hot reload that rebuilds the body, and through a rewind to
+    /// that frame. Every frame shows the old throw or the whole reset.
+    #[test]
+    fn a_reset_queued_across_a_hot_reload_and_a_rewind_applies_whole() {
+        const GAME: &str = r#"
+let ballTag = Physics.tag("ball")
+let still = Vec3.make(0.0, 0.0, 0.0)
+let tee = {
+  position: { x: 9.0, y: 1.0, z: 0.0 }, forward: { x: 0.0, y: 0.0, z: 1.0 }, up: { x: 0.0, y: 1.0, z: 0.0 }
+}
+let init = 0.0
+let tick = (m, dt, tts) =>
+  if m == 10.0 then (m + 1.0, Physics.reset(ballTag, { pose: tee, velocity: still, angularVelocity: still }))
+  else (m + 1.0, Effect.none())
+let physics = (m) =>
+  Physics.scene(still, [
+    Physics.dynamic(ballTag, Physics.sphere(0.5)) |> Physics.mass(1.0) |> Physics.velocity(Vec3.make(2.0, 0.0, 0.0))])
+let draw = (m, tts) => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), still), Scene.cube())
+"#;
+        let files = vec![("game.fun".to_string(), GAME.to_string())];
+        let mut game = FunctorLangEmbeddedGame::create(files, Box::new(NativePlatform)).expect("loads");
+        let mut tts = 0.0;
+        let mut step = |game: &mut FunctorLangEmbeddedGame, dts: f32| {
+            tts += dts;
+            game.tick(frame_time(tts, dts));
+        };
+        // Where the ball is along x, and how fast it moves.
+        let ball = || {
+            physics::with_world(physics::DEFAULT_WORLD, |w| {
+                (w.body_transform("ball").unwrap().0[0], w.body_velocity("ball").unwrap()[0])
+            })
+            .unwrap()
+        };
+        for _ in 0..10 {
+            step(&mut game, physics::FIXED_DT);
+        }
+        let thrown = ball();
+        assert!(thrown.0 < 1.0 && thrown.1 == 2.0, "{thrown:?}");
+        step(&mut game, physics::FIXED_DT * 0.25);
+        let short = game.current_scene_frame().unwrap();
+        assert_eq!(game.physics_rt.pending_commands().len(), 1);
+        assert_eq!(ball(), thrown, "no step yet, so nothing of it shows");
+
+        game.reload_source(&GAME.replace("Physics.mass(1.0)", "Physics.mass(5.0)")).expect("reloads");
+        assert_eq!(ball(), thrown);
+        for _ in 0..5 {
+            step(&mut game, physics::FIXED_DT);
+            assert_eq!(ball(), (9.0, 0.0));
+        }
+
+        game.rewind_scene_to(short).expect("rewinds");
+        assert_eq!(ball(), thrown, "in flight again");
+        step(&mut game, physics::FIXED_DT);
+        assert_eq!(ball(), (9.0, 0.0));
+    }
+
     /// A hot reload keeps the recorded `invariant` failure (the model
     /// survives it, so it is the same failure); a project load drops it.
     #[test]

@@ -83,6 +83,7 @@
     "test:detached-camera": "node e2e/detached-camera.mjs",
     "test:pick-web": "node e2e/pick-web.mjs",
     "test:state-web": "node e2e/state-web.mjs",
+    "test:physics-web": "node e2e/physics-web.mjs",
     "test:ide": "node e2e/ide-project.mjs",
     "test:sandbox-project": "node e2e/sandbox-project.mjs",
     "test:runtime-target": "node e2e/runtime-target.mjs",

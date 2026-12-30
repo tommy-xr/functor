@@ -1748,6 +1748,14 @@ Physics.setAngularVelocity(tag, w)])` — `w` is a world-space axis × rad/s,
 dynamic, non-upright bodies only. Spin is never declared, so it lasts until
 contacts, damping or another command change it.
 
+**Put a body back with `Physics.reset`**, not a teleport: `Physics.reset(tag,
+{ pose, velocity, angularVelocity })` writes a dynamic body's
+`Camera3D.mappedPose` and both velocities in one command, so no frame (live,
+replayed or rewound) shows it moved but still moving. It drops the forces and
+impulses queued for the body before it, leaves the declaration alone, and
+survives a hot reload while queued. `examples/physics` (B) drops its ball again
+this way.
+
 **Walking a level is `Physics.character`**, not a dynamic capsule:
 `Physics.character(tag, Physics.capsule(0.6, 0.3), { stepHeight: 0.35,
 maxSlope: 45deg, snap: 0.3, offset: 0.02 }) |> Physics.at(spawn)` declares a
