@@ -244,6 +244,10 @@ expect List.length([Scene.cube(), Scene.sphere()]) == 2
             ("-(1.5s) == 200ms", "left == right — left: -1.5s, right: 0.2s"),
             ("2min - 30s < 1min", "left < right — left: 90s, right: 60s"),
             ("-(45deg + 45deg) != -90deg", "left != right — left: -90deg, right: -90deg"),
+            // What was printed, pasted back, is the same value.
+            ("0.2rad != 11.459156deg", "left != right — left: 11.459156deg, right: 11.459156deg"),
+            ("Angle.radians(0.01) != 0.01rad", "left != right — left: 0.01rad, right: 0.01rad"),
+            ("200ms != 0.2s", "left != right — left: 0.2s, right: 0.2s"),
             ("$\"{90deg} in {200ms}\" == \"\"", "left == right — left: \"90deg in 0.2s\", right: \"\""),
             (
                 "$\"{ [{ yaw: 90deg, at: Vec3.make(1.0, 2.0, 3.0) }] }\" == \"\"",

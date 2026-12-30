@@ -2668,7 +2668,7 @@ if this position is deliberately untyped"
             }
             ExprKind::RecordUpdate { base, fields } => {
                 let base_ty = self.infer(base);
-                let base_ty = self.settle_negation(&base_ty);
+                let base_ty = self.record_operand(&base_ty, base.span);
                 match &base_ty {
                     Type::Record(name, targs) => {
                         let name = name.clone();
@@ -2756,7 +2756,7 @@ if this position is deliberately untyped"
             }
             ExprKind::FieldAccess { object, field } => {
                 let object_ty = self.infer(object);
-                let object_ty = self.settle_negation(&object_ty);
+                let object_ty = self.record_operand(&object_ty, object.span);
                 match &object_ty {
                     Type::Record(name, targs) => {
                         let field_ty = self
@@ -3693,14 +3693,16 @@ is {other}"
         Type::Float
     }
 
-    /// The type of a value about to be read as a record. Nothing that can be
-    /// negated is one, so a deferred negation is a float here.
-    fn settle_negation(&mut self, ty: &Type) -> Type {
+    /// The type of a value about to be read as a record. No brand is one, so
+    /// a variable in a deferred operator is a float here: `(-x * 2.0).len` is
+    /// refused as it would be with no brand to wait for.
+    fn record_operand(&mut self, ty: &Type, span: Span) -> Type {
         let ty = self.zonk(ty);
         if matches!(ty, Type::Var(_)) {
-            let negation = self.pending_negations.iter().find(|(n, _)| self.zonk(n) == ty);
-            if let Some(span) = negation.map(|(_, span)| *span) {
-                self.unify(&ty, &Type::Float, span, "unary `-` operand");
+            let nodes = self.pending_ops.iter().flat_map(|n| [&n.lhs, &n.rhs, &n.result]);
+            let negations = self.pending_negations.iter().map(|(ty, _)| ty);
+            if nodes.chain(negations).any(|operand| self.zonk(operand) == ty) {
+                self.unify(&ty, &Type::Float, span, "an operator");
                 return Type::Float;
             }
         }
