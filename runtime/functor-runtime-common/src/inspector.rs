@@ -20,6 +20,7 @@ use functor_lang::project::SourceMap;
 use functor_lang::value::Value;
 use functor_lang::{Session, Span};
 
+use crate::bounded_read::{Page, PageBuilder, ReadQuery};
 use crate::functor_lang_prelude::FunctorHost;
 use crate::functor_lang_producer::{JournalEntry, Provenance};
 
@@ -420,6 +421,100 @@ fn runnable_json(runnable: &[usize], sources: &[InspectorSource]) -> serde_json:
     serde_json::json!(per_file)
 }
 
+/// `GET /trace?summary=1`: which entry points the paused frame ran and what
+/// each returned.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TraceSummary {
+    /// `false` while the game runs, when there are no invocations.
+    pub paused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub frame: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tts: Option<f64>,
+    /// In the order they ran, `draw` last.
+    pub invocations: Page<TraceInvocationSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TraceInvocationSummary {
+    pub entry: String,
+    /// Which of the frame's `count` calls of `entry` this is, from 0.
+    pub index: u64,
+    pub count: u64,
+    pub provenance: String,
+    pub result_preview: String,
+    /// The returned value as structure, with `fields=result`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub result: Option<serde_json::Value>,
+    /// The values its binders and variables had, with `fields=bindings`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bindings: Option<Page<TraceBindingSummary>>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TraceBindingSummary {
+    pub name: String,
+    pub file: String,
+    pub start: u64,
+    pub site: String,
+    /// Times this site was reached; `preview` is the last value.
+    pub count: u64,
+    pub preview: String,
+}
+
+/// Project a whole trace document as `query` asks: `limit=`,
+/// `entry=tick,update`, `fields=result,bindings`.
+pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
+    let query = ReadQuery::parse(query, &["entry", "fields"])?;
+    let entries = query.names("entry", &[])?;
+    let fields = query.names("fields", &["result", "bindings"])?.unwrap_or_default();
+    let limit = query.limit()?;
+    let doc: serde_json::Value = serde_json::from_str(doc).map_err(|error| format!("trace: {error}"))?;
+    let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
+    let number = |value: &serde_json::Value| value.as_u64().unwrap_or_default();
+    let mut invocations = PageBuilder::new(limit);
+    for call in doc["invocations"].as_array().into_iter().flatten() {
+        if entries.as_ref().is_some_and(|entries| !entries.contains(&call["entry"].as_str().unwrap_or_default())) {
+            continue;
+        }
+        invocations.push_with(|| TraceInvocationSummary {
+            entry: text(&call["entry"]),
+            index: number(&call["index"]),
+            count: number(&call["count"]),
+            provenance: text(&call["provenance"]),
+            result_preview: text(&call["result_preview"]),
+            result: fields.contains(&"result").then(|| call["result_json"].clone()),
+            bindings: fields.contains(&"bindings").then(|| {
+                let mut bindings = PageBuilder::new(limit);
+                for binding in call["bindings"].as_array().into_iter().flatten() {
+                    bindings.push_with(|| TraceBindingSummary {
+                        name: text(&binding["name"]),
+                        file: text(&binding["file"]),
+                        start: number(&binding["start"]),
+                        site: text(&binding["site"]),
+                        count: number(&binding["count"]),
+                        preview: text(&binding["preview"]),
+                    });
+                }
+                bindings.finish()
+            }),
+        });
+    }
+    Ok(TraceSummary {
+        paused: doc["paused"] == true,
+        frame: doc["frame"].as_u64(),
+        tts: doc["tts"].as_f64(),
+        invocations: invocations.finish(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,6 +545,43 @@ mod tests {
         let model = session.global("init").expect("init");
         let sources = inspector_sources(&project.sources);
         (session, model, sources)
+    }
+
+    #[test]
+    fn a_trace_summary_is_the_calls_asked_for_and_says_what_it_leaves_out() {
+        let bindings: Vec<_> = (0..5)
+            .map(|i| serde_json::json!({
+                "name": format!("b{i}"), "file": "game.fun", "start": i, "end": i + 1, "value": "LONG",
+                "preview": "p", "kind": "primitive", "site": "binder", "count": 1,
+            }))
+            .collect();
+        let call = |entry: &str, index: u64| {
+            serde_json::json!({
+                "entry": entry, "index": index, "count": 3, "provenance": "tick dt=0.1", "result": "LONG",
+                "result_preview": "{ n: 1 }", "result_json": { "n": 1 }, "bindings": bindings,
+            })
+        };
+        let doc = serde_json::json!({
+            "paused": true, "frame": 4, "tts": 0.5, "coverage": { "game.fun": [] },
+            "invocations": [call("input", 0), call("tick", 0), call("tick", 1), call("tick", 2), call("draw", 0)],
+        })
+        .to_string();
+
+        let summary = summarize_trace(&doc, "summary=1").unwrap();
+        assert_eq!((summary.paused, summary.frame, summary.invocations.total), (true, Some(4), 5));
+        let json = serde_json::to_string(&summary).unwrap();
+        assert!(!json.contains("LONG") && !json.contains("bindings") && !json.contains("coverage"), "{json}");
+
+        let ticks = summarize_trace(&doc, "summary=1&entry=tick&limit=2&fields=result,bindings").unwrap().invocations;
+        assert_eq!((ticks.total, ticks.truncated, ticks.items.len()), (3, true, 2));
+        assert_eq!(ticks.items[1].index, 1);
+        assert_eq!(ticks.items[0].result, Some(serde_json::json!({ "n": 1 })));
+        let inner = ticks.items[0].bindings.as_ref().unwrap();
+        assert_eq!((inner.total, inner.truncated, inner.items[1].name.as_str()), (5, true, "b1"));
+
+        assert!(summarize_trace(&doc, "summary=1&fields=values").unwrap_err().contains("result, bindings"));
+        let running = summarize_trace(r#"{"paused":false,"sources":[],"invocations":[]}"#, "summary=1").unwrap();
+        assert_eq!((running.paused, running.frame, running.invocations.total), (false, None, 0));
     }
 
     #[test]

@@ -343,7 +343,12 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 70: `POST /capture?frame=N` waits for the picture of game frame N or later,
 /// and every capture names the frame it shows ([`FRAME_HEADER`]). An earlier
 /// runtime ignores `frame` and omits the header.
-pub const DEBUG_PROTOCOL_VERSION: u32 = 70;
+///
+/// 71 adds `?summary=1` to `GET /scene` ([`crate::scene_summary`]) and `GET
+/// /trace` ([`crate::inspector::TraceSummary`]): bounded, projected reads
+/// ([`crate::bounded_read`]). An earlier runtime ignores the query and
+/// answers with the whole document.
+pub const DEBUG_PROTOCOL_VERSION: u32 = 71;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -422,7 +427,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/scene",
-        description: "current frame as JSON: camera + scene + lights",
+        description: "current frame as JSON: camera + scene + lights; ?summary=1 is a bounded one: node counts by kind and the drawn nodes as {path, kind, name?, position, instances?}, with ?limit= (default 100, at most 1000) and ?kind=cube,model",
     },
     DebugRoute {
         method: "GET",
@@ -432,7 +437,7 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/trace",
-        description: "paused-inspector trace: last real frame's entry-point invocations (bindings + result) replayed while paused; {paused:false, invocations:[]} while playing",
+        description: "paused-inspector trace: last real frame's entry-point invocations (bindings + result) replayed while paused; {paused:false, invocations:[]} while playing; ?summary=1 is a bounded one: the calls as {entry, index, count, provenance, result_preview}, with ?limit=, ?entry=tick,update and ?fields=result,bindings",
     },
     DebugRoute {
         method: "POST",

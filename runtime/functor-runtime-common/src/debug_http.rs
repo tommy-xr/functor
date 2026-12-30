@@ -16,8 +16,10 @@ use crate::debug_protocol::{
     self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, FRAME_HEADER, STEP_ERROR_HEADER,
     RewindCommand, RuntimeState, TimeRequest,
 };
+use crate::bounded_read::ReadQuery;
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
+use crate::{inspector, scene_summary};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -298,6 +300,29 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                     "mirror failed",
                 ),
             }
+        }
+        // Walked here, on this connection's thread, from the frame the mirror
+        // shares: it costs the render loop a pointer.
+        ("GET", "/scene") if ReadQuery::wants_summary(query) => {
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Mirror(resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            let summary = recv(resp_rx)
+                .map(|snapshot| snapshot.map(|snapshot| scene_summary::summarize(&snapshot, query)));
+            match summary {
+                Ok(None) => respond_text(&mut stream, cors_origin, 503, "Service Unavailable", "no frame rendered yet"),
+                Ok(Some(summary)) => respond_summary(&mut stream, cors_origin, Ok(summary)),
+                Err(error) => respond_summary::<()>(&mut stream, cors_origin, Err(error)),
+            }
+        }
+        ("GET", "/trace") if ReadQuery::wants_summary(query) => {
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Trace(resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            let summary = recv(resp_rx).map(|doc| inspector::summarize_trace(&doc, query));
+            respond_summary(&mut stream, cors_origin, summary);
         }
         ("GET", "/scene") | ("GET", "/trace") => {
             let (resp_tx, resp_rx) = mpsc::channel();
@@ -1396,6 +1421,19 @@ fn is_loopback_origin(origin: &str) -> bool {
 }
 
 /// Answer a telemetry report as JSON, serialized on this transport thread.
+/// A bounded read's answer; a query it cannot take is a 400.
+fn respond_summary<T: serde::Serialize>(
+    stream: &mut TcpStream,
+    cors_origin: Option<&str>,
+    summary: Result<Result<T, String>, mpsc::RecvTimeoutError>,
+) {
+    match summary {
+        Ok(Ok(summary)) => respond_report(stream, cors_origin, Ok(summary)),
+        Ok(Err(error)) => respond_text(stream, cors_origin, 400, "Bad Request", &error),
+        Err(error) => respond_report::<T>(stream, cors_origin, Err(error)),
+    }
+}
+
 fn respond_report<T: serde::Serialize>(
     stream: &mut TcpStream,
     cors_origin: Option<&str>,

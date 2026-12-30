@@ -669,6 +669,21 @@ pressed: MouseButtons,
 released: MouseButtons, };
 
 /**
+ * The first items of a list in its documented order, and how many it has in
+ * all: `{"total":812,"truncated":true,"items":[…]}`.
+ */
+export type Page<T> = { 
+/**
+ * Items that matched, whether or not they are here.
+ */
+total: number, 
+/**
+ * Some that matched are not here: the page reached its limit, or
+ * 256 KiB.
+ */
+truncated: boolean, items: Array<T>, };
+
+/**
  * A pairing as the headset shows it.
  */
 export type PairingState = { "stage": "searching" } | { "stage": "code", desktop: string, code: string, confirmed: boolean, } | { "stage": "paired", desktop: string, } | { "stage": "failed", reason: string, };
@@ -1114,6 +1129,43 @@ samples?: number, };
  */
 export type RuntimeViewport = { width: number, height: number, };
 
+export type SceneNodeSummary = { 
+/**
+ * Child indices from the root: `scene/0/2`, `sprite_layers/0/1`.
+ */
+path: string, kind: string, 
+/**
+ * A model's file, a text's first characters, or what an `instanced` node
+ * copies.
+ */
+name?: string, 
+/**
+ * Where its origin is, in the space of its root.
+ */
+position: [number, number, number], 
+/**
+ * Copies an `instanced` node draws.
+ */
+instances?: number, };
+
+/**
+ * `GET /scene?summary=1`.
+ */
+export type SceneSummary = { 
+/**
+ * As `/state` numbers `rendered_frames`.
+ */
+rendered_frames: number, tts: number, 
+/**
+ * Every node by kind, groups and other wrappers included. An `instanced`
+ * or `resident` node counts once, without what is inside it.
+ */
+counts: { [key in string]: number }, lights: number, render_targets: number, sprite_layers: number, 
+/**
+ * Depth-first, the 3D scene before the sprite layers.
+ */
+nodes: Page<SceneNodeSummary>, };
+
 /**
  * Where and how often `Xr.streamDepth` or `Xr.streamCamera` sends frames.
  */
@@ -1312,6 +1364,40 @@ export type TouchPoint = { id: number, x: number, y: number, };
  * never leaks held.
  */
 export type TouchSnapshot = { touches: Array<TouchPoint>, pressed: Array<TouchPoint>, released: Array<TouchPoint>, };
+
+export type TraceBindingSummary = { name: string, file: string, start: number, site: string, 
+/**
+ * Times this site was reached; `preview` is the last value.
+ */
+count: number, preview: string, };
+
+export type TraceInvocationSummary = { entry: string, 
+/**
+ * Which of the frame's `count` calls of `entry` this is, from 0.
+ */
+index: number, count: number, provenance: string, result_preview: string, 
+/**
+ * The returned value as structure, with `fields=result`.
+ */
+result?: JsonValue, 
+/**
+ * The values its binders and variables had, with `fields=bindings`.
+ */
+bindings?: Page<TraceBindingSummary>, };
+
+/**
+ * `GET /trace?summary=1`: which entry points the paused frame ran and what
+ * each returned.
+ */
+export type TraceSummary = { 
+/**
+ * `false` while the game runs, when there are no invocations.
+ */
+paused: boolean, frame?: number, tts?: number, 
+/**
+ * In the order they ran, `draw` last.
+ */
+invocations: Page<TraceInvocationSummary>, };
 
 /**
  * A pose reported by a tracking system, in its right-handed local space.
