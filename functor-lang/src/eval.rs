@@ -1964,9 +1964,9 @@ implementation",
     }
 
     /// Refuse an over-budget key sort (and the pass that folds equal keys)
-    /// before its first comparison. The bound is conservative; charge the
-    /// actual comparison work afterward.
-    fn preflight_map_sort(&self, entries: &[(MapKey, Value)], span: Span) -> Result<(), RunError> {
+    /// before its first comparison. Returns the bound, which is conservative;
+    /// charge the actual comparison work afterward.
+    fn preflight_map_sort(&self, entries: &[(MapKey, Value)], span: Span) -> Result<u64, RunError> {
         let widest = entries
             .iter()
             .map(|(key, _)| key.comparison_unit_ceiling())
@@ -1974,7 +1974,9 @@ implementation",
             .unwrap_or(1);
         let comparisons = stable_sort_comparison_ceiling(entries.len())
             .saturating_add(entries.len().saturating_sub(1) as u64);
-        self.preflight_charge(comparisons.saturating_mul(widest), span)
+        let ceiling = comparisons.saturating_mul(widest);
+        self.preflight_charge(ceiling, span)?;
+        Ok(ceiling)
     }
 
     /// Bulk-build a map from entries in strict key order. The entries are
@@ -3915,8 +3917,9 @@ most 1000000 cells"
                         })?;
                         entries.push((key, value.clone()));
                     }
-                    self.preflight_map_sort(&entries, span)?;
+                    let ceiling = self.preflight_map_sort(&entries, span)?;
                     let (entries, comparison_work) = canonicalize_map_entries(entries);
+                    debug_assert!(comparison_work <= ceiling);
                     self.charge(comparison_work, span)?;
                     self.build_map(entries, span)
                 }
@@ -4045,7 +4048,7 @@ most 1000000 cells"
                         })?;
                         entries.push((key, item.clone()));
                     }
-                    self.preflight_map_sort(&entries, span)?;
+                    let ceiling = self.preflight_map_sort(&entries, span)?;
                     let mut comparison_work = sort_map_entries(&mut entries);
                     let mut groups: Vec<(MapKey, Vec<Value>)> = Vec::new();
                     for (key, item) in entries {
@@ -4058,6 +4061,7 @@ most 1000000 cells"
                         }
                         groups.push((key, vec![item]));
                     }
+                    debug_assert!(comparison_work <= ceiling);
                     self.charge(comparison_work, span)?;
                     let groups = groups
                         .into_iter()

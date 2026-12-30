@@ -277,7 +277,8 @@ snapshots — no GPU, fully agent-verifiable.
       debug JSON (`$map`), and `EffectValue`, so a plain map remains model
       data for hot reload, time travel, and networking. Every scan/search/copy
       is charged under bounded expect evaluation. `Map.groupBy` and
-      `Map.getOr` followed (#560).
+      `Map.getOr` followed (#560); `List.updateAt` remains a separately scoped
+      follow-up.
 - [x] **Units, tier 1: branded `Angle` values** (2026-07-03; design:
       `~/notes/ideas/functor-lang/units.md`). `Angle.degrees(n)` /
       `Angle.radians(n)` opaque host values; rotations and camera angles

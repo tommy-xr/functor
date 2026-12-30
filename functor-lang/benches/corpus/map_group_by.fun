@@ -5,7 +5,8 @@
 // Convention: `main` is the timed unit of work. Also:
 // `functor-lang run map_group_by.fun`.
 let radius = 2.0
-let cellOf = (v: float): float => Math.floor(v / radius)
+let cellSize = 2.5
+let cellOf = (v: float): float => Math.floor(v / cellSize)
 let cellKey = (cx: float, cz: float): float => cx * 65536.0 + cz
 let byCell = (things) => things |> Map.groupBy((t) => cellKey(cellOf(t.x), cellOf(t.z)))
 

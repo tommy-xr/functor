@@ -76,12 +76,13 @@ let fromList : (List<('a, 'b)>) => Map<'a, 'b>
 ///
 /// To find what is NEAR a point without testing every object, group the
 /// objects by grid cell once per step, then look only in the 3x3 cells around
-/// the point. With cells as wide as the search radius, nothing is missed:
+/// the point. With cells wider than the search radius, nothing is missed:
 ///
 /// ```functor
 /// let radius = 2.0
-/// let cellOf = (v: float): float => Math.floor(v / radius)
-/// // One number per cell, unique while -32768 <= cz < 32768.
+/// let cellSize = 2.5
+/// let cellOf = (v: float): float => Math.floor(v / cellSize)
+/// // One number per cell, for cells within 32000 of the origin.
 /// let cellKey = (cx: float, cz: float): float => cx * 65536.0 + cz
 ///
 /// let byCell = (things) => things |> Map.groupBy((t) => cellKey(cellOf(t.x), cellOf(t.z)))

@@ -362,6 +362,20 @@ fn map_from_list_preflights_string_comparison_bytes() {
     assert!(matches!(out[0].outcome, ExpectOutcome::Pass));
 }
 
+/// `Map.groupBy` refuses before its sort compares anything: this budget covers
+/// the real work (two 4 KB comparisons) but not the bound on it (five).
+#[test]
+fn map_group_by_preflights_its_sort() {
+    let prefix = "a".repeat(4096);
+    let src = format!("expect Map.size(Map.groupBy((k) => k, [\"{prefix}y\", \"{prefix}x\"])) == 2.0\n");
+    let out = budgeted(&src, 15_000);
+    let ExpectOutcome::Error(err) = &out[0].outcome else {
+        panic!("expected the sort preflight to exceed the budget");
+    };
+    assert!(err.message.contains("step budget"), "unexpected: {err:?}");
+    assert!(matches!(budgeted(&src, 30_000)[0].outcome, ExpectOutcome::Pass));
+}
+
 /// The smallest budget under which `expect` passes for `value`. Fuel is
 /// deterministic, so this is the exact cost of building `value`. The
 /// trailing pad outweighs every preflight ceiling here (the 6.8k sort's is
@@ -850,15 +864,15 @@ expect (let n = Math.log10(-1.0) in n != n)
 #[test]
 fn map_group_by_and_get_or() {
     let src = r#"
-let hits = [{ id: "b", n: 1.0 }, { id: "a", n: 2.0 }, { id: "b", n: 3.0 }, { id: "b", n: 1.0 }]
+let hits = [{ id: "b", n: 1.0 }, { id: "a", n: 2.0 }, { id: "b", n: 3.0 }, { id: "b", n: 3.0 }]
 let ns = (hs) => hs |> List.map((h) => h.n)
 let groups = hits |> Map.groupBy((h) => h.id)
 // Keys in canonical order; each group in list order, repeats kept.
 expect Map.keys(groups) == ["a", "b"]
-expect (groups |> Map.map((_, hs) => ns(hs))) == Map.fromList([("a", [2.0]), ("b", [1.0, 3.0, 1.0])])
+expect (groups |> Map.map((_, hs) => ns(hs))) == Map.fromList([("a", [2.0]), ("b", [1.0, 3.0, 3.0])])
 // The same elements in another order group differently, but key alike.
 expect (hits |> List.reverse |> Map.groupBy((h) => h.id) |> Map.map((_, hs) => ns(hs)) |> Map.toList)
-  == [("a", [2.0]), ("b", [1.0, 3.0, 1.0])]
+  == [("a", [2.0]), ("b", [3.0, 3.0, 1.0])]
 expect ([3.0, 1.0, 2.0, 4.0] |> Map.groupBy((n) => n < 3.0) |> Map.toList) == [(false, [3.0, 4.0]), (true, [1.0, 2.0])]
 expect Map.groupBy((x) => x, []) == Map.empty()
 // -0 and 0 are one key.
@@ -920,9 +934,11 @@ fn documented_spatial_buckets_match_brute_force() {
          let brute = (x, z) => things |> List.filter((t) => Math.hypot(t.x - x, t.z - z) <= radius)\n\
          expect things |> List.all((t) => ids(near(t.x, t.z, cells)) == ids(brute(t.x, t.z)))\n\
          expect things |> List.any((t) => t.x < 0.0 && List.length(near(t.x, t.z, cells)) == 49.0)\n\
-         expect near(500.0, 500.0, cells) == []\n"
+         expect near(500.0, 500.0, cells) == []\n\
+         // Just below zero, where rounding makes the distance exactly the radius.\n\
+         expect List.length(near(-1.0e-16, 0.0, byCell([{{ id: 0.0, x: radius, z: 0.0 }}]))) == 1.0\n"
     );
-    assert_all_pass(&src, 3);
+    assert_all_pass(&src, 4);
 }
 
 #[test]
@@ -977,13 +993,13 @@ fn new_growth_builtins_charge_their_output() {
         op_cost(defs, &format!("Map.fromList(xs({n}.0) |> List.map((i) => (i, i)))"), &format!("Map.map({f})"))
     };
     assert!(mapped(300, "(a, b, c) => a") - mapped(16, "(a, b, c) => a") >= 284);
-    // Map.groupBy pays per element even when its key function is a constructor
-    // or partial, and for the bytes its sort compares.
+    // Map.groupBy pays per element for its clone, its key call, and the two
+    // key comparisons that sort and gather it (by the byte for strings).
     let grouped = |n: u64, f: &str| op_cost(defs, &format!("xs({n}.0)"), &format!("Map.groupBy({f})"));
-    assert!(grouped(1000, "(x) => 0.0") - grouped(10, "(x) => 0.0") >= 2 * 990);
+    assert_eq!(grouped(1000, "(x) => 0.0") - grouped(10, "(x) => 0.0"), 4 * 990);
     let long = "x".repeat(100);
     let (short, long) = (grouped(100, "(x) => \"x\""), grouped(100, &format!("(x) => \"{long}\"")));
-    assert!(long - short >= 99 * 99, "{short} {long}");
+    assert_eq!(long - short, 2 * 99 * 99);
     // Map.getOr costs what Map.member does: the search alone.
     let table = "Map.fromList(xs(300.0) |> List.map((i) => (i, i)))";
     assert_eq!(op_cost(defs, table, "Map.getOr(3.5, 0.0)"), op_cost(defs, table, "Map.member(3.5)"));
