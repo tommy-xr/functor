@@ -215,9 +215,11 @@ fn queries_meet_the_parts_and_their_tag() {
     let s = std::f32::consts::FRAC_1_SQRT_2;
     w.reconcile(&scene(vec![Body::fixed("cup".to_string(), cup()).at([5.0, 1.0, 2.0]).facing([0.0, s, 0.0, s])]));
     step(&mut w, 1);
-    let (from, to) = (([5.0, 1.098, 2.301], UPRIGHT), ([5.0, 1.098, 4.0], UPRIGHT));
-    let hit = w.sweep(&ball, from, to, SweepFilter::Fixed).unwrap();
-    assert!(hit.fraction == 0.0 && hit.normal[2] < -0.9, "{hit:?}");
+    for to in [2.311, 4.0] {
+        let (from, to) = (([5.0, 1.098, 2.301], UPRIGHT), ([5.0, 1.098, to], UPRIGHT));
+        let hit = w.sweep(&ball, from, to, SweepFilter::Fixed).unwrap_or_else(|| panic!("through the wall to {to:?}"));
+        assert!(hit.fraction == 0.0 && hit.normal[2] < -0.9, "{hit:?}");
+    }
 }
 
 /// A fast ball doesn't skip through a part, a blast pushes a compound once,
@@ -305,7 +307,7 @@ fn it_replays_and_serializes() {
     for frame in 0..90 {
         log.record(frame, &live, &commands(frame));
         live.step(&commands(frame));
-        ends.push(state(&live));
+        ends.push(live.snapshot());
     }
     assert!(live.body_transform("cup").unwrap().1[3] < 0.95, "it tipped");
     for from in [1, 20, 21, 53] {
@@ -313,7 +315,7 @@ fn it_replays_and_serializes() {
         log.seek(from, &mut replayed);
         for frame in from..90 {
             replayed.step(&commands(frame));
-            assert_eq!(state(&replayed), ends[frame as usize], "frame {frame} from {from}");
+            assert!(replayed.snapshot() == ends[frame as usize], "frame {frame} from {from}");
         }
     }
 
@@ -323,7 +325,7 @@ fn it_replays_and_serializes() {
     assert_eq!(resting.touching(|tag| tag == "cup").len(), 2, "the ground and the ball");
     let mut restored = World::new(GRAVITY);
     restored.restore(&resting.snapshot()).unwrap();
-    assert!(resting.checkpoint() == resting.checkpoint());
+    assert_eq!(state(&restored), state(&resting));
     kick(&mut resting);
     kick(&mut restored);
     assert_eq!(state(&restored), state(&resting));

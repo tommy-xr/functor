@@ -1136,7 +1136,17 @@ impl World {
                         keep((handle, Some(i as usize), pair_hit(pose, &**part, swept, &start, motion)));
                     }
                 }
-                None => keep((handle, None, pair_hit(co.position(), co.shape(), swept, &start, motion))),
+                // A compound body's parts are judged one by one as well: the
+                // deepest overlap mustn't hide a push into another part.
+                None => match co.shape().as_compound() {
+                    Some(compound) => {
+                        for (pose, part) in compound.shapes() {
+                            let pose = *co.position() * *pose;
+                            keep((handle, None, pair_hit(&pose, &**part, swept, &start, motion)));
+                        }
+                    }
+                    None => keep((handle, None, pair_hit(co.position(), co.shape(), swept, &start, motion))),
+                },
             }
         }
         let (collider, part, hit) = best?;
@@ -2500,9 +2510,7 @@ const PRESSING: f32 = 1.0e-5;
 
 /// Normalize a quaternion `[x, y, z, w]`: `from_xyzw` doesn't, and a
 /// degenerate rotation (all zeros, or junk off the JSON boundary) would
-/// NaN-poison the solver — which `snapshot` can't even flag (serde_json writes
-/// non-finite floats as `null`, so the failure surfaces at `restore`, far from
-/// the cause). Identity instead.
+/// NaN-poison the solver, far from the cause. Identity instead.
 fn unit_rotation(q: [f32; 4]) -> Rotation {
     let q = Rotation::from_xyzw(q[0], q[1], q[2], q[3]);
     if q.length_squared().is_finite() && q.length_squared() > f32::EPSILON {
@@ -5381,7 +5389,7 @@ mod fused_room_tests {
         assert!(lifted.len() == 1 && !lifted[0].started && names(&lifted[0]), "{lifted:?}");
     }
 
-    /// A world with a room snapshots to JSON and resumes bit-exact.
+    /// A world with a room snapshots and resumes bit-exact.
     #[test]
     fn a_world_with_a_room_restores_bit_exact() {
         let room = Arc::new(stand_in_room());

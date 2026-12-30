@@ -481,7 +481,7 @@ struct FakeNet {
 type Check = Result<(), Failure>;
 
 thread_local! {
-    /// Recorded world JSON per frame, kept only under `TIMETRAVEL_FUZZ_DUMP`.
+    /// Recorded world bytes per frame, kept only under `TIMETRAVEL_FUZZ_DUMP`.
     static DUMP: RefCell<BTreeMap<u64, Vec<u8>>> = Default::default();
     /// Set while a fuzz run's panics are caught and reported.
     static QUIET: Cell<bool> = const { Cell::new(false) };

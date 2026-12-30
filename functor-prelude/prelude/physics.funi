@@ -89,7 +89,8 @@ type part = { shape: shape, pose: Camera3D.mappedPose }
 ///
 /// It makes ONE body with one tag, so it moves as a piece, and a hollow
 /// between parts stays hollow. Use it wherever a shape goes except
-/// `Physics.character`, `Physics.shapeCast` and `Physics.sweep`.
+/// `Physics.character` and the swept queries (`Physics.shapeCast`,
+/// `Physics.shapeCastExcluding`, `Physics.sweep`).
 ///
 /// - `Physics.at` places the body's origin; it balances about its parts'
 ///   shared centre of mass. Parts weigh by volume (an overlap counts twice)

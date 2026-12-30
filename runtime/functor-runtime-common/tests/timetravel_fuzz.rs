@@ -10,7 +10,8 @@
 //!
 //! `TIMETRAVEL_FUZZ_GAME=<name>` limits the run to one game; a failure prints
 //! its shrunk op sequence. `TIMETRAVEL_FUZZ_DUMP=<dir>` writes the recorded and
-//! restored world JSON (`was.json` / `now.json`) on a world-bytes mismatch.
+//! restored world (`was.msgpack` / `now.msgpack`) on a world-bytes mismatch; any
+//! MessagePack decoder turns them into text to diff (`msgpack2json`).
 
 use functor_runtime_common::timetravel::fuzz::{self, format_ops, Spec};
 use functor_runtime_common::Key;
