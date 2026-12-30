@@ -57,6 +57,7 @@ const PROTECTED_NAMESPACES: &[&str] = &[
     "Random",
     "Scene",
     "Instance",
+    "Particle",
     "Anim",
     "Terrain",
     "Solid",

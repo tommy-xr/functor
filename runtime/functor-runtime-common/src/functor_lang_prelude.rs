@@ -204,7 +204,8 @@ use crate::math::Angle;
 use crate::physics;
 use crate::render_target::RenderTargetDescriptor;
 use crate::scene3d::{
-    InstanceData, InstanceList, MaterialDescription, ModelDescription, ModelHandle, PaintList,
+    particles_at, InstanceData, InstanceList, MaterialDescription, ModelDescription, ModelHandle,
+    PaintList, Particle, ParticleBirth, ParticleMotion,
     SpriteSampling,
     TextureDescription,
 };
@@ -238,6 +239,14 @@ pub struct FunctorLangScene(pub Scene3D);
 /// combinators. Plain data underneath, so it is reload-safe.
 #[derive(Clone)]
 pub struct FunctorLangInstance(pub InstanceData);
+
+/// One `Particle.t`, as it was born, for `Scene.particles`.
+#[derive(Clone)]
+pub struct FunctorLangParticle(pub Particle);
+
+/// A `Particle.motion`: what a list of particles has in common.
+#[derive(Clone)]
+pub struct FunctorLangParticleMotion(pub ParticleMotion);
 
 /// A [`TerrainDescription`] as an opaque, immutable Functor Lang value.
 pub struct FunctorLangTerrain(pub TerrainDescription);
@@ -1804,6 +1813,30 @@ impl HostData for FunctorLangInstance {
     }
 }
 
+impl HostData for FunctorLangParticle {
+    fn type_name(&self) -> &'static str {
+        "Particle"
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn is_reload_safe_snapshot(&self) -> bool {
+        true
+    }
+}
+
+impl HostData for FunctorLangParticleMotion {
+    fn type_name(&self) -> &'static str {
+        "Particle.motion"
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn is_reload_safe_snapshot(&self) -> bool {
+        true
+    }
+}
+
 impl HostData for FunctorLangTerrain {
     fn type_name(&self) -> &'static str {
         "Terrain"
@@ -1931,6 +1964,7 @@ pub(crate) fn registry() -> &'static crate::host_registry::Registry {
         model::register(&mut reg);
         register_scene(&mut reg);
         register_instance(&mut reg);
+        register_particle(&mut reg);
         sprite::register(&mut reg);
         register_camera(&mut reg);
         register_light(&mut reg);
@@ -2154,6 +2188,8 @@ crate::host_returnable!(
     FunctorLangTerrainLayer,
     FunctorLangScene,
     FunctorLangInstance,
+    FunctorLangParticle,
+    FunctorLangParticleMotion,
     FunctorLangCamera,
     FunctorLangFrame,
     FunctorLangLight,
@@ -2729,6 +2765,90 @@ fn register_instance(reg: &mut crate::host_registry::Registry) {
     );
 }
 
+/// `Particle.*` (particle.funi): each particle as it is born, and the motion
+/// a list of them shares.
+fn register_particle(reg: &mut crate::host_registry::Registry) {
+    fn at_least_zero(value: f64, what: &str) -> Result<f32, String> {
+        (value >= 0.0)
+            .then_some(value as f32)
+            .ok_or_else(|| format!("{what} must be 0 or more"))
+    }
+    reg.fn5(
+        "Particle.thrown",
+        "Particle.thrown(velocity, spin, born, life, instance)",
+        |velocity: FunctorLangVec3,
+         spin: FunctorLangAngle,
+         born: f64,
+         life: f64,
+         instance: FunctorLangInstance| {
+            let (x, y, z) = velocity.0;
+            let spin: cgmath::Rad<f32> = spin.0.into();
+            Ok(FunctorLangParticle(Particle::from(ParticleBirth {
+                start: instance.0,
+                velocity: [x, y, z],
+                spin: spin.0,
+                born,
+                life: at_least_zero(life, "Particle.thrown life")?,
+                floor: None,
+            })))
+        },
+    );
+    reg.fn2(
+        "Particle.landsAt",
+        "Particle.landsAt(height, particle)",
+        |height: f64, particle: FunctorLangParticle| {
+            FunctorLangParticle(Particle::from(ParticleBirth {
+                floor: Some(height as f32),
+                ..(*particle.0).clone()
+            }))
+        },
+    );
+    reg.fn0("Particle.motion", "Particle.motion()", || {
+        FunctorLangParticleMotion(ParticleMotion::default())
+    });
+    macro_rules! amounts {
+        ($($name:literal, $field:ident;)+) => {$(
+            reg.fn2(
+                $name,
+                concat!($name, "(amount, motion)"),
+                |amount: f64, motion: FunctorLangParticleMotion| {
+                    let $field = at_least_zero(amount, $name)?;
+                    Ok(FunctorLangParticleMotion(ParticleMotion { $field, ..motion.0 }))
+                },
+            );
+        )+};
+    }
+    amounts!(
+        "Particle.gravity", gravity;
+        "Particle.drag", drag;
+        "Particle.grow", grow;
+        "Particle.shrink", shrink;
+        "Particle.appear", appear;
+        "Particle.bounce", bounce;
+    );
+    reg.fn2(
+        "Particle.rise",
+        "Particle.rise(speed, motion)",
+        |speed: f64, motion: FunctorLangParticleMotion| {
+            FunctorLangParticleMotion(ParticleMotion {
+                rise: speed as f32,
+                ..motion.0
+            })
+        },
+    );
+    reg.fn3(
+        "Particle.fade",
+        "Particle.fade(color, power, motion)",
+        |color: FunctorLangColor, power: f64, motion: FunctorLangParticleMotion| {
+            let (r, g, b) = color.0;
+            Ok(FunctorLangParticleMotion(ParticleMotion {
+                fade: Some(([r, g, b], at_least_zero(power, "Particle.fade power")?)),
+                ..motion.0
+            }))
+        },
+    );
+}
+
 fn register_scene(reg: &mut crate::host_registry::Registry) {
     // Primitive geometry: constructors take no arguments — the registry
     // rejects any with the usage error, so a guessed `Scene.cube(size)`
@@ -3156,6 +3276,30 @@ instanced node instead: scene |> Scene.instancedPaint(instances, paints) |> Scen
             }
             let paints = paints_of(&paints.0, instances.0.len())?;
             Ok(FunctorLangScene(Scene3D::instanced_painted(scene.0, instances.0, paints)))
+        },
+    );
+    // `Scene.instanced`, with each copy placed by the clock from how it was born.
+    reg.fn4(
+        "Scene.particles",
+        "Scene.particles(clock, motion, particles, scene)",
+        |clock: f64,
+         motion: FunctorLangParticleMotion,
+         particles: ParticleListArg,
+         scene: FunctorLangScene| {
+            if scene.0.has_opacity() {
+                return Err(
+                    "Scene.particles: the template contains Scene.opacity — wrap the whole \
+node instead: scene |> Scene.particles(clock, motion, particles) |> Scene.opacity(alpha)"
+                        .to_string(),
+                );
+            }
+            if motion.0.drag > 0.0 && particles.0.iter().any(|p| p.floor.is_some()) {
+                return Err("Scene.particles: Particle.landsAt needs a motion without \
+Particle.drag"
+                    .to_string());
+            }
+            let copies = particles_at(clock, &motion.0, &particles.0);
+            Ok(FunctorLangScene(Scene3D::instanced(scene.0, copies)))
         },
     );
     // A memoized pure builder (see `scene_memo`).
@@ -5939,6 +6083,8 @@ handle_arg!(
     FunctorLangTerrainLayer => "a Terrain.layer",
     FunctorLangScene => "a Scene",
     FunctorLangInstance => "an Instance",
+    FunctorLangParticle => "a Particle",
+    FunctorLangParticleMotion => "a Particle.motion",
     FunctorLangLight => "a Light",
     FunctorLangCamera => "a Camera3D",
     FunctorLangFrame => "a Frame",
@@ -6085,79 +6231,108 @@ struct InstanceListArg(InstanceList);
 /// Dead lists are pruned on every miss, so live entries are what the game
 /// holds — the cap only bounds lists kept alive elsewhere (e.g. in
 /// time-travel history) and keeps an eviction scan cheap.
-const INSTANCE_LIST_MEMO_CAP: usize = 256;
+const LIST_MEMO_CAP: usize = 256;
 
-struct InstanceListMemoEntry {
+struct ListMemoEntry<T> {
     // Weak, so the memo never keeps a list alive — yet it keeps the `Rc`'s
     // allocation (and so its address) from being reused while the entry
     // lives, which is what makes the pointer key sound. Values are
     // immutable, and `Rc::get_mut`/`make_mut` refuse while a weak exists.
     list: std::rc::Weak<Vec<Value>>,
-    converted: InstanceList,
+    converted: T,
     last_used: u64,
 }
 
-#[derive(Default)]
-struct InstanceListMemo {
-    entries: std::collections::HashMap<usize, InstanceListMemoEntry>,
+/// Lists converted to `T`, by the list's identity.
+struct ListMemo<T> {
+    entries: std::collections::HashMap<usize, ListMemoEntry<T>>,
     clock: u64,
+}
+
+impl<T> Default for ListMemo<T> {
+    fn default() -> Self {
+        ListMemo {
+            entries: Default::default(),
+            clock: 0,
+        }
+    }
+}
+
+impl<T: Clone> ListMemo<T> {
+    fn get_or_convert(
+        &mut self,
+        items: &Rc<Vec<Value>>,
+        convert: impl FnOnce() -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
+        let key = Rc::as_ptr(items) as usize;
+        self.clock += 1;
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.last_used = self.clock;
+            return Ok(entry.converted.clone());
+        }
+        let converted = convert()?;
+        // Dead lists can never be looked up again — drop them first, then
+        // the least recently used if still full.
+        self.entries.retain(|_, entry| entry.list.strong_count() > 0);
+        if self.entries.len() >= LIST_MEMO_CAP {
+            if let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| *key)
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        self.entries.insert(
+            key,
+            ListMemoEntry {
+                list: Rc::downgrade(items),
+                converted: converted.clone(),
+                last_used: self.clock,
+            },
+        );
+        Ok(converted)
+    }
 }
 
 thread_local! {
     /// Pure memoization (same list → same content), so it cannot affect
     /// determinism, replay, or hot reload — only skip repeated conversions.
-    static INSTANCE_LISTS: std::cell::RefCell<InstanceListMemo> =
-        std::cell::RefCell::new(InstanceListMemo::default());
+    static INSTANCE_LISTS: std::cell::RefCell<ListMemo<InstanceList>> = Default::default();
+    /// `Scene.particles`' lists: the same rules.
+    static PARTICLE_LISTS: std::cell::RefCell<ListMemo<Rc<[Particle]>>> = Default::default();
 }
 
 impl crate::host_registry::FromArg for InstanceListArg {
     fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
+        let convert =
+            || Vec::<FunctorLangInstance>::from_arg(value, path, span).map(instances_into_list);
+        // Not a list: the generic conversion owns the error text.
         let Value::List(items) = value else {
-            // Not a list: the generic conversion owns the error text.
-            return Vec::<FunctorLangInstance>::from_arg(value, path, span)
-                .map(|instances| InstanceListArg(instances_into_list(instances)));
+            return convert().map(InstanceListArg);
         };
-        let key = Rc::as_ptr(items) as usize;
-        let hit = INSTANCE_LISTS.with(|memo| {
-            let mut memo = memo.borrow_mut();
-            memo.clock += 1;
-            let clock = memo.clock;
-            memo.entries.get_mut(&key).map(|entry| {
-                entry.last_used = clock;
-                entry.converted.clone()
-            })
-        });
-        if let Some(converted) = hit {
-            return Ok(InstanceListArg(converted));
-        }
-        let converted =
-            instances_into_list(Vec::<FunctorLangInstance>::from_arg(value, path, span)?);
-        INSTANCE_LISTS.with(|memo| {
-            let mut memo = memo.borrow_mut();
-            // Dead lists can never be looked up again — drop them first, then
-            // the least recently used if still full.
-            memo.entries.retain(|_, entry| entry.list.strong_count() > 0);
-            if memo.entries.len() >= INSTANCE_LIST_MEMO_CAP {
-                if let Some(oldest) = memo
-                    .entries
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.last_used)
-                    .map(|(key, _)| *key)
-                {
-                    memo.entries.remove(&oldest);
-                }
-            }
-            let last_used = memo.clock;
-            memo.entries.insert(
-                key,
-                InstanceListMemoEntry {
-                    list: Rc::downgrade(items),
-                    converted: converted.clone(),
-                    last_used,
-                },
-            );
-        });
-        Ok(InstanceListArg(converted))
+        INSTANCE_LISTS
+            .with(|memo| memo.borrow_mut().get_or_convert(items, convert))
+            .map(InstanceListArg)
+    }
+}
+
+/// `Scene.particles`' list, converted once per Functor Lang list.
+struct ParticleListArg(Rc<[Particle]>);
+
+impl crate::host_registry::FromArg for ParticleListArg {
+    fn from_arg(value: &Value, path: &str, span: Span) -> Result<Self, RunError> {
+        let convert = || {
+            Vec::<FunctorLangParticle>::from_arg(value, path, span)
+                .map(|particles| particles.into_iter().map(|p| p.0).collect::<Rc<[_]>>())
+        };
+        let Value::List(items) = value else {
+            return convert().map(ParticleListArg);
+        };
+        PARTICLE_LISTS
+            .with(|memo| memo.borrow_mut().get_or_convert(items, convert))
+            .map(ParticleListArg)
     }
 }
 
@@ -11726,6 +11901,43 @@ Vec3.make(x, y, z)"
         assert!((instance.rotation[3] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
         assert_eq!(instance.rotation[0], 0.0);
         assert_eq!(instance.rotation[2], 0.0);
+    }
+
+    /// Born by the builders, placed by the clock: one flying and one landed are
+    /// instances, one not yet born is not; what makes no sense is refused.
+    #[test]
+    fn particles_are_instances_where_the_clock_puts_them() {
+        let source = |clock: &str, motion: &str| {
+            format!(
+                "let chip = (born) => Instance.at(Vec3.make(0.0, 1.0, 0.0)) |> Instance.scale(0.2) \
+                   |> Particle.thrown(Vec3.make(1.0, 0.0, 0.0), Angle.degrees(90.0), born, 5.0) |> Particle.landsAt(0.0) \
+                 let chips = [chip(0.0), chip(3.9), chip(9.0)] \
+                 let main = () => Scene.cube() |> Scene.lit(Color.rgb(1.0, 1.0, 1.0)) \
+                   |> Scene.particles({clock}, {motion}, chips)"
+            )
+        };
+        let motion = "Particle.motion() |> Particle.gravity(10.0) |> Particle.bounce(0.0)";
+        let value = eval(&source("4.0", motion));
+        let scene = scene_of(&value).expect("a Scene");
+        let SceneObject::Instanced { instances, .. } = &scene.obj else {
+            panic!("expected Instanced, got {:?}", scene.obj);
+        };
+        assert_eq!(instances.len(), 2);
+        assert!((instances[0].position[1] - 0.1).abs() < 0.05, "{instances:?}");
+        assert!((instances[1].position[1] - 0.95).abs() < 1e-4, "{instances:?}");
+        assert!((instances[1].position[0] - 0.1).abs() < 1e-4, "{instances:?}");
+
+        for (motion, expected) in [
+            ("Particle.motion() |> Particle.drag(1.0)", "without Particle.drag"),
+            ("Particle.motion() |> Particle.gravity(-1.0)", "Particle.gravity must be 0 or more"),
+        ] {
+            let source = source("4.0", motion);
+            let module = functor_lang::lower(functor_lang::parse(&source).unwrap()).unwrap();
+            let failure = functor_lang::run_with_host(&module, Tracing::Off, &mut FunctorHost)
+                .err()
+                .expect("refused");
+            assert!(failure.error.message.contains(expected), "{}", failure.error.message);
+        }
     }
 
     /// `Instance.raycast` answers the nearest box's index and face, or None.

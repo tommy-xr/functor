@@ -50,6 +50,7 @@ pub(crate) mod residency;
 mod instance_raycast;
 mod material_description;
 mod merge;
+mod particles;
 mod model_description;
 mod terrain_materials;
 mod texture_description;
@@ -61,6 +62,7 @@ pub use cull::{Aabb, MeshBounds};
 pub use instance_raycast::{raycast_instances, BoxHit};
 pub use instancing::{InstanceData, InstanceList, PaintData, PaintList};
 pub use material_description::*;
+pub use particles::{particles_at, Particle, ParticleBirth, ParticleMotion};
 pub use merge::{merge, rig, RigJoint};
 
 use instanced_renderer::InstancedRenderer;

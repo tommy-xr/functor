@@ -1,0 +1,20 @@
+[
+  {
+    "name": "particles-flight",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "particles.script",
+    "captureAtFrame": 150
+  },
+  {
+    "name": "particles-rest",
+    "debugRender": null,
+    "targets": [
+      "native"
+    ],
+    "inputScript": "particles.script",
+    "captureAtFrame": 420
+  }
+]

@@ -56,6 +56,7 @@ const CATEGORIES: &[(ApiGroup, &str, &[&str])] = &[
         &[
             "Scene",
             "Instance",
+            "Particle",
             "Frame",
             "Camera3D",
             "Camera2D",

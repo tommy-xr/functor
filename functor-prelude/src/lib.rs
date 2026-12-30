@@ -116,6 +116,7 @@ pub fn modules() -> Vec<(String, String)> {
     vec![
         module("Scene", include_str!("../prelude/scene.funi")),
         module("Instance", include_str!("../prelude/instance.funi")),
+        module("Particle", include_str!("../prelude/particle.funi")),
         module("Terrain", include_str!("../prelude/terrain.funi")),
         module("Solid", include_str!("../prelude/solid.funi")),
         module("Sketch", include_str!("../prelude/sketch.funi")),

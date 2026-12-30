@@ -1451,6 +1451,24 @@ only `paints`: the transforms convert and upload once and each frame uploads
 bytes held unchanged (the same `Bytes` value) convert and upload once too.
 Per-copy opacity is not a paint: wrap the node in `Scene.opacity`.
 
+**Chips, sparks, smoke and dust go in `Scene.particles`, not a list stepped in
+`tick`.** Describe each once, as it is born, and hand over only the clock:
+
+```functor
+let chips = Particle.motion() |> Particle.gravity(9.8) |> Particle.bounce(0.3)
+// per hit: at |> Instance.at |> Instance.scale(0.04)
+//   |> Particle.thrown(velocity, 540deg, model.clock, 6.0) |> Particle.landsAt(0.0)
+Scene.cube() |> Scene.lit(grey) |> Scene.particles(model.clock, chips, model.chips)
+```
+
+The engine works out each flight, bounce, growth and fade, so a frame is one
+call however many there are, and slow motion or a rewound clock just works. It is
+`Scene.instanced` underneath: same templates, shadows and tints. Keep the list
+the same value between births (it is read once per value) and cap it by dropping
+the oldest; one past its life isn't drawn. `Particle.landsAt` can't be used with
+`Particle.drag`, and floors are flat: for a pile that collides, use physics
+bodies. See `examples/particles`.
+
 **Pick instanced boxes with `Instance.raycast(ray, instances)`, not physics.**
 It returns `Option.t<{ index, point, normal, distance }>` for the nearest box
 the ray meets — each instance's unit cube under its scale, rotation and
