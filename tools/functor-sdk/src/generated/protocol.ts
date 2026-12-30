@@ -1209,6 +1209,8 @@ last_error?: string, };
  */
 export type SkinnedWork = { draws: number, pose_evals: number, };
 
+export type SliderState = { value: number, min: number, max: number, };
+
 /**
  * A frame over the spike threshold, with its neighbours.
  */
@@ -1427,6 +1429,52 @@ invocations: Page<TraceInvocationSummary>, };
  * scripted/injected pose can name only the part it cares about.
  */
 export type TrackingPose = { position: [number, number, number], orientation: [number, number, number, number], };
+
+/**
+ * One control. `event` and `slot` are the `type` and `slot` of the `POST
+ * /input` that uses it.
+ */
+export type UiControl = { 
+/**
+ * `ui_event`, or `webview_event` for one in the `webview`, whose slots are
+ * its own.
+ */
+event: string, slot: number, 
+/**
+ * `button`, `slider` or `text_input`: it takes `Clicked`, `SliderChanged`
+ * or `TextChanged`. In a `webview`, whatever has `Attr.onClick` is a
+ * `button`, and `Attr.onInput` a `text_input`.
+ */
+kind: string, 
+/**
+ * A button's text. In a `webview`, the element's `aria-label`, text,
+ * `title` or `placeholder`, whichever comes first. At most 200 characters,
+ * then `…`; so is `text`.
+ */
+label?: string, 
+/**
+ * `false` under `Ui.disabled`, which refuses its event. In a `webview`, for
+ * an element with the `disabled` attribute, though an injected event still
+ * arrives.
+ */
+enabled: boolean, 
+/**
+ * What a `text_input` holds.
+ */
+text?: string, 
+/**
+ * Where a `slider` stands.
+ */
+slider?: SliderState, };
+
+/**
+ * `GET /ui`.
+ */
+export type UiControls = { 
+/**
+ * In the order the trees hold them, `ui` before `webview`.
+ */
+controls: Page<UiControl>, };
 
 /**
  * What happened to the widget. `Clicked` pairs with a verbatim-msg handler

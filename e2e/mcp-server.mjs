@@ -51,6 +51,7 @@ const EXPECTED_TOOLS = [
   "get_state",
   "get_scene",
   "get_trace",
+  "get_ui",
   "capture_frame",
   "send_input",
   "pause",

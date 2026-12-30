@@ -17,6 +17,8 @@ import type {
   TouchSnapshot,
   TraceSummary,
   TraceSummaryOptions,
+  UiControls,
+  UiOptions,
   XrInputSample,
   XrInputSnapshot,
 } from "./types.js";
@@ -59,6 +61,13 @@ export class FunctorClient {
    * `limit` (default 100) drawn nodes, or those of `kinds`. */
   sceneSummary({ kinds, limit }: SceneSummaryOptions = {}): Promise<SceneSummary> {
     return this.summary("/scene/summary", { kind: kinds, limit });
+  }
+
+  /** The controls the game shows in its `ui` and `webview`: the first `limit`
+   * (default 100), or those of `kinds`. Use one with
+   * `input({ type: event, slot, kind: "Clicked" })`. */
+  ui({ kinds, limit }: UiOptions = {}): Promise<UiControls> {
+    return this.summary("/ui", { kind: kinds, limit });
   }
 
   /** The paused frame's entry-point calls, bounded to `limit` (default 100)

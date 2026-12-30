@@ -1306,6 +1306,23 @@ pub struct SceneSummaryOptions {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct UiArgs {
+    /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
+    pub session: String,
+    #[serde(flatten)]
+    pub options: UiOptions,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct UiOptions {
+    /// Only controls of these kinds: `button`, `slider`, `text_input`.
+    #[serde(alias = "kind")]
+    pub kinds: Option<Vec<String>>,
+    /// At most this many controls, 1 to 1000 (default 100).
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct TraceArgs {
     /// Session id from `launch_game` / `connect_game` (see `list_sessions`).
     pub session: String,
@@ -2196,6 +2213,18 @@ MCP server before reconnecting or reusing that runtime URL.",
             Some(path) => self.proxy_get(&args.session, &path).await,
             None => self.proxy_get(&args.session, "/scene").await,
         }
+    }
+
+    /// The controls the game shows, in its `ui` and its `webview`: `{controls:
+    /// {total, truncated, items: [{event, slot, kind, label?, enabled, text?,
+    /// slider?}]}}`. Works headlessly. To use one, pass its `event` as `type`,
+    /// and its `slot`, to `send_input`.
+    #[tool]
+    async fn get_ui(
+        &self,
+        Parameters(args): Parameters<UiArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.proxy_get(&args.session, &args.options.path()).await
     }
 
     /// The paused inspector trace: the last real frame's entry-point
@@ -4140,11 +4169,13 @@ state/step polling may"
                     value,
                 })
             }
-            "sceneSummary" | "traceSummary" => {
+            "sceneSummary" | "traceSummary" | "ui" => {
                 require_arity_range(method, args, 0, 1)?;
                 let options = args.first();
                 let path = if method == "sceneSummary" {
                     sdk_options::<SceneSummaryOptions>(method, &["kinds", "limit"], options)?.path(true)
+                } else if method == "ui" {
+                    Some(sdk_options::<UiOptions>(method, &["kinds", "limit"], options)?.path())
                 } else {
                     sdk_options::<TraceSummaryOptions>(method, &["entries", "fields", "limit"], options)?.path(true)
                 };
@@ -5377,6 +5408,12 @@ async fn blocking<T: Send + 'static>(
 impl SceneSummaryOptions {
     fn path(&self, summary: bool) -> Option<String> {
         summary_path("/scene/summary", summary, &[("kind", &self.kinds)], self.limit)
+    }
+}
+
+impl UiOptions {
+    fn path(&self) -> String {
+        summary_path("/ui", true, &[("kind", &self.kinds)], self.limit).unwrap_or_default()
     }
 }
 
@@ -8318,6 +8355,8 @@ mod tests {
         assert_eq!(scene.options.path(scene.summary).as_deref(), Some("/scene/summary?kind=cube"));
         let trace: super::TraceArgs = serde_json::from_value(serde_json::json!({ "session": "s", "entry": ["tick"] })).unwrap();
         assert_eq!(trace.options.path(trace.summary).as_deref(), Some("/trace/summary?entry=tick"));
+        let ui = super::UiOptions { kinds: Some(vec!["button".into()]), limit: Some(3) };
+        assert_eq!((ui.path(), super::UiOptions::default().path()), ("/ui?kind=button&limit=3".into(), "/ui".into()));
         let typo = serde_json::json!({ "kind": ["cube"] });
         let error = sdk_options::<SceneSummaryOptions>("sceneSummary", &["kinds", "limit"], Some(&typo)).err().unwrap();
         assert!(error.contains("no option `kind`: it takes kinds, limit"), "{error}");

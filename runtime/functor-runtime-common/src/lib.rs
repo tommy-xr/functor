@@ -149,6 +149,7 @@ pub mod texture;
 pub mod timetravel;
 pub mod trajectory;
 pub mod ui;
+pub mod ui_controls;
 pub mod viewer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod visitor;

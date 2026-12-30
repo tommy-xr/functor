@@ -233,11 +233,13 @@ test("summaries ask for the projection given", async () => {
   assert.equal((await client.sceneSummary()).nodes.total, 0);
   await client.sceneSummary({ kinds: ["cube", "model"], limit: 5 });
   await client.traceSummary({ entries: ["a&b"], fields: [] });
+  await client.ui({ kinds: ["button"] });
   await client.scene();
   assert.deepEqual(paths, [
     "/scene/summary",
     "/scene/summary?kind=cube,model&limit=5",
     "/trace/summary?entry=a%26b",
+    "/ui?kind=button",
     "/scene",
   ]);
 });

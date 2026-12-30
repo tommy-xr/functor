@@ -347,7 +347,9 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// 71 adds `GET /scene/summary` ([`crate::scene_summary`]) and `GET
 /// /trace/summary` ([`crate::inspector::TraceSummary`]): bounded, projected
 /// reads ([`crate::bounded_read`]).
-pub const DEBUG_PROTOCOL_VERSION: u32 = 71;
+///
+/// 72 adds `GET /ui` ([`crate::ui_controls`]).
+pub const DEBUG_PROTOCOL_VERSION: u32 = 72;
 
 /// The well-known localhost port `functor develop` serves this protocol on
 /// when no explicit `--debug-port` is given, so an agent can attach to a
@@ -442,6 +444,11 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
         method: "GET",
         path: "/trace",
         description: "paused-inspector trace: last real frame's entry-point invocations (bindings + result) replayed while paused; {paused:false, invocations:[]} while playing",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/ui",
+        description: "the controls the game shows, bounded: {event, slot, kind, label?, enabled, text?, slider?}, where event and slot are the POST /input that uses one; ?limit=, ?kind=button,slider,text_input",
     },
     DebugRoute {
         method: "GET",
@@ -2043,6 +2050,8 @@ pub enum DebugRequest {
     /// `GET /mirror`; `None` before the first frame.
     Mirror(Sender<Option<MirrorSnapshot>>),
     Trace(Sender<String>),
+    /// `GET /ui`: the last drawn `ui` and `webview`.
+    Ui(Sender<(crate::ui::View, Option<crate::webview::HtmlNode>)>),
     /// `GET /frames`: the newest `last` frames (all when `None`).
     Frames(Option<usize>, Sender<crate::frame_telemetry::FramesReport>),
     Spikes(Sender<crate::frame_telemetry::SpikesReport>),
@@ -2129,6 +2138,7 @@ impl DebugRequest {
             DebugRequest::State(false, _) => "GET /state?model=0",
             DebugRequest::Scene(..) => "GET /scene",
             DebugRequest::Mirror(..) => "GET /mirror or /scene/summary",
+            DebugRequest::Ui(..) => "GET /ui",
             DebugRequest::Trace(..) => "GET /trace or /trace/summary",
             DebugRequest::Frames(..) => "GET /frames",
             DebugRequest::Spikes(..) => "GET /spikes",
@@ -2966,6 +2976,7 @@ mod tests {
             "GET /mirror",
             "GET /trace",
             "GET /trace/summary",
+            "GET /ui",
             "GET /project",
             "POST /input",
             "POST /time",

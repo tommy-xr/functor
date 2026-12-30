@@ -12,6 +12,7 @@ use crate::frame_telemetry::{FramesReport, SpikesReport};
 use crate::function_profile::{FunctionProfile, ProfileCommand};
 use crate::inspector::TraceSummary;
 use crate::scene_summary::SceneSummary;
+use crate::ui_controls::UiControls;
 use crate::Camera;
 
 const OUT: &str = concat!(
@@ -73,6 +74,7 @@ fn render() -> String {
     decls.visit::<VisitorCommand>();
     decls.visit::<SceneSummary>();
     decls.visit::<TraceSummary>();
+    decls.visit::<UiControls>();
     let body: Vec<String> = decls.out.into_values().collect();
     format!("{HEADER}\n{}\n", body.join("\n\n"))
 }

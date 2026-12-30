@@ -18,7 +18,7 @@ use crate::debug_protocol::{
 };
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
-use crate::{inspector, scene_summary};
+use crate::{inspector, scene_summary, ui_controls};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -339,6 +339,21 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
                 Ok(Err(error)) => respond_text(&mut stream, cors_origin, 500, "Internal Server Error", &error),
                 summary => respond_report(&mut stream, cors_origin, summary.map(Result::ok)),
             }
+        }
+        ("GET", "/ui") => {
+            let query = match ui_controls::UiQuery::parse(query) {
+                Ok(query) => query,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
+                }
+            };
+            let (resp_tx, resp_rx) = mpsc::channel();
+            if tx.send(DebugRequest::Ui(resp_tx)).is_err() {
+                return runtime_gone(&mut stream, cors_origin);
+            }
+            let controls = recv(resp_rx).map(|(ui, webview)| ui_controls::list(&ui, webview.as_ref(), query));
+            respond_report(&mut stream, cors_origin, controls);
         }
         ("GET", "/scene") | ("GET", "/trace") => {
             let (resp_tx, resp_rx) = mpsc::channel();
@@ -2224,9 +2239,14 @@ Content-Length: {}\r\n\r\n{body}",
             DebugRequest::Trace(response) => response
                 .send(r#"{"paused":true,"frame":1,"tts":0.5,"invocations":[{"entry":"draw"}],"coverage":{}}"#.into())
                 .unwrap(),
+            DebugRequest::Ui(response) => {
+                response.send((crate::ui::View::Button { slot: 4, label: "Go".into() }, None)).unwrap();
+            }
             _ => panic!("unexpected request"),
         };
         for (path, expected) in [
+            ("/ui?kind=button", r#"[{"event":"ui_event","slot":4,"kind":"button","label":"Go","enabled":true}]"#),
+            ("/ui?kinds=button", "unknown key `kinds`"),
             ("/scene/summary?limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
             ("/scene/summary?limit=0", "HTTP/1.1 400"),
             ("/scene/summary?depth=2", "unknown key `depth`"),

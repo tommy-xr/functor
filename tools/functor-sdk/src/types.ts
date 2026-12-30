@@ -180,6 +180,13 @@ export interface SceneSummaryOptions {
   limit?: number;
 }
 
+/** {@link FunctorClient.ui}'s options. */
+export interface UiOptions {
+  kinds?: readonly ("button" | "slider" | "text_input")[];
+  /** 1 to 1000. */
+  limit?: number;
+}
+
 /** {@link FunctorClient.traceSummary}'s options. */
 export interface TraceSummaryOptions {
   /** Only calls of these entry points (`"tick"`, `"update"`, …). */
