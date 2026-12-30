@@ -8,6 +8,9 @@
 //!   nodes opt out; skinned shadow-pass draws drop;
 //! - with shadows off, wrapping changes no pixel.
 //!
+//! And `Scene.daylight`: at 0 a subtree looks as it would under the frame's
+//! point light alone, for every lit draw path, and its neighbours don't change.
+//!
 //! Self-skipping like `stereo_shadow` (needs a GL display; GLFW on the main
 //! thread, so `harness = false`). `CAST_SHADOWS_PNG=<dir>` saves the main
 //! scene from an oblique camera, opted out and casting:
@@ -135,6 +138,85 @@ fn main() {
     ]));
     assert!(plain == wrapped, "castShadows changed the forward pass");
     println!("test forward_pass_unchanged ... ok");
+
+    daylight_tests(&mut harness, model);
+}
+
+/// Each node draws over `A_TOP`. Under an ambient light, a sun and a point
+/// light, `daylight(0)` must match the same node under the point light alone.
+fn daylight_tests(harness: &mut Harness, arm: impl Fn() -> Scene3D) {
+    let point = Light::point(1.0, 4.0, -5.0, 0.2, 1.0, 0.2, 0.6, 20.0);
+    let all = vec![
+        Light::ambient(0.2, 0.2, 0.2),
+        Light::directional(1.0, -2.0, 1.0, 1.0, 0.5, 0.5, 0.5),
+        point.clone(),
+    ];
+    let render = |harness: &mut Harness, node: Scene3D, lights: &[Light]| {
+        let mut frame = frame(vec![floor(), node, cube_b()]);
+        frame.lights = lights.to_vec();
+        harness.render(&frame)
+    };
+    let mut slab = arm();
+    if let SceneObject::Model(ModelDescription { handle: ModelHandle::Data(data), .. }) = &mut slab.obj {
+        let mut source = data.source().clone();
+        source.skeleton.clear();
+        source.joints.clear();
+        source.weights.clear();
+        *data = Arc::new(ModelData::new(source).expect("valid static model"));
+    }
+    // The upright quads, laid flat over the probe.
+    let laid = |quad: Scene3D| Scene3D {
+        obj: SceneObject::Group(vec![quad]),
+        xform: Matrix4::from_translation(vec3(0.3, 1.0, -1.0)) * Matrix4::from_angle_x(cgmath::Deg(-90.0)),
+    };
+    let one = |at| vec![InstanceData::at(at)];
+    let pair = Scene3D { obj: SceneObject::Group(vec![cube_a(), cube_a()]), xform: Matrix4::from_scale(1.0) };
+    let see_through = Scene3D { obj: SceneObject::Opacity(0.5, vec![cube_a()]), xform: Matrix4::from_scale(1.0) };
+    for (name, node) in [
+        ("primitive", cube_a()),
+        ("skinned model", laid(arm())),
+        ("static model", laid(slab)),
+        ("instanced primitive", Scene3D::instanced(lit(Scene3D::cube()), one([0.0, 0.5, -2.0]))),
+        ("instanced model", laid(Scene3D::instanced(arm(), one([0.0; 3])))),
+        ("expanded template", Scene3D::instanced(pair, one([0.0; 3]))),
+        ("translucent", see_through.clone()),
+        ("memoised", Scene3D { obj: SceneObject::Shared(Arc::new(cube_a().obj)), xform: cube_a().xform }),
+    ] {
+        let plain = render(harness, node.clone(), &all);
+        let lamp_only = render(harness, node.clone(), std::slice::from_ref(&point));
+        let dark = render(harness, daylight(0.0, node.clone()), &all);
+        // The translucent node also shows the floor, which keeps its daylight.
+        if name != "translucent" {
+            assert_eq!(pixel(&dark, A_TOP), pixel(&lamp_only, A_TOP), "{name}: not the point light alone");
+        }
+        let half = luma(&render(harness, daylight(0.5, node.clone()), &all), A_TOP);
+        let (dim, bright) = (luma(&dark, A_TOP), luma(&plain, A_TOP));
+        assert!(dim + 5.0 < half && half + 5.0 < bright, "{name}: {dim} {half} {bright}");
+        for at in [OPEN, B_TOP] {
+            assert_eq!(pixel(&dark, at), pixel(&plain, at), "{name}: a neighbour changed");
+        }
+        // Nearest wins, and 1 is no change.
+        let restored = render(harness, daylight(0.0, daylight(1.0, node)), &all);
+        assert!(restored == plain, "{name}: daylight(1) inside daylight(0) isn't plain");
+    }
+    // Inside a template, and inside a translucent subtree.
+    let within = Scene3D::instanced(daylight(0.0, lit(Scene3D::cube())), one([0.0, 0.5, -2.0]));
+    let inside = Scene3D { obj: SceneObject::Opacity(0.5, vec![daylight(0.0, cube_a())]), xform: Matrix4::from_scale(1.0) };
+    for (name, node, same_as) in [
+        ("inside a template", within, daylight(0.0, cube_a())),
+        ("inside a translucent subtree", inside, daylight(0.0, see_through)),
+    ] {
+        let (a, b) = (render(harness, node, &all), render(harness, same_as, &all));
+        assert_eq!(pixel(&a, A_TOP), pixel(&b, A_TOP), "{name}");
+    }
+    println!("test daylight ... ok");
+}
+
+fn daylight(amount: f32, scene: Scene3D) -> Scene3D {
+    Scene3D {
+        obj: SceneObject::Daylight(amount, vec![scene]),
+        xform: Matrix4::from_scale(1.0),
+    }
 }
 
 // World probes: open floor, the floor where A's / B's shadow falls (clear of
@@ -261,6 +343,12 @@ fn frame(items: Vec<Scene3D>) -> Frame {
 
 /// Mean RGB of the read-back pixel `world` projects to.
 fn luma(pixels: &[u8], world: [f32; 3]) -> f32 {
+    let [r, g, b] = pixel(pixels, world);
+    (r as f32 + g as f32 + b as f32) / 3.0
+}
+
+/// The read-back pixel `world` projects to.
+fn pixel(pixels: &[u8], world: [f32; 3]) -> [u8; 3] {
     let camera = camera();
     let clip = camera.projection_matrix(1.0)
         * camera.view_matrix()
@@ -268,7 +356,7 @@ fn luma(pixels: &[u8], world: [f32; 3]) -> f32 {
     let to_pixel = |ndc: f32| ((ndc * 0.5 + 0.5) * SIZE as f32) as u32;
     let (x, y) = (to_pixel(clip.x / clip.w), to_pixel(clip.y / clip.w));
     let i = ((y * SIZE + x) * 4) as usize;
-    (pixels[i] as f32 + pixels[i + 1] as f32 + pixels[i + 2] as f32) / 3.0
+    [pixels[i], pixels[i + 1], pixels[i + 2]]
 }
 
 fn save_png(pixels: &[u8], path: &str) {

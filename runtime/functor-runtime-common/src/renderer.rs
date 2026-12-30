@@ -1258,6 +1258,7 @@ fn forward_pass(
         fog_cull_distance,
         shadow_casters: false,
         shadow_off: std::cell::Cell::new(false),
+        daylight: std::cell::Cell::new(1.0),
         blend_stage,
         blend_inside: std::cell::Cell::new(false),
         reflection_sky,
@@ -1607,6 +1608,7 @@ fn transparent_pass<'a>(
             .map(|description| description.get(&context, scene_context));
         // Text under the deferred node takes the colour and facing around it.
         let outer = scene_context.replace_text_state(draw.text);
+        context.daylight.set(draw.daylight);
         Scene3D::render(
             draw.node,
             &context,

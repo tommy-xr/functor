@@ -1351,6 +1351,10 @@ lights; `s |> Scene.castShadows(false)` keeps a subtree out of the shadow map
 `Scene.castShadows(true, …)` re-enables casting inside a `false` subtree. Use it
 for mid/far crowd members: each shadow caster is a second draw.
 
+**The sun reaches indoors unless told not to** — nothing blocks a frame's ambient
+and directional lights but the shadow map. `s |> Scene.daylight(0.0)` keeps both
+off a subtree (0..1; point and spot lights are unchanged; the nearest call wins).
+
 **Instancing stamps the template** — `scene |> Scene.instanced(instances)` is
 semantically a group of per-instance transformed copies of the template scene,
 so materials come FROM the template (`Scene.cube() |> Scene.lit(c)` instanced

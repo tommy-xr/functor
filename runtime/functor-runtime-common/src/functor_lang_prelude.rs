@@ -3061,6 +3061,23 @@ row 0 has {cols} heights, row {r} has {}",
             }))
         },
     );
+    // Per-subtree ambient and directional light (scene-last). Always a node:
+    // 1 must be able to restore them inside a 0 subtree.
+    reg.fn2(
+        "Scene.daylight",
+        "Scene.daylight(amount, scene)",
+        |amount: f64, scene: FunctorLangScene| {
+            if !(0.0..=1.0).contains(&amount) {
+                return Err(format!(
+                    "Scene.daylight amount must be between 0 and 1, got {amount}"
+                ));
+            }
+            Ok(FunctorLangScene(Scene3D {
+                obj: SceneObject::Daylight(amount as f32, vec![scene.0]),
+                xform: Matrix4::from_scale(1.0),
+            }))
+        },
+    );
     // Keep a subtree's GPU resources resident without drawing it. Shared, so
     // a top-level `resident` set joins each frame's scene as a pointer copy.
     reg.fn1(
@@ -9757,6 +9774,14 @@ world units",
                 "Scene.opacity alpha must be between 0 and 1",
             ),
             (
+                "Scene.cube() |> Scene.daylight(1.5)",
+                "Scene.daylight amount must be between 0 and 1",
+            ),
+            (
+                "Scene.cube() |> Scene.daylight(-0.1)",
+                "Scene.daylight amount must be between 0 and 1",
+            ),
+            (
                 "Scene.cube() |> Scene.opacity(-0.1)",
                 "Scene.opacity alpha must be between 0 and 1",
             ),
@@ -12078,6 +12103,22 @@ let frame = (k) => Scene.group([Scene.memo(\"bench-{n}\", 0.0, world), Scene.cub
             "Scene.equals({off}, Scene.castShadows(true, Scene.cube()))"
         )));
         assert!(!equality(&format!("Scene.equals({off}, Scene.cube())")));
+    }
+
+    /// `Scene.daylight` wraps its subtree in a node carrying the amount, 1
+    /// included, and `Scene.equals` compares it.
+    #[test]
+    fn daylight_wraps_and_compares() {
+        let value =
+            eval("let main = () => Scene.cube() |> Scene.daylight(1.0) |> Scene.daylight(0.25)");
+        let scene = scene_of(&value).expect("a Scene");
+        let SceneObject::Daylight(0.25, outer) = &scene.obj else {
+            panic!("expected Daylight(0.25), got {:?}", scene.obj);
+        };
+        assert!(matches!(&outer[0].obj, SceneObject::Daylight(1.0, _)));
+        let dim = "Scene.daylight(0.25, Scene.cube())";
+        assert!(equality(&format!("Scene.equals({dim}, {dim})")));
+        assert!(!equality(&format!("Scene.equals({dim}, Scene.daylight(0.5, Scene.cube()))")));
     }
 
     /// `Scene.keepResident` wraps its subtree in a `Resident` node, which

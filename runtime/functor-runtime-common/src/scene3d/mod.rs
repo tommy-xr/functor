@@ -3059,6 +3059,10 @@ pub enum SceneObject {
     /// Otherwise a group: it still renders and receives shadows. The nearest
     /// enclosing node wins, so `true` re-enables casting inside a `false`.
     CastShadows(bool, Vec<Scene3D>),
+    /// `Scene.daylight` — how much of the frame's ambient and directional
+    /// light reaches the subtree. Otherwise a group. The nearest enclosing
+    /// node wins.
+    Daylight(f32, Vec<Scene3D>),
     /// `Scene.keepResident` — the subtree draws in no pass, but its GPU
     /// resources (data models and their pixel textures, meshes, instance
     /// buffers) stay resident while the node is in the frame. A `Model.static`
@@ -3120,6 +3124,7 @@ impl PartialEq for SceneObject {
             (Opacity(x, a), Opacity(y, b)) => x == y && a == b,
             (Cells(n, a), Cells(m, b)) => n == m && a == b,
             (CastShadows(x, a), CastShadows(y, b)) => x == y && a == b,
+            (Daylight(x, a), Daylight(y, b)) => x == y && a == b,
             (Resident(a), Resident(b)) => a == b,
             (Facing(a), Facing(b)) => a == b,
             (
@@ -3143,6 +3148,7 @@ impl PartialEq for SceneObject {
             | (Instanced { .. }, _)
             | (Cells(..), _)
             | (CastShadows(..), _)
+            | (Daylight(..), _)
             | (Resident(_), _)
             | (Facing(_), _) => false,
         }
@@ -3258,6 +3264,8 @@ pub struct TransparentDraw<'a> {
     /// The colour and facing its text takes from the nodes above it (a
     /// textured material in between keeps an outer `Scene.color`).
     pub(crate) text: TextState,
+    /// The nearest enclosing `Scene.daylight` amount, 1 outside any.
+    pub(crate) daylight: f32,
 }
 
 /// What a text leaf takes from the nodes above it.
@@ -3619,6 +3627,7 @@ impl Scene3D {
             | SceneObject::Opacity(_, items)
             | SceneObject::Cells(_, items)
             | SceneObject::CastShadows(_, items)
+            | SceneObject::Daylight(_, items)
             | SceneObject::Resident(items)
             | SceneObject::Facing(items) => {
                 items.iter_mut().for_each(|item| item.for_each_model(f))
@@ -3640,6 +3649,7 @@ impl Scene3D {
             SceneObject::Group(items)
             | SceneObject::Cells(_, items)
             | SceneObject::CastShadows(_, items)
+            | SceneObject::Daylight(_, items)
             | SceneObject::Resident(items)
             | SceneObject::Facing(items) => items.iter().any(|i| i.has_blend(mode)),
             SceneObject::Instanced { template, .. } => template.has_blend(mode),
@@ -3663,6 +3673,7 @@ impl Scene3D {
             | SceneObject::Material(_, items)
             | SceneObject::Cells(_, items)
             | SceneObject::CastShadows(_, items)
+            | SceneObject::Daylight(_, items)
             | SceneObject::Facing(items) => items.iter().any(Scene3D::has_opacity),
             // The prelude rejects `Scene.opacity` inside a template, so an
             // instanced node is opaque; an OUTER `Scene.opacity` wrapping it
@@ -3701,6 +3712,7 @@ impl Scene3D {
             | SceneObject::Opacity(_, items)
             | SceneObject::Cells(_, items)
             | SceneObject::CastShadows(_, items)
+            | SceneObject::Daylight(_, items)
             | SceneObject::Facing(items) => {
                 let w = world * self.xform;
                 for item in items {
@@ -3764,7 +3776,7 @@ impl Scene3D {
         material: Option<&'a MaterialDescription>,
         out: &mut Vec<TransparentDraw<'a>>,
     ) {
-        self.collect_transparent_in(world, material, TextState::ROOT, out)
+        self.collect_transparent_in(world, material, TextState::ROOT, 1.0, out)
     }
 
     fn collect_transparent_in<'a>(
@@ -3772,6 +3784,7 @@ impl Scene3D {
         world: &Matrix4<f32>,
         material: Option<&'a MaterialDescription>,
         text: TextState,
+        daylight: f32,
         out: &mut Vec<TransparentDraw<'a>>,
     ) {
         match self.obj.resolved() {
@@ -3783,6 +3796,7 @@ impl Scene3D {
                     material,
                     centroid,
                     text,
+                    daylight,
                 });
             }
             SceneObject::Group(items)
@@ -3790,13 +3804,19 @@ impl Scene3D {
             | SceneObject::CastShadows(_, items) => {
                 let w = world * self.xform;
                 for item in items {
-                    item.collect_transparent_in(&w, material, text, out);
+                    item.collect_transparent_in(&w, material, text, daylight, out);
+                }
+            }
+            SceneObject::Daylight(amount, items) => {
+                let w = world * self.xform;
+                for item in items {
+                    item.collect_transparent_in(&w, material, text, *amount, out);
                 }
             }
             SceneObject::Facing(items) => {
                 let w = world * self.xform;
                 for item in items {
-                    item.collect_transparent_in(&w, material, TextState { facing: true, ..text }, out);
+                    item.collect_transparent_in(&w, material, TextState { facing: true, ..text }, daylight, out);
                 }
             }
             // A `Material` node's own `xform` is ignored by `Scene3D::render`
@@ -3805,7 +3825,7 @@ impl Scene3D {
             SceneObject::Material(next_material, items) => {
                 let color = next_material.constant_color().unwrap_or(text.color);
                 for item in items {
-                    item.collect_transparent_in(world, Some(next_material), TextState { color, ..text }, out);
+                    item.collect_transparent_in(world, Some(next_material), TextState { color, ..text }, daylight, out);
                 }
             }
             SceneObject::Geometry(_)
@@ -4475,6 +4495,24 @@ impl Scene3D {
                 if let Some(outer) = outer {
                     render_context.shadow_off.set(outer);
                 }
+            }
+            // `Scene.daylight`: a group that sets the amount its lit leaves
+            // upload.
+            SceneObject::Daylight(amount, items) => {
+                let world = world_matrix * self.xform;
+                let outer = render_context.daylight.replace(*amount);
+                for item in items {
+                    item.walk(
+                        render_context,
+                        scene_context,
+                        &world,
+                        projection_matrix,
+                        view_matrix,
+                        current_material,
+                        queue,
+                    )
+                }
+                render_context.daylight.set(outer);
             }
             // `Scene.facing`: a group whose text turns to the camera.
             SceneObject::Facing(items) => {

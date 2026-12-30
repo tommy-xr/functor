@@ -202,7 +202,7 @@ impl Material for SkinnedMaterial {
                 let joint_matrices = crate::model::flatten_joint_matrices(skinning_data);
 
                 p.set_uniform_matrix4fv(ctx.gl, &uniforms.joint_transforms_loc, &joint_matrices);
-                LightingUniforms::bind_shadow_map(ctx);
+                uniforms.lighting.set_draw(p, ctx);
                 // Per draw: a translucent subtree switches the alpha mode.
                 uniforms.output.set(p, ctx.gl, ctx.output_srgb_encode, ctx.output_alpha());
             }

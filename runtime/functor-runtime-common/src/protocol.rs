@@ -94,6 +94,9 @@
 /// Also: per-subtree shadow casting — the `SceneObject::CastShadows` variant
 /// (`Scene.castShadows`), emitted only by it.
 ///
+/// Also: per-subtree daylight — the `SceneObject::Daylight` variant
+/// (`Scene.daylight`), emitted only by it.
+///
 /// Also: resident subtrees — the `SceneObject::Resident` variant
 /// (`Scene.keepResident`), emitted only by it.
 ///
@@ -1234,6 +1237,21 @@ mod tests {
         assert_eq!(
             json,
             r#"{"CastShadows":[false,[{"obj":{"Geometry":"Cube"},"xform":[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]]}]]}"#
+        );
+        let back: SceneObject = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, scene);
+    }
+
+    /// `Scene.daylight` is an amount and its children.
+    #[test]
+    fn daylight_wire_is_pinned() {
+        use crate::{Scene3D, SceneObject};
+
+        let scene = SceneObject::Daylight(0.5, vec![Scene3D::cube()]);
+        let json = serde_json::to_string(&scene).expect("serialize");
+        assert_eq!(
+            json,
+            r#"{"Daylight":[0.5,[{"obj":{"Geometry":"Cube"},"xform":[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]]}]]}"#
         );
         let back: SceneObject = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, scene);

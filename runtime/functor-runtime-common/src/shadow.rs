@@ -229,6 +229,7 @@ pub(crate) fn depth_only_context<'a>(
         fog_cull_distance: None,
         shadow_casters: false,
         shadow_off: std::cell::Cell::new(false),
+        daylight: std::cell::Cell::new(1.0),
         blend_stage: None,
         blend_inside: std::cell::Cell::new(false),
         reflection_sky: ([0.0; 3], [0.0; 3]),

@@ -304,6 +304,7 @@ fn children(obj: &SceneObject) -> &[Scene3D] {
         | SceneObject::Opacity(_, items)
         | SceneObject::Cells(_, items)
         | SceneObject::CastShadows(_, items)
+        | SceneObject::Daylight(_, items)
         | SceneObject::Resident(items)
         | SceneObject::Facing(items) => items,
         SceneObject::Instanced { template, .. } => std::slice::from_ref(template),
@@ -320,6 +321,7 @@ fn children_mut(obj: &mut SceneObject) -> &mut [Scene3D] {
         | SceneObject::Opacity(_, items)
         | SceneObject::Cells(_, items)
         | SceneObject::CastShadows(_, items)
+        | SceneObject::Daylight(_, items)
         | SceneObject::Resident(items)
         | SceneObject::Facing(items) => items,
         SceneObject::Instanced { template, .. } => std::slice::from_mut(template),
@@ -528,7 +530,8 @@ impl<'a> Walk<'a> {
             SceneObject::Group(_)
             | SceneObject::Opacity(..)
             | SceneObject::Cells(..)
-            | SceneObject::CastShadows(..) => children(obj)
+            | SceneObject::CastShadows(..)
+            | SceneObject::Daylight(..) => children(obj)
                 .iter()
                 .for_each(|item| self.node(item, &local)),
             SceneObject::Shared(_) => unreachable!("unwrapped above"),
