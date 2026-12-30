@@ -241,7 +241,14 @@ try {
 
     // VSCodeVim's `gh`: summon the hover info (the wasm's type) at the caret;
     // any cursor motion dismisses it.
-    await page.evaluate(() => window.__sandbox.setSource("let init = 0.0\n"));
+    await page.evaluate(() =>
+      window.__sandbox.setSource(
+        'let height = () => Physics.position(Physics.tag("ball")).y\nlet tall = height()'
+      )
+    );
+    // The analysis closes an open hover, so let it land first.
+    const marks = page.locator(".cm-inlay", { hasText: /^!$/ });
+    await marks.nth(1).waitFor();
     await page.locator("#editor .cm-content").focus();
     await page.keyboard.press("Escape");
     await page.keyboard.press("g");
@@ -258,6 +265,23 @@ try {
     await page.keyboard.press("l");
     await page.waitForFunction(() => !document.querySelector(".cm-hover-type"));
     check("cursor motion dismisses the gh hover", true);
+
+    // `height()`: the name has its read's path, the `(` after its `!` doesn't.
+    const gh = async () => {
+      await page.keyboard.press("g");
+      await page.keyboard.press("h");
+      await page.locator(".cm-hover-type").waitFor();
+      return page.locator(".cm-hover-type").innerText();
+    };
+    for (const key of ["j", "$", "h"]) await page.keyboard.press(key);
+    const onParen = await gh();
+    await page.keyboard.press("h");
+    const onName = await gh();
+    check(
+      "gh shows the path to a read on the marked name, not on the character after it",
+      onName.includes("height → Physics.position") && !onParen.includes("reads"),
+      JSON.stringify([onName, onParen])
+    );
   }
 
   // Vim is a sandbox feature: even with the preference persisted, the

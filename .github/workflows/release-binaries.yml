@@ -166,6 +166,7 @@ jobs:
           mkdir "$staging"
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$staging"/
           cp LICENSE README.md "$staging"/ 2>/dev/null || true
+          cp THIRD-PARTY-NOTICES.md "$staging"/
           tar czf "$staging.tar.gz" "$staging"
           echo "ASSET=$staging.tar.gz" >> "$GITHUB_ENV"
 

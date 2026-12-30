@@ -30,6 +30,7 @@ use crate::{
         warn_line, PassStamp, RenderTargetBuffers, RenderTargetDescriptor, RetainedPass,
         RETAINED_MAX_WAIT,
     },
+    multiview::{about_each_eye, OtherEye},
     shader::{Shader, ShaderType},
     shader_program::{ShaderProgram, UniformLocation},
     skybox::{
@@ -38,7 +39,7 @@ use crate::{
     },
     terrain_renderer::TerrainRenderer,
     texture::{RuntimeTexture, Texture2D, TextureData},
-    DebugRenderMode, Frame, RenderContext, RenderPass,
+    DebugRenderMode, Frame, PerView, RenderContext, RenderPass,
 };
 
 pub(crate) mod cull;
@@ -181,9 +182,9 @@ pub struct SceneContext {
     // the cubemap uploads once when all six are ready.
     raw_image_pipeline: Arc<BuiltAssetPipeline<TextureData>>,
     skyboxes: RefCell<HashMap<String, SkyboxEntry>>,
-    skybox_program: RefCell<Option<(ShaderProgram, SkyboxUniforms)>>,
+    skybox_program: RefCell<PerView<(ShaderProgram, SkyboxUniforms)>>,
     // `Frame.withSkyGradient`'s program, built lazily like the skybox's.
-    sky_gradient_program: RefCell<Option<(ShaderProgram, SkyGradientUniforms)>>,
+    sky_gradient_program: RefCell<PerView<(ShaderProgram, SkyGradientUniforms)>>,
     // `Frame.withPortal`'s openings; created on first use.
     portal_mask: std::cell::OnceCell<crate::portal::PortalMask>,
     // The emulated passthrough room's program, built lazily like the skybox's.
@@ -194,9 +195,8 @@ pub struct SceneContext {
     // The screen-space compositor's fullscreen-average program, built lazily on
     // first use and cached like the skybox program (docs/time-travel.md T5).
     composite_program: RefCell<Option<(ShaderProgram, CompositeUniforms)>>,
-    // In-flight `Effect.preload` loads (B.5), polled each frame by
-    // `drive_preloads` until they settle — asset futures advance only when
-    // polled, and nothing else polls an asset `draw` isn't referencing yet.
+    // In-flight `Effect.preload` loads (B.5), kept by `drive_preloads` until
+    // they settle, to report their `preloadThen` tokens.
     preloads: RefCell<Vec<PreloadEntry>>,
     // What the shell's output surface stores — declared ONCE at shell init via
     // `set_output_colorspace` and read by the renderer to derive the shader
@@ -210,7 +210,9 @@ pub struct SceneContext {
     // the stand-in room's rendered depth (`crate::environment_depth`).
     environment_depth_source: Cell<crate::environment_depth::EnvironmentDepthSource>,
     // The right eye while both are drawn at once (`set_other_eye`).
-    other_eye: Cell<Option<Matrix4<f32>>>,
+    other_eye: Cell<Option<OtherEye>>,
+    // Its uniform block, made on first use.
+    other_eye_buffer: std::cell::OnceCell<glow::Buffer>,
     pub(crate) stand_in_depth: RefCell<Option<crate::environment_depth::StandInDepth>>,
     // That depth read back to the CPU, carrying what each readback read.
     depth_readback: RefCell<Option<crate::depth_readback::DepthReadback<DepthCapture>>>,
@@ -341,8 +343,7 @@ enum SkyboxEntry {
 }
 
 struct SkyboxUniforms {
-    view_loc: UniformLocation,
-    projection_loc: UniformLocation,
+    view_projection_loc: UniformLocation,
     skybox_loc: UniformLocation,
     output: crate::color_space::OutputEncodeUniform,
 }
@@ -358,8 +359,7 @@ struct SkyGradientUniforms {
 }
 
 struct RoomUniforms {
-    view_loc: UniformLocation,
-    projection_loc: UniformLocation,
+    view_projection_loc: UniformLocation,
     eye_loc: UniformLocation,
     output: crate::color_space::OutputEncodeUniform,
 }
@@ -995,8 +995,8 @@ impl SceneContext {
             builtin_textures: RefCell::new(HashMap::new()),
             raw_image_pipeline: asset::build_pipeline(Box::new(RawImagePipeline)),
             skyboxes: RefCell::new(HashMap::new()),
-            skybox_program: RefCell::new(None),
-            sky_gradient_program: RefCell::new(None),
+            skybox_program: RefCell::new(PerView::new()),
+            sky_gradient_program: RefCell::new(PerView::new()),
             portal_mask: std::cell::OnceCell::new(),
             passthrough_room_program: RefCell::new(None),
             surface_grid_program: RefCell::new(None),
@@ -1007,6 +1007,7 @@ impl SceneContext {
             passthrough_composited: Cell::new(false),
             environment_depth_source: Cell::new(Default::default()),
             other_eye: Cell::new(None),
+            other_eye_buffer: std::cell::OnceCell::new(),
             stand_in_depth: RefCell::new(None),
             depth_readback: RefCell::new(None),
             depth_stream: RefCell::new(None),
@@ -1045,15 +1046,32 @@ impl SceneContext {
     }
 
     /// Draw both eyes at once from the next main pass on: it draws the left
-    /// eye, and this ([`crate::multiview::other_eye`]) moves it to the right.
+    /// eye, and this moves it to the right.
     /// The bound framebuffer must have two views, and the frame pass
     /// [`crate::multiview::supports`]. `None` (the default) draws one view.
-    pub fn set_other_eye(&self, other_eye: Option<Matrix4<f32>>) {
+    pub fn set_other_eye(&self, other_eye: Option<OtherEye>) {
         self.other_eye.set(other_eye);
     }
 
-    pub(crate) fn other_eye(&self) -> Option<Matrix4<f32>> {
+    pub(crate) fn other_eye(&self) -> Option<OtherEye> {
         self.other_eye.get()
+    }
+
+    /// Hand `other_eye` to every program built for both eyes.
+    pub(crate) fn bind_other_eye(&self, gl: &glow::Context, other_eye: &OtherEye) {
+        let counters = crate::gpu_counters::gpu_counters();
+        let buffer = *self.other_eye_buffer.get_or_init(|| {
+            counters.buffer_created();
+            unsafe { gl.create_buffer() }.expect("other-eye uniforms")
+        });
+        let block = other_eye.block();
+        let bytes = crate::terrain_renderer::slice_bytes(&block);
+        counters.uploaded(bytes.len());
+        unsafe {
+            // Binding point 0, a program's default.
+            gl.bind_buffer_base(glow::UNIFORM_BUFFER, 0, Some(buffer));
+            gl.buffer_data_u8_slice(glow::UNIFORM_BUFFER, bytes, glow::STREAM_DRAW);
+        }
     }
 
     /// Declare (before each main pass) where `Xr.scene`'s environment depth
@@ -1663,7 +1681,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         let clip = projection * view * world;
         // Both eyes at once: outside each of them.
         let culled = cull::outside(&clip, bounds)
-            && self.other_eye().is_none_or(|other| cull::outside(&(other * clip), bounds));
+            && self.other_eye().is_none_or(|other| cull::outside(&(other.clip * clip), bounds));
         crate::gpu_counters::gpu_counters().cull_tested(culled);
         culled
     }
@@ -1693,7 +1711,7 @@ frame: correct, but each bind re-uploads (atlas {})",
     fn instanced_renderer(&self, ctx: &RenderContext) -> std::cell::RefMut<'_, InstancedRenderer> {
         std::cell::RefMut::map(self.instanced.borrow_mut(), |slot| {
             slot.get_or_insert_with(|| {
-                let mut renderer = InstancedRenderer::new(ctx.gl, ctx.shader_version);
+                let mut renderer = InstancedRenderer::new();
                 renderer.begin_frame(ctx.gl, self.current_frame.get());
                 renderer
             })
@@ -1702,13 +1720,12 @@ frame: correct, but each bind re-uploads (atlas {})",
 
     /// The shell's per-frame preload step (B.5): turn this frame's
     /// `Effect.preload` commands (from `GameProducer::preload_drain_commands`)
-    /// into cache loads, and POLL every in-flight preload until it settles —
-    /// futures advance only when polled, and an unpolled preload would
-    /// strand in `Sub.assets`' total (the `resolve_while_pending` liveness
-    /// rule). Returns the `preloadThen` tokens that settled this frame
-    /// (loaded or failed), for the shell to report via
-    /// `GameProducer::preload_push_settled`. Once `draw` starts referencing
-    /// a warmed asset it hits the same cached handle.
+    /// into cache loads, and POLL every load in flight, preloaded or drawn,
+    /// until it settles — futures advance only when polled, and an unpolled
+    /// load would strand in `Sub.assets`' total. Returns the `preloadThen`
+    /// tokens that settled this frame (loaded or failed), for the shell to
+    /// report via `GameProducer::preload_push_settled`. Once `draw` starts
+    /// referencing a warmed asset it hits the same cached handle.
     pub fn drive_preloads(
         &self,
         asset_cache: &Arc<AssetCache>,
@@ -1717,6 +1734,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         self.terrain_decode_residency.borrow_mut().begin_epoch();
         self.capture_terrain_requests();
         self.drive_terrain_requests(asset_cache);
+        self.drive_loads();
         self.terrain_decode_residency
             .borrow_mut()
             .evict_stale(|locator| self.heightmap_pipeline.evict(locator));
@@ -1782,6 +1800,19 @@ frame: correct, but each bind re-uploads (atlas {})",
             false
         });
         settled
+    }
+
+    /// Advance every asset load in flight, drawn this frame or not.
+    fn drive_loads(&self) {
+        self.model_pipeline.drive_loads();
+        self.texture_pipeline.drive_loads();
+        self.linear_texture_pipeline.drive_loads();
+        self.terrain_detail_pipeline.drive_loads();
+        self.terrain_colormap_pipeline.drive_loads();
+        self.terrain_normal_map_pipeline.drive_loads();
+        self.terrain_splat_pipeline.drive_loads();
+        self.raw_image_pipeline.drive_loads();
+        self.heightmap_pipeline.drive_loads();
     }
 
     /// Claim terrain hydration requests emitted by the producer that just ran.
@@ -2436,9 +2467,7 @@ skybox disabled for this set",
         }
         let mut renderer = self.text_renderer.borrow_mut();
         renderer
-            .get_or_insert_with(|| {
-                text_renderer::TextRenderer::new(render_context.gl, &render_context.shader_version)
-            })
+            .get_or_insert_with(|| text_renderer::TextRenderer::new(render_context.gl))
             .draw(render_context, &mut texts, projection_matrix, view_matrix);
         texts.clear();
     }
@@ -2484,42 +2513,33 @@ skybox disabled for this set",
             return;
         };
 
-        {
-            let mut program = self.skybox_program.borrow_mut();
-            if program.is_none() {
-                let vertex = Shader::build(
-                    gl,
-                    ShaderType::Vertex,
-                    SKYBOX_VERTEX_SHADER_SOURCE,
-                    render_context.shader_version,
-                );
-                let fragment = Shader::build(
-                    gl,
-                    ShaderType::Fragment,
-                    SKYBOX_FRAGMENT_SHADER_SOURCE,
-                    render_context.shader_version,
-                );
-                let shader = ShaderProgram::link(gl, &vertex, &fragment);
-                let uniforms = SkyboxUniforms {
-                    view_loc: shader.get_uniform_location(gl, "view"),
-                    projection_loc: shader.get_uniform_location(gl, "projection"),
-                    skybox_loc: shader.get_uniform_location(gl, "skybox"),
-                    output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
-                };
-                *program = Some((shader, uniforms));
-            }
-        }
+        let mut program = self.skybox_program.borrow_mut();
+        let (shader, uniforms) = program.get_or_insert_with(render_context, || {
+            let vertex = Shader::build(
+                gl,
+                ShaderType::Vertex,
+                SKYBOX_VERTEX_SHADER_SOURCE,
+                render_context.shader_version,
+            );
+            let fragment = Shader::build(
+                gl,
+                ShaderType::Fragment,
+                SKYBOX_FRAGMENT_SHADER_SOURCE,
+                render_context.shader_version,
+            );
+            let shader = ShaderProgram::link(gl, &vertex, &fragment);
+            let uniforms = SkyboxUniforms {
+                view_projection_loc: shader.get_uniform_location(gl, "viewProjection"),
+                skybox_loc: shader.get_uniform_location(gl, "skybox"),
+                output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
+            };
+            (shader, uniforms)
+        });
 
-        // Strip the view translation so the box is centered on the camera.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
-
-        let program = self.skybox_program.borrow();
-        let (shader, uniforms) = program.as_ref().expect("skybox program just initialized");
+        let eyes = about_each_eye(projection_matrix, view_matrix, self.other_eye());
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.view_loc, &view);
-            shader.set_uniform_matrix4(gl, &uniforms.projection_loc, projection_matrix);
+            shader.set_uniform_matrix4s(gl, &uniforms.view_projection_loc, eyes);
             shader.set_uniform_1i(gl, &uniforms.skybox_loc, 0);
             uniforms
                 .output
@@ -2556,7 +2576,7 @@ skybox disabled for this set",
     ) {
         let gl = render_context.gl;
         let mut program = self.sky_gradient_program.borrow_mut();
-        let (shader, uniforms) = program.get_or_insert_with(|| {
+        let (shader, uniforms) = program.get_or_insert_with(render_context, || {
             let vertex = Shader::build(
                 gl,
                 ShaderType::Vertex,
@@ -2581,17 +2601,16 @@ skybox disabled for this set",
             (shader, uniforms)
         });
 
-        // Without the view translation, unprojected points are eye-relative.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
-        let Some(inverse) = (projection_matrix * view).invert() else {
+        // Unprojected points are relative to each eye.
+        let [left, right] = about_each_eye(projection_matrix, view_matrix, self.other_eye());
+        let (Some(left), Some(right)) = (left.invert(), right.invert()) else {
             return;
         };
         let [hr, hg, hb] = crate::color_space::srgb_to_linear3(horizon);
         let [zr, zg, zb] = crate::color_space::srgb_to_linear3(zenith);
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.inverse_view_projection_loc, &inverse);
+            shader.set_uniform_matrix4s(gl, &uniforms.inverse_view_projection_loc, [left, right]);
             shader.set_uniform_vec3(gl, &uniforms.horizon_loc, &cgmath::vec3(hr, hg, hb));
             shader.set_uniform_vec3(gl, &uniforms.zenith_loc, &cgmath::vec3(zr, zg, zb));
             uniforms.output.set(
@@ -2647,21 +2666,17 @@ skybox disabled for this set",
             );
             let shader = ShaderProgram::link(gl, &vertex, &fragment);
             let uniforms = RoomUniforms {
-                view_loc: shader.get_uniform_location(gl, "view"),
-                projection_loc: shader.get_uniform_location(gl, "projection"),
+                view_projection_loc: shader.get_uniform_location(gl, "viewProjection"),
                 eye_loc: shader.get_uniform_location(gl, "eye"),
                 output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
             };
             (shader, uniforms)
         });
 
-        // Strip the view translation so the cube is centered on the camera.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
+        let eyes = about_each_eye(projection_matrix, view_matrix, None);
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.view_loc, &view);
-            shader.set_uniform_matrix4(gl, &uniforms.projection_loc, projection_matrix);
+            shader.set_uniform_matrix4s(gl, &uniforms.view_projection_loc, eyes);
             shader.set_uniform_vec3(gl, &uniforms.eye_loc, &cgmath::Vector3::from(eye));
             uniforms
                 .output
@@ -2957,6 +2972,24 @@ pub enum Shape {
     },
 }
 
+impl Shape {
+    /// What perf notes and `GET /scene/summary` call it.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Shape::Cube => "cube",
+            Shape::Sphere => "sphere",
+            Shape::Cylinder => "cylinder",
+            Shape::Quad => "quad",
+            Shape::Billboard => "billboard",
+            Shape::Plane => "plane",
+            Shape::Heightmap { .. } => "heightmap",
+            Shape::ConvexPolygon { .. } => "polygon",
+            Shape::Mesh { .. } => "mesh",
+            Shape::Text { .. } => "text",
+        }
+    }
+}
+
 // The unit primitives' local bounds (see `geometry`). The cylinder fits
 // the cube's box.
 pub(crate) const CUBE_BOUNDS: Aabb = Aabb::new([-0.5; 3], [0.5; 3]);
@@ -3071,8 +3104,8 @@ pub enum SceneObject {
     /// `Scene.facing` — every text leaf in the subtree turns to each pass's
     /// camera. Otherwise a group.
     Facing(Vec<Scene3D>),
-    /// A `Scene.memo` result, held by reference so a node wrapping it (a
-    /// group, a transform) copies a pointer, not the subtree. Transparent:
+    /// A `Scene.memo` or `Scene.group` result, held by reference so a node
+    /// wrapping it (a group, a transform) copies a pointer, not the subtree. Transparent:
     /// it compares, serializes and draws as the object it holds.
     #[serde(untagged, skip_deserializing, serialize_with = "serialize_resolved")]
     Shared(Arc<SceneObject>),
@@ -5144,6 +5177,37 @@ mod preload_tests {
 
         for f in [model, texture] {
             let _ = std::fs::remove_file(&f);
+        }
+    }
+
+    /// Whatever asked for it, a load requested once (drawn for one frame) and
+    /// never again settles, from frames that don't use it.
+    #[test]
+    fn a_load_nothing_draws_any_more_settles() {
+        let ctx = SceneContext::new();
+        let cache = Arc::new(AssetCache::new());
+        let paths: Vec<String> = (0..9).map(|n| temp_glb(&format!("unseen-{n}.png"))).collect();
+        cache.load_asset_with_pipeline(ctx.model_pipeline.clone(), &paths[0]);
+        cache.load_asset_with_pipeline(ctx.raw_image_pipeline.clone(), &paths[1]);
+        cache.load_asset_with_pipeline(ctx.heightmap_pipeline.clone(), &paths[2]);
+        for (pipeline, path) in [
+            &ctx.texture_pipeline,
+            &ctx.linear_texture_pipeline,
+            &ctx.terrain_detail_pipeline,
+            &ctx.terrain_colormap_pipeline,
+            &ctx.terrain_normal_map_pipeline,
+            &ctx.terrain_splat_pipeline,
+        ]
+        .into_iter()
+        .zip(&paths[3..])
+        {
+            cache.load_asset_with_pipeline(pipeline.clone(), path);
+        }
+        assert_eq!((cache.progress().loaded, cache.progress().total), (0, 9));
+        ctx.drive_preloads(&cache, vec![]);
+        assert_eq!((cache.progress().loaded, cache.progress().total), (9, 9));
+        for path in paths {
+            let _ = std::fs::remove_file(path);
         }
     }
 

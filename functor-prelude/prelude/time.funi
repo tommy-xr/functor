@@ -62,7 +62,8 @@ unit hr = Time.hours
 /// belongs to the BRAND, so every duration suffix shares it — seconds and
 /// milliseconds add directly.
 unit s (+) = Time.add
-/// `-` on durations: `1.5s - 200ms` is `Time.sub(1.5s, 200ms)`.
+/// `-` on durations: `1.5s - 200ms` is `Time.sub(1.5s, 200ms)`. It gives them
+/// negation too: `-delay`.
 unit s (-) = Time.sub
 /// `*` scales a duration by a number, on either side: `0.5s * 2.0` and
 /// `2.0 * 0.5s` are both `Time.scale(0.5s, 2.0)`.

@@ -6,7 +6,7 @@ use crate::fog::{FogUniforms, FOG_GLSL};
 use crate::light::{lighting_glsl, LightingUniforms};
 use crate::shader_program::ShaderProgram;
 use crate::shader_program::UniformLocation;
-use crate::RenderContext;
+use crate::{PerView, RenderContext};
 
 use super::Material;
 
@@ -110,7 +110,7 @@ struct Uniforms {
 
 // TODO: We'll have to re-think this pattern
 // Maybe we need a shader repository or something to pull from
-static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
+static mut SHADER_PROGRAM: PerView<(ShaderProgram, Uniforms)> = PerView::new();
 
 /// Lit by the frame's lights, or fullbright under its fog.
 pub struct SkinnedMaterial {
@@ -124,7 +124,7 @@ impl Material for SkinnedMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
-            if SHADER_PROGRAM.is_none() {
+            if SHADER_PROGRAM.get(ctx).is_none() {
                 let vertex_shader = Shader::build(
                     ctx.gl,
                     ShaderType::Vertex,
@@ -163,7 +163,7 @@ impl Material for SkinnedMaterial {
                     pass: Default::default(),
                 };
 
-                SHADER_PROGRAM = Some((shader, uniforms));
+                SHADER_PROGRAM.set(ctx, (shader, uniforms));
             }
         }
     }
@@ -179,7 +179,7 @@ impl Material for SkinnedMaterial {
         unsafe {
             // TODO: Find another approach to do this - maybe a shader repository?
             #[allow(static_mut_refs)]
-            if let Some((shader, uniforms)) = &SHADER_PROGRAM {
+            if let Some((shader, uniforms)) = SHADER_PROGRAM.get(ctx) {
                 let p = shader;
                 p.use_program(ctx.gl);
 

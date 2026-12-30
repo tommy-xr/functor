@@ -4,7 +4,7 @@ use crate::fog::{FogUniforms, FOG_GLSL};
 use crate::math::normal_matrix;
 use crate::shader::{Shader, ShaderType};
 use crate::shader_program::{ShaderProgram, UniformLocation};
-use crate::RenderContext;
+use crate::{PerView, RenderContext};
 
 use super::Material;
 
@@ -19,7 +19,7 @@ pub(crate) const REFLECTION_GLSL: &str = r#"
         uniform float reflectBase;
 
         vec3 skyReflection(vec3 normal, highp vec3 worldPosition) {
-            highp vec3 v = normalize(reflectEye - worldPosition);
+            highp vec3 v = normalize(functorEye(reflectEye) - worldPosition);
             vec3 n = normalize(normal);
             float nv = dot(n, v);
             float f = reflectBase
@@ -118,7 +118,8 @@ struct Uniforms {
 }
 
 /// Unskinned, then skinned.
-static mut SHADER_PROGRAMS: [Option<(ShaderProgram, Uniforms)>; 2] = [None, None];
+static mut SHADER_PROGRAMS: [PerView<(ShaderProgram, Uniforms)>; 2] =
+    [PerView::new(), PerView::new()];
 
 /// `Scene.reflection`: an additive sky reflection with a fresnel term. Drawn
 /// only in the additive blend pass, which sets the blend equation.
@@ -132,7 +133,7 @@ impl Material for ReflectionMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
-            if SHADER_PROGRAMS[self.skinned as usize].is_none() {
+            if SHADER_PROGRAMS[self.skinned as usize].get(ctx).is_none() {
                 let vertex_source = if self.skinned {
                     format!("{UNIT_NORMALS}{}", super::skinned_material::VERTEX_SHADER_SOURCE)
                 } else {
@@ -167,7 +168,7 @@ impl Material for ReflectionMaterial {
                     output: crate::color_space::OutputEncodeUniform::get(&shader, ctx.gl),
                     pass: Default::default(),
                 };
-                SHADER_PROGRAMS[self.skinned as usize] = Some((shader, uniforms));
+                SHADER_PROGRAMS[self.skinned as usize].set(ctx, (shader, uniforms));
             }
         }
     }
@@ -182,7 +183,7 @@ impl Material for ReflectionMaterial {
     ) -> bool {
         unsafe {
             #[allow(static_mut_refs)]
-            if let Some((p, uniforms)) = &SHADER_PROGRAMS[self.skinned as usize] {
+            if let Some((p, uniforms)) = SHADER_PROGRAMS[self.skinned as usize].get(ctx) {
                 p.use_program(ctx.gl);
                 if uniforms.pass.begin(ctx) {
                     p.set_uniform_matrix4(ctx.gl, &uniforms.view_loc, view_matrix);

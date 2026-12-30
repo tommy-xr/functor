@@ -580,18 +580,7 @@ pub(crate) fn template_summary(template: &Scene3D) -> String {
             return;
         }
         match node.obj.resolved() {
-            SceneObject::Geometry(shape) => out.push_str(match shape {
-                Shape::Cube => "cube",
-                Shape::Sphere => "sphere",
-                Shape::Cylinder => "cylinder",
-                Shape::Quad => "quad",
-                Shape::Billboard => "billboard",
-                Shape::Plane => "plane",
-                Shape::Heightmap { .. } => "heightmap",
-                Shape::ConvexPolygon { .. } => "polygon",
-                Shape::Mesh { .. } => "mesh",
-                Shape::Text { .. } => "text",
-            }),
+            SceneObject::Geometry(shape) => out.push_str(shape.name()),
             SceneObject::Model(model) => {
                 out.push_str("model(");
                 out.push_str(match &model.handle {

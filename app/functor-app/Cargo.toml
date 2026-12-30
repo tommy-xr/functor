@@ -42,11 +42,14 @@ tempfile = "3"
 whisper = ["functor-stt/whisper"]
 
 # The window (macOS only for now): a WKWebView (wry) on tao's event loop, the
-# menu bar that gives it Quit, Open Folder and the Edit shortcuts (muda), and
-# its native folder picker (rfd: AppKit's NSOpenPanel through the objc2
-# crates wry already uses).
+# menu bar that gives it Quit, Open Folder and the Edit shortcuts (muda), its
+# native folder picker (rfd: AppKit's NSOpenPanel through the objc2 crates wry
+# already uses), and a web view setting wry lacks (`screen_time.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.21", default-features = false }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSString"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKPreferences", "WKWebViewConfiguration"] }
 rfd = { version = "0.17", default-features = false }
 tao = "0.37"
 wry = { version = "0.57", default-features = false }

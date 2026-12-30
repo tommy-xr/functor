@@ -89,6 +89,14 @@ pub struct RetainedPass {
 /// loading or reloading changes what a scene draws) and the debug render mode.
 pub type PassStamp = (u64, crate::DebugRenderMode);
 
+/// Whether `obj` may be a [`RetainedPass`]'s scene: one shared value. Not a
+/// `Scene.group`'s, a `Shared` right around a `Group`: one rebuilt every frame
+/// (an animated feed) must also render every frame. `Scene.memo` returns one
+/// that may.
+pub(crate) fn retainable(obj: &SceneObject) -> bool {
+    matches!(obj, SceneObject::Shared(inner) if !matches!(**inner, SceneObject::Group(_)))
+}
+
 impl RetainedPass {
     /// The pass `frame` draws, when it may be reused; `None` when it can't —
     /// an asset is still loading (`stamp` is `None`), its scene isn't one
@@ -100,7 +108,8 @@ impl RetainedPass {
         let SceneObject::Shared(scene) = &frame.scene.obj else {
             return None;
         };
-        if !frame.sprite_layers.is_empty()
+        if !retainable(&frame.scene.obj)
+            || !frame.sprite_layers.is_empty()
             || frame.passthrough
             || frame.stand_in_room.is_some()
             || !draws_only_itself(scene)
