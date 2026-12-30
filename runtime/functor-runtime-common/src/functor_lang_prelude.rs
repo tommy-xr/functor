@@ -6979,26 +6979,29 @@ fn height_grid(rows: &Value, what: &str, usage: &str) -> Result<HeightGrid, Stri
         return Err(format!("usage: {usage}"));
     };
     // Every length first, so nothing is reserved for a grid that isn't one.
-    let mut grid: Vec<&[Value]> = Vec::with_capacity(rows.len());
+    let mut cols = 0;
     for (r, row) in rows.iter().enumerate() {
         let Value::List(row) = row else {
             return Err(format!("{what} rows must be lists of numbers, got {}", row.kind_name()));
         };
-        let cols = grid.first().map_or(row.len(), |first| first.len());
-        if row.len() != cols {
+        if r == 0 {
+            cols = row.len();
+        } else if row.len() != cols {
             return Err(format!(
                 "{what} rows must all have the same length: row 0 has {cols} heights, row {r} has {}",
                 row.len()
             ));
         }
-        grid.push(row);
     }
-    let cols = grid.first().map_or(0, |first| first.len());
     if rows.len() < 2 || cols < 2 {
         return Err(format!("usage: {usage}"));
     }
     let mut heights = Vec::with_capacity(rows.len() * cols);
-    for h in grid.into_iter().flatten() {
+    let lists = rows.iter().filter_map(|row| match row {
+        Value::List(row) => Some(row.iter()),
+        _ => None,
+    });
+    for h in lists.flatten() {
         heights.push(num(h, Span::new(0, 0)).map_err(|e| e.message)? as f32);
     }
     Ok(HeightGrid { rows: rows.len(), cols, heights })
