@@ -115,10 +115,15 @@ impl PopOuts {
         self.open.values().find(|o| o.pane == pane).map(|o| &o.window)
     }
 
+    /// Pane `pane`'s web view.
+    pub(crate) fn webview(&self, pane: u64) -> Option<&WebView> {
+        self.open.values().find(|o| o.pane == pane).map(|o| &o.webview)
+    }
+
     /// Runs `script` in pane `pane`'s page.
     pub(crate) fn evaluate(&self, pane: u64, script: &str) -> wry::Result<()> {
-        match self.open.values().find(|o| o.pane == pane) {
-            Some(o) => o.webview.evaluate_script(script),
+        match self.webview(pane) {
+            Some(webview) => webview.evaluate_script(script),
             None => Ok(()),
         }
     }
