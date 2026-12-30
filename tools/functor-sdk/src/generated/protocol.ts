@@ -1052,7 +1052,7 @@ xr?: XrState,
 /**
  * One-shot sounds played and dropped since launch
  * ([`crate::audio::AudioCounts`]). Omitted by runtimes that don't count
- * them, such as Quest.
+ * them.
  */
 audio?: AudioCounts, 
 /**

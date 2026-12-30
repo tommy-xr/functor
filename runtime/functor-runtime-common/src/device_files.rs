@@ -120,10 +120,11 @@ impl DeviceFiles {
 
     /// A load, from a host session (`run vr`) or none (pushed files only).
     /// Another session forgets what the last one fetched, confirmed or ruled
-    /// missing; the store stays.
-    pub fn begin(&self, session: Option<ProjectSession>) {
+    /// missing; the store stays. Whether it was another.
+    pub fn begin(&self, session: Option<ProjectSession>) -> bool {
         let mut state = self.lock();
-        if state.session.as_ref().map(|s| s.id) != session.as_ref().map(|s| s.id) {
+        let another = state.session.as_ref().map(|s| s.id) != session.as_ref().map(|s| s.id);
+        if another {
             state.pending.clear();
             state.ready.clear();
             state.confirmed.clear();
@@ -131,6 +132,7 @@ impl DeviceFiles {
             state.missing.clear();
         }
         state.session = session;
+        another
     }
 
     /// `GET /project-files`; also marks the host as connected.

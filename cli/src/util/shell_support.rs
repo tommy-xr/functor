@@ -14,21 +14,10 @@ use crate::Environment;
 /// `(built-in, what happens instead)` for each shell. Desktop performs all.
 fn unsupported(environment: &Environment) -> &'static [(&'static str, &'static str)] {
     const NO_LISTEN: &str = "fails as `Net.Error`: a headset connects out with `Sub.connect`, it does not serve";
-    const NO_AUDIO: &str = "is silent: Quest has no audio host yet";
     const NO_ARGS: &str = "is always empty: this shell takes no --arg";
     match environment {
         Environment::Native => &[],
-        Environment::Vr => &[
-            ("Sub.listen", NO_LISTEN),
-            ("Effect.play", NO_AUDIO),
-            ("Effect.playAt", NO_AUDIO),
-            (
-                "Effect.playThen",
-                "is silent and its message never arrives: Quest has no audio host yet",
-            ),
-            ("AudioScene.create", NO_AUDIO),
-            ("Launch.args", NO_ARGS),
-        ],
+        Environment::Vr => &[("Sub.listen", NO_LISTEN), ("Launch.args", NO_ARGS)],
         Environment::Wasm => &[
             ("Sub.listen", "never opens on a top-level page: the browser is a client only"),
             ("Effect.playThen", "plays, but its message never arrives in the browser"),
@@ -110,6 +99,16 @@ mod tests {
         let wasm = messages(NET, Environment::Wasm);
         assert_eq!(wasm.len(), 1, "{wasm:?}");
         assert!(wasm[0].contains("`wasm` cannot perform it (2 uses)"), "{wasm:?}");
+    }
+
+    #[test]
+    fn a_headset_plays_every_sound() {
+        let sound = "let a = Effect.play(\"a.wav\")\n\
+            let b = Effect.playAt(\"a.wav\", Vec3.make(0.0, 0.0, 0.0))\n\
+            let c = Effect.playThen(\"a.wav\", 1.0)\n\
+            let d = AudioScene.create([])";
+        assert_eq!(messages(sound, Environment::Vr), Vec::<String>::new());
+        assert_eq!(messages(sound, Environment::Wasm).len(), 1, "playThen's message");
     }
 
     /// A sibling counts only through what the entry uses: `Helper`'s
