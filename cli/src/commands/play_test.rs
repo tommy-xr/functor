@@ -22,7 +22,6 @@ const DRAW_WITHIN: Duration = Duration::from_secs(60);
 /// again. With `gif`, only draw the replay's.
 pub fn execute(
     project: &FunctorLangProject,
-    loaded: &functor_lang::project::Project,
     working_directory: &str,
     games: u64,
     replay: Option<&Path>,
@@ -37,12 +36,20 @@ pub fn execute(
         }
         None => None,
     };
-    let sources = read_project_files(&project.entry_path(working_directory)?)?;
-    let game = Game::load(sources, project.entry_role()).map_err(|message| {
-        // It fails with only text; the contract check knows the kind.
-        let checked = project.check_contract(loaded).err();
-        match checked.as_ref().and_then(CodedError::of) {
-            Some(coded) => CodedError::new(coded.code(), message),
+    let entry = project.entry_path(working_directory)?;
+    let sources = read_project_files(&entry)?;
+    let game = Game::load(sources.clone(), project.entry_role()).map_err(|message| {
+        // It fails with only text; loading the same files again finds the
+        // code and position.
+        let folder = entry.parent().unwrap_or(Path::new(""));
+        let sources = sources.into_iter().map(|(name, src)| (folder.join(name), src)).collect();
+        let bundled = functor_prelude::bundled_modules();
+        let fault = functor_lang::project::load_sources_with_bundled_modules(sources, &bundled)
+            .map_err(CodedError::located)
+            .and_then(|loaded| project.check_contract(&loaded))
+            .err();
+        match fault.as_ref().and_then(CodedError::of) {
+            Some(fault) => fault.reworded(message),
             None => Error::other(message),
         }
     })?;

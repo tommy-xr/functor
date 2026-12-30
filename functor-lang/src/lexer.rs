@@ -316,7 +316,7 @@ fn lex_with_interpolation_depth(
                 i += 1; // consume `'`
                 if i >= bytes.len() || !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
                     return Err(ParseError {
-                        code: Code::ParseForm,
+                        code: Code::ParseUnexpected,
                         message: "expected a type-variable name after `'` (e.g. `'a`)".to_string(),
                         span: Span::new(base + start, base + i),
                     });

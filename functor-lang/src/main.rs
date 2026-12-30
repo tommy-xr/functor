@@ -59,7 +59,7 @@ fn main() {
         let src = match std::fs::read_to_string(path) {
             Ok(src) => src,
             Err(err) => {
-                eprintln!("error: cannot read {path}: {err}");
+                eprintln!("error[{}]: cannot read {path}: {err}", Code::LoadUnreadable);
                 exit(1);
             }
         };

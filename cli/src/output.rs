@@ -39,7 +39,7 @@ fn optional_code_name<S: Serializer>(code: &Option<Code>, serializer: S) -> Resu
 /// A fault in the program that ends the command rather than being listed as a
 /// diagnostic: a missing `tick`, an Effect in `init`. Travels inside an
 /// `io::Error`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CodedError {
     code: Code,
     at: Option<Place>,
@@ -76,8 +76,9 @@ impl CodedError {
         error.get_ref()?.downcast_ref()
     }
 
-    pub fn code(&self) -> Code {
-        self.code
+    /// This fault, in other words.
+    pub fn reworded(&self, message: String) -> std::io::Error {
+        std::io::Error::other(CodedError { message, ..self.clone() })
     }
 }
 

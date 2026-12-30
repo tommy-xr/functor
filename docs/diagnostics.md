@@ -20,7 +20,7 @@ This table is tested against it (`UPDATE_GOLDENS=1 cargo test -p functor-lang
 | `parse.unexpected-token` | the parser needed something else here |
 | `parse.invalid-string` | an unterminated string or interpolation, a bad escape, or an unmatched `}` |
 | `parse.too-deep` | an expression, type or interpolation nested past the limit |
-| `parse.misplaced` | valid syntax where it isn't allowed: a definition in a `.funi`, a `module` in a `module`, a top-level `let mut` |
+| `parse.misplaced` | valid syntax where it isn't allowed: a definition in a `.funi`, a `module` in a `module`, a top-level `let mut`, `open` of the module itself |
 | `parse.invalid-form` | a construct written wrongly: `<-` for `:=`, a lowercase constructor, `Shape.Circle` for `Circle` |
 | `load.unreadable` | a project file or directory can't be read |
 | `load.module-name` | a file whose name can't name a module |
@@ -45,11 +45,11 @@ This table is tested against it (`UPDATE_GOLDENS=1 cargo test -p functor-lang
 | `check.non-exhaustive` | a `match` that leaves cases out |
 | `check.impossible-pattern` | a pattern that can never match its scrutinee |
 | `check.mutability` | assigning to a binding that isn't `let mut`, or capturing one that is |
-| `check.invalid-unit` | a `unit` whose target or operator can't work |
+| `check.invalid-unit` | a `unit` whose target isn't a function or constructor name, or an operator on a type it can't attach to |
 | `check.job-function` | `Job.run` given something other than a top-level function |
 | `check.forall-count` | a `forall` case count that is out of range, or that can't apply |
 | `read.wrong-phase` | files, physics or UI read where that isn't allowed, such as a file in `tick` |
-| `entry.contract` | an entry point that is missing or has the wrong shape, such as an Effect in `init` |
+| `entry.contract` | an entry point that is missing or has the wrong shape, such as an Effect in `init`, or that `functor.json` declares wrongly |
 | `run.error` | a run-time error evaluating the top-level values |
 | `expect.failed` | an `expect` that is false |
 | `expect.error` | an `expect` that hit a run-time error |

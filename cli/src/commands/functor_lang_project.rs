@@ -205,12 +205,15 @@ because capture is now the default",
             }
         };
         match &self.entries {
-            FunctorLangEntries::Conflicting => Err(Error::other(
-                "functor.json declares both `entry` and `entries` — keep one",
+            FunctorLangEntries::Conflicting => Err(CodedError::new(
+                Code::EntryContract,
+                "functor.json declares both `entry` and `entries` — keep one".to_string(),
             )),
-            FunctorLangEntries::Malformed => Err(Error::other(
+            FunctorLangEntries::Malformed => Err(CodedError::new(
+                Code::EntryContract,
                 "functor.json `entries` must be a map of name → .fun path (or \
-{ \"file\": …, \"module\": … }) — e.g. {\"client\": \"client.fun\", \"server\": \"server.fun\"}",
+{ \"file\": …, \"module\": … }) — e.g. {\"client\": \"client.fun\", \"server\": \"server.fun\"}"
+                    .to_string(),
             )),
             FunctorLangEntries::Single(entry) => match requested {
                 None => Ok(project(
@@ -233,9 +236,11 @@ an `entries` map in functor.json"
                         .join(", ")
                 };
                 let pick = |name: &str, value: &serde_json::Value| {
-                    pick_entry(name, value).map(|(entry, prefix, module, reverse)| {
-                        project(name, entry, prefix, module, reverse)
-                    })
+                    pick_entry(name, value)
+                        .map(|(entry, prefix, module, reverse)| {
+                            project(name, entry, prefix, module, reverse)
+                        })
+                        .map_err(|e| CodedError::new(Code::EntryContract, e.to_string()))
                 };
                 match requested {
                     Some(name) => match map.iter().find(|(k, _)| k == name) {
@@ -246,9 +251,11 @@ an `entries` map in functor.json"
                         ))),
                     },
                     None => match map.as_slice() {
-                        [] => Err(Error::other(
+                        [] => Err(CodedError::new(
+                            Code::EntryContract,
                             "functor.json `entries` must be a non-empty map of \
-name → .fun path (e.g. {\"client\": \"client.fun\", \"server\": \"server.fun\"})",
+name → .fun path (e.g. {\"client\": \"client.fun\", \"server\": \"server.fun\"})"
+                                .to_string(),
                         )),
                         [(k, v)] => pick(k, v),
                         _ => match map.iter().find(|(k, _)| k == "client") {

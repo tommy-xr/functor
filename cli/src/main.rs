@@ -791,7 +791,6 @@ async fn run(args: &Args) -> io::Result<()> {
                 match play {
                     true => commands::play_test::execute(
                         &project,
-                        &loaded,
                         &working_directory_str,
                         *games,
                         replay.as_deref(),

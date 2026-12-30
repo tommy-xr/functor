@@ -114,7 +114,8 @@ pub fn main(args: &[String]) -> ! {
 
 /// Parse + lower + load `path` once, then time repeated `main()` evaluation.
 pub fn run_one(path: &Path) -> Result<BenchResult, String> {
-    let project = functor_lang::project::load(path).map_err(|err| err.render())?;
+    let project = functor_lang::project::load(path)
+        .map_err(|err| super::render(&err.path, err.line, err.col, err.code, &err.message))?;
     let mut host = functor_lang::NoHost;
     let session =
         functor_lang::Session::load(&project.module, &mut host).map_err(|f| render_error(&project, &f.error))?;

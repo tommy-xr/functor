@@ -13,8 +13,7 @@ fn events(command: &str, config: &str, files: &[(&str, &str)]) -> Vec<String> {
         std::fs::write(dir.path().join(name), src).unwrap();
     }
     let run = Command::new(env!("CARGO_BIN_EXE_functor"))
-        .arg("-d")
-        .arg(dir.path())
+        .current_dir(dir.path())
         .arg("--json")
         .args(command.split(' '))
         .output()
@@ -67,6 +66,9 @@ fn build_reports_a_code_and_a_range() {
 fn a_whole_file_problem_is_an_empty_range_at_its_top() {
     let cycle = [("game.fun", "let a = Utils.b\n"), ("utils.fun", "let b = Game.a\n")];
     assert_eq!(events("build", ONE, &cycle), ["diagnostic load.cycle 1:1 1:1", "error"]);
+    let dashed = ONE.replace("game.fun", "my-game.fun");
+    let named = events("build", &dashed, &[("my-game.fun", GAME)]);
+    assert_eq!(named, ["diagnostic load.module-name 1:1 1:1", "error"]);
 }
 
 #[test]
@@ -88,6 +90,31 @@ fn a_fatal_program_fault_has_a_code_and_any_position_it_knows() {
     assert_eq!(events("build", ONE, &[]), ["error load.unreadable"]);
     let play = |src: &str| events("test --play", ONE, &[("game.fun", src)]);
     assert_eq!(play("let init = 0.0\n"), ["error entry.contract"]);
+}
+
+/// A replay skips the `expect`s, so it is the first to evaluate the program.
+#[test]
+fn a_replay_reports_a_load_fault_and_a_failed_game() {
+    let play = |src: &str| {
+        let replay = r#"{"version": 1, "game": 1, "step": 1, "failure": "", "acts": []}"#;
+        events("test --play --replay replay.json", ONE, &[("game.fun", src), ("replay.json", replay)])
+    };
+    let broken = "let f = (x: float): float requires x > 0.0 => x\nlet init = f(0.0)\n";
+    assert_eq!(play(&GAME.replace("let init = 0.0\n", broken)), ["error run.error 1:27 1:43"]);
+    assert_eq!(play(&format!("{GAME}let invariant = (m) => false\n")), ["diagnostic play.failed", "error"]);
+}
+
+#[test]
+fn a_misdeclared_entry_is_an_entry_fault() {
+    let build = |entries: &str| {
+        let config = format!(r#"{{"language": "functor-lang", {entries}}}"#);
+        events("build", &config, &[("game.fun", GAME)])
+    };
+    assert_eq!(build(r#""entry": "game.fun", "entries": {}"#), ["error entry.contract"]);
+    assert_eq!(build(r#""entries": {}"#), ["error entry.contract"]);
+    assert_eq!(build(r#""entries": []"#), ["error entry.contract"]);
+    let both = r#""entries": {"client": {"file": "game.fun", "module": "A", "prefix": "a"}}"#;
+    assert_eq!(build(both), ["error entry.contract"]);
 }
 
 /// The fields consumers read before there were codes.

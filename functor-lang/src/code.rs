@@ -31,7 +31,7 @@ codes! {
     ParseUnexpected = "parse.unexpected-token", "the parser needed something else here";
     ParseString = "parse.invalid-string", "an unterminated string or interpolation, a bad escape, or an unmatched `}`";
     ParseDepth = "parse.too-deep", "an expression, type or interpolation nested past the limit";
-    ParseMisplaced = "parse.misplaced", "valid syntax where it isn't allowed: a definition in a `.funi`, a `module` in a `module`, a top-level `let mut`";
+    ParseMisplaced = "parse.misplaced", "valid syntax where it isn't allowed: a definition in a `.funi`, a `module` in a `module`, a top-level `let mut`, `open` of the module itself";
     ParseForm = "parse.invalid-form", "a construct written wrongly: `<-` for `:=`, a lowercase constructor, `Shape.Circle` for `Circle`";
 
     LoadUnreadable = "load.unreadable", "a project file or directory can't be read";
@@ -59,13 +59,13 @@ codes! {
     NonExhaustive = "check.non-exhaustive", "a `match` that leaves cases out";
     ImpossiblePattern = "check.impossible-pattern", "a pattern that can never match its scrutinee";
     Mutability = "check.mutability", "assigning to a binding that isn't `let mut`, or capturing one that is";
-    InvalidUnit = "check.invalid-unit", "a `unit` whose target or operator can't work";
+    InvalidUnit = "check.invalid-unit", "a `unit` whose target isn't a function or constructor name, or an operator on a type it can't attach to";
     JobFunction = "check.job-function", "`Job.run` given something other than a top-level function";
     ForallCount = "check.forall-count", "a `forall` case count that is out of range, or that can't apply";
 
     ReadPhase = "read.wrong-phase", "files, physics or UI read where that isn't allowed, such as a file in `tick`";
 
-    EntryContract = "entry.contract", "an entry point that is missing or has the wrong shape, such as an Effect in `init`";
+    EntryContract = "entry.contract", "an entry point that is missing or has the wrong shape, such as an Effect in `init`, or that `functor.json` declares wrongly";
     RunError = "run.error", "a run-time error evaluating the top-level values";
     ExpectFailed = "expect.failed", "an `expect` that is false";
     ExpectError = "expect.error", "an `expect` that hit a run-time error";

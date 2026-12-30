@@ -552,7 +552,7 @@ project entry (this file is being lowered on its own)",
         };
         if decl.module == env.name {
             return Err(LowerError {
-                code: Code::NameCollision,
+                code: Code::ParseMisplaced,
                 message: format!(
                     "`open {}` in module `{}` itself — a module's own names are already in scope",
                     decl.module, decl.module
@@ -1151,7 +1151,7 @@ with `unit {suffix} = SomeFn` (a `(float) => 't` function), or write the call it
                     let member = segments[consumed..].join(".");
                     if !self.exports_of_key(&key).types.contains(&member) {
                         return Err(LowerError {
-                            code: Code::NameUnknownMember,
+                            code: Code::NameUnknownType,
                             message: format!("module `{}` has no type `{member}`", key.label()),
                             span: ty.span,
                         });
@@ -1669,8 +1669,10 @@ can't have that name — rename it"
         if name.contains('.') {
             let segments: Vec<&str> = name.split('.').collect();
             let Some((key, consumed)) = self.resolve_module_prefix(&segments) else {
+                // `Shape.Circle` names a type, not a module, as in an expression.
+                let of_type = self.ctor_types.get(segments[1]).map(String::as_str) == Some(segments[0]);
                 return Err(LowerError {
-                    code: Code::NameUnknownModule,
+                    code: if of_type { Code::ParseForm } else { Code::NameUnknownModule },
                     message: format!("unknown module `{}` in pattern `{name}`", segments[0]),
                     span,
                 });
