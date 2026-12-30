@@ -2868,7 +2868,7 @@ let draw = (model, tts: float) =>
     Scene.sphere() |> Physics.transformed(ball))
 let rest = (tag) => Physics.position(tag).y
 let later = (on: bool) => if on then 0.0 else ball |> rest
-expect height() == 0.0
+expect (height)() == 0.0
 `;
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await page.goto(`${BASE}/sandbox.html#src=${Buffer.from(src).toString("base64url")}`);
@@ -2876,9 +2876,9 @@ expect height() == 0.0
   const marks = page.locator(".cm-inlay", { hasText: /^!$/ });
   const marked = async () => {
     const lines = await page.locator(".cm-line:has(.cm-inlay)").allTextContents();
-    return (lines.join("\n").match(/[\w.]+!/g) ?? []).join();
+    return (lines.join("\n").match(/[\w.)]+!/g) ?? []).join();
   };
-  const ALL = "Physics.position!,height!,Physics.transformed!,Physics.position!,rest!,height!";
+  const ALL = "Physics.position!,height!,Physics.transformed!,Physics.position!,rest!,height)!";
   await marks.nth(5).waitFor({ timeout: 30000 }).catch(() => {});
   const found = await marked();
   check("calls that read host state are marked, pure ones aren't", found === ALL, found);
@@ -2927,7 +2927,7 @@ expect height() == 0.0
   await page.keyboard.press("ControlOrMeta+Home");
   const open = await hover(marks.nth(1));
   await page.keyboard.type("let = \n");
-  await tip.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+  // At once: the analysis that follows closes it too.
   check("an edit closes an open tooltip", open !== "" && (await tip.count()) === 0);
   const error = page.locator(".cm-lintRange-error, .cm-lintPoint-error").first();
   const failed = await error.waitFor({ state: "attached", timeout: 15000 }).then(() => true, () => false);
@@ -2938,13 +2938,15 @@ expect height() == 0.0
   await line("let later").click();
   await page.keyboard.press("End");
   await page.keyboard.type("\nlet foo = ");
-  await line("let tick").locator("span", { hasText: /^height$/ }).dblclick();
-  await page.keyboard.type("pure");
+  for (const text of ["let tick", "expect"]) {
+    await line(text).locator("span", { hasText: /^height$/ }).dblclick();
+    await page.keyboard.type("pure");
+  }
   const left = await marked();
   check(
     "a mark goes when its name is edited, or typed after",
-    left === "Physics.position!,Physics.transformed!,Physics.position!,height!" &&
-      (await marks.count()) === 4,
+    left === "Physics.position!,Physics.transformed!,Physics.position!" &&
+      (await marks.count()) === 3,
     left
   );
   await page.close();

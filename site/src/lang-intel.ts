@@ -632,11 +632,13 @@ const decorationField = StateField.define<DecorationSet>({
     let decos = value;
     // Keep decorations glued to their text between refreshes (no jitter under a
     // keystroke storm) — they only re-derive when the lint pass refreshes.
-    // A `!` goes when its name is edited: it was about the old one.
+    // A `!` goes when its name is edited: it was about the old one. After a `)`
+    // (`(height)!()`), when the line before it is.
     if (tr.docChanged) {
-      const line = (at: number) => tr.startState.doc.lineAt(at);
-      const name = (at: number) =>
-        at - line(at).text.slice(0, at - line(at).from).match(/[\w.]*$/)![0].length;
+      const name = (at: number) => {
+        const line = tr.startState.doc.lineAt(at);
+        return line.from + (line.text.slice(0, at - line.from).match(/[\w.]+$/)?.index ?? 0);
+      };
       decos = decos
         .update({
           filter: (at, _to, deco) =>
