@@ -11,7 +11,8 @@ import { functorBin } from "./functor-bin.mjs";
 import { ROOT, expect, launchSoftwareGL, serveExportedBundle, sleep } from "./wasm-harness.mjs";
 
 const DIR = path.join(ROOT, "e2e/fixtures/physics-parity");
-const STEPS = 100;
+// Long enough for the marble to settle at the bottom of its dish.
+const STEPS = 360;
 // Metres and metres per second: rapier's trigonometry differs per platform in the last bits.
 const CLOSE = 1e-3;
 
@@ -56,8 +57,8 @@ async function web() {
     const after = await page.evaluate(() => window.__state());
     const live = after.model.now;
     // `step` past `ran.step`: the game carried on, it didn't start over.
-    // The hammer had come to rest, which a respawned one hasn't yet.
-    const rested = live.length === 2 && alike(live[1], ran.now[1]);
+    // The hammer and the marble had come to rest, which respawned ones haven't yet.
+    const rested = live.length === 3 && [1, 2].every((i) => alike(live[i], ran.now[i]));
     expect(after.errors.count === 0 && step >= ran.step && rested && fallen(live[0]), "a hot reload leaves the bodies falling as they were");
     return ran;
   } finally {
@@ -94,6 +95,11 @@ try {
   for (const { seen, now } of [here, there]) {
     // Lying on the floor on its head: half its 0.2 m thickness up, or a little more.
     expect(now[1].tag === "hammer" && now[1].at.y > 0.05 && now[1].at.y < 0.3, "the hammer lies on the floor");
+    const [dish, { x, y, z }] = [now[2].at, now[2].velocity];
+    expect(
+      now[2].tag === "marble" && near([dish.x, dish.y, dish.z, x, y, z], [0, 0.2, -6, 0, 0, 0], () => 10),
+      "the marble rests at the bottom of its dish",
+    );
     const brick = Object.fromEntries(seen.filter(({ tag }) => tag === "brick").map((s) => [s.step, s]));
     expect(brick[RESET].at.x < 2 && brick[RESET].velocity.x > 2.9, "the brick flies until its reset");
     expect([31, 32, 33, 60].every((n) => fallen(brick[n])), "and from then on only falls from its tee");

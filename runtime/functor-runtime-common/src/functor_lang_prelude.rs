@@ -2833,60 +2833,13 @@ manifest's Assets.<name>, or Asset.model(\"file.glb\")";
     // nested `List.range |> List.map` builds rows naturally — and the host
     // flattens row-major, so the wire data is exactly what the F# side
     // emits. The shape is bespoke (rows of rows, degenerate-grid checks), so
-    // it takes the raw `Value` and validates by hand.
+    // it takes the raw `Value` and `height_grid` validates it.
     const HEIGHTMAP: &str = "Scene.heightmap([[height, …], …]) — a list of at \
 least 2 rows, each an equal-length list of at least 2 numbers";
     reg.fn1("Scene.heightmap", HEIGHTMAP, |rows: Value| {
-        let Value::List(rows) = rows else {
-            return Err(format!("usage: {HEIGHTMAP}"));
-        };
-        if rows.len() < 2 {
-            return Err(format!("usage: {HEIGHTMAP}"));
-        }
-        let mut cols: Option<usize> = None;
-        let mut heights = Vec::new();
-        for (r, row) in rows.iter().enumerate() {
-            let Value::List(row) = row else {
-                return Err(format!(
-                    "Scene.heightmap rows must be lists of numbers, got {}",
-                    row.kind_name()
-                ));
-            };
-            match cols {
-                None => {
-                    if row.len() < 2 {
-                        return Err(format!("usage: {HEIGHTMAP}"));
-                    }
-                    cols = Some(row.len());
-                    heights.reserve(rows.len() * row.len());
-                }
-                Some(cols) if row.len() != cols => {
-                    return Err(format!(
-                        "Scene.heightmap rows must all have the same length: \
-row 0 has {cols} heights, row {r} has {}",
-                        row.len()
-                    ))
-                }
-                Some(_) => {}
-            }
-            for h in row.iter() {
-                match h {
-                    Value::Number(n) if (*n as f32).is_finite() => heights.push(*n as f32),
-                    Value::Number(n) => {
-                        return Err(format!("expected a finite number, got {n}"))
-                    }
-                    other => {
-                        return Err(format!("expected a number, got {}", other.kind_name()))
-                    }
-                }
-            }
-        }
+        let HeightGrid { rows, cols, heights } = height_grid(&rows, "Scene.heightmap", HEIGHTMAP)?;
         Ok(FunctorLangScene(Scene3D {
-            obj: SceneObject::Geometry(Shape::Heightmap {
-                rows: rows.len() as u32,
-                cols: cols.unwrap_or(0) as u32,
-                heights,
-            }),
+            obj: SceneObject::Geometry(Shape::Heightmap { rows: rows as u32, cols: cols as u32, heights }),
             xform: Matrix4::from_scale(1.0),
         }))
     });
@@ -3942,7 +3895,7 @@ fn register_physics(reg: &mut crate::host_registry::Registry) {
                 if !shape.is_convex() {
                     return Err(format!(
                         "{what}: must be a box, sphere, capsule or cylinder — list another \
-compound's parts here instead of nesting it, and give a trimesh its own Physics.fixed or \
+compound's parts here instead of nesting it, and give a trimesh or heightmap its own Physics.fixed or \
 Physics.kinematic body"
                     ));
                 }
@@ -4001,6 +3954,26 @@ Physics.kinematic body"
                 .map_err(|e| format!("Physics.trimesh: {e}"))
         },
     );
+    // `Scene.heightmap`'s grid as a trimesh of the same triangles, sized as
+    // `Scene.scaleXYZ` sizes the drawn one.
+    const HEIGHTMAP: &str = "Physics.heightmap(width, height, depth, [[height, …], …]) — a list of at \
+least 2 rows, each an equal-length list of at least 2 numbers";
+    reg.fn4(
+        "Physics.heightmap",
+        HEIGHTMAP,
+        |width: f64, height: f64, depth: f64, rows: Value| {
+            const WHAT: &str = "Physics.heightmap";
+            // As the f32s the mesh uses: 1e-54 is 0 there.
+            let size = |n: f64, what| positive(n as f32 as f64, what).map(|n| n as f32);
+            let width = size(width, "Physics.heightmap width")?;
+            let height = size(height, "Physics.heightmap height")?;
+            let depth = size(depth, "Physics.heightmap depth")?;
+            let grid = height_grid(&rows, WHAT, HEIGHTMAP)?;
+            physics::TriMeshData::from_heights(grid.rows, grid.cols, &grid.heights, [width, height, depth])
+                .map(|mesh| FunctorLangShape(physics::Shape::TriMesh { mesh: std::sync::Arc::new(mesh) }))
+                .map_err(|e| format!("{WHAT}: {e}"))
+        },
+    );
     reg.fn2(
         "Physics.heightfield",
         "Physics.heightfield(tag, terrain)",
@@ -4043,7 +4016,7 @@ Physics.kinematic body"
         "Physics.dynamic(tag, shape)",
         |tag: std::rc::Rc<str>, shape: FunctorLangShape| {
             if matches!(shape.0, physics::Shape::TriMesh { .. }) {
-                return Err("Physics.dynamic: a trimesh is a surface with no volume or mass, \
+                return Err("Physics.dynamic: a trimesh or heightmap is a surface with no volume or mass, \
 so it can't be dynamic — use Physics.fixed or Physics.kinematic for it, and a solid shape or a \
 Physics.compound of them for the moving body"
                     .to_string());
@@ -6992,6 +6965,48 @@ Vec3.make(x, y, z)"
             span,
         }),
     }
+}
+
+/// A rectangular grid of heights, row-major.
+struct HeightGrid {
+    rows: usize,
+    cols: usize,
+    heights: Vec<f32>,
+}
+
+/// A `List<List<float>>` argument: at least 2 rows of at least 2 finite
+/// heights, all rows the same length. `what` starts the errors.
+fn height_grid(rows: &Value, what: &str, usage: &str) -> Result<HeightGrid, String> {
+    let Value::List(rows) = rows else {
+        return Err(format!("usage: {usage}"));
+    };
+    // Every length first, so nothing is reserved for a grid that isn't one.
+    let mut cols = 0;
+    for (r, row) in rows.iter().enumerate() {
+        let Value::List(row) = row else {
+            return Err(format!("{what} rows must be lists of numbers, got {}", row.kind_name()));
+        };
+        if r == 0 {
+            cols = row.len();
+        } else if row.len() != cols {
+            return Err(format!(
+                "{what} rows must all have the same length: row 0 has {cols} heights, row {r} has {}",
+                row.len()
+            ));
+        }
+    }
+    if rows.len() < 2 || cols < 2 {
+        return Err(format!("usage: {usage}"));
+    }
+    let mut heights = Vec::with_capacity(rows.len() * cols);
+    let lists = rows.iter().filter_map(|row| match row {
+        Value::List(row) => Some(row.iter()),
+        _ => None,
+    });
+    for h in lists.flatten() {
+        heights.push(num(h, Span::new(0, 0)).map_err(|e| e.message)? as f32);
+    }
+    Ok(HeightGrid { rows: rows.len(), cols, heights })
 }
 
 /// A record argument's `Vec3` field, finite as the f32s the world uses.
@@ -14133,7 +14148,7 @@ triangles: Bytes.fromU32le([{triangles}]) }})\n"
             fail_message(&format!(
                 "{triangle}let main = () => Physics.dynamic(Physics.tag(\"a\"), floor)"
             )),
-            "Physics.dynamic: a trimesh is a surface with no volume or mass, so it can't be \
+            "Physics.dynamic: a trimesh or heightmap is a surface with no volume or mass, so it can't be \
 dynamic — use Physics.fixed or Physics.kinematic for it, and a solid shape or a Physics.compound \
 of them for the moving body"
         );
@@ -14160,6 +14175,68 @@ triangles: Bytes.fromU32le([0.0, 1.0, 2.0]) })"
             ),
             "Physics.trimesh: `positions` must be Bytes"
         );
+    }
+
+    /// 2 rows of 3 over 8 × 4 m: each sample is where `Scene.heightmap`'s
+    /// reference puts it, solid from above, and a ball settles in a valley.
+    #[test]
+    fn physics_heightmap_collides_with_the_drawn_grid() {
+        let world = |grid: &str| {
+            let value = eval_with_prelude(&format!(
+                "let ground = {grid} |> Physics.heightmap(8.0, 0.5, 4.0)\n\
+                 let main = () => Physics.scene(Vec3.make(0.0, -9.81, 0.0), [\n\
+                   Physics.fixed(Physics.tag(\"ground\"), ground),\n\
+                   Physics.dynamic(Physics.tag(\"ball\"), Physics.sphere(0.2)) \
+                     |> Physics.at(Vec3.make(-1.0, 2.0, -1.0)) |> Physics.linearDamping(0.5)])"
+            ));
+            let scene = physics_scene_value(&value.unwrap()).expect("a scene").clone();
+            let mut world = physics::World::new(scene.gravity);
+            world.reconcile(&scene);
+            world.step_fixed();
+            world
+        };
+        let uneven = world("[[1.0, 0.0, 3.0], [2.0, 0.5, 1.0]]");
+        let below = |x: f32, z: f32| uneven.raycast([x, 9.0, z], [0.0, -1.0, 0.0], 20.0).filter(|hit| hit.tag == "ground");
+        for (r, row) in [[1.0, 0.0, 3.0], [2.0, 0.5, 1.0]].iter().enumerate() {
+            for (c, height) in row.iter().enumerate() {
+                // Just inside, so the outer samples aren't on the edge.
+                let (x, z) = ((c as f32 / 2.0 - 0.5) * 7.999, (r as f32 - 0.5) * 3.999);
+                let hit = below(x, z).unwrap_or_else(|| panic!("nothing under ({r}, {c})"));
+                assert!((hit.position[1] - height * 0.5).abs() < 1e-2, "({r}, {c}): {hit:?}");
+            }
+        }
+        assert!(below(4.1, 0.0).is_none() && below(0.0, 2.1).is_none(), "it ends at its size");
+        // Cell (0, 1), beside its (0, 1)–(1, 2) diagonal.
+        assert_eq!(below(1.0, 1.0).unwrap().triangle, Some(2));
+        assert_eq!(below(3.0, -1.0).unwrap().triangle, Some(3));
+
+        let mut valley = world("[[1.0, 0.0, 1.0], [1.0, 0.0, 1.0]]");
+        for _ in 0..600 {
+            valley.step_fixed();
+        }
+        let [x, y, z] = valley.body_transform("ball").unwrap().0;
+        assert!(x.abs() < 0.02 && (y - 0.2).abs() < 0.02 && (z + 1.0).abs() < 0.02, "at rest in it: {x} {y} {z}");
+
+        for (call, needle) in [
+            ("Physics.heightmap(0.0, 1.0, 1.0, [[0.0, 0.0], [0.0, 0.0]])", "Physics.heightmap width"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 0.0]])", "at least 2 rows"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [])", "at least 2 rows"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0], [0.0]])", "at least 2 numbers"),
+            (
+                "Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [2.0]])",
+                "Physics.heightmap rows must all have the same length: row 0 has 2 heights, row 1 has 1",
+            ),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 0.0 / 0.0]])", "expected a finite number"),
+            // A face too steep for f32 would leave a hole.
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 0.0, 1e20], [0.0, 0.0, 1e20]])", "cell (0, 1)"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1e20], [0.0, 1e20]])", "cell (0, 0)"),
+            ("Physics.heightmap(1.0, 1e20, 1.0, [[0.0, 1e20], [0.0, 0.0]])", "cell (0, 0)"),
+            ("Physics.heightmap(1e-54, 1.0, 1.0, [[0.0, 1.0], [0.0, 1.0]])", "width must be positive"),
+            ("Physics.dynamic(Physics.tag(\"a\"), Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 1.0]]))", "can't be dynamic"),
+        ] {
+            let error = fail_message(&format!("let main = () => {call}"));
+            assert!(error.contains(needle), "`{call}`: got {error}");
+        }
     }
 
     #[test]

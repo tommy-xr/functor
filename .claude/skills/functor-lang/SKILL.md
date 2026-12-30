@@ -1713,6 +1713,12 @@ local Y axis plus a radius. The cylinder is flat-capped, the same volume as
 `Scene.cylinder` is 1 tall, radius 0.5). Lay a cylinder on its side with
 `Physics.rotateX/Z`.
 
+**A height grid is one value for both sides:** `Scene.heightmap(grid) |>
+Scene.scaleXYZ(w, h, d)` draws it and `grid |> Physics.heightmap(w, h, d)`
+collides with the same triangles. It is a trimesh (next but one paragraph):
+fixed or kinematic, built once per value in a top-level `let`. Use
+`Physics.heightfield` only for a `Terrain.t`'s image.
+
 **Several solids, one body: `Physics.compound([{ shape, pose }, …])`** — a
 cup, a hammer, a table. Each `pose` is a `Camera3D.mappedPose` in the body's
 own axes (unturned: `Quat.toMappedPose(position, Quat.identity)`); draw the part with

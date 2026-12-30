@@ -152,6 +152,7 @@ let arc : (float, float, Angle.t) => t
 /// samples exactly on the edges. Size it with `Scene.scaleXYZ` (the `y` scale
 /// multiplies the heights). It takes at least 2 rows of at least 2 heights,
 /// all rows the same length. A texture repeats once per grid cell.
+/// `Physics.heightmap` collides with the same grid.
 let heightmap : (List<List<float>>) => t
 /// Create a scene node from an asset-backed terrain descriptor.
 let terrain : (Terrain.t) => t

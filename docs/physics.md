@@ -352,6 +352,23 @@ a teaching error. Rays and contacts report the body's tag.
   rotation: a turn is followed to within 5 mm (at most 256 steps, so coarser
   for a long prop turning far), not exactly.
 
+### One grid to draw and collide with: `Physics.heightmap`
+
+`grid |> Physics.heightmap(w, h, d)` is a shape with exactly the triangles of
+`Scene.heightmap(grid) |> Scene.scaleXYZ(w, h, d)`: both build their mesh from
+one index and sample function, so a ball rests on what is drawn. It is a
+`Physics.trimesh` underneath, so the section above applies: fixed or kinematic,
+one-sided, built once per value, reused by rewinds and re-declarations. Being
+one-sided, ground that rises past a body's centre (an edit to the heights, say)
+leaves the body below it, falling: lift the body too, with `Physics.reset`.
+
+`Physics.heightfield` is the other source of heights: an image, through a
+`Terrain.t`, streamed and drawn with levels of detail. A grid the game computes
+has no image to load, so it takes this road instead.
+
+`examples/physics` has a curved bank made this way: kick the ball and it rolls
+up the bank and back.
+
 ### Several shapes in one body: `Physics.compound`
 
 `Physics.compound([{ shape, pose }, …])` is a shape made of boxes, spheres,
