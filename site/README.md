@@ -19,8 +19,8 @@ npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox
 - `player.html` — the runtime host page; the sibling of the CLI dev server's
   `index-functor-lang.html`, but the `.fun` entry comes from `?game=` (one file) or
   `?project=inline` (the sandbox pushes the whole file set by
-  postMessage). Keep its
-  input mapping and set-source/set-project seam in sync with that page.
+  postMessage). Input, the webview overlay and the host seams both pages share live
+  in `runtime/functor-runtime-web/page-glue.js` (`npm run test:page-glue` checks both).
 - `index.html` / `landing.css` / `src/landing.ts` — the landing page. The game's
   requests and replies are prepared; the edits they push are real. Its stills come
   from `node site/demos/landing-stills.mjs`.
