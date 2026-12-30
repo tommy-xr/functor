@@ -3963,9 +3963,11 @@ least 2 rows, each an equal-length list of at least 2 numbers";
         HEIGHTMAP,
         |width: f64, height: f64, depth: f64, rows: Value| {
             const WHAT: &str = "Physics.heightmap";
-            let width = positive(width, "Physics.heightmap width")? as f32;
-            let height = positive(height, "Physics.heightmap height")? as f32;
-            let depth = positive(depth, "Physics.heightmap depth")? as f32;
+            // As the f32s the mesh uses: 1e-54 is 0 there.
+            let size = |n: f64, what| positive(n as f32 as f64, what).map(|n| n as f32);
+            let width = size(width, "Physics.heightmap width")?;
+            let height = size(height, "Physics.heightmap height")?;
+            let depth = size(depth, "Physics.heightmap depth")?;
             let grid = height_grid(&rows, WHAT, HEIGHTMAP)?;
             physics::TriMeshData::from_heights(grid.rows, grid.cols, &grid.heights, [width, height, depth])
                 .map(|mesh| FunctorLangShape(physics::Shape::TriMesh { mesh: std::sync::Arc::new(mesh) }))
@@ -14229,7 +14231,7 @@ triangles: Bytes.fromU32le([0.0, 1.0, 2.0]) })"
             ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 0.0, 1e20], [0.0, 0.0, 1e20]])", "cell (0, 1)"),
             ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1e20], [0.0, 1e20]])", "cell (0, 0)"),
             ("Physics.heightmap(1.0, 1e20, 1.0, [[0.0, 1e20], [0.0, 0.0]])", "cell (0, 0)"),
-            ("Physics.heightmap(1e-54, 1.0, 1.0, [[0.0, 0.0], [0.0, 0.0]])", "cell (0, 0)"),
+            ("Physics.heightmap(1e-54, 1.0, 1.0, [[0.0, 1.0], [0.0, 1.0]])", "width must be positive"),
             ("Physics.dynamic(Physics.tag(\"a\"), Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 1.0]]))", "can't be dynamic"),
         ] {
             let error = fail_message(&format!("let main = () => {call}"));
