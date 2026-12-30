@@ -3455,26 +3455,8 @@ fn register_frame(reg: &mut crate::host_registry::Registry) {
         "Frame.createLit(camera, scene, [light, …])",
         |camera: FunctorLangCamera, scene: FunctorLangScene, lights: Vec<FunctorLangLight>| {
             FunctorLangFrame(Frame {
-                camera: camera.0,
-                scene: scene.0,
                 lights: lights.into_iter().map(|l| l.0).collect(),
-                render_targets: vec![],
-                ui_targets: vec![],
-                web_pages: vec![],
-                portals: vec![],
-                portals_from: None,
-                fog: None,
-                skybox: None,
-                clear_color: None,
-                sky_zenith: None,
-                sprite_layers: vec![],
-                pure_2d: false,
-                passthrough: false,
-                stand_in_room: None,
-                surface_grid: None,
-                fused_room: None,
-                room_occlusion: false,
-                close_up: None,
+                ..Frame::new(camera.0, scene.0)
             })
         },
     );

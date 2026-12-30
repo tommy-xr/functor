@@ -168,7 +168,7 @@ pub(crate) fn header(
 
 /// A projection's near and far planes (`None`: infinite), perspective or
 /// orthographic, GL conventions.
-fn near_far(projection: &Matrix4<f32>) -> (f32, Option<f32>) {
+pub(crate) fn near_far(projection: &Matrix4<f32>) -> (f32, Option<f32>) {
     let (a, b) = (projection.z.z, projection.w.z);
     let (near, far) = if projection.z.w == 0.0 {
         ((b + 1.0) / a, (b - 1.0) / a)

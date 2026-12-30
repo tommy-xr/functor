@@ -337,6 +337,10 @@ fn a_close_up_draws_before_the_near_plane(h: &Harness) {
     let mixed = add(mul(linear(red), [0.5; 3]), mul(bare, [0.5; 3]));
     assert_near(h.pixel(&held(vec![sheer])), mixed, "half see-through");
 
+    let glow = [0.1, 0.2, 0.3];
+    let lit = h.pixel(&held(vec![solid(red, -0.05), plain(additive(glow), -0.03, 0.0)]));
+    assert_near(lit, add(linear(red), linear(glow)), "additive before what is held");
+
     // What a shell adds is still hidden by the wall, and by what is held.
     let over = |drawn: &Frame, z| {
         h.pixel(drawn);

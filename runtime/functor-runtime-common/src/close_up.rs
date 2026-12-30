@@ -20,8 +20,7 @@ pub struct CloseUp {
 /// over so no seam shows. `None` without such a slice: `near` isn't in front
 /// of its near plane, or it is orthographic.
 pub(crate) fn slice_projection(projection: &Matrix4<f32>, near: f32) -> Option<Matrix4<f32>> {
-    // A perspective's depth row, in OpenGL's clip space: near = b / (a - 1).
-    let far = projection.w.z / (projection.z.z - 1.0) * 1.001;
+    let far = crate::depth_frame::near_far(projection).0 * 1.001;
     if projection.z.w != -1.0 || !(near > 0.0 && near * 1.001 < far) {
         return None;
     }

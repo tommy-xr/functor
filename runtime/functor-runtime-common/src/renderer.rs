@@ -1205,12 +1205,8 @@ fn forward_pass(
     // else is frame-constant, so build them from one recipe.
     // The normals/tangents views draw terrain unfogged, so culling by fog
     // would cut away visible surface there.
-    let fog_cull_distance = fog_cull_distance.filter(|_| {
-        !matches!(
-            debug_render_mode,
-            DebugRenderMode::Normals | DebugRenderMode::Tangents
-        )
-    });
+    let surfaces_only = matches!(debug_render_mode, DebugRenderMode::Normals | DebugRenderMode::Tangents);
+    let fog_cull_distance = fog_cull_distance.filter(|_| !surfaces_only);
     // A blend pass fogs toward its identity, so a far pane fades to nothing:
     // white for multiply, black for additive.
     let multiply_fog = fog.map(|fog| fog.with_color([1.0; 3]));
@@ -1421,7 +1417,6 @@ fn forward_pass(
         }
         draw_sky();
         // The normals/tangents views show surfaces only.
-        let surfaces_only = matches!(debug_render_mode, DebugRenderMode::Normals | DebugRenderMode::Tangents);
         if !pass_blends && !surfaces_only {
             blend_passes(
                 gl,
@@ -1459,16 +1454,7 @@ fn forward_pass(
             let context = make_context(pass_blends, render_context.opacity_stage, None);
             let mut root_material = BasicMaterial::create();
             root_material.initialize(&context);
-            let render_close = || {
-                close.render(
-                    &context,
-                    scene_context,
-                    &world_matrix,
-                    &projection,
-                    &view_matrix,
-                    &root_material,
-                );
-            };
+            let blends = crate::scene3d::BlendQueue::default();
             // All of it is nearer than what is drawn, so it covers that: first
             // push the depth behind it back, then draw it in front of all.
             unsafe {
@@ -1476,14 +1462,25 @@ fn forward_pass(
                 gl.depth_func(glow::ALWAYS);
                 gl.depth_range_f32(1.0, 1.0);
             }
-            render_close();
+            close.render(&context, scene_context, &world_matrix, &projection, &view_matrix, &root_material);
             scene_context.discard_texts();
             unsafe {
                 gl.color_mask(true, true, true, true);
                 gl.depth_func(glow::LESS);
                 gl.depth_range_f32(0.0, crate::close_up::DEPTH);
             }
-            render_close();
+            close.render_queueing_blends(
+                &context,
+                scene_context,
+                &world_matrix,
+                &projection,
+                &view_matrix,
+                &root_material,
+                &blends,
+            );
+            if !pass_blends && !surfaces_only {
+                blend_passes(gl, scene_context, &blends, &make_context, &projection, &view_matrix);
+            }
             transparent_pass(
                 gl,
                 scene_context,
