@@ -52,6 +52,7 @@
 //! cargo run -q --release -p functor_runtime_common --example frame_bench -- paints  # instance paints
 //! cargo run -q --release -p functor_runtime_common --example frame_bench -- raycast # Instance.raycast
 //! cargo run -q --release -p functor_runtime_common --example frame_bench -- text3d  # Scene.text labels
+//! cargo run -q --release -p functor_runtime_common --example frame_bench -- lines   # Scene.polyline
 //! ```
 //!
 //! Always `--release` — a debug interpreter is many times slower and not
@@ -498,6 +499,53 @@ fn bench_shapes() {
     }
 }
 
+/// A line through `count` points that all move every frame, drawn `mode`'s way.
+fn line_workload(count: u32, mode: &str) -> String {
+    let scene = match mode {
+        "points" => "Scene.group([]) |> Scene.translate(List.fold((a, b) => Vec3.add(a, b), Vec3.make(0.0, 0.0, 0.0), path))",
+        "scene" => "Scene.polyline(0.1, path) |> Scene.emissive(paint)",
+        "plot" => "Plot.polyline(0.1, paint, path)",
+        _ => unreachable!(),
+    };
+    format!(
+        r#"
+let paint = Color.rgb(0.3, 0.8, 0.9)
+let init = 0.0
+let tick = (m: float, dt: float, tts: float) => m
+let draw = (m: float, tts: float) =>
+  let path = List.range({count}.0) |> List.map((i) => Vec3.make(i * 0.1, Math.sin(i * 0.2 + tts), 0.0)) in
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 0.0, -20.0), Vec3.make(0.0, 0.0, 0.0)),
+    {scene})
+"#
+    )
+}
+
+/// The line table: a polyline rebuilt every frame, beside `Plot.polyline`
+/// (instanced boxes, built in the interpreter) and the points alone.
+fn bench_lines() {
+    println!("frame_bench: headless per-frame cost under the engine prelude (no GL)");
+    println!("workload: one line whose points all move every frame");
+    println!("  points = making the points, adding them up, no line");
+    println!("  scene  = Scene.polyline");
+    println!("  plot   = Plot.polyline");
+    println!("NOTE: CPU only; the upload (1536 B/segment for scene) is not seen.");
+    println!();
+    println!(
+        "{:>7} {:>7} {:>15} {:>15} {:>13} {:>12}",
+        "points", "mode", "us/frame(min)", "us/frame(med)", "allocs/frame", "bytes/frame"
+    );
+    for count in [2, 20, 200, 1000] {
+        for mode in ["points", "scene", "plot"] {
+            let m = bench_source(&line_workload(count, mode));
+            println!(
+                "{:>7} {:>7} {:>15.1} {:>15.1} {:>13} {:>12}",
+                count, mode, m.min_us, m.median_us, m.allocs_per_frame, m.bytes_per_frame
+            );
+        }
+    }
+}
+
 /// The instanced-paint workload: a `side`×`side` grid of lit cubes whose
 /// light changes every frame, drawn `mode`'s way. The instance list is a
 /// top-level def (built once) in every mode but `rebuild`.
@@ -704,6 +752,10 @@ fn main() {
     }
     if args.first().is_some_and(|a| a == "shapes") {
         bench_shapes();
+        return;
+    }
+    if args.first().is_some_and(|a| a == "lines") {
+        bench_lines();
         return;
     }
     if args.first().is_some_and(|a| a == "paints") {

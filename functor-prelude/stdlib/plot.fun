@@ -2,7 +2,8 @@
 // Each call is one `Scene.instanced` node (a camera-facing square per point,
 // a stretched box per segment), unlit in one color and casting no shadow, so
 // thousands stay cheap to draw. Building the list is the cost: wrap a plot
-// that rarely changes in `Scene.memo`. Sizes are world units.
+// that rarely changes in `Scene.memo`. Sizes are world units. For one line with
+// joined corners, any material or a shadow, use `Scene.polyline`.
 //
 //   Plot.polyline(0.01, Color.rgb(0.25, 0.85, 0.9), cameraPath)
 //   Plot.points(0.02, Color.rgb(1.0, 1.0, 1.0), cloud)
