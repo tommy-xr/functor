@@ -5297,6 +5297,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// A `POST /capture` answer.
+#[derive(Debug)]
 struct Picture {
     png: Vec<u8>,
     /// The game frame shown; a runtime before protocol v70 names none.
@@ -6477,7 +6478,8 @@ fn tail(log: &Arc<Mutex<Vec<u8>>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        acquire_target_operation, base64_encoded_len, checked_output_total, declared_entries,
+        acquire_target_operation, base64_encoded_len, capture_label, capture_options,
+        checked_output_total, declared_entries, CodeCapture,
         deliverable_prefix, encoded_capture_total, group_labels, group_roles, MAX_DELIVERY_BYTES,
         ensure_operation_active, extend_bounded, find_guide_section, guide_sections,
         json_encoded_len, node_code_call_result, node_code_summary, node_executable,
