@@ -7,7 +7,7 @@
 //! Shading by the eye's position (highlights, fog, reflections) goes through
 //! the shaders' `functorEye`. What is worked out per draw, not per vertex, is
 //! the left eye's for both: the order translucent surfaces blend in, and which
-//! way a billboard turns.
+//! way a billboard or label turns.
 //!
 //! Every program drawn into such a framebuffer must be built for it (with
 //! [`SHADER_VERSION`]), and not all are: [`supports`] says which frames hold
@@ -15,7 +15,6 @@
 
 use cgmath::{Matrix4, SquareMatrix, Vector3};
 
-use crate::scene3d::Shape;
 use crate::{Frame, Scene3D, SceneObject};
 
 /// The GLSL version header of a program that draws both eyes at once.
@@ -51,6 +50,20 @@ impl OtherEye {
     }
 }
 
+/// The left eye's `projection` and `view`, and the right's (the left's again
+/// without one), each as if that eye stood at the origin: for a sky, which is
+/// as far from both.
+pub(crate) fn about_each_eye(
+    projection: &Matrix4<f32>,
+    view: &Matrix4<f32>,
+    other: Option<OtherEye>,
+) -> [Matrix4<f32>; 2] {
+    let mut view = *view;
+    view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
+    let left = projection * view;
+    [left, other.map_or(left, |other| other.clip * left * Matrix4::from_translation(other.offset))]
+}
+
 /// Whether everything `frame` draws can be drawn for both eyes at once.
 pub fn supports(frame: &Frame) -> bool {
     let Frame {
@@ -64,8 +77,8 @@ pub fn supports(frame: &Frame) -> bool {
         web_pages,
         portals,
         fog: _,
-        skybox,
-        sky_zenith,
+        skybox: _,
+        sky_zenith: _,
         sprite_layers,
         pure_2d,
         passthrough,
@@ -78,8 +91,6 @@ pub fn supports(frame: &Frame) -> bool {
         && ui_targets.is_empty()
         && web_pages.is_empty()
         && portals.is_empty()
-        && skybox.is_none()
-        && sky_zenith.is_none()
         && sprite_layers.is_empty()
         && !pure_2d
         && !passthrough
@@ -92,8 +103,7 @@ pub fn supports(frame: &Frame) -> bool {
 
 fn supports_scene(scene: &Scene3D) -> bool {
     match scene.obj.resolved() {
-        SceneObject::Geometry(shape) => !matches!(shape, Shape::Text { .. }),
-        SceneObject::Model(_) => true,
+        SceneObject::Geometry(_) | SceneObject::Model(_) => true,
         SceneObject::Group(children)
         | SceneObject::CastShadows(_, children)
         | SceneObject::Material(_, children)
@@ -113,6 +123,7 @@ mod tests {
     use super::*;
     use crate::math::Angle;
     use crate::scene3d::text_layout::TextLayout;
+    use crate::scene3d::Shape;
     use crate::Camera;
     use cgmath::{InnerSpace, Vector4};
 
@@ -153,6 +164,21 @@ mod tests {
         let [left, right] = eyes();
         let OtherEye { offset, .. } = OtherEye::new(left, right).unwrap();
         assert!((offset - cgmath::vec3(0.064, 0.0, 0.0)).magnitude() < 1e-4, "{offset:?}");
+    }
+
+    #[test]
+    fn each_eye_sees_the_sky_from_its_own_middle() {
+        let [left, right] = eyes();
+        let seen = about_each_eye(&left[0], &left[1], OtherEye::new(left, right));
+        for (seen, [projection, mut view]) in seen.into_iter().zip([left, right]) {
+            view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
+            for direction in [(0.0, 0.0, 1.0), (0.4, -0.3, 0.9), (-0.7, 0.2, 0.7)] {
+                let ray = cgmath::Vector3::from(direction).extend(1.0);
+                let (seen, exact) = (seen * ray, projection * view * ray);
+                assert!((seen / seen.w - exact / exact.w).magnitude() < 1e-4, "{seen:?} vs {exact:?}");
+            }
+        }
+        assert_eq!(about_each_eye(&left[0], &left[1], None)[1], about_each_eye(&left[0], &left[1], None)[0]);
     }
 
     #[test]
@@ -198,16 +224,19 @@ mod tests {
         assert!(drawn(SceneObject::Opacity(0.5, vec![cube()])));
         assert!(drawn(SceneObject::Geometry(Shape::Billboard)));
 
-        let text = || Scene3D::text("exit", TextLayout::LABEL);
-        assert!(!drawn(text().obj));
-        assert!(!drawn(SceneObject::Shared(SceneObject::Group(vec![cube(), text()]).into())));
-        assert!(drawn(SceneObject::Resident(vec![text()])));
-        assert!(!drawn(SceneObject::Cells(crate::CellsNode::In(vec![0]), vec![cube()])));
+        assert!(drawn(Scene3D::text("exit", TextLayout::LABEL).obj));
 
-        let mut skied = frame(vec![cube().obj]);
-        skied.fog = Some(crate::fog::Fog::linear(1.0, 2.0, 0.0, 0.0, 0.0));
-        assert!(supports(&skied));
-        skied.sky_zenith = Some([0.0; 3]);
-        assert!(!supports(&skied));
+        let cells = || SceneObject::Cells(crate::CellsNode::In(vec![0]), vec![cube()]);
+        let node = |obj| Scene3D { obj, xform: Matrix4::from_scale(1.0) };
+        assert!(!drawn(cells()));
+        assert!(!drawn(SceneObject::Shared(SceneObject::Group(vec![cube(), node(cells())]).into())));
+        assert!(drawn(SceneObject::Resident(vec![node(cells())])));
+
+        let mut other = frame(vec![cube().obj]);
+        other.fog = Some(crate::fog::Fog::linear(1.0, 2.0, 0.0, 0.0, 0.0));
+        other.sky_zenith = Some([0.0; 3]);
+        assert!(supports(&other));
+        other.passthrough = true;
+        assert!(!supports(&other));
     }
 }
