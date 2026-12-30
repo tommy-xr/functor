@@ -2922,13 +2922,13 @@ expect height() == 0.0
   const inExpect = await hover(marks.nth(5));
   check("a mark in an expect has its path", inExpect.includes(path), JSON.stringify(inExpect));
 
-  // Break the code with the last tooltip still open.
-  await page.keyboard.press("ControlOrMeta+Home");
+  // Break the code with a tooltip open.
   await page.locator(".cm-content").focus();
   await page.keyboard.press("ControlOrMeta+Home");
+  const open = await hover(marks.nth(1));
   await page.keyboard.type("let = \n");
-  await tip.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
-  check("an edit closes the open tooltip", (await tip.count()) === 0);
+  await tip.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+  check("an edit closes an open tooltip", open !== "" && (await tip.count()) === 0);
   await page.locator(".cm-lintRange-error").first().waitFor({ timeout: 15000 }).catch(() => {});
   const kept = await marked();
   check("the marks survive broken code", kept === ALL, kept);
