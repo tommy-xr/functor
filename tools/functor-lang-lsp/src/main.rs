@@ -619,13 +619,7 @@ fn publish_diagnostics(
         if publish_project(writer, uri, documents) {
             return;
         }
-        let diagnostics = match functor_lang::project::load_single_file_with_bundled_modules(
-            &path, text, &functor_prelude::bundled_modules(),
-        ) {
-            Ok(project) => file_diagnostics(project.sources.file_by_path(&path).unwrap(), &project.check()),
-            Err(err) => load_diagnostics(&err, &path, text),
-        };
-        write_diagnostics(writer, uri, diagnostics);
+        write_diagnostics(writer, uri, standalone_diagnostics(&path, text));
         return;
     }
 
@@ -655,6 +649,15 @@ fn diagnostic(range: Value, code: functor_lang::Code, message: &str) -> Value {
         "source": "functor-lang",
         "message": message,
     })
+}
+
+fn standalone_diagnostics(path: &Path, text: &str) -> Vec<Value> {
+    match functor_lang::project::load_single_file_with_bundled_modules(
+        path, text, &functor_prelude::bundled_modules(),
+    ) {
+        Ok(project) => file_diagnostics(project.sources.file_by_path(path).unwrap(), &project.check()),
+        Err(err) => load_diagnostics(&err, path, text),
+    }
 }
 
 fn file_diagnostics(file: &functor_lang::project::SourceFile, errors: &[functor_lang::CheckError]) -> Vec<Value> {
@@ -690,27 +693,29 @@ fn publish_project(
     documents: &HashMap<String, String>,
 ) -> bool {
     let Some(entry) = uri_to_path(changed).and_then(|p| discover_entry(&p)) else { return false };
+    let project = linked_project(&entry, documents);
+    let errors = project.as_ref().map(|p| p.check()).unwrap_or_default();
+    // No source map on failure. Use the loader's own membership rules.
+    let files = match &project {
+        Ok(_) => Vec::new(),
+        Err(_) => functor_lang::project::project_files(&entry).unwrap_or_else(|_| vec![entry.clone()]),
+    };
     let mut published = false;
-    match linked_project(&entry, documents) {
-        Ok(project) => {
-            let errors = project.check();
-            for uri in documents.keys() {
-                if let Some(file) = uri_to_path(uri).and_then(|p| project.sources.file_by_path(&p)) {
-                    write_diagnostics(writer, uri, file_diagnostics(file, &errors));
-                    published |= uri == changed;
-                }
-            }
-        }
-        Err(err) => {
-            // No source map on failure. Use the loader's own membership rules.
-            let files = functor_lang::project::project_files(&entry).unwrap_or_else(|_| vec![entry]);
-            let member = |p: &Path| files.iter().any(|file| same_path(file, p));
-            for (uri, text) in documents {
-                if let Some(file) = uri_to_path(uri).filter(|p| member(p)) {
-                    write_diagnostics(writer, uri, load_diagnostics(&err, &file, text));
-                    published |= uri == changed;
-                }
-            }
+    for (uri, text) in documents {
+        let Some(path) = uri_to_path(uri) else { continue };
+        let diagnostics = match &project {
+            Ok(p) => p.sources.file_by_path(&path).map(|file| file_diagnostics(file, &errors)),
+            Err(err) => files.iter().any(|file| same_path(file, &path))
+                .then(|| load_diagnostics(err, &path, text)),
+        };
+        // A deleted sibling may still be open with an old project error.
+        let diagnostics = diagnostics.or_else(|| {
+            (path.parent() == entry.parent() && !path.exists())
+                .then(|| standalone_diagnostics(&path, text))
+        });
+        if let Some(diagnostics) = diagnostics {
+            write_diagnostics(writer, uri, diagnostics);
+            published |= uri == changed;
         }
     }
     published
@@ -1592,57 +1597,6 @@ mod tests {
     }
 
     #[test]
-    fn project_diagnostics_follow_open_buffers() {
-        let dir = std::env::temp_dir().join(format!("lsp-diagnostics-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("functor.json"), r#"{"entry":"game.fun"}"#).unwrap();
-        let game = path_to_uri(&dir.join("game.fun"));
-        let utils = path_to_uri(&dir.join("utils.fun"));
-        std::fs::write(dir.join("game.fun"), "let a = 0.0").unwrap();
-        std::fs::write(dir.join("utils.fun"), "let b = 1.0").unwrap();
-        let open = |uri: &str, text: &str| json!({
-            "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "text": text}}
-        });
-        let change = |uri: &str, text: &str| json!({
-            "method": "textDocument/didChange",
-            "params": {"textDocument": {"uri": uri}, "contentChanges": [{"text": text}]}
-        });
-        let messages = inspector_server_tests::drive(vec![
-            open(&game, "open Utils\nlet a = b"),
-            open(&utils, "let b = \"😀\" let ="),
-            change(&utils, "let b = Game.a"),
-            change(&utils, "let b = 2.0"),
-            change(&game, "let ="),
-            change(&utils, "let ="),
-            change(&game, "open Utils\nlet a = b"),
-            json!({"method": "textDocument/didClose", "params": {"textDocument": {"uri": utils}}}),
-        ]);
-        let history = |uri: &str| messages.iter()
-            .filter(|m| m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri)
-            .map(|m| &m["params"]["diagnostics"])
-            .collect::<Vec<_>>();
-        let entry = history(&game);
-        let sibling = history(&utils);
-        assert_eq!(entry[0], &json!([]));
-        assert_eq!(entry[1][0]["code"], "parse.unexpected-token");
-        assert_eq!(entry[1][0]["range"], span_to_range("", functor_lang::Span::new(0, 0)));
-        assert!(entry[1][0]["message"].as_str().unwrap().contains("utils.fun:1:17"));
-        assert_eq!(sibling[0][0]["range"], json!({
-            "start": {"line": 0, "character": 17}, "end": {"line": 0, "character": 18}
-        }));
-        assert_eq!(entry[2][0]["code"], "load.cycle");
-        assert_eq!(sibling[1][0]["code"], "load.cycle");
-        assert_eq!(entry[3], &json!([]));
-        assert_eq!(sibling[2], &json!([]));
-        // Even with a broken entry, the sibling retains its own syntax error.
-        assert_eq!(sibling[4][1]["range"]["start"]["character"], 4);
-        assert_eq!(entry[6][0]["code"], "parse.unexpected-token");
-        assert_eq!(entry[7], &json!([])); // close restored the valid on-disk sibling
-        assert_eq!(sibling[6], &json!([]));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn interface_diagnostics_use_interface_parser() {
         let mut output = Vec::new();
         publish_diagnostics(
@@ -1762,7 +1716,7 @@ mod inspector_server_tests {
     // Drive `run` to completion over a fixed message queue, returning every
     // message the server wrote (responses, notifications, and its own
     // server→client requests), in order.
-    pub(super) fn drive(messages: Vec<Value>) -> Vec<Value> {
+    fn drive(messages: Vec<Value>) -> Vec<Value> {
         let mut queue: VecDeque<Value> = messages.into();
         let mut out: Vec<u8> = Vec::new();
         let (trace_tx, _rx) = std::sync::mpsc::channel::<Incoming>();
@@ -1831,6 +1785,50 @@ mod inspector_server_tests {
                 "contentChanges": [ { "text": text } ]
             }
         })
+    }
+
+    #[test]
+    fn project_diagnostics_follow_open_buffers() {
+        let dir = std::env::temp_dir().join(format!("lsp-diagnostics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("functor.json"), r#"{"entry":"game.fun"}"#).unwrap();
+        let game = path_to_uri(&dir.join("game.fun"));
+        let utils = path_to_uri(&dir.join("utils.fun"));
+        std::fs::write(dir.join("game.fun"), "let a = 0.0").unwrap();
+        std::fs::write(dir.join("utils.fun"), "let b = 1.0").unwrap();
+        let messages = drive(vec![
+            open(&game, "open Utils\nlet a = b"),
+            open(&utils, "let b = \"😀\" let ="),
+            change(&utils, 2, "let b = Game.a"),
+            change(&utils, 3, "let b = 2.0"),
+            change(&game, 2, "let ="),
+            change(&utils, 4, "let ="),
+            change(&game, 3, "open Utils\nlet a = b"),
+            json!({"method": "textDocument/didClose", "params": {"textDocument": {"uri": utils}}}),
+        ]);
+        let history = |uri: &str| messages.iter()
+            .filter(|m| m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri)
+            .map(|m| &m["params"]["diagnostics"])
+            .collect::<Vec<_>>();
+        let entry = history(&game);
+        let sibling = history(&utils);
+        assert_eq!(entry[0], &json!([]));
+        assert_eq!(entry[1][0]["code"], "parse.unexpected-token");
+        assert_eq!(entry[1][0]["range"], span_to_range("", functor_lang::Span::new(0, 0)));
+        assert!(entry[1][0]["message"].as_str().unwrap().contains("utils.fun:1:17"));
+        assert_eq!(sibling[0][0]["range"], json!({
+            "start": {"line": 0, "character": 17}, "end": {"line": 0, "character": 18}
+        }));
+        assert_eq!(entry[2][0]["code"], "load.cycle");
+        assert_eq!(sibling[1][0]["code"], "load.cycle");
+        assert_eq!(entry[3], &json!([]));
+        assert_eq!(sibling[2], &json!([]));
+        // Even with a broken entry, the sibling retains its own syntax error.
+        assert_eq!(sibling[4][1]["range"]["start"]["character"], 4);
+        assert_eq!(entry[6][0]["code"], "parse.unexpected-token");
+        assert_eq!(entry[7], &json!([])); // close restored the valid on-disk sibling
+        assert_eq!(sibling[6], &json!([]));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn inlay_req(id: i64, uri: &str) -> Value {
