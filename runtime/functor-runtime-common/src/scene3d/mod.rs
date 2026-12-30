@@ -3082,8 +3082,8 @@ pub enum SceneObject {
     /// `Scene.facing` — every text leaf in the subtree turns to each pass's
     /// camera. Otherwise a group.
     Facing(Vec<Scene3D>),
-    /// A `Scene.memo` result, held by reference so a node wrapping it (a
-    /// group, a transform) copies a pointer, not the subtree. Transparent:
+    /// A `Scene.memo` or `Scene.group` result, held by reference so a node
+    /// wrapping it (a group, a transform) copies a pointer, not the subtree. Transparent:
     /// it compares, serializes and draws as the object it holds.
     #[serde(untagged, skip_deserializing, serialize_with = "serialize_resolved")]
     Shared(Arc<SceneObject>),
