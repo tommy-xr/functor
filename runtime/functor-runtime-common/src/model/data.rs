@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use cgmath::{vec2, vec3, vec4, InnerSpace, Matrix4, Quaternion, SquareMatrix, Vector3, Zero};
+use rapier3d::prelude::SharedShape;
 use serde::{Deserialize, Serialize};
 
 use super::{Model, ModelMesh, Skeleton, SkeletonBuilder, MAX_JOINTS};
 use crate::animation::{Animation, AnimationChannel, AnimationProperty, AnimationValue, Keyframe};
 use crate::geometry::IndexedMesh;
-use crate::physics::{TriMeshData, TriMeshHit};
+use crate::physics::{raycast_shape, TriMeshData, TriMeshHit};
 use crate::render::{
     VertexPositionTextureLightmap, VertexPositionTextureLightmapColor, VertexPositionTextureSkinned,
     STATIC_COLOR_LOCATION,
@@ -173,9 +174,9 @@ pub struct ModelData {
     source: ModelSource,
     skeleton: Skeleton,
     animations: Vec<Animation>,
-    /// Its triangles for [`ModelData::raycast`], built by the first; `None`
-    /// when none has any area.
-    rays: OnceLock<Option<TriMeshData>>,
+    /// Its triangles' search tree for [`ModelData::raycast`], built by the
+    /// first; `None` when none has any area.
+    rays: OnceLock<Option<SharedShape>>,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -225,9 +226,12 @@ impl ModelData {
 
     /// Where a ray in the model's space first meets its triangles as made,
     /// from either side.
-    pub fn raycast(&self, origin: [f32; 3], direction: [f32; 3]) -> Option<TriMeshHit> {
-        let build = || TriMeshData::new(self.source.positions.clone(), self.source.triangles.clone()).ok();
-        self.rays.get_or_init(build).as_ref()?.raycast(origin, direction)
+    pub fn raycast(&self, origin: [f32; 3], direction: [f64; 3]) -> Option<TriMeshHit> {
+        let build = || {
+            let mesh = TriMeshData::new(self.source.positions.clone(), self.source.triangles.clone()).ok()?;
+            Some(mesh.shape())
+        };
+        raycast_shape(self.rays.get_or_init(build).as_ref()?, origin, direction)
     }
 
     /// No skeleton (validation gives every skinned model a joint): drawn by

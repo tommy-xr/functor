@@ -211,7 +211,8 @@ type hit = { point: Vec3.t, normal: Vec3.t, distance: float }
 /// The first of a static model's triangles along a ray, met from either side,
 /// or `Option.None`: what a shot or a pointer meets, exactly as drawn, with no
 /// physics body. For a model drawn moved or turned, take the ray into the
-/// model's space first. A skinned model is an error.
+/// model's space first. Along a zero direction it meets nothing; a skinned model
+/// is an error. To carry on past a hit, start the next ray a little beyond it.
 ///
 /// The first call builds a search tree over the triangles, so call it once
 /// while loading if a hitch would show.

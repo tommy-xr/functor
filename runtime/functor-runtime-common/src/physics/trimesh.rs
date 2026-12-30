@@ -33,6 +33,23 @@ pub struct TriMeshHit {
     pub distance: f32,
 }
 
+/// The first triangle of `shape` a ray meets, from either side. `None` for a
+/// zero or non-finite direction.
+pub(crate) fn raycast(shape: &SharedShape, origin: [f32; 3], direction: [f64; 3]) -> Option<TriMeshHit> {
+    let [x, y, z] = direction;
+    let length = x.hypot(y).hypot(z);
+    if !(length > 0.0 && length.is_finite()) {
+        return None;
+    }
+    let ray = Ray::new(Vector::from(origin), Vector::from(direction.map(|v| (v / length) as f32)));
+    let hit = shape.cast_local_ray_and_get_normal(&ray, f32::MAX, true)?;
+    Some(TriMeshHit {
+        point: ray.point_at(hit.time_of_impact).into(),
+        normal: hit.normal.into(),
+        distance: hit.time_of_impact,
+    })
+}
+
 impl TriMeshData {
     /// Validate and keep the non-degenerate triangles. Errors name the field.
     pub fn new(positions: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Result<TriMeshData, String> {
@@ -80,23 +97,6 @@ impl TriMeshData {
         let n = self.source.len() as u32;
         let kept = if kept >= n { kept - n } else { kept };
         self.source.get(kept as usize).copied()
-    }
-
-    /// The first triangle a ray meets, from either side. `None` for a zero or
-    /// non-finite direction.
-    pub fn raycast(&self, origin: [f32; 3], direction: [f32; 3]) -> Option<TriMeshHit> {
-        let direction = Vector::from(direction);
-        let length = direction.length();
-        if !(length > 0.0 && length.is_finite()) {
-            return None;
-        }
-        let ray = Ray::new(Vector::from(origin), direction / length);
-        let hit = self.shape().cast_local_ray_and_get_normal(&ray, f32::MAX, true)?;
-        Some(TriMeshHit {
-            point: ray.point_at(hit.time_of_impact).into(),
-            normal: hit.normal.into(),
-            distance: hit.time_of_impact,
-        })
     }
 
     /// The compiled shape, built on first use.
