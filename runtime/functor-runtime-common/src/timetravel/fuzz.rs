@@ -481,7 +481,7 @@ struct FakeNet {
 type Check = Result<(), Failure>;
 
 thread_local! {
-    /// Recorded world JSON per frame, kept only under `TIMETRAVEL_FUZZ_DUMP`.
+    /// Recorded world bytes per frame, kept only under `TIMETRAVEL_FUZZ_DUMP`.
     static DUMP: RefCell<BTreeMap<u64, Vec<u8>>> = Default::default();
     /// Set while a fuzz run's panics are caught and reported.
     static QUIET: Cell<bool> = const { Cell::new(false) };
@@ -969,9 +969,9 @@ impl<'a> Shell<'a> {
         if rec.world.is_some() && rec.world != w.as_ref().map(|w| w.0) {
             if let Ok(dir) = std::env::var("TIMETRAVEL_FUZZ_DUMP") {
                 let now = physics::with_world(DEFAULT_WORLD, |w| w.snapshot()).unwrap();
-                std::fs::write(format!("{dir}/now.json"), now).unwrap();
+                std::fs::write(format!("{dir}/now.msgpack"), now).unwrap();
                 if let Some(was) = DUMP.with(|d| d.borrow().get(&frame).cloned()) {
-                    std::fs::write(format!("{dir}/was.json"), was).unwrap();
+                    std::fs::write(format!("{dir}/was.msgpack"), was).unwrap();
                 }
             }
             diffs.push(format!("world bytes (fixed {:?} vs {:?})", rec.fixed, w.as_ref().map(|w| w.1)));

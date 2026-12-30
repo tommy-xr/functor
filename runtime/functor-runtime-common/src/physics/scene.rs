@@ -34,6 +34,9 @@ pub enum Shape {
         half_height: f32,
         radius: f32,
     },
+    /// Several solid shapes as one collider (`Physics.compound`), each at its
+    /// own pose in the body's axes. Shared, so re-declaring it is cheap.
+    Compound { parts: Arc<[ShapePart]> },
     /// Triangle-mesh surfaces (`Physics.trimesh`), for fixed or kinematic
     /// bodies only. Shared, so re-declaring it is a pointer compare.
     TriMesh { mesh: Arc<super::TriMeshData> },
@@ -50,6 +53,26 @@ pub enum Shape {
     /// static triangle mesh per chunk, in world space. Empty until the shell
     /// has fused some; resolved when the scene is recorded.
     FusedRoom { room: Arc<super::RoomMeshes> },
+}
+
+/// One shape of a [`Shape::Compound`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShapePart {
+    pub shape: Shape,
+    pub position: [f32; 3],
+    /// Unit quaternion, `[x, y, z, w]`.
+    pub rotation: [f32; 4],
+}
+
+impl Shape {
+    /// One convex solid: what can be swept, fused or put in a compound (parry
+    /// compounds can't nest a mesh or each other).
+    pub fn is_convex(&self) -> bool {
+        matches!(
+            self,
+            Shape::Cuboid { .. } | Shape::Sphere { .. } | Shape::Capsule { .. } | Shape::Cylinder { .. }
+        )
+    }
 }
 
 /// How the body participates in simulation.

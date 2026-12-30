@@ -40,6 +40,9 @@ serde = { version = "1.0", features = ["derive", "rc"] }
 # `float_roundtrip`: exact float parsing on every shell, so a number read back
 # (`Json.parse`, recordings, debug-server input) is the number that was written.
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
+# `World::snapshot`: MessagePack, as rapier's contact caches have tuple map
+# keys, which JSON can't hold.
+rmp-serde = "1.3"
 # sha256 of each loaded `.fun` file's text — the paused-inspector wire
 # contract's `sources` hash the LSP gates its live-value overlay on
 # (visual-debugger PR2/2b). Shared by both shells' producers.

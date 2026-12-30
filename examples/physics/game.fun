@@ -9,6 +9,8 @@
 // Press R to fire a RAY straight down over the pile: the raycast's result
 // record folds through `update`, which kicks whatever the ray hit — a query
 // chaining into a command, answered against this frame's stepped world.
+// The TUB the ball lands in is one body with five parts (Physics.compound):
+// it slides and tips as a piece, and the ball is really inside it.
 // Collision events (Physics.events) flash whatever the ball touches: the
 // touched crate glows until the ball's next contact. Time travel is the
 // SHELL's job, not the game's: open the scrubber overlay (`~` on the
@@ -36,6 +38,7 @@ let scatterZ = (drop, i) => Math.cos(i * 78.2330 + drop * 1.3) * 1.6
 // involved" sentinel matching the engine's zeroed-miss convention.
 let groundTag = Physics.tag("ground")
 let ballTag = Physics.tag("ball")
+let tubTag = Physics.tag("tub")
 let noTag = Physics.tag("")
 let crateTag = (i) => Physics.tag(Text.concat("crate-", Text.fromFloat(i)))
 
@@ -44,6 +47,22 @@ let crateBody = (drop, i) =>
     |> Physics.at(Vec3.make(scatterX(drop, i), 3.0 + i * 1.3, scatterZ(drop, i)))
     |> Physics.friction(0.6)
     |> Physics.restitution(0.2)
+
+// The tub's floor and walls, about the middle of its underside: each a size
+// and a pose, which `physics` makes a box part and `draw` a cube.
+type TubPart = { w: float, h: float, d: float, pose: Camera3D.mappedPose }
+let tubPart = (w, h, d, x, y, z): TubPart => {
+  w: w, h: h, d: d, pose: Quat.toMappedPose({ x: x, y: y, z: z }, Quat.identity)
+}
+let tub = [
+  tubPart(2.2, 0.1, 2.2, 0.0, 0.05, 0.0),
+  tubPart(0.1, 0.8, 2.2, 1.05, 0.5, 0.0),
+  tubPart(0.1, 0.8, 2.2, -1.05, 0.5, 0.0),
+  tubPart(2.0, 0.8, 0.1, 0.0, 0.5, 1.05),
+  tubPart(2.0, 0.8, 0.1, 0.0, 0.5, -1.05),
+]
+let tubShape =
+  Physics.compound(tub |> List.map((p: TubPart) => { shape: Physics.box(p.w, p.h, p.d), pose: p.pose }))
 
 // One body per slot: 0 = ground, 1 = ball, the rest = crates — built with a
 // literal match because Functor Lang has no List.append yet. The ball's scatter seed
@@ -61,6 +80,12 @@ let bodyAt = (drop, i) =>
       |> Physics.restitution(0.55))
   | n => crateBody(drop, n - 2.0)
 
+// Under the ball's drop; its place shifts with `drop`, so SPACE brings it back there.
+let tubBody = (drop) =>
+  Physics.dynamic(tubTag, tubShape)
+    |> Physics.at(Vec3.make(3.2 + scatterX(drop, 9.0) * 0.1, 0.0, 0.5))
+    |> Physics.friction(0.6)
+
 // Where B puts the ball: unturned and at rest, wherever and however fast it was.
 let still = Vec3.make(0.0, 0.0, 0.0)
 let ballTop = {
@@ -72,7 +97,11 @@ let dropBall = Physics.reset(ballTag, { pose: ballTop, velocity: still, angularV
 
 let physics = (model) =>
   Physics.scene(Vec3.make(0.0, -9.81, 0.0),
-    List.range(crateCount + 2.0) |> List.map((i) => bodyAt(model.drop, i)))
+    [tubBody(model.drop), ..List.range(crateCount + 2.0) |> List.map((i) => bodyAt(model.drop, i))])
+
+let tubVisual =
+  Scene.group(tub |> List.map((p: TubPart) => Scene.cube() |> Scene.scaleXYZ(p.w, p.h, p.d) |> Scene.atPose(p.pose)))
+    |> Scene.lit(Color.rgb(0.25, 0.5, 0.62))
 
 // Tints stay in 0..1 for any crateCount thanks to clamp01; the ball's
 // latest touch glows (a Physics.events Contact set `hot`).
@@ -161,13 +190,9 @@ let update = (model, msg) =>
      | false => model
      | true =>
        let other = otherOf(e) in
-       (match other == noTag with
-        | true => model
-        | false =>
-          // Touching the slab isn't interesting — only crates glow.
-          (match other == groundTag with
-           | true => model
-           | false => { model with hot: other })))
+       // Touching the slab or the tub isn't interesting — only crates glow.
+       if other == noTag || other == groundTag || other == tubTag then model
+       else { model with hot: other })
 
 let draw = (model, tts) =>
   Frame.createLit(
@@ -175,6 +200,7 @@ let draw = (model, tts) =>
     Scene.group([
       Scene.plane() |> Scene.scale(24.0) |> Scene.lit(Color.rgb(0.55, 0.58, 0.62)),
       Scene.sphere() |> Scene.scale(0.6) |> Scene.lit(Color.rgb(0.95, 0.35, 0.25)) |> Physics.transformed(ballTag),
+      tubVisual |> Physics.transformed(tubTag),
       Scene.group(List.range(crateCount) |> List.map((i) => crateVisual(model, i))),
     ]),
     [

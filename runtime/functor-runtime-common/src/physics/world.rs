@@ -370,7 +370,7 @@ impl Clone for World {
 /// Cheap in-process physics checkpoint. Rapier's `SharedShape`, terrain
 /// samples and the world's per-body maps (tags, declarations) remain
 /// Arc-shared across timeline keyframes and ghost previews, avoiding repeated
-/// multi-megabyte JSON snapshots on the frame thread. Rapier's own sets are
+/// multi-megabyte encoded snapshots on the frame thread. Rapier's own sets are
 /// owned values, so they are copied.
 #[derive(Clone)]
 pub struct PhysicsSnapshot {
@@ -933,17 +933,18 @@ impl World {
     }
 
     /// Serialize the full world. Byte-equality of two snapshots is the
-    /// determinism oracle the goldens assert. JSON keeps snapshots
-    /// text-inspectable (LLM-native); if size ever matters the encoding can
-    /// swap without touching callers.
+    /// determinism oracle the goldens and `functor fuzz` assert. MessagePack
+    /// with field names: JSON can't hold the tuple keys of the contact cache
+    /// two touching compounds share. `serde_json::to_value` of a world without
+    /// such a pair is the readable form.
     pub fn snapshot(&self) -> Vec<u8> {
-        serde_json::to_vec(self).expect("physics world state is always serializable")
+        rmp_serde::to_vec_named(self).expect("physics world state is always serializable")
     }
 
     /// Restore a snapshot taken by [`World::snapshot`], resuming the simulation
     /// bit-exact from that frame.
-    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), serde_json::Error> {
-        *self = serde_json::from_slice(bytes)?;
+    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), rmp_serde::decode::Error> {
+        *self = rmp_serde::from_slice(bytes)?;
         Ok(())
     }
 
@@ -1135,7 +1136,19 @@ impl World {
                         keep((handle, Some(i as usize), pair_hit(pose, &**part, swept, &start, motion)));
                     }
                 }
-                None => keep((handle, None, pair_hit(co.position(), co.shape(), swept, &start, motion))),
+                // A compound body's parts are judged one by one as well: the
+                // deepest overlap mustn't hide a push into another part.
+                None => match co.shape().as_compound() {
+                    Some(compound) => {
+                        let local = reach.transform_by(&co.position().inverse());
+                        for i in compound.bvh().intersect_aabb(&local) {
+                            let (pose, part) = &compound.shapes()[i as usize];
+                            let pose = *co.position() * *pose;
+                            keep((handle, None, pair_hit(&pose, &**part, swept, &start, motion)));
+                        }
+                    }
+                    None => keep((handle, None, pair_hit(co.position(), co.shape(), swept, &start, motion))),
+                },
             }
         }
         let (collider, part, hit) = best?;
@@ -2293,19 +2306,13 @@ fn cow_remove<V: Clone>(map: &mut Arc<BTreeMap<String, V>>, tag: &str) -> Option
 }
 
 /// A body that becomes a compound part instead of a body: fixed, still,
-/// solid and convex (parry compounds can't nest a mesh).
+/// solid and convex.
 fn fusable(body: &Body) -> bool {
     body.kind == BodyKind::Fixed
         && !body.sensor
         && body.velocity == [0.0; 3]
         && body.character.is_none()
-        && matches!(
-            body.shape,
-            Shape::Cuboid { .. }
-                | Shape::Sphere { .. }
-                | Shape::Capsule { .. }
-                | Shape::Cylinder { .. }
-        )
+        && body.shape.is_convex()
 }
 
 /// Side of the grid cells fused bodies are grouped by (m).
@@ -2505,9 +2512,7 @@ const PRESSING: f32 = 1.0e-5;
 
 /// Normalize a quaternion `[x, y, z, w]`: `from_xyzw` doesn't, and a
 /// degenerate rotation (all zeros, or junk off the JSON boundary) would
-/// NaN-poison the solver — which `snapshot` can't even flag (serde_json writes
-/// non-finite floats as `null`, so the failure surfaces at `restore`, far from
-/// the cause). Identity instead.
+/// NaN-poison the solver, far from the cause. Identity instead.
 fn unit_rotation(q: [f32; 4]) -> Rotation {
     let q = Rotation::from_xyzw(q[0], q[1], q[2], q[3]);
     if q.length_squared().is_finite() && q.length_squared() > f32::EPSILON {
@@ -2738,6 +2743,13 @@ fn collider_of(shape: &Shape) -> Option<ColliderBuilder> {
             half_height,
             radius,
         } => Some(ColliderBuilder::cylinder(*half_height, *radius)),
+        Shape::Compound { parts } => {
+            let parts: Option<_> = parts
+                .iter()
+                .map(|part| Some((rigid((part.position, part.rotation)), collider_of(&part.shape)?.shape)))
+                .collect();
+            parts.map(ColliderBuilder::compound)
+        }
         Shape::TriMesh { mesh } => Some(trimesh_collider(mesh.shape())),
         Shape::Heightfield { geometry, data } => data
             .as_deref()
@@ -4584,9 +4596,9 @@ mod tests {
         let mut restored = World::new([0.0, 0.0, 0.0]);
         restored.restore(&bytes).unwrap();
         // Equal state, not bytes: parry caches a compound's per-part contacts
-        // in a hash map, which a JSON round trip may reorder. (A checkpoint
+        // in a hash map, which a round trip may reorder. (A checkpoint
         // clones it, so in-process restores stay byte-exact.)
-        let state = |w: &World| serde_json::from_slice::<serde_json::Value>(&w.snapshot()).unwrap();
+        let state = |w: &World| serde_json::to_value(w).unwrap();
         assert_eq!(state(&restored), state(&w));
         let checkpoint = w.checkpoint();
         for _ in 0..40 {
@@ -5379,7 +5391,7 @@ mod fused_room_tests {
         assert!(lifted.len() == 1 && !lifted[0].started && names(&lifted[0]), "{lifted:?}");
     }
 
-    /// A world with a room snapshots to JSON and resumes bit-exact.
+    /// A world with a room snapshots and resumes bit-exact.
     #[test]
     fn a_world_with_a_room_restores_bit_exact() {
         let room = Arc::new(stand_in_room());

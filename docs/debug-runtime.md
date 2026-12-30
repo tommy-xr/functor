@@ -425,6 +425,8 @@ The physics world by the tags the game gave its bodies, never the engine's handl
 - **At least one of a pair is `dynamic`.** The solver pairs no others, here or in
   `Physics.events`: a `character` in a fixed sensor, or on a floor, is not a contact. Use
   `grounded`, or compare positions.
+- A `Physics.compound` body is one body, at its origin's pose, and one contact with each
+  body it touches, whichever of its parts do.
 - `unsupported` names what this read cannot tell, rather than guess it.
 
 ### `POST /input`

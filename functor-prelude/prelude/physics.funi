@@ -79,6 +79,44 @@ let capsule : (float, float) => shape
 /// its side, as a wheel or a log. Both dimensions must be positive.
 let cylinder : (float, float) => shape
 
+/// One solid shape of a `Physics.compound`, at `pose` in the body's own axes.
+/// The pose is a `Camera3D.mappedPose`, as `Physics.atPose` and
+/// `Scene.atPose` take: an unturned part faces +Z with +Y up.
+type part = { shape: shape, pose: Camera3D.mappedPose }
+
+/// Join boxes, spheres, capsules and cylinders into one rigid shape: a cup, a
+/// hammer, a table.
+///
+/// It makes ONE body with one tag, so it moves as a piece, and a hollow
+/// between parts stays hollow. Use it wherever a shape goes except
+/// `Physics.character` and the swept queries (`Physics.shapeCast`,
+/// `Physics.shapeCastExcluding`, `Physics.sweep`).
+///
+/// - `Physics.at` places the body's origin; it balances about its parts'
+///   shared centre of mass. Parts weigh by volume (an overlap counts twice)
+///   and `Physics.mass` sets the total.
+/// - Friction, restitution and `Physics.sensor` are the whole body's. Every
+///   part of a sensor detects.
+/// - However many parts touch, a pair of bodies is one contact: one start,
+///   one end, and one entry in `GET /physics`. Rays, sweeps and events name
+///   the body's tag, not the part.
+///
+/// An empty list, a trimesh part and a compound inside a compound are errors.
+/// Draw each part with `Scene.atPose(part.pose, …)` in a group placed by
+/// `Physics.transformed`. A cup that never moves can as well be several
+/// `Physics.fixed` bodies.
+///
+/// ```functor
+/// let part = (y: float, shape: Physics.shape): Physics.part => {
+///   shape: shape, pose: Quat.toMappedPose({ x: 0.0, y: y, z: 0.0 }, Quat.identity)
+/// }
+/// let mallet = Physics.compound([
+///   part(0.0, Physics.cylinder(0.5, 0.04)),
+///   part(0.5, Physics.box(0.2, 0.2, 0.5)),
+/// ])
+/// ```
+let compound : (List<part>) => shape
+
 /// Triangle-mesh data for `Physics.trimesh`, in `Model.skinned`'s layout:
 /// `positions` is little-endian f32 `x, y, z` per vertex (Y up, metres) and
 /// `triangles` is u32 vertex index triples.

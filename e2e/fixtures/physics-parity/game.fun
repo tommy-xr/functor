@@ -26,8 +26,19 @@ type Seen = {
 type Model = { step: float, now: List<Seen>, seen: List<Seen> }
 let init: Model = { step: 0.0, now: [], seen: [] }
 
-let watched = [("brick", brickTag)]
-let kept = [29.0, 30.0, 31.0, 32.0, 33.0, 60.0]
+// Two parts in one body, thrown to tumble across the floor.
+let hammerTag = Physics.tag("hammer")
+let hammerPart = (x: float, shape: Physics.shape): Physics.part => {
+  shape: shape,
+  pose: { position: { x: x, y: 0.0, z: 0.0 }, forward: { x: 0.0, y: 1.0, z: 0.0 }, up: { x: 1.0, y: 0.0, z: 0.0 } }
+}
+let hammer = Physics.compound([
+  hammerPart(0.0, Physics.cylinder(0.5, 0.05)),
+  hammerPart(0.5, Physics.box(0.2, 0.2, 0.5)),
+])
+
+let watched = [("brick", brickTag), ("hammer", hammerTag)]
+let kept = [29.0, 30.0, 31.0, 32.0, 33.0, 45.0, 60.0]
 
 let look = (step: float): List<Seen> =>
   watched |> List.map((entry) =>
@@ -57,6 +68,9 @@ let tick = (m: Model, dt: float, tts: float) =>
 let physics = (m: Model) =>
   Physics.scene(v(0.0, -9.81, 0.0), [
     Physics.dynamic(brickTag, Physics.box(0.4, 0.2, 0.8)) |> Physics.at(v(0.0, 5.0, 0.0)),
+    Physics.dynamic(hammerTag, hammer) |> Physics.at(v(0.0, 1.5, 5.0)) |> Physics.velocity(v(2.0, 0.0, 0.0)),
+    // Clear of the brick, which only ever falls.
+    Physics.fixed(Physics.tag("floor"), Physics.box(20.0, 1.0, 4.0)) |> Physics.at(v(0.0, -0.5, 6.0)),
   ])
 
 let draw = (m: Model, tts: float) =>
