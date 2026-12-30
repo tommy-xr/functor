@@ -309,7 +309,8 @@ fn it_replays_and_serializes() {
         live.step(&commands(frame));
         ends.push(live.snapshot());
     }
-    assert!(live.body_transform("cup").unwrap().1[3] < 0.95, "it tipped");
+    let [x, _, z, _] = live.body_transform("cup").unwrap().1;
+    assert!(x * x + z * z > 0.05, "it tipped");
     for from in [1, 20, 21, 53] {
         let mut replayed = World::new(GRAVITY);
         log.seek(from, &mut replayed);

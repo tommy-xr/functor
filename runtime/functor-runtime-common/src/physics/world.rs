@@ -1140,7 +1140,9 @@ impl World {
                 // deepest overlap mustn't hide a push into another part.
                 None => match co.shape().as_compound() {
                     Some(compound) => {
-                        for (pose, part) in compound.shapes() {
+                        let local = reach.transform_by(&co.position().inverse());
+                        for i in compound.bvh().intersect_aabb(&local) {
+                            let (pose, part) = &compound.shapes()[i as usize];
                             let pose = *co.position() * *pose;
                             keep((handle, None, pair_hit(&pose, &**part, swept, &start, motion)));
                         }

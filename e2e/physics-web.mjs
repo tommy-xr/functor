@@ -57,7 +57,7 @@ async function web() {
     const live = after.model.now;
     // `step` past `ran.step`: the game carried on, it didn't start over.
     // The hammer had come to rest, which a respawned one hasn't yet.
-    const rested = live.length === 2 && apart(live[1].at, ran.now[1].at) < 0.01;
+    const rested = live.length === 2 && alike(live[1], ran.now[1]);
     expect(after.errors.count === 0 && step >= ran.step && rested && fallen(live[0]), "a hot reload leaves the bodies falling as they were");
     return ran;
   } finally {
@@ -66,9 +66,9 @@ async function web() {
   }
 }
 
-const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const numbers = (seen) => [seen.at, seen.forward, seen.up, seen.velocity].flatMap(({ x, y, z }) => [x, y, z]);
 const near = (a, b, scale = () => 1) => a.every((n, i) => Math.abs(n - b[i]) < CLOSE * scale(b[i]));
+const alike = (a, b) => near(numbers(a), numbers(b), () => 10);
 const same = (a, b) =>
   a.length === b.length &&
   a.every((seen, i) => seen.step === b[i].step && seen.tag === b[i].tag && near(numbers(seen), numbers(b[i])));
