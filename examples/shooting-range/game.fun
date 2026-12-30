@@ -805,5 +805,6 @@ let ui = (model) =>
     Ui.text(join(["HITS   ", f0(model.hits), " / ", f0(model.shots),
                   "   (", f0(accuracy(model)), "%)"])),
     Ui.text(if model.reload > 0.0 then "-- RELOADING --" else "READY"),
-    Ui.text("LMB / SPACE fire   R reload   WASD move   mouse look"),
+    Ui.text("LMB / SPACE fire   R reload"),
+    Ui.text("WASD move   mouse look"),
   ]) |> Ui.panel(Ui.topLeft())
