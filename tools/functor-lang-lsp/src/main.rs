@@ -1097,8 +1097,9 @@ fn poll_attached(port: u16, tx: Sender<Incoming>, stop: Arc<AtomicBool>) {
 }
 
 /// Answer an inlay-hint request: load the project and return an inferred-type
-/// hint (`: Type`) after each unannotated lambda parameter **in the open
-/// file**, clipped to the requested range.
+/// hint (`: Type`) after each unannotated lambda parameter and a `!` after
+/// each call that reads host state **in the open file**, clipped to the
+/// requested range.
 fn inlay_hints(uri: &str, documents: &HashMap<String, String>, range: &Value) -> Option<Value> {
     let project = load_project(uri, documents)?;
     let file = project.sources.file_by_path(&uri_to_path(uri)?)?;
@@ -1112,17 +1113,23 @@ fn inlay_hints(uri: &str, documents: &HashMap<String, String>, range: &Value) ->
         (Some(s), Some(e)) => s <= offset && offset < e,
         _ => true,
     };
-    let hints: Vec<Value> = functor_lang::inlay::inlay_hints(&project.module, &types)
+    let mut found = functor_lang::inlay::inlay_hints(&project.module, &types);
+    found.extend(functor_lang::inlay::read_hints(&project.module, &types));
+    let hints: Vec<Value> = found
         .into_iter()
         .filter(|h| owns(file, h.offset) && in_range(h.offset))
         .map(|h| {
-            json!({
+            let mut hint = json!({
                 "position": lsp_position(&file.src, h.offset - file.base),
                 "label": h.label,
-                "kind": 1, // InlayHintKind.Type
                 "paddingLeft": false,
                 "paddingRight": false,
-            })
+            });
+            match h.tooltip {
+                Some(tooltip) => hint["tooltip"] = json!(tooltip),
+                None => hint["kind"] = json!(1), // InlayHintKind.Type
+            }
+            hint
         })
         .collect();
     Some(Value::Array(hints))
@@ -1803,6 +1810,64 @@ mod inspector_server_tests {
         // Dev builds report the crate version (release builds bake
         // FUNCTOR_RELEASE_VERSION instead).
         assert_eq!(info["version"], json!(env!("CARGO_PKG_VERSION")));
+    }
+
+    /// Each `!` hint as `line:character tooltip`.
+    fn read_marks(result: &Value) -> Vec<String> {
+        let hints = result.as_array().expect("hints");
+        hints
+            .iter()
+            .filter(|h| h["label"] == json!("!"))
+            .map(|h| {
+                let at = &h["position"];
+                format!("{}:{} {}", at["line"], at["character"], h["tooltip"].as_str().unwrap())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn host_reads_are_marked_through_edits_and_broken_code() {
+        let dir = std::env::temp_dir().join(format!("functor-lsp-reads-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("functor.json"), r#"{"language":"functor-lang","entry":"game.fun"}"#)
+            .unwrap();
+        std::fs::write(
+            dir.join("world.fun"),
+            "let load = () => File.bytes(Path.of(\"level.bin\"))\n",
+        )
+        .unwrap();
+        let game = "let level = World.load()\n\
+                    let ground = () => Physics.position(\"é\").y\n\
+                    let tick = (m, dt, tts) => m + ground()\n\
+                    let ui = (m) => Ui.button(\"go\", m)\n\
+                    let fx = (m) => (m, Effect.play(Asset.sound(\"a.wav\")))\n";
+        std::fs::write(dir.join("game.fun"), game).unwrap();
+        let uri = format!("file://{}", dir.join("game.fun").display());
+
+        let out = drive(vec![
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            open(&uri, game),
+            inlay_req(2, &uri),
+            change(&uri, 2, &format!("let (\n{game}")),
+            inlay_req(3, &uri),
+            change(&uri, 3, &format!("\n{game}")),
+            inlay_req(4, &uri),
+        ]);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let expect = |first: usize| {
+            [
+                (0, "22 reads file (project files): World.load → File.bytes"),
+                (1, "35 reads physics (the live physics world): Physics.position"),
+                (2, "37 reads physics (the live physics world): ground → Physics.position"),
+                (3, "25 reads ui (UI handler slots): Ui.button"),
+            ]
+            .map(|(line, rest)| format!("{}:{rest}", line + first))
+        };
+        assert_eq!(read_marks(&response(&out, 2)["result"]), expect(0));
+        // Code that doesn't parse has no hints; they return, moved, once it does.
+        assert_eq!(response(&out, 3)["result"], json!([]));
+        assert_eq!(read_marks(&response(&out, 4)["result"]), expect(1));
     }
 
     #[test]

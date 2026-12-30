@@ -553,3 +553,176 @@ fn a_job_function_may_read_files_but_not_live_state() {
 runs on a worker, off the frame — read it in a hook and put it in the input"]
     );
 }
+
+/// `game.fun` as an editor shows it: each `!` hint in place, then its
+/// tooltips in order. Parameter type hints are left out.
+fn marked(files: &[(&str, &str)]) -> (String, Vec<String>) {
+    let (project, _) = load(files);
+    let (_, types) = project.check_with_types();
+    let file = project
+        .sources
+        .file_by_path(std::path::Path::new("game.fun"))
+        .expect("the entry");
+    let hints: Vec<_> = functor_lang::inlay::read_hints(&project.module, &types)
+        .into_iter()
+        .filter(|hint| (file.base..=file.base + file.src.len()).contains(&hint.offset))
+        .collect();
+    let mut shown = file.src.to_string();
+    for hint in hints.iter().rev() {
+        shown.insert_str(hint.offset - file.base, &hint.label);
+    }
+    let tooltips = hints.into_iter().filter_map(|hint| hint.tooltip).collect();
+    (shown, tooltips)
+}
+
+/// Asserts `expected` is what the editor shows for it without its `!`s.
+/// (`!=` and `!x` would lose theirs, so cases don't use them.)
+fn assert_marked(expected: &str) {
+    let (shown, _) = marked(&[("game.fun", &expected.replace('!', ""))]);
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn a_call_that_reads_is_marked_with_its_class_and_path() {
+    let (shown, tooltips) = marked(&[
+        (
+            "game.fun",
+            "let level = File.size(\"a\")\n\
+             let ground = (tag) => Physics.height(tag)\n\
+             let feet = (m) => ground(\"player\") + m\n\
+             let tick = (m) => feet(m) + Physics.gravity()\n\
+             let ui = (m) => Ui.button(\"go\", m)\n\
+             let world = World.load(\"b\")\n\
+             let both = (p) => if File.exists(p) then Physics.height(p) else 0.0\n\
+             let all = (m) => both(\"c\")\n",
+        ),
+        ("world.fun", "let load = (p) => File.size(p) * 2.0\n"),
+    ]);
+    assert_eq!(
+        shown,
+        "let level = File.size!(\"a\")\n\
+         let ground = (tag) => Physics.height!(tag)\n\
+         let feet = (m) => ground!(\"player\") + m\n\
+         let tick = (m) => feet!(m) + Physics.gravity()\n\
+         let ui = (m) => Ui.button!(\"go\", m)\n\
+         let world = World.load!(\"b\")\n\
+         let both = (p) => if File.exists!(p) then Physics.height!(p) else 0.0\n\
+         let all = (m) => both!(\"c\")\n"
+    );
+    assert_eq!(
+        tooltips,
+        [
+            "reads file (project files): File.size",
+            "reads physics (the live physics world): Physics.height",
+            "reads physics (the live physics world): ground → Physics.height",
+            "reads physics (the live physics world): feet → ground → Physics.height",
+            "reads ui (UI handler slots): Ui.button",
+            "reads file (project files): World.load → File.size",
+            "reads file (project files): File.exists",
+            "reads physics (the live physics world): Physics.height",
+            "reads file (project files): both → File.exists\n\
+             reads physics (the live physics world): both → Physics.height",
+        ]
+    );
+}
+
+#[test]
+fn a_piped_call_is_marked_after_its_name() {
+    assert_marked("let f = (p) => p |> File.exists!\n");
+    assert_marked("let f = (ps) => ps |> List.map!(File.size) |> List.length\n");
+}
+
+/// The call that runs a function it's handed reads what that function reads.
+#[test]
+fn a_function_handed_to_a_call_is_charged_when_it_runs() {
+    assert_marked("let f = (ps) => List.map!((p) => File.size!(p), ps)\n");
+    assert_marked("let apply = (f, x) => f(x)\nlet g = (p) => apply!(File.exists, p)\n");
+    assert_marked(
+        "let each = (f, xs) => List.map(f, xs)\nlet g = (ps) => each!(File.exists, ps)\n",
+    );
+    // Never called: a parameter that is ignored, or whose value is.
+    assert_marked("let name = (f) => \"f\"\nlet g = (m) => name(File.exists)\n");
+    assert_marked(
+        "let name = (f: (string) => bool) => \"f\"\nlet g = (m) => name(File.exists)\n",
+    );
+}
+
+#[test]
+fn effects_and_stored_functions_are_not_marked() {
+    assert_marked("let f = (m) => (m, Effect.log(m))\n");
+    // The lambda's own call reads, whenever it runs; building the effect doesn't.
+    assert_marked("let f = (m) => (m, Effect.after(() => File.exists!(\"x\")))\n");
+    assert_marked(
+        "type Msg = | Done(r: float)\n\
+         let size = (p) => File.size!(p)\n\
+         let f = (m) => (m, Job.run(\"a\", size, \"x\", Done))\n",
+    );
+    assert_marked("let has = (a, b) => File.exists!(a) && b\nlet f = (m) => has(\"x\")\n");
+}
+
+/// Names a call goes through: aliases, partial calls, local functions and
+/// record fields.
+#[test]
+fn a_call_is_followed_to_the_function_it_runs() {
+    assert_marked("let has = File.exists\nlet f = (p) => has!(p)\n");
+    assert_marked(
+        "let has = (a, b) => File.exists!(a) && b\nlet x = has(\"x\")\nlet f = (b) => x!(b)\n",
+    );
+    assert_marked("let f = (p) => let has = (q) => File.exists!(q) in has!(p)\n");
+    assert_marked("let f = (m) => let has = (q) => File.exists!(q) in m\n");
+    assert_marked(
+        "type Api = { read: (string) => bool, step: (float) => float }\n\
+         let api: Api = { read: (p) => File.exists!(p), step: (x) => x }\n\
+         let f = (p) => let a = api in a.read!(p)\n\
+         let g = (x) => api.step(x)\n\
+         let h = (x) => g(x)\n",
+    );
+}
+
+/// Where [`infer`] charges what it can't tell apart, a mark would be wrong.
+#[test]
+fn a_call_that_only_might_read_is_not_marked() {
+    // A nested record's sibling field.
+    let (_, inferred) = load(&[(
+        "game.fun",
+        "let api = { io: { read: (p) => File.exists(p), step: (x) => x } }\n\
+         let f = (x) => api.io.step(x)\n",
+    )]);
+    assert_eq!(classes(&inferred, "f"), ["file"]);
+    assert_marked(
+        "let api = { io: { read: (p) => File.exists!(p), step: (x) => x } }\n\
+         let f = (x) => api.io.step(x)\n\
+         let g = (x) => f(x)\n\
+         let h = (p) => api.io.read!(p)\n",
+    );
+    // Code a call only returns.
+    assert_marked(
+        "let api = { mk: () => () => File.exists!(\"x\") }\n\
+         let f = (m) => let g = api.mk() in m\n",
+    );
+    assert_marked(
+        "let mk = () => () => File.exists!(\"x\")\n\
+         let alias = mk\n\
+         let f = (m) => let g = alias() in m\n",
+    );
+}
+
+#[test]
+fn calls_in_expects_and_modules_are_marked() {
+    assert_marked(
+        "module World {\n  let has = (p) => File.exists!(p)\n}\nexpect World.has!(\"x\")\n",
+    );
+}
+
+/// A type error leaves the marks, its own call's included.
+#[test]
+fn a_type_error_keeps_the_marks() {
+    let src = "let bad = 1.0 + \"x\"\nlet f = (p) => File.exists(p)\nlet g = (m) => File.size(m + 1.0)\n";
+    let sources = vec![(PathBuf::from("game.fun"), src.to_string())];
+    let project = functor_lang::project::load_sources_with_bundled_modules(sources, &prelude())
+        .unwrap_or_else(|e| panic!("{}", e.render()));
+    let (errors, types) = project.check_with_types();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    let hints = functor_lang::inlay::read_hints(&project.module, &types);
+    assert_eq!(hints.len(), 2);
+}

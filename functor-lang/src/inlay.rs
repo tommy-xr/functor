@@ -11,15 +11,33 @@
 //! annotation gets no hint (it would be redundant), and `Unknown` (the
 //! gradual seam — host values, unresolved externals) is suppressed because a
 //! `: Unknown` hint is noise, not information.
+//!
+//! [`read_hints`] marks each call that reads host state with `!`
+//! (`Physics.position!(tag)`).
 
 use crate::ir::{Expr, ExprKind, Module, Param};
 use crate::types::{ExprTypes, Type};
 
-/// One inferred-type hint: render `label` (a leading-colon string like
-/// `: Float`) immediately after byte `offset` in the source.
+/// One hint: render `label` (`: Float`, `!`) immediately after byte `offset`
+/// in the source, with `tooltip` on hover.
 pub struct InlayHint {
     pub offset: usize,
     pub label: String,
+    pub tooltip: Option<String>,
+}
+
+/// A `!` after the name of each call known to read host state, in source
+/// order. The tooltip has a line per class, with the path to the read:
+/// `reads physics (the live physics world): ground → Physics.position`.
+pub fn read_hints(module: &Module, types: &ExprTypes) -> Vec<InlayHint> {
+    crate::reads::reading_calls(module, types)
+        .into_iter()
+        .map(|call| InlayHint {
+            offset: call.offset,
+            label: "!".to_string(),
+            tooltip: Some(call.describe()),
+        })
+        .collect()
 }
 
 /// Every inferred-type hint for `module`, in source order.
@@ -74,6 +92,7 @@ fn param_hint(param: &Param, types: &ExprTypes) -> Option<InlayHint> {
         // end sits right after it: `(x‸) =>` renders as `(x: Float) =>`.
         offset: param.span.end,
         label: format!(": {ty}"),
+        tooltip: None,
     })
 }
 
