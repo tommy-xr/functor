@@ -24,19 +24,20 @@ use std::io::Error;
 use std::path::{Path, PathBuf};
 
 use super::wasm_dev_server::{
-    project_file_urls, render_functor_lang_index, JS_FILE_1, SCRUBBER_JS, TIMELINE_MODEL_JS,
-    WASM_FILE,
+    project_file_urls, render_functor_lang_index, JS_FILE_1, PAGE_GLUE_JS, SCRUBBER_JS,
+    TIMELINE_MODEL_JS, WASM_FILE,
 };
 
 /// Names at the project root the exporter owns in the bundle: its output dir
 /// and the runtime files it writes (the index page, the `pkg/` wasm bundle,
-/// and the shared `scrubber.js` component). Project files with these names are
+/// and the shared page modules). Project files with these names are
 /// skipped (and reported via [`WasmExport::shadowed`]) rather than merged —
 /// merging a project `pkg/` with the runtime's would leave stray files
 /// beside the wasm bundle.
 const RESERVED_ROOT: &[&str] = &[
     "dist",
     "index.html",
+    "page-glue.js",
     "pkg",
     "scrubber.js",
     "timeline-model.js",
@@ -129,6 +130,7 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         render_functor_lang_index(entry, &files, mouse_capture, cursor, prefix, module),
     )?;
     std::fs::write(out.join("scrubber.js"), SCRUBBER_JS)?;
+    std::fs::write(out.join("page-glue.js"), PAGE_GLUE_JS)?;
     std::fs::write(out.join("timeline-model.js"), TIMELINE_MODEL_JS)?;
     let pkg = out.join("pkg");
     std::fs::create_dir_all(&pkg)?;
@@ -142,6 +144,7 @@ name {RESERVED_ROOT:?} at the project root): {} — rename or move them",
         runtime_bytes: (JS_FILE_1.len()
             + WASM_FILE.len()
             + SCRUBBER_JS.len()
+            + PAGE_GLUE_JS.len()
             + TIMELINE_MODEL_JS.len()) as u64,
         missing_assets: missing_asset_references(root, entry),
         shadowed,
@@ -365,6 +368,12 @@ mod tests {
                 .unwrap()
                 .contains("mountScrubber"),
             "the shared scrubber component ships with the bundle"
+        );
+        assert!(
+            fs::read_to_string(out.join("page-glue.js"))
+                .unwrap()
+                .contains("setupInput"),
+            "the shared page glue ships with the bundle"
         );
         assert!(
             fs::read_to_string(out.join("timeline-model.js"))
