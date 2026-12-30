@@ -3,7 +3,7 @@
 //! without bounds checks.
 
 use crate::span::Span;
-use crate::ParseError;
+use crate::{Code, ParseError};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
@@ -316,6 +316,7 @@ fn lex_with_interpolation_depth(
                 i += 1; // consume `'`
                 if i >= bytes.len() || !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
                     return Err(ParseError {
+                        code: Code::ParseUnexpected,
                         message: "expected a type-variable name after `'` (e.g. `'a`)".to_string(),
                         span: Span::new(base + start, base + i),
                     });
@@ -388,6 +389,7 @@ fn lex_with_interpolation_depth(
             _ => {
                 let c = src[i..].chars().next().expect("lex is on a char boundary");
                 return Err(ParseError {
+                    code: Code::ParseUnexpected,
                     message: format!("unexpected character `{c}`"),
                     span: Span::new(base + i, base + i + c.len_utf8()),
                 });
@@ -437,6 +439,7 @@ fn lex_string(src: &str, start: usize, base: usize) -> Result<(TokenKind, usize)
         match bytes.get(i) {
             None => {
                 return Err(ParseError {
+                    code: Code::ParseString,
                     message: "unterminated string".to_string(),
                     span: Span::new(base + start, base + start + 1),
                 })
@@ -470,6 +473,7 @@ fn lex_interpolated_string(
 ) -> Result<(Vec<Token>, usize), ParseError> {
     if depth > MAX_INTERPOLATION_DEPTH {
         return Err(ParseError {
+            code: Code::ParseDepth,
             message: "interpolation nested too deeply".to_string(),
             span: Span::new(base + start, base + start + 2),
         });
@@ -487,6 +491,7 @@ fn lex_interpolated_string(
         match bytes.get(i) {
             None => {
                 return Err(ParseError {
+                    code: Code::ParseString,
                     message: "unterminated interpolated string".to_string(),
                     span: Span::new(base + start, base + start + 2),
                 })
@@ -527,6 +532,7 @@ fn lex_interpolated_string(
             }
             Some(b'}') => {
                 return Err(ParseError {
+                    code: Code::ParseString,
                     message:
                         "unmatched `}` in interpolated string (write `}}` for a literal brace)"
                             .to_string(),
@@ -557,6 +563,7 @@ fn lex_escape(src: &str, slash: usize, base: usize) -> Result<(u8, usize), Parse
             // sliceable; a trailing `\` spans just itself.
             let escaped_len = src[slash + 1..].chars().next().map_or(0, char::len_utf8);
             return Err(ParseError {
+                code: Code::ParseString,
                 message: "unknown escape sequence".to_string(),
                 span: Span::new(base + slash, base + slash + 1 + escaped_len),
             });
@@ -624,6 +631,7 @@ fn find_interpolation_close(
         }
     }
     Err(ParseError {
+        code: Code::ParseString,
         message: "unterminated interpolation hole".to_string(),
         span: Span::new(base + opening, base + opening + 1),
     })
@@ -637,6 +645,7 @@ fn scan_interpolated_string(
 ) -> Result<usize, ParseError> {
     if depth > MAX_INTERPOLATION_DEPTH {
         return Err(ParseError {
+            code: Code::ParseDepth,
             message: "interpolation nested too deeply".to_string(),
             span: Span::new(base + start, base + start + 2),
         });
@@ -654,6 +663,7 @@ fn scan_interpolated_string(
             }
             b'}' => {
                 return Err(ParseError {
+                    code: Code::ParseString,
                     message:
                         "unmatched `}` in interpolated string (write `}}` for a literal brace)"
                             .to_string(),
@@ -667,6 +677,7 @@ fn scan_interpolated_string(
         }
     }
     Err(ParseError {
+        code: Code::ParseString,
         message: "unterminated interpolated string".to_string(),
         span: Span::new(base + start, base + start + 2),
     })

@@ -71,7 +71,10 @@ cargo run -q -p functor-lang -- test file.fun    # run the `expect` tests: per-t
 `.fun` in its directory loads with it (file = module — see Modules below),
 so scratch files must live in their own directory, not a shared one.
 
-Errors are always `file:line:col: error: message`. Tests live in `functor-lang/tests/`
+Errors are always `file:line:col: error[code]: message`; `functor --json build`
+/ `test` give the same `code` with start and end positions. Branch on the code
+(`check.type-mismatch`, `name.unknown`, …), never the message:
+`docs/diagnostics.md` lists them all. Tests live in `functor-lang/tests/`
 with goldens next to `functor-lang/examples/` (`UPDATE_GOLDENS=1 cargo test -p functor-lang`
 regenerates). VSCode gets live parse/lower/type diagnostics,
 `name : Type` hover (with the doc-comment block above the definition — the

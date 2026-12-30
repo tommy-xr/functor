@@ -13,7 +13,7 @@ use crate::ast::TypeName;
 use crate::ir::{Expr, ExprKind, Module};
 use crate::span::Span;
 use crate::types::{ExprTypes, Type};
-use crate::CheckError;
+use crate::{CheckError, Code};
 
 mod calls;
 pub use calls::{reading_calls, ReadingCall};
@@ -717,7 +717,7 @@ pub fn phase_errors(module: &Module, types: &ExprTypes, entry: &Entry) -> Vec<Ch
         // One read can break two rules (a file read in a hook's memo
         // builder); the first, more specific, error is enough.
         if seen.insert((span.start, class)) {
-            errors.push(CheckError { message, span });
+            errors.push(CheckError { code: Code::ReadPhase, message, span });
         }
     };
     let path = |name: &str, step: &Step, class: ReadClass| {

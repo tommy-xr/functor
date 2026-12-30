@@ -16,19 +16,20 @@
 //!   reload the page to pick up edits.
 
 use std::collections::BTreeSet;
-use std::io::{Error, ErrorKind};
+use std::io::Error;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use clap::Parser;
+use functor_lang::Code;
 use functor_runtime_common::data_watch::DataWatch;
 use functor_runtime_common::debug_protocol::DEFAULT_DEVELOP_PORT;
 use functor_runtime_common::runtime_settings::ExternalPrefix;
 use functor_runtime_common::storage::ProjectReader;
 
 use super::project_files;
-use crate::output::{emit, Event, Severity};
+use crate::output::{emit, CodedError, Event, Severity};
 // `util` (the shell-command runner + wasm dev server) is only used by the
 // `web`-gated `run wasm` path.
 #[cfg(feature = "web")]
@@ -204,12 +205,15 @@ because capture is now the default",
             }
         };
         match &self.entries {
-            FunctorLangEntries::Conflicting => Err(Error::other(
-                "functor.json declares both `entry` and `entries` — keep one",
+            FunctorLangEntries::Conflicting => Err(CodedError::new(
+                Code::EntryContract,
+                "functor.json declares both `entry` and `entries` — keep one".to_string(),
             )),
-            FunctorLangEntries::Malformed => Err(Error::other(
+            FunctorLangEntries::Malformed => Err(CodedError::new(
+                Code::EntryContract,
                 "functor.json `entries` must be a map of name → .fun path (or \
-{ \"file\": …, \"module\": … }) — e.g. {\"client\": \"client.fun\", \"server\": \"server.fun\"}",
+{ \"file\": …, \"module\": … }) — e.g. {\"client\": \"client.fun\", \"server\": \"server.fun\"}"
+                    .to_string(),
             )),
             FunctorLangEntries::Single(entry) => match requested {
                 None => Ok(project(
@@ -232,9 +236,11 @@ an `entries` map in functor.json"
                         .join(", ")
                 };
                 let pick = |name: &str, value: &serde_json::Value| {
-                    pick_entry(name, value).map(|(entry, prefix, module, reverse)| {
-                        project(name, entry, prefix, module, reverse)
-                    })
+                    pick_entry(name, value)
+                        .map(|(entry, prefix, module, reverse)| {
+                            project(name, entry, prefix, module, reverse)
+                        })
+                        .map_err(|e| CodedError::new(Code::EntryContract, e.to_string()))
                 };
                 match requested {
                     Some(name) => match map.iter().find(|(k, _)| k == name) {
@@ -245,9 +251,11 @@ an `entries` map in functor.json"
                         ))),
                     },
                     None => match map.as_slice() {
-                        [] => Err(Error::other(
+                        [] => Err(CodedError::new(
+                            Code::EntryContract,
                             "functor.json `entries` must be a non-empty map of \
-name → .fun path (e.g. {\"client\": \"client.fun\", \"server\": \"server.fun\"})",
+name → .fun path (e.g. {\"client\": \"client.fun\", \"server\": \"server.fun\"})"
+                                .to_string(),
                         )),
                         [(k, v)] => pick(k, v),
                         _ => match map.iter().find(|(k, _)| k == "client") {
@@ -440,8 +448,8 @@ impl FunctorLangProject {
     pub(crate) fn entry_path(&self, working_directory: &str) -> Result<PathBuf, Error> {
         let path = Path::new(working_directory).join(&self.entry);
         if !path.exists() {
-            return Err(Error::new(
-                ErrorKind::NotFound,
+            return Err(CodedError::new(
+                Code::LoadUnreadable,
                 format!("functor-lang entry not found: {}", path.display()),
             ));
         }
@@ -466,7 +474,7 @@ impl FunctorLangProject {
             &std::collections::HashMap::new(),
             &functor_prelude::bundled_modules(),
         )
-        .map_err(|e| Error::other(e.render()))?;
+        .map_err(CodedError::located)?;
         self.config_externals(&project)
     }
 
@@ -482,7 +490,7 @@ impl FunctorLangProject {
         let names = self
             .entry_role()
             .resolve(&self.entry, project)
-            .map_err(Error::other)?;
+            .map_err(|e| CodedError::new(Code::EntryContract, e))?;
         let defs: std::collections::HashMap<&str, &functor_lang::ir::Def> = project
             .module
             .defs
@@ -542,9 +550,10 @@ impl FunctorLangProject {
                 }
             };
             if let Some((api, (what, why), span)) = scan(expr, &mut pending) {
-                return Err(Error::other(project.sources.render(
-                    span.start,
-                    &format!(
+                return Err(CodedError::located(project.sources.error(
+                    Code::ReadPhase,
+                    span,
+                    format!(
                         "`config` can't read {what} ({api}): {why} — read it in a top-level \
 value `config` doesn't use"
                     ),
@@ -556,14 +565,18 @@ value `config` doesn't use"
             &|name| needed.contains(name),
             &mut FunctorHost,
         )
-        .map_err(|f| Error::other(project.sources.render(f.error.span.start, &f.error.message)))?;
+        .map_err(|f| {
+            let error = project.sources.error(Code::RunError, f.error.span, f.error.message);
+            CodedError::located(error)
+        })?;
         let value = session.global(names.config).expect("config was evaluated");
         externals_of(&value).ok_or_else(|| {
-            Error::other(format!(
+            let message = format!(
                 "`{}` must be a Config value (Config.create() |> …), got {}",
                 names.config,
                 value.kind_name()
-            ))
+            );
+            CodedError::new(Code::EntryContract, message)
         })
     }
 
@@ -614,20 +627,13 @@ value `config` doesn't use"
                 let source_line = std::fs::read_to_string(&e.path)
                     .ok()
                     .and_then(|src| nth_line(&src, e.line));
-                emit(Event::Diagnostic {
-                    severity: Severity::Error,
-                    file: Some(e.path.display().to_string()),
-                    line: Some(e.line),
-                    col: Some(e.col),
-                    message: e.message.clone(),
-                    source_line,
-                });
+                emit(Event::located(Severity::Error, e, source_line));
                 return Err(Error::other(format!("cannot load the {display} project")));
             }
         };
         let diags = self.check(&project)?;
         for diag in &diags {
-            emit_at(&project, diag.span.start, Severity::Error, diag.message.clone());
+            emit_at(&project, diag.span, Severity::Error, diag.code, diag.message.clone());
         }
         if !diags.is_empty() {
             return Err(Error::other(format!(
@@ -663,13 +669,13 @@ value `config` doesn't use"
             &self.external_dirs(&externals),
             &mut crate::util::asset_verify::probe_url_live,
         );
-        for (finding, severity) in findings
+        for (finding, severity, code) in findings
             .errors
             .iter()
-            .map(|f| (f, Severity::Error))
-            .chain(findings.warnings.iter().map(|f| (f, Severity::Warning)))
+            .map(|f| (f, Severity::Error, Code::AssetMissing))
+            .chain(findings.warnings.iter().map(|f| (f, Severity::Warning, Code::AssetUnverified)))
         {
-            emit_at(&project, finding.span.start, severity, finding.message.clone());
+            emit_at(&project, finding.span, severity, code, finding.message.clone());
         }
         if !findings.errors.is_empty() {
             return Err(Error::other(format!(
@@ -693,7 +699,7 @@ value `config` doesn't use"
         let names = self
             .entry_role()
             .resolve(&self.entry, project)
-            .map_err(Error::other)?;
+            .map_err(|e| CodedError::new(Code::EntryContract, e))?;
         let hooks = names.hooks();
         let entry = functor_lang::reads::Entry {
             hooks: &hooks,
@@ -757,22 +763,20 @@ value `config` doesn't use"
         // A module role resolves against the linked project (the block's
         // CANONICAL path); an unknown block is a build error naming the role.
         let names = self.entry_role().resolve(&self.entry, project).map_err(|e| {
-            Error::other(match self.role.as_str() {
+            let message = match self.role.as_str() {
                 "" => e,
                 role => format!("functor.json entry `{role}`: {e}"),
-            })
+            };
+            CodedError::new(Code::EntryContract, message)
         })?;
         let session = functor_lang::Session::load(&project.module, &mut FunctorHost)
             .map_err(|f| {
-                Error::other(format!(
-                    "cannot load the {} project: {}",
-                    self.entry,
-                    project.sources.render(f.error.span.start, &f.error.message)
-                ))
+                let error = project.sources.error(Code::RunError, f.error.span, f.error.message);
+                CodedError::located_in(error, &format!("cannot load the {} project: ", self.entry))
             })?;
         validate_contract(&self.entry, &session, &names)
             .map(|_| ())
-            .map_err(Error::other)
+            .map_err(|e| CodedError::new(Code::EntryContract, e))
     }
 
     /// Run the project's inline `expect` tests headlessly under the ENGINE
@@ -788,32 +792,18 @@ value `config` doesn't use"
         let run = match functor_runtime_common::functor_lang_test::run_expects_in(project) {
             Ok(run) => run,
             Err(e) => {
-                emit(Event::Diagnostic {
-                    severity: Severity::Error,
-                    file: Some(e.file.display().to_string()),
-                    line: Some(e.line),
-                    col: Some(e.col),
-                    message: e.message,
-                    source_line: std::fs::read_to_string(&e.file)
-                        .ok()
-                        .and_then(|src| nth_line(&src, e.line)),
-                });
+                let source_line = std::fs::read_to_string(&e.path)
+                    .ok()
+                    .and_then(|src| nth_line(&src, e.line));
+                emit(Event::located(Severity::Error, e, source_line));
                 return Err(Error::other(format!("cannot run the {} tests", self.entry)));
             }
         };
 
         for case in &run.cases {
-            let Some(message) = &case.failure else {
-                continue;
-            };
-            emit(Event::Diagnostic {
-                severity: Severity::Error,
-                file: Some(case.file.display().to_string()),
-                line: Some(case.line),
-                col: Some(case.col),
-                message: message.clone(),
-                source_line: case.source_line.clone(),
-            });
+            if let Some(failure) = &case.failure {
+                emit(Event::located(Severity::Error, failure.clone(), case.source_line.clone()));
+            }
         }
 
         if run.total() == 0 {
@@ -1735,7 +1725,7 @@ project root, not from {}/",
             // Same constraint as `run wasm`: the bundle carries the project
             // directory, so the entry must live inside it.
             if entry_escapes_project(&self.entry) {
-                return Err(Error::other(format!(
+                return Err(CodedError::new(Code::EntryContract, format!(
                     "functor-lang on wasm ships the project directory, so `entry` must be a \
 relative path inside it (got {})",
                     self.entry
@@ -3106,7 +3096,7 @@ pub fn warn_unsupported(
     let mut roots = names.hooks().to_vec();
     roots.extend([names.init, names.config, names.loading]);
     for finding in crate::util::shell_support::check(project, &roots, environment) {
-        emit_at(project, finding.span.start, Severity::Warning, finding.message);
+        emit_at(project, finding.span, Severity::Warning, Code::ShellUnsupported, finding.message);
     }
 }
 
@@ -3126,23 +3116,24 @@ fn pointing_at_error(
         Box::new(Type::Variant("Option.t".to_string(), vec![Type::String])),
     );
     (!compatible(found, &hook)).then(|| functor_lang::CheckError {
+        code: Code::EntryContract,
         message: format!("`{name}` must be (model) => Option.t<string>, is {found}"),
         span: def.span,
     })
 }
 
-/// Emit a diagnostic at a project-wide offset, with its source line for the
-/// caret (already in memory: no extra IO).
-fn emit_at(project: &functor_lang::project::Project, offset: usize, severity: Severity, message: String) {
-    let (file, line, col) = project.sources.resolve(offset);
-    emit(Event::Diagnostic {
-        severity,
-        file: Some(file.path.display().to_string()),
-        line: Some(line),
-        col: Some(col),
-        message,
-        source_line: nth_line(&file.src, line),
-    });
+/// Emit a diagnostic at a project-wide span, with its first source line for
+/// the caret (already in memory: no extra IO).
+fn emit_at(
+    project: &functor_lang::project::Project,
+    span: functor_lang::Span,
+    severity: Severity,
+    code: Code,
+    message: String,
+) {
+    let error = project.sources.error(code, span, message);
+    let source_line = nth_line(&project.sources.file_at(span.start).src, error.line);
+    emit(Event::located(severity, error, source_line));
 }
 
 /// The 1-based `line`th line of `src`, without its newline — `None` when the

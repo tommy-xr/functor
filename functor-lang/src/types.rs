@@ -82,7 +82,7 @@ use crate::ir::{
     BindingId, Expr, ExprId, ExprKind, Field, MatchArm, Module, Pattern, PatternKind, StringPart,
 };
 use crate::span::Span;
-use crate::CheckError;
+use crate::{CheckError, Code};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -921,6 +921,7 @@ fn check_job_functions(module: &Module, diags: &mut Vec<CheckError>) {
             _ => "this isn't a top-level function's name".to_string(),
         };
         diags.push(CheckError {
+            code: Code::JobFunction,
             message: format!(
                 "`Job.run` needs a top-level function, called by name on a worker: {why} — \
 write `let f = (input) => …` at top level and pass `f`"
@@ -1169,6 +1170,7 @@ fn check_impl(
             // brand is not knowable from a declaration — an unannotated
             // function target, or a generic type.
             checker.diag(
+                Code::InvalidUnit,
                 unit_op.span,
                 format!(
                     "`unit {} ({})` cannot tell which type `{}` builds — an operator attaches \
@@ -1200,6 +1202,7 @@ to a branded type, so the unit's target must be a constructor or a function with
         };
         if !dispatchable {
             checker.diag(
+                Code::InvalidUnit,
                 unit_op.span,
                 format!(
                     "`unit {} ({})` needs a brand whose values are distinguishable at run time — \
@@ -1220,6 +1223,7 @@ use a single-constructor variant (`type Px = | Px(value: float)`)",
             );
             // Point at the `(<op>)` itself — the part that is the duplicate.
             checker.diag(
+                Code::NameDuplicate,
                 unit_op.op_span,
                 format!(
                     "duplicate operator: {previous} — an operator belongs to the BRAND, so every \
@@ -1358,6 +1362,7 @@ suffix of `{name}` shares one implementation"
         }
         if let (false, Some((_, span))) = (generated, exp.cases) {
             checker.diags.push(CheckError {
+                code: Code::ForallCount,
                 message: "a `forall` over Lists runs every element, so it takes no case count — \
 drop it, or draw from a Gen.t"
                     .to_string(),
@@ -1676,8 +1681,8 @@ struct PartialApp {
 }
 
 impl Checker<'_> {
-    fn diag(&mut self, span: Span, message: String) {
-        self.diags.push(CheckError { message, span });
+    fn diag(&mut self, code: Code, span: Span, message: String) {
+        self.diags.push(CheckError { code, message, span });
     }
 
     /// May a bare record literal in the CURRENT def resolve to `name`?
@@ -1800,6 +1805,7 @@ impl Checker<'_> {
         if free.contains(&v) {
             let (var, ty) = self.normalize_pair(&Type::Var(v), ty);
             self.diag(
+                Code::TypeMismatch,
                 span,
                 format!("{what}: cannot construct the infinite type {var} = {ty}"),
             );
@@ -1824,7 +1830,7 @@ impl Checker<'_> {
             }
             _ => String::new(),
         };
-        self.diag(span, format!("{what}: expected {expected}, got {got}{hint}"));
+        self.diag(Code::TypeMismatch, span, format!("{what}: expected {expected}, got {got}{hint}"));
     }
 
     /// How to build a host brand from a string — `Path.t` from `Path.of` —
@@ -1931,6 +1937,7 @@ unit-suffixed literal ({suffixes})"
             Type::Bool | Type::Float | Type::String | Type::Unknown | Type::Var(_)
         ) {
             self.diag(
+                Code::TypeMismatch,
                 span,
                 format!("Map keys must be bool, finite float, or string; got {key_ty}"),
             );
@@ -2005,6 +2012,7 @@ unit-suffixed literal ({suffixes})"
         let arity_error = |checker: &mut Checker, takes: usize| {
             if report {
                 checker.diag(
+                    Code::Arity,
                     ty.span,
                     format!(
                         "`{}` takes {takes} type argument(s), got {}",
@@ -2056,6 +2064,7 @@ unit-suffixed literal ({suffixes})"
                     )
                 {
                     self.diag(
+                        Code::TypeMismatch,
                         ty.args[0].span,
                         format!("Map keys must be bool, finite float, or string; got {key}"),
                     );
@@ -2121,6 +2130,7 @@ unit-suffixed literal ({suffixes})"
                 if self.in_type_decl {
                     if report {
                         self.diag(
+                            Code::NameUnknownType,
                             ty.span,
                             format!(
                                 "undeclared type parameter `{name}` — declare it on \
@@ -2148,7 +2158,7 @@ the type: `type Name<{name}> = …`"
                 }
                 if report {
                     let message = self.unknown_type_message(&ty.name);
-                    self.diag(ty.span, message);
+                    self.diag(Code::NameUnknownType, ty.span, message);
                 }
                 Type::Unknown
             }
@@ -2287,7 +2297,7 @@ if this position is deliberately untyped"
                     result = Type::Unknown;
                 }
                 other => {
-                    self.diag(span, format!("cannot call {other}, not a function"));
+                    self.diag(Code::Arity, span, format!("cannot call {other}, not a function"));
                     self.infer(arg);
                     result = Type::Unknown;
                 }
@@ -2331,6 +2341,7 @@ if this position is deliberately untyped"
         {
             if let Some(hint) = self.unit_hint(name, Some(*value)) {
                 self.diag(
+                    Code::TypeMismatch,
                     expr.span,
                     format!("{what}: expected {expected}, got float{hint}"),
                 );
@@ -2351,6 +2362,7 @@ if this position is deliberately untyped"
             // whatever nominal type it might otherwise satisfy.
             (ExprKind::Record(fields), _) => {
                 self.diag(
+                    Code::TypeMismatch,
                     expr.span,
                     format!("{what}: expected {expected}, got a record literal"),
                 );
@@ -2370,6 +2382,7 @@ if this position is deliberately untyped"
             (ExprKind::Tuple(items), Type::Tuple(elems)) => {
                 if items.len() != elems.len() {
                     self.diag(
+                        Code::TypeMismatch,
                         expr.span,
                         format!(
                             "{what}: expected {expected}, got a tuple of {} element(s)",
@@ -2483,7 +2496,7 @@ if this position is deliberately untyped"
             return false;
         };
         let message = format!("{}. Did you forget an argument?", self.under_applied(info));
-        self.diag(expr.span, message);
+        self.diag(Code::Arity, expr.span, message);
         true
     }
 
@@ -2525,6 +2538,7 @@ if this position is deliberately untyped"
                 }
                 None => {
                     self.diag(
+                        Code::UnknownField,
                         field.span,
                         format!("`{name}` has no field `{}`", field.name),
                     );
@@ -2535,6 +2549,7 @@ if this position is deliberately untyped"
         for (declared, _) in &decl {
             if !fields.iter().any(|f| &f.name == declared) {
                 self.diag(
+                    Code::MissingField,
                     span,
                     format!("record literal for `{name}` is missing field `{declared}`"),
                 );
@@ -2601,7 +2616,7 @@ if this position is deliberately untyped"
                     }
                     None => {
                         if let Some(message) = unknown_builtin_member(path) {
-                            self.diag(expr.span, message);
+                            self.diag(Code::NameUnknownMember, expr.span, message);
                         }
                         Type::Unknown
                     }
@@ -2649,6 +2664,7 @@ if this position is deliberately untyped"
                         let mut several: Vec<&str> = several.iter().map(|s| s.as_str()).collect();
                         several.sort_unstable();
                         self.diag(
+                            Code::Ambiguous,
                             expr.span,
                             format!(
                                 "ambiguous record literal: fields match {} — annotate which one is meant",
@@ -2707,6 +2723,7 @@ if this position is deliberately untyped"
                                 }
                                 None => {
                                     self.diag(
+                                        Code::UnknownField,
                                         field.span,
                                         format!("`{name}` has no field `{}`", field.name),
                                     );
@@ -2723,7 +2740,7 @@ if this position is deliberately untyped"
                         Type::Unknown
                     }
                     other => {
-                        self.diag(base.span, format!("`with` update on {other}, not a record"));
+                        self.diag(Code::TypeMismatch, base.span, format!("`with` update on {other}, not a record"));
                         for field in fields {
                             self.infer(&field.value);
                         }
@@ -2788,7 +2805,7 @@ if this position is deliberately untyped"
                         match field_ty {
                             Some(ty) => ty,
                             None => {
-                                self.diag(expr.span, format!("`{name}` has no field `{field}`"));
+                                self.diag(Code::UnknownField, expr.span, format!("`{name}` has no field `{field}`"));
                                 Type::Unknown
                             }
                         }
@@ -2797,7 +2814,7 @@ if this position is deliberately untyped"
                     // gradual rather than guessing a nominal type.
                     Type::Unknown | Type::Var(_) => Type::Unknown,
                     other => {
-                        self.diag(expr.span, format!("`.{field}` on {other}, not a record"));
+                        self.diag(Code::TypeMismatch, expr.span, format!("`.{field}` on {other}, not a record"));
                         Type::Unknown
                     }
                 }
@@ -2835,7 +2852,7 @@ if this position is deliberately untyped"
                 let callee_ty = self.infer(callee);
                 if let Some((operand, symbol)) = into_operator {
                     if self.piped_operands.remove(&operand.id.raw()) == Some(true) {
-                        self.diag(expr.span, needs_parentheses(operand, symbol));
+                        self.diag(Code::NeedsParentheses, expr.span, needs_parentheses(operand, symbol));
                         for arg in args {
                             self.infer(arg);
                         }
@@ -2848,6 +2865,7 @@ if this position is deliberately untyped"
                 if let ExprKind::Ctor { name, arity } = &callee.kind {
                     if args.len() != *arity {
                         self.diag(
+                            Code::Arity,
                             expr.span,
                             crate::eval::ctor_arity_message(name, *arity, args.len(), None),
                         );
@@ -2915,7 +2933,7 @@ if this position is deliberately untyped"
 the rest, or wrap the call in a lambda to supply them later",
                                         self.under_applied(&info)
                                     );
-                                    self.diag(expr.span, message);
+                                    self.diag(Code::Arity, expr.span, message);
                                     return Type::Unknown;
                                 }
                                 self.partials.insert(expr.id.raw(), info);
@@ -2944,7 +2962,7 @@ the rest, or wrap the call in a lambda to supply them later",
                         Type::Unknown
                     }
                     other => {
-                        self.diag(expr.span, format!("cannot call {other}, not a function"));
+                        self.diag(Code::NotCallable, expr.span, format!("cannot call {other}, not a function"));
                         for arg in args {
                             self.infer(arg);
                         }
@@ -3158,6 +3176,7 @@ the rest, or wrap the call in a lambda to supply them later",
                         .unwrap_or_default();
                     if !missing.is_empty() {
                         self.diag(
+                            Code::NonExhaustive,
                             expr.span,
                             format!(
                                 "match on `{name}` is not exhaustive: missing {}",
@@ -3174,6 +3193,7 @@ the rest, or wrap the call in a lambda to supply them later",
                             _ => "`true`, `false`",
                         };
                         self.diag(
+                            Code::NonExhaustive,
                             expr.span,
                             format!("match on bool is not exhaustive: missing {missing}"),
                         );
@@ -3182,6 +3202,7 @@ the rest, or wrap the call in a lambda to supply them later",
                 // Literal patterns can never cover all numbers or strings.
                 Type::Float | Type::String => {
                     self.diag(
+                        Code::NonExhaustive,
                         expr.span,
                         format!(
                             "match on {scrutinee_ty} is not exhaustive: literal patterns need \
@@ -3202,6 +3223,7 @@ a catch-all arm (`_` or a name)"
                     });
                     if !covered {
                         self.diag(
+                            Code::NonExhaustive,
                             expr.span,
                             format!(
                                 "match on {scrutinee_ty} is not exhaustive: add `[..rest]`, a catch-all (`_`), or arms covering the remaining lengths"
@@ -3223,6 +3245,7 @@ a catch-all arm (`_` or a name)"
                         format!("no arm matches a {}-element tuple", elems.len())
                     };
                     self.diag(
+                        Code::NonExhaustive,
                         expr.span,
                         format!("match on {scrutinee_ty} is not exhaustive: {detail}"),
                     );
@@ -3265,6 +3288,7 @@ a catch-all arm (`_` or a name)"
         if !self.unify_rec(&p, &b, span, "match arm") {
             let (prev_n, body_n) = self.normalize_pair(&p, &b);
             self.diag(
+                Code::TypeMismatch,
                 span,
                 format!("{noun} have incompatible types {prev_n} and {body_n}"),
             );
@@ -3357,6 +3381,7 @@ the inner match, not of the `{type_name}` match around it)"
                 Type::Tuple(elems) => {
                     if elems.len() != args.len() {
                         self.diag(
+                            Code::ImpossiblePattern,
                             pattern.span,
                             format!(
                                 "this pattern names {} element(s), but the matched \
@@ -3376,6 +3401,7 @@ value is {scrutinee} — it can never match",
                 }
                 other => {
                     self.diag(
+                        Code::ImpossiblePattern,
                         pattern.span,
                         format!("a tuple pattern cannot match {other} — it can never match"),
                     );
@@ -3392,6 +3418,7 @@ value is {scrutinee} — it can never match",
                     Type::Unknown | Type::Var(_) => Type::Unknown,
                     other => {
                         self.diag(
+                            Code::ImpossiblePattern,
                             pattern.span,
                             format!("a list pattern cannot match {other} — it can never match"),
                         );
@@ -3412,6 +3439,7 @@ value is {scrutinee} — it can never match",
                         Type::Variant(s, _) if *s != type_name => {
                             let hint = self.greedy_arm_hint(name, &type_name);
                             self.diag(
+                                Code::ImpossiblePattern,
                                 pattern.span,
                                 format!("`{name}` is not a constructor of `{s}`{hint}"),
                             );
@@ -3425,6 +3453,7 @@ value is {scrutinee} — it can never match",
                         Type::Unknown => {}
                         other => {
                             self.diag(
+                                Code::ImpossiblePattern,
                                 pattern.span,
                                 format!(
                                     "pattern `{name}` matches `{type_name}`, but the scrutinee \
@@ -3455,6 +3484,7 @@ is {other}"
     fn literal_pattern(&mut self, scrutinee: &Type, literal: Type, span: Span) {
         if !compatible(scrutinee, &literal) {
             self.diag(
+                Code::ImpossiblePattern,
                 span,
                 format!("pattern matches {literal}, but the scrutinee is {scrutinee}"),
             );
@@ -3503,6 +3533,7 @@ is {other}"
                 // a chance to unify with it.
                 if contains_fn(lhs) || contains_fn(rhs) {
                     self.diag(
+                        Code::NotComparable,
                         node_span,
                         format!("functions cannot be compared with `{sym}`"),
                     );
@@ -3515,7 +3546,10 @@ is {other}"
                 free_vars_of(lhs, &mut vars);
                 free_vars_of(rhs, &mut vars);
                 if !vars.is_empty() {
-                    self.unify(lhs, rhs, node_span, &format!("`{sym}` operands"));
+                    if !self.unify(lhs, rhs, node_span, &format!("`{sym}` operands")) {
+                        // Two types that differ: the code of the check below.
+                        self.diags.last_mut().expect("unify reports").code = Code::NotComparable;
+                    }
                     // Whether the settled type is an OPAQUE engine value is
                     // not knowable yet, so that verdict alone is deferred
                     // (inference is not — equality answers `bool` either way).
@@ -3539,6 +3573,7 @@ is {other}"
                     // function ELEMENT is just as certain to error.
                     _ if contains_fn(lhs) || contains_fn(rhs) => {
                         self.diag(
+                            Code::NotComparable,
                             node_span,
                             format!("functions cannot be compared with `{sym}`"),
                         );
@@ -3552,6 +3587,7 @@ is {other}"
                                 || xargs.iter().zip(yargs).any(|(a, b)| !compatible(a, b)))
                         {
                             self.diag(
+                                Code::NotComparable,
                                 node_span,
                                 format!(
                                     "`{sym}` compares records with different shapes \
@@ -3561,6 +3597,7 @@ is {other}"
                         }
                         if x != y && !self.same_record_shape(x, xargs, y, yargs) {
                             self.diag(
+                                Code::NotComparable,
                                 node_span,
                                 format!(
                                     "`{sym}` compares records with different shapes \
@@ -3572,6 +3609,7 @@ is {other}"
                     _ => {
                         if !compatible(lhs, rhs) {
                             self.diag(
+                                Code::NotComparable,
                                 node_span,
                                 format!(
                                     "`{sym}` compares different types {lhs} and {rhs} ({certain})"
@@ -3617,6 +3655,7 @@ is {other}"
         if !compatible(&ty, &Type::Float) {
             let teaching = self.brand_operator_hint(op, &ty);
             self.diag(
+                Code::OperandType,
                 span,
                 format!("`{}` needs float operands, got {ty}{teaching}", op.symbol()),
             );
@@ -3717,6 +3756,7 @@ is {other}"
         } else if !compatible(&ty, &Type::Float) {
             let teaching = self.brand_operator_hint(BinOp::Sub, &ty);
             self.diag(
+                Code::OperandType,
                 span,
                 format!("unary `-` needs a float operand, got {ty}{teaching}"),
             );
@@ -3813,6 +3853,7 @@ is {other}"
             // thing Functor Lang deliberately does not model.
             BinOp::Div => {
                 self.diag(
+                    Code::OperandType,
                     node_span,
                     format!(
                         "`/` on `{name}` divides a branded value by a float — write \
@@ -3942,6 +3983,7 @@ is {other}"
                 "arithmetic"
             };
             self.diag(
+                Code::Ambiguous,
                 node.node_span,
                 format!(
                     "`{symbol}` here could be float {kind} or {} — annotate an operand \
@@ -3991,6 +4033,7 @@ is {other}"
         };
         let structural = self.structural_equals_hint(&name, ty);
         self.diag(
+            Code::NotComparable,
             span,
             format!(
                 "`{}` on `{name}`: engine values are opaque — compare the numbers you derived \
@@ -4110,7 +4153,7 @@ from them instead (`{name}` supports no `==`{structural})",
             return;
         }
         if !compatible(&ty, &Type::Bool) {
-            self.diag(span, format!("{op} needs bool operands, got {ty}"));
+            self.diag(Code::OperandType, span, format!("{op} needs bool operands, got {ty}"));
         }
     }
 
@@ -4123,7 +4166,7 @@ from them instead (`{name}` supports no `==`{structural})",
             return;
         }
         if !compatible(&ty, &Type::Bool) {
-            self.diag(span, format!("`if` condition needs a bool, got {ty}"));
+            self.diag(Code::TypeMismatch, span, format!("`if` condition needs a bool, got {ty}"));
         }
     }
 }

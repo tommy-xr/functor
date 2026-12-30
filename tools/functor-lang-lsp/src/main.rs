@@ -627,13 +627,8 @@ fn publish_diagnostics(
     text: &str,
     documents: &HashMap<String, String>,
 ) {
-    let diagnostic = |message: &str, span: functor_lang::Span| {
-        json!({
-            "range": span_to_range(text, span),
-            "severity": 1, // Error
-            "source": "functor-lang",
-            "message": message,
-        })
+    let diagnostic = |code: functor_lang::Code, message: &str, span: functor_lang::Span| {
+        diagnostic(span_to_range(text, span), code, message)
     };
     // Parse and lowering stop at the first error; a clean module then gets
     // ALL of the checker's type diagnostics.
@@ -646,19 +641,29 @@ fn publish_diagnostics(
         functor_lang::parse(text)
     };
     let diagnostics = match parsed {
-        Err(err) => vec![diagnostic(&err.message, err.span)],
+        Err(err) => vec![diagnostic(err.code, &err.message, err.span)],
         Ok(program) => match functor_lang::lower(program) {
-            Err(err) => vec![diagnostic(&err.message, err.span)],
+            Err(err) => vec![diagnostic(err.code, &err.message, err.span)],
             Ok(module) => project_diagnostics(uri, documents)
                 .unwrap_or_else(|| {
                     functor_lang::check(&module)
                         .into_iter()
-                        .map(|err| diagnostic(&err.message, err.span))
+                        .map(|err| diagnostic(err.code, &err.message, err.span))
                         .collect()
                 }),
         },
     };
     write_diagnostics(writer, uri, diagnostics);
+}
+
+fn diagnostic(range: Value, code: functor_lang::Code, message: &str) -> Value {
+    json!({
+        "range": range,
+        "severity": 1, // Error
+        "code": code.as_str(),
+        "source": "functor-lang",
+        "message": message,
+    })
 }
 
 /// This file's type diagnostics, checked in the context of its whole project
@@ -673,14 +678,7 @@ fn project_diagnostics(uri: &str, documents: &HashMap<String, String>) -> Option
             .check()
             .into_iter()
             .filter(|err| owns(file, err.span.start))
-            .map(|err| {
-                json!({
-                    "range": local_range(file, err.span),
-                    "severity": 1, // Error
-                    "source": "functor-lang",
-                    "message": err.message,
-                })
-            })
+            .map(|err| diagnostic(local_range(file, err.span), err.code, &err.message))
             .collect(),
     )
 }

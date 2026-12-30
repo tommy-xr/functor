@@ -23,6 +23,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use functor_lang::project::ProjectError;
+use functor_lang::Code;
+
 use crate::functor_lang_prelude::FunctorHost;
 
 /// One evaluated `expect`, located in the file that wrote it.
@@ -35,9 +38,9 @@ pub struct ExpectCase {
     /// `SourceFile` so the caller renders a caret without re-reading (and
     /// without risking a *different* snapshot than the one evaluated).
     pub source_line: Option<String>,
-    /// `None` when the expect held; otherwise the human-facing reason (a
+    /// `None` when the expect held; otherwise the error at it, saying why (a
     /// rendered comparison, or a located runtime error).
-    pub failure: Option<String>,
+    pub failure: Option<ProjectError>,
 }
 
 /// Every expect in the project, in source order.
@@ -60,37 +63,22 @@ impl ExpectRun {
     }
 }
 
-/// The run never started: the project would not load, or evaluating its
-/// top-level defs failed (both abort every expect, so they are one error
-/// rather than N failures).
-#[derive(Debug, Clone)]
-pub struct ExpectRunError {
-    pub file: PathBuf,
-    pub line: usize,
-    pub col: usize,
-    pub message: String,
-}
-
 /// Load `entry` as a project (the entry plus every sibling `.fun`, plus the
 /// engine's bundled modules and `.funi` interfaces — exactly what `build` and
 /// the producers load) and evaluate its `expect` tests under the engine host.
+/// An `Err` means none ran: the project wouldn't load, or its top-level defs
+/// failed.
 ///
 /// Callers that already hold a loaded (and typechecked) project should use
 /// [`run_expects_in`] instead — loading twice would let an edit land between
 /// the check and the run, so the bytes evaluated would not be the bytes
 /// verified.
-pub fn run_project_expects(entry: &Path) -> Result<ExpectRun, ExpectRunError> {
+pub fn run_project_expects(entry: &Path) -> Result<ExpectRun, ProjectError> {
     let project = functor_lang::project::load_with_bundled_modules(
         entry,
         &HashMap::new(),
         &functor_prelude::bundled_modules(),
-    )
-    .map_err(|e| ExpectRunError {
-        file: e.path,
-        line: e.line,
-        col: e.col,
-        message: e.message,
-    })?;
+    )?;
     run_expects_in(&project)
 }
 
@@ -104,16 +92,11 @@ pub fn run_project_expects(entry: &Path) -> Result<ExpectRun, ExpectRunError> {
 /// Expects from the engine's own bundled modules are EXCLUDED: they are not
 /// the user's tests, and their `<builtin>/…` paths are not files anyone can
 /// open. (`build`'s module count filters the same marker.)
-pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<ExpectRun, ExpectRunError> {
+pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<ExpectRun, ProjectError> {
     let reports =
         functor_lang::run_expects(&project.module, &mut FunctorHost).map_err(|failure| {
-            let (file, line, col) = project.sources.resolve(failure.error.span.start);
-            ExpectRunError {
-                file: file.path.clone(),
-                line,
-                col,
-                message: failure.error.message.clone(),
-            }
+            let error = failure.error;
+            project.sources.error(Code::RunError, error.span, error.message)
         });
     // The `Ui.*` constructors register handlers in a thread-local the producer
     // drains per frame; nothing consumes them here, so drop whatever the
@@ -135,26 +118,37 @@ pub fn run_expects_in(project: &functor_lang::project::Project) -> Result<Expect
             let (file, line, col) = project.sources.resolve(report.span.start);
             let failure = match &report.outcome {
                 functor_lang::ExpectOutcome::Pass => None,
-                functor_lang::ExpectOutcome::Fail(Some(cmp)) => Some(format!(
-                    "expect failed: left {} right — left: {}, right: {}",
-                    cmp.op, cmp.lhs, cmp.rhs
+                functor_lang::ExpectOutcome::Fail(Some(cmp)) => Some((
+                    Code::ExpectFailed,
+                    format!(
+                        "expect failed: left {} right — left: {}, right: {}",
+                        cmp.op, cmp.lhs, cmp.rhs
+                    ),
                 )),
-                functor_lang::ExpectOutcome::Fail(None) => {
-                    Some("expect failed: expected true, got false".to_string())
-                }
+                functor_lang::ExpectOutcome::Fail(None) => Some((
+                    Code::ExpectFailed,
+                    "expect failed: expected true, got false".to_string(),
+                )),
                 // The error's own span can be inside a callee (a different
                 // file), so carry its location in the text — the case stays
                 // reported at the `expect` the developer wrote.
-                functor_lang::ExpectOutcome::Error(error) => Some(format!(
-                    "expect errored: {}",
-                    project.sources.render(error.span.start, &error.message)
+                functor_lang::ExpectOutcome::Error(error) => Some((
+                    Code::ExpectError,
+                    format!(
+                        "expect errored: {}",
+                        project.sources.render(error.span.start, &error.message)
+                    ),
                 )),
             };
             // A red `forall` names the inputs that broke it.
             let failure = match (failure, &report.counterexample) {
-                (Some(failure), Some(case)) => Some(format!("{failure}\n  counterexample: {case}")),
+                (Some((code, failure)), Some(case)) => {
+                    Some((code, format!("{failure}\n  counterexample: {case}")))
+                }
                 (failure, _) => failure,
             };
+            let failure =
+                failure.map(|(code, message)| project.sources.error(code, report.span, message));
             ExpectCase {
                 file: file.path.clone(),
                 line,
@@ -228,7 +222,10 @@ expect List.length([Scene.cube(), Scene.sphere()]) == 2
         let bad = &run.cases[0];
         assert_eq!(bad.line, 2);
         assert_eq!(bad.file.file_name().unwrap(), "game.fun");
-        let message = bad.failure.as_deref().expect("a failure detail");
+        let failure = bad.failure.as_ref().expect("a failure detail");
+        assert_eq!(failure.code, Code::ExpectFailed);
+        assert_eq!((failure.end_line, failure.end_col), (2, 26), "the end is exclusive");
+        let message = &failure.message;
         assert!(message.contains('4'), "{message}");
         assert!(message.contains('5'), "{message}");
         assert!(run.cases[1].failure.is_none());
@@ -259,7 +256,7 @@ expect List.length([Scene.cube(), Scene.sphere()]) == 2
         let run = run_project_expects(&entry).expect("project runs");
         assert_eq!(run.total(), cases.len());
         for (case, (expr, shown)) in run.cases.iter().zip(cases) {
-            let failure = case.failure.as_deref().unwrap_or("passed");
+            let failure = case.failure.as_ref().map_or("passed", |failure| &failure.message);
             assert_eq!(failure, format!("expect failed: {shown}"), "{expr}");
         }
     }
@@ -286,7 +283,7 @@ expect List.length([Scene.cube(), Scene.sphere()]) == 2
     fn a_project_that_will_not_load_is_one_positioned_error() {
         let (_dir, entry) = project("game.fun", &[("game.fun", "let broken = (\n")]);
         let err = run_project_expects(&entry).expect_err("a load error");
-        assert_eq!(err.file.file_name().unwrap(), "game.fun");
+        assert_eq!(err.path.file_name().unwrap(), "game.fun");
         assert!(!err.message.is_empty());
     }
 
