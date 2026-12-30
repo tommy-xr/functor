@@ -21,7 +21,7 @@ export const APP_ARGS = IN_FUNCTOR ? ["app"] : [];
 const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
 
 /** The game view's banner while it has input without a pointer lock: these keys release it. */
-export const RELEASE_HINT = /^(⌘\.|Meta\+Esc) to release$/;
+export const RELEASE_HINT = process.platform === "darwin" ? "⌘. to release" : "Meta+Esc to release";
 
 /** A session's own clock (`/state`'s `frame` and `clock`), without the model. */
 export async function clock(debugUrl) {

@@ -242,8 +242,8 @@ export function useCapture(
         e.preventDefault();
         e.stopPropagation();
       }
+      ops.edges(inputs);
       if (release) ops.release();
-      else ops.edges(inputs);
     },
     onKeyUp: (e: KeyboardEvent<HTMLDivElement>) => {
       const key = wireKey(e.code);

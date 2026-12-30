@@ -315,13 +315,23 @@ async function visible(browser, width, height, where) {
         return [mouse.x, mouse.y];
       }).toEqual([at.x, at.y]);
     }
-    // Escape is the game's here; ⌘. releases.
+    // Escape is the game's here; ⌘. releases, a held button too.
     await page.keyboard.press("Escape");
     expect(await inputs.take()).toEqual([key("escape", true), key("escape", false)]);
     await expect(banner).toHaveText(/to release/);
+    await page.mouse.down();
+    await inputs.settle();
+    await inputs.take();
     await page.keyboard.down("Meta");
     await page.keyboard.press("Period");
     await page.keyboard.up("Meta");
+    await expect(banner).toHaveText("Click to play");
+    expect(await inputs.take()).toEqual([{ type: "mouse_button", button: "left", down: false }]);
+    await page.mouse.up();
+    // As does the native window's Release Game, with no pointer lock to lose.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(banner).toHaveText(RELEASE_HINT);
+    await page.evaluate(() => window.functorPointer({ lost: true }));
     await expect(banner).toHaveText("Click to play");
     expect(errors, tag).toEqual([]);
     console.log(`ok: ${tag}`);

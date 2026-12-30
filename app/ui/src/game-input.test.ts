@@ -48,14 +48,17 @@ test("keys the game does not hear are not forwarded", () => {
   }
 });
 
-const press = (code: string, mods: { meta?: boolean; repeat?: boolean } = {}) => ({
+const press = (code: string, mods: { key?: string; meta?: boolean; repeat?: boolean } = {}) => ({
   code,
+  key: mods.key ?? "",
   metaKey: mods.meta ?? false,
   repeat: mods.repeat ?? false,
 });
 
 test("⌘. and ⌘Esc release, ⌘ chords are the app's, Escape and Tab are the game's", () => {
-  assert.equal(keyAction(press("Period", { meta: true })), "release");
+  assert.equal(keyAction(press("Period", { key: ".", meta: true })), "release");
+  // Dvorak's "."
+  assert.equal(keyAction(press("KeyE", { key: ".", meta: true })), "release");
   assert.equal(keyAction(press("Escape", { meta: true })), "release");
   assert.deepEqual(keyAction(press("Period")), { game: "period" });
   assert.equal(keyAction(press("KeyW", { meta: true })), "app");

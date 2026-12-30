@@ -58,7 +58,7 @@ export function wireKey(code: string): string | null {
   return Object.hasOwn(VARIANTS, code) ? wireName(VARIANTS[code]!) : null;
 }
 
-export type KeyLike = { code: string; metaKey: boolean; repeat: boolean };
+export type KeyLike = { code: string; key: string; metaKey: boolean; repeat: boolean };
 
 /**
  * What a key press does while the game has input focus. Every key the game
@@ -69,7 +69,8 @@ export type KeyLike = { code: string; metaKey: boolean; repeat: boolean };
 export type KeyAction = "release" | "app" | { game: string } | null;
 
 export function keyAction(e: KeyLike): KeyAction {
-  if (e.metaKey && (e.code === "Period" || e.code === "Escape")) return "release";
+  // "." by what it types: another layout has it on another key.
+  if (e.metaKey && (e.key === "." || e.code === "Escape")) return "release";
   if (e.metaKey || e.code === "MetaLeft" || e.code === "MetaRight") return "app";
   const key = wireKey(e.code);
   return key ? { game: key } : null;
