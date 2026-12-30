@@ -1299,6 +1299,7 @@ pub struct SceneArgs {
 pub struct SceneSummaryOptions {
     /// Only nodes of these kinds: `cube`, `model`, `text`, `group`, … (an
     /// unknown one's error lists them). Default: every kind that draws.
+    #[serde(alias = "kind")]
     pub kinds: Option<Vec<String>>,
     /// At most this many nodes, 1 to 1000 (default 100).
     pub limit: Option<u32>,
@@ -1319,6 +1320,7 @@ pub struct TraceArgs {
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct TraceSummaryOptions {
     /// Only calls of these entry points, such as `tick` or `update`.
+    #[serde(alias = "entry")]
     pub entries: Option<Vec<String>>,
     /// Also give each call's `result` (as structure) or `bindings` (the values
     /// its names had).

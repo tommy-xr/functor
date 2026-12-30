@@ -35,8 +35,8 @@ pub struct SceneNodeSummary {
     /// Child indices from the root: `scene/0/2`, `sprite_layers/0/1`.
     pub path: String,
     pub kind: &'static str,
-    /// A model's file or label, a text's first characters, or the first thing an
-    /// `instanced` node copies.
+    /// A model's file or label, a text, or the first thing an `instanced` node
+    /// copies: at most 200 characters, then `…`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub name: Option<String>,

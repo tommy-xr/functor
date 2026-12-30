@@ -678,8 +678,8 @@ export type Page<T> = {
  */
 total: number, 
 /**
- * Some that matched are not here: the page reached its limit, or
- * 256 KiB.
+ * Some that matched are not here: the page reached its limit or its
+ * size bound.
  */
 truncated: boolean, items: Array<T>, };
 
@@ -1135,8 +1135,8 @@ export type SceneNodeSummary = {
  */
 path: string, kind: string, 
 /**
- * A model's file or label, a text's first characters, or the first thing an
- * `instanced` node copies.
+ * A model's file or label, a text, or the first thing an `instanced` node
+ * copies: at most 200 characters, then `…`.
  */
 name?: string, 
 /**

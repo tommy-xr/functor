@@ -24,8 +24,8 @@ pub const MAX_TEXT_CHARS: usize = 200;
 pub struct Page<T> {
     /// Items that matched, whether or not they are here.
     pub total: usize,
-    /// Some that matched are not here: the page reached its limit, or
-    /// 256 KiB.
+    /// Some that matched are not here: the page reached its limit or its
+    /// size bound.
     pub truncated: bool,
     pub items: Vec<T>,
 }
@@ -194,6 +194,17 @@ mod tests {
         let big = "x".repeat(MAX_PAGE_BYTES / 2);
         let cut = page([big.as_str(), &big, "small"], 100);
         assert_eq!((cut.total, cut.truncated, cut.items.len()), (3, true, 1));
+    }
+
+    #[test]
+    fn pages_inside_items_share_the_detail_budget() {
+        let mut detail = DetailBudget::new();
+        let big = "x".repeat(60 * 1024);
+        let mut inner = || detail.page(100, |page| page.push_with(|| big.as_str()));
+        for _ in 0..4 {
+            assert!(!inner().truncated);
+        }
+        assert_eq!(inner(), Page { total: 1, truncated: true, items: vec![] });
     }
 
     #[test]
