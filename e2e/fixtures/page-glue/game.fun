@@ -44,7 +44,7 @@ let tick = (m: Model, dt: float, tts: float): Model => m
 let draw = (m: Model, tts: float) =>
   Frame.create(
     Camera3D.lookAt(Vec3.make(0.0, 1.5, -4.0), Vec3.make(0.0, 0.0, 0.0)),
-    Scene.cube() |> Scene.rotateY(Angle.degrees(m.x))
+    Scene.cube() |> Scene.emissive(Color.rgb(0.35, 0.75, 0.55)) |> Scene.rotateY(Angle.degrees(m.x))
   )
 
 let ui = (m: Model) =>
