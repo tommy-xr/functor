@@ -298,6 +298,8 @@ export const setupInput = ({ mouseCapture, pageScrolls = false }) => {
     );
   }, { capture: true });
 
+  // The error panel is for reading: it scrolls, and its text can be copied.
+  const onErrorPanel = (e) => e.target.id === "functor-lang-error";
   const deliverGameWheel = (e) => {
     e.preventDefault();
     functor_lang_mouse_wheel(Math.sign(e.deltaY));
@@ -321,7 +323,8 @@ export const setupInput = ({ mouseCapture, pageScrolls = false }) => {
   // window, including over an interactive webview rectangle. Shadow-DOM
   // targets never bubble through the canvas, so capture at window scope.
   window.addEventListener("wheel", (e) => {
-    if (visiblePointer && !pageScrolls && !debugCameraOwnsInput()) deliverGameWheel(e);
+    if (!visiblePointer || pageScrolls || debugCameraOwnsInput() || onErrorPanel(e)) return;
+    deliverGameWheel(e);
   }, { capture: true, passive: false });
 
   // Escape, focus loss, or a denied initial request can leave a detached
@@ -348,11 +351,11 @@ export const setupInput = ({ mouseCapture, pageScrolls = false }) => {
   const buttonCode = (button) =>
     button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 3 : 0;
   const gameButtons = new Set();
-  // A tap's compatibility mouse events come with no frame between the move and
-  // the press, so whether a widget wants it isn't known: both hear a tap.
+  // A tap (finger or pen) moves and presses with no frame between, so whether
+  // a widget wants it isn't known: the game and the widget both hear it.
   let tapping = false;
   window.addEventListener("pointerdown", (e) => {
-    tapping = e.pointerType === "touch";
+    tapping = e.pointerType !== "mouse";
   }, { capture: true });
   // Match native visible-pointer ownership: only primary is arbitrated
   // with overlays. Right/middle remain game buttons even when a real DOM
@@ -363,6 +366,7 @@ export const setupInput = ({ mouseCapture, pageScrolls = false }) => {
     if (
       !visiblePointer ||
       debugCameraOwnsInput() ||
+      onErrorPanel(e) ||
       (code !== 2 && code !== 3)
     ) return;
     e.preventDefault();
@@ -382,7 +386,7 @@ export const setupInput = ({ mouseCapture, pageScrolls = false }) => {
     // The window capture listener above owns these in visible mode.
     if (visiblePointer && code !== 1) return;
     // Same previous-frame arbitration as native: a primary click on a
-    // declarative UI widget belongs to that widget alone.
+    // declarative UI widget isn't the game's.
     if (visiblePointer && code === 1 && !tapping && functor_lang_ui_wants_pointer()) return;
     e.preventDefault();
     takeKeyboard();
@@ -405,7 +409,7 @@ export const setupInput = ({ mouseCapture, pageScrolls = false }) => {
   });
   // A shadow-DOM webview target also bypasses the canvas listener.
   window.addEventListener("contextmenu", (e) => {
-    if (visiblePointer) e.preventDefault();
+    if (visiblePointer && !onErrorPanel(e)) e.preventDefault();
   }, { capture: true });
   // A button released outside the window (or after the lock drops) may
   // never emit a mouseup here — synthesize releases so the edge hook and
@@ -487,21 +491,20 @@ export const setupInput = ({ mouseCapture, pageScrolls = false }) => {
   // the game's `Ui.*` widgets. CSS px — the runtime scales by the
   // device pixel ratio. Pointer lock engaging counts as leaving.
   let uiButtonDown = false;
-  const gameOwnsPress = () => gameButtons.has(1) && !tapping;
   const uiPointer = (e) => {
     if (document.pointerLockElement === canvas) return;
     functor_lang_ui_pointer(e.offsetX, e.offsetY, uiButtonDown);
   };
   canvas.addEventListener("mousemove", uiPointer);
   canvas.addEventListener("mousedown", (e) => {
-    // The earlier game-button listener owns a visible primary press when
-    // no widget wanted it. Keep that same press out of the UI bridge.
-    if (e.button !== 0 || gameOwnsPress()) return;
+    // The game's presses too: a click quicker than a frame can be on a widget,
+    // and one beside a text field takes the keyboard from it.
+    if (e.button !== 0) return;
     uiButtonDown = true;
     uiPointer(e);
   });
   canvas.addEventListener("mouseup", (e) => {
-    if (e.button !== 0 || gameOwnsPress()) return;
+    if (e.button !== 0) return;
     uiButtonDown = false;
     uiPointer(e);
   });

@@ -21,6 +21,7 @@ npm run test:editor-keybindings # headless e2e — opt-in Vim in the sandbox
   `?project=inline` (the sandbox pushes the whole file set by
   postMessage). Input, the webview overlay and the host seams both pages share live
   in `runtime/functor-runtime-web/page-glue.js` (`npm run test:page-glue` checks both).
+  The set-source/set-project seam is each page's own: keep it in sync.
 - `index.html` / `landing.css` / `src/landing.ts` — the landing page. The game's
   requests and replies are prepared; the edits they push are real. Its stills come
   from `node site/demos/landing-stills.mjs`.

@@ -8,12 +8,12 @@ type Msg =
   | WebHit
 
 type Model = {
-  keys: float, left: float, right: float, wheel: float, x: float, y: float,
+  keys: float, left: float, right: float, middle: float, wheel: float, x: float, y: float,
   fingers: float, hits: float, name: string, title: string, webHits: float
 }
 
 let init: Model = {
-  keys: 0.0, left: 0.0, right: 0.0, wheel: 0.0, x: 0.0, y: 0.0,
+  keys: 0.0, left: 0.0, right: 0.0, middle: 0.0, wheel: 0.0, x: 0.0, y: 0.0,
   fingers: 0.0, hits: 0.0, name: "", title: "", webHits: 0.0
 }
 
@@ -32,7 +32,8 @@ let mouseWheel = (m: Model, delta): Model => { m with wheel: m.wheel + delta }
 let mouseButton = (m: Model, button, isDown): Model =>
   if not isDown then m
   else if button == Mouse.Left then { m with left: m.left + 1.0 }
-  else { m with right: m.right + 1.0 }
+  else if button == Mouse.Right then { m with right: m.right + 1.0 }
+  else { m with middle: m.middle + 1.0 }
 
 let sampledInput = (m: Model, snap: Input.snapshot): Model =>
   match snap.touch with

@@ -259,7 +259,7 @@ mod tests {
             "(code !== 2 && code !== 3)",
             "if (visiblePointer && code !== 1) return;",
             r#"window.addEventListener("wheel""#,
-            "if (visiblePointer && !pageScrolls && !debugCameraOwnsInput()) deliverGameWheel(e);",
+            "if (!visiblePointer || pageScrolls || debugCameraOwnsInput() || onErrorPanel(e)) return;",
             "{ capture: true, passive: false }",
             r#"window.addEventListener("contextmenu""#,
         ] {

@@ -17,17 +17,6 @@ const { BASE, browser, check, finish } = await startSite(
   Number(process.env.FUNCTOR_PAGE_GLUE_PORT ?? 8139)
 );
 
-const SOURCES = {
-  "CLI page": "runtime/functor-runtime-web/index-functor-lang.html",
-  player: "site/player.html",
-};
-for (const [name, file] of Object.entries(SOURCES)) {
-  const html = readFileSync(path.join(ROOT, file), "utf8");
-  check(html.includes('from "./page-glue.js"'), `${name} imports page-glue.js`);
-  const own = html.match(/functor_lang_(key_event|mouse|touch|ui_|webview|viewer|pick|state)\w*/g);
-  check(!own, `${name} has no glue of its own`, String(own));
-}
-
 const temp = mkdtempSync(path.join(tmpdir(), "page-glue-"));
 const servers = [];
 /** Both pages playing the fixture with this pointer policy: [name, url]. */
@@ -106,6 +95,12 @@ const FIELD = [60, 50];
 const EMPTY = [700, 450];
 
 for (const [name, url] of await pages("captured")) {
+  // As served: what the CLI embeds, not what the checkout holds.
+  const html = await (await fetch(url)).text();
+  check(html.includes('from "./page-glue.js"'), `${name} imports page-glue.js`);
+  const own = html.match(/functor_lang_(key_event|mouse|touch|ui_|webview|viewer|pick|state)\w*/g);
+  check(!own, `${name} has no glue of its own`, own?.[0]);
+
   const page = await open(url);
   const start = await model(page);
   await page.keyboard.press("w");
@@ -164,6 +159,7 @@ for (const [name, url] of await pages("captured")) {
     const answer = await page.evaluate(
       (source) =>
         new Promise((done) => {
+          setTimeout(done, 10000, {});
           window.addEventListener("message", ({ data }) => {
             if (data?.type === "functor-lang-set-source-result") done(data);
           });
@@ -219,14 +215,72 @@ for (const [name, url] of await pages("visible")) {
   await page.mouse.up();
   await page.mouse.wheel(0, 100);
   await expectModel(page, (m) => m.left === 1 && m.wheel === 1, `${name}, visible: clicks and scrolls`);
+  await page.mouse.move(...(await at(page, ...EMPTY)));
+  await page.evaluate(() => {
+    for (const type of ["wheel", "contextmenu"])
+      window.addEventListener(type, (e) => (window[`__${type}`] = e.defaultPrevented));
+  });
   await page.locator("#webview input").click({ button: "right" });
-  await expectModel(page, (m) => m.right === 1, `${name}, visible: a right click on the webview is the game's`);
+  await page.locator("#webview input").click({ button: "middle" });
+  await page.mouse.wheel(0, 100);
+  await expectModel(
+    page,
+    (m) => m.right === 1 && m.middle === 1 && m.wheel === 2,
+    `${name}, visible: the webview leaves it right, middle and wheel`
+  );
+  check(await page.evaluate(() => window.__contextmenu), `${name}, visible: with no context menu`);
   await page.mouse.move(...(await at(page, ...BUTTON)));
   await sleep(200);
   await page.mouse.down();
   await page.mouse.up();
   await expectModel(page, (m) => m.hits === 1, `${name}, visible: a Ui.button is pressed`);
   check((await model(page)).left === 1, `${name}, visible: and that press isn't the game's too`);
+  await page.mouse.move(...(await at(page, ...EMPTY)));
+  await sleep(200);
+  // No frame between the move and the press.
+  await page.evaluate(([x, y]) => {
+    const canvas = document.getElementById("canvas");
+    for (const type of ["mousemove", "mousedown", "mouseup"])
+      canvas.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }));
+  }, await at(page, ...BUTTON));
+  await expectModel(page, (m) => m.hits === 2, `${name}, visible: a click quicker than a frame presses it`);
+
+  await page.mouse.move(...(await at(page, ...FIELD)));
+  await sleep(200);
+  await page.mouse.click(...(await at(page, ...FIELD)));
+  await sleep(200);
+  await page.keyboard.type("A");
+  await expectModel(page, (m) => m.name === "A", `${name}, visible: a Ui.textInput is typed in`);
+  await page.mouse.move(...(await at(page, ...EMPTY)));
+  await sleep(200);
+  await page.mouse.click(...(await at(page, ...EMPTY)));
+  await sleep(200);
+  await page.keyboard.press("w");
+  await expectModel(page, (m) => m.keys === 1 && m.name === "A", `${name}, visible: a click beside it gives the game the keys`);
+
+  // A stand-in for the runtime's error panel.
+  await page.evaluate(() => {
+    const panel = document.createElement("div");
+    panel.id = "functor-lang-error";
+    panel.style.cssText = "position:fixed;top:300px;left:0;width:200px;height:100px;overflow:auto;z-index:99";
+    panel.append(Object.assign(document.createElement("p"), { style: "height:900px;pointer-events:none" }));
+    document.body.append(panel);
+  });
+  const { wheel, right } = await model(page);
+  await page.mouse.move(100, 350);
+  await page.mouse.wheel(0, 100);
+  await page.mouse.click(100, 350, { button: "right" });
+  await sleep(300);
+  const read = await page.evaluate(() => ({
+    scrolled: document.getElementById("functor-lang-error").scrollTop,
+    menu: !window.__contextmenu,
+  }));
+  const kept = await model(page);
+  check(
+    read.scrolled > 0 && read.menu && kept.wheel === wheel && kept.right === right,
+    `${name}, visible: the error panel scrolls and has its menu`,
+    JSON.stringify([read, kept])
+  );
   await page.context().close();
 
   const phone = await open(url, {
@@ -235,10 +289,11 @@ for (const [name, url] of await pages("visible")) {
     isMobile: true,
   });
   await phone.touchscreen.tap(...(await at(phone, ...BUTTON)));
-  await expectModel(phone, (m) => m.hits === 1, `${name}, visible: a first tap presses a Ui.button`);
-  const { left } = await model(phone);
+  await expectModel(phone, (m) => m.hits === 1 && m.left === 1, `${name}, visible: a tap is a Ui.button's and the game's`);
+  await phone.touchscreen.tap(...(await at(phone, ...BUTTON)));
+  await expectModel(phone, (m) => m.hits === 2 && m.left === 2, `${name}, visible: so is a second`);
   await phone.touchscreen.tap(...(await at(phone, 200, 600)));
-  await expectModel(phone, (m) => m.left === left + 1, `${name}, visible: the next tap plays the game`);
+  await expectModel(phone, (m) => m.left === 3 && m.hits === 2, `${name}, visible: a tap beside it is the game's`);
   await phone.context().close();
 }
 
@@ -254,6 +309,10 @@ for (const [name, url] of await pages("visible")) {
   check(
     (await page.evaluate(() => window.__scrolls)) && (await model(page)).wheel === 0,
     "a passive embed's wheel scrolls the page"
+  );
+  check(
+    (await page.locator("#canvas").evaluate((canvas) => canvas.style.touchAction)) === "pan-y",
+    "and so does a swipe"
   );
   await page.context().close();
 }
