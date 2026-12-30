@@ -1173,6 +1173,14 @@ let message = (result: Result.t<float, string>) =>
   empty list (`List.set` is the total write: out of range is a no-op). So
   `xs |> List.maximum |> Option.defaultValue(0.0)` is the one-liner when you
   want a fallback.
+- **"What is near this?" is `Map.groupBy` by grid cell**, not a filter over
+  every object per object. Once per step group the objects by cell
+  (`things |> Map.groupBy((t) => cellKey(cellOf(t.x), cellOf(t.z)))`, cells as
+  wide as the search radius), then test only the 3x3 cells around each point,
+  reading each with `Map.getOr(key, [])`. Copy the tested code from
+  `Map.groupBy`'s docs. Below about 25 objects a plain filter is as fast.
+  `groupBy` is also how to combine duplicate keys: group, then `Map.map` over
+  each group.
 - **Recursion is capped (256 eval levels)** — see "Semantics rules" above. Deep
   iteration belongs in the iterative `List.*` builtins, which loop in the
   interpreter and consume no evaluation depth.
