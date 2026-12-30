@@ -96,6 +96,15 @@ impl HtmlNode {
         out
     }
 
+    /// The children whose own elements and text show: a void element's are
+    /// dropped, and a `style`'s are CSS.
+    pub(crate) fn shown_children(&self) -> &[HtmlNode] {
+        match self {
+            HtmlNode::Element { tag, children, .. } if !is_void(tag) && !tag.eq_ignore_ascii_case("style") => children,
+            _ => &[],
+        }
+    }
+
     fn write_html(&self, out: &mut String) {
         match self {
             HtmlNode::Text(text) => escape_text(text, out),

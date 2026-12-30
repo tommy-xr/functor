@@ -233,13 +233,28 @@ test("summaries ask for the projection given", async () => {
   assert.equal((await client.sceneSummary()).nodes.total, 0);
   await client.sceneSummary({ kinds: ["cube", "model"], limit: 5 });
   await client.traceSummary({ entries: ["a&b"], fields: [] });
+  await client.ui({ kinds: ["button"] });
   await client.scene();
   assert.deepEqual(paths, [
     "/scene/summary",
     "/scene/summary?kind=cube,model&limit=5",
     "/trace/summary?entry=a%26b",
+    "/ui?kind=button",
     "/scene",
   ]);
+});
+
+test("a control ui() lists is one input() takes", async () => {
+  const button = { event: "webview_event", slot: 3, kind: "button", enabled: true };
+  const sent: unknown[] = [];
+  const http = {
+    getJson: async () => ({ controls: { total: 1, truncated: false, items: [button] } }),
+    postText: async (_path: string, body: unknown) => sent.push(body),
+  };
+  const client = new FunctorClient(http as unknown as HttpClient);
+  const { event, slot } = (await client.ui()).controls.items[0]!;
+  await client.input({ type: event, slot, kind: "Clicked" });
+  assert.deepEqual(sent, [{ type: "webview_event", slot: 3, kind: "Clicked" }]);
 });
 
 test("isKeyDown maps bare digit input to serialized Num key names", async () => {

@@ -18,7 +18,7 @@ use crate::debug_protocol::{
 };
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
-use crate::{inspector, scene_summary};
+use crate::{inspector, scene_summary, ui_controls};
 
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
 const MAX_HEADER_LINES: usize = 64;
@@ -118,6 +118,26 @@ fn parse_json_capped<T: DeserializeOwned>(
 
 fn recv<T>(rx: mpsc::Receiver<T>) -> Result<T, mpsc::RecvTimeoutError> {
     rx.recv_timeout(RUNTIME_REPLY_TIMEOUT)
+}
+
+/// Ask the game what a bounded read projects. A bad `query` is a 400 and asks
+/// nothing; `Err` is what the connection's handler returns, already answered.
+fn ask<Q, T>(
+    stream: &mut TcpStream,
+    cors_origin: Option<&str>,
+    tx: &mpsc::Sender<DebugRequest>,
+    query: Result<Q, String>,
+    request: impl FnOnce(mpsc::Sender<T>) -> DebugRequest,
+) -> Result<(Q, Result<T, mpsc::RecvTimeoutError>), Option<()>> {
+    let query = query.map_err(|error| {
+        respond_text(stream, cors_origin, 400, "Bad Request", &error);
+        Some(())
+    })?;
+    let (resp_tx, resp_rx) = mpsc::channel();
+    if tx.send(request(resp_tx)).is_err() {
+        return Err(runtime_gone(stream, cors_origin));
+    }
+    Ok((query, recv(resp_rx)))
 }
 
 /// `None` means the frame-loop receiver is gone and the accept loop should end.
@@ -303,18 +323,12 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
         // Walked here, on this connection's thread, from the frame the mirror
         // shares: it costs the render loop a pointer.
         ("GET", "/scene/summary") => {
-            let query = match scene_summary::SceneQuery::parse(query) {
-                Ok(query) => query,
-                Err(error) => {
-                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
-                    return Some(());
-                }
+            let query = scene_summary::SceneQuery::parse(query);
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, DebugRequest::Mirror) {
+                Ok(asked) => asked,
+                Err(end) => return end,
             };
-            let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::Mirror(resp_tx)).is_err() {
-                return runtime_gone(&mut stream, cors_origin);
-            }
-            match recv(resp_rx) {
+            match answer {
                 Ok(None) => respond_text(&mut stream, cors_origin, 503, "Service Unavailable", "no frame rendered yet"),
                 snapshot => respond_report(
                     &mut stream,
@@ -324,21 +338,24 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
             }
         }
         ("GET", "/trace/summary") => {
-            let query = match inspector::TraceQuery::parse(query) {
-                Ok(query) => query,
-                Err(error) => {
-                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
-                    return Some(());
-                }
+            let query = inspector::TraceQuery::parse(query);
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, DebugRequest::Trace) {
+                Ok(asked) => asked,
+                Err(end) => return end,
             };
-            let (resp_tx, resp_rx) = mpsc::channel();
-            if tx.send(DebugRequest::Trace(resp_tx)).is_err() {
-                return runtime_gone(&mut stream, cors_origin);
-            }
-            match recv(resp_rx).map(|doc| inspector::summarize_trace(&doc, &query)) {
+            match answer.map(|doc| inspector::summarize_trace(&doc, &query)) {
                 Ok(Err(error)) => respond_text(&mut stream, cors_origin, 500, "Internal Server Error", &error),
                 summary => respond_report(&mut stream, cors_origin, summary.map(Result::ok)),
             }
+        }
+        ("GET", "/ui") => {
+            let query = ui_controls::UiQuery::parse(query);
+            let (query, answer) = match ask(&mut stream, cors_origin, tx, query, DebugRequest::Ui) {
+                Ok(asked) => asked,
+                Err(end) => return end,
+            };
+            let controls = answer.map(|trees| ui_controls::list(&trees, query));
+            respond_report(&mut stream, cors_origin, controls);
         }
         ("GET", "/scene") | ("GET", "/trace") => {
             let (resp_tx, resp_rx) = mpsc::channel();
@@ -2224,9 +2241,15 @@ Content-Length: {}\r\n\r\n{body}",
             DebugRequest::Trace(response) => response
                 .send(r#"{"paused":true,"frame":1,"tts":0.5,"invocations":[{"entry":"draw"}],"coverage":{}}"#.into())
                 .unwrap(),
+            DebugRequest::Ui(response) => {
+                let ui = crate::ui::View::Button { slot: 0, label: "Go".into() };
+                response.send(ui_controls::UiTrees { ui, open_ui: vec![true], ..Default::default() }).unwrap();
+            }
             _ => panic!("unexpected request"),
         };
         for (path, expected) in [
+            ("/ui?kind=button", r#"[{"event":"ui_event","slot":0,"kind":"button","label":"Go","enabled":true}]"#),
+            ("/ui?kinds=button", "unknown key `kinds`"),
             ("/scene/summary?limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
             ("/scene/summary?limit=0", "HTTP/1.1 400"),
             ("/scene/summary?depth=2", "unknown key `depth`"),

@@ -1416,6 +1416,7 @@ fn leaves_picture(req: &debug_server::DebugRequest) -> bool {
             | Scene(_)
             | Mirror(_)
             | Trace(_)
+            | Ui(_)
             | Frames(..)
             | Spikes(_)
             | InputLog(..)
@@ -1689,6 +1690,9 @@ fn service_debug_request(
                 scene: frame.clone(),
             }));
         }
+        debug_server::DebugRequest::Ui(resp) => sim.post(move |g| {
+            let _ = resp.send(functor_runtime_common::ui_controls::UiTrees::of(g));
+        }),
         debug_server::DebugRequest::Trace(resp) => {
             // The paused-inspector trace (visual-debugger PR2). Paused-ness is a
             // clock property: while paused the last real frame's journal is

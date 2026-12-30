@@ -137,6 +137,7 @@ timeline, a fusing room or head tracking keeps the usual 60 Hz.
 | `GET /frames` | the shell's last `?last=N` frames (default the whole 600-frame ring) as `{stats, frames}` — see [Frame telemetry](#frame-telemetry-get-frames-and-get-spikes-protocol-v30) (protocol v30) |
 | `GET /spikes` | frames over the spike threshold, each with the stage that dominated and its neighbours (protocol v30); and `stalls`: the newest 16 frames over 250 ms since launch, each with its dominant stage and `during`, the debug requests served in that frame and the one before, e.g. `["POST /capture"]` (protocol v48) |
 | `POST /profile` | `{"frames": 120}`: time per `.fun` function over the next frames, answered once they have run (protocol v69; see below) |
+| `GET /ui` | [the controls the game shows](#get-ui-protocol-v72): kind, label, enabled, and the input that uses each (protocol v72) |
 | `GET /trace` | paused-inspector trace: the last real frame's entry-point invocations plus a synthesized `draw` pass, replayed while paused. Each site (binders AND variable reads, `site`) carries the full `value`, a depth-limited `preview`, and `kind` (primitive/composite — the editor's inline-vs-hover policy); `{ "paused": false, "invocations": [] }` while playing. Each invocation carries its returned value both as text (`result`, `result_preview`) and as STRUCTURE (`result_json`, the same grammar as `/state`'s `model` — so a client can tree it instead of parsing a rendering), under a 1 MiB budget shared by the document's structured results (the `result`/`preview` TEXT is not bounded by it): a value that would exceed the remaining budget is emitted as `{"$truncated": "trace budget"}` with `result_json_truncated: true` on that invocation, and the first refusal spends the rest of the budget. Paused docs also carry `coverage` (per-file span starts with the frame OFFSETS they executed on, over a ±120-frame journal ring — positive offsets appear when scrubbed behind the live head) and `runnable` (the static could-run set) — the recency gutter's data |
 | `POST /input` | inject input (see below) |
 | `POST /time` | control the frame clock (see below) |
@@ -367,6 +368,36 @@ calls: a `result` without room is `{"$truncated": why}` and `bindings` says
 `truncated`, as it does when the recorder itself stopped early. Names, `provenance`
 and previews are cut at 200 characters, with `…`. An `entry` that did not run, or does not exist, matches
 nothing.
+
+### `GET /ui` (protocol v72)
+
+The controls a game offers, without pixels: those of the last drawn `ui` tree, then
+those of the `webview`. A [bounded read](#bounded-reads-protocol-v71), with
+`?limit=` and `?kind=button,slider,text_input`.
+
+```jsonc
+{"controls": {"total": 5, "truncated": false, "items": [
+  {"event": "ui_event", "slot": 2, "kind": "slider", "enabled": true,
+   "slider": {"value": 1.0, "min": 0.0, "max": 10.0}},
+  {"event": "ui_event", "slot": 4, "kind": "button", "label": "Buy", "enabled": false}, …]}}
+```
+
+`event` and `slot` are the `type` and `slot` of the `POST /input` that uses it: a
+`button` takes `"Clicked"`, a `slider` `{"SliderChanged": v}`, a `text_input`
+`{"TextChanged": s}`. Slots are numbered anew each frame, so read them again after the UI
+changes.
+
+- `enabled` is `false` when the event would be refused, as under `Ui.disabled`
+  or in a game with no `update`.
+- A slider has no `label`: the game writes one beside it, as text.
+- In a `webview`, an element with `Attr.onClick` is a `button` and one with
+  `Attr.onInput` a `text_input`. `label` is its `aria-label`, text (a
+  button's), `title` or `placeholder`. `enabled` is also `false` in a form element with
+  the `disabled` attribute, but only a browser enforces that: an injected event still
+  arrives, and so does a click on desktop.
+- It lists what the game declares, not what is visible: CSS can hide an element, and a
+  headset draws neither tree, though both take events there.
+- Widgets drawn into a texture (`Frame.withUiTarget`) take no input and are not listed.
 
 ### `POST /input`
 

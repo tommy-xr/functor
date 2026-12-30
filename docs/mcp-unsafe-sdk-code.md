@@ -201,7 +201,7 @@ The child-side object mirrors the standalone `@functor/sdk` `FunctorClient`
 method surface within the runner's byte and call bounds:
 
 - observe: `state`, `scene`, `trace`, `sceneSummary({ kinds, limit })`,
-  `traceSummary({ entries, fields, limit })`, `capture`, `heldKeys`, `isKeyDown`,
+  `traceSummary({ entries, fields, limit })`, `ui({ kinds, limit })`, `capture`, `heldKeys`, `isKeyDown`,
   `xrInput`;
 - deterministic clock: `pause`, `step`, `stepFrames`, `stepUntil`, `resume`;
 - input: `input`, `key`, `keyDown`, `keyUp`, `pressKey`, `mouseMove`,
