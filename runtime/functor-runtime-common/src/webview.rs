@@ -112,7 +112,8 @@ impl HtmlNode {
     }
 
     /// [`HtmlNode::to_html`] for blitz, which reads only a control's own
-    /// `disabled`: one in a disabled `fieldset` gets it too.
+    /// `disabled`: one in a disabled `fieldset` gets it too
+    /// (so it also matches `[disabled]` in the game's CSS there).
     pub fn to_blitz_html(&self) -> String {
         let mut out = String::new();
         self.write_html(Some(Within::Enabled), &mut out);

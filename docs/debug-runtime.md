@@ -394,9 +394,9 @@ changes.
 - In a `webview`, an element with `Attr.onClick` is a `button` and one with
   `Attr.onInput` a `text_input`. `label` is its `aria-label`, text (a
   button's), `title` or `placeholder`. `enabled` is also `false` for a form
-  element with the `disabled` attribute or in a `fieldset` with it, and for anything
-  inside one. Its event is refused, unless the same `Attr.onClick` value is also on an
-  enabled element: they share a slot.
+  element with the `disabled` attribute or in a `fieldset` with it (but not in its
+  first `legend`), and for anything inside one. Its event is refused, unless the same
+  `Attr.onClick` or `Attr.onInput` value is also on an enabled element: they share a slot.
 - It lists what the game declares, not what is visible: CSS can hide an element, and a
   headset draws neither tree, though both take events there.
 - Widgets drawn into a texture (`Frame.withUiTarget`) take no input and are not listed.
