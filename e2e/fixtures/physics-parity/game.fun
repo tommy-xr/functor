@@ -37,7 +37,13 @@ let hammer = Physics.compound([
   hammerPart(0.5, Physics.box(0.2, 0.2, 0.5)),
 ])
 
-let watched = [("brick", brickTag), ("hammer", hammerTag)]
+// A marble rolling to the bottom of a dish.
+let marbleTag = Physics.tag("marble")
+let dish = List.range(9.0) |> List.map((row) => List.range(9.0) |> List.map((col) =>
+  (Math.pow(row - 4.0, 2.0) + Math.pow(col - 4.0, 2.0)) / 16.0))
+let dishShape = dish |> Physics.heightmap(4.0, 1.0, 4.0)
+
+let watched = [("brick", brickTag), ("hammer", hammerTag), ("marble", marbleTag)]
 let kept = [29.0, 30.0, 31.0, 32.0, 33.0, 45.0, 60.0]
 
 let look = (step: float): List<Seen> =>
@@ -71,6 +77,9 @@ let physics = (m: Model) =>
     Physics.dynamic(hammerTag, hammer) |> Physics.at(v(0.0, 1.5, 5.0)) |> Physics.velocity(v(2.0, 0.0, 0.0)),
     // Clear of the brick, which only ever falls.
     Physics.fixed(Physics.tag("floor"), Physics.box(20.0, 1.0, 4.0)) |> Physics.at(v(0.0, -0.5, 6.0)),
+    Physics.fixed(Physics.tag("dish"), dishShape) |> Physics.at(v(0.0, 0.0, -6.0)),
+    Physics.dynamic(marbleTag, Physics.sphere(0.2)) |> Physics.at(v(1.2, 1.2, -5.2))
+      |> Physics.linearDamping(3.0) |> Physics.angularDamping(3.0),
   ])
 
 let draw = (m: Model, tts: float) =>

@@ -137,7 +137,32 @@ type triangles = { positions: Bytes.t, triangles: Bytes.t }
 /// validates the data.
 let trimesh : (triangles) => shape
 
+/// Create collision geometry from the grid of heights `Scene.heightmap` draws:
+/// hills, a curved bank, a bumpy green.
+///
+/// `Physics.heightmap(w, h, d, grid)` is the surface, triangle for triangle,
+/// of `Scene.heightmap(grid) |> Scene.scaleXYZ(w, h, d)`: `w` by `d` across,
+/// centred on the origin, with every height times `h`. Give both the same
+/// grid, and `Physics.transformed` to a node whose body moves.
+///
+/// It is a `Physics.trimesh` in every other way: `Physics.fixed` or
+/// `Physics.kinematic` only, solid from above and open from below, and built
+/// once per value, so keep it in a top-level `let` and re-declare that. Each
+/// call copies the grid and builds its collision structure, so heights that
+/// change every frame cost that every frame. A ray's `triangle` counts two per
+/// cell, along each row. Give small, fast bodies `Physics.continuous`.
+///
+/// ```functor
+/// let hills = List.range(33.0) |> List.map((r) =>
+///   List.range(33.0) |> List.map((c) => Math.sin(r * 0.4) * Math.cos(c * 0.3)))
+/// let hillShape = hills |> Physics.heightmap(40.0, 2.0, 40.0)
+/// let hillVisual = Scene.heightmap(hills) |> Scene.scaleXYZ(40.0, 2.0, 40.0)
+/// ```
+let heightmap : (float, float, float, List<List<float>>) => shape
+
 /// Create a fixed heightfield body from a shared terrain descriptor.
+///
+/// For a heightmap image. Heights the game computes go to `Physics.heightmap`.
 ///
 /// The renderer and collider share dimensions, elevation range, asset
 /// resolution, and pending-asset chain. Collision uses at most 1025 samples

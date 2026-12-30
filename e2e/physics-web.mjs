@@ -56,8 +56,8 @@ async function web() {
     const after = await page.evaluate(() => window.__state());
     const live = after.model.now;
     // `step` past `ran.step`: the game carried on, it didn't start over.
-    // The hammer had come to rest, which a respawned one hasn't yet.
-    const rested = live.length === 2 && alike(live[1], ran.now[1]);
+    // The hammer and the marble had come to rest, which respawned ones haven't yet.
+    const rested = live.length === 3 && [1, 2].every((i) => alike(live[i], ran.now[i]));
     expect(after.errors.count === 0 && step >= ran.step && rested && fallen(live[0]), "a hot reload leaves the bodies falling as they were");
     return ran;
   } finally {

@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::geometry::heightmap_triangles;
+
 /// Validated triangle-mesh data, shared as `Arc<TriMeshData>`. The compiled
 /// BVH is built on first spawn and lives here, so every re-declaration,
 /// keyframe and rewind holding this `Arc` reuses it.
@@ -89,6 +91,21 @@ impl TriMeshData {
             source,
             compiled: OnceLock::new(),
         })
+    }
+
+    /// A `rows` × `cols` grid of `heights` as `Scene.heightmap` draws it: the
+    /// same samples and triangles over the unit square, scaled by `size`.
+    pub(crate) fn from_heights(
+        rows: usize,
+        cols: usize,
+        heights: &[f32],
+        [width, height, depth]: [f32; 3],
+    ) -> Result<TriMeshData, String> {
+        let (mut positions, triangles) = heightmap_triangles(rows, cols, heights);
+        for [x, y, z] in &mut positions {
+            (*x, *y, *z) = (*x * width, *y * height, *z * depth);
+        }
+        TriMeshData::new(positions, triangles)
     }
 
     /// The source index of rapier's triangle `kept`. A ray hitting a face's

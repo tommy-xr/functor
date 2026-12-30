@@ -11,6 +11,8 @@
 // chaining into a command, answered against this frame's stepped world.
 // The TUB the ball lands in is one body with five parts (Physics.compound):
 // it slides and tips as a piece, and the ball is really inside it.
+// The BANK behind them is a grid of heights, drawn by Scene.heightmap and
+// collided with by Physics.heightmap: a kicked ball rolls up it and back.
 // Collision events (Physics.events) flash whatever the ball touches: the
 // touched crate glows until the ball's next contact. Time travel is the
 // SHELL's job, not the game's: open the scrubber overlay (`~` on the
@@ -39,6 +41,7 @@ let scatterZ = (drop, i) => Math.cos(i * 78.2330 + drop * 1.3) * 1.6
 let groundTag = Physics.tag("ground")
 let ballTag = Physics.tag("ball")
 let tubTag = Physics.tag("tub")
+let bankTag = Physics.tag("bank")
 let noTag = Physics.tag("")
 let crateTag = (i) => Physics.tag(Text.concat("crate-", Text.fromFloat(i)))
 
@@ -80,6 +83,15 @@ let bodyAt = (drop, i) =>
       |> Physics.restitution(0.55))
   | n => crateBody(drop, n - 2.0)
 
+// The bank curves up towards -X, higher in the middle; both sides of it size
+// the one grid the same way.
+let bankGrid = List.range(17.0) |> List.map((row) =>
+  List.range(17.0) |> List.map((col) =>
+    let up = 1.0 - col / 16.0 in
+    up * up * (0.7 + 0.3 * Math.sin(row / 16.0 * Math.pi))))
+let bankShape = bankGrid |> Physics.heightmap(6.0, 3.0, 10.0)
+let bankAt = Vec3.make(-6.5, 0.0, 0.0)
+
 // Under the ball's drop; its place shifts with `drop`, so SPACE brings it back there.
 let tubBody = (drop) =>
   Physics.dynamic(tubTag, tubShape)
@@ -97,7 +109,7 @@ let dropBall = Physics.reset(ballTag, { pose: ballTop, velocity: still, angularV
 
 let physics = (model) =>
   Physics.scene(Vec3.make(0.0, -9.81, 0.0),
-    [tubBody(model.drop), ..List.range(crateCount + 2.0) |> List.map((i) => bodyAt(model.drop, i))])
+    [tubBody(model.drop), Physics.fixed(bankTag, bankShape) |> Physics.at(bankAt), ..List.range(crateCount + 2.0) |> List.map((i) => bodyAt(model.drop, i))])
 
 let tubVisual =
   Scene.group(tub |> List.map((p: TubPart) => Scene.cube() |> Scene.scaleXYZ(p.w, p.h, p.d) |> Scene.atPose(p.pose)))
@@ -190,8 +202,8 @@ let update = (model, msg) =>
      | false => model
      | true =>
        let other = otherOf(e) in
-       // Touching the slab or the tub isn't interesting — only crates glow.
-       if other == noTag || other == groundTag || other == tubTag then model
+       // Touching the slab, the tub or the bank isn't interesting — only crates glow.
+       if [noTag, groundTag, tubTag, bankTag] |> List.any((t) => t == other) then model
        else { model with hot: other })
 
 let draw = (model, tts) =>
@@ -200,6 +212,8 @@ let draw = (model, tts) =>
     Scene.group([
       Scene.plane() |> Scene.scale(24.0) |> Scene.lit(Color.rgb(0.55, 0.58, 0.62)),
       Scene.sphere() |> Scene.scale(0.6) |> Scene.lit(Color.rgb(0.95, 0.35, 0.25)) |> Physics.transformed(ballTag),
+      Scene.heightmap(bankGrid) |> Scene.scaleXYZ(6.0, 3.0, 10.0)
+        |> Scene.lit(Color.rgb(0.42, 0.55, 0.4)) |> Physics.transformed(bankTag),
       tubVisual |> Physics.transformed(tubTag),
       Scene.group(List.range(crateCount) |> List.map((i) => crateVisual(model, i))),
     ]),
