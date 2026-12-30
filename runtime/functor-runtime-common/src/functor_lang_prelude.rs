@@ -14227,6 +14227,9 @@ triangles: Bytes.fromU32le([0.0, 1.0, 2.0]) })"
             ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 0.0 / 0.0]])", "expected a finite number"),
             // A face too steep for f32 would leave a hole.
             ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 0.0, 1e20], [0.0, 0.0, 1e20]])", "cell (0, 1)"),
+            ("Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1e20], [0.0, 1e20]])", "cell (0, 0)"),
+            ("Physics.heightmap(1.0, 1e20, 1.0, [[0.0, 1e20], [0.0, 0.0]])", "cell (0, 0)"),
+            ("Physics.heightmap(1e-54, 1.0, 1.0, [[0.0, 0.0], [0.0, 0.0]])", "cell (0, 0)"),
             ("Physics.dynamic(Physics.tag(\"a\"), Physics.heightmap(1.0, 1.0, 1.0, [[0.0, 1.0], [0.0, 1.0]]))", "can't be dynamic"),
         ] {
             let error = fail_message(&format!("let main = () => {call}"));

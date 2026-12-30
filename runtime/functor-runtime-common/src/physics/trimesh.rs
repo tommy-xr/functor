@@ -102,13 +102,11 @@ impl TriMeshData {
         [width, height, depth]: [f32; 3],
     ) -> Result<TriMeshData, String> {
         let (mut positions, triangles) = heightmap_triangles(rows, cols, heights);
-        let triangle_count = triangles.len();
         for [x, y, z] in &mut positions {
             (*x, *y, *z) = (*x * width, *y * height, *z * depth);
         }
-        let mesh = TriMeshData::new(positions, triangles)?;
-        // Two triangles a cell; a dropped one would be a hole in the ground.
-        if let Some(t) = (0..triangle_count).find(|&t| mesh.source.get(t) != Some(&(t as u32))) {
+        // Two triangles a cell; `new` would drop a faulty one, leaving a hole.
+        if let Some(t) = triangles.iter().position(|tri| degenerate(tri.map(|i| positions[i as usize]))) {
             let cell = t / 2;
             return Err(format!(
                 "cell ({}, {}) is too large or too small to collide with",
@@ -116,7 +114,7 @@ impl TriMeshData {
                 cell % (cols - 1)
             ));
         }
-        Ok(mesh)
+        TriMeshData::new(positions, triangles)
     }
 
     /// The source index of rapier's triangle `kept`. A ray hitting a face's
