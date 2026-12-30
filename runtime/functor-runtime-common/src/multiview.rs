@@ -115,7 +115,7 @@ fn supports_scene(scene: &Scene3D) -> bool {
         // Draws nothing, whatever it holds.
         SceneObject::Resident(_) => true,
         // Cells are walked from one eye.
-        SceneObject::Terrain(_) | SceneObject::Cells(..) => false,
+        SceneObject::Terrain(_) | SceneObject::Cells(..) | SceneObject::Daylight(..) => false,
         SceneObject::Shared(_) => unreachable!("resolved above"),
     }
 }

@@ -54,7 +54,7 @@ const DRAWN: [&str; 13] = [
     "cube", "sphere", "cylinder", "quad", "billboard", "plane", "heightmap", "polygon", "mesh", "text", "model",
     "terrain", "instanced",
 ];
-const WRAPPERS: [&str; 7] = ["material", "group", "opacity", "cells", "cast_shadows", "resident", "facing"];
+const WRAPPERS: [&str; 8] = ["material", "group", "opacity", "cells", "cast_shadows", "daylight", "resident", "facing"];
 
 /// Each name is in [`DRAWN`] or [`WRAPPERS`].
 fn kind(obj: &SceneObject) -> &'static str {
@@ -68,6 +68,7 @@ fn kind(obj: &SceneObject) -> &'static str {
         SceneObject::Opacity(..) => "opacity",
         SceneObject::Cells(..) => "cells",
         SceneObject::CastShadows(..) => "cast_shadows",
+        SceneObject::Daylight(..) => "daylight",
         SceneObject::Resident(_) => "resident",
         SceneObject::Facing(_) => "facing",
         SceneObject::Shared(inner) => kind(inner),
