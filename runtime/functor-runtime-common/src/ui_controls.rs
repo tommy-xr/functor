@@ -283,7 +283,7 @@ mod tests {
             el("img", &[], [Some(3), None], vec![el("button", &[], [Some(9), None], vec![])]),
             el("textarea", &[("title", "notes")], [Some(8), Some(4)], vec![
                 HtmlNode::Text("a  b".into()),
-                el("b", &[], [None; 2], vec![]),
+                el("b", &[], [Some(9), None], vec![]),
             ]),
             // Only a form element is disabled by the attribute, its own or a
             // fieldset's.
@@ -307,7 +307,7 @@ mod tests {
             { "event": "webview_event", "slot": 2, "kind": "text_input", "label": "name", "enabled": true, "text": "a" },
             { "event": "webview_event", "slot": 3, "kind": "button", "enabled": true },
             { "event": "webview_event", "slot": 8, "kind": "button", "label": "notes", "enabled": true },
-            { "event": "webview_event", "slot": 4, "kind": "text_input", "label": "notes", "enabled": true, "text": "a  b<b></b>" },
+            { "event": "webview_event", "slot": 4, "kind": "text_input", "label": "notes", "enabled": true, "text": "a  b<b data-fn-click=\"9\"></b>" },
             { "event": "webview_event", "slot": 5, "kind": "button", "label": "Reset", "enabled": true },
             { "event": "webview_event", "slot": 10, "kind": "button", "enabled": true },
             { "event": "webview_event", "slot": 6, "kind": "button", "enabled": false },
