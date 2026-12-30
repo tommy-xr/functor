@@ -2854,6 +2854,104 @@ for (const example of [...examples, ...unlisted]) {
   }
 }
 
+// --- 12a. Host reads: a `!` after each call that reads host state. -------------
+{
+  const src = `let ball = Physics.tag("ball")
+let height = () => Physics.position(ball).y
+let init = { t: 0.0 }
+let physics = (model) =>
+  Physics.scene(Vec3.make(0.0, -9.8, 0.0), [Physics.dynamic(ball, Physics.sphere(0.5))])
+let tick = (model, dt: float, tts: float) => { model with t: height() }
+let draw = (model, tts: float) =>
+  Frame.create(
+    Camera3D.lookAt(Vec3.make(0.0, 0.0, -6.0), Vec3.make(0.0, 0.0, 0.0)),
+    Scene.sphere() |> Physics.transformed(ball))
+let rest = (tag) => Physics.position(tag).y
+let later = (on: bool) => if on then 0.0 else ball |> rest
+expect (height)() == 0.0
+`;
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.goto(`${BASE}/sandbox.html#src=${Buffer.from(src).toString("base64url")}`);
+  const line = (text) => page.locator(".cm-line", { hasText: text });
+  const marks = page.locator(".cm-inlay", { hasText: /^!$/ });
+  const marked = async () => {
+    const lines = await page.locator(".cm-line:has(.cm-inlay)").allTextContents();
+    return (lines.join("\n").match(/[\w.)]+!/g) ?? []).join();
+  };
+  const ALL = "Physics.position!,height!,Physics.transformed!,Physics.position!,rest!,height)!";
+  await marks.nth(5).waitFor({ timeout: 30000 }).catch(() => {});
+  const found = await marked();
+  check("calls that read host state are marked, pure ones aren't", found === ALL, found);
+
+  const tip = page.locator(".cm-tooltip-hover");
+  // The tooltip's text once the pointer rests on `target` ("" for none).
+  const hover = async (target, position) => {
+    await page.mouse.move(5, 5);
+    await tip.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
+    await target.hover({ position, timeout: 8000 }).catch(() => {});
+    await tip.waitFor({ timeout: 3000 }).catch(() => {});
+    return (await tip.count()) ? tip.first().innerText() : "";
+  };
+  const path = "reads physics (the live physics world): height → Physics.position";
+  const type = "height : () => float";
+  const onMark = await hover(marks.nth(1));
+  check(
+    "hovering a mark shows the class and the path to the read",
+    onMark.includes(type) && onMark.includes(path),
+    JSON.stringify(onMark)
+  );
+  const onName = await hover(line("let tick").locator("span", { hasText: /^height$/ }));
+  check(
+    "hovering the marked name shows them too",
+    onName.includes(type) && onName.includes(path),
+    JSON.stringify(onName)
+  );
+  const lineEnd = await hover(marks.nth(4));
+  check(
+    "a mark at the end of a line has its path",
+    lineEnd.includes("rest → Physics.position"),
+    JSON.stringify(lineEnd)
+  );
+  // The `if` ends where the marked name does.
+  const around = await hover(line("let later").locator("span", { hasText: /^if$/ }));
+  check(
+    "an expression around a marked call shows no path",
+    around.includes("float") && !around.includes("reads"),
+    JSON.stringify(around)
+  );
+  const inExpect = await hover(marks.nth(5));
+  check("a mark in an expect has its path", inExpect.includes(path), JSON.stringify(inExpect));
+
+  // Break the code with a tooltip open.
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("ControlOrMeta+Home");
+  const open = await hover(marks.nth(1));
+  await page.keyboard.type("let = \n");
+  // At once: the analysis that follows closes it too.
+  check("an edit closes an open tooltip", open !== "" && (await tip.count()) === 0);
+  const error = page.locator(".cm-lintRange-error, .cm-lintPoint-error").first();
+  const failed = await error.waitFor({ state: "attached", timeout: 15000 }).then(() => true, () => false);
+  const kept = await marked();
+  check("the marks survive broken code", failed && kept === ALL, kept);
+  const broken = await hover(marks.nth(1));
+  check("and still show the path", broken.includes(path), JSON.stringify(broken));
+  await line("let later").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("\nlet foo = ");
+  for (const text of ["let tick", "expect"]) {
+    await line(text).locator("span", { hasText: /^height$/ }).dblclick();
+    await page.keyboard.type("pure");
+  }
+  const left = await marked();
+  check(
+    "a mark goes when its name is edited, or typed after",
+    left === "Physics.position!,Physics.transformed!,Physics.position!" &&
+      (await marks.count()) === 3,
+    left
+  );
+  await page.close();
+}
+
 // --- 12b. Status bar: Problems + Output. ---------------------------------------
 // The bottom strip's Problems tab mirrors the lint pass (count + clickable
 // rows that jump the editor), and the Output panel receives runtime console

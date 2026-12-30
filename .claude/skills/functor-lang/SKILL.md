@@ -468,7 +468,8 @@ let grab = (s) =>
   `functor -d <dir> reads` lists every def's classes with the path to the
   built-in (`level : impure[file] — file: World.load → File.exists`).
   Nothing is annotated; the runtime's tracking decides reuse.
-- **VSCode marks a call that reads host state with a `!`** hint
+- **Editors (VSCode, the sandbox) mark a call that reads host state with a
+  `!`** hint
   (`Physics.position!(tag)`), directly or through the function it calls; hover
   it for the class and the path. The `!` isn't source: don't type it. A call
   is marked only when the function it runs is known, so some that read have no
