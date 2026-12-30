@@ -140,6 +140,7 @@ pub fn execute(
         end_col: None,
         message,
         source_line: None,
+        related: Vec::new(),
     });
     if let Some(Ok(file)) = saved {
         match draw(&file, flags) {

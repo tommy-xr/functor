@@ -802,7 +802,11 @@ value `config` doesn't use"
 
         for case in &run.cases {
             if let Some(failure) = &case.failure {
-                emit(Event::located(Severity::Error, failure.clone(), case.source_line.clone()));
+                let event = Event::located(Severity::Error, failure.clone(), case.source_line.clone());
+                emit(match &case.cause {
+                    Some(cause) => event.caused_by(cause),
+                    None => event,
+                });
             }
         }
 

@@ -157,3 +157,31 @@ fn test_tells_a_false_expect_from_a_broken_one() {
         ["diagnostic expect.error 2:1 2:14", "error"]
     );
 }
+
+#[test]
+fn an_expect_that_errors_points_at_where_too() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("functor.json"), ONE).unwrap();
+    // `2 > 0` holds, so only the second clause can be the one that failed.
+    let half = "let half = (x: float): float\n  requires x > 0.0\n  requires x < 2.0 => x / 2.0\n";
+    std::fs::write(dir.path().join("utils.fun"), half).unwrap();
+    std::fs::write(dir.path().join("game.fun"), "expect Utils.half(2.0) == 1.0\nexpect 1.0 == 2.0\n").unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_functor"))
+        .current_dir(dir.path())
+        .args(["--json", "test"])
+        .output()
+        .unwrap();
+    let events: Vec<serde_json::Value> = String::from_utf8(run.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|event: &serde_json::Value| event["type"] == "diagnostic")
+        .collect();
+    let [errored, failed] = &events[..] else { panic!("{events:?}") };
+    let [cause] = &errored["related"].as_array().unwrap()[..] else { panic!("{errored}") };
+    assert!(cause["file"].as_str().unwrap().ends_with("utils.fun"));
+    assert_eq!((&cause["line"], &cause["col"]), (&3.into(), &3.into()));
+    assert_eq!((&cause["end_line"], &cause["end_col"]), (&3.into(), &19.into()));
+    assert!(cause["message"].as_str().unwrap().contains("`requires x < 2.0`"), "{cause}");
+    assert!(failed.get("related").is_none(), "{failed}");
+}
