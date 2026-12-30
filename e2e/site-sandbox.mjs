@@ -2866,28 +2866,74 @@ let draw = (model, tts: float) =>
   Frame.create(
     Camera3D.lookAt(Vec3.make(0.0, 0.0, -6.0), Vec3.make(0.0, 0.0, 0.0)),
     Scene.sphere() |> Physics.transformed(ball))
+let rest = (tag) => Physics.position(tag).y
+let later = (on: bool) => if on then 0.0 else ball |> rest
+expect height() == 0.0
 `;
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await page.goto(`${BASE}/sandbox.html#src=${Buffer.from(src).toString("base64url")}`);
+  const line = (text) => page.locator(".cm-line", { hasText: text });
   const marks = page.locator(".cm-inlay", { hasText: /^!$/ });
-  await marks.nth(2).waitFor({ timeout: 30000 }).catch(() => {});
-  const lines = await page.locator(".cm-line:has(.cm-inlay)").allTextContents();
-  const marked = lines.join("\n").match(/[\w.]+!/g) ?? [];
-  check(
-    "calls that read host state are marked, pure ones aren't",
-    marked.join() === "Physics.position!,height!,Physics.transformed!",
-    marked.join()
-  );
-  await marks.nth(1).hover();
+  const marked = async () => {
+    const lines = await page.locator(".cm-line:has(.cm-inlay)").allTextContents();
+    return (lines.join("\n").match(/[\w.]+!/g) ?? []).join();
+  };
+  const ALL = "Physics.position!,height!,Physics.transformed!,Physics.position!,rest!,height!";
+  await marks.nth(5).waitFor({ timeout: 30000 }).catch(() => {});
+  const found = await marked();
+  check("calls that read host state are marked, pure ones aren't", found === ALL, found);
+
   const tip = page.locator(".cm-tooltip-hover");
-  await tip.waitFor({ timeout: 8000 }).catch(() => {});
-  const text = (await tip.count()) ? await tip.first().innerText() : "";
+  // The tooltip's text once the pointer rests on `target` ("" for none).
+  const hover = async (target, position) => {
+    await page.mouse.move(5, 5);
+    await tip.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
+    await target.hover({ position, timeout: 8000 }).catch(() => {});
+    await tip.waitFor({ timeout: 3000 }).catch(() => {});
+    return (await tip.count()) ? tip.first().innerText() : "";
+  };
+  const path = "reads physics (the live physics world): height → Physics.position";
+  const type = "height : () => float";
+  const onMark = await hover(marks.nth(1));
   check(
     "hovering a mark shows the class and the path to the read",
-    text.includes("height : () => float") &&
-      text.includes("reads physics (the live physics world): height → Physics.position"),
-    JSON.stringify(text)
+    onMark.includes(type) && onMark.includes(path),
+    JSON.stringify(onMark)
   );
+  const onName = await hover(line("let tick").locator("span", { hasText: /^height$/ }));
+  check(
+    "hovering the marked name shows them too",
+    onName.includes(type) && onName.includes(path),
+    JSON.stringify(onName)
+  );
+  const lineEnd = await hover(marks.nth(4));
+  check(
+    "a mark at the end of a line has its path",
+    lineEnd.includes("rest → Physics.position"),
+    JSON.stringify(lineEnd)
+  );
+  // The `if` ends where the marked name does.
+  const around = await hover(line("let later").locator("span", { hasText: /^if$/ }));
+  check(
+    "an expression around a marked call shows no path",
+    around.includes("float") && !around.includes("reads"),
+    JSON.stringify(around)
+  );
+  const inExpect = await hover(marks.nth(5));
+  check("a mark in an expect has its path", inExpect.includes(path), JSON.stringify(inExpect));
+
+  // Break the code with the last tooltip still open.
+  await page.keyboard.press("ControlOrMeta+Home");
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("ControlOrMeta+Home");
+  await page.keyboard.type("let = \n");
+  await tip.waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
+  check("an edit closes the open tooltip", (await tip.count()) === 0);
+  await page.locator(".cm-lintRange-error").first().waitFor({ timeout: 15000 }).catch(() => {});
+  const kept = await marked();
+  check("the marks survive broken code", kept === ALL, kept);
+  const broken = await hover(marks.nth(1));
+  check("and still show the path", broken.includes(path), JSON.stringify(broken));
   await page.close();
 }
 

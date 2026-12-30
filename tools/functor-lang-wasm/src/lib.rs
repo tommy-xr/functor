@@ -554,11 +554,8 @@ mod tests {
                     let tick = (m, dt, tts) => m + ground()\n\
                     let ui = (m) => Ui.button(\"go\", m)\n\
                     let fx = (m) => (m, Effect.now((t) => t))\n";
-        let files = json!([
-            { "path": "game.fun", "source": game },
-            { "path": "world.fun", "source": "let load = () => File.bytes(Path.of(\"é\"))\n" },
-        ])
-        .to_string();
+        let world = "let load = () => File.bytes(Path.of(\"é\"))\n";
+        let files = files_json(&[("game.fun", game), ("world.fun", world)]);
         let reads = |active: &str| -> Vec<(usize, String)> {
             let out = parse(&analyze_project_json(&files, active));
             let inlays = out["inlays"].as_array().unwrap().clone();
