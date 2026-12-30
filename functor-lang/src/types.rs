@@ -722,6 +722,17 @@ pub fn builtin_signature(b: Builtin) -> Type {
             ],
             Map(Box::new(Var(0)), Box::new(Var(2))),
         ),
+        // Subject-LAST. Map.groupBy :
+        //   (('item) => 'key, List<'item>) => Map<'key, List<'item>>
+        Builtin::MapGroupBy => func(
+            vec![func(vec![Var(0)], Var(1)), List(Box::new(Var(0)))],
+            Map(Box::new(Var(1)), Box::new(List(Box::new(Var(0))))),
+        ),
+        // Subject-LAST. Map.getOr : ('key, 'value, Map<'key, 'value>) => 'value
+        Builtin::MapGetOr => func(
+            vec![Var(0), Var(1), Map(Box::new(Var(0)), Box::new(Var(1)))],
+            Var(1),
+        ),
         // Text.concat : (String, String) => String
         Builtin::TextConcat => func(vec![String, String], String),
         // Text.fromFloat : (Float) => String
@@ -1893,6 +1904,7 @@ unit-suffixed literal ({suffixes})"
         };
         let (key_ty, span) = match builtin {
             Builtin::MapGet
+            | Builtin::MapGetOr
             | Builtin::MapInsert
             | Builtin::MapRemove
             | Builtin::MapMember
@@ -1905,6 +1917,11 @@ unit-suffixed literal ({suffixes})"
                     Type::Tuple(pair) if pair.len() == 2 => (self.zonk(&pair[0]), arg.span),
                     _ => return,
                 },
+                _ => return,
+            },
+            // The key is what the callback returns.
+            Builtin::MapGroupBy => match (params.first(), args.first()) {
+                (Some(Type::Fn(_, key)), Some(arg)) => (self.zonk(key), arg.span),
                 _ => return,
             },
             _ => return,

@@ -37,7 +37,9 @@ use crate::ir::{
 use crate::pmap::{PMap, Search};
 use crate::reuse::{HostInput, Planner, Records, ReuseStats};
 use crate::span::Span;
-use crate::value::{bounded_display, canonicalize_map_entries, Closure, Env, MapKey, Value};
+use crate::value::{
+    bounded_display, canonicalize_map_entries, sort_map_entries, Closure, Env, MapKey, Value,
+};
 use crate::RunError;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -1961,6 +1963,32 @@ implementation",
         })
     }
 
+    /// Refuse an over-budget key sort (and the pass that folds equal keys)
+    /// before its first comparison. Returns the bound, which is conservative;
+    /// charge the actual comparison work afterward.
+    fn preflight_map_sort(&self, entries: &[(MapKey, Value)], span: Span) -> Result<u64, RunError> {
+        let widest = entries
+            .iter()
+            .map(|(key, _)| key.comparison_unit_ceiling())
+            .max()
+            .unwrap_or(1);
+        let comparisons = stable_sort_comparison_ceiling(entries.len())
+            .saturating_add(entries.len().saturating_sub(1) as u64);
+        let ceiling = comparisons.saturating_mul(widest);
+        self.preflight_charge(ceiling, span)?;
+        Ok(ceiling)
+    }
+
+    /// Bulk-build a map from entries in strict key order. The entries are
+    /// already charged and move into leaves; charge the internal nodes added
+    /// (~n/15, none for a one-leaf map), refusing first on a bound (≤ n/4).
+    fn build_map(&mut self, entries: Vec<(MapKey, Value)>, span: Span) -> Result<Value, RunError> {
+        self.preflight_charge(entries.len() as u64 / 4, span)?;
+        let (map, units) = PMap::from_sorted(entries);
+        self.charge(units, span)?;
+        Ok(Value::Map(map))
+    }
+
     fn eval(&mut self, expr: &Expr, env: &Env) -> Result<Value, RunError> {
         self.depth += 1;
         if self.depth > MAX_EVAL_DEPTH {
@@ -3867,8 +3895,7 @@ most 1000000 cells"
                     // comparison. The preflight is conservative; actual
                     // comparison work is charged afterward.
                     self.charge(items.len() as u64, span)?;
-                    let mut sorted = Vec::with_capacity(items.len());
-                    let mut max_comparison_units = 1u64;
+                    let mut entries = Vec::with_capacity(items.len());
                     for (index, item) in items.iter().enumerate() {
                         let Value::Tuple(pair) = item else {
                             return err(format!(
@@ -3888,28 +3915,13 @@ most 1000000 cells"
                                 span,
                             }
                         })?;
-                        max_comparison_units =
-                            max_comparison_units.max(key.comparison_unit_ceiling());
-                        sorted.push((key, value.clone()));
+                        entries.push((key, value.clone()));
                     }
-                    let comparison_count_ceiling = stable_sort_comparison_ceiling(items.len())
-                        .saturating_add(
-                            u64::try_from(items.len().saturating_sub(1))
-                                .unwrap_or(u64::MAX),
-                        );
-                    let comparison_work_ceiling =
-                        comparison_count_ceiling.saturating_mul(max_comparison_units);
-                    self.preflight_charge(comparison_work_ceiling, span)?;
-                    let (out, comparison_work) = canonicalize_map_entries(sorted);
-                    debug_assert!(comparison_work <= comparison_work_ceiling);
+                    let ceiling = self.preflight_map_sort(&entries, span)?;
+                    let (entries, comparison_work) = canonicalize_map_entries(entries);
+                    debug_assert!(comparison_work <= ceiling);
                     self.charge(comparison_work, span)?;
-                    // The bulk build moves the (already charged) entries into
-                    // leaves; charge the internal nodes it adds (~n/15, none
-                    // for a one-leaf map), refusing first on a bound (≤ n/4).
-                    self.preflight_charge(out.len() as u64 / 4, span)?;
-                    let (map, units) = PMap::from_sorted(out);
-                    self.charge(units, span)?;
-                    Ok(Value::Map(map))
+                    self.build_map(entries, span)
                 }
                 _ => {
                     err("Map.fromList(entries) expects one list of (key, value) tuples".to_string())
@@ -4008,13 +4020,66 @@ most 1000000 cells"
                         )?;
                         out.push((key.clone(), mapped));
                     }
-                    // The Map.fromList bulk-build charge: internal nodes only.
-                    self.preflight_charge(out.len() as u64 / 4, span)?;
-                    let (map, units) = PMap::from_sorted(out);
-                    self.charge(units, span)?;
-                    Ok(Value::Map(map))
+                    self.build_map(out, span)
                 }
                 _ => err("Map.map(fn, map) expects a function and a map".to_string()),
+            },
+            // Subject-LAST: `xs |> Map.groupBy(key)`. A stable sort by key,
+            // then one list per run of equal keys, so each group keeps the
+            // list's order.
+            Builtin::MapGroupBy => match args.as_slice() {
+                [f, Value::List(items)] => {
+                    // Element cloning, charged up front like Map.fromList.
+                    self.charge(items.len() as u64, span)?;
+                    let mut entries = Vec::with_capacity(items.len());
+                    for (i, item) in items.iter().enumerate() {
+                        let key = self.call(
+                            f.clone(),
+                            vec![item.clone()],
+                            Label::Element(builtin_name(b), i),
+                            span,
+                            Some(builtin_name(b)),
+                        )?;
+                        let key = map_key_from_value(&key, builtin_name(b)).map_err(|message| {
+                            RunError {
+                                message: format!("{message} at element {i}"),
+                                span,
+                            }
+                        })?;
+                        entries.push((key, item.clone()));
+                    }
+                    let ceiling = self.preflight_map_sort(&entries, span)?;
+                    let mut comparison_work = sort_map_entries(&mut entries);
+                    let mut groups: Vec<(MapKey, Vec<Value>)> = Vec::new();
+                    for (key, item) in entries {
+                        if let Some((last, group)) = groups.last_mut() {
+                            comparison_work += key.comparison_units(last);
+                            if key == *last {
+                                group.push(item);
+                                continue;
+                            }
+                        }
+                        groups.push((key, vec![item]));
+                    }
+                    debug_assert!(comparison_work <= ceiling);
+                    self.charge(comparison_work, span)?;
+                    let groups = groups
+                        .into_iter()
+                        .map(|(key, group)| (key, Value::List(Rc::new(group))))
+                        .collect();
+                    self.build_map(groups, span)
+                }
+                _ => err("Map.groupBy(fn, list) expects a function and a list".to_string()),
+            },
+            // `Map.get |> Option.defaultValue` without the Option or the call.
+            Builtin::MapGetOr => match args.as_slice() {
+                [key, fallback, Value::Map(entries)] => {
+                    let key = map_key_from_value(key, builtin_name(b))
+                        .map_err(|message| RunError { message, span })?;
+                    Ok(self.map_get(entries, &key, span)?.unwrap_or(fallback).clone())
+                }
+                _ => err("Map.getOr(key, fallback, map) expects a key, a fallback, and a map"
+                    .to_string()),
             },
             Builtin::TextConcat => match args.as_slice() {
                 [Value::String(a), Value::String(b)] => {
@@ -5123,6 +5188,7 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::MathSmoothstep
         | Builtin::BitsExtract
         | Builtin::MapInsert
+        | Builtin::MapGetOr
         | Builtin::MapUpdate
         | Builtin::MapFold
         | Builtin::ListSet
@@ -5165,6 +5231,7 @@ pub fn builtin_arity(b: Builtin) -> usize {
         | Builtin::ListPartition
         | Builtin::ListCons
         | Builtin::MapMap
+        | Builtin::MapGroupBy
         | Builtin::TextRepeat
         | Builtin::MathHypot => 2,
         Builtin::ListRange
@@ -5314,6 +5381,8 @@ pub enum Builtin {
     ListCons,
     ListSet,
     MapMap,
+    MapGroupBy,
+    MapGetOr,
     TextRepeat,
     TextPadLeft,
     MathHypot,
@@ -5435,7 +5504,7 @@ const TEXT_REPEAT_MAX_BYTES: usize = 4_000_000;
 /// [`builtin`] so the members the CHECKER knows about (for its
 /// unknown-member diagnostic and its suggestions) and the ones the
 /// interpreter DISPATCHES come from one place.
-pub const ALL_BUILTINS: [Builtin; 100] = [
+pub const ALL_BUILTINS: [Builtin; 102] = [
     Builtin::ListMap,
     Builtin::ListFilter,
     Builtin::ListFold,
@@ -5532,6 +5601,8 @@ pub const ALL_BUILTINS: [Builtin; 100] = [
     Builtin::ListCons,
     Builtin::ListSet,
     Builtin::MapMap,
+    Builtin::MapGroupBy,
+    Builtin::MapGetOr,
     Builtin::TextRepeat,
     Builtin::TextPadLeft,
     Builtin::MathHypot,
@@ -5630,6 +5701,8 @@ pub fn builtin(path: &[String]) -> Option<Builtin> {
         "List.cons" => Builtin::ListCons,
         "List.set" => Builtin::ListSet,
         "Map.map" => Builtin::MapMap,
+        "Map.groupBy" => Builtin::MapGroupBy,
+        "Map.getOr" => Builtin::MapGetOr,
         "Text.repeat" => Builtin::TextRepeat,
         "Text.padLeft" => Builtin::TextPadLeft,
         "Math.hypot" => Builtin::MathHypot,
@@ -5737,6 +5810,8 @@ pub fn builtin_name(b: Builtin) -> &'static str {
         Builtin::ListCons => "List.cons",
         Builtin::ListSet => "List.set",
         Builtin::MapMap => "Map.map",
+        Builtin::MapGroupBy => "Map.groupBy",
+        Builtin::MapGetOr => "Map.getOr",
         Builtin::TextRepeat => "Text.repeat",
         Builtin::TextPadLeft => "Text.padLeft",
         Builtin::MathHypot => "Math.hypot",
@@ -5997,6 +6072,8 @@ mod builtin_registry_tests {
                 | Builtin::ListCons
                 | Builtin::ListSet
                 | Builtin::MapMap
+                | Builtin::MapGroupBy
+                | Builtin::MapGetOr
                 | Builtin::TextRepeat
                 | Builtin::TextPadLeft
                 | Builtin::MathHypot
@@ -6005,7 +6082,7 @@ mod builtin_registry_tests {
         }
         assert_eq!(
             ALL_BUILTINS.len(),
-            100,
+            102,
             "ALL_BUILTINS must list every Builtin"
         );
 

@@ -362,6 +362,20 @@ fn map_from_list_preflights_string_comparison_bytes() {
     assert!(matches!(out[0].outcome, ExpectOutcome::Pass));
 }
 
+/// `Map.groupBy` refuses on the bound for its sort, not the work done: this
+/// budget covers the real work (two 4 KB comparisons) but not the bound (five).
+#[test]
+fn map_group_by_preflights_its_sort() {
+    let prefix = "a".repeat(4096);
+    let src = format!("expect Map.size(Map.groupBy((k) => k, [\"{prefix}y\", \"{prefix}x\"])) == 2.0\n");
+    let out = budgeted(&src, 15_000);
+    let ExpectOutcome::Error(err) = &out[0].outcome else {
+        panic!("expected the sort preflight to exceed the budget");
+    };
+    assert!(err.message.contains("step budget"), "unexpected: {err:?}");
+    assert!(matches!(budgeted(&src, 30_000)[0].outcome, ExpectOutcome::Pass));
+}
+
 /// The smallest budget under which `expect` passes for `value`. Fuel is
 /// deterministic, so this is the exact cost of building `value`. The
 /// trailing pad outweighs every preflight ceiling here (the 6.8k sort's is
@@ -848,6 +862,86 @@ expect (let n = Math.log10(-1.0) in n != n)
 }
 
 #[test]
+fn map_group_by_and_get_or() {
+    let src = r#"
+let hits = [{ id: "b", n: 1.0 }, { id: "a", n: 2.0 }, { id: "b", n: 3.0 }, { id: "b", n: 3.0 }]
+let ns = (hs) => hs |> List.map((h) => h.n)
+let groups = hits |> Map.groupBy((h) => h.id)
+// Keys in canonical order; each group in list order, repeats kept.
+expect Map.keys(groups) == ["a", "b"]
+expect (groups |> Map.map((_, hs) => ns(hs))) == Map.fromList([("a", [2.0]), ("b", [1.0, 3.0, 3.0])])
+// The same elements in another order group differently, but key alike.
+expect (hits |> List.reverse |> Map.groupBy((h) => h.id) |> Map.map((_, hs) => ns(hs)) |> Map.toList)
+  == [("a", [2.0]), ("b", [3.0, 3.0, 1.0])]
+expect ([3.0, 1.0, 2.0, 4.0] |> Map.groupBy((n) => n < 3.0) |> Map.toList) == [(false, [3.0, 4.0]), (true, [1.0, 2.0])]
+expect Map.groupBy((x) => x, []) == Map.empty()
+// -0 and 0 are one key.
+expect ([-0.0, 0.0] |> Map.groupBy((x) => x) |> Map.size) == 1.0
+// A multi-level tree: 300 groups of 3, each in order.
+let many = List.range(900.0) |> Map.groupBy((i) => Math.mod(i, 300.0))
+expect Map.size(many) == 300.0
+expect (many |> Map.toList |> List.all((p) => let (k, g) = p in g == [k, k + 300.0, k + 600.0]))
+// It is the fold it replaces.
+let byFold = (key, xs) =>
+  xs |> List.fold((m, x) => m |> Map.update(key(x), (o) => Option.Some(List.append([x], o |> Option.defaultValue([])))), Map.empty())
+expect many == byFold((i) => Math.mod(i, 300.0), List.range(900.0))
+// getOr: the binding, or the fallback; a stored None is still a binding.
+expect (Map.fromList([("a", 1.0)]) |> Map.getOr("a", 9.0)) == 1.0
+expect (Map.fromList([("a", 1.0)]) |> Map.getOr("b", 9.0)) == 9.0
+expect (Map.empty() |> Map.getOr("b", [])) == []
+expect (Map.fromList([(1.0, Option.None)]) |> Map.getOr(1.0, Option.Some(2.0))) == Option.None
+"#;
+    assert_all_pass(src, 13);
+}
+
+#[test]
+fn map_group_by_and_get_or_reject_bad_keys() {
+    let nan = "let nan = 0.0 / 0.0\n";
+    for (expr, needle) in [
+        ("Map.groupBy((x) => x, [1.0, nan]) == Map.empty()", "Map.groupBy keys must be finite; got NaN"),
+        ("Map.groupBy((x) => x, [1.0, nan]) == Map.empty()", "at element 1"),
+        ("Map.size(Map.groupBy((p) => (let (k, _) = p in k), [([1.0], 1.0)])) == 1.0", "got a list at element 0"),
+        // An under-applied callback answers a function, not a key.
+        ("(let f: unknown = (a, b) => a in Map.size(Map.groupBy(f, [1.0]))) == 1.0", "Map.groupBy keys must be"),
+        ("Map.getOr(nan, 0.0, Map.empty()) == 0.0", "Map.getOr keys must be finite; got NaN"),
+        ("(let k: unknown = [1.0] in Map.getOr(k, 0.0, Map.empty())) == 0.0", "Map.getOr keys must be bools"),
+    ] {
+        let message = expect_error(&format!("{nan}expect {expr}"));
+        assert!(message.contains(needle), "for {expr}: {message}");
+    }
+}
+
+/// The spatial-bucket example in `Map.groupBy`'s docs runs, and finds exactly
+/// what testing every object finds: across cell edges, below zero, and at
+/// exactly the radius.
+#[test]
+fn documented_spatial_buckets_match_brute_force() {
+    let docs = include_str!("../stdlib/map.funi");
+    let example: String = docs
+        .lines()
+        .skip_while(|line| *line != "/// ```functor")
+        .skip(1)
+        .take_while(|line| *line != "/// ```")
+        .map(|line| format!("{}\n", line.trim_start_matches("///")))
+        .collect();
+    assert!(example.contains("let near ="), "example not found: {example}");
+    let src = format!(
+        "{example}\n\
+         let things = List.range(441.0) |> List.map((i) =>\n\
+         \x20 {{ id: i, x: Math.mod(i, 21.0) / 2.0 - 5.0, z: Math.floor(i / 21.0) / 2.0 - 5.0 }})\n\
+         let ids = (ts) => ts |> List.map((t) => t.id) |> List.sortBy((i) => i)\n\
+         let cells = byCell(things)\n\
+         let brute = (x, z) => things |> List.filter((t) => Math.hypot(t.x - x, t.z - z) <= radius)\n\
+         expect things |> List.all((t) => ids(near(t.x, t.z, cells)) == ids(brute(t.x, t.z)))\n\
+         expect things |> List.any((t) => t.x < 0.0 && List.length(near(t.x, t.z, cells)) == 49.0)\n\
+         expect near(500.0, 500.0, cells) == []\n\
+         // Just below zero, where rounding makes the distance exactly the radius.\n\
+         expect List.length(near(-1.0e-16, 0.0, byCell([{{ id: 0.0, x: radius, z: 0.0 }}]))) == 1.0\n"
+    );
+    assert_all_pass(&src, 4);
+}
+
+#[test]
 fn math_hypot_does_not_overflow_in_the_middle() {
     // 1e200 has no literal form; build it. A result past f64::MAX is still inf.
     let src = "let big = Math.pow(10.0, 200.0)\n\
@@ -899,6 +993,16 @@ fn new_growth_builtins_charge_their_output() {
         op_cost(defs, &format!("Map.fromList(xs({n}.0) |> List.map((i) => (i, i)))"), &format!("Map.map({f})"))
     };
     assert!(mapped(300, "(a, b, c) => a") - mapped(16, "(a, b, c) => a") >= 284);
+    // Map.groupBy pays per element for its clone, its key call, and the two
+    // key comparisons that sort and gather it (by the byte for strings).
+    let grouped = |n: u64, f: &str| op_cost(defs, &format!("xs({n}.0)"), &format!("Map.groupBy({f})"));
+    assert_eq!(grouped(1000, "(x) => 0.0") - grouped(10, "(x) => 0.0"), 4 * 990);
+    let long = "x".repeat(100);
+    let (short, long) = (grouped(100, "(x) => \"x\""), grouped(100, &format!("(x) => \"{long}\"")));
+    assert_eq!(long - short, 2 * 99 * 99);
+    // Map.getOr costs what Map.member does: the search alone.
+    let table = "Map.fromList(xs(300.0) |> List.map((i) => (i, i)))";
+    assert_eq!(op_cost(defs, table, "Map.getOr(3.5, 0.0)"), op_cost(defs, table, "Map.member(3.5)"));
     // cons and an in-range set copy the list: cost grows by one per element.
     let cons = |n: u64| op_cost(defs, &format!("xs({n}.0)"), "List.cons(0.0)");
     assert_eq!(cons(1000) - cons(10), 990);
