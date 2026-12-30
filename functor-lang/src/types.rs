@@ -1571,6 +1571,26 @@ struct Checker<'s> {
     pending_eq: Vec<(BinOp, Type, Span)>,
 }
 
+/// Whether a BRANDED reading of an operator node is still possible, once the
+/// solved sides have had their say:
+///
+/// - `*` puts the brand on either side (scaling commutes), so one unsolved
+///   operand is enough.
+/// - `/` divides a brand BY a float, so only an unsolved LEFT counts.
+/// - everything else — `+`, `-`, and the orderings — combines or compares
+///   like with like, so a side already solved to a non-brand settles the node
+///   as float. That matters: `Math.abs(d) < step` pins `step` immediately
+///   instead of leaving it (and the `rate * dt` that produced it) undecided
+///   until the flush.
+fn may_be_branded(op: BinOp, lhs: &Type, rhs: &Type) -> bool {
+    let unsolved = |ty: &Type| matches!(ty, Type::Var(_));
+    match op {
+        BinOp::Mul => unsolved(lhs) || unsolved(rhs),
+        BinOp::Div => unsolved(lhs),
+        _ => unsolved(lhs) && unsolved(rhs),
+    }
+}
+
 /// A deferred arithmetic node: its operands, the fresh variable standing for
 /// its result, and the spans its diagnostics need.
 struct PendingOp {
@@ -2648,7 +2668,7 @@ if this position is deliberately untyped"
             }
             ExprKind::RecordUpdate { base, fields } => {
                 let base_ty = self.infer(base);
-                let base_ty = self.zonk(&base_ty);
+                let base_ty = self.settle_negation(&base_ty);
                 match &base_ty {
                     Type::Record(name, targs) => {
                         let name = name.clone();
@@ -2736,7 +2756,7 @@ if this position is deliberately untyped"
             }
             ExprKind::FieldAccess { object, field } => {
                 let object_ty = self.infer(object);
-                let object_ty = self.zonk(&object_ty);
+                let object_ty = self.settle_negation(&object_ty);
                 match &object_ty {
                     Type::Record(name, targs) => {
                         let field_ty = self
@@ -3612,24 +3632,7 @@ is {other}"
             return ty;
         }
         let declarable = op.declarable();
-        // Deferring is only worth it while a BRANDED reading is still
-        // possible. `brand_binary` has already tried the solved sides, so
-        // what remains is which unsolved side could still become a brand:
-        //
-        // - `*` puts the brand on either side (scaling commutes), so one
-        //   unsolved operand is enough.
-        // - `/` divides a brand BY a float, so only an unsolved LEFT counts.
-        // - everything else — `+`, `-`, and the orderings — combines or
-        //   compares like with like, so a side already solved to a non-brand
-        //   settles the node as float RIGHT HERE. That matters: `Math.abs(d)
-        //   < step` pins `step` immediately instead of leaving it (and the
-        //   `rate * dt` that produced it) undecided until the flush.
-        let branded_reading_possible = match op {
-            BinOp::Mul => matches!(lhs, Type::Var(_)) || matches!(rhs, Type::Var(_)),
-            BinOp::Div => matches!(lhs, Type::Var(_)),
-            _ => matches!(lhs, Type::Var(_)) && matches!(rhs, Type::Var(_)),
-        };
-        if branded_reading_possible
+        if may_be_branded(op, &lhs, &rhs)
             && self
                 .brand_ops
                 .keys()
@@ -3662,15 +3665,20 @@ is {other}"
     /// interpreter derives it, `(x - x) - x`). It answers its operand's type,
     /// so an unsolved one stays the same variable until the flush, where it
     /// is a float unless something said otherwise: `(x) => -x` needs no
-    /// annotation.
+    /// annotation. A gradual operand gets a variable of its own, so
+    /// `-model.yaw` is whatever its use wants.
     fn negation(&mut self, operand: &Type, span: Span) -> Type {
-        let ty = self.zonk(operand);
+        let mut ty = self.zonk(operand);
         let declared = |name: String| self.brand_ops.contains_key(&(name, BinOp::Sub));
         if brand_name(&ty).is_some_and(declared) {
             return ty;
         }
+        let any_declared = self.brand_ops.keys().any(|(_, op)| *op == BinOp::Sub);
+        if any_declared && ty == Type::Unknown {
+            ty = self.fresh();
+        }
         if matches!(ty, Type::Var(_)) {
-            if self.brand_ops.keys().any(|(_, op)| *op == BinOp::Sub) {
+            if any_declared {
                 self.pending_negations.push((ty.clone(), span));
                 return ty;
             }
@@ -3683,6 +3691,20 @@ is {other}"
             );
         }
         Type::Float
+    }
+
+    /// The type of a value about to be read as a record. Nothing that can be
+    /// negated is one, so a deferred negation is a float here.
+    fn settle_negation(&mut self, ty: &Type) -> Type {
+        let ty = self.zonk(ty);
+        if matches!(ty, Type::Var(_)) {
+            let negation = self.pending_negations.iter().find(|(n, _)| self.zonk(n) == ty);
+            if let Some(span) = negation.map(|(_, span)| *span) {
+                self.unify(&ty, &Type::Float, span, "unary `-` operand");
+                return Type::Float;
+            }
+        }
+        ty
     }
 
     /// Resolve an arithmetic node against the declared unit operators.
@@ -3773,22 +3795,21 @@ is {other}"
     /// Resolve every deferred node, now that inference has settled. One node
     /// can decide another in either order (`(a, b): Px => -a + b` types `a`
     /// from the `+`), so this repeats until nothing more is decided. What is
-    /// left has no brand near it: negations are floats, and only then is an
-    /// undecided binary node reported.
+    /// left has no brand near it: negations are floats, then the binary nodes
+    /// settle in source order.
     fn flush_pending_ops(&mut self) {
         let mut nodes = std::mem::take(&mut self.pending_ops);
         let negations = std::mem::take(&mut self.pending_negations);
-        while !nodes.is_empty() {
+        loop {
             let before = nodes.len();
             nodes.retain(|node| !self.resolve_op(node, false));
-            if nodes.is_empty() || nodes.len() < before {
-                continue;
-            }
-            if !self.default_negations(&negations) {
-                self.resolve_op(&nodes.remove(0), true);
+            if nodes.len() == before && !self.default_negations(&negations) {
+                break;
             }
         }
-        self.default_negations(&negations);
+        for node in &nodes {
+            self.resolve_op(node, true);
+        }
         for (ty, span) in &negations {
             self.negation(ty, *span);
         }
@@ -3807,11 +3828,12 @@ is {other}"
         any
     }
 
-    /// Resolve one deferred node. A node whose operands are ALL still
-    /// unsolved is ambiguous: it asks for an annotation rather than silently
-    /// guessing float (the rule that makes `unit` operators safe to add), or,
-    /// without `report`, answers `false` and is left for later.
-    fn resolve_op(&mut self, node: &PendingOp, report: bool) -> bool {
+    /// Resolve one deferred node, or answer `false` if a brand could still
+    /// claim it. With `last`, it settles regardless: as float when one
+    /// operand is known, but a node whose operands are ALL still unsolved is
+    /// ambiguous, and asks for an annotation rather than silently guessing
+    /// (the rule that makes `unit` operators safe to add).
+    fn resolve_op(&mut self, node: &PendingOp, last: bool) -> bool {
         let mut lhs = self.zonk(&node.lhs);
         let mut rhs = self.zonk(&node.rhs);
         // The RESULT can decide the node on its own: an annotated
@@ -3859,14 +3881,18 @@ is {other}"
         // evidence and only the operands can decide it.
         let result_undecided = node.op.is_comparison()
             || matches!(self.zonk(&node.result), Type::Var(_));
+        if !last
+            && branded_reading_exists
+            && (result_undecided || brand_name(&result).is_some())
+            && may_be_branded(node.op, &lhs, &rhs)
+        {
+            return false;
+        }
         if branded_reading_exists
             && matches!(lhs, Type::Var(_))
             && matches!(rhs, Type::Var(_))
             && result_undecided
         {
-            if !report {
-                return false;
-            }
             let declarable = node.op.declarable();
             let mut brands: Vec<&str> = self
                 .brand_ops

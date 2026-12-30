@@ -1661,7 +1661,7 @@ impl HostData for FunctorLangAngle {
     fn type_name(&self) -> &'static str {
         "Angle"
     }
-    /// The shortest degrees that build exactly this angle, else its radians:
+    /// Short degrees that build exactly this angle, else its radians:
     /// not every 32-bit radian has a 32-bit degree that rounds to it.
     fn literal(&self) -> Option<String> {
         let radians = self.0.radians();

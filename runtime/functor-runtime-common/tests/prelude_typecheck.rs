@@ -360,6 +360,7 @@ fn angles_and_durations_negate_and_other_engine_values_do_not() {
          let back: Angle.t = -heading\n\
          let waits = [1s, 200ms] |> List.map((t) => -t)\n\
          let draw = Scene.cube() |> Scene.rotateY(-(heading + 45deg))\n\
+         let turned = (model) => Scene.cube() |> Scene.rotateY(-model.yaw)\n\
          let neg = (x) => -x\n\
          let n: float = neg(2.0)",
     );

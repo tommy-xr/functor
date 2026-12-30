@@ -680,10 +680,24 @@ fn an_unannotated_negation_is_a_float_unless_something_says_otherwise() {
         ("-x + y", "-1"),
         ("-x + -y", "-3"),
         ("(-x + y) - (y - x)", "0"),
+        ("let d = -y * 2.0 in x + y", "3"),
+        ("let s = x + y in let d = -y * 2.0 in d + s", "1"),
+        ("-(x * 2.0) + (x + y)", "-1"),
     ] {
         let src = format!("{PX}{SUB}let f = (x, y): Px => {body}\nlet main = () => f(2px, 1px)\n");
         assert!(check_src(&src).is_empty(), "{body}: {:?}", check_src(&src));
         assert_eq!(main_result(&src), format!("Px({shown})"), "{body}");
+    }
+    // Evidence arriving after a scaling, as well as before it.
+    clean("let f = (x, y) => (-x * 2.0, x + y + 1px)\nlet n = f(1px, 2px)");
+    clean("let f = (x, y) => (x + y + 1px, -x * 2.0)\nlet n = f(1px, 2px)");
+    // A gradual operand is whatever its use wants, and a float without one.
+    clean("let f = (m): Px => -m.yaw\nlet g = (m) => -m.yaw + 1px\nlet h = (m) => -m.yaw\nlet n: float = h({ yaw: 1.0 })");
+    // What a negation answers is never a record.
+    for body in ["(-x).len", "let y = -x in y.len", "let y = -x in { y with n: 1.0 }"] {
+        let diags = check_src(&format!("{PX}{SUB}let f = (x) => {body}\n"));
+        assert_eq!(diags.len(), 1, "{body}: {diags:?}");
+        assert!(diags[0].contains("on float, not a record"), "{body}: {diags:?}");
     }
     // A negation does not settle a node it says nothing about.
     let diags = check_src(&format!("{PX}{SUB}let f = (x, y, z) => (x + y, -z)\n"));
