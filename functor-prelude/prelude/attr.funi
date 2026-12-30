@@ -21,8 +21,9 @@ let id : (string) => t
 /// refused.
 ///
 /// `Attr.attr("disabled", "")` works as in a browser: a button, input, select or
-/// textarea with it, or in a `fieldset` with it, takes no clicks, focus or
-/// edits, nor does anything inside one. An injected event is refused too.
+/// textarea with it, or in a `fieldset` with it (but not in its first `legend`),
+/// takes no clicks, focus or edits, nor does anything inside one. An injected
+/// event is refused too, unless an enabled element has the same handler value.
 let attr : (string, string) => t
 /// Set the controlled value of an `Html.input`.
 let value : (string) => t

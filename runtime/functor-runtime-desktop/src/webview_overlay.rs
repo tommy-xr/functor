@@ -1016,10 +1016,8 @@ fn find_input_by_slot(doc: &BaseDocument, slot: u32) -> Option<usize> {
         let Some(node) = doc.get_node(id) else {
             continue;
         };
-        if node.attr(input.clone()).and_then(|v| v.parse::<u32>().ok()) == Some(slot)
-            && !is_disabled(doc, id)
-        {
-            return Some(id);
+        if node.attr(input.clone()).and_then(|v| v.parse::<u32>().ok()) == Some(slot) {
+            return (!is_disabled(doc, id)).then_some(id);
         }
         stack.extend(node.children.iter().copied());
     }
@@ -1246,7 +1244,7 @@ mod tests {
                     el("input", Some(200), false, [None, Some(6)], vec![]),
                 ]),
             ])
-            .to_html()
+            .to_blitz_html()
         };
         // The slots clicked at each row, then for typing at each input whether
         // the webview takes the keys, and the slots edited.

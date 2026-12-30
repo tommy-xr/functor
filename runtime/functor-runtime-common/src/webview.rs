@@ -105,11 +105,17 @@ impl HtmlNode {
     /// Serialize the tree to an HTML string — the shared wire format for both
     /// shells. Handler slots become `data-fn-click` / `data-fn-input`
     /// attributes so events can be routed back by walking the bubble chain.
-    /// A form control in a disabled `fieldset` gets a `disabled` of its own:
-    /// blitz reads only that.
     pub fn to_html(&self) -> String {
         let mut out = String::new();
-        self.write_html(Within::Enabled, &mut out);
+        self.write_html(None, &mut out);
+        out
+    }
+
+    /// [`HtmlNode::to_html`] for blitz, which reads only a control's own
+    /// `disabled`: one in a disabled `fieldset` gets it too.
+    pub fn to_blitz_html(&self) -> String {
+        let mut out = String::new();
+        self.write_html(Some(Within::Enabled), &mut out);
         out
     }
 
@@ -173,7 +179,8 @@ impl HtmlNode {
         walk(self, Within::Enabled, f);
     }
 
-    fn write_html(&self, within: Within, out: &mut String) {
+    /// `within`: `Some` to write the `disabled` a fieldset gives a control.
+    fn write_html(&self, within: Option<Within>, out: &mut String) {
         match self {
             HtmlNode::Text(text) => escape_text(text, out),
             HtmlNode::Element {
@@ -198,7 +205,7 @@ impl HtmlNode {
                 if let Some(slot) = input_slot {
                     out.push_str(&format!(" data-fn-input=\"{slot}\""));
                 }
-                if within == Within::DisabledFieldset && self.is_disabled(within) && !self.has_disabled_attr() {
+                if within == Some(Within::DisabledFieldset) && is_form_control(tag) && !self.has_disabled_attr() {
                     out.push_str(" disabled=\"\"");
                 }
                 out.push('>');
@@ -217,8 +224,10 @@ impl HtmlNode {
                         .collect();
                     escape_css(&css, out);
                 } else {
-                    for (child, within) in self.children_within(within) {
-                        child.write_html(within, out);
+                    // A textarea's elements are its text: written as they are.
+                    let within = within.filter(|_| !tag.eq_ignore_ascii_case("textarea"));
+                    for (child, inside) in self.children_within(within.unwrap_or(Within::Enabled)) {
+                        child.write_html(within.map(|_| inside), out);
                     }
                 }
                 out.push_str("</");
@@ -331,10 +340,10 @@ mod tests {
 
     /// Blitz reads only a control's own `disabled`.
     #[test]
-    fn a_disabled_fieldset_disables_its_controls_on_the_wire() {
+    fn a_disabled_fieldset_disables_its_controls_for_blitz() {
         let off: &[(&str, &str)] = &[("DISABLED", "false")];
         let button = || el("button", &[], vec![]);
-        let html = |tree: HtmlNode| tree.to_html().replace(r#" DISABLED="false""#, "!").replace(r#" disabled="""#, "+");
+        let html = |tree: HtmlNode| tree.to_blitz_html().replace(r#" DISABLED="false""#, "!").replace(r#" disabled="""#, "+");
         assert_eq!(html(el("div", off, vec![button()])), "<div!><button></button></div>");
         assert_eq!(
             html(el("fieldset", off, vec![
@@ -346,6 +355,9 @@ mod tests {
             "<fieldset!><legend><button></button></legend><legend><button+></button></legend>\
              <p><INPUT+></INPUT><button!></button></p><textarea+><button></button></textarea></fieldset>"
         );
+        let fieldset = || el("fieldset", off, vec![button()]);
+        assert_eq!(fieldset().to_html(), r#"<fieldset DISABLED="false"><button></button></fieldset>"#, "the web's is as written");
+        assert_eq!(html(el("textarea", &[], vec![fieldset()])), "<textarea><fieldset!><button></button></fieldset></textarea>");
         // An inner fieldset's legend is still in the outer one.
         let inner = el("fieldset", off, vec![el("legend", &[], vec![button()])]);
         assert_eq!(
