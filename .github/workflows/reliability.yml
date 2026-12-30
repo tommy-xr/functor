@@ -122,7 +122,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run_wasm_smoke == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:

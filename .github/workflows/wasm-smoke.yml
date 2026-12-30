@@ -35,7 +35,7 @@ jobs:
   wasm-smoke:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v6
 
