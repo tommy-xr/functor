@@ -1420,7 +1420,6 @@ fn is_loopback_origin(origin: &str) -> bool {
     }
 }
 
-/// Answer a telemetry report as JSON, serialized on this transport thread.
 /// A bounded read's answer; a query it cannot take is a 400.
 fn respond_summary<T: serde::Serialize>(
     stream: &mut TcpStream,
@@ -1434,6 +1433,7 @@ fn respond_summary<T: serde::Serialize>(
     }
 }
 
+/// Answer a telemetry report as JSON, serialized on this transport thread.
 fn respond_report<T: serde::Serialize>(
     stream: &mut TcpStream,
     cors_origin: Option<&str>,
@@ -2208,7 +2208,7 @@ Content-Length: {}\r\n\r\n{body}",
     /// `?summary=1` answers from the frame the mirror shares, never asking the
     /// render loop to serialize the scene; without it nothing changes.
     #[test]
-    fn a_scene_summary_is_bounded_and_the_whole_scene_stays_the_default() {
+    fn summaries_are_bounded_and_the_whole_documents_stay_the_default() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let rx = spawn_listener(listener.try_clone().unwrap()).unwrap();
         let get = |path: &str| connect(&listener, format!("GET {path} HTTP/1.1\r\n\r\n"));
@@ -2218,6 +2218,9 @@ Content-Length: {}\r\n\r\n{body}",
                 let _ = response.send(Some(debug_protocol::MirrorSnapshot { rendered_frames: 3, tts: 0.0, view: None, scene }));
             }
             DebugRequest::Scene(response) => response.send("WHOLE".into()).unwrap(),
+            DebugRequest::Trace(response) => response
+                .send(r#"{"paused":true,"frame":1,"tts":0.5,"invocations":[{"entry":"draw"}],"coverage":{}}"#.into())
+                .unwrap(),
             _ => panic!("unexpected request"),
         };
         for (path, expected) in [
@@ -2225,6 +2228,9 @@ Content-Length: {}\r\n\r\n{body}",
             ("/scene?summary=1&limit=0", "HTTP/1.1 400"),
             ("/scene?summary=1&depth=2", "unknown key `depth`"),
             ("/scene", "WHOLE"),
+            ("/trace?summary=1&entry=tick", r#"{"paused":true,"frame":1,"tts":0.5,"invocations":{"total":0,"#),
+            ("/trace?summary=1&field=result", "unknown key `field`"),
+            ("/trace", r#""coverage""#),
         ] {
             let client = get(path);
             answer(rx.recv().unwrap());

@@ -5,11 +5,16 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::debug_protocol::percent_decode;
+
 /// Items a [`Page`] holds without `limit=`, and the most it can ask for.
 pub const DEFAULT_LIMIT: usize = 100;
 pub const MAX_LIMIT: usize = 1000;
 /// Serialized bytes of items after which a page ends, whatever its limit.
 pub const MAX_PAGE_BYTES: usize = 256 * 1024;
+/// The same for one optional field of an item (a value, or a page inside it),
+/// so asking for detail never costs a page its items.
+pub const MAX_FIELD_BYTES: usize = 64 * 1024;
 
 /// The first items of a list in its documented order, and how many it has in
 /// all: `{"total":812,"truncated":true,"items":[…]}`.
@@ -28,12 +33,19 @@ pub struct Page<T> {
 pub struct PageBuilder<T> {
     page: Page<T>,
     limit: usize,
+    max_bytes: usize,
     bytes: usize,
 }
 
 impl<T: Serialize> PageBuilder<T> {
     pub fn new(limit: usize) -> Self {
-        PageBuilder { page: Page { total: 0, truncated: false, items: Vec::new() }, limit, bytes: 0 }
+        let page = Page { total: 0, truncated: false, items: Vec::new() };
+        PageBuilder { page, limit, max_bytes: MAX_PAGE_BYTES, bytes: 0 }
+    }
+
+    /// A page that is itself a field of an item.
+    pub fn nested(limit: usize) -> Self {
+        PageBuilder { max_bytes: MAX_FIELD_BYTES, ..PageBuilder::new(limit) }
     }
 
     pub fn push_with(&mut self, item: impl FnOnce() -> T) {
@@ -43,8 +55,8 @@ impl<T: Serialize> PageBuilder<T> {
         }
         if self.page.items.len() < self.limit {
             let item = item();
-            self.bytes += serde_json::to_vec(&item).map_or(MAX_PAGE_BYTES, |json| json.len());
-            if self.bytes <= MAX_PAGE_BYTES {
+            self.bytes += json_bytes(&item);
+            if self.bytes <= self.max_bytes {
                 self.page.items.push(item);
                 return;
             }
@@ -57,10 +69,22 @@ impl<T: Serialize> PageBuilder<T> {
     }
 }
 
+fn json_bytes(value: &impl Serialize) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX / 2, |json| json.len())
+}
+
+/// `value`, or a marker in its place when it is over [`MAX_FIELD_BYTES`].
+pub fn bounded_field(value: serde_json::Value) -> serde_json::Value {
+    if json_bytes(&value) <= MAX_FIELD_BYTES {
+        return value;
+    }
+    serde_json::json!({ "$truncated": format!("over {} KiB", MAX_FIELD_BYTES / 1024) })
+}
+
 /// A bounded read's query: each key once, and only keys the read knows, so a
 /// misspelled filter is an error rather than an unfiltered answer.
 pub struct ReadQuery<'a> {
-    values: BTreeMap<&'a str, &'a str>,
+    values: BTreeMap<&'a str, String>,
 }
 
 impl<'a> ReadQuery<'a> {
@@ -72,6 +96,7 @@ impl<'a> ReadQuery<'a> {
             if !["summary", "limit"].contains(&key) && !keys.contains(&key) {
                 return Err(format!("unknown key `{key}`: this read takes limit, {}", keys.join(", ")));
             }
+            let value = percent_decode(value).map_err(|error| format!("{key}: {error}"))?;
             if values.insert(key, value).is_some() {
                 return Err(format!("`{key}` is given twice"));
             }
@@ -98,7 +123,7 @@ impl<'a> ReadQuery<'a> {
 
     /// `key=a,b` as names, or `None` when it is absent. `known`, when not
     /// empty, is every name there is.
-    pub fn names(&self, key: &str, known: &[&str]) -> Result<Option<Vec<&'a str>>, String> {
+    pub fn names(&self, key: &str, known: &[&str]) -> Result<Option<Vec<&str>>, String> {
         let Some(value) = self.values.get(key) else {
             return Ok(None);
         };
@@ -150,6 +175,8 @@ mod tests {
         let known = ["cube", "model"];
         assert_eq!(read("kind=cube,model").unwrap().names("kind", &known), Ok(Some(known.to_vec())));
         assert!(read("kind=cub").unwrap().names("kind", &known).unwrap_err().contains("cube, model"));
+        assert_eq!(read("kind=cube%2Cmodel").unwrap().names("kind", &known), Ok(Some(known.to_vec())));
+        assert!(read("kind=cube%26limit%3D1").unwrap().names("kind", &known).unwrap_err().contains("`cube&limit=1`"));
         assert!(read("kind=").unwrap().names("kind", &known).is_err());
     }
 }

@@ -20,7 +20,7 @@ use functor_lang::project::SourceMap;
 use functor_lang::value::Value;
 use functor_lang::{Session, Span};
 
-use crate::bounded_read::{Page, PageBuilder, ReadQuery};
+use crate::bounded_read::{bounded_field, Page, PageBuilder, ReadQuery};
 use crate::functor_lang_prelude::FunctorHost;
 use crate::functor_lang_producer::{JournalEntry, Provenance};
 
@@ -448,11 +448,14 @@ pub struct TraceInvocationSummary {
     pub count: u64,
     pub provenance: String,
     pub result_preview: String,
-    /// The returned value as structure, with `fields=result`.
+    /// The returned value as structure, with `fields=result`; `{"$truncated":
+    /// why}` in place of one over 64 KiB, or past the whole trace's budget.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub result: Option<serde_json::Value>,
-    /// The values its binders and variables had, with `fields=bindings`.
+    /// The values its binders and variables had, with `fields=bindings`: at most
+    /// 64 KiB. Also `truncated` when the recorder stopped at its own cap, and
+    /// then `total` and the counts are of what it recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub bindings: Option<Page<TraceBindingSummary>>,
@@ -491,9 +494,9 @@ pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
             count: number(&call["count"]),
             provenance: text(&call["provenance"]),
             result_preview: text(&call["result_preview"]),
-            result: fields.contains(&"result").then(|| call["result_json"].clone()),
+            result: fields.contains(&"result").then(|| bounded_field(call["result_json"].clone())),
             bindings: fields.contains(&"bindings").then(|| {
-                let mut bindings = PageBuilder::new(limit);
+                let mut bindings = PageBuilder::nested(limit);
                 for binding in call["bindings"].as_array().into_iter().flatten() {
                     bindings.push_with(|| TraceBindingSummary {
                         name: text(&binding["name"]),
@@ -504,7 +507,9 @@ pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
                         preview: text(&binding["preview"]),
                     });
                 }
-                bindings.finish()
+                let mut bindings = bindings.finish();
+                bindings.truncated |= call["truncated"] == true;
+                bindings
             }),
         });
     }
@@ -579,6 +584,18 @@ mod tests {
         assert_eq!(ticks.items[0].result, Some(serde_json::json!({ "n": 1 })));
         let inner = ticks.items[0].bindings.as_ref().unwrap();
         assert_eq!((inner.total, inner.truncated, inner.items[1].name.as_str()), (5, true, "b1"));
+
+        // Detail too large to carry never costs the page its calls.
+        let mut huge: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        huge["invocations"][0]["result_json"] = "x".repeat(crate::bounded_read::MAX_PAGE_BYTES).into();
+        huge["invocations"][0]["bindings"] = (0..1000).map(|_| serde_json::json!({ "preview": "y".repeat(500) })).collect();
+        huge["invocations"][1]["truncated"] = true.into();
+        let calls = summarize_trace(&huge.to_string(), "summary=1&fields=result,bindings&limit=1000").unwrap().invocations;
+        assert_eq!((calls.items.len(), calls.truncated), (5, false));
+        assert_eq!(calls.items[0].result, Some(serde_json::json!({ "$truncated": "over 64 KiB" })));
+        let bindings = |call: usize| calls.items[call].bindings.as_ref().unwrap();
+        assert_eq!((bindings(0).total, bindings(0).truncated), (1000, true));
+        assert_eq!((bindings(1).total, bindings(1).truncated), (5, true), "the recorder's own cap shows");
 
         assert!(summarize_trace(&doc, "summary=1&fields=values").unwrap_err().contains("result, bindings"));
         let running = summarize_trace(r#"{"paused":false,"sources":[],"invocations":[]}"#, "summary=1").unwrap();

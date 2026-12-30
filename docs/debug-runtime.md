@@ -327,8 +327,8 @@ whose lists all have one shape:
 - `total` counts every match; `items` are the first of them, in an order that is the
   same on every run. `truncated` says some matches are missing.
 - `?limit=` is 1 to 1000 (default 100). A page also ends at 256 KiB of items,
-  leaving out the one that would pass it.
-- An unknown key, name or limit is a `400` that says what is taken. Without
+  leaving out the one that would pass it. There is no next page: narrow the filter.
+- An unknown key, `kind`, field or limit is a `400` that says what is taken. Without
   `summary=1` both routes answer the whole document, as before.
 
 `GET /scene?summary=1&kind=cube,model`
@@ -344,8 +344,8 @@ whose lists all have one shape:
 Nodes come depth-first, the 3D scene before the sprite layers; `path` is the child
 indices from the root. Without `kind` they are what draws: shapes, `model`, `terrain`
 and `instanced` (with `instances`, its copies, and as `name` the first thing it copies). `name`
-is a model's file or a text's first 80 characters. What is inside an `instanced` or
-`resident` node is not listed or counted. The render loop hands over a pointer; the
+is a model's file or label, or a text's first 80 characters. What is inside an
+`instanced` or `resident` node or a render target is not listed or counted. The render loop hands over a pointer; the
 walk runs on the connection's thread.
 
 `GET /trace?summary=1&entry=tick,update&fields=result,bindings`
@@ -359,7 +359,11 @@ walk runs on the connection's thread.
 `frame` counts from 0, as in the whole trace: one less than `/state`'s. Calls come in
 the order they ran, `draw` last. `fields=result` adds each one's
 `result` as structure, and `fields=bindings` its `bindings`, a list of the same shape
-and limit: `{name, file, start, site, count, preview}`.
+and limit: `{name, file, start, site, count, preview}`. Each of the two is held to
+64 KiB, so a large one never costs the page its calls: a larger `result` is
+`{"$truncated": why}` and `bindings` says `truncated`, as it does when the recorder
+itself stopped early. An `entry` that did not run, or does not exist, matches
+nothing.
 
 ### `POST /input`
 

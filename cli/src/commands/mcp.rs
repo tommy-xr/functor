@@ -23,7 +23,10 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use functor_docgen::{ApiItem, ApiReference};
 use functor_runtime_common::net::ConnCommand;
-use functor_runtime_common::{debug_protocol::DEBUG_PROTOCOL_SERVICE, Key};
+use functor_runtime_common::{
+    debug_protocol::{percent_encode, DEBUG_PROTOCOL_SERVICE},
+    Key,
+};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -3313,11 +3316,14 @@ that session is not consuming its traffic"
         ok_text(resolve!(self.get_summary(&url, path, query, page).await).to_string())
     }
 
+    async fn get_json(&self, url: &str, path: &str) -> Result<Value, String> {
+        let body = self.get(url, path).await?;
+        serde_json::from_str(&body).map_err(|error| format!("GET {path} returned invalid JSON: {error}"))
+    }
+
     /// `GET path` in its bounded form, whose list is under `page`.
     async fn get_summary(&self, url: &str, path: &str, query: &str, page: &str) -> Result<Value, String> {
-        let body = self.get(url, &format!("{path}?{query}")).await?;
-        let summary: Value =
-            serde_json::from_str(&body).map_err(|error| format!("GET {path} returned invalid JSON: {error}"))?;
+        let summary = self.get_json(url, &format!("{path}?{query}")).await?;
         // An older runtime ignores the query and sends everything.
         if !summary[page]["items"].is_array() {
             return Err(format!("this runtime cannot summarize {path} (it needs debug protocol v71)"));
@@ -4147,9 +4153,7 @@ state/step polling may"
                 } else {
                     "/trace"
                 };
-                let body = self.get(url, path).await?;
-                let value: Value = serde_json::from_str(&body)
-                    .map_err(|error| format!("GET {path} returned invalid JSON: {error}"))?;
+                let value = self.get_json(url, path).await?;
                 Ok(SdkCallOutput {
                     trace_result: summarize_value(&value),
                     value,
@@ -5411,8 +5415,8 @@ fn summary_query(
 ) -> Option<String> {
     let mut query = "summary=1".to_string();
     for (key, names) in lists {
-        if let Some(names) = names {
-            query += &format!("&{key}={}", names.join(","));
+        if let Some(names) = names.as_ref().filter(|names| !names.is_empty()) {
+            query += &format!("&{key}={}", percent_encode(&names.join(",")));
         }
     }
     if let Some(limit) = limit {
@@ -8319,7 +8323,7 @@ mod tests {
     #[tokio::test]
     async fn a_summary_asks_for_its_projection_and_refuses_a_whole_document() {
         let url = fake_runtime(|head, _| {
-            assert!(head.starts_with("get /scene?summary=1&kind=cube,model&limit=5 "), "{head}");
+            assert!(head.starts_with("get /scene?summary=1&kind=cube%2cmodel&limit=5 "), "{head}");
             ("200 OK", br#"{"nodes":{"total":9,"truncated":true,"items":[]}}"#.to_vec())
         })
         .await;
@@ -8338,8 +8342,8 @@ mod tests {
     fn summary_options_are_optional_and_named() {
         assert_eq!(SceneSummaryOptions::default().query(false), None, "the whole scene stays the default");
         assert_eq!(SceneSummaryOptions::default().query(true).as_deref(), Some("summary=1"));
-        let trace = TraceSummaryOptions { entries: Some(vec!["tick".into()]), fields: Some(vec!["result".into()]), limit: None };
-        assert_eq!(trace.query(false).as_deref(), Some("summary=1&entry=tick&fields=result"));
+        let trace = TraceSummaryOptions { entries: Some(vec!["a&b".into()]), fields: Some(vec![]), limit: None };
+        assert_eq!(trace.query(false).as_deref(), Some("summary=1&entry=a%26b"), "encoded; an empty list is none");
         let typo = serde_json::json!({ "kind": ["cube"] });
         let error = sdk_options::<SceneSummaryOptions>("sceneSummary", &["kinds", "limit"], Some(&typo)).err().unwrap();
         assert!(error.contains("no option `kind`: it takes kinds, limit"), "{error}");

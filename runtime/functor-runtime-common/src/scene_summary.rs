@@ -22,6 +22,7 @@ pub struct SceneSummary {
     /// or `resident` node counts once, without what is inside it.
     pub counts: BTreeMap<&'static str, usize>,
     pub lights: usize,
+    /// Their own frames are not counted or listed.
     pub render_targets: usize,
     pub sprite_layers: usize,
     /// Depth-first, the 3D scene before the sprite layers.
@@ -34,7 +35,7 @@ pub struct SceneNodeSummary {
     /// Child indices from the root: `scene/0/2`, `sprite_layers/0/1`.
     pub path: String,
     pub kind: &'static str,
-    /// A model's file, a text's first characters, or the first thing an
+    /// A model's file or label, a text's first characters, or the first thing an
     /// `instanced` node copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -47,29 +48,19 @@ pub struct SceneNodeSummary {
     pub instances: Option<usize>,
 }
 
-const KINDS: [&str; 20] = [
+/// The kinds that draw something themselves: those listed unless `kind=`
+/// names others.
+const DRAWN: [&str; 13] = [
     "cube", "sphere", "cylinder", "quad", "billboard", "plane", "heightmap", "polygon", "mesh", "text", "model",
-    "terrain", "instanced", "material", "group", "opacity", "cells", "cast_shadows", "resident", "facing",
+    "terrain", "instanced",
 ];
-/// How many of [`KINDS`], from the first, draw something themselves: those
-/// listed unless `kind=` names others.
-const DRAWN: usize = 13;
+const WRAPPERS: [&str; 7] = ["material", "group", "opacity", "cells", "cast_shadows", "resident", "facing"];
 const MAX_NAME_CHARS: usize = 80;
 
+/// Each name is in [`DRAWN`] or [`WRAPPERS`].
 fn kind(obj: &SceneObject) -> &'static str {
     match obj {
-        SceneObject::Geometry(shape) => match shape {
-            Shape::Cube => "cube",
-            Shape::Sphere => "sphere",
-            Shape::Cylinder => "cylinder",
-            Shape::Quad => "quad",
-            Shape::Billboard => "billboard",
-            Shape::Plane => "plane",
-            Shape::Heightmap { .. } => "heightmap",
-            Shape::ConvexPolygon { .. } => "polygon",
-            Shape::Mesh { .. } => "mesh",
-            Shape::Text { .. } => "text",
-        },
+        SceneObject::Geometry(shape) => shape.name(),
         SceneObject::Model(_) => "model",
         SceneObject::Terrain(_) => "terrain",
         SceneObject::Instanced { .. } => "instanced",
@@ -88,7 +79,7 @@ fn name(obj: &SceneObject) -> Option<String> {
     let name = match obj {
         SceneObject::Model(model) => match &model.handle {
             ModelHandle::File(path) => path,
-            ModelHandle::Data(_) => return None,
+            ModelHandle::Data(data) => data.label(),
         },
         SceneObject::Geometry(Shape::Text { text, .. }) => text,
         SceneObject::Instanced { template, .. } => {
@@ -100,11 +91,14 @@ fn name(obj: &SceneObject) -> Option<String> {
     Some(name.chars().take(MAX_NAME_CHARS).collect())
 }
 
-/// The first thing under `obj`, wrappers looked through, that draws.
+/// The first thing `obj` draws, wrappers looked through.
 fn first_drawn(obj: &SceneObject) -> Option<&SceneObject> {
     let obj = obj.resolved();
-    if KINDS[..DRAWN].contains(&kind(obj)) {
+    if DRAWN.contains(&kind(obj)) {
         return Some(obj);
+    }
+    if matches!(obj, SceneObject::Resident(_)) {
+        return None;
     }
     children(obj).iter().find_map(|child| first_drawn(&child.obj))
 }
@@ -118,8 +112,9 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     fn node(&mut self, root: &str, node: &Scene3D, outer: &Matrix4<f32>) {
-        let world = outer * node.xform;
         let obj = node.obj.resolved();
+        // A material's own transform is not drawn with (`Scene3D::render`).
+        let world = if matches!(obj, SceneObject::Material(..)) { *outer } else { outer * node.xform };
         let kind = kind(obj);
         *self.counts.entry(kind).or_default() += 1;
         if self.kinds.contains(&kind) {
@@ -152,9 +147,9 @@ pub fn summarize(snapshot: &MirrorSnapshot, query: &str) -> Result<SceneSummary,
     let query = ReadQuery::parse(query, &["kind"])?;
     let frame = &snapshot.scene;
     let mut walk = Walk {
-        kinds: match query.names("kind", &KINDS)? {
+        kinds: match query.names("kind", &[&DRAWN[..], &WRAPPERS[..]].concat())? {
             Some(kinds) => kinds,
-            None => KINDS[..DRAWN].to_vec(),
+            None => DRAWN.to_vec(),
         },
         counts: BTreeMap::new(),
         nodes: PageBuilder::new(query.limit()?),
@@ -198,7 +193,13 @@ mod tests {
     #[test]
     fn a_summary_lists_what_is_drawn_where_it_is() {
         let copies = SceneObject::Instanced {
-            template: Box::new(at(0.0, SceneObject::Group(cubes(1)))),
+            template: Box::new(at(
+                0.0,
+                SceneObject::Group(vec![
+                    at(0.0, SceneObject::Resident(vec![at(0.0, SceneObject::Geometry(Shape::Sphere))])),
+                    Scene3D::cube(),
+                ]),
+            )),
             instances: vec![crate::scene3d::InstanceData::default(); 3].into(),
             paints: None,
         };

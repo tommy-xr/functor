@@ -1135,7 +1135,7 @@ export type SceneNodeSummary = {
  */
 path: string, kind: string, 
 /**
- * A model's file, a text's first characters, or the first thing an
+ * A model's file or label, a text's first characters, or the first thing an
  * `instanced` node copies.
  */
 name?: string, 
@@ -1160,7 +1160,11 @@ rendered_frames: number, tts: number,
  * Every node by kind, groups and other wrappers included. An `instanced`
  * or `resident` node counts once, without what is inside it.
  */
-counts: { [key in string]: number }, lights: number, render_targets: number, sprite_layers: number, 
+counts: { [key in string]: number }, lights: number, 
+/**
+ * Their own frames are not counted or listed.
+ */
+render_targets: number, sprite_layers: number, 
 /**
  * Depth-first, the 3D scene before the sprite layers.
  */
@@ -1377,11 +1381,14 @@ export type TraceInvocationSummary = { entry: string,
  */
 index: number, count: number, provenance: string, result_preview: string, 
 /**
- * The returned value as structure, with `fields=result`.
+ * The returned value as structure, with `fields=result`; `{"$truncated":
+ * why}` in place of one over 64 KiB, or past the whole trace's budget.
  */
 result?: JsonValue, 
 /**
- * The values its binders and variables had, with `fields=bindings`.
+ * The values its binders and variables had, with `fields=bindings`: at most
+ * 64 KiB. Also `truncated` when the recorder stopped at its own cap, and
+ * then `total` and the counts are of what it recorded.
  */
 bindings?: Page<TraceBindingSummary>, };
 

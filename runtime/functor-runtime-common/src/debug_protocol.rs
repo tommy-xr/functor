@@ -1818,7 +1818,7 @@ pub fn percent_encode(value: &str) -> String {
 }
 
 /// `%XX` escapes decoded (`my%20src` → `my src`).
-fn percent_decode(value: &str) -> Result<String, String> {
+pub(crate) fn percent_decode(value: &str) -> Result<String, String> {
     let mut out = Vec::with_capacity(value.len());
     let mut at = 0;
     while at < value.len() {
