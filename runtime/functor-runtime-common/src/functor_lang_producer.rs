@@ -5584,10 +5584,7 @@ let ui = (model) =>
         fn new(src: &str) -> PhysicsHarness {
             physics::remove_world(physics::DEFAULT_WORLD);
             PHYSICS_REPORTS.with(|r| r.borrow_mut().clear());
-            let project = functor_lang::project::load_single_source("game", src)
-                .unwrap_or_else(|e| panic!("load: {}", e.render()));
-            let session = Session::load(&project.module, &mut FunctorHost)
-                .unwrap_or_else(|f| panic!("session: {}", f.error.message));
+            let session = PhysicsHarness::load(src);
             let model = session.global("init").expect("init");
             PhysicsHarness {
                 session,
@@ -5614,6 +5611,13 @@ let ui = (model) =>
                 ),
                 tts: 0.0,
             }
+        }
+
+        fn load(src: &str) -> Session {
+            let project = functor_lang::project::load_single_source("game", src)
+                .unwrap_or_else(|e| panic!("load: {}", e.render()));
+            Session::load(&project.module, &mut FunctorHost)
+                .unwrap_or_else(|f| panic!("session: {}", f.error.message))
         }
 
         fn ctx(&mut self) -> FrameCtx<'_> {
@@ -6459,6 +6463,61 @@ let ui = (model) =>
         h.frame();
         assert!(snapshot() == ends[11], "resuming replays frame 11 exactly");
         assert!(PhysicsHarness::reports().is_empty(), "{:?}", PhysicsHarness::reports());
+    }
+
+    /// A `Physics.reset` returned on a frame too short to step stays queued
+    /// through a hot reload that rebuilds the body, and through a rewind to
+    /// that frame. Every `draw` sees the old throw or the whole reset.
+    #[test]
+    fn a_reset_queued_across_a_hot_reload_and_a_rewind_applies_whole() {
+        let src = |mass: &str| {
+            format!(
+                "let ballTag = Physics.tag(\"ball\")\n\
+                 let still = Vec3.make(0.0, 0.0, 0.0)\n\
+                 let tee = {{ position: {{ x: 9.0, y: 1.0, z: 0.0 }}, forward: {{ x: 0.0, y: 0.0, z: 1.0 }}, up: {{ x: 0.0, y: 1.0, z: 0.0 }} }}\n\
+                 let init = 0.0\n\
+                 let tick = (m, dt, tts) =>\n\
+                 \x20 if m == 10.0 then (m + 1.0, Physics.reset(ballTag, {{ pose: tee, velocity: still, angularVelocity: still }}))\n\
+                 \x20 else (m + 1.0, Effect.none())\n\
+                 let physics = (m) =>\n\
+                 \x20 Physics.scene(still, [ Physics.dynamic(ballTag, Physics.sphere(0.5))\n\
+                 \x20   |> Physics.mass({mass}) |> Physics.velocity(Vec3.make(2.0, 0.0, 0.0)) ])\n\
+                 let draw = (m, tts) =>\n\
+                 \x20 Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), still), Scene.cube())\n"
+            )
+        };
+        let state = || {
+            physics::with_world(physics::DEFAULT_WORLD, |w| {
+                (w.body_transform("ball").unwrap().0[0], w.body_velocity("ball").unwrap()[0])
+            })
+            .unwrap()
+        };
+        let mut h = PhysicsHarness::new(&src("1.0"));
+        h.ctx().prime_physics();
+        for _ in 0..10 {
+            h.frame();
+        }
+        let thrown = state();
+        assert!(thrown.0 < 1.0 && thrown.1 == 2.0, "{thrown:?}");
+        h.frame_at(physics::FIXED_DT * 0.25, None);
+        assert_eq!(h.physics_rt.pending_commands().len(), 1);
+        assert_eq!(state(), thrown, "no step yet, so nothing of it shows");
+
+        // The reload: a new session over the same model and world.
+        h.session = PhysicsHarness::load(&src("5.0"));
+        h.frame();
+        assert_eq!(state(), (9.0, 0.0));
+        for _ in 0..5 {
+            h.frame();
+            assert_eq!(state(), (9.0, 0.0));
+        }
+        assert!(PhysicsHarness::reports().is_empty(), "{:?}", PhysicsHarness::reports());
+
+        // Back to the short frame (the eleventh): the reset is in flight again.
+        h.ctx().rewind_scene_to(10).unwrap();
+        assert_eq!(state(), thrown);
+        h.frame();
+        assert_eq!(state(), (9.0, 0.0));
     }
 
     /// At 90 Hz most ticks run without a physics step after the last, so they

@@ -162,6 +162,7 @@
 //! Physics.transformed(tag, scene)                           -> Scene
 //! Physics.applyImpulse/applyForce/setVelocity/teleport(tag, v)
 //!                                                           -> Effect
+//! Physics.reset(tag, { pose, velocity, angularVelocity })    -> Effect
 //! Physics.explode(center, radius, strength)                 -> Effect
 //! ```
 //!
@@ -4215,18 +4216,7 @@ up must not be parallel to forward",
                 ));
             };
             let span = Span::new(0, 0);
-            let vector = |name: &str| {
-                let field = fields
-                    .iter()
-                    .find(|(f, _)| f == name)
-                    .ok_or_else(|| format!("{WHAT}: missing `{name}`"))?;
-                let (x, y, z) = vec3_of(&field.1, &format!("{WHAT} {name}"), span)
-                    .map_err(|e| e.message)?;
-                if ![x, y, z].iter().all(|n| n.is_finite()) {
-                    return Err(format!("{WHAT}: `{name}` must be finite"));
-                }
-                Ok::<_, String>([x, y, z])
-            };
+            let vector = |name: &str| record_vec3(fields, name, WHAT);
             let number = |name: &str| {
                 finite_record_number(fields, name, "volume", WHAT, span).map_err(|e| e.message)
             };
@@ -4458,6 +4448,35 @@ filter Physics.SweepFixed, Physics.SweepNotKinematic or Physics.SweepAll",
         "Physics.teleport",
         "Physics.teleport(tag, v)",
         physics_command(|tag, position| physics::PhysicsCommand::Teleport { tag, position }),
+    );
+    // One command, not a teleport beside two velocity writes: the pose and
+    // both velocities land together or not at all.
+    reg.fn2(
+        "Physics.reset",
+        "Physics.reset(tag, { pose, velocity, angularVelocity })",
+        |tag: std::rc::Rc<str>, state: Value| {
+            const WHAT: &str = "Physics.reset";
+            let Value::Record(fields) = &state else {
+                return Err(format!(
+                    "{WHAT}: expected a {{ pose, velocity, angularVelocity }} record, got {}",
+                    state.kind_name()
+                ));
+            };
+            let pose = record_field(fields, "pose", WHAT)?;
+            let (position, rotation) = crate::mapped_pose_from_value(pose)
+                .map_err(|e| format!("{WHAT}: {e}"))?
+                .to_position_rotation()
+                .ok_or_else(|| {
+                    format!("{WHAT}: the pose's forward and up must be non-zero and not parallel")
+                })?;
+            Ok(FunctorLangEffect(EffectTree::Physics(physics::PhysicsCommand::Reset {
+                tag: tag.to_string(),
+                position,
+                rotation,
+                velocity: record_vec3(fields, "velocity", WHAT)?,
+                angular_velocity: record_vec3(fields, "angularVelocity", WHAT)?,
+            })))
+        },
     );
     reg.fn2(
         "Physics.move",
@@ -6952,6 +6971,23 @@ Vec3.make(x, y, z)"
             span,
         }),
     }
+}
+
+/// A record argument's field.
+fn record_field<'a>(fields: &'a [(String, Value)], name: &str, what: &str) -> Result<&'a Value, String> {
+    let field = fields.iter().find(|(f, _)| f == name);
+    field.map(|(_, value)| value).ok_or_else(|| format!("{what}: missing `{name}`"))
+}
+
+/// A record argument's `Vec3` field, finite as the f32s the world uses.
+fn record_vec3(fields: &[(String, Value)], name: &str, what: &str) -> Result<[f32; 3], String> {
+    let field = record_field(fields, name, what)?;
+    let (x, y, z) =
+        vec3_of(field, &format!("{what} {name}"), Span::new(0, 0)).map_err(|e| e.message)?;
+    if ![x, y, z].iter().all(|n| n.is_finite()) {
+        return Err(format!("{what}: `{name}` must be finite"));
+    }
+    Ok([x, y, z])
 }
 
 /// Extract a duration in seconds — timing functions accept ONLY Duration
@@ -13907,6 +13943,45 @@ translation-only; use Physics.at with an unrotated Scene.terrain"
                 angular_velocity: [0.0, 3.0, -1.0],
             }
         );
+    }
+
+    #[test]
+    fn physics_reset_is_one_command() {
+        let reset = |pose: &str, velocity: &str| {
+            format!(
+                "let main = () => Physics.reset(Physics.tag(\"ball\"), {{ pose: {pose}, \
+                 velocity: {velocity}, angularVelocity: Vec3.make(0.0, 3.0, -1.0) }})"
+            )
+        };
+        // Yawed 90°: forward swings from +Z to +X.
+        let onto = pose_src([1.0, 2.0, 3.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let value = eval_with_prelude(&reset(&onto, "Vec3.make(4.0, 5.0, 6.0)")).unwrap();
+        let EffectTree::Physics(crate::physics::PhysicsCommand::Reset {
+            tag,
+            position,
+            rotation,
+            velocity,
+            angular_velocity,
+        }) = &effect_of(&value).expect("an Effect").0
+        else {
+            panic!("expected one Reset command");
+        };
+        assert_eq!((tag.as_str(), *position, *velocity), ("ball", [1.0, 2.0, 3.0], [4.0, 5.0, 6.0]));
+        assert_eq!(*angular_velocity, [0.0, 3.0, -1.0]);
+        let half = 0.5f32.sqrt();
+        assert!(rotation.iter().zip([0.0, half, 0.0, half]).all(|(a, b)| (a - b).abs() < 1e-6), "{rotation:?}");
+
+        let flat = pose_src([0.0; 3], [0.0, 1.0, 0.0], [0.0, 2.0, 0.0]);
+        for (src, needle) in [
+            (reset(&flat, "Vec3.make(0.0, 0.0, 0.0)"), "forward and up must be non-zero and not parallel"),
+            (reset(&onto, "0.0"), "Physics.reset velocity: expected a Vec3, got a bare number"),
+            ("let main = () => Physics.reset(\"ball\", 1.0)".to_string(), "expected a { pose, velocity, angularVelocity } record"),
+            (format!("let main = () => Physics.reset(\"ball\", {{ pose: {onto} }})"), "missing `velocity`"),
+            ("let main = () => Physics.reset(\"ball\", { velocity: 1.0 })".to_string(), "missing `pose`"),
+        ] {
+            let error = fail_message(&src);
+            assert!(error.contains(needle), "`{src}`: got {error}");
+        }
     }
 
     // `Physics.upright` locks a body's rotation — the character-capsule

@@ -4,6 +4,8 @@
 // declared spawn poses teleport the bodies (the divergence rule) and the
 // pile falls again. Press K to KICK the ball — a Physics.applyImpulse
 // effect, returned beside the model, applied at the next physics step.
+// Press B to put the BALL back at the top, dropped afresh: Physics.reset sets
+// its pose and both velocities in one command, so it never keeps its roll.
 // Press R to fire a RAY straight down over the pile: the raycast's result
 // record folds through `update`, which kicks whatever the ray hit — a query
 // chaining into a command, answered against this frame's stepped world.
@@ -59,6 +61,15 @@ let bodyAt = (drop, i) =>
       |> Physics.restitution(0.55))
   | n => crateBody(drop, n - 2.0)
 
+// Where B puts the ball: unturned and at rest, wherever and however fast it was.
+let still = Vec3.make(0.0, 0.0, 0.0)
+let ballTop = {
+  position: { x: 3.2, y: 5.5, z: 0.5 },
+  forward: { x: 0.0, y: 0.0, z: 1.0 },
+  up: { x: 0.0, y: 1.0, z: 0.0 }
+}
+let dropBall = Physics.reset(ballTag, { pose: ballTop, velocity: still, angularVelocity: still })
+
 let physics = (model) =>
   Physics.scene(Vec3.make(0.0, -9.81, 0.0),
     List.range(crateCount + 2.0) |> List.map((i) => bodyAt(model.drop, i)))
@@ -100,6 +111,7 @@ let input = (model, key, isDown) =>
     (match isDown with
      | true => model
      | false => (model, Physics.applyImpulse(ballTag, Vec3.make(-2.6, 5.0, -0.4))))
+  | Key.B => if isDown then model else (model, dropBall)
   | Key.R =>
     (match isDown with
      | true => model

@@ -468,8 +468,38 @@ let setVelocityXZ : (tag, float, float) => Effect.t
 /// not depend on the body's mass, and unlike `Physics.setVelocity` it does not
 /// discard the horizontal momentum the character arrived with.
 let setVelocityY : (tag, float) => Effect.t
-/// Move a body immediately to a world position.
+/// Move a body immediately to a world position, keeping its rotation and
+/// velocities. To put a dynamic body back at rest, use `Physics.reset`.
 let teleport : (tag, Vec3.t) => Effect.t
+
+/// Where `Physics.reset` puts a body and how it moves from there:
+/// `angularVelocity` is a world-space axis scaled by radians per second, and
+/// zero for both velocities is at rest.
+type motion = { pose: Camera3D.mappedPose, velocity: Vec3.t, angularVelocity: Vec3.t }
+
+/// Put a dynamic body at a pose with exactly these velocities, in one command.
+///
+/// A respawn, a re-tee, a new throw. It applies whole at the next physics
+/// step, after reconcile, so no frame, live, replayed or rewound, shows the
+/// body moved but still carrying its old velocity or spin. It also drops the
+/// forces and impulses queued for the body before it; a command queued after
+/// it applies on top. The step then runs as usual, so gravity acts once
+/// before `draw` reads the body.
+///
+/// Like `Physics.teleport` it leaves the declaration alone: declare the body
+/// as before and it isn't moved back. Dynamic bodies only (others warn; move
+/// those by declaring the pose, or `Physics.teleport`). An
+/// upright body takes the pose and velocity and never spins.
+///
+/// ```functor
+/// let still = Vec3.make(0.0, 0.0, 0.0)
+/// let onTee = {
+///   position: { x: 0.0, y: 0.1, z: 0.0 },
+///   forward: { x: 0.0, y: 0.0, z: 1.0 }, up: { x: 0.0, y: 1.0, z: 0.0 }
+/// }
+/// Physics.reset(ballTag, { pose: onTee, velocity: still, angularVelocity: still })
+/// ```
+let reset : (tag, motion) => Effect.t
 
 /// Walk a `Physics.character` by up to a displacement, in metres, at the next
 /// step: velocity × `dt`, including the vertical speed. It collides and slides,

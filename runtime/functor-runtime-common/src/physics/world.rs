@@ -76,6 +76,18 @@ pub enum PhysicsCommand {
     /// cache is unchanged, so the next frame's unchanged declaration does not
     /// snap it back).
     Teleport { tag: String, position: [f32; 3] },
+    /// Put a dynamic body at a pose with exactly these velocities, dropping
+    /// forces and impulses queued before it (`Physics.reset`). One command,
+    /// so no step can run between the move and the velocities.
+    Reset {
+        tag: String,
+        position: [f32; 3],
+        /// Unit quaternion, `[x, y, z, w]`.
+        rotation: [f32; 4],
+        velocity: [f32; 3],
+        /// World-space axis × radians per second.
+        angular_velocity: [f32; 3],
+    },
     /// Walk a `Physics.character` by up to `translation` (metres) this step:
     /// collide and slide, climb slopes up to its limit, step up ledges and
     /// follow the ground down. Moves queued for one step chain.
@@ -96,6 +108,7 @@ impl PhysicsCommand {
             PhysicsCommand::SetVelocityY { tag, .. } => (tag, "setVelocityY"),
             PhysicsCommand::SetAngularVelocity { tag, .. } => (tag, "setAngularVelocity"),
             PhysicsCommand::Teleport { tag, .. } => (tag, "teleport"),
+            PhysicsCommand::Reset { tag, .. } => (tag, "reset"),
             PhysicsCommand::Move { tag, .. } => (tag, "move"),
             PhysicsCommand::Explode(_) => ("", "explode"),
         }
@@ -1326,9 +1339,8 @@ impl World {
             }
             // A locked body would turn forever at the written rate: locking
             // stops spin accumulating, it doesn't cancel spin present.
-            if matches!(command, PhysicsCommand::SetAngularVelocity { .. })
-                && self.bodies[rb_handle].locked_axes().intersects(LockedAxes::ROTATION_LOCKED)
-            {
+            let locked = self.bodies[rb_handle].locked_axes().intersects(LockedAxes::ROTATION_LOCKED);
+            if locked && matches!(command, PhysicsCommand::SetAngularVelocity { .. }) {
                 self.push_command_warning(format!(
                     "physics {kind} on upright body \"{tag}\" has no effect"
                 ));
@@ -1368,6 +1380,18 @@ impl World {
                 PhysicsCommand::Teleport { position, .. } => {
                     let rotation = *rb.rotation();
                     rb.set_position(Pose::from_parts(vec3(*position), rotation), true);
+                }
+                PhysicsCommand::Reset { position, rotation, velocity, angular_velocity, .. } => {
+                    rb.reset_forces(true);
+                    rb.set_position(rigid((*position, *rotation)), true);
+                    rb.set_linvel(vec3(*velocity), true);
+                    let spin = if locked { Vector::ZERO } else { vec3(*angular_velocity) };
+                    rb.set_angvel(spin, true);
+                    if spin != vec3(*angular_velocity) {
+                        self.push_command_warning(format!(
+                            "physics {kind} on upright body \"{tag}\" ignores its angularVelocity"
+                        ));
+                    }
                 }
                 PhysicsCommand::Move { .. } | PhysicsCommand::Explode(_) => {
                     unreachable!("handled above")
