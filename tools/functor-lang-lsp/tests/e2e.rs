@@ -129,6 +129,7 @@ fn diagnostics_over_real_stdio() {
     assert_eq!(diagnostics.len(), 1, "expected one diagnostic: {publish}");
     let diagnostic = &diagnostics[0];
     assert_eq!(diagnostic["severity"], 1);
+    assert_eq!(diagnostic["code"], "parse.unexpected-token");
     assert_eq!(
         diagnostic["message"],
         "expected a name after `let`, found `=`"

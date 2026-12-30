@@ -52,7 +52,7 @@ fn build_reports_a_code_and_a_range() {
     );
     assert_eq!(
         build(&format!("{GAME}let m = Asset.model(\"gone.glb\")\n")),
-        ["diagnostic asset.missing 4:9 4:32", "error"]
+        ["diagnostic asset.missing 4:21 4:31", "error"]
     );
     // A read in a hook is found after the types check.
     assert_eq!(
@@ -78,9 +78,9 @@ fn an_entry_fault_puts_its_code_on_the_error_event() {
 #[test]
 fn test_tells_a_false_expect_from_a_broken_one() {
     let test = |src: &str| events("test", ONE, &[("game.fun", src)]);
-    assert_eq!(test("expect 1.0 == 2.0\n"), ["diagnostic expect.failed 1:8 1:18", "error"]);
+    assert_eq!(test("expect 1.0 == 2.0\n"), ["diagnostic expect.failed 1:1 1:18", "error"]);
     assert_eq!(
         test("let f = (x: float): bool requires x > 0.0 => true\nexpect f(0.0)\n"),
-        ["diagnostic expect.error 2:8 2:14", "error"]
+        ["diagnostic expect.error 2:1 2:14", "error"]
     );
 }

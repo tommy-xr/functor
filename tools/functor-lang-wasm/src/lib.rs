@@ -604,6 +604,7 @@ mod tests {
         let to = d["to"].as_u64().unwrap() as usize;
         assert!(from < to && to <= utf16_len(src), "span {from}..{to}: {out}");
         assert_eq!(d["severity"], "error");
+        assert_eq!(d["code"], "check.operand-type");
     }
 
     // A parse failure comes back as a single diagnostic (never an exception),
@@ -616,6 +617,7 @@ mod tests {
         let diags = out["diagnostics"].as_array().unwrap();
         assert_eq!(diags.len(), 1, "{out}");
         assert_eq!(diags[0]["severity"], "error");
+        assert_eq!(diags[0]["code"], "parse.unexpected-token");
         assert!(out["inlays"].is_null(), "{out}");
         assert!(out["lenses"].is_null(), "{out}");
     }
