@@ -209,7 +209,7 @@ fn every_replayed_frame_is_wholly_before_or_after() {
         }
     }
 
-    // A queued reset survives the JSON snapshot too.
+    // A queued reset survives an encoded snapshot too.
     live.queue_command(reset([0.5, 0.0, 0.0], [0.0; 3]));
     let mut restored = World::new([0.0; 3]);
     restored.restore(&live.snapshot()).unwrap();

@@ -56,7 +56,9 @@ async function web() {
     const after = await page.evaluate(() => window.__state());
     const live = after.model.now;
     // `step` past `ran.step`: the game carried on, it didn't start over.
-    expect(after.errors.count === 0 && step >= ran.step && live.length === 2 && fallen(live[0]), "a hot reload leaves the bodies falling as they were");
+    // The hammer had come to rest, which a respawned one hasn't yet.
+    const rested = live.length === 2 && apart(live[1].at, ran.now[1].at) < 0.01;
+    expect(after.errors.count === 0 && step >= ran.step && rested && fallen(live[0]), "a hot reload leaves the bodies falling as they were");
     return ran;
   } finally {
     await browser?.close();
@@ -64,6 +66,7 @@ async function web() {
   }
 }
 
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const numbers = (seen) => [seen.at, seen.forward, seen.up, seen.velocity].flatMap(({ x, y, z }) => [x, y, z]);
 const near = (a, b, scale = () => 1) => a.every((n, i) => Math.abs(n - b[i]) < CLOSE * scale(b[i]));
 const same = (a, b) =>
@@ -88,7 +91,9 @@ try {
   expect(here.seen.length > 0 && same(here.seen, there.seen), `${here.seen.length} records agree`);
   if (process.exitCode) console.log(JSON.stringify({ here: here.seen, there: there.seen }, null, 1));
 
-  for (const { seen } of [here, there]) {
+  for (const { seen, now } of [here, there]) {
+    // Lying on the floor on its head: half its 0.2 m thickness up, or a little more.
+    expect(now[1].tag === "hammer" && now[1].at.y > 0.05 && now[1].at.y < 0.3, "the hammer lies on the floor");
     const brick = Object.fromEntries(seen.filter(({ tag }) => tag === "brick").map((s) => [s.step, s]));
     expect(brick[RESET].at.x < 2 && brick[RESET].velocity.x > 2.9, "the brick flies until its reset");
     expect([31, 32, 33, 60].every((n) => fallen(brick[n])), "and from then on only falls from its tee");

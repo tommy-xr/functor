@@ -4044,8 +4044,8 @@ Physics.kinematic body"
         |tag: std::rc::Rc<str>, shape: FunctorLangShape| {
             if matches!(shape.0, physics::Shape::TriMesh { .. }) {
                 return Err("Physics.dynamic: a trimesh is a surface with no volume or mass, \
-so it can't be dynamic — use Physics.fixed or Physics.kinematic for it, and a box, sphere or \
-capsule for the moving body"
+so it can't be dynamic — use Physics.fixed or Physics.kinematic for it, and a solid shape or a \
+Physics.compound of them for the moving body"
                     .to_string());
             }
             Ok(body_ctor(physics::Body::dynamic)(tag, shape))
@@ -14039,11 +14039,28 @@ translation-only; use Physics.at with an unrotated Scene.terrain"
             let error = fail_message(&main(&parts));
             assert!(error.contains(needle), "`{parts}`: got {error}");
         }
-        let swept = format!(
-            "let main = () => Physics.shapeCast(Physics.compound([{good}]), \
-             Vec3.make(0.0, 0.0, 0.0), Vec3.make(0.0, 1.0, 0.0), 1.0)"
-        );
-        assert!(fail_message(&swept).contains("sweep a box, sphere, capsule or cylinder"));
+        let mesh = "Physics.trimesh({ positions: Bytes.fromF32le([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]), \
+                    triangles: Bytes.fromU32le([0.0, 1.0, 2.0]) })";
+        assert!(fail_message(&main(&part(mesh))).contains("part 1: must be a box, sphere, capsule or cylinder"));
+
+        let whole = format!("Physics.compound([{good}])");
+        let up = "Vec3.make(0.0, 1.0, 0.0)";
+        for (call, needle) in [
+            (format!("Physics.shapeCast({whole}, {up}, {up}, 1.0)"), "Physics.shapeCast: sweep a box"),
+            (
+                format!(
+                    "Physics.character(Physics.tag(\"a\"), {whole}, \
+                     {{ stepHeight: 0.3, maxSlope: Angle.degrees(40.0), snap: 0.2, offset: 0.02 }})"
+                ),
+                "the shape must be a Physics.capsule",
+            ),
+        ] {
+            let error = fail_message(&format!("let main = () => {call}"));
+            assert!(error.contains(needle), "`{call}`: got {error}");
+        }
+        // (Its filter's constructors need the bundled prelude.)
+        let swept = format!("let main = () => Physics.sweep({whole}, {on_x}, {on_x}, Physics.SweepAll)");
+        assert!(eval_with_prelude(&swept).err().unwrap().contains("Physics.sweep: sweep a box"));
     }
 
     // `Physics.upright` locks a body's rotation — the character-capsule
@@ -14117,8 +14134,8 @@ triangles: Bytes.fromU32le([{triangles}]) }})\n"
                 "{triangle}let main = () => Physics.dynamic(Physics.tag(\"a\"), floor)"
             )),
             "Physics.dynamic: a trimesh is a surface with no volume or mass, so it can't be \
-dynamic — use Physics.fixed or Physics.kinematic for it, and a box, sphere or capsule for the \
-moving body"
+dynamic — use Physics.fixed or Physics.kinematic for it, and a solid shape or a Physics.compound \
+of them for the moving body"
         );
         assert_eq!(
             fails(mesh("0.0, 0.0", "0.0, 1.0, 2.0")),

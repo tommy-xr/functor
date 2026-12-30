@@ -370,7 +370,7 @@ impl Clone for World {
 /// Cheap in-process physics checkpoint. Rapier's `SharedShape`, terrain
 /// samples and the world's per-body maps (tags, declarations) remain
 /// Arc-shared across timeline keyframes and ghost previews, avoiding repeated
-/// multi-megabyte JSON snapshots on the frame thread. Rapier's own sets are
+/// multi-megabyte encoded snapshots on the frame thread. Rapier's own sets are
 /// owned values, so they are copied.
 #[derive(Clone)]
 pub struct PhysicsSnapshot {
@@ -933,19 +933,18 @@ impl World {
     }
 
     /// Serialize the full world. Byte-equality of two snapshots is the
-    /// determinism oracle the goldens assert. JSON keeps snapshots
-    /// text-inspectable (LLM-native); if size ever matters the encoding can
-    /// swap without touching callers. Panics while two compounds touch (a
-    /// `Shape::Compound` on fused floors, say): parry keys that pair's contact
-    /// cache by tuples, which JSON can't. Checkpoints have no such limit.
+    /// determinism oracle the goldens and `functor fuzz` assert. MessagePack
+    /// with field names: JSON can't hold the tuple keys of the contact cache
+    /// two touching compounds share. `serde_json::to_value` of a world without
+    /// such a pair is the readable form.
     pub fn snapshot(&self) -> Vec<u8> {
-        serde_json::to_vec(self).expect("physics world state is always serializable")
+        rmp_serde::to_vec_named(self).expect("physics world state is always serializable")
     }
 
     /// Restore a snapshot taken by [`World::snapshot`], resuming the simulation
     /// bit-exact from that frame.
-    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), serde_json::Error> {
-        *self = serde_json::from_slice(bytes)?;
+    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), rmp_serde::decode::Error> {
+        *self = rmp_serde::from_slice(bytes)?;
         Ok(())
     }
 
@@ -4587,9 +4586,9 @@ mod tests {
         let mut restored = World::new([0.0, 0.0, 0.0]);
         restored.restore(&bytes).unwrap();
         // Equal state, not bytes: parry caches a compound's per-part contacts
-        // in a hash map, which a JSON round trip may reorder. (A checkpoint
+        // in a hash map, which a round trip may reorder. (A checkpoint
         // clones it, so in-process restores stay byte-exact.)
-        let state = |w: &World| serde_json::from_slice::<serde_json::Value>(&w.snapshot()).unwrap();
+        let state = |w: &World| serde_json::to_value(w).unwrap();
         assert_eq!(state(&restored), state(&w));
         let checkpoint = w.checkpoint();
         for _ in 0..40 {

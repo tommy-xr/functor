@@ -355,7 +355,8 @@ a teaching error. Rays and contacts report the body's tag.
 ### Several shapes in one body: `Physics.compound`
 
 `Physics.compound([{ shape, pose }, …])` is a shape made of boxes, spheres,
-capsules and cylinders, each at a pose in the body's own axes. A dynamic cup,
+capsules and cylinders, each at a pose in the body's own axes
+(`Quat.toMappedPose(position, Quat.identity)` for an unturned one). A dynamic cup,
 hammer or table needs it: `Physics.trimesh` has no volume, and separate bodies
 don't move together. (Level geometry doesn't: fixed bodies already fuse, and a
 cup that never moves can be five of them.)

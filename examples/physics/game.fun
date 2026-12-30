@@ -52,8 +52,7 @@ let crateBody = (drop, i) =>
 // and a pose, which `physics` makes a box part and `draw` a cube.
 type TubPart = { w: float, h: float, d: float, pose: Camera3D.mappedPose }
 let tubPart = (w, h, d, x, y, z): TubPart => {
-  w: w, h: h, d: d,
-  pose: { position: { x: x, y: y, z: z }, forward: { x: 0.0, y: 0.0, z: 1.0 }, up: { x: 0.0, y: 1.0, z: 0.0 } }
+  w: w, h: h, d: d, pose: Quat.toMappedPose({ x: x, y: y, z: z }, Quat.identity)
 }
 let tub = [
   tubPart(2.2, 0.1, 2.2, 0.0, 0.05, 0.0),
@@ -81,7 +80,7 @@ let bodyAt = (drop, i) =>
       |> Physics.restitution(0.55))
   | n => crateBody(drop, n - 2.0)
 
-// Under the ball's drop, and moved with `drop` so SPACE puts it back too.
+// Under the ball's drop; its place shifts with `drop`, so SPACE brings it back there.
 let tubBody = (drop) =>
   Physics.dynamic(tubTag, tubShape)
     |> Physics.at(Vec3.make(3.2 + scatterX(drop, 9.0) * 0.1, 0.0, 0.5))

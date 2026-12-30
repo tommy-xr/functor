@@ -117,6 +117,12 @@ fn the_mass_is_the_parts_together() {
     // `mass` scales the whole; the balance point stays.
     assert!(near(spin(hammer.clone().with_mass(9.0)), center));
 
+    // Two parts in the same place weigh twice, so the balance moves to them.
+    let doubled = part([0.4, 0.4, 0.4], [0.7, 0.0, 0.0]);
+    let doubled = compound(vec![part([1.0, 0.1, 0.1], [0.0; 3]), doubled.clone(), doubled]);
+    let moved = 0.128 * 0.7 / 0.138;
+    assert!(near(spin(Body::dynamic("hammer".to_string(), doubled)), moved));
+
     // Density 1 per m³ over both parts, or exactly the declared mass.
     for (body, mass) in [(hammer.clone(), 0.074), (hammer.with_mass(9.0), 9.0)] {
         let mut w = world(vec![body]);
@@ -161,14 +167,15 @@ fn a_pair_touching_at_two_parts_is_one_contact() {
     step(&mut w, 120);
     assert!(near(at(&w, "table")[1], 0.0), "on both legs");
     let events: Vec<_> = w.take_events().into_iter().map(|e| (e.started, e.a, e.b)).collect();
-    assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(w.touching(|_| true).len(), 1);
+    let pair = |started| (started, "ground".to_string(), "table".to_string());
+    assert_eq!(events, [pair(true)]);
+    assert_eq!(w.touching(|_| true), [("ground", "table", false)].into());
 
     let lift = PhysicsCommand::Teleport { tag: "table".to_string(), position: [0.0, 5.0, 0.0] };
     w.queue_command(lift);
     w.step_frame(FIXED_DT);
-    let ended: Vec<_> = w.take_events().into_iter().map(|e| e.started).collect();
-    assert_eq!(ended, [false]);
+    let ended: Vec<_> = w.take_events().into_iter().map(|e| (e.started, e.a, e.b)).collect();
+    assert_eq!(ended, [pair(false)]);
 }
 
 /// As a sensor every part detects and none pushes; the gap between them
@@ -202,17 +209,33 @@ fn queries_meet_the_parts_and_their_tag() {
     assert!(near(hit.distance, 2.9) && hit.tag == "cup");
     let hit = w.sweep(&ball, ([0.0, 0.3, 0.0], UPRIGHT), ([2.0, 0.3, 0.0], UPRIGHT), SweepFilter::Fixed).unwrap();
     assert!(near(hit.fraction, 0.15) && hit.tag == "cup", "out through a wall: {hit:?}");
+
+    // Pressed into the floor of a moved, turned cup, and less far into the
+    // wall it is pushed at: that wall stops it, not only the deepest overlap.
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    w.reconcile(&scene(vec![Body::fixed("cup".to_string(), cup()).at([5.0, 1.0, 2.0]).facing([0.0, s, 0.0, s])]));
+    step(&mut w, 1);
+    let (from, to) = (([5.0, 1.098, 2.301], UPRIGHT), ([5.0, 1.098, 4.0], UPRIGHT));
+    let hit = w.sweep(&ball, from, to, SweepFilter::Fixed).unwrap();
+    assert!(hit.fraction == 0.0 && hit.normal[2] < -0.9, "{hit:?}");
 }
 
 /// A fast ball doesn't skip through a part, a blast pushes a compound once,
 /// and a character stands on one.
 #[test]
 fn ccd_blasts_and_characters_meet_it() {
-    let wall = compound(vec![part([0.02, 2.0, 2.0], [0.0; 3]), part([0.02, 2.0, 2.0], [1.0, 0.0, 0.0])]);
-    let bullet = ball([-3.0, 0.0, 0.0]).with_velocity([90.0, 0.0, 0.0]).as_continuous();
-    let mut w = world(vec![Body::fixed("wall".to_string(), wall), bullet]);
-    step(&mut w, 10);
-    assert!(at(&w, "ball")[0] < 0.0, "stopped: {:?}", at(&w, "ball"));
+    let wall = compound(vec![part([0.02, 2.0, 2.0], [0.0; 3]), part([0.02, 2.0, 2.0], [0.9, 0.0, 0.0])]);
+    // 1.5 m a step, from where every step lands clear of both walls.
+    let pair = compound(vec![part([0.1, 0.1, 0.1], [0.0, 0.5, 0.0]), part([0.1, 0.1, 0.1], [0.0, -0.5, 0.0])]);
+    for shape in [Shape::Sphere { radius: 0.05 }, pair] {
+        let bullet = Body::dynamic("bullet".to_string(), shape).at([-3.5, 0.0, 0.0]).with_velocity([90.0, 0.0, 0.0]);
+        for (bullet, stopped) in [(bullet.clone(), false), (bullet.as_continuous(), true)] {
+            let mut w = world(vec![Body::fixed("wall".to_string(), wall.clone()), bullet]);
+            step(&mut w, 10);
+            let x = at(&w, "bullet")[0];
+            assert_eq!(x < 0.0, stopped, "x = {x}");
+        }
+    }
 
     let mut w = world(vec![Body::dynamic("hammer".to_string(), hammer()).with_mass(2.0)]);
     step(&mut w, 1);
@@ -255,7 +278,7 @@ fn a_changed_part_rebuilds_the_body_in_place() {
 }
 
 /// A run recorded with a cup tipping a ball out replays bit for bit from any
-/// frame, and the declaration and a world holding one survive JSON.
+/// frame, and the declaration and a world with the pair touching survive encoding.
 #[test]
 fn it_replays_and_serializes() {
     let spill = || {
@@ -265,7 +288,6 @@ fn it_replays_and_serializes() {
     let json = serde_json::to_string(&spill()).unwrap();
     assert_eq!(serde_json::from_str::<PhysicsScene>(&json).unwrap(), spill());
 
-    // (Not `World::snapshot`: the cup and the fused floor are two compounds.)
     let state = |w: &World| {
         ["cup", "ball"].map(|tag| (w.body_transform(tag), w.body_velocity(tag), w.body_angular_velocity(tag)))
     };
@@ -295,11 +317,21 @@ fn it_replays_and_serializes() {
         }
     }
 
-    let mut falling = world(vec![Body::dynamic("cup".to_string(), cup()).at([0.0, 9.0, 0.0]), ball([0.0, 9.5, 0.0])]);
-    step(&mut falling, 20);
+    // At rest on the fused floor, so two compounds share a contact cache.
+    let mut resting = world(vec![ground(), Body::dynamic("cup".to_string(), cup()).at([0.0, 0.1, 0.0]), ball([0.0, 0.5, 0.0])]);
+    step(&mut resting, 40);
+    assert_eq!(resting.touching(|tag| tag == "cup").len(), 2, "the ground and the ball");
     let mut restored = World::new(GRAVITY);
-    restored.restore(&falling.snapshot()).unwrap();
-    step(&mut falling, 30);
-    step(&mut restored, 30);
-    assert_eq!(state(&restored), state(&falling));
+    restored.restore(&resting.snapshot()).unwrap();
+    assert!(resting.checkpoint() == resting.checkpoint());
+    kick(&mut resting);
+    kick(&mut restored);
+    assert_eq!(state(&restored), state(&resting));
+}
+
+fn kick(w: &mut World) {
+    w.queue_command(PhysicsCommand::ApplyImpulse { tag: "cup".to_string(), impulse: [0.5, 0.2, 0.1] });
+    for _ in 0..30 {
+        w.step_frame(FIXED_DT);
+    }
 }

@@ -1711,7 +1711,7 @@ local Y axis plus a radius. The cylinder is flat-capped, the same volume as
 
 **Several solids, one body: `Physics.compound([{ shape, pose }, …])`** — a
 cup, a hammer, a table. Each `pose` is a `Camera3D.mappedPose` in the body's
-own axes (unturned: `forward` +Z, `up` +Y); draw the part with
+own axes (unturned: `Quat.toMappedPose(position, Quat.identity)`); draw the part with
 `Scene.atPose(part.pose, …)` inside the group you give `Physics.transformed`.
 One tag, one mass (parts by volume, `Physics.mass` for the total), one
 friction/restitution/sensor flag, one contact per pair of bodies. Boxes,
