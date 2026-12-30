@@ -811,27 +811,33 @@ type Wire =
             one.
           </p>
           <pre class="functor-lang checked">type Phase = | Joining | Waiting(until: float) | Joined | GivenUp
-type Retry = { phase: Phase, attempt: float, now: float }
-type Event = | Time(now: float) | Failed(attempt: float) | Welcomed(attempt: float)
+type Retry = { phase: Phase, attempt: float, failures: float, now: float }
+type Event = | Time(now: float) | Failed(attempt: float) | Welcomed(attempt: float) | Dropped
+
+let wait = (r: Retry): Retry =>
+  { r with failures: r.failures + 1.0,
+           phase: Waiting(r.now + Math.min(8.0, 0.25 * Math.pow(2.0, r.failures))) }
 
 let step = (event: Event, r: Retry): Retry =>
   match event with
   | Time(now) =>
+      let r = { r with now: now } in
       (match r.phase with
        | Waiting(until) =>
-           if now >= until then { phase: Joining, attempt: r.attempt + 1.0, now: now }
-           else { r with now: now }
-       | _ => { r with now: now })
+           if now >= until then { r with phase: Joining, attempt: r.attempt + 1.0 } else r
+       | _ => r)
   | Welcomed(n) =>
-      if r.phase == Joining &amp;&amp; n == r.attempt then { r with phase: Joined } else r
+      if r.phase == Joining &amp;&amp; n == r.attempt then { r with phase: Joined, failures: 0.0 }
+      else r
   | Failed(n) =>
       if r.phase != Joining || n != r.attempt then r            // a late answer
-      else if n >= 5.0 then { r with phase: GivenUp }
-      else { r with phase: Waiting(r.now + Math.min(8.0, 0.25 * Math.pow(2.0, n - 1.0))) }
+      else if r.failures >= 9.0 then { r with phase: GivenUp }  // the tenth in a row
+      else wait(r)
+  | Dropped => if r.phase == Joined then wait(r) else r
 
 // No network needed: an answer to an earlier attempt changes nothing.
 expect forall (n in Gen.int(1.0, 9.0), age in Gen.int(1.0, 9.0)) =>
-  let r = { phase: Joining, attempt: n, now: 0.0 } in
+  let r = { phase: Joining, attempt: n, failures: 0.0, now: 0.0 } in
   step(Failed(n - age), r) == r &amp;&amp; step(Welcomed(n - age), r) == r</pre>
           <p>
             <code>tick</code> feeds it <code>Time(tts)</code> and <code>update</code> feeds it the
@@ -839,8 +845,8 @@ expect forall (n in Gen.int(1.0, 9.0), age in Gen.int(1.0, 9.0)) =>
             the reply; without that, a slow reply to attempt 1 looks like the answer to
             attempt 2.
             <a href="https://github.com/tommy-xr/functor/tree/main/examples/lobby"><code>examples/lobby</code></a>
-            does this: its <code>retry.fun</code> adds a timeout and a fresh start after giving
-            up, and copies into another game unchanged.
+            does this. Its <code>retry.fun</code> adds a timeout, an empty answer that isn't a
+            failure, and a fresh start after giving up; it copies into another game unchanged.
           </p>
 
           <h3>The sandbox is the instrument</h3>

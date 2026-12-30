@@ -71,7 +71,11 @@ let retry = (event: Retry.Event, m: Model): (Model, Effect.t) =>
 
 let update = (m: Model, msg: Msg): (Model, Effect.t) =>
   match msg with
-  | MasterUp(id) => { m with masterConn: Option.Some(id) } |> retry(Retry.Start)
+  | MasterUp(id) =>
+      let linked = { m with masterConn: Option.Some(id) } in
+      // Only Space undoes giving up.
+      if m.retry.phase == Retry.GivenUp then (linked, Effect.none())
+      else linked |> retry(Retry.Start)
   | MasterGone =>
       let alone = { m with masterConn: Option.None } in
       // The reply being waited for died with the link; a join goes on without it.
@@ -138,7 +142,7 @@ let status = (m: Model): string =>
            let wait = Text.fixed(Math.ceil(until - m.retry.now), 0.0) in
            if m.retry.failures > 0.0
            then $"attempt failed ({m.retry.failures} of {policy.limit}), next try in {wait}s"
-           else $"no server found, next try in {wait}s"
+           else $"looking for a server, next try in {wait}s"
        | Retry.GivenUp => $"gave up after {policy.limit} failed attempts: press Space to retry"
        | _ => "asking the master for servers")
 
@@ -159,3 +163,11 @@ expect after([servers(1.0)], second) == second
 expect joining.phase == Joining("ws://a")
 expect after([FromServer(Protocol.Welcome(1.0, "late"))], joining) == joining
 expect after([FromServer(Protocol.Welcome(2.0, "hi"))], joining).phase == Playing("ws://a", "hi")
+
+// A master that comes and goes neither resets the count nor undoes giving up.
+let missed = second |> after([servers(2.0), ServerGone]) |> at(6.5) |> after([MasterGone, MasterUp(8.0)])
+let gaveUp = List.range(5.0) |> List.fold((m, _) => m |> after([servers(m.retry.attempt), ServerGone]) |> at(m.retry.now + 8.0), second)
+expect missed.retry.attempt == 4.0
+expect missed.retry.failures == 2.0
+expect after([MasterGone, MasterUp(8.0)], gaveUp).retry == gaveUp.retry
+expect gaveUp.retry.phase == Retry.GivenUp

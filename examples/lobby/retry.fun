@@ -32,8 +32,8 @@ type t = {
 }
 
 type Event =
-  | Start                        // begin, or begin again after giving up
-  | Stop                         // the attempt can't be made: back to Idle
+  | Start                        // begin, or begin afresh after giving up
+  | Stop                         // the attempt can't be made: Idle until Start, counts kept
   | Time(now: float)             // every tick
   | Succeeded(attempt: float)
   | Failed(attempt: float)
@@ -63,10 +63,9 @@ let fail = (policy: Policy, r: t): t =>
 let step = (policy: Policy, event: Event, r: t): t =>
   match event with
   | Start =>
-      let fresh = begin(policy, { r with misses: 0.0, failures: 0.0 }) in
       (match r.phase with
-       | Idle => fresh
-       | GivenUp => fresh
+       | Idle => begin(policy, r)
+       | GivenUp => begin(policy, { r with misses: 0.0, failures: 0.0 })
        | _ => r)
   | Stop => if isCurrent(r.attempt, r) then { r with phase: Idle } else r
   | Time(now) =>
@@ -110,7 +109,8 @@ let started: t = step(policy, Start, idle)
 let after = (script: List<float>): t => script |> List.fold((r, code) => play(code, r), started)
 
 // It never retries sooner than the backoff. The waits are counted here, apart
-// from the module: `misses` in a row, the last at `missedAt`.
+// from the module: `misses` in a row, the last at `missedAt`. After Stop the
+// game chooses when to start, so nothing is owed for that attempt.
 type Watch = { r: t, misses: float, missedAt: float, early: bool }
 
 let owed = (misses: float): float =>
@@ -126,17 +126,25 @@ let watch = (w: Watch, code: float): Watch =>
   | Trying(_) =>
       if r.attempt == w.r.attempt then next
       else { next with early: w.early || r.now - w.missedAt < owed(w.misses) }
+  | Idle => { next with missedAt: 0.0 - 8.0 }
   | _ => { next with misses: 0.0 }
 
 expect forall 300 (script in Gen.int(0.0, 11.0) |> Gen.list(40.0)) =>
   let w = script |> List.fold(watch, { r: started, misses: 0.0, missedAt: 0.0, early: false }) in
   not w.early
 
+let toDeadline = (r: t): t =>
+  match r.phase with
+  | Trying(deadline) => step(policy, Time(deadline), r)
+  | Waiting(until) => step(policy, Time(until), r)
+  | _ => r
+
 // It always ends connected or given up: whatever came before, once nothing
-// answers any more it stops within the five timeouts and the waits between.
+// answers any more it takes at most a wait, five timeouts and the four waits
+// between them.
 expect forall 300 (script in Gen.int(0.0, 11.0) |> Gen.list(40.0)) =>
   let quiet =
-    List.range(60.0) |> List.fold((r, _) => later(1.0, r), step(policy, Start, after(script))) in
+    List.range(10.0) |> List.fold((r, _) => toDeadline(r), step(policy, Start, after(script))) in
   quiet.phase == Connected || quiet.phase == GivenUp
 
 // It ignores answers from an earlier attempt.
@@ -146,13 +154,9 @@ expect forall 300 (script in Gen.int(0.0, 11.0) |> Gen.list(40.0), age in Gen.in
   [Succeeded(n), Failed(n), Empty(n)] |> List.all((late) => step(policy, late, r) == r)
 
 // Five failures give up; an empty answer never does, and Start begins again.
-let nextAttempt = (r: t): t =>
-  match r.phase with
-  | Waiting(until) => step(policy, Time(until), r)
-  | _ => r
 let answer = (n: float, event: (float) => Event): t =>
   List.range(n) |> List.fold((r, _) =>
-    let r = nextAttempt(r) in
+    let r = if isCurrent(r.attempt, r) then r else toDeadline(r) in
     step(policy, event(r.attempt), r), started)
 let empties = answer(50.0, Empty)
 expect answer(4.0, Failed).phase != GivenUp

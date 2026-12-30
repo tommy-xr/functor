@@ -7,12 +7,15 @@
 //   1. with no server listed, the client asks the master at the backoff's pace
 //      and never gives up;
 //   2. a listed server that refuses the join is dialed five times, then given up
-//      on, and stays so after the server is back;
+//      on, and stays so after the master restarts and the server is back;
 //   3. Space tries again and joins;
 //   4. the server restarts under the client, which finds it again by itself;
-//   5. replies to an attempt that already timed out change nothing, while the
-//      same replies to the current attempt join. This one plays the network
-//      itself, since a real one is never late on demand.
+//   5. on a stepped clock, the requests it sends for an empty list are exactly
+//      0.25, 0.5, 1, 2, 4, 8 and 8 s apart;
+//   6. replies to an attempt that already timed out change nothing, while the
+//      same replies to the current attempt join.
+//
+// The last two play the network themselves: a real one is never late on demand.
 //
 // Run (needs the CLI built; the wasm bundle is not required):
 //
@@ -47,8 +50,11 @@ const stop = async (rt) => {
 };
 
 const client = async (rt) => {
-  const { tts, model: { phase, retry } } = await rt.get("/state");
-  return { tts, phase: phase.$ctor, retry: retry.phase.$ctor, attempt: retry.attempt, failures: retry.failures };
+  const { tts, model: { masterConn, phase, retry } } = await rt.get("/state");
+  return {
+    tts, master: masterConn.args[0], phase: phase.$ctor,
+    retry: retry.phase.$ctor, attempt: retry.attempt, failures: retry.failures,
+  };
 };
 
 const until = async (what, rt, ready, seconds = 20) => {
@@ -70,7 +76,7 @@ const variant = (name, ...args) => TYPED + JSON.stringify({ Variant: [`Protocol.
 
 try {
   console.log("▸ no server listed");
-  const master = await start("master", DEBUG_PORT);
+  let master = await start("master", DEBUG_PORT);
   let player = await start("client", DEBUG_PORT + 1);
   const first = await until("asking", player, (s) => s.attempt >= 1);
   await sleep(5000);
@@ -94,7 +100,15 @@ try {
   await new Promise((done) => blocker.listen(SERVER_PORT, "127.0.0.1", done));
   let server = await start("server", DEBUG_PORT + 2);
   player = await start("client", DEBUG_PORT + 1);
-  await until("gave up", player, (s) => s.retry === "Retry.GivenUp");
+  const { master: oldLink } = await until("gave up", player, (s) => s.retry === "Retry.GivenUp");
+  assert.equal(dials, 5);
+
+  await stop(master);
+  master = await start("master", DEBUG_PORT);
+  await until("master restarted", player, (s) => s.master !== undefined && s.master !== oldLink);
+  await sleep(1500);
+  const relinked = await until("1.5 s after the master is back", player, () => true);
+  assert.equal(relinked.retry, "Retry.GivenUp");
   assert.equal(dials, 5);
 
   await stop(server);
@@ -103,7 +117,6 @@ try {
   await sleep(2000);
   const still = await until("2 s after the server is back", player, () => true);
   assert.equal(still.retry, "Retry.GivenUp");
-  assert.equal(dials, 5);
 
   console.log("▸ Space tries again");
   await player.post("/input", { type: "key", key: "Space", down: true });
@@ -117,8 +130,8 @@ try {
   await until("playing", player, (s) => s.phase === "Playing");
   await Promise.all([stop(server), stop(player), stop(master)]);
 
-  console.log("▸ late replies");
-  const late = await start("client", DEBUG_PORT, ["--net-transport", "embedder"]);
+  console.log("▸ the pace of the requests");
+  let late;
   const MASTER = "ws://127.0.0.1:9200/lobby";
   const SERVER = "ws://a/game";
   const deliver = (kind, key, conn, text) => late.post("/net/deliver", [{ kind, key, conn, text }]);
@@ -130,18 +143,38 @@ try {
       // Through JSON, so `1.0` and `1` compare equal.
       return TYPED + JSON.stringify(JSON.parse(Buffer.from(payload).toString().slice(TYPED.length)));
     });
-  const listed = (n) =>
-    variant("Servers", { Number: n }, {
-      List: [{ Record: [["name", { Text: "a" }], ["addr", { Text: SERVER }]] }],
-    });
+  const ask = (n) => variant("ListServers", { Number: n });
+  const servers = (n, ...list) => variant("Servers", { Number: n }, { List: list });
+  const listed = (n) => servers(n, { Record: [["name", { Text: "a" }], ["addr", { Text: SERVER }]] });
 
-  await drain();
-  await deliver("connected", MASTER, 1);
-  assert.deepEqual(await drain(), [variant("ListServers", { Number: 1 })]);
+  const startLinked = async () => {
+    late = await start("client", DEBUG_PORT, ["--net-transport", "embedder"]);
+    await advance(late, 0.25); // past the frames that ran before the clock was pinned
+    await drain();
+    await deliver("connected", MASTER, 1);
+  };
+
+  await startLinked();
+  const askedAt = [];
+  for (let { tts } = await client(late); askedAt.length < 8; { tts } = await advance(late, 0.25)) {
+    const sent = await drain();
+    if (!sent.length) continue;
+    askedAt.push(tts);
+    assert.deepEqual(sent, [ask(askedAt.length)]);
+    await deliver("message", MASTER, 1, servers(askedAt.length));
+  }
+  const gaps = askedAt.slice(1).map((tts, i) => tts - askedAt[i]);
+  console.log(`  seconds between asks: ${gaps.join(", ")}`);
+  assert.deepEqual(gaps, [0.25, 0.5, 1, 2, 4, 8, 8]);
+  await stop(late);
+
+  console.log("▸ late replies");
+  await startLinked();
+  assert.deepEqual(await drain(), [ask(1)]);
   // Attempt 1 times out; after the wait, attempt 2 asks again.
   await advance(late, 5.5);
   await advance(late, 0.3);
-  assert.deepEqual(await drain(), [variant("ListServers", { Number: 2 })]);
+  assert.deepEqual(await drain(), [ask(2)]);
   await deliver("message", MASTER, 1, listed(1));
   await advance(late);
   assert.deepEqual(await drain(), []);
@@ -155,7 +188,7 @@ try {
   // Attempt 2 times out mid-join; attempt 3 gets as far, then hears 2's welcome.
   await advance(late, 5.5);
   await advance(late, 0.6);
-  assert.deepEqual(await drain(), [`CloseKey ${SERVER}`, variant("ListServers", { Number: 3 })]);
+  assert.deepEqual(await drain(), [`CloseKey ${SERVER}`, ask(3)]);
   await deliver("message", MASTER, 1, listed(3));
   await advance(late);
   await deliver("connected", SERVER, 3);
