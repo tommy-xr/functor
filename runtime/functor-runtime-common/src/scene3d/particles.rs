@@ -105,7 +105,16 @@ struct Track {
     motion: ParticleMotion,
     legs: Vec<Leg>,
     /// The last leg is a slide, stopped here: when, where, turned how, and half its height then.
-    rest: Option<(f32, Vector3<f32>, Quaternion<f32>, f32)>,
+    rest: Option<Rest>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Rest {
+    from: f32,
+    position: Vector3<f32>,
+    turn: Quaternion<f32>,
+    half: f32,
+    correction: Quaternion<f32>,
 }
 
 impl Particle {
@@ -203,22 +212,18 @@ impl Particle {
         (Quaternion::from_arc(up, Vector3::unit_y(), None) * turn).normalize()
     }
 
-    /// Sliding to a stop and settling onto a face.
-    fn settling(&self, leg: &Leg, time: f32) -> (Vector3<f32>, Quaternion<f32>) {
-        let slid = -(-SLIDE * time).exp_m1() / SLIDE;
-        let turn = self.turn(leg.turned + leg.spin * slid);
-        let over = (time / STOPPED).min(1.0);
-        let turn = turn.slerp(self.flat(turn), over * over * (3.0 - 2.0 * over));
-        (leg.position + leg.velocity * slid, turn)
+    /// Distance per unit velocity after sliding for `time`.
+    fn slide(time: f32) -> f32 {
+        -(-SLIDE * time).exp_m1() / SLIDE
     }
 
     /// Where on its `track` it is after `age`, and how it is turned. (A floor
     /// rules out drag, so its throw covers `age`.)
     fn along(&self, track: &Track, age: f32, floor: f32) -> (Vector3<f32>, Quaternion<f32>) {
         let size = self.size(age, age, &track.motion);
-        if let Some((_, mut position, turn, half)) = track.rest.filter(|rest| age >= rest.0) {
-            position.y = floor + size * half;
-            return (position, turn);
+        if let Some(mut rest) = track.rest.filter(|rest| age >= rest.from) {
+            rest.position.y = floor + size * rest.half;
+            return (rest.position, rest.turn);
         }
         let index = track
             .legs
@@ -227,17 +232,21 @@ impl Particle {
             .unwrap_or(0);
         let leg = &track.legs[index];
         let time = age - leg.from;
-        let slides = track.rest.is_some() && index + 1 == track.legs.len();
-        let (mut position, turn) = if slides {
-            self.settling(leg, time)
+        let slide = track.rest.filter(|_| index + 1 == track.legs.len());
+        let (mut position, turn) = if let Some(rest) = slide {
+            let slid = Self::slide(time);
+            let turn = self.turn(leg.turned + leg.spin * slid);
+            let over = (time / STOPPED).min(1.0);
+            let turn = turn.slerp(rest.correction * turn, over * over * (3.0 - 2.0 * over));
+            (leg.position + leg.velocity * slid, turn)
         } else {
             let turn = self.turn(leg.turned + leg.spin * time);
             (leg.fallen(time, track.motion.gravity), turn)
         };
         // Tumbling just off the floor, a corner would dip into it.
-        if slides || position.y < floor + size * self.reach() {
+        if slide.is_some() || position.y < floor + size * self.reach() {
             let lowest = floor + size * self.half_height(turn);
-            position.y = if slides {
+            position.y = if slide.is_some() {
                 lowest
             } else {
                 position.y.max(lowest)
@@ -285,8 +294,18 @@ impl Particle {
                 break;
             }
         }
-        let (position, turn) = self.settling(&leg, STOPPED);
-        let rest = (leg.from + STOPPED, position, turn, self.half_height(turn));
+        // Correct the final roll onto one face. Picking a new face during
+        // the slide can snap the box when another face becomes closer.
+        let slid = Self::slide(STOPPED);
+        let end = self.turn(leg.turned + leg.spin * slid);
+        let turn = self.flat(end);
+        let rest = Rest {
+            from: leg.from + STOPPED,
+            position: leg.position + leg.velocity * slid,
+            turn,
+            half: self.half_height(turn),
+            correction: turn * end.conjugate(),
+        };
         legs.push(leg);
         Track {
             motion: motion.clone(),
@@ -320,9 +339,19 @@ impl Particle {
         let step = 0.01_f32
             .max(end / 4000.0)
             .min(0.1 / leg.spin.abs().max(0.001));
+        // Bound work for extreme spin, where adding one step can even
+        // round back to the same time. Contact is certain by centre crossing.
+        let end = leg.falls_to(floor, motion.gravity).unwrap_or(end).min(end);
+        if end <= start {
+            return None;
+        }
+        let step = step.max((end - start) / 4096.0);
         let mut before = start;
-        while before < end {
-            let after = before + step;
+        for i in 1..=4096 {
+            let after = (start + i as f32 * step).min(end);
+            if after <= before {
+                continue;
+            }
             if clear(after) <= 0.0 {
                 let (mut off, mut on) = (before, after);
                 for _ in 0..12 {
@@ -333,7 +362,10 @@ impl Particle {
                         on = middle
                     }
                 }
-                return Some(on).filter(|time| *time < end);
+                return Some(on).filter(|time| *time < self.life - leg.from);
+            }
+            if after >= end {
+                break;
             }
             before = after;
         }
@@ -352,6 +384,10 @@ impl Leg {
     fn falls_to(&self, height: f32, gravity: f32) -> Option<f32> {
         let (above, up) = (self.position.y - height, self.velocity.y);
         if gravity <= 0.0 {
+            // Even level flight can touch as the box grows or turns.
+            if up == 0.0 && above <= 0.0 {
+                return Some(0.0);
+            }
             return (up < 0.0).then(|| (above / -up).max(0.0));
         }
         let top = (up / gravity).max(0.0);
@@ -603,6 +639,49 @@ mod tests {
             .at(10.4, &ParticleMotion { shrink: 0.1, ..m })
             .unwrap();
         assert!((whole.scale[0] - 0.06).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_level_throw_can_grow_into_contact() {
+        let p = Particle::from(ParticleBirth {
+            start: InstanceData::at([0.0, 0.6, 0.0]),
+            velocity: [1.0, 0.0, 0.0],
+            spin: 0.0,
+            ..chip()
+        });
+        let motion = ParticleMotion { grow: 1.0, ..Default::default() };
+        let at = |age| p.at(10.0 + age, &motion).unwrap().position[0];
+        assert!((at(0.1) - 0.1).abs() < 1e-5);
+        assert!(at(1.0) > 0.2 && at(1.0) < 0.25);
+        assert_eq!(at(1.0), at(2.0));
+    }
+
+    #[test]
+    fn extreme_spin_still_reaches_the_floor() {
+        let p = Particle::from(ParticleBirth {
+            start: InstanceData::at([0.0, 2.0, 0.0]),
+            velocity: [0.0, -1.0, 0.0],
+            spin: 2_000_000.0,
+            life: 5.0,
+            ..chip()
+        });
+        let motion = ParticleMotion { bounce: 0.0, ..Default::default() };
+        assert!((height(&p, 3.0, &motion) - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn settling_does_not_switch_faces() {
+        let p = Particle::from(ParticleBirth {
+            start: InstanceData::at([0.0, 0.5, 0.0]).scaled_xyz(1.0, 1.0, 2.0),
+            velocity: [0.0; 3],
+            spin: 87.0,
+            ..chip()
+        });
+        let rotation = |ms: i32| p.at(10.0 + ms as f64 / 1000.0, &thrown()).unwrap().rotation;
+        for ms in 1..400 {
+            let dot: f32 = rotation(ms).into_iter().zip(rotation(ms - 1)).map(|(a, b)| a * b).sum();
+            assert!(dot.abs() > 0.999, "rotation jumped at {ms} ms");
+        }
     }
 
     #[test]

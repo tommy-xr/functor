@@ -925,6 +925,18 @@ fn value_to_json_at(value: &Value, depth: usize) -> serde_json::Value {
                 vec![("radians", a.0.radians() as f64)]
             } else if let Some(d) = any.downcast_ref::<FunctorLangDuration>() {
                 vec![("seconds", d.0)]
+            } else if let Some(p) = any.downcast_ref::<FunctorLangParticle>() {
+                let [x, y, z] = p.0.start.position;
+                let [vx, vy, vz] = p.0.velocity;
+                let mut fields = vec![
+                    ("born", p.0.born), ("life", p.0.life as f64), ("spin", p.0.spin as f64),
+                    ("x", x as f64), ("y", y as f64), ("z", z as f64),
+                    ("vx", vx as f64), ("vy", vy as f64), ("vz", vz as f64),
+                ];
+                if let Some(floor) = p.0.floor {
+                    fields.push(("floor", floor as f64));
+                }
+                fields
             } else {
                 vec![]
             };
@@ -2768,11 +2780,6 @@ fn register_instance(reg: &mut crate::host_registry::Registry) {
 /// `Particle.*` (particle.funi): each particle as it is born, and the motion
 /// a list of them shares.
 fn register_particle(reg: &mut crate::host_registry::Registry) {
-    fn at_least_zero(value: f64, what: &str) -> Result<f32, String> {
-        (value >= 0.0)
-            .then_some(value as f32)
-            .ok_or_else(|| format!("{what} must be 0 or more"))
-    }
     reg.fn5(
         "Particle.thrown",
         "Particle.thrown(velocity, spin, born, life, instance)",
@@ -2783,12 +2790,15 @@ fn register_particle(reg: &mut crate::host_registry::Registry) {
          instance: FunctorLangInstance| {
             let (x, y, z) = velocity.0;
             let spin: cgmath::Rad<f32> = spin.0.into();
+            if !spin.0.is_finite() {
+                return Err("Particle.thrown spin must be finite".to_string());
+            }
             Ok(FunctorLangParticle(Particle::from(ParticleBirth {
                 start: instance.0,
                 velocity: [x, y, z],
                 spin: spin.0,
                 born,
-                life: at_least_zero(life, "Particle.thrown life")?,
+                life: non_negative(life, "Particle.thrown life")? as f32,
                 floor: None,
             })))
         },
@@ -2812,7 +2822,7 @@ fn register_particle(reg: &mut crate::host_registry::Registry) {
                 $name,
                 concat!($name, "(amount, motion)"),
                 |amount: f64, motion: FunctorLangParticleMotion| {
-                    let $field = at_least_zero(amount, $name)?;
+                    let $field = non_negative(amount, $name)? as f32;
                     Ok(FunctorLangParticleMotion(ParticleMotion { $field, ..motion.0 }))
                 },
             );
@@ -2822,9 +2832,18 @@ fn register_particle(reg: &mut crate::host_registry::Registry) {
         "Particle.gravity", gravity;
         "Particle.drag", drag;
         "Particle.grow", grow;
-        "Particle.shrink", shrink;
         "Particle.appear", appear;
         "Particle.bounce", bounce;
+    );
+    reg.fn2(
+        "Particle.shrink",
+        "Particle.shrink(amount, motion)",
+        |amount: f64, motion: FunctorLangParticleMotion| {
+            if !(0.0..=1.0).contains(&amount) {
+                return Err("Particle.shrink must be between 0 and 1".to_string());
+            }
+            Ok(FunctorLangParticleMotion(ParticleMotion { shrink: amount as f32, ..motion.0 }))
+        },
     );
     reg.fn2(
         "Particle.rise",
@@ -2842,7 +2861,7 @@ fn register_particle(reg: &mut crate::host_registry::Registry) {
         |color: FunctorLangColor, power: f64, motion: FunctorLangParticleMotion| {
             let (r, g, b) = color.0;
             Ok(FunctorLangParticleMotion(ParticleMotion {
-                fade: Some(([r, g, b], at_least_zero(power, "Particle.fade power")?)),
+                fade: Some(([r, g, b], non_negative(power, "Particle.fade power")? as f32)),
                 ..motion.0
             }))
         },
@@ -11916,6 +11935,10 @@ Vec3.make(x, y, z)"
                    |> Scene.particles({clock}, {motion}, chips)"
             )
         };
+        let particle = eval("let main = () => Instance.at(Vec3.make(0.0, 2.0, 0.0)) |> Particle.thrown(Vec3.make(1.0, 0.0, 0.0), 0deg, 3.0, 5.0) |> Particle.landsAt(0.0)");
+        let info = value_to_json(&particle);
+        assert_eq!((info["born"].as_f64(), info["vx"].as_f64()), (Some(3.0), Some(1.0)));
+        assert_eq!(info["floor"], 0.0);
         let motion = "Particle.motion() |> Particle.gravity(10.0) |> Particle.bounce(0.0)";
         let value = eval(&source("4.0", motion));
         let scene = scene_of(&value).expect("a Scene");
@@ -11928,15 +11951,13 @@ Vec3.make(x, y, z)"
         assert!((instances[1].position[0] - 0.1).abs() < 1e-4, "{instances:?}");
 
         for (motion, expected) in [
+            ("Particle.motion() |> Particle.shrink(2.0)", "between 0 and 1"),
             ("Particle.motion() |> Particle.drag(1.0)", "without Particle.drag"),
-            ("Particle.motion() |> Particle.gravity(-1.0)", "Particle.gravity must be 0 or more"),
+            ("Particle.motion() |> Particle.gravity(-1.0)", "Particle.gravity must not be negative"),
         ] {
             let source = source("4.0", motion);
-            let module = functor_lang::lower(functor_lang::parse(&source).unwrap()).unwrap();
-            let failure = functor_lang::run_with_host(&module, Tracing::Off, &mut FunctorHost)
-                .err()
-                .expect("refused");
-            assert!(failure.error.message.contains(expected), "{}", failure.error.message);
+            let message = fail_message(&source);
+            assert!(message.contains(expected), "{message}");
         }
     }
 
