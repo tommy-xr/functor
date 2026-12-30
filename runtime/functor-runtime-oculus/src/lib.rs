@@ -3028,7 +3028,7 @@ images cannot be posed"
                     let (camera, projection) = eye_camera(view);
                     [projection, camera.view_matrix()]
                 });
-                functor_runtime_common::multiview::other_eye(left, right)
+                functor_runtime_common::multiview::OtherEye::new(left, right)
             });
         let at_once = shared.as_mut().filter(|_| other_eye.is_some());
         if let Some(target) = at_once {

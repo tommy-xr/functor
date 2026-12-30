@@ -30,6 +30,7 @@ use crate::{
         warn_line, PassStamp, RenderTargetBuffers, RenderTargetDescriptor, RetainedPass,
         RETAINED_MAX_WAIT,
     },
+    multiview::OtherEye,
     shader::{Shader, ShaderType},
     shader_program::{ShaderProgram, UniformLocation},
     skybox::{
@@ -209,7 +210,9 @@ pub struct SceneContext {
     // the stand-in room's rendered depth (`crate::environment_depth`).
     environment_depth_source: Cell<crate::environment_depth::EnvironmentDepthSource>,
     // The right eye while both are drawn at once (`set_other_eye`).
-    other_eye: Cell<Option<Matrix4<f32>>>,
+    other_eye: Cell<Option<OtherEye>>,
+    // Its uniform block, made on first use.
+    other_eye_buffer: std::cell::OnceCell<glow::Buffer>,
     pub(crate) stand_in_depth: RefCell<Option<crate::environment_depth::StandInDepth>>,
     // That depth read back to the CPU, carrying what each readback read.
     depth_readback: RefCell<Option<crate::depth_readback::DepthReadback<DepthCapture>>>,
@@ -1006,6 +1009,7 @@ impl SceneContext {
             passthrough_composited: Cell::new(false),
             environment_depth_source: Cell::new(Default::default()),
             other_eye: Cell::new(None),
+            other_eye_buffer: std::cell::OnceCell::new(),
             stand_in_depth: RefCell::new(None),
             depth_readback: RefCell::new(None),
             depth_stream: RefCell::new(None),
@@ -1044,15 +1048,32 @@ impl SceneContext {
     }
 
     /// Draw both eyes at once from the next main pass on: it draws the left
-    /// eye, and this ([`crate::multiview::other_eye`]) moves it to the right.
+    /// eye, and this moves it to the right.
     /// The bound framebuffer must have two views, and the frame pass
     /// [`crate::multiview::supports`]. `None` (the default) draws one view.
-    pub fn set_other_eye(&self, other_eye: Option<Matrix4<f32>>) {
+    pub fn set_other_eye(&self, other_eye: Option<OtherEye>) {
         self.other_eye.set(other_eye);
     }
 
-    pub(crate) fn other_eye(&self) -> Option<Matrix4<f32>> {
+    pub(crate) fn other_eye(&self) -> Option<OtherEye> {
         self.other_eye.get()
+    }
+
+    /// Hand `other_eye` to every program built for both eyes.
+    pub(crate) fn bind_other_eye(&self, gl: &glow::Context, other_eye: &OtherEye) {
+        let counters = crate::gpu_counters::gpu_counters();
+        let buffer = *self.other_eye_buffer.get_or_init(|| {
+            counters.buffer_created();
+            unsafe { gl.create_buffer() }.expect("other-eye uniforms")
+        });
+        let block = other_eye.block();
+        let bytes = crate::terrain_renderer::slice_bytes(&block);
+        counters.uploaded(bytes.len());
+        unsafe {
+            // Binding point 0, a program's default.
+            gl.bind_buffer_base(glow::UNIFORM_BUFFER, 0, Some(buffer));
+            gl.buffer_data_u8_slice(glow::UNIFORM_BUFFER, bytes, glow::STREAM_DRAW);
+        }
     }
 
     /// Declare (before each main pass) where `Xr.scene`'s environment depth
@@ -1662,7 +1683,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         let clip = projection * view * world;
         // Both eyes at once: outside each of them.
         let culled = cull::outside(&clip, bounds)
-            && self.other_eye().is_none_or(|other| cull::outside(&(other * clip), bounds));
+            && self.other_eye().is_none_or(|other| cull::outside(&(other.clip * clip), bounds));
         crate::gpu_counters::gpu_counters().cull_tested(culled);
         culled
     }
@@ -1692,7 +1713,7 @@ frame: correct, but each bind re-uploads (atlas {})",
     fn instanced_renderer(&self, ctx: &RenderContext) -> std::cell::RefMut<'_, InstancedRenderer> {
         std::cell::RefMut::map(self.instanced.borrow_mut(), |slot| {
             slot.get_or_insert_with(|| {
-                let mut renderer = InstancedRenderer::new(ctx.gl, ctx.shader_version);
+                let mut renderer = InstancedRenderer::new();
                 renderer.begin_frame(ctx.gl, self.current_frame.get());
                 renderer
             })

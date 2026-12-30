@@ -91,9 +91,13 @@ jobs:
           target/release/functor --version
           target/release/functor -d examples/primitives build
 
+      # Beside the binary, so the artifact holds both at its root.
+      - run: cp THIRD-PARTY-NOTICES.md target/release/
       - uses: actions/upload-artifact@v4
         with:
           name: functor-cli-${{ matrix.platform }}-${{ env.SHA }}
-          path: target/release/functor
+          path: |
+            target/release/functor
+            target/release/THIRD-PARTY-NOTICES.md
           if-no-files-found: error
           retention-days: 30

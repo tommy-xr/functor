@@ -3,7 +3,7 @@ use cgmath::Matrix4;
 use crate::fog::{FogUniforms, FOG_GLSL};
 use crate::shader_program::ShaderProgram;
 use crate::shader_program::UniformLocation;
-use crate::RenderContext;
+use crate::{PerView, RenderContext};
 
 use super::Material;
 
@@ -55,7 +55,7 @@ struct Uniforms {
 
 // TODO: We'll have to re-think this pattern
 // Maybe we need a shader repository or something to pull from
-static mut SHADER_PROGRAM: Option<(ShaderProgram, Uniforms)> = None;
+static mut SHADER_PROGRAM: PerView<(ShaderProgram, Uniforms)> = PerView::new();
 
 pub struct BasicMaterial;
 
@@ -66,7 +66,7 @@ impl Material for BasicMaterial {
     fn initialize(&mut self, ctx: &RenderContext) {
         unsafe {
             #[allow(static_mut_refs)]
-            if SHADER_PROGRAM.is_none() {
+            if SHADER_PROGRAM.get(ctx).is_none() {
                 let vertex_shader = Shader::build(
                     ctx.gl,
                     ShaderType::Vertex,
@@ -100,7 +100,7 @@ impl Material for BasicMaterial {
                     pass: Default::default(),
                 };
 
-                SHADER_PROGRAM = Some((shader, uniforms));
+                SHADER_PROGRAM.set(ctx, (shader, uniforms));
             }
         }
     }
@@ -116,7 +116,7 @@ impl Material for BasicMaterial {
         unsafe {
             // TODO: Find another approach to do this - maybe a shader repository?
             #[allow(static_mut_refs)]
-            if let Some((shader, uniforms)) = &SHADER_PROGRAM {
+            if let Some((shader, uniforms)) = SHADER_PROGRAM.get(ctx) {
                 let p = shader;
                 p.use_program(ctx.gl);
 

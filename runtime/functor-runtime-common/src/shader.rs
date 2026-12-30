@@ -20,18 +20,6 @@ impl Shader {
         Shader::compile(gl, shader_type, &shader_source)
     }
 
-    /// [`Shader::build`] for a vertex shader drawing both eyes at once
-    /// ([`crate::multiview`]). ES 3 only; its program must set
-    /// `functorOtherEye`.
-    pub fn build_multiview_vertex(
-        gl: &glow::Context,
-        shader_contents: &str,
-        opengl_version: &str,
-    ) -> Shader {
-        let source = both_eyes(shader_contents, opengl_version);
-        Shader::compile(gl, ShaderType::Vertex, &source)
-    }
-
     fn compile(gl: &glow::Context, shader_type: ShaderType, shader_source: &str) -> Shader {
         let (gl_shader_type, gl_shader_description) = match &shader_type {
             ShaderType::Fragment => (glow::FRAGMENT_SHADER, "FRAGMENT"),
@@ -68,6 +56,10 @@ impl Shader {
  * ([`crate::color_space::OUTPUT_ENCODE_GLSL`]), the linear→sRGB output
  * epilogue gated by `uOutputFlags` (sRGB encode, alpha mode). Shaders that never reference them
  * (depth) have them optimized out.
+ *
+ * `functorEye(position)` is the eye being drawn, given the one the pass's
+ * uniforms name. Built with [`crate::multiview::SHADER_VERSION`], a shader draws
+ * both eyes at once ([`both_eyes`]).
  */
 fn convert(shader: &str, shader_version: &str, shader_type: &ShaderType) -> String {
     // Compatibility context for shader
@@ -84,50 +76,73 @@ fn convert(shader: &str, shader_version: &str, shader_type: &ShaderType) -> Stri
         ShaderType::Vertex => "",
     };
 
+    let (before, after) = if shader_version == crate::multiview::SHADER_VERSION {
+        both_eyes(shader_type)
+    } else {
+        ("#define functorEye(eye) (eye)".to_string(), "")
+    };
+
     [
         shader_version,
         "\n",
         preamble,
         crate::color_space::SRGB_DECODE_GLSL,
         output_encode,
+        &before,
         shader,
+        after,
     ]
     .join("\n")
 }
 
-/// A vertex shader run once per eye: its `main` places the vertex for the left
-/// eye, and the added one moves it over for the right.
-fn both_eyes(shader: &str, shader_version: &str) -> String {
-    // `#extension` has to come before any other code.
-    let header = format!("{shader_version}\n#extension GL_OVR_multiview2 : require");
-    let body = format!(
-        r#"
-        layout(num_views = 2) in;
-        #define main functorLeftEyeMain
-        {shader}
-        #undef main
-        uniform highp mat4 functorOtherEye;
-        void main() {{
-            functorLeftEyeMain();
-            if (gl_ViewID_OVR == 1u) {{
-                gl_Position = functorOtherEye * gl_Position;
-            }}
-        }}
-    "#
-    );
-    convert(&body, &header, &ShaderType::Vertex)
+/// What a shader of a program drawing both eyes at once adds, before and after
+/// its own source. A vertex shader runs once per eye: its `main` places the
+/// vertex for the left, and the added one moves it over for the right.
+fn both_eyes(shader_type: &ShaderType) -> (String, &'static str) {
+    // `multiview::OtherEye::block`. Precision must match across the stages.
+    let block = r#"
+            layout(std140) uniform FunctorOtherEye {
+                highp mat4 functorOtherEyeClip;
+                highp vec4 functorOtherEyeOffset;
+            };
+            #define functorEye(eye) (gl_ViewID_OVR == 1u ? (eye) + functorOtherEyeOffset.xyz : (eye))
+    "#;
+    match shader_type {
+        ShaderType::Fragment => (block.to_string(), ""),
+        ShaderType::Vertex => (
+            format!("layout(num_views = 2) in;\n{block}\n#define main functorLeftEyeMain\n"),
+            r#"
+            #undef main
+            void main() {
+                functorLeftEyeMain();
+                if (gl_ViewID_OVR == 1u) {
+                    gl_Position = functorOtherEyeClip * gl_Position;
+                }
+            }
+    "#,
+        ),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::multiview::SHADER_VERSION;
 
     #[test]
-    fn both_eyes_wraps_main_and_requires_the_extension_first() {
-        let source = both_eyes("void main() { gl_Position = vec4(0.0); }", "#version 300 es");
+    fn a_two_view_vertex_shader_wraps_main_and_requires_the_extension_first() {
+        let source = convert("void main() { gl_Position = vec4(0.0); }", SHADER_VERSION, &ShaderType::Vertex);
         assert!(source.starts_with("#version 300 es\n#extension GL_OVR_multiview2 : require\n"));
         let at = |text: &str| source.find(text).unwrap_or_else(|| panic!("no {text}"));
         assert!(at("num_views = 2") < at("#define main") && at("#define main") < at("vec4(0.0)"));
-        assert!(at("vec4(0.0)") < at("#undef main") && at("#undef main") < at("gl_ViewID_OVR"));
+        assert!(at("vec4(0.0)") < at("#undef main") && at("#undef main") < at("functorOtherEyeClip *"));
+    }
+
+    #[test]
+    fn a_two_view_fragment_shader_shades_from_its_own_eye() {
+        let two = convert("", SHADER_VERSION, &ShaderType::Fragment);
+        assert!(two.contains("functorOtherEyeOffset.xyz") && !two.contains("num_views"));
+        let one = convert("", "#version 300 es", &ShaderType::Fragment);
+        assert!(one.contains("#define functorEye(eye) (eye)") && !one.contains("gl_ViewID_OVR"));
     }
 }
