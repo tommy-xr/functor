@@ -759,8 +759,8 @@ control.
 ### `POST /capture?frame=N` — the picture of a stepped frame (protocol v70)
 
 `/time` answers when a step is *queued*, so a plain `/capture` right after it can
-show the frame before. Name the frame instead: from `/state`'s `frame` F, `n`
-steps end at F + `n`.
+show the frame before. Name the frame instead: on a paused clock with no steps
+queued, `n` steps from `/state`'s `frame` F end at F + `n`.
 
 ```sh
 curl -s $H/state?model=0 | jq .frame                                      # 41

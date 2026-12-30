@@ -1275,7 +1275,10 @@ fn capture(
             return runtime_gone(stream, cors_origin);
         }
         match resp_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(Err(error @ (CaptureError::NotYet(_) | CaptureError::Busy))) if Instant::now() < until => {
+            // A capture naming no frame holds the accept loop: it never retries.
+            Ok(Err(error @ (CaptureError::NotYet(_) | CaptureError::Busy)))
+                if frame.is_some() && Instant::now() < until =>
+            {
                 retried = Some(error);
                 std::thread::sleep(CAPTURE_RETRY);
             }
@@ -2128,13 +2131,18 @@ Content-Length: {}\r\n\r\n{body}",
         let rx = spawn_listener(listener.try_clone().unwrap()).unwrap();
         let send = |request: &str| connect(&listener, request.into());
         let captured = send("POST /capture?frame=3 HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+        // Refused once each way before the step it waits for is even sent.
+        let mut refusals = vec![CaptureError::Busy, CaptureError::NotYet(2)];
         let mut shown = 2;
         let mut stepped = None;
         loop {
             match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
                 DebugRequest::Capture(Some(3), response) if shown < 3 => {
-                    let refusal = if stepped.is_none() { CaptureError::NotYet(shown) } else { CaptureError::Busy };
+                    let refusal = refusals.pop().unwrap_or(CaptureError::NotYet(shown));
                     let _ = response.send(Err(refusal));
+                    if !refusals.is_empty() {
+                        continue;
+                    }
                     let step = r#"{"type":"advance","dts":0.016}"#;
                     stepped.get_or_insert_with(|| {
                         send(&format!(
@@ -2171,11 +2179,11 @@ Content-Length: {}\r\n\r\n{body}",
         let started = Instant::now();
         while let Ok(DebugRequest::Capture(_, response)) = rx.recv_timeout(Duration::from_secs(1)) {
             let _ = response.send(Err(CaptureError::NotYet(2)));
+            assert!(started.elapsed() < CAPTURE_REPLY_TIMEOUT + Duration::from_secs(2), "still asking");
         }
         let response = client.join().unwrap();
         assert!(response.starts_with("HTTP/1.1 504 "), "{response}");
         assert!(response.contains("no picture of game frame 9 within 8 s; the last one seen shows frame 2"), "{response}");
-        assert!(started.elapsed() < CAPTURE_REPLY_TIMEOUT + Duration::from_secs(2));
     }
 
     /// A clock command the runtime cannot honor must be a LOUD 409, not a `200

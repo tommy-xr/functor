@@ -1614,8 +1614,8 @@ pub enum CaptureError {
     /// The picture still shows this earlier frame, not yet the one asked for;
     /// the transport asks again until its deadline (HTTP 504).
     NotYet(u64),
-    /// Another capture is being taken; the transport asks again until its
-    /// deadline (HTTP 503).
+    /// Another capture is being taken (HTTP 503); for a capture naming a
+    /// frame the transport asks again until its deadline.
     Busy,
 }
 
