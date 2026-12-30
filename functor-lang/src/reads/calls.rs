@@ -6,9 +6,11 @@
 //! them apart. A mark claims this call reads, so here a call counts only when
 //! the one function it runs is known; any other call goes unmarked.
 
-use std::collections::{HashMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 
-use super::{Context, Inferred, ReadClass, Set, Target, Use};
+use super::{name_is_plain, Context, ReadClass, Set, Target, Use};
 use crate::eval::builtin;
 use crate::ir::{Expr, ExprKind, Module};
 use crate::types::{builtin_signature, ExprTypes, Type};
@@ -36,156 +38,222 @@ impl ReadingCall {
     }
 }
 
-/// Every call in `module` known to read host state, in source order.
-pub fn reading_calls(module: &Module, types: &ExprTypes) -> Vec<ReadingCall> {
+/// The calls in `module` known to read host state, in source order: those
+/// whose mark's offset is `shown`.
+pub fn reading_calls(
+    module: &Module,
+    types: &ExprTypes,
+    shown: impl Fn(usize) -> bool,
+) -> Vec<ReadingCall> {
     let cx = Context::of(module, types);
-    let inferred = cx.spread(
-        module
-            .defs
-            .iter()
-            .filter_map(|def| {
-                let ExprKind::Lambda { body, .. } = &def.value.kind else { return None };
-                let mut walk = CallWalker::new(&cx);
-                walk.now(body);
-                Some(((def.name.clone(), Set::Call), walk.uses))
-            })
-            .collect(),
-    );
-    let mut marks = Vec::new();
-    for root in super::roots(module) {
-        mark(root, &mut CallWalker::new(&cx), &inferred, &mut marks);
+    let mut calls = Calls {
+        cx: &cx,
+        lets: HashMap::new(),
+        defs: HashMap::new(),
+        ran: RefCell::default(),
+        depth: Cell::new(0),
+    };
+    let mut found = Vec::new();
+    let mut work: Vec<&Expr> = super::roots(module).collect();
+    while let Some(expr) = work.pop() {
+        match &expr.kind {
+            ExprKind::Let { binding, value, .. } => {
+                calls.lets.insert(binding.0, value);
+            }
+            // A lambda called where it's written has no name to mark.
+            ExprKind::Call { callee, args }
+                if shown(callee.span.end) && !matches!(callee.kind, ExprKind::Lambda { .. }) =>
+            {
+                found.push((callee, args));
+            }
+            _ => {}
+        }
+        crate::rebind::each_child(expr, &mut |child| work.push(child));
     }
+    let functions = || module.defs.iter().filter(|def| cx.functions.contains(def.name.as_str()));
+    calls.defs = functions().map(|def| (def.value.id.raw(), def.name.as_str())).collect();
+    let edges = functions()
+        .map(|def| ((def.name.clone(), Set::Call), calls.run_by(&def.value).uses.clone()))
+        .collect();
+    let inferred = cx.spread(edges);
+
+    let mut marks: Vec<ReadingCall> = found
+        .into_iter()
+        .filter_map(|(callee, args)| {
+            let mut runs = Runs::default();
+            calls.call(callee, args, &mut runs);
+            let reads: Vec<_> = inferred
+                .resolve(&runs.uses)
+                .iter()
+                .map(|(&class, step)| {
+                    let mut path: Vec<String> =
+                        inferred.follow(step, class).into_iter().map(str::to_string).collect();
+                    // An alias, a field or `List.map` leads to its function.
+                    let called = name(callee).filter(|called| *called != path[0]);
+                    path.splice(0..0, called);
+                    (class, path)
+                })
+                .collect();
+            (!reads.is_empty()).then_some(ReadingCall { offset: callee.span.end, reads })
+        })
+        .collect();
     marks.sort_by_key(|call| call.offset);
     marks
 }
 
-fn mark<'m>(
-    expr: &'m Expr,
-    walk: &mut CallWalker<'_, 'm>,
-    inferred: &Inferred,
-    marks: &mut Vec<ReadingCall>,
-) {
-    if let ExprKind::Let { binding, value, .. } = &expr.kind {
-        walk.lets.insert(binding.0, value);
+/// A called name as written: `World.load`, `api.read`.
+fn name(callee: &Expr) -> Option<String> {
+    match &callee.kind {
+        ExprKind::External(path) => Some(path.join(".")),
+        ExprKind::Global(name) | ExprKind::Local { name, .. } => Some(name.clone()),
+        ExprKind::FieldAccess { object, field } => Some(format!("{}.{field}", name(object)?)),
+        _ => None,
     }
-    if let ExprKind::Call { callee, args } = &expr.kind {
-        walk.uses.clear();
-        walk.ran.clear();
-        walk.call(expr, callee, args);
-        let reads = inferred.resolve(&walk.uses);
-        if !reads.is_empty() {
-            marks.push(ReadingCall {
-                offset: callee.span.end,
-                reads: reads
-                    .iter()
-                    .map(|(&class, step)| {
-                        let path = inferred.follow(step, class);
-                        (class, path.into_iter().map(str::to_string).collect())
-                    })
-                    .collect(),
-            });
-        }
-    }
-    crate::rebind::each_child(expr, &mut |child| mark(child, walk, inferred, marks));
 }
 
-/// Collects what an expression surely runs, as far as each function called
-/// can be named.
-struct CallWalker<'c, 'm> {
-    cx: &'c Context<'m>,
-    /// `let` values in scope.
-    lets: HashMap<u32, &'m Expr>,
-    /// Function values already run, by expression id: once is enough.
-    ran: HashSet<u32>,
+/// What running some code surely calls, as far as each function can be
+/// named.
+#[derive(Default)]
+struct Runs<'m> {
+    /// Built-ins that read, and top-level functions.
     uses: Vec<Use<'m>>,
+    /// Parameters it calls, with the most arguments it gives each.
+    params: HashMap<u32, usize>,
 }
 
-impl<'c, 'm> CallWalker<'c, 'm> {
-    fn new(cx: &'c Context<'m>) -> Self {
-        CallWalker {
-            cx,
-            lets: HashMap::new(),
-            ran: HashSet::new(),
-            uses: Vec::new(),
+impl<'m> Runs<'m> {
+    fn add(&mut self, used: Use<'m>) {
+        let name = |used: &Use<'m>| match &used.to {
+            Target::Builtin(name, _) | Target::Def(name, _) => name.clone(),
+        };
+        let new = name(&used);
+        if !self.uses.iter().any(|held| name(held) == new) {
+            self.uses.push(used);
         }
+    }
+
+    fn add_param(&mut self, binding: u32, given: usize) {
+        let most = self.params.entry(binding).or_insert(given);
+        *most = given.max(*most);
+    }
+}
+
+/// The function a call runs: a lambda, a built-in or a parameter, and how
+/// many arguments a partial call already gave it.
+struct Callee<'m> {
+    function: &'m Expr,
+    bound: usize,
+}
+
+/// How far to follow aliases, and lambdas that run lambdas.
+const HOPS: u8 = 8;
+const DEPTH: u8 = 32;
+
+struct Calls<'c, 'm> {
+    cx: &'c Context<'m>,
+    /// Every `let` in the module: binding ids are unique across it.
+    lets: HashMap<u32, &'m Expr>,
+    /// The name of each top-level function, by its lambda's id.
+    defs: HashMap<u32, &'m str>,
+    /// [`Calls::run_by`] for each lambda, by id.
+    ran: RefCell<HashMap<u32, Rc<Runs<'m>>>>,
+    depth: Cell<u8>,
+}
+
+impl<'m> Calls<'_, 'm> {
+    /// What one call of `lambda` runs. Empty while it's being worked out
+    /// (recursion) or too deep, which only misses reads.
+    fn run_by(&self, lambda: &'m Expr) -> Rc<Runs<'m>> {
+        let id = lambda.id.raw();
+        if let Some(runs) = self.ran.borrow().get(&id) {
+            return runs.clone();
+        }
+        let ExprKind::Lambda { body, .. } = &lambda.kind else { return Rc::default() };
+        if self.depth.get() == DEPTH {
+            return Rc::default();
+        }
+        self.ran.borrow_mut().insert(id, Rc::default());
+        self.depth.set(self.depth.get() + 1);
+        let mut runs = Runs::default();
+        self.now(body, &mut runs);
+        self.depth.set(self.depth.get() - 1);
+        let runs = Rc::new(runs);
+        self.ran.borrow_mut().insert(id, runs.clone());
+        runs
     }
 
     /// `expr` evaluates now. A lambda is only built.
-    fn now(&mut self, expr: &'m Expr) {
+    fn now(&self, expr: &'m Expr, runs: &mut Runs<'m>) {
         match &expr.kind {
             ExprKind::Lambda { .. } => return,
-            ExprKind::Let { binding, value, .. } => {
-                self.lets.insert(binding.0, value);
-            }
-            ExprKind::Call { callee, args } => self.call(expr, callee, args),
+            ExprKind::Call { callee, args } => self.call(callee, args, runs),
             _ => {}
         }
-        crate::rebind::each_child(expr, &mut |child| self.now(child));
+        crate::rebind::each_child(expr, &mut |child| self.now(child, runs));
     }
 
-    /// What the call itself runs: its function, and the ones it's handed to
-    /// call. Not its arguments' own evaluation.
-    fn call(&mut self, call: &'m Expr, callee: &'m Expr, args: &'m [Expr]) {
-        // Too few arguments build a function and run nothing.
-        if self.missing_args(callee, args) {
+    /// What a call itself runs: its function, and those it hands over to be
+    /// called. Not its arguments' own evaluation.
+    fn call(&self, callee: &'m Expr, args: &'m [Expr], runs: &mut Runs<'m>) {
+        let Some(called) = self.callee(callee) else { return };
+        if !self.run(&called, args.len(), runs) {
             return;
         }
-        self.run(callee);
-        // A result that holds code may keep a function rather than call it
-        // (`Effect.after(() => …)`).
-        if self.cx.types.expr(call.id).is_some_and(|ty| self.cx.plain.holds(ty)) {
-            for (i, arg) in args.iter().enumerate() {
-                let function = matches!(self.cx.types.expr(arg.id), Some(Type::Fn(..)));
-                if function && self.calls_param(callee, i) {
-                    self.run(arg);
-                }
+        for (i, arg) in args.iter().enumerate() {
+            let Some(handed) = self.callee(arg) else { continue };
+            if self.arity(handed.function).is_none() {
+                continue;
+            }
+            if let Some(given) = self.gives(called.function, called.bound + i) {
+                self.run(&handed, given, runs);
             }
         }
     }
 
-    /// Whether `args` leave parameters of `callee` open, or how many it
-    /// takes is unknown.
-    fn missing_args(&self, callee: &'m Expr, args: &[Expr]) -> bool {
-        if let Some(Type::Fn(params, _)) = self.cx.types.expr(callee.id) {
-            return args.len() < params.len();
+    /// Calls `callee` with `given` more arguments. False when that's too few,
+    /// which only builds a function, or when how many it takes is unknown.
+    fn run(&self, callee: &Callee<'m>, given: usize, runs: &mut Runs<'m>) -> bool {
+        let Callee { function, bound } = *callee;
+        if self.arity(function).is_none_or(|arity| bound + given < arity) {
+            return false;
         }
-        // An undeclared record's field has no type.
-        match &self.value(callee, 8).kind {
-            ExprKind::Lambda { params, .. } => args.len() < params.len(),
-            _ => true,
-        }
-    }
-
-    /// Calling the function `expr` names.
-    fn run(&mut self, expr: &'m Expr) {
-        if !self.ran.insert(expr.id.raw()) {
-            return;
-        }
-        match &expr.kind {
+        match &function.kind {
             ExprKind::External(path) => {
                 let path = path.join(".");
                 if let Some(&classes) = self.cx.builtins.get(&path) {
-                    self.uses.push(Use {
-                        to: Target::Builtin(path, classes),
-                        span: expr.span,
-                    });
+                    runs.add(Use { to: Target::Builtin(path, classes), span: function.span });
                 }
             }
-            ExprKind::Global(name) if self.cx.functions.contains(name.as_str()) => {
-                self.uses.push(Use {
-                    to: Target::Def(name.clone(), Set::Call),
-                    span: expr.span,
-                });
-            }
-            ExprKind::Lambda { body, .. } => self.now(body),
-            // `File.exists` given only some of its arguments.
-            ExprKind::Call { callee, args } if self.missing_args(callee, args) => self.run(callee),
-            _ => {
-                let value = self.value(expr, 8);
-                if value.id.raw() != expr.id.raw() {
-                    self.run(value);
+            ExprKind::Local { binding, .. } => runs.add_param(binding.0, bound + given),
+            _ => match self.defs.get(&function.id.raw()) {
+                Some(name) => runs.add(Use {
+                    to: Target::Def(name.to_string(), Set::Call),
+                    span: function.span,
+                }),
+                None => {
+                    let inner = self.run_by(function);
+                    inner.uses.iter().for_each(|used| runs.add(used.clone()));
+                    inner.params.iter().for_each(|(&b, &given)| runs.add_param(b, given));
                 }
+            },
+        }
+        true
+    }
+
+    /// The function `expr` names, through aliases, record fields and partial
+    /// calls.
+    fn callee(&self, expr: &'m Expr) -> Option<Callee<'m>> {
+        let function = self.value(expr, HOPS);
+        match &function.kind {
+            ExprKind::Lambda { .. } | ExprKind::External(_) | ExprKind::Local { .. } => {
+                Some(Callee { function, bound: 0 })
             }
+            ExprKind::Call { callee, args } => {
+                let mut partial = self.callee(callee)?;
+                partial.bound += args.len();
+                (partial.bound < self.arity(partial.function)?).then_some(partial)
+            }
+            _ => None,
         }
     }
 
@@ -207,42 +275,37 @@ impl<'c, 'm> CallWalker<'c, 'm> {
         bound.map_or(expr, |bound| self.value(bound, hops - 1))
     }
 
-    /// Whether `callee` calls its `i`th argument: a built-in declared to take
-    /// a function there (`List.map`), or a function whose body calls that
-    /// parameter or hands it on.
-    fn calls_param(&self, callee: &'m Expr, i: usize) -> bool {
-        match &self.value(callee, 8).kind {
-            ExprKind::External(path) => {
-                if let Some(builtin) = builtin(path) {
-                    return matches!(
-                        builtin_signature(builtin),
-                        Type::Fn(params, _) if matches!(params.get(i), Some(Type::Fn(..)))
-                    );
-                }
-                let path = path.join(".");
-                self.cx.module.signatures.iter().any(|sig| {
-                    // `(A, B) => R` is `=>` over `[A, B, R]`.
-                    sig.name == path
-                        && i + 1 < sig.ty.args.len()
-                        && sig.ty.args[i].name == "=>"
-                })
-            }
-            ExprKind::Lambda { params, body, .. } => params.get(i).is_some_and(|param| {
-                matches!(self.cx.types.binding(param.binding), Some(Type::Fn(..)))
-                    && calls_or_passes(body, param.binding.0)
-            }),
-            _ => false,
+    /// How many arguments `function` takes.
+    fn arity(&self, function: &Expr) -> Option<usize> {
+        match (&function.kind, self.cx.types.expr(function.id)) {
+            (ExprKind::Lambda { params, .. }, _) => Some(params.len()),
+            (_, Some(Type::Fn(params, _))) => Some(params.len()),
+            _ => None,
         }
     }
-}
 
-/// Whether `expr` calls the local `binding`, or passes it to a call.
-fn calls_or_passes(expr: &Expr, binding: u32) -> bool {
-    let is_it = |expr: &Expr| matches!(&expr.kind, ExprKind::Local { binding: b, .. } if b.0 == binding);
-    let mut found = match &expr.kind {
-        ExprKind::Call { callee, args } => is_it(callee) || args.iter().any(is_it),
-        _ => false,
-    };
-    crate::rebind::each_child(expr, &mut |child| found = found || calls_or_passes(child, binding));
-    found
+    /// How many arguments `function` gives its `i`th parameter when it calls
+    /// it, if it does. A built-in calls each function it takes, unless its
+    /// result can hold it (`Effect.after(() => …)`).
+    fn gives(&self, function: &'m Expr, i: usize) -> Option<usize> {
+        match &function.kind {
+            ExprKind::Lambda { params, .. } => {
+                self.run_by(function).params.get(&params.get(i)?.binding.0).copied()
+            }
+            ExprKind::External(path) => {
+                if let Some(builtin) = builtin(path) {
+                    let Type::Fn(params, _) = builtin_signature(builtin) else { return None };
+                    let Some(Type::Fn(given, _)) = params.get(i) else { return None };
+                    return Some(given.len());
+                }
+                let path = path.join(".");
+                let ty = &self.cx.module.signatures.iter().find(|sig| sig.name == path)?.ty;
+                // `(A, B) => R` is `=>` over `[A, B, R]`.
+                let (result, params) = ty.args.split_last()?;
+                let param = params.get(i).filter(|param| param.name == "=>")?;
+                name_is_plain(result, &self.cx.plain.plain).then_some(param.args.len() - 1)
+            }
+            _ => None,
+        }
+    }
 }

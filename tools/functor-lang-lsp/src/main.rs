@@ -1113,11 +1113,12 @@ fn inlay_hints(uri: &str, documents: &HashMap<String, String>, range: &Value) ->
         (Some(s), Some(e)) => s <= offset && offset < e,
         _ => true,
     };
+    let shown = |offset: usize| owns(file, offset) && in_range(offset);
     let mut found = functor_lang::inlay::inlay_hints(&project.module, &types);
-    found.extend(functor_lang::inlay::read_hints(&project.module, &types));
+    found.retain(|h| shown(h.offset));
+    found.extend(functor_lang::inlay::read_hints(&project.module, &types, shown));
     let hints: Vec<Value> = found
         .into_iter()
-        .filter(|h| owns(file, h.offset) && in_range(h.offset))
         .map(|h| {
             let mut hint = json!({
                 "position": lsp_position(&file.src, h.offset - file.base),

@@ -27,10 +27,14 @@ pub struct InlayHint {
 }
 
 /// A `!` after the name of each call known to read host state, in source
-/// order. The tooltip has a line per class, with the path to the read:
+/// order, at the offsets `shown`. The tooltip has a line per class, with the path to the read:
 /// `reads physics (the live physics world): ground → Physics.position`.
-pub fn read_hints(module: &Module, types: &ExprTypes) -> Vec<InlayHint> {
-    crate::reads::reading_calls(module, types)
+pub fn read_hints(
+    module: &Module,
+    types: &ExprTypes,
+    shown: impl Fn(usize) -> bool,
+) -> Vec<InlayHint> {
+    crate::reads::reading_calls(module, types, shown)
         .into_iter()
         .map(|call| InlayHint {
             offset: call.offset,

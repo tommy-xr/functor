@@ -38,10 +38,12 @@ test("calls that read host state are marked", async ({ workbox }) => {
   );
   await workbox.screenshot({ path: test.info().outputPath("hover.png") });
 
-  // An edit moves the marks with the code.
-  await line("let level").click();
+  // Once `height` reads nothing, its callers lose their marks.
+  await line("let height").click();
   await workbox.keyboard.press("Home");
-  await workbox.keyboard.type("let top = 1.0\n");
+  await workbox.keyboard.press("Shift+End");
+  await workbox.keyboard.type("let height = () => 0.5");
+  await expect(line("height() < 1.0")).toBeVisible({ timeout: 15_000 });
+  await expect(line("if grounded()")).toBeVisible();
   await expect(line('World.load!("level.bin")')).toBeVisible();
-  await expect(line("grounded!()")).toBeVisible();
 });
