@@ -243,7 +243,24 @@ for (const [name, url] of await pages("visible")) {
     for (const type of ["mousemove", "mousedown", "mouseup"])
       canvas.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }));
   }, await at(page, ...BUTTON));
-  await expectModel(page, (m) => m.hits === 2, `${name}, visible: a click quicker than a frame presses it`);
+  await expectModel(
+    page,
+    (m) => m.hits === 2 && m.left === 2,
+    `${name}, visible: a click quicker than a frame is the button's and the game's`
+  );
+  // A pen, even one that hovers first.
+  const cdp = await page.context().newCDPSession(page);
+  const [x, y] = await at(page, ...BUTTON);
+  const pen = (type, rest) =>
+    cdp.send("Input.dispatchMouseEvent", { type, x, y, pointerType: "pen", ...rest });
+  await pen("mouseMoved");
+  await sleep(200);
+  await pen("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
+  await pen("mouseReleased", { button: "left", clickCount: 1 });
+  await expectModel(page, (m) => m.hits === 3 && m.left === 3, `${name}, visible: so is a pen's`);
+
+  await page.mouse.click(450, 20, { button: "right" });
+  await expectModel(page, (m) => m.right === 2, `${name}, visible: a right click on the scrubber is the game's`);
 
   await page.mouse.move(...(await at(page, ...FIELD)));
   await sleep(200);
@@ -299,7 +316,7 @@ for (const [name, url] of await pages("visible")) {
 
 // A decorative embed (the landing page's games) leaves scrolling to its page.
 {
-  const page = await open(`${BASE}/player.html?game=page-glue.fun&cursor=visible&touch=passive`);
+  const page = await open(`${BASE}/player.html?game=page-glue.fun&cursor=visible&touch=passive`, { hasTouch: true });
   await page.mouse.move(...(await at(page, ...EMPTY)));
   await page.evaluate(() =>
     window.addEventListener("wheel", (e) => (window.__scrolls = !e.defaultPrevented))
@@ -310,8 +327,13 @@ for (const [name, url] of await pages("visible")) {
     (await page.evaluate(() => window.__scrolls)) && (await model(page)).wheel === 0,
     "a passive embed's wheel scrolls the page"
   );
+  const cdp = await page.context().newCDPSession(page);
+  const [x, y] = await at(page, ...EMPTY);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  await sleep(300);
   check(
-    (await page.locator("#canvas").evaluate((canvas) => canvas.style.touchAction)) === "pan-y",
+    (await model(page)).fingers === 0 &&
+      (await page.locator("#canvas").evaluate((canvas) => canvas.style.touchAction)) === "pan-y",
     "and so does a swipe"
   );
   await page.context().close();
