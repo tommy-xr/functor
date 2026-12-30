@@ -499,7 +499,7 @@ fn bench_shapes() {
     }
 }
 
-/// A line through `count` points that all move every frame, drawn `mode`'s way.
+/// A line through `count` points, made anew every frame, drawn `mode`'s way.
 fn line_workload(count: u32, mode: &str) -> String {
     let scene = match mode {
         "points" => "Scene.group([]) |> Scene.emissive(paint)",
@@ -523,10 +523,10 @@ let draw = (m: float, tts: float) =>
 /// The line table: a polyline rebuilt every frame, beside making its points.
 fn bench_lines() {
     println!("frame_bench: headless per-frame cost under the engine prelude (no GL)");
-    println!("workload: one line whose points all move every frame");
+    println!("workload: one line, its points made anew every frame");
     println!("  points = making the points, no line");
     println!("  line   = and Scene.polyline through them");
-    println!("NOTE: CPU only; the upload (1536 B/segment) is not seen.");
+    println!("NOTE: CPU only; the upload (2304 B/segment) is not seen.");
     println!();
     println!(
         "{:>7} {:>7} {:>15} {:>15} {:>13} {:>12}",

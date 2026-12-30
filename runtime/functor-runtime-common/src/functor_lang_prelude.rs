@@ -11511,11 +11511,25 @@ Vec3.make(x, y, z)"
         assert_eq!(vertices("[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0)] |> Scene.polyline(0.1)"), [24]);
         assert_eq!(vertices("Scene.ring(0.1, 2.0)"), vertices("Scene.arc(0.1, 2.0, Angle.degrees(-360.0))"));
         assert_eq!(vertices("Scene.arc(0.1, 2.0, Angle.degrees(90.0))"), [17 * 8]);
-        assert_eq!(
-            vertices("Scene.ring(0.1, 2.0) |> Scene.lit(Color.rgb(1.0, 0.0, 0.0)) |> Scene.scale(2.0) \
-                |> Scene.castShadows(false) |> Scene.opacity(0.5)"),
-            [64 * 8]
-        );
+        // Modified, it is the cube's scene with another leaf.
+        let modified = |leaf: &str| {
+            let value = eval(&format!(
+                "let main = () => {leaf} |> Scene.lit(Color.rgb(1.0, 0.0, 0.0)) |> Scene.scale(2.0) \
+                    |> Scene.translate(Vec3.make(1.0, 2.0, 3.0)) |> Scene.castShadows(false) |> Scene.opacity(0.5)"
+            ));
+            serde_json::to_value(scene_of(&value).expect("a Scene")).unwrap()
+        };
+        fn swap_mesh(json: &mut serde_json::Value) {
+            match json {
+                serde_json::Value::Object(map) if map.contains_key("Mesh") => *json = "Cube".into(),
+                serde_json::Value::Object(map) => map.values_mut().for_each(swap_mesh),
+                serde_json::Value::Array(items) => items.iter_mut().for_each(swap_mesh),
+                _ => {}
+            }
+        }
+        let mut ring = modified("Scene.ring(0.1, 2.0)");
+        swap_mesh(&mut ring);
+        assert_eq!(ring, modified("Scene.cube()"));
         for nothing in [
             "Scene.polyline(0.1, [])",
             "Scene.polyline(0.1, [p(1.0, 0.0)])",

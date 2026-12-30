@@ -154,20 +154,20 @@ mod tests {
 
     const RIGHT: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.0, 3.0]];
 
-    /// The volume inside. Positive only when the triangles face out, and exact
-    /// only when nothing is missing.
-    fn volume(mesh: &MeshData) -> f64 {
-        let at = |i: u32| Vector3::from(mesh.positions[i as usize]).cast::<f64>().unwrap();
-        mesh.triangles.iter().map(|t| at(t[0]).dot(at(t[1]).cross(at(t[2]))) / 6.0).sum()
+    fn solid(mesh: &MeshData) -> functor_solid::Mesh {
+        functor_solid::Mesh {
+            vertices: mesh.positions.iter().map(|p| p.map(f64::from)).collect(),
+            triangles: mesh.triangles.clone(),
+        }
     }
 
-    /// Every edge is met once each way.
+    /// Positive only when the triangles face out.
+    fn volume(mesh: &MeshData) -> f64 {
+        solid(mesh).volume()
+    }
+
     fn closed(mesh: &MeshData) -> bool {
-        let mut edges: Vec<_> = mesh.triangles.iter().flat_map(|&[a, b, c]| [(a, b), (b, c), (c, a)]).collect();
-        let mut back: Vec<_> = edges.iter().map(|&(a, b)| (b, a)).collect();
-        edges.sort();
-        back.sort();
-        edges == back && edges.windows(2).all(|pair| pair[0] != pair[1])
+        solid(mesh).non_manifold_edges() == 0
     }
 
     /// The area of the cross-section, an octagon.
@@ -290,5 +290,27 @@ mod tests {
             }
         }
         assert!(closed(&arc(0.2, 3.0, 1e-3).unwrap()));
+    }
+
+    #[test]
+    fn a_thick_ring_closes_its_hole_but_still_draws() {
+        // A range growing from 0 passes through these.
+        for radius in [1e-3, 0.25, 0.5] {
+            let mesh = arc(1.0, radius, 7.0).unwrap();
+            let reach = mesh.positions.iter().map(|p| p[0].hypot(p[2])).fold(0.0, f32::max);
+            assert!(near(reach as f64, radius + 0.5), "{radius}: {reach}");
+        }
+    }
+
+    #[test]
+    fn a_loop_closed_along_a_side_has_no_overlap() {
+        let path = [[2.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.0, 4.0], [0.0, 0.0, 4.0], [0.0; 3], [2.0, 0.0, 0.0]];
+        let mesh = polyline(0.5, &path).unwrap();
+        // The perimeter's volume exactly: nothing doubled, nothing missing.
+        assert!(near(volume(&mesh), 16.0 * area(0.5)));
+        let end = mesh.positions.len() - SIDES as usize;
+        for p in &mesh.positions[..SIDES as usize] {
+            assert!(mesh.positions[end..].iter().any(|q| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-5)));
+        }
     }
 }

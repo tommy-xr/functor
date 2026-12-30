@@ -27,6 +27,11 @@ let tower = (color: Color.t, facing: Angle.t): Scene.t =>
 let throwAt = (t: float): Vec3.t =>
   Vec3.make(-4.4 + t * 3.4, 1.5 + t * 4.0 - t * t * 2.4, 0.4 + t * 0.7)
 
+// The throw to come. It never changes, so this too is built once.
+let preview =
+  List.range(25.0) |> List.map((i) => throwAt(i / 12.0)) |> Scene.polyline(0.03)
+  |> Scene.emissive(Color.rgb(1.0, 0.85, 0.35)) |> Scene.opacity(0.35) |> Scene.castShadows(false)
+
 let init = {}
 let tick = (m, dts, tts) => m
 
@@ -43,9 +48,8 @@ let draw = (m, tts) =>
       route,
       tower(Color.rgb(0.35, 1.0, 0.65), turn) |> Scene.translate(Vec3.make(-4.4, 0.08, 0.4)),
       tower(Color.rgb(0.45, 0.75, 1.0), Angle.degrees(180.0)) |> Scene.translate(Vec3.make(4.2, 0.08, 1.8)),
-      // The throw to come, and the trail behind it: both rebuilt every frame.
-      List.range(25.0) |> List.map((i) => throwAt(i / 12.0)) |> Scene.polyline(0.03)
-        |> Scene.emissive(gold) |> Scene.opacity(0.35) |> Scene.castShadows(false),
+      preview,
+      // The trail moves with the ball, so it is rebuilt every frame.
       trail |> Scene.polyline(0.12) |> Scene.emissive(gold),
       Scene.sphere() |> Scene.lit(gold) |> Scene.scale(0.4) |> Scene.translate(ball),
       Scene.line(0.06, Vec3.make(4.2, 1.3, 1.8), ball) |> Scene.emissive(Color.rgb(1.0, 0.35, 0.4)),

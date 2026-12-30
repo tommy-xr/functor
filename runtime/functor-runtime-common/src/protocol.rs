@@ -172,8 +172,8 @@
 /// defaulted and omitted when false, so every other frame keeps its v17 shape.
 ///
 /// v17: triangle meshes — the `SceneObject::Geometry(Shape::Mesh)` variant,
-/// carrying positions and index triples inline. Emitted only by
-/// `Solid.toScene`, so frames without one keep their v16 shape.
+/// carrying positions and index triples inline. Emitted by
+/// `Solid.toScene` and `Scene.line`'s family, so frames without one keep their v16 shape.
 ///
 /// v16: camera-facing billboards — the `SceneObject::Geometry(Shape::Billboard)`
 /// variant (a unit quad whose local XY maps to the active pass's camera
