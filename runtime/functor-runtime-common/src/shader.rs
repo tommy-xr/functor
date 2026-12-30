@@ -59,7 +59,8 @@ impl Shader {
  *
  * `functorEye(position)` is the eye being drawn, given the one the pass's
  * uniforms name. Built with [`crate::multiview::SHADER_VERSION`], a shader draws
- * both eyes at once ([`both_eyes`]).
+ * both eyes at once ([`both_eyes`]). `functorView` is 0, or 1 while drawing the
+ * right eye there.
  */
 fn convert(shader: &str, shader_version: &str, shader_type: &ShaderType) -> String {
     // Compatibility context for shader
@@ -79,7 +80,7 @@ fn convert(shader: &str, shader_version: &str, shader_type: &ShaderType) -> Stri
     let (before, after) = if shader_version == crate::multiview::SHADER_VERSION {
         both_eyes(shader_type)
     } else {
-        ("#define functorEye(eye) (eye)".to_string(), "")
+        ("#define functorEye(eye) (eye)\n#define functorView 0".to_string(), "")
     };
 
     [
@@ -97,7 +98,8 @@ fn convert(shader: &str, shader_version: &str, shader_type: &ShaderType) -> Stri
 
 /// What a shader of a program drawing both eyes at once adds, before and after
 /// its own source. A vertex shader runs once per eye: its `main` places the
-/// vertex for the left, and the added one moves it over for the right.
+/// vertex for the left, and the added one moves it over for the right. A shader
+/// that places each eye's vertices itself defines `functorPlacesBothEyes`.
 fn both_eyes(shader_type: &ShaderType) -> (String, &'static str) {
     // `multiview::OtherEye::block`. Precision must match across the stages.
     let block = r#"
@@ -106,6 +108,7 @@ fn both_eyes(shader_type: &ShaderType) -> (String, &'static str) {
                 highp vec4 functorOtherEyeOffset;
             };
             #define functorEye(eye) (gl_ViewID_OVR == 1u ? (eye) + functorOtherEyeOffset.xyz : (eye))
+            #define functorView int(gl_ViewID_OVR)
     "#;
     match shader_type {
         ShaderType::Fragment => (block.to_string(), ""),
@@ -115,9 +118,11 @@ fn both_eyes(shader_type: &ShaderType) -> (String, &'static str) {
             #undef main
             void main() {
                 functorLeftEyeMain();
+                #ifndef functorPlacesBothEyes
                 if (gl_ViewID_OVR == 1u) {
                     gl_Position = functorOtherEyeClip * gl_Position;
                 }
+                #endif
             }
     "#,
         ),
@@ -143,6 +148,7 @@ mod tests {
         let two = convert("", SHADER_VERSION, &ShaderType::Fragment);
         assert!(two.contains("functorOtherEyeOffset.xyz") && !two.contains("num_views"));
         let one = convert("", "#version 300 es", &ShaderType::Fragment);
+        assert!(one.contains("#define functorView 0"));
         assert!(one.contains("#define functorEye(eye) (eye)") && !one.contains("gl_ViewID_OVR"));
     }
 }

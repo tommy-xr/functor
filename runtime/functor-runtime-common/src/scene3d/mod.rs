@@ -30,7 +30,7 @@ use crate::{
         warn_line, PassStamp, RenderTargetBuffers, RenderTargetDescriptor, RetainedPass,
         RETAINED_MAX_WAIT,
     },
-    multiview::OtherEye,
+    multiview::{about_each_eye, OtherEye},
     shader::{Shader, ShaderType},
     shader_program::{ShaderProgram, UniformLocation},
     skybox::{
@@ -39,7 +39,7 @@ use crate::{
     },
     terrain_renderer::TerrainRenderer,
     texture::{RuntimeTexture, Texture2D, TextureData},
-    DebugRenderMode, Frame, RenderContext, RenderPass,
+    DebugRenderMode, Frame, PerView, RenderContext, RenderPass,
 };
 
 pub(crate) mod cull;
@@ -182,9 +182,9 @@ pub struct SceneContext {
     // the cubemap uploads once when all six are ready.
     raw_image_pipeline: Arc<BuiltAssetPipeline<TextureData>>,
     skyboxes: RefCell<HashMap<String, SkyboxEntry>>,
-    skybox_program: RefCell<Option<(ShaderProgram, SkyboxUniforms)>>,
+    skybox_program: RefCell<PerView<(ShaderProgram, SkyboxUniforms)>>,
     // `Frame.withSkyGradient`'s program, built lazily like the skybox's.
-    sky_gradient_program: RefCell<Option<(ShaderProgram, SkyGradientUniforms)>>,
+    sky_gradient_program: RefCell<PerView<(ShaderProgram, SkyGradientUniforms)>>,
     // `Frame.withPortal`'s openings; created on first use.
     portal_mask: std::cell::OnceCell<crate::portal::PortalMask>,
     // The emulated passthrough room's program, built lazily like the skybox's.
@@ -343,8 +343,7 @@ enum SkyboxEntry {
 }
 
 struct SkyboxUniforms {
-    view_loc: UniformLocation,
-    projection_loc: UniformLocation,
+    view_projection_loc: UniformLocation,
     skybox_loc: UniformLocation,
     output: crate::color_space::OutputEncodeUniform,
 }
@@ -997,8 +996,8 @@ impl SceneContext {
             builtin_textures: RefCell::new(HashMap::new()),
             raw_image_pipeline: asset::build_pipeline(Box::new(RawImagePipeline)),
             skyboxes: RefCell::new(HashMap::new()),
-            skybox_program: RefCell::new(None),
-            sky_gradient_program: RefCell::new(None),
+            skybox_program: RefCell::new(PerView::new()),
+            sky_gradient_program: RefCell::new(PerView::new()),
             portal_mask: std::cell::OnceCell::new(),
             passthrough_room_program: RefCell::new(None),
             surface_grid_program: RefCell::new(None),
@@ -2470,7 +2469,7 @@ skybox disabled for this set",
         let mut renderer = self.text_renderer.borrow_mut();
         renderer
             .get_or_insert_with(|| {
-                text_renderer::TextRenderer::new(render_context.gl, &render_context.shader_version)
+                text_renderer::TextRenderer::new(render_context.gl)
             })
             .draw(render_context, &mut texts, projection_matrix, view_matrix);
         texts.clear();
@@ -2517,42 +2516,33 @@ skybox disabled for this set",
             return;
         };
 
-        {
-            let mut program = self.skybox_program.borrow_mut();
-            if program.is_none() {
-                let vertex = Shader::build(
-                    gl,
-                    ShaderType::Vertex,
-                    SKYBOX_VERTEX_SHADER_SOURCE,
-                    render_context.shader_version,
-                );
-                let fragment = Shader::build(
-                    gl,
-                    ShaderType::Fragment,
-                    SKYBOX_FRAGMENT_SHADER_SOURCE,
-                    render_context.shader_version,
-                );
-                let shader = ShaderProgram::link(gl, &vertex, &fragment);
-                let uniforms = SkyboxUniforms {
-                    view_loc: shader.get_uniform_location(gl, "view"),
-                    projection_loc: shader.get_uniform_location(gl, "projection"),
-                    skybox_loc: shader.get_uniform_location(gl, "skybox"),
-                    output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
-                };
-                *program = Some((shader, uniforms));
-            }
-        }
+        let mut program = self.skybox_program.borrow_mut();
+        let (shader, uniforms) = program.get_or_insert_with(render_context, || {
+            let vertex = Shader::build(
+                gl,
+                ShaderType::Vertex,
+                SKYBOX_VERTEX_SHADER_SOURCE,
+                render_context.shader_version,
+            );
+            let fragment = Shader::build(
+                gl,
+                ShaderType::Fragment,
+                SKYBOX_FRAGMENT_SHADER_SOURCE,
+                render_context.shader_version,
+            );
+            let shader = ShaderProgram::link(gl, &vertex, &fragment);
+            let uniforms = SkyboxUniforms {
+                view_projection_loc: shader.get_uniform_location(gl, "viewProjection"),
+                skybox_loc: shader.get_uniform_location(gl, "skybox"),
+                output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
+            };
+            (shader, uniforms)
+        });
 
-        // Strip the view translation so the box is centered on the camera.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
-
-        let program = self.skybox_program.borrow();
-        let (shader, uniforms) = program.as_ref().expect("skybox program just initialized");
+        let eyes = about_each_eye(projection_matrix, view_matrix, self.other_eye());
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.view_loc, &view);
-            shader.set_uniform_matrix4(gl, &uniforms.projection_loc, projection_matrix);
+            shader.set_uniform_matrix4s(gl, &uniforms.view_projection_loc, eyes);
             shader.set_uniform_1i(gl, &uniforms.skybox_loc, 0);
             uniforms
                 .output
@@ -2589,7 +2579,7 @@ skybox disabled for this set",
     ) {
         let gl = render_context.gl;
         let mut program = self.sky_gradient_program.borrow_mut();
-        let (shader, uniforms) = program.get_or_insert_with(|| {
+        let (shader, uniforms) = program.get_or_insert_with(render_context, || {
             let vertex = Shader::build(
                 gl,
                 ShaderType::Vertex,
@@ -2614,17 +2604,16 @@ skybox disabled for this set",
             (shader, uniforms)
         });
 
-        // Without the view translation, unprojected points are eye-relative.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
-        let Some(inverse) = (projection_matrix * view).invert() else {
+        // Unprojected points are relative to each eye.
+        let [left, right] = about_each_eye(projection_matrix, view_matrix, self.other_eye());
+        let (Some(left), Some(right)) = (left.invert(), right.invert()) else {
             return;
         };
         let [hr, hg, hb] = crate::color_space::srgb_to_linear3(horizon);
         let [zr, zg, zb] = crate::color_space::srgb_to_linear3(zenith);
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.inverse_view_projection_loc, &inverse);
+            shader.set_uniform_matrix4s(gl, &uniforms.inverse_view_projection_loc, [left, right]);
             shader.set_uniform_vec3(gl, &uniforms.horizon_loc, &cgmath::vec3(hr, hg, hb));
             shader.set_uniform_vec3(gl, &uniforms.zenith_loc, &cgmath::vec3(zr, zg, zb));
             uniforms.output.set(

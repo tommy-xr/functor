@@ -993,8 +993,8 @@ adb shell setprop debug.functor.multiview 1        # 0 (default) = one eye after
 adb shell am force-stop dev.functor.runner         # then launch / `functor run vr`
 ```
 
-Shapes, models, materials, instances, lights, shadows and fog draw this way so
-far. With text, terrain, `Scene.cells`, a sky, a portal, a render target,
+Shapes, models, materials, instances, text, lights, shadows, fog and skies draw
+this way so far. With terrain, `Scene.cells`, a portal, a render target,
 passthrough, environment depth or one of the shell's own overlays, the whole
 frame draws once per eye as before; the first such frame compiles that way's
 shaders, which can hitch. A pinned foveation level keeps the outer

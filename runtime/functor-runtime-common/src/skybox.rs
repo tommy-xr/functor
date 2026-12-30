@@ -42,19 +42,20 @@ impl SkyboxDescription {
 }
 
 // The skybox draw's shaders (used by `SceneContext::draw_skybox`). The unit
-// cube's positions double as the cubemap sample direction; the view matrix
-// arrives translation-stripped, so the box is glued to the camera.
+// cube's positions double as the cubemap sample direction; the views come
+// without their translation, so the box is glued to each eye.
 pub const SKYBOX_VERTEX_SHADER_SOURCE: &str = r#"
+        #define functorPlacesBothEyes
         layout (location = 0) in vec3 inPos;
 
-        uniform mat4 view;        // rotation-only (translation stripped CPU-side)
-        uniform mat4 projection;
+        // `multiview::about_each_eye`.
+        uniform mat4 viewProjection[2];
 
         out vec3 texDir;
 
         void main() {
             texDir = inPos;
-            vec4 pos = projection * view * vec4(inPos, 1.0);
+            vec4 pos = viewProjection[functorView] * vec4(inPos, 1.0);
             // z = w -> NDC depth exactly 1.0: never near/far-clipped regardless
             // of the camera's near plane (the cube's size is irrelevant), and
             // it passes the LEQUAL depth test against the cleared 1.0.
@@ -79,13 +80,15 @@ pub const SKYBOX_FRAGMENT_SHADER_SOURCE: &str = r#"
 /// view, so it is the eye-relative far-plane point: the view ray under a
 /// perspective camera, and what the fog measures under an orthographic one.
 pub const SKY_GRADIENT_VERTEX_SHADER_SOURCE: &str = r#"
-        uniform mat4 inverseViewProjection;
+        #define functorPlacesBothEyes
+        // Of `multiview::about_each_eye`.
+        uniform mat4 inverseViewProjection[2];
 
         out highp vec4 farPoint;
 
         void main() {
             vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
-            farPoint = inverseViewProjection * vec4(pos, 1.0, 1.0);
+            farPoint = inverseViewProjection[functorView] * vec4(pos, 1.0, 1.0);
             gl_Position = vec4(pos, 1.0, 1.0);
         }
 "#;
