@@ -1062,18 +1062,18 @@ impl SceneContext {
 
     /// Hand `other_eye` to every program built for both eyes.
     pub(crate) fn bind_other_eye(&self, gl: &glow::Context, other_eye: &OtherEye) {
-        let buffer = *self
-            .other_eye_buffer
-            .get_or_init(|| unsafe { gl.create_buffer() }.expect("other-eye uniforms"));
+        let counters = crate::gpu_counters::gpu_counters();
+        let buffer = *self.other_eye_buffer.get_or_init(|| {
+            counters.buffer_created();
+            unsafe { gl.create_buffer() }.expect("other-eye uniforms")
+        });
         let block = other_eye.block();
+        let bytes = crate::terrain_renderer::slice_bytes(&block);
+        counters.uploaded(bytes.len());
         unsafe {
             // Binding point 0, a program's default.
             gl.bind_buffer_base(glow::UNIFORM_BUFFER, 0, Some(buffer));
-            gl.buffer_data_u8_slice(
-                glow::UNIFORM_BUFFER,
-                crate::terrain_renderer::slice_bytes(&block),
-                glow::STREAM_DRAW,
-            );
+            gl.buffer_data_u8_slice(glow::UNIFORM_BUFFER, bytes, glow::STREAM_DRAW);
         }
     }
 

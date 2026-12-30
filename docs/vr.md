@@ -996,7 +996,8 @@ adb shell am force-stop dev.functor.runner         # then launch / `functor run 
 Shapes, models, materials, instances, lights, shadows and fog draw this way so
 far. With text, terrain, `Scene.cells`, a sky, a portal, a render target,
 passthrough, environment depth or one of the shell's own overlays, the whole
-frame draws once per eye as before. A pinned foveation level keeps the outer
+frame draws once per eye as before; the first such frame compiles that way's
+shaders, which can hitch. A pinned foveation level keeps the outer
 edge of each eye sharper this way. Every 300 frames logcat prints how many
 drew both eyes at once.
 
