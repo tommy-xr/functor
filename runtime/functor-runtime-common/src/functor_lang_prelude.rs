@@ -6401,13 +6401,15 @@ fn shared_scene(scene: Scene3D) -> Scene3D {
     }
 }
 
-/// What `Scene.memo` returns: a `Shared` around a `Shared`, which tells it from
-/// a group's single one (see [`RetainedPass`](crate::render_target::RetainedPass)).
-fn memo_scene(scene: Scene3D) -> Scene3D {
-    match scene.obj {
-        SceneObject::Shared(_) => shared_scene(scene),
-        _ => shared_scene(shared_scene(scene)),
+/// `scene` as `Scene.memo` returns it: shared, and [`retainable`], which takes
+/// a second `Shared` around a group. One that is already keeps its identity.
+///
+/// [`retainable`]: crate::render_target::retainable
+fn memo_scene(mut scene: Scene3D) -> Scene3D {
+    while !crate::render_target::retainable(&scene.obj) {
+        scene = shared_scene(scene);
     }
+    scene
 }
 
 /// The lambda a builder runs, and how many of its arguments a partial
@@ -10124,13 +10126,36 @@ world units",
             let frame = frame_of(&format!(
                 "let build = (n) => Scene.group([Scene.cube()])\n\
                  let cube = (n) => Scene.cube()\n\
+                 let moved = (n) => Scene.cube() |> Scene.scale(2.0)\n\
                  let main = () => Frame.create(Camera3D.lookAt(Vec3.make(0.0, 0.0, -5.0), Vec3.make(0.0, 0.0, 0.0)), {scene})"
             ));
             RetainedPass::of(&frame, Some((0, crate::DebugRenderMode::Default))).is_some()
         };
         assert!(retained("Scene.memo(\"a\", 1.0, build)"));
         assert!(retained("Scene.memo(\"b\", 1.0, cube)"));
+        assert!(retained("Scene.memo(\"c\", 1.0, moved)"));
+        assert!(retained("Scene.keepResident(Scene.cube())"));
         assert!(!retained("Scene.group([Scene.cube()])"));
+    }
+
+    /// An outer memo that rebuilds around the same inner one is the same value:
+    /// a pane drawing it has nothing new to draw.
+    #[test]
+    fn a_memo_of_a_memo_keeps_its_identity() {
+        let pair = eval(
+            "let build = (n) => Scene.group([Scene.cube()])\n\
+             let outer = (n) => Scene.memo(\"inner\", 1.0, build)\n\
+             let main = () => [Scene.memo(\"outer\", 1.0, outer), Scene.memo(\"outer\", 2.0, outer)]",
+        );
+        let Value::List(scenes) = &pair else {
+            panic!("expected scenes");
+        };
+        let [SceneObject::Shared(a), SceneObject::Shared(b)] =
+            [0, 1].map(|i| &scene_of(&scenes[i]).unwrap().obj)
+        else {
+            panic!("expected shared scenes");
+        };
+        assert!(std::sync::Arc::ptr_eq(a, b));
     }
 
     // The hello-cubes shape: a List.map-built group of colored cubes.
