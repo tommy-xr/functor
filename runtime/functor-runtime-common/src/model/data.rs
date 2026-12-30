@@ -3,13 +3,16 @@
 //! side, which uploads them on first draw. A model with no joints is static.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 use cgmath::{vec2, vec3, vec4, InnerSpace, Matrix4, Quaternion, SquareMatrix, Vector3, Zero};
+use rapier3d::prelude::SharedShape;
 use serde::{Deserialize, Serialize};
 
 use super::{Model, ModelMesh, Skeleton, SkeletonBuilder, MAX_JOINTS};
 use crate::animation::{Animation, AnimationChannel, AnimationProperty, AnimationValue, Keyframe};
 use crate::geometry::IndexedMesh;
+use crate::physics::{raycast_shape, TriMeshData, TriMeshHit};
 use crate::render::{
     VertexPositionTextureLightmap, VertexPositionTextureLightmapColor, VertexPositionTextureSkinned,
     STATIC_COLOR_LOCATION,
@@ -171,6 +174,9 @@ pub struct ModelData {
     source: ModelSource,
     skeleton: Skeleton,
     animations: Vec<Animation>,
+    /// Its triangles' search tree for [`ModelData::raycast`], built by the
+    /// first; `None` when none has any area.
+    rays: OnceLock<Option<SharedShape>>,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -192,6 +198,7 @@ impl ModelData {
             source,
             skeleton,
             animations,
+            rays: OnceLock::new(),
         };
         let kind = if data.is_static() { "static" } else { "skinned" };
         data.label = format!("Model.{kind}#{id}");
@@ -215,6 +222,16 @@ impl ModelData {
     /// Whether part of it draws in the additive blend pass.
     pub(crate) fn has_layers(&self) -> bool {
         self.source.groups.iter().any(|group| group.layer.is_some())
+    }
+
+    /// Where a ray in the model's space first meets its triangles as made,
+    /// from either side.
+    pub fn raycast(&self, origin: [f32; 3], direction: [f64; 3]) -> Option<TriMeshHit> {
+        let build = || {
+            let mesh = TriMeshData::new(self.source.positions.clone(), self.source.triangles.clone()).ok()?;
+            Some(mesh.shape())
+        };
+        raycast_shape(self.rays.get_or_init(build).as_ref()?, origin, direction)
     }
 
     /// No skeleton (validation gives every skinned model a joint): drawn by
