@@ -79,7 +79,7 @@ fn a_moving_body_is_at_rest_at_the_pose_after_one_step() {
 #[test]
 fn it_leaves_at_the_given_velocities_and_later_commands_add() {
     let mut w = tumbling(&crate_().with_mass(2.0));
-    w.queue_command(reset([1.0, 0.0, -2.0], [0.0, 3.0, 0.0]));
+    w.queue_command(reset([1.0, 0.0, -2.0], [0.0; 3]));
     w.queue_command(PhysicsCommand::ApplyImpulse { tag: "crate".to_string(), impulse: [0.0, 4.0, 0.0] });
     w.step_frame(FIXED_DT);
     assert!(close(&w.body_velocity("crate").unwrap(), &[1.0, 2.0, -2.0]));
@@ -87,7 +87,15 @@ fn it_leaves_at_the_given_velocities_and_later_commands_add() {
     let moved = [1.0, 2.0, -2.0].map(|v| v * FIXED_DT);
     let at = w.body_transform("crate").unwrap().0;
     assert!(close(&at, &[TEE[0] + moved[0], TEE[1] + moved[1], TEE[2] + moved[2]]), "{at:?}");
-    assert!(w.body_angular_velocity("crate").unwrap()[1] > 2.0);
+}
+
+/// A ball, so the solver has no reason to turn the spin axis in the step.
+#[test]
+fn it_leaves_at_the_given_spin() {
+    let mut w = tumbling(&Body::dynamic("crate".to_string(), Shape::Sphere { radius: 0.3 }));
+    w.queue_command(reset([0.0; 3], [1.0, 3.0, -2.0]));
+    w.step_frame(FIXED_DT);
+    assert!(close(&w.body_angular_velocity("crate").unwrap(), &[1.0, 3.0, -2.0]));
 }
 
 /// Applied after reconcile: a declaration that changes in the same frame (a

@@ -468,8 +468,9 @@ let setVelocityXZ : (tag, float, float) => Effect.t
 /// not depend on the body's mass, and unlike `Physics.setVelocity` it does not
 /// discard the horizontal momentum the character arrived with.
 let setVelocityY : (tag, float) => Effect.t
-/// Move a body immediately to a world position, keeping its rotation and
-/// velocities. To put a dynamic body back at rest, use `Physics.reset`.
+/// Move a body to a world position at the next physics step. Its rotation
+/// stays, and a dynamic body keeps its velocities: to put one back at rest,
+/// use `Physics.reset`.
 let teleport : (tag, Vec3.t) => Effect.t
 
 /// Where `Physics.reset` puts a body and how it moves from there:
