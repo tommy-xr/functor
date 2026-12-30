@@ -108,7 +108,10 @@ type part = { shape: shape, pose: Camera3D.mappedPose }
 /// ```functor
 /// let part = (y: float, shape: Physics.shape): Physics.part => {
 ///   shape: shape,
-///   pose: { position: { x: 0.0, y: y, z: 0.0 }, forward: { x: 0.0, y: 0.0, z: 1.0 }, up: { x: 0.0, y: 1.0, z: 0.0 } }
+///   pose: {
+///     position: { x: 0.0, y: y, z: 0.0 },
+///     forward: { x: 0.0, y: 0.0, z: 1.0 }, up: { x: 0.0, y: 1.0, z: 0.0 }
+///   }
 /// }
 /// let mallet = Physics.compound([
 ///   part(0.0, Physics.cylinder(0.5, 0.04)),
