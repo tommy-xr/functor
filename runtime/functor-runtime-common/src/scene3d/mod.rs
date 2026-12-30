@@ -194,9 +194,8 @@ pub struct SceneContext {
     // The screen-space compositor's fullscreen-average program, built lazily on
     // first use and cached like the skybox program (docs/time-travel.md T5).
     composite_program: RefCell<Option<(ShaderProgram, CompositeUniforms)>>,
-    // In-flight `Effect.preload` loads (B.5), polled each frame by
-    // `drive_preloads` until they settle — asset futures advance only when
-    // polled, and nothing else polls an asset `draw` isn't referencing yet.
+    // In-flight `Effect.preload` loads (B.5), kept by `drive_preloads` until
+    // they settle, to report their `preloadThen` tokens.
     preloads: RefCell<Vec<PreloadEntry>>,
     // What the shell's output surface stores — declared ONCE at shell init via
     // `set_output_colorspace` and read by the renderer to derive the shader
@@ -1702,13 +1701,12 @@ frame: correct, but each bind re-uploads (atlas {})",
 
     /// The shell's per-frame preload step (B.5): turn this frame's
     /// `Effect.preload` commands (from `GameProducer::preload_drain_commands`)
-    /// into cache loads, and POLL every in-flight preload until it settles —
-    /// futures advance only when polled, and an unpolled preload would
-    /// strand in `Sub.assets`' total (the `resolve_while_pending` liveness
-    /// rule). Returns the `preloadThen` tokens that settled this frame
-    /// (loaded or failed), for the shell to report via
-    /// `GameProducer::preload_push_settled`. Once `draw` starts referencing
-    /// a warmed asset it hits the same cached handle.
+    /// into cache loads, and POLL every load in flight, preloaded or drawn,
+    /// until it settles — futures advance only when polled, and an unpolled
+    /// load would strand in `Sub.assets`' total. Returns the `preloadThen`
+    /// tokens that settled this frame (loaded or failed), for the shell to
+    /// report via `GameProducer::preload_push_settled`. Once `draw` starts
+    /// referencing a warmed asset it hits the same cached handle.
     pub fn drive_preloads(
         &self,
         asset_cache: &Arc<AssetCache>,
@@ -1717,6 +1715,7 @@ frame: correct, but each bind re-uploads (atlas {})",
         self.terrain_decode_residency.borrow_mut().begin_epoch();
         self.capture_terrain_requests();
         self.drive_terrain_requests(asset_cache);
+        self.drive_loads();
         self.terrain_decode_residency
             .borrow_mut()
             .evict_stale(|locator| self.heightmap_pipeline.evict(locator));
@@ -1782,6 +1781,19 @@ frame: correct, but each bind re-uploads (atlas {})",
             false
         });
         settled
+    }
+
+    /// Advance every asset load in flight, drawn this frame or not.
+    fn drive_loads(&self) {
+        self.model_pipeline.drive_loads();
+        self.texture_pipeline.drive_loads();
+        self.linear_texture_pipeline.drive_loads();
+        self.terrain_detail_pipeline.drive_loads();
+        self.terrain_colormap_pipeline.drive_loads();
+        self.terrain_normal_map_pipeline.drive_loads();
+        self.terrain_splat_pipeline.drive_loads();
+        self.raw_image_pipeline.drive_loads();
+        self.heightmap_pipeline.drive_loads();
     }
 
     /// Claim terrain hydration requests emitted by the producer that just ran.
@@ -5106,6 +5118,37 @@ mod preload_tests {
 
         for f in [model, texture] {
             let _ = std::fs::remove_file(&f);
+        }
+    }
+
+    /// Whatever asked for it, a load requested once (drawn for one frame) and
+    /// never again settles, from frames that don't use it.
+    #[test]
+    fn a_load_nothing_draws_any_more_settles() {
+        let ctx = SceneContext::new();
+        let cache = Arc::new(AssetCache::new());
+        let paths: Vec<String> = (0..9).map(|n| temp_glb(&format!("unseen-{n}.png"))).collect();
+        cache.load_asset_with_pipeline(ctx.model_pipeline.clone(), &paths[0]);
+        cache.load_asset_with_pipeline(ctx.raw_image_pipeline.clone(), &paths[1]);
+        cache.load_asset_with_pipeline(ctx.heightmap_pipeline.clone(), &paths[2]);
+        for (pipeline, path) in [
+            &ctx.texture_pipeline,
+            &ctx.linear_texture_pipeline,
+            &ctx.terrain_detail_pipeline,
+            &ctx.terrain_colormap_pipeline,
+            &ctx.terrain_normal_map_pipeline,
+            &ctx.terrain_splat_pipeline,
+        ]
+        .into_iter()
+        .zip(&paths[3..])
+        {
+            cache.load_asset_with_pipeline(pipeline.clone(), path);
+        }
+        assert_eq!((cache.progress().loaded, cache.progress().total), (0, 9));
+        ctx.drive_preloads(&cache, vec![]);
+        assert_eq!((cache.progress().loaded, cache.progress().total), (9, 9));
+        for path in paths {
+            let _ = std::fs::remove_file(path);
         }
     }
 
