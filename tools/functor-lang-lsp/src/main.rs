@@ -3,10 +3,8 @@
 //!
 //! Hand-rolled LSP over stdio: a blocking read loop with `Content-Length`
 //! framing and `serde_json` dispatch — no async runtime, no LSP framework.
-//! On `didOpen`/`didChange` the buffer is fed through [`functor_lang::parse`] or
-//! [`functor_lang::parse_interface`],
-//! [`functor_lang::lower`], and [`functor_lang::check`]; the first parse/lower error, or ALL
-//! type diagnostics, publish via `textDocument/publishDiagnostics`.
+//! On `didOpen`/`didChange` the project loads with unsaved buffers. The first
+//! load error or all type errors publish via `textDocument/publishDiagnostics`.
 //!
 //! Document sync is **full** (`textDocumentSync: 1`): every change carries
 //! the whole buffer. The server keeps one piece of state — a uri→text map —
@@ -455,6 +453,10 @@ fn run(
                 projects.remove(uri);
                 // Clear stale squiggles for the closed file.
                 write_diagnostics(writer, uri, vec![]);
+                // Closing discards this buffer's override. Recheck siblings against disk.
+                if !documents.is_empty() {
+                    publish_project(writer, uri, &documents);
+                }
                 // And its expect gutter/problems (an authoritative empty list).
                 if expect_budget > 0 {
                     let generation = bump_generation(&mut expect_generations, uri);
@@ -573,10 +575,7 @@ fn spawn_expect_worker(
     let Some(path) = uri_to_path(uri) else { return };
     let entry = discover_entry(&path);
     let single = documents.get(uri).map(|text| (path, text.clone()));
-    let overrides: HashMap<PathBuf, String> = documents
-        .iter()
-        .filter_map(|(u, text)| Some((uri_to_path(u)?, text.clone())))
-        .collect();
+    let overrides = buffer_overrides(documents);
     let tx = tx.clone();
     let stack = usize::try_from(budget.saturating_mul(200))
         .unwrap_or(usize::MAX)
@@ -609,51 +608,45 @@ fn spawn_expect_worker(
     }
 }
 
-/// Run the Functor Lang front-end over `text` and publish the outcome: one diagnostic
-/// for the first parse/lower failure, every type diagnostic for a lowered module, or
-/// an empty list (clearing squiggles) when clean.
-///
-/// Parsing and lowering are per-buffer (syntax is a property of one file), but the
-/// TYPE check runs over the whole project when one loads — the engine prelude plus
-/// sibling modules. That is load-bearing now that an unrecognized type name is an
-/// error: checking a game buffer in isolation has no `Scene.t` / `Input.snapshot` /
-/// sibling `Utils.Shape` in scope, so every qualified annotation would squiggle red
-/// in the editor while `functor build` reported the file clean. Project diagnostics
-/// are filtered to the spans this file owns and localized back into it. The
-/// isolated check remains the fallback for a buffer with no loadable project.
+/// Link before lowering in isolation: an `open` needs its sibling modules.
 fn publish_diagnostics(
     writer: &mut impl Write,
     uri: &str,
     text: &str,
     documents: &HashMap<String, String>,
 ) {
+    if !publish_project(writer, uri, documents) {
+        write_diagnostics(writer, uri, standalone_diagnostics(uri_to_path(uri).as_deref(), text));
+    }
+}
+
+fn standalone_diagnostics(path: Option<&Path>, text: &str) -> Vec<Value> {
+    if let Some(path) = path {
+        if let Ok(project) = functor_lang::project::load_single_file_with_bundled_modules(
+            path, text, &functor_prelude::bundled_modules(),
+        ) {
+            return file_diagnostics(project.sources.file_by_path(path).unwrap(), &project.check());
+        }
+    }
+    // Untitled buffers and standalone modules whose names collide with the file stem.
     let diagnostic = |code: functor_lang::Code, message: &str, span: functor_lang::Span| {
         diagnostic(span_to_range(text, span), code, message)
     };
-    // Parse and lowering stop at the first error; a clean module then gets
-    // ALL of the checker's type diagnostics.
-    let parsed = if uri_to_path(uri)
-        .and_then(|path| path.extension().map(|extension| extension == "funi"))
-        .unwrap_or(false)
-    {
+    let parsed = if path.and_then(Path::extension).is_some_and(|e| e == "funi") {
         functor_lang::parse_interface(text)
     } else {
         functor_lang::parse(text)
     };
-    let diagnostics = match parsed {
+    match parsed {
         Err(err) => vec![diagnostic(err.code, &err.message, err.span)],
         Ok(program) => match functor_lang::lower(program) {
             Err(err) => vec![diagnostic(err.code, &err.message, err.span)],
-            Ok(module) => project_diagnostics(uri, documents)
-                .unwrap_or_else(|| {
-                    functor_lang::check(&module)
-                        .into_iter()
-                        .map(|err| diagnostic(err.code, &err.message, err.span))
-                        .collect()
-                }),
+            Ok(module) => functor_lang::check(&module)
+                .into_iter()
+                .map(|err| diagnostic(err.code, &err.message, err.span))
+                .collect(),
         },
-    };
-    write_diagnostics(writer, uri, diagnostics);
+    }
 }
 
 fn diagnostic(range: Value, code: functor_lang::Code, message: &str) -> Value {
@@ -666,64 +659,115 @@ fn diagnostic(range: Value, code: functor_lang::Code, message: &str) -> Value {
     })
 }
 
-/// This file's type diagnostics, checked in the context of its whole project
-/// (engine prelude + siblings) and localized back to this buffer. `None` when no
-/// project loads for the URI, so the caller falls back to the isolated check.
-fn project_diagnostics(uri: &str, documents: &HashMap<String, String>) -> Option<Vec<Value>> {
-    let project = load_project(uri, documents)?;
-    let path = uri_to_path(uri)?;
-    let file = project.sources.file_by_path(&path)?;
-    Some(
-        project
-            .check()
-            .into_iter()
-            .filter(|err| owns(file, err.span.start))
-            .map(|err| diagnostic(local_range(file, err.span), err.code, &err.message))
-            .collect(),
+fn file_diagnostics(file: &functor_lang::project::SourceFile, errors: &[functor_lang::CheckError]) -> Vec<Value> {
+    errors.iter().filter(|err| owns(file, err.span.start))
+        .map(|err| diagnostic(local_range(file, err.span), err.code, &err.message))
+        .collect()
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().is_ok_and(|p| Some(p) == b.canonicalize().ok())
+}
+
+fn buffer_overrides(documents: &HashMap<String, String>) -> HashMap<PathBuf, String> {
+    documents.iter()
+        .filter_map(|(uri, text)| Some((uri_to_path(uri)?, text.clone())))
+        .collect()
+}
+
+fn linked_project(
+    entry: &Path,
+    documents: &HashMap<String, String>,
+) -> Result<functor_lang::project::Project, functor_lang::project::ProjectError> {
+    functor_lang::project::load_with_bundled_modules(
+        entry, &buffer_overrides(documents), &functor_prelude::bundled_modules(),
     )
 }
 
-/// Load the Functor Lang program an open document belongs to. With a `functor.json`
-/// above it, that's the whole multi-file project — every open buffer stands
-/// in for its on-disk file (unsaved edits count), siblings load from disk.
-/// With no `functor.json`, it's just this buffer as a single-file project
-/// (the directory is NOT scanned — unrelated `.fun` files nearby must not
-/// leak in). `None` on a non-`file:` URI or a load failure.
+/// Refresh open siblings together so repairing one clears errors on the others.
+/// A nearby manifest need not include this file (different directory, scratch file).
+fn publish_project(
+    writer: &mut impl Write,
+    changed: &str,
+    documents: &HashMap<String, String>,
+) -> bool {
+    let Some(entry) = uri_to_path(changed).and_then(|p| discover_entry(&p)) else { return false };
+    let project = linked_project(&entry, documents);
+    let errors = project.as_ref().map(|p| p.check()).unwrap_or_default();
+    // No source map on failure. Use the loader's own membership rules.
+    let mut files = std::collections::HashSet::new();
+    if project.is_err() {
+        for path in functor_lang::project::project_files(&entry).unwrap_or_else(|_| vec![entry.clone()]) {
+            files.insert(path.canonicalize().unwrap_or(path));
+        }
+    }
+    let mut published = false;
+    for (uri, text) in documents {
+        let Some(path) = uri_to_path(uri) else { continue };
+        // A nested manifest can give a sibling its own, different entry.
+        if uri != changed && !discover_entry(&path).is_some_and(|other| same_path(&entry, &other)) {
+            continue;
+        }
+        let diagnostics = match &project {
+            Ok(p) => p.sources.file_by_path(&path).map(|file| file_diagnostics(file, &errors)),
+            Err(err) => files.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
+                .then(|| load_diagnostics(err, &path, text)),
+        };
+        // A deleted sibling may still be open with an old project error.
+        let diagnostics = diagnostics.or_else(|| {
+            (!path.exists() && path.parent().zip(entry.parent()).is_some_and(|(a, b)| same_path(a, b)))
+                .then(|| standalone_diagnostics(Some(&path), text))
+        });
+        if let Some(diagnostics) = diagnostics {
+            write_diagnostics(writer, uri, diagnostics);
+            published |= uri == changed;
+        }
+    }
+    published
+}
+
+fn load_diagnostics(err: &functor_lang::project::ProjectError, file: &Path, text: &str) -> Vec<Value> {
+    // A sibling's span is meaningless here. Keep its path and location.
+    if !same_path(&err.path, file) {
+        let top = span_to_range("", functor_lang::Span::new(0, 0));
+        let mut diagnostics = vec![diagnostic(top, err.code, &err.render())];
+        // Linking stops at the first error. Keep local syntax errors visible too.
+        let parsed = if file.extension().is_some_and(|e| e == "funi") {
+            functor_lang::parse_interface(text)
+        } else {
+            functor_lang::parse(text)
+        };
+        if let Err(local) = parsed {
+            diagnostics.push(diagnostic(span_to_range(text, local.span), local.code, &local.message));
+        }
+        return diagnostics;
+    }
+    // Loader columns count Unicode scalars, LSP counts UTF-16 units.
+    let position = |line: usize, col: usize| {
+        let row = text.split('\n').nth(line - 1).unwrap_or("");
+        let character: usize = row.chars().take(col - 1).map(char::len_utf16).sum();
+        json!({"line": line - 1, "character": character})
+    };
+    let range = json!({
+        "start": position(err.line, err.col),
+        "end": position(err.end_line, err.end_col),
+    });
+    vec![diagnostic(range, err.code, &err.message)]
+}
+
+/// Navigation still falls back to a single-file view when a sibling is broken.
 fn load_project(uri: &str, documents: &HashMap<String, String>) -> Option<functor_lang::project::Project> {
     let path = uri_to_path(uri)?;
-    // The complete engine bundle: executable modules such as `Animator` plus
-    // `.funi` interfaces that give host calls their real types. The runtimes
-    // inject the same set.
-    let bundled = functor_prelude::bundled_modules();
-    let single_file = || {
-        functor_lang::project::load_single_file_with_bundled_modules(
-            &path,
-            documents.get(uri)?,
-            &bundled,
-        )
-        .ok()
-    };
-    match discover_entry(&path) {
-        Some(entry) => {
-            let overrides: HashMap<PathBuf, String> = documents
-                .iter()
-                .filter_map(|(u, text)| Some((uri_to_path(u)?, text.clone())))
-                .collect();
-            // Use the project only if it loaded AND actually contains this
-            // file. A nearest `functor.json` whose entry lives in another dir,
-            // or a broken sibling that fails the load, must not strip the open
-            // buffer of all features — fall back to a single-file view.
-            match functor_lang::project::load_with_bundled_modules(
-                &entry,
-                &overrides,
-                &bundled,
-            ) {
-                Ok(project) if project.sources.file_by_path(&path).is_some() => Some(project),
-                _ => single_file(),
+    if let Some(entry) = discover_entry(&path) {
+        if let Ok(project) = linked_project(&entry, documents) {
+            if project.sources.file_by_path(&path).is_some() {
+                return Some(project);
             }
         }
-        None => single_file(),
     }
+    functor_lang::project::load_single_file_with_bundled_modules(
+        &path, documents.get(uri)?, &functor_prelude::bundled_modules(),
+    ).ok()
 }
 
 /// Answer a hover request: load the project, find the innermost node at the
@@ -1558,6 +1602,12 @@ mod tests {
     }
 
     #[test]
+    fn standalone_module_can_share_the_file_stem() {
+        let errors = standalone_diagnostics(Some(Path::new("widget.fun")), "module Widget { let x = 1.0 }");
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
     fn interface_diagnostics_use_interface_parser() {
         let mut output = Vec::new();
         publish_diagnostics(
@@ -1746,6 +1796,93 @@ mod inspector_server_tests {
                 "contentChanges": [ { "text": text } ]
             }
         })
+    }
+
+    #[test]
+    fn project_diagnostics_follow_open_buffers() {
+        let dir = std::env::temp_dir().join(format!("lsp-diagnostics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("functor.json"), r#"{"entry":"game.fun"}"#).unwrap();
+        let game = path_to_uri(&dir.join("game.fun"));
+        let utils = path_to_uri(&dir.join("utils.fun"));
+        std::fs::write(dir.join("game.fun"), "let a = 0.0").unwrap();
+        std::fs::write(dir.join("utils.fun"), "let b = 1.0").unwrap();
+        let messages = drive(vec![
+            open(&game, "open Utils\nlet a = b"),
+            open(&utils, "let b = \"😀\" let ="),
+            change(&utils, 2, "let b = Game.a"),
+            change(&utils, 3, "let b = 2.0"),
+            change(&game, 2, "let ="),
+            change(&utils, 4, "let ="),
+            change(&game, 3, "open Utils\nlet a = b"),
+            json!({"method": "textDocument/didClose", "params": {"textDocument": {"uri": utils}}}),
+        ]);
+        fn history<'a>(messages: &'a [Value], uri: &str) -> Vec<&'a Value> {
+            messages.iter()
+                .filter(|m| m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri)
+                .map(|m| &m["params"]["diagnostics"])
+                .collect()
+        }
+        let entry = history(&messages, &game);
+        let sibling = history(&messages, &utils);
+        assert_eq!(entry[0], &json!([]));
+        assert_eq!(entry[1][0]["code"], "parse.unexpected-token");
+        assert_eq!(entry[1][0]["range"], span_to_range("", functor_lang::Span::new(0, 0)));
+        assert!(entry[1][0]["message"].as_str().unwrap().contains("utils.fun:1:17"));
+        assert_eq!(sibling[0][0]["range"], json!({
+            "start": {"line": 0, "character": 17}, "end": {"line": 0, "character": 18}
+        }));
+        assert_eq!(entry[2][0]["code"], "load.cycle");
+        assert_eq!(sibling[1][0]["code"], "load.cycle");
+        assert_eq!(entry[3], &json!([]));
+        assert_eq!(sibling[2], &json!([]));
+        // Even with a broken entry, the sibling retains its own syntax error.
+        assert_eq!(sibling[4][1]["range"]["start"]["character"], 4);
+        assert_eq!(entry[6][0]["code"], "parse.unexpected-token");
+        assert_eq!(entry[7], &json!([])); // close restored the valid on-disk sibling
+        assert_eq!(sibling[6], &json!([]));
+        // A sibling type change invalidates the untouched entry, then clears it.
+        let messages = drive(vec![
+            open(&game, "open Utils\nlet a: float = b"),
+            open(&utils, "let b = true"),
+            change(&utils, 2, "let b = 2.0"),
+        ]);
+        let errors = history(&messages, &game);
+        assert_eq!(errors[1][0]["code"], "check.type-mismatch");
+        assert_eq!(errors[2], &json!([]));
+
+        std::fs::remove_file(dir.join("utils.fun")).unwrap();
+        // Even through a directory alias, the deleted buffer must get a fresh result.
+        #[cfg(unix)]
+        let utils = {
+            std::os::unix::fs::symlink(&dir, dir.join("alias")).unwrap();
+            path_to_uri(&dir.join("alias/utils.fun"))
+        };
+        let docs = HashMap::from([(game.clone(), "let a = 1.0".into()), (utils.clone(), "let b = 1.0".into())]);
+        let mut output = Vec::new();
+        publish_project(&mut output, &game, &docs);
+        let mut input = output.as_slice();
+        let mut updates = std::iter::from_fn(|| read_message(&mut input));
+        assert!(updates.any(|m| m["params"]["uri"] == utils && m["params"]["diagnostics"] == json!([])));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn outer_refresh_leaves_nested_project_alone() {
+        let dir = std::env::temp_dir().join(format!("lsp-nested-{}", std::process::id()));
+        let src = dir.join("src");
+        std::fs::create_dir_all(src.join("other")).unwrap();
+        std::fs::write(dir.join("functor.json"), r#"{"entry":"src/game.fun"}"#).unwrap();
+        std::fs::write(src.join("functor.json"), r#"{"entry":"other/main.fun"}"#).unwrap();
+        std::fs::write(src.join("other/main.fun"), "let x = 1.0").unwrap();
+        std::fs::write(src.join("game.fun"), "let a = 1.0").unwrap();
+        let nested = path_to_uri(&src.join("game.fun"));
+        let outer = path_to_uri(&dir.join("scratch.fun"));
+        let messages = drive(vec![open(&nested, "let a = 1.0"), open(&outer, "let b = 1.0")]);
+        let updates = messages.iter().filter(|m| m["method"] == "textDocument/publishDiagnostics")
+            .map(|m| m["params"]["uri"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(updates, [nested.as_str(), outer.as_str()]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn inlay_req(id: i64, uri: &str) -> Value {
