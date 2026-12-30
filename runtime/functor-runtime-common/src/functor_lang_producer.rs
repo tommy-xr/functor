@@ -37,10 +37,10 @@ use crate::frame_telemetry::{self, SimStage};
 use crate::functor_lang_prelude::{
     asset_progress_value, assets_taggers, config_of, contains_effect, contains_new_effect,
     deliver_physics_events,
-    drain_effects, frame_value, http_response_value, job_progress_taggers, needs_update,
+    drain_effects, frame_value, html_node_value, http_response_value, job_progress_taggers, needs_update,
     mic_event_value, mic_subs, net_conn_subs, net_event_value,
     perform_deferred_queries, physics_event_taggers, physics_scene_value, settings_of,
-    split_model_effect, sub_messages_for_frame, take_ui_handlers, EffectRunner, EffectTree,
+    split_model_effect, sub_messages_for_frame, take_ui_handlers, take_webview_handlers, EffectRunner, EffectTree,
     FunctorHost, NetEventKind, PrimingScope, ReplayEffects, UiHandler,
 };
 use crate::input::RecordedInput;
@@ -1555,8 +1555,13 @@ fn eval_handler_table(
     model: Value,
 ) -> Result<Vec<UiHandler>, RunError> {
     let result = session.call(entry, vec![model], &mut FunctorHost);
-    let handlers = take_ui_handlers();
-    result.map(|_| handlers)
+    match result.as_ref().ok().and_then(html_node_value) {
+        Some(webview) => Ok(take_webview_handlers(webview)),
+        None => {
+            let handlers = take_ui_handlers();
+            result.map(|_| handlers)
+        }
+    }
 }
 
 /// Retry state for one still-declared `Sub.connect` endpoint. Deadlines use

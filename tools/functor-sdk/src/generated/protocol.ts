@@ -1501,9 +1501,9 @@ kind: "button" | "slider" | "text_input",
 label?: string, 
 /**
  * `false` when its event would be refused, as under `Ui.disabled` or in a
- * game without `update`. In a
- * `webview`, also in a form element with the `disabled` attribute, which
- * the runtime itself does not enforce.
+ * game without `update`. In a `webview`, for a disabled form element, one
+ * in a disabled `fieldset`, and anything inside either; its event still
+ * works if an enabled element has the same slot.
  */
 enabled: boolean, 
 /**

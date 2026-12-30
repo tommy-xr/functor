@@ -61,4 +61,5 @@ let webview = (m: Model) =>
   Html.div([Attr.styles([Style.marginPx(200.0)])], [
     Html.input([Attr.value(m.title), Attr.placeholder("title"), Attr.onInput(SetTitle)]),
     Html.button([Attr.onClick(WebHit)], [Html.text("web")]),
+    Html.button([Attr.attr("disabled", ""), Attr.onClick(WebHit)], [Html.text("off")]),
   ])

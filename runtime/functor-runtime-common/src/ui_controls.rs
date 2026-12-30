@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::bounded_read::{bounded_text, Page, PageBuilder, ReadQuery};
 use crate::protocol::GameProducer;
 use crate::ui::View;
-use crate::webview::HtmlNode;
+use crate::webview::{is_form_control, HtmlNode, Within};
 
 const BUTTON: &str = "button";
 const SLIDER: &str = "slider";
@@ -42,9 +42,9 @@ pub struct UiControl {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub label: Option<String>,
     /// `false` when its event would be refused, as under `Ui.disabled` or in a
-    /// game without `update`. In a
-    /// `webview`, also in a form element with the `disabled` attribute, which
-    /// the runtime itself does not enforce.
+    /// game without `update`. In a `webview`, for a disabled form element, one
+    /// in a disabled `fieldset`, and anything inside either; its event still
+    /// works if an enabled element has the same slot.
     pub enabled: bool,
     /// What a `text_input` holds; absent when its element doesn't say.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,7 +104,7 @@ pub fn list(trees: &UiTrees, query: UiQuery) -> UiControls {
     let mut found = Found { trees, page: PageBuilder::new(query.limit), kinds: query.kinds };
     found.view(&trees.ui);
     if let Some(root) = &trees.webview {
-        found.html(root, false);
+        found.html(root, Within::Enabled);
     }
     UiControls { controls: found.page.finish() }
 }
@@ -152,16 +152,14 @@ impl Found<'_> {
         }
     }
 
-    /// `fenced`: inside a disabled `fieldset`, which disables form elements only.
-    fn html(&mut self, node: &HtmlNode, fenced: bool) {
+    fn html(&mut self, node: &HtmlNode, within: Within) {
         let HtmlNode::Element { tag, attrs, click_slot, input_slot, .. } = node else {
             return;
         };
         let trees = self.trees;
         let attr = |name: &str| attrs.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str());
         let tag = tag.to_ascii_lowercase();
-        let is_form = matches!(tag.as_str(), "button" | "input" | "select" | "textarea");
-        let disabled = attr("disabled").is_some();
+        let is_form = is_form_control(&tag);
         let named = |name| attr(name).filter(|value| !value.trim().is_empty()).map(str::to_string);
         for (kind, slot) in [(BUTTON, click_slot), (TEXT_INPUT, input_slot)] {
             let &Some(slot) = slot else { continue };
@@ -179,7 +177,7 @@ impl Found<'_> {
                     .or_else(|| named("title"))
                     .or_else(|| named("placeholder"))
                     .map(|label| bounded_text(&label)),
-                enabled: !(is_form && (disabled || fenced)) && is_open(&trees.open_webview, slot),
+                enabled: !node.is_disabled(within) && is_open(&trees.open_webview, slot),
                 text: match tag.as_str() {
                     "input" if kind == TEXT_INPUT => attr("value").map(bounded_text),
                     "textarea" if kind == TEXT_INPUT => Some(bounded_text(&typed_text(node))),
@@ -191,12 +189,8 @@ impl Found<'_> {
         if tag == "textarea" {
             return; // its elements show as text
         }
-        let fences = tag == "fieldset" && disabled;
-        // A disabled fieldset leaves its first legend alone.
-        let is_legend = |child: &HtmlNode| matches!(child, HtmlNode::Element { tag, .. } if tag.eq_ignore_ascii_case("legend"));
-        let legend = node.shown_children().iter().position(is_legend);
-        for (index, child) in node.shown_children().iter().enumerate() {
-            self.html(child, fenced || (fences && Some(index) != legend));
+        for (child, within) in node.children_within(within) {
+            self.html(child, within);
         }
     }
 }
