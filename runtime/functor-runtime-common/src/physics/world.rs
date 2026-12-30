@@ -935,7 +935,9 @@ impl World {
     /// Serialize the full world. Byte-equality of two snapshots is the
     /// determinism oracle the goldens assert. JSON keeps snapshots
     /// text-inspectable (LLM-native); if size ever matters the encoding can
-    /// swap without touching callers.
+    /// swap without touching callers. Panics while two compounds touch (a
+    /// `Shape::Compound` on fused floors, say): parry keys that pair's contact
+    /// cache by tuples, which JSON can't. Checkpoints have no such limit.
     pub fn snapshot(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("physics world state is always serializable")
     }
@@ -2293,19 +2295,13 @@ fn cow_remove<V: Clone>(map: &mut Arc<BTreeMap<String, V>>, tag: &str) -> Option
 }
 
 /// A body that becomes a compound part instead of a body: fixed, still,
-/// solid and convex (parry compounds can't nest a mesh).
+/// solid and convex.
 fn fusable(body: &Body) -> bool {
     body.kind == BodyKind::Fixed
         && !body.sensor
         && body.velocity == [0.0; 3]
         && body.character.is_none()
-        && matches!(
-            body.shape,
-            Shape::Cuboid { .. }
-                | Shape::Sphere { .. }
-                | Shape::Capsule { .. }
-                | Shape::Cylinder { .. }
-        )
+        && body.shape.is_convex()
 }
 
 /// Side of the grid cells fused bodies are grouped by (m).
@@ -2738,6 +2734,13 @@ fn collider_of(shape: &Shape) -> Option<ColliderBuilder> {
             half_height,
             radius,
         } => Some(ColliderBuilder::cylinder(*half_height, *radius)),
+        Shape::Compound { parts } => {
+            let parts: Option<_> = parts
+                .iter()
+                .map(|part| Some((rigid((part.position, part.rotation)), collider_of(&part.shape)?.shape)))
+                .collect();
+            parts.map(ColliderBuilder::compound)
+        }
         Shape::TriMesh { mesh } => Some(trimesh_collider(mesh.shape())),
         Shape::Heightfield { geometry, data } => data
             .as_deref()

@@ -3922,6 +3922,39 @@ fn register_physics(reg: &mut crate::host_registry::Registry) {
             }))
         },
     );
+    reg.fn1(
+        "Physics.compound",
+        "Physics.compound([{ shape, pose }, …])",
+        |parts: Vec<Value>| {
+            use crate::host_registry::FromArg;
+            const WHAT: &str = "Physics.compound";
+            if parts.is_empty() {
+                return Err(format!(
+                    "{WHAT}: needs at least one part, or the body would touch nothing — \
+[{{ shape: Physics.box(…), pose: … }}]"
+                ));
+            }
+            let part = |(i, part): (usize, &Value)| {
+                let what = format!("{WHAT} part {}", i + 1);
+                let shape = FunctorLangShape::from_arg(cells::field(part, "shape", &what)?, &what, Span::new(0, 0))
+                    .map_err(|e| e.message)?
+                    .0;
+                if !shape.is_convex() {
+                    return Err(format!(
+                        "{what}: must be a box, sphere, capsule or cylinder — list another \
+compound's parts here instead of nesting it, and give a trimesh its own Physics.fixed or \
+Physics.kinematic body"
+                    ));
+                }
+                let pose = crate::mapped_pose_from_value(cells::field(part, "pose", &what)?)
+                    .map_err(|e| format!("{what}: {e}"))?;
+                let (position, rotation) = rigid_pose(&pose, &format!("{what}: pose's"))?;
+                Ok(physics::ShapePart { shape, position, rotation })
+            };
+            let parts: Result<Vec<_>, String> = parts.iter().enumerate().map(part).collect();
+            Ok(FunctorLangShape(physics::Shape::Compound { parts: parts?.into() }))
+        },
+    );
     // `Model.skinned`'s byte layout. Each call copies and validates the data,
     // so games build it once (a top-level `let`) and re-declare the value.
     reg.fn1(
@@ -4326,12 +4359,10 @@ up must not be parallel to forward",
     );
     // The swept counterparts of `Physics.cast`, same record and read rules.
     fn swept(shape: &FunctorLangShape, what: &str) -> Result<(), String> {
-        match shape.0 {
-            physics::Shape::Cuboid { .. }
-            | physics::Shape::Sphere { .. }
-            | physics::Shape::Capsule { .. }
-            | physics::Shape::Cylinder { .. } => Ok(()),
-            _ => Err(format!("{what}: sweep a box, sphere, capsule or cylinder")),
+        if shape.0.is_convex() {
+            Ok(())
+        } else {
+            Err(format!("{what}: sweep a box, sphere, capsule or cylinder"))
         }
     }
     reg.fn4(
@@ -13972,6 +14003,47 @@ translation-only; use Physics.at with an unrotated Scene.terrain"
             let error = fail_message(&src);
             assert!(error.contains(needle), "`{src}`: got {error}");
         }
+    }
+
+    #[test]
+    fn physics_compound_places_solid_parts_and_refuses_the_rest() {
+        let on_x = pose_src([1.0, 2.0, 3.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let part = |shape: &str| format!("{{ shape: {shape}, pose: {on_x} }}");
+        let ball = "Physics.sphere(0.5)";
+        let main = |parts: &str| format!("let main = () => Physics.scene(Vec3.make(0.0, 0.0, 0.0), \
+             [Physics.dynamic(Physics.tag(\"cup\"), Physics.compound([{parts}]))])");
+
+        let value = eval_with_prelude(&main(&format!("{}, {}", part(ball), part("Physics.box(1.0, 2.0, 3.0)")))).unwrap();
+        let physics::Shape::Compound { parts } = &physics_scene_value(&value).expect("a scene").bodies[0].shape else {
+            panic!("expected a compound");
+        };
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].shape, physics::Shape::Sphere { radius: 0.5 });
+        assert_eq!(parts[1].position, [1.0, 2.0, 3.0]);
+        let half = 0.5f32.sqrt();
+        let turned = parts[1].rotation;
+        assert!(turned.iter().zip([0.0, half, 0.0, half]).all(|(a, b)| (a - b).abs() < 1e-6), "{turned:?}");
+
+        let nested = part(&format!("Physics.compound([{}])", part(ball)));
+        let flat = pose_src([0.0; 3], [0.0, 1.0, 0.0], [0.0, 2.0, 0.0]);
+        let good = part(ball);
+        for (parts, needle) in [
+            (String::new(), "Physics.compound: needs at least one part"),
+            (format!("{good}, {nested}"), "Physics.compound part 2: must be a box, sphere, capsule or cylinder"),
+            (format!("{{ shape: 1.0, pose: {on_x} }}"), "expected a Shape"),
+            (format!("{{ shape: {ball} }}"), "Physics.compound part 1 has no `pose`"),
+            (format!("{{ pose: {on_x} }}"), "Physics.compound part 1 has no `shape`"),
+            (format!("{{ shape: {ball}, pose: {flat} }}"), "Physics.compound part 1: pose's forward and up must be non-zero"),
+            (ball.to_string(), "Physics.compound part 1"),
+        ] {
+            let error = fail_message(&main(&parts));
+            assert!(error.contains(needle), "`{parts}`: got {error}");
+        }
+        let swept = format!(
+            "let main = () => Physics.shapeCast(Physics.compound([{good}]), \
+             Vec3.make(0.0, 0.0, 0.0), Vec3.make(0.0, 1.0, 0.0), 1.0)"
+        );
+        assert!(fail_message(&swept).contains("sweep a box, sphere, capsule or cylinder"));
     }
 
     // `Physics.upright` locks a body's rotation — the character-capsule

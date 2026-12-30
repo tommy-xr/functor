@@ -1709,6 +1709,15 @@ local Y axis plus a radius. The cylinder is flat-capped, the same volume as
 `Scene.cylinder` is 1 tall, radius 0.5). Lay a cylinder on its side with
 `Physics.rotateX/Z`.
 
+**Several solids, one body: `Physics.compound([{ shape, pose }, …])`** — a
+cup, a hammer, a table. Each `pose` is a `Camera3D.mappedPose` in the body's
+own axes (unturned: `forward` +Z, `up` +Y); draw the part with
+`Scene.atPose(part.pose, …)` inside the group you give `Physics.transformed`.
+One tag, one mass (parts by volume, `Physics.mass` for the total), one
+friction/restitution/sensor flag, one contact per pair of bodies. Boxes,
+spheres, capsules and cylinders only; an empty list, a trimesh part and a
+nested compound are errors. See `examples/physics`.
+
 **Level geometry is `Physics.trimesh`.** `Physics.fixed(tag,
 Physics.trimesh({ positions, triangles }))` collides with a triangle mesh
 (`Model.skinned`'s byte layout: f32 `x, y, z` per vertex, u32 index triples).

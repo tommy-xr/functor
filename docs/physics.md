@@ -352,6 +352,33 @@ a teaching error. Rays and contacts report the body's tag.
   rotation: a turn is followed to within 5 mm (at most 256 steps, so coarser
   for a long prop turning far), not exactly.
 
+### Several shapes in one body: `Physics.compound`
+
+`Physics.compound([{ shape, pose }, …])` is a shape made of boxes, spheres,
+capsules and cylinders, each at a pose in the body's own axes. A dynamic cup,
+hammer or table needs it: `Physics.trimesh` has no volume, and separate bodies
+don't move together. (Level geometry doesn't: fixed bodies already fuse, and a
+cup that never moves can be five of them.)
+
+| | |
+| --- | --- |
+| Identity | one body, one tag; queries, commands and events never name a part |
+| Mass | parts by volume at one density, an overlap counted twice; `Physics.mass` sets the total and keeps the balance |
+| Centre | `Physics.at` places the origin, wherever the centre of mass is; it turns about its centre of mass |
+| Material | friction and restitution are the body's |
+| Sensor | the body's; every part detects, a gap between parts doesn't |
+| Contacts | one per pair of bodies, in `Physics.events` and in `GET /physics`, however many parts touch |
+| `GET /physics` | one body, at its origin's pose |
+| Changing it | rebuilds the body where it is, moving as it was; the same parts from a fresh list change nothing |
+
+It is one rapier compound collider, so pairs of bodies cost one broad-phase
+entry each and only the parts near a contact are tested. An empty list, a
+trimesh part and a nested compound are teaching errors, and `Physics.shapeCast`,
+`Physics.sweep` and `Physics.character` still take a single solid.
+
+`examples/physics` has one: a tub that catches the ball, drawn from the same
+list as its shape.
+
 ### Held props: full poses and spin
 
 A body can sit at the same `Camera3D.mappedPose` its visual draws at, read

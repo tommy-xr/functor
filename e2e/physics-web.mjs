@@ -56,7 +56,7 @@ async function web() {
     const after = await page.evaluate(() => window.__state());
     const live = after.model.now;
     // `step` past `ran.step`: the game carried on, it didn't start over.
-    expect(after.errors.count === 0 && step >= ran.step && live.length === 1 && live.every(fallen), "a hot reload leaves the bodies falling as they were");
+    expect(after.errors.count === 0 && step >= ran.step && live.length === 2 && fallen(live[0]), "a hot reload leaves the bodies falling as they were");
     return ran;
   } finally {
     await browser?.close();
