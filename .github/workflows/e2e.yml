@@ -4,7 +4,8 @@ name: E2E (headless)
 # drives the native runtime in-process via `functor run native`) in
 # --headless mode (no GL window). Covers: input -> state, capture-unavailable,
 # and a real WebSocket network sim (1 server + 2 clients converging on a shared
-# world). Then `functor mcp` over raw JSON-RPC (e2e/mcp-*.mjs).
+# world). Then `functor mcp` over raw JSON-RPC (e2e/mcp-*.mjs), and the lobby
+# client's retries (e2e/lobby.mjs).
 #
 # Runs on Linux: --headless opens no window, so it needs no display or GPU.
 
@@ -103,6 +104,7 @@ jobs:
             npm run test:e2e:headless
             node ../../e2e/mcp-server.mjs
             node ../../e2e/mcp-step-all.mjs
+            node ../../e2e/lobby.mjs
             echo "::endgroup::"
           done
         working-directory: tools/functor-sdk
