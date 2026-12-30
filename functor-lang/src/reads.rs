@@ -230,7 +230,8 @@ impl<'m> Context<'m> {
             lets: HashMap::new(),
             ran: HashSet::new(),
             kept: HashSet::new(),
-            fields: HashSet::new(),
+            followed: HashSet::new(),
+            elsewhere: false,
             uses: Vec::new(),
         }
     }
@@ -335,6 +336,40 @@ impl Use<'_> {
     }
 }
 
+/// What happens to a value [`Walker::follow`] finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Mode {
+    /// It is called now: its body runs, but code it returns doesn't.
+    Run,
+    /// It is stored: all the code it holds may run later.
+    Hold,
+}
+
+/// One step into a value: `.field`, or a call with that many arguments.
+#[derive(Clone, Copy, Debug)]
+enum Access<'m> {
+    Field(&'m str),
+    Call(usize),
+}
+
+/// The expression `expr` calls or takes a field of, its steps added to
+/// `path`, first step last: `api.mk()` is `api`, with a call then `mk`.
+fn peel<'m>(mut expr: &'m Expr, path: &mut Vec<Access<'m>>) -> &'m Expr {
+    loop {
+        expr = match &expr.kind {
+            ExprKind::FieldAccess { object, field } => {
+                path.push(Access::Field(field));
+                object
+            }
+            ExprKind::Call { callee, args } => {
+                path.push(Access::Call(args.len()));
+                callee
+            }
+            _ => return expr,
+        };
+    }
+}
+
 /// Collects the uses of one expression, under one of three readings.
 struct Walker<'c, 'm> {
     cx: &'c Context<'m>,
@@ -344,8 +379,10 @@ struct Walker<'c, 'm> {
     ran: HashSet<u32>,
     /// `let` bindings whose held code is already collected.
     kept: HashSet<u32>,
-    /// Local records' field values already walked, by expression id.
-    fields: HashSet<u32>,
+    /// Values [`Self::follow`] already walked, by expression id.
+    followed: HashSet<(u32, Mode)>,
+    /// Whether the walk is in code of another def ([`Self::follow`]).
+    elsewhere: bool,
     uses: Vec<Use<'m>>,
 }
 
@@ -397,7 +434,12 @@ impl<'m> Walker<'_, 'm> {
             ExprKind::Local { binding, .. } => {
                 if let Some(value) = self.lets.get(&binding.0).copied() {
                     if runs && self.ran.insert(binding.0) {
-                        self.now(value, true);
+                        // Another def's `let` was evaluated when that def ran.
+                        if self.elsewhere {
+                            self.follow(value, Vec::new(), expr.span, Mode::Run);
+                        } else {
+                            self.now(value, true);
+                        }
                     }
                 }
             }
@@ -418,7 +460,7 @@ impl<'m> Walker<'_, 'm> {
                 }
                 // `make(a)(b)` runs code `make` returned.
                 if runs && !ctor {
-                    self.held_root(callee, expr.span);
+                    self.held_root(expr, expr.span, Mode::Run);
                 }
             }
             ExprKind::Let {
@@ -461,70 +503,124 @@ impl<'m> Walker<'_, 'm> {
             _ => {
                 // `api.has(p)`: a field of a def's value may be its code.
                 if runs {
-                    self.held_root(expr, expr.span);
+                    self.held_root(expr, expr.span, Mode::Run);
                 }
                 crate::rebind::each_child(expr, &mut |child| self.now(child, false));
             }
         }
     }
 
-    /// The code the def at the root of `expr` holds (`api` in `api.has`,
-    /// `make`'s result in `make(a)`), which calling `expr`'s value may run.
-    fn held_root(&mut self, mut expr: &'m Expr, span: Span) {
-        // `viewer.tick` on a record literal: just that field's code.
-        if let ExprKind::FieldAccess { object, field } = &expr.kind {
-            // What a local (or an `ensures`'s `result`) was bound to.
-            let mut object: &'m Expr = object;
-            let mut local = false;
-            while let ExprKind::Local { binding, .. } = &object.kind {
-                let Some(value) = self.lets.get(&binding.0).copied() else { return };
-                object = value;
-                local = true;
+    /// The code `expr`'s value is or holds, `expr` being a call or a field:
+    /// what `api.has` runs when called, what storing `make(a)` keeps.
+    fn held_root(&mut self, expr: &'m Expr, span: Span, mode: Mode) {
+        let mut path = Vec::new();
+        let root = peel(expr, &mut path);
+        if let ExprKind::Global(name) = &root.kind {
+            if !self.global_field(name, &path, span) {
+                let called = path.iter().any(|step| matches!(step, Access::Call(_)));
+                self.def(name, self.result(name, called), span);
             }
-            if let ExprKind::Global(name) = &object.kind {
-                // Through aliases (`let alias = api`) to the literal.
-                let mut name = name.as_str();
-                for _ in 0..8 {
-                    match self.cx.values.get(name).map(|value| &value.kind) {
-                        Some(ExprKind::Global(next)) => name = next,
-                        _ => break,
+        } else {
+            self.follow(root, path, span, mode);
+        }
+    }
+
+    /// The code at `path` (next step last) in `expr`'s value, through names
+    /// and the results of functions. What can't be followed is left out:
+    /// better a missed error than a false one.
+    fn follow(&mut self, mut expr: &'m Expr, mut path: Vec<Access<'m>>, span: Span, mode: Mode) {
+        let (mut defs, mut result) = (0, false);
+        loop {
+            expr = match &expr.kind {
+                ExprKind::Local { binding, .. } => match self.lets.get(&binding.0).copied() {
+                    Some(value) => value,
+                    None => return,
+                },
+                ExprKind::Let { binding, value, body, .. } => {
+                    self.lets.insert(binding.0, value);
+                    body
+                }
+                ExprKind::Global(name) => {
+                    if path.is_empty() {
+                        let set = if mode == Mode::Run { self.called(name) } else { Set::Later };
+                        return self.def(name, set, span);
+                    }
+                    if self.global_field(name, &path, span) {
+                        return;
+                    }
+                    // Into the def (`let built = make()`); a limit, as defs
+                    // can name each other in a circle.
+                    defs += 1;
+                    match self.cx.values.get(name.as_str()).filter(|_| defs < 32) {
+                        Some(value) => value,
+                        None => return,
                     }
                 }
-                if let Some(ExprKind::Record(fields)) =
-                    self.cx.values.get(name).map(|value| &value.kind)
-                {
-                    if fields.iter().any(|f| &f.name == field) {
+                _ if path.is_empty() => break,
+                ExprKind::Call { .. } | ExprKind::FieldAccess { .. } => peel(expr, &mut path),
+                ExprKind::Contract { body, .. } => body,
+                ExprKind::Record(fields) => match path.pop() {
+                    Some(Access::Field(name)) => match fields.iter().find(|f| f.name == name) {
+                        Some(field) => &field.value,
+                        None => return,
+                    },
+                    _ => return,
+                },
+                ExprKind::Lambda { params, body, .. } => match path.pop() {
+                    Some(Access::Call(args)) if args >= params.len() => {
+                        result = true;
+                        body
+                    }
+                    // Too few arguments: the next call adds its own.
+                    Some(Access::Call(args)) => match path.pop() {
+                        Some(Access::Call(more)) => {
+                            path.push(Access::Call(args + more));
+                            expr
+                        }
+                        _ => return,
+                    },
+                    _ => return,
+                },
+                _ => return,
+            };
+        }
+        if !self.followed.insert((expr.id.raw(), mode)) {
+            return;
+        }
+        let found = self.uses.len();
+        let outer = self.elsewhere;
+        self.elsewhere |= defs > 0;
+        match expr.kind {
+            // Only what the call runs, not code it returns.
+            ExprKind::Lambda { .. } if mode == Mode::Run => self.now(expr, true),
+            // Which of its calls runs the code is unknown.
+            _ if mode == Mode::Run && result && self.returns_code(expr) => {}
+            _ => self.held(expr),
+        }
+        self.elsewhere = outer;
+        // Reads found in another def are reported at the use in this one.
+        if defs > 0 {
+            self.uses[found..].iter_mut().for_each(|used| used.span = span);
+        }
+    }
+
+    /// Charge just the field `path` starts with, when `name` is a record
+    /// literal, maybe through aliases (`let alias = api`).
+    fn global_field(&mut self, mut name: &'m str, path: &[Access], span: Span) -> bool {
+        let Some(Access::Field(field)) = path.last() else { return false };
+        for _ in 0..8 {
+            match self.cx.values.get(name).map(|value| &value.kind) {
+                Some(ExprKind::Global(next)) => name = next,
+                Some(ExprKind::Record(fields)) => {
+                    if fields.iter().any(|f| f.name == *field) {
                         self.def(&format!("{name}.{field}"), Set::Later, span);
                     }
-                    return;
+                    return true;
                 }
-            }
-            if local {
-                if let ExprKind::Record(fields) = &object.kind {
-                    let field = fields.iter().find(|f| &f.name == field);
-                    if let Some(field) = field.filter(|f| self.fields.insert(f.value.id.raw())) {
-                        match field.value.kind {
-                            // Only what the call runs, not code it returns.
-                            ExprKind::Lambda { .. } => self.now(&field.value, true),
-                            _ => self.held(&field.value),
-                        }
-                    }
-                }
-                return;
+                _ => return false,
             }
         }
-        let mut called = false;
-        loop {
-            match &expr.kind {
-                ExprKind::FieldAccess { object, .. } => expr = object,
-                ExprKind::Call { callee, .. } => {
-                    called = true;
-                    expr = callee;
-                }
-                ExprKind::Global(name) => return self.def(name, self.result(name, called), span),
-                _ => return,
-            }
-        }
+        false
     }
 
     /// The set holding `name`'s code: its result's when `called`.
@@ -543,6 +639,11 @@ impl<'m> Walker<'_, 'm> {
             Some(Type::Float | Type::String | Type::Bool | Type::List(_) | Type::Map(..))
                 | Some(Type::Tuple(_) | Type::Record(..) | Type::Variant(..))
         )
+    }
+
+    /// Whether calling `expr`'s value may return code.
+    fn returns_code(&self, expr: &Expr) -> bool {
+        !matches!(self.cx.types.expr(expr.id), Some(Type::Fn(_, ret)) if self.cx.plain.holds(ret))
     }
 
     /// Whether `expr`'s value may hold code: a function, `unknown`, or a
@@ -630,7 +731,7 @@ impl<'m> Walker<'_, 'm> {
                     self.held(&arm.body);
                 }
             }
-            ExprKind::FieldAccess { .. } => self.held_root(expr, expr.span),
+            ExprKind::FieldAccess { .. } => self.held_root(expr, expr.span, Mode::Hold),
             // A clause's value is a bool.
             ExprKind::Contract { body, .. } => self.held(body),
             _ => crate::rebind::each_child(expr, &mut |child| self.held(child)),

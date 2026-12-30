@@ -462,6 +462,58 @@ fn a_local_records_field_is_charged_alone() {
     }
 }
 
+/// Code reached through a local record, past the called field's own body.
+#[test]
+fn code_reached_through_a_local_records_result_is_charged() {
+    let draws = |defs: &str, body: &str| phase(&format!("{defs}let draw = (m, tts) => {body}\n"));
+    let exported = "let exported = let api = { mk: () => () => File.exists(\"x\") } in api.mk\n";
+    let nested = "let a = { mk: () => { step: (x) => x, read: (p) => File.exists(p) } } in";
+    let make = "type Api = { step: (float) => float, read: (string) => bool }\n\
+                let make = (): Api => let path = \"x\" in { step: (x) => x, read: (p) => File.exists(path) }\n\
+                let built = make()\n";
+    for (defs, body, reads) in [
+        // The closure a field returns, stored, then called.
+        (exported, "exported()()", true),
+        ("let saved = let api = { mk: () => () => File.exists(\"x\") } in api.mk()\n", "saved()", true),
+        // Called through a call's result, or a name for it.
+        ("", "let a = { mk: () => () => File.exists(\"x\") } in a.mk()()", true),
+        ("", "let a = { mk: () => () => File.exists(\"x\") } in let b = a.mk() in b()", true),
+        ("", "let mk = () => () => File.exists(\"x\") in mk()()", true),
+        ("", &format!("{nested} a.mk().read(\"x\")"), true),
+        // A local name for a computed record.
+        (make, "let a = built in a.read(\"x\")", true),
+        (make, "let a = make() in a.read(\"x\")", true),
+        // Not a sibling, nor a result nothing calls.
+        ("", &format!("{nested} a.mk().step(1.0)"), false),
+        (make, "let a = built in a.step(1.0)", false),
+        (make, "let a = make() in a.step(1.0)", false),
+        ("", "let a = { mk: () => () => () => File.exists(\"x\") } in let b = a.mk()() in m", false),
+        ("let make = () => { mk: () => () => File.exists(\"x\") }\n", "let a = make() in let b = a.mk() in m", false),
+        ("let make = () => { mk: () => () => File.exists(\"x\") }\n", "let a = make() in a.mk()()", true),
+        // Read while the record was built, at load.
+        ("let add = (n) => (x) => x + n\nlet make = () => let f = add(File.size(\"x\")) in { step: (x) => f(x) }\nlet built = make()\n",
+         "let a = built in a.step(1.0)", false),
+        ("let deep = () => () => () => File.exists(\"x\")\n", "let a = { mk: () => deep() } in let b = a.mk()() in m", false),
+        ("", "let mk = () => () => File.exists(\"x\") in let a = { mk: mk } in let b = a.mk() in m", false),
+        ("", "let a = { mk: (x, y) => () => File.exists(\"x\") } in let b = a.mk(1.0)(2.0) in m", false),
+    ] {
+        assert_eq!(!draws(defs, body).is_empty(), reads, "{defs}{body}");
+    }
+    assert!(draws(make, "let a = built in a.read(\"x\")")[0].starts_with("4: `draw` reads project files (draw → File.exists)"));
+}
+
+/// Defs that build each other's records don't send the walk in circles.
+#[test]
+fn recursive_builders_are_walked_once() {
+    let errors = phase(
+        "let a = () => let r = b() in { ok: () => r.ok() || File.exists(\"x\") }\n\
+         let b = () => let r = a() in { ok: () => r.ok() }\n\
+         let same = (n) => same(n)\n\
+         let draw = (m, tts) => let r = a() in let s = same(1.0) in r.ok()\n",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
 /// Each field is walked once, however many calls reach it.
 #[test]
 fn nested_local_records_are_walked_once() {
