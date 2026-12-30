@@ -29,8 +29,9 @@ type motion = host
 let thrown : (Vec3.t, Angle.t, float, float, Instance.t) => t
 
 /// Give the particle a floor at `height`: it bounces, slides to a stop and
-/// lies there, as a box of its size would, for the rest of its life. Born
-/// further than 0.1 under it, it falls on. Needs a motion without `drag`.
+/// settles on a face, as a box of its size would, for the rest of its life (after 16
+/// bounces, whatever its `bounce`). Born further than 0.1 under it, it falls
+/// on. Needs a motion without `drag`.
 let landsAt : (float, t) => t
 
 /// No pull, no drag, no change: each particle flies straight on.

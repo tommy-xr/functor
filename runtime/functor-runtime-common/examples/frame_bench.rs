@@ -616,16 +616,16 @@ fn bench_paints() {
     }
 }
 
-/// `count` chips thrown and landing, placed `mode`'s way.
-fn particle_workload(count: u32, mode: &str) -> String {
+/// `count` chips, `age` seconds after they were thrown, placed `mode`'s way.
+fn particle_workload(count: u32, age: f64, mode: &str) -> String {
     let chips = match mode {
         // Worked out in the game each frame: a flight and a turn, not even a bounce.
-        "instances" => "Scene.instanced(born |> List.map((c) => let t = Math.mod(tts, 5.0) in
+        "instances" => "Scene.instanced(born |> List.map((c) =>
              Instance.at(Vec3.make(c.x + t * c.vx, Math.max(0.05, c.y + t * c.vy - 4.9 * t * t), 0.0))
                |> Instance.scaleXYZ(0.1, 0.06, 0.03) |> Instance.rotateX(Angle.radians(t * c.spin))
                |> Instance.tint(white)))",
-        "particles" => "Scene.particles(Math.mod(tts, 5.0), motion, chips)",
-        "newborn" => "Scene.particles(Math.mod(tts, 5.0), motion, List.append([], List.map((c) => c, chips)))",
+        "particles" => "Scene.particles(t, motion, chips)",
+        "thrown" => "Scene.particles(t, motion, born |> List.map(chip))",
         _ => unreachable!(),
     };
     format!(
@@ -634,11 +634,13 @@ let white = Color.rgb(1.0, 1.0, 1.0)
 let born = List.range({count}.0) |> List.map((i) =>
   {{ x: Math.mod(i, 40.0) * 0.1, y: 1.5, vx: Math.sin(i), vy: 2.0 + Math.cos(i), spin: 9.0 * Math.sin(i * 1.7) }})
 let motion = Particle.motion() |> Particle.gravity(9.8)
-let chips = born |> List.map((c) => Instance.at(Vec3.make(c.x, c.y, 0.0)) |> Instance.scaleXYZ(0.1, 0.06, 0.03)
-  |> Particle.thrown(Vec3.make(c.vx, c.vy, 0.0), Angle.radians(c.spin), 0.0, 5.0) |> Particle.landsAt(0.0))
+let chip = (c) => Instance.at(Vec3.make(c.x, c.y, 0.0)) |> Instance.scaleXYZ(0.1, 0.06, 0.03)
+  |> Particle.thrown(Vec3.make(c.vx, c.vy, 0.0), Angle.radians(c.spin), 0.0, 5.0) |> Particle.landsAt(0.0)
+let chips = born |> List.map(chip)
 let init = 0.0
 let tick = (m: float, dt: float, tts: float) => m
 let draw = (m: float, tts: float) =>
+  let t = {age} + 0.001 * Math.mod(tts, 1.0) in
   Frame.create(
     Camera3D.lookAt(Vec3.make(0.0, 2.0, -9.0), Vec3.make(0.0, 1.0, 0.0)),
     Scene.cube() |> Scene.lit(white) |> {chips})
@@ -651,19 +653,22 @@ fn bench_particles() {
     println!("frame_bench: headless per-frame cost under the engine prelude (no GL)");
     println!("  instances = Scene.instanced, each chip's flight worked out in the game");
     println!("  particles = Scene.particles, the list held; bounces and rest included");
-    println!("  newborn   = Scene.particles, the list new every frame");
+    println!("  thrown    = Scene.particles, every chip thrown anew each frame");
     println!();
     println!(
-        "{:>7} {:>10} {:>15} {:>15} {:>13} {:>12}",
-        "copies", "mode", "us/frame(min)", "us/frame(med)", "allocs/frame", "bytes/frame"
+        "{:>7} {:>7} {:>10} {:>15} {:>15} {:>13} {:>12}",
+        "copies", "age", "mode", "us/frame(min)", "us/frame(med)", "allocs/frame", "bytes/frame"
     );
     for count in [200, 2000] {
-        for mode in ["instances", "particles", "newborn"] {
-            let m = bench_source(&particle_workload(count, mode));
-            println!(
-                "{:>7} {:>10} {:>15.1} {:>15.1} {:>13} {:>12}",
-                count, mode, m.min_us, m.median_us, m.allocs_per_frame, m.bytes_per_frame
-            );
+        // In flight, bouncing, at rest.
+        for age in [0.2, 0.9, 4.0] {
+            for mode in ["instances", "particles", "thrown"] {
+                let m = bench_source(&particle_workload(count, age, mode));
+                println!(
+                    "{:>7} {:>7} {:>10} {:>15.1} {:>15.1} {:>13} {:>12}",
+                    count, age, mode, m.min_us, m.median_us, m.allocs_per_frame, m.bytes_per_frame
+                );
+            }
         }
     }
 }
