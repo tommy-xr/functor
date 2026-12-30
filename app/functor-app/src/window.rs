@@ -23,7 +23,7 @@ use wry::{NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder};
 use functor_app_core::folders::MAX_RECENTS;
 use functor_app_core::Recent;
 
-use crate::pointer::PointerLock;
+use crate::pointer::{PointerLock, RELEASE};
 use crate::popouts::{self, Page, PopOuts, Wanted};
 use crate::server::Token;
 use crate::WindowLink;
@@ -99,6 +99,8 @@ enum UserEvent {
 /// The File menu's New Project and Open Folder items.
 const NEW_PROJECT: &str = "new-project";
 const OPEN_FOLDER: &str = "open-folder";
+/// The Window menu's Release Game item.
+const RELEASE_GAME: &str = "release-game";
 /// Open Recent's items: this, then the entry's index.
 const RECENT: &str = "recent-";
 
@@ -325,6 +327,10 @@ pub fn run(
                     page_script(&webview, &popouts, pointer_in, script);
                 }
             }
+            // For the window in front, whose page lets go of its game, if it has one.
+            Event::UserEvent(UserEvent::Menu(id)) if id == RELEASE_GAME => {
+                page_script(&webview, &popouts, popouts.focused(), RELEASE);
+            }
             // The page acts on its own menu commands, as on its buttons.
             Event::UserEvent(UserEvent::Menu(id)) => {
                 if let Some(script) = menu_script(id.as_ref(), &recents) {
@@ -526,8 +532,8 @@ fn stop(
 
 /// The menu bar: Quit and Hide, New Project (⇧⌘N), Open Folder (⌘O) and
 /// Open Recent, the Edit
-/// shortcuts (WKWebView takes copy and paste from the menu), and the
-/// standard Window items.
+/// shortcuts (WKWebView takes copy and paste from the menu), Release Game
+/// (⌘., which WKWebView never hands the page) and the standard Window items.
 fn menu() -> muda::Result<(Menu, Submenu)> {
     let sep = PredefinedMenuItem::separator;
     let app = Submenu::with_items(
@@ -571,10 +577,18 @@ fn menu() -> muda::Result<(Menu, Submenu)> {
             &PredefinedMenuItem::select_all(None),
         ],
     )?;
+    let release_game = MenuItem::with_id(
+        RELEASE_GAME,
+        "Release Game",
+        true,
+        Some(Accelerator::new(Modifiers::META, Code::Period)),
+    );
     let window = Submenu::with_items(
         "Window",
         true,
         &[
+            &release_game,
+            &sep(),
             &PredefinedMenuItem::minimize(None),
             &PredefinedMenuItem::zoom(None),
             &PredefinedMenuItem::fullscreen(None),

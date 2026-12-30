@@ -290,7 +290,7 @@ async function visible(browser, width, height, where) {
     await view.scrollIntoViewIfNeeded();
     const box = await view.boundingBox();
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await expect(banner).toHaveText(/⌘Esc to release|Meta\+Esc to release/);
+    await expect(banner).toHaveText(RELEASE_HINT);
     expect(await page.evaluate(() => document.pointerLockElement)).toBeNull();
     await inputs.settle();
     await inputs.take();
@@ -315,12 +315,12 @@ async function visible(browser, width, height, where) {
         return [mouse.x, mouse.y];
       }).toEqual([at.x, at.y]);
     }
-    // Escape is the game's here; ⌘Esc still releases.
+    // Escape is the game's here; ⌘. releases.
     await page.keyboard.press("Escape");
     expect(await inputs.take()).toEqual([key("escape", true), key("escape", false)]);
     await expect(banner).toHaveText(/to release/);
     await page.keyboard.down("Meta");
-    await page.keyboard.press("Escape");
+    await page.keyboard.press("Period");
     await page.keyboard.up("Meta");
     await expect(banner).toHaveText("Click to play");
     expect(errors, tag).toEqual([]);

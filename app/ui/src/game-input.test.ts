@@ -54,8 +54,10 @@ const press = (code: string, mods: { meta?: boolean; repeat?: boolean } = {}) =>
   repeat: mods.repeat ?? false,
 });
 
-test("⌘Esc releases, ⌘ chords are the app's, Escape and Tab are the game's", () => {
+test("⌘. and ⌘Esc release, ⌘ chords are the app's, Escape and Tab are the game's", () => {
+  assert.equal(keyAction(press("Period", { meta: true })), "release");
   assert.equal(keyAction(press("Escape", { meta: true })), "release");
+  assert.deepEqual(keyAction(press("Period")), { game: "period" });
   assert.equal(keyAction(press("KeyW", { meta: true })), "app");
   assert.equal(keyAction(press("MetaLeft", { meta: true })), "app");
   assert.deepEqual(keyAction(press("Escape")), { game: "escape" });

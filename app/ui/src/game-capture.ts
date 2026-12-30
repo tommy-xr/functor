@@ -29,14 +29,15 @@ const nativePointer = (lock: boolean) =>
 
 type Point = { x: number; y: number };
 
-export const RELEASE_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘Esc" : "Meta+Esc";
+/** macOS 26 takes ⌘Esc for its Game Overlay. */
+export const RELEASE_KEYS = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘." : "Meta+Esc";
 export const RESIZE_DEBOUNCE_MS = 200;
 
 /**
  * Click-to-capture input. While captured, keys and mouse go to the session
  * (moves and wheel coalesced to one per animation frame), and a
  * captured-mouse game gets the pointer locked, its moves then relative.
- * Releasing (⌘Esc, the browser's Esc out of a lock, focus leaving the view
+ * Releasing (⌘., ⌘Esc, the browser's Esc out of a lock, focus leaving the view
  * or the window, the view going away) lets go of every held key and button
  * on the wire, so nothing sticks.
  */
