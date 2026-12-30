@@ -182,7 +182,7 @@ impl Found<'_> {
                 enabled: !(is_form && (disabled || fenced)) && is_open(&trees.open_webview, slot),
                 text: match tag.as_str() {
                     "input" if kind == TEXT_INPUT => attr("value").map(bounded_text),
-                    "textarea" if kind == TEXT_INPUT => Some(bounded_text(&raw_text(node))),
+                    "textarea" if kind == TEXT_INPUT => Some(bounded_text(&typed_text(node))),
                     _ => None,
                 },
                 slider: None,
@@ -193,7 +193,7 @@ impl Found<'_> {
         }
         let fences = tag == "fieldset" && disabled;
         // A disabled fieldset leaves its first legend alone.
-        let is_legend = |child: &HtmlNode| matches!(child, HtmlNode::Element { tag, .. } if tag == "legend");
+        let is_legend = |child: &HtmlNode| matches!(child, HtmlNode::Element { tag, .. } if tag.eq_ignore_ascii_case("legend"));
         let legend = node.shown_children().iter().position(is_legend);
         for (index, child) in node.shown_children().iter().enumerate() {
             self.html(child, fenced || (fences && Some(index) != legend));
@@ -209,6 +209,12 @@ fn is_open(slots: &[bool], slot: u32) -> bool {
 /// two blocks too (`<div>Play</div><div>again</div>`).
 fn text_of(node: &HtmlNode) -> String {
     raw_text(node).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What a textarea holds: elements in it are their own markup.
+fn typed_text(node: &HtmlNode) -> String {
+    let children = node.shown_children().iter();
+    children.map(|child| if let HtmlNode::Text(text) = child { text.clone() } else { child.to_html() }).collect()
 }
 
 fn raw_text(node: &HtmlNode) -> String {
@@ -277,7 +283,7 @@ mod tests {
             el("img", &[], [Some(3), None], vec![el("button", &[], [Some(9), None], vec![])]),
             el("textarea", &[("title", "notes")], [Some(8), Some(4)], vec![
                 HtmlNode::Text("a  b".into()),
-                el("button", &[], [Some(9), None], vec![]),
+                el("b", &[], [None; 2], vec![]),
             ]),
             // Only a form element is disabled by the attribute, its own or a
             // fieldset's.
@@ -286,7 +292,7 @@ mod tests {
                 el("span", &[], [None; 2], vec![HtmlNode::Text("set".into())]),
             ]),
             el("fieldset", &[("disabled", "")], [None; 2], vec![
-                el("legend", &[], [None; 2], vec![el("button", &[], [Some(10), None], vec![])]),
+                el("LEGEND", &[], [None; 2], vec![el("button", &[], [Some(10), None], vec![])]),
                 el("button", &[], [Some(6), None], vec![]),
                 el("div", &[], [Some(7), None], vec![]),
             ]),
@@ -301,7 +307,7 @@ mod tests {
             { "event": "webview_event", "slot": 2, "kind": "text_input", "label": "name", "enabled": true, "text": "a" },
             { "event": "webview_event", "slot": 3, "kind": "button", "enabled": true },
             { "event": "webview_event", "slot": 8, "kind": "button", "label": "notes", "enabled": true },
-            { "event": "webview_event", "slot": 4, "kind": "text_input", "label": "notes", "enabled": true, "text": "a  b  " },
+            { "event": "webview_event", "slot": 4, "kind": "text_input", "label": "notes", "enabled": true, "text": "a  b<b></b>" },
             { "event": "webview_event", "slot": 5, "kind": "button", "label": "Reset", "enabled": true },
             { "event": "webview_event", "slot": 10, "kind": "button", "enabled": true },
             { "event": "webview_event", "slot": 6, "kind": "button", "enabled": false },

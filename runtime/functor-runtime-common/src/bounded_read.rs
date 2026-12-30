@@ -140,9 +140,8 @@ impl<'a> ReadQuery<'a> {
         let Some(limit) = self.values.get("limit") else {
             return Ok(DEFAULT_LIMIT);
         };
-        limit
-            .parse()
-            .ok()
+        (percent_decode(limit).ok())
+            .and_then(|limit| limit.parse().ok())
             .filter(|limit| (1..=MAX_LIMIT).contains(limit))
             .ok_or_else(|| format!("limit must be 1 to {MAX_LIMIT} (default {DEFAULT_LIMIT}), got {limit:?}"))
     }
@@ -217,6 +216,7 @@ mod tests {
             assert!(read(bad).unwrap().limit().unwrap_err().contains("1 to 1000"), "{bad}");
         }
         assert_eq!(read("").unwrap().limit(), Ok(DEFAULT_LIMIT));
+        assert_eq!(read("limit=%31").unwrap().limit(), Ok(1));
         assert_eq!(read("limit=1000").unwrap().limit(), Ok(1000));
         let known = ["cube", "model"];
         assert_eq!(read("kind=cube,model").unwrap().names("kind", &known), Ok(Some(known.map(String::from).to_vec())));
