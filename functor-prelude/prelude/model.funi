@@ -212,7 +212,8 @@ type hit = { point: Vec3.t, normal: Vec3.t, distance: float }
 /// or `Option.None`: what a shot or a pointer meets, exactly as drawn, with no
 /// physics body. For a model drawn moved or turned, take the ray into the
 /// model's space first. Along a zero direction it meets nothing; a skinned model
-/// is an error. To carry on past a hit, start the next ray a little beyond it.
+/// is an error. A ray that starts on a surface may or may not meet
+/// it: to carry on past a hit, start the next one a little beyond.
 ///
 /// The first call builds a search tree over the triangles, so call it once
 /// while loading if a hitch would show.
