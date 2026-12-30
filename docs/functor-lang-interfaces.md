@@ -209,6 +209,12 @@ let bytes : (Path.t) => Bytes.t
   functions (a record of data, a `Scene.t`) was already computed, so using it
   reads nothing. Hover leads a def with its classes, and `functor reads` lists
   them with the path to each built-in.
+- The editor marks a call that reads with an inlay `!`
+  (`functor_lang::reads::reading_calls`), the class and path on hover. `infer`
+  charges everything a def may reach; a mark needs the one function the call
+  runs, so it can miss a read but doesn't guess: a function picked by a
+  `match`, passed as a parameter or returned by a call has no mark. Like
+  `infer`, it doesn't ask which branch runs.
 - `functor build` checks where each class may run
   (`functor_lang::reads::phase_errors`), naming the path in each error
   (`tick → loadClip → File.bytes`):

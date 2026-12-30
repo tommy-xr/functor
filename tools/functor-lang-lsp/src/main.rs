@@ -14,8 +14,8 @@
 //! gradual checker, via `functor_lang::hover`), `textDocument/definition`
 //! (go-to-definition via `functor_lang::goto`; Functor Lang is single-file, so the answer is
 //! always a `Location` in the same document), `textDocument/inlayHint`
-//! (inferred `: Type` ghost text on unannotated lambda params, via
-//! `functor_lang::inlay`), and `textDocument/codeLens` (each top-level def's inferred
+//! (inferred `: Type` ghost text on unannotated lambda params, and a `!` on calls
+//! that read host state, via `functor_lang::inlay`), and `textDocument/codeLens` (each top-level def's inferred
 //! signature above it, via `functor_lang::codelens`). Diagnostics cover parse,
 //! lowering, and every `functor_lang::check` type diagnostic.
 //!

@@ -11,7 +11,7 @@
 // Prerequisite: `functor-lang-lsp` must be on PATH (the extension launches it as
 // its language server). It installs to ~/.cargo/bin via
 // `cargo install --path tools/functor-lang-lsp` (or `npm run build:lsp`).
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,7 +40,9 @@ export const test = base.extend({
   // whose per-file sha256 matches the on-disk game.fun so the LSP hash gate
   // passes).
   workbox: async ({ projectDir }, use, testInfo) => {
-    const vscodePath = await downloadAndUnzipVSCode(VSCODE_VERSION);
+    let vscodePath = await downloadAndUnzipVSCode(VSCODE_VERSION);
+    // Newer macOS builds name the executable `Code`; test-electron says `Electron`.
+    if (!existsSync(vscodePath)) vscodePath = path.join(path.dirname(vscodePath), "Code");
     const tmp = mkdtempSync(path.join(os.tmpdir(), "functor-vscode-e2e-"));
 
     // Canned trace, hashed against the exact on-disk game.fun bytes.
