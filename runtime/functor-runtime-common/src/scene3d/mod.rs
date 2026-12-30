@@ -359,8 +359,7 @@ struct SkyGradientUniforms {
 }
 
 struct RoomUniforms {
-    view_loc: UniformLocation,
-    projection_loc: UniformLocation,
+    view_projection_loc: UniformLocation,
     eye_loc: UniformLocation,
     output: crate::color_space::OutputEncodeUniform,
 }
@@ -2669,21 +2668,17 @@ skybox disabled for this set",
             );
             let shader = ShaderProgram::link(gl, &vertex, &fragment);
             let uniforms = RoomUniforms {
-                view_loc: shader.get_uniform_location(gl, "view"),
-                projection_loc: shader.get_uniform_location(gl, "projection"),
+                view_projection_loc: shader.get_uniform_location(gl, "viewProjection"),
                 eye_loc: shader.get_uniform_location(gl, "eye"),
                 output: crate::color_space::OutputEncodeUniform::get(&shader, gl),
             };
             (shader, uniforms)
         });
 
-        // Strip the view translation so the cube is centered on the camera.
-        let mut view = *view_matrix;
-        view.w = cgmath::vec4(0.0, 0.0, 0.0, 1.0);
+        let eyes = about_each_eye(projection_matrix, view_matrix, self.other_eye());
         unsafe {
             shader.use_program(gl);
-            shader.set_uniform_matrix4(gl, &uniforms.view_loc, &view);
-            shader.set_uniform_matrix4(gl, &uniforms.projection_loc, projection_matrix);
+            shader.set_uniform_matrix4s(gl, &uniforms.view_projection_loc, eyes);
             shader.set_uniform_vec3(gl, &uniforms.eye_loc, &cgmath::Vector3::from(eye));
             uniforms
                 .output
