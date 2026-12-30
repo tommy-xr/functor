@@ -1900,6 +1900,7 @@ pub(crate) fn registry() -> &'static crate::host_registry::Registry {
         let mut reg = crate::host_registry::Registry::default();
         register_branded_constructors(&mut reg);
         register_vec3(&mut reg);
+        register_color(&mut reg);
         register_ui_anchors(&mut reg);
         register_terrain(&mut reg);
         solid::register(&mut reg);
@@ -2249,20 +2250,37 @@ fn register_vec3(reg: &mut crate::host_registry::Registry) {
         "Vec3.lerp",
         "Vec3.lerp(target, t, from) — from |> Vec3.lerp(target, 0.5)",
         |target: FunctorLangVec3, t: f64, from: FunctorLangVec3| {
-            let (f, g) = (widen(from), widen(target));
-            // Endpoint-exact: `t == 0` yields `from` and `t == 1` yields
-            // `target` bit-for-bit, which `from + (target - from) * t` does
-            // not guarantee once `target - from` overflows.
-            let mix = |f: f64, g: f64| {
-                if t == 0.0 {
-                    f
-                } else if t == 1.0 {
-                    g
-                } else {
-                    f * (1.0 - t) + g * t
-                }
-            };
-            vec3_finite("Vec3.lerp", (mix(f.0, g.0), mix(f.1, g.1), mix(f.2, g.2)))
+            vec3_finite("Vec3.lerp", lerp3(widen(from), widen(target), t))
+        },
+    );
+}
+
+/// `Color` channel accessors and arithmetic (color.funi), with `Vec3`'s names,
+/// argument order and finite check. Like `Color.rgb`, nothing clamps, so an
+/// emissive channel keeps its value above 1.
+fn register_color(reg: &mut crate::host_registry::Registry) {
+    reg.fn1("Color.r", "Color.r(color)", |c: FunctorLangColor| {
+        Value::Number(c.0 .0 as f64)
+    });
+    reg.fn1("Color.g", "Color.g(color)", |c: FunctorLangColor| {
+        Value::Number(c.0 .1 as f64)
+    });
+    reg.fn1("Color.b", "Color.b(color)", |c: FunctorLangColor| {
+        Value::Number(c.0 .2 as f64)
+    });
+    reg.fn2(
+        "Color.scale",
+        "Color.scale(k, color) — color |> Color.scale(0.5)",
+        |k: f64, c: FunctorLangColor| {
+            let (r, g, b) = widen3(c.0);
+            color_finite("Color.scale", (r * k, g * k, b * k))
+        },
+    );
+    reg.fn3(
+        "Color.lerp",
+        "Color.lerp(target, t, from) — from |> Color.lerp(target, 0.5)",
+        |target: FunctorLangColor, t: f64, from: FunctorLangColor| {
+            color_finite("Color.lerp", lerp3(widen3(from.0), widen3(target.0), t))
         },
     );
 }
@@ -2272,7 +2290,28 @@ fn register_vec3(reg: &mut crate::host_registry::Registry) {
 /// (squaring an `f32` component overflows well below the `f32` range, which
 /// would make `Vec3.length` infinite for a length that is representable).
 fn widen(v: FunctorLangVec3) -> (f64, f64, f64) {
-    (v.0 .0 as f64, v.0 .1 as f64, v.0 .2 as f64)
+    widen3(v.0)
+}
+
+fn widen3((x, y, z): (f32, f32, f32)) -> (f64, f64, f64) {
+    (x as f64, y as f64, z as f64)
+}
+
+/// Componentwise `from` → `target`, unclamped. Endpoint-exact: `t == 0` yields
+/// `from` and `t == 1` yields `target` bit-for-bit, which
+/// `from + (target - from) * t` does not guarantee once `target - from`
+/// overflows.
+fn lerp3(from: (f64, f64, f64), target: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
+    let mix = |f: f64, g: f64| {
+        if t == 0.0 {
+            f
+        } else if t == 1.0 {
+            g
+        } else {
+            f * (1.0 - t) + g * t
+        }
+    };
+    (mix(from.0, target.0), mix(from.1, target.1), mix(from.2, target.2))
 }
 
 fn vec3_dot(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
@@ -2296,12 +2335,25 @@ fn vec3_length(v: (f64, f64, f64)) -> f64 {
 /// silently blank the scene. Failing loudly at the operation that overflowed
 /// names the culprit instead.
 fn vec3_finite(path: &str, v: (f64, f64, f64)) -> Result<FunctorLangVec3, String> {
+    finite3(path, "vector", "Vec3 component", v).map(FunctorLangVec3)
+}
+
+fn color_finite(path: &str, c: (f64, f64, f64)) -> Result<FunctorLangColor, String> {
+    finite3(path, "color", "Color channel", c).map(FunctorLangColor)
+}
+
+fn finite3(
+    path: &str,
+    what: &str,
+    part: &str,
+    v: (f64, f64, f64),
+) -> Result<(f32, f32, f32), String> {
     let (x, y, z) = (v.0 as f32, v.1 as f32, v.2 as f32);
     if x.is_finite() && y.is_finite() && z.is_finite() {
-        Ok(FunctorLangVec3((x, y, z)))
+        Ok((x, y, z))
     } else {
         Err(format!(
-            "{path}: the result is not a finite vector ({x}, {y}, {z}) — a Vec3 component \
+            "{path}: the result is not a finite {what} ({x}, {y}, {z}) — a {part} \
 must stay within the 32-bit float range"
         ))
     }
@@ -10877,6 +10929,51 @@ Vec3.make(x, y, z)"
             eval_vec3(&format!("{from} |> Vec3.lerp({target}, 0.5)")),
             (0.0, 0.0, 0.0),
         );
+    }
+
+    /// A `Color` expression's channels, read through the public accessors.
+    fn eval_color(expr: &str) -> (f64, f64, f64) {
+        (
+            eval_number(&format!("({expr}) |> Color.r()")),
+            eval_number(&format!("({expr}) |> Color.g()")),
+            eval_number(&format!("({expr}) |> Color.b()")),
+        )
+    }
+
+    #[test]
+    fn color_accessors_scale_and_lerp() {
+        let c = "Color.rgb(0.5, 1.0, 2.0)";
+        assert_eq!(eval_color(c), (0.5, 1.0, 2.0));
+
+        // Nothing clamps, up or down: emissive colors live above 1.
+        assert_eq!(eval_color(&format!("{c} |> Color.scale(4.0)")), (2.0, 4.0, 8.0));
+        assert_eq!(eval_color(&format!("Color.scale(0.0, {c})")), (0.0, 0.0, 0.0));
+        assert_eq!(eval_color(&format!("{c} |> Color.scale(-1.0)")), (-0.5, -1.0, -2.0));
+
+        // lerp(target, t, from): the piped color is where it starts.
+        let to = "Color.rgb(1.5, 0.0, 2.0)";
+        let at = |t: &str| eval_color(&format!("{c} |> Color.lerp({to}, {t})"));
+        assert_eq!(at("0.0"), (0.5, 1.0, 2.0));
+        assert_eq!(at("0.25"), (0.75, 0.75, 2.0));
+        assert_eq!(at("1.0"), (1.5, 0.0, 2.0));
+        assert_eq!(at("2.0"), (2.5, -1.0, 2.0));
+    }
+
+    #[test]
+    fn color_overflow_is_an_error() {
+        let (big, huge) = (lit(1.0e20), lit(1.0e19));
+        for (expr, path) in [
+            (format!("Color.scale({huge})"), "Color.scale"),
+            (format!("Color.lerp(Color.rgb(0.0, 0.0, 0.0), {huge})"), "Color.lerp"),
+        ] {
+            let msg = fail_message(&format!(
+                "let main = () => Color.rgb({big}, 0.0, 0.0) |> {expr}"
+            ));
+            assert!(
+                msg.starts_with(&format!("{path}: the result is not a finite color")),
+                "{msg}"
+            );
+        }
     }
 
     /// A normalized vector is unit-length and keeps its direction.

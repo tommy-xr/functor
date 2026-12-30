@@ -940,6 +940,7 @@ fn check_impl(
         diags: Vec::new(),
         expr_types: HashMap::new(),
         partials: HashMap::new(),
+        piped_operands: HashMap::new(),
         def_param_names: HashMap::new(),
         match_scrutinees: Vec::new(),
         unit_hints: HashMap::new(),
@@ -1521,6 +1522,11 @@ struct Checker<'s> {
     /// diagnostic side channel: never read by unification or generalization,
     /// so HM inference is untouched.
     partials: HashMap<u32, PartialApp>,
+    /// Operator operands a pipeline was probably meant for (see
+    /// [`piped_operand`]), and whether each proved to be a function. Such a
+    /// function types as `Unknown`, so the operator has no complaint about it
+    /// and the pipe's own error stands alone.
+    piped_operands: HashMap<u32, bool>,
     /// Top-level def name → its lambda parameter names, in order — so a
     /// partial application can NAME the arguments it is missing.
     def_param_names: HashMap<String, Vec<String>>,
@@ -1572,6 +1578,47 @@ struct PendingOp {
     rhs_span: Span,
     result: Type,
     node_span: Span,
+}
+
+/// `xs |> List.length == 2.0` pipes into the whole comparison, since every
+/// operator binds tighter than `|>`. An operator never answers a function, so
+/// that is always a mistake. Answers the operand the pipe was meant for, the
+/// leftmost, and its operator's symbol; `None` for any other call.
+fn piped_operand<'e>(callee: &'e Expr, args: &[Expr]) -> Option<(&'e Expr, &'static str)> {
+    // Only a pipe puts an argument before its callee in the source.
+    if args.first()?.span.start >= callee.span.start {
+        return None;
+    }
+    let mut found = None;
+    let mut operand = callee;
+    loop {
+        let (symbol, lhs) = match &operand.kind {
+            ExprKind::Binary { op, lhs, .. } => (op.symbol(), lhs),
+            ExprKind::Logical { op, lhs, .. } => (op.symbol(), lhs),
+            _ => return found,
+        };
+        operand = lhs;
+        found = Some((operand, symbol));
+    }
+}
+
+fn needs_parentheses(operand: &Expr, symbol: &str) -> String {
+    let (head, applied) = match &operand.kind {
+        ExprKind::Call { callee, .. } => (&**callee, "(…)"),
+        _ => (operand, ""),
+    };
+    let name = match &head.kind {
+        ExprKind::Global(_)
+        | ExprKind::Local { .. }
+        | ExprKind::External(_)
+        | ExprKind::Ctor { .. } => callee_label(head),
+        ExprKind::FieldAccess { field, .. } => format!("….{field}"),
+        _ => "…".to_string(),
+    };
+    format!(
+        "`|>` pipes into the whole `{name}{applied} {symbol} …` — put parentheses around the \
+pipeline: `(… |> {name}{applied}) {symbol} …`"
+    )
 }
 
 /// An under-applied call's provenance: enough to say `` `shift` is applied to
@@ -2454,6 +2501,13 @@ if this position is deliberately untyped"
     fn infer(&mut self, expr: &Expr) -> Type {
         let ty = self.infer_inner(expr);
         self.expr_types.insert(expr.id.raw(), ty.clone());
+        if !self.piped_operands.is_empty()
+            && self.piped_operands.contains_key(&expr.id.raw())
+            && matches!(self.zonk(&ty), Type::Fn(params, _) if !params.is_empty())
+        {
+            self.piped_operands.insert(expr.id.raw(), true);
+            return Type::Unknown;
+        }
         ty
     }
 
@@ -2730,7 +2784,20 @@ if this position is deliberately untyped"
                 result
             }
             ExprKind::Call { callee, args } => {
+                let into_operator = piped_operand(callee, args);
+                if let Some((operand, _)) = into_operator {
+                    self.piped_operands.insert(operand.id.raw(), false);
+                }
                 let callee_ty = self.infer(callee);
+                if let Some((operand, symbol)) = into_operator {
+                    if self.piped_operands.remove(&operand.id.raw()) == Some(true) {
+                        self.diag(expr.span, needs_parentheses(operand, symbol));
+                        for arg in args {
+                            self.infer(arg);
+                        }
+                        return Type::Unknown;
+                    }
+                }
                 // Constructors apply FULLY: `Rect(1.0)` on a two-field ctor is
                 // an arity error here, not a partial (the interpreter refuses
                 // it too, for calls that reach it through a gradual seam).
@@ -2797,6 +2864,7 @@ if this position is deliberately untyped"
                                 // calls them with whatever they are given, so
                                 // `Scene.lit(red)` would only fail in `draw`.
                                 if matches!(&callee.kind, ExprKind::External(path) if builtin(path).is_none())
+                                    && !self.piped_operands.contains_key(&expr.id.raw())
                                 {
                                     let message = format!(
                                         "{}. Engine functions take every argument at once: add \
