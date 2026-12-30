@@ -183,8 +183,14 @@ pub enum Value {
 /// What a host value must provide: a type name for display/errors, and
 /// `Any` access so the host can downcast its own values back out.
 pub trait HostData {
-    /// Shown as `<{type_name}>` in run/trace output and error messages.
+    /// Names the value in error messages, and is how it displays,
+    /// `<{type_name}>`, without a [`literal`](HostData::literal).
     fn type_name(&self) -> &'static str;
+    /// The source text that builds this value (`90deg`), where it has one:
+    /// how it displays, so a failed `expect` shows what it held.
+    fn literal(&self) -> Option<String> {
+        None
+    }
     fn as_any(&self) -> &dyn std::any::Any;
     /// Whether this opaque value is safe to retain in a model snapshot across
     /// a module reload. Conservative by default: host values such as effects,
@@ -640,7 +646,10 @@ impl fmt::Display for Value {
                 }
                 Value::Builtin(b) => write!(f, "<builtin {}>", builtin_name(*b))?,
                 Value::HostFn(path) => write!(f, "<host {path}>")?,
-                Value::HostData(data) => write!(f, "<{}>", data.type_name())?,
+                Value::HostData(data) => match data.literal() {
+                    Some(literal) => f.write_str(&literal)?,
+                    None => write!(f, "<{}>", data.type_name())?,
+                },
             }
         }
         Ok(())

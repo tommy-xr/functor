@@ -2316,10 +2316,7 @@ implementation",
             }
             ExprKind::Neg(inner) => match self.eval(inner, env)? {
                 Value::Number(n) => Ok(Value::Number(-n)),
-                other => Err(RunError {
-                    message: format!("cannot negate {}", other.kind_name()),
-                    span: expr.span,
-                }),
+                other => self.negate_brand(other, expr.span),
             },
             ExprKind::Not(inner) => {
                 Ok(Value::Bool(!as_bool(&self.eval(inner, env)?, inner.span)?))
@@ -2599,6 +2596,29 @@ definition (a top-level initializer may only use globals defined above it)",
                 span,
             }),
         }
+    }
+
+    /// Unary `-` on a value that is not a number. A brand that declares `-`
+    /// has a zero, `x - x`, so its negation is `(x - x) - x`. Out of
+    /// line, to keep `eval`'s frame small.
+    #[inline(never)]
+    fn negate_brand(&mut self, value: Value, span: Span) -> Result<Value, RunError> {
+        use crate::ast::BinOp::Sub;
+        let declared = brand_tag(&value)
+            .and_then(|tag| self.brand_ops.get(tag))
+            .is_some_and(|row| row[op_slot(Sub)].is_some());
+        if !declared {
+            return Err(RunError {
+                message: format!(
+                    "cannot negate {}{}",
+                    value.kind_name(),
+                    self.brand_arith_hint(Sub, &value, &value)
+                ),
+                span,
+            });
+        }
+        let zero = self.brand_arith(Sub, value.clone(), value.clone(), span)?;
+        self.brand_arith(Sub, zero, value, span)
     }
 
     /// What a failed branded arithmetic adds to its error: which operators
