@@ -775,6 +775,15 @@ fn a_partial_call_through_unknown_is_not_marked() {
          let unary: (string) => bool = erased\n\
          let g = (m) => unary(\"x\")\n",
     );
+    // A host function refuses a call with too few or too many arguments.
+    assert_marked(
+        "let erased: unknown = File.exists\n\
+         let two: (string, bool) => bool = erased\n\
+         let none: () => (string) => bool = erased\n\
+         let part = none()\n\
+         let f = (m) => two(\"x\", true)\n\
+         let g = (m) => part(\"x\")\n",
+    );
 }
 
 /// The path starts at the name called, so an alias isn't skipped.
@@ -813,4 +822,49 @@ fn deep_and_recursive_calls_end() {
            if n > 0.0 then f(n) && each(f, n - 1.0) else true\n\
          let g = (m) => each!((n) => File.exists!(\"x\"), m)\n",
     );
+}
+
+/// A value defined by calling itself doesn't check (mostly), but an editor
+/// asks for its hints while it's typed.
+#[test]
+fn a_value_that_calls_itself_ends() {
+    for src in [
+        "let a = a(1.0)",
+        "let a: unknown = a(1.0)",
+        "let a = b(1.0)\nlet b = a(1.0)",
+        "let a = a",
+        "let r = { go: r.go(1.0) }\nlet f = () => r.go(2.0)",
+        "let add = (a, b) => a\nlet p = add(1.0)\nlet c = c(p)",
+        "module M {\n  let size = size(\"a\")\n}",
+    ] {
+        let project = project(&[("game.fun", src)]);
+        let (_, types) = project.check_with_types();
+        let hints = functor_lang::inlay::read_hints(&project.module, &types, |_| true);
+        assert!(hints.is_empty(), "{src}");
+    }
+}
+
+/// Which calls are asked for doesn't change what they're marked with.
+#[test]
+fn marks_do_not_depend_on_what_is_shown() {
+    let project = project(&[(
+        "game.fun",
+        "let api = { a: (n) => api.b(n) || File.exists(n), b: (n) => api.a(n) }\n\
+         let y = api.b(\"q\")\n\
+         let x = api.a(\"q\")\n",
+    )]);
+    let (_, types) = project.check_with_types();
+    let at = |shown: &dyn Fn(usize) -> bool| -> Vec<usize> {
+        functor_lang::inlay::read_hints(&project.module, &types, shown)
+            .into_iter()
+            .map(|hint| hint.offset)
+            .collect()
+    };
+    let all = at(&|_| true);
+    let sources = &project.sources;
+    let game = sources.file_by_path(std::path::Path::new("game.fun")).unwrap();
+    for offset in game.base..game.base + game.src.len() {
+        let alone = at(&|o| o == offset);
+        assert_eq!(!alone.is_empty(), all.contains(&offset), "{offset}");
+    }
 }

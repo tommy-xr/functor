@@ -7,10 +7,10 @@
 //! the one function it runs is known; any other call goes unmarked.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::{name_is_plain, Context, ReadClass, Set, Target, Use};
+use super::{Context, ReadClass, Set, Target, Use};
 use crate::eval::builtin;
 use crate::ir::{Expr, ExprKind, Module};
 use crate::types::{builtin_signature, ExprTypes, Type};
@@ -54,12 +54,14 @@ pub fn reading_calls(
         depth: Cell::new(0),
     };
     let mut found = Vec::new();
+    let mut lambdas = Vec::new();
     let mut work: Vec<&Expr> = super::roots(module).collect();
     while let Some(expr) = work.pop() {
         match &expr.kind {
             ExprKind::Let { binding, value, .. } => {
                 calls.lets.insert(binding.0, value);
             }
+            ExprKind::Lambda { .. } => lambdas.push(expr),
             // A lambda called where it's written has no name to mark.
             ExprKind::Call { callee, args }
                 if shown(callee.span.end) && !matches!(callee.kind, ExprKind::Lambda { .. }) =>
@@ -70,8 +72,14 @@ pub fn reading_calls(
         }
         crate::rebind::each_child(expr, &mut |child| work.push(child));
     }
+    if found.is_empty() {
+        return Vec::new();
+    }
     let functions = || module.defs.iter().filter(|def| cx.functions.contains(def.name.as_str()));
     calls.defs = functions().map(|def| (def.value.id.raw(), def.name.as_str())).collect();
+    // All of them, in one order: where recursion cuts one short mustn't depend
+    // on which calls are shown.
+    lambdas.iter().for_each(|lambda| drop(calls.run_by(lambda)));
     let edges = functions()
         .map(|def| ((def.name.clone(), Set::Call), calls.run_by(&def.value).uses.clone()))
         .collect();
@@ -117,17 +125,17 @@ fn name(callee: &Expr) -> Option<String> {
 struct Runs<'m> {
     /// Built-ins that read, and top-level functions.
     uses: Vec<Use<'m>>,
+    /// Their names, to hold each once.
+    named: HashSet<String>,
     /// Parameters it calls, with the most arguments it gives each.
     params: HashMap<u32, usize>,
 }
 
 impl<'m> Runs<'m> {
     fn add(&mut self, used: Use<'m>) {
-        let name = |used: &Use<'m>| match &used.to {
-            Target::Builtin(name, _) | Target::Def(name, _) => name.clone(),
-        };
-        let new = name(&used);
-        if !self.uses.iter().any(|held| name(held) == new) {
+        let (Target::Builtin(name, _) | Target::Def(name, _)) = &used.to;
+        if !self.named.contains(name) {
+            self.named.insert(name.clone());
             self.uses.push(used);
         }
     }
@@ -148,6 +156,11 @@ struct Callee<'m> {
 /// How far to follow aliases, and lambdas that run lambdas.
 const HOPS: u8 = 8;
 const DEPTH: u8 = 32;
+
+/// Whether `function` is the engine's, not the language's: it doesn't curry.
+fn host(function: &Expr) -> bool {
+    matches!(&function.kind, ExprKind::External(path) if builtin(path).is_none())
+}
 
 struct Calls<'c, 'm> {
     cx: &'c Context<'m>,
@@ -195,12 +208,12 @@ impl<'m> Calls<'_, 'm> {
     /// What a call itself runs: its function, and those it hands over to be
     /// called. Not its arguments' own evaluation.
     fn call(&self, callee: &'m Expr, args: &'m [Expr], runs: &mut Runs<'m>) {
-        let Some(called) = self.callee(callee) else { return };
+        let Some(called) = self.callee(callee, HOPS) else { return };
         if !self.run(&called, args.len(), runs) {
             return;
         }
         for (i, arg) in args.iter().enumerate() {
-            let Some(handed) = self.callee(arg) else { continue };
+            let Some(handed) = self.callee(arg, HOPS) else { continue };
             if self.arity(handed.function).is_none() {
                 continue;
             }
@@ -214,7 +227,9 @@ impl<'m> Calls<'_, 'm> {
     /// which only builds a function, or when how many it takes is unknown.
     fn run(&self, callee: &Callee<'m>, given: usize, runs: &mut Runs<'m>) -> bool {
         let Callee { function, bound } = *callee;
-        if self.arity(function).is_none_or(|arity| bound + given < arity) {
+        let Some(arity) = self.arity(function) else { return false };
+        // A host function takes exactly its arguments.
+        if bound + given < arity || (host(function) && bound + given != arity) {
             return false;
         }
         match &function.kind {
@@ -241,17 +256,18 @@ impl<'m> Calls<'_, 'm> {
     }
 
     /// The function `expr` names, through aliases, record fields and partial
-    /// calls.
-    fn callee(&self, expr: &'m Expr) -> Option<Callee<'m>> {
-        let function = self.value(expr, HOPS);
+    /// calls, `hops` of each at most.
+    fn callee(&self, expr: &'m Expr, hops: u8) -> Option<Callee<'m>> {
+        let function = self.value(expr, hops);
         match &function.kind {
             ExprKind::Lambda { .. } | ExprKind::External(_) | ExprKind::Local { .. } => {
                 Some(Callee { function, bound: 0 })
             }
             ExprKind::Call { callee, args } => {
-                let mut partial = self.callee(callee)?;
+                let mut partial = self.callee(callee, hops.checked_sub(1)?)?;
                 partial.bound += args.len();
-                (partial.bound < self.arity(partial.function)?).then_some(partial)
+                let open = partial.bound < self.arity(partial.function)?;
+                (open && !host(partial.function)).then_some(partial)
             }
             _ => None,
         }
@@ -285,25 +301,17 @@ impl<'m> Calls<'_, 'm> {
     }
 
     /// How many arguments `function` gives its `i`th parameter when it calls
-    /// it, if it does. A built-in calls each function it takes, unless its
-    /// result can hold it (`Effect.after(() => …)`).
+    /// it, if it does. A language built-in calls each function it takes
+    /// (`List.map`); a host one may keep it (`Effect.after`).
     fn gives(&self, function: &'m Expr, i: usize) -> Option<usize> {
         match &function.kind {
             ExprKind::Lambda { params, .. } => {
                 self.run_by(function).params.get(&params.get(i)?.binding.0).copied()
             }
             ExprKind::External(path) => {
-                if let Some(builtin) = builtin(path) {
-                    let Type::Fn(params, _) = builtin_signature(builtin) else { return None };
-                    let Some(Type::Fn(given, _)) = params.get(i) else { return None };
-                    return Some(given.len());
-                }
-                let path = path.join(".");
-                let ty = &self.cx.module.signatures.iter().find(|sig| sig.name == path)?.ty;
-                // `(A, B) => R` is `=>` over `[A, B, R]`.
-                let (result, params) = ty.args.split_last()?;
-                let param = params.get(i).filter(|param| param.name == "=>")?;
-                name_is_plain(result, &self.cx.plain.plain).then_some(param.args.len() - 1)
+                let Type::Fn(params, _) = builtin_signature(builtin(path)?) else { return None };
+                let Type::Fn(given, _) = params.get(i)? else { return None };
+                Some(given.len())
             }
             _ => None,
         }
