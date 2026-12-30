@@ -2973,7 +2973,7 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// What perf notes and `GET /scene?summary=1` call it.
+    /// What perf notes and `GET /scene/summary` call it.
     pub(crate) fn name(&self) -> &'static str {
         match self {
             Shape::Cube => "cube",

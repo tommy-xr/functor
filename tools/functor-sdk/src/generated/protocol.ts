@@ -1149,7 +1149,7 @@ position: [number, number, number],
 instances?: number, };
 
 /**
- * `GET /scene?summary=1`.
+ * `GET /scene/summary`.
  */
 export type SceneSummary = { 
 /**
@@ -1381,7 +1381,8 @@ export type TraceInvocationSummary = { entry: string,
  */
 index: number, count: number, 
 /**
- * What caused the call: its first 200 characters, then `…`.
+ * What caused the call. This and the preview are cut at 200 characters,
+ * with `…`.
  */
 provenance: string, result_preview: string, 
 /**
@@ -1398,7 +1399,7 @@ result?: JsonValue,
 bindings?: Page<TraceBindingSummary>, };
 
 /**
- * `GET /trace?summary=1`: which entry points the paused frame ran and what
+ * `GET /trace/summary`: which entry points the paused frame ran and what
  * each returned.
  */
 export type TraceSummary = { 

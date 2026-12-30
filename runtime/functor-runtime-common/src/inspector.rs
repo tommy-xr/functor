@@ -421,7 +421,7 @@ fn runnable_json(runnable: &[usize], sources: &[InspectorSource]) -> serde_json:
     serde_json::json!(per_file)
 }
 
-/// `GET /trace?summary=1`: which entry points the paused frame ran and what
+/// `GET /trace/summary`: which entry points the paused frame ran and what
 /// each returned.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -446,7 +446,8 @@ pub struct TraceInvocationSummary {
     /// Which of the frame's `count` calls of `entry` this is, from 0.
     pub index: u64,
     pub count: u64,
-    /// What caused the call: its first 200 characters, then `…`.
+    /// What caused the call. This and the preview are cut at 200 characters,
+    /// with `…`.
     pub provenance: String,
     pub result_preview: String,
     /// The returned value as structure, with `fields=result`; `{"$truncated":
@@ -475,13 +476,31 @@ pub struct TraceBindingSummary {
     pub preview: String,
 }
 
-/// Project a whole trace document as `query` asks: `limit=`,
-/// `entry=tick,update`, `fields=result,bindings`.
-pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
-    let query = ReadQuery::parse(query, &["entry", "fields"])?;
-    let entries = query.names("entry", &[])?;
-    let fields = query.names("fields", &["result", "bindings"])?.unwrap_or_default();
-    let limit = query.limit()?;
+/// `limit=`, `entry=tick,update`, `fields=result,bindings`.
+pub struct TraceQuery {
+    entries: Option<Vec<String>>,
+    fields: Vec<String>,
+    limit: usize,
+}
+
+impl TraceQuery {
+    pub fn parse(query: &str) -> Result<Self, String> {
+        let query = ReadQuery::parse(query, &["entry", "fields"])?;
+        Ok(TraceQuery {
+            entries: query.names("entry", &[])?,
+            fields: query.names("fields", &["result", "bindings"])?.unwrap_or_default(),
+            limit: query.limit()?,
+        })
+    }
+
+    fn wants(&self, field: &str) -> bool {
+        self.fields.iter().any(|wanted| wanted == field)
+    }
+}
+
+/// Project a whole trace document as `query` asks.
+pub fn summarize_trace(doc: &str, query: &TraceQuery) -> Result<TraceSummary, String> {
+    let limit = query.limit;
     let doc: serde_json::Value = serde_json::from_str(doc).map_err(|error| format!("trace: {error}"))?;
     let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
     let number = |value: &serde_json::Value| value.as_u64().unwrap_or_default();
@@ -490,7 +509,7 @@ pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
         .into_iter()
         .flatten()
         .filter(|call| {
-            entries.as_ref().is_none_or(|entries| entries.contains(&call["entry"].as_str().unwrap_or_default()))
+            query.entries.as_ref().is_none_or(|entries| entries.iter().any(|entry| call["entry"] == entry.as_str()))
         })
         .collect();
     let mut invocations = PageBuilder::new(limit);
@@ -501,7 +520,7 @@ pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
             count: number(&call["count"]),
             // It holds the whole message, such as an HTTP body.
             provenance: bounded_text(call["provenance"].as_str().unwrap_or_default()),
-            result_preview: text(&call["result_preview"]),
+            result_preview: bounded_text(call["result_preview"].as_str().unwrap_or_default()),
             result: None,
             bindings: None,
         });
@@ -510,10 +529,10 @@ pub fn summarize_trace(doc: &str, query: &str) -> Result<TraceSummary, String> {
     let mut detail = DetailBudget::new();
     // The page is the first of `calls`, so they line up.
     for (item, call) in invocations.items.iter_mut().zip(&calls) {
-        if fields.contains(&"result") {
+        if query.wants("result") {
             item.result = Some(detail.field(call["result_json"].clone()));
         }
-        if fields.contains(&"bindings") {
+        if query.wants("bindings") {
             let mut bindings = detail.page(limit, |bindings| {
                 for binding in call["bindings"].as_array().into_iter().flatten() {
                     bindings.push_with(|| TraceBindingSummary {
@@ -590,12 +609,13 @@ mod tests {
         })
         .to_string();
 
-        let summary = summarize_trace(&doc, "summary=1").unwrap();
+        let summarize_trace = |doc: &str, query| super::summarize_trace(doc, &TraceQuery::parse(query)?);
+        let summary = summarize_trace(&doc, "").unwrap();
         assert_eq!((summary.paused, summary.frame, summary.invocations.total), (true, Some(4), 5));
         let json = serde_json::to_string(&summary).unwrap();
         assert!(!json.contains("LONG") && !json.contains("bindings") && !json.contains("coverage"), "{json}");
 
-        let ticks = summarize_trace(&doc, "summary=1&entry=tick&limit=2&fields=result,bindings").unwrap().invocations;
+        let ticks = summarize_trace(&doc, "entry=tick&limit=2&fields=result,bindings").unwrap().invocations;
         assert_eq!((ticks.total, ticks.truncated, ticks.items.len()), (3, true, 2));
         assert_eq!(ticks.items[1].index, 1);
         assert_eq!(ticks.items[0].result, Some(serde_json::json!({ "n": 1 })));
@@ -607,7 +627,7 @@ mod tests {
         huge["invocations"][0]["result_json"] = "x".repeat(crate::bounded_read::MAX_PAGE_BYTES).into();
         huge["invocations"][0]["bindings"] = (0..1000).map(|_| serde_json::json!({ "preview": "y".repeat(500) })).collect();
         huge["invocations"][1]["truncated"] = true.into();
-        let calls = summarize_trace(&huge.to_string(), "summary=1&fields=result,bindings&limit=1000").unwrap().invocations;
+        let calls = summarize_trace(&huge.to_string(), "fields=result,bindings&limit=1000").unwrap().invocations;
         assert_eq!((calls.items.len(), calls.truncated), (5, false));
         assert_eq!(calls.items[0].result, Some(serde_json::json!({ "$truncated": "over 64 KiB" })));
         let bindings = |call: usize| calls.items[call].bindings.as_ref().unwrap();
@@ -617,16 +637,17 @@ mod tests {
         // Nor do a huge message, or many results that each fit.
         for call in huge["invocations"].as_array_mut().unwrap() {
             call["provenance"] = "z".repeat(300 * 1024).into();
+            call["result_preview"] = "p".repeat(300 * 1024).into();
             call["result_json"] = "x".repeat(60 * 1024).into();
         }
-        let calls = summarize_trace(&huge.to_string(), "summary=1&fields=result").unwrap().invocations;
+        let calls = summarize_trace(&huge.to_string(), "fields=result").unwrap().invocations;
         assert_eq!((calls.items.len(), calls.truncated), (5, false));
-        assert!(calls.items[0].provenance.ends_with("z…"));
+        assert!(calls.items[0].provenance.ends_with("z…") && calls.items[0].result_preview.ends_with("p…"));
         assert!(calls.items[3].result.as_ref().unwrap().is_string());
         assert_eq!(calls.items[4].result, Some(serde_json::json!({ "$truncated": "page detail budget" })));
 
-        assert!(summarize_trace(&doc, "summary=1&fields=values").unwrap_err().contains("result, bindings"));
-        let running = summarize_trace(r#"{"paused":false,"sources":[],"invocations":[]}"#, "summary=1").unwrap();
+        assert!(summarize_trace(&doc, "fields=values").unwrap_err().contains("result, bindings"));
+        let running = summarize_trace(r#"{"paused":false,"sources":[],"invocations":[]}"#, "").unwrap();
         assert_eq!((running.paused, running.frame, running.invocations.total), (false, None, 0));
     }
 

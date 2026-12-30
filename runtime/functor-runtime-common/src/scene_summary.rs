@@ -1,4 +1,4 @@
-//! `GET /scene?summary=1`: what a frame draws, counted and listed without
+//! `GET /scene/summary`: what a frame draws, counted and listed without
 //! serializing the scene.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use crate::debug_protocol::MirrorSnapshot;
 use crate::scene3d::{ModelHandle, Scene3D, SceneObject, Shape};
 use crate::source_pick::children;
 
-/// `GET /scene?summary=1`.
+/// `GET /scene/summary`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SceneSummary {
@@ -102,21 +102,21 @@ fn first_drawn(obj: &SceneObject) -> Option<&SceneObject> {
     children(obj).iter().find_map(|child| first_drawn(&child.obj))
 }
 
-struct Walk<'a> {
-    kinds: Vec<&'a str>,
+struct Walk {
+    kinds: Vec<String>,
     counts: BTreeMap<&'static str, usize>,
     nodes: PageBuilder<SceneNodeSummary>,
     path: Vec<usize>,
 }
 
-impl Walk<'_> {
+impl Walk {
     fn node(&mut self, root: &str, node: &Scene3D, outer: &Matrix4<f32>) {
         let obj = node.obj.resolved();
         // A material's own transform is not drawn with (`Scene3D::render`).
         let world = if matches!(obj, SceneObject::Material(..)) { *outer } else { outer * node.xform };
         let kind = kind(obj);
         *self.counts.entry(kind).or_default() += 1;
-        if self.kinds.contains(&kind) {
+        if self.kinds.iter().any(|wanted| wanted == kind) {
             let path = &self.path;
             self.nodes.push_with(|| SceneNodeSummary {
                 path: path.iter().fold(root.to_string(), |at, child| format!("{at}/{child}")),
@@ -141,24 +141,37 @@ impl Walk<'_> {
     }
 }
 
+/// `limit=`, `kind=cube,model`.
+pub struct SceneQuery {
+    kinds: Vec<String>,
+    limit: usize,
+}
+
+impl SceneQuery {
+    pub fn parse(query: &str) -> Result<Self, String> {
+        let query = ReadQuery::parse(query, &["kind"])?;
+        let kinds = query.names("kind", &[&DRAWN[..], &WRAPPERS[..]].concat())?;
+        Ok(SceneQuery {
+            kinds: kinds.unwrap_or_else(|| DRAWN.map(String::from).to_vec()),
+            limit: query.limit()?,
+        })
+    }
+}
+
 /// Summarize `snapshot` as `query` asks: `limit=`, `kind=cube,model`.
-pub fn summarize(snapshot: &MirrorSnapshot, query: &str) -> Result<SceneSummary, String> {
-    let query = ReadQuery::parse(query, &["kind"])?;
+pub fn summarize(snapshot: &MirrorSnapshot, query: SceneQuery) -> SceneSummary {
     let frame = &snapshot.scene;
     let mut walk = Walk {
-        kinds: match query.names("kind", &[&DRAWN[..], &WRAPPERS[..]].concat())? {
-            Some(kinds) => kinds,
-            None => DRAWN.to_vec(),
-        },
+        kinds: query.kinds,
         counts: BTreeMap::new(),
-        nodes: PageBuilder::new(query.limit()?),
+        nodes: PageBuilder::new(query.limit),
         path: Vec::new(),
     };
     walk.node("scene", &frame.scene, &Matrix4::identity());
     for (index, layer) in frame.sprite_layers.iter().enumerate() {
         walk.node(&format!("sprite_layers/{index}"), &layer.scene, &Matrix4::identity());
     }
-    Ok(SceneSummary {
+    SceneSummary {
         rendered_frames: snapshot.rendered_frames,
         tts: snapshot.tts,
         counts: walk.counts,
@@ -166,7 +179,7 @@ pub fn summarize(snapshot: &MirrorSnapshot, query: &str) -> Result<SceneSummary,
         render_targets: frame.render_targets.len(),
         sprite_layers: frame.sprite_layers.len(),
         nodes: walk.nodes.finish(),
-    })
+    }
 }
 
 #[cfg(test)]
@@ -210,7 +223,7 @@ mod tests {
                 at(0.0, SceneObject::Resident(cubes(5))),
             ]),
         );
-        let summary = summarize(&snapshot(scene), "summary=1").unwrap();
+        let summary = summarize(&snapshot(scene), SceneQuery::parse("").unwrap());
         let listed: Vec<_> =
             summary.nodes.items.iter().map(|n| (n.path.as_str(), n.kind, n.position[0], n.instances)).collect();
         assert_eq!(
@@ -231,11 +244,11 @@ mod tests {
     #[test]
     fn a_large_scene_is_cut_at_the_limit_and_says_so() {
         let frame = snapshot(at(0.0, SceneObject::Group(cubes(5000))));
-        let summary = summarize(&frame, "summary=1&limit=10").unwrap();
+        let summary = summarize(&frame, SceneQuery::parse("limit=10").unwrap());
         assert_eq!((summary.nodes.items.len(), summary.nodes.total, summary.nodes.truncated), (10, 5000, true));
         assert_eq!(summary.counts["cube"], 5000);
-        let groups = summarize(&frame, "summary=1&kind=group").unwrap().nodes;
+        let groups = summarize(&frame, SceneQuery::parse("kind=group").unwrap()).nodes;
         assert_eq!((groups.total, groups.truncated, groups.items[0].path.as_str()), (1, false, "scene"));
-        assert!(summarize(&frame, "summary=1&kind=boxes").unwrap_err().contains("one of cube, sphere"));
+        assert!(SceneQuery::parse("kind=boxes").err().unwrap().contains("one of cube, sphere"));
     }
 }

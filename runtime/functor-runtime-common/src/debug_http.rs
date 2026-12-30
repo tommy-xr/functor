@@ -16,7 +16,6 @@ use crate::debug_protocol::{
     self, CaptureError, DebugRequest, InputCommand, LoadHost, ProjectAssetPaths, ProjectSources, FRAME_HEADER, STEP_ERROR_HEADER,
     RewindCommand, RuntimeState, TimeRequest,
 };
-use crate::bounded_read::ReadQuery;
 use crate::frame_stream;
 use crate::function_profile::{self, ProfileCommand};
 use crate::{inspector, scene_summary};
@@ -303,26 +302,43 @@ fn handle(mut stream: TcpStream, tx: &mpsc::Sender<DebugRequest>) -> Option<()> 
         }
         // Walked here, on this connection's thread, from the frame the mirror
         // shares: it costs the render loop a pointer.
-        ("GET", "/scene") if ReadQuery::wants_summary(query) => {
+        ("GET", "/scene/summary") => {
+            let query = match scene_summary::SceneQuery::parse(query) {
+                Ok(query) => query,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
+                }
+            };
             let (resp_tx, resp_rx) = mpsc::channel();
             if tx.send(DebugRequest::Mirror(resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
-            let summary = recv(resp_rx)
-                .map(|snapshot| snapshot.map(|snapshot| scene_summary::summarize(&snapshot, query)));
-            match summary {
+            match recv(resp_rx) {
                 Ok(None) => respond_text(&mut stream, cors_origin, 503, "Service Unavailable", "no frame rendered yet"),
-                Ok(Some(summary)) => respond_summary(&mut stream, cors_origin, Ok(summary)),
-                Err(error) => respond_summary::<()>(&mut stream, cors_origin, Err(error)),
+                snapshot => respond_report(
+                    &mut stream,
+                    cors_origin,
+                    snapshot.map(|snapshot| snapshot.map(|snapshot| scene_summary::summarize(&snapshot, query))),
+                ),
             }
         }
-        ("GET", "/trace") if ReadQuery::wants_summary(query) => {
+        ("GET", "/trace/summary") => {
+            let query = match inspector::TraceQuery::parse(query) {
+                Ok(query) => query,
+                Err(error) => {
+                    respond_text(&mut stream, cors_origin, 400, "Bad Request", &error);
+                    return Some(());
+                }
+            };
             let (resp_tx, resp_rx) = mpsc::channel();
             if tx.send(DebugRequest::Trace(resp_tx)).is_err() {
                 return runtime_gone(&mut stream, cors_origin);
             }
-            let summary = recv(resp_rx).map(|doc| inspector::summarize_trace(&doc, query));
-            respond_summary(&mut stream, cors_origin, summary);
+            match recv(resp_rx).map(|doc| inspector::summarize_trace(&doc, &query)) {
+                Ok(Err(error)) => respond_text(&mut stream, cors_origin, 500, "Internal Server Error", &error),
+                summary => respond_report(&mut stream, cors_origin, summary.map(Result::ok)),
+            }
         }
         ("GET", "/scene") | ("GET", "/trace") => {
             let (resp_tx, resp_rx) = mpsc::channel();
@@ -1420,19 +1436,6 @@ fn is_loopback_origin(origin: &str) -> bool {
     }
 }
 
-/// A bounded read's answer; a query it cannot take is a 400.
-fn respond_summary<T: serde::Serialize>(
-    stream: &mut TcpStream,
-    cors_origin: Option<&str>,
-    summary: Result<Result<T, String>, mpsc::RecvTimeoutError>,
-) {
-    match summary {
-        Ok(Ok(summary)) => respond_report(stream, cors_origin, Ok(summary)),
-        Ok(Err(error)) => respond_text(stream, cors_origin, 400, "Bad Request", &error),
-        Err(error) => respond_report::<T>(stream, cors_origin, Err(error)),
-    }
-}
-
 /// Answer a telemetry report as JSON, serialized on this transport thread.
 fn respond_report<T: serde::Serialize>(
     stream: &mut TcpStream,
@@ -2205,10 +2208,10 @@ Content-Length: {}\r\n\r\n{body}",
         assert!(captured.contains("\r\nx-functor-frame: 3\r\n"), "{captured}");
     }
 
-    /// `?summary=1` answers from the frame the mirror shares, never asking the
-    /// render loop to serialize the scene; without it nothing changes.
+    /// A scene summary answers from the frame the mirror shares, never asking
+    /// the render loop to serialize the scene. A bad query asks it nothing.
     #[test]
-    fn summaries_are_bounded_and_the_whole_documents_stay_the_default() {
+    fn summaries_are_bounded_and_the_whole_documents_stay() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let rx = spawn_listener(listener.try_clone().unwrap()).unwrap();
         let get = |path: &str| connect(&listener, format!("GET {path} HTTP/1.1\r\n\r\n"));
@@ -2224,18 +2227,22 @@ Content-Length: {}\r\n\r\n{body}",
             _ => panic!("unexpected request"),
         };
         for (path, expected) in [
-            ("/scene?summary=1&limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
-            ("/scene?summary=1&limit=0", "HTTP/1.1 400"),
-            ("/scene?summary=1&depth=2", "unknown key `depth`"),
+            ("/scene/summary?limit=1", "\"nodes\":{\"total\":1,\"truncated\":false,\"items\":[{\"path\":\"scene\""),
+            ("/scene/summary?limit=0", "HTTP/1.1 400"),
+            ("/scene/summary?depth=2", "unknown key `depth`"),
             ("/scene", "WHOLE"),
-            ("/trace?summary=1&entry=tick", r#"{"paused":true,"frame":1,"tts":0.5,"invocations":{"total":0,"#),
-            ("/trace?summary=1&field=result", "unknown key `field`"),
+            ("/trace/summary?entry=tick", r#"{"paused":true,"frame":1,"tts":0.5,"invocations":{"total":0,"#),
+            ("/trace/summary?field=result", "unknown key `field`"),
             ("/trace", r#""coverage""#),
         ] {
             let client = get(path);
-            answer(rx.recv().unwrap());
+            let refused = expected.contains("400") || expected.contains("unknown");
+            if !refused {
+                answer(rx.recv().unwrap());
+            }
             let response = client.join().unwrap();
             assert!(response.contains(expected), "{path}: {response}");
+            assert_eq!(response.starts_with("HTTP/1.1 400"), refused, "{path}");
         }
     }
 

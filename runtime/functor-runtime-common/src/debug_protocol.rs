@@ -344,10 +344,9 @@ pub const DEBUG_PROTOCOL_SERVICE: &str = "functor debug runtime";
 /// and every capture names the frame it shows ([`FRAME_HEADER`]). An earlier
 /// runtime ignores `frame` and omits the header.
 ///
-/// 71 adds `?summary=1` to `GET /scene` ([`crate::scene_summary`]) and `GET
-/// /trace` ([`crate::inspector::TraceSummary`]): bounded, projected reads
-/// ([`crate::bounded_read`]). An earlier runtime ignores the query and
-/// answers with the whole document.
+/// 71 adds `GET /scene/summary` ([`crate::scene_summary`]) and `GET
+/// /trace/summary` ([`crate::inspector::TraceSummary`]): bounded, projected
+/// reads ([`crate::bounded_read`]).
 pub const DEBUG_PROTOCOL_VERSION: u32 = 71;
 
 /// The well-known localhost port `functor develop` serves this protocol on
@@ -427,7 +426,12 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/scene",
-        description: "current frame as JSON: camera + scene + lights; ?summary=1 is a bounded one: node counts by kind and the drawn nodes as {path, kind, name?, position, instances?}, with ?limit= (default 100, at most 1000) and ?kind=cube,model",
+        description: "current frame as JSON: camera + scene + lights",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/scene/summary",
+        description: "the current frame, bounded: node counts by kind and the drawn nodes as {path, kind, name?, position, instances?}; ?limit= (default 100, at most 1000), ?kind=cube,model",
     },
     DebugRoute {
         method: "GET",
@@ -437,7 +441,12 @@ pub const DEBUG_ROUTES: &[DebugRoute] = &[
     DebugRoute {
         method: "GET",
         path: "/trace",
-        description: "paused-inspector trace: last real frame's entry-point invocations (bindings + result) replayed while paused; {paused:false, invocations:[]} while playing; ?summary=1 is a bounded one: the calls as {entry, index, count, provenance, result_preview}, with ?limit=, ?entry=tick,update and ?fields=result,bindings",
+        description: "paused-inspector trace: last real frame's entry-point invocations (bindings + result) replayed while paused; {paused:false, invocations:[]} while playing",
+    },
+    DebugRoute {
+        method: "GET",
+        path: "/trace/summary",
+        description: "the trace, bounded: its calls as {entry, index, count, provenance, result_preview}; ?limit=, ?entry=tick,update, ?fields=result,bindings",
     },
     DebugRoute {
         method: "POST",

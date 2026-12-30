@@ -2192,8 +2192,8 @@ MCP server before reconnecting or reusing that runtime URL.",
         &self,
         Parameters(args): Parameters<SceneArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        match args.options.query(args.summary) {
-            Some(query) => self.proxy_summary(&args.session, "/scene", &query, "nodes").await,
+        match args.options.path(args.summary) {
+            Some(path) => self.proxy_get(&args.session, &path).await,
             None => self.proxy_get(&args.session, "/scene").await,
         }
     }
@@ -2208,8 +2208,8 @@ MCP server before reconnecting or reusing that runtime URL.",
         &self,
         Parameters(args): Parameters<TraceArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        match args.options.query(args.summary) {
-            Some(query) => self.proxy_summary(&args.session, "/trace", &query, "invocations").await,
+        match args.options.path(args.summary) {
+            Some(path) => self.proxy_get(&args.session, &path).await,
             None => self.proxy_get(&args.session, "/trace").await,
         }
     }
@@ -3307,30 +3307,9 @@ that session is not consuming its traffic"
         ok_text(resolve!(self.get(&url, path).await))
     }
 
-    async fn proxy_summary(
-        &self,
-        session: &str,
-        path: &str,
-        query: &str,
-        page: &str,
-    ) -> Result<CallToolResult, ErrorData> {
-        let url = resolve!(self.read_url(session).await);
-        ok_text(resolve!(self.get_summary(&url, path, query, page).await).to_string())
-    }
-
     async fn get_json(&self, url: &str, path: &str) -> Result<Value, String> {
         let body = self.get(url, path).await?;
         serde_json::from_str(&body).map_err(|error| format!("GET {path} returned invalid JSON: {error}"))
-    }
-
-    /// `GET path` in its bounded form, whose list is under `page`.
-    async fn get_summary(&self, url: &str, path: &str, query: &str, page: &str) -> Result<Value, String> {
-        let summary = self.get_json(url, &format!("{path}?{query}")).await?;
-        // An older runtime ignores the query and sends everything.
-        if !summary[page]["items"].is_array() {
-            return Err(format!("this runtime cannot summarize {path} (it needs debug protocol v71)"));
-        }
-        Ok(summary)
     }
 
     async fn proxy_mutating_post(
@@ -4164,13 +4143,12 @@ state/step polling may"
             "sceneSummary" | "traceSummary" => {
                 require_arity_range(method, args, 0, 1)?;
                 let options = args.first();
-                let (path, page, query) = if method == "sceneSummary" {
-                    ("/scene", "nodes", sdk_options::<SceneSummaryOptions>(method, &["kinds", "limit"], options)?.query(true))
+                let path = if method == "sceneSummary" {
+                    sdk_options::<SceneSummaryOptions>(method, &["kinds", "limit"], options)?.path(true)
                 } else {
-                    let keys = ["entries", "fields", "limit"];
-                    ("/trace", "invocations", sdk_options::<TraceSummaryOptions>(method, &keys, options)?.query(true))
+                    sdk_options::<TraceSummaryOptions>(method, &["entries", "fields", "limit"], options)?.path(true)
                 };
-                let value = self.get_summary(url, path, &query.unwrap_or_default(), page).await?;
+                let value = self.get_json(url, &path.unwrap_or_default()).await?;
                 Ok(SdkCallOutput {
                     trace_result: summarize_value(&value),
                     value,
@@ -5397,35 +5375,36 @@ async fn blocking<T: Send + 'static>(
 }
 
 impl SceneSummaryOptions {
-    fn query(&self, summary: bool) -> Option<String> {
-        summary_query(summary, &[("kind", &self.kinds)], self.limit)
+    fn path(&self, summary: bool) -> Option<String> {
+        summary_path("/scene/summary", summary, &[("kind", &self.kinds)], self.limit)
     }
 }
 
 impl TraceSummaryOptions {
-    fn query(&self, summary: bool) -> Option<String> {
-        summary_query(summary, &[("entry", &self.entries), ("fields", &self.fields)], self.limit)
+    fn path(&self, summary: bool) -> Option<String> {
+        summary_path("/trace/summary", summary, &[("entry", &self.entries), ("fields", &self.fields)], self.limit)
     }
 }
 
-/// The query of a bounded read, or `None` when neither `summary` nor an option
-/// asks for one.
-fn summary_query(
+/// The path and query of a bounded read, or `None` when neither `summary` nor
+/// an option asks for one.
+fn summary_path(
+    route: &str,
     summary: bool,
     lists: &[(&str, &Option<Vec<String>>)],
     limit: Option<u32>,
 ) -> Option<String> {
     let asked = summary || limit.is_some() || lists.iter().any(|(_, names)| names.is_some());
-    let mut query = "summary=1".to_string();
+    let mut query = Vec::new();
     for (key, names) in lists {
         if let Some(names) = names.as_ref().filter(|names| !names.is_empty()) {
-            query += &format!("&{key}={}", percent_encode(&names.join(",")));
+            query.push(format!("{key}={}", percent_encode(&names.join(","))));
         }
     }
     if let Some(limit) = limit {
-        query += &format!("&limit={limit}");
+        query.push(format!("limit={limit}"));
     }
-    asked.then_some(query)
+    asked.then(|| if query.is_empty() { route.to_string() } else { format!("{route}?{}", query.join("&")) })
 }
 
 /// A submitted-code call's options object, which may hold only `keys`; `{}`
@@ -8323,32 +8302,17 @@ mod tests {
         assert_eq!(FunctorMcp::new().capture_png(&old, None).await.unwrap().frame, None);
     }
 
-    #[tokio::test]
-    async fn a_summary_asks_for_its_projection_and_refuses_a_whole_document() {
-        let url = fake_runtime(|head, _| {
-            assert!(head.starts_with("get /scene?summary=1&kind=cube%2cmodel&limit=5 "), "{head}");
-            ("200 OK", br#"{"nodes":{"total":9,"truncated":true,"items":[]}}"#.to_vec())
-        })
-        .await;
-        let options = serde_json::json!({ "kinds": ["cube", "model"], "limit": 5 });
-        let options: SceneSummaryOptions = sdk_options("sceneSummary", &["kinds", "limit"], Some(&options)).unwrap();
-        let query = options.query(false).expect("an option asks for a summary");
-        let summary = FunctorMcp::new().get_summary(&url, "/scene", &query, "nodes").await.unwrap();
-        assert_eq!(summary["nodes"]["total"], 9);
-
-        let old = fake_runtime(|_, _| ("200 OK", br#"{"camera":{},"scene":{}}"#.to_vec())).await;
-        let error = FunctorMcp::new().get_summary(&old, "/scene", &query, "nodes").await.unwrap_err();
-        assert!(error.contains("protocol v71"), "{error}");
-    }
-
     #[test]
     fn summary_options_are_optional_and_named() {
-        assert_eq!(SceneSummaryOptions::default().query(false), None, "the whole scene stays the default");
+        assert_eq!(SceneSummaryOptions::default().path(false), None, "the whole scene stays the default");
         let none = SceneSummaryOptions { kinds: Some(vec![]), limit: None };
-        assert_eq!(none.query(false).as_deref(), Some("summary=1"), "an empty option still asks for a summary");
-        assert_eq!(SceneSummaryOptions::default().query(true).as_deref(), Some("summary=1"));
+        assert_eq!(none.path(false).as_deref(), Some("/scene/summary"), "an empty option still asks for a summary");
+        assert_eq!(SceneSummaryOptions::default().path(true).as_deref(), Some("/scene/summary"));
         let trace = TraceSummaryOptions { entries: Some(vec!["a&b".into()]), fields: Some(vec![]), limit: None };
-        assert_eq!(trace.query(false).as_deref(), Some("summary=1&entry=a%26b"), "encoded; an empty list is none");
+        assert_eq!(trace.path(false).as_deref(), Some("/trace/summary?entry=a%26b"), "encoded; an empty list is none");
+        let options = serde_json::json!({ "kinds": ["cube", "model"], "limit": 5 });
+        let options: SceneSummaryOptions = sdk_options("sceneSummary", &["kinds", "limit"], Some(&options)).unwrap();
+        assert_eq!(options.path(false).as_deref(), Some("/scene/summary?kind=cube%2Cmodel&limit=5"));
         let typo = serde_json::json!({ "kind": ["cube"] });
         let error = sdk_options::<SceneSummaryOptions>("sceneSummary", &["kinds", "limit"], Some(&typo)).err().unwrap();
         assert!(error.contains("no option `kind`: it takes kinds, limit"), "{error}");

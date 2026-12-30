@@ -220,14 +220,13 @@ test("capture warns when the game is failing, and still returns the picture", as
   ]);
 });
 
-test("summaries ask for the projection given, and refuse a whole document", async () => {
+test("summaries ask for the projection given", async () => {
   const paths: string[] = [];
-  let old = false;
   const page = { total: 0, truncated: false, items: [] };
   const http = {
     getJson: async (path: string) => {
       paths.push(path);
-      return old ? { scene: {}, invocations: [] } : { nodes: page, invocations: page };
+      return { nodes: page, invocations: page };
     },
   };
   const client = new FunctorClient(http as unknown as HttpClient);
@@ -236,14 +235,11 @@ test("summaries ask for the projection given, and refuse a whole document", asyn
   await client.traceSummary({ entries: ["a&b"], fields: [] });
   await client.scene();
   assert.deepEqual(paths, [
-    "/scene?summary=1",
-    "/scene?summary=1&kind=cube%2Cmodel&limit=5",
-    "/trace?summary=1&entry=a%26b",
+    "/scene/summary",
+    "/scene/summary?kind=cube%2Cmodel&limit=5",
+    "/trace/summary?entry=a%26b",
     "/scene",
   ]);
-  old = true;
-  await assert.rejects(client.sceneSummary(), /needs debug protocol v71/);
-  await assert.rejects(client.traceSummary(), /needs debug protocol v71/);
 });
 
 test("isKeyDown maps bare digit input to serialized Num key names", async () => {

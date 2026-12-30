@@ -1,5 +1,5 @@
-//! The debug server's bounded reads: how `?summary=1` and the like keep a
-//! large answer small, and say what they left out.
+//! The debug server's bounded reads: how `GET /scene/summary` and the like
+//! keep a large answer small, and say what they left out.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +10,8 @@ use crate::debug_protocol::percent_decode;
 /// Items a [`Page`] holds without `limit=`, and the most it can ask for.
 pub const DEFAULT_LIMIT: usize = 100;
 pub const MAX_LIMIT: usize = 1000;
-/// Serialized bytes of items after which a page ends, whatever its limit.
+/// Serialized bytes of items after which a page ends, whatever its limit. The
+/// bounds count values, not the brackets and markers around them.
 pub const MAX_PAGE_BYTES: usize = 256 * 1024;
 /// The same for one optional field of an item: a value, or a page inside it.
 pub const MAX_FIELD_BYTES: usize = 64 * 1024;
@@ -119,29 +120,20 @@ pub struct ReadQuery<'a> {
 }
 
 impl<'a> ReadQuery<'a> {
-    /// `keys` are the read's own; `summary` and `limit` are every read's.
+    /// `keys` are the read's own; `limit` is every read's.
     pub fn parse(query: &'a str, keys: &[&str]) -> Result<Self, String> {
         let mut values = BTreeMap::new();
         for pair in query.split('&').filter(|pair| !pair.is_empty()) {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            if !["summary", "limit"].contains(&key) && !keys.contains(&key) {
+            if key != "limit" && !keys.contains(&key) {
                 return Err(format!("unknown key `{key}`: this read takes limit, {}", keys.join(", ")));
             }
             let value = percent_decode(value).map_err(|error| format!("{key}: {error}"))?;
-            if key == "summary" && value != "1" {
-                return Err(format!("summary must be 1, got {value:?}"));
-            }
             if values.insert(key, value).is_some() {
                 return Err(format!("`{key}` is given twice"));
             }
         }
         Ok(ReadQuery { values })
-    }
-
-    /// Whether `?summary=1` asks for the bounded form of a read that also has
-    /// a whole one. Any other value does too, for `parse` to refuse.
-    pub fn wants_summary(query: &str) -> bool {
-        query.split('&').any(|pair| pair.split('=').next() == Some("summary"))
     }
 
     pub fn limit(&self) -> Result<usize, String> {
@@ -157,15 +149,15 @@ impl<'a> ReadQuery<'a> {
 
     /// `key=a,b` as names, or `None` when it is absent. `known`, when not
     /// empty, is every name there is.
-    pub fn names(&self, key: &str, known: &[&str]) -> Result<Option<Vec<&str>>, String> {
+    pub fn names(&self, key: &str, known: &[&str]) -> Result<Option<Vec<String>>, String> {
         let Some(value) = self.values.get(key) else {
             return Ok(None);
         };
-        let names: Vec<&str> = value.split(',').filter(|name| !name.is_empty()).collect();
+        let names: Vec<String> = value.split(',').filter(|name| !name.is_empty()).map(str::to_string).collect();
         if names.is_empty() {
             return Err(format!("`{key}` names nothing"));
         }
-        if let Some(name) = names.iter().find(|name| !known.is_empty() && !known.contains(name)) {
+        if let Some(name) = names.iter().find(|name| !known.is_empty() && !known.contains(&name.as_str())) {
             return Err(format!("unknown {key} `{name}`: one of {}", known.join(", ")));
         }
         Ok(Some(names))
@@ -217,9 +209,7 @@ mod tests {
     #[test]
     fn queries_refuse_what_they_do_not_know() {
         let read = |query| ReadQuery::parse(query, &["kind"]);
-        assert!(read("summary=1&kinds=cube").err().unwrap().contains("limit, kind"));
-        assert!(ReadQuery::wants_summary("limit=1&summary=true") && !ReadQuery::wants_summary("limit=1"));
-        assert!(read("summary=true").err().unwrap().contains("must be 1"));
+        assert!(read("kinds=cube").err().unwrap().contains("limit, kind"));
         assert!(read("limit=1&limit=2").err().unwrap().contains("twice"));
         for bad in ["limit=0", "limit=1001", "limit=x", "limit="] {
             assert!(read(bad).unwrap().limit().unwrap_err().contains("1 to 1000"), "{bad}");
@@ -227,9 +217,9 @@ mod tests {
         assert_eq!(read("").unwrap().limit(), Ok(DEFAULT_LIMIT));
         assert_eq!(read("limit=1000").unwrap().limit(), Ok(1000));
         let known = ["cube", "model"];
-        assert_eq!(read("kind=cube,model").unwrap().names("kind", &known), Ok(Some(known.to_vec())));
+        assert_eq!(read("kind=cube,model").unwrap().names("kind", &known), Ok(Some(known.map(String::from).to_vec())));
         assert!(read("kind=cub").unwrap().names("kind", &known).unwrap_err().contains("cube, model"));
-        assert_eq!(read("kind=cube%2Cmodel").unwrap().names("kind", &known), Ok(Some(known.to_vec())));
+        assert_eq!(read("kind=cube%2Cmodel").unwrap().names("kind", &known), Ok(Some(known.map(String::from).to_vec())));
         assert!(read("kind=cube%26limit%3D1").unwrap().names("kind", &known).unwrap_err().contains("`cube&limit=1`"));
         assert!(read("kind=").unwrap().names("kind", &known).is_err());
     }

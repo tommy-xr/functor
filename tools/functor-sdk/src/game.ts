@@ -5,7 +5,6 @@ import type {
   InputCommand,
   KeyName,
   MouseButtonName,
-  Page,
   ProjectAssets,
   ProjectSources,
   RuntimeState,
@@ -59,32 +58,22 @@ export class FunctorClient {
   /** What the current frame draws, bounded: node counts by kind and the first
    * `limit` (default 100) drawn nodes, or those of `kinds`. */
   sceneSummary({ kinds, limit }: SceneSummaryOptions = {}): Promise<SceneSummary> {
-    return this.summary("/scene", "nodes", { kind: kinds, limit });
+    return this.summary("/scene/summary", { kind: kinds, limit });
   }
 
   /** The paused frame's entry-point calls, bounded to `limit` (default 100)
    * and, with `entries`, to those entry points. `fields` adds each call's
    * `result` or `bindings`. */
   traceSummary({ entries, fields, limit }: TraceSummaryOptions = {}): Promise<TraceSummary> {
-    return this.summary("/trace", "invocations", { entry: entries, fields, limit });
+    return this.summary("/trace/summary", { entry: entries, fields, limit });
   }
 
-  /** `path` in its bounded form, whose list is under `page`. */
-  private async summary<P extends string, T extends Record<P, Page<unknown>>>(
-    path: string,
-    page: P,
-    options: Record<string, readonly string[] | number | undefined>,
-  ): Promise<T> {
+  private summary<T>(path: string, options: Record<string, readonly string[] | number | undefined>): Promise<T> {
     const query = Object.entries(options)
       .filter(([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0))
-      .map(([key, value]) => `&${key}=${encodeURIComponent(String(value))}`)
-      .join("");
-    const summary = await this.http.getJson<T>(`${path}?summary=1${query}`);
-    // An older runtime ignores the query and sends everything.
-    if (!Array.isArray(summary[page]?.items)) {
-      throw new Error(`this runtime cannot summarize ${path} (it needs debug protocol v71)`);
-    }
-    return summary;
+      .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
+      .join("&");
+    return this.http.getJson<T>(query ? `${path}?${query}` : path);
   }
 
   /** Keys the runtime currently considers held (structured, game-agnostic). */
