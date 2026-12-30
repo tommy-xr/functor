@@ -1,6 +1,8 @@
 //! A URL asset nothing asks for any more while it downloads still settles, so
 //! `Sub.assets` (and a loading screen waiting on it) does too.
 
+mod glb;
+
 use std::sync::{Arc, Mutex};
 
 use functor_runtime_common::asset::preload::{PreloadCommand, PreloadKind};
@@ -33,7 +35,7 @@ fn a_download_abandoned_midway_still_settles() {
     assert_eq!((progress.loaded, progress.total), (0, 2), "still downloading");
 
     for (url, answer) in downloads.lock().unwrap().drain(..) {
-        let body = if url.contains("good") { Ok(b"glTF".to_vec()) } else { Err("404".to_string()) };
+        let body = if url.contains("good") { Ok(glb::minimal_glb()) } else { Err("404".to_string()) };
         answer.send(body).unwrap();
     }
     ctx.drive_preloads(&cache, vec![]);
