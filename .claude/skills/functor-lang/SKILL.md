@@ -663,7 +663,8 @@ expect (                                      // any expression works — a
   carries both sides' actual values (`left: 12, right: 12.5`).
 - Pipe-then-compare needs parens (pipelines bind loosest):
   `expect (xs |> List.map(f)) == ys` — without them the `==` folds into
-  the pipe's argument.
+  the pipe's argument, which `check` reports by naming the parentheses. The
+  same goes for every operator after a pipeline, in or out of an `expect`.
 - Floats compare exactly; for computed floats prefer
   `Math.abs(a - b) < 0.001` over `==`.
 
@@ -1223,7 +1224,7 @@ The generated modules:
 | `Light` | ambient / directional / point / spot lights and shadow casting |
 | `Fog` | linear, exponential, and height fog (`Fog.height` pools in valleys, total by `far`) |
 | `Skybox` | six-face cubemaps |
-| `Color` | `Color.rgb` — the ONE color type across 3D, lighting, fog, and UI |
+| `Color` | the ONE color type across 3D, lighting, fog, and UI: `rgb`, channel accessors, `scale` / `lerp` (never clamped) |
 | `Vec3` | branded 3D vectors and their arithmetic |
 | `Quat` | plain-data orientations over `Input.quaternion` (Functor Lang, bundled): `identity`, `axisAngle(axis, Angle.t)`, `multiply(a, b)` (applies `b` THEN `a`: `multiply(q, turn)` turns about the body's own axes, `multiply(turn, q)` about the world's), `conjugate`, `normalize`, `rotate(q, v)`, `angle`, `nlerp`/`slerp(target, t, from)` (subject-last like `Math.lerp`), `fromBasis`, and `toMappedPose(position, q)` for `Scene.atPose` / `Camera3D.fromPose` (+Z forward, +Y up). Right-handed: `axisAngle(+Y, 90deg)` turns +Z to +X; a positive turn about +X tips +Z DOWN. `Angle.t` is 32-bit, so angles round at ~1e-7 |
 | `Angle` | branded angles (`degrees` / `radians`; suffixes `deg` / `rad`; back out with `toRadians` / `toDegrees`) |

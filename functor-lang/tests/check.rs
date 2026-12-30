@@ -507,6 +507,84 @@ fn error_return_annotation_mismatch() {
     assert_eq!((line, col), (1, 21));
 }
 
+/// Operators bind tighter than `|>`, so an unparenthesized pipeline feeds the
+/// whole comparison. One error, naming the missing parentheses.
+#[test]
+fn error_piping_into_an_operator_names_the_parentheses() {
+    let xs = "let r: R = { f: List.length }\ntype R = { f: (List<float>) => float } let id = (x) => x\nlet xs = [1.0, 2.0]\n";
+    for (expr, stage, op) in [
+        ("xs |> List.length == 2.0", "List.length", "=="),
+        ("xs |> List.length != 2.0", "List.length", "!="),
+        ("xs |> List.length > 1.0 && true", "List.length", ">"),
+        ("xs |> List.isEmpty || false", "List.isEmpty", "||"),
+        ("xs |> List.length + 1.0 < 4.0", "List.length", "+"),
+        ("xs |> List.map((x) => x) == xs", "List.map(…)", "=="),
+        ("xs |> List.map((x) => x) |> List.length == 2.0", "List.length", "=="),
+        ("xs |> r.f == 2.0", "….f", "=="),
+        ("xs |> id(List.length) == 2.0", "id(…)", "=="),
+        ("xs |> ((ys) => 1.0) < 2.0", "…", "<"),
+    ] {
+        let (message, line, col) = single_diag(&format!("{xs}expect {expr}"));
+        assert_eq!(
+            message,
+            format!(
+                "`|>` pipes into the whole `{stage} {op} …` — put parentheses around \
+the pipeline: `(… |> {stage}) {op} …`"
+            ),
+            "{expr}"
+        );
+        let start = "expect ".len() + expr.rfind("|> ").unwrap() + 4;
+        assert_eq!((line, col), (4, start), "{expr}");
+    }
+    // The suggested spelling checks clean, and so does a pipe on the right.
+    assert_clean(&format!(
+        "{xs}expect (xs |> List.length) == 2.0\nexpect 2.0 == (xs |> List.length)"
+    ));
+}
+
+/// Only the operator's complaint about the function is replaced: errors in the
+/// stage's own arguments, the other operands and the rest of the file stay.
+#[test]
+fn piping_into_an_operator_keeps_other_errors() {
+    for (src, other) in [
+        ("[1.0] |> List.map((x) => x + true) == [1.0]", "`+` needs float operands, got bool"),
+        ("[1.0] |> List.length == (false + 1.0)", "`+` needs float operands, got bool"),
+        ("[1.0] |> List.length > 1.0 && 42.0", "`&&`/`||` needs bool operands, got float"),
+        ("[1.0] |> List.length + 1.0 && true", "`&&`/`||` needs bool operands, got float"),
+        ("[1.0] |> (List.isEmpty && true) + 1.0", "`+` needs float operands, got bool"),
+        ("[true + 1.0] |> List.length == 1.0", "`+` needs float operands, got bool"),
+        ("[1.0] |> List.length == 1.0\nlet b: string = 1.0", "`b`: expected string, got float"),
+    ] {
+        let diags = check_src(&format!("let a = {src}"));
+        let messages: Vec<&str> = diags.iter().map(|d| d.0.as_str()).collect();
+        assert_eq!(messages.len(), 2, "{src}: {messages:?}");
+        assert!(
+            messages.iter().any(|m| m.contains("put parentheses around the pipeline")),
+            "{src}: {messages:?}"
+        );
+        assert!(messages.contains(&other), "{src}: {messages:?}");
+    }
+}
+
+/// Parentheses would not help: the stage takes no argument, or nothing is
+/// piped.
+#[test]
+fn calling_an_operator_result_without_a_piped_function_keeps_its_error() {
+    for src in [
+        "let a = 1.0 |> 2.0 + 3.0",
+        "let n = 2.0\nlet a = 1.0 |> n + 3.0",
+        "let f = (x: float): float => x\nlet a = 1.0 |> f(2.0) + 3.0",
+        "let id = (x) => x\nlet a = 1.0 |> id(2.0) + 3.0",
+        "let f = () => 2.0\nlet a = 1.0 |> f + 3.0",
+        "let r = { n: 2.0 }\nlet a = 1.0 |> r.n + 3.0",
+        "let n = 2.0\nlet a = (n + 3.0)(1.0)",
+    ] {
+        let messages: Vec<String> = check_src(src).into_iter().map(|d| d.0).collect();
+        assert!(messages.iter().any(|m| m == "cannot call float, not a function"), "{src}: {messages:?}");
+        assert!(!messages.iter().any(|m| m.contains("parentheses")), "{src}: {messages:?}");
+    }
+}
+
 #[test]
 fn error_calling_a_known_non_function() {
     let (message, line, col) = single_diag("let x = 1.0\nlet g = () => x()");
