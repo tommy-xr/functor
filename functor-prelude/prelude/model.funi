@@ -214,7 +214,7 @@ type hit = { point: Vec3.t, normal: Vec3.t, distance: float }
 /// model's space first. A skinned model is an error.
 ///
 /// The first call builds a search tree over the triangles, so call it once
-/// while loading if a hitch would show; later ones cost microseconds.
+/// while loading if a hitch would show.
 ///
 /// ```
 /// let mark = Model.raycast({ origin: eye, direction: aim }, sign) |> Option.map((h) => h.point)
