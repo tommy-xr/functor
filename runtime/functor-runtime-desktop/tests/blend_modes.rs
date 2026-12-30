@@ -330,6 +330,9 @@ fn a_close_up_draws_before_the_near_plane(h: &Harness) {
     assert_near(h.pixel(&held(vec![solid(blue, -0.03), solid(red, -0.05)])), linear(blue), "nearest first");
     assert_near(h.pixel(&held(vec![solid(red, -0.05), solid(blue, -0.03)])), linear(blue), "nearest last");
     assert_near(h.pixel(&held(vec![solid(red, -0.05), solid(blue, -0.5)])), linear(red), "over the rest of it");
+    // Just past the camera's near plane, the world's depth is less than the slice's.
+    let touching = Frame::with_close_up(frame(vec![solid(blue, -0.10001)]), 0.01, solid(red, -0.09));
+    assert_near(h.pixel(&touching), linear(red), "over what all but touches the near plane");
     assert_eq!(h.pixel(&held(vec![solid(red, -0.005)])), bare, "nearer than its own near plane");
     // Only the slice is drawn again: what is beyond it stays behind the wall.
     assert_eq!(h.pixel(&held(vec![solid(red, -5.0)])), bare, "beyond the slice");

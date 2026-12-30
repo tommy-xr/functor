@@ -2106,7 +2106,9 @@ Frame.withStandInRoom(scene)` supplies ordinary geometry (a floor, a desk, a
 wall) that is drawn with the scene AND stands in as that depth (the procedural
 floor does not count — declare one); it is dropped under a composited feed and
 ignored on a non-passthrough frame (`GET /state.xr.depth`).
-`frame |> Frame.withSurfaceGrid(cell, color)` shades a world-aligned grid onto
+`frame |> Frame.withCloseUp(0.01, held)` draws `held` again for
+just the slice nearer than the camera's near plane, so what is held to the eye
+isn't cut open. `frame |> Frame.withSurfaceGrid(cell, color)` shades a world-aligned grid onto
 whatever that depth finds (`examples/scene-grid`); without `Xr.scene(true)` it
 draws nothing. `frame |> Frame.withRoomOcclusion` makes real surfaces in that
 depth hide the scene behind them over a composited feed (a hand in front of a

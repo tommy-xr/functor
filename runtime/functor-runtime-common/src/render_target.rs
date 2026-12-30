@@ -142,7 +142,8 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         surface_grid,
         fused_room,
         room_occlusion,
-        close_up,
+        // Only the main view draws it.
+        close_up: _,
     } = a;
     let same_scene = match (&scene.obj, &b.scene.obj) {
         (SceneObject::Shared(x), SceneObject::Shared(y)) => std::sync::Arc::ptr_eq(x, y),
@@ -168,7 +169,6 @@ fn same_pass(a: &Frame, b: &Frame) -> bool {
         && *surface_grid == b.surface_grid
         && *fused_room == b.fused_room
         && *room_occlusion == b.room_occlusion
-        && *close_up == b.close_up
 }
 
 /// Whether a scene's pixels depend only on the scene: no models, terrain or
