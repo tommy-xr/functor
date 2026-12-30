@@ -71,7 +71,7 @@ export class FunctorClient {
   private summary<T>(path: string, options: Record<string, readonly string[] | number | undefined>): Promise<T> {
     const query = Object.entries(options)
       .filter(([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0))
-      .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
+      .map(([key, value]) => `${key}=${[value].flat().map((item) => encodeURIComponent(String(item))).join(",")}`)
       .join("&");
     return this.http.getJson<T>(query ? `${path}?${query}` : path);
   }

@@ -236,7 +236,7 @@ test("summaries ask for the projection given", async () => {
   await client.scene();
   assert.deepEqual(paths, [
     "/scene/summary",
-    "/scene/summary?kind=cube%2Cmodel&limit=5",
+    "/scene/summary?kind=cube,model&limit=5",
     "/trace/summary?entry=a%26b",
     "/scene",
   ]);

@@ -116,7 +116,8 @@ pub fn bounded_text(text: &str) -> String {
 /// A bounded read's query: each key once, and only keys the read knows, so a
 /// misspelled filter is an error rather than an unfiltered answer.
 pub struct ReadQuery<'a> {
-    values: BTreeMap<&'a str, String>,
+    /// Still escaped: a name may hold a comma.
+    values: BTreeMap<&'a str, &'a str>,
 }
 
 impl<'a> ReadQuery<'a> {
@@ -128,7 +129,6 @@ impl<'a> ReadQuery<'a> {
             if key != "limit" && !keys.contains(&key) {
                 return Err(format!("unknown key `{key}`: this read takes limit, {}", keys.join(", ")));
             }
-            let value = percent_decode(value).map_err(|error| format!("{key}: {error}"))?;
             if values.insert(key, value).is_some() {
                 return Err(format!("`{key}` is given twice"));
             }
@@ -153,7 +153,9 @@ impl<'a> ReadQuery<'a> {
         let Some(value) = self.values.get(key) else {
             return Ok(None);
         };
-        let names: Vec<String> = value.split(',').filter(|name| !name.is_empty()).map(str::to_string).collect();
+        let names: Vec<String> = (value.split(',').filter(|name| !name.is_empty()))
+            .map(|name| percent_decode(name).map_err(|error| format!("{key}: {error}")))
+            .collect::<Result<_, _>>()?;
         if names.is_empty() {
             return Err(format!("`{key}` names nothing"));
         }
@@ -219,7 +221,7 @@ mod tests {
         let known = ["cube", "model"];
         assert_eq!(read("kind=cube,model").unwrap().names("kind", &known), Ok(Some(known.map(String::from).to_vec())));
         assert!(read("kind=cub").unwrap().names("kind", &known).unwrap_err().contains("cube, model"));
-        assert_eq!(read("kind=cube%2Cmodel").unwrap().names("kind", &known), Ok(Some(known.map(String::from).to_vec())));
+        assert_eq!(read("kind=a%2Cb,c").unwrap().names("kind", &[]), Ok(Some(vec!["a,b".into(), "c".into()])));
         assert!(read("kind=cube%26limit%3D1").unwrap().names("kind", &known).unwrap_err().contains("`cube&limit=1`"));
         assert!(read("kind=").unwrap().names("kind", &known).is_err());
     }

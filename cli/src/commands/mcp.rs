@@ -5398,7 +5398,7 @@ fn summary_path(
     let mut query = Vec::new();
     for (key, names) in lists {
         if let Some(names) = names.as_ref().filter(|names| !names.is_empty()) {
-            query.push(format!("{key}={}", percent_encode(&names.join(","))));
+            query.push(format!("{key}={}", names.iter().map(|name| percent_encode(name)).collect::<Vec<_>>().join(",")));
         }
     }
     if let Some(limit) = limit {
@@ -8312,7 +8312,7 @@ mod tests {
         assert_eq!(trace.path(false).as_deref(), Some("/trace/summary?entry=a%26b"), "encoded; an empty list is none");
         let options = serde_json::json!({ "kinds": ["cube", "model"], "limit": 5 });
         let options: SceneSummaryOptions = sdk_options("sceneSummary", &["kinds", "limit"], Some(&options)).unwrap();
-        assert_eq!(options.path(false).as_deref(), Some("/scene/summary?kind=cube%2Cmodel&limit=5"));
+        assert_eq!(options.path(false).as_deref(), Some("/scene/summary?kind=cube,model&limit=5"));
         // An MCP call may use the route's own names.
         let scene: super::SceneArgs = serde_json::from_value(serde_json::json!({ "session": "s", "kind": ["cube"] })).unwrap();
         assert_eq!(scene.options.path(scene.summary).as_deref(), Some("/scene/summary?kind=cube"));

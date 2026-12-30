@@ -329,6 +329,7 @@ whose lists all have one shape:
   same on every run. `truncated` says some matches are missing.
 - `?limit=` is 1 to 1000 (default 100). A page also ends at 256 KiB of items,
   leaving out the one that would pass it. There is no next page: narrow the filter.
+- A filter takes names between commas; write a comma inside one as `%2C`.
 - An unknown key, `kind`, field or limit is a `400` that says what is taken. An older
   runtime has no such route: `404`.
 
